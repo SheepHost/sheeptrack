@@ -86,7 +86,8 @@ export function matchCondition(c: Condition, props: Record<string, unknown>): bo
     case 'nin': return !list.includes(s);
     case 'contains': return s.toLowerCase().includes(String(c.value).toLowerCase());
     case 'ncontains': return !s.toLowerCase().includes(String(c.value).toLowerCase());
-    case 'regex': try { return new RegExp(String(c.value)).test(s); } catch { return false; }
+    // shortcut: input capped at 1 KB against ReDoS; patterns are also validated (no nested quantifiers) when a flag is saved.
+    case 'regex': try { return new RegExp(String(c.value)).test(s.slice(0, 1024)); } catch { return false; }
     case 'gt': return Number(v) > Number(c.value);
     case 'gte': return Number(v) >= Number(c.value);
     case 'lt': return Number(v) < Number(c.value);
