@@ -15,7 +15,9 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
       if (seen++ >= 20) return;
       const frames = stack.split('\n').slice(1, 4).map((l) => l.replace(/[:\d]+\)?$/, '')).join('|');
       const fingerprint = murmur3([type, message.replace(/\d+/g, 'N'), frames].join('|')).toString(16);
-      const urls = (t: string) => t.replace(/https?:\/\/[^\s)]+/g, (m) => { const [, u, pos = ''] = m.match(/^(.*?)((?::\d+){1,2})?$/)!; return cleanUrl(u, o.drop()) + pos; });
+      const names = o.drop().map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+      // Any name=value pair of the drop list, in absolute or relative URLs, anywhere in the text.
+      const urls = (t: string) => (names ? t.replace(new RegExp(`([?&;#])(${names})=[^&\\s)'"#]*`, 'gi'), '$1$2=[redacted]') : t);
       capture('$error', { message: trunc(urls(message), 500), stack: trunc(urls(stack), 4000), type, fingerprint, release: o.release, filename: filename && cleanUrl(filename, o.drop()) });
     };
     addEventListener('error', (e) => err(e.error?.name || 'Error', e.message, e.error?.stack, e.filename));

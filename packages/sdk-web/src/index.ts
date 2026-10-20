@@ -35,6 +35,7 @@ let q: IngestEvent[] = [], pre: IngestEvent[] = [];
 let proof: Promise<unknown> = Promise.resolve();
 let timer = 0, saveT = 0, busy = false, adopted = false, wake: (() => void) | undefined;
 let lastHref: string | undefined, ref = '', utm: Record<string, string> = {};
+let confirmed = false; // true once the fresh remote config has been loaded (a cached one is only a hint)
 let rp: ReplayHandle | null = null, rpLoading = false, rpPaused = false, bannerOpen = false;
 let fl: ReturnType<typeof createFlags> | undefined;
 const navHooks: (() => void)[] = [];
@@ -195,7 +196,7 @@ function apply(choices: Choices, source: ConsentRecord['source']) {
   fl?.reset();
 }
 function activateScripts() {
-  if (!cfg) return;
+  if (!cfg || !confirmed) return;
   document.querySelectorAll<HTMLScriptElement>('script[type="text/plain"][data-pt-category]').forEach((s) => {
     if (!allowed(s.dataset.ptCategory as ConsentCategory)) return;
     const n = document.createElement('script');
@@ -222,7 +223,7 @@ function onConfig() {
 // ---- replay (lazy) ----
 function maybeReplay(triggered = false) {
   const r = cfg?.replay;
-  if (rp || rpLoading || rpPaused || !r?.enabled || !allowed('replay') || typeof document === 'undefined') return;
+  if (!confirmed || rp || rpLoading || rpPaused || !r?.enabled || !allowed('replay') || typeof document === 'undefined') return;
   sid();
   if (sess!.u >= cfg!.sampling.sessions || !(triggered || sess!.v < r.sample_rate)) return;
   rpLoading = true;
@@ -288,7 +289,11 @@ export function init(publicKey: string, options: InitOptions) {
   void (async () => {
     const r = await req(`${host}/i/v1/config?key=${encodeURIComponent(key)}`, {}, 5);
     const fresh = r?.ok ? await r.json().catch(() => null) : null;
-    if (fresh) { cfg = fresh; w('pt_cfg', fresh); onConfig(); onReady(); }
+    if (fresh) {
+      cfg = fresh; confirmed = true; w('pt_cfg', fresh);
+      if (!valid(ck)) { rp?.stop(); rp = null; } // the policy changed: the cached choice no longer holds
+      onConfig(); onReady();
+    }
   })();
 
   const nav = (cb: () => void) => { navHooks.push(cb); };

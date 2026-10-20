@@ -151,4 +151,22 @@ describe('consent', () => {
     expect(writes).toEqual([]);
     expect(f.mock.calls.every(([u]) => String(u).includes('/config'))).toBe(true);
   });
+
+  it.each([[1], [2]])('cached config is only a hint: version %i, script stays blocked until the fresh config confirms', async (fresh) => {
+    const cached = baseCfg({ consent: consentCfg({ version: 1 }) });
+    localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: true, marketing: true } }));
+    localStorage.setItem('pt_cfg', JSON.stringify(cached));
+    document.body.innerHTML = '<script type="text/plain" data-pt-category="marketing">window.__m=1</script>';
+    let answer!: (r: Response) => void;
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => (String(u).includes('/config') ? new Promise<Response>((r) => { answer = r; }) : new Response('', { status: 202 }))));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    expect(document.querySelector('script')!.type).toBe('text/plain'); // cached config alone: still blocked
+    answer(new Response(JSON.stringify(baseCfg({ consent: consentCfg({ version: fresh }) }))));
+    await tick(10);
+    const active = document.querySelector('script')!.type !== 'text/plain';
+    expect(active).toBe(fresh === 1);
+    expect(bannerButtons().length).toBe(fresh === 1 ? 0 : 3); // version changed: back to the banner
+  });
 });
