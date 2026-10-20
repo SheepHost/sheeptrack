@@ -51,7 +51,7 @@ internal class ReplayRecorder(private val c: Client) {
         }
     }
 
-    private fun active(a: Activity) = !userPaused && c.opt.replay.enabled && c.allowed("replay") && c.config?.let { it.replayEnabled && c.triggers.allows() && (c.triggers.any || sampled(it)) } == true &&
+    private fun active(a: Activity) = a.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0 && !userPaused && c.opt.replay.enabled && c.allowed("replay") && c.config?.let { it.replayEnabled && c.triggers.allows() && (c.triggers.any || sampled(it)) } == true &&
         a.window.decorView.getTag(R.id.sheeptrack_no_capture) != true
 
     // Sampling decision is sticky per process run, derived from the session id so a session is wholly in or out.
@@ -103,7 +103,6 @@ internal class ReplayRecorder(private val c: Client) {
     private fun capture(a: Activity, now: Long) {
         if (inFlight) return
         val w = a.window; val decor = w.decorView
-        if (w.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) return // never capture secure windows, whatever the API level
         if (decor.width == 0 || decor.height == 0) return
         val scale = c.opt.replay.scale
         val bw = maxOf((decor.width * scale).toInt(), 1); val bh = maxOf((decor.height * scale).toInt(), 1)

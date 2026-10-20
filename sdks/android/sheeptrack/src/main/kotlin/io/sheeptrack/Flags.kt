@@ -133,3 +133,16 @@ internal fun parseServerFlags(body: String): Map<String, FlagResult> = JSONObjec
 /** Local rules first, then the server answer for keys not downloaded (server_only); null = caller uses its default. */
 internal fun resolveFlag(key: String, local: Map<String, FlagDefinition>, server: Map<String, FlagResult>, distinctId: String, props: Map<String, Any?>): FlagResult? =
     local[key]?.let { evaluateFlag(it, distinctId, props) } ?: server[key]
+
+/** Server-computed flags, valid only for the identity/generation they were fetched for (stale answers are refused). */
+internal class ServerFlagStore {
+    @Volatile var flags: Map<String, FlagResult> = emptyMap()
+    private var gen = 0
+
+    @Synchronized fun generation() = gen
+    @Synchronized fun invalidate() { flags = emptyMap(); gen++ }
+    @Synchronized fun offer(fetchGen: Int, fetchedId: String, currentId: String, parsed: Map<String, FlagResult>): Boolean {
+        if (fetchGen != gen || fetchedId != currentId) return false
+        flags = parsed; return true
+    }
+}

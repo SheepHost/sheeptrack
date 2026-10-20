@@ -58,7 +58,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     private var seq = 0
     private val buffer = ArrayList<IngestEvent>()
     private var flagDefs: Map<String, FlagDefinition> = emptyMap()
-    @Volatile private var serverFlags: Map<String, FlagResult> = emptyMap()
+    private val serverFlags = ServerFlagStore()
     private val sticky = HashMap<String, FlagResult>() // FR-FLG-05: a flag keeps its value for the session until reload()
     @Volatile var triggers = ReplayTriggers.from(null)
     private val flagCalled = HashSet<String>()
@@ -84,7 +84,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         } }
         // server flags are only reused for the identity they were computed for
         if (persistent()) runCatching { File(dir, "flags-server.json").readText().let(::JSONObject).let { j ->
-            if (j.getString("id") == (user ?: anon)) serverFlags = parseServerFlags(j.getJSONObject("r").toString())
+            if (j.getString("id") == (user ?: anon)) serverFlags.flags = parseServerFlags(j.getJSONObject("r").toString())
         } }
         app.registerActivityLifecycleCallbacks(Lifecycle())
         device.onNetworkAvailable { flush() }
@@ -305,20 +305,21 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     }
 
     private fun fetchServerFlags() {
+        val gen = serverFlags.generation()
         val (id, props) = synchronized(lock) { (user ?: anon) to device.flagProps(traits) }
         if (!allowed(if (synchronized(lock) { user } != null) "personalization" else "analytics")) return
         val body = JSONObject().put("api_key", key).put("distinct_id", id).put("environment", env).put("properties", JSONObject(props)).toString()
         val r = transport.post("/i/v1/flags", body.toByteArray())
         if (r.code !in 200..299) return
         val parsed = runCatching { parseServerFlags(r.body) }.getOrNull() ?: return
-        synchronized(lock) { if ((user ?: anon) != id) return } // identity changed meanwhile: answer is stale
-        serverFlags = parsed
+        // check and assignment under the same lock: an identity change or invalidation in between makes the answer stale
+        synchronized(lock) { if (!serverFlags.offer(gen, id, user ?: anon, parsed)) return }
         if (persistent()) File(dir, "flags-server.json").writeText(JSONObject().put("id", id).put("r", JSONObject(r.body)).toString())
     }
 
     /** Identity or consent changed: drop server-computed flags (memory + disk) and fetch for the current identity. */
     private fun refreshServerFlags() {
-        serverFlags = emptyMap()
+        synchronized(lock) { serverFlags.invalidate(); sticky.keys.retainAll { it in flagDefs } } // sticky server values go too
         io.execute { File(dir, "flags-server.json").delete(); fetchFlags() }
     }
 
@@ -327,7 +328,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     fun evaluate(flag: String): FlagResult? {
         val (id, props) = synchronized(lock) { (user ?: anon) to device.flagProps(traits) }
         val res = synchronized(lock) { sticky[flag] }
-            ?: resolveFlag(flag, flagDefs, serverFlags, id, props)?.also { synchronized(lock) { sticky[flag] = it } } ?: return null
+            ?: resolveFlag(flag, flagDefs, serverFlags.flags, id, props)?.also { synchronized(lock) { sticky[flag] = it } } ?: return null
         val first = synchronized(lock) { flagCalled.add(flag) }
         if (first) emit("\$feature_flag_called", mapOf("flag" to flag, "enabled" to res.enabled) + (res.variant?.let { mapOf("variant" to it) } ?: emptyMap()))
         return res

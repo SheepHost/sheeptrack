@@ -37,3 +37,18 @@ class SecurityTest {
         assertTrue(pointInRects(10, 19, r)); assertFalse(pointInRects(20, 15, r)); assertFalse(pointInRects(5, 5, emptyList()))
     }
 }
+
+class ServerFlagStoreTest {
+    private val res = mapOf("f" to FlagResult(true))
+
+    @Test fun acceptsOnlySameGenerationAndIdentity() {
+        val s = ServerFlagStore()
+        val g = s.generation()
+        assertFalse(s.offer(g, "anon_1", "user-1", res)) // identity changed while fetching
+        assertTrue(s.offer(g, "user-1", "user-1", res)); assertTrue(s.flags.containsKey("f"))
+        s.invalidate()
+        assertTrue(s.flags.isEmpty())
+        assertFalse(s.offer(g, "user-1", "user-1", res)) // fetch started before the invalidation
+        assertTrue(s.offer(s.generation(), "user-1", "user-1", res))
+    }
+}
