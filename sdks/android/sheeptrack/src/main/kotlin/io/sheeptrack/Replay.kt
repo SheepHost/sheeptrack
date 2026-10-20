@@ -47,7 +47,7 @@ internal class ReplayRecorder(private val c: Client) {
         }
     }
 
-    private fun active(a: Activity) = !userPaused && c.opt.replay.enabled && c.allowed("replay") && c.config?.let { it.replayEnabled && sampled(it) } == true &&
+    private fun active(a: Activity) = !userPaused && c.opt.replay.enabled && c.allowed("replay") && c.config?.let { it.replayEnabled && c.triggers.allows() && (c.triggers.any || sampled(it)) } == true &&
         a.window.decorView.getTag(R.id.sheeptrack_no_capture) != true
 
     // Sampling decision is sticky per process run, derived from the session id so a session is wholly in or out.

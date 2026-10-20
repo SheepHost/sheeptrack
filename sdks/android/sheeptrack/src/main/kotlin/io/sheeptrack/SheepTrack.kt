@@ -67,7 +67,7 @@ object SheepTrack {
         @JvmOverloads fun isEnabled(key: String, default: Boolean = false): Boolean = c()?.evaluate(key)?.enabled ?: default
         fun getVariant(key: String): String? = c()?.evaluate(key)?.variant
         fun getPayload(key: String): Any? = c()?.evaluate(key)?.payload
-        fun reload() { c()?.io?.execute { c()?.fetchFlags() } }
+        fun reload() { c()?.reloadFlags() }
     }
 
     class Replay internal constructor() {

@@ -122,3 +122,14 @@ internal fun parseFlag(o: JSONObject): FlagDefinition {
         o.optJSONObject("payloads"), o.optBoolean("server_only"),
     )
 }
+
+/** POST /i/v1/flags response -> results (server_only flags, SEC-16). */
+internal fun parseServerFlags(body: String): Map<String, FlagResult> = JSONObject(body).getJSONObject("flags").let { o ->
+    o.keys().asSequence().associateWith { k ->
+        o.getJSONObject(k).let { r -> FlagResult(r.optBoolean("enabled"), r.optString("variant").ifEmpty { null }, if (r.has("payload")) r.get("payload") else null, r.has("payload")) }
+    }
+}
+
+/** Local rules first, then the server answer for keys not downloaded (server_only); null = caller uses its default. */
+internal fun resolveFlag(key: String, local: Map<String, FlagDefinition>, server: Map<String, FlagResult>, distinctId: String, props: Map<String, Any?>): FlagResult? =
+    local[key]?.let { evaluateFlag(it, distinctId, props) } ?: server[key]

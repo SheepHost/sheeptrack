@@ -23,6 +23,7 @@ internal class Config(val json: JSONObject) {
     } ?: CATEGORIES.map { it to (it == "necessary") }
     val texts get() = consentJson?.optJSONObject("texts")
     val style get() = consentJson?.optJSONObject("style")
+    val triggers get() = ReplayTriggers.from(replayJson)
     val replayEnabled get() = replayJson?.optBoolean("enabled") == true
     val replaySampleRate get() = replayJson?.optDouble("sample_rate", 1.0) ?: 1.0
     val wifiOnly get() = replayJson?.optBoolean("wifi_only") == true
@@ -55,6 +56,9 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     private var seq = 0
     private val buffer = ArrayList<IngestEvent>()
     private var flagDefs: Map<String, FlagDefinition> = emptyMap()
+    private var serverFlags: Map<String, FlagResult> = emptyMap()
+    private val sticky = HashMap<String, FlagResult>() // FR-FLG-05: a flag keeps its value for the session until reload()
+    @Volatile var triggers = ReplayTriggers.from(null)
     private val flagCalled = HashSet<String>()
     private var failures = 0
     private var retryScheduled = false
@@ -69,6 +73,8 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
             Stored(j.getString("id"), j.optInt("version"), j.optLong("ts"), CATEGORIES.associateWith { j.getJSONObject("categories").optBoolean(it) })
         } }
         runCatching { flagDefs = parseDefs(File(dir, "flags.json").readText()) }
+        runCatching { serverFlags = parseServerFlags(File(dir, "flags-server.json").readText()) }
+        triggers = config?.triggers ?: triggers
         if (config != null && !persistent()) File(dir, "state.json").delete()
         else runCatching { File(dir, "state.json").readText().let(::JSONObject).let { j ->
             anon = j.getString("anon"); user = j.optString("user").ifEmpty { null }; sid = j.optString("sid").ifEmpty { null }
@@ -136,7 +142,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         val old = sid
         if (old != null) buffer += build("\$session_end", null, old, now)
         replay.flushChunk()
-        sid = uuid7(now); seq = 0; sessionRoll = Math.random(); flagCalled.clear(); lastActivity = now
+        sid = uuid7(now); seq = 0; sessionRoll = Math.random(); flagCalled.clear(); triggers.reset(); lastActivity = now
         saveState()
     }
 
@@ -145,7 +151,10 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         props = device.context() + (props ?: emptyMap()),
     )
 
+    private fun trigger(fired: Boolean) { if (fired) main.post { replay.refresh() } }
+
     fun emit(event: String, props: Map<String, Any?>? = null) {
+        trigger(if (event == "\$error") triggers.error() else triggers.event(event))
         val flushNow: Boolean
         synchronized(lock) {
             val now = System.currentTimeMillis()
@@ -159,7 +168,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         if (flushNow) flush()
     }
 
-    fun screen(name: String) { emit("\$screen", mapOf("name" to name)); replay.onScreen(name) }
+    fun screen(name: String) { trigger(triggers.screen(name)); emit("\$screen", mapOf("name" to name)); replay.onScreen(name) }
 
     fun identify(userId: String, userTraits: Map<String, Any?>) {
         if (!allowed("personalization") || config == null) return
@@ -172,11 +181,12 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
             saveState()
         }
         flush()
+        io.execute { fetchFlags() } // new distinct_id; already evaluated flags stay sticky
     }
 
     fun reset() {
         flushNow0()
-        synchronized(lock) { anon = "anon_" + uuid7(); user = null; traits = emptyMap(); sid = null; flagCalled.clear(); saveState() }
+        synchronized(lock) { anon = "anon_" + uuid7(); user = null; traits = emptyMap(); sid = null; flagCalled.clear(); sticky.clear(); saveState() }
     }
 
     private fun flushNow0() = io.execute { flushNow() }
@@ -234,7 +244,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         if (r.code !in 200..299) return
         val c = runCatching { Config(JSONObject(r.body)) }.getOrNull() ?: return
         dir.mkdirs(); File(dir, "config.json").writeText(r.body)
-        config = c
+        config = c; triggers = c.triggers
         if (!persistent()) File(dir, "state.json").delete()
         main.post { replay.refresh() }
     }
@@ -283,12 +293,24 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         val defs = runCatching { parseDefs(r.body) }.getOrNull() ?: return
         flagDefs = defs
         dir.mkdirs(); File(dir, "flags.json").writeText(r.body)
+        fetchServerFlags()
     }
 
-    fun evaluate(flag: String): FlagResult? {
-        val def = flagDefs[flag] ?: return null
+    private fun fetchServerFlags() {
         val (id, props) = synchronized(lock) { (user ?: anon) to device.flagProps(traits) }
-        val res = evaluateFlag(def, id, props)
+        val body = JSONObject().put("api_key", key).put("distinct_id", id).put("environment", env).put("properties", JSONObject(props)).toString()
+        val r = transport.post("/i/v1/flags", body.toByteArray())
+        if (r.code !in 200..299) return
+        serverFlags = runCatching { parseServerFlags(r.body) }.getOrNull() ?: return
+        File(dir, "flags-server.json").writeText(r.body)
+    }
+
+    fun reloadFlags() { synchronized(lock) { sticky.clear() }; io.execute { fetchFlags() } }
+
+    fun evaluate(flag: String): FlagResult? {
+        val (id, props) = synchronized(lock) { (user ?: anon) to device.flagProps(traits) }
+        val res = synchronized(lock) { sticky[flag] }
+            ?: resolveFlag(flag, flagDefs, serverFlags, id, props)?.also { synchronized(lock) { sticky[flag] = it } } ?: return null
         val first = synchronized(lock) { flagCalled.add(flag) }
         if (first) emit("\$feature_flag_called", mapOf("flag" to flag, "enabled" to res.enabled) + (res.variant?.let { mapOf("variant" to it) } ?: emptyMap()))
         return res
