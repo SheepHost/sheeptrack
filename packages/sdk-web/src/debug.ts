@@ -19,7 +19,9 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
       // Absolute URLs: full cleanUrl (userinfo, hash, decoded param names), keeping the :line:col suffix.
       const abs = (t: string) => t.replace(/https?:\/\/[^\s)'"]+/gi, (m) => { const [, u, pos = ''] = m.match(/^(.*?)(:\d+:\d+)?$/)!; return cleanUrl(u, o.drop()) + pos; });
       // Relative URLs and leftovers: redact any sensitive name=value pair.
-      const urls = (t: string) => { t = abs(t); return names ? t.replace(new RegExp(`([?&;#])(${names})=[^&\\s)'"#]*`, 'gi'), '$1$2=[redacted]') : t; };
+      const redact = (t: string) => (names ? t.replace(new RegExp(`([?&;#]|%3[bf]|%26|%23)(${names})(=|%3d)(?:(?!:\\d+:\\d+(?!\\d))[^&\\s)'"#%])*`, 'gi'), '$1$2$3[redacted]') : t);
+      // Redact before and after cleanUrl (re-serialization re-encodes); also matches %-encoded separators.
+      const urls = (t: string) => redact(abs(redact(t)));
       capture('$error', { message: trunc(urls(message), 500), stack: trunc(urls(stack), 4000), type, fingerprint, release: o.release, filename: filename && cleanUrl(filename, o.drop()) });
     };
     addEventListener('error', (e) => err(e.error?.name || 'Error', e.message, e.error?.stack, e.filename));
