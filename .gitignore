@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+*.log
+.angular/
+coverage/
+build/
+.gradle/
+local.properties
+*.iml
+.idea/
