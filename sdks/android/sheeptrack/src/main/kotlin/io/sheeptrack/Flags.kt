@@ -1,0 +1,124 @@
+package io.sheeptrack
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+// Exact port of packages/protocol/src/flags.ts. Must reproduce test-vectors/flags.json.
+
+internal class Condition(val property: String, val operator: String, val value: Any?)
+internal class ConditionGroup(val conditions: List<Condition>, val rolloutPercent: Double?, val variant: String?)
+internal class FlagDefinition(
+    val key: String, val active: Boolean, val rolloutPercent: Double, val groups: List<ConditionGroup>,
+    val variants: List<Pair<String, Double>>?, val payloads: JSONObject?, val serverOnly: Boolean,
+)
+internal data class FlagResult(val enabled: Boolean, val variant: String? = null, val payload: Any? = null, val hasPayload: Boolean = false)
+
+/** MurmurHash3 x86 32-bit over UTF-8 bytes, unsigned result. */
+internal fun murmur3(input: String, seed: Int = 0): Long {
+    val bytes = input.toByteArray(Charsets.UTF_8)
+    var h = seed
+    val c1 = 0xcc9e2d51.toInt(); val c2 = 0x1b873593
+    val n = bytes.size and 3.inv()
+    fun mix(k0: Int): Int { var k = k0 * c1; k = Integer.rotateLeft(k, 15); return k * c2 }
+    var i = 0
+    while (i < n) {
+        val k = (bytes[i].toInt() and 0xff) or ((bytes[i + 1].toInt() and 0xff) shl 8) or ((bytes[i + 2].toInt() and 0xff) shl 16) or ((bytes[i + 3].toInt() and 0xff) shl 24)
+        h = h xor mix(k); h = Integer.rotateLeft(h, 13); h = h * 5 + 0xe6546b64.toInt()
+        i += 4
+    }
+    var k = 0
+    val rem = bytes.size and 3
+    if (rem == 3) k = k xor ((bytes[n + 2].toInt() and 0xff) shl 16)
+    if (rem >= 2) k = k xor ((bytes[n + 1].toInt() and 0xff) shl 8)
+    if (rem >= 1) { k = k xor (bytes[n].toInt() and 0xff); h = h xor mix(k) }
+    h = h xor bytes.size
+    h = h xor (h ushr 16); h *= 0x85ebca6b.toInt(); h = h xor (h ushr 13); h *= 0xc2b2ae35.toInt(); h = h xor (h ushr 16)
+    return h.toLong() and 0xffffffffL
+}
+
+internal fun bucket(flagKey: String, distinctId: String, salt: String = ""): Double = murmur3("$flagKey.$distinctId$salt") / 4294967296.0
+
+// JS String(x): whole doubles print without ".0".
+private fun jsString(v: Any?): String = when {
+    v == null -> "undefined"
+    v is Double && v == Math.floor(v) && !v.isInfinite() && Math.abs(v) < 1e15 -> v.toLong().toString()
+    v is Float && v == Math.floor(v.toDouble()).toFloat() -> v.toLong().toString()
+    v is JSONObject -> "[object Object]"
+    v is JSONArray -> (0 until v.length()).joinToString(",") { jsString(v.get(it)) }
+    else -> v.toString()
+}
+
+private fun jsParseInt(s: String): Int = Regex("^\\s*[+-]?\\d+").find(s)?.value?.trim()?.toIntOrNull() ?: 0
+
+private fun semverCmp(a: String, b: String): Int {
+    val sep = Regex("[.+-]")
+    val pa = a.split(sep).map(::jsParseInt)
+    val pb = b.split(sep).map(::jsParseInt)
+    for (i in 0 until 3) { val x = pa.getOrElse(i) { 0 }; val y = pb.getOrElse(i) { 0 }; if (x != y) return x - y }
+    return 0
+}
+
+private fun num(v: Any?): Double? = when (v) { is Number -> v.toDouble(); is Boolean -> if (v) 1.0 else 0.0; else -> jsString(v).trim().toDoubleOrNull() }
+
+internal fun matchCondition(c: Condition, props: Map<String, Any?>): Boolean {
+    val v = props[c.property]
+    val isNull = v == null || v === JSONObject.NULL
+    if (c.operator == "is_set") return !isNull
+    if (c.operator == "is_not_set") return isNull
+    if (isNull) return false
+    val s = jsString(v)
+    val cv = c.value
+    val list = if (cv is JSONArray) (0 until cv.length()).map { jsString(cv.get(it)) } else listOf(jsString(cv))
+    val cs = jsString(cv)
+    fun cmp(f: (Double, Double) -> Boolean): Boolean { val a = num(v); val b = num(cv); return a != null && b != null && f(a, b) }
+    return when (c.operator) {
+        "eq" -> s == cs
+        "neq" -> s != cs
+        "in" -> s in list
+        "nin" -> s !in list
+        "contains" -> s.lowercase().contains(cs.lowercase())
+        "ncontains" -> !s.lowercase().contains(cs.lowercase())
+        "regex" -> s.length <= 1024 && runCatching { Regex(cs).containsMatchIn(s) }.getOrDefault(false)
+        "gt" -> cmp { a, b -> a > b }
+        "gte" -> cmp { a, b -> a >= b }
+        "lt" -> cmp { a, b -> a < b }
+        "lte" -> cmp { a, b -> a <= b }
+        "semver_gte" -> semverCmp(s, cs) >= 0
+        "semver_lt" -> semverCmp(s, cs) < 0
+        else -> false
+    }
+}
+
+private fun withPayload(r: FlagResult, p: JSONObject?, key: String): FlagResult =
+    if (p != null && p.has(key)) r.copy(payload = p.get(key), hasPayload = true) else r
+
+internal fun evaluateFlag(flag: FlagDefinition, distinctId: String, props: Map<String, Any?> = emptyMap()): FlagResult {
+    if (!flag.active) return FlagResult(false)
+    val groups = flag.groups.ifEmpty { listOf(ConditionGroup(emptyList(), null, null)) }
+    val group = groups.firstOrNull { g -> g.conditions.all { matchCondition(it, props) } } ?: return FlagResult(false)
+    val rollout = group.rolloutPercent ?: flag.rolloutPercent
+    if (bucket(flag.key, distinctId) * 100 >= rollout) return FlagResult(false)
+    val variants = flag.variants
+    if (variants.isNullOrEmpty()) return withPayload(FlagResult(true), flag.payloads, "true")
+    val variant = group.variant ?: run {
+        val b = bucket(flag.key, distinctId, ".variant") * 100
+        var acc = 0.0
+        variants.firstOrNull { (_, w) -> acc += w; b < acc }?.first ?: variants.last().first
+    }
+    return withPayload(FlagResult(true, variant), flag.payloads, variant)
+}
+
+internal fun parseFlag(o: JSONObject): FlagDefinition {
+    fun cond(c: JSONObject) = Condition(c.getString("property"), c.getString("operator"), if (c.has("value")) c.get("value") else null)
+    val gs = o.optJSONArray("groups") ?: JSONArray()
+    val vs = o.optJSONArray("variants")
+    return FlagDefinition(
+        o.getString("key"), o.optBoolean("active"), o.optDouble("rollout_percent", 0.0),
+        (0 until gs.length()).map { i ->
+            val g = gs.getJSONObject(i); val cs = g.optJSONArray("conditions") ?: JSONArray()
+            ConditionGroup((0 until cs.length()).map { cond(cs.getJSONObject(it)) }, if (g.has("rollout_percent")) g.getDouble("rollout_percent") else null, if (g.has("variant")) g.getString("variant") else null)
+        },
+        vs?.let { v -> (0 until v.length()).map { v.getJSONObject(it).let { x -> x.getString("key") to x.getDouble("weight") } } },
+        o.optJSONObject("payloads"), o.optBoolean("server_only"),
+    )
+}

@@ -1,0 +1,35 @@
+package io.sheeptrack
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class FlagsTest {
+    private val vectors: JSONObject = generateSequence(File("").absoluteFile) { it.parentFile }
+        .map { File(it, "packages/protocol/test-vectors/flags.json") }.first { it.exists() }
+        .readText().let(::JSONObject)
+
+    @Test fun murmur3MatchesReference() {
+        val a = vectors.getJSONArray("murmur3")
+        for (i in 0 until a.length()) a.getJSONObject(i).let { assertEquals(it.getString("input"), it.getLong("hash"), murmur3(it.getString("input"))) }
+    }
+
+    @Test fun evaluateFlagMatchesAllVectors() {
+        val flags = vectors.getJSONArray("flags").let { a -> (0 until a.length()).map { parseFlag(a.getJSONObject(it)) }.associateBy { it.key } }
+        val propsets = vectors.getJSONArray("propsets").let { a -> (0 until a.length()).map { a.getJSONObject(it).toMap() } }
+        val cases = vectors.getJSONArray("cases")
+        assertTrue(cases.length() > 1000)
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            val got = evaluateFlag(flags.getValue(c.getString("flag")), c.getString("distinct_id"), propsets[c.getInt("props")])
+            val exp = c.getJSONObject("result")
+            val msg = "case $i ${c.getString("flag")} ${c.getString("distinct_id")} props=${c.getInt("props")}"
+            assertEquals(msg, exp.getBoolean("enabled"), got.enabled)
+            assertEquals(msg, exp.optString("variant", "").ifEmpty { null }, got.variant)
+            assertEquals(msg, exp.has("payload"), got.hasPayload)
+            if (got.hasPayload) assertEquals(msg, exp.get("payload").toString(), got.payload.toString())
+        }
+    }
+}

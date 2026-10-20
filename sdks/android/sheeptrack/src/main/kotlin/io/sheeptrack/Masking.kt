@@ -1,0 +1,43 @@
+package io.sheeptrack
+
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+
+/** Rectangle in pixels (android.graphics.Rect is a stub on the JVM, so the maths stays pure and testable). */
+internal data class IntRect(val left: Int, val top: Int, val right: Int, val bottom: Int)
+
+/**
+ * Window-space rectangles -> bitmap-space rectangles: clipped to the window, scaled (rounded outwards so a
+ * sensitive pixel is never left uncovered), empty ones dropped.
+ */
+internal fun maskRectsForBitmap(rects: List<IntRect>, winW: Int, winH: Int, scale: Float): List<IntRect> =
+    rects.mapNotNull { r ->
+        val l = max(r.left, 0); val t = max(r.top, 0); val rr = min(r.right, winW); val b = min(r.bottom, winH)
+        if (rr <= l || b <= t) null
+        else IntRect(floor(l * scale).toInt(), floor(t * scale).toInt(), ceil(rr * scale).toInt(), ceil(b * scale).toInt())
+    }
+
+/** Accumulates frames and timeline events; a chunk closes after 5 s or ~1 MB of base64 (FR-RPK-03). */
+internal class ChunkBuilder(private val maxMs: Long = 5_000, private val maxBytes: Int = 1_000_000) {
+    val frames = ArrayList<Frame>()
+    val events = ArrayList<TimelineEvent>()
+    private var bytes = 0
+    private var firstTs = 0L
+    private var lastTs = 0L
+
+    val isEmpty get() = frames.isEmpty() && events.isEmpty()
+
+    private fun touch(ts: Long) { if (isEmpty) firstTs = ts; lastTs = ts }
+    fun addFrame(f: Frame) { touch(f.ts); frames += f; bytes += f.data.length }
+    fun addEvent(e: TimelineEvent) { touch(e.ts); events += e }
+    fun full(now: Long) = !isEmpty && (now - firstTs >= maxMs || bytes >= maxBytes)
+
+    /** Returns [first_ts, last_ts] and the content, then resets. */
+    fun take(): Triple<Pair<Long, Long>, List<Frame>, List<TimelineEvent>> {
+        val r = Triple(firstTs to lastTs, frames.toList(), events.toList())
+        frames.clear(); events.clear(); bytes = 0
+        return r
+    }
+}

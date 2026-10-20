@@ -1,0 +1,4 @@
+<resources>
+    <item name="sheeptrack_mask" type="id" />
+    <item name="sheeptrack_no_capture" type="id" />
+</resources>

@@ -1,0 +1,324 @@
+package io.sheeptrack
+
+import android.app.Activity
+import android.app.Application
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+
+/** Remote project config (GET /i/v1/config). Thin wrapper: absent fields get strict defaults. */
+internal class Config(val json: JSONObject) {
+    private val consentJson: JSONObject? = json.optJSONObject("consent")
+    private val replayJson = json.optJSONObject("replay")
+    val consentEnabled get() = consentJson?.optBoolean("enabled", true) == true
+    val version get() = consentJson?.optInt("version", 1) ?: 1
+    val exemptAnalytics get() = consentJson?.optBoolean("exempt_analytics") == true
+    val validityDays get() = consentJson?.optInt("validity_days", 180) ?: 180
+    val categories: List<Pair<String, Boolean>> get() = consentJson?.optJSONArray("categories")?.let { a ->
+        (0 until a.length()).map { a.getJSONObject(it).let { c -> c.getString("key") to c.optBoolean("required") } }
+    } ?: CATEGORIES.map { it to (it == "necessary") }
+    val texts get() = consentJson?.optJSONObject("texts")
+    val style get() = consentJson?.optJSONObject("style")
+    val replayEnabled get() = replayJson?.optBoolean("enabled") == true
+    val replaySampleRate get() = replayJson?.optDouble("sample_rate", 1.0) ?: 1.0
+    val wifiOnly get() = replayJson?.optBoolean("wifi_only") == true
+    val sampleEvents get() = json.optJSONObject("sampling")?.optDouble("events", 1.0) ?: 1.0
+    val sampleSessions get() = json.optJSONObject("sampling")?.optDouble("sessions", 1.0) ?: 1.0
+}
+
+private class Stored(val id: String, val version: Int, val ts: Long, val categories: Map<String, Boolean>)
+
+internal class Client(val app: Application, val key: String, val opt: Options) {
+    val io = Executors.newSingleThreadExecutor { Thread(it, "sheeptrack-io").apply { isDaemon = true } }
+    val main = Handler(Looper.getMainLooper())
+    val device = Device(app)
+    val dir = File(app.filesDir, "sheeptrack")
+    val queue = OfflineQueue(File(dir, "queue"), opt.maxQueueBytes)
+    val transport = Transport(opt.host, app.packageName, key)
+    val maskRects = ConcurrentHashMap<Any, IntRect>() // Compose masks, in window coordinates
+    val replay = ReplayRecorder(this)
+    val env = opt.environment ?: if (device.debuggable) "dev" else "prod"
+
+    private val lock = Any()
+    @Volatile var config: Config? = null
+    private var stored: Stored? = null
+    private var anon = "anon_" + uuid7()
+    private var user: String? = null
+    private var traits: Map<String, Any?> = emptyMap()
+    @Volatile private var sid: String? = null
+    private var lastActivity = 0L
+    private var sessionRoll = Math.random()
+    private var seq = 0
+    private val buffer = ArrayList<IngestEvent>()
+    private var flagDefs: Map<String, FlagDefinition> = emptyMap()
+    private val flagCalled = HashSet<String>()
+    private var failures = 0
+    private var retryScheduled = false
+    private var started = 0
+
+    val sessionId get() = sid
+    val distinctId get() = synchronized(lock) { user ?: anon }
+
+    init {
+        runCatching { config = Config(JSONObject(File(dir, "config.json").readText())) }
+        runCatching { stored = File(dir, "consent.json").readText().let(::JSONObject).let { j ->
+            Stored(j.getString("id"), j.optInt("version"), j.optLong("ts"), CATEGORIES.associateWith { j.getJSONObject("categories").optBoolean(it) })
+        } }
+        runCatching { flagDefs = parseDefs(File(dir, "flags.json").readText()) }
+        if (config != null && !persistent()) File(dir, "state.json").delete()
+        else runCatching { File(dir, "state.json").readText().let(::JSONObject).let { j ->
+            anon = j.getString("anon"); user = j.optString("user").ifEmpty { null }; sid = j.optString("sid").ifEmpty { null }
+            lastActivity = j.optLong("last"); seq = j.optInt("seq"); traits = j.optJSONObject("traits")?.toMap() ?: emptyMap()
+        } }
+        app.registerActivityLifecycleCallbacks(Lifecycle())
+        device.onNetworkAvailable { flush() }
+        installCrashHandler()
+        io.execute { loadCrashes(); fetchConfig(); fetchFlags(); flushNow() }
+    }
+
+    // ---- consent -------------------------------------------------------------------------------------------------
+
+    fun consentRequired() = config?.consentEnabled ?: true // unknown config = strict
+
+    private fun validChoice(): Stored? {
+        val c = config ?: return null
+        val s = stored ?: return null
+        return if (s.version == c.version && System.currentTimeMillis() - s.ts < c.validityDays * 86_400_000L) s else null
+    }
+
+    fun allowed(cat: String): Boolean {
+        val c = config ?: return cat == "necessary"
+        if (cat == "necessary" || !c.consentEnabled) return true
+        val s = validChoice() ?: return cat == "analytics" && c.exemptAnalytics // FR-CMP-04: anonymous, in-memory only
+        return s.categories[cat] == true
+    }
+
+    /** Identifiers/events may be written to disk only with a valid analytics choice (or when no consent is required). */
+    fun persistent() = config?.let { !it.consentEnabled || validChoice()?.categories?.get("analytics") == true } == true
+
+    fun consentState() = ConsentState(stored?.id, stored?.version, CATEGORIES.associateWith { allowed(it) })
+    fun consentCategories() = CATEGORIES.associateWith { allowed(it) }
+    fun hasValidChoice() = validChoice() != null || config?.consentEnabled == false
+
+    fun applyChoice(choices: Map<String, Boolean>, source: String) {
+        val c = config
+        val before = consentCategories()
+        val cats = CATEGORIES.associateWith { it == "necessary" || choices[it] == true }
+        val s = Stored(stored?.id ?: uuid7(), c?.version ?: 0, System.currentTimeMillis(), cats)
+        stored = s
+        val withdrawn = cats.any { (k, v) -> !v && before[k] == true }
+        io.execute {
+            dir.mkdirs()
+            File(dir, "consent.json").writeText(JSONObject().put("id", s.id).put("version", s.version).put("ts", s.ts).put("categories", JSONObject(s.categories)).toString())
+            if (withdrawn) { // FR-CMP-07: withdrawal deletes persistent ids and empties the queues
+                if (!cats.getValue("analytics")) queue.purge { "/replay/" !in it }
+                if (!cats.getValue("replay")) queue.purge { "/replay/" in it }
+            }
+            queue.add("/i/v1/consent", gzip(ConsentRecord(key, s.id, s.version, cats, if (withdrawn) "withdraw" else source).toJson().toString().toByteArray()))
+            flushNow()
+        }
+        synchronized(lock) {
+            if (!cats.getValue("analytics")) { buffer.clear(); File(dir, "state.json").delete(); File(dir, "crash").deleteRecursively(); anon = "anon_" + uuid7(); sid = null }
+            if (!cats.getValue("personalization")) { user = null; traits = emptyMap() }
+        }
+        if (!cats.getValue("replay")) replay.discard()
+        replay.refresh()
+    }
+
+    // ---- events --------------------------------------------------------------------------------------------------
+
+    private fun rotateSession(now: Long) {
+        if (sid != null && now - lastActivity <= opt.sessionTimeoutMs) { lastActivity = now; return }
+        val old = sid
+        if (old != null) buffer += build("\$session_end", null, old, now)
+        replay.flushChunk()
+        sid = uuid7(now); seq = 0; sessionRoll = Math.random(); flagCalled.clear(); lastActivity = now
+        saveState()
+    }
+
+    private fun build(event: String, props: Map<String, Any?>?, session: String?, now: Long) = IngestEvent(
+        uuid7(now), event, isoTs(now), user ?: anon, identified = user != null, sessionId = session, environment = env,
+        props = device.context() + (props ?: emptyMap()),
+    )
+
+    fun emit(event: String, props: Map<String, Any?>? = null) {
+        val flushNow: Boolean
+        synchronized(lock) {
+            val now = System.currentTimeMillis()
+            rotateSession(now)
+            val cfg = config
+            if (cfg != null && (!allowed("analytics") || sessionRoll >= cfg.sampleSessions || Math.random() >= cfg.sampleEvents)) return
+            buffer += build(event, props, sid, now)
+            if (buffer.size > 500) buffer.removeAt(0) // pending-config / offline-exempt buffer stays bounded
+            flushNow = buffer.size >= opt.flushAt && cfg != null
+        }
+        if (flushNow) flush()
+    }
+
+    fun screen(name: String) { emit("\$screen", mapOf("name" to name)); replay.onScreen(name) }
+
+    fun identify(userId: String, userTraits: Map<String, Any?>) {
+        if (!allowed("personalization") || config == null) return
+        synchronized(lock) {
+            val previous = anon
+            user = userId; traits = userTraits
+            val now = System.currentTimeMillis()
+            rotateSession(now)
+            buffer += build("\$identify", null, sid, now).copy(anonymousId = previous, traits = userTraits)
+            saveState()
+        }
+        flush()
+    }
+
+    fun reset() {
+        flushNow0()
+        synchronized(lock) { anon = "anon_" + uuid7(); user = null; traits = emptyMap(); sid = null; flagCalled.clear(); saveState() }
+    }
+
+    private fun flushNow0() = io.execute { flushNow() }
+    fun flush() = flushNow0()
+
+    private fun saveState() {
+        if (!persistent()) return
+        val j = JSONObject().put("anon", anon).put("sid", sid ?: "").put("last", lastActivity).put("seq", seq).put("user", user ?: "").put("traits", JSONObject(traits))
+        io.execute { dir.mkdirs(); File(dir, "state.json").writeText(j.toString()) }
+    }
+
+    fun nextSeq(): Int = synchronized(lock) { seq++.also { saveState() } }
+
+    // ---- sending -------------------------------------------------------------------------------------------------
+
+    private fun flushNow() {
+        replay.flushChunk(sync = true)
+        val cfg = config
+        if (cfg == null) { fetchConfig(); if (config == null) return }
+        val events = synchronized(lock) { ArrayList(buffer).also { buffer.clear() } }
+        val toSend = events.filter { allowed("analytics") }
+        if (toSend.isNotEmpty()) {
+            val body = gzip(EventBatch(key, isoTs(), consentState(), toSend).toJson().toString().toByteArray())
+            if (persistent()) queue.add(EVENTS, body)
+            else if (!sendOnce(EVENTS, body)) synchronized(lock) { buffer.addAll(0, toSend) }
+        }
+        drain()
+    }
+
+    private fun sendOnce(path: String, body: ByteArray) = device.online() && transport.post(path, body).code in 200..299
+
+    private fun drain() {
+        if (!device.online()) return
+        for (f in queue.files()) {
+            val item = queue.read(f) ?: continue
+            if ("/replay/" in item.path && (opt.replay.wifiOnly || config?.wifiOnly == true) && !device.unmetered()) continue
+            val r = transport.post(item.path, item.body)
+            when {
+                r.code in 200..299 -> f.delete()
+                r.code == 0 || r.code == 429 || r.code >= 500 -> { // retryable: keep the file and back off
+                    val delay = backoffMs(failures++, r.retryAfterSec)
+                    synchronized(lock) { if (retryScheduled) return; retryScheduled = true }
+                    main.postDelayed({ retryScheduled = false; flush() }, delay)
+                    return
+                }
+                else -> f.delete() // other 4xx: never retried (e.g. 403 replay without consent)
+            }
+        }
+        failures = 0
+    }
+
+    private fun fetchConfig() {
+        if (!device.online()) return
+        val r = transport.get("/i/v1/config")
+        if (r.code !in 200..299) return
+        val c = runCatching { Config(JSONObject(r.body)) }.getOrNull() ?: return
+        dir.mkdirs(); File(dir, "config.json").writeText(r.body)
+        config = c
+        if (!persistent()) File(dir, "state.json").delete()
+        main.post { replay.refresh() }
+    }
+
+    // ---- crashes (FR-RPK-09) -------------------------------------------------------------------------------------
+
+    private fun installCrashHandler() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching { if (persistent() && opt.captureCrashes) {
+                val ev = synchronized(lock) { build("\$error", errorProps(e), sid, System.currentTimeMillis()) }
+                File(dir, "crash").apply { mkdirs() }.let { File(it, "${ev.id}.json").writeText(ev.toJson().toString()) }
+            } }
+            previous?.uncaughtException(t, e)
+        }
+    }
+
+    fun errorProps(e: Throwable): Map<String, Any?> {
+        val stack = e.stackTraceToString().take(8192)
+        return mapOf("message" to (e.message ?: e.javaClass.name), "stack" to stack, "type" to e.javaClass.name,
+            "fingerprint" to murmur3(e.javaClass.name + (e.stackTrace.firstOrNull() ?: "")).toString(16), "release" to "${device.appVersion}(${device.appBuild})")
+    }
+
+    // Persisted crash events go out on the next launch, if analytics is (still) allowed.
+    private fun loadCrashes() {
+        val files = File(dir, "crash").listFiles() ?: return
+        for (f in files) {
+            val ok = allowed("analytics") && config != null
+            if (ok) runCatching { f.readText().let(::JSONObject).let { j ->
+                synchronized(lock) { buffer += IngestEvent(j.getString("id"), "\$error", j.getString("ts"), j.getString("distinct_id"), j.optBoolean("identified"),
+                    sessionId = j.optString("session_id").ifEmpty { null }, environment = env, props = j.getJSONObject("props").toMap()) }
+            } }
+            f.delete()
+        }
+    }
+
+    // ---- flags ---------------------------------------------------------------------------------------------------
+
+    private fun parseDefs(body: String): Map<String, FlagDefinition> =
+        JSONObject(body).getJSONArray("flags").let { a -> (0 until a.length()).map { parseFlag(a.getJSONObject(it)) }.filter { !it.serverOnly }.associateBy { it.key } }
+
+    fun fetchFlags() {
+        if (!device.online()) return
+        val r = transport.get("/i/v1/flags/definitions?env=$env")
+        if (r.code !in 200..299) return
+        val defs = runCatching { parseDefs(r.body) }.getOrNull() ?: return
+        flagDefs = defs
+        dir.mkdirs(); File(dir, "flags.json").writeText(r.body)
+    }
+
+    fun evaluate(flag: String): FlagResult? {
+        val def = flagDefs[flag] ?: return null
+        val (id, props) = synchronized(lock) { (user ?: anon) to device.flagProps(traits) }
+        val res = evaluateFlag(def, id, props)
+        val first = synchronized(lock) { flagCalled.add(flag) }
+        if (first) emit("\$feature_flag_called", mapOf("flag" to flag, "enabled" to res.enabled) + (res.variant?.let { mapOf("variant" to it) } ?: emptyMap()))
+        return res
+    }
+
+    // ---- lifecycle -----------------------------------------------------------------------------------------------
+
+    private inner class Lifecycle : Application.ActivityLifecycleCallbacks {
+        private val tick = object : Runnable { override fun run() { flush(); main.postDelayed(this, opt.flushIntervalMs) } }
+
+        override fun onActivityStarted(a: Activity) {
+            if (started++ == 0) main.postDelayed(tick, opt.flushIntervalMs)
+        }
+
+        override fun onActivityStopped(a: Activity) {
+            if (--started == 0 && !a.isChangingConfigurations) { main.removeCallbacks(tick); flush() } // background: seal + send
+        }
+
+        override fun onActivityResumed(a: Activity) {
+            if (opt.autoScreens) screen(a.javaClass.simpleName)
+            replay.onResume(a)
+        }
+
+        override fun onActivityPaused(a: Activity) = replay.onPause(a)
+        override fun onActivityCreated(a: Activity, b: Bundle?) {}
+        override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+        override fun onActivityDestroyed(a: Activity) {}
+    }
+
+    companion object { const val EVENTS = "/i/v1/events" }
+}
+
+internal fun JSONObject.toMap(): Map<String, Any?> = keys().asSequence().associateWith { get(it).takeIf { v -> v !== JSONObject.NULL } }
