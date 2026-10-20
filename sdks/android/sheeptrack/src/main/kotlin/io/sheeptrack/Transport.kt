@@ -29,3 +29,7 @@ internal class Transport(private val host: String, private val appId: String, pr
         } finally { c.disconnect() }
     } catch (e: Exception) { HttpResult(0, "", 0) }
 }
+
+/** Cleartext hosts are only for debuggable builds (analytics must not travel unencrypted in production). */
+internal fun hostAllowed(host: String, debuggable: Boolean) =
+    host.startsWith("https://", ignoreCase = true) || (debuggable && host.startsWith("http://", ignoreCase = true))

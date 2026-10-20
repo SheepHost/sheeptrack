@@ -14,7 +14,7 @@ import java.util.concurrent.Executors
 internal class Config(val json: JSONObject) {
     private val consentJson: JSONObject? = json.optJSONObject("consent")
     private val replayJson = json.optJSONObject("replay")
-    val consentEnabled get() = consentJson?.optBoolean("enabled", true) == true
+    val consentEnabled get() = consentJson?.optBoolean("enabled", true) ?: true // absent consent object = fail closed
     val version get() = consentJson?.optInt("version", 1) ?: 1
     val exemptAnalytics get() = consentJson?.optBoolean("exempt_analytics") == true
     val validityDays get() = consentJson?.optInt("validity_days", 180) ?: 180
@@ -23,6 +23,8 @@ internal class Config(val json: JSONObject) {
     } ?: CATEGORIES.map { it to (it == "necessary") }
     val texts get() = consentJson?.optJSONObject("texts")
     val style get() = consentJson?.optJSONObject("style")
+    /** Minimal schema check before a config is trusted or cached. */
+    val valid get() = json.has("project_id") && json.optJSONObject("replay") != null && json.has("consent")
     val triggers get() = ReplayTriggers.from(replayJson)
     val replayEnabled get() = replayJson?.optBoolean("enabled") == true
     val replaySampleRate get() = replayJson?.optDouble("sample_rate", 1.0) ?: 1.0
@@ -56,7 +58,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     private var seq = 0
     private val buffer = ArrayList<IngestEvent>()
     private var flagDefs: Map<String, FlagDefinition> = emptyMap()
-    private var serverFlags: Map<String, FlagResult> = emptyMap()
+    @Volatile private var serverFlags: Map<String, FlagResult> = emptyMap()
     private val sticky = HashMap<String, FlagResult>() // FR-FLG-05: a flag keeps its value for the session until reload()
     @Volatile var triggers = ReplayTriggers.from(null)
     private val flagCalled = HashSet<String>()
@@ -68,17 +70,21 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     val distinctId get() = synchronized(lock) { user ?: anon }
 
     init {
-        runCatching { config = Config(JSONObject(File(dir, "config.json").readText())) }
+        runCatching { config = Config(JSONObject(File(dir, "config.json").readText())).takeIf { it.valid } }
         runCatching { stored = File(dir, "consent.json").readText().let(::JSONObject).let { j ->
             Stored(j.getString("id"), j.optInt("version"), j.optLong("ts"), CATEGORIES.associateWith { j.getJSONObject("categories").optBoolean(it) })
         } }
         runCatching { flagDefs = parseDefs(File(dir, "flags.json").readText()) }
-        runCatching { serverFlags = parseServerFlags(File(dir, "flags-server.json").readText()) }
         triggers = config?.triggers ?: triggers
         if (config != null && !persistent()) File(dir, "state.json").delete()
         else runCatching { File(dir, "state.json").readText().let(::JSONObject).let { j ->
-            anon = j.getString("anon"); user = j.optString("user").ifEmpty { null }; sid = j.optString("sid").ifEmpty { null }
-            lastActivity = j.optLong("last"); seq = j.optInt("seq"); traits = j.optJSONObject("traits")?.toMap() ?: emptyMap()
+            anon = j.getString("anon"); sid = j.optString("sid").ifEmpty { null }
+            lastActivity = j.optLong("last"); seq = j.optInt("seq")
+            if (allowed("personalization")) { user = j.optString("user").ifEmpty { null }; traits = j.optJSONObject("traits")?.toMap() ?: emptyMap() } else user = null
+        } }
+        // server flags are only reused for the identity they were computed for
+        if (persistent()) runCatching { File(dir, "flags-server.json").readText().let(::JSONObject).let { j ->
+            if (j.getString("id") == (user ?: anon)) serverFlags = parseServerFlags(j.getJSONObject("r").toString())
         } }
         app.registerActivityLifecycleCallbacks(Lifecycle())
         device.onNetworkAvailable { flush() }
@@ -129,8 +135,9 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         }
         synchronized(lock) {
             if (!cats.getValue("analytics")) { buffer.clear(); File(dir, "state.json").delete(); File(dir, "crash").deleteRecursively(); anon = "anon_" + uuid7(); sid = null }
-            if (!cats.getValue("personalization")) { user = null; traits = emptyMap() }
+            if (!cats.getValue("personalization")) { user = null; traits = emptyMap(); saveState() }
         }
+        if (withdrawn) refreshServerFlags()
         if (!cats.getValue("replay")) replay.discard()
         replay.refresh()
     }
@@ -168,7 +175,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         if (flushNow) flush()
     }
 
-    fun screen(name: String) { trigger(triggers.screen(name)); emit("\$screen", mapOf("name" to name)); replay.onScreen(name) }
+    fun screen(name: String) { io.execute { trigger(triggers.screen(name)) }; emit("\$screen", mapOf("name" to name)); replay.onScreen(name) }
 
     fun identify(userId: String, userTraits: Map<String, Any?>) {
         if (!allowed("personalization") || config == null) return
@@ -181,12 +188,13 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
             saveState()
         }
         flush()
-        io.execute { fetchFlags() } // new distinct_id; already evaluated flags stay sticky
+        refreshServerFlags() // new distinct_id; already evaluated flags stay sticky
     }
 
     fun reset() {
         flushNow0()
         synchronized(lock) { anon = "anon_" + uuid7(); user = null; traits = emptyMap(); sid = null; flagCalled.clear(); sticky.clear(); saveState() }
+        refreshServerFlags()
     }
 
     private fun flushNow0() = io.execute { flushNow() }
@@ -242,7 +250,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         if (!device.online()) return
         val r = transport.get("/i/v1/config")
         if (r.code !in 200..299) return
-        val c = runCatching { Config(JSONObject(r.body)) }.getOrNull() ?: return
+        val c = runCatching { Config(JSONObject(r.body)) }.getOrNull()?.takeIf { it.valid } ?: return
         dir.mkdirs(); File(dir, "config.json").writeText(r.body)
         config = c; triggers = c.triggers
         if (!persistent()) File(dir, "state.json").delete()
@@ -298,11 +306,20 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
 
     private fun fetchServerFlags() {
         val (id, props) = synchronized(lock) { (user ?: anon) to device.flagProps(traits) }
+        if (!allowed(if (synchronized(lock) { user } != null) "personalization" else "analytics")) return
         val body = JSONObject().put("api_key", key).put("distinct_id", id).put("environment", env).put("properties", JSONObject(props)).toString()
         val r = transport.post("/i/v1/flags", body.toByteArray())
         if (r.code !in 200..299) return
-        serverFlags = runCatching { parseServerFlags(r.body) }.getOrNull() ?: return
-        File(dir, "flags-server.json").writeText(r.body)
+        val parsed = runCatching { parseServerFlags(r.body) }.getOrNull() ?: return
+        synchronized(lock) { if ((user ?: anon) != id) return } // identity changed meanwhile: answer is stale
+        serverFlags = parsed
+        if (persistent()) File(dir, "flags-server.json").writeText(JSONObject().put("id", id).put("r", JSONObject(r.body)).toString())
+    }
+
+    /** Identity or consent changed: drop server-computed flags (memory + disk) and fetch for the current identity. */
+    private fun refreshServerFlags() {
+        serverFlags = emptyMap()
+        io.execute { File(dir, "flags-server.json").delete(); fetchFlags() }
     }
 
     fun reloadFlags() { synchronized(lock) { sticky.clear() }; io.execute { fetchFlags() } }

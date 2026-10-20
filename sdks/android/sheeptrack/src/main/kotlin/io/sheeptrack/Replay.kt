@@ -13,6 +13,10 @@ import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.WindowManager
+import android.webkit.WebView
+import android.text.method.PasswordTransformationMethod
+import android.widget.TextView
 import android.widget.EditText
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
@@ -99,6 +103,7 @@ internal class ReplayRecorder(private val c: Client) {
     private fun capture(a: Activity, now: Long) {
         if (inFlight) return
         val w = a.window; val decor = w.decorView
+        if (w.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) return // never capture secure windows, whatever the API level
         if (decor.width == 0 || decor.height == 0) return
         val scale = c.opt.replay.scale
         val bw = maxOf((decor.width * scale).toInt(), 1); val bh = maxOf((decor.height * scale).toInt(), 1)
@@ -128,7 +133,7 @@ internal class ReplayRecorder(private val c: Client) {
         val loc = IntArray(2)
         fun walk(v: View) {
             if (!v.isShown) return
-            if (v is EditText || v.getTag(R.id.sheeptrack_mask) == true || v.tag == MASK_TAG) {
+            if (v is EditText || v is WebView || (v is TextView && (v.transformationMethod is PasswordTransformationMethod || isPasswordInputType(v.inputType))) || v.getTag(R.id.sheeptrack_mask) == true || v.tag == MASK_TAG) {
                 v.getLocationInWindow(loc)
                 out += IntRect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height)
             } else if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
@@ -172,7 +177,13 @@ internal class ReplayRecorder(private val c: Client) {
             if (a != null && active(a)) {
                 val kind = when (e.actionMasked) { MotionEvent.ACTION_DOWN -> "down"; MotionEvent.ACTION_UP -> "up"; MotionEvent.ACTION_CANCEL -> "cancel"
                     MotionEvent.ACTION_MOVE -> if (now - lastMove >= 100) "move" else null; else -> null }
-                if (kind != null) { if (kind == "move") lastMove = now; event("touch", mapOf("action" to kind, "x" to e.x.toInt(), "y" to e.y.toInt())) }
+                if (kind != null) {
+                    if (kind == "move") lastMove = now
+                    val x = e.x.toInt(); val y = e.y.toInt()
+                    // a touch inside a masked area (e.g. a PIN pad) is recorded without coordinates
+                    val masked = pointInRects(x, y, sensitiveRects(a.window.decorView))
+                    event("touch", if (masked) mapOf("action" to kind, "masked" to true) else mapOf("action" to kind, "x" to e.x.toInt(), "y" to e.y.toInt()))
+                }
                 wake(a)
             }
             return d.dispatchTouchEvent(e)

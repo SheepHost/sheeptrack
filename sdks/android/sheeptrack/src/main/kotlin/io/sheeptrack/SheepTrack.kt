@@ -38,6 +38,8 @@ object SheepTrack {
     @JvmStatic
     @Synchronized
     fun init(context: Context, publicKey: String, options: Options) {
+        val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        if (!hostAllowed(options.host, debuggable)) { android.util.Log.e("SheepTrack", "Refusing non-HTTPS host in a release build: SDK inactive"); return }
         if (client == null) client = Client(context.applicationContext as android.app.Application, publicKey, options)
     }
 

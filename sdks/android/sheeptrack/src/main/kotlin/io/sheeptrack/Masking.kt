@@ -1,5 +1,7 @@
 package io.sheeptrack
 
+import android.text.InputType
+
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -40,4 +42,13 @@ internal class ChunkBuilder(private val maxMs: Long = 5_000, private val maxByte
         frames.clear(); events.clear(); bytes = 0
         return r
     }
+}
+
+internal fun pointInRects(x: Int, y: Int, rects: List<IntRect>) = rects.any { x >= it.left && x < it.right && y >= it.top && y < it.bottom }
+
+/** Text or number password input types (also the "visible" and web variants). */
+internal fun isPasswordInputType(t: Int): Boolean {
+    val cls = t and InputType.TYPE_MASK_CLASS; val v = t and InputType.TYPE_MASK_VARIATION
+    return (cls == InputType.TYPE_CLASS_TEXT && (v == InputType.TYPE_TEXT_VARIATION_PASSWORD || v == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD || v == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)) ||
+        (cls == InputType.TYPE_CLASS_NUMBER && v == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
 }
