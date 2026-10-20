@@ -16,8 +16,10 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
       const frames = stack.split('\n').slice(1, 4).map((l) => l.replace(/[:\d]+\)?$/, '')).join('|');
       const fingerprint = murmur3([type, message.replace(/\d+/g, 'N'), frames].join('|')).toString(16);
       const names = o.drop().map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-      // Any name=value pair of the drop list, in absolute or relative URLs, anywhere in the text.
-      const urls = (t: string) => (names ? t.replace(new RegExp(`([?&;#])(${names})=[^&\\s)'"#]*`, 'gi'), '$1$2=[redacted]') : t);
+      // Absolute URLs: full cleanUrl (userinfo, hash, decoded param names), keeping the :line:col suffix.
+      const abs = (t: string) => t.replace(/https?:\/\/[^\s)'"]+/gi, (m) => { const [, u, pos = ''] = m.match(/^(.*?)(:\d+:\d+)?$/)!; return cleanUrl(u, o.drop()) + pos; });
+      // Relative URLs and leftovers: redact any sensitive name=value pair.
+      const urls = (t: string) => { t = abs(t); return names ? t.replace(new RegExp(`([?&;#])(${names})=[^&\\s)'"#]*`, 'gi'), '$1$2=[redacted]') : t; };
       capture('$error', { message: trunc(urls(message), 500), stack: trunc(urls(stack), 4000), type, fingerprint, release: o.release, filename: filename && cleanUrl(filename, o.drop()) });
     };
     addEventListener('error', (e) => err(e.error?.name || 'Error', e.message, e.error?.stack, e.filename));

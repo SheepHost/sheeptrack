@@ -62,7 +62,7 @@ it('strips sensitive params from error filename/message/stack and applies remote
   sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, console: false });
   await tick(10);
   dispatchEvent(new ErrorEvent('error', {
-    filename: 'https://x.test/a.js?token=S1', message: 'fail at https://x.test/p?email=a@b.c&k=1:3:4',
+    filename: 'https://x.test/a.js?token=S1', message: 'fail at https://u:PW9@x.test/p?email=a@b.c&k=1:3:4',
     error: Object.assign(new Error('e'), { stack: 'Error: e\n at f (https://x.test/a.js?token=S2:10:5)' }),
   }));
   dispatchEvent(new ErrorEvent('error', { message: 'rel (/cb?Token=ZZ9&x=1) and /y;sid=QQ7', error: new Error('r') }));
@@ -72,7 +72,8 @@ it('strips sensitive params from error filename/message/stack and applies remote
   expect(JSON.stringify(evs.filter((e: any) => e.event === '$error'))).not.toMatch(/ZZ9|QQ7/); // relative, parenthesised, upper-case
   const err = evs.find((e: any) => e.event === '$error').props;
   expect(JSON.stringify(err)).not.toMatch(/S1|S2|a@b\.c/);
-  expect(err.stack).toContain('a.js?token=[redacted])');
-  expect(err.message).toContain('email=[redacted]');
+  expect(JSON.stringify(err)).not.toContain('PW9'); // userinfo stripped from absolute URLs
+  expect(err.stack).toContain('https://x.test/a.js:10:5)'); // absolute: param dropped, line:col kept
+  expect(err.message).toContain('https://x.test/p?k=1:3:4');
   expect(evs.find((e: any) => e.event === '$network').props.url).toBe('https://app.test/api?q=1');
 });
