@@ -65,11 +65,11 @@ it('strips sensitive params from error filename/message/stack and applies remote
     filename: 'https://x.test/a.js?token=S1', message: 'fail at https://u:PW9@x.test/p?email=a@b.c&k=1:3:4',
     error: Object.assign(new Error('e'), { stack: 'Error: e\n at f (https://x.test/a.js?token=S2:10:5)' }),
   }));
-  dispatchEvent(new ErrorEvent('error', { message: 'rel (/cb?Token=ZZ9&x=1) and /y;sid=QQ7 abs https://x.test/z?token=AT1&q=1;sid=SM2 enc https://x.test/e?a=1%3Bsid%3DEN3', error: new Error('r') }));
+  dispatchEvent(new ErrorEvent('error', { message: 'rel (/cb?Token=ZZ9&x=1) and /y;sid=QQ7 abs https://x.test/z?token=AT1&q=1;sid=SM2 enc https://x.test/e?a=1%3Bsid%3DEN3 pct /r?token=ab%2BPC4%2Fx:9 (/s?sid=x:1:2:3PL5)', error: new Error('r') }));
   await fetch('https://app.test/api?foo=1&q=1');
   await tick(6000);
   const evs = be.events().flatMap((c) => c.body.batch);
-  expect(JSON.stringify(evs.filter((e: any) => e.event === '$error'))).not.toMatch(/ZZ9|QQ7|AT1|SM2|EN3/); // relative, parenthesised, upper-case
+  expect(JSON.stringify(evs.filter((e: any) => e.event === '$error'))).not.toMatch(/ZZ9|QQ7|AT1|SM2|EN3|PC4|PL5/); // relative, parenthesised, upper-case
   const err = evs.find((e: any) => e.event === '$error').props;
   expect(JSON.stringify(err)).not.toMatch(/S1|S2|a@b\.c/);
   expect(JSON.stringify(err)).not.toContain('PW9'); // userinfo stripped from absolute URLs
