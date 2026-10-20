@@ -1,0 +1,437 @@
+import { BadRequestException, ForbiddenException, Injectable, PayloadTooLargeException, UnauthorizedException } from '@nestjs/common';
+import { Interval } from '@nestjs/schedule';
+import type { Request } from 'express';
+import { gzipSync } from 'node:zlib';
+import {
+  LIMITS, evaluateFlag,
+  type ConsentCategory, type ConsentRecord, type ConsentState, type FlagDefinition, type FlagsResponse, type RemoteConfig,
+} from '@sheeptrack/protocol';
+import type { ConsentConfig } from '../generated/prisma/client.js';
+import { sha256 } from '../core/crypto.js';
+import { GeoService } from '../core/geo.service.js';
+import { MetricsService } from '../core/metrics.service.js';
+import { PrismaService, type Tx } from '../core/prisma.service.js';
+import { RateLimiter } from '../core/rate-limiter.js';
+import { S3Service, objectKey } from '../core/s3.service.js';
+import { TooManyRequestsException } from '../core/too-many-requests.js';
+import { UsageService, limitsOf, type OrgLimits } from '../core/usage.service.js';
+import { UUID_RE } from '../auth/auth.guard.js';
+import {
+  SESSION_ID_RE, cohortIds, consentAllows, errorFingerprint, inflate, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
+  type CleanEvent, type ConsentLogLite, type ConsentPolicy, type parseBatch,
+} from './ingest.lib.js';
+
+export interface ProjectCtx {
+  id: string;
+  orgId: string;
+  allowedOrigins: string[];
+  allowedAppIds: string[];
+  environmentDefault: 'prod' | 'dev';
+  eventSampleRate: number;
+  sessionSampleRate: number;
+  replaySampleRate: number;
+  replayQuotaMonth: number | null;
+  settings: Record<string, unknown>;
+  limits: OrgLimits;
+  suspended: boolean;
+}
+
+const CACHE_MS = 30_000;
+const FLAGS_CACHE_MS = 10_000; // NFR-15: flag changes visible in < 30 s
+const IP_RPS = 200;
+const MAX_INFLATED = 50 * 1_048_576;
+const CATEGORIES: ConsentCategory[] = ['necessary', 'analytics', 'replay', 'personalization', 'marketing'];
+
+type Cached<T> = { v: T; exp: number };
+const fresh = <T>(c: Cached<T> | undefined): c is Cached<T> => !!c && c.exp > Date.now();
+const iso = (d: Date) => d.toISOString();
+
+@Injectable()
+export class IngestService {
+  private readonly limiter = new RateLimiter();
+  private readonly projects = new Map<string, Cached<ProjectCtx | null>>();
+  private readonly consentConfigs = new Map<string, Cached<ConsentConfig | null>>();
+  private readonly consentLogs = new Map<string, Cached<ConsentLogLite | null>>();
+  private readonly flagSets = new Map<string, Cached<{ all: FlagDefinition[]; pub: FlagDefinition[]; etag: string }>>();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly s3: S3Service,
+    private readonly usage: UsageService,
+    private readonly geo: GeoService,
+    private readonly metrics: MetricsService,
+  ) {}
+
+  @Interval(60_000)
+  sweep() {
+    this.limiter.sweep();
+    for (const m of [this.projects, this.consentConfigs, this.consentLogs, this.flagSets] as Map<string, Cached<unknown>>[]) {
+      for (const [k, c] of m) if (!fresh(c)) m.delete(k);
+    }
+  }
+
+  // ---------- key, origin, rate limits (SEC-08, FR-ORG-06) ----------
+  async gate(req: Request, apiKey: unknown): Promise<ProjectCtx> {
+    const ipWait = this.limiter.take(`ip:${req.ip}`, IP_RPS);
+    if (ipWait) throw new TooManyRequestsException(ipWait);
+    if (typeof apiKey !== 'string' || !apiKey.startsWith('pk_') || apiKey.length > 100) throw new UnauthorizedException('Invalid api key');
+    const p = await this.project(apiKey);
+    if (!p) throw new UnauthorizedException('Invalid api key');
+    if (p.suspended) throw new ForbiddenException('Organization suspended');
+    const appId = typeof req.headers['x-app-id'] === 'string' ? req.headers['x-app-id'] : undefined;
+    if (!originAllowed(p, req.headers.origin, appId)) throw new ForbiddenException('Origin not allowed');
+    const wait = Math.max(
+      this.limiter.take(`key:${apiKey}`, LIMITS.requestsPerSecondPerKey),
+      p.limits.ingest_rps ? this.limiter.take(`org:${p.orgId}`, p.limits.ingest_rps) : 0,
+    );
+    if (wait) throw new TooManyRequestsException(wait);
+    return p;
+  }
+
+  private async project(publicKey: string): Promise<ProjectCtx | null> {
+    const c = this.projects.get(publicKey);
+    if (fresh(c)) return c.v;
+    const row = await this.prisma.project.findUnique({ where: { publicKey }, include: { organization: { include: { plan: true } } } });
+    const v: ProjectCtx | null = row && {
+      id: row.id, orgId: row.organizationId, allowedOrigins: row.allowedOrigins, allowedAppIds: row.allowedAppIds,
+      environmentDefault: row.environmentDefault === 'dev' ? 'dev' : 'prod', eventSampleRate: row.eventSampleRate,
+      sessionSampleRate: row.sessionSampleRate, replaySampleRate: row.replaySampleRate, replayQuotaMonth: row.replayQuotaMonth,
+      settings: isObject(row.settings) ? row.settings : {}, limits: limitsOf(row.organization.plan), suspended: row.organization.status === 'suspended',
+    };
+    this.projects.set(publicKey, { v, exp: Date.now() + CACHE_MS }); // null cached too: random keys cost one query per 30 s
+    return v;
+  }
+
+  // ---------- consent (FR-CMP-05/08, SEC-18) ----------
+  private async consentConfig(p: ProjectCtx): Promise<ConsentConfig | null> {
+    const c = this.consentConfigs.get(p.id);
+    if (fresh(c)) return c.v;
+    const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentConfig.findFirst({
+      where: { projectId: p.id, publishedAt: { not: null } }, orderBy: { version: 'desc' },
+    }));
+    const v = row && (row.settings as { enabled?: boolean } | null)?.enabled !== false ? row : null;
+    this.consentConfigs.set(p.id, { v, exp: Date.now() + CACHE_MS });
+    return v;
+  }
+
+  private async policy(p: ProjectCtx): Promise<ConsentPolicy | null> {
+    const cfg = await this.consentConfig(p);
+    return cfg && { version: cfg.version, validityDays: Number((cfg.settings as { validity_days?: number }).validity_days ?? 180) };
+  }
+
+  private async consentLog(p: ProjectCtx, consentId: string): Promise<ConsentLogLite | null> {
+    const k = `${p.id}|${consentId}`;
+    const c = this.consentLogs.get(k);
+    if (fresh(c)) return c.v;
+    const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.findFirst({
+      where: { projectId: p.id, consentId }, orderBy: { ts: 'desc' }, select: { choices: true, ts: true, policyVersion: true },
+    }));
+    const v = row && { choices: row.choices as ConsentLogLite['choices'], ts: row.ts, policyVersion: row.policyVersion };
+    this.consentLogs.set(k, { v, exp: Date.now() + CACHE_MS });
+    return v;
+  }
+
+  async allows(p: ProjectCtx, category: ConsentCategory, state: ConsentState | undefined): Promise<boolean> {
+    if (state?.categories?.[category] !== true) return false;
+    const policy = await this.policy(p);
+    const log = policy && typeof state.id === 'string' && state.id.length <= 100 ? await this.consentLog(p, state.id) : null;
+    return consentAllows(category, state, policy, log);
+  }
+
+  async recordConsent(p: ProjectCtx, body: unknown, ip: string | undefined) {
+    if (!isObject(body)) throw new BadRequestException('Invalid body');
+    const r = body as unknown as ConsentRecord;
+    if (typeof r.consent_id !== 'string' || !r.consent_id || r.consent_id.length > 100) throw new BadRequestException('consent_id required');
+    if (!Number.isInteger(r.policy_version) || r.policy_version < 0) throw new BadRequestException('policy_version must be an integer');
+    if (!['banner', 'api', 'sheet', 'withdraw'].includes(r.source)) throw new BadRequestException('Invalid source');
+    if (!isObject(r.choices) || Object.entries(r.choices).some(([k, v]) => !CATEGORIES.includes(k as ConsentCategory) || typeof v !== 'boolean')) {
+      throw new BadRequestException('choices must map categories to booleans');
+    }
+    const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.create({
+      data: { projectId: p.id, organizationId: p.orgId, consentId: r.consent_id, policyVersion: r.policy_version, choices: r.choices, source: r.source, country: this.geo.country(ip) },
+    }));
+    this.consentLogs.set(`${p.id}|${r.consent_id}`, { v: { choices: r.choices, ts: row.ts, policyVersion: r.policy_version }, exp: Date.now() + CACHE_MS });
+    return { id: row.id };
+  }
+
+  // ---------- events ----------
+  async ingestEvents(p: ProjectCtx, batch: ReturnType<typeof parseBatch>, req: Request) {
+    if (await this.usage.overQuota(p.orgId, 'events', p.limits)) throw new TooManyRequestsException(3600, 'Monthly event quota reached');
+    const identified = (e: CleanEvent) => e.identified === true || e.event === '$identify';
+    // FR-CMP-08: identified events (and $identify traits) need personalization consent, else they are dropped.
+    const allowId = batch.events.some(identified) && (await this.allows(p, 'personalization', batch.consent));
+    const accepted = batch.events.filter((e) => allowId || !identified(e));
+    let rejected = batch.rejected + batch.events.length - accepted.length;
+
+    const country = this.geo.country(req.ip); // the IP itself is never stored (SEC-04)
+    const ua = typeof req.headers['user-agent'] === 'string' ? parseUA(req.headers['user-agent']) : {};
+    for (const e of accepted) {
+      const props = e.props!;
+      if (props.platform === undefined || props.platform === 'web') for (const [k, v] of Object.entries(ua)) props[k] ??= v;
+      if (country) props.country = country;
+      if (e.event === '$error') {
+        const fp = errorFingerprint(props);
+        props.fingerprint = fp.fingerprint;
+        (e as CleanEvent & { issue?: string }).issue = fp.title;
+      }
+    }
+
+    const inserted = accepted.length ? await this.prisma.withOrg(p.orgId, async (tx) => {
+      const rows = await tx.$queryRaw<{ id: string }[]>`
+        INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id, session_id, environment, props)
+        SELECT ${p.id}::uuid, ${p.orgId}::uuid, e.id, e.ts, e.name, e.distinct_id, e.session_id, e.env, e.props::jsonb
+        FROM unnest(${accepted.map((e) => e.id)}::uuid[], ${accepted.map((e) => iso(e.at))}::timestamptz[], ${accepted.map((e) => e.event)}::text[],
+                    ${accepted.map((e) => e.distinct_id)}::text[], ${accepted.map((e) => e.session_id ?? null)}::text[],
+                    ${accepted.map((e) => e.environment ?? p.environmentDefault)}::text[], ${accepted.map((e) => JSON.stringify(e.props))}::text[])
+             AS e(id, ts, name, distinct_id, session_id, env, props)
+        ON CONFLICT DO NOTHING
+        RETURNING id`;
+      const ids = new Set(rows.map((r) => r.id));
+      // Side tables only see events stored for the first time, so retries never double-count (FR-COL-07).
+      const news = [...new Map(accepted.filter((e) => ids.has(e.id.toLowerCase())).map((e) => [e.id, e])).values()];
+      await this.upsertSessions(tx, p, news, country);
+      await this.upsertPersons(tx, p, news.filter(identified));
+      await this.linkIdentities(tx, p, news.filter((e) => e.event === '$identify' && e.anonymous_id && e.anonymous_id !== e.distinct_id));
+      await this.upsertIssues(tx, p, news.filter((e) => e.event === '$error') as (CleanEvent & { issue: string })[]);
+      return news.length;
+    }) : 0;
+
+    const duplicates = accepted.length - inserted;
+    this.usage.add(p.orgId, 'events', inserted);
+    this.metrics.ingestEvents.inc({ result: 'accepted' }, inserted);
+    if (duplicates) this.metrics.ingestEvents.inc({ result: 'duplicate' }, duplicates);
+    if (rejected) this.metrics.ingestEvents.inc({ result: 'rejected' }, rejected);
+    return { accepted: inserted, duplicates, rejected };
+  }
+
+  private async upsertSessions(tx: Tx, p: ProjectCtx, events: CleanEvent[], country?: string) {
+    type Agg = { id: string; did: string; env: string; st: Date; en: Date; url: string | null; urlAt: number; platform?: string; os?: string; appv?: string; errors: number };
+    const by = new Map<string, Agg>();
+    const s = (v: unknown) => (typeof v === 'string' ? v.slice(0, 2000) : undefined);
+    for (const e of events) {
+      if (!e.session_id) continue;
+      const a = by.get(e.session_id) ?? { id: e.session_id, did: e.distinct_id, env: e.environment ?? p.environmentDefault, st: e.at, en: e.at, url: null, urlAt: Infinity, errors: 0 };
+      if (e.at < a.st) a.st = e.at;
+      if (e.at >= a.en) { a.en = e.at; a.did = e.distinct_id; }
+      const entry = s(e.props!.url) ?? s(e.props!.screen);
+      if ((e.event === '$pageview' || e.event === '$screen') && entry && e.at.getTime() < a.urlAt) { a.url = entry; a.urlAt = e.at.getTime(); }
+      a.platform ??= s(e.props!.platform); a.os ??= s(e.props!.os); a.appv ??= s(e.props!.app_version);
+      if (e.event === '$error') a.errors++;
+      by.set(e.session_id, a);
+    }
+    if (!by.size) return;
+    const xs = [...by.values()];
+    await tx.$executeRaw`
+      INSERT INTO sessions (project_id, organization_id, id, distinct_id, environment, started_at, ended_at, duration_ms, entry_url, platform, os, app_version, country, error_count)
+      SELECT ${p.id}::uuid, ${p.orgId}::uuid, s.id, s.did, s.env, s.st, s.en, LEAST(extract(epoch FROM s.en - s.st) * 1000, 2147483647)::int,
+             s.url, s.platform, s.os, s.appv, ${country ?? null}::text, s.errors
+      FROM unnest(${xs.map((x) => x.id)}::text[], ${xs.map((x) => x.did)}::text[], ${xs.map((x) => x.env)}::text[],
+                  ${xs.map((x) => iso(x.st))}::timestamptz[], ${xs.map((x) => iso(x.en))}::timestamptz[], ${xs.map((x) => x.url)}::text[],
+                  ${xs.map((x) => x.platform ?? null)}::text[], ${xs.map((x) => x.os ?? null)}::text[], ${xs.map((x) => x.appv ?? null)}::text[],
+                  ${xs.map((x) => x.errors)}::int[]) AS s(id, did, env, st, en, url, platform, os, appv, errors)
+      ON CONFLICT (project_id, id) DO UPDATE SET
+        distinct_id = CASE WHEN EXCLUDED.ended_at >= sessions.ended_at THEN EXCLUDED.distinct_id ELSE sessions.distinct_id END,
+        entry_url = CASE WHEN EXCLUDED.started_at < sessions.started_at THEN COALESCE(EXCLUDED.entry_url, sessions.entry_url)
+                         ELSE COALESCE(sessions.entry_url, EXCLUDED.entry_url) END,
+        started_at = LEAST(sessions.started_at, EXCLUDED.started_at),
+        ended_at = GREATEST(sessions.ended_at, EXCLUDED.ended_at),
+        duration_ms = LEAST(extract(epoch FROM GREATEST(sessions.ended_at, EXCLUDED.ended_at) - LEAST(sessions.started_at, EXCLUDED.started_at)) * 1000, 2147483647)::int,
+        platform = COALESCE(sessions.platform, EXCLUDED.platform),
+        os = COALESCE(sessions.os, EXCLUDED.os),
+        app_version = COALESCE(sessions.app_version, EXCLUDED.app_version),
+        country = COALESCE(sessions.country, EXCLUDED.country),
+        error_count = sessions.error_count + EXCLUDED.error_count`;
+  }
+
+  private async upsertPersons(tx: Tx, p: ProjectCtx, events: CleanEvent[]) {
+    const by = new Map<string, { traits: Record<string, unknown>; f: Date; l: Date }>();
+    for (const e of events) {
+      const a = by.get(e.distinct_id) ?? { traits: {}, f: e.at, l: e.at };
+      if (e.event === '$identify' && e.traits) Object.assign(a.traits, e.traits);
+      if (e.at < a.f) a.f = e.at;
+      if (e.at > a.l) a.l = e.at;
+      by.set(e.distinct_id, a);
+    }
+    if (!by.size) return;
+    const xs = [...by.entries()];
+    await tx.$executeRaw`
+      INSERT INTO persons (project_id, organization_id, distinct_id, traits, first_seen, last_seen)
+      SELECT ${p.id}::uuid, ${p.orgId}::uuid, x.d, x.t::jsonb, x.f, x.l
+      FROM unnest(${xs.map(([d]) => d)}::text[], ${xs.map(([, a]) => JSON.stringify(a.traits))}::text[],
+                  ${xs.map(([, a]) => iso(a.f))}::timestamptz[], ${xs.map(([, a]) => iso(a.l))}::timestamptz[]) AS x(d, t, f, l)
+      ON CONFLICT (project_id, distinct_id) DO UPDATE SET
+        traits = persons.traits || EXCLUDED.traits,
+        first_seen = LEAST(persons.first_seen, EXCLUDED.first_seen),
+        last_seen = GREATEST(persons.last_seen, EXCLUDED.last_seen)`;
+  }
+
+  /** $identify → identity_links (FR-ADV-01); the first link of an anonymous id wins. */
+  private async linkIdentities(tx: Tx, p: ProjectCtx, events: CleanEvent[]) {
+    if (!events.length) return;
+    await tx.$executeRaw`
+      INSERT INTO identity_links (project_id, organization_id, anonymous_id, distinct_id)
+      SELECT ${p.id}::uuid, ${p.orgId}::uuid, x.a, x.d FROM unnest(${events.map((e) => e.anonymous_id!)}::text[], ${events.map((e) => e.distinct_id)}::text[]) AS x(a, d)
+      ON CONFLICT DO NOTHING`;
+  }
+
+  /** $error → issues grouped by fingerprint; a resolved issue that happens again becomes "regressed". */
+  private async upsertIssues(tx: Tx, p: ProjectCtx, events: (CleanEvent & { issue: string })[]) {
+    const by = new Map<string, { t: string; f: Date; l: Date; c: number }>();
+    for (const e of events) {
+      const fp = e.props!.fingerprint as string;
+      const a = by.get(fp) ?? { t: e.issue, f: e.at, l: e.at, c: 0 };
+      if (e.at < a.f) a.f = e.at;
+      if (e.at > a.l) a.l = e.at;
+      a.c++;
+      by.set(fp, a);
+    }
+    if (!by.size) return;
+    const xs = [...by.entries()];
+    await tx.$executeRaw`
+      INSERT INTO issues (project_id, organization_id, fingerprint, title, first_seen, last_seen, count)
+      SELECT ${p.id}::uuid, ${p.orgId}::uuid, x.fp, x.t, x.f, x.l, x.c
+      FROM unnest(${xs.map(([fp]) => fp)}::text[], ${xs.map(([, a]) => a.t)}::text[], ${xs.map(([, a]) => iso(a.f))}::timestamptz[],
+                  ${xs.map(([, a]) => iso(a.l))}::timestamptz[], ${xs.map(([, a]) => a.c)}::bigint[]) AS x(fp, t, f, l, c)
+      ON CONFLICT (project_id, fingerprint) DO UPDATE SET
+        first_seen = LEAST(issues.first_seen, EXCLUDED.first_seen),
+        last_seen = GREATEST(issues.last_seen, EXCLUDED.last_seen),
+        count = issues.count + EXCLUDED.count,
+        status = CASE WHEN issues.status = 'resolved' THEN 'regressed' ELSE issues.status END`;
+  }
+
+  // ---------- replay chunks (DOM and frames) ----------
+  async ingestReplay(p: ProjectCtx, kind: 'dom' | 'frames', sessionId: string, seqRaw: unknown, body: Buffer) {
+    if (!SESSION_ID_RE.test(sessionId)) throw new BadRequestException('Invalid session id');
+    const seq = Number(seqRaw);
+    if (!Number.isInteger(seq) || seq < 0 || seq > 1_000_000) throw new BadRequestException('X-Seq (or ?seq=) must be a non-negative integer');
+    if (body.length > LIMITS.replayChunkBytes) throw new PayloadTooLargeException();
+    const chunk = parseJson(inflate(body, MAX_INFLATED));
+    if (!isObject(chunk) || typeof chunk.distinct_id !== 'string' || !isObject(chunk.consent) || !Array.isArray(chunk.events)
+      || !Number.isFinite(chunk.first_ts) || !Number.isFinite(chunk.last_ts) || (kind === 'frames' && !Array.isArray(chunk.frames))) {
+      throw new BadRequestException('Invalid replay chunk');
+    }
+    if (!(await this.allows(p, 'replay', chunk.consent as unknown as ConsentState))) throw new ForbiddenException('Replay consent missing'); // FR-CMP-08
+
+    const where = { projectId_sessionId_seq: { projectId: p.id, sessionId, seq } };
+    const [existing, anyChunk] = await this.prisma.withOrg(p.orgId, (tx) => Promise.all([
+      tx.replayChunk.findUnique({ where, select: { seq: true } }),
+      tx.replayChunk.findFirst({ where: { projectId: p.id, sessionId }, select: { seq: true } }),
+    ]));
+    if (existing) return { duplicate: true };
+    if (!anyChunk) await this.checkReplayQuotas(p);
+
+    const stored = isGzip(body) ? body : gzipSync(body);
+    const s3Key = objectKey(p.orgId, p.id, `s/${sessionId}/${seq}.json.gz`);
+    await this.s3.put(s3Key, stored, 'application/json', 'gzip'); // same key on retry: overwriting is idempotent
+    const now = Date.now();
+    const first = new Date(Math.min(Number(chunk.first_ts), now));
+    const last = new Date(Math.max(first.getTime(), Math.min(Number(chunk.last_ts), now)));
+    const did = String(chunk.distinct_id).slice(0, 200);
+
+    const newSession = await this.prisma.withOrg(p.orgId, async (tx) => {
+      const rows = await tx.$queryRaw<{ seq: number }[]>`
+        INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256)
+        VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${seq}, ${kind}, ${s3Key}, ${stored.length}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz, ${sha256(stored)})
+        ON CONFLICT DO NOTHING RETURNING seq`;
+      if (!rows.length) return null;
+      await tx.$executeRaw`
+        INSERT INTO sessions (project_id, organization_id, id, distinct_id, environment, started_at, ended_at, duration_ms, has_replay, bytes)
+        VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${did}, ${p.environmentDefault}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz,
+                ${last.getTime() - first.getTime()}, true, ${stored.length})
+        ON CONFLICT (project_id, id) DO UPDATE SET
+          has_replay = true,
+          bytes = sessions.bytes + EXCLUDED.bytes,
+          started_at = LEAST(sessions.started_at, EXCLUDED.started_at),
+          ended_at = GREATEST(sessions.ended_at, EXCLUDED.ended_at),
+          duration_ms = LEAST(extract(epoch FROM GREATEST(sessions.ended_at, EXCLUDED.ended_at) - LEAST(sessions.started_at, EXCLUDED.started_at)) * 1000, 2147483647)::int`;
+      return (await tx.replayChunk.count({ where: { projectId: p.id, sessionId } })) === 1;
+    });
+    if (newSession === null) return { duplicate: true };
+    this.usage.add(p.orgId, 'replay_bytes', stored.length);
+    if (newSession) this.usage.add(p.orgId, 'replay_sessions', 1);
+    this.metrics.replayBytes.inc(stored.length);
+    return { stored: true };
+  }
+
+  /** Checked once per session, on its first chunk: org plan (FR-ORG-06) and project monthly quota (FR-PRJ-09). */
+  private async checkReplayQuotas(p: ProjectCtx) {
+    if (await this.usage.overQuota(p.orgId, 'replay_sessions', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay quota reached');
+    if (await this.usage.overQuota(p.orgId, 'replay_bytes', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay storage quota reached');
+    if (p.replayQuotaMonth === null) return;
+    const monthStart = new Date(new Date().toISOString().slice(0, 7) + '-01T00:00:00Z');
+    const n = await this.prisma.withOrg(p.orgId, (tx) => tx.session.count({ where: { projectId: p.id, hasReplay: true, startedAt: { gte: monthStart } } }));
+    if (n >= p.replayQuotaMonth) throw new TooManyRequestsException(3600, 'Project replay quota reached');
+  }
+
+  // ---------- remote config & flags ----------
+  async remoteConfig(p: ProjectCtx): Promise<RemoteConfig> {
+    const replay = (isObject(p.settings.replay) ? p.settings.replay : {}) as Partial<RemoteConfig['replay']>;
+    const cfg = await this.consentConfig(p);
+    const st = (cfg?.settings ?? {}) as Partial<NonNullable<RemoteConfig['consent']>>;
+    return {
+      project_id: p.id,
+      environment_default: p.environmentDefault,
+      sampling: { events: p.eventSampleRate, sessions: p.sessionSampleRate },
+      replay: {
+        enabled: replay.enabled ?? true,
+        sample_rate: p.replaySampleRate,
+        triggers: replay.triggers,
+        mask: { all_inputs: true, block_selector: '[data-pt-block]', ignore_url_params: [], ...replay.mask },
+        wifi_only: replay.wifi_only,
+      },
+      consent: cfg && {
+        enabled: true,
+        version: cfg.version,
+        exempt_analytics: st.exempt_analytics ?? false,
+        respect_gpc: st.respect_gpc ?? true,
+        validity_days: st.validity_days ?? 180,
+        regions: st.regions ?? 'eu',
+        categories: cfg.categories as NonNullable<RemoteConfig['consent']>['categories'],
+        texts: cfg.texts as NonNullable<RemoteConfig['consent']>['texts'],
+        style: st.style ?? {},
+      },
+      flags_etag: (await this.flagSet(p, p.environmentDefault)).etag,
+    };
+  }
+
+  async flagSet(p: ProjectCtx, env: 'prod' | 'dev') {
+    const k = `${p.id}|${env}`;
+    const c = this.flagSets.get(k);
+    if (fresh(c)) return c.v;
+    const rows = await this.prisma.withOrg(p.orgId, (tx) => tx.featureFlag.findMany({ where: { projectId: p.id, environment: env }, orderBy: { key: 'asc' } }));
+    const all: FlagDefinition[] = rows.map((r) => ({
+      key: r.key, active: r.active, rollout_percent: r.rolloutPercent, groups: Array.isArray(r.filters) ? (r.filters as unknown as FlagDefinition['groups']) : [],
+      ...(r.variants ? { variants: r.variants as FlagDefinition['variants'] } : {}),
+      ...(r.payloads ? { payloads: r.payloads as FlagDefinition['payloads'] } : {}),
+      ...(r.serverOnly ? { server_only: true } : {}),
+    }));
+    const pub = all.filter((f) => !isServerOnly(f));
+    const v = { all, pub, etag: `"${sha256(JSON.stringify(pub)).slice(0, 20)}"` };
+    this.flagSets.set(k, { v, exp: Date.now() + FLAGS_CACHE_MS });
+    return v;
+  }
+
+  /** POST /i/v1/flags: every flag (server_only included), cohorts resolved here. Stored traits win over request properties. */
+  async evaluateFlags(p: ProjectCtx, body: unknown, ip: string | undefined): Promise<FlagsResponse> {
+    if (!isObject(body) || typeof body.distinct_id !== 'string' || !body.distinct_id || body.distinct_id.length > 200) throw new BadRequestException('distinct_id required');
+    if (body.properties !== undefined && !isObject(body.properties)) throw new BadRequestException('properties must be an object');
+    const env = body.environment === 'dev' ? 'dev' : body.environment === 'prod' ? 'prod' : p.environmentDefault;
+    const distinctId = body.distinct_id;
+    const { all } = await this.flagSet(p, env);
+    const ids = cohortIds(all).filter((id) => UUID_RE.test(id));
+    const [person, members] = await this.prisma.withOrg(p.orgId, (tx) => Promise.all([
+      tx.person.findUnique({ where: { projectId_distinctId: { projectId: p.id, distinctId } }, select: { traits: true } }),
+      ids.length ? tx.cohortMember.findMany({ where: { distinctId, cohortId: { in: ids } }, select: { cohortId: true } }) : [],
+    ]));
+    const memberOf = new Set(members.map((m) => m.cohortId));
+    const country = this.geo.country(ip);
+    const props = { ...(body.properties as Record<string, unknown> | undefined), ...(isObject(person?.traits) ? person.traits : {}), ...(country ? { country } : {}) };
+    const flags: FlagsResponse['flags'] = {};
+    for (const f of all) {
+      const r = resolveCohorts(f, memberOf);
+      flags[f.key] = evaluateFlag(r.flag, distinctId, { ...props, ...r.props });
+    }
+    this.usage.add(p.orgId, 'flag_evaluations', all.length);
+    return { flags };
+  }
+}

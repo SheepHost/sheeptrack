@@ -1,0 +1,133 @@
+// FR-PRJ-03, FR-ORG-03, SEC-19: no data leaks between organizations or between projects, on EVERY GET /api/v1
+// route registered in the router (routes added later by other modules are covered automatically), plus direct RLS checks.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { Client, signup, start, uuid7, type Harness } from './harness.js';
+
+let h: Harness;
+let A: Awaited<ReturnType<typeof signup>>;
+let B: Awaited<ReturnType<typeof signup>>;
+let p1: { id: string; name: string; publicKey: string };
+let p2: { id: string; name: string; publicKey: string };
+let keySecret: string;
+let keyId: string;
+let invitationId: string;
+const sessionId = `ses_${randomUUID()}`;
+
+before(async () => {
+  h = await start();
+  A = await signup(h.base, 'leak-a');
+  B = await signup(h.base, 'leak-b');
+  const mk = async (name: string) => (await A.client.req('POST', '/api/v1/projects', { name })).json;
+  p1 = await mk(`secret-p1-${randomUUID()}`);
+  p2 = await mk(`secret-p2-${randomUUID()}`);
+  assert.ok(p1.id && p2.id);
+  const k = await A.client.req('POST', `/api/v1/projects/${p1.id}/api-keys`, { name: 'ci', scopes: ['read', 'export'] });
+  assert.equal(k.status, 201);
+  keySecret = k.json.secret;
+  keyId = k.json.id;
+  invitationId = (await A.client.req('POST', `/api/v1/organizations/${A.orgId}/invitations`, { email: 'invitee@e2e.test', role: 'viewer' })).json.id;
+  // Tenant data in both projects of A: events, session, person, issue.
+  for (const p of [p1, p2]) {
+    const r = await new Client(h.base).req('POST', '/i/v1/events', {
+      api_key: p.publicKey, sent_at: new Date().toISOString(),
+      batch: [
+        { id: uuid7(), event: '$pageview', ts: new Date().toISOString(), distinct_id: 'anon_leak', session_id: sessionId, props: { url: `/secret-${p.id}` } },
+        { id: uuid7(), event: '$error', ts: new Date().toISOString(), distinct_id: 'anon_leak', session_id: sessionId, props: { type: 'Error', message: `boom-${p.id}` } },
+      ],
+    });
+    assert.equal(r.status, 202, r.text);
+  }
+});
+
+after(() => h?.close());
+
+/** GET routes of the Express router (Express 5: app.router.stack). */
+function getRoutes(): string[] {
+  const express = h.app.getHttpAdapter().getInstance();
+  const stack: any[] = (express.router ?? express._router).stack;
+  return [...new Set(stack.filter((l) => l.route?.methods?.get && typeof l.route.path === 'string' && l.route.path.startsWith('/api/v1/')).map((l) => l.route.path as string))];
+}
+
+function fill(path: string, values: Record<string, string>) {
+  return path.replace(/:(\w+)/g, (_, name: string) => values[name] ?? randomUUID());
+}
+
+const leaks = (text: string, markers: string[]) => markers.filter((m) => text.includes(m));
+
+test('router exposes the expected GET routes', () => {
+  const routes = getRoutes();
+  for (const r of ['/api/v1/projects', '/api/v1/projects/:projectId', '/api/v1/organizations/:orgId/usage', '/api/v1/me']) assert.ok(routes.includes(r), r);
+});
+
+test('owner of A can read its own routes (positive control)', async () => {
+  const values = { projectId: p1.id, orgId: A.orgId, userId: A.userId, keyId, invitationId, sessionId };
+  for (const path of ['/api/v1/projects/:projectId', '/api/v1/organizations/:orgId', '/api/v1/projects/:projectId/api-keys']) {
+    const r = await A.client.req('GET', fill(path, values));
+    assert.equal(r.status, 200, path);
+    assert.ok(r.text.includes(p1.id) || r.text.includes(A.orgId) || r.text.includes(keyId), path);
+  }
+});
+
+test('organization B sees nothing of organization A on any GET route', async () => {
+  const markers = [A.orgId, p1.id, p2.id, p1.name, p2.name, p1.publicKey, A.email, keyId, `boom-${p1.id}`, `/secret-${p1.id}`];
+  const values = { projectId: p1.id, orgId: A.orgId, userId: A.userId, keyId, invitationId, sessionId, id: p1.id };
+  const routes = getRoutes();
+  assert.ok(routes.length >= 12, `only ${routes.length} GET routes found`);
+  let denied = 0;
+  for (const path of routes) {
+    const url = fill(path, values);
+    const r = await B.client.req('GET', url);
+    assert.ok(!leaks(r.text, markers).length, `${url} → ${r.status} leaked ${leaks(r.text, markers).join(', ')}`);
+    if ([401, 403, 404].includes(r.status)) denied++;
+  }
+  assert.ok(denied >= 10, 'foreign ids are refused, not just filtered');
+});
+
+test('API key of project 1 sees nothing of project 2 (same organization)', async () => {
+  const keyClient = new Client(h.base, { authorization: `Bearer ${keySecret}` });
+  const markers = [p2.id, p2.name, p2.publicKey, `boom-${p2.id}`, `/secret-${p2.id}`];
+  const values = { projectId: p2.id, orgId: A.orgId, userId: A.userId, keyId, invitationId, sessionId, id: p2.id };
+  let ok = 0;
+  for (const path of getRoutes()) {
+    const r = await keyClient.req('GET', fill(path, values));
+    assert.ok(r.status >= 400 || !leaks(r.text, markers).length, `${path} → ${r.status} leaked ${leaks(r.text, markers).join(', ')}`);
+    if (r.status < 400) ok++;
+  }
+  assert.ok(ok > 0, 'some org-level routes are readable by the key');
+  // and the key does reach its own project
+  assert.equal((await keyClient.req('GET', `/api/v1/projects/${p1.id}`)).status, 200);
+  assert.equal((await keyClient.req('GET', `/api/v1/projects/${p2.id}`)).status, 404);
+  const list = await keyClient.req('GET', '/api/v1/projects');
+  assert.deepEqual(list.json.map((p: { id: string }) => p.id), [p1.id]);
+});
+
+test('cookie sessions need the CSRF header on writes', async () => {
+  const noCsrf = new Client(h.base);
+  noCsrf.cookies = new Map([...A.client.cookies].filter(([k]) => k !== 'st_csrf'));
+  const r = await noCsrf.req('POST', '/api/v1/projects', { name: 'csrf' }, { cookie: `st_session=${A.client.cookies.get('st_session')}` });
+  assert.equal(r.status, 403);
+});
+
+test('RLS: without org context the app role sees 0 rows; with context only its org', async () => {
+  const { PrismaService } = await import('../core/prisma.service.js');
+  const prisma = h.app.get(PrismaService);
+  const tables = ['events', 'sessions', 'issues', 'persons', 'replay_chunks', 'identity_links', 'feature_flags', 'consent_logs', 'consent_configs', 'cohorts', 'audit_log', 'org_usage'];
+  for (const t of tables) {
+    const [{ n }] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) AS n FROM ${t}`);
+    assert.equal(Number(n), 0, `${t} visible without context`);
+  }
+  const [{ n: ownerCount }] = (await h.owner.query('SELECT count(*)::int AS n FROM events WHERE project_id = $1', [p1.id])).rows;
+  assert.ok(ownerCount >= 2, 'rows exist (owner view)');
+  const mine = await prisma.withOrg(A.orgId, (tx) => tx.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM events WHERE project_id = ${p1.id}::uuid`);
+  assert.equal(Number(mine[0].n), ownerCount);
+  const theirs = await prisma.withOrg(B.orgId, (tx) => tx.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM events WHERE project_id = ${p1.id}::uuid`);
+  assert.equal(Number(theirs[0].n), 0);
+  // WITH CHECK: org B cannot write rows tagged with org A.
+  await assert.rejects(prisma.withOrg(B.orgId, (tx) => tx.issue.create({
+    data: { projectId: p1.id, organizationId: A.orgId, fingerprint: 'x', title: 'x', firstSeen: new Date(), lastSeen: new Date() },
+  })));
+  // Partitions are not reachable directly (would bypass the parent's policy).
+  await assert.rejects(prisma.$queryRawUnsafe('SELECT count(*) FROM events_default'));
+});

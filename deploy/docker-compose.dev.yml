@@ -1,0 +1,32 @@
+# Dev only: PostgreSQL 17 + RustFS (S3-compatible). The bucket is created by apps/server/scripts/s3-init.mjs (pnpm db:up).
+# Host ports 5433/9100 avoid clashing with a local postgres/minio.
+name: sheeptrack-dev
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: sheeptrack
+    ports: ["5433:5432"]
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d sheeptrack"]
+      interval: 2s
+      retries: 30
+
+  s3:
+    image: rustfs/rustfs:latest
+    environment:
+      RUSTFS_ACCESS_KEY: sheeptrack
+      RUSTFS_SECRET_KEY: sheeptrack-secret
+    ports: ["9100:9000"]
+    volumes: [s3:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:9000/health || curl -fs http://localhost:9000/health"]
+      interval: 2s
+      retries: 30
+
+volumes:
+  db:
+  s3:

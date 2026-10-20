@@ -1,0 +1,81 @@
+import 'reflect-metadata';
+import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import cookieParser from 'cookie-parser';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { Logger } from 'nestjs-pino';
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { LIMITS } from '@sheeptrack/protocol';
+import { AppModule } from './app.module.js';
+import { config } from './config.js';
+import { TenantContext } from './core/tenant-context.js';
+
+// BigInt columns (bytes, counts) serialize as numbers in JSON responses.
+(BigInt.prototype as unknown as { toJSON(): number }).toJSON = function (this: bigint) { return Number(this); };
+
+const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
+const PLAYER_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src * data:; frame-src 'self'";
+
+function dashboardDir(): string | undefined {
+  if (config.dashboardDir) return config.dashboardDir;
+  const dist = join(repoRoot, 'apps/dashboard/dist');
+  if (!existsSync(dist)) return undefined;
+  if (existsSync(join(dist, 'index.html'))) return dist; // outputPath.browser = ''
+  const app = readdirSync(dist).find((d) => existsSync(join(dist, d, 'browser', 'index.html')));
+  return app && join(dist, app, 'browser');
+}
+
+/** SDK calls come from any site: answer CORS for every Origin here; the origin itself is checked per project key. */
+function ingestCors(req: Request, res: Response, next: NextFunction) {
+  const origin = req.headers.origin;
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Seq, X-App-Id, If-None-Match');
+    res.setHeader('Access-Control-Expose-Headers', 'ETag, Retry-After');
+    res.setHeader('Access-Control-Max-Age', '86400');
+  }
+  if (req.method === 'OPTIONS') return void res.sendStatus(204);
+  next();
+}
+
+export async function createApp(): Promise<NestExpressApplication> {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false, bufferLogs: true });
+  app.useLogger(app.get(Logger));
+  app.set('trust proxy', config.trustProxy); // X-Forwarded-For only from TRUST_PROXY
+  app.disable('x-powered-by');
+  app.use('/i/v1', ingestCors, express.raw({ type: () => true, limit: LIMITS.replayChunkBytes }));
+  app.use(express.json({ limit: '1mb' }));
+  app.use(cookieParser());
+  // After the body parsers, which can lose the async context.
+  app.use((_req: Request, _res: Response, next: NextFunction) => TenantContext.run(next));
+
+  const player = config.playerDir ?? join(repoRoot, 'packages/player/dist');
+  if (existsSync(player)) {
+    app.use('/player', (_req: Request, res: Response, next: NextFunction) => { res.setHeader('Content-Security-Policy', PLAYER_CSP); next(); }, express.static(player));
+  }
+  const sdk = config.sdkDir ?? join(repoRoot, 'packages/sdk-web/dist');
+  if (existsSync(sdk)) app.use('/sdk', express.static(sdk, { maxAge: '1h' }));
+  const dash = dashboardDir();
+  if (dash) {
+    app.use(express.static(dash, { index: false }));
+    const skip = /^\/(api|i|player|sdk)(\/|$)|^\/(healthz|readyz|metrics)$/;
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (req.method !== 'GET' || skip.test(req.path) || !req.accepts('html')) return next();
+      res.sendFile(join(dash, 'index.html'));
+    });
+  }
+
+  const doc = SwaggerModule.createDocument(app, new DocumentBuilder()
+    .setTitle('SheepTrack API').setVersion('1')
+    .addCookieAuth('st_session').addBearerAuth({ type: 'http', description: 'Private API key sk_…' })
+    .build());
+  SwaggerModule.setup('api/docs', app, doc, { jsonDocumentUrl: 'api/docs-json' });
+
+  app.enableShutdownHooks();
+  return app;
+}

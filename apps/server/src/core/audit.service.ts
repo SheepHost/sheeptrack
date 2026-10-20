@@ -1,0 +1,17 @@
+import { Injectable } from '@nestjs/common';
+import type { Prisma } from '../generated/prisma/client.js';
+import { PrismaService } from './prisma.service.js';
+import type { Principal } from './tenant-context.js';
+
+export const actorOf = (p?: Principal) => (p ? `${p.kind}:${p.id}` : 'system');
+
+/** Administration journal (SEC-11, FR-ORG-10). Call it after every admin action. */
+@Injectable()
+export class AuditService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  log(orgId: string, actor: Principal | string | undefined, action: string, target?: string, metadata: Prisma.InputJsonValue = {}) {
+    const a = typeof actor === 'string' ? actor : actorOf(actor);
+    return this.prisma.withOrg(orgId, (tx) => tx.auditLog.create({ data: { organizationId: orgId, actor: a, action, target, metadata } }));
+  }
+}

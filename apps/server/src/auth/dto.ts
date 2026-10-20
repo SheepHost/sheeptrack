@@ -1,0 +1,23 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsEmail, IsOptional, IsString, IsUUID, Length, MaxLength } from 'class-validator';
+
+export class SignupDto {
+  @ApiProperty() @IsEmail() @MaxLength(254) email: string;
+  @ApiProperty({ minLength: 10 }) @IsString() @Length(10, 256) password: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) name?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @Length(1, 100) organizationName?: string;
+}
+
+export class LoginDto {
+  @ApiProperty() @IsString() @MaxLength(254) email: string;
+  @ApiProperty() @IsString() @MaxLength(256) password: string;
+  @ApiPropertyOptional({ description: 'Required when TOTP is enabled' }) @IsOptional() @IsString() @MaxLength(10) totp?: string;
+}
+
+export class TotpCodeDto {
+  @ApiProperty() @IsString() @Length(6, 10) code: string;
+}
+
+export class SwitchOrgDto {
+  @ApiProperty() @IsUUID() organizationId: string;
+}

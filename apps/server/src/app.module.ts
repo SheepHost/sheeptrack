@@ -1,0 +1,70 @@
+import { Module, ValidationPipe } from '@nestjs/common';
+import { APP_FILTER, APP_PIPE } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
+import { LoggerModule } from 'nestjs-pino';
+import type { IncomingMessage } from 'node:http';
+import { config } from './config.js';
+import { CoreModule } from './core/core.module.js';
+import { TooManyRequestsFilter } from './core/too-many-requests.js';
+import { AuthModule } from './auth/auth.module.js';
+import { OrgsModule } from './orgs/orgs.module.js';
+import { ProjectsModule } from './projects/projects.module.js';
+import { IngestModule } from './ingest/ingest.module.js';
+import { HealthModule } from './health/health.module.js';
+import { AnalyticsModule } from './analytics/analytics.module.js';
+import { CohortsModule } from './cohorts/cohorts.module.js';
+import { ExperimentsModule } from './experiments/experiments.module.js';
+import { FlagsModule } from './flags/flags.module.js';
+import { ConsentModule } from './consent/consent.module.js';
+import { IssuesModule } from './issues/issues.module.js';
+import { SourcemapsModule } from './sourcemaps/sourcemaps.module.js';
+import { HeatmapsModule } from './heatmaps/heatmaps.module.js';
+import { GdprModule } from './gdpr/gdpr.module.js';
+import { RetentionModule } from './retention/retention.module.js';
+import { DashboardsModule } from './dashboards/dashboards.module.js';
+import { ShareLinksModule } from './share-links/share-links.module.js';
+import { ReplayModule } from './replay/replay.module.js';
+import { LiveModule } from './live/live.module.js';
+
+// Feature modules own their controllers/providers: this file should not need edits when they are filled in.
+@Module({
+  imports: [
+    LoggerModule.forRoot({
+      pinoHttp: {
+        level: config.logLevel,
+        // No headers, query strings or client IPs in logs (keys, cookies, SEC-04).
+        serializers: {
+          req: (r: IncomingMessage & { id?: unknown }) => ({ id: r.id, method: r.method, url: r.url?.split('?')[0] }),
+          res: (r: { statusCode: number }) => ({ statusCode: r.statusCode }),
+        },
+        autoLogging: { ignore: (r) => r.url === '/healthz' || r.url === '/readyz' || r.url === '/metrics' },
+      },
+    }),
+    ScheduleModule.forRoot(),
+    CoreModule,
+    AuthModule,
+    OrgsModule,
+    ProjectsModule,
+    IngestModule,
+    HealthModule,
+    AnalyticsModule,
+    CohortsModule,
+    ExperimentsModule,
+    FlagsModule,
+    ConsentModule,
+    IssuesModule,
+    SourcemapsModule,
+    HeatmapsModule,
+    GdprModule,
+    RetentionModule,
+    DashboardsModule,
+    ShareLinksModule,
+    ReplayModule,
+    LiveModule,
+  ],
+  providers: [
+    { provide: APP_PIPE, useValue: new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }) },
+    { provide: APP_FILTER, useClass: TooManyRequestsFilter },
+  ],
+})
+export class AppModule {}

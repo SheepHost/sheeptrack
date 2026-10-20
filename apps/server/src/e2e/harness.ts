@@ -1,0 +1,64 @@
+// E2E harness: boots the real app (real Postgres + S3 from .env, migrations already applied by `pnpm test:e2e`).
+import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import pg from 'pg';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+
+process.env.TENANCY_MODE = 'multi';
+process.env.SIGNUP_ENABLED = 'true';
+process.env.LOG_LEVEL ??= 'warn';
+
+export interface Harness { app: NestExpressApplication; base: string; owner: pg.Client; close(): Promise<void> }
+
+export async function start(): Promise<Harness> {
+  const { createApp } = await import('../app.js');
+  const app = await createApp();
+  await app.listen(0, '127.0.0.1');
+  const base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
+  // Owner connection (bypasses RLS) to inspect what really landed in the tables.
+  const owner = new pg.Client({ connectionString: process.env.DATABASE_MIGRATE_URL });
+  await owner.connect();
+  return { app, base, owner, close: async () => { await owner.end(); await app.close(); } };
+}
+
+/** Cookie-jar client that echoes the CSRF cookie like the dashboard does. */
+export class Client {
+  cookies = new Map<string, string>();
+  constructor(readonly base: string, readonly headers: Record<string, string> = {}) {}
+
+  async req(method: string, path: string, body?: unknown, extra: Record<string, string> = {}) {
+    const h: Record<string, string> = { ...this.headers, ...extra };
+    if (this.cookies.size) h.cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
+    const csrf = this.cookies.get('st_csrf');
+    if (csrf) h['x-csrf-token'] = csrf;
+    if (body !== undefined && !(body instanceof Uint8Array)) h['content-type'] ??= 'application/json';
+    const res = await fetch(this.base + path, { method, headers: h, redirect: 'manual', body: body === undefined ? undefined : body instanceof Uint8Array ? body : JSON.stringify(body) });
+    for (const c of res.headers.getSetCookie()) {
+      const [kv] = c.split(';');
+      const i = kv.indexOf('=');
+      const v = kv.slice(i + 1);
+      if (v) this.cookies.set(kv.slice(0, i), v); else this.cookies.delete(kv.slice(0, i));
+    }
+    const text = await res.text();
+    let json: any;
+    try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
+    return { status: res.status, json, text, headers: res.headers };
+  }
+}
+
+export async function signup(base: string, label: string) {
+  const c = new Client(base);
+  const email = `${label}-${randomUUID()}@e2e.test`;
+  const r = await c.req('POST', '/api/v1/auth/signup', { email, password: 'correct horse battery', organizationName: `${label}-org-${randomUUID()}` });
+  if (r.status !== 201) throw new Error(`signup ${r.status} ${r.text}`);
+  return { client: c, email, userId: r.json.user.id as string, orgId: r.json.currentOrganizationId as string };
+}
+
+export const uuid7 = () => {
+  const u = randomUUID().split('');
+  const ts = Date.now().toString(16).padStart(12, '0');
+  for (let i = 0; i < 8; i++) u[i] = ts[i];
+  for (let i = 0; i < 4; i++) u[9 + i] = ts[8 + i];
+  u[14] = '7';
+  return u.join('');
+};

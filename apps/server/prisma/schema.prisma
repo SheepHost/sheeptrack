@@ -1,0 +1,555 @@
+// SheepTrack data model (CDC "Modèle de données").
+// Every tenant table carries organization_id; RLS policies, the partitioned `events` table and the app role
+// live in hand-written SQL migrations (prisma/migrations). Never run `prisma migrate dev` against a shared DB:
+// write additive migrations (see `pnpm db:diff`) and keep RLS/grants in mind (default privileges cover new tables).
+
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  runtime                = "nodejs"
+  moduleFormat           = "esm"
+  generatedFileExtension = "ts"
+  importFileExtension    = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  owner
+  admin
+  member
+  viewer
+}
+
+// ---------- Organizations, users, access (no RLS: looked up before a tenant is known) ----------
+
+model Plan {
+  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name          String         @unique
+  /// { ingest_rps?, events_per_month?, replay_sessions_per_month?, replay_bytes_per_month?, projects? } — null/absent = unlimited
+  limits        Json           @default("{}")
+  features      Json           @default("{}")
+  organizations Organization[]
+
+  @@map("plans")
+}
+
+model Organization {
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name           String
+  planId         String?         @map("plan_id") @db.Uuid
+  plan           Plan?           @relation(fields: [planId], references: [id])
+  /// active | suspended
+  status         String          @default("active")
+  settings       Json            @default("{}")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  memberships    Membership[]
+  projects       Project[]
+  invitations    Invitation[]
+  auditLogs      AuditLog[]
+  usage          OrgUsage[]
+  domains        OrgDomain[]
+  ssoConnections SsoConnection[]
+
+  @@map("organizations")
+}
+
+model User {
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email          String          @unique
+  name           String?
+  /// argon2id; null for OIDC-only accounts
+  passwordHash   String?         @map("password_hash")
+  /// AES-256-GCM encrypted with ENCRYPTION_KEY
+  totpSecret     String?         @map("totp_secret")
+  totpEnabled    Boolean         @default(false) @map("totp_enabled")
+  oidcIssuer     String?         @map("oidc_issuer")
+  oidcSubject    String?         @map("oidc_subject")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  lastLoginAt    DateTime?       @map("last_login_at") @db.Timestamptz
+  memberships    Membership[]
+  projectMembers ProjectMember[]
+
+  @@unique([oidcIssuer, oidcSubject])
+  @@map("users")
+}
+
+model Membership {
+  userId         String       @map("user_id") @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  role           Role
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([userId, organizationId])
+  @@index([organizationId])
+  @@map("memberships")
+}
+
+/// Per-project role override (FR-PRJ-07).
+model ProjectMember {
+  projectId      String  @map("project_id") @db.Uuid
+  userId         String  @map("user_id") @db.Uuid
+  organizationId String  @map("organization_id") @db.Uuid
+  role           Role
+  project        Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user           User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+  @@map("project_members")
+}
+
+model Invitation {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  email          String
+  role           Role
+  tokenHash      String       @unique @map("token_hash")
+  expiresAt      DateTime     @map("expires_at") @db.Timestamptz
+  acceptedAt     DateTime?    @map("accepted_at") @db.Timestamptz
+  invitedBy      String?      @map("invited_by") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("invitations")
+}
+
+model Project {
+  id                  String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId      String             @map("organization_id") @db.Uuid
+  name                String
+  /// pk_… write-only ingestion key
+  publicKey           String             @unique @map("public_key")
+  allowedOrigins      String[]           @default([]) @map("allowed_origins")
+  /// Mobile package names / bundle ids accepted through X-App-Id
+  allowedAppIds       String[]           @default([]) @map("allowed_app_ids")
+  timezone            String             @default("Europe/Paris")
+  environmentDefault  String             @default("prod") @map("environment_default")
+  eventSampleRate     Float              @default(1) @map("event_sample_rate")
+  sessionSampleRate   Float              @default(1) @map("session_sample_rate")
+  replaySampleRate    Float              @default(1) @map("replay_sample_rate")
+  retentionEventsDays Int                @default(395) @map("retention_events_days")
+  retentionReplayDays Int                @default(30) @map("retention_replay_days")
+  /// Max replay sessions per calendar month (null = unlimited)
+  replayQuotaMonth    Int?               @map("replay_quota_month")
+  /// RemoteConfig.replay overrides: { enabled, triggers, mask, wifi_only }
+  settings            Json               @default("{}")
+  createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  organization        Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  apiKeys             ApiKey[]
+  members             ProjectMember[]
+  persons             Person[]
+  sessions            Session[]
+  replayChunks        ReplayChunk[]
+  issues              Issue[]
+  sourcemaps          Sourcemap[]
+  dashboards          Dashboard[]
+  featureFlags        FeatureFlag[]
+  experiments         Experiment[]
+  cohorts             Cohort[]
+  identityLinks       IdentityLink[]
+  heatmapAggregates   HeatmapAggregate[]
+  annotations         Annotation[]
+  consentConfigs      ConsentConfig[]
+  consentLogs         ConsentLog[]
+  shareLinks          ShareLink[]
+
+  @@index([organizationId])
+  @@map("projects")
+}
+
+model ApiKey {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId      String    @map("project_id") @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  name           String
+  /// sha256(hex) of the sk_… secret; the secret is shown once
+  keyHash        String    @unique @map("key_hash")
+  prefix         String
+  /// read | write | export | sourcemaps
+  scopes         String[]
+  createdBy      String?   @map("created_by") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  lastUsedAt     DateTime? @map("last_used_at") @db.Timestamptz
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz
+  project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@map("api_keys")
+}
+
+/// Read-only links to a replay or a project (FR-PRJ-10). No RLS: resolved by token before a tenant is known.
+model ShareLink {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  projectId      String    @map("project_id") @db.Uuid
+  tokenHash      String    @unique @map("token_hash")
+  /// replay | project
+  targetKind     String    @map("target_kind")
+  targetId       String?   @map("target_id")
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz
+  createdBy      String?   @map("created_by") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz
+  project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@map("share_links")
+}
+
+/// Verified domains (SSO, custom collection domain). No RLS: looked up by e-mail domain at login.
+model OrgDomain {
+  organizationId String       @map("organization_id") @db.Uuid
+  domain         String       @unique
+  verifiedAt     DateTime?    @map("verified_at") @db.Timestamptz
+  ssoEnforced    Boolean      @default(false) @map("sso_enforced")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, domain])
+  @@map("org_domains")
+}
+
+/// Per-organization OIDC (FR-ORG-09). No RLS: resolved from org_domains at login.
+model SsoConnection {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String       @unique @map("organization_id") @db.Uuid
+  issuer          String
+  clientId        String       @map("client_id")
+  clientSecretEnc String       @map("client_secret_enc")
+  enabled         Boolean      @default(true)
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("sso_connections")
+}
+
+// ---------- Tenant data (RLS: organization_id = current_setting('app.org_id')) ----------
+
+model AuditLog {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  /// user:<uuid> | api_key:<uuid> | system
+  actor          String
+  action         String
+  target         String?
+  metadata       Json         @default("{}")
+  ts             DateTime     @default(now()) @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, ts(sort: Desc)])
+  @@map("audit_log")
+}
+
+model OrgUsage {
+  organizationId String       @map("organization_id") @db.Uuid
+  /// YYYY-MM
+  period         String
+  /// events | replay_sessions | replay_bytes | flag_evaluations
+  metric         String
+  value          BigInt       @default(0)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, period, metric])
+  @@map("org_usage")
+}
+
+model Person {
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  distinctId     String   @map("distinct_id")
+  traits         Json     @default("{}")
+  firstSeen      DateTime @map("first_seen") @db.Timestamptz
+  lastSeen       DateTime @map("last_seen") @db.Timestamptz
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, distinctId])
+  @@map("persons")
+}
+
+/// Partitioned by month on ts (see migration). PK includes ts because of partitioning; retries keep the same
+/// (id, ts) so the PK also deduplicates.
+model Event {
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  id             String   @db.Uuid
+  ts             DateTime @db.Timestamptz
+  receivedAt     DateTime @default(now()) @map("received_at") @db.Timestamptz
+  name           String
+  distinctId     String   @map("distinct_id")
+  sessionId      String?  @map("session_id")
+  environment    String   @default("prod")
+  props          Json     @default("{}")
+
+  @@id([projectId, ts, id])
+  @@index([projectId, name, ts])
+  @@index([projectId, distinctId, ts])
+  @@map("events")
+}
+
+model Session {
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  /// client-generated session id (unique within a project)
+  id             String
+  distinctId     String   @map("distinct_id")
+  environment    String   @default("prod")
+  startedAt      DateTime @map("started_at") @db.Timestamptz
+  endedAt        DateTime @map("ended_at") @db.Timestamptz
+  durationMs     Int      @default(0) @map("duration_ms")
+  entryUrl       String?  @map("entry_url")
+  platform       String?
+  os             String?
+  appVersion     String?  @map("app_version")
+  country        String?
+  errorCount     Int      @default(0) @map("error_count")
+  hasReplay      Boolean  @default(false) @map("has_replay")
+  bytes          BigInt   @default(0)
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, id])
+  @@index([projectId, startedAt(sort: Desc)])
+  @@index([projectId, distinctId])
+  @@map("sessions")
+}
+
+model ReplayChunk {
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  sessionId      String   @map("session_id")
+  seq            Int
+  /// dom | frames
+  kind           String
+  s3Key          String   @map("s3_key")
+  bytes          Int
+  firstTs        DateTime @map("first_ts") @db.Timestamptz
+  lastTs         DateTime @map("last_ts") @db.Timestamptz
+  sha256         String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, sessionId, seq])
+  @@index([projectId, createdAt])
+  @@map("replay_chunks")
+}
+
+model Issue {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  fingerprint    String
+  title          String
+  /// open | resolved | ignored | regressed
+  status         String   @default("open")
+  firstSeen      DateTime @map("first_seen") @db.Timestamptz
+  lastSeen       DateTime @map("last_seen") @db.Timestamptz
+  count          BigInt   @default(0)
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, fingerprint])
+  @@index([projectId, lastSeen(sort: Desc)])
+  @@map("issues")
+}
+
+model Sourcemap {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  release        String
+  file           String
+  s3Key          String   @map("s3_key")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, release, file])
+  @@map("sourcemaps")
+}
+
+model Dashboard {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  name           String
+  widgets        Json     @default("[]")
+  createdBy      String?  @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@map("dashboards")
+}
+
+model FeatureFlag {
+  id                   String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId            String               @map("project_id") @db.Uuid
+  organizationId       String               @map("organization_id") @db.Uuid
+  key                  String
+  /// prod | dev
+  environment          String               @default("prod")
+  name                 String               @default("")
+  description          String               @default("")
+  active               Boolean              @default(false)
+  /// ConditionGroup[] (see @sheeptrack/protocol FlagDefinition.groups)
+  filters              Json                 @default("[]")
+  rolloutPercent       Float                @default(0) @map("rollout_percent")
+  variants             Json?
+  payloads             Json?
+  /// Forced true when a condition uses $cohort (SEC-16)
+  serverOnly           Boolean              @default(false) @map("server_only")
+  version              Int                  @default(1)
+  updatedBy            String?              @map("updated_by") @db.Uuid
+  updatedAt            DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  project              Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  featureFlagHistories FeatureFlagHistory[]
+  experiments          Experiment[]
+
+  @@unique([projectId, key, environment])
+  @@map("feature_flags")
+}
+
+model FeatureFlagHistory {
+  id             String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  flagId         String      @map("flag_id") @db.Uuid
+  organizationId String      @map("organization_id") @db.Uuid
+  version        Int
+  changedBy      String?     @map("changed_by") @db.Uuid
+  changedAt      DateTime    @default(now()) @map("changed_at") @db.Timestamptz
+  before         Json?
+  after          Json?
+  flag           FeatureFlag @relation(fields: [flagId], references: [id], onDelete: Cascade)
+
+  @@index([flagId, version])
+  @@map("feature_flag_history")
+}
+
+model Experiment {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId      String       @map("project_id") @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  flagId         String?      @map("flag_id") @db.Uuid
+  name           String
+  goal           Json         @default("{}")
+  /// draft | running | stopped
+  status         String       @default("draft")
+  startedAt      DateTime?    @map("started_at") @db.Timestamptz
+  endedAt        DateTime?    @map("ended_at") @db.Timestamptz
+  results        Json?
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  project        Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  flag           FeatureFlag? @relation(fields: [flagId], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+  @@map("experiments")
+}
+
+model Cohort {
+  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId      String         @map("project_id") @db.Uuid
+  organizationId String         @map("organization_id") @db.Uuid
+  name           String
+  /// dynamic | static
+  kind           String
+  definition     Json           @default("{}")
+  lastComputedAt DateTime?      @map("last_computed_at") @db.Timestamptz
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  project        Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  cohortMembers  CohortMember[]
+
+  @@index([projectId])
+  @@map("cohorts")
+}
+
+model CohortMember {
+  cohortId       String @map("cohort_id") @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  distinctId     String @map("distinct_id")
+  cohort         Cohort @relation(fields: [cohortId], references: [id], onDelete: Cascade)
+
+  @@id([cohortId, distinctId])
+  @@index([distinctId])
+  @@map("cohort_members")
+}
+
+model IdentityLink {
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  anonymousId    String   @map("anonymous_id")
+  distinctId     String   @map("distinct_id")
+  linkedAt       DateTime @default(now()) @map("linked_at") @db.Timestamptz
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, anonymousId])
+  @@index([projectId, distinctId])
+  @@map("identity_links")
+}
+
+model HeatmapAggregate {
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  urlPattern     String   @map("url_pattern")
+  day            DateTime @db.Date
+  /// click | scroll
+  kind           String
+  x              Int
+  y              Int
+  count          BigInt   @default(0)
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, urlPattern, day, kind, x, y])
+  @@map("heatmap_aggregates")
+}
+
+model Annotation {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  ts             DateTime @db.Timestamptz
+  text           String
+  createdBy      String?  @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, ts])
+  @@map("annotations")
+}
+
+/// One row per version; published_at null = draft. RemoteConfig.consent comes from the latest published row.
+model ConsentConfig {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId      String    @map("project_id") @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  version        Int
+  /// { key: ConsentCategory, required: boolean }[]
+  categories     Json      @default("[]")
+  texts          Json      @default("{}")
+  /// { enabled, exempt_analytics, respect_gpc, validity_days, regions, style }
+  settings       Json      @default("{}")
+  publishedAt    DateTime? @map("published_at") @db.Timestamptz
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, version])
+  @@map("consent_configs")
+}
+
+/// Proof of consent, append-only (the app role has no UPDATE grant), server timestamp (SEC-18).
+model ConsentLog {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  consentId      String   @map("consent_id")
+  ts             DateTime @default(now()) @db.Timestamptz
+  policyVersion  Int      @map("policy_version")
+  choices        Json
+  country        String?
+  /// banner | api | sheet | withdraw
+  source         String
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, consentId, ts(sort: Desc)])
+  @@index([projectId, ts])
+  @@map("consent_logs")
+}

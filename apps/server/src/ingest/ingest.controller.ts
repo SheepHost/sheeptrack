@@ -1,0 +1,76 @@
+import { Controller, Get, Headers, HttpCode, Param, PayloadTooLargeException, Post, Query, Req, Res } from '@nestjs/common';
+import { ApiExcludeController } from '@nestjs/swagger';
+import type { Request, Response } from 'express';
+import { LIMITS } from '@sheeptrack/protocol';
+import { Public } from '../auth/decorators.js';
+import { inflate, isObject, parseBatch, parseJson } from './ingest.lib.js';
+import { IngestService } from './ingest.service.js';
+
+/** Bodies of /i/v1 arrive as raw Buffers (express.raw in app.ts): gzip is detected by magic bytes, any content-type. */
+const raw = (req: Request): Buffer => (Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+const json = (req: Request, max: number) => parseJson(inflate(raw(req), max));
+const MAX_JSON = 10 * LIMITS.eventBatchBytes;
+
+/** Public ingestion API (CDC "API d'ingestion"): write-only public key, origin check, rate limits. */
+@ApiExcludeController()
+@Public()
+@Controller('i/v1')
+export class IngestController {
+  constructor(private readonly ingest: IngestService) {}
+
+  @Post('events')
+  @HttpCode(202)
+  async events(@Req() req: Request, @Query('key') key?: string) {
+    if (raw(req).length > LIMITS.eventBatchBytes) throw new PayloadTooLargeException();
+    const batch = parseBatch(json(req, MAX_JSON));
+    const p = await this.ingest.gate(req, batch.apiKey ?? key);
+    return this.ingest.ingestEvents(p, batch, req);
+  }
+
+  @Post('replay/:sessionId/chunks')
+  @HttpCode(202)
+  async chunks(@Req() req: Request, @Param('sessionId') sessionId: string, @Query('key') key?: string, @Query('seq') seq?: string, @Headers('x-seq') xSeq?: string) {
+    const p = await this.ingest.gate(req, key);
+    return this.ingest.ingestReplay(p, 'dom', sessionId, xSeq ?? seq, raw(req));
+  }
+
+  @Post('replay/:sessionId/frames')
+  @HttpCode(202)
+  async frames(@Req() req: Request, @Param('sessionId') sessionId: string, @Query('key') key?: string, @Query('seq') seq?: string, @Headers('x-seq') xSeq?: string) {
+    const p = await this.ingest.gate(req, key);
+    return this.ingest.ingestReplay(p, 'frames', sessionId, xSeq ?? seq, raw(req));
+  }
+
+  @Post('consent')
+  @HttpCode(202)
+  async consent(@Req() req: Request, @Query('key') key?: string) {
+    const body = json(req, MAX_JSON);
+    const p = await this.ingest.gate(req, isObject(body) ? body.api_key ?? key : key);
+    return this.ingest.recordConsent(p, body, req.ip);
+  }
+
+  @Get('config')
+  async config(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Query('key') key?: string) {
+    const p = await this.ingest.gate(req, key);
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    return this.ingest.remoteConfig(p);
+  }
+
+  @Get('flags/definitions')
+  async definitions(@Req() req: Request, @Res() res: Response, @Query('key') key?: string, @Query('env') env?: string) {
+    const p = await this.ingest.gate(req, key);
+    const set = await this.ingest.flagSet(p, env === 'dev' ? 'dev' : env === 'prod' ? 'prod' : p.environmentDefault);
+    res.setHeader('ETag', set.etag);
+    res.setHeader('Cache-Control', 'no-cache');
+    if (req.headers['if-none-match'] === set.etag) return res.status(304).end();
+    res.json({ flags: set.pub, etag: set.etag });
+  }
+
+  @Post('flags')
+  @HttpCode(200)
+  async flags(@Req() req: Request, @Query('key') key?: string) {
+    const body = json(req, MAX_JSON);
+    const p = await this.ingest.gate(req, isObject(body) ? body.api_key ?? key : key);
+    return this.ingest.evaluateFlags(p, body, req.ip);
+  }
+}

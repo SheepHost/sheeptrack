@@ -1,0 +1,154 @@
+import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { config } from '../config.js';
+import { AuditService } from '../core/audit.service.js';
+import { randomToken, sha256 } from '../core/crypto.js';
+import { PrismaService } from '../core/prisma.service.js';
+import type { TenantStore } from '../core/tenant-context.js';
+import { limitsOf } from '../core/usage.service.js';
+import { TooManyRequestsException } from '../core/too-many-requests.js';
+import { MinRole, Tenant } from '../auth/decorators.js';
+import { CreateApiKeyDto, CreateProjectDto, ProjectRoleDto, UpdateProjectDto } from './dto.js';
+
+const keySelect = { id: true, name: true, prefix: true, scopes: true, createdAt: true, lastUsedAt: true, revokedAt: true } as const;
+
+@ApiTags('projects')
+@Controller('api/v1/projects')
+export class ProjectsController {
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
+
+  @Get()
+  list(@Tenant() t: TenantStore) {
+    // API keys only ever see their own project.
+    return this.prisma.project.findMany({ where: { organizationId: t.orgId, ...(t.projectId ? { id: t.projectId } : {}) }, orderBy: { createdAt: 'asc' } });
+  }
+
+  @MinRole('admin')
+  @Post()
+  async create(@Tenant() t: TenantStore, @Body() dto: CreateProjectDto) {
+    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: t.orgId }, include: { plan: true } });
+    const max = limitsOf(org.plan).projects;
+    if (max !== undefined && (await this.prisma.project.count({ where: { organizationId: t.orgId } })) >= max) {
+      throw new TooManyRequestsException(3600, 'Project limit of the plan reached'); // FR-ORG-06
+    }
+    const project = await this.prisma.project.create({
+      data: { ...dto, settings: dto.settings as object | undefined, organizationId: t.orgId!, publicKey: `pk_${randomToken(18)}` },
+    });
+    await this.audit.log(t.orgId!, t.principal, 'project.create', project.id, { name: project.name });
+    return project;
+  }
+
+  @Get(':projectId')
+  get(@Param('projectId') id: string) {
+    return this.prisma.project.findUniqueOrThrow({ where: { id } });
+  }
+
+  @MinRole('admin')
+  @Patch(':projectId')
+  async update(@Tenant() t: TenantStore, @Param('projectId') id: string, @Body() dto: UpdateProjectDto) {
+    const project = await this.prisma.project.update({ where: { id }, data: { ...dto, settings: dto.settings as object | undefined } });
+    await this.audit.log(t.orgId!, t.principal, 'project.update', id, { fields: Object.keys(dto) });
+    return project;
+  }
+
+  /** Deletes the project and its rows (FK cascade + events, which have no FK). Blobs go with the S3 reconciliation job. */
+  @MinRole('admin')
+  @Delete(':projectId')
+  @HttpCode(204)
+  async remove(@Tenant() t: TenantStore, @Param('projectId') id: string) {
+    await this.prisma.tenant(async (tx) => {
+      await tx.$executeRaw`DELETE FROM events WHERE project_id = ${id}::uuid`;
+      await tx.project.delete({ where: { id } });
+    });
+    await this.audit.log(t.orgId!, t.principal, 'project.delete', id);
+  }
+
+  @Get(':projectId/snippet')
+  async snippet(@Param('projectId') id: string) {
+    const { publicKey } = await this.prisma.project.findUniqueOrThrow({ where: { id }, select: { publicKey: true } });
+    const host = config.publicUrl;
+    return {
+      publicKey,
+      host,
+      script: `<script src="${host}/sdk/sheeptrack.js" data-key="${publicKey}" data-host="${host}" defer></script>`,
+      npm: `npm install @sheeptrack/web\n\nimport { init } from '@sheeptrack/web';\ninit('${publicKey}', { host: '${host}' });`,
+    };
+  }
+
+  // ---- private API keys (FR-PRJ-08) ----
+  @MinRole('admin')
+  @Get(':projectId/api-keys')
+  apiKeys(@Param('projectId') projectId: string) {
+    return this.prisma.apiKey.findMany({ where: { projectId }, select: keySelect, orderBy: { createdAt: 'desc' } });
+  }
+
+  /** The secret is returned once; only its sha256 is stored. */
+  @MinRole('admin')
+  @Post(':projectId/api-keys')
+  async createKey(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Body() dto: CreateApiKeyDto) {
+    const { key, secret } = await this.newKey(t, projectId, dto.name, dto.scopes);
+    await this.audit.log(t.orgId!, t.principal, 'api_key.create', key.id, { scopes: dto.scopes });
+    return { ...key, secret };
+  }
+
+  /** Rotation: a new secret with the same name/scopes, the old key is revoked at once. */
+  @MinRole('admin')
+  @Post(':projectId/api-keys/:keyId/rotate')
+  async rotateKey(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('keyId') keyId: string) {
+    const old = await this.prisma.apiKey.findFirst({ where: { id: keyId, projectId, revokedAt: null } });
+    if (!old) throw new NotFoundException();
+    const { key, secret } = await this.newKey(t, projectId, old.name, old.scopes);
+    await this.prisma.apiKey.update({ where: { id: old.id }, data: { revokedAt: new Date() } });
+    await this.audit.log(t.orgId!, t.principal, 'api_key.rotate', old.id, { newKeyId: key.id });
+    return { ...key, secret };
+  }
+
+  @MinRole('admin')
+  @Delete(':projectId/api-keys/:keyId')
+  @HttpCode(204)
+  async revokeKey(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('keyId') keyId: string) {
+    const { count } = await this.prisma.apiKey.updateMany({ where: { id: keyId, projectId, revokedAt: null }, data: { revokedAt: new Date() } });
+    if (!count) throw new NotFoundException();
+    await this.audit.log(t.orgId!, t.principal, 'api_key.revoke', keyId);
+  }
+
+  private async newKey(t: TenantStore, projectId: string, name: string, scopes: string[]) {
+    const secret = `sk_${randomToken(32)}`;
+    const key = await this.prisma.apiKey.create({
+      data: { projectId, organizationId: t.orgId!, name, scopes, keyHash: sha256(secret), prefix: secret.slice(0, 10), createdBy: t.principal?.kind === 'user' ? t.principal.id : null },
+      select: keySelect,
+    });
+    return { key, secret };
+  }
+
+  // ---- per-project role overrides (FR-PRJ-07) ----
+  @MinRole('admin')
+  @Get(':projectId/members')
+  async members(@Param('projectId') projectId: string) {
+    const rows = await this.prisma.projectMember.findMany({ where: { projectId }, include: { user: { select: { email: true, name: true } } } });
+    return rows.map((r) => ({ userId: r.userId, email: r.user.email, name: r.user.name, role: r.role }));
+  }
+
+  @MinRole('admin')
+  @Put(':projectId/members/:userId')
+  async setMember(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('userId') userId: string, @Body() dto: ProjectRoleDto) {
+    const m = await this.prisma.membership.findFirst({ where: { organizationId: t.orgId, userId } });
+    if (!m) throw new NotFoundException('Not a member of the organization');
+    if (m.role === 'owner') throw new ForbiddenException('Owners cannot be overridden per project');
+    const row = await this.prisma.projectMember.upsert({
+      where: { projectId_userId: { projectId, userId } },
+      create: { projectId, userId, organizationId: t.orgId!, role: dto.role }, update: { role: dto.role },
+    });
+    await this.audit.log(t.orgId!, t.principal, 'project.member.role', `${projectId}:${userId}`, { role: dto.role });
+    return row;
+  }
+
+  @MinRole('admin')
+  @Delete(':projectId/members/:userId')
+  @HttpCode(204)
+  async removeMember(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('userId') userId: string) {
+    const { count } = await this.prisma.projectMember.deleteMany({ where: { projectId, userId } });
+    if (!count) throw new NotFoundException();
+    await this.audit.log(t.orgId!, t.principal, 'project.member.remove', `${projectId}:${userId}`);
+  }
+}
