@@ -9,6 +9,13 @@
 2. Client.kt : fetchServerFlags seulement si consentement personnalisation/analytics ; écrire flags-server.json seulement si persistent() ; supprimer au retrait.
 3. Triggers.kt : compiler les regex une fois dans ReplayTriggers.from, ignorer les invalides, matcher hors main thread.
 
+4. Client.kt [HIGH] : consentEnabled doit valoir true si l'objet consent est absent (fail closed) ; valider le schéma de config avant cache.
+5. Client.kt : saveState() après retrait de personalization ; vérifier allowed("personalization") à la restauration.
+6. Replay.kt : ne jamais capturer une fenêtre FLAG_SECURE (tous niveaux d'API, y compris fallback draw).
+7. Replay.kt : ignorer/masquer les touches tombant dans une zone masquée.
+8. Replay.kt : masquer WebView par défaut et TextView password (inputType/transformationMethod).
+9. Transport.kt : refuser http:// hors build debuggable.
+
 ## Phases restantes
 - B : server-analytics (Sonnet), server-features flags/expériences/consent/RGPD/rétention/audit + validation safe-regex des flags (Sonnet), infra Docker/CI/k6/docs (Haiku)
 - C : 3 agents dashboard (sessions/player/events/erreurs/heatmaps ; analytics ; flags/expériences/consentement/settings/org)
