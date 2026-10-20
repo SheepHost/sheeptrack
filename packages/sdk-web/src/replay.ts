@@ -30,7 +30,8 @@ function clean(u: string, drop: string[]) {
 }
 function scrubEvent(e: any, drop: string[]) {
   const d = e.data;
-  if (e.type === 2) scrub(d?.node, drop);
+  if (e.type === 4 && typeof d?.href === 'string') d.href = clean(d.href, drop);
+  else if (e.type === 2) scrub(d?.node, drop);
   else if (e.type === 3 && d) {
     d.adds?.forEach((m: any) => scrub(m.node, drop));
     d.attributes?.forEach((m: any) => scrub({ attributes: m.attributes }, drop));
@@ -43,15 +44,16 @@ export function start(ctx: ReplayCtx): ReplayHandle {
   const drop = ctx.dropParams;
   let buf: any[] = [], size = 0, first = 0, timer = 0, stopFn: (() => void) | undefined, cur = '';
   const pending: { sid: string; seq: number; json: string }[] = [];
-  let sending = false;
+  let sending = false, dead = false;
 
   async function pump() {
     if (sending) return;
     sending = true;
-    while (pending.length) {
+    while (pending.length && !dead) {
       const c = pending[0];
       const st = await ctx.post(c.sid, c.seq, c.json); // retried with backoff by the core; 0 = gave up
       if (st === 403) { stop(); break; } // consent refused server-side (FR-CMP-08)
+      if (dead) break;
       pending.shift();
     }
     sending = false;
@@ -91,13 +93,15 @@ export function start(ctx: ReplayCtx): ReplayHandle {
       inlineStylesheet: true,
     });
   }
-  function stop() { stopFn?.(); stopFn = undefined; flush(); }
+  /** Consent withdrawn or refused: discard everything, send nothing. */
+  function stop() { stopFn?.(); stopFn = undefined; dead = true; clearTimeout(timer); timer = 0; buf = []; size = 0; pending.length = 0; }
   begin();
   return {
     stop,
-    pause() { stop(); },
-    resume() { if (!stopFn) begin(); },
+    pause() { stopFn?.(); stopFn = undefined; flush(); }, // user pause keeps what was recorded
+    resume() { if (!stopFn && !dead) begin(); },
     beacon() { // pagehide: ship the current buffer and anything still unacknowledged
+      if (dead) return;
       const c = cut();
       if (c) pending.push(c);
       pending.splice(0).forEach((p) => ctx.beacon(p.sid, p.seq, p.json));

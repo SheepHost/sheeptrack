@@ -47,8 +47,9 @@ const wr = (k: string, v: unknown) => { try { v == null ? localStorage.removeIte
 const w = (k: string, v: unknown) => { if (mode() === 'full') wr(k, v); };
 
 // ---- consent state ----
+// A stored choice is unknown until the config (its version and validity) is known: no config, no consent.
 const valid = (c: Stored | null): c is Stored =>
-  !!c && Date.now() < c.t + (cfg?.consent?.validity_days ?? 180) * 864e5 && (!cfg?.consent || c.v === cfg.consent.version);
+  !!c && !!cfg && Date.now() < c.t + (cfg.consent?.validity_days ?? 180) * 864e5 && (!cfg.consent || c.v === cfg.consent.version);
 const allowed = (cat: ConsentCategory) => cat === 'necessary' || (valid(ck) && ck.c[cat] === true);
 const gpc = () => cfg?.consent?.respect_gpc !== false && ((navigator as any).globalPrivacyControl === true || navigator.doNotTrack === '1');
 const likelyEU = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone.startsWith('Europe/'); } catch { return true; } };
@@ -194,6 +195,7 @@ function apply(choices: Choices, source: ConsentRecord['source']) {
   fl?.reset();
 }
 function activateScripts() {
+  if (!cfg) return;
   document.querySelectorAll<HTMLScriptElement>('script[type="text/plain"][data-pt-category]').forEach((s) => {
     if (!allowed(s.dataset.ptCategory as ConsentCategory)) return;
     const n = document.createElement('script');
@@ -281,9 +283,8 @@ export function init(publicKey: string, options: InitOptions) {
     load: () => (mode() === 'full' ? localStorage.getItem('pt_flags') : null), save: (v) => w('pt_flags', JSON.parse(v)),
     canPost: () => canSend(),
   });
-  if (valid(ck)) settle(); // a stored choice is enough to restore ids before the config arrives
   const cached = ck?.c.analytics ? rd('pt_cfg') : null;
-  if (cached) { cfg = cached; onConfig(); }
+  if (cached && cached.consent?.version === ck!.v) { cfg = cached; onConfig(); } // same policy version: safe to trust the stored choice
   void (async () => {
     const r = await req(`${host}/i/v1/config?key=${encodeURIComponent(key)}`, {}, 5);
     const fresh = r?.ok ? await r.json().catch(() => null) : null;
@@ -299,7 +300,7 @@ export function init(publicKey: string, options: InitOptions) {
   if (o.autocapture !== false) installClicks(capture, nav, { frustration: o.frustration !== false });
   installDebug(capture, {
     errors: o.errors !== false, network: o.network !== false, vitals: o.vitals !== false,
-    console: o.console === undefined ? ['warn', 'error'] : o.console, drop: drop(), host, release: o.release,
+    console: o.console === undefined ? ['warn', 'error'] : o.console, drop, host, release: o.release,
   }, nav);
   document.addEventListener('DOMContentLoaded', activateScripts);
 }

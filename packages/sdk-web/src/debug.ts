@@ -4,7 +4,7 @@ import { cleanUrl, trunc } from './util.js';
 type Capture = (name: string, props: Record<string, unknown>) => void;
 export interface DebugOpts {
   errors: boolean; network: boolean; console: string[] | false; vitals: boolean;
-  drop: string[]; host: string; release?: string;
+  drop: () => string[]; host: string; release?: string;
 }
 const ID_SEG = /\/(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=[/?#]|$)/gi;
 
@@ -15,7 +15,8 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
       if (seen++ >= 20) return;
       const frames = stack.split('\n').slice(1, 4).map((l) => l.replace(/[:\d]+\)?$/, '')).join('|');
       const fingerprint = murmur3([type, message.replace(/\d+/g, 'N'), frames].join('|')).toString(16);
-      capture('$error', { message: trunc(message, 500), stack: trunc(stack, 4000), type, fingerprint, release: o.release, filename });
+      const urls = (t: string) => t.replace(/https?:\/\/[^\s)]+/g, (m) => { const [, u, pos = ''] = m.match(/^(.*?)((?::\d+){1,2})?$/)!; return cleanUrl(u, o.drop()) + pos; });
+      capture('$error', { message: trunc(urls(message), 500), stack: trunc(urls(stack), 4000), type, fingerprint, release: o.release, filename: filename && cleanUrl(filename, o.drop()) });
     };
     addEventListener('error', (e) => err(e.error?.name || 'Error', e.message, e.error?.stack, e.filename));
     addEventListener('unhandledrejection', (e) => {
@@ -29,7 +30,7 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
     const rec = (method: string, raw: string, status: number, t0: number) => {
       if (n >= 200 || raw.startsWith(o.host)) return;
       n++;
-      const url = cleanUrl(raw, o.drop).replace(ID_SEG, '/:id');
+      const url = cleanUrl(raw, o.drop()).replace(ID_SEG, '/:id');
       capture('$network', { method, url, status, duration_ms: Math.round(performance.now() - t0) });
     };
     const f = window.fetch;

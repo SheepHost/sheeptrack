@@ -136,4 +136,19 @@ describe('consent', () => {
     await tick(10_000);
     expect(be.calls.some((c) => c.url.includes('/replay/'))).toBe(false);
   });
+
+  it('a stored choice is ignored until the config is loaded: no script, no write, no send', async () => {
+    localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: true, marketing: true } }));
+    writes.length = 0;
+    document.body.innerHTML = '<script type="text/plain" data-pt-category="marketing">window.__m=1</script>';
+    const f = vi.fn((_u: string) => new Promise<Response>(() => {})); // config never answers
+    vi.stubGlobal('fetch', f);
+    const sdk = await load();
+    sdk.init('pk', opts);
+    sdk.track('x');
+    await tick(6000);
+    expect(document.querySelector('script')!.type).toBe('text/plain');
+    expect(writes).toEqual([]);
+    expect(f.mock.calls.every(([u]) => String(u).includes('/config'))).toBe(true);
+  });
 });

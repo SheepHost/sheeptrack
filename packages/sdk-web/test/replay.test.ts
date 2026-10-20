@@ -38,3 +38,35 @@ it('SEC-02: no sensitive value appears in recorded chunks', async () => {
   for (const s of SECRETS) expect(all, s).not.toContain(s);
   expect(all).toContain('/next?ok=1'); // URL params are cleaned, the rest is kept
 });
+
+const ctxFor = (chunks: string[], beacons: string[] = []) => ({
+  cfg: baseCfg().replay, dropParams: ['token'], sessionId: () => 's1', distinctId: () => 'anon_1', consent: () => ({ categories: { replay: true } }),
+  nextSeq: (() => { let n = 0; return () => n++; })(), post: async (_s: string, _n: number, json: string) => { chunks.push(json); return 202; }, beacon: (_s: string, _n: number, j: string) => { beacons.push(j); },
+});
+
+it('cleans the page href of Meta events', async () => {
+  history.replaceState(null, '', '/p?token=PAGE_SECRET&a=1');
+  document.body.innerHTML = '<p>hi</p>';
+  const chunks: string[] = [];
+  const h = start(ctxFor(chunks));
+  await vi.advanceTimersByTimeAsync(5000);
+  h.pause();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(chunks.join('')).not.toContain('PAGE_SECRET');
+  expect(chunks.join('')).toContain('/p?a=1');
+});
+
+it('stop() (consent withdrawn) sends nothing, pause() flushes', async () => {
+  document.body.innerHTML = '<p>hi</p>';
+  const chunks: string[] = [], beacons: string[] = [];
+  const h = start(ctxFor(chunks, beacons));
+  h.stop();
+  h.beacon();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(chunks).toEqual([]);
+  expect(beacons).toEqual([]);
+  const c2: string[] = [];
+  start(ctxFor(c2)).pause();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(c2.length).toBe(1);
+});

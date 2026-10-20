@@ -53,3 +53,24 @@ it('a click followed by a DOM mutation is not a dead click', async () => {
   await tick(6100);
   expect(be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$deadclick')).toHaveLength(0);
 });
+
+it('strips sensitive params from error filename/message/stack and applies remote ignore_url_params to network URLs', async () => {
+  const cfg = baseCfg();
+  cfg.replay.mask.ignore_url_params = ['foo'];
+  const be = mockFetch(cfg);
+  const sdk = await load();
+  sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, console: false });
+  await tick(10);
+  dispatchEvent(new ErrorEvent('error', {
+    filename: 'https://x.test/a.js?token=S1', message: 'fail at https://x.test/p?email=a@b.c&k=1:3:4',
+    error: Object.assign(new Error('e'), { stack: 'Error: e\n at f (https://x.test/a.js?token=S2:10:5)' }),
+  }));
+  await fetch('https://app.test/api?foo=1&q=1');
+  await tick(6000);
+  const evs = be.events().flatMap((c) => c.body.batch);
+  const err = evs.find((e: any) => e.event === '$error').props;
+  expect(JSON.stringify(err)).not.toMatch(/S1|S2|a@b\.c/);
+  expect(err.stack).toContain('a.js:10:5');
+  expect(err.message).toContain(':3:4');
+  expect(evs.find((e: any) => e.event === '$network').props.url).toBe('https://app.test/api?q=1');
+});
