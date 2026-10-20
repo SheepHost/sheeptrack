@@ -1,0 +1,85 @@
+// postMessage contract between the dashboard (parent) and the sandboxed player iframe (SEC-07).
+// Importable by the dashboard: `import type { ParentMessage } from '@sheeptrack/player/messages'`.
+import type { DomChunk, FramesChunk } from '@sheeptrack/protocol';
+
+export const SPEEDS = [0.5, 1, 2, 4, 8] as const;
+export type Speed = (typeof SPEEDS)[number];
+export type PlayerMode = 'dom' | 'frames';
+export type MarkerKind = 'click' | 'error' | 'network' | 'custom' | 'rage' | 'dead';
+export const MARKER_KINDS: readonly MarkerKind[] = ['click', 'error', 'network', 'custom', 'rage', 'dead'];
+export const LOG_LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const;
+
+/** `t` everywhere = ms since `first_ts` of chunk 0 (the replay origin). */
+export interface Marker { t: number; kind: MarkerKind; label?: string }
+export interface NetworkEntry { t: number; method: string; url: string; status: number; durationMs?: number }
+export interface ConsoleEntry { t: number; level: (typeof LOG_LEVELS)[number]; text: string }
+
+export interface LoadMeta {
+  totalChunks: number;
+  /** Session duration; if absent, derived from `chunks` or from what is loaded. */
+  durationMs?: number;
+  /** Optional chunk index (seq, first_ts, last_ts) so the player can ask for the right chunk when seeking. */
+  chunks?: { seq: number; first_ts: number; last_ts: number }[];
+}
+
+export type ParentMessage =
+  | { type: 'load'; mode: PlayerMode; meta: LoadMeta }
+  | { type: 'chunk'; seq: number; data: DomChunk | FramesChunk }
+  | { type: 'seek'; ms: number }
+  | { type: 'play' }
+  | { type: 'pause' }
+  | { type: 'speed'; value: Speed }
+  | { type: 'skipInactive'; value: boolean }
+  | { type: 'theme'; value: 'light' | 'dark' }
+  | { type: 'reducedMotion'; value: boolean }
+  | { type: 'markers'; items: Marker[] }
+  | { type: 'network'; items: NetworkEntry[] }
+  | { type: 'console'; items: ConsoleEntry[] };
+
+export type PlayerMessage =
+  | { type: 'ready'; version: 1 }
+  | { type: 'progress'; loaded: number; total: number }
+  | { type: 'time'; current: number; total: number; playing: boolean }
+  | { type: 'markerClick'; marker: Marker }
+  | { type: 'needChunk'; seq: number };
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const nat = (v: unknown): v is number => num(v) && Number.isInteger(v) && v >= 0;
+const str = (v: unknown, max = 2000): string => (typeof v === 'string' ? v.slice(0, max) : '');
+
+function list<T>(v: unknown, f: (x: Record<string, unknown>) => T | null): T[] {
+  return Array.isArray(v) ? v.flatMap((x) => (isObj(x) ? [f(x)].filter((y): y is T => y !== null) : [])) : [];
+}
+
+/** Trust boundary: everything coming from postMessage is validated here; returns null when invalid. */
+export function parseParentMessage(data: unknown): ParentMessage | null {
+  if (!isObj(data)) return null;
+  switch (data.type) {
+    case 'load': {
+      const m = data.meta;
+      if ((data.mode !== 'dom' && data.mode !== 'frames') || !isObj(m) || !nat(m.totalChunks)) return null;
+      const chunks = list(m.chunks, (c) => (nat(c.seq) && num(c.first_ts) && num(c.last_ts) ? { seq: c.seq, first_ts: c.first_ts, last_ts: c.last_ts } : null));
+      return { type: 'load', mode: data.mode, meta: { totalChunks: m.totalChunks, durationMs: num(m.durationMs) ? m.durationMs : undefined, chunks: chunks.length ? chunks : undefined } };
+    }
+    case 'chunk': {
+      const d = data.data;
+      if (!nat(data.seq) || !isObj(d) || !(Array.isArray(d.events) || Array.isArray(d.frames))) return null;
+      return { type: 'chunk', seq: data.seq, data: d as unknown as DomChunk | FramesChunk };
+    }
+    case 'seek': return num(data.ms) ? { type: 'seek', ms: Math.max(0, data.ms) } : null;
+    case 'play': case 'pause': return { type: data.type };
+    case 'speed': return (SPEEDS as readonly unknown[]).includes(data.value) ? { type: 'speed', value: data.value as Speed } : null;
+    case 'skipInactive': case 'reducedMotion': return typeof data.value === 'boolean' ? { type: data.type, value: data.value } : null;
+    case 'theme': return data.value === 'light' || data.value === 'dark' ? { type: 'theme', value: data.value } : null;
+    case 'markers': return { type: 'markers', items: list(data.items, parseMarker) };
+    case 'network': return { type: 'network', items: list(data.items, (n) => (num(n.t) ? { t: n.t, method: str(n.method, 16), url: str(n.url), status: num(n.status) ? n.status : 0, durationMs: num(n.durationMs) ? n.durationMs : undefined } : null)) };
+    case 'console': return { type: 'console', items: list(data.items, (c) => (num(c.t) ? { t: c.t, level: (LOG_LEVELS as readonly unknown[]).includes(c.level) ? (c.level as ConsoleEntry['level']) : 'log', text: str(c.text, 5000) } : null)) };
+    default: return null;
+  }
+}
+
+export function parseMarker(m: Record<string, unknown>): Marker | null {
+  if (!num(m.t) || !(MARKER_KINDS as readonly unknown[]).includes(m.kind)) return null;
+  return { t: m.t, kind: m.kind as MarkerKind, label: m.label === undefined ? undefined : str(m.label, 200) };
+}

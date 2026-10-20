@@ -1,0 +1,32 @@
+import type { Marker } from './messages.js';
+
+/** A playback engine; times are ms since the replay origin (first_ts of chunk 0). Chunks arrive in seq order. */
+export interface Engine {
+  /** Feeds the next chunk; returns the timeline markers it contains. */
+  addChunk(seq: number, data: unknown): Marker[];
+  /** True when every chunk has been delivered (end of data = end of replay). */
+  setComplete(complete: boolean): void;
+  play(): void;
+  pause(): void;
+  seek(ms: number): void;
+  setSpeed(speed: number): void;
+  setSkipInactive(skip: boolean): void;
+  current(): number;
+  /** End of the data loaded so far. */
+  loadedEnd(): number;
+  playing(): boolean;
+  /** Playback is stalled at the end of the loaded data, waiting for a chunk. */
+  waiting(): boolean;
+  /** Called every animation frame by the host. */
+  tick(now: number): void;
+  destroy(): void;
+}
+
+/** Scale `el` (w×h recorded pixels) to fit and center it in `stage`. */
+export function fit(stage: HTMLElement, el: HTMLElement, w: number, h: number): void {
+  const s = Math.min(stage.clientWidth / w, stage.clientHeight / h) || 1;
+  el.style.width = `${w}px`;
+  el.style.height = `${h}px`;
+  el.style.transformOrigin = '0 0';
+  el.style.transform = `translate(${(stage.clientWidth - w * s) / 2}px, ${(stage.clientHeight - h * s) / 2}px) scale(${s})`;
+}

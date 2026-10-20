@@ -1,0 +1,52 @@
+# @sheeptrack/player
+
+Sandboxed replay player (SEC-07, FR-RPW-05/06/10/14, FR-RPF-06, FR-RPK-08). Static bundle: `pnpm build` gives `dist/index.html` + `player.js` + `player.css` (about 65 KB gzip JS, rrweb included). `pnpm test` runs vitest.
+
+## Embedding (dashboard)
+
+```html
+<iframe src="/player/index.html" sandbox="allow-scripts" allow="fullscreen"></iframe>
+```
+
+- **No `allow-same-origin`**: opaque origin, no access to the dashboard cookies. The parent fetches chunks (with its auth cookie) and forwards them by `postMessage`.
+- The server serves `/player/` with `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src * data:; frame-src 'self'` (same policy also in a `<meta>`).
+- The script is a classic `defer` script, not a module: module scripts in an opaque origin would need CORS headers.
+- rrweb rebuilds the DOM in an inner iframe with `sandbox="allow-same-origin"` (never `allow-scripts`). Recorded data is also stripped of `on*` attributes, `javascript:` URLs and `srcdoc` before replay (`src/sanitize.ts`). Canvas replay (`UNSAFE_replayCanvas`) is disabled on purpose: it needs `allow-scripts`. FR-RPW-09 canvas is therefore not supported.
+- Only messages whose `source` is the parent window are accepted, and each is validated (`parseParentMessage`).
+- Pinned: `@rrweb/replay` and `rrweb` `2.0.0-alpha.20` (must match the recorder in `@sheeptrack/web`).
+
+## Protocol (types in `src/messages.ts`: `import type { ParentMessage } from '@sheeptrack/player/messages'`)
+
+All times are **ms since `first_ts` of chunk 0** (the replay origin).
+
+Parent to player:
+
+| type | payload | notes |
+|---|---|---|
+| `load` | `mode: 'dom'\|'frames'`, `meta: {totalChunks, durationMs?, chunks?: {seq, first_ts, last_ts}[]}` | resets the player. `dom` = `DomChunk`, `frames` = `FramesChunk` (`@sheeptrack/protocol`) |
+| `chunk` | `seq`, `data` | any order; replayed in seq order, duplicates ignored |
+| `seek` | `ms` | past the loaded data: applied once the chunks arrive (`needChunk`) |
+| `play`, `pause` | | |
+| `speed` | `value: 0.5\|1\|2\|4\|8` | |
+| `skipInactive` | `value: boolean` | |
+| `theme` | `value: 'light'\|'dark'` | default follows `prefers-color-scheme` |
+| `reducedMotion` | `value: boolean` | `prefers-reduced-motion` is honoured too |
+| `markers` | `items: {t, kind, label?}[]` | `kind`: `click, error, network, custom, rage, dead`. Added to the markers derived from chunks (clicks, `$rageclick`/`$deadclick`/`$error`/failed `$network` custom events, touches, errors) |
+| `network` | `items: {t, method, url, status, durationMs?}[]` | network panel; status >= 400 or 0 also adds a marker |
+| `console` | `items: {t, level, text}[]` | console panel, text only |
+
+Player to parent (`targetOrigin` is `*`: an opaque origin cannot know the parent origin; payloads hold no secret):
+
+| type | payload |
+|---|---|
+| `ready` | `version: 1`; send `load` after it |
+| `progress` | `loaded`, `total` (chunks delivered in order / `totalChunks`) |
+| `time` | `current`, `total`, `playing` (about every 250 ms) |
+| `markerClick` | `marker` |
+| `needChunk` | `seq`: first undelivered chunk; sent after `load` (0), when playback stalls, or on a seek past the loaded data. Answer with `chunk`. |
+
+Frames mode (Android/Flutter): `touch` events need `data.x`, `data.y` in the frame pixel space (`w` x `h`), optional `data.action` (`down`/`tap` add a click marker). Frame `mime` must be `image/webp` or `image/jpeg` and `data` strict base64, otherwise the frame is dropped.
+
+## UI
+
+Play/pause, scrubber (pointer capture, 1:1 tracking, buffered bar, markers fading in over 150 ms), speed 0.5x to 8x, skip inactivity, network/console panel, fullscreen (needs `allow="fullscreen"` on the iframe). Keyboard: `Space` play/pause, left/right arrows +-5 s, `[` `]` speed, `f` fullscreen. Determinate progress ring (chunks loaded / total), never a full-screen spinner. UI text in fr/en from `navigator.language`.
