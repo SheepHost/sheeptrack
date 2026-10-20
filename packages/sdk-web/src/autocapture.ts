@@ -35,3 +35,23 @@ export function installClicks(capture: Capture, onNav: (cb: () => void) => void,
     setTimeout(() => { mo.disconnect(); if (!mutated && !navigated) capture('$deadclick', pos); }, 1000);
   }, { capture: true, passive: true });
 }
+
+/** One $scroll_depth per page view (heatmaps, FR-RPW-15): max depth as % of document height. */
+export function installScroll(capture: Capture, onNav: (cb: () => void) => void) {
+  let max = 0, sent = false, raf = 0;
+  const pct = () => {
+    const d = document.documentElement, h = Math.max(d.scrollHeight, 1);
+    return Math.min(100, Math.round(((scrollY + d.clientHeight) / h) * 100));
+  };
+  const measure = () => { raf = 0; max = Math.max(max, pct()); };
+  const report = () => {
+    if (sent) return;
+    sent = true;
+    const d = document.documentElement;
+    capture('$scroll_depth', { max_pct: Math.max(max, pct()), doc_h: d.scrollHeight, viewport_h: d.clientHeight });
+  };
+  addEventListener('scroll', () => { raf ||= requestAnimationFrame(measure); }, { passive: true });
+  addEventListener('pagehide', report);
+  addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && report());
+  onNav(() => { report(); sent = false; max = 0; });
+}

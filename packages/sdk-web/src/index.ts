@@ -1,5 +1,5 @@
 import type { ConsentCategory, ConsentRecord, ConsentState, IngestEvent, RemoteConfig } from '@sheeptrack/protocol';
-import { installClicks } from './autocapture.js';
+import { installClicks, installScroll } from './autocapture.js';
 import type { Choices, ReplayHandle } from './ctx.js';
 import { installDebug } from './debug.js';
 import { createFlags } from './flags.js';
@@ -290,10 +290,11 @@ export function init(publicKey: string, options: InitOptions) {
     if (fresh) { cfg = fresh; w('pt_cfg', fresh); onConfig(); onReady(); }
   })();
 
+  const nav = (cb: () => void) => { navHooks.push(cb); };
+  if (o.autocapture !== false) installScroll(capture, nav);
   addEventListener('online', () => wake?.());
   addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && onHide());
   addEventListener('pagehide', onHide);
-  const nav = (cb: () => void) => { navHooks.push(cb); };
   if (o.pageviews !== false) { watchNavigation(); pageview(); }
   if (o.autocapture !== false) installClicks(capture, nav, { frustration: o.frustration !== false });
   installDebug(capture, {
