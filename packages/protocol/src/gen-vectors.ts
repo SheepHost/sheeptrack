@@ -16,6 +16,7 @@ const propsets: Record<string, unknown>[] = [
   { $platform: 'android', app_version: '1.3.9', plan: 'beta' },
   { $platform: 'web', country: 'BE', email: 'a@sheephost.fr' },
   { age: 20, name: 'Ane' },
+  { email: 'x'.repeat(1100) + '@sheephost.fr' },
 ];
 const cases = [];
 for (const flag of flags) for (const u of users) for (let p = 0; p < propsets.length; p++)
