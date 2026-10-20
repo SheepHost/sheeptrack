@@ -1,0 +1,27 @@
+import type { ConsentCategory, ConsentState, RemoteConfig } from '@sheeptrack/protocol';
+
+export type Choices = Partial<Record<ConsentCategory, boolean>>;
+export type ConsentCfg = NonNullable<RemoteConfig['consent']>;
+
+/** What the lazy replay module receives from the core (it never imports the core). */
+export interface ReplayCtx {
+  cfg: RemoteConfig['replay'];
+  sessionId(): string;
+  distinctId(): string;
+  consent(): ConsentState;
+  nextSeq(): number;
+  dropParams: string[];
+  /** Resolves with the final HTTP status (0 = gave up). */
+  post(sid: string, seq: number, json: string): Promise<number>;
+  beacon(sid: string, seq: number, json: string): void;
+}
+export interface ReplayHandle { stop(): void; pause(): void; resume(): void; beacon(): void }
+
+export interface BannerArgs {
+  cfg: ConsentCfg;
+  /** Current choices when reopened through consent.open(). */
+  current: Choices | null;
+  onChoice(c: Choices): void;
+  /** Banner removed, with or without a choice (Escape = no choice recorded). */
+  onClose(): void;
+}

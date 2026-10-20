@@ -1,0 +1,51 @@
+import { vi } from 'vitest';
+import type { RemoteConfig } from '@sheeptrack/protocol';
+
+export const baseCfg = (over: Partial<RemoteConfig> = {}): RemoteConfig => ({
+  project_id: 'p', environment_default: 'prod', sampling: { events: 1, sessions: 1 },
+  replay: { enabled: true, sample_rate: 1, mask: { all_inputs: true, block_selector: '', ignore_url_params: [] } },
+  consent: null, flags_etag: 'e', ...over,
+});
+export const consentCfg = (over: object = {}): RemoteConfig['consent'] => ({
+  enabled: true, version: 1, exempt_analytics: false, respect_gpc: true, validity_days: 180, regions: 'always',
+  categories: [{ key: 'necessary', required: true }, { key: 'analytics', required: false }, { key: 'replay', required: false }, { key: 'personalization', required: false }],
+  texts: { en: { title: 'T', body: 'B', accept_all: 'Accept all', reject_all: 'Reject all', customize: 'Customize', save: 'Save', manage: 'Manage', categories: {} } },
+  style: {}, ...over,
+});
+
+export interface Call { url: string; body: any; raw: Blob | string | undefined }
+/** Fake backend. `respond` can override the status of /events calls. */
+export function mockFetch(cfg: RemoteConfig, opts: { flags?: unknown[]; status?: () => number } = {}) {
+  const calls: Call[] = [];
+  const f = vi.fn(async (url: string, init?: RequestInit) => {
+    const u = String(url);
+    if (u.includes('/i/v1/config')) return new Response(JSON.stringify(cfg));
+    if (u.includes('/flags/definitions')) return new Response(JSON.stringify({ flags: opts.flags ?? [], etag: 'x' }));
+    let body: any; const raw = init?.body as Blob | string | undefined;
+    // Compression is transparent here: tests only need the JSON, so decode gzip when present.
+    if (raw instanceof Blob) {
+      const buf = new Uint8Array(await raw.arrayBuffer());
+      const text = buf[0] === 0x1f && buf[1] === 0x8b
+        ? await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+        : new TextDecoder().decode(buf);
+      try { body = JSON.parse(text); } catch { /* not json */ }
+    }
+    calls.push({ url: u, body, raw });
+    if (u.includes('/events') && opts.status) return new Response('', { status: opts.status() });
+    return new Response('{"flags":{}}', { status: 202 });
+  });
+  vi.stubGlobal('fetch', f);
+  return { calls, events: () => calls.filter((c) => c.url.includes('/i/v1/events')) };
+}
+
+const nav = { push: history.pushState, replace: history.replaceState };
+export const restoreHistory = () => { history.pushState = nav.push; history.replaceState = nav.replace; }; // undo the previous instance's patch
+export async function load() {
+  restoreHistory();
+  vi.resetModules();
+  return import('../src/index.js');
+}
+const realTimeout = setTimeout;
+/** Advance fake time, then let real I/O (gzip streams) settle. */
+export const tick = async (ms = 0) => { await vi.advanceTimersByTimeAsync(ms); await new Promise((r) => realTimeout(r, 50)); await vi.advanceTimersByTimeAsync(0); };
+export const useTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });

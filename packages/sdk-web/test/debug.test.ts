@@ -1,0 +1,55 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { baseCfg, load, mockFetch, restoreHistory, tick, useTimers } from './helpers.js';
+
+beforeEach(() => { restoreHistory(); useTimers(); localStorage.clear(); document.body.innerHTML = '<button id="go" class="btn">Secret label</button>'; });
+afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+const click = (el: Element, x = 10, y = 10) => {
+  const e = new MouseEvent('click', { bubbles: true, clientX: x, clientY: y });
+  Object.defineProperty(e, 'isTrusted', { value: true });
+  el.dispatchEvent(e);
+};
+
+it('captures errors, network (no body/headers), clicks without text, rage and dead clicks', async () => {
+  const be = mockFetch(baseCfg());
+  const app = vi.fn(async () => new Response('x', { status: 404 }));
+  const sdk = await load();
+  // the app's own fetch must be installed before init so the SDK wraps it
+  (globalThis as any).fetch = new Proxy((globalThis as any).fetch, { apply: (t, th, a: any[]) => (String(a[0]).includes('/api/') ? app() : Reflect.apply(t, th, a)) });
+  sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, console: ['error'] });
+  await tick(10);
+
+  dispatchEvent(new ErrorEvent('error', { message: 'boom 42', error: Object.assign(new TypeError('boom 42'), { stack: 'TypeError: boom 42\n at f (a.js:1:2)' }) }));
+  await fetch('https://app.test/api/users/12345?token=S&q=1', { method: 'POST', body: 'password=hunter2', headers: { authorization: 'Bearer X' } });
+  console.error('bad thing');
+  const b = document.getElementById('go')!;
+  b.setAttribute('data-pt-event', 'cta');
+  click(b); click(b); click(b);
+  await tick(1100);
+  await tick(5000);
+
+  const evs = be.events().flatMap((c) => c.body.batch);
+  const by = (n: string) => evs.filter((e: any) => e.event === n);
+  expect(by('$error')[0].props).toMatchObject({ type: 'TypeError', message: 'boom 42' });
+  expect(by('$error')[0].props.fingerprint).toMatch(/^[0-9a-f]+$/);
+  const net = by('$network')[0].props;
+  expect(net).toMatchObject({ method: 'POST', status: 404, url: 'https://app.test/api/users/:id?q=1' });
+  expect(JSON.stringify(evs)).not.toMatch(/hunter2|Bearer|Secret label|token=S/);
+  expect(by('$console')[0].props).toMatchObject({ level: 'error', message: 'bad thing' });
+  expect(by('$autocapture')[0].props).toMatchObject({ selector: 'button#go', x: 10, y: 10, pt_event: 'cta' });
+  expect(by('cta')).toHaveLength(3);
+  expect(by('$rageclick')).toHaveLength(1);
+  expect(by('$deadclick').length).toBeGreaterThan(0);
+});
+
+it('a click followed by a DOM mutation is not a dead click', async () => {
+  const be = mockFetch(baseCfg());
+  const sdk = await load();
+  sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, errors: false, network: false, console: false });
+  await tick(10);
+  const b = document.getElementById('go')!;
+  b.addEventListener('click', () => document.body.append(document.createElement('div')));
+  click(b);
+  await tick(6100);
+  expect(be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$deadclick')).toHaveLength(0);
+});

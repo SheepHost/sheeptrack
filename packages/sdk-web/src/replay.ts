@@ -1,0 +1,106 @@
+import { record } from 'rrweb';
+import type { ReplayCtx, ReplayHandle } from './ctx.js';
+
+const FLUSH_MS = 5000, MAX_BYTES = 1_000_000, MAX_PENDING = 20; // raw bytes: a safe proxy for 512 KB gzipped
+const SENSITIVE_ATTR = /token|secret|password|passwd|email|auth|csrf|nonce|card/i;
+const URL_ATTR = new Set(['href', 'src', 'action', 'poster', 'srcset']);
+
+/** Strips what rrweb leaves in snapshots: sensitive attributes, credentials/params in URLs, input values. */
+function scrub(n: any, drop: string[]) {
+  if (!n || typeof n !== 'object') return;
+  const a = n.attributes;
+  if (a) {
+    for (const k of Object.keys(a)) {
+      const v = a[k];
+      if (typeof v !== 'string') continue;
+      if (SENSITIVE_ATTR.test(k) || ((n.tagName === 'input' || n.tagName === 'textarea') && k === 'value')) a[k] = '*'.repeat(Math.min(v.length, 8));
+      else if (URL_ATTR.has(k) && !v.startsWith('data:')) a[k] = clean(v, drop);
+    }
+  }
+  n.childNodes?.forEach((c: any) => scrub(c, drop));
+}
+function clean(u: string, drop: string[]) {
+  try {
+    const x = new URL(u, location.href);
+    x.username = x.password = '';
+    for (const k of [...x.searchParams.keys()]) if (drop.includes(k.toLowerCase())) x.searchParams.delete(k);
+    x.hash = '';
+    return x.origin === location.origin ? x.pathname + x.search : x.href;
+  } catch { return u; }
+}
+function scrubEvent(e: any, drop: string[]) {
+  const d = e.data;
+  if (e.type === 2) scrub(d?.node, drop);
+  else if (e.type === 3 && d) {
+    d.adds?.forEach((m: any) => scrub(m.node, drop));
+    d.attributes?.forEach((m: any) => scrub({ attributes: m.attributes }, drop));
+  }
+  return e;
+}
+
+export function start(ctx: ReplayCtx): ReplayHandle {
+  const { cfg } = ctx;
+  const drop = ctx.dropParams;
+  let buf: any[] = [], size = 0, first = 0, timer = 0, stopFn: (() => void) | undefined, cur = '';
+  const pending: { sid: string; seq: number; json: string }[] = [];
+  let sending = false;
+
+  async function pump() {
+    if (sending) return;
+    sending = true;
+    while (pending.length) {
+      const c = pending[0];
+      const st = await ctx.post(c.sid, c.seq, c.json); // retried with backoff by the core; 0 = gave up
+      if (st === 403) { stop(); break; } // consent refused server-side (FR-CMP-08)
+      pending.shift();
+    }
+    sending = false;
+  }
+  function cut(): { sid: string; seq: number; json: string } | null {
+    if (!buf.length) return null;
+    const sid = ctx.sessionId();
+    const events = buf;
+    buf = []; size = 0;
+    const json = JSON.stringify({ distinct_id: ctx.distinctId(), consent: ctx.consent(), first_ts: first, last_ts: events[events.length - 1].timestamp, events });
+    if (cur && sid !== cur) setTimeout(() => record.takeFullSnapshot(), 0); // new session needs its own base snapshot
+    cur = sid;
+    return { sid, seq: ctx.nextSeq(), json };
+  }
+  function flush() {
+    clearTimeout(timer); timer = 0;
+    const c = cut();
+    if (c) { pending.push(c); if (pending.length > MAX_PENDING) pending.shift(); void pump(); }
+  }
+  function begin() {
+    const mask = cfg.mask;
+    stopFn = record({
+      emit(e) {
+        if (!buf.length) first = e.timestamp;
+        scrubEvent(e, drop);
+        buf.push(e);
+        size += JSON.stringify(e).length;
+        if (size >= MAX_BYTES) flush(); else timer ||= setTimeout(flush, FLUSH_MS) as unknown as number;
+      },
+      maskAllInputs: mask.all_inputs !== false,
+      maskInputOptions: { password: true, email: true, tel: true, text: true, search: true, url: true, number: true, textarea: true, select: true },
+      maskTextSelector: ['[data-pt-mask]', 'option', mask.text_selector].filter(Boolean).join(','),
+      blockSelector: ['[data-pt-block]', mask.block_selector].filter(Boolean).join(','),
+      recordCanvas: false, // the player cannot replay canvas (needs allow-scripts)
+      sampling: { mousemove: 50, scroll: 150 },
+      slimDOMOptions: 'all',
+      inlineStylesheet: true,
+    });
+  }
+  function stop() { stopFn?.(); stopFn = undefined; flush(); }
+  begin();
+  return {
+    stop,
+    pause() { stop(); },
+    resume() { if (!stopFn) begin(); },
+    beacon() { // pagehide: ship the current buffer and anything still unacknowledged
+      const c = cut();
+      if (c) pending.push(c);
+      pending.splice(0).forEach((p) => ctx.beacon(p.sid, p.seq, p.json));
+    },
+  };
+}

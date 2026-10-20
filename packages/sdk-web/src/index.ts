@@ -1,0 +1,342 @@
+import type { ConsentCategory, ConsentRecord, ConsentState, IngestEvent, RemoteConfig } from '@sheeptrack/protocol';
+import { installClicks } from './autocapture.js';
+import type { Choices, ReplayHandle } from './ctx.js';
+import { installDebug } from './debug.js';
+import { createFlags } from './flags.js';
+import { SENSITIVE_PARAMS, cleanUrl, pack, ua, uuid7 } from './util.js';
+
+export interface InitOptions {
+  host: string;
+  environment?: 'prod' | 'dev';
+  /** App version, sent as `app_version` and with every `$error`. */
+  release?: string;
+  autocapture?: boolean; pageviews?: boolean; errors?: boolean; network?: boolean; vitals?: boolean; frustration?: boolean;
+  /** Console levels captured. Default warn+error: console.log often carries personal data. */
+  console?: ('log' | 'info' | 'warn' | 'error' | 'debug')[] | false;
+  /** Extra query params stripped from every URL we record. */
+  sensitiveParams?: string[];
+  batchInterval?: number; batchSize?: number; flagsPollMs?: number;
+}
+type Stored = { id: string; v: number; t: number; c: Choices };
+type Sess = { id: string; t: number; u: number; v: number; n: number };
+type Mode = 'wait' | 'off' | 'mem' | 'full';
+
+const CATS: ConsentCategory[] = ['necessary', 'analytics', 'replay', 'personalization', 'marketing'];
+const SESSION_MS = 30 * 60e3, QUEUE_MAX = 2000, QUEUE_BYTES = 1.5e6, PRE_MAX = 100;
+
+let o: Required<Pick<InitOptions, 'batchInterval' | 'batchSize'>> & InitOptions;
+let key = '', host = '', env: 'prod' | 'dev' = 'prod', inited = false;
+let cfg: RemoteConfig | null = null;
+let ck: Stored | null = null; // stored consent choice
+let anonId = 'anon_' + uuid7(), userId: string | null = null, traits: Record<string, unknown> = {};
+let pendingId: [string, Record<string, unknown>] | null = null;
+let sess: Sess | undefined;
+let q: IngestEvent[] = [], pre: IngestEvent[] = [];
+let proof: Promise<unknown> = Promise.resolve();
+let timer = 0, saveT = 0, busy = false, adopted = false, wake: (() => void) | undefined;
+let lastHref: string | undefined, ref = '', utm: Record<string, string> = {};
+let rp: ReplayHandle | null = null, rpLoading = false, rpPaused = false, bannerOpen = false;
+let fl: ReturnType<typeof createFlags> | undefined;
+const navHooks: (() => void)[] = [];
+let onReady: () => void;
+const ready = new Promise<void>((r) => { onReady = r; });
+
+// ---- storage: reads are free, every write is gated by the consent mode ----
+const rd = (k: string): any => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
+const wr = (k: string, v: unknown) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* quota / blocked */ } };
+const w = (k: string, v: unknown) => { if (mode() === 'full') wr(k, v); };
+
+// ---- consent state ----
+const valid = (c: Stored | null): c is Stored =>
+  !!c && Date.now() < c.t + (cfg?.consent?.validity_days ?? 180) * 864e5 && (!cfg?.consent || c.v === cfg.consent.version);
+const allowed = (cat: ConsentCategory) => cat === 'necessary' || (valid(ck) && ck.c[cat] === true);
+const gpc = () => cfg?.consent?.respect_gpc !== false && ((navigator as any).globalPrivacyControl === true || navigator.doNotTrack === '1');
+const likelyEU = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone.startsWith('Europe/'); } catch { return true; } };
+
+function mode(): Mode {
+  if (valid(ck)) return ck.c.analytics ? 'full' : 'off';
+  if (!cfg) return 'wait';
+  const k = cfg.consent;
+  // No banner, exempt mode (FR-CMP-04) or a region without banner: cookieless, in-memory measurement only.
+  if (!k?.enabled || k.exempt_analytics || (k.regions === 'eu' && !likelyEU())) return 'mem';
+  return gpc() ? 'off' : 'wait';
+}
+function cs(): ConsentState {
+  const c = valid(ck) ? ck : null;
+  return { id: c?.id, version: c?.v, categories: c ? c.c : mode() === 'mem' ? { analytics: true } : {} };
+}
+
+// ---- network ----
+const sleep = (ms: number) => new Promise<void>((res) => { const t = setTimeout(res, ms); wake = () => { clearTimeout(t); res(); }; });
+/** Exponential backoff on network errors, 429 and 5xx; any other status is final (never retried). */
+async function req(url: string, init: RequestInit, tries = Infinity): Promise<Response | null> {
+  for (let i = 0; ; i++) {
+    let r: Response | null = null;
+    try { r = await fetch(url, { credentials: 'omit', ...init }); } catch { /* offline */ }
+    if (r && r.status !== 429 && r.status < 500) return r;
+    if (i + 1 >= tries) return r;
+    await sleep(Math.max((Number(r?.headers.get('retry-after')) || 0) * 1000, Math.min(3e5, 1000 * 2 ** i) * (0.5 + Math.random() / 2)));
+  }
+}
+const post = async (path: string, json: string, tries?: number) => (await req(host + path, { method: 'POST', body: await pack(json) }, tries))?.status ?? 0;
+const getJson = async (path: string, body?: unknown) => {
+  const r = await req(host + path, body ? { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'text/plain' } } : {}, 1).catch(() => null);
+  return r?.ok ? r.json().catch(() => null) : null;
+};
+// ---- events ----
+const drop = () => [...SENSITIVE_PARAMS, ...(o?.sensitiveParams ?? []), ...(cfg?.replay.mask.ignore_url_params ?? [])].map((s) => s.toLowerCase());
+function props(): Record<string, unknown> {
+  const d = document.documentElement;
+  return { url: cleanUrl(location.href, drop()), referrer: ref, lang: navigator.language, viewport_w: d.clientWidth, viewport_h: d.clientHeight, platform: 'web', ...ua(), app_version: o.release, ...utm };
+}
+function sid(): string {
+  const t = Date.now();
+  if (!sess || t - sess.t > SESSION_MS) sess = { id: uuid7(), t, u: Math.random(), v: Math.random(), n: 0 };
+  sess.t = t;
+  return sess.id;
+}
+function capture(name: string, p: Record<string, unknown> = {}, extra: Partial<IngestEvent> = {}) {
+  const e: IngestEvent = { id: uuid7(), event: name, ts: new Date().toISOString(), distinct_id: userId ?? anonId, session_id: sid(), environment: env, props: { ...props(), ...p }, ...extra };
+  if (userId) e.identified = true;
+  route(e);
+  trigger(name);
+}
+function route(e: IngestEvent) {
+  const m = mode();
+  if (m === 'wait' || !cfg) { pre.push(e); if (pre.length > PRE_MAX) pre.shift(); return; }
+  if (m === 'off') return;
+  const s = cfg.sampling;
+  sid();
+  if (sess!.u >= s.sessions || (e.event !== '$identify' && Math.random() >= s.events)) return;
+  q.push(e);
+  if (q.length >= o.batchSize) void flush();
+  else timer ||= setTimeout(() => { timer = 0; void flush(); }, o.batchInterval) as unknown as number;
+  saveT ||= setTimeout(() => { saveT = 0; saveQ(); }, 1000) as unknown as number;
+}
+function saveQ() {
+  if (mode() !== 'full') return;
+  let keep = q.slice(-QUEUE_MAX);
+  while (keep.length > 1 && JSON.stringify(keep).length > QUEUE_BYTES) keep = keep.slice(keep.length >> 1);
+  wr('pt_q', keep.length ? keep : null);
+  wr('pt_s', sess);
+}
+const batchBody = (batch: IngestEvent[]) => JSON.stringify({ api_key: key, sent_at: new Date().toISOString(), consent: cs(), batch });
+const canSend = () => mode() === 'mem' || mode() === 'full';
+
+async function flush() {
+  if (busy || !q.length || !canSend()) return;
+  busy = true;
+  try {
+    await proof; // the consent proof must reach the server before the events that rely on it
+    while (q.length && canSend()) {
+      const batch = q.slice(0, 100);
+      await req(host + '/i/v1/events', { method: 'POST', body: await pack(batchBody(batch)) });
+      const sent = new Set(batch);
+      q = q.filter((e) => !sent.has(e));
+      saveQ();
+    }
+  } finally { busy = false; }
+}
+function onHide() {
+  saveQ();
+  rp?.beacon();
+  while (q.length && canSend()) {
+    const batch = q.slice(0, 25);
+    if (!navigator.sendBeacon?.(host + '/i/v1/events', new Blob([batchBody(batch)], { type: 'text/plain' }))) break;
+    const sent = new Set(batch);
+    q = q.filter((e) => !sent.has(e));
+  }
+  saveQ();
+}
+
+// ---- consent ----
+function adopt() {
+  const old = anonId;
+  anonId = rd('pt_id') || anonId;
+  wr('pt_id', anonId);
+  const s = rd('pt_s');
+  if (s && Date.now() - s.t < SESSION_MS) sess = s;
+  const u = rd('pt_u');
+  if (u && allowed('personalization')) { userId = u.u; traits = u.tr; }
+  const stored = rd('pt_q');
+  if (Array.isArray(stored)) q = [...stored, ...q];
+  for (const e of [...q, ...pre]) if (e.distinct_id === old) e.distinct_id = anonId;
+  adopted = true;
+}
+/** Withdrawal (FR-CMP-07): persistent identifier gone, send queues emptied. The consent record itself stays: it remembers the refusal. */
+function wipe() {
+  for (const k of ['pt_id', 'pt_s', 'pt_q', 'pt_u', 'pt_cfg', 'pt_flags']) wr(k, null);
+  q = []; pre = []; userId = null; traits = {}; sess = undefined; adopted = false;
+  anonId = 'anon_' + uuid7();
+}
+function settle() {
+  const m = mode();
+  if (m === 'full' && !adopted) adopt();
+  if (m === 'wait') return;
+  pre.splice(0).forEach((e) => m !== 'off' && route(e));
+  activateScripts();
+  maybeReplay();
+  if (pendingId && allowed('personalization')) { identify(...pendingId); pendingId = null; }
+  saveQ();
+}
+function apply(choices: Choices, source: ConsentRecord['source']) {
+  const prev = valid(ck) ? ck.c : null;
+  const c: Choices = { ...choices, necessary: true };
+  ck = { id: ck?.id || uuid7(), v: cfg?.consent?.version ?? 0, t: Date.now(), c };
+  wr('pt_consent', ck);
+  if (!c.analytics) wipe();
+  else if (!c.personalization) { userId = null; traits = {}; pendingId = null; wr('pt_u', null); }
+  if (!c.replay) { rp?.stop(); rp = null; }
+  const withdrew = source === 'withdraw' || (!!prev && CATS.some((k) => prev[k] && !c[k]));
+  const rec: ConsentRecord = { api_key: key, consent_id: ck.id, policy_version: ck.v, choices: c, source: withdrew ? 'withdraw' : source };
+  proof = proof.then(() => post('/i/v1/consent', JSON.stringify(rec), 6));
+  settle();
+  fl?.reset();
+}
+function activateScripts() {
+  document.querySelectorAll<HTMLScriptElement>('script[type="text/plain"][data-pt-category]').forEach((s) => {
+    if (!allowed(s.dataset.ptCategory as ConsentCategory)) return;
+    const n = document.createElement('script');
+    for (const a of Array.from(s.attributes)) if (a.name !== 'type' && a.name !== 'data-pt-category') n.setAttribute(a.name, a.value);
+    n.text = s.text;
+    s.replaceWith(n);
+  });
+}
+async function showBanner(manage: boolean) {
+  const k = cfg?.consent;
+  if (!k || bannerOpen) return;
+  bannerOpen = true;
+  try {
+    const m = await import('./consent.js');
+    m.show({ cfg: k, current: manage && ck ? ck.c : null, onChoice: (c) => apply(c, 'banner'), onClose: () => { bannerOpen = false; } });
+  } catch { bannerOpen = false; }
+}
+function onConfig() {
+  settle();
+  const k = cfg?.consent;
+  if (k?.enabled && !valid(ck) && !gpc() && (k.regions === 'always' || likelyEU())) void showBanner(false);
+}
+
+// ---- replay (lazy) ----
+function maybeReplay(triggered = false) {
+  const r = cfg?.replay;
+  if (rp || rpLoading || rpPaused || !r?.enabled || !allowed('replay') || typeof document === 'undefined') return;
+  sid();
+  if (sess!.u >= cfg!.sampling.sessions || !(triggered || sess!.v < r.sample_rate)) return;
+  rpLoading = true;
+  import('./replay.js').then((m) => {
+    if (rp || !allowed('replay')) return;
+    const path = (s: string, n: number) => `/i/v1/replay/${s}/chunks?key=${encodeURIComponent(key)}&seq=${n}`;
+    rp = m.start({
+      cfg: r, dropParams: drop(), sessionId: sid, distinctId: () => userId ?? anonId, consent: cs,
+      nextSeq: () => { sid(); return sess!.n++; },
+      post: async (s, n, json) => { const st = await post(path(s, n), json, 6); if (st === 403) { rp?.stop(); rp = null; rpPaused = true; } return st; },
+      beacon: (s, n, json) => navigator.sendBeacon?.(host + path(s, n), new Blob([json], { type: 'text/plain' })),
+    });
+  }).catch(() => {}).finally(() => { rpLoading = false; });
+}
+function trigger(name: string) {
+  const t = cfg?.replay.triggers;
+  if (!t || rp) return;
+  const path = location.pathname + location.search;
+  const glob = (p: string) => new RegExp('^' + p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$').test(path);
+  if ((name === '$error' && t.on_error) || t.events?.includes(name) || (name === '$pageview' && t.url_patterns?.some(glob))) maybeReplay(true);
+}
+
+// ---- pageviews (History API + popstate) ----
+function pageview() {
+  const href = cleanUrl(location.href, drop());
+  if (href === lastHref) return;
+  ref = lastHref ?? cleanUrl(document.referrer, drop());
+  lastHref = href;
+  const p = new URL(location.href).searchParams;
+  for (const [k, v] of p) if (k.startsWith('utm_')) utm[k] = v.slice(0, 200);
+  capture('$pageview');
+}
+function watchNavigation() {
+  for (const m of ['pushState', 'replaceState'] as const) {
+    const orig = history[m];
+    history[m] = function (this: History, ...a: Parameters<History['pushState']>) {
+      navHooks.forEach((f) => f());
+      const r = orig.apply(this, a);
+      pageview();
+      return r;
+    };
+  }
+  addEventListener('popstate', () => { navHooks.forEach((f) => f()); pageview(); });
+}
+
+// ---- public API ----
+export function init(publicKey: string, options: InitOptions) {
+  if (inited || typeof window === 'undefined') return;
+  inited = true;
+  key = publicKey;
+  o = { batchInterval: 5000, batchSize: 20, ...options };
+  host = o.host.replace(/\/$/, '');
+  env = o.environment ?? 'prod';
+  ck = rd('pt_consent');
+  fl = createFlags({
+    key, env, pollMs: o.flagsPollMs ?? 30000, capture, json: getJson, id: () => userId ?? anonId,
+    props: () => ({ ...props(), $platform: 'web', ...traits }),
+    load: () => (mode() === 'full' ? localStorage.getItem('pt_flags') : null), save: (v) => w('pt_flags', JSON.parse(v)),
+    canPost: () => canSend(),
+  });
+  if (valid(ck)) settle(); // a stored choice is enough to restore ids before the config arrives
+  const cached = ck?.c.analytics ? rd('pt_cfg') : null;
+  if (cached) { cfg = cached; onConfig(); }
+  void (async () => {
+    const r = await req(`${host}/i/v1/config?key=${encodeURIComponent(key)}`, {}, 5);
+    const fresh = r?.ok ? await r.json().catch(() => null) : null;
+    if (fresh) { cfg = fresh; w('pt_cfg', fresh); onConfig(); onReady(); }
+  })();
+
+  addEventListener('online', () => wake?.());
+  addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && onHide());
+  addEventListener('pagehide', onHide);
+  const nav = (cb: () => void) => { navHooks.push(cb); };
+  if (o.pageviews !== false) { watchNavigation(); pageview(); }
+  if (o.autocapture !== false) installClicks(capture, nav, { frustration: o.frustration !== false });
+  installDebug(capture, {
+    errors: o.errors !== false, network: o.network !== false, vitals: o.vitals !== false,
+    console: o.console === undefined ? ['warn', 'error'] : o.console, drop: drop(), host, release: o.release,
+  }, nav);
+  document.addEventListener('DOMContentLoaded', activateScripts);
+}
+
+export function track(event: string, p?: Record<string, unknown>) { if (inited) capture(event, p); }
+
+export function identify(userId_: string, t: Record<string, unknown> = {}) {
+  if (!inited) return;
+  if (!allowed('personalization')) { pendingId = [userId_, t]; return; } // applied when consent is granted
+  const anonymous_id = anonId;
+  userId = userId_;
+  traits = { ...traits, ...t };
+  w('pt_u', { u: userId, tr: traits });
+  capture('$identify', {}, { anonymous_id, traits: t });
+  fl?.reset();
+}
+
+export function reset() {
+  userId = null; traits = {}; pendingId = null; sess = undefined;
+  anonId = 'anon_' + uuid7();
+  wr('pt_u', null); wr('pt_s', null);
+  w('pt_id', anonId);
+  fl?.reset();
+}
+
+const after = (f: () => void) => (cfg ? f() : void ready.then(f));
+export const optIn = (cats?: ConsentCategory[]) => after(() => apply(Object.fromEntries((cats ?? CATS).map((k) => [k, true])), 'api'));
+export const optOut = () => { wipe(); after(() => apply({}, 'withdraw')); };
+
+export const consent = { open: () => ready.then(() => showBanner(true)) };
+export const replay = {
+  pause() { rpPaused = true; rp?.pause(); },
+  resume() { rpPaused = false; rp ? rp.resume() : maybeReplay(); },
+};
+export const flags = {
+  isEnabled: (k: string) => fl?.isEnabled(k) ?? false,
+  getVariant: (k: string) => fl?.getVariant(k),
+  getPayload: (k: string) => fl?.getPayload(k),
+  reload: () => fl?.reload(),
+  onChange: (cb: () => void) => fl?.onChange(cb) ?? (() => {}),
+};

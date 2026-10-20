@@ -1,0 +1,139 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useTimers, baseCfg, consentCfg, load, mockFetch, tick } from './helpers.js';
+
+const opts = { host: 'https://st.test', autocapture: false, errors: false, network: false, vitals: false, console: false as const, pageviews: false };
+let writes: string[];
+beforeEach(() => {
+  useTimers(); localStorage.clear(); document.body.innerHTML = ''; document.cookie = '';
+  writes = [];
+  const set = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) { writes.push(k); return set.call(this, k, v); });
+});
+afterEach(() => { delete (navigator as any).globalPrivacyControl; vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+const bannerButtons = () => [...(document.querySelector('[data-pt-consent]')?.shadowRoot?.querySelectorAll('button') ?? [])];
+
+describe('consent', () => {
+  it('writes nothing and sends nothing before the choice; shows 3 equal buttons', async () => {
+    const be = mockFetch(baseCfg({ consent: consentCfg() }));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    sdk.track('x'); sdk.identify('u1', { a: 1 });
+    await tick(6000);
+    expect(writes).toEqual([]);
+    expect(be.calls.filter((c) => !c.url.includes('config'))).toHaveLength(0);
+    expect(document.cookie).toBe('');
+    const b = bannerButtons();
+    expect(b.map((x) => x.textContent)).toEqual(['Reject all', 'Customize', 'Accept all']);
+    expect(document.querySelector('[data-pt-consent]')!.shadowRoot!.querySelector('[role=dialog]')).not.toBeNull();
+  });
+
+  it('accept all: proof first, then events, persistence on, pending identify applied', async () => {
+    const be = mockFetch(baseCfg({ consent: consentCfg() }));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    sdk.track('before'); sdk.identify('u1', { plan: 'pro' });
+    bannerButtons()[2].click();
+    await tick(6000);
+    const urls = be.calls.filter((c) => !c.url.includes('config')).map((c) => c.url.replace('https://st.test', ''));
+    expect(urls[0]).toBe('/i/v1/consent');
+    expect(be.calls.find((c) => c.url.endsWith('/consent'))!.body.choices).toMatchObject({ analytics: true, replay: true, personalization: true });
+    const evs = be.events().flatMap((c) => c.body.batch);
+    expect(evs.map((e: any) => e.event)).toEqual(['before', '$identify']);
+    expect(evs[1]).toMatchObject({ distinct_id: 'u1', identified: true, anonymous_id: evs[0].distinct_id });
+    expect(be.events()[0].body.consent.id).toBeTruthy();
+    expect(localStorage.getItem('pt_id')).toBeTruthy();
+  });
+
+  it('refusal is remembered, nothing is sent, no persistent id', async () => {
+    const be = mockFetch(baseCfg({ consent: consentCfg() }));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    sdk.track('x');
+    bannerButtons()[0].click();
+    sdk.track('y');
+    await tick(6000);
+    expect(be.events()).toHaveLength(0);
+    expect(localStorage.getItem('pt_id')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('pt_consent')!).c.analytics).toBe(false);
+    expect(be.calls.find((c) => c.url.endsWith('/consent'))!.body.choices).toMatchObject({ necessary: true, analytics: false, replay: false });
+  });
+
+  it('withdrawal removes the id and empties the offline queue', async () => {
+    const be = mockFetch(baseCfg({ consent: consentCfg() }), { status: () => 503 });
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    sdk.optIn();
+    await tick(10);
+    sdk.track('offline');
+    await tick(1500);
+    expect(localStorage.getItem('pt_q')).toContain('offline');
+    sdk.optOut();
+    await tick(10);
+    for (const k of ['pt_id', 'pt_q', 'pt_s', 'pt_u']) expect(localStorage.getItem(k)).toBeNull();
+    const sent = be.events().length;
+    await tick(120_000);
+    expect(be.events().length).toBe(sent); // nothing resent after withdrawal
+    expect(be.calls.filter((c) => c.url.endsWith('/consent')).pop()!.body.source).toBe('withdraw');
+  });
+
+  it('asks again when the policy version changes or the choice expires', async () => {
+    localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: true } }));
+    mockFetch(baseCfg({ consent: consentCfg({ version: 2 }) }));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    expect(bannerButtons()).toHaveLength(3);
+  });
+
+  it('exempt mode keeps measuring without any persistent write', async () => {
+    const be = mockFetch(baseCfg({ consent: consentCfg({ exempt_analytics: true, enabled: false }) }));
+    const sdk = await load();
+    sdk.init('pk', { ...opts, pageviews: true });
+    await tick(10);
+    sdk.track('x');
+    await tick(6000);
+    expect(be.events().flatMap((c) => c.body.batch).map((e: any) => e.event)).toEqual(['$pageview', 'x']);
+    expect(writes).toEqual([]);
+    expect(localStorage.length).toBe(0);
+    expect(bannerButtons()).toHaveLength(0);
+  });
+
+  it('GPC counts as a refusal without a banner', async () => {
+    Object.defineProperty(navigator, 'globalPrivacyControl', { value: true, configurable: true });
+    const be = mockFetch(baseCfg({ consent: consentCfg() }));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    sdk.track('x');
+    await tick(6000);
+    expect(be.events()).toHaveLength(0);
+    expect(bannerButtons()).toHaveLength(0);
+  });
+
+  it('activates blocked scripts only for accepted categories', async () => {
+    document.body.innerHTML = '<script type="text/plain" data-pt-category="marketing">window.__m=1</script><script type="text/plain" data-pt-category="analytics">window.__a=1</script>';
+    mockFetch(baseCfg({ consent: consentCfg() }));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    sdk.optIn(['analytics']);
+    await tick(10);
+    const types = [...document.querySelectorAll('script')].map((s) => `${s.getAttribute('data-pt-category')}:${s.type}`);
+    expect(types).toEqual(['marketing:text/plain', 'null:']);
+  });
+
+  it('no replay request without replay consent, even if enabled and sampled', async () => {
+    const be = mockFetch(baseCfg({ consent: consentCfg() }));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    sdk.optIn(['analytics']);
+    await tick(10_000);
+    expect(be.calls.some((c) => c.url.includes('/replay/'))).toBe(false);
+  });
+});

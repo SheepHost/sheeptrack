@@ -1,0 +1,62 @@
+# @sheeptrack/web
+
+Browser SDK for SheepTrack. Core under 10 KB gzip (see `SIZES.md`); the consent banner (`consent.js`) and session replay (`replay.js`) load on demand.
+
+## Snippet
+
+```html
+<script src="https://YOUR-HOST/sdk/sheeptrack.js" data-key="pk_xxx" data-host="https://YOUR-HOST" async></script>
+<script>window.SheepTrack?.track('signup_clicked')</script>
+```
+Serve `sheeptrack.js`, `replay.js` and `consent.js` from the same folder. Without `data-key`, call `SheepTrack.init('pk_xxx', { host })` yourself.
+
+## npm
+
+```ts
+import { init, track, identify, reset, optIn, optOut, consent, flags, replay } from '@sheeptrack/web';
+
+init('pk_xxx', { host: 'https://YOUR-HOST', environment: 'prod', release: '1.4.2' });
+track('plan_selected', { plan: 'pro' });
+identify('user-42', { plan: 'pro' });          // needs the "personalization" consent
+flags.isEnabled('new-checkout'); flags.getVariant('pricing'); flags.onChange(() => render());
+consent.open();                                // "Manage my cookies" link
+```
+Mark clickable elements with `data-pt-event="name"`. Mask text with `data-pt-mask`, block an element from replay with `data-pt-block`. Third-party scripts: `<script type="text/plain" data-pt-category="marketing" src="...">` run only after the matching consent.
+
+Without consent nothing is written to storage (no cookie, localStorage or sessionStorage); the anonymous id lives in memory.
+
+## Astro
+
+```astro
+---
+// src/layouts/Base.astro
+---
+<script>
+  import { init } from '@sheeptrack/web';
+  init(import.meta.env.PUBLIC_ST_KEY, { host: import.meta.env.PUBLIC_ST_HOST });
+</script>
+```
+Astro's `<ClientRouter />` navigations go through the History API, so pageviews are tracked.
+
+## Angular
+
+```ts
+// main.ts: init in the browser only (SSR-safe: init is a no-op without window)
+import { init } from '@sheeptrack/web';
+init('pk_xxx', { host: 'https://YOUR-HOST' });
+bootstrapApplication(AppComponent, appConfig);
+```
+
+## React
+
+```tsx
+// src/main.tsx
+import { init, track } from '@sheeptrack/web';
+init(import.meta.env.VITE_ST_KEY, { host: import.meta.env.VITE_ST_HOST });
+// in a component: <button onClick={() => track('cta_click')}>
+// or declaratively: <button data-pt-event="cta_click">
+```
+
+## Commands
+
+`pnpm test` (Vitest), `pnpm build`, `pnpm size` (writes `SIZES.md`, fails above 10 KB gzip for the core).
