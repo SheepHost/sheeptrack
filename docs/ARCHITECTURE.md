@@ -76,3 +76,9 @@ Types : `packages/protocol/src/index.ts`. Règles de transport :
 
 Thème Neo-Basque Tech (lignes 998-1289 du CDC). Tokens CSS à créer dans `apps/dashboard/src/styles/tokens.css` :
 Vert Sommet `#004D40` (primaire clair) / `hsl(162 65% 42%)` (primaire sombre), Rouge Piment `#FC4F47`, fond clair Brume d'Iraty `hsl(210 20% 98%)`, fond sombre Ardoise Roche `hsl(200 18% 16%)`, texte clair `hsl(200 18% 20%)`. Inter (UI) + JetBrains Mono (code/badges), chiffres tabulaires. Icônes Lucide trait 1,5 px. Animations : CSS / Web Animations / View Transitions uniquement, transform+opacity seulement, `prefers-reduced-motion` et `prefers-reduced-transparency` respectés.
+
+## Outils obligatoires pour chaque agent
+
+1. **Au démarrage** : invoquer le skill `ponytail:ponytail` (Skill tool) et l'appliquer tout du long : le plus petit changement complet, pas de code « pour plus tard », un test par logique non triviale.
+2. **Pour explorer le code existant** : utiliser le skill `graphify` en mode requête (`graphify query "<question>" --budget 1500`, `graphify explain "<Nœud>"`, `graphify path "A" "B"`) **avant** de lire des fichiers en masse ; lire ensuite seulement les fichiers ciblés. Ne jamais lancer le pipeline complet `/graphify` (coûteux).
+3. **À la fin** de ta tâche : `graphify update .` depuis la racine du repo (AST seul, sans LLM) pour que le graphe reflète ton code.
