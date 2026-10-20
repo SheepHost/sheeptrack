@@ -1,0 +1,34 @@
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+
+/** `<button st-button variant="primary">` or `<a st-button>`. Press feedback is instant (scale .98, 100ms). */
+@Component({
+  selector: 'button[st-button], a[st-button]',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '[class]': '"btn " + variant() + " " + size()',
+    '[attr.aria-busy]': 'loading() || null',
+    '[class.loading]': 'loading()',
+  },
+  template: `<ng-content />`,
+  styles: `
+    :host { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); min-height: var(--hit); padding: 0 var(--sp-4);
+      border: 1px solid transparent; border-radius: var(--r-control); font-weight: 560; font-size: var(--fs-15); cursor: pointer; text-decoration: none; white-space: nowrap;
+      transition: transform var(--dur-instant) var(--ease), background-color var(--dur-instant) var(--ease), opacity var(--dur-fast) var(--ease); }
+    :host(:active) { transform: scale(0.98); }
+    :host(.sm) { font-size: var(--fs-13); padding: 0 var(--sp-3); }
+    :host(.primary) { background: var(--primary); color: var(--on-primary); }
+    :host(.primary:hover) { background: color-mix(in srgb, var(--primary) 88%, var(--text)); }
+    :host(.secondary) { background: var(--surface); border-color: var(--border-strong); color: var(--text); }
+    :host(.secondary:hover), :host(.ghost:hover) { background: var(--surface-2); }
+    :host(.ghost) { background: transparent; color: var(--text); }
+    :host(.danger) { background: var(--danger); color: var(--on-danger); }
+    :host(.danger:hover) { background: color-mix(in srgb, var(--danger) 88%, var(--text)); }
+    :host([disabled]), :host([aria-disabled='true']) { opacity: 0.5; pointer-events: none; }
+    :host(.loading) { opacity: 0.7; pointer-events: none; }
+  `,
+})
+export class Button {
+  readonly variant = input<'primary' | 'secondary' | 'ghost' | 'danger'>('secondary');
+  readonly size = input<'md' | 'sm'>('md');
+  readonly loading = input(false);
+}

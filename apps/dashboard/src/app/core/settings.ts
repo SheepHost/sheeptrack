@@ -1,0 +1,49 @@
+import { Injectable, computed, signal } from '@angular/core';
+import { store } from './storage';
+
+export type Lang = 'fr' | 'en';
+export type Theme = 'system' | 'light' | 'dark';
+/** 'system' follows the OS; 'reduce' / 'full' are explicit user choices that win over the OS. */
+export type Pref = 'system' | 'reduce' | 'full';
+export interface UserSettings { theme: Theme; motion: Pref; transparency: Pref; lang: Lang }
+
+const KEY = 'st.settings';
+
+function load(): UserSettings {
+  let saved: Partial<UserSettings> = {};
+  try { saved = JSON.parse(store.get(KEY) ?? '{}'); } catch { /* corrupted: use defaults */ }
+  const lang: Lang = saved.lang ?? (typeof navigator !== 'undefined' && navigator.language?.startsWith('fr') ? 'fr' : 'en');
+  return { theme: saved.theme ?? 'system', motion: saved.motion ?? 'system', transparency: saved.transparency ?? 'system', lang };
+}
+
+/** User preferences. Explicit values are mirrored on <html> data-* attributes, which tokens.css/motion.css read. */
+@Injectable({ providedIn: 'root' })
+export class Settings {
+  readonly value = signal<UserSettings>(load());
+  private readonly mql = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  private readonly systemReduce = signal(this.mql?.matches ?? false);
+  /** True when animations must be replaced by short fades (setting first, then OS). */
+  readonly reducedMotion = computed(() => {
+    const m = this.value().motion;
+    return m === 'system' ? this.systemReduce() : m === 'reduce';
+  });
+
+  constructor() {
+    this.mql?.addEventListener('change', (e) => this.systemReduce.set(e.matches));
+    this.apply();
+  }
+
+  set(patch: Partial<UserSettings>): void {
+    this.value.update((v) => ({ ...v, ...patch }));
+    store.set(KEY, JSON.stringify(this.value()));
+    this.apply();
+  }
+
+  private apply(): void {
+    const { theme, motion, transparency, lang } = this.value();
+    const d = document.documentElement;
+    const put = (k: string, v: string) => (v === 'system' ? delete d.dataset[k] : (d.dataset[k] = v));
+    put('theme', theme); put('motion', motion); put('transparency', transparency);
+    d.lang = lang;
+  }
+}

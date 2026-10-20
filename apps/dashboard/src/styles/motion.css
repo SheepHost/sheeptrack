@@ -1,0 +1,39 @@
+/* Motion tokens (CDC "Jetons de motion"). Only transform + opacity are ever animated. */
+:root {
+  --dur-instant: 100ms;   /* button press, hover */
+  --dur-fast: 150ms;      /* fades, markers, tooltips */
+  --dur-standard: 250ms;  /* view transitions, banner, toasts */
+  --dur-slow: 400ms;      /* sheets, first chart draw (400ms max) */
+  --dur-signature: 900ms; /* logo draw at launch (900ms max) */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --shift-sm: 8px;        /* view change offset */
+  --shift-md: 16px;       /* banner / toast entry offset */
+  --spring-stiffness: 300; /* read by ui/spring.ts */
+  --spring-damping: 30;
+  --shimmer: st-shimmer 1.6s var(--ease) infinite; /* skeleton highlight */
+  --sk-opacity: 0.8;
+}
+
+/* Reduced motion: no displacement, every fade becomes 120ms. User setting [data-motion] wins over the system. */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) {
+    --dur-fast: 120ms; --dur-standard: 120ms; --dur-slow: 120ms; --dur-signature: 120ms;
+    --shift-sm: 0px; --shift-md: 0px; --shimmer: none; --sk-opacity: 0.5;
+  }
+}
+:root[data-motion='reduce'] {
+  --dur-fast: 120ms; --dur-standard: 120ms; --dur-slow: 120ms; --dur-signature: 120ms;
+  --shift-sm: 0px; --shift-md: 0px; --shimmer: none; --sk-opacity: 0.5;
+}
+
+/* View Transitions: fade + 8px, 250ms. Sidebar and toolbar are excluded (named, so they stay put). */
+@keyframes st-vt-out { to { opacity: 0; transform: translateY(calc(var(--shift-sm) * -1)); } }
+@keyframes st-vt-in { from { opacity: 0; transform: translateY(var(--shift-sm)); } }
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-old(st-view) { animation: st-vt-out var(--dur-standard) var(--ease) both; }
+::view-transition-new(st-view) { animation: st-vt-in var(--dur-standard) var(--ease) both; }
+
+/* Shared entry keyframes used by components */
+@keyframes st-fade-in { from { opacity: 0; } }
+@keyframes st-rise-in { from { opacity: 0; transform: translateY(var(--shift-sm)); } }
+@keyframes st-shimmer { to { transform: translateX(100%); } }

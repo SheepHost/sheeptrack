@@ -1,0 +1,68 @@
+import { ChangeDetectionStrategy, Component, Injectable, inject, signal } from '@angular/core';
+import { I18n } from '../core/i18n';
+
+export interface ToastItem { id: number; message: string; tone: 'info' | 'success' | 'error'; leaving: boolean }
+const LIFETIME = 4000, EXIT = 150;
+
+/** `inject(Toasts).show('Saved')`. Disappears after 4s; hover or keyboard focus pauses the countdown. */
+@Injectable({ providedIn: 'root' })
+export class Toasts {
+  readonly items = signal<ToastItem[]>([]);
+  private seq = 0;
+  private timers = new Map<number, { t?: ReturnType<typeof setTimeout>; left: number; at: number }>();
+
+  show(message: string, tone: ToastItem['tone'] = 'info'): number {
+    const id = ++this.seq;
+    this.items.update((l) => [...l, { id, message, tone, leaving: false }]);
+    this.timers.set(id, { left: LIFETIME, at: 0 });
+    this.resume(id);
+    return id;
+  }
+  pause(id: number): void {
+    const s = this.timers.get(id);
+    if (!s?.t) return;
+    clearTimeout(s.t); s.t = undefined; s.left -= Date.now() - s.at;
+  }
+  resume(id: number): void {
+    const s = this.timers.get(id);
+    if (!s || s.t) return;
+    s.at = Date.now();
+    s.t = setTimeout(() => this.dismiss(id), s.left);
+  }
+  dismiss(id: number): void {
+    const s = this.timers.get(id);
+    if (s) clearTimeout(s.t);
+    this.timers.delete(id);
+    this.items.update((l) => l.map((i) => (i.id === id ? { ...i, leaving: true } : i)));
+    setTimeout(() => this.items.update((l) => l.filter((i) => i.id !== id)), EXIT);
+  }
+}
+
+@Component({
+  selector: 'st-toast-region',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="region" aria-live="polite">
+      @for (x of toasts.items(); track x.id) {
+        <div class="toast" [class.leaving]="x.leaving" [class.error]="x.tone === 'error'" [attr.role]="x.tone === 'error' ? 'alert' : 'status'"
+          (pointerenter)="toasts.pause(x.id)" (pointerleave)="toasts.resume(x.id)" (focusin)="toasts.pause(x.id)" (focusout)="toasts.resume(x.id)">
+          <span>{{ x.message }}</span>
+          <button type="button" [attr.aria-label]="t('common.close')" (click)="toasts.dismiss(x.id)">×</button>
+        </div>
+      }
+    </div>
+  `,
+  styles: `
+    .region { position: fixed; z-index: 1000; right: var(--sp-4); bottom: var(--sp-4); display: grid; gap: var(--sp-2); justify-items: end; pointer-events: none; }
+    .toast { pointer-events: auto; display: flex; align-items: center; gap: var(--sp-3); max-width: min(420px, calc(100vw - 2 * var(--sp-4))); padding: var(--sp-3) var(--sp-4);
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--elev-2); animation: toast-in var(--dur-standard) var(--ease); }
+    .toast.error { border-color: var(--danger); }
+    .toast.leaving { animation: toast-out 150ms var(--ease) forwards; }
+    button { background: none; border: 0; cursor: pointer; color: var(--text-2); min-width: var(--hit); min-height: var(--hit); border-radius: var(--r-control); }
+    @keyframes toast-in { from { opacity: 0; transform: translateY(var(--shift-md)); } }
+    @keyframes toast-out { to { opacity: 0; } }
+  `,
+})
+export class ToastRegion { protected readonly toasts = inject(Toasts);
+  protected readonly t = inject(I18n).t;
+}

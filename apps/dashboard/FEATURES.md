@@ -1,0 +1,26 @@
+# Dashboard: conventions for feature agents
+
+Frozen (do not edit): `src/app/app.routes.ts`, `src/app/shell/*`, `src/styles/*`, `src/app/ui/*` (ask the orchestrator for kit changes).
+Yours: `src/app/features/<name>/` only, plus keys in `src/app/i18n/{fr,en}.json`.
+
+## Build / run
+Angular 22 needs Node >= 22.22.3 or >= 24.15. `pnpm --filter @sheeptrack/dashboard build` -> `apps/dashboard/dist` (served by the server). `pnpm --filter @sheeptrack/dashboard test` (vitest). Dev: `pnpm --filter @sheeptrack/dashboard start` (proxies `/api` to :3000). Kit demo: `/dev/kit`.
+
+## Routes
+Each feature exposes `features/<name>/<name>.routes.ts` (default export `Routes`). Add child routes there (e.g. `{ path: ':id', loadComponent }`). Route params and query params bind to `input()`s (`withComponentInputBinding`). Pages sit inside the shell: root element `<div class="page">` with `<div class="page-head"><h1>`.
+
+## Global filters (FR-UI-03)
+`inject(GlobalFilters)`: `filters.value()` signal -> `{ org, project, range, from, to, env, version }` (all in the URL; `env` is `prod`/`dev`/null = all). Change with `filters.set({ env: 'prod' })` (merges, keeps your own query params). Re-fetch inside an `effect`/`resource` reading `filters.value()`. `Workspace` gives `ws.org()`, `ws.project()`, `ws.projects()`. Links to other views: `[queryParams]="filters.params()"`. Convert range to dates yourself from `range` / `from` / `to`.
+
+## API client
+Call `HttpClient` with `apiUrl('/projects/' + id + '/sessions')` (`core/api.ts`); the interceptor adds cookies, `X-CSRF-Token` (from the `csrf` cookie), offline tracking and 401 handling. Put typed calls in `features/<name>/<name>.api.ts` (`@Injectable({providedIn:'root'})`), types in the same folder (or `core/models.ts` if shared). Existing: `AuthApi`, `OrganizationsApi`, `ProjectsApi` (shapes hand-written, check against `/api/docs-json`; assumed: `/auth/2fa` {code}, list endpoints return plain arrays).
+
+## Kit (`import { ... } from '../../ui'`)
+Selectors: `button[st-button] variant=primary|secondary|ghost|danger`, `st-toggle` (`[(checked)]`, `[intercept]` + `(requested)` for prod confirmation, `[busy]`), `st-segmented`, `st-select`, `st-input`, `st-badge`, `st-stat`, `st-chart-card [labels] [series] [loading]` (pass `series=[]` while computing; line draws once, then interpolates), `st-table [columns] [rows] [loading] csvName` (custom cell: `<ng-template #stCell let-row let-col="col">`; `<button empty-action>` slot), `st-skeleton [loading]` (wrap content; 150 ms delay / 300 ms min), `st-empty-state`, `st-sheet [(open)] title` (+ `<ng-container sheet-actions>`), `st-confirm-sheet` (prod: `requireText`), `st-date-range`. Services: `Toasts.show(msg, 'success'|'error')`, `Commands.list` (palette), `Connectivity`. Use `skeletonGate(() => loading())` for custom placeholders.
+Rules: animate only `transform`/`opacity`; use `var(--dur-*)`, `var(--ease)`, `var(--shift-*)` (they collapse under reduced motion), colours/space/radius from tokens, never raw hex; tabular figures (`.num`) for numbers; no motion on scroll/hover of rows; optimistic UI = opacity .7 then animated rollback + toast on failure; never put glass behind data.
+
+## i18n
+`const t = inject(I18n).t;` then `{{ t('flags.title') }}`, `t('x', { n: 3 })` for `{n}`. Flat keys, prefix with your feature name, add to BOTH `fr.json` and `en.json`. Numbers/dates: `i18n.number(n)`, `i18n.date(d)`. Missing keys fall back to English, then the key.
+
+## Settings
+`Settings` (`core/settings.ts`): `reducedMotion()` signal (user setting wins over OS) - check it before any JS animation. Theme / transparency are handled by CSS via `data-*` on `<html>`.

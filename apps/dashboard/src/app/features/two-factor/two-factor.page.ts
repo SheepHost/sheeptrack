@@ -1,0 +1,51 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
+import { Router } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
+import { AuthApi } from '../../core/api';
+import { Auth } from '../../core/auth';
+import { I18n } from '../../core/i18n';
+import { AuthCard } from '../../shell/auth-card';
+import { Button } from '../../ui/button';
+import { Input } from '../../ui/input';
+import { safeRedirect } from '../login/login.page';
+
+@Component({
+  selector: 'st-two-factor-page',
+  imports: [AuthCard, Input, Button],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <st-auth-card [title]="t('auth.2fa.title')">
+      <form class="stack" (submit)="submit($event)" novalidate>
+        <p class="muted small">{{ t('auth.2fa.hint') }}</p>
+        <st-input [label]="t('auth.2fa.code')" inputmode="numeric" autocomplete="one-time-code" [required]="true" [(value)]="code" [error]="error()" />
+        <button st-button variant="primary" type="submit" [loading]="busy()">{{ t('auth.2fa.submit') }}</button>
+      </form>
+    </st-auth-card>
+  `,
+})
+export class TwoFactorPage {
+  readonly redirect = input<string>();
+  private readonly api = inject(AuthApi);
+  private readonly auth = inject(Auth);
+  private readonly router = inject(Router);
+  protected readonly t = inject(I18n).t;
+  protected readonly code = signal('');
+  protected readonly error = signal('');
+  protected readonly busy = signal(false);
+
+  protected async submit(e: Event): Promise<void> {
+    e.preventDefault();
+    if (this.busy()) return;
+    const code = this.code().replace(/\s/g, '');
+    if (!/^\d{6}$/.test(code)) { this.error.set(this.t('auth.2fa.format')); return; }
+    this.error.set(''); this.busy.set(true);
+    try {
+      const res = await firstValueFrom(this.api.verifyTotp(code));
+      this.auth.setUser(res.user ?? (await firstValueFrom(this.api.me())));
+      await this.router.navigateByUrl(safeRedirect(this.redirect()));
+    } catch (err) {
+      this.error.set(this.t(err instanceof HttpErrorResponse && err.status > 0 && err.status < 500 ? 'auth.2fa.invalid' : 'auth.network'));
+    } finally { this.busy.set(false); }
+  }
+}

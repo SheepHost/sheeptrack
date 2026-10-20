@@ -82,3 +82,6 @@ Vert Sommet `#004D40` (primaire clair) / `hsl(162 65% 42%)` (primaire sombre), R
 1. **Au démarrage** : invoquer le skill `ponytail:ponytail` (Skill tool) et l'appliquer tout du long : le plus petit changement complet, pas de code « pour plus tard », un test par logique non triviale.
 2. **Pour explorer le code existant** : utiliser le skill `graphify` en mode requête (`graphify query "<question>" --budget 1500`, `graphify explain "<Nœud>"`, `graphify path "A" "B"`) **avant** de lire des fichiers en masse ; lire ensuite seulement les fichiers ciblés. Ne jamais lancer le pipeline complet `/graphify` (coûteux).
 3. **À la fin** de ta tâche : `graphify update .` depuis la racine du repo (AST seul, sans LLM) pour que le graphe reflète ton code.
+
+## Node
+Angular 22 exige Node ≥ 24.15 (ou ≥ 22.22.3). Si `node -v` donne 24.8, lancer les builds dashboard avec `PATH=/usr/bin:$PATH` (Node 22.23 système).

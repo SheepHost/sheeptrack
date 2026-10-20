@@ -1,0 +1,111 @@
+/*
+ * SheepTrack design tokens - Neo-Basque Tech (CDC 998-1289).
+ * Colours use light-dark(): `color-scheme` follows prefers-color-scheme unless
+ * [data-theme="light|dark"] (user setting) forces it.
+ *
+ * Contrast (WCAG 2.x) computed on the sRGB values, light / dark:
+ *   text on bg            11.9 / 12.4     text on surface       12.4 / 10.6
+ *   text-2 on bg           5.8 / 6.9      text-2 on surface      6.1 / 5.9
+ *   on-primary on primary  9.8 / 6.7      primary on bg          9.4 / 5.3   (dark: primary on surface 4.6)
+ *   primary-text on bg     9.4 / 7.5      on-danger on danger    5.0 / 5.6
+ *   danger-text on bg      7.0 / 6.0      danger-text on surface 7.3 / 5.1
+ *   danger (fill/border) on bg 3.2 / 4.5  -> never used as small text
+ *   success|warning|info text on surface: 7.7|6.7|6.7 / 6.1|7.1|5.7
+ *   chart series 1..6 on surface: >= 4.0 (light, 1:1 min 4.04) / >= 4.3 (dark)  (needs 3:1)
+ *   control border (--border-strong) on surface: 3.6 / 3.4  (needs 3:1, WCAG 1.4.11)
+ *   focus ring on bg      9.5 / 7.5
+ */
+:root {
+  color-scheme: light dark;
+
+  /* Colour - surfaces and text */
+  --bg: light-dark(hsl(210 20% 98%), hsl(200 18% 16%));          /* Brume d'Iraty / Ardoise Roche */
+  --surface: light-dark(hsl(0 0% 100%), hsl(200 18% 20%));       /* raised: cards, sheets, popovers */
+  --surface-2: light-dark(hsl(210 20% 95%), hsl(200 18% 24%));   /* hover, inset, skeleton base */
+  --text: light-dark(hsl(200 18% 20%), hsl(200 15% 93%));
+  --text-2: light-dark(hsl(200 12% 38%), hsl(200 10% 70%));
+  --border: light-dark(hsl(200 15% 90%), hsl(200 14% 28%));      /* hairlines, decorative */
+  --border-strong: hsl(200 10% 52%);                             /* control edges */
+  --scrim: light-dark(hsl(200 30% 10% / 0.32), hsl(200 40% 4% / 0.56));
+
+  /* Colour - brand */
+  --primary: light-dark(#004d40, hsl(162 65% 42%));              /* Vert Sommet */
+  --primary-text: light-dark(#004d40, hsl(162 60% 55%));
+  --on-primary: light-dark(hsl(0 0% 100%), hsl(200 30% 8%));
+  --primary-tint: light-dark(hsl(162 40% 92%), hsl(162 30% 25%));
+  --danger: light-dark(#fc4f47, hsl(3 92% 64%));                 /* Rouge Piment */
+  --danger-text: light-dark(hsl(3 72% 38%), hsl(3 100% 74%));
+  --on-danger: light-dark(hsl(200 18% 12%), hsl(200 30% 8%));
+  --success: light-dark(hsl(150 70% 22%), hsl(150 55% 55%));
+  --warning: light-dark(hsl(32 95% 28%), hsl(38 95% 62%));
+  --info: light-dark(hsl(212 75% 38%), hsl(212 90% 72%));
+  --focus: var(--primary-text);
+
+  /* Chart ramp, derived from the primary by hue rotation (one accent per view = series-1) */
+  --series-1: light-dark(hsl(162 100% 15%), hsl(162 65% 42%));
+  --series-2: light-dark(hsl(192 75% 32%), hsl(192 70% 52%));
+  --series-3: light-dark(hsl(220 65% 45%), hsl(220 85% 68%));
+  --series-4: light-dark(hsl(268 45% 52%), hsl(268 75% 72%));
+  --series-5: light-dark(hsl(30 90% 40%), hsl(38 90% 58%));
+  --series-6: light-dark(hsl(340 65% 46%), hsl(340 80% 68%));
+
+  /* Material (sidebar, toolbar, sheets only - never behind data text) */
+  --glass-bg: light-dark(hsl(210 20% 98% / 0.72), hsl(200 18% 16% / 0.7));
+  --glass-bg-solid: light-dark(hsl(210 20% 97%), hsl(200 18% 14%));  /* fallback when blur is off */
+  --glass-blur: blur(20px) saturate(160%);
+  --sheet-bg: light-dark(hsl(0 0% 100% / 0.88), hsl(200 18% 20% / 0.88)); /* text sits on it: kept dense */
+  --glass-edge: light-dark(hsl(0 0% 100% / 0.6), hsl(0 0% 100% / 0.06));
+
+  /* Depth: 0 flat (page), 1 card, 2 floating */
+  --sh-a: light-dark(hsl(200 30% 12% / 0.06), hsl(200 60% 2% / 0.3));
+  --sh-b: light-dark(hsl(200 30% 12% / 0.04), hsl(200 60% 2% / 0.2));
+  --sh-c: light-dark(hsl(200 30% 12% / 0.18), hsl(200 60% 2% / 0.5));
+  --elev-0: none;
+  --elev-1: 0 1px 2px var(--sh-a), 0 1px 1px var(--sh-b);
+  --elev-2: 0 12px 32px var(--sh-c), 0 2px 6px var(--sh-a);
+
+  /* Type */
+  --font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
+  --fs-12: 0.75rem;   /* 12 */
+  --fs-13: 0.8125rem; /* 13 */
+  --fs-15: 0.9375rem; /* 15 */
+  --fs-17: 1.0625rem; /* 17 */
+  --fs-22: 1.375rem;  /* 22 */
+  --fs-28: 1.75rem;   /* 28 */
+  --fs-34: 2.125rem;  /* 34 */
+  /* tracking and leading are size-specific: small text opens up, display text tightens */
+  --track-12: 0.01em;  --lh-12: 1.4;
+  --track-13: 0.005em; --lh-13: 1.45;
+  --track-15: 0;       --lh-15: 1.5;
+  --track-17: -0.005em; --lh-17: 1.4;
+  --track-22: -0.012em; --lh-22: 1.25;
+  --track-28: -0.018em; --lh-28: 1.15;
+  --track-34: -0.022em; --lh-34: 1.1;
+
+  /* Space: 4px base, 8px rhythm */
+  --sp-1: 0.25rem; --sp-2: 0.5rem; --sp-3: 0.75rem; --sp-4: 1rem;
+  --sp-5: 1.5rem; --sp-6: 2rem; --sp-7: 3rem; --sp-8: 4rem;
+
+  /* Shape: concentric radii (control inside card inside sheet differ by padding) */
+  --r-control: 8px; --r-card: 12px; --r-sheet: 20px;
+  --hit: 32px;                       /* pointer target minimum */
+  --sidebar-w: 248px;
+  --toolbar-h: 56px;
+}
+@media (pointer: coarse) { :root { --hit: 44px; } }   /* touch target minimum */
+
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+/* Material fallback: opaque when the user (or the system) asks for less transparency, or no backdrop-filter */
+@media (prefers-reduced-transparency: reduce) {
+  :root:not([data-transparency='full']) { --glass-bg: var(--glass-bg-solid); --sheet-bg: var(--surface); --glass-blur: none; }
+}
+:root[data-transparency='reduce'] { --glass-bg: var(--glass-bg-solid); --sheet-bg: var(--surface); --glass-blur: none; }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root { --glass-bg: var(--glass-bg-solid); --sheet-bg: var(--surface); --glass-blur: none; }
+}
+@media (prefers-contrast: more) {
+  :root { --border: var(--border-strong); --glass-bg: var(--glass-bg-solid); --sheet-bg: var(--surface); --glass-blur: none; }
+}

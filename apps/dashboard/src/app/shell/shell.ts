@@ -1,0 +1,115 @@
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
+import { Router, RouterLink, RouterOutlet } from '@angular/router';
+import { Activity, Bug, Building2, Flag, FlaskConical, Flame, FolderKanban, Funnel, House, LayoutDashboard, LogOut, Menu, Play, Repeat, Route, Search, Settings as SettingsIcon, ShieldCheck, SlidersHorizontal, Users } from 'lucide-angular';
+import { Auth } from '../core/auth';
+import { GlobalFilters, RangeKey } from '../core/filters';
+import { I18n } from '../core/i18n';
+import { Workspace } from '../core/workspace';
+import { Button } from '../ui/button';
+import { CommandPalette, Commands } from '../ui/command-palette';
+import { DateRange, DateRangePicker } from '../ui/date-range';
+import { Icon } from '../ui/icon';
+import { Logo } from '../ui/logo';
+import { Select } from '../ui/select';
+import { NavItem, Sidebar } from '../ui/sidebar';
+import { Toolbar } from '../ui/toolbar';
+import { PreferencesSheet } from './preferences-sheet';
+
+/** Fixed chrome: translucent sidebar + toolbar around the routed view. Only the view (st-view) animates on navigation. */
+@Component({
+  selector: 'st-shell',
+  imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, Select, DateRangePicker, Button, Icon, Logo, CommandPalette, PreferencesSheet],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <a class="skip" href="#main">{{ t('shell.skip') }}</a>
+    <st-sidebar [items]="nav()" [queryParams]="filters.params()" [label]="t('shell.nav')" [(open)]="navOpen">
+      <a brand class="brand" routerLink="/overview" [queryParams]="filters.params()"><st-logo [size]="28" /> <strong>SheepTrack</strong></a>
+      <div footer class="foot">
+        <span class="small muted" [title]="auth.user()?.email ?? ''">{{ auth.user()?.name || auth.user()?.email }}</span>
+        <button st-button variant="ghost" size="sm" type="button" (click)="prefs.set(true)"><st-icon [icon]="icons.prefs" [size]="16" /> {{ t('prefs.title') }}</button>
+        <button st-button variant="ghost" size="sm" type="button" (click)="auth.logout()"><st-icon [icon]="icons.logout" [size]="16" /> {{ t('auth.logout') }}</button>
+      </div>
+    </st-sidebar>
+    @if (navOpen()) { <div class="scrim" (click)="navOpen.set(false)"></div> }
+    <div class="main">
+      <st-toolbar>
+        <ng-container start>
+          <button st-button class="menu" variant="ghost" type="button" [attr.aria-label]="t('shell.menu')" (click)="navOpen.set(true)"><st-icon [icon]="icons.menu" /></button>
+          @if (ws.orgs().length > 1) {
+            <st-select [options]="orgOptions()" [value]="filters.value().org ?? ''" (valueChange)="ws.selectOrg($event)" [label]="t('filters.org')" [hideLabel]="true" />
+          }
+          <st-select [options]="projectOptions()" [value]="filters.value().project ?? ''" (valueChange)="filters.set({ project: $event || null })" [label]="t('filters.project')" [hideLabel]="true" />
+          <st-date-range [value]="range()" (valueChange)="setRange($event)" />
+          <st-select [options]="envOptions()" [value]="filters.value().env ?? ''" (valueChange)="filters.set({ env: $event || null })" [label]="t('filters.env')" [hideLabel]="true" />
+          <input class="ver" type="text" [attr.aria-label]="t('filters.version')" [placeholder]="t('filters.version')" [value]="filters.value().version ?? ''"
+            (change)="filters.set({ version: $any($event.target).value.trim() || null })" />
+        </ng-container>
+        <ng-container end>
+          <button st-button variant="secondary" type="button" (click)="cmds.open.set(true)"><st-icon [icon]="icons.search" [size]="16" /> <span class="lbl">{{ t('palette.open') }}</span> <kbd>Ctrl K</kbd></button>
+        </ng-container>
+      </st-toolbar>
+      <main id="main" tabindex="-1"><router-outlet /></main>
+    </div>
+    <st-command-palette />
+    <st-preferences-sheet [(open)]="prefs" />
+  `,
+  styles: `
+    :host { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); min-height: 100dvh; }
+    .skip { position: fixed; left: var(--sp-2); top: -100px; z-index: 3000; padding: var(--sp-2) var(--sp-3); background: var(--surface); border-radius: var(--r-control); }
+    .skip:focus { top: var(--sp-2); }
+    .brand { display: flex; align-items: center; gap: var(--sp-2); text-decoration: none; color: var(--text); font-size: var(--fs-17); }
+    .foot { display: grid; gap: var(--sp-1); } .foot span { padding: 0 var(--sp-3); overflow: hidden; text-overflow: ellipsis; }
+    .foot button { justify-content: flex-start; }
+    .main { min-width: 0; }
+    main { view-transition-name: st-view; outline: none; }
+    .ver { width: 9ch; min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
+    kbd { font-size: var(--fs-12); color: var(--text-2); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+    .menu { display: none; } .scrim { display: none; }
+    @media (max-width: 900px) {
+      :host { grid-template-columns: minmax(0, 1fr); }
+      .menu { display: inline-flex; padding: 0 var(--sp-2); }
+      .scrim { display: block; position: fixed; inset: 0; z-index: 25; background: var(--scrim); animation: st-fade-in var(--dur-fast) linear; }
+      .lbl, kbd { display: none; }
+    }
+  `,
+})
+export class Shell {
+  protected readonly auth = inject(Auth);
+  protected readonly filters = inject(GlobalFilters);
+  protected readonly ws = inject(Workspace);
+  protected readonly cmds = inject(Commands);
+  private readonly router = inject(Router);
+  protected readonly t = inject(I18n).t;
+  protected readonly navOpen = signal(false);
+  protected readonly prefs = signal(false);
+  protected readonly icons = { menu: Menu, search: Search, logout: LogOut, prefs: SlidersHorizontal };
+
+  protected readonly nav = computed<NavItem[]>(() => {
+    const n = (path: string, icon: NavItem['icon'], group = 'a'): NavItem => ({ path: `/${path}`, icon, group, label: this.t(`nav.${path}`) });
+    return [
+      n('overview', House), n('sessions', Play), n('events', Activity), n('funnels', Funnel), n('retention', Repeat), n('paths', Route),
+      n('cohorts', Users), n('heatmaps', Flame), n('flags', Flag, 'b'), n('experiments', FlaskConical, 'b'), n('consent', ShieldCheck, 'b'), n('errors', Bug, 'b'),
+      n('dashboards', LayoutDashboard, 'c'), n('projects', FolderKanban, 'c'), n('settings', SettingsIcon, 'c'), n('organization', Building2, 'c'),
+    ];
+  });
+  protected readonly orgOptions = computed(() => this.ws.orgs().map((o) => ({ value: o.id, label: o.name })));
+  protected readonly projectOptions = computed(() => {
+    const org = this.filters.value().org;
+    const list = this.ws.projects().filter((p) => !org || p.organization_id === org).map((p) => ({ value: p.id, label: p.name }));
+    return list.length ? list : [{ value: '', label: this.t('filters.noProject') }];
+  });
+  protected readonly envOptions = computed(() => [{ value: '', label: this.t('filters.envAll') }, { value: 'prod', label: 'prod' }, { value: 'dev', label: 'dev' }]);
+  protected readonly range = computed<DateRange>(() => { const f = this.filters.value(); return { range: f.range, from: f.from, to: f.to }; });
+
+  constructor() {
+    effect(() => {
+      const items: { id: string; label: string; group: string; icon?: NavItem['icon']; run: () => void }[] = [
+        ...this.nav().map((i) => ({ id: i.path, label: i.label, group: this.t('palette.views'), icon: i.icon, run: () => void this.router.navigate([i.path], { queryParams: this.filters.params() }) })),
+        ...this.ws.projects().map((p) => ({ id: `p-${p.id}`, label: p.name, group: this.t('filters.project'), run: () => void this.filters.set({ org: p.organization_id, project: p.id }) })),
+      ];
+      this.cmds.list.set(items);
+    });
+  }
+
+  protected setRange(r: DateRange): void { void this.filters.set({ range: r.range as RangeKey, from: r.from, to: r.to }); }
+}

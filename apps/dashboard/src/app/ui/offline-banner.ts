@@ -1,0 +1,32 @@
+import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { Connectivity } from '../core/api';
+import { I18n } from '../core/i18n';
+import { WifiOff } from 'lucide-angular';
+import { Button } from './button';
+import { Icon } from './icon';
+
+/** Discreet top banner (fixed: never shifts the layout) shown when the network or API is unreachable. */
+@Component({
+  selector: 'st-offline-banner',
+  imports: [Button, Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @if (net.offline()) {
+      <div class="bar" role="status">
+        <st-icon [icon]="icon" [size]="16" /> <span>{{ t('offline.message') }}</span>
+        <button st-button size="sm" variant="secondary" type="button" (click)="net.retry()">{{ t('offline.retry') }}</button>
+      </div>
+    }
+  `,
+  styles: `
+    .bar { position: fixed; z-index: 900; top: var(--sp-2); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: var(--sp-3);
+      padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-4); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-card);
+      box-shadow: var(--elev-2); max-width: calc(100vw - 2 * var(--sp-4)); animation: bar-in var(--dur-standard) var(--ease); }
+    @keyframes bar-in { from { opacity: 0; transform: translateY(calc(var(--shift-md) * -1)); } }
+  `,
+})
+export class OfflineBanner {
+  protected readonly net = inject(Connectivity);
+  protected readonly t = inject(I18n).t;
+  protected readonly icon = WifiOff;
+}
