@@ -26,6 +26,8 @@ export interface PositionLookup {
   originalPositionFor(p: { line: number; column: number }): { source: string | null; line: number | null; column: number | null; name: string | null };
 }
 // "at fn (url:1:2)", "at url:1:2", "fn@url:1:2"
+// Bounded input keeps the frame regexes' backtracking cheap (stack text is client-controlled).
+const lines = (stack: string) => stack.slice(0, 20_000).split('\n', 200).map((l) => l.slice(0, 1_000));
 const FRAME = /^(.*?)((?:[a-z][a-z0-9+.-]*:\/\/)?[^\s()@]+?):(\d+):(\d+)(\)?)\s*$/i;
 
 const pathOf = (url: string) => {
@@ -34,7 +36,7 @@ const pathOf = (url: string) => {
 
 /** Script URLs mentioned by the frames of a JS stack. */
 export function frameUrls(stack: string): string[] {
-  return [...new Set(stack.split('\n').map((l) => FRAME.exec(l)?.[2]).filter((u): u is string => !!u))];
+  return [...new Set(lines(stack).map((l) => FRAME.exec(l)?.[2]).filter((u): u is string => !!u))];
 }
 
 /** The uploaded map ("assets/app.js.map") that belongs to a script URL: longest matching path suffix, else same basename. */
@@ -49,7 +51,7 @@ export function pickMapFile(url: string, files: string[]): string | undefined {
 
 /** Rewrites every frame that has a map; others are left untouched. */
 export function mapStack(stack: string, lookup: (url: string) => PositionLookup | undefined): string {
-  return stack.split('\n').map((line) => {
+  return lines(stack).map((line) => {
     const m = FRAME.exec(line);
     const consumer = m && lookup(m[2]);
     if (!m || !consumer) return line;
@@ -94,7 +96,7 @@ const R8_HEAD = /^((?:Caused by: |Suppressed: )?)([\w.$]+)(:.*)?$/;
 
 /** Restores class and method names of an Android stack trace (line numbers are kept as they are). */
 export function retrace(stack: string, map: R8Mapping): string {
-  return stack.split('\n').map((line) => {
+  return lines(stack).map((line) => {
     const f = R8_FRAME.exec(line);
     if (f) {
       const cls = map.classes.get(f[2]);
