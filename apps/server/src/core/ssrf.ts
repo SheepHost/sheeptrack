@@ -4,7 +4,11 @@ import { Agent, fetch as undiciFetch } from 'undici';
 
 const blocked = new BlockList();
 for (const [n, p] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 4], ['240.0.0.0', 4], ['192.0.0.0', 24], ['192.0.2.0', 24], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['255.255.255.255', 32]] as const) blocked.addSubnet(n, p, 'ipv4');
-for (const [n, p] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['2001:db8::', 32], ['100::', 64], ['ff00::', 8]] as const) blocked.addSubnet(n, p, 'ipv6');
+for (const [n, p] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['2001::', 32], ['2001:db8::', 32], ['100::', 64], ['ff00::', 8]] as const) blocked.addSubnet(n, p, 'ipv6');
+
+// IPv6 without a decodable embedded IPv4 must be global unicast: every other transition/translation range is refused.
+const global6 = new BlockList();
+global6.addSubnet('2000::', 3, 'ipv6');
 
 type Resolver = (host: string) => Promise<{ address: string }[]>;
 
@@ -26,7 +30,7 @@ function check(host: string, addrs: { address: string }[]) {
   for (const { address } of addrs) {
     const v6 = address.includes(':');
     const v4 = v6 ? embeddedV4(address) : undefined;
-    if (blocked.check(address, v6 ? 'ipv6' : 'ipv4') || (v4 && blocked.check(v4, 'ipv4'))) throw new Error(`Address of ${host} is not public`);
+    if (blocked.check(address, v6 ? 'ipv6' : 'ipv4') || (v4 ? blocked.check(v4, 'ipv4') : v6 && !global6.check(address, 'ipv6'))) throw new Error(`Address of ${host} is not public`);
   }
 }
 
