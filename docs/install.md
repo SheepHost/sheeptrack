@@ -36,7 +36,7 @@ openssl rand -hex 32   # ENCRYPTION_KEY (ne jamais la changer ensuite : elle chi
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | oui | stockage objet |
 | `S3_BUCKET`, `S3_REGION` | non | défauts `sheeptrack`, `us-east-1` |
 | `JWT_SECRET`, `ENCRYPTION_KEY` | oui | sessions et chiffrement des secrets |
-| `TRUST_PROXY` | non | proxys de confiance pour `X-Forwarded-For` (défaut `172.16.0.0/12`, à resserrer) |
+| `TRUST_PROXY` | **oui** | IP du seul conteneur Traefik (`docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}" dokploy-traefik`). Jamais un sous-réseau entier : tout conteneur du réseau pourrait usurper l'IP client via `X-Forwarded-For`. |
 | `TENANCY_MODE` | non | `single` (défaut) ou `multi` |
 | `SIGNUP_ENABLED` | non | inscription libre, `multi` seulement |
 | `SMTP_URL`, `SMTP_FROM` | non | e-mails d'invitation (vides = liens écrits dans les logs) |
