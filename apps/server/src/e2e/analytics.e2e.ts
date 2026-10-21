@@ -1,0 +1,366 @@
+// Synthetic datasets with hand-computed results (CDC acceptance: funnels, retention, paths, lifecycle, stickiness,
+// correlation, experiments, heatmaps). Each dataset lives in its own project so counts never mix.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+import { signup, start, type Harness } from './harness.js';
+
+let h: Harness;
+let A: Awaited<ReturnType<typeof signup>>;
+let B: Awaited<ReturnType<typeof signup>>;
+const DAY = 86400_000;
+const now = Date.now();
+/** Midnight UTC, 10 days ago: all datasets are relative to it (projects use timezone UTC). */
+const D0 = Math.floor((now - 10 * DAY) / DAY) * DAY;
+const at = (days: number, hh = 0, mm = 0, ss = 0) => new Date(D0 + days * DAY + ((hh * 60 + mm) * 60 + ss) * 1000);
+const day = (days: number) => at(days).toISOString().slice(0, 10);
+
+interface Row { name: string; did: string; at: Date; session?: string; props?: Record<string, unknown> }
+const api = (p: string, pid: string) => `/api/v1/projects/${pid}${p}`;
+
+async function project(name: string): Promise<string> {
+  const r = await A.client.req('POST', '/api/v1/projects', { name: `${name}-${randomUUID()}`, timezone: 'UTC' });
+  assert.equal(r.status, 201, r.text);
+  return r.json.id;
+}
+async function insert(pid: string, rows: Row[]) {
+  await h.owner.query(
+    `INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id, session_id, environment, props)
+     SELECT $1, $2, gen_random_uuid(), x.ts, x.name, x.did, x.sid, 'prod', x.props::jsonb
+     FROM unnest($3::timestamptz[], $4::text[], $5::text[], $6::text[], $7::text[]) AS x(ts, name, did, sid, props)`,
+    [pid, A.orgId, rows.map((r) => r.at.toISOString()), rows.map((r) => r.name), rows.map((r) => r.did), rows.map((r) => r.session ?? null), rows.map((r) => JSON.stringify(r.props ?? {}))]);
+}
+const post = async (pid: string, path: string, body: unknown) => {
+  const r = await A.client.req('POST', api(`/analytics/${path}`, pid), body);
+  assert.equal(r.status, 201, r.text);
+  return r.json;
+};
+const range = (from: Date, to: Date, extra: object = {}) => ({ dateFrom: from.toISOString(), dateTo: to.toISOString(), ...extra });
+
+before(async () => {
+  h = await start();
+  A = await signup(h.base, 'ana-a');
+  B = await signup(h.base, 'ana-b');
+});
+after(() => h?.close());
+
+test('funnel: strict, loose, window, optional, dropped users and unified identity (hand-computed)', async () => {
+  const pid = await project('funnel');
+  const f = (name: string, did: string, d: number, hh: number, mm: number, session?: string) => ({ name, did, at: at(d, hh, mm), session });
+  await insert(pid, [
+    f('fa', 'u1', 0, 10, 0), f('fb', 'u1', 0, 10, 5), f('fc', 'u1', 0, 10, 30),
+    f('fa', 'u2', 0, 11, 0, 's2'), f('fb', 'u2', 0, 11, 10, 's2'),
+    f('fa', 'u3', 0, 12, 0, 's3'),
+    f('fa', 'u4', 0, 13, 0), f('fc', 'u4', 0, 13, 5), f('fb', 'u4', 0, 13, 10),
+    f('fa', 'u5', 0, 14, 0, 's5'), f('fb', 'u5', 2, 14, 0),
+    f('fa', 'u6', 0, 15, 0), f('fb', 'u6', 0, 15, 10), { name: 'fc', did: 'u6', at: new Date(at(0, 15).getTime() + DAY + 1000) },
+  ]);
+  const q = { filters: range(at(0), at(5)), windowSeconds: DAY / 1000, steps: [{ event: 'fa' }, { event: 'fb' }, { event: 'fc' }] };
+  const strict = (await post(pid, 'funnel', q)).groups[0];
+  assert.deepEqual(strict.steps.map((s: any) => s.count), [6, 4, 1]);
+  assert.equal(strict.conversionRate, 1 / 6);
+  assert.equal(strict.steps[1].conversionFromPrevious, 4 / 6);
+  assert.equal(strict.steps[2].dropOff, 3);
+  assert.equal(strict.steps[1].medianSecondsFromFirst, 600);
+  assert.equal(strict.medianConversionSeconds, 1800);
+  const loose = (await post(pid, 'funnel', { ...q, order: 'loose' })).groups[0];
+  assert.deepEqual(loose.steps.map((s: any) => s.count), [6, 4, 2]);
+  // optional middle step: nobody drops there; fc must still follow the last reached event (u4's fc came before its fb)
+  const opt = (await post(pid, 'funnel', { ...q, steps: [{ event: 'fa' }, { event: 'fb', optional: true }, { event: 'fc' }] })).groups[0];
+  assert.deepEqual(opt.steps.map((s: any) => s.reached), [6, 6, 1]);
+  assert.equal(opt.steps[1].count, 4);
+  // dropped at step 2: u3 and u5, with the session of their last funnel event (replay link)
+  const d2 = await post(pid, 'funnel/dropped', { ...q, step: 2 });
+  assert.equal(d2.total, 2);
+  assert.deepEqual(d2.users.map((u: any) => [u.distinctId, u.sessionId]).sort(), [['u3', 's3'], ['u5', 's5']]);
+  const d3 = await post(pid, 'funnel/dropped', { ...q, step: 3 });
+  assert.deepEqual(d3.users.map((u: any) => u.distinctId).sort(), ['u2', 'u4', 'u6']);
+  // comparison with the previous period (nothing there)
+  const cmp = await post(pid, 'funnel', { ...q, compare: true });
+  assert.equal(cmp.previous.groups[0].steps[0].count, 0);
+  // identity: anon_7 does fa, user7 does fb + fc; without a link they are two people
+  await insert(pid, [f('fa', 'anon_7', 1, 9, 0), f('fb', 'user7', 1, 9, 5), f('fc', 'user7', 1, 9, 10)]);
+  assert.deepEqual((await post(pid, 'funnel', q)).groups[0].steps.map((s: any) => s.count), [7, 4, 1]);
+  await h.owner.query('INSERT INTO identity_links (project_id, organization_id, anonymous_id, distinct_id) VALUES ($1, $2, $3, $4)', [pid, A.orgId, 'anon_7', 'user7']);
+  assert.deepEqual((await post(pid, 'funnel', q)).groups[0].steps.map((s: any) => s.count), [7, 5, 2]);
+  // breakdown by the property of the first step
+  await insert(pid, [{ name: 'fa', did: 'u8', at: at(3), props: { plan: 'pro' } }, { name: 'fb', did: 'u8', at: at(3, 0, 1) }]);
+  const bd = (await post(pid, 'funnel', { ...q, breakdown: { property: 'plan' } })).groups;
+  assert.equal(bd.find((g: any) => g.breakdown === 'pro').steps[1].count, 1);
+});
+
+test('retention: day cohorts (hand-computed)', async () => {
+  const pid = await project('retention');
+  const e = (name: string, did: string, d: number) => ({ name, did, at: at(d, 12) });
+  await insert(pid, [
+    e('r_start', 'x1', 0), e('r_start', 'x2', 0), e('r_start', 'x3', 0),
+    e('r_back', 'x1', 1), e('r_back', 'x1', 2), e('r_back', 'x2', 1),
+    e('r_start', 'y1', 1), e('r_start', 'y2', 1), e('r_back', 'y1', 2), e('r_back', 'y2', 3),
+  ]);
+  const r = await post(pid, 'retention', { filters: range(at(0), at(5)), startEvent: 'r_start', returnEvent: 'r_back', period: 'day', periods: 3 });
+  assert.deepEqual(r.cohorts.map((c: any) => [c.date, c.size, c.retained]), [[day(0), 3, [0, 2, 1, 0]], [day(1), 2, [0, 1, 1, 0]]]);
+  assert.equal(r.cohorts[0].rates[1], 2 / 3);
+});
+
+test('paths: entries, exits, transitions, Sankey, URL grouping, start path, web analytics (hand-computed)', async () => {
+  const pid = await project('paths');
+  const rows: Row[] = [];
+  const visit = (s: string, pages: string[], extra: object = {}) => pages.forEach((p, i) => rows.push({ name: '$pageview', did: `v_${s}`, at: at(0, 10, i), session: s, props: { url: `https://example.com${p}`, ...extra } }));
+  visit('s1', ['/home', '/pricing', '/pricing?x=1', '/signup']); // the reload is deduplicated
+  visit('s2', ['/home', '/pricing', '/home']);
+  visit('s3', ['/home', '/docs'], { country: 'FR', utm_source: 'google' });
+  visit('s4', ['/products/1', '/products/2', '/pricing']);
+  visit('s5', ['/pricing']);
+  await insert(pid, rows);
+  const filters = range(at(0), at(1));
+  const p = await post(pid, 'paths', { filters });
+  const by = (xs: any[], k: string, v: string) => xs.find((x) => x[k] === v)?.sessions;
+  assert.deepEqual([by(p.entries, 'path', '/home'), by(p.entries, 'path', '/products/1'), by(p.entries, 'path', '/pricing')], [3, 1, 1]);
+  assert.deepEqual(['/signup', '/home', '/docs', '/pricing'].map((x) => by(p.exits, 'path', x)), [1, 1, 1, 2]);
+  const tr = (s: string, t: string) => p.transitions.find((x: any) => x.source === s && x.target === t)?.sessions;
+  assert.deepEqual([tr('/home', '/pricing'), tr('/pricing', '/signup'), tr('/pricing', '/home'), tr('/home', '/docs')], [2, 1, 1, 1]);
+  assert.equal(p.sessions, 5);
+  assert.ok(p.links.some((l: any) => l.source === '1:/home' && l.target === '2:/pricing' && l.value === 2));
+  const g = await post(pid, 'paths', { filters, groupPatterns: ['/products/*'] });
+  assert.equal(by(g.entries, 'path', '/products/*'), 1);
+  assert.equal(g.transitions.find((x: any) => x.source === '/products/*' && x.target === '/pricing')?.sessions, 1);
+  const s = await post(pid, 'paths', { filters, startPath: '/pricing' });
+  assert.equal(by(s.entries, 'path', '/pricing'), 4);
+  const e = await post(pid, 'paths', { filters, endPath: '/pricing' });
+  assert.equal(by(e.exits, 'path', '/pricing'), 4); // s1, s2, s4, s5 stop at their first /pricing
+  const w = await post(pid, 'web', { filters });
+  assert.equal(w.pageviews, rows.length);
+  assert.equal(w.visitors, 5);
+  assert.equal(w.sessions, 5);
+  assert.equal(w.pages[0].value, '/pricing');
+  assert.equal(w.pages[0].pageviews, 5);
+  assert.deepEqual(w.sources.find((x: any) => x.value === 'google')?.pageviews, 2);
+  assert.equal(w.countries[0].value, 'FR');
+});
+
+test('lifecycle and stickiness (hand-computed)', async () => {
+  const pid = await project('life');
+  const act = (did: string, ...days: number[]) => days.map((d) => ({ name: 'act', did, at: at(d, 12) }));
+  await insert(pid, [...act('a', 0, 1, 2), ...act('b', 1, 3), ...act('c', 2), ...act('d', -3, 2), ...act('e', 0, 4)]);
+  const filters = range(at(0), at(5));
+  const l = await post(pid, 'lifecycle', { filters, interval: 'day' });
+  assert.deepEqual(l.buckets, [0, 1, 2, 3, 4].map(day));
+  assert.deepEqual(l.new, [2, 1, 1, 0, 0]);
+  assert.deepEqual(l.returning, [0, 1, 1, 0, 0]);
+  assert.deepEqual(l.resurrecting, [0, 0, 1, 1, 1]);
+  assert.deepEqual(l.dormant, [0, 1, 1, 3, 1]);
+  const s = await post(pid, 'stickiness', { filters, interval: 'day' });
+  assert.equal(s.periodLength, 5);
+  assert.equal(s.totalUsers, 5);
+  assert.deepEqual(s.buckets.map((b: any) => b.users), [2, 2, 1, 0, 0]);
+});
+
+test('correlation: odds ratios of properties and events (hand-computed)', async () => {
+  const pid = await project('corr');
+  const rows: Row[] = [];
+  const user = (id: string, plan: string, converts: boolean, help = false) => {
+    rows.push({ name: 'ca', did: id, at: at(0, 9), props: { plan } });
+    if (help) rows.push({ name: 'c_help', did: id, at: at(0, 9, 5) });
+    if (converts) rows.push({ name: 'cb', did: id, at: at(0, 9, 10) });
+  };
+  ['p1', 'p2', 'p3', 'p4'].forEach((id, i) => user(id, 'pro', true, i === 0));
+  user('p5', 'pro', false);
+  user('f1', 'free', true);
+  ['f2', 'f3', 'f4', 'f5'].forEach((id) => user(id, 'free', false, true));
+  ['f6', 'f7'].forEach((id) => user(id, 'free', false));
+  await insert(pid, rows);
+  const r = await post(pid, 'correlation', { filters: range(at(0), at(1)), steps: [{ event: 'ca' }, { event: 'cb' }], windowSeconds: DAY / 1000, minUsers: 1 });
+  assert.equal(r.successUsers, 5);
+  assert.equal(r.failureUsers, 7);
+  const it = (kind: string, key: string, value?: string) => r.items.find((x: any) => x.kind === kind && x.key === key && x.value === value);
+  assert.equal(it('property', 'plan', 'pro').oddsRatio, 24); // (4*6)/(1*1)
+  assert.equal(it('property', 'plan', 'free').oddsRatio, 1 / 24);
+  assert.equal(it('event', 'c_help').oddsRatio, 3 / 16); // (1*3)/(4*4)
+  assert.equal(it('event', 'c_help').correlation, 'failure');
+});
+
+test('attribution: first and last touch (hand-computed)', async () => {
+  const pid = await project('attr');
+  const url = 'https://app.example.com/';
+  await insert(pid, [
+    { name: '$pageview', did: 'u1', at: at(0, 10), props: { url, utm_source: 'google' } },
+    { name: '$pageview', did: 'u1', at: at(0, 11), props: { url, utm_source: 'newsletter' } },
+    { name: 'buy', did: 'u1', at: at(0, 12) },
+    { name: '$pageview', did: 'u2', at: at(0, 10), props: { url, utm_source: 'google' } },
+    { name: 'buy', did: 'u2', at: at(0, 11) },
+    { name: 'buy', did: 'u3', at: at(0, 11) },
+    { name: '$pageview', did: 'u4', at: at(0, 10), props: { url, referrer: 'https://news.ycombinator.com/item?id=1' } },
+    { name: 'buy', did: 'u4', at: at(0, 11) },
+    { name: '$pageview', did: 'u5', at: at(0, 10), props: { url, referrer: 'https://app.example.com/other' } }, // internal: not a touch
+  ]);
+  const r = await post(pid, 'attribution', { filters: range(at(0), at(1)), conversionEvent: 'buy', dimension: 'source' });
+  const row = (l: string) => r.rows.find((x: any) => x.label === l);
+  assert.equal(r.conversions, 4);
+  assert.deepEqual([row('google').firstTouch, row('google').lastTouch], [2, 1]);
+  assert.deepEqual([row('newsletter').firstTouch, row('newsletter').lastTouch], [0, 1]);
+  assert.deepEqual([row('(direct)').firstTouch, row('(direct)').lastTouch], [1, 1]);
+  assert.deepEqual([row('news.ycombinator.com').firstTouch, row('news.ycombinator.com').lastTouch], [1, 1]);
+});
+
+test('trends: buckets, unique, numeric aggregates, formula, breakdown, comparison, events list, cohorts, isolation', async () => {
+  const pid = await project('trends');
+  const t = (did: string, d: number, v: number, country: string) => ({ name: 'tr', did, at: at(d, 12), session: `ts_${did}`, props: { value: v, country } });
+  await insert(pid, [t('a', 0, 10, 'FR'), t('a', 0, 20, 'FR'), t('b', 0, 30, 'US'), t('c', 1, 40, 'FR'), t('z', -3, 1, 'FR'), t('z', -3, 1, 'FR')]);
+  const filters = range(at(0), at(3));
+  const series = (id: string, math: string, extra: object = {}) => ({ id, event: 'tr', math, property: 'value', ...extra });
+  const r = await post(pid, 'trends', { filters, interval: 'day', compare: true, series: [series('A', 'total'), series('B', 'unique'), series('C', 'sum'), series('D', 'avg'), series('E', 'p50')], formula: 'A/B' });
+  const data = (id: string) => r.series.find((s: any) => s.id === id).data;
+  assert.deepEqual(r.buckets, [day(0), day(1), day(2)].map((d) => `${d}T00:00:00`));
+  assert.deepEqual(data('A'), [3, 1, 0]);
+  assert.deepEqual(data('B'), [2, 1, 0]);
+  assert.deepEqual(data('C'), [60, 40, 0]);
+  assert.deepEqual(data('D'), [20, 40, null]);
+  assert.deepEqual(data('E'), [20, 40, null]);
+  assert.deepEqual(r.formula.data, [1.5, 1, null]);
+  assert.equal(r.series.find((s: any) => s.id === 'B').total, 3); // unique over the whole period, not the sum of days
+  assert.deepEqual(r.previous.series.find((s: any) => s.id === 'A').data, [2, 0, 0]);
+  const bd = await post(pid, 'trends', { filters, interval: 'day', series: [{ id: 'A', event: 'tr' }], breakdown: { property: 'country', limit: 5 } });
+  assert.deepEqual(bd.series.map((s: any) => [s.breakdown, s.data]), [['FR', [2, 1, 0]], ['US', [1, 0, 0]]]);
+  const bad = await A.client.req('POST', api('/analytics/trends', pid), { filters, interval: 'day', series: [{ id: 'A', event: 'tr' }], formula: 'A/Z' });
+  assert.equal(bad.status, 400);
+  // events list: keyset pagination, names, property keys
+  const base = `dateFrom=${at(0).toISOString()}&dateTo=${at(3).toISOString()}`;
+  const p1 = await A.client.req('GET', api(`/events?${base}&limit=3`, pid));
+  assert.equal(p1.json.events.length, 3);
+  const p2 = await A.client.req('GET', api(`/events?${base}&limit=3&cursor=${p1.json.nextCursor}`, pid));
+  assert.equal(p2.json.events.length, 1);
+  assert.equal(p2.json.nextCursor, null);
+  assert.deepEqual((await A.client.req('GET', api(`/events/names?dateFrom=${at(-5).toISOString()}`, pid))).json, [{ name: 'tr', count: 6 }]);
+  assert.deepEqual((await A.client.req('GET', api(`/events/properties?dateFrom=${at(-5).toISOString()}`, pid))).json.map((k: any) => k.key).sort(), ['country', 'value']);
+  // cohorts: dynamic (event x N), static (CSV), isMember, cohort filter, anonymous alias
+  const dyn = await A.client.req('POST', api('/cohorts', pid), { name: 'twice', kind: 'dynamic', definition: { match: 'all', rules: [{ type: 'event', event: 'tr', countOp: 'gte', count: 2, days: 30 }] } });
+  assert.equal(dyn.status, 201, dyn.text);
+  const mem = await A.client.req('GET', api(`/cohorts/${dyn.json.id}/members`, pid));
+  assert.deepEqual(mem.json, { total: 2, members: ['a', 'z'] });
+  await h.owner.query('INSERT INTO identity_links (project_id, organization_id, anonymous_id, distinct_id) VALUES ($1, $2, $3, $4)', [pid, A.orgId, 'anon_a', 'a']);
+  const { CohortsService } = await import('../cohorts/cohorts.service.js');
+  const cs = h.app.get(CohortsService);
+  assert.deepEqual([await cs.isMember(pid, dyn.json.id, 'a'), await cs.isMember(pid, dyn.json.id, 'anon_a'), await cs.isMember(pid, dyn.json.id, 'b')], [true, true, false]);
+  const filtered = await post(pid, 'trends', { filters: { ...filters, cohortIds: [dyn.json.id] }, interval: 'day', series: [{ id: 'A', event: 'tr' }] });
+  assert.deepEqual(filtered.series[0].data, [2, 0, 0]); // only a's two events (z is outside the period)
+  const st = await A.client.req('POST', api('/cohorts', pid), { name: 'vip', kind: 'static', distinctIds: ['b'] });
+  assert.equal((await A.client.req('PUT', api(`/cohorts/${st.json.id}/members`, pid), { csv: 'distinct_id\nb\nc\n' })).status, 200);
+  assert.equal((await A.client.req('GET', api(`/cohorts/${st.json.id}/members.csv`, pid))).text, 'distinct_id\n"b"\n"c"\n');
+  // dashboards: widgets are saved queries; annotations
+  const bodyOk = { filters: { lastDays: 30 }, interval: 'day', series: [{ id: 'A', event: 'tr' }] };
+  assert.equal((await A.client.req('POST', api('/dashboards', pid), { name: 'bad', widgets: [{ title: 'x', type: 'trends', params: { interval: 'year' } }] })).status, 400);
+  const dash = await A.client.req('POST', api('/dashboards', pid), { name: 'main', widgets: [{ title: 'tr', type: 'trends', params: bodyOk }] });
+  assert.equal(dash.status, 201, dash.text);
+  const res = await A.client.req('GET', api(`/dashboards/${dash.json.id}/results`, pid));
+  assert.equal(res.json[0].result.series[0].id, 'A');
+  const an = await A.client.req('POST', api('/annotations', pid), { ts: at(1).toISOString(), text: 'deploy 1.2' });
+  assert.equal(an.status, 201);
+  assert.equal((await A.client.req('GET', api(`/annotations?dateFrom=${at(0).toISOString()}`, pid))).json[0].text, 'deploy 1.2');
+  assert.equal((await A.client.req('DELETE', api(`/annotations/${an.json.id}`, pid))).status, 204);
+  // isolation: another organization gets 404 on every analysis of this project
+  for (const [m, p, b] of [['POST', '/analytics/trends', bodyOk], ['GET', '/events', undefined], ['GET', `/cohorts/${dyn.json.id}/members`, undefined], ['GET', `/dashboards/${dash.json.id}/results`, undefined]] as const) {
+    assert.equal((await B.client.req(m, api(p, pid), b)).status, 404, p);
+  }
+  // live feed: SSE sends the latest events first
+  const ctl = new AbortController();
+  const res2 = await fetch(h.base + api('/live', pid), { headers: { cookie: [...A.client.cookies].map(([k, v]) => `${k}=${v}`).join('; ') }, signal: ctl.signal });
+  assert.match(res2.headers.get('content-type') ?? '', /text\/event-stream/);
+  const reader = res2.body!.getReader();
+  let text = '';
+  while (!text.includes('event: event')) text += new TextDecoder().decode((await reader.read()).value);
+  ctl.abort();
+  assert.match(text, /"name":"tr"/);
+});
+
+test('experiments: known effect, frequentist + Bayesian, funnel goal, stop freezes results and ships the winner', async () => {
+  const pid = await project('exp');
+  const base = new Date(now - 2 * DAY);
+  const flag = await h.owner.query(
+    `INSERT INTO feature_flags (project_id, organization_id, key, environment, active, variants) VALUES ($1, $2, 'exp', 'prod', true, $3) RETURNING id`,
+    [pid, A.orgId, JSON.stringify([{ key: 'control', weight: 50 }, { key: 'test', weight: 50 }])]);
+  const flagId = flag.rows[0].id;
+  const gen = (name: string, did: string, variant: string | null, from: number, to: number, offsetSec: number, extra = '{}') =>
+    h.owner.query(
+      `INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id, environment, props)
+       SELECT $1, $2, gen_random_uuid(), $3::timestamptz + ((i + $7::int) || ' seconds')::interval, $4, $5::text || i, 'prod', ($6::jsonb || $8::jsonb)
+       FROM generate_series($9::int, $10::int) i`,
+      [pid, A.orgId, base.toISOString(), name, did, variant ? JSON.stringify({ flag: 'exp', variant }) : '{}', offsetSec, extra, from, to]);
+  await gen('$feature_flag_called', 'c', 'control', 1, 200, 0);
+  await gen('$feature_flag_called', 't', 'test', 1, 200, 0);
+  await gen('purchase', 'c', null, 1, 20, 3600);
+  await gen('purchase', 't', null, 1, 40, 3600);
+  await gen('purchase', 'c', null, 21, 25, -7200); // bought before the exposure: not a conversion
+  await gen('xp1', 'c', null, 1, 10, 600); await gen('xp2', 'c', null, 1, 10, 1200);
+  await gen('xp1', 't', null, 1, 30, 600); await gen('xp2', 't', null, 1, 30, 1200);
+  // contaminated users saw both variants: excluded
+  await gen('$feature_flag_called', 'x', 'control', 1, 3, 0); await gen('$feature_flag_called', 'x', 'test', 1, 3, 5); await gen('purchase', 'x', null, 1, 3, 3600);
+
+  const mk = async (goal: object) => {
+    const r = await A.client.req('POST', api('/experiments', pid), { name: 'e', flagId, goal });
+    assert.equal(r.status, 201, r.text);
+    await h.owner.query(`UPDATE experiments SET status = 'running', started_at = $2 WHERE id = $1`, [r.json.id, new Date(base.getTime() - 3600_000).toISOString()]);
+    return r.json.id as string;
+  };
+  const ev = await mk({ kind: 'event', event: 'purchase' });
+  const r = (await A.client.req('GET', api(`/experiments/${ev}/results`, pid))).json.analysis;
+  assert.deepEqual(r.variants.map((v: any) => [v.variant, v.exposed, v.converted]), [['control', 200, 20], ['test', 200, 40]]);
+  const f = r.variants[1].frequentist;
+  assert.ok(Math.abs(f.z - 2.8005601680560193) < 1e-9);
+  assert.ok(Math.abs(f.pValue - 0.005101399646004992) < 1e-9);
+  assert.ok(f.significant && f.ci[0] > 0);
+  assert.ok(r.variants[1].bayesian.probBest > 0.99);
+  assert.ok(Math.abs(r.chiSquare.pValue - f.pValue) < 1e-9);
+  assert.equal(r.minSampleSizePerVariant, 14749); // shown to the user: 200 users per arm is far below it
+  assert.equal(r.sampleSizeReached, false);
+
+  const fu = await mk({ kind: 'funnel', steps: [{ event: 'xp1' }, { event: 'xp2' }] });
+  const rf = (await A.client.req('GET', api(`/experiments/${fu}/results`, pid))).json.analysis;
+  assert.deepEqual(rf.variants.map((v: any) => [v.variant, v.exposed, v.converted]), [['control', 200, 10], ['test', 200, 30]]);
+  assert.ok(Math.abs(rf.variants[1].frequentist.pValue - 0.0008581206663936765) < 1e-9);
+
+  // stop with the winner: results frozen, flag switched to the winning variant at 100 %
+  const stop = await A.client.req('POST', api(`/experiments/${ev}/stop`, pid), { winner: 'test' });
+  assert.equal(stop.status, 201, stop.text);
+  await gen('purchase', 'c', null, 100, 150, 4000); // late conversions after the stop must not move the frozen result
+  const frozen = (await A.client.req('GET', api(`/experiments/${ev}/results`, pid))).json;
+  assert.equal(frozen.frozen, true);
+  assert.equal(frozen.winner, 'test');
+  assert.deepEqual(frozen.analysis.variants.map((v: any) => v.converted), [20, 40]);
+  const fl = (await h.owner.query('SELECT variants, rollout_percent, version FROM feature_flags WHERE id = $1', [flagId])).rows[0];
+  assert.deepEqual(fl.variants, [{ key: 'control', weight: 0 }, { key: 'test', weight: 100 }]);
+  assert.equal(fl.rollout_percent, 100);
+});
+
+test('heatmaps: daily aggregation of clicks and scroll, frustration, replay snapshot', async () => {
+  const pid = await project('heat');
+  const yesterday = day(9);
+  const noon = new Date(`${yesterday}T12:00:00Z`);
+  const click = (x: number, y: number, name = '$autocapture') => ({ name, did: 'h1', at: noon, session: 'hs1', props: { url: 'https://example.com/pricing?a=1', selector: 'button.buy', x, y, doc_w: 1000, doc_h: 2000 } });
+  const sess = { did: 'h1', at: noon, session: 'hs1' };
+  await insert(pid, [
+    click(500, 100), click(500, 100), click(500, 100), click(0, 0), click(5000, 100),
+    click(10, 10, '$rageclick'), click(10, 10, '$rageclick'), click(20, 20, '$deadclick'),
+    { ...sess, name: '$scroll_depth', props: { url: '/pricing', max_pct: 50 } }, { ...sess, name: '$scroll_depth', props: { url: '/pricing', max_pct: 100 } }, { ...sess, name: '$scroll_depth', props: { url: '/pricing', max_pct: 100 } },
+    { ...sess, name: '$pageview', props: { url: 'https://example.com/pricing' } },
+  ]);
+  const agg = await A.client.req('POST', api('/heatmaps/aggregate', pid), { day: yesterday });
+  assert.equal(agg.status, 200, agg.text);
+  const c = (await A.client.req('GET', api(`/heatmaps/clicks?urlPattern=/pricing&dateFrom=${yesterday}&dateTo=${yesterday}`, pid))).json;
+  assert.equal(c.grid, 500);
+  assert.deepEqual(c.points.map((p: any) => [p.x, p.y, p.count]), [[250, 25, 3], [0, 0, 1], [499, 25, 1]]);
+  const s = (await A.client.req('GET', api(`/heatmaps/scroll?urlPattern=/pricing&dateFrom=${yesterday}&dateTo=${yesterday}`, pid))).json;
+  assert.equal(s.total, 3);
+  assert.deepEqual([s.depth[10].share, s.depth[15].share], [1, 2 / 3]); // 50 % and 75 %
+  const fr = (await A.client.req('GET', api(`/heatmaps/frustration?dateFrom=${at(0).toISOString()}`, pid))).json;
+  assert.deepEqual([fr[0].path, fr[0].rageClicks, fr[0].deadClicks, fr[0].sessions, fr[0].selectors[0].selector], ['/pricing', 2, 1, 1, 'button.buy']);
+  // snapshot: the chunk holding the rrweb FullSnapshot of a replayed session
+  assert.equal((await A.client.req('GET', api('/heatmaps/snapshot?urlPattern=/pricing', pid))).status, 404);
+  const { S3Service } = await import('../core/s3.service.js');
+  const key = `o/${A.orgId}/p/${pid}/s/hs1/0.json.gz`;
+  await h.app.get(S3Service).put(key, gzipSync(JSON.stringify({ events: [{ type: 4 }, { type: 2, data: {} }] })), 'application/json', 'gzip');
+  await h.owner.query(`INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256) VALUES ($1, $2, 'hs1', 0, 'dom', $3, 10, $4, $4, 'x')`, [pid, A.orgId, key, new Date(noon.getTime() - 1000).toISOString()]);
+  const snap = await A.client.req('GET', api('/heatmaps/snapshot?urlPattern=/pricing', pid));
+  assert.deepEqual([snap.json.sessionId, snap.json.seq], ['hs1', 0]);
+});
+

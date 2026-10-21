@@ -1,0 +1,79 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { AnalyticsService, type QueryType } from '../analytics/analytics.service.js';
+import { PrismaService } from '../core/prisma.service.js';
+import type { WidgetDto } from './dto.js';
+
+@Injectable()
+export class DashboardsService {
+  constructor(private readonly prisma: PrismaService, private readonly analytics: AnalyticsService) {}
+
+  /** Widgets are saved queries: reject parameters their analysis would refuse, and give each an id. */
+  private async widgets(ws: WidgetDto[] = []): Promise<object[]> {
+    const out: object[] = [];
+    for (const w of ws) {
+      const errs = await AnalyticsService.validateParams(w.type, w.params);
+      if (errs.length) throw new BadRequestException(`Widget "${w.title}": ${errs.join('; ')}`);
+      out.push({ ...w, id: w.id ?? randomUUID() });
+    }
+    return out;
+  }
+
+  list(orgId: string, projectId: string) {
+    return this.prisma.withOrg(orgId, (tx) => tx.dashboard.findMany({ where: { projectId }, orderBy: { createdAt: 'asc' } }));
+  }
+
+  async get(orgId: string, projectId: string, id: string) {
+    const d = await this.prisma.withOrg(orgId, (tx) => tx.dashboard.findFirst({ where: { id, projectId } }));
+    if (!d) throw new NotFoundException();
+    return d;
+  }
+
+  async create(orgId: string, projectId: string, createdBy: string | undefined, d: { name: string; widgets?: WidgetDto[] }) {
+    const widgets = await this.widgets(d.widgets);
+    return this.prisma.withOrg(orgId, (tx) => tx.dashboard.create({ data: { projectId, organizationId: orgId, name: d.name, widgets, createdBy } }));
+  }
+
+  async update(orgId: string, projectId: string, id: string, d: { name?: string; widgets?: WidgetDto[] }) {
+    await this.get(orgId, projectId, id);
+    const widgets = d.widgets ? await this.widgets(d.widgets) : undefined;
+    return this.prisma.withOrg(orgId, (tx) => tx.dashboard.update({ where: { id }, data: { name: d.name, widgets } }));
+  }
+
+  async remove(orgId: string, projectId: string, id: string) {
+    await this.get(orgId, projectId, id);
+    await this.prisma.withOrg(orgId, (tx) => tx.dashboard.delete({ where: { id } }));
+  }
+
+  /** Runs every widget; a failing widget reports its error without breaking the others. */
+  async results(orgId: string, projectId: string, id: string) {
+    const d = await this.get(orgId, projectId, id);
+    const widgets = d.widgets as unknown as (WidgetDto & { id: string })[];
+    return Promise.all(widgets.map(async (w) => {
+      try { return { id: w.id, type: w.type, result: await this.analytics.run(projectId, w.type as QueryType, w.params, orgId) }; }
+      catch (e) { return { id: w.id, type: w.type, error: (e as Error).message }; }
+    }));
+  }
+
+  // ---- annotations (FR-ADV-10) ----
+  annotations(orgId: string, projectId: string, from?: string, to?: string) {
+    return this.prisma.withOrg(orgId, (tx) => tx.annotation.findMany({
+      where: { projectId, ts: { gte: from ? new Date(from) : undefined, lt: to ? new Date(to) : undefined } }, orderBy: { ts: 'asc' }, take: 1000,
+    }));
+  }
+
+  addAnnotation(orgId: string, projectId: string, createdBy: string | undefined, d: { ts: string; text: string }) {
+    return this.prisma.withOrg(orgId, (tx) => tx.annotation.create({ data: { projectId, organizationId: orgId, ts: new Date(d.ts), text: d.text, createdBy } }));
+  }
+
+  async updateAnnotation(orgId: string, projectId: string, id: string, d: { ts?: string; text?: string }) {
+    const n = await this.prisma.withOrg(orgId, (tx) => tx.annotation.updateMany({ where: { id, projectId }, data: { ts: d.ts ? new Date(d.ts) : undefined, text: d.text } }));
+    if (!n.count) throw new NotFoundException();
+    return this.prisma.withOrg(orgId, (tx) => tx.annotation.findUniqueOrThrow({ where: { id } }));
+  }
+
+  async removeAnnotation(orgId: string, projectId: string, id: string) {
+    const n = await this.prisma.withOrg(orgId, (tx) => tx.annotation.deleteMany({ where: { id, projectId } }));
+    if (!n.count) throw new NotFoundException();
+  }
+}

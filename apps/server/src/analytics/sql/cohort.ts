@@ -1,0 +1,78 @@
+import { FROM_EVENTS, UID, join, propFilterSql, raw, sql, whereSql, type PropFilter, type Run, type Scope, type Sql } from './common.js';
+import { checkSteps, seCte, strictChain, type StepSpec } from './funnel.js';
+
+export type CohortRule =
+  | { type: 'person'; key: string; op: PropFilter['op']; value?: unknown }
+  | { type: 'event'; event: string; /** "did the event" comparison, default at least once */ op?: 'gte' | 'gt' | 'eq' | 'lte' | 'lt'; count?: number; days: number; properties?: PropFilter[] };
+export interface CohortDefinition { match: 'all' | 'any'; rules: CohortRule[] }
+
+const CMP = { gte: sql`>=`, gt: sql`>`, eq: sql`=`, lte: sql`<=`, lt: sql`<` } as const;
+
+function ruleSql(s: Scope, r: CohortRule, now: Date): Sql {
+  if (r.type === 'person') {
+    // persons.traits is exposed as `props` so the shared property filters apply unchanged.
+    return sql`SELECT e.distinct_id AS uid FROM (SELECT distinct_id, traits AS props FROM persons WHERE project_id = ${s.projectId}::uuid) e WHERE ${propFilterSql({ key: r.key, op: r.op, value: r.value })}`;
+  }
+  const from = new Date(now.getTime() - r.days * 86400_000);
+  const f = { from, to: new Date(now.getTime() + 60_000) };
+  // Users who did the event zero times cannot be listed: "lt"/"lte"/"eq" compare among users who did it at least once.
+  return sql`SELECT ${UID} AS uid FROM ${FROM_EVENTS}
+    WHERE ${whereSql(s, f, [sql`e.name = ${r.event}::text`, ...(r.properties ?? []).map(propFilterSql)])}
+    GROUP BY 1 HAVING count(*) ${CMP[r.op ?? 'gte']} ${r.count ?? 1}::int`;
+}
+
+/** Unified ids matching the rules (dynamic cohort evaluation). */
+export async function cohortUids(run: Run, s: Scope, d: CohortDefinition, now = new Date()): Promise<string[]> {
+  if (!d.rules?.length) return [];
+  const body = join(d.rules.map((r) => sql`(${ruleSql(s, r, now)})`), d.match === 'any' ? ' UNION ' : ' INTERSECT ');
+  return (await run<{ uid: string }>(body)).map((r) => r.uid);
+}
+
+// ---------- experiments ----------
+
+export type ExperimentGoal =
+  | { kind: 'event'; event: string; properties?: PropFilter[] }
+  | { kind: 'funnel'; steps: StepSpec[] };
+export interface ExposureSpec {
+  flagKey: string;
+  from: Date;
+  to: Date;
+  goal: ExperimentGoal;
+  /** Conversion must happen within this many seconds of the exposure (event goal) / of the first step (funnel goal). Default: until `to`. */
+  windowSeconds?: number;
+  environment?: string;
+}
+export interface VariantOutcome { variant: string; exposed: number; converted: number }
+
+/** First `$feature_flag_called` per user = exposure. Users who saw several variants are left out (they pollute both arms). */
+const expoCte = (s: Scope, q: ExposureSpec): Sql => sql`expo AS MATERIALIZED (
+  SELECT uid, (array_agg(v ORDER BY ts))[1] AS variant, min(ts) AS t0 FROM (
+    SELECT ${UID} AS uid, e.ts, COALESCE(e.props ->> 'variant', e.props ->> 'enabled') AS v
+    FROM ${FROM_EVENTS}
+    WHERE ${whereSql(s, { from: q.from, to: q.to, environment: q.environment }, [sql`e.name = '$feature_flag_called'`, sql`e.props ->> 'flag' = ${q.flagKey}::text`])}) x
+  WHERE v IS NOT NULL GROUP BY uid HAVING count(DISTINCT v) = 1)`;
+
+export async function exposureOutcomes(run: Run, s: Scope, q: ExposureSpec): Promise<VariantOutcome[]> {
+  const win = q.windowSeconds;
+  let body: Sql;
+  if (q.goal.kind === 'event') {
+    const g = q.goal;
+    body = sql`WITH ${expoCte(s, q)},
+      goal AS MATERIALIZED (SELECT ${UID} AS uid, e.ts FROM ${FROM_EVENTS}
+               WHERE ${whereSql(s, { from: q.from, to: q.to, environment: q.environment }, [sql`e.name = ${g.event}::text`, ...(g.properties ?? []).map(propFilterSql)])}),
+      conv AS (SELECT DISTINCT x.uid FROM expo x JOIN goal g ON g.uid = x.uid AND g.ts >= x.t0
+               ${win ? sql`AND g.ts <= x.t0 + ${win}::int * interval '1 second'` : sql``})
+      SELECT x.variant, count(*)::int AS exposed, (count(c.uid))::int AS converted
+      FROM expo x LEFT JOIN conv c ON c.uid = x.uid GROUP BY x.variant`;
+  } else {
+    checkSteps(q.goal.steps);
+    const spec = { filters: { from: q.from, to: q.to, environment: q.environment }, steps: q.goal.steps, windowSeconds: win };
+    const { ctes, last } = strictChain(spec, false, true);
+    body = sql`WITH ${expoCte(s, q)}, ${seCte(s, spec, false)}, ${ctes},
+      done AS (SELECT bd, count(*)::int AS n FROM ${raw(`s${last}`)} GROUP BY bd)
+      SELECT x.variant, count(*)::int AS exposed, COALESCE(max(d.n), 0)::int AS converted
+      FROM expo x LEFT JOIN done d ON d.bd = x.variant GROUP BY x.variant`;
+  }
+  const rows = await run<VariantOutcome>(body);
+  return rows.map((r) => ({ variant: r.variant, exposed: Number(r.exposed), converted: Number(r.converted) })).sort((a, b) => a.variant.localeCompare(b.variant));
+}

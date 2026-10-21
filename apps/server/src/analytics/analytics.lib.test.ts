@@ -1,0 +1,32 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseIds } from '../cohorts/cohorts.service.js';
+import { globToRegex } from './sql/common.js';
+import { oddsRatio } from './sql/correlation.js';
+import { evalFormula } from './sql/trends.js';
+
+test('formulas: precedence, parentheses, null and division by zero', () => {
+  assert.equal(evalFormula('A/B', { A: 3, B: 2 }), 1.5);
+  assert.equal(evalFormula('(A-B)/A*100', { A: 50, B: 40 }), 20);
+  assert.equal(evalFormula('A+B*2', { A: 1, B: 3 }), 7);
+  assert.equal(evalFormula('A/B', { A: 1, B: 0 }), null);
+  assert.equal(evalFormula('A+B', { A: 1, B: null }), null);
+  assert.throws(() => evalFormula('A/C', { A: 1, B: 2 }));
+  assert.throws(() => evalFormula('A; DROP', { A: 1 }));
+});
+
+test('odds ratio: plain, and +0.5 correction only when a cell is zero', () => {
+  assert.equal(oddsRatio(4, 1, 1, 6), 24);
+  assert.equal(oddsRatio(2, 0, 1, 1), (2.5 * 1.5) / (0.5 * 1.5));
+});
+
+test('URL globs', () => {
+  const re = new RegExp(globToRegex('/products/*'));
+  assert.ok(re.test('/products/42') && !re.test('/products/42/edit') && !re.test('/products'));
+  assert.ok(new RegExp(globToRegex('/docs/**')).test('/docs/a/b'));
+  assert.ok(!new RegExp(globToRegex('/a.b')).test('/aXb'));
+});
+
+test('cohort CSV import: header, quotes, duplicates', () => {
+  assert.deepEqual(parseIds('distinct_id\n"a"\nb, c\r\na\n'), ['a', 'b', 'c']);
+});

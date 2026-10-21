@@ -1,7 +1,75 @@
-import { Controller } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { MinRole, Scope } from '../auth/decorators.js';
+import { AnalyticsService, resolveFilters } from './analytics.service.js';
+import * as D from './dto.js';
+import type { PropFilter } from './sql/common.js';
 
-// Phase 2 stub. Routes under :projectId/:orgId get their tenant from AuthGuard; use prisma.tenant(tx => …).
+const parseJson = <T>(s: string | undefined, what: string): T | undefined => {
+  if (!s) return undefined;
+  try { return JSON.parse(s) as T; } catch { throw new BadRequestException(`${what} must be valid JSON`); }
+};
+
+/** Read-only analysis endpoints. POST bodies carry the query, so they stay readable by `read` API keys and viewers. */
 @ApiTags('analytics')
+@MinRole('viewer')
+@Scope('read')
 @Controller('api/v1/projects/:projectId')
-export class AnalyticsController {}
+export class AnalyticsController {
+  constructor(private readonly svc: AnalyticsService) {}
+
+  // ---- events (FR-ANA-01/02) ----
+  @Get('events')
+  async list(@Param('projectId') pid: string, @Query() q: D.EventsListQueryDto) {
+    const s = await this.svc.scope(pid);
+    const filters = resolveFilters({
+      dateFrom: q.dateFrom, dateTo: q.dateTo, environment: q.environment, appVersion: q.appVersion,
+      properties: parseJson<PropFilter[]>(q.properties, 'properties') as D.PropFilterDto[] | undefined,
+      cohortIds: q.cohortIds?.split(',').filter(Boolean),
+    });
+    return this.svc.store.list(s, { filters, name: q.name, distinctId: q.distinctId, sessionId: q.sessionId, cursor: q.cursor, limit: q.limit ?? 50 });
+  }
+
+  private metaFilters(q: D.EventMetaQueryDto) {
+    return resolveFilters({ dateFrom: q.dateFrom ?? new Date(Date.now() - 7 * 86400_000).toISOString(), dateTo: q.dateTo });
+  }
+
+  @Get('events/names')
+  async names(@Param('projectId') pid: string, @Query() q: D.EventMetaQueryDto) {
+    return this.svc.store.names(await this.svc.scope(pid), this.metaFilters(q), q.q, 200);
+  }
+
+  @Get('events/properties')
+  async properties(@Param('projectId') pid: string, @Query() q: D.EventMetaQueryDto) {
+    return this.svc.store.propertyKeys(await this.svc.scope(pid), this.metaFilters(q), q.event);
+  }
+
+  @Get('events/property-values')
+  async propertyValues(@Param('projectId') pid: string, @Query() q: D.EventMetaQueryDto) {
+    if (!q.key) throw new BadRequestException('key is required');
+    return this.svc.store.propertyValues(await this.svc.scope(pid), this.metaFilters(q), q.key, q.event);
+  }
+
+  // ---- analyses ----
+  @Post('analytics/trends') trends(@Param('projectId') pid: string, @Body() q: D.TrendsQueryDto) { return this.svc.run(pid, 'trends', q); }
+  @Post('analytics/funnel') funnel(@Param('projectId') pid: string, @Body() q: D.FunnelQueryDto) { return this.svc.run(pid, 'funnel', q); }
+  @Post('analytics/retention') retention(@Param('projectId') pid: string, @Body() q: D.RetentionQueryDto) { return this.svc.run(pid, 'retention', q); }
+  @Post('analytics/paths') paths(@Param('projectId') pid: string, @Body() q: D.PathsQueryDto) { return this.svc.run(pid, 'paths', q); }
+  @Post('analytics/lifecycle') lifecycle(@Param('projectId') pid: string, @Body() q: D.LifecycleQueryDto) { return this.svc.run(pid, 'lifecycle', q); }
+  @Post('analytics/stickiness') stickiness(@Param('projectId') pid: string, @Body() q: D.StickinessQueryDto) { return this.svc.run(pid, 'stickiness', q); }
+  @Post('analytics/correlation') correlation(@Param('projectId') pid: string, @Body() q: D.CorrelationQueryDto) { return this.svc.run(pid, 'correlation', q); }
+  @Post('analytics/attribution') attribution(@Param('projectId') pid: string, @Body() q: D.AttributionQueryDto) { return this.svc.run(pid, 'attribution', q); }
+  @Post('analytics/web') web(@Param('projectId') pid: string, @Body() q: D.WebQueryDto) { return this.svc.run(pid, 'web', q); }
+
+  /** Users who dropped at a funnel step, with their last session (link to the replay, FR-ANA-04 / RPW-08). */
+  @Post('analytics/funnel/dropped')
+  async dropped(@Param('projectId') pid: string, @Body() { step, limit, offset, ...q }: D.FunnelDroppedQueryDto) {
+    const s = await this.svc.scope(pid);
+    try {
+      return await this.svc.store.funnelDropped(s, { ...q, filters: resolveFilters(q.filters) }, step, limit ?? 100, offset ?? 0);
+    } catch (e) {
+      if (e instanceof Error && /^(A funnel|First and last|step must|Users cannot)/.test(e.message)) throw new BadRequestException(e.message);
+      throw e;
+    }
+  }
+}
