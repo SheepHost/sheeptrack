@@ -1,19 +1,152 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
-import { EmptyState } from '../../ui/empty-state';
+import { Workspace } from '../../core/workspace';
+import { Badge, Button, Column, ConfirmSheet, EmptyState, Input, Sheet, Table, Toasts } from '../../ui';
+import { ApiKey, NewApiKey, SCOPES, Scope, SettingsApi } from './settings.api';
 
-/** Placeholder: replace the body, keep the page shell (`.page`, `.page-head`). */
+/** Private API keys (FR-PRJ-08): the secret is shown once, at creation or rotation. */
 @Component({
   selector: 'st-settings-keys-page',
-  imports: [EmptyState],
+  imports: [Badge, Button, ConfirmSheet, EmptyState, Input, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
-      <div class="page-head"><h1>{{ t('settings.keys') }}</h1></div>
-      <st-empty-state [title]="t('placeholder.title')" [description]="t('placeholder.text')" />
+      @if (!ws.project() && !ws.loading()) {
+        <st-empty-state [title]="t('settings.noProject')" [description]="t('settings.noProjectHint')" />
+      } @else {
+        <div class="page-head">
+          <div><h2>{{ t('settings.keys') }}</h2><p class="muted small">{{ t('keys.hint') }}</p></div>
+          @if (canEdit()) { <button st-button variant="primary" type="button" (click)="openCreate()">{{ t('keys.new') }}</button> }
+        </div>
+        @if (error()) { <p class="err" role="alert">{{ error() }} <button st-button size="sm" type="button" (click)="load()">{{ t('offline.retry') }}</button></p> }
+        <st-table [columns]="columns()" [rows]="keys()" [loading]="loading()" [caption]="t('settings.keys')" [emptyTitle]="t('keys.empty')">
+          <ng-template #stCell let-row let-col="col">
+            @switch (col.key) {
+              @case ('scopes') { <span class="row tight">@for (s of row.scopes; track s) { <st-badge>{{ s }}</st-badge> }</span> }
+              @case ('prefix') { <code>{{ row.prefix }}…</code> }
+              @case ('status') { <st-badge [tone]="row.revokedAt ? 'danger' : 'success'">{{ row.revokedAt ? t('keys.revoked') : t('keys.active') }}</st-badge> }
+              @case ('actions') {
+                @if (!row.revokedAt && canEdit()) {
+                  <span class="row tight">
+                    <button st-button size="sm" type="button" (click)="rotating.set(row)">{{ t('keys.rotate') }}</button>
+                    <button st-button size="sm" variant="danger" type="button" (click)="revoking.set(row)">{{ t('keys.revoke') }}</button>
+                  </span>
+                }
+              }
+              @default { {{ cellText(row, col.key) }} }
+            }
+          </ng-template>
+        </st-table>
+      }
     </div>
+
+    <st-sheet [(open)]="creating" [title]="t('keys.new')">
+      <form class="stack" (submit)="create($event)" novalidate>
+        <st-input [label]="t('projects.name')" [required]="true" [(value)]="name" [error]="nameError()" />
+        <fieldset class="stack">
+          <legend class="small">{{ t('keys.scopes') }}</legend>
+          @for (s of scopes; track s) {
+            <label class="row"><input type="checkbox" [checked]="picked().includes(s)" (change)="toggle(s)" /> <strong>{{ s }}</strong> <span class="muted small">{{ t('keys.scope.' + s) }}</span></label>
+          }
+        </fieldset>
+        <div class="row"><button st-button variant="primary" type="submit" [loading]="busy()">{{ t('keys.create') }}</button></div>
+      </form>
+    </st-sheet>
+
+    <st-sheet [open]="!!secret()" (openChange)="$event || secret.set(null)" [title]="t('keys.secretTitle')">
+      @if (secret(); as k) {
+        <p class="small">{{ t('keys.secretHint') }}</p>
+        <pre class="code" tabindex="0">{{ k.secret }}</pre>
+      }
+      <ng-container sheet-actions><button st-button variant="primary" type="button" (click)="copySecret(secret()?.secret ?? '')">{{ t('keys.copy') }}</button></ng-container>
+    </st-sheet>
+
+    <st-confirm-sheet [open]="!!rotating()" (openChange)="$event || rotating.set(null)" [title]="t('keys.rotate')" [message]="t('keys.rotateConfirm', { name: rotating()?.name ?? '' })"
+      [confirmLabel]="t('keys.rotate')" (confirmed)="rotate()" />
+    <st-confirm-sheet [open]="!!revoking()" (openChange)="$event || revoking.set(null)" [title]="t('keys.revoke')" [message]="t('keys.revokeConfirm', { name: revoking()?.name ?? '' })"
+      [danger]="true" [confirmLabel]="t('keys.revoke')" (confirmed)="revoke()" />
+  `,
+  styles: `
+    .tight { gap: var(--sp-1); flex-wrap: nowrap; } .err { color: var(--danger-text); }
+    fieldset { border: 0; padding: 0; margin: 0; } .code { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow-x: auto; user-select: all; }
   `,
 })
 export class SettingsKeysPage {
-  protected readonly t = inject(I18n).t;
+  protected readonly ws = inject(Workspace);
+  private readonly api = inject(SettingsApi);
+  private readonly toasts = inject(Toasts);
+  private readonly i18n = inject(I18n);
+  protected readonly t = this.i18n.t;
+  protected readonly scopes = SCOPES;
+  protected readonly keys = signal<ApiKey[]>([]);
+  protected readonly loading = signal(false);
+  protected readonly error = signal('');
+  protected readonly creating = signal(false);
+  protected readonly busy = signal(false);
+  protected readonly name = signal('');
+  protected readonly nameError = signal('');
+  protected readonly picked = signal<Scope[]>(['read']);
+  protected readonly secret = signal<NewApiKey | null>(null);
+  protected readonly rotating = signal<ApiKey | null>(null);
+  protected readonly revoking = signal<ApiKey | null>(null);
+  protected readonly canEdit = computed(() => ['owner', 'admin'].includes(this.ws.org()?.role ?? ''));
+  protected readonly columns = computed<Column<ApiKey>[]>(() => [
+    { key: 'name', label: this.t('projects.name') }, { key: 'prefix', label: this.t('keys.prefix') }, { key: 'scopes', label: this.t('keys.scopes') },
+    { key: 'lastUsedAt', label: this.t('keys.lastUsed') }, { key: 'createdAt', label: this.t('projects.created') }, { key: 'status', label: this.t('keys.status') },
+    { key: 'actions', label: '' },
+  ]);
+
+  constructor() { effect(() => { if (this.ws.project()) untracked(() => void this.load()); }); }
+
+  protected cellText(k: ApiKey, key: string): string {
+    if (key === 'lastUsedAt') return k.lastUsedAt ? this.i18n.date(k.lastUsedAt) : this.t('keys.never');
+    return key === 'createdAt' ? this.i18n.date(k.createdAt) : k.name;
+  }
+
+  protected async load(): Promise<void> {
+    const p = this.ws.project();
+    if (!p) return;
+    this.loading.set(true); this.error.set('');
+    try { this.keys.set(await firstValueFrom(this.api.keys(p.id))); }
+    catch (e) { this.keys.set([]); this.error.set(this.t((e as { status?: number }).status === 403 ? 'keys.forbidden' : 'keys.loadFailed')); }
+    finally { this.loading.set(false); }
+  }
+
+  protected openCreate(): void { this.name.set(''); this.nameError.set(''); this.picked.set(['read']); this.creating.set(true); }
+  protected toggle(s: Scope): void { this.picked.update((a) => (a.includes(s) ? a.filter((x) => x !== s) : [...a, s])); }
+
+  protected async create(e: Event): Promise<void> {
+    e.preventDefault();
+    const p = this.ws.project();
+    if (!p || this.busy()) return;
+    if (!this.name().trim()) { this.nameError.set(this.t('auth.required')); return; }
+    if (!this.picked().length) { this.nameError.set(this.t('keys.scopeRequired')); return; }
+    this.busy.set(true);
+    try {
+      this.secret.set(await firstValueFrom(this.api.createKey(p.id, this.name().trim(), this.picked())));
+      this.creating.set(false); await this.load();
+    } catch { this.toasts.show(this.t('keys.failed'), 'error'); } finally { this.busy.set(false); }
+  }
+
+  protected async rotate(): Promise<void> {
+    const p = this.ws.project(), k = this.rotating();
+    if (!p || !k) return;
+    try { this.secret.set(await firstValueFrom(this.api.rotateKey(p.id, k.id))); await this.load(); }
+    catch { this.toasts.show(this.t('keys.failed'), 'error'); }
+  }
+
+  protected async revoke(): Promise<void> {
+    const p = this.ws.project(), k = this.revoking();
+    if (!p || !k) return;
+    // Optimistic: the row flips to revoked at once, rolled back with a toast if the server refuses.
+    const before = this.keys();
+    this.keys.set(before.map((x) => (x.id === k.id ? { ...x, revokedAt: new Date().toISOString() } : x)));
+    try { await firstValueFrom(this.api.revokeKey(p.id, k.id)); this.toasts.show(this.t('keys.revokedToast'), 'success'); }
+    catch { this.keys.set(before); this.toasts.show(this.t('keys.failed'), 'error'); }
+  }
+
+  protected async copySecret(s: string): Promise<void> {
+    try { await navigator.clipboard.writeText(s); this.toasts.show(this.t('keys.copied'), 'success'); } catch { this.toasts.show(this.t('projects.copyFailed'), 'error'); }
+  }
 }

@@ -1,0 +1,26 @@
+import { HttpClient } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { apiUrl } from '../../core/api';
+import { Role } from '../../core/models';
+
+export type Scope = 'read' | 'write' | 'export' | 'sourcemaps';
+export const SCOPES: Scope[] = ['read', 'write', 'export', 'sourcemaps'];
+export interface ApiKey { id: string; name: string; prefix: string; scopes: Scope[]; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }
+export type NewApiKey = ApiKey & { secret: string };
+export interface ProjectMember { userId: string; email: string; name: string | null; role: Exclude<Role, 'owner'> }
+
+@Injectable({ providedIn: 'root' })
+export class SettingsApi {
+  private readonly http = inject(HttpClient);
+  private readonly p = (id: string, path: string) => apiUrl(`/projects/${id}${path}`);
+  snippet(id: string) { return this.http.get<{ publicKey: string; host: string }>(this.p(id, '/snippet')); }
+  events(id: string) { return this.http.get<unknown>(this.p(id, '/events'), { params: { limit: 1 } }); }
+  keys(id: string) { return this.http.get<ApiKey[]>(this.p(id, '/api-keys')); }
+  createKey(id: string, name: string, scopes: Scope[]) { return this.http.post<NewApiKey>(this.p(id, '/api-keys'), { name, scopes }); }
+  rotateKey(id: string, keyId: string) { return this.http.post<NewApiKey>(this.p(id, `/api-keys/${keyId}/rotate`), {}); }
+  revokeKey(id: string, keyId: string) { return this.http.delete<void>(this.p(id, `/api-keys/${keyId}`)); }
+  members(id: string) { return this.http.get<ProjectMember[]>(this.p(id, '/members')); }
+  setMember(id: string, userId: string, role: ProjectMember['role']) { return this.http.put<void>(this.p(id, `/members/${userId}`), { role }); }
+  removeMember(id: string, userId: string) { return this.http.delete<void>(this.p(id, `/members/${userId}`)); }
+  deleteProject(id: string) { return this.http.delete<void>(this.p(id, '')); }
+}

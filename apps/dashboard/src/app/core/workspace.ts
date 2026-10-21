@@ -1,7 +1,7 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { Auth } from './auth';
-import { OrganizationsApi, ProjectsApi } from './api';
+import { AuthApi, OrganizationsApi, ProjectsApi } from './api';
 import { GlobalFilters } from './filters';
 import { Organization, Project } from './models';
 import { store } from './storage';
@@ -15,10 +15,12 @@ export class Workspace {
   private readonly auth = inject(Auth);
   private readonly orgApi = inject(OrganizationsApi);
   private readonly projectApi = inject(ProjectsApi);
+  private readonly authApi = inject(AuthApi);
 
   readonly orgs = signal<Organization[]>([]);
   readonly projects = signal<Project[]>([]);
   readonly loading = signal(false);
+  private tried: string | null = null; // avoids retry loops when a switch fails
   readonly org = computed(() => this.orgs().find((o) => o.id === this.filters.value().org) ?? null);
   readonly project = computed(() => this.projects().find((p) => p.id === this.filters.value().project) ?? null);
 
@@ -30,9 +32,10 @@ export class Workspace {
       if (!orgs.length) return;
       const last = JSON.parse(store.get(LAST) ?? '{}') as { org?: string; project?: string };
       const org = orgs.find((o) => o.id === (f.org ?? last.org))?.id ?? orgs[0].id;
-      const inOrg = projects.filter((p) => p.organization_id === org);
+      const inOrg = projects.filter((p) => p.organizationId === org);
       const project = inOrg.find((p) => p.id === (f.project ?? last.project))?.id ?? inOrg[0]?.id ?? null;
       if (org !== f.org || project !== f.project) untracked(() => void this.filters.set({ org, project }));
+      else if (org !== this.auth.sessionOrg() && org !== this.tried) untracked(() => void this.switchSession(org));
       else store.set(LAST, JSON.stringify({ org, project }));
     });
   }
@@ -45,8 +48,14 @@ export class Workspace {
     } catch { /* offline banner / empty state handle it */ } finally { this.loading.set(false); }
   }
 
+  /** The server scopes every request to the session's organization: rebind it, then reload that organization's projects. */
+  private async switchSession(org: string): Promise<void> {
+    this.tried = org;
+    try { this.auth.setMe(await firstValueFrom(this.authApi.switchOrg(org))); await this.refresh(); } catch { /* keep current session org */ }
+  }
+
   selectOrg(org: string): void {
-    const project = this.projects().find((p) => p.organization_id === org)?.id ?? null;
+    const project = this.projects().find((p) => p.organizationId === org)?.id ?? null;
     void this.filters.set({ org, project });
   }
 }

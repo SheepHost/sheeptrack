@@ -1,0 +1,28 @@
+import { HttpClient } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { apiUrl } from '../../core/api';
+import { Role } from '../../core/models';
+
+export interface Member { userId: string; email: string; name: string | null; role: Role; createdAt: string }
+export interface Invitation { id: string; email: string; role: Role; expiresAt: string; createdAt: string }
+export interface AuditEntry { id: string; actor: string; action: string; target: string | null; metadata: Record<string, unknown>; ts: string }
+export interface Limits { ingest_rps?: number; events_per_month?: number; replay_sessions_per_month?: number; replay_bytes_per_month?: number; projects?: number }
+export interface Usage { period: string; usage: Record<'events' | 'replay_sessions' | 'replay_bytes' | 'flag_evaluations' | 'projects', number>; limits: Limits }
+export interface OrgDetail { id: string; name: string; status?: string; plan?: { name: string; limits: Limits; features?: unknown } | null }
+
+@Injectable({ providedIn: 'root' })
+export class OrganizationApi {
+  private readonly http = inject(HttpClient);
+  private readonly u = (id: string, path = '') => apiUrl(`/organizations/${id}${path}`);
+  get(id: string) { return this.http.get<OrgDetail>(this.u(id)); }
+  create(name: string) { return this.http.post<{ id: string; name: string }>(apiUrl('/organizations'), { name }); }
+  rename(id: string, name: string) { return this.http.patch(this.u(id), { name }); }
+  members(id: string) { return this.http.get<Member[]>(this.u(id, '/members')); }
+  setRole(id: string, userId: string, role: Role) { return this.http.patch(this.u(id, `/members/${userId}`), { role }); }
+  removeMember(id: string, userId: string) { return this.http.delete<void>(this.u(id, `/members/${userId}`)); }
+  invitations(id: string) { return this.http.get<Invitation[]>(this.u(id, '/invitations')); }
+  invite(id: string, email: string, role: Role) { return this.http.post<Invitation>(this.u(id, '/invitations'), { email, role }); }
+  revokeInvitation(id: string, invId: string) { return this.http.delete<void>(this.u(id, `/invitations/${invId}`)); }
+  usage(id: string) { return this.http.get<Usage>(this.u(id, '/usage')); }
+  audit(id: string, limit = 200, before?: string) { return this.http.get<AuditEntry[]>(this.u(id, '/audit'), { params: { limit, ...(before ? { before } : {}) } }); }
+}

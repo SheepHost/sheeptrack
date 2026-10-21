@@ -2,7 +2,7 @@ import { Injectable, effect, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthApi, Connectivity } from './api';
-import { User } from './models';
+import { Me, User } from './models';
 
 @Injectable({ providedIn: 'root' })
 export class Auth {
@@ -10,6 +10,9 @@ export class Auth {
   private readonly router = inject(Router);
   /** undefined = not resolved yet, null = signed out. */
   readonly user = signal<User | null | undefined>(undefined);
+  /** Organization the server session is bound to (tenant of every request). */
+  readonly sessionOrg = signal<string | null>(null);
+  readonly tenancy = signal<'single' | 'multi'>('single');
   private pending?: Promise<User | null>;
 
   constructor() {
@@ -23,15 +26,18 @@ export class Auth {
   ensure(): Promise<User | null> {
     this.pending ??= firstValueFrom(this.api.me())
       .catch(() => null)
-      .then((u) => { this.user.set(u); return u; });
+      .then((m) => { this.setMe(m); return m?.user ?? null; });
     return this.pending;
   }
 
-  setUser(u: User | null): void { this.user.set(u); this.pending = Promise.resolve(u); }
+  setMe(m: Me | null): void {
+    this.user.set(m?.user ?? null); this.sessionOrg.set(m?.currentOrganizationId ?? null); if (m) this.tenancy.set(m.tenancyMode);
+    this.pending = Promise.resolve(m?.user ?? null);
+  }
 
   async logout(): Promise<void> {
     await firstValueFrom(this.api.logout()).catch(() => undefined);
-    this.setUser(null);
+    this.setMe(null);
     await this.router.navigate(['/login']);
   }
 }

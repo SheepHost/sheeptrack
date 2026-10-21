@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+import { Project } from '../../core/models';
+import { diffPatch, fromPercent, hasEvents, parseNumber, parseOrigins, snippetFor, toPercent } from './settings.logic';
+
+describe('parseOrigins', () => {
+  it('accepts hosts, wildcards and ports, drops trailing slashes and duplicates', () => {
+    expect(parseOrigins('https://a.com/\nhttps://*.b.com, http://localhost:4200\nhttps://a.com').origins)
+      .toEqual(['https://a.com', 'https://*.b.com', 'http://localhost:4200']);
+  });
+  it('reports invalid entries', () => {
+    expect(parseOrigins('example.com\nhttps://ok.io\nhttps://a.com/path').invalid).toEqual(['example.com', 'https://a.com/path']);
+  });
+});
+
+describe('numbers', () => {
+  it('parses with bounds and comma decimals', () => {
+    expect(parseNumber('12,5', 0, 100)).toBe(12.5);
+    expect(parseNumber('101', 0, 100)).toBeNull();
+    expect(parseNumber('1.5', 1, 10, true)).toBeNull();
+    expect(parseNumber('', 0, 1)).toBeNull();
+  });
+  it('round-trips percentages', () => { expect(toPercent(0.125)).toBe('12.5'); expect(fromPercent('12.5')).toBe(0.125); });
+});
+
+describe('diffPatch', () => {
+  const p = { name: 'a', allowedOrigins: ['https://a.com'], replaySampleRate: 1 } as unknown as Project;
+  it('keeps only changed fields', () => {
+    expect(diffPatch(p, { name: 'a', allowedOrigins: ['https://a.com', 'https://b.com'], replaySampleRate: 1 })).toEqual({ allowedOrigins: ['https://a.com', 'https://b.com'] });
+  });
+});
+
+describe('install', () => {
+  it('builds snippets with key and host', () => {
+    expect(snippetFor('html', 'pk_1', 'https://h')).toContain('data-key="pk_1"');
+    expect(snippetFor('android', 'pk_1', 'https://h')).toContain('Options(host = "https://h")');
+  });
+  it('detects received events in the tolerated shapes', () => {
+    expect(hasEvents([{ id: 1 }])).toBe(true);
+    expect(hasEvents({ rows: [{}] })).toBe(true);
+    expect(hasEvents({ total: 0, rows: [] })).toBe(false);
+    expect(hasEvents(null)).toBe(false);
+  });
+});

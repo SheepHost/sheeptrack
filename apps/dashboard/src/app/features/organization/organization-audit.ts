@@ -1,0 +1,70 @@
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { I18n } from '../../core/i18n';
+import { Button, Column, EmptyState, Input, Table } from '../../ui';
+import { Select } from '../../ui/select';
+import { AuditEntry, Member, OrganizationApi } from './organization.api';
+
+/** Filter by exact action and by free text over actor/target/metadata. */
+export function filterAudit(rows: AuditEntry[], action: string, q: string): AuditEntry[] {
+  const needle = q.trim().toLowerCase();
+  return rows.filter((r) => (!action || r.action === action) && (!needle || `${r.actor} ${r.target ?? ''} ${JSON.stringify(r.metadata)}`.toLowerCase().includes(needle)));
+}
+
+const PAGE = 200;
+
+@Component({
+  selector: 'st-organization-audit',
+  imports: [Button, EmptyState, Input, Select, Table],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @if (forbidden()) {
+      <st-empty-state [title]="t('org.adminOnly')" />
+    } @else {
+      <div class="filters">
+        <st-select [label]="t('org.audit.action')" [options]="actionOptions()" [(value)]="action" />
+        <st-input [label]="t('org.audit.search')" type="search" [(value)]="query" />
+      </div>
+      <st-table [columns]="columns()" [rows]="shown()" [loading]="loading()" [caption]="t('org.audit')" [emptyTitle]="t('org.audit.empty')" csvName="audit-log" />
+      @if (more()) { <div class="row"><button st-button type="button" [loading]="loading()" (click)="load(true)">{{ t('org.audit.older') }}</button></div> }
+    }
+  `,
+  styles: `:host { display: grid; gap: var(--sp-4); } .filters { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: end; }`,
+})
+export class OrganizationAudit {
+  readonly orgId = input.required<string>();
+  readonly members = input<Member[]>([]);
+  private readonly api = inject(OrganizationApi);
+  private readonly i18n = inject(I18n);
+  protected readonly t = this.i18n.t;
+  protected readonly rows = signal<AuditEntry[]>([]);
+  protected readonly loading = signal(true);
+  protected readonly forbidden = signal(false);
+  protected readonly more = signal(false);
+  protected readonly action = signal('');
+  protected readonly query = signal('');
+  protected readonly shown = computed(() => filterAudit(this.rows(), this.action(), this.query()));
+  protected readonly actionOptions = computed(() => [{ value: '', label: this.t('org.audit.all') }, ...[...new Set(this.rows().map((r) => r.action))].sort().map((a) => ({ value: a, label: a }))]);
+  protected readonly columns = computed<Column<AuditEntry>[]>(() => [
+    { key: 'ts', label: this.t('org.audit.when'), value: (r) => this.i18n.date(r.ts) },
+    { key: 'actor', label: this.t('org.audit.actor'), value: (r) => this.who(r.actor) },
+    { key: 'action', label: this.t('org.audit.action') },
+    { key: 'target', label: this.t('org.audit.target'), value: (r) => r.target ?? '' },
+  ]);
+
+  constructor() { effect(() => { this.orgId(); untracked(() => void this.load(false)); }); }
+
+  private who(actor: string): string {
+    const m = this.members().find((x) => actor === `user:${x.userId}`);
+    return m ? m.email : actor.length > 20 ? actor.slice(0, 13) + '…' : actor;
+  }
+
+  protected async load(older: boolean): Promise<void> {
+    this.loading.set(true); this.forbidden.set(false);
+    try {
+      const before = older ? this.rows().at(-1)?.ts : undefined;
+      const page = await firstValueFrom(this.api.audit(this.orgId(), PAGE, before));
+      this.rows.set(older ? [...this.rows(), ...page] : page); this.more.set(page.length === PAGE);
+    } catch (e) { this.rows.set([]); this.forbidden.set((e as { status?: number }).status === 403); } finally { this.loading.set(false); }
+  }
+}

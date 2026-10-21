@@ -1,19 +1,238 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
-import { EmptyState } from '../../ui/empty-state';
+import { Role } from '../../core/models';
+import { Workspace } from '../../core/workspace';
+import { Badge, Button, Column, ConfirmSheet, EmptyState, Input, SegmentedControl, Sheet, Table, Toasts } from '../../ui';
+import { Select } from '../../ui/select';
+import { Invitation, Member, OrgDetail, OrganizationApi } from './organization.api';
+import { OrganizationAudit } from './organization-audit';
+import { OrganizationUsage } from './organization-usage';
 
-/** Placeholder: replace the body, keep the page shell (`.page`, `.page-head`). */
+const ROLES: Role[] = ['owner', 'admin', 'member', 'viewer'];
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 @Component({
   selector: 'st-organization-page',
-  imports: [EmptyState],
+  imports: [Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationUsage, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
-      <div class="page-head"><h1>{{ t('nav.organization') }}</h1></div>
-      <st-empty-state [title]="t('placeholder.title')" [description]="t('placeholder.text')" />
+      <div class="page-head">
+        <h1>{{ t('nav.organization') }}</h1>
+        <div class="row">
+          @if (ws.orgs().length > 1) { <st-select [label]="t('filters.org')" [hideLabel]="true" [options]="orgOptions()" [value]="ws.org()?.id ?? ''" (valueChange)="ws.selectOrg($event)" /> }
+          @if (auth.tenancy() === 'multi') { <button st-button type="button" (click)="newOrg.set(true)">{{ t('org.new') }}</button> }
+        </div>
+      </div>
+
+      @if (!ws.org()) {
+        <st-empty-state [title]="t('org.none')" />
+      } @else {
+        <div class="scroll"><st-segmented [label]="t('nav.organization')" [options]="tabs()" [(value)]="tab" /></div>
+
+        @switch (tab()) {
+          @case ('members') {
+            @if (!isAdmin()) {
+              <st-empty-state [title]="t('org.adminOnly')" />
+            } @else {
+              <section class="stack">
+                <div class="page-head"><h2>{{ t('org.members') }}</h2><button st-button variant="primary" type="button" (click)="openInvite()">{{ t('org.invite') }}</button></div>
+                @if (error()) { <p class="err" role="alert">{{ error() }} <button st-button size="sm" type="button" (click)="load()">{{ t('offline.retry') }}</button></p> }
+                <st-table [columns]="memberCols()" [rows]="members()" [loading]="loading()" [caption]="t('org.members')" [emptyTitle]="t('org.members.empty')">
+                  <ng-template #stCell let-row let-col="col">
+                    @switch (col.key) {
+                      @case ('member') { <strong>{{ row.name || row.email }}</strong> @if (row.name) { <span class="muted small"> {{ row.email }}</span> } }
+                      @case ('role') {
+                        <select class="sel" [attr.aria-label]="t('org.role')" [disabled]="!canChange(row)" (change)="setRole(row, $any($event.target).value)">
+                          @for (r of roles; track r) { <option [value]="r" [selected]="row.role === r" [disabled]="r === 'owner' && myRole() !== 'owner'">{{ t('role.' + r) }}</option> }
+                        </select>
+                      }
+                      @case ('actions') { @if (canChange(row)) { <button st-button size="sm" variant="danger" type="button" (click)="removing.set(row)">{{ t('org.remove') }}</button> } }
+                    }
+                  </ng-template>
+                </st-table>
+              </section>
+
+              <section class="stack">
+                <h2>{{ t('org.invitations') }}</h2>
+                <st-table [columns]="inviteCols()" [rows]="invitations()" [loading]="loading()" [caption]="t('org.invitations')" [emptyTitle]="t('org.invitations.empty')">
+                  <ng-template #stCell let-row let-col="col">
+                    @switch (col.key) {
+                      @case ('role') { <st-badge>{{ t('role.' + row.role) }}</st-badge> }
+                      @case ('actions') {
+                        <span class="row tight">
+                          <button st-button size="sm" type="button" (click)="resend(row)">{{ t('org.resend') }}</button>
+                          <button st-button size="sm" variant="danger" type="button" (click)="revoking.set(row)">{{ t('org.revoke') }}</button>
+                        </span>
+                      }
+                    }
+                  </ng-template>
+                </st-table>
+              </section>
+            }
+          }
+          @case ('usage') { <st-organization-usage [orgId]="ws.org()!.id" /> }
+          @case ('audit') { @if (isAdmin()) { <st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
+          @case ('plan') {
+            <section class="card stack">
+              <div class="row"><h2>{{ t('org.plan') }}</h2><st-badge tone="primary">{{ detail()?.plan?.name ?? t('org.plan.default') }}</st-badge></div>
+              <p class="muted small">{{ t('org.plan.hint') }}</p>
+              <dl class="limits">
+                @for (l of limitRows(); track l.key) { <dt>{{ t('org.limit.' + l.key) }}</dt><dd class="num">{{ l.value }}</dd> }
+              </dl>
+            </section>
+          }
+        }
+      }
     </div>
+
+    <st-sheet [(open)]="inviting" [title]="t('org.invite')">
+      <form class="stack" (submit)="invite($event)" novalidate>
+        <st-input [label]="t('auth.email')" type="email" [required]="true" [(value)]="email" [error]="emailError()" />
+        <st-select [label]="t('org.role')" [options]="roleOptions()" [(value)]="inviteRole" />
+        <p class="muted small">{{ t('org.inviteHint') }}</p>
+        <div class="row"><button st-button variant="primary" type="submit" [loading]="busy()">{{ t('org.invite.send') }}</button></div>
+      </form>
+    </st-sheet>
+
+    <st-sheet [(open)]="newOrg" [title]="t('org.new')">
+      <form class="stack" (submit)="createOrg($event)" novalidate>
+        <st-input [label]="t('projects.name')" [required]="true" [(value)]="orgName" [error]="emailError()" />
+        <div class="row"><button st-button variant="primary" type="submit" [loading]="busy()">{{ t('org.create') }}</button></div>
+      </form>
+    </st-sheet>
+
+    <st-confirm-sheet [open]="!!removing()" (openChange)="$event || removing.set(null)" [title]="t('org.remove')" [message]="t('org.removeConfirm', { email: removing()?.email ?? '' })"
+      [danger]="true" [confirmLabel]="t('org.remove')" (confirmed)="remove()" />
+    <st-confirm-sheet [open]="!!revoking()" (openChange)="$event || revoking.set(null)" [title]="t('org.revoke')" [message]="t('org.revokeConfirm', { email: revoking()?.email ?? '' })"
+      [danger]="true" [confirmLabel]="t('org.revoke')" (confirmed)="revoke()" />
+  `,
+  styles: `
+    .scroll { overflow-x: auto; } .card { min-width: 0; }
+    .err { color: var(--danger-text); } .tight { gap: var(--sp-1); flex-wrap: nowrap; }
+    .sel { min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
+    .sel:disabled { opacity: .6; }
+    .limits { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-2) var(--sp-5); margin: 0; } dd { margin: 0; text-align: right; } dt { color: var(--text-2); }
   `,
 })
 export class OrganizationPage {
-  protected readonly t = inject(I18n).t;
+  protected readonly ws = inject(Workspace);
+  protected readonly auth = inject(Auth);
+  private readonly api = inject(OrganizationApi);
+  private readonly toasts = inject(Toasts);
+  private readonly i18n = inject(I18n);
+  protected readonly t = this.i18n.t;
+  protected readonly roles = ROLES;
+  protected readonly tab = signal('members');
+  protected readonly members = signal<Member[]>([]);
+  protected readonly invitations = signal<Invitation[]>([]);
+  protected readonly detail = signal<OrgDetail | null>(null);
+  protected readonly loading = signal(false);
+  protected readonly error = signal('');
+  protected readonly busy = signal(false);
+  protected readonly inviting = signal(false);
+  protected readonly newOrg = signal(false);
+  protected readonly removing = signal<Member | null>(null);
+  protected readonly revoking = signal<Invitation | null>(null);
+  protected readonly email = signal('');
+  protected readonly orgName = signal('');
+  protected readonly emailError = signal('');
+  protected readonly inviteRole = signal<string>('member');
+
+  protected readonly myRole = computed(() => this.ws.org()?.role);
+  protected readonly isAdmin = computed(() => this.myRole() === 'owner' || this.myRole() === 'admin');
+  protected readonly orgOptions = computed(() => this.ws.orgs().map((o) => ({ value: o.id, label: o.name })));
+  protected readonly roleOptions = computed(() => ROLES.filter((r) => r !== 'owner' || this.myRole() === 'owner').map((r) => ({ value: r, label: this.t('role.' + r) })));
+  protected readonly tabs = computed(() => ['members', 'usage', 'audit', 'plan'].map((v) => ({ value: v, label: this.t('org.tab.' + v) })));
+  protected readonly memberCols = computed<Column<Member>[]>(() => [
+    { key: 'member', label: this.t('team.member') }, { key: 'role', label: this.t('org.role') }, { key: 'actions', label: '' },
+  ]);
+  protected readonly inviteCols = computed<Column<Invitation>[]>(() => [
+    { key: 'email', label: this.t('auth.email') }, { key: 'role', label: this.t('org.role') },
+    { key: 'expiresAt', label: this.t('org.expires'), value: (i) => this.i18n.date(i.expiresAt) }, { key: 'actions', label: '' },
+  ]);
+  protected readonly limitRows = computed(() => {
+    const l = this.detail()?.plan?.limits ?? {};
+    const keys = ['projects', 'events_per_month', 'replay_sessions_per_month', 'replay_bytes_per_month', 'ingest_rps'] as const;
+    return keys.map((key) => ({ key, value: l[key] === undefined ? this.t('org.usage.noLimit') : this.i18n.number(l[key]!) }));
+  });
+
+  constructor() { effect(() => { const o = this.ws.org(); if (o) untracked(() => void this.load()); }); }
+
+  protected canChange(m: Member): boolean { return m.role !== 'owner' || this.myRole() === 'owner'; }
+
+  protected async load(): Promise<void> {
+    const o = this.ws.org();
+    if (!o) return;
+    this.loading.set(true); this.error.set('');
+    try {
+      firstValueFrom(this.api.get(o.id)).then((d) => this.detail.set(d), () => this.detail.set(null));
+      if (this.isAdmin()) {
+        const [m, i] = await Promise.all([firstValueFrom(this.api.members(o.id)), firstValueFrom(this.api.invitations(o.id))]);
+        this.members.set(m); this.invitations.set(i);
+      }
+    } catch { this.error.set(this.t('keys.loadFailed')); } finally { this.loading.set(false); }
+  }
+
+  protected openInvite(): void { this.email.set(''); this.emailError.set(''); this.inviteRole.set('member'); this.inviting.set(true); }
+
+  protected async invite(e: Event): Promise<void> {
+    e.preventDefault();
+    const o = this.ws.org();
+    if (!o || this.busy()) return;
+    if (!EMAIL.test(this.email().trim())) { this.emailError.set(this.t('org.emailInvalid')); return; }
+    this.busy.set(true);
+    try {
+      await firstValueFrom(this.api.invite(o.id, this.email().trim(), this.inviteRole() as Role));
+      this.inviting.set(false); this.toasts.show(this.t('org.invited'), 'success'); await this.load();
+    } catch { this.emailError.set(this.t('org.inviteFailed')); } finally { this.busy.set(false); }
+  }
+
+  /** No resend endpoint: revoke the pending invitation and issue a fresh one (new token, new 7 days). */
+  protected async resend(i: Invitation): Promise<void> {
+    const o = this.ws.org();
+    if (!o) return;
+    try {
+      await firstValueFrom(this.api.invite(o.id, i.email, i.role));
+      await firstValueFrom(this.api.revokeInvitation(o.id, i.id));
+      this.toasts.show(this.t('org.invited'), 'success'); await this.load();
+    } catch { this.toasts.show(this.t('org.inviteFailed'), 'error'); }
+  }
+
+  protected async revoke(): Promise<void> {
+    const o = this.ws.org(), i = this.revoking();
+    if (!o || !i) return;
+    try { await firstValueFrom(this.api.revokeInvitation(o.id, i.id)); this.invitations.update((a) => a.filter((x) => x.id !== i.id)); this.toasts.show(this.t('org.revoked'), 'success'); }
+    catch { this.toasts.show(this.t('settings.saveFailed'), 'error'); }
+  }
+
+  protected async setRole(m: Member, role: string): Promise<void> {
+    const o = this.ws.org();
+    if (!o) return;
+    const before = this.members();
+    this.members.set(before.map((x) => (x.userId === m.userId ? { ...x, role: role as Role } : x))); // optimistic
+    try { await firstValueFrom(this.api.setRole(o.id, m.userId, role as Role)); this.toasts.show(this.t('settings.saved'), 'success'); }
+    catch { this.members.set(before); this.toasts.show(this.t('org.roleFailed'), 'error'); }
+  }
+
+  protected async remove(): Promise<void> {
+    const o = this.ws.org(), m = this.removing();
+    if (!o || !m) return;
+    try { await firstValueFrom(this.api.removeMember(o.id, m.userId)); this.members.update((a) => a.filter((x) => x.userId !== m.userId)); this.toasts.show(this.t('org.removed'), 'success'); }
+    catch { this.toasts.show(this.t('org.roleFailed'), 'error'); }
+  }
+
+  protected async createOrg(e: Event): Promise<void> {
+    e.preventDefault();
+    if (this.busy()) return;
+    if (!this.orgName().trim()) { this.emailError.set(this.t('auth.required')); return; }
+    this.busy.set(true);
+    try {
+      const org = await firstValueFrom(this.api.create(this.orgName().trim()));
+      await this.ws.refresh(); this.newOrg.set(false); this.orgName.set(''); this.ws.selectOrg(org.id);
+      this.toasts.show(this.t('org.created'), 'success');
+    } catch { this.emailError.set(this.t('org.createFailed')); } finally { this.busy.set(false); }
+  }
 }

@@ -1,19 +1,174 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Router } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
+import { ProjectsApi } from '../../core/api';
+import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
-import { EmptyState } from '../../ui/empty-state';
+import { Project, ProjectPatch } from '../../core/models';
+import { Workspace } from '../../core/workspace';
+import { Button, ConfirmSheet, EmptyState, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
+import { Select } from '../../ui/select';
+import { SettingsApi } from './settings.api';
+import { diffPatch, fromPercent, parseLines, parseOrigins, toPercent } from './settings.logic';
+import { Textarea } from './textarea';
 
-/** Placeholder: replace the body, keep the page shell (`.page`, `.page-head`). */
+const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? ['UTC', 'Europe/Paris'];
+
 @Component({
   selector: 'st-settings-project-page',
-  imports: [EmptyState],
+  imports: [Button, ConfirmSheet, EmptyState, Input, SegmentedControl, Select, Skeleton, Textarea, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
-      <div class="page-head"><h1>{{ t('settings.project') }}</h1></div>
-      <st-empty-state [title]="t('placeholder.title')" [description]="t('placeholder.text')" />
+      @if (!project() && !ws.loading()) {
+        <st-empty-state [title]="t('settings.noProject')" [description]="t('settings.noProjectHint')" />
+      } @else {
+        <st-skeleton [loading]="ws.loading() && !project()" [lines]="8">
+          <form class="stack" (submit)="save($event)" novalidate>
+            <section class="card stack">
+              <h2>{{ t('settings.general') }}</h2>
+              <st-input [label]="t('projects.name')" [required]="true" [(value)]="name" [error]="nameError()" />
+              <st-textarea [label]="t('projects.origins')" [(value)]="origins" [rows]="3" placeholder="https://www.example.com&#10;https://*.example.com"
+                [hint]="t('settings.originsHint')" [error]="originsError()" />
+              <st-textarea [label]="t('settings.appIds')" [(value)]="appIds" [rows]="2" placeholder="com.example.app" [hint]="t('settings.appIdsHint')" />
+              <div class="grid2">
+                <st-select [label]="t('settings.timezone')" [options]="zones" [(value)]="timezone" />
+                <div class="stack"><span class="lbl">{{ t('settings.envDefault') }}</span><st-segmented [label]="t('settings.envDefault')" [options]="envs" [(value)]="env" /></div>
+              </div>
+            </section>
+
+            <section class="card stack">
+              <h2>{{ t('settings.sampling') }}</h2>
+              <div class="grid2">
+                <st-input [label]="t('settings.eventRate')" inputmode="decimal" [(value)]="eventRate" [error]="rateError(eventRate())" />
+                <st-input [label]="t('settings.sessionRate')" inputmode="decimal" [(value)]="sessionRate" [error]="rateError(sessionRate())" />
+              </div>
+            </section>
+
+            <section class="card stack">
+              <h2>{{ t('settings.replay') }}</h2>
+              <label class="row"><st-toggle [label]="t('settings.replayEnabled')" [(checked)]="replayOn" /> {{ t('settings.replayEnabled') }}</label>
+              <div class="stack" [class.off]="!replayOn()">
+                <st-input [label]="t('settings.replayRate')" inputmode="decimal" [(value)]="replayRate" [error]="rateError(replayRate())" />
+                <label class="row"><st-toggle [label]="t('settings.maskInputs')" [(checked)]="maskInputs" /> {{ t('settings.maskInputs') }}</label>
+                <st-input [label]="t('settings.blockSelector')" [(value)]="blockSelector" />
+                <p class="muted small">{{ t('settings.maskHint') }}</p>
+              </div>
+            </section>
+
+            <div class="row bar">
+              @if (!canEdit()) { <p class="muted small">{{ t('settings.readOnly') }}</p> }
+              <button st-button type="button" [disabled]="!dirty() || busy()" (click)="reset()">{{ t('settings.reset') }}</button>
+              <button st-button variant="primary" type="submit" [loading]="busy()" [disabled]="!dirty() || !canEdit()">{{ t('settings.save') }}</button>
+            </div>
+          </form>
+
+          @if (canEdit()) {
+            <section class="card stack danger">
+              <h2>{{ t('settings.danger') }}</h2>
+              <p class="muted small">{{ t('settings.deleteHint') }}</p>
+              <div class="row"><button st-button variant="danger" type="button" (click)="deleting.set(true)">{{ t('settings.delete') }}</button></div>
+            </section>
+          }
+        </st-skeleton>
+      }
     </div>
+    <st-confirm-sheet [(open)]="deleting" [title]="t('settings.delete')" [message]="t('settings.deleteConfirm', { name: project()?.name ?? '' })"
+      [requireText]="project()?.name ?? ''" [danger]="true" [confirmLabel]="t('settings.delete')" (confirmed)="remove()" />
+  `,
+  styles: `
+    .grid2 { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: start; }
+    .lbl { font-size: var(--fs-13); font-weight: 560; }
+    .off { opacity: .5; pointer-events: none; transition: opacity var(--dur-fast) var(--ease); }
+    .bar { justify-content: flex-end; }
+    .danger { border-color: var(--danger); }
   `,
 })
 export class SettingsProjectPage {
+  protected readonly ws = inject(Workspace);
+  private readonly api = inject(ProjectsApi);
+  private readonly settingsApi = inject(SettingsApi);
+  private readonly toasts = inject(Toasts);
+  private readonly router = inject(Router);
+  private readonly filters = inject(GlobalFilters);
   protected readonly t = inject(I18n).t;
+  protected readonly zones = ZONES.map((z) => ({ value: z, label: z }));
+  protected readonly envs = [{ value: 'prod', label: 'prod' }, { value: 'dev', label: 'dev' }];
+  protected readonly project = this.ws.project;
+  protected readonly canEdit = computed(() => ['owner', 'admin'].includes(this.ws.org()?.role ?? ''));
+
+  protected readonly name = signal('');
+  protected readonly origins = signal('');
+  protected readonly appIds = signal('');
+  protected readonly timezone = signal('UTC');
+  protected readonly env = signal('prod');
+  protected readonly eventRate = signal('100');
+  protected readonly sessionRate = signal('100');
+  protected readonly replayOn = signal(true);
+  protected readonly replayRate = signal('100');
+  protected readonly maskInputs = signal(true);
+  protected readonly blockSelector = signal('');
+  protected readonly busy = signal(false);
+  protected readonly deleting = signal(false);
+
+  protected readonly nameError = computed(() => (this.name().trim() ? '' : this.t('auth.required')));
+  protected readonly originsError = computed(() => {
+    const { invalid } = parseOrigins(this.origins());
+    return invalid.length ? this.t('settings.originsInvalid', { list: invalid.join(', ') }) : '';
+  });
+  protected rateError(v: string): string { return fromPercent(v) === null ? this.t('settings.percentInvalid') : ''; }
+
+  /** The PATCH body the form currently describes, or null when a field is invalid. */
+  private readonly next = computed<ProjectPatch | null>(() => {
+    const p = this.project();
+    if (!p || this.nameError() || this.originsError()) return null;
+    const rates = [fromPercent(this.eventRate()), fromPercent(this.sessionRate()), fromPercent(this.replayRate())];
+    if (rates.some((r) => r === null)) return null;
+    const replay = { ...p.settings.replay, enabled: this.replayOn(), mask: { ...p.settings.replay?.mask, all_inputs: this.maskInputs(), block_selector: this.blockSelector().trim() || undefined } };
+    return {
+      name: this.name().trim(), allowedOrigins: parseOrigins(this.origins()).origins, allowedAppIds: parseLines(this.appIds()), timezone: this.timezone(),
+      environmentDefault: this.env() as 'prod' | 'dev', eventSampleRate: rates[0]!, sessionSampleRate: rates[1]!, replaySampleRate: rates[2]!,
+      settings: { ...p.settings, replay },
+    };
+  });
+  protected readonly patch = computed(() => { const p = this.project(), n = this.next(); return p && n ? diffPatch(p, n) : null; });
+  protected readonly dirty = computed(() => !!this.patch() && Object.keys(this.patch()!).length > 0);
+
+  constructor() {
+    effect(() => { const p = this.project(); if (p) untracked(() => this.load(p)); });
+  }
+
+  private load(p: Project): void {
+    this.name.set(p.name); this.origins.set(p.allowedOrigins.join('\n')); this.appIds.set(p.allowedAppIds.join('\n'));
+    this.timezone.set(p.timezone); this.env.set(p.environmentDefault);
+    this.eventRate.set(toPercent(p.eventSampleRate)); this.sessionRate.set(toPercent(p.sessionSampleRate)); this.replayRate.set(toPercent(p.replaySampleRate));
+    this.replayOn.set(p.settings.replay?.enabled !== false); this.maskInputs.set(p.settings.replay?.mask?.all_inputs !== false);
+    this.blockSelector.set(p.settings.replay?.mask?.block_selector ?? '');
+  }
+
+  protected reset(): void { const p = this.project(); if (p) this.load(p); }
+
+  protected async save(e: Event): Promise<void> {
+    e.preventDefault();
+    const p = this.project(), patch = this.patch();
+    if (!p || !patch || !this.dirty() || this.busy()) return;
+    this.busy.set(true);
+    try {
+      await firstValueFrom(this.api.update(p.id, patch));
+      await this.ws.refresh();
+      this.toasts.show(this.t('settings.saved'), 'success');
+    } catch { this.toasts.show(this.t('settings.saveFailed'), 'error'); } finally { this.busy.set(false); }
+  }
+
+  protected async remove(): Promise<void> {
+    const p = this.project();
+    if (!p) return;
+    try {
+      await firstValueFrom(this.settingsApi.deleteProject(p.id));
+      await this.filters.set({ project: null });
+      await this.ws.refresh();
+      this.toasts.show(this.t('settings.deleted'), 'success');
+      await this.router.navigate(['/projects'], { queryParams: this.filters.params() });
+    } catch { this.toasts.show(this.t('settings.saveFailed'), 'error'); }
+  }
 }

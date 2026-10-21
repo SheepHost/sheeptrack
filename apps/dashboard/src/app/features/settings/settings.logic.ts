@@ -1,0 +1,55 @@
+import { Project, ProjectPatch } from '../../core/models';
+
+/** Same rule as the server's `allowedOrigins` validator: `*`, or http(s)://host (optionally `*.` prefix and :port). */
+const ORIGIN = /^(\*|https?:\/\/(\*\.)?[a-z0-9.-]+(:\d+)?)$/i;
+
+/** One origin per line (commas also accepted); trailing slashes are dropped, duplicates removed. */
+export function parseOrigins(text: string): { origins: string[]; invalid: string[] } {
+  const items = [...new Set(text.split(/[\n,]+/).map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean))];
+  return { origins: items.filter((o) => ORIGIN.test(o)), invalid: items.filter((o) => !ORIGIN.test(o)) };
+}
+
+export const parseLines = (text: string): string[] => [...new Set(text.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean))];
+
+/** Locale-tolerant number parser ("12,5" ok). Returns null when empty or out of [min, max] (or non-integer when `int`). */
+export function parseNumber(text: string, min: number, max: number, int = false): number | null {
+  const s = text.trim().replace(',', '.');
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= min && n <= max && (!int || Number.isInteger(n)) ? n : null;
+}
+
+export const toPercent = (rate: number): string => String(Math.round(rate * 1000) / 10);
+export const fromPercent = (text: string): number | null => { const n = parseNumber(text, 0, 100); return n === null ? null : n / 100; };
+
+/** Only the fields that changed, so a PATCH never overwrites what another admin just edited. */
+export function diffPatch(p: Project, next: ProjectPatch): ProjectPatch {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(next)) if (JSON.stringify((p as unknown as Record<string, unknown>)[k]) !== JSON.stringify(v)) out[k] = v;
+  return out as ProjectPatch;
+}
+
+export type Framework = 'html' | 'npm' | 'astro' | 'angular' | 'react' | 'android';
+export const FRAMEWORKS: Framework[] = ['html', 'npm', 'astro', 'angular', 'react', 'android'];
+
+/** Integration snippets (FR-COL). `host` = the public URL of this instance, as returned by GET /projects/:id/snippet. */
+export function snippetFor(fw: Framework, key: string, host: string): string {
+  const init = `init('${key}', { host: '${host}' });`;
+  switch (fw) {
+    case 'html': return `<script src="${host}/sdk/sheeptrack.js" data-key="${key}" data-host="${host}" defer></script>`;
+    case 'npm': return `npm install @sheeptrack/web\n\nimport { init } from '@sheeptrack/web';\n${init}`;
+    case 'astro': return `---\n// src/layouts/Base.astro\n---\n<script>\n  import { init } from '@sheeptrack/web';\n  ${init}\n</script>`;
+    case 'angular': return `// src/main.ts (before bootstrapApplication)\nimport { init } from '@sheeptrack/web';\n${init}`;
+    case 'react': return `// src/main.tsx (before createRoot)\nimport { init } from '@sheeptrack/web';\n${init}`;
+    case 'android': return `// Application.onCreate()\nSheepTrack.init(this, "${key}", Options(host = "${host}"))`;
+  }
+}
+
+/** Tolerant to the not-yet-fixed shape of GET /projects/:id/events: a bare array, or an object wrapping one. */
+export function hasEvents(body: unknown): boolean {
+  if (Array.isArray(body)) return body.length > 0;
+  if (!body || typeof body !== 'object') return false;
+  const b = body as Record<string, unknown>;
+  if (typeof b['total'] === 'number') return b['total'] > 0;
+  return ['events', 'rows', 'items', 'data'].some((k) => Array.isArray(b[k]) && (b[k] as unknown[]).length > 0);
+}

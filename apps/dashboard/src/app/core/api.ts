@@ -1,7 +1,7 @@
 import { HttpClient, HttpErrorResponse, HttpEventType, HttpInterceptorFn } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { catchError, tap, throwError } from 'rxjs';
-import { LoginResult, NewProject, Organization, Project, User } from './models';
+import { AuthConfig, Me, NewProject, Organization, Project, ProjectPatch } from './models';
 
 export const API = '/api/v1';
 export const apiUrl = (path: string) => `${API}${path}`;
@@ -26,12 +26,12 @@ export class Connectivity {
   }
 }
 
-/** CSRF double-submit (header X-CSRF-Token from the `csrf` cookie) on unsafe methods + connectivity tracking. */
+/** CSRF double-submit (header X-CSRF-Token from the `st_csrf` cookie) on unsafe methods + connectivity tracking. */
 export const apiInterceptor: HttpInterceptorFn = (req, next) => {
   if (!req.url.startsWith(API)) return next(req);
   const net = inject(Connectivity);
   const unsafe = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
-  const csrf = unsafe ? readCookie('csrf') : null;
+  const csrf = unsafe ? readCookie('st_csrf') : null;
   const r = req.clone({ withCredentials: true, setHeaders: csrf ? { 'X-CSRF-Token': csrf } : {} });
   return next(r).pipe(
     tap({ next: (e) => e.type === HttpEventType.Response && net.offline.set(false) }),
@@ -43,15 +43,25 @@ export const apiInterceptor: HttpInterceptorFn = (req, next) => {
   );
 };
 
+/** Credentials kept in memory between the password step and the 2FA step (never persisted). */
+@Injectable({ providedIn: 'root' })
+export class PendingLogin { creds: { email: string; password: string } | null = null; }
+
 @Injectable({ providedIn: 'root' })
 export class AuthApi {
   private readonly http = inject(HttpClient);
-  login(email: string, password: string) { return this.http.post<LoginResult>(apiUrl('/auth/login'), { email, password }); }
-  verifyTotp(code: string) { return this.http.post<LoginResult>(apiUrl('/auth/2fa'), { code }); }
+  config() { return this.http.get<AuthConfig>(apiUrl('/auth/config')); }
+  /** A 401 with `totpRequired: true` means: call again with the TOTP code. */
+  login(email: string, password: string, totp?: string) { return this.http.post<Me>(apiUrl('/auth/login'), { email, password, ...(totp ? { totp } : {}) }); }
+  signup(b: { email: string; password: string; name?: string; organizationName?: string }) { return this.http.post<Me>(apiUrl('/auth/signup'), b); }
   logout() { return this.http.post<void>(apiUrl('/auth/logout'), {}); }
-  me() { return this.http.get<User>(apiUrl('/me')); }
+  me() { return this.http.get<Me>(apiUrl('/me')); }
+  switchOrg(organizationId: string) { return this.http.post<Me>(apiUrl('/me/switch-org'), { organizationId }); }
+  totpEnroll() { return this.http.post<{ secret: string; otpauthUrl: string }>(apiUrl('/auth/totp/enroll'), {}); }
+  totpVerify(code: string) { return this.http.post<{ totpEnabled: boolean }>(apiUrl('/auth/totp/verify'), { code }); }
+  acceptInvitation(b: { token: string; password?: string; name?: string }) { return this.http.post<Me>(apiUrl('/invitations/accept'), b); }
   /** Full-page redirect: the server performs the OIDC dance and sets the session cookie. */
-  oidcUrl(redirect = '/') { return `${apiUrl('/auth/oidc/login')}?redirect=${encodeURIComponent(redirect)}`; }
+  oidcUrl() { return apiUrl('/auth/oidc/login'); }
 }
 
 @Injectable({ providedIn: 'root' })
@@ -63,8 +73,8 @@ export class OrganizationsApi {
 @Injectable({ providedIn: 'root' })
 export class ProjectsApi {
   private readonly http = inject(HttpClient);
-  list(organizationId?: string | null) {
-    return this.http.get<Project[]>(apiUrl('/projects'), { params: organizationId ? { organization_id: organizationId } : {} });
-  }
+  /** Lists the projects of the session's current organization. */
+  list() { return this.http.get<Project[]>(apiUrl('/projects')); }
   create(p: NewProject) { return this.http.post<Project>(apiUrl('/projects'), p); }
+  update(id: string, p: ProjectPatch) { return this.http.patch<Project>(apiUrl(`/projects/${id}`), p); }
 }

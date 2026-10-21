@@ -95,7 +95,7 @@ export class Shell {
   protected readonly orgOptions = computed(() => this.ws.orgs().map((o) => ({ value: o.id, label: o.name })));
   protected readonly projectOptions = computed(() => {
     const org = this.filters.value().org;
-    const list = this.ws.projects().filter((p) => !org || p.organization_id === org).map((p) => ({ value: p.id, label: p.name }));
+    const list = this.ws.projects().filter((p) => !org || p.organizationId === org).map((p) => ({ value: p.id, label: p.name }));
     return list.length ? list : [{ value: '', label: this.t('filters.noProject') }];
   });
   protected readonly envOptions = computed(() => [{ value: '', label: this.t('filters.envAll') }, { value: 'prod', label: 'prod' }, { value: 'dev', label: 'dev' }]);
@@ -105,7 +105,7 @@ export class Shell {
     effect(() => {
       const items: { id: string; label: string; group: string; icon?: NavItem['icon']; run: () => void }[] = [
         ...this.nav().map((i) => ({ id: i.path, label: i.label, group: this.t('palette.views'), icon: i.icon, run: () => void this.router.navigate([i.path], { queryParams: this.filters.params() }) })),
-        ...this.ws.projects().map((p) => ({ id: `p-${p.id}`, label: p.name, group: this.t('filters.project'), run: () => void this.filters.set({ org: p.organization_id, project: p.id }) })),
+        ...this.ws.projects().map((p) => ({ id: `p-${p.id}`, label: p.name, group: this.t('filters.project'), run: () => void this.filters.set({ org: p.organizationId, project: p.id }) })),
       ];
       this.cmds.list.set(items);
     });
