@@ -1,0 +1,44 @@
+# syntax=docker/dockerfile:1
+# Image unique : API NestJS + dashboard, player et SDK web servis en statique (CDC SEC-12, NFR-13).
+# Build depuis la racine du dépôt : docker build -f deploy/Dockerfile .
+ARG NODE_IMAGE=node:24-alpine
+
+FROM ${NODE_IMAGE} AS build
+# Angular 22 exige Node >= 24.15 : l'image node:24 courante satisfait cette contrainte.
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NG_CLI_ANALYTICS=false CI=true
+RUN corepack enable
+WORKDIR /repo
+COPY . .
+# Toolchain native (argon2, prisma) au cas où le binaire précompilé manque pour musl.
+RUN apk add --no-cache python3 make g++ openssl \
+ && pnpm install --frozen-lockfile \
+ && pnpm -r build \
+ && pnpm --filter @sheeptrack/server deploy --prod /out/server \
+ && mkdir -p /out/dashboard /out/player /out/sdk \
+ && cp -r apps/dashboard/dist/. /out/dashboard/ \
+ && cp -r packages/player/dist/. /out/player/ \
+ && cp -r packages/sdk-web/dist/. /out/sdk/
+
+FROM ${NODE_IMAGE} AS runtime
+# postgresql17-client : pg_dump de même version majeure que le serveur PostgreSQL 17 (sauvegardes).
+RUN apk add --no-cache postgresql17-client openssl tini \
+ && addgroup -S -g 10001 sheeptrack \
+ && adduser -S -D -H -u 10001 -G sheeptrack sheeptrack
+ENV NODE_ENV=production \
+    PORT=3000 \
+    DASHBOARD_DIR=/app/dashboard \
+    PLAYER_DIR=/app/player \
+    SDK_DIR=/app/sdk
+WORKDIR /app/server
+COPY --from=build /out/server /app/server
+COPY --from=build /out/dashboard /app/dashboard
+COPY --from=build /out/player /app/player
+COPY --from=build /out/sdk /app/sdk
+COPY deploy/entrypoint.sh /app/entrypoint.sh
+USER sheeptrack
+EXPOSE 3000
+# /healthz = processus ; la base et S3 sont vérifiés par /readyz (supervision Uptime Kuma).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD wget -qO- "http://127.0.0.1:${PORT}/healthz" > /dev/null || exit 1
+ENTRYPOINT ["/sbin/tini", "--", "/app/entrypoint.sh"]
+CMD ["node", "dist/main.js"]

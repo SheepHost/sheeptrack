@@ -6,3 +6,7 @@ allowBuilds:
   '@scarf/scarf': false
   argon2: true
   prisma: true
+  esbuild: true
+  '@parcel/watcher': false
+  lmdb: false
+  msgpackr-extract: false

@@ -1,0 +1,17 @@
+**/node_modules
+**/dist
+**/.angular
+**/coverage
+**/src/generated
+.git
+.claude
+graphify-out
+sdks
+docs
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+**/*.log

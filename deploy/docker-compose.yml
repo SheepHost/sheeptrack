@@ -1,0 +1,76 @@
+# Stack de production pour Dokploy : app (NestJS + dashboard + player + SDK) et db (PostgreSQL 17).
+# Stockage objet : RustFS de Sheephost (bucket dédié, hors de ce compose).
+# Aucun secret dans ce fichier : toutes les valeurs viennent de l'environnement Dokploy.
+# Les variables marquées :? font échouer le déploiement si elles sont absentes.
+name: sheeptrack
+
+services:
+  app:
+    # Image épinglée par digest, produite par la CI (job docker) : ghcr.io/<owner>/sheeptrack@sha256:...
+    image: ${SHEEPTRACK_IMAGE:?renseigner SHEEPTRACK_IMAGE avec la référence ghcr.io/...@sha256:...}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Rôle applicatif non propriétaire (RLS appliquée). Le mot de passe est posé par scripts/migrate.mjs.
+      # APP_DB_PASSWORD et POSTGRES_PASSWORD : alphanumériques (pas de caractères à encoder dans l'URL).
+      DATABASE_URL: postgresql://sheeptrack_app:${APP_DB_PASSWORD:?}@db:5432/sheeptrack
+      DATABASE_MIGRATE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?}@db:5432/sheeptrack
+      S3_ENDPOINT: ${S3_ENDPOINT:?}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-sheeptrack}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?}
+      JWT_SECRET: ${JWT_SECRET:?}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
+      PUBLIC_URL: https://tracking.sheephost.fr
+      # Proxys de confiance pour X-Forwarded-For : sous-réseau du réseau Traefik (à resserrer si connu).
+      TRUST_PROXY: ${TRUST_PROXY:-172.16.0.0/12}
+      TENANCY_MODE: ${TENANCY_MODE:-single}
+      SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
+      SMTP_URL: ${SMTP_URL:-}
+      SMTP_FROM: ${SMTP_FROM:-SheepTrack <no-reply@sheephost.fr>}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      CONSENT_LOG_RETENTION_DAYS: ${CONSENT_LOG_RETENTION_DAYS:-395}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    networks: [internal, dokploy-network]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dokploy-network
+      - traefik.http.routers.sheeptrack.rule=Host(`tracking.sheephost.fr`)
+      - traefik.http.routers.sheeptrack.entrypoints=websecure
+      - traefik.http.routers.sheeptrack.tls=true
+      - traefik.http.routers.sheeptrack.tls.certresolver=letsencrypt
+      - traefik.http.services.sheeptrack.loadbalancer.server.port=3000
+
+  db:
+    image: postgres@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3 # postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: sheeptrack
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d sheeptrack"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks: [internal]
+
+networks:
+  # Réseau interne : la base n'a aucune sortie ni entrée hors du compose.
+  internal:
+    internal: true
+  # Réseau partagé avec Traefik (créé par Dokploy).
+  dokploy-network:
+    external: true
+
+volumes:
+  db-data:

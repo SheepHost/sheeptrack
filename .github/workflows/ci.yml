@@ -1,0 +1,190 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node:
+    name: lint, build, tests, e2e, taille SDK
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: sheeptrack
+        ports: ['5433:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sheeptrack"
+          --health-interval 2s --health-retries 30
+      s3:
+        image: rustfs/rustfs:latest
+        env:
+          RUSTFS_ACCESS_KEY: sheeptrack
+          RUSTFS_SECRET_KEY: sheeptrack-secret
+        ports: ['9100:9000']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: lint et typecheck (scripts présents uniquement)
+        run: pnpm -r --if-present run lint && pnpm -r --if-present run typecheck
+      - name: build
+        run: pnpm -r build
+      - name: tests unitaires de chaque package
+        run: pnpm -r test
+      - name: tests e2e serveur (Postgres 17 + S3)
+        working-directory: apps/server
+        run: |
+          cp .env.example .env
+          pnpm test:e2e
+      - name: budget de taille du SDK (NFR-06)
+        run: pnpm --filter @sheeptrack/web size
+      - name: publier les tailles dans le résumé
+        if: always()
+        run: cat packages/sdk-web/SIZES.md >> "$GITHUB_STEP_SUMMARY"
+      - name: audit des dépendances de production
+        run: pnpm audit --prod --audit-level high
+      - name: licences permissives uniquement (NFR-14)
+        run: |
+          for f in @sheeptrack/server @sheeptrack/web @sheeptrack/dashboard; do
+            pnpm --filter "$f" licenses list --prod --json > "licenses-$(echo $f | tr '/@' '--').json"
+          done
+          node -e '
+            const fs = require("node:fs");
+            const allowed = new Set(["MIT","Apache-2.0","BSD-2-Clause","BSD-3-Clause","ISC","0BSD","BlueOak-1.0.0","CC0-1.0","Unlicense","Python-2.0"]);
+            let bad = [];
+            for (const f of fs.readdirSync(".").filter((x) => /^licenses-.*\.json$/.test(x))) {
+              const data = JSON.parse(fs.readFileSync(f, "utf8"));
+              for (const [lic, pkgs] of Object.entries(data)) {
+                if (allowed.has(lic)) continue;
+                for (const p of pkgs) bad.push(`${f}: ${p.name}@${p.versions} (${lic})`);
+              }
+            }
+            if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
+          '
+
+  semgrep:
+    name: Semgrep (p/default, p/typescript)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    container: semgrep/semgrep@sha256:81474464c1f07483ba0682a44787fd93c91397419762a04abe2bafaae396304b
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: semgrep scan --config p/default --config p/typescript --error --exclude dist --exclude node_modules
+
+  android:
+    name: tests Android (JUnit)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: sdks/android
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: chmod +x gradlew
+      - run: ./gradlew :sheeptrack:test --no-daemon
+
+  docker-build:
+    name: build image multi-architecture (sans publication)
+    needs: [node, semgrep]
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: false
+
+  publish:
+    name: publication GHCR (tag v*)
+    needs: [node, semgrep]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/sheeptrack
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        id: build
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+
+  deploy:
+    name: déploiement Dokploy
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: référence à épingler dans Dokploy
+        env:
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          OWNER: ${{ github.repository_owner }}
+        run: echo "SHEEPTRACK_IMAGE=ghcr.io/$OWNER/sheeptrack@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+      - name: déclencher le webhook Dokploy
+        env:
+          DOKPLOY_WEBHOOK_URL: ${{ secrets.DOKPLOY_WEBHOOK_URL }}
+        run: curl -fsS -X POST "$DOKPLOY_WEBHOOK_URL"
