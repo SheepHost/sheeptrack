@@ -1,8 +1,8 @@
 # Suite de l'orchestration (reprise)
 
-## En cours au moment de l'arrêt (vérifier l'état sur disque, non commité)
-- apps/server : socle serveur (agent Opus) — vérifier build/tests puis commiter
-- apps/dashboard : socle Angular (agent Sonnet) — vérifier build puis commiter
+## En pause (2026-10-21) — travail non commité, à reprendre tel quel
+- Worktrees serveur (branches `worktree-agent-*` dans `.claude/worktrees/`) : analytics (~15 %), fonctionnalités produit (~60 %, build OK), RGPD/rétention/SaaS + 2 correctifs auth (~55 %). À finir puis fusionner dans main.
+- Main checkout, non commité : `apps/dashboard` (Organisation/Paramètres, ~70 %) ; `deploy/` + Dockerfile (infra ~20 % : manquent CI, k6, README, docs/install.md, docs/privacy/).
 
 ## Phases restantes
 - B : server-analytics (Sonnet), server-features flags/expériences/consent/RGPD/rétention/audit + validation safe-regex des flags (Sonnet), infra Docker/CI/k6/docs (Haiku)
