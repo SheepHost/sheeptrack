@@ -1,0 +1,33 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { effectiveActive, regexProblem, validateRules } from './flags.lib.js';
+
+test('regexProblem refuses nested quantifiers, backreferences, long and invalid patterns', () => {
+  for (const p of ['(a+)+$', '(a*)*', '(.*)*x', '(a|b+){2,}', '((a+)b)+', '(?:a+)*', '(a{1,5}){1,5}', '(a+)(b)\\2', '(?<x>a)\\k<x>', 'a'.repeat(201), '(unclosed']) {
+    assert.ok(regexProblem(p), p);
+  }
+});
+
+test('regexProblem accepts ordinary patterns', () => {
+  for (const p of ['^1\\.[0-9]+\\.\\d+$', '^(fr|en|de)-[A-Z]{2}$', '(foo|bar)?baz', '^[a-z0-9._%+-]+@example\\.com$', '(ab){3}', '[(+*]+', '\\(a+\\)+']) {
+    assert.equal(regexProblem(p), undefined, p);
+  }
+});
+
+test('validateRules rejects unsafe regex, bad weights and unknown operators', () => {
+  const g = (c: object) => [{ conditions: [c] }];
+  assert.throws(() => validateRules(g({ property: 'email', operator: 'regex', value: '(a+)+$' }), undefined, undefined), /unsafe regex/);
+  assert.throws(() => validateRules(g({ property: 'x', operator: 'nope' }), undefined, undefined), /operator/);
+  assert.throws(() => validateRules([], [{ key: 'a', weight: 60 }, { key: 'b', weight: 30 }], undefined), /sum to 100/);
+  assert.throws(() => validateRules([], [{ key: 'a', weight: 100 }], { zzz: 1 }), /not a declared variant/);
+  assert.doesNotThrow(() => validateRules([{ conditions: [{ property: 'app_version', operator: 'semver_gte', value: '1.4.0' }], variant: 'a' }], [{ key: 'a', weight: 100 }], { a: { x: 1 } }));
+});
+
+test('effectiveActive: dependency chains, unknown keys and cycles', () => {
+  const m = effectiveActive([
+    { key: 'a', active: true }, { key: 'b', active: true, dependsOn: 'a' }, { key: 'c', active: true, dependsOn: 'off' },
+    { key: 'off', active: false }, { key: 'd', active: true, dependsOn: 'c' }, { key: 'x', active: true, dependsOn: 'y' }, { key: 'y', active: true, dependsOn: 'x' },
+    { key: 'ghost', active: true, dependsOn: 'missing' },
+  ]);
+  assert.deepEqual([...m].sort(), [['a', true], ['b', true], ['c', false], ['d', false], ['ghost', false], ['missing', false], ['off', false], ['x', false], ['y', false]]);
+});

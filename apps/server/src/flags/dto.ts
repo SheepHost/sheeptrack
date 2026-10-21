@@ -1,0 +1,44 @@
+import { ApiProperty, ApiPropertyOptional, OmitType, PartialType } from '@nestjs/swagger';
+import { IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsObject, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
+
+export class CreateFlagDto {
+  @ApiProperty({ description: 'Unique per project and environment' })
+  @IsString() @Matches(/^[A-Za-z0-9_.:-]{1,100}$/, { message: 'key must be 1..100 characters of A-Z a-z 0-9 _ . : -' }) key: string;
+  @ApiPropertyOptional({ enum: ['prod', 'dev'], default: 'prod' }) @IsOptional() @IsIn(['prod', 'dev']) environment?: 'prod' | 'dev';
+  @ApiPropertyOptional() @IsOptional() @IsString() @Length(0, 200) name?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @Length(0, 2000) description?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() active?: boolean;
+  @ApiPropertyOptional({ type: 'array', items: { type: 'object', additionalProperties: true }, description: 'ConditionGroup[] of @sheeptrack/protocol: { conditions: [{ property, operator, value }], rollout_percent?, variant? }' })
+  @IsOptional() @IsArray() filters?: unknown[];
+  @ApiPropertyOptional({ description: '0..100, stable per distinct id' }) @IsOptional() @IsNumber() @Min(0) @Max(100) rolloutPercent?: number;
+  @ApiPropertyOptional({ nullable: true, type: 'array', items: { type: 'object', additionalProperties: true }, description: '[{ key, weight }], weights sum to 100' })
+  @IsOptional() @IsArray() variants?: unknown[] | null;
+  @ApiPropertyOptional({ nullable: true, type: 'object', additionalProperties: true, description: 'JSON payload by variant key, or "true" for boolean flags' })
+  @IsOptional() @IsObject() payloads?: Record<string, unknown> | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Activation date (FR-FLG-13)' }) @IsOptional() @IsISO8601() scheduleOn?: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Deactivation date (FR-FLG-13)' }) @IsOptional() @IsISO8601() scheduleOff?: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Key of a flag of the same environment that must be active' }) @IsOptional() @IsString() @Length(1, 100) dependsOn?: string | null;
+}
+
+export class UpdateFlagDto extends PartialType(OmitType(CreateFlagDto, ['key', 'environment'] as const)) {}
+
+export class ToggleFlagDto {
+  @ApiPropertyOptional({ description: 'Target state; the current state is inverted when absent' }) @IsOptional() @IsBoolean() active?: boolean;
+}
+
+export class RollbackFlagDto {
+  @ApiProperty({ description: 'History version to restore (its "after" state)' }) @IsInt() @Min(1) version: number;
+}
+
+export class EvaluateFlagDto {
+  @ApiProperty() @IsString() @Length(1, 200) distinctId: string;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true }) @IsOptional() @IsObject() properties?: Record<string, unknown>;
+}
+
+export class ListFlagsQuery {
+  @ApiPropertyOptional({ enum: ['prod', 'dev'] }) @IsOptional() @IsIn(['prod', 'dev']) environment?: 'prod' | 'dev';
+  @ApiPropertyOptional({ enum: ['true', 'false'] }) @IsOptional() @IsIn(['true', 'false']) active?: 'true' | 'false';
+  @ApiPropertyOptional({ description: 'Substring of key or name' }) @IsOptional() @IsString() @Length(1, 100) q?: string;
+  @ApiPropertyOptional() @IsOptional() @IsISO8601() updatedAfter?: string;
+  @ApiPropertyOptional() @IsOptional() @IsISO8601() updatedBefore?: string;
+}

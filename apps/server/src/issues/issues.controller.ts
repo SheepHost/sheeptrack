@@ -1,7 +1,31 @@
-import { Controller } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, Param, Patch, Query } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Tenant } from '../auth/decorators.js';
+import type { TenantStore } from '../core/tenant-context.js';
+import { IssueDetailQuery, IssuesQuery, UpdateIssueDto } from './dto.js';
+import { IssuesService } from './issues.service.js';
 
-// Phase 2 stub. Routes under :projectId/:orgId get their tenant from AuthGuard; use prisma.tenant(tx => …).
+/** Errors grouped by fingerprint (FR-DBG-02). */
 @ApiTags('issues')
 @Controller('api/v1/projects/:projectId/issues')
-export class IssuesController {}
+export class IssuesController {
+  constructor(private readonly issues: IssuesService) {}
+
+  @ApiOperation({ summary: 'Filterable list (status, version, period): { items, nextCursor }' })
+  @Get()
+  list(@Param('projectId') projectId: string, @Query() q: IssuesQuery) {
+    return this.issues.list(projectId, q);
+  }
+
+  @ApiOperation({ summary: '{ issue, occurrences (stack + stackResolved), sessions }' })
+  @Get(':issueId')
+  detail(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('issueId') issueId: string, @Query() q: IssueDetailQuery) {
+    return this.issues.detail(t.orgId!, projectId, issueId, q);
+  }
+
+  @ApiOperation({ summary: 'Resolve, ignore or reopen an issue' })
+  @Patch(':issueId')
+  setStatus(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('issueId') issueId: string, @Body() dto: UpdateIssueDto) {
+    return this.issues.setStatus(t, projectId, issueId, dto);
+  }
+}

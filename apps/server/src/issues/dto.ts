@@ -1,0 +1,27 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Length, Matches, Max, Min } from 'class-validator';
+
+export const ISSUE_STATUSES = ['open', 'resolved', 'ignored', 'regressed'] as const;
+
+export class IssuesQuery {
+  @ApiPropertyOptional({ description: 'Comma-separated: open, resolved, ignored, regressed (reopened by a newer version)' })
+  @IsOptional() @Matches(/^(open|resolved|ignored|regressed)(,(open|resolved|ignored|regressed))*$/) status?: string;
+  @ApiPropertyOptional({ description: 'Only issues seen on this app version / release' }) @IsOptional() @IsString() @Length(1, 100) version?: string;
+  @ApiPropertyOptional({ description: 'Last seen after' }) @IsOptional() @IsISO8601() from?: string;
+  @ApiPropertyOptional({ description: 'Last seen before' }) @IsOptional() @IsISO8601() to?: string;
+  @ApiPropertyOptional({ description: 'Substring of the title' }) @IsOptional() @IsString() @Length(1, 200) q?: string;
+  @ApiPropertyOptional({ enum: ['lastSeen', 'firstSeen', 'count'], default: 'lastSeen' }) @IsOptional() @IsIn(['lastSeen', 'firstSeen', 'count']) sort?: 'lastSeen' | 'firstSeen' | 'count';
+  @ApiPropertyOptional({ default: 50, maximum: 200 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
+  @ApiPropertyOptional() @IsOptional() @IsUUID() cursor?: string;
+}
+
+export class IssueDetailQuery {
+  @ApiPropertyOptional({ default: 20, maximum: 100, description: 'Number of latest occurrences' }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
+}
+
+export class UpdateIssueDto {
+  @ApiProperty({ enum: ['open', 'resolved', 'ignored'] }) @IsIn(['open', 'resolved', 'ignored']) status: 'open' | 'resolved' | 'ignored';
+  @ApiPropertyOptional({ description: 'With "resolved": version the fix ships in (default: latest version seen); only newer versions reopen the issue' })
+  @IsOptional() @IsString() @Length(1, 100) resolvedVersion?: string;
+}

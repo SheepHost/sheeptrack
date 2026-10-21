@@ -1,7 +1,49 @@
-import { Controller } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, Param, Post, Put, Query, Res } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
+import { MinRole, Tenant } from '../auth/decorators.js';
+import type { TenantStore } from '../core/tenant-context.js';
+import { ConsentService } from './consent.service.js';
+import { LogsQuery, UpdateConsentDto } from './dto.js';
 
-// Phase 2 stub. Routes under :projectId/:orgId get their tenant from AuthGuard; use prisma.tenant(tx => …).
+/** Consent banner administration (FR-UI-09, FR-CMP-05/06/09). Administrators only. */
 @ApiTags('consent')
+@MinRole('admin')
 @Controller('api/v1/projects/:projectId/consent')
-export class ConsentController {}
+export class ConsentController {
+  constructor(private readonly consent: ConsentService) {}
+
+  @ApiOperation({ summary: '{ draft, published, working, versions }: working is what the editor starts from (draft, else published, else defaults)' })
+  @Get()
+  get(@Param('projectId') projectId: string) {
+    return this.consent.get(projectId);
+  }
+
+  @ApiOperation({ summary: 'Saves the draft (categories, texts per language, settings); only the sent parts change' })
+  @Put()
+  save(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Body() dto: UpdateConsentDto) {
+    return this.consent.saveDraft(t, projectId, dto);
+  }
+
+  @ApiOperation({ summary: 'Publishes the draft as the next version; served by GET /i/v1/config at once' })
+  @Post('publish')
+  @HttpCode(200)
+  publish(@Tenant() t: TenantStore, @Param('projectId') projectId: string) {
+    return this.consent.publish(t, projectId);
+  }
+
+  @ApiOperation({ summary: 'Consent journal (append-only proof), filtered, newest first: { items, nextCursor }' })
+  @Get('logs')
+  logs(@Param('projectId') projectId: string, @Query() q: LogsQuery) {
+    return this.consent.logs(projectId, q);
+  }
+
+  @ApiOperation({ summary: 'CSV export of the journal (same filters, 100 000 rows at most); audited' })
+  @Get('logs/export')
+  async export(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Query() q: LogsQuery, @Res() res: Response) {
+    const csv = await this.consent.exportCsv(t, projectId, q);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="consent-log.csv"');
+    res.send(csv);
+  }
+}

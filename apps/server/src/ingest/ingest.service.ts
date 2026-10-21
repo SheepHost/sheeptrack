@@ -16,6 +16,7 @@ import { S3Service, objectKey } from '../core/s3.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { UsageService, limitsOf, type OrgLimits } from '../core/usage.service.js';
 import { UUID_RE } from '../auth/auth.guard.js';
+import { effectiveActive } from '../flags/flags.lib.js';
 import {
   SESSION_ID_RE, cohortIds, consentAllows, errorFingerprint, inflate, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
   type CleanEvent, type ConsentLogLite, type ConsentPolicy, type parseBatch,
@@ -68,6 +69,13 @@ export class IngestService {
     for (const m of [this.projects, this.consentConfigs, this.consentLogs, this.flagSets] as Map<string, Cached<unknown>>[]) {
       for (const [k, c] of m) if (!fresh(c)) m.delete(k);
     }
+  }
+
+  /** Drops the cached flag definitions and consent config of a project (called by the admin modules, NFR-15). */
+  invalidate(projectId: string) {
+    this.flagSets.delete(`${projectId}|prod`);
+    this.flagSets.delete(`${projectId}|dev`);
+    this.consentConfigs.delete(projectId);
   }
 
   // ---------- key, origin, rate limits (SEC-08, FR-ORG-06) ----------
@@ -274,29 +282,35 @@ export class IngestService {
       ON CONFLICT DO NOTHING`;
   }
 
-  /** $error → issues grouped by fingerprint; a resolved issue that happens again becomes "regressed". */
+  /** $error → issues grouped by fingerprint; a resolved issue that happens again on a newer version becomes "regressed". */
   private async upsertIssues(tx: Tx, p: ProjectCtx, events: (CleanEvent & { issue: string })[]) {
-    const by = new Map<string, { t: string; f: Date; l: Date; c: number }>();
+    const by = new Map<string, { t: string; f: Date; l: Date; c: number; v: string | null }>();
     for (const e of events) {
       const fp = e.props!.fingerprint as string;
-      const a = by.get(fp) ?? { t: e.issue, f: e.at, l: e.at, c: 0 };
+      const v = [e.props!.release, e.props!.app_version].find((x): x is string => typeof x === 'string' && x.length > 0)?.slice(0, 100) ?? null;
+      const a = by.get(fp) ?? { t: e.issue, f: e.at, l: e.at, c: 0, v: null };
       if (e.at < a.f) a.f = e.at;
-      if (e.at > a.l) a.l = e.at;
+      if (e.at >= a.l) { a.l = e.at; if (v) a.v = v; }
       a.c++;
       by.set(fp, a);
     }
     if (!by.size) return;
     const xs = [...by.entries()];
     await tx.$executeRaw`
-      INSERT INTO issues (project_id, organization_id, fingerprint, title, first_seen, last_seen, count)
-      SELECT ${p.id}::uuid, ${p.orgId}::uuid, x.fp, x.t, x.f, x.l, x.c
+      INSERT INTO issues (project_id, organization_id, fingerprint, title, first_seen, last_seen, count, last_version, versions)
+      SELECT ${p.id}::uuid, ${p.orgId}::uuid, x.fp, x.t, x.f, x.l, x.c, x.v, CASE WHEN x.v IS NULL THEN '{}'::text[] ELSE ARRAY[x.v] END
       FROM unnest(${xs.map(([fp]) => fp)}::text[], ${xs.map(([, a]) => a.t)}::text[], ${xs.map(([, a]) => iso(a.f))}::timestamptz[],
-                  ${xs.map(([, a]) => iso(a.l))}::timestamptz[], ${xs.map(([, a]) => a.c)}::bigint[]) AS x(fp, t, f, l, c)
+                  ${xs.map(([, a]) => iso(a.l))}::timestamptz[], ${xs.map(([, a]) => a.c)}::bigint[], ${xs.map(([, a]) => a.v)}::text[]) AS x(fp, t, f, l, c, v)
       ON CONFLICT (project_id, fingerprint) DO UPDATE SET
         first_seen = LEAST(issues.first_seen, EXCLUDED.first_seen),
         last_seen = GREATEST(issues.last_seen, EXCLUDED.last_seen),
         count = issues.count + EXCLUDED.count,
-        status = CASE WHEN issues.status = 'resolved' THEN 'regressed' ELSE issues.status END`;
+        last_version = CASE WHEN EXCLUDED.last_seen >= issues.last_seen AND EXCLUDED.last_version IS NOT NULL THEN EXCLUDED.last_version ELSE issues.last_version END,
+        versions = CASE WHEN EXCLUDED.versions <@ issues.versions THEN issues.versions
+                        ELSE (SELECT (array_agg(DISTINCT v))[1:50] FROM unnest(issues.versions || EXCLUDED.versions) v) END,
+        status = CASE WHEN issues.status = 'resolved'
+                       AND (issues.resolved_version IS NULL OR EXCLUDED.last_version IS NULL OR st_version_gt(EXCLUDED.last_version, issues.resolved_version))
+                      THEN 'regressed' ELSE issues.status END`;
   }
 
   // ---------- replay chunks (DOM and frames) ----------
@@ -399,8 +413,9 @@ export class IngestService {
     const c = this.flagSets.get(k);
     if (fresh(c)) return c.v;
     const rows = await this.prisma.withOrg(p.orgId, (tx) => tx.featureFlag.findMany({ where: { projectId: p.id, environment: env }, orderBy: { key: 'asc' } }));
+    const active = effectiveActive(rows); // dependent flags (FR-FLG-13)
     const all: FlagDefinition[] = rows.map((r) => ({
-      key: r.key, active: r.active, rollout_percent: r.rolloutPercent, groups: Array.isArray(r.filters) ? (r.filters as unknown as FlagDefinition['groups']) : [],
+      key: r.key, active: active.get(r.key) ?? r.active, rollout_percent: r.rolloutPercent, groups: Array.isArray(r.filters) ? (r.filters as unknown as FlagDefinition['groups']) : [],
       ...(r.variants ? { variants: r.variants as FlagDefinition['variants'] } : {}),
       ...(r.payloads ? { payloads: r.payloads as FlagDefinition['payloads'] } : {}),
       ...(r.serverOnly ? { server_only: true } : {}),

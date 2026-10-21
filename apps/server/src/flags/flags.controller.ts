@@ -1,7 +1,72 @@
-import { Controller } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Tenant } from '../auth/decorators.js';
+import type { TenantStore } from '../core/tenant-context.js';
+import { CreateFlagDto, EvaluateFlagDto, ListFlagsQuery, RollbackFlagDto, ToggleFlagDto, UpdateFlagDto } from './dto.js';
+import { FlagsService } from './flags.service.js';
 
-// Phase 2 stub. Routes under :projectId/:orgId get their tenant from AuthGuard; use prisma.tenant(tx => …).
+/**
+ * Flag administration (FR-FLG-01..09, 13). Writes need `member` in dev and owner/admin in prod (checked in the service, FR-FLG-09);
+ * every write is audited and refreshes the ingestion cache.
+ */
 @ApiTags('flags')
 @Controller('api/v1/projects/:projectId/flags')
-export class FlagsController {}
+export class FlagsController {
+  constructor(private readonly flags: FlagsService) {}
+
+  @ApiOperation({ summary: 'List flags (filter by environment, state, text, last modification)' })
+  @Get()
+  list(@Param('projectId') projectId: string, @Query() q: ListFlagsQuery) {
+    return this.flags.list(projectId, q);
+  }
+
+  @ApiOperation({ summary: 'Create a flag. server_only is computed from the rules.' })
+  @Post()
+  create(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Body() dto: CreateFlagDto) {
+    return this.flags.create(t, projectId, dto);
+  }
+
+  @Get(':flagId')
+  get(@Param('projectId') projectId: string, @Param('flagId') flagId: string) {
+    return this.flags.get(projectId, flagId);
+  }
+
+  @ApiOperation({ summary: 'Update rules, rollout, variants, payloads, schedule, dependency (version +1, history row)' })
+  @Patch(':flagId')
+  update(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('flagId') flagId: string, @Body() dto: UpdateFlagDto) {
+    return this.flags.update(t, projectId, flagId, dto);
+  }
+
+  @ApiOperation({ summary: 'Switch the flag on or off (inverts it when "active" is omitted)' })
+  @Post(':flagId/toggle')
+  @HttpCode(200)
+  toggle(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('flagId') flagId: string, @Body() dto: ToggleFlagDto) {
+    return this.flags.toggle(t, projectId, flagId, dto.active);
+  }
+
+  @ApiOperation({ summary: 'Restore the state of a history version as a new version' })
+  @Post(':flagId/rollback')
+  @HttpCode(200)
+  rollback(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('flagId') flagId: string, @Body() dto: RollbackFlagDto) {
+    return this.flags.rollback(t, projectId, flagId, dto.version);
+  }
+
+  @ApiOperation({ summary: 'Change history, newest first: { version, changedBy, changedAt, before, after }' })
+  @Get(':flagId/history')
+  history(@Param('projectId') projectId: string, @Param('flagId') flagId: string) {
+    return this.flags.history(projectId, flagId);
+  }
+
+  @ApiOperation({ summary: 'Preview the result for a distinct id and properties: { enabled, variant?, payload? }' })
+  @Post(':flagId/evaluate')
+  @HttpCode(200)
+  evaluate(@Param('projectId') projectId: string, @Param('flagId') flagId: string, @Body() dto: EvaluateFlagDto) {
+    return this.flags.evaluate(projectId, flagId, dto);
+  }
+
+  @Delete(':flagId')
+  @HttpCode(204)
+  remove(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('flagId') flagId: string) {
+    return this.flags.remove(t, projectId, flagId);
+  }
+}
