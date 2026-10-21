@@ -3,6 +3,7 @@
 ## En pause (2026-10-21) — travail non commité, à reprendre tel quel
 - Worktrees serveur (branches `worktree-agent-*` dans `.claude/worktrees/`) : analytics (~15 %), fonctionnalités produit (~60 %, build OK), RGPD/rétention/SaaS + 2 correctifs auth (~55 %). À finir puis fusionner dans main.
 - Main checkout, non commité : `apps/dashboard` (Organisation/Paramètres, ~70 %) ; `deploy/` + Dockerfile (infra ~20 % : manquent CI, k6, README, docs/install.md, docs/privacy/).
+- Sécurité auth (à vérifier à la fusion du worktree RGPD/SaaS) : aucune liaison OIDC automatique vers un compte local à mot de passe/TOTP ou à e-mail non vérifié (pré-détournement de compte) ; claim `typ` session/oidc-state.
 
 ## Phases restantes
 - B : server-analytics (Sonnet), server-features flags/expériences/consent/RGPD/rétention/audit + validation safe-regex des flags (Sonnet), infra Docker/CI/k6/docs (Haiku)
