@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
+import { SourcemapsModule } from '../sourcemaps/sourcemaps.module.js';
 import { IssuesController } from './issues.controller.js';
+import { IssuesService } from './issues.service.js';
 
-@Module({ controllers: [IssuesController] })
+@Module({ imports: [SourcemapsModule], controllers: [IssuesController], providers: [IssuesService] })
 export class IssuesModule {}

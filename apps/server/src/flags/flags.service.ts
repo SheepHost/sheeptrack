@@ -1,0 +1,262 @@
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
+import { Prisma, type FeatureFlag } from '../generated/prisma/client.js';
+import { ROLE_RANK } from '../auth/decorators.js';
+import { AuditService, actorOf } from '../core/audit.service.js';
+import { PrismaService, type Tx } from '../core/prisma.service.js';
+import type { Principal, TenantStore } from '../core/tenant-context.js';
+import { IngestService } from '../ingest/ingest.service.js';
+import { cohortIds, isServerOnly, resolveCohorts } from '../ingest/ingest.lib.js';
+import { COHORT_LOOKUP, type CohortLookup } from './cohort-lookup.js';
+import type { CreateFlagDto, EvaluateFlagDto, ListFlagsQuery, UpdateFlagDto } from './dto.js';
+import { effectiveActive, validateRules } from './flags.lib.js';
+
+/** What feature_flag_history stores in before / after (JSON-safe: dates as ISO strings). */
+export interface FlagSnapshot {
+  name: string;
+  description: string;
+  active: boolean;
+  filters: unknown[];
+  rolloutPercent: number;
+  variants: unknown[] | null;
+  payloads: Record<string, unknown> | null;
+  serverOnly: boolean;
+  scheduleOn: string | null;
+  scheduleOff: string | null;
+  dependsOn: string | null;
+}
+
+const snapshot = (f: FeatureFlag): FlagSnapshot => ({
+  name: f.name, description: f.description, active: f.active, filters: (f.filters as unknown[]) ?? [], rolloutPercent: f.rolloutPercent,
+  variants: (f.variants as unknown[] | null) ?? null, payloads: (f.payloads as Record<string, unknown> | null) ?? null, serverOnly: f.serverOnly,
+  scheduleOn: f.scheduleOn?.toISOString() ?? null, scheduleOff: f.scheduleOff?.toISOString() ?? null, dependsOn: f.dependsOn,
+});
+
+const json = (v: unknown) => (v === null || v === undefined ? Prisma.DbNull : (v as Prisma.InputJsonValue));
+const iso = (v: string | null | undefined) => (v ? new Date(v) : null);
+const userId = (p?: Principal) => (p?.kind === 'user' ? p.id : null);
+
+/** serverOnly is never set by hand: cohorts, id lists and e-mails keep the flag off the SDKs (SEC-16). */
+const withServerOnly = (s: Omit<FlagSnapshot, 'serverOnly'>): FlagSnapshot => ({
+  ...s,
+  scheduleOn: s.scheduleOn ? new Date(s.scheduleOn).toISOString() : null,
+  scheduleOff: s.scheduleOff ? new Date(s.scheduleOff).toISOString() : null,
+  serverOnly: isServerOnly({ key: '', active: true, rollout_percent: 0, groups: s.filters as FlagDefinition['groups'] }),
+});
+
+@Injectable()
+export class FlagsService {
+  private readonly log = new Logger('FlagsService');
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    private readonly ingest: IngestService,
+    @Inject(COHORT_LOOKUP) private readonly cohorts: CohortLookup,
+  ) {}
+
+  /** FR-FLG-09: production flags are changed by owners and administrators only. */
+  private assertCanWrite(role: TenantStore['role'], env: string) {
+    if (env === 'prod' && (!role || ROLE_RANK[role] < ROLE_RANK.admin)) throw new ForbiddenException('Only owners and administrators can modify production flags');
+  }
+
+  async list(projectId: string, q: ListFlagsQuery) {
+    const rows = await this.prisma.tenant((tx) => tx.featureFlag.findMany({
+      where: {
+        projectId,
+        ...(q.environment ? { environment: q.environment } : {}),
+        ...(q.active ? { active: q.active === 'true' } : {}),
+        ...(q.q ? { OR: [{ key: { contains: q.q, mode: 'insensitive' } }, { name: { contains: q.q, mode: 'insensitive' } }] } : {}),
+        ...(q.updatedAfter || q.updatedBefore ? { updatedAt: { ...(q.updatedAfter ? { gte: new Date(q.updatedAfter) } : {}), ...(q.updatedBefore ? { lte: new Date(q.updatedBefore) } : {}) } } : {}),
+      },
+      orderBy: [{ key: 'asc' }, { environment: 'asc' }], take: 500,
+    }));
+    return Promise.all(rows.map((r) => this.present(projectId, r)));
+  }
+
+  async get(projectId: string, flagId: string) {
+    return this.present(projectId, await this.find(projectId, flagId));
+  }
+
+  private async find(projectId: string, flagId: string, tx?: Tx): Promise<FeatureFlag> {
+    const run = (t: Tx) => t.featureFlag.findFirst({ where: { id: flagId, projectId } });
+    const row = await (tx ? run(tx) : this.prisma.tenant(run));
+    if (!row) throw new NotFoundException('Flag not found');
+    return row;
+  }
+
+  /** Row + the value actually served once dependencies are applied. */
+  private async present(projectId: string, row: FeatureFlag) {
+    const siblings = await this.prisma.tenant((tx) => tx.featureFlag.findMany({ where: { projectId, environment: row.environment }, select: { key: true, active: true, dependsOn: true } }));
+    return { ...row, effectiveActive: effectiveActive(siblings).get(row.key) ?? row.active };
+  }
+
+  async create(t: TenantStore, projectId: string, dto: CreateFlagDto) {
+    const env = dto.environment ?? 'prod';
+    this.assertCanWrite(t.role, env);
+    const next = withServerOnly({
+      name: dto.name ?? '', description: dto.description ?? '', active: dto.active ?? false, filters: dto.filters ?? [], rolloutPercent: dto.rolloutPercent ?? 0,
+      variants: dto.variants ?? null, payloads: dto.payloads ?? null, scheduleOn: dto.scheduleOn ?? null, scheduleOff: dto.scheduleOff ?? null, dependsOn: dto.dependsOn ?? null,
+    });
+    this.validate(next, dto.key);
+    const row = await this.prisma.tenant(async (tx) => {
+      if (await tx.featureFlag.findUnique({ where: { projectId_key_environment: { projectId, key: dto.key, environment: env } }, select: { id: true } })) {
+        throw new ConflictException(`Flag "${dto.key}" already exists in ${env}`);
+      }
+      await this.checkDependency(tx, projectId, env, dto.key, next.dependsOn);
+      const created = await tx.featureFlag.create({
+        data: { projectId, organizationId: t.orgId!, key: dto.key, environment: env, ...this.data(next), updatedBy: userId(t.principal) },
+      });
+      await tx.featureFlagHistory.create({ data: { flagId: created.id, organizationId: t.orgId!, version: created.version, changedBy: userId(t.principal), before: Prisma.DbNull, after: next as unknown as Prisma.InputJsonValue } });
+      return created;
+    });
+    this.ingest.invalidate(projectId);
+    await this.audit.log(t.orgId!, t.principal, 'flag.create', row.id, { key: row.key, environment: env });
+    return this.present(projectId, row);
+  }
+
+  async update(t: TenantStore, projectId: string, flagId: string, dto: UpdateFlagDto, action = 'flag.update') {
+    return this.mutate(t, projectId, flagId, action, (cur) => ({
+      name: dto.name ?? cur.name, description: dto.description ?? cur.description, active: dto.active ?? cur.active, filters: dto.filters ?? cur.filters,
+      rolloutPercent: dto.rolloutPercent ?? cur.rolloutPercent, variants: dto.variants !== undefined ? dto.variants : cur.variants,
+      payloads: dto.payloads !== undefined ? dto.payloads : cur.payloads, scheduleOn: dto.scheduleOn !== undefined ? dto.scheduleOn : cur.scheduleOn,
+      scheduleOff: dto.scheduleOff !== undefined ? dto.scheduleOff : cur.scheduleOff, dependsOn: dto.dependsOn !== undefined ? dto.dependsOn : cur.dependsOn,
+    }));
+  }
+
+  toggle(t: TenantStore, projectId: string, flagId: string, active?: boolean) {
+    return this.mutate(t, projectId, flagId, 'flag.toggle', (cur) => ({ ...cur, active: active ?? !cur.active }));
+  }
+
+  /** Restores the "after" state of a history version as a new version (history is never rewritten). */
+  async rollback(t: TenantStore, projectId: string, flagId: string, version: number) {
+    const target = await this.prisma.tenant((tx) => tx.featureFlagHistory.findFirst({ where: { flagId, version, flag: { projectId } } }));
+    if (!target?.after) throw new NotFoundException(`No history version ${version}`);
+    const a = target.after as unknown as FlagSnapshot;
+    const future = (d: string | null) => (d && new Date(d) > new Date() ? d : null); // a past date would fire again at once
+    return this.mutate(t, projectId, flagId, 'flag.rollback', () => ({ ...a, scheduleOn: future(a.scheduleOn), scheduleOff: future(a.scheduleOff) }), { restoredVersion: version });
+  }
+
+  private async mutate(t: TenantStore, projectId: string, flagId: string, action: string, next: (cur: FlagSnapshot) => Omit<FlagSnapshot, 'serverOnly'>, extra: Record<string, unknown> = {}) {
+    const { row, changed } = await this.prisma.tenant(async (tx) => {
+      const cur = await this.find(projectId, flagId, tx);
+      this.assertCanWrite(t.role, cur.environment);
+      const before = snapshot(cur);
+      const after = withServerOnly(next(before));
+      this.validate(after, cur.key);
+      if (JSON.stringify(before) === JSON.stringify(after)) return { row: cur, changed: false };
+      await this.checkDependency(tx, projectId, cur.environment, cur.key, after.dependsOn);
+      const { count } = await tx.featureFlag.updateMany({ where: { id: cur.id, version: cur.version }, data: { ...this.data(after), version: cur.version + 1, updatedBy: userId(t.principal) } });
+      if (!count) throw new ConflictException('The flag was modified concurrently, reload it');
+      const updated = await this.find(projectId, flagId, tx);
+      await tx.featureFlagHistory.create({ data: {
+        flagId: cur.id, organizationId: t.orgId!, version: updated.version, changedBy: userId(t.principal),
+        before: before as unknown as Prisma.InputJsonValue, after: after as unknown as Prisma.InputJsonValue,
+      } });
+      return { row: updated, changed: true };
+    });
+    if (changed) {
+      this.ingest.invalidate(projectId); // NFR-15: definitions endpoint serves the new rules at once
+      await this.audit.log(t.orgId!, t.principal, action, row.id, { key: row.key, environment: row.environment, version: row.version, ...extra });
+    }
+    return this.present(projectId, row);
+  }
+
+  async remove(t: TenantStore, projectId: string, flagId: string) {
+    const row = await this.prisma.tenant(async (tx) => {
+      const cur = await this.find(projectId, flagId, tx);
+      this.assertCanWrite(t.role, cur.environment);
+      await tx.featureFlag.delete({ where: { id: cur.id } });
+      return cur;
+    });
+    this.ingest.invalidate(projectId);
+    await this.audit.log(t.orgId!, t.principal, 'flag.delete', row.id, { key: row.key, environment: row.environment, before: snapshot(row) as unknown as Prisma.InputJsonValue });
+  }
+
+  async history(projectId: string, flagId: string) {
+    await this.find(projectId, flagId);
+    return this.prisma.tenant((tx) => tx.featureFlagHistory.findMany({ where: { flagId }, orderBy: { version: 'desc' }, take: 200 }));
+  }
+
+  /** Admin preview: what would this user get? Cohorts go through the CohortLookup (cohort_members or CohortsService). */
+  async evaluate(projectId: string, flagId: string, dto: EvaluateFlagDto) {
+    const row = await this.find(projectId, flagId);
+    const siblings = await this.prisma.tenant((tx) => tx.featureFlag.findMany({ where: { projectId, environment: row.environment }, select: { key: true, active: true, dependsOn: true } }));
+    const def: FlagDefinition = {
+      key: row.key, active: effectiveActive(siblings).get(row.key) ?? row.active, rollout_percent: row.rolloutPercent,
+      groups: row.filters as unknown as FlagDefinition['groups'],
+      ...(row.variants ? { variants: row.variants as FlagDefinition['variants'] } : {}),
+      ...(row.payloads ? { payloads: row.payloads as FlagDefinition['payloads'] } : {}),
+    };
+    const memberOf = new Set<string>();
+    for (const id of cohortIds([def])) if (await this.cohorts.isMember(id, dto.distinctId).catch(() => false)) memberOf.add(id);
+    const r = resolveCohorts(def, memberOf);
+    return evaluateFlag(r.flag, dto.distinctId, { ...dto.properties, ...r.props });
+  }
+
+  // ---------- FR-FLG-13: scheduled activation, once a minute ----------
+  @Cron(CronExpression.EVERY_MINUTE)
+  async runSchedules() {
+    try {
+      // The advisory lock lives as long as this transaction: one replica applies the schedules.
+      await this.prisma.$transaction(async (tx) => {
+        const [{ ok }] = await tx.$queryRaw<{ ok: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtext('sheeptrack.flag_schedules')) AS ok`;
+        if (!ok) return;
+        const due = await tx.$queryRaw<{ organization_id: string; flag_id: string }[]>`SELECT organization_id, flag_id FROM due_flag_schedules()`;
+        for (const d of due) await this.applySchedule(d.organization_id, d.flag_id).catch((e) => this.log.error(`schedule ${d.flag_id}: ${(e as Error).message}`));
+      }, { timeout: 55_000, maxWait: 5000 });
+    } catch (e) {
+      this.log.error(`flag schedules failed: ${(e as Error).message}`);
+    }
+  }
+
+  /** Applies due dates (the later one wins when both are due) and clears them. Public for tests. */
+  async applySchedule(orgId: string, flagId: string, now = new Date()) {
+    const projectId = await this.prisma.withOrg(orgId, async (tx) => {
+      const cur = await tx.featureFlag.findUnique({ where: { id: flagId } });
+      if (!cur) return null;
+      const on = cur.scheduleOn && cur.scheduleOn <= now ? cur.scheduleOn : null;
+      const off = cur.scheduleOff && cur.scheduleOff <= now ? cur.scheduleOff : null;
+      if (!on && !off) return null;
+      const active = on && off ? on > off : !!on;
+      const before = snapshot(cur);
+      const after: FlagSnapshot = { ...before, active, scheduleOn: on ? null : before.scheduleOn, scheduleOff: off ? null : before.scheduleOff };
+      const { count } = await tx.featureFlag.updateMany({
+        where: { id: cur.id, version: cur.version },
+        data: { active, scheduleOn: iso(after.scheduleOn), scheduleOff: iso(after.scheduleOff), version: cur.version + 1, updatedBy: null },
+      });
+      if (!count) return null;
+      await tx.featureFlagHistory.create({ data: { flagId: cur.id, organizationId: orgId, version: cur.version + 1, changedBy: null, before: before as unknown as Prisma.InputJsonValue, after: after as unknown as Prisma.InputJsonValue } });
+      await tx.auditLog.create({ data: { organizationId: orgId, actor: actorOf(undefined), action: 'flag.schedule', target: cur.id, metadata: { key: cur.key, environment: cur.environment, active } } });
+      return cur.projectId;
+    });
+    if (projectId) this.ingest.invalidate(projectId);
+  }
+
+  // ---------- helpers ----------
+  private validate(s: FlagSnapshot, key: string) {
+    validateRules(s.filters, s.variants, s.payloads);
+    if (s.dependsOn === key) throw new BadRequestException('A flag cannot depend on itself');
+    if (s.scheduleOn && s.scheduleOff && new Date(s.scheduleOn).getTime() === new Date(s.scheduleOff).getTime()) throw new BadRequestException('scheduleOn and scheduleOff must differ');
+  }
+
+  /** dependsOn must name an existing flag of the same environment and must not close a cycle. */
+  private async checkDependency(tx: Tx, projectId: string, env: string, key: string, dependsOn: string | null) {
+    let next = dependsOn;
+    for (let i = 0; next && i < 20; i++) {
+      if (next === key) throw new BadRequestException('Dependency cycle');
+      const dep = await tx.featureFlag.findUnique({ where: { projectId_key_environment: { projectId, key: next, environment: env } }, select: { dependsOn: true } });
+      if (!dep) throw new BadRequestException(`dependsOn: flag "${next}" not found in ${env}`);
+      next = dep.dependsOn;
+    }
+  }
+
+  private data(s: FlagSnapshot) {
+    return {
+      name: s.name, description: s.description, active: s.active, filters: s.filters as Prisma.InputJsonValue, rolloutPercent: s.rolloutPercent,
+      variants: json(s.variants), payloads: json(s.payloads), serverOnly: s.serverOnly,
+      scheduleOn: iso(s.scheduleOn), scheduleOff: iso(s.scheduleOff), dependsOn: s.dependsOn,
+    };
+  }
+}

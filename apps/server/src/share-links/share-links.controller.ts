@@ -1,7 +1,92 @@
-import { Controller } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Post, Query, Req, Res } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Request, Response } from 'express';
+import { Public, Tenant } from '../auth/decorators.js';
+import type { TenantStore } from '../core/tenant-context.js';
+import { SessionsQuery } from '../replay/dto.js';
+import { sendChunk } from '../replay/replay.controller.js';
+import { ReplayService } from '../replay/replay.service.js';
+import { CreateShareLinkDto } from './dto.js';
+import { ShareLinksService } from './share-links.service.js';
 
-// Phase 2 stub. Routes under :projectId/:orgId get their tenant from AuthGuard; use prisma.tenant(tx => …).
+/** Link management (FR-PRJ-10, UC7). */
 @ApiTags('share-links')
 @Controller('api/v1/projects/:projectId/share-links')
-export class ShareLinksController {}
+export class ShareLinksController {
+  constructor(private readonly links: ShareLinksService) {}
+
+  @ApiOperation({ summary: 'Creates a read-only link to a session or the project. The token is in the response only once.' })
+  @Post()
+  create(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Body() dto: CreateShareLinkDto) {
+    return this.links.create(t, projectId, dto);
+  }
+
+  @ApiOperation({ summary: 'Links of the project (without tokens), with status active, expired or revoked' })
+  @Get()
+  list(@Param('projectId') projectId: string) {
+    return this.links.list(projectId);
+  }
+
+  @ApiOperation({ summary: 'Revokes a link at once' })
+  @Delete(':linkId')
+  @HttpCode(204)
+  revoke(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('linkId') linkId: string) {
+    return this.links.revoke(t, projectId, linkId);
+  }
+}
+
+/**
+ * Public, read-only access through a share token: nothing but the shared resource is reachable (session metadata, events, chunks).
+ * Unknown, revoked and expired tokens all answer 404; rate limited per IP.
+ */
+@ApiTags('share')
+@Public()
+@Controller('api/v1/share/:token')
+export class PublicShareController {
+  constructor(private readonly links: ShareLinksService, private readonly replay: ReplayService) {}
+
+  private async open(req: Request, res: Response, token: string, sessionId?: string) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    const link = await this.links.resolve(req, token);
+    if (sessionId !== undefined && !ShareLinksService.allows(link, sessionId)) throw new NotFoundException();
+    return link;
+  }
+
+  @ApiOperation({ summary: 'Link info; for a replay link also the session: { kind, projectId, expiresAt, session?, events? }' })
+  @Get()
+  async info(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Param('token') token: string) {
+    const l = await this.open(req, res, token);
+    const base = { kind: l.targetKind, projectId: l.projectId, expiresAt: l.expiresAt };
+    return l.targetKind === 'replay' ? { ...base, ...(await this.replay.detail(l.organizationId, l.projectId, l.targetId!)) } : base;
+  }
+
+  @ApiOperation({ summary: 'Project links only: the session list (same filters as the admin list)' })
+  @Get('sessions')
+  async sessions(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Param('token') token: string, @Query() q: SessionsQuery) {
+    const l = await this.open(req, res, token);
+    if (l.targetKind !== 'project') throw new NotFoundException();
+    return this.replay.list(l.organizationId, l.projectId, q);
+  }
+
+  @Get('sessions/:sessionId')
+  async session(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Param('token') token: string, @Param('sessionId') sessionId: string) {
+    const l = await this.open(req, res, token, sessionId);
+    return this.replay.detail(l.organizationId, l.projectId, sessionId);
+  }
+
+  @ApiOperation({ summary: 'Chunk index: [{ seq, kind, bytes, firstTs, lastTs }]' })
+  @Get('sessions/:sessionId/replay')
+  async chunks(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Param('token') token: string, @Param('sessionId') sessionId: string) {
+    const l = await this.open(req, res, token, sessionId);
+    return this.replay.chunks(l.organizationId, l.projectId, sessionId);
+  }
+
+  @ApiOperation({ summary: 'One gzip chunk relayed from S3' })
+  @Get('sessions/:sessionId/replay/:seq')
+  async chunk(@Req() req: Request, @Res() res: Response, @Param('token') token: string, @Param('sessionId') sessionId: string, @Param('seq') seq: string) {
+    const l = await this.open(req, res, token, sessionId);
+    await sendChunk(this.replay, res, l.organizationId, l.projectId, sessionId, seq);
+  }
+}

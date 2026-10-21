@@ -346,6 +346,11 @@ model Issue {
   firstSeen      DateTime @map("first_seen") @db.Timestamptz
   lastSeen       DateTime @map("last_seen") @db.Timestamptz
   count          BigInt   @default(0)
+  /// release / app_version of the latest occurrence, and every version seen (FR-DBG-02)
+  lastVersion     String?  @map("last_version")
+  versions        String[] @default([])
+  /// a newer version than this one reopens a resolved issue
+  resolvedVersion String?  @map("resolved_version")
   project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@unique([projectId, fingerprint])
@@ -399,6 +404,11 @@ model FeatureFlag {
   payloads             Json?
   /// Forced true when a condition uses $cohort (SEC-16)
   serverOnly           Boolean              @default(false) @map("server_only")
+  /// FR-FLG-13: activation / deactivation dates (cleared once applied by the minute job)
+  scheduleOn           DateTime?            @map("schedule_on") @db.Timestamptz
+  scheduleOff          DateTime?            @map("schedule_off") @db.Timestamptz
+  /// FR-FLG-13: key of the flag (same project + environment) that must be active
+  dependsOn            String?              @map("depends_on")
   version              Int                  @default(1)
   updatedBy            String?              @map("updated_by") @db.Uuid
   updatedAt            DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz

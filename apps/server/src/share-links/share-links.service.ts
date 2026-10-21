@@ -1,0 +1,84 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Interval } from '@nestjs/schedule';
+import type { Request } from 'express';
+import type { ShareLink } from '../generated/prisma/client.js';
+import { config } from '../config.js';
+import { AuditService } from '../core/audit.service.js';
+import { randomToken, sha256 } from '../core/crypto.js';
+import { PrismaService } from '../core/prisma.service.js';
+import { RateLimiter } from '../core/rate-limiter.js';
+import type { TenantStore } from '../core/tenant-context.js';
+import { TooManyRequestsException } from '../core/too-many-requests.js';
+import type { CreateShareLinkDto } from './dto.js';
+
+const TOKEN_RE = /^[A-Za-z0-9_-]{20,100}$/;
+const DAY = 86_400_000;
+
+const view = (l: ShareLink) => ({
+  id: l.id, targetKind: l.targetKind, targetId: l.targetId, createdAt: l.createdAt, expiresAt: l.expiresAt, revokedAt: l.revokedAt,
+  status: l.revokedAt ? 'revoked' : l.expiresAt && l.expiresAt <= new Date() ? 'expired' : 'active',
+});
+
+@Injectable()
+export class ShareLinksService {
+  private readonly limiter = new RateLimiter();
+
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
+
+  @Interval(60_000)
+  sweep() {
+    this.limiter.sweep();
+  }
+
+  // ---------- administration ----------
+  /** The token is returned once; only its sha256 is stored. */
+  async create(t: TenantStore, projectId: string, dto: CreateShareLinkDto) {
+    if (dto.targetKind === 'replay') {
+      const found = await this.prisma.tenant((tx) => tx.session.findUnique({ where: { projectId_id: { projectId, id: dto.targetId! } }, select: { id: true } }));
+      if (!found) throw new NotFoundException('Session not found');
+    } else if (dto.targetId) {
+      throw new BadRequestException('A project link has no targetId');
+    }
+    const token = randomToken(32);
+    const row = await this.prisma.shareLink.create({
+      data: {
+        organizationId: t.orgId!, projectId, tokenHash: sha256(token), targetKind: dto.targetKind, targetId: dto.targetKind === 'replay' ? dto.targetId : null,
+        expiresAt: new Date(Date.now() + (dto.expiresInDays ?? 7) * DAY), createdBy: t.principal?.kind === 'user' ? t.principal.id : null,
+      },
+    });
+    await this.audit.log(t.orgId!, t.principal, 'share_link.create', row.id, { targetKind: row.targetKind, targetId: row.targetId, expiresAt: row.expiresAt });
+    return { ...view(row), token, url: `${config.publicUrl}/share/${token}` };
+  }
+
+  async list(projectId: string) {
+    return (await this.prisma.shareLink.findMany({ where: { projectId }, orderBy: { createdAt: 'desc' }, take: 500 })).map(view);
+  }
+
+  async revoke(t: TenantStore, projectId: string, id: string) {
+    const { count } = await this.prisma.shareLink.updateMany({ where: { id, projectId, revokedAt: null }, data: { revokedAt: new Date() } });
+    if (!count) throw new NotFoundException();
+    await this.audit.log(t.orgId!, t.principal, 'share_link.revoke', id);
+  }
+
+  // ---------- public access ----------
+  /**
+   * Resolves a token to its link: revoked, expired and unknown tokens are all the same 404. Rate limited per IP, with a
+   * much smaller budget for failures (token guessing).
+   */
+  async resolve(req: Request, token: string): Promise<ShareLink> {
+    const wait = this.limiter.take(`ok:${req.ip}`, 30, 120);
+    if (wait) throw new TooManyRequestsException(wait);
+    const link = TOKEN_RE.test(token) ? await this.prisma.shareLink.findUnique({ where: { tokenHash: sha256(token) } }) : null;
+    if (!link || link.revokedAt || (link.expiresAt && link.expiresAt <= new Date())) {
+      const failWait = this.limiter.take(`bad:${req.ip}`, 0.2, 10);
+      if (failWait) throw new TooManyRequestsException(failWait);
+      throw new NotFoundException();
+    }
+    return link;
+  }
+
+  /** A replay link opens only its session; a project link, any session of the project. */
+  static allows(link: ShareLink, sessionId: string): boolean {
+    return link.targetKind === 'project' || link.targetId === sessionId;
+  }
+}

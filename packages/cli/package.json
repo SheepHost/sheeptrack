@@ -1,0 +1,11 @@
+{
+  "name": "@sheeptrack/cli",
+  "version": "0.1.0",
+  "description": "SheepTrack command line: upload source maps and Android R8 mappings",
+  "type": "module",
+  "license": "MIT",
+  "bin": { "sheeptrack": "bin/sheeptrack.mjs" },
+  "files": ["bin"],
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test test/cli.test.mjs" }
+}

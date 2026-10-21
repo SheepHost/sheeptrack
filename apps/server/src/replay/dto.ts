@@ -1,0 +1,35 @@
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsIn, IsInt, IsISO8601, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
+
+const bool = ['true', 'false'] as const;
+const s = (max = 200) => [IsOptional(), IsString(), Length(1, max)];
+const apply = (...d: PropertyDecorator[]): PropertyDecorator => (t, k) => d.forEach((x) => x(t, k));
+
+/** Filters of the session list (FR-RPW-07/14/16). Every filter is optional and they combine with AND. */
+export class SessionsQuery {
+  @ApiPropertyOptional({ description: 'Started after (ISO 8601)' }) @IsOptional() @IsISO8601() from?: string;
+  @ApiPropertyOptional({ description: 'Started before (ISO 8601)' }) @IsOptional() @IsISO8601() to?: string;
+  @ApiPropertyOptional({ description: 'Minimum duration, ms' }) @IsOptional() @Type(() => Number) @IsInt() @Min(0) durationMin?: number;
+  @ApiPropertyOptional({ description: 'Maximum duration, ms' }) @IsOptional() @Type(() => Number) @IsInt() @Min(0) durationMax?: number;
+  @ApiPropertyOptional({ description: 'ISO country codes, comma-separated' }) @IsOptional() @Matches(/^[A-Za-z]{2}(,[A-Za-z]{2})*$/) country?: string;
+  @ApiPropertyOptional({ description: 'Platform: web, android, ios…' }) @apply(...s(50)) platform?: string;
+  @ApiPropertyOptional({ description: 'Device model contains (events property device_model)' }) @apply(...s()) device?: string;
+  @ApiPropertyOptional({ description: 'Operating system, exact' }) @apply(...s(50)) os?: string;
+  @ApiPropertyOptional({ description: 'Browser name contains (Chrome, Safari…)' }) @apply(...s(50)) browser?: string;
+  @ApiPropertyOptional({ description: 'Visited URL / screen contains' }) @apply(...s(500)) url?: string;
+  @ApiPropertyOptional({ description: 'Session has an event with this name' }) @apply(...s()) event?: string;
+  @ApiPropertyOptional({ enum: bool, description: 'Only sessions with (true) or without (false) errors' }) @IsOptional() @IsIn(bool) hasError?: 'true' | 'false';
+  @ApiPropertyOptional({ description: 'An $error of the session has a message containing this text' }) @apply(...s()) errorText?: string;
+  @ApiPropertyOptional({ description: 'User identifier, exact' }) @apply(...s()) distinctId?: string;
+  @ApiPropertyOptional({ description: 'App version, exact' }) @apply(...s(100)) appVersion?: string;
+  @ApiPropertyOptional({ description: 'Flag value received: "key=value" (variant, or true/false)' }) @IsOptional() @Matches(/^[^=]{1,100}=.{1,100}$/) flag?: string;
+  @ApiPropertyOptional({ description: 'Clicked this CSS selector (exact, as captured)' }) @apply(...s(500)) clickedSelector?: string;
+  @ApiPropertyOptional({ enum: bool, description: 'Had a rage click' }) @IsOptional() @IsIn(bool) rageClick?: 'true' | 'false';
+  @ApiPropertyOptional({ enum: bool }) @IsOptional() @IsIn(bool) hasReplay?: 'true' | 'false';
+  @ApiPropertyOptional({ enum: ['prod', 'dev'] }) @IsOptional() @IsIn(['prod', 'dev']) environment?: 'prod' | 'dev';
+  @ApiPropertyOptional({ enum: ['startedAt', 'durationMs', 'errorCount'], default: 'startedAt' }) @IsOptional() @IsIn(['startedAt', 'durationMs', 'errorCount']) sort?: 'startedAt' | 'durationMs' | 'errorCount';
+  @ApiPropertyOptional({ enum: ['asc', 'desc'], default: 'desc' }) @IsOptional() @IsIn(['asc', 'desc']) order?: 'asc' | 'desc';
+  @ApiPropertyOptional({ default: 50, maximum: 100 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
+  @ApiPropertyOptional({ description: 'nextCursor of the previous page (valid for the same sort and order)' }) @IsOptional() @IsString() @Length(1, 500) cursor?: string;
+}

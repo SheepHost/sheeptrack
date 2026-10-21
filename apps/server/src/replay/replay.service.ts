@@ -1,0 +1,146 @@
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { DeleteObjectsCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import type { Readable } from 'node:stream';
+import { Prisma } from '../generated/prisma/client.js';
+import { PrismaService } from '../core/prisma.service.js';
+import { S3Service } from '../core/s3.service.js';
+import type { SessionsQuery } from './dto.js';
+
+const SORT_COLUMNS = { startedAt: 'started_at', durationMs: 'duration_ms', errorCount: 'error_count' } as const;
+const CAST = { startedAt: 'timestamptz', durationMs: 'int', errorCount: 'int' } as const;
+const MAX_TIMELINE_EVENTS = 5000;
+const likeOf = (v: string) => `%${v.replace(/[\\%_]/g, '\\$&')}%`;
+
+interface Row {
+  id: string; distinct_id: string; environment: string; started_at: Date; ended_at: Date; duration_ms: number; entry_url: string | null;
+  platform: string | null; os: string | null; app_version: string | null; country: string | null; error_count: number; has_replay: boolean; bytes: bigint;
+}
+const toSession = (r: Row) => ({
+  id: r.id, distinctId: r.distinct_id, environment: r.environment, startedAt: r.started_at, endedAt: r.ended_at, durationMs: r.duration_ms, entryUrl: r.entry_url,
+  platform: r.platform, os: r.os, appVersion: r.app_version, country: r.country, errorCount: r.error_count, hasReplay: r.has_replay, bytes: r.bytes,
+});
+
+/** Read side of replay (FR-RPW-07/08/16). Every method takes the organization explicitly: the share-link module calls them without a session. */
+@Injectable()
+export class ReplayService {
+  private readonly log = new Logger('ReplayService');
+
+  constructor(private readonly prisma: PrismaService, private readonly s3: S3Service) {}
+
+  async list(orgId: string, projectId: string, q: SessionsQuery) {
+    const sort = q.sort ?? 'startedAt';
+    const dir = q.order === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+    const col = Prisma.raw(`s.${SORT_COLUMNS[sort]}`); // whitelisted above, never user text
+    const limit = q.limit ?? 50;
+    // Behaviour filters look into the session's events, bounded to its time range (uses the (project, name, ts) index).
+    const has = (cond: Prisma.Sql) => Prisma.sql`EXISTS (SELECT 1 FROM events e WHERE e.project_id = s.project_id AND e.session_id = s.id
+      AND e.ts BETWEEN s.started_at - interval '10 minutes' AND s.ended_at + interval '10 minutes' AND ${cond})`;
+    const where: Prisma.Sql[] = [Prisma.sql`s.project_id = ${projectId}::uuid`];
+    const add = (cond: Prisma.Sql | undefined) => cond && where.push(cond);
+    if (q.from) add(Prisma.sql`s.started_at >= ${q.from}::timestamptz`);
+    if (q.to) add(Prisma.sql`s.started_at <= ${q.to}::timestamptz`);
+    if (q.durationMin !== undefined) add(Prisma.sql`s.duration_ms >= ${q.durationMin}`);
+    if (q.durationMax !== undefined) add(Prisma.sql`s.duration_ms <= ${q.durationMax}`);
+    if (q.country) add(Prisma.sql`s.country = ANY(${q.country.toUpperCase().split(',')}::text[])`);
+    if (q.platform) add(Prisma.sql`s.platform = ${q.platform}`);
+    if (q.os) add(Prisma.sql`s.os = ${q.os}`);
+    if (q.distinctId) add(Prisma.sql`s.distinct_id = ${q.distinctId}`);
+    if (q.appVersion) add(Prisma.sql`s.app_version = ${q.appVersion}`);
+    if (q.environment) add(Prisma.sql`s.environment = ${q.environment}`);
+    if (q.hasReplay) add(Prisma.sql`s.has_replay = ${q.hasReplay === 'true'}`);
+    if (q.hasError) add(q.hasError === 'true' ? Prisma.sql`s.error_count > 0` : Prisma.sql`s.error_count = 0`);
+    if (q.device) add(has(Prisma.sql`e.name IN ('$pageview', '$screen') AND e.props->>'device_model' ILIKE ${likeOf(q.device)}`));
+    if (q.browser) add(has(Prisma.sql`e.name IN ('$pageview', '$screen') AND e.props->>'browser' ILIKE ${likeOf(q.browser)}`));
+    if (q.url) add(has(Prisma.sql`e.name IN ('$pageview', '$screen') AND COALESCE(e.props->>'url', e.props->>'screen') ILIKE ${likeOf(q.url)}`));
+    if (q.event) add(has(Prisma.sql`e.name = ${q.event}`));
+    if (q.errorText) add(has(Prisma.sql`e.name = '$error' AND e.props->>'message' ILIKE ${likeOf(q.errorText)}`));
+    if (q.clickedSelector) add(has(Prisma.sql`e.name = '$autocapture' AND e.props->>'selector' = ${q.clickedSelector}`));
+    if (q.rageClick) {
+      const rage = has(Prisma.sql`e.name = '$rageclick'`);
+      add(q.rageClick === 'true' ? rage : Prisma.sql`NOT ${rage}`);
+    }
+    if (q.flag) {
+      const i = q.flag.indexOf('=');
+      add(has(Prisma.sql`e.name = '$feature_flag_called' AND e.props->>'flag' = ${q.flag.slice(0, i)} AND COALESCE(e.props->>'variant', e.props->>'enabled') = ${q.flag.slice(i + 1)}`));
+    }
+    if (q.cursor) {
+      const c = decodeCursor(q.cursor);
+      if (sort === 'startedAt' ? Number.isNaN(Date.parse(c.v)) : !/^\d{1,10}$/.test(c.v)) throw new BadRequestException('Invalid cursor');
+      const cmp = q.order === 'asc' ? Prisma.sql`>` : Prisma.sql`<`;
+      where.push(Prisma.sql`(${col}, s.id) ${cmp} (${c.v}::${Prisma.raw(CAST[sort])}, ${c.id})`);
+    }
+    const rows = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<Row[]>`
+      SELECT s.id, s.distinct_id, s.environment, s.started_at, s.ended_at, s.duration_ms, s.entry_url, s.platform, s.os, s.app_version,
+             s.country, s.error_count, s.has_replay, s.bytes
+      FROM sessions s WHERE ${Prisma.join(where, ' AND ')}
+      ORDER BY ${col} ${dir}, s.id ${dir} LIMIT ${limit + 1}`);
+    const page = rows.slice(0, limit);
+    const last = page[page.length - 1];
+    const value = last && (sort === 'startedAt' ? last.started_at.toISOString() : String(sort === 'durationMs' ? last.duration_ms : last.error_count));
+    return { items: page.map(toSession), nextCursor: rows.length > limit && last ? encodeCursor(value, last.id) : null };
+  }
+
+  /** Session metadata + the events of the session for the player timeline (clicks, errors, network, console, custom). */
+  async detail(orgId: string, projectId: string, id: string) {
+    return this.prisma.withOrg(orgId, async (tx) => {
+      const [s] = await tx.$queryRaw<Row[]>`SELECT * FROM sessions WHERE project_id = ${projectId}::uuid AND id = ${id}`;
+      if (!s) throw new NotFoundException('Session not found');
+      const events = await tx.$queryRaw<{ id: string; ts: Date; name: string; distinct_id: string; props: unknown }[]>`
+        SELECT id, ts, name, distinct_id, props FROM events
+        WHERE project_id = ${projectId}::uuid AND session_id = ${id} AND ts BETWEEN ${s.started_at}::timestamptz - interval '10 minutes' AND ${s.ended_at}::timestamptz + interval '10 minutes'
+        ORDER BY ts, id LIMIT ${MAX_TIMELINE_EVENTS}`;
+      return { session: toSession(s), events: events.map((e) => ({ id: e.id, ts: e.ts, name: e.name, distinctId: e.distinct_id, props: e.props })) };
+    });
+  }
+
+  /** [{ seq, kind, bytes, firstTs, lastTs }] in playback order. */
+  async chunks(orgId: string, projectId: string, id: string) {
+    return this.prisma.withOrg(orgId, async (tx) => {
+      if (!(await tx.session.findUnique({ where: { projectId_id: { projectId, id } }, select: { id: true } }))) throw new NotFoundException('Session not found');
+      return tx.replayChunk.findMany({ where: { projectId, sessionId: id }, orderBy: { seq: 'asc' }, select: { seq: true, kind: true, bytes: true, firstTs: true, lastTs: true } });
+    });
+  }
+
+  /** The gzip blob of one chunk, read from S3 by the API (no signed URL leaves the server). */
+  async chunkStream(orgId: string, projectId: string, id: string, seq: number): Promise<{ body: Readable; bytes: number }> {
+    const chunk = await this.prisma.withOrg(orgId, (tx) => tx.replayChunk.findUnique({ where: { projectId_sessionId_seq: { projectId, sessionId: id, seq } }, select: { s3Key: true, bytes: true } }));
+    if (!chunk) throw new NotFoundException('Chunk not found');
+    try {
+      const r = await this.s3.client.send(new GetObjectCommand({ Bucket: this.s3.bucket, Key: chunk.s3Key }));
+      return { body: r.Body as Readable, bytes: chunk.bytes };
+    } catch {
+      throw new NotFoundException('Chunk blob not found');
+    }
+  }
+
+  /** Deletes the session, its chunks (rows then blobs) and its events. */
+  async remove(orgId: string, projectId: string, id: string) {
+    const keys = await this.prisma.withOrg(orgId, async (tx) => {
+      const [s] = await tx.$queryRaw<Row[]>`SELECT * FROM sessions WHERE project_id = ${projectId}::uuid AND id = ${id}`;
+      if (!s) throw new NotFoundException('Session not found');
+      const chunks = await tx.replayChunk.findMany({ where: { projectId, sessionId: id }, select: { s3Key: true } });
+      await tx.replayChunk.deleteMany({ where: { projectId, sessionId: id } });
+      await tx.$executeRaw`DELETE FROM events WHERE project_id = ${projectId}::uuid AND session_id = ${id}
+        AND ts BETWEEN ${s.started_at}::timestamptz - interval '1 day' AND ${s.ended_at}::timestamptz + interval '1 day'`;
+      await tx.session.delete({ where: { projectId_id: { projectId, id } } });
+      return chunks.map((c) => c.s3Key);
+    });
+    for (let i = 0; i < keys.length; i += 1000) {
+      try {
+        await this.s3.client.send(new DeleteObjectsCommand({ Bucket: this.s3.bucket, Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })), Quiet: true } }));
+      } catch (e) {
+        this.log.error(`S3 delete failed for session ${id} (left for the reconciliation job): ${(e as Error).message}`);
+      }
+    }
+    return { deletedChunks: keys.length };
+  }
+}
+
+const encodeCursor = (v: string, id: string) => Buffer.from(JSON.stringify([v, id])).toString('base64url');
+function decodeCursor(c: string): { v: string; id: string } {
+  try {
+    const [v, id] = JSON.parse(Buffer.from(c, 'base64url').toString('utf8'));
+    if (typeof v === 'string' && typeof id === 'string') return { v, id };
+  } catch { /* falls through */ }
+  throw new BadRequestException('Invalid cursor');
+}

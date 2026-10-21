@@ -1,0 +1,137 @@
+// Consent banner configuration: CNIL-aligned defaults (FR-CMP-03/06/09) and validation (unit-tested in consent.lib.test.ts).
+import { BadRequestException } from '@nestjs/common';
+import type { ConsentCategory } from '@sheeptrack/protocol';
+
+export const CATEGORY_KEYS: ConsentCategory[] = ['necessary', 'analytics', 'replay', 'personalization', 'marketing'];
+/** 13 months: the longest lifetime the CNIL accepts for an audience-measurement tracker (FR-CMP-04). */
+export const MAX_VALIDITY_DAYS = 395;
+
+export interface BannerText {
+  title: string; body: string; accept_all: string; reject_all: string; customize: string; save: string; manage: string;
+  categories: Partial<Record<ConsentCategory, { label: string; description: string }>>;
+}
+export interface ConsentSettings {
+  enabled: boolean; exempt_analytics: boolean; respect_gpc: boolean; validity_days: number; regions: 'eu' | 'always';
+  style: { primary?: string; background?: string; text?: string; font?: string; position?: 'bottom' | 'bottom-left' | 'center'; logo_url?: string };
+}
+export interface ConsentContent {
+  categories: { key: ConsentCategory; required: boolean }[];
+  texts: Record<string, BannerText>;
+  settings: ConsentSettings;
+}
+
+export const DEFAULT_CATEGORIES: ConsentContent['categories'] = [
+  { key: 'necessary', required: true }, { key: 'analytics', required: false }, { key: 'replay', required: false },
+  { key: 'personalization', required: false }, { key: 'marketing', required: false },
+];
+
+// "Tout refuser" sits at the same level as "Tout accepter"; silence and scrolling count as refusal; the choice can be
+// changed at any time (CNIL guidance, FR-CMP-03/06/07).
+export const DEFAULT_TEXTS: Record<string, BannerText> = {
+  fr: {
+    title: 'Votre vie privée, votre choix',
+    body: 'Nous utilisons des traceurs pour mesurer l’audience de ce site, enregistrer des sessions pour corriger des problèmes et personnaliser votre expérience. '
+      + 'Vous pouvez accepter ou refuser chaque catégorie. Sans choix de votre part, aucun traceur facultatif n’est déposé. '
+      + 'Votre choix est conservé 6 mois et vous pouvez le modifier ou le retirer à tout moment via « Gérer mes cookies ».',
+    accept_all: 'Tout accepter', reject_all: 'Tout refuser', customize: 'Personnaliser', save: 'Enregistrer mes choix', manage: 'Gérer mes cookies',
+    categories: {
+      necessary: { label: 'Strictement nécessaires', description: 'Indispensables au fonctionnement du site. Ils ne peuvent pas être désactivés.' },
+      analytics: { label: 'Mesure d’audience', description: 'Nous aident à comprendre comment le site est utilisé (pages vues, parcours).' },
+      replay: { label: 'Relecture de sessions', description: 'Enregistre votre navigation, avec masquage des champs de saisie, pour identifier les difficultés rencontrées.' },
+      personalization: { label: 'Personnalisation', description: 'Vous reconnaît d’une visite à l’autre pour adapter les fonctionnalités qui vous sont proposées.' },
+      marketing: { label: 'Marketing', description: 'Permet de mesurer l’efficacité de nos campagnes et de vous proposer des contenus adaptés.' },
+    },
+  },
+  en: {
+    title: 'Your privacy, your choice',
+    body: 'We use trackers to measure the audience of this site, record sessions to fix problems and personalise your experience. '
+      + 'You can accept or refuse each category. If you make no choice, no optional tracker is set. '
+      + 'Your choice is kept for 6 months and you can change or withdraw it at any time with “Manage my cookies”.',
+    accept_all: 'Accept all', reject_all: 'Reject all', customize: 'Customise', save: 'Save my choices', manage: 'Manage my cookies',
+    categories: {
+      necessary: { label: 'Strictly necessary', description: 'Required for the site to work. They cannot be switched off.' },
+      analytics: { label: 'Audience measurement', description: 'Help us understand how the site is used (page views, journeys).' },
+      replay: { label: 'Session replay', description: 'Records your browsing, with form fields masked, to identify the difficulties you meet.' },
+      personalization: { label: 'Personalisation', description: 'Recognises you between visits to adapt the features offered to you.' },
+      marketing: { label: 'Marketing', description: 'Measures the effectiveness of our campaigns and offers you relevant content.' },
+    },
+  },
+};
+
+export const DEFAULT_SETTINGS: ConsentSettings = { enabled: true, exempt_analytics: false, respect_gpc: true, validity_days: 180, regions: 'eu', style: {} };
+
+export const defaultContent = (): ConsentContent => structuredClone({ categories: DEFAULT_CATEGORIES, texts: DEFAULT_TEXTS, settings: DEFAULT_SETTINGS });
+
+const bad = (m: string) => new BadRequestException(m);
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (v: unknown, max: number, where: string): string => {
+  if (typeof v !== 'string' || !v.trim() || v.length > max) throw bad(`${where} must be a non-empty string of at most ${max} characters`);
+  return v;
+};
+const TEXT_FIELDS = ['title', 'body', 'accept_all', 'reject_all', 'customize', 'save', 'manage'] as const;
+const COLOR = /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|[a-z]{3,20})$/i; // injected in CSS by the SDK: no url(), ;, } …
+const FONT = /^[\w ,'"-]{1,100}$/;
+
+/** Validates a full banner configuration and returns the sanitized copy (unknown keys dropped). Throws 400. */
+export function normalizeContent(input: { categories?: unknown; texts?: unknown; settings?: unknown }): ConsentContent {
+  const { categories, texts, settings } = input;
+  if (!Array.isArray(categories) || categories.length > CATEGORY_KEYS.length) throw bad('categories must be an array of { key, required }');
+  const cats = categories.map((c, i) => {
+    if (!isObj(c) || !CATEGORY_KEYS.includes(c.key as ConsentCategory) || typeof c.required !== 'boolean') throw bad(`categories[${i}] must be { key: ${CATEGORY_KEYS.join('|')}, required: boolean }`);
+    return { key: c.key as ConsentCategory, required: c.key === 'necessary' ? true : c.required };
+  });
+  if (new Set(cats.map((c) => c.key)).size !== cats.length) throw bad('categories must be unique');
+  if (!cats.some((c) => c.key === 'necessary')) throw bad('the "necessary" category is mandatory');
+
+  if (!isObj(texts)) throw bad('texts must be an object keyed by language');
+  for (const lang of ['fr', 'en']) if (!isObj(texts[lang])) throw bad(`texts.${lang} is required (French and English at minimum)`);
+  const outTexts: Record<string, BannerText> = {};
+  for (const [lang, raw] of Object.entries(texts)) {
+    if (!/^[a-z]{2}(-[A-Za-z]{2})?$/.test(lang) || Object.keys(texts).length > 20) throw bad(`texts: invalid language "${lang}"`);
+    if (!isObj(raw)) throw bad(`texts.${lang} must be an object`);
+    const t = {} as BannerText;
+    for (const f of TEXT_FIELDS) t[f] = str(raw[f], f === 'body' ? 3000 : 200, `texts.${lang}.${f}`);
+    t.categories = {};
+    const rc = isObj(raw.categories) ? raw.categories : {};
+    for (const c of cats) {
+      const x = rc[c.key];
+      if (x === undefined) continue;
+      if (!isObj(x)) throw bad(`texts.${lang}.categories.${c.key} must be { label, description }`);
+      t.categories[c.key] = { label: str(x.label, 200, `texts.${lang}.categories.${c.key}.label`), description: str(x.description, 1000, `texts.${lang}.categories.${c.key}.description`) };
+    }
+    outTexts[lang] = t;
+  }
+
+  const s = isObj(settings) ? settings : {};
+  const flag = (k: 'enabled' | 'exempt_analytics' | 'respect_gpc'): boolean => {
+    if (s[k] !== undefined && typeof s[k] !== 'boolean') throw bad(`settings.${k} must be a boolean`);
+    return (s[k] as boolean | undefined) ?? DEFAULT_SETTINGS[k];
+  };
+  const days = s.validity_days ?? DEFAULT_SETTINGS.validity_days;
+  if (!Number.isInteger(days) || (days as number) < 1 || (days as number) > MAX_VALIDITY_DAYS) throw bad(`settings.validity_days must be an integer between 1 and ${MAX_VALIDITY_DAYS}`);
+  const regions = s.regions ?? DEFAULT_SETTINGS.regions;
+  if (regions !== 'eu' && regions !== 'always') throw bad('settings.regions must be "eu" or "always"');
+  const st = isObj(s.style) ? s.style : {};
+  const style: ConsentSettings['style'] = {};
+  for (const k of ['primary', 'background', 'text'] as const) if (st[k] !== undefined) style[k] = (COLOR.test(String(st[k])) ? String(st[k]) : (() => { throw bad(`settings.style.${k} must be a CSS color`); })());
+  if (st.font !== undefined) style.font = FONT.test(String(st.font)) ? String(st.font) : (() => { throw bad('settings.style.font contains forbidden characters'); })();
+  if (st.position !== undefined) {
+    if (!['bottom', 'bottom-left', 'center'].includes(st.position as string)) throw bad('settings.style.position must be bottom, bottom-left or center');
+    style.position = st.position as 'bottom';
+  }
+  if (st.logo_url !== undefined) {
+    if (typeof st.logo_url !== 'string' || st.logo_url.length > 500 || !/^https?:\/\/[^\s"'<>()]+$/i.test(st.logo_url)) throw bad('settings.style.logo_url must be an http(s) URL');
+    style.logo_url = st.logo_url;
+  }
+  return {
+    categories: cats, texts: outTexts,
+    settings: { enabled: flag('enabled'), exempt_analytics: flag('exempt_analytics'), respect_gpc: flag('respect_gpc'), validity_days: days as number, regions, style },
+  };
+}
+
+/** CSV cell with spreadsheet-formula neutralisation (=, +, -, @ at the start). */
+export function csvCell(v: unknown): string {
+  let s = v === null || v === undefined ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+}
