@@ -10,3 +10,4 @@ local.properties
 *.iml
 .idea/
 graphify-out/
+.claude/worktrees/
