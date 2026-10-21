@@ -36,7 +36,10 @@ export class AuthGuard implements CanActivate {
     const read = req.method === 'GET' || req.method === 'HEAD';
     if (principal.kind === 'user' && !read && !this.auth.csrfOk(req)) throw new ForbiddenException('CSRF token missing or invalid');
     TenantContext.set({ principal });
-    if (meta<boolean>(NO_TENANT)) return true;
+    if (meta<boolean>(NO_TENANT)) {
+      if (principal.support && !read) throw new ForbiddenException('Not available during a support session');
+      return true;
+    }
 
     const tenant = await this.resolve(principal, (req.params ?? {}) as Record<string, string>);
     if (principal.kind === 'api_key') {
@@ -53,7 +56,7 @@ export class AuthGuard implements CanActivate {
     if (params.projectId) {
       if (!UUID_RE.test(params.projectId)) throw new NotFoundException();
       const project = await this.prisma.project.findUnique({ where: { id: params.projectId }, select: { organizationId: true } });
-      if (!project) throw new NotFoundException();
+      if (!project || (p.support && project.organizationId !== p.orgId)) throw new NotFoundException(); // support stays in the granting org
       const orgId = project.organizationId;
       if (p.kind === 'api_key') {
         if (p.projectId !== params.projectId) throw new NotFoundException();
@@ -69,6 +72,7 @@ export class AuthGuard implements CanActivate {
     if (params.orgId && !UUID_RE.test(params.orgId)) throw new NotFoundException();
     const orgId = params.orgId ?? p.orgId;
     if (!orgId) throw new ForbiddenException('No organization selected');
+    if (p.support && orgId !== p.orgId) throw new NotFoundException();
     if (p.kind === 'api_key') {
       if (p.orgId !== orgId) throw new NotFoundException();
       return { orgId, projectId: p.projectId, role: apiKeyRole(p) };

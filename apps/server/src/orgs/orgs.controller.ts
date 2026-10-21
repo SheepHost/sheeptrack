@@ -159,7 +159,7 @@ export class OrgsController {
     } else {
       if (await this.prisma.user.findUnique({ where: { email: inv.email } })) throw new HttpException('Log in first to accept', HttpStatus.UNAUTHORIZED);
       if (!dto.password) throw new HttpException('password is required to create the account', HttpStatus.BAD_REQUEST);
-      userId = (await this.prisma.user.create({ data: { email: inv.email, name: dto.name, passwordHash: await this.auth.hashPassword(dto.password) } })).id;
+      userId = (await this.prisma.user.create({ data: { email: inv.email, name: dto.name, emailVerifiedAt: new Date(), passwordHash: await this.auth.hashPassword(dto.password) } })).id;
     }
     // Marks the token used atomically: a concurrent second accept updates 0 rows.
     const { count } = await this.prisma.invitation.updateMany({ where: { id: inv.id, acceptedAt: null }, data: { acceptedAt: new Date() } });

@@ -3,7 +3,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from './prisma.service.js';
 import type { Principal } from './tenant-context.js';
 
-export const actorOf = (p?: Principal) => (p ? `${p.kind}:${p.id}` : 'system');
+export const actorOf = (p?: Principal) => (p?.support ? `support:${p.support.operatorId}/as:${p.id}` : p ? `${p.kind}:${p.id}` : 'system');
 
 /** Administration journal (SEC-11, FR-ORG-10). Call it after every admin action. */
 @Injectable()

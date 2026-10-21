@@ -2,7 +2,12 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ArrayMaxSize, IsArray, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
 import { ROLES, type RoleName } from '../orgs/dto.js';
 
-export const API_KEY_SCOPES = ['read', 'write', 'export', 'sourcemaps'] as const;
+export class RotatePublicKeyDto {
+  @ApiPropertyOptional({ default: 7, description: 'Days the previous pk_ key keeps working (0 = revoke at once)' })
+  @IsOptional() @IsInt() @Min(0) @Max(30) overlapDays?: number;
+}
+
+export const API_KEY_SCOPES =['read', 'write', 'export', 'sourcemaps'] as const;
 
 export class ProjectFieldsDto {
   @ApiPropertyOptional({ type: [String], description: 'Web origins, e.g. https://www.example.com or https://*.example.com' })

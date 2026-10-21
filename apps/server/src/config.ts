@@ -22,6 +22,17 @@ export const config = {
   smtpUrl: e.SMTP_URL || undefined,
   smtpFrom: e.SMTP_FROM ?? 'SheepTrack <no-reply@localhost>',
   oidc: e.OIDC_ISSUER ? { issuer: e.OIDC_ISSUER, clientId: required('OIDC_CLIENT_ID'), clientSecret: e.OIDC_CLIENT_SECRET ?? '' } : undefined,
+  databaseMigrateUrl: e.DATABASE_MIGRATE_URL || undefined,
+  /** Instance operators (superadmin): plans, organizations, support access. Needs a verified e-mail. */
+  operatorEmails: (e.OPERATOR_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+  /** Multi mode: e-mail verification before first login (FR-ORG-11). */
+  requireEmailVerification: e.TENANCY_MODE === 'multi' && e.REQUIRE_EMAIL_VERIFICATION !== 'false',
+  /** Bearer token for /metrics; unset = internal network only. */
+  metricsToken: e.METRICS_TOKEN || undefined,
+  orgDeletionGraceDays: Number(e.ORG_DELETION_GRACE_DAYS ?? 14),
+  backupRetentionDays: 14,
+  /** Open sign-ups per hour and per IP (FR-ORG-11). */
+  signupRatePerHour: Number(e.SIGNUP_RATE_PER_HOUR ?? 5),
   consentLogRetentionDays: Number(e.CONSENT_LOG_RETENTION_DAYS ?? 395),
   s3: {
     endpoint: e.S3_ENDPOINT || undefined,

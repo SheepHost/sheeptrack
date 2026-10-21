@@ -11,6 +11,8 @@ export interface Principal {
   /** API keys are bound to one project. */
   projectId?: string;
   scopes?: string[];
+  /** Operator acting as this user under a support grant (FR-ORG-13); expiresAt = unix ms. */
+  support?: { operatorId: string; expiresAt: number };
 }
 
 export interface TenantStore {

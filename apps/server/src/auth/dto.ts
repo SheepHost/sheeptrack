@@ -21,3 +21,11 @@ export class TotpCodeDto {
 export class SwitchOrgDto {
   @ApiProperty() @IsUUID() organizationId: string;
 }
+
+export class VerifyEmailDto {
+  @ApiProperty() @IsString() @Length(20, 200) token: string;
+}
+
+export class EmailDto {
+  @ApiProperty() @IsEmail() @MaxLength(254) email: string;
+}
