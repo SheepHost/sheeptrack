@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import * as oidc from 'openid-client';
 import { config } from '../config.js';
+import { safeFetch } from '../core/ssrf.js';
 
 export const OIDC_COOKIE = 'st_oidc';
 /** Pending second factor after a successful OIDC login (short-lived, typ "oidc-totp"). */
@@ -22,7 +23,7 @@ export const implicitLinkAllowed = (u: { passwordHash: string | null; totpEnable
 export const oidcRedirectUri = () => `${config.publicUrl}/api/v1/auth/oidc/callback`;
 export const ssoRedirectUri = () => `${config.publicUrl}/api/v1/auth/sso/callback`;
 
-export interface OidcClientConfig { issuer: string; clientId: string; clientSecret: string }
+export interface OidcClientConfig { issuer: string; clientId: string; clientSecret: string; /** tenant-supplied issuer: https only, public hosts only, no redirects */ restricted?: boolean }
 export interface OidcChecks { verifier: string; state: string; nonce: string }
 
 /** Generic OIDC (authorization code + PKCE), Pocket ID being the reference provider (FR-PRJ-06). Also serves per-organization SSO. */
@@ -36,7 +37,8 @@ export class OidcService {
     let c = this.cfgs.get(k);
     if (!c) {
       const issuer = new URL(o.issuer);
-      c = oidc.discovery(issuer, o.clientId, o.clientSecret, undefined, issuer.protocol === 'http:' ? { execute: [oidc.allowInsecureRequests] } : undefined)
+      const opts = o.restricted ? { [oidc.customFetch]: safeFetch } : issuer.protocol === 'http:' ? { execute: [oidc.allowInsecureRequests] } : undefined;
+      c = oidc.discovery(issuer, o.clientId, o.clientSecret, undefined, opts)
         .catch((err) => { this.cfgs.delete(k); throw err; });
       this.cfgs.set(k, c);
     }

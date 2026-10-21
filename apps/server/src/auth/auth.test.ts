@@ -63,3 +63,26 @@ test('implicit OIDC linking: only verified accounts without password or TOTP', (
   assert.ok(!implicitLinkAllowed({ ...ok, totpEnabled: true }));
   assert.ok(!implicitLinkAllowed({ ...ok, emailVerifiedAt: null }));
 });
+
+test('assertPublicUrl rejects internal addresses and accepts public ones', async () => {
+  const { assertPublicUrl } = await import('../core/ssrf.js');
+  const res = (...a: string[]) => async () => a.map((address) => ({ address }));
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.1', '100.64.0.1', '169.254.169.254', '0.0.0.0', '224.0.0.1', '::1', '::', 'fe80::1', 'fc00::1', 'fd12::1', '::ffff:127.0.0.1', 'ff02::1']) {
+    await assert.rejects(assertPublicUrl('https://x.test/', res(ip)), /not public/, ip);
+  }
+  await assert.rejects(assertPublicUrl('https://x.test/', res('8.8.8.8', '10.0.0.1')), /not public/);
+  await assert.rejects(assertPublicUrl('https://[::1]/'), /not public/);
+  await assert.rejects(assertPublicUrl('https://x.test/', res()));
+  await assertPublicUrl('https://x.test/', res('93.184.216.34'));
+  await assertPublicUrl('https://x.test/', res('2606:4700::1111'));
+});
+
+test('SSO issuer of an organization must be public https (400)', async () => {
+  const { SsoController } = await import('../orgs/sso.controller.js');
+  const prisma = { organization: { findUniqueOrThrow: async () => ({ plan: null }) } };
+  const c = new SsoController(prisma as never, {} as never);
+  const t = { principal: { kind: 'user' } } as never;
+  for (const issuer of ['http://idp.example.com', 'https://localhost', 'https://127.0.0.1']) {
+    await assert.rejects(c.put(t, 'o', { issuer, clientId: 'x', clientSecret: 's' } as never), (e: { getStatus(): number }) => e.getStatus() === 400, issuer);
+  }
+});

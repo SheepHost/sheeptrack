@@ -4,6 +4,7 @@ import { MinRole, Tenant } from '../auth/decorators.js';
 import { DNS_PREFIX, dnsRecordValue, txtMatches } from '../auth/sso.service.js';
 import { AuditService } from '../core/audit.service.js';
 import { decrypt, encrypt, randomToken } from '../core/crypto.js';
+import { assertPublicUrl } from '../core/ssrf.js';
 import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { DomainDto, DomainEnforceDto, SsoConnectionDto } from './lifecycle.dto.js';
@@ -42,7 +43,8 @@ export class SsoController {
     if ((org.plan?.features as { sso?: boolean } | null)?.sso === false) throw new ForbiddenException('SSO is not included in the plan of this organization');
     let issuer: URL;
     try { issuer = new URL(dto.issuer); } catch { throw new HttpException('issuer must be a URL', HttpStatus.BAD_REQUEST); }
-    if (issuer.protocol !== 'https:' && issuer.hostname !== 'localhost') throw new HttpException('issuer must use https', HttpStatus.BAD_REQUEST);
+    if (issuer.protocol !== 'https:') throw new HttpException('issuer must use https', HttpStatus.BAD_REQUEST);
+    await assertPublicUrl(issuer).catch((e: Error) => { throw new HttpException(`issuer rejected: ${e.message}`, HttpStatus.BAD_REQUEST); });
     const existing = await this.prisma.ssoConnection.findUnique({ where: { organizationId: orgId } });
     if (!existing && !dto.clientSecret) throw new HttpException('clientSecret is required', HttpStatus.BAD_REQUEST);
     const data = { issuer: dto.issuer.replace(/\/+$/, ''), clientId: dto.clientId, enabled: dto.enabled ?? true, ...(dto.clientSecret ? { clientSecretEnc: encrypt(dto.clientSecret) } : {}) };

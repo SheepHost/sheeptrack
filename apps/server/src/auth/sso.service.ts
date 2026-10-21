@@ -49,6 +49,6 @@ export class SsoService {
   }
 
   private clientOf(orgId: string, c: { issuer: string; clientId: string; clientSecretEnc: string; enabled: boolean } | null | undefined) {
-    return c?.enabled ? { orgId, client: { issuer: c.issuer, clientId: c.clientId, clientSecret: decrypt(c.clientSecretEnc) } } : null;
+    return c?.enabled ? { orgId, client: { issuer: c.issuer, clientId: c.clientId, clientSecret: decrypt(c.clientSecretEnc), restricted: true } } : null;
   }
 }
