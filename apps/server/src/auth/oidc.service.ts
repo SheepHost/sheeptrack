@@ -3,46 +3,60 @@ import * as oidc from 'openid-client';
 import { config } from '../config.js';
 
 export const OIDC_COOKIE = 'st_oidc';
+/** Pending second factor after a successful OIDC login (short-lived, typ "oidc-totp"). */
+export const OIDC_TOTP_COOKIE = 'st_oidc_totp';
 /**
  * Auto-linking an OIDC identity to an existing local account by e-mail is an account-takeover vector: allowed only
- * when the IdP vouches for the e-mail and is the configured issuer. Otherwise the user must log in with password (+ TOTP).
+ * when the IdP vouches for the e-mail and is the configured issuer. Callers must additionally refuse accounts that
+ * already have a password or an active TOTP (those link explicitly, from an authenticated session).
  */
 export function canAutoLink(info: { issuer: string; email?: string; emailVerified: boolean }, configuredIssuer: string | undefined): boolean {
   const norm = (u: string) => u.replace(/\/+$/, '');
   return !!info.email && info.emailVerified === true && !!configuredIssuer && norm(info.issuer) === norm(configuredIssuer);
 }
 
-export const oidcRedirectUri = () => `${config.publicUrl}/api/v1/auth/oidc/callback`;
+/** A local account is never linked implicitly when it has a password, an active TOTP or an unverified e-mail (pre-hijacking). */
+export const implicitLinkAllowed = (u: { passwordHash: string | null; totpEnabled: boolean; emailVerifiedAt: Date | null }) =>
+  !u.passwordHash && !u.totpEnabled && !!u.emailVerifiedAt;
 
-/** Generic OIDC (authorization code + PKCE), Pocket ID being the reference provider (FR-PRJ-06). */
+export const oidcRedirectUri = () => `${config.publicUrl}/api/v1/auth/oidc/callback`;
+export const ssoRedirectUri = () => `${config.publicUrl}/api/v1/auth/sso/callback`;
+
+export interface OidcClientConfig { issuer: string; clientId: string; clientSecret: string }
+export interface OidcChecks { verifier: string; state: string; nonce: string }
+
+/** Generic OIDC (authorization code + PKCE), Pocket ID being the reference provider (FR-PRJ-06). Also serves per-organization SSO. */
 @Injectable()
 export class OidcService {
-  private cfg?: Promise<oidc.Configuration>;
+  private readonly cfgs = new Map<string, Promise<oidc.Configuration>>();
 
-  private configuration(): Promise<oidc.Configuration> {
-    const o = config.oidc;
+  private configuration(o: OidcClientConfig | undefined = config.oidc): Promise<oidc.Configuration> {
     if (!o) throw new NotFoundException('OIDC is not configured');
-    const issuer = new URL(o.issuer);
-    this.cfg ??= oidc.discovery(issuer, o.clientId, o.clientSecret, undefined,
-      issuer.protocol === 'http:' ? { execute: [oidc.allowInsecureRequests] } : undefined)
-      .catch((err) => { this.cfg = undefined; throw err; });
-    return this.cfg;
+    const k = `${o.issuer}|${o.clientId}|${o.clientSecret.length}`;
+    let c = this.cfgs.get(k);
+    if (!c) {
+      const issuer = new URL(o.issuer);
+      c = oidc.discovery(issuer, o.clientId, o.clientSecret, undefined, issuer.protocol === 'http:' ? { execute: [oidc.allowInsecureRequests] } : undefined)
+        .catch((err) => { this.cfgs.delete(k); throw err; });
+      this.cfgs.set(k, c);
+    }
+    return c;
   }
 
-  async start() {
-    const cfg = await this.configuration();
+  async start(client?: OidcClientConfig, redirectUri = oidcRedirectUri()) {
+    const cfg = await this.configuration(client);
     const verifier = oidc.randomPKCECodeVerifier();
     const state = oidc.randomState();
     const nonce = oidc.randomNonce();
     const url = oidc.buildAuthorizationUrl(cfg, {
-      redirect_uri: oidcRedirectUri(), scope: 'openid email profile', state, nonce,
+      redirect_uri: redirectUri, scope: 'openid email profile', state, nonce,
       code_challenge: await oidc.calculatePKCECodeChallenge(verifier), code_challenge_method: 'S256',
     });
     return { url: url.href, checks: { verifier, state, nonce } };
   }
 
-  async finish(currentUrl: URL, checks: { verifier: string; state: string; nonce: string }) {
-    const cfg = await this.configuration();
+  async finish(currentUrl: URL, checks: OidcChecks, client?: OidcClientConfig) {
+    const cfg = await this.configuration(client);
     const tokens = await oidc.authorizationCodeGrant(cfg, currentUrl, { pkceCodeVerifier: checks.verifier, expectedState: checks.state, expectedNonce: checks.nonce });
     const claims = tokens.claims();
     if (!claims) throw new Error('No ID token');

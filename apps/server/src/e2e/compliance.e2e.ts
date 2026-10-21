@@ -1,0 +1,274 @@
+// GDPR erasure (SEC-05), retention (SEC-06), S3 reconciliation, org export/deletion (FR-ORG-12), metering drift (NFR-20),
+// backup (NFR-10), key rotation, flags oracle guard, /metrics access.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
+import { Client, signup, start, type Harness } from './harness.js';
+import type { PurgeService } from '../retention/purge.service.js';
+import type { RetentionService } from '../retention/retention.service.js';
+import type { ReconcileService } from '../gdpr/reconcile.service.js';
+import type { MeteringService } from '../retention/metering.service.js';
+import type { BackupService } from '../retention/backup.service.js';
+import type { S3Service } from '../core/s3.service.js';
+
+let h: Harness;
+let s3: S3Service;
+let retention: RetentionService;
+let reconcile: ReconcileService;
+const DAY = 86_400_000;
+const ago = (days: number) => new Date(Date.now() - days * DAY);
+
+before(async () => {
+  h = await start();
+  const get = async <T>(path: string, name: string): Promise<T> => h.app.get((await import(path))[name], { strict: false });
+  s3 = await get('../core/s3.service.js', 'S3Service');
+  retention = await get('../retention/retention.service.js', 'RetentionService');
+  reconcile = await get('../gdpr/reconcile.service.js', 'ReconcileService');
+});
+after(() => h?.close());
+
+const q = (sql: string, params: unknown[] = []) => h.owner.query(sql, params);
+const count = async (table: string, where: string, params: unknown[]) => Number((await q(`SELECT count(*)::int AS n FROM ${table} WHERE ${where}`, params)).rows[0].n);
+const blob = (key: string) => s3.get(key).then(() => true, () => false);
+
+async function newOrg(label: string) {
+  const o = await signup(h.base, label);
+  const project = (await o.client.req('POST', '/api/v1/projects', { name: `${label}-${randomUUID()}` })).json as { id: string; publicKey: string };
+  return { ...o, project };
+}
+type Org = Awaited<ReturnType<typeof newOrg>>;
+
+/** A replay chunk row + its S3 object (rows are written directly: the ingestion path is covered by ingest.e2e). */
+async function seedChunk(o: Org, sessionId: string, distinctId: string, createdAt = new Date(), seq = 0) {
+  const key = `o/${o.orgId}/p/${o.project.id}/s/${sessionId}/${seq}.json.gz`;
+  await s3.put(key, Buffer.from('{}'), 'application/json', 'gzip');
+  await q(`INSERT INTO sessions (project_id, organization_id, id, distinct_id, started_at, ended_at, has_replay) VALUES ($1,$2,$3,$4,now(),now(),true) ON CONFLICT DO NOTHING`,
+    [o.project.id, o.orgId, sessionId, distinctId]);
+  await q(`INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256, created_at) VALUES ($1,$2,$3,$4,'dom',$5,2,now(),now(),'x',$6)`,
+    [o.project.id, o.orgId, sessionId, seq, key, createdAt]);
+  return key;
+}
+async function seedEvent(o: Org, distinctId: string, ts = new Date(), sessionId: string | null = null) {
+  await q(`INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id, session_id) VALUES ($1,$2,$3,$4,'$pageview',$5,$6)`,
+    [o.project.id, o.orgId, randomUUID(), ts, distinctId, sessionId]);
+}
+
+test('GDPR: access then erasure removes every row and blob of the person and of its linked identities, nobody else', async () => {
+  const A = await newOrg('gdpr');
+  const B = await newOrg('gdpr-other');
+  const pid = A.project.id;
+  const [anon, user, other] = [`anon_${randomUUID()}`, `user_${randomUUID()}`, `other_${randomUUID()}`];
+  for (const id of [anon, user, other]) {
+    await q(`INSERT INTO persons (project_id, organization_id, distinct_id, first_seen, last_seen) VALUES ($1,$2,$3,now(),now())`, [pid, A.orgId, id]);
+    await seedEvent(A, id);
+  }
+  await q(`INSERT INTO identity_links (project_id, organization_id, anonymous_id, distinct_id) VALUES ($1,$2,$3,$4)`, [pid, A.orgId, anon, user]);
+  const cohort = (await q(`INSERT INTO cohorts (project_id, organization_id, name, kind) VALUES ($1,$2,'c','static') RETURNING id`, [pid, A.orgId])).rows[0].id;
+  for (const id of [user, other]) await q(`INSERT INTO cohort_members (cohort_id, organization_id, distinct_id) VALUES ($1,$2,$3)`, [cohort, A.orgId, id]);
+  const keyAnon = await seedChunk(A, `s_${randomUUID()}`, anon);
+  const keyUser = await seedChunk(A, `s_${randomUUID()}`, user);
+  const keyOther = await seedChunk(A, `s_${randomUUID()}`, other);
+
+  const base = `/api/v1/projects/${pid}/persons/${encodeURIComponent(user)}`;
+  const exp = await A.client.req('GET', `${base}/export`);
+  assert.equal(exp.status, 200, exp.text);
+  assert.deepEqual([...exp.json.distinctIds].sort(), [anon, user].sort());
+  assert.equal(exp.json.events.length, 2);
+  assert.equal(exp.json.sessions.length, 2);
+  assert.ok(!exp.text.includes(other));
+
+  assert.equal((await B.client.req('DELETE', base)).status, 404, 'foreign organization');
+  assert.equal((await new Client(h.base).req('DELETE', base)).status, 401);
+  const r = await A.client.req('DELETE', base);
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.blobs, 2);
+
+  for (const id of [anon, user]) {
+    assert.equal(await count('events', 'project_id=$1 AND distinct_id=$2', [pid, id]), 0);
+    assert.equal(await count('sessions', 'project_id=$1 AND distinct_id=$2', [pid, id]), 0);
+    assert.equal(await count('persons', 'project_id=$1 AND distinct_id=$2', [pid, id]), 0);
+  }
+  assert.equal(await count('identity_links', 'project_id=$1', [pid]), 0);
+  assert.equal(await count('cohort_members', 'cohort_id=$1 AND distinct_id=$2', [cohort, user]), 0);
+  assert.equal(await count('replay_chunks', 'project_id=$1 AND session_id IN (SELECT id FROM sessions WHERE distinct_id=$2)', [pid, other]), 1);
+  assert.equal(await blob(keyAnon), false);
+  assert.equal(await blob(keyUser), false);
+  assert.equal(await blob(keyOther), true, 'bystander untouched');
+  assert.equal(await count('events', 'project_id=$1 AND distinct_id=$2', [pid, other]), 1);
+  assert.equal(await count('cohort_members', 'cohort_id=$1 AND distinct_id=$2', [cohort, other]), 1);
+  const audit = (await q(`SELECT action, target, metadata FROM audit_log WHERE organization_id=$1 AND action='person.erase'`, [A.orgId])).rows;
+  assert.equal(audit.length, 1);
+  assert.ok(!JSON.stringify(audit).includes(user), 'the identifier is not kept in the audit log');
+  await s3.deleteKeys([keyOther]);
+});
+
+test('retention: old partition dropped, shorter retentions deleted per project, replay blobs then rows purged, consent logs purged', async () => {
+  const A = await newOrg('retention');
+  const pid = A.project.id;
+  await q(`CREATE TABLE IF NOT EXISTS events_202001 PARTITION OF events FOR VALUES FROM ('2020-01-01') TO ('2020-02-01')`);
+  await q(`REVOKE ALL ON events_202001 FROM sheeptrack_app`);
+  await q(`INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id) VALUES ($1,$2,$3,'2020-01-15','old','d')`, [pid, A.orgId, randomUUID()]);
+
+  const patch = await A.client.req('PATCH', `/api/v1/projects/${pid}`, { retentionEventsDays: 30, retentionReplayDays: 30 });
+  assert.equal(patch.status, 200, patch.text);
+  await seedEvent(A, 'd', ago(60));
+  await seedEvent(A, 'd', ago(1));
+  const oldKey = await seedChunk(A, `s_old_${randomUUID()}`, 'd', ago(40));
+  const newKey = await seedChunk(A, `s_new_${randomUUID()}`, 'd', ago(1));
+  await q(`INSERT INTO consent_logs (project_id, organization_id, consent_id, ts, policy_version, choices, source) VALUES ($1,$2,'c',$3,1,'{}','banner'), ($1,$2,'c',now(),1,'{}','banner')`, [pid, A.orgId, ago(500)]);
+
+  await retention.runAll();
+
+  assert.equal((await q(`SELECT to_regclass('events_202001') AS t`)).rows[0].t, null, 'partition dropped');
+  assert.equal(await count('events', `project_id=$1 AND name='$pageview'`, [pid]), 1, 'only the recent event is left (per-project DELETE)');
+  assert.equal(await count('replay_chunks', 'project_id=$1', [pid]), 1);
+  assert.equal(await blob(oldKey), false);
+  assert.equal(await blob(newKey), true);
+  assert.equal(await count('sessions', `project_id=$1 AND has_replay`, [pid]), 1);
+  assert.equal(await count('consent_logs', 'project_id=$1', [pid]), 1);
+  assert.equal(Number((await q(`SELECT count(*)::int n FROM pg_inherits WHERE inhparent='events'::regclass AND inhrelid::regclass::text = 'events_default'`)).rows[0].n), 1, 'default partition kept');
+  await s3.deleteKeys([newKey]);
+});
+
+test('reconciliation: blobs without row and rows without blob are removed, in-flight objects are spared', async () => {
+  const A = await newOrg('reconcile');
+  const sid = `s_${randomUUID()}`;
+  const withBoth = await seedChunk(A, sid, 'd', ago(2), 0);
+  const rowOnly = await seedChunk(A, sid, 'd', ago(2), 1);
+  await s3.deleteKeys([rowOnly]);
+  const blobOnly = `o/${A.orgId}/p/${A.project.id}/s/${sid}/9.json.gz`;
+  await s3.put(blobOnly, Buffer.from('{}'), 'application/json');
+  const ghost = `o/${randomUUID()}/p/${randomUUID()}/s/x/0.json.gz`;
+  await s3.put(ghost, Buffer.from('{}'), 'application/json');
+
+  // Fresh objects of an existing project are left alone (ingestion may still be committing the row); a deleted project loses its prefix at once.
+  await reconcile.run();
+  assert.equal(await blob(blobOnly), true);
+  assert.equal(await blob(ghost), false);
+  // ...and cleaned once older than a day (clock moved forward).
+  const r = await reconcile.run(new Date(Date.now() + 2 * DAY));
+  assert.ok(r.orphanBlobs >= 1 && r.orphanRows >= 1, JSON.stringify(r));
+  assert.equal(await blob(blobOnly), false);
+  assert.equal(await blob(withBoth), true);
+  assert.equal(await count('replay_chunks', 'project_id=$1', [A.project.id]), 1);
+  await s3.deleteKeys([withBoth]);
+});
+
+test('project deletion removes its S3 prefix', async () => {
+  const A = await newOrg('projdel');
+  const key = await seedChunk(A, `s_${randomUUID()}`, 'd');
+  const r = await A.client.req('DELETE', `/api/v1/projects/${A.project.id}`);
+  assert.equal(r.status, 204);
+  assert.equal(await blob(key), false);
+});
+
+test('organization export, then deletion only after the grace period (rows and blobs)', async () => {
+  const A = await newOrg('orgdel');
+  const key = await seedChunk(A, `s_${randomUUID()}`, 'd');
+  await seedEvent(A, 'd');
+  const orgPath = `/api/v1/organizations/${A.orgId}`;
+
+  const exp = await A.client.req('POST', `${orgPath}/export`);
+  assert.equal(exp.status, 201, exp.text);
+  assert.equal(exp.json.blobs, 1);
+  const dl = await fetch(`${h.base}${orgPath}/exports/${exp.json.id}`, { headers: { cookie: [...A.client.cookies].map(([k, v]) => `${k}=${v}`).join('; ') } });
+  assert.equal(dl.status, 200);
+  const archive = JSON.parse(gunzipSync(Buffer.from(await dl.arrayBuffer())).toString());
+  assert.deepEqual(archive.blobs.map((b: { key: string }) => b.key), [key]);
+  assert.equal(archive.tables.events.length, 1);
+  assert.equal(archive.projects[0].id, A.project.id);
+  assert.ok(!JSON.stringify(archive).includes('key_hash'), 'no secrets in the archive');
+
+  const req = await A.client.req('POST', `${orgPath}/deletion`, { graceDays: 1 });
+  assert.equal(req.status, 200, req.text);
+  assert.equal((await A.client.req('GET', `${orgPath}/deletion`)).json.pending, true);
+  assert.equal(await retention.deleteDueOrganizations(), 0, 'grace period running');
+  assert.equal(await count('organizations', 'id=$1', [A.orgId]), 1);
+
+  const cancel = await A.client.req('DELETE', `${orgPath}/deletion`);
+  assert.equal(cancel.status, 204);
+  await A.client.req('POST', `${orgPath}/deletion`, { graceDays: 1 });
+  await q(`UPDATE organizations SET deletion_scheduled_at = now() - interval '1 minute' WHERE id=$1`, [A.orgId]);
+  assert.equal(await retention.deleteDueOrganizations(), 1);
+
+  assert.equal(await count('organizations', 'id=$1', [A.orgId]), 0);
+  assert.equal(await count('projects', 'organization_id=$1', [A.orgId]), 0);
+  assert.equal(await count('events', 'organization_id=$1', [A.orgId]), 0);
+  assert.equal(await count('replay_chunks', 'organization_id=$1', [A.orgId]), 0);
+  assert.equal(await blob(key), false);
+  assert.equal(await blob(`exports/${A.orgId}/${exp.json.id}.json.gz`), false);
+});
+
+test('metering reconciliation flags a counter that drifts more than 1%', async () => {
+  const A = await newOrg('metering');
+  await seedEvent(A, 'd');
+  await seedEvent(A, 'd');
+  const period = new Date().toISOString().slice(0, 7);
+  await q(`INSERT INTO org_usage (organization_id, period, metric, value) VALUES ($1,$2,'events',2), ($1,$2,'replay_bytes',999)`, [A.orgId, period]);
+  const metering: MeteringService = h.app.get((await import('../retention/metering.service.js')).MeteringService, { strict: false });
+  const drifts = (await metering.run()).filter((d) => d.org === A.orgId);
+  assert.deepEqual(drifts.map((d) => d.metric), ['replay_bytes'], 'events match, replay_bytes does not');
+  const prom = await (await fetch(`${h.base}/metrics`)).text();
+  assert.match(prom, /sheeptrack_usage_drift_organizations [1-9]/);
+});
+
+test('backup: pg_dump lands in S3 backups/ and old dumps are pruned', async () => {
+  const backup: BackupService = h.app.get((await import('../retention/backup.service.js')).BackupService, { strict: false });
+  const r = await backup.run();
+  assert.ok(r && r.bytes > 1000, JSON.stringify(r));
+  assert.equal((await s3.get(r.key)).subarray(0, 5).toString(), 'PGDMP');
+  assert.equal(await backup.prune(new Date(Date.now() + 15 * DAY)) >= 1, true);
+  assert.equal(await blob(r.key), false);
+});
+
+test('public key rotation: old key works during the overlap only', async () => {
+  const A = await newOrg('rotate');
+  const sdk = new Client(h.base);
+  const probe = (key: string) => sdk.req('POST', '/i/v1/flags', { api_key: key, distinct_id: `d_${randomUUID()}` });
+
+  const oldKey = A.project.publicKey;
+  const rot = await A.client.req('POST', `/api/v1/projects/${A.project.id}/rotate-public-key`, { overlapDays: 7 });
+  assert.equal(rot.status, 200, rot.text);
+  assert.notEqual(rot.json.publicKey, oldKey);
+  assert.equal((await probe(rot.json.publicKey)).status, 200);
+  assert.equal((await probe(oldKey)).status, 200, 'overlap');
+
+  const B = await newOrg('rotate-expired');
+  const rot2 = await B.client.req('POST', `/api/v1/projects/${B.project.id}/rotate-public-key`, { overlapDays: 7 });
+  await q(`UPDATE projects SET previous_key_expires_at = now() - interval '1 second' WHERE id=$1`, [B.project.id]);
+  assert.equal((await probe(B.project.publicKey)).status, 401, 'overlap over');
+  assert.equal((await probe(rot2.json.publicKey)).status, 200);
+
+  const C = await newOrg('rotate-now');
+  await C.client.req('POST', `/api/v1/projects/${C.project.id}/rotate-public-key`, { overlapDays: 0 });
+  assert.equal((await probe(C.project.publicKey)).status, 401);
+});
+
+test('POST /i/v1/flags: only active flags, dedicated throttle on probing', async () => {
+  const A = await newOrg('flags');
+  const mk = (key: string, active: boolean) => q(`INSERT INTO feature_flags (project_id, organization_id, key, environment, active, rollout_percent, filters) VALUES ($1,$2,$3,'prod',$4,100,'[]')`, [A.project.id, A.orgId, key, active]);
+  await mk('on', true);
+  await mk('off', false);
+  const ghostCohort = randomUUID();
+  await q(`INSERT INTO feature_flags (project_id, organization_id, key, environment, active, rollout_percent, filters) VALUES ($1,$2,'ghost','prod',true,100,$3)`,
+    [A.project.id, A.orgId, JSON.stringify([{ conditions: [{ property: '$cohort', operator: 'in', value: ghostCohort }] }])]);
+  const sdk = new Client(h.base);
+  const call = (d: string) => sdk.req('POST', '/i/v1/flags', { api_key: A.project.publicKey, distinct_id: d });
+  const r = await call('someone');
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(Object.keys(r.json.flags).sort(), ['ghost', 'on']);
+  assert.ok(!('off' in r.json.flags));
+  assert.ok(!r.text.includes(ghostCohort));
+  // A cohort that does not exist answers like an empty one.
+  assert.equal(JSON.stringify(r.json.flags.ghost), JSON.stringify((await call('someone-else')).json.flags.ghost));
+
+  const codes: number[] = [];
+  for (let i = 0; i < 15; i++) codes.push((await call('victim')).status);
+  assert.ok(codes.includes(429), `probing one id is throttled: ${codes}`);
+});
+
+test('/metrics: internal network only (no token), Bearer when METRICS_TOKEN is set', async () => {
+  assert.equal((await fetch(`${h.base}/metrics`)).status, 200, 'direct loopback');
+  assert.equal((await fetch(`${h.base}/metrics`, { headers: { 'x-forwarded-for': '203.0.113.9' } })).status, 404, 'came through the proxy');
+});

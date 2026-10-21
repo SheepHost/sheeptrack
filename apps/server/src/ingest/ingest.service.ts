@@ -39,6 +39,8 @@ export interface ProjectCtx {
 const CACHE_MS = 30_000;
 const FLAGS_CACHE_MS = 10_000; // NFR-15: flag changes visible in < 30 s
 const IP_RPS = 200;
+const FLAGS_IP_RPS = 3; // sustained per IP, burst 30
+const FLAGS_KEY_RPS = 100;
 const MAX_INFLATED = 50 * 1_048_576;
 const CATEGORIES: ConsentCategory[] = ['necessary', 'analytics', 'replay', 'personalization', 'marketing'];
 
@@ -49,6 +51,7 @@ const iso = (d: Date) => d.toISOString();
 @Injectable()
 export class IngestService {
   private readonly limiter = new RateLimiter();
+  private readonly flagsLimiter = new RateLimiter();
   private readonly projects = new Map<string, Cached<ProjectCtx | null>>();
   private readonly consentConfigs = new Map<string, Cached<ConsentConfig | null>>();
   private readonly consentLogs = new Map<string, Cached<ConsentLogLite | null>>();
@@ -65,6 +68,7 @@ export class IngestService {
   @Interval(60_000)
   sweep() {
     this.limiter.sweep();
+    this.flagsLimiter.sweep();
     for (const m of [this.projects, this.consentConfigs, this.consentLogs, this.flagSets] as Map<string, Cached<unknown>>[]) {
       for (const [k, c] of m) if (!fresh(c)) m.delete(k);
     }
@@ -91,7 +95,11 @@ export class IngestService {
   private async project(publicKey: string): Promise<ProjectCtx | null> {
     const c = this.projects.get(publicKey);
     if (fresh(c)) return c.v;
-    const row = await this.prisma.project.findUnique({ where: { publicKey }, include: { organization: { include: { plan: true } } } });
+    // A rotated-out key keeps working until previous_key_expires_at (public key rotation with overlap).
+    const row = await this.prisma.project.findFirst({
+      where: { OR: [{ publicKey }, { previousPublicKey: publicKey, previousKeyExpiresAt: { gt: new Date() } }] },
+      include: { organization: { include: { plan: true } } },
+    });
     const v: ProjectCtx | null = row && {
       id: row.id, orgId: row.organizationId, allowedOrigins: row.allowedOrigins, allowedAppIds: row.allowedAppIds,
       environmentDefault: row.environmentDefault === 'dev' ? 'dev' : 'prod', eventSampleRate: row.eventSampleRate,
@@ -411,13 +419,31 @@ export class IngestService {
     return v;
   }
 
-  /** POST /i/v1/flags: every flag (server_only included), cohorts resolved here. Stored traits win over request properties. */
+  /**
+   * Cohort-membership oracle guard: the public key is public, so anyone could probe "is X in cohort Y" through flag results.
+   * Dedicated and stricter limits than the rest of /i/v1 (per IP, per key, per probed distinct_id).
+   */
+  private flagsThrottle(p: ProjectCtx, distinctId: string, ip: string | undefined) {
+    const wait = Math.max(
+      this.flagsLimiter.take(`ip:${ip}`, FLAGS_IP_RPS, FLAGS_IP_RPS * 10),
+      this.flagsLimiter.take(`key:${p.id}`, FLAGS_KEY_RPS, FLAGS_KEY_RPS * 2),
+      this.flagsLimiter.take(`did:${p.id}:${distinctId}`, 1, 10),
+    );
+    if (wait) throw new TooManyRequestsException(wait);
+  }
+
+  /**
+   * POST /i/v1/flags: the project's ACTIVE flags (server_only included), cohorts resolved here. Inactive flags are neither
+   * evaluated nor returned. A cohort that does not exist simply has no members: the answer is the same as for an empty one.
+   * Stored traits win over request properties.
+   */
   async evaluateFlags(p: ProjectCtx, body: unknown, ip: string | undefined): Promise<FlagsResponse> {
     if (!isObject(body) || typeof body.distinct_id !== 'string' || !body.distinct_id || body.distinct_id.length > 200) throw new BadRequestException('distinct_id required');
+    this.flagsThrottle(p, body.distinct_id, ip);
     if (body.properties !== undefined && !isObject(body.properties)) throw new BadRequestException('properties must be an object');
     const env = body.environment === 'dev' ? 'dev' : body.environment === 'prod' ? 'prod' : p.environmentDefault;
     const distinctId = body.distinct_id;
-    const { all } = await this.flagSet(p, env);
+    const all = (await this.flagSet(p, env)).all.filter((f) => f.active);
     const ids = cohortIds(all).filter((id) => UUID_RE.test(id));
     const [person, members] = await this.prisma.withOrg(p.orgId, (tx) => Promise.all([
       tx.person.findUnique({ where: { projectId_distinctId: { projectId: p.id, distinctId } }, select: { traits: true } }),

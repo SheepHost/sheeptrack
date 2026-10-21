@@ -4,6 +4,8 @@ import argon2 from 'argon2';
 import type { Request, Response } from 'express';
 import { Secret, TOTP } from 'otpauth';
 import { config, secureCookies } from '../config.js';
+import { MailerService } from '../core/mailer.service.js';
+import { isDisposable } from './disposable.js';
 import { AuditService } from '../core/audit.service.js';
 import { decrypt, encrypt, randomToken, sha256 } from '../core/crypto.js';
 import { PrismaService } from '../core/prisma.service.js';
@@ -17,15 +19,21 @@ export const CSRF_HEADER = 'x-csrf-token';
 const SESSION_DAYS = 7;
 const LOGIN_WINDOW_S = 900;
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VERIFY_HOURS = 48;
+/** The JWT secret signs several kinds of tokens: `typ` keeps them from being replayed as one another. */
+export type TokenType = 'session' | 'oidc-state' | 'oidc-totp';
+
 export const normalizeEmail = (e: string) => e.trim().toLowerCase();
 
 @Injectable()
 export class AuthService {
   private readonly attempts = new RateLimiter();
+  private readonly signups = new RateLimiter();
   private dummyHash?: Promise<string>;
   private readonly keyUsed = new Map<string, number>();
 
-  constructor(private readonly prisma: PrismaService, private readonly jwt: JwtService, private readonly audit: AuditService) {}
+  constructor(private readonly prisma: PrismaService, private readonly jwt: JwtService, private readonly audit: AuditService, private readonly mailer: MailerService) {}
 
   hashPassword(password: string) {
     return argon2.hash(password, { type: argon2.argon2id });
@@ -37,6 +45,14 @@ export class AuthService {
     return (await this.prisma.user.count()) === 0;
   }
 
+  /** FR-ORG-11 anti-abuse for open sign-up (multi mode): per-IP throttle and throwaway domains refused. */
+  checkSignupAbuse(email: string, ip: string) {
+    if (config.tenancyMode !== 'multi') return;
+    const wait = this.signups.take(`ip:${ip}`, config.signupRatePerHour / 3600, config.signupRatePerHour);
+    if (wait) throw new TooManyRequestsException(wait, 'Too many sign-ups');
+    if (isDisposable(email)) throw new HttpException('Disposable e-mail addresses are not accepted', HttpStatus.BAD_REQUEST);
+  }
+
   async signup(input: { email: string; password?: string; name?: string; organizationName?: string; oidc?: { issuer: string; subject: string } }) {
     const email = normalizeEmail(input.email);
     const passwordHash = input.password ? await this.hashPassword(input.password) : null;
@@ -46,13 +62,43 @@ export class AuthService {
       const allowed = config.tenancyMode === 'multi' ? config.signupEnabled : (await tx.user.count()) === 0;
       if (!allowed) throw new ForbiddenException('Sign-up is closed');
       if (await tx.user.findUnique({ where: { email } })) throw new HttpException('Email already registered', HttpStatus.CONFLICT);
-      const user = await tx.user.create({ data: { email, name: input.name, passwordHash, oidcIssuer: input.oidc?.issuer, oidcSubject: input.oidc?.subject } });
+      // Verified at once for OIDC (IdP vouches) and single mode (closed instance); open sign-up proves the address by e-mail.
+      const emailVerifiedAt = input.oidc || config.tenancyMode === 'single' ? new Date() : null;
+      const user = await tx.user.create({ data: { email, name: input.name, passwordHash, emailVerifiedAt, oidcIssuer: input.oidc?.issuer, oidcSubject: input.oidc?.subject } });
       const org = await tx.organization.create({ data: { name: input.organizationName ?? `${input.name ?? email}'s organization` } });
       await tx.membership.create({ data: { userId: user.id, organizationId: org.id, role: 'owner' } });
       return { user, org };
     });
     await this.audit.log(org.id, `user:${user.id}`, 'organization.create', org.id, { via: 'signup' });
+    if (!user.emailVerifiedAt && config.requireEmailVerification) await this.sendVerification(user.id, email);
     return { user, orgId: org.id };
+  }
+
+  /** Single-use token, stored hashed; older pending tokens of the user are invalidated. */
+  async sendVerification(userId: string, email: string) {
+    const token = randomToken();
+    await this.prisma.$transaction([
+      this.prisma.emailVerification.deleteMany({ where: { userId, usedAt: null } }),
+      this.prisma.emailVerification.create({ data: { userId, tokenHash: sha256(token), expiresAt: new Date(Date.now() + VERIFY_HOURS * 3_600_000) } }),
+    ]);
+    await this.mailer.send(email, 'Confirm your SheepTrack e-mail address',
+      `Confirm your address within ${VERIFY_HOURS} hours: ${config.publicUrl}/verify-email?token=${token}\n`);
+  }
+
+  /** Generic answer whatever the address: no account oracle. */
+  async resendVerification(emailRaw: string, ip: string) {
+    const wait = Math.max(this.signups.take(`resend-ip:${ip}`, 5 / 3600, 5), this.signups.take(`resend:${normalizeEmail(emailRaw)}`, 3 / 3600, 3));
+    if (wait) throw new TooManyRequestsException(wait, 'Too many requests');
+    const user = await this.prisma.user.findUnique({ where: { email: normalizeEmail(emailRaw) } });
+    if (user && !user.emailVerifiedAt) await this.sendVerification(user.id, user.email);
+  }
+
+  async verifyEmail(token: string) {
+    const row = await this.prisma.emailVerification.findUnique({ where: { tokenHash: sha256(token) } });
+    if (!row || row.usedAt || row.expiresAt < new Date()) throw new NotFoundException('Verification link invalid or expired');
+    const { count } = await this.prisma.emailVerification.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: new Date() } }); // atomic single use
+    if (!count) throw new NotFoundException('Verification link invalid or expired');
+    return this.prisma.user.update({ where: { id: row.userId }, data: { emailVerifiedAt: new Date() } });
   }
 
   /** Login with per-IP and per-email throttling (SEC-09); constant work for unknown e-mails. */
@@ -64,6 +110,8 @@ export class AuthService {
     this.dummyHash ??= this.hashPassword(randomToken());
     const ok = await argon2.verify(user?.passwordHash ?? (await this.dummyHash), password).catch(() => false);
     if (!user || !user.passwordHash || !ok) throw new UnauthorizedException('Invalid credentials');
+    if (config.requireEmailVerification && !user.emailVerifiedAt) throw new ForbiddenException({ statusCode: 403, message: 'E-mail not verified', emailNotVerified: true });
+    if (await this.ssoEnforcedFor(user.email)) throw new ForbiddenException({ statusCode: 403, message: 'Your organization requires single sign-on', ssoRequired: true });
     if (user.totpEnabled) {
       if (!totpCode) throw new UnauthorizedException({ statusCode: 401, message: 'TOTP code required', totpRequired: true });
       if (!this.checkTotp(user.email, user.totpSecret!, totpCode)) throw new UnauthorizedException('Invalid TOTP code');
@@ -72,15 +120,36 @@ export class AuthService {
     return user;
   }
 
+  /** FR-ORG-09: a verified domain with SSO enforced (and a live connection) forbids password login for its addresses. */
+  async ssoEnforcedFor(email: string): Promise<boolean> {
+    const domain = email.split('@')[1];
+    return !!domain && !!(await this.prisma.orgDomain.findFirst({
+      where: { domain, verifiedAt: { not: null }, ssoEnforced: true, organization: { ssoConnections: { some: { enabled: true } } } },
+    }));
+  }
+
   /** Default organization for a fresh session: the oldest membership. */
   async defaultOrg(userId: string): Promise<string | undefined> {
     const m = await this.prisma.membership.findFirst({ where: { userId }, orderBy: { createdAt: 'asc' } });
     return m?.organizationId;
   }
 
-  async issueSession(res: Response, userId: string, orgId?: string) {
-    const token = await this.jwt.signAsync({ sub: userId, org: orgId }, { expiresIn: `${SESSION_DAYS}d` });
-    const opts = { sameSite: 'lax' as const, secure: secureCookies, path: '/', maxAge: SESSION_DAYS * 86_400_000 };
+  signToken(typ: TokenType, payload: Record<string, unknown>, expiresInSec: number) {
+    return this.jwt.signAsync({ ...payload, typ }, { expiresIn: expiresInSec });
+  }
+
+  /** Verifies signature, expiry AND the token type; null on any failure. */
+  async readToken<T extends Record<string, unknown>>(typ: TokenType, raw: unknown): Promise<(T & { sub?: string }) | null> {
+    if (typeof raw !== 'string') return null;
+    const p = await this.jwt.verifyAsync<T & { typ?: string }>(raw).catch(() => null);
+    return p && p.typ === typ ? p : null;
+  }
+
+  /** `support` = operator acting as userId (FR-ORG-13); such a session lives at most until the grant expires. */
+  async issueSession(res: Response, userId: string, orgId?: string, support?: { operatorId: string; expiresInSec: number }) {
+    const ttl = support ? support.expiresInSec : SESSION_DAYS * 86_400;
+    const token = await this.signToken('session', { sub: userId, org: orgId, ...(support ? { imp: support.operatorId } : {}) }, ttl);
+    const opts = { sameSite: 'lax' as const, secure: secureCookies, path: '/', maxAge: ttl * 1000 };
     res.cookie(SESSION_COOKIE, token, { ...opts, httpOnly: true });
     res.cookie(CSRF_COOKIE, randomToken(24), { ...opts, httpOnly: false }); // double-submit: the SPA echoes it in X-CSRF-Token
   }
@@ -108,12 +177,26 @@ export class AuthService {
     }
     const token = req.cookies?.[SESSION_COOKIE];
     if (!token) return null;
-    try {
-      const p = await this.jwt.verifyAsync<{ sub: string; org?: string }>(token);
-      return { kind: 'user', id: p.sub, orgId: p.org };
-    } catch {
-      return null;
-    }
+    const p = await this.readToken<{ org?: string; imp?: string }>('session', token);
+    if (!p?.sub || !UUID.test(p.sub)) return null;
+    if (!p.imp) return { kind: 'user', id: p.sub, orgId: p.org };
+    return this.supportPrincipal(p.sub, p.org, p.imp);
+  }
+
+  /** Re-checked on every request: a revoked or expired grant, or a de-listed operator, ends the support session at once. */
+  private async supportPrincipal(userId: string, orgId: string | undefined, operatorId: string): Promise<Principal | null> {
+    if (!orgId || !UUID.test(orgId) || !UUID.test(operatorId)) return null;
+    const [grant, op] = await Promise.all([
+      this.prisma.supportAccessGrant.findFirst({ where: { organizationId: orgId, revokedAt: null, expiresAt: { gt: new Date() } }, orderBy: { expiresAt: 'desc' } }),
+      this.prisma.user.findUnique({ where: { id: operatorId }, select: { email: true, emailVerifiedAt: true } }),
+    ]);
+    if (!grant || !op?.emailVerifiedAt || !config.operatorEmails.includes(op.email)) return null;
+    return { kind: 'user', id: userId, orgId, support: { operatorId, expiresAt: grant.expiresAt.getTime() } };
+  }
+
+  async isOperator(userId: string): Promise<boolean> {
+    const u = await this.prisma.user.findUnique({ where: { id: userId }, select: { email: true, emailVerifiedAt: true } });
+    return !!u?.emailVerifiedAt && config.operatorEmails.includes(u.email);
   }
 
   /** last_used_at, written at most once a minute per key. */
@@ -124,7 +207,7 @@ export class AuthService {
     this.prisma.apiKey.update({ where: { id }, data: { lastUsedAt: new Date() } }).catch(() => undefined);
   }
 
-  async me(userId: string, currentOrgId?: string) {
+  async me(userId: string, currentOrgId?: string, support?: Principal['support']) {
     const user = await this.prisma.user.findUnique({ where: { id: userId }, include: { memberships: { include: { organization: true }, orderBy: { createdAt: 'asc' } } } });
     if (!user) throw new NotFoundException();
     const organizations = user.memberships.map((m) => ({ id: m.organizationId, name: m.organization.name, role: m.role }));
@@ -133,7 +216,21 @@ export class AuthService {
       organizations,
       currentOrganizationId: organizations.some((o) => o.id === currentOrgId) ? currentOrgId : organizations[0]?.id ?? null,
       tenancyMode: config.tenancyMode,
+      /** Support banner (FR-ORG-13): non-null while an operator is acting as this user. */
+      support: support ? { expiresAt: new Date(support.expiresAt).toISOString() } : null,
     };
+  }
+
+  /** Generic token-bucket guard for public endpoints. */
+  throttle(key: string, ratePerSec: number, burst: number) {
+    const wait = this.attempts.take(key, ratePerSec, burst);
+    if (wait) throw new TooManyRequestsException(wait, 'Too many requests');
+  }
+
+  /** Per-account throttle for the second factor after an OIDC login (no password step to slow guessing down). */
+  throttleTotp(userId: string) {
+    const wait = this.attempts.take(`totp:${userId}`, 5 / 300, 5);
+    if (wait) throw new TooManyRequestsException(wait, 'Too many attempts');
   }
 
   // ---- TOTP (FR-PRJ-05) ----
@@ -141,7 +238,7 @@ export class AuthService {
     return new TOTP({ issuer: 'SheepTrack', label: email, secret: Secret.fromBase32(base32), algorithm: 'SHA1', digits: 6, period: 30 });
   }
 
-  private checkTotp(email: string, encSecret: string, code: string) {
+  checkTotp(email: string, encSecret: string, code: string) {
     return this.totp(email, decrypt(encSecret)).validate({ token: code.replace(/\s/g, ''), window: 1 }) !== null;
   }
 

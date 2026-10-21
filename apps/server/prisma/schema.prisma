@@ -44,6 +44,10 @@ model Organization {
   /// active | suspended
   status         String          @default("active")
   settings       Json            @default("{}")
+  /// FR-ORG-12: deletion requested; executed once deletion_scheduled_at has passed
+  deletionRequestedAt DateTime?  @map("deletion_requested_at") @db.Timestamptz
+  deletionScheduledAt DateTime?  @map("deletion_scheduled_at") @db.Timestamptz
+  supportGrants  SupportAccessGrant[]
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
   memberships    Membership[]
   projects       Project[]
@@ -67,6 +71,8 @@ model User {
   totpEnabled    Boolean         @default(false) @map("totp_enabled")
   oidcIssuer     String?         @map("oidc_issuer")
   oidcSubject    String?         @map("oidc_subject")
+  emailVerifiedAt DateTime?      @map("email_verified_at") @db.Timestamptz
+  emailVerifications EmailVerification[]
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
   lastLoginAt    DateTime?       @map("last_login_at") @db.Timestamptz
   memberships    Membership[]
@@ -124,6 +130,9 @@ model Project {
   name                String
   /// pk_… write-only ingestion key
   publicKey           String             @unique @map("public_key")
+  /// Rotated-out pk_, still accepted until previous_key_expires_at
+  previousPublicKey   String?            @unique @map("previous_public_key")
+  previousKeyExpiresAt DateTime?         @map("previous_key_expires_at") @db.Timestamptz
   allowedOrigins      String[]           @default([]) @map("allowed_origins")
   /// Mobile package names / bundle ids accepted through X-App-Id
   allowedAppIds       String[]           @default([]) @map("allowed_app_ids")
@@ -204,12 +213,15 @@ model ShareLink {
 /// Verified domains (SSO, custom collection domain). No RLS: looked up by e-mail domain at login.
 model OrgDomain {
   organizationId String       @map("organization_id") @db.Uuid
-  domain         String       @unique
+  domain         String
   verifiedAt     DateTime?    @map("verified_at") @db.Timestamptz
   ssoEnforced    Boolean      @default(false) @map("sso_enforced")
+  /// Expected DNS TXT value at _sheeptrack-verify.<domain>
+  verificationToken String    @default("") @map("verification_token")
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@id([organizationId, domain])
+  @@index([domain])
   @@map("org_domains")
 }
 
@@ -552,4 +564,32 @@ model ConsentLog {
   @@index([projectId, consentId, ts(sort: Desc)])
   @@index([projectId, ts])
   @@map("consent_logs")
+}
+
+/// Single-use e-mail verification token (FR-ORG-11). No RLS: resolved by token before a tenant is known.
+model EmailVerification {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz
+  usedAt    DateTime? @map("used_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("email_verifications")
+}
+
+/// FR-ORG-13: an owner lets the operator act as a member until expires_at. No RLS: read by the operator before a tenant is known.
+model SupportAccessGrant {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  grantedBy      String?      @map("granted_by") @db.Uuid
+  expiresAt      DateTime     @map("expires_at") @db.Timestamptz
+  revokedAt      DateTime?    @map("revoked_at") @db.Timestamptz
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("support_access_grants")
 }

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put } from '@nestjs/common';
+import { Body, Controller, Logger, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
@@ -8,14 +8,17 @@ import type { TenantStore } from '../core/tenant-context.js';
 import { limitsOf } from '../core/usage.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { MinRole, Tenant } from '../auth/decorators.js';
-import { CreateApiKeyDto, CreateProjectDto, ProjectRoleDto, UpdateProjectDto } from './dto.js';
+import { PurgeService } from '../retention/purge.service.js';
+import { CreateApiKeyDto, CreateProjectDto, ProjectRoleDto, RotatePublicKeyDto, UpdateProjectDto } from './dto.js';
 
 const keySelect = { id: true, name: true, prefix: true, scopes: true, createdAt: true, lastUsedAt: true, revokedAt: true } as const;
 
 @ApiTags('projects')
 @Controller('api/v1/projects')
 export class ProjectsController {
-  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
+  private readonly log = new Logger('Projects');
+
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly purge: PurgeService) {}
 
   @Get()
   list(@Tenant() t: TenantStore) {
@@ -51,7 +54,7 @@ export class ProjectsController {
     return project;
   }
 
-  /** Deletes the project and its rows (FK cascade + events, which have no FK). Blobs go with the S3 reconciliation job. */
+  /** Deletes the project and its rows (FK cascade + events, which have no FK), then its S3 prefix (the daily reconciliation catches a failure here). */
   @MinRole('admin')
   @Delete(':projectId')
   @HttpCode(204)
@@ -60,7 +63,26 @@ export class ProjectsController {
       await tx.$executeRaw`DELETE FROM events WHERE project_id = ${id}::uuid`;
       await tx.project.delete({ where: { id } });
     });
+    await this.purge.deleteProjectBlobs(t.orgId!, id).catch((err) => this.log.error(`S3 cleanup of project ${id} failed, left to reconciliation: ${(err as Error).message}`));
     await this.audit.log(t.orgId!, t.principal, 'project.delete', id);
+  }
+
+  /**
+   * Replaces the pk_ key. The old one keeps working for `overlapDays` (SDKs in the field need time to redeploy);
+   * rotating again drops the previous overlap key immediately.
+   */
+  @MinRole('admin')
+  @Post(':projectId/rotate-public-key')
+  @HttpCode(200)
+  async rotatePublicKey(@Tenant() t: TenantStore, @Param('projectId') id: string, @Body() dto: RotatePublicKeyDto) {
+    const old = await this.prisma.project.findUniqueOrThrow({ where: { id }, select: { publicKey: true } });
+    const days = dto.overlapDays ?? 7;
+    const project = await this.prisma.project.update({
+      where: { id },
+      data: { publicKey: `pk_${randomToken(18)}`, previousPublicKey: days ? old.publicKey : null, previousKeyExpiresAt: days ? new Date(Date.now() + days * 86_400_000) : null },
+    });
+    await this.audit.log(t.orgId!, t.principal, 'project.public_key.rotate', id, { overlapDays: days });
+    return { publicKey: project.publicKey, previousPublicKey: project.previousPublicKey, previousKeyExpiresAt: project.previousKeyExpiresAt };
   }
 
   @Get(':projectId/snippet')
