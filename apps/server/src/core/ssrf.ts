@@ -1,29 +1,58 @@
 import { BlockList, isIP } from 'node:net';
 import { lookup } from 'node:dns/promises';
+import { Agent, fetch as undiciFetch } from 'undici';
 
 const blocked = new BlockList();
-for (const [n, p] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 4], ['240.0.0.0', 4]] as const) blocked.addSubnet(n, p, 'ipv4');
-for (const [n, p] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) blocked.addSubnet(n, p, 'ipv6');
+for (const [n, p] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 4], ['240.0.0.0', 4], ['192.0.0.0', 24], ['192.0.2.0', 24], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['255.255.255.255', 32]] as const) blocked.addSubnet(n, p, 'ipv4');
+for (const [n, p] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['2001:db8::', 32], ['100::', 64], ['ff00::', 8]] as const) blocked.addSubnet(n, p, 'ipv6');
 
 type Resolver = (host: string) => Promise<{ address: string }[]>;
 
-/**
- * Throws unless every address of the URL's host is public (SSRF guard for tenant-supplied URLs).
- * shortcut: validation and the actual connection resolve DNS separately (rebinding window), pin the IP if that matters.
- */
-export async function assertPublicUrl(url: string | URL, resolve: Resolver = (h) => lookup(h, { all: true })): Promise<void> {
-  const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
-  const addrs = isIP(host) ? [{ address: host }] : await resolve(host);
+/** IPv4 embedded in ::a.b.c.d, ::ffff:a.b.c.d, NAT64 (64:ff9b::/96) and 6to4 (2002::/16), else undefined. */
+function embeddedV4(ip: string): string | undefined {
+  const [head, tail] = new URL(`http://[${ip}]`).hostname.slice(1, -1).split('::');
+  const h = head ? head.split(':') : [];
+  const t = tail ? tail.split(':') : [];
+  const g = [...h, ...Array<string>(8 - h.length - t.length).fill('0'), ...t].map((x) => parseInt(x, 16));
+  const zeros = (n: number) => g.slice(0, n).every((x) => x === 0);
+  const v4 = (a: number, b: number) => `${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`;
+  if (zeros(6) || (zeros(5) && g[5] === 0xffff)) return v4(g[6], g[7]);
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return v4(g[6], g[7]);
+  if (g[0] === 0x2002) return v4(g[1], g[2]);
+}
+
+function check(host: string, addrs: { address: string }[]) {
   if (!addrs.length) throw new Error(`Cannot resolve ${host}`);
   for (const { address } of addrs) {
-    if (blocked.check(address, address.includes(':') ? 'ipv6' : 'ipv4')) throw new Error(`Address of ${host} is not public`);
+    const v6 = address.includes(':');
+    const v4 = v6 ? embeddedV4(address) : undefined;
+    if (blocked.check(address, v6 ? 'ipv6' : 'ipv4') || (v4 && blocked.check(v4, 'ipv4'))) throw new Error(`Address of ${host} is not public`);
   }
 }
 
-/** fetch that validates every URL and refuses redirects (a 3xx could point to an internal address). */
+/** Throws unless every address of the URL's host is public (SSRF guard for tenant-supplied URLs). */
+export async function assertPublicUrl(url: string | URL, resolve: Resolver = (h) => lookup(h, { all: true })): Promise<void> {
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
+  check(host, isIP(host) ? [{ address: host }] : await resolve(host));
+}
+
+/** Connection-time lookup: the socket only ever uses addresses validated here, which closes the DNS rebinding window. */
+export const pinnedLookup = (resolve: Resolver = (h) => lookup(h, { all: true })) =>
+  (host: string, opts: { all?: boolean }, cb: (err: Error | null, address?: unknown, family?: number) => void) => {
+    resolve(host).then((addrs) => {
+      try { check(host, addrs); } catch (e) { return cb(e as Error); }
+      const list = addrs as { address: string; family?: number }[];
+      if (opts.all) cb(null, list.map((a) => ({ address: a.address, family: a.family ?? (a.address.includes(':') ? 6 : 4) })));
+      else cb(null, list[0].address, list[0].family ?? (list[0].address.includes(':') ? 6 : 4));
+    }, cb);
+  };
+
+const agent = new Agent({ connect: { lookup: pinnedLookup() as never } });
+
+/** fetch that validates every URL, pins validated IPs for the connection and refuses redirects. */
 export async function safeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   await assertPublicUrl(input instanceof Request ? input.url : input);
-  const res = await fetch(input, { ...init, redirect: 'manual' });
+  const res = (await undiciFetch(input as never, { ...init, redirect: 'manual', dispatcher: agent } as never)) as unknown as Response;
   if (res.status >= 300 && res.status < 400) throw new Error('Redirects are not allowed');
   return res;
 }

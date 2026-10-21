@@ -67,7 +67,7 @@ test('implicit OIDC linking: only verified accounts without password or TOTP', (
 test('assertPublicUrl rejects internal addresses and accepts public ones', async () => {
   const { assertPublicUrl } = await import('../core/ssrf.js');
   const res = (...a: string[]) => async () => a.map((address) => ({ address }));
-  for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.1', '100.64.0.1', '169.254.169.254', '0.0.0.0', '224.0.0.1', '::1', '::', 'fe80::1', 'fc00::1', 'fd12::1', '::ffff:127.0.0.1', 'ff02::1']) {
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.1', '100.64.0.1', '169.254.169.254', '0.0.0.0', '224.0.0.1', '::1', '::', 'fe80::1', 'fc00::1', 'fd12::1', '::ffff:127.0.0.1', 'ff02::1', '::ffff:10.0.0.1', '::10.0.0.1', '64:ff9b::a9fe:a9fe', '2002:c0a8:101::', '2001:db8::1', '100::1', '192.0.2.1', '198.18.0.1', '198.51.100.1', '203.0.113.1', '192.0.0.1', '255.255.255.255']) {
     await assert.rejects(assertPublicUrl('https://x.test/', res(ip)), /not public/, ip);
   }
   await assert.rejects(assertPublicUrl('https://x.test/', res('8.8.8.8', '10.0.0.1')), /not public/);
@@ -75,6 +75,7 @@ test('assertPublicUrl rejects internal addresses and accepts public ones', async
   await assert.rejects(assertPublicUrl('https://x.test/', res()));
   await assertPublicUrl('https://x.test/', res('93.184.216.34'));
   await assertPublicUrl('https://x.test/', res('2606:4700::1111'));
+  await assertPublicUrl('https://x.test/', res('::ffff:8.8.8.8'));
 });
 
 test('SSO issuer of an organization must be public https (400)', async () => {
@@ -85,4 +86,15 @@ test('SSO issuer of an organization must be public https (400)', async () => {
   for (const issuer of ['http://idp.example.com', 'https://localhost', 'https://127.0.0.1']) {
     await assert.rejects(c.put(t, 'o', { issuer, clientId: 'x', clientSecret: 's' } as never), (e: { getStatus(): number }) => e.getStatus() === 400, issuer);
   }
+});
+
+test('pinnedLookup rejects blocked addresses and passes public ones', async () => {
+  const { pinnedLookup } = await import('../core/ssrf.js');
+  const run = (addr: string, all: boolean) => new Promise<unknown>((res, rej) =>
+    pinnedLookup(async () => [{ address: addr }])('x.test', { all }, (e, a) => (e ? rej(e) : res(a))));
+  await assert.rejects(run('169.254.169.254', false), /not public/);
+  await assert.rejects(run('64:ff9b::7f00:1', true), /not public/);
+  await assert.rejects(run('2002:7f00:1::', true), /not public/);
+  assert.equal(await run('93.184.216.34', false), '93.184.216.34');
+  assert.deepEqual(await run('93.184.216.34', true), [{ address: '93.184.216.34', family: 4 }]);
 });
