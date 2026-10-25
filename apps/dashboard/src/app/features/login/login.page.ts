@@ -8,6 +8,7 @@ import { I18n } from '../../core/i18n';
 import { AuthCard } from '../../shell/auth-card';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
+import { forwardTarget } from './login.forward';
 
 /** Only same-origin absolute paths are valid post-login targets (prevents open redirects). */
 export const safeRedirect = (r: string | undefined): string => (r && r.startsWith('/') && !r.startsWith('//') ? r : '/');
@@ -58,6 +59,11 @@ export class LoginPage {
   protected readonly signup = signal(false);
   protected readonly signupAllowed = signal(false);
   protected readonly oidc = this.api.oidcUrl();
+
+  ngOnInit(): void {
+    const f = forwardTarget(this.redirect());
+    if (f) void this.router.navigate(f.path, { queryParams: f.queryParams, replaceUrl: true });
+  }
 
   constructor() { firstValueFrom(this.api.config()).then((c) => this.signupAllowed.set(c.signupAllowed), () => undefined); }
 

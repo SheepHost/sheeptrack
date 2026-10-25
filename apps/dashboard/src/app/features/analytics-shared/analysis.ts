@@ -1,0 +1,90 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { WritableSignal, effect, inject, signal, untracked } from '@angular/core';
+import { ActivatedRoute, Router } from '@angular/router';
+import { Observable, Subscription } from 'rxjs';
+import { PropFilter } from '../../core/api-analytics';
+
+export interface Analysis<T> {
+  /** Last good result: kept while a new one computes so the chart can interpolate. */
+  data: WritableSignal<T | null>;
+  loading: WritableSignal<boolean>;
+  error: WritableSignal<string | null>;
+  reload(): void;
+}
+
+export function errorMessage(e: unknown): string {
+  if (e instanceof HttpErrorResponse) {
+    const m = (e.error as { message?: string | string[] } | null)?.message;
+    return Array.isArray(m) ? m.join(', ') : (m ?? e.statusText ?? String(e.status));
+  }
+  return String(e);
+}
+
+/**
+ * Runs `call(request)` whenever the reactive `request` changes (debounced), ignores stale answers and never clears
+ * the previous result on error, so the UI can offer "Retry" without flashing empty.
+ */
+export function analysis<R, T>(request: () => R | null, call: (r: R) => Observable<T>, debounceMs = 250): Analysis<T> {
+  const data = signal<T | null>(null), loading = signal(false), error = signal<string | null>(null);
+  let sub: Subscription | undefined, timer: ReturnType<typeof setTimeout> | undefined;
+  const fire = (r: R | null) => {
+    sub?.unsubscribe();
+    if (r === null) { loading.set(false); return; }
+    loading.set(true); error.set(null);
+    sub = call(r).subscribe({
+      next: (v) => { data.set(v); loading.set(false); },
+      error: (e) => { error.set(errorMessage(e)); loading.set(false); },
+    });
+  };
+  let first = true;
+  effect((onCleanup) => {
+    const r = request();
+    onCleanup(() => clearTimeout(timer));
+    untracked(() => {
+      if (first || debounceMs === 0) { first = false; fire(r); } else timer = setTimeout(() => fire(r), debounceMs);
+      if (r !== null) loading.set(true);
+    });
+  });
+  return { data, loading, error, reload: () => untracked(() => fire(request())) };
+}
+
+/** Editor state kept in a JSON query parameter, so a link reproduces the analysis. Global filters stay in their own keys. */
+export function persisted<T>(key: string, fallback: T): WritableSignal<T> {
+  const router = inject(Router), route = inject(ActivatedRoute);
+  let init = fallback;
+  const isStr = typeof fallback === 'string'; // plain strings (tabs) are stored raw, objects as JSON
+  try { const raw = route.snapshot.queryParamMap.get(key); if (raw) init = isStr ? (raw as T) : ({ ...fallback, ...(JSON.parse(raw) as object) } as T); } catch { /* malformed link: use defaults */ }
+  const s = signal(init);
+  let t: ReturnType<typeof setTimeout> | undefined;
+  effect(() => {
+    const v = isStr ? (s() as string) : JSON.stringify(s());
+    clearTimeout(t);
+    t = setTimeout(() => void router.navigate([], { queryParams: { [key]: v === (isStr ? fallback : JSON.stringify(fallback)) ? null : v }, queryParamsHandling: 'merge', replaceUrl: true }), 400);
+  });
+  return s;
+}
+
+const nf = (digits: number) => new Intl.NumberFormat(typeof document !== 'undefined' ? document.documentElement.lang || undefined : undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+export const pct = (v: number | null | undefined, digits = 1): string => (v == null ? '-' : `${nf(digits).format(v * 100)}%`);
+
+/** 90 -> "1.5 min", 7200 -> "2 h", 400000 -> "4.6 d". */
+export function duration(s: number | null | undefined): string {
+  if (s == null) return '-';
+  const f = nf(1);
+  if (s < 60) return `${Math.round(s)} s`;
+  if (s < 3600) return `${f.format(s / 60)} min`;
+  if (s < 86400) return `${f.format(s / 3600)} h`;
+  return `${f.format(s / 86400)} d`;
+}
+
+/** Bucket "2026-10-22T00:00:00" -> short label in the active language (hour buckets keep the time). */
+export function bucketLabel(b: string, interval: string, lang: string): string {
+  const d = new Date(b.length === 10 ? `${b}T00:00:00` : b);
+  return interval === 'hour' ? d.toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(lang, { day: 'numeric', month: 'short' });
+}
+
+/** Drop incomplete filters before sending (empty key). */
+export const cleanFilters = (f: PropFilter[] | undefined): PropFilter[] | undefined => {
+  const out = (f ?? []).filter((x) => x.key.trim());
+  return out.length ? out : undefined;
+};

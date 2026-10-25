@@ -1,0 +1,72 @@
+import { ChangeDetectionStrategy, Component, ViewEncapsulation, computed, input } from '@angular/core';
+import type { ConsentContent } from '../../core/api-product';
+import { isHex6, onPrimary } from './consent.model';
+
+/**
+ * Faithful live render of packages/sdk-web/src/consent.ts: the SDK module mounts itself on document.body with a fixed overlay,
+ * so it cannot be hosted in a card; this copies its markup and CSS (same class names and variables) inside a Shadow DOM,
+ * with the overlay positioned against the stage instead of the viewport. Keep in sync with the SDK file.
+ */
+@Component({
+  selector: 'st-consent-preview',
+  encapsulation: ViewEncapsulation.ShadowDom,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="page" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="w" [class.d]="dark()" [class.bl]="pos() === 'bottom-left'" [class.c]="pos() === 'center'"
+      [style.--p]="style().primary || null" [style.--pf]="style().primary ? pf() : null" [style.--bg]="style().background || null" [style.--fg]="style().text || null" [style.--f]="style().font || null">
+      <div class="b" role="group" [attr.aria-label]="t().title">
+        @if (logo()) { <img [src]="logo()" alt="" /> }
+        <h2>{{ t().title }}</h2>
+        <p>{{ t().body }}</p>
+        <ul class="l" [hidden]="!expanded()">
+          @for (c of content().categories; track c.key) {
+            <li><input type="checkbox" [id]="'pt-' + c.key" [checked]="c.required || c.key === 'necessary'" [disabled]="c.required || c.key === 'necessary'" />
+              <label [for]="'pt-' + c.key"><strong>{{ t().categories[c.key]?.label || c.key }}</strong><small>{{ t().categories[c.key]?.description }}</small></label></li>
+          }
+        </ul>
+        <div class="r">
+          <button type="button">{{ t().reject_all }}</button>
+          <button type="button" [attr.aria-expanded]="expanded()">{{ expanded() ? t().save : t().customize }}</button>
+          <button type="button">{{ t().accept_all }}</button>
+        </div>
+      </div>
+    </div>
+  `,
+  styles: `
+    :host{display:block;position:relative;height:440px;overflow:hidden;border:1px solid var(--border);border-radius:12px;background:var(--surface-2)}
+    .page{padding:20px;display:grid;gap:12px;opacity:.5} .page i{display:block;height:14px;border-radius:6px;background:var(--border-strong)} .page i:nth-child(2){width:70%} .page i:nth-child(3){width:45%}
+    *{box-sizing:border-box}
+    .w{position:absolute;z-index:1;left:0;right:0;bottom:0;display:flex;justify-content:center;padding:12px;pointer-events:none;
+     --bg:hsl(210 20% 98%);--fg:hsl(200 18% 20%);--p:#004D40;--pf:#fff;--bd:hsl(200 12% 80%);font-family:var(--f,system-ui,-apple-system,"Segoe UI",sans-serif)}
+    .w.d{--bg:hsl(200 18% 16%);--fg:hsl(210 20% 94%);--p:hsl(162 65% 42%);--pf:hsl(200 18% 10%);--bd:hsl(200 12% 30%)}
+    .w.bl{justify-content:flex-start}
+    .w.c{inset:0;align-items:center;background:rgb(0 0 0/.45)}
+    .b{pointer-events:auto;width:100%;max-width:720px;max-height:100%;overflow:auto;background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:12px;padding:20px;box-shadow:0 8px 32px rgb(0 0 0/.2);font-size:15px;line-height:1.5}
+    .bl .b{max-width:380px}
+    h2{margin:0 0 8px;font-size:17px;font-weight:600}
+    p{margin:0 0 16px}
+    img{height:28px;margin-bottom:8px;display:block}
+    .r{display:flex;gap:8px;flex-wrap:wrap}
+    button{flex:1 1 140px;min-height:44px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer;color:var(--pf);background:var(--p);border:2px solid var(--p);border-radius:8px}
+    button:hover{filter:brightness(1.1)}
+    button:focus-visible,input:focus-visible{outline:3px solid var(--fg);outline-offset:2px}
+    .l{margin:0 0 16px;padding:0;list-style:none;border-top:1px solid var(--bd)}
+    .l li{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--bd)}
+    .l input{width:22px;height:22px;margin:2px 0 0;accent-color:var(--p);flex:none}
+    .l label{display:block;cursor:pointer}.l small{display:block;opacity:.85}
+    .l[hidden]{display:none}
+  `,
+})
+export class ConsentPreview {
+  readonly content = input.required<ConsentContent>();
+  readonly lang = input('fr');
+  readonly dark = input(false);
+  readonly expanded = input(false);
+  protected readonly style = computed(() => this.content().settings.style);
+  protected readonly pos = computed(() => this.style().position ?? 'bottom');
+  protected readonly t = computed(() => this.content().texts[this.lang()] ?? this.content().texts['en']);
+  protected readonly pf = computed(() => (isHex6(this.style().primary) ? onPrimary(this.style().primary!) : '#fff'));
+  // Same guard as the SDK: https URLs or absolute paths only.
+  protected readonly logo = computed(() => { const u = this.style().logo_url; return u && /^(https:|\/)/.test(u) ? u : ''; });
+}

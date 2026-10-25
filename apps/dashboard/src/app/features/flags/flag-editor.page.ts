@@ -1,0 +1,295 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
+import { ChevronLeft, Plus, Trash2 } from 'lucide-angular';
+import { firstValueFrom } from 'rxjs';
+import { CohortLite, FlagResult, FlagRow, FlagsApi } from '../../core/api-product';
+import { GlobalFilters } from '../../core/filters';
+import { I18n } from '../../core/i18n';
+import { Workspace } from '../../core/workspace';
+import { Badge, Button, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl, Select, Skeleton, Toasts, Toggle } from '../../ui';
+import { FlagHistory } from './flag-history';
+import { FlagRules } from './flag-rules';
+import { FlagForm, FormErrors, canWriteFlag, emptyForm, formToWrite, reachPreview, rowToForm, serverErrorField } from './flag.model';
+
+@Component({
+  selector: 'st-flag-editor-page',
+  imports: [RouterLink, Badge, Button, ConfirmSheet, EmptyState, FlagHistory, FlagRules, Icon, Input, SegmentedControl, Select, Skeleton, Toggle],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="page">
+      <a class="back small" routerLink="/flags" [queryParams]="filters.params()"><st-icon [icon]="back" [size]="16" /> {{ t('flags.title') }}</a>
+      <div class="page-head">
+        <h1>{{ isNew() ? t('flags.new') : form().key }}</h1>
+        <div class="row">
+          @if (row(); as r) {
+            <st-badge [tone]="r.environment === 'prod' ? 'danger' : 'info'">{{ r.environment }}</st-badge>
+            @if (r.serverOnly) { <st-badge tone="warning" [title]="t('flags.serverOnlyHint')">server_only</st-badge> }
+          }
+          @if (!isNew()) { <st-segmented [label]="t('flags.title')" [options]="tabs()" [(value)]="tab" /> }
+        </div>
+      </div>
+
+      <st-skeleton [loading]="loading()" [lines]="8">
+        @if (failed()) {
+          <st-empty-state [title]="t('flags.loadError')"><button st-button type="button" (click)="load()">{{ t('flags.retry') }}</button></st-empty-state>
+        } @else if (tab() === 'history' && row()) {
+          <st-flag-history [projectId]="project()!" [flag]="row()!" [canWrite]="canWrite()" (rolledBack)="applyRow($event)" />
+        } @else {
+          @if (!canWrite()) { <p class="notice small" role="status">{{ t('flags.readOnly') }}</p> }
+          @if (errors()['']; as g) { <p class="err" role="alert">{{ g }}</p> }
+          <form class="stack" (submit)="$event.preventDefault(); save()" novalidate>
+            <section class="card stack"><h2>{{ t('flags.section.general') }}</h2>
+              <div class="grid-cards">
+                <st-input [label]="t('flags.key')" [value]="form().key" [error]="err('key')" (valueChange)="set({ key: $event })" [required]="true" autocomplete="off" />
+                <st-input [label]="t('flags.name')" [value]="form().name" (valueChange)="set({ name: $event })" />
+                @if (isNew()) { <st-select [label]="t('flags.env')" [options]="envOptions" [value]="form().environment" (valueChange)="set({ environment: $any($event) })" /> }
+              </div>
+              <st-input [label]="t('flags.description')" [value]="form().description" (valueChange)="set({ description: $event })" />
+              <div class="row"><st-toggle [label]="t('flags.active')" [checked]="form().active" (checkedChange)="set({ active: $event })" [disabled]="!canWrite()" /> <span>{{ t('flags.active') }}</span></div>
+            </section>
+
+            <section class="card stack"><h2>{{ t('flags.section.rollout') }}</h2>
+              <label class="range"><span class="small">{{ t('flags.rollout') }}</span>
+                <span class="row"><input type="range" min="0" max="100" step="1" [value]="form().rollout" (input)="set({ rollout: +$any($event.target).value })" [attr.aria-label]="t('flags.rollout')" />
+                  <output class="num mono">{{ form().rollout }} %</output></span></label>
+              @if (err('rollout'); as e) { <p class="err small" role="alert">{{ e }}</p> }
+              <p class="small muted">{{ t('flags.rolloutHint') }}</p>
+            </section>
+
+            <section class="card stack"><h2>{{ t('flags.section.rules') }}</h2>
+              <p class="small muted">{{ t('flags.rulesHint') }}</p>
+              <st-flag-rules [groups]="form().groups" (groupsChange)="set({ groups: $event })" [variants]="form().variants" [cohorts]="cohorts()" [errors]="errors()" />
+            </section>
+
+            <section class="card stack"><h2>{{ t('flags.section.variants') }}</h2>
+              <p class="small muted">{{ t('flags.variantsHint') }}</p>
+              @for (v of form().variants; track $index; let i = $index) {
+                <div class="row">
+                  <st-input [label]="t('flags.variantKey')" [value]="v.key" (valueChange)="setVariant(i, { key: $event })" />
+                  <st-input [label]="t('flags.weight')" inputmode="numeric" [value]="'' + v.weight" (valueChange)="setVariant(i, { weight: +$event || 0 })" />
+                  <button st-button variant="ghost" size="sm" type="button" [attr.aria-label]="t('flags.removeVariant')" (click)="removeVariant(i)"><st-icon [icon]="trash" [size]="16" /></button>
+                </div>
+              }
+              @if (err('variants'); as e) { <p class="err small" role="alert">{{ e }}</p> }
+              <div class="row">
+                <button st-button size="sm" type="button" (click)="addVariant()"><st-icon [icon]="plus" [size]="16" /> {{ t('flags.addVariant') }}</button>
+                @if (form().variants.length > 1) { <button st-button size="sm" variant="ghost" type="button" (click)="equalize()">{{ t('flags.equalize') }}</button> }
+              </div>
+              <h3>{{ t('flags.payloads') }}</h3>
+              @for (p of form().payloads; track $index; let i = $index) {
+                <div class="stack">
+                  <div class="row">
+                    <st-input [label]="t('flags.payloadKey')" [value]="p.key" (valueChange)="setPayload(i, { key: $event })" />
+                    <button st-button variant="ghost" size="sm" type="button" [attr.aria-label]="t('flags.removePayload')" (click)="removePayload(i)"><st-icon [icon]="trash" [size]="16" /></button>
+                  </div>
+                  <label class="stack"><span class="small">{{ t('flags.payloadJson') }}</span>
+                    <textarea class="ctl mono" rows="4" spellcheck="false" [value]="p.json" (input)="setPayload(i, { json: $any($event.target).value })"></textarea></label>
+                  @if (err('payloads.' + i); as e) { <p class="err small" role="alert">{{ e }}</p> }
+                </div>
+              }
+              <div><button st-button size="sm" type="button" (click)="addPayload()"><st-icon [icon]="plus" [size]="16" /> {{ t('flags.addPayload') }}</button></div>
+            </section>
+
+            <section class="card stack"><h2>{{ t('flags.section.schedule') }}</h2>
+              <div class="grid-cards">
+                <label class="stack"><span class="small">{{ t('flags.scheduleOn') }}</span><input class="ctl" type="datetime-local" [value]="form().scheduleOn" (input)="set({ scheduleOn: $any($event.target).value })" /></label>
+                <label class="stack"><span class="small">{{ t('flags.scheduleOff') }}</span><input class="ctl" type="datetime-local" [value]="form().scheduleOff" (input)="set({ scheduleOff: $any($event.target).value })" /></label>
+                <st-select [label]="t('flags.dependsOn')" [options]="depOptions()" [value]="form().dependsOn" (valueChange)="set({ dependsOn: $event })" />
+              </div>
+              @if (err('scheduleOff') || err('dependsOn'); as e) { <p class="err small" role="alert">{{ e }}</p> }
+            </section>
+
+            <div class="actions row">
+              <button st-button variant="primary" type="submit" [loading]="saving()" [disabled]="!canWrite() || (!dirty() && !isNew())">{{ t('flags.save') }}</button>
+              @if (!isNew() && canWrite()) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('flags.delete') }}</button> }
+            </div>
+          </form>
+
+          @if (!isNew()) {
+            <section class="card stack"><h2>{{ t('flags.section.preview') }}</h2>
+              <p class="small muted">{{ t('flags.previewHint') }} @if (dirty()) { <strong>{{ t('flags.previewDirty') }}</strong> }</p>
+              <div class="grid-cards">
+                <st-input [label]="t('flags.distinctId')" [(value)]="distinctId" />
+                <label class="stack"><span class="small">{{ t('flags.properties') }}</span><textarea class="ctl mono" rows="3" spellcheck="false" [value]="props()" (input)="props.set($any($event.target).value)"></textarea></label>
+              </div>
+              <div class="row">
+                <button st-button type="button" [loading]="evaluating()" (click)="evaluate()">{{ t('flags.evaluate') }}</button>
+                @if (evalError(); as e) { <span class="err small" role="alert">{{ e }}</span> }
+                @if (result(); as r) {
+                  <st-badge [tone]="r.enabled ? 'success' : 'neutral'">{{ r.enabled ? t('flags.included') : t('flags.excluded') }}</st-badge>
+                  @if (r.variant) { <st-badge tone="primary">{{ r.variant }}</st-badge> }
+                  @if (r.payload !== undefined) { <code>{{ json(r.payload) }}</code> }
+                }
+              </div>
+              <ul class="reach">
+                @for (r of reach(); track $index) {
+                  <li><span class="small">{{ t('flags.reach', { n: $index + 1, p: r.percent }) }}</span>
+                    <span class="bar" aria-hidden="true"><i [style.transform]="'scaleX(' + r.percent / 100 + ')'"></i></span>
+                    @if (r.variants.length) { <span class="small muted mono">@for (v of r.variants; track v.key) { {{ v.key }} {{ v.percent }}% · }</span> }</li>
+                }
+              </ul>
+            </section>
+          }
+        }
+      </st-skeleton>
+    </div>
+    <st-confirm-sheet [(open)]="confirmSave" [title]="t('flags.prodSaveTitle')" [message]="t('flags.prodSaveMsg', { key: form().key })" [confirmLabel]="t('flags.save')" [requireText]="form().key" (confirmed)="submit()" />
+    <st-confirm-sheet [(open)]="del" [title]="t('flags.deleteTitle')" [message]="t('flags.deleteMsg', { key: form().key })" [danger]="true" [confirmLabel]="t('flags.delete')" [requireText]="form().key" (confirmed)="remove()" />
+  `,
+  styles: `
+    .back { display: inline-flex; align-items: center; gap: var(--sp-1); width: fit-content; text-decoration: none; }
+    .notice { padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); }
+    .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); }
+    .ctl { min-height: var(--hit); padding: var(--sp-2) var(--sp-3); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); width: 100%; }
+    textarea.ctl { resize: vertical; }
+    .range input { flex: 1; accent-color: var(--primary); min-height: var(--hit); } .range .row { flex-wrap: nowrap; } output { min-width: 5ch; text-align: right; }
+    .actions { justify-content: flex-start; }
+    .reach { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+    .reach li { display: grid; gap: var(--sp-1); }
+    .bar { display: block; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+    .bar i { display: block; height: 100%; background: var(--primary); transform-origin: left; transition: transform var(--dur-standard) var(--ease); }
+    code { background: var(--surface-2); padding: 2px var(--sp-2); border-radius: 6px; overflow-wrap: anywhere; }
+  `,
+})
+export class FlagEditorPage {
+  /** Route param: a flag id or `new`. */
+  readonly id = input.required<string>();
+  protected readonly filters = inject(GlobalFilters);
+  private readonly ws = inject(Workspace);
+  private readonly api = inject(FlagsApi);
+  private readonly router = inject(Router);
+  private readonly toasts = inject(Toasts);
+  private readonly i18n = inject(I18n);
+  protected readonly t = this.i18n.t;
+  protected readonly back = ChevronLeft;
+  protected readonly plus = Plus;
+  protected readonly trash = Trash2;
+  protected readonly envOptions = [{ value: 'dev', label: 'dev' }, { value: 'prod', label: 'prod' }];
+
+  protected readonly project = computed(() => this.filters.value().project);
+  protected readonly isNew = computed(() => this.id() === 'new');
+  protected readonly form = signal<FlagForm>(emptyForm());
+  private baseline = JSON.stringify(emptyForm());
+  protected readonly row = signal<FlagRow | null>(null);
+  protected readonly errors = signal<FormErrors>({});
+  protected readonly loading = signal(true);
+  protected readonly failed = signal(false);
+  protected readonly saving = signal(false);
+  protected readonly tab = signal('edit');
+  protected readonly cohorts = signal<CohortLite[]>([]);
+  protected readonly siblings = signal<FlagRow[]>([]);
+  protected readonly confirmSave = signal(false);
+  protected readonly del = signal(false);
+  protected readonly distinctId = signal('user-1');
+  protected readonly props = signal('{\n  "country": "FR"\n}');
+  protected readonly result = signal<FlagResult | null>(null);
+  protected readonly evalError = signal('');
+  protected readonly evaluating = signal(false);
+
+  protected readonly dirty = computed(() => JSON.stringify(this.form()) !== this.baseline);
+  protected readonly canWrite = computed(() => canWriteFlag(this.ws.org()?.role, this.form().environment));
+  protected readonly reach = computed(() => reachPreview(this.form()));
+  protected readonly tabs = computed(() => [{ value: 'edit', label: this.t('flags.tab.edit') }, { value: 'history', label: this.t('flags.tab.history') }]);
+  protected readonly depOptions = computed(() => [
+    { value: '', label: '-' },
+    ...this.siblings().filter((f) => f.environment === this.form().environment && f.key !== this.form().key).map((f) => ({ value: f.key, label: f.key })),
+  ]);
+
+  constructor() {
+    effect(() => { this.id(); const p = this.project(); if (p) untracked(() => void this.load()); });
+  }
+
+  protected async load(): Promise<void> {
+    const p = this.project();
+    if (!p) return;
+    this.loading.set(true); this.failed.set(false); this.errors.set({}); this.result.set(null);
+    try {
+      const [siblings, cohorts] = await Promise.all([firstValueFrom(this.api.list(p, {})), firstValueFrom(this.api.cohorts(p)).catch(() => [] as CohortLite[])]);
+      this.siblings.set(siblings); this.cohorts.set(cohorts);
+      if (this.isNew()) this.reset(emptyForm(this.filters.value().env === 'prod' ? 'prod' : 'dev'), null);
+      else { const r = await firstValueFrom(this.api.get(p, this.id())); this.reset(rowToForm(r), r); }
+    } catch { this.failed.set(true); } finally { this.loading.set(false); }
+  }
+
+  private reset(f: FlagForm, r: FlagRow | null): void { this.form.set(f); this.baseline = JSON.stringify(f); this.row.set(r); }
+  protected applyRow(r: FlagRow): void { this.reset(rowToForm(r), r); this.tab.set('edit'); this.errors.set({}); }
+
+  protected set(p: Partial<FlagForm>): void { this.form.update((f) => ({ ...f, ...p })); }
+  protected setVariant(i: number, p: Partial<{ key: string; weight: number }>) { this.form.update((f) => ({ ...f, variants: f.variants.map((v, j) => (j === i ? { ...v, ...p } : v)) })); }
+  protected addVariant() { this.form.update((f) => ({ ...f, variants: [...f.variants, { key: f.variants.length ? '' : 'control', weight: 0 }] })); }
+  protected removeVariant(i: number) { this.form.update((f) => ({ ...f, variants: f.variants.filter((_, j) => j !== i) })); }
+  protected equalize() {
+    this.form.update((f) => {
+      const n = f.variants.length, base = Math.floor((100 / n) * 100) / 100;
+      return { ...f, variants: f.variants.map((v, i) => ({ ...v, weight: i === n - 1 ? Math.round((100 - base * (n - 1)) * 100) / 100 : base })) };
+    });
+  }
+  protected setPayload(i: number, p: Partial<{ key: string; json: string }>) { this.form.update((f) => ({ ...f, payloads: f.payloads.map((x, j) => (j === i ? { ...x, ...p } : x)) })); }
+  protected addPayload() { this.form.update((f) => ({ ...f, payloads: [...f.payloads, { key: f.variants[0]?.key || 'true', json: '{}' }] })); }
+  protected removePayload(i: number) { this.form.update((f) => ({ ...f, payloads: f.payloads.filter((_, j) => j !== i) })); }
+
+  protected err(path: string): string {
+    const e = this.errors()[path];
+    if (!e) return '';
+    const k = this.t('flags.err.' + e);
+    return k === 'flags.err.' + e ? e : k;
+  }
+  protected json(v: unknown): string { return JSON.stringify(v); }
+
+  protected save(): void {
+    const { errors } = formToWrite(this.form());
+    this.errors.set(errors);
+    if (Object.keys(errors).length) { this.toasts.show(this.t('flags.invalid'), 'error'); return; }
+    if (this.form().environment === 'prod') this.confirmSave.set(true); else void this.submit();
+  }
+
+  protected async submit(): Promise<void> {
+    const p = this.project(), f = this.form();
+    if (!p || this.saving()) return;
+    const { write } = formToWrite(f);
+    this.saving.set(true); this.errors.set({});
+    try {
+      if (this.isNew()) {
+        const r = await firstValueFrom(this.api.create(p, { ...write, key: f.key, environment: f.environment }));
+        this.toasts.show(this.t('flags.created'), 'success');
+        this.baseline = JSON.stringify(f);
+        await this.router.navigate(['/flags', r.id], { queryParams: this.filters.params(), replaceUrl: true });
+      } else {
+        const r = await firstValueFrom(this.api.update(p, this.id(), write));
+        this.reset(rowToForm(r), r);
+        this.toasts.show(this.t('flags.saved'), 'success');
+      }
+    } catch (e) { this.failure(e); } finally { this.saving.set(false); }
+  }
+
+  private failure(e: unknown): void {
+    if (e instanceof HttpErrorResponse && e.status === 400) {
+      const raw = e.error?.message, msgs: string[] = Array.isArray(raw) ? raw : [String(raw ?? '')];
+      const out: FormErrors = {};
+      for (const m of msgs) { const { path, text } = serverErrorField(m); out[path] = text; }
+      this.errors.set(out);
+    } else if (e instanceof HttpErrorResponse && e.status === 409) { this.errors.set({ '': this.t('flags.conflict') }); }
+    else this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'flags.forbidden' : 'flags.saveFailed'), 'error');
+  }
+
+  protected async remove(): Promise<void> {
+    const p = this.project();
+    if (!p) return;
+    try {
+      await firstValueFrom(this.api.remove(p, this.id()));
+      this.toasts.show(this.t('flags.deleted'), 'success');
+      await this.router.navigate(['/flags'], { queryParams: this.filters.params() });
+    } catch { this.toasts.show(this.t('flags.saveFailed'), 'error'); }
+  }
+
+  protected async evaluate(): Promise<void> {
+    const p = this.project();
+    if (!p) return;
+    let properties: Record<string, unknown> = {};
+    try { properties = JSON.parse(this.props().trim() || '{}'); } catch { this.evalError.set(this.t('flags.err.json')); return; }
+    this.evalError.set(''); this.evaluating.set(true);
+    try { this.result.set(await firstValueFrom(this.api.evaluate(p, this.id(), this.distinctId(), properties))); }
+    catch { this.evalError.set(this.t('flags.saveFailed')); } finally { this.evaluating.set(false); }
+  }
+}

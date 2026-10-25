@@ -1,0 +1,127 @@
+import { HttpClient } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { apiUrl } from './api';
+import { Filters } from './filters';
+
+// ---------- query model (mirrors apps/server/src/analytics/dto.ts) ----------
+export const PROP_OPS = ['eq', 'neq', 'contains', 'gt', 'gte', 'lt', 'lte', 'in', 'set', 'not_set'] as const;
+export type PropOp = (typeof PROP_OPS)[number];
+export interface PropFilter { key: string; op: PropOp; value?: unknown }
+export interface QueryFilters {
+  lastDays?: number; dateFrom?: string; dateTo?: string; environment?: string; appVersion?: string;
+  properties?: PropFilter[]; cohortIds?: string[]; excludeCohortIds?: string[];
+}
+export interface Breakdown { property: string; limit?: number }
+export interface FunnelStepDef { event: string; properties?: PropFilter[]; optional?: boolean }
+export interface FunnelQuery {
+  steps: FunnelStepDef[]; windowSeconds?: number; order?: 'strict' | 'loose'; breakdown?: Breakdown; compare?: boolean; filters?: QueryFilters;
+}
+export const MATHS = ['total', 'unique', 'sum', 'avg', 'min', 'max', 'p50', 'p90', 'p99'] as const;
+export type Math_ = (typeof MATHS)[number];
+export interface SeriesDef { id: string; event: string; math?: Math_; property?: string; properties?: PropFilter[]; label?: string }
+export type Interval = 'hour' | 'day' | 'week';
+export interface TrendsQuery { interval: Interval; series: SeriesDef[]; breakdown?: Breakdown; compare?: boolean; formula?: string; filters?: QueryFilters }
+export interface RetentionQuery { startEvent: string; returnEvent: string; startProperties?: PropFilter[]; period: 'day' | 'week'; periods?: number; filters?: QueryFilters }
+export interface PathsQuery { startPath?: string; endPath?: string; steps?: number; limit?: number; groupPatterns?: string[]; events?: string[]; filters?: QueryFilters }
+export interface LifecycleQuery { interval: 'day' | 'week'; event?: string; filters?: QueryFilters }
+export interface CorrelationQuery { steps: FunnelStepDef[]; windowSeconds?: number; minUsers?: number; limit?: number; filters?: QueryFilters }
+export interface AttributionQuery { conversionEvent: string; dimension: 'source' | 'medium' | 'campaign' | 'source_medium_campaign'; lookbackDays?: number; filters?: QueryFilters }
+
+// ---------- results ----------
+export interface FunnelStep { index: number; event: string; optional: boolean; count: number; reached: number; conversionFromPrevious: number | null; conversionFromFirst: number; dropOff: number; medianSecondsFromFirst: number | null }
+export interface FunnelGroup { breakdown?: string; steps: FunnelStep[]; conversionRate: number; medianConversionSeconds: number | null }
+export interface FunnelResult { order: 'strict' | 'loose'; windowSeconds: number; groups: FunnelGroup[]; previous?: { groups: FunnelGroup[] } }
+export interface DroppedUser { distinctId: string; sessionId: string | null; lastEventAt: string }
+export interface DroppedResult { total: number; users: DroppedUser[] }
+export interface TrendSeries { id: string; label: string; breakdown?: string; data: number[]; total: number }
+export interface TrendsResult { interval: Interval; buckets: string[]; series: TrendSeries[]; formula?: TrendSeries; previous?: { buckets: string[]; series: TrendSeries[]; formula?: TrendSeries } }
+export interface RetentionCohort { date: string; size: number; retained: (number | null)[]; rates: (number | null)[] }
+export interface RetentionResult { period: 'day' | 'week'; periods: number; cohorts: RetentionCohort[] }
+export interface PathNode { id: string; step: number; path: string; sessions: number }
+export interface PathLink { source: string; target: string; value: number }
+export interface PathsResult { sessions: number; entries: { path: string; sessions: number }[]; exits: { path: string; sessions: number }[]; nodes: PathNode[]; links: PathLink[] }
+export interface LifecycleResult { interval: string; buckets: string[]; new: number[]; returning: number[]; resurrecting: number[]; dormant: number[] }
+export interface StickinessResult { interval: string; periodLength: number; totalUsers: number; buckets: { active: number; users: number; share: number }[] }
+export interface CorrelationItem { kind: string; key: string; value: string; successWith: number; successWithout: number; failureWith: number; failureWithout: number; oddsRatio: number | null; correlation: 'success' | 'failure' }
+export interface CorrelationResult { successUsers: number; failureUsers: number; items: CorrelationItem[] }
+export interface AttributionResult { conversions: number; rows: { label: string; firstTouch: number; lastTouch: number }[] }
+
+export interface Cohort { id: string; name: string; kind: 'dynamic' | 'static'; definition: CohortDefinition | null; lastComputedAt: string | null; createdAt: string; memberCount?: number }
+export interface CohortRule { type: 'person' | 'event'; key?: string; op?: PropOp | 'gt' | 'gte' | 'eq' | 'lte' | 'lt'; value?: unknown; event?: string; countOp?: 'gte' | 'gt' | 'eq' | 'lte' | 'lt'; count?: number; days?: number; properties?: PropFilter[] }
+export interface CohortDefinition { match: 'all' | 'any'; rules: CohortRule[] }
+export interface Widget { id?: string; title: string; type: WidgetType; params: Record<string, unknown>; layout?: { w?: number } }
+export type WidgetType = 'trends' | 'funnel' | 'retention' | 'paths' | 'lifecycle' | 'stickiness' | 'correlation' | 'attribution' | 'web';
+export interface Dashboard { id: string; name: string; widgets: Widget[]; updatedAt: string }
+export interface WidgetResult { id: string; type: WidgetType; result?: unknown; error?: string }
+export interface Annotation { id: string; ts: string; text: string }
+export interface HeatmapPage { urlPattern: string; clicks: number; pageViewsWithScroll: number }
+export interface HeatmapClicks { urlPattern: string; grid: number; total: number; points: { x: number; y: number; count: number }[] }
+export interface HeatmapScroll { urlPattern: string; total: number; depth: { pct: number; reached: number; share: number }[] }
+export interface Frustration { path: string; rageClicks: number; deadClicks: number; sessions: number; selectors: { selector: string; rageClicks: number; deadClicks: number }[] }
+export interface HeatmapSnapshot { sessionId: string; seq: number; url: string; pageViewAt: string }
+
+/** Global filters -> server FiltersDto. 1h is the only sub-day range, so it needs absolute bounds. */
+export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' | 'version'>, now = new Date()): QueryFilters {
+  const out: QueryFilters = {};
+  if (f.range === 'custom' && f.from) {
+    out.dateFrom = `${f.from}T00:00:00Z`;
+    if (f.to) out.dateTo = new Date(Date.parse(`${f.to}T00:00:00Z`) + 86400_000).toISOString(); // dateTo is exclusive
+  } else if (f.range === '1h') out.dateFrom = new Date(now.getTime() - 3600_000).toISOString();
+  else out.lastDays = ({ '24h': 1, '7d': 7, '30d': 30, '90d': 90 } as Record<string, number>)[f.range] ?? 7;
+  if (f.env) out.environment = f.env;
+  if (f.version) out.appVersion = f.version;
+  return out;
+}
+
+@Injectable({ providedIn: 'root' })
+export class AnalyticsApi {
+  private readonly http = inject(HttpClient);
+  private readonly names = new Map<string, Promise<string[]>>();
+  private p = (project: string, path: string) => apiUrl(`/projects/${project}${path}`);
+
+  run<T>(project: string, type: string, body: object) { return this.http.post<T>(this.p(project, `/analytics/${type}`), body); }
+  dropped(project: string, body: object) { return this.http.post<DroppedResult>(this.p(project, '/analytics/funnel/dropped'), body); }
+  /** Event names for autocompletion, cached per project (a failure just means no suggestions). */
+  eventNames(project: string): Promise<string[]> {
+    let r = this.names.get(project);
+    if (!r) {
+      r = fetch(this.p(project, '/events/names'), { credentials: 'include' }).then((x) => x.json()).then((x: unknown) => (Array.isArray(x) ? x.map((n) => (typeof n === 'string' ? n : (n as { name: string }).name)) : [])).catch(() => []);
+      this.names.set(project, r);
+    }
+    return r;
+  }
+
+  cohorts(p: string) { return this.http.get<Cohort[]>(this.p(p, '/cohorts')); }
+  cohort(p: string, id: string) { return this.http.get<Cohort>(this.p(p, `/cohorts/${id}`)); }
+  createCohort(p: string, b: { name: string; kind: 'dynamic' | 'static'; definition?: CohortDefinition; distinctIds?: string[] }) { return this.http.post<Cohort>(this.p(p, '/cohorts'), b); }
+  updateCohort(p: string, id: string, b: { name?: string; definition?: CohortDefinition }) { return this.http.patch<Cohort>(this.p(p, `/cohorts/${id}`), b); }
+  deleteCohort(p: string, id: string) { return this.http.delete<void>(this.p(p, `/cohorts/${id}`)); }
+  recompute(p: string, id: string) { return this.http.post<Cohort>(this.p(p, `/cohorts/${id}/recompute`), {}); }
+  members(p: string, id: string, limit: number, offset: number) { return this.http.get<{ total: number; members: string[] }>(this.p(p, `/cohorts/${id}/members`), { params: { limit, offset } }); }
+  setMembers(p: string, id: string, b: { csv?: string; distinctIds?: string[] }) { return this.http.put<Cohort>(this.p(p, `/cohorts/${id}/members`), b); }
+  membersCsvUrl(p: string, id: string) { return this.p(p, `/cohorts/${id}/members.csv`); }
+
+  dashboards(p: string) { return this.http.get<Dashboard[]>(this.p(p, '/dashboards')); }
+  dashboard(p: string, id: string) { return this.http.get<Dashboard>(this.p(p, `/dashboards/${id}`)); }
+  createDashboard(p: string, b: { name: string; widgets?: Widget[] }) { return this.http.post<Dashboard>(this.p(p, '/dashboards'), b); }
+  updateDashboard(p: string, id: string, b: { name?: string; widgets?: Widget[] }) { return this.http.patch<Dashboard>(this.p(p, `/dashboards/${id}`), b); }
+  deleteDashboard(p: string, id: string) { return this.http.delete<void>(this.p(p, `/dashboards/${id}`)); }
+  dashboardResults(p: string, id: string) { return this.http.get<WidgetResult[]>(this.p(p, `/dashboards/${id}/results`)); }
+  annotations(p: string, dateFrom?: string, dateTo?: string) { return this.http.get<Annotation[]>(this.p(p, '/annotations'), { params: { ...(dateFrom ? { dateFrom } : {}), ...(dateTo ? { dateTo } : {}) } }); }
+  addAnnotation(p: string, b: { ts: string; text: string }) { return this.http.post<Annotation>(this.p(p, '/annotations'), b); }
+  deleteAnnotation(p: string, id: string) { return this.http.delete<void>(this.p(p, `/annotations/${id}`)); }
+
+  heatPages(p: string, r: { dateFrom?: string; dateTo?: string }) { return this.http.get<HeatmapPage[]>(this.p(p, '/heatmaps/pages'), { params: { ...r } }); }
+  heatClicks(p: string, urlPattern: string, r: { dateFrom?: string; dateTo?: string }) { return this.http.get<HeatmapClicks>(this.p(p, '/heatmaps/clicks'), { params: { urlPattern, ...r } }); }
+  heatScroll(p: string, urlPattern: string, r: { dateFrom?: string; dateTo?: string }) { return this.http.get<HeatmapScroll>(this.p(p, '/heatmaps/scroll'), { params: { urlPattern, ...r } }); }
+  heatFrustration(p: string, r: { dateFrom?: string; dateTo?: string }) { return this.http.get<Frustration[]>(this.p(p, '/heatmaps/frustration'), { params: { ...r } }); }
+  heatSnapshot(p: string, urlPattern: string) { return this.http.get<HeatmapSnapshot>(this.p(p, '/heatmaps/snapshot'), { params: { urlPattern } }); }
+  replayChunks(p: string, sessionId: string) { return this.http.get<{ seq: number; kind: string; firstTs: string; lastTs: string }[]>(this.p(p, `/sessions/${sessionId}/replay`)); }
+  replayChunk(p: string, sessionId: string, seq: number) { return this.http.get<unknown>(this.p(p, `/sessions/${sessionId}/replay/${seq}`)); }
+}
+
+/** Absolute bounds for the endpoints that take dateFrom/dateTo only (heatmaps). */
+export function rangeDates(f: Pick<Filters, 'range' | 'from' | 'to'>, now = new Date()): { dateFrom: string; dateTo?: string } {
+  const q = toQueryFilters({ ...f, env: null, version: null }, now);
+  return { dateFrom: q.dateFrom ?? new Date(now.getTime() - (q.lastDays ?? 7) * 86400_000).toISOString(), ...(q.dateTo ? { dateTo: q.dateTo } : {}) };
+}

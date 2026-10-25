@@ -1,0 +1,177 @@
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, ElementRef, inject, input, output, resource, signal, untracked, viewChild } from '@angular/core';
+import { ChunkInfo, SessionDetail } from '../../core/api-observe';
+import { I18n } from '../../core/i18n';
+import { Settings } from '../../core/settings';
+import { Badge, EmptyState, Select, Skeleton } from '../../ui';
+import { fmtDuration, valueOf } from '../observe/format';
+import { LoadError } from '../observe/load-error';
+import { ParentMessage, parsePlayerMessage } from './player-protocol';
+import { ItemKind, TimelineItem, buildConsole, buildNetwork, buildTimeline, jumpTarget, loadMeta, replayOrigin, toMarkers } from './player.logic';
+
+/** Where a replay comes from: the admin API or a public share link. */
+export interface ReplaySource {
+  detail(): Promise<SessionDetail>;
+  chunks(): Promise<ChunkInfo[]>;
+  chunk(seq: number): Promise<unknown>;
+}
+
+const LEAD_MS = 2000; // context shown before an event when jumping to it
+const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'page'] as const;
+
+/**
+ * Sandboxed replay (SEC-07): the player runs in an iframe with `sandbox="allow-scripts"` (opaque origin, no cookies).
+ * This component is its only link to the data: it fetches chunks with the user's credentials and forwards them by postMessage,
+ * progressively, so playback starts before the whole session is downloaded.
+ */
+@Component({
+  selector: 'st-session-replay',
+  imports: [Badge, EmptyState, LoadError, Select, Skeleton],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @if (data.error()) {
+      <st-load-error (retry)="data.reload()" />
+    } @else {
+      <st-skeleton [loading]="!data.hasValue()" [lines]="8">
+        @if (valueOf(data); as d) {
+          <div class="layout">
+            <div class="main">
+              @if (d.chunks.length) {
+                <iframe #frame class="player" src="/player/index.html" sandbox="allow-scripts" allow="fullscreen" [title]="t('sessions.playerTitle')"></iframe>
+                @if (chunkError()) {
+                  <st-load-error (retry)="resume()" />
+                }
+              } @else {
+                <st-empty-state [title]="t('sessions.noReplay')" [description]="t('sessions.noReplayHint')" />
+              }
+            </div>
+            <aside class="side" [attr.aria-label]="t('sessions.timeline')">
+              <st-select [options]="filterOptions()" [(value)]="filter" [label]="t('sessions.timeline')" [hideLabel]="true" />
+              @if (visible().length) {
+                <ol class="items">
+                  @for (i of visible(); track $index) {
+                    <li>
+                      <button type="button" class="item" [class.now]="i === current()" [disabled]="!d.chunks.length" (click)="jump(i)" [title]="i.label">
+                        <span class="t num">{{ clock(i.t) }}</span>
+                        <st-badge [tone]="tone(i.kind)">{{ t('sessions.kind.' + i.kind) }}</st-badge>
+                        <span class="label">{{ i.label }}</span>
+                      </button>
+                    </li>
+                  }
+                </ol>
+              } @else {
+                <p class="muted small">{{ t('sessions.noEvents') }}</p>
+              }
+            </aside>
+          </div>
+        }
+      </st-skeleton>
+    }
+  `,
+  styles: `
+    :host { display: block; container-type: inline-size; }
+    .layout { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
+    .player { width: 100%; height: min(70vh, 640px); min-height: 320px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); display: block; }
+    .side { display: grid; gap: var(--sp-3); max-height: min(70vh, 640px); grid-template-rows: auto minmax(0, 1fr); }
+    .items { list-style: none; margin: 0; padding: 0; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); }
+    .item { display: grid; grid-template-columns: 3.5rem auto minmax(0, 1fr); gap: var(--sp-2); align-items: center; width: 100%; text-align: left; border: 0; background: none; padding: var(--sp-2) var(--sp-3); min-height: var(--hit); cursor: pointer; border-bottom: 1px solid var(--border); }
+    .item:hover:not(:disabled), .item:focus-visible { background: var(--surface-2); } .item.now { background: var(--primary-tint); }
+    .t { color: var(--text-2); font-size: var(--fs-13); } .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-13); }
+    @container (max-width: 820px) { .layout { grid-template-columns: minmax(0, 1fr); } .side { max-height: 360px; } .player { height: 60vh; } }
+  `,
+})
+export class SessionReplay {
+  protected readonly t = inject(I18n).t;
+  protected readonly valueOf = valueOf;
+  private readonly settings = inject(Settings);
+  readonly source = input.required<ReplaySource | null>();
+  /** Event timestamp (ISO) or offset in ms to jump to once loaded. */
+  readonly at = input<string | null>(null);
+  readonly loaded = output<SessionDetail>();
+
+  private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
+  protected readonly filter = signal<string>('all');
+  protected readonly chunkError = signal(false);
+  private readonly time = signal(0);
+  private ready = false;
+  private sent = new Set<number>();
+  private pumping = false;
+  private alive = true;
+
+  protected readonly data = resource({
+    params: () => this.source() ?? undefined,
+    loader: async ({ params: src }) => {
+      const [detail, chunks] = await Promise.all([src.detail(), src.chunks().catch(() => [] as ChunkInfo[])]);
+      return { detail, chunks, origin: replayOrigin(chunks, detail.session.startedAt) };
+    },
+  });
+  protected readonly items = computed<TimelineItem[]>(() => { const d = valueOf(this.data); return d ? buildTimeline(d.detail.events, d.origin) : []; });
+  protected readonly visible = computed(() => {
+    const f = this.filter();
+    return this.items().filter((i) => f === 'all' || i.kind === f || (f === 'frustration' && (i.kind === 'rage' || i.kind === 'dead')));
+  });
+  protected readonly filterOptions = computed(() => FILTERS.map((v) => ({ value: v, label: this.t('sessions.filter.' + v) })));
+  protected readonly current = computed(() => { const now = this.time(); let cur: TimelineItem | undefined; for (const i of this.items()) if (i.t <= now) cur = i; return cur; });
+
+  constructor() {
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== this.frame()?.nativeElement.contentWindow) return; // only our own player frame
+      const m = parsePlayerMessage(e.data);
+      if (!m) return;
+      if (m.type === 'ready') this.onReady();
+      else if (m.type === 'needChunk') void this.pump(m.seq);
+      else if (m.type === 'time') this.time.set(m.current);
+    };
+    addEventListener('message', onMessage);
+    inject(DestroyRef).onDestroy(() => { this.alive = false; removeEventListener('message', onMessage); });
+
+    effect(() => { const d = valueOf(this.data); if (d) untracked(() => { this.loaded.emit(d.detail); this.reset(); }); });
+    effect(() => { const th = this.theme(); const rm = this.settings.reducedMotion(); untracked(() => { this.post({ type: 'theme', value: th }); this.post({ type: 'reducedMotion', value: rm }); }); });
+  }
+
+  private theme(): 'light' | 'dark' {
+    const t = this.settings.value().theme;
+    return t === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
+  }
+
+  private reset(): void { this.ready = false; this.sent = new Set(); this.pumping = false; this.chunkError.set(false); this.time.set(0); }
+
+  private post(m: ParentMessage): void {
+    if (this.ready) this.frame()?.nativeElement.contentWindow?.postMessage(m, '*'); // opaque origin: '*' is the only target, payloads hold no secret
+  }
+
+  private onReady(): void {
+    const d = valueOf(this.data);
+    if (!d || !d.chunks.length) return;
+    this.ready = true;
+    this.sent = new Set();
+    this.post({ type: 'theme', value: this.theme() });
+    this.post({ type: 'reducedMotion', value: this.settings.reducedMotion() });
+    this.post({ type: 'load', mode: d.chunks[0].kind, meta: loadMeta(d.chunks, d.detail.session.durationMs) });
+    this.post({ type: 'markers', items: toMarkers(this.items()) });
+    this.post({ type: 'network', items: buildNetwork(d.detail.events, d.origin) });
+    this.post({ type: 'console', items: buildConsole(d.detail.events, d.origin) });
+    const to = jumpTarget(this.at(), d.origin);
+    if (to !== null) this.post({ type: 'seek', ms: Math.max(0, to - LEAD_MS) });
+  }
+
+  /** Sequential download from `from` on: one chunk in flight, each forwarded as soon as it arrives. */
+  private async pump(from: number): Promise<void> {
+    const src = this.source(), d = valueOf(this.data);
+    if (!src || !d || this.pumping) return;
+    this.pumping = true; this.chunkError.set(false);
+    try {
+      for (const c of d.chunks) {
+        if (c.seq < from || this.sent.has(c.seq)) continue;
+        const data = await src.chunk(c.seq);
+        if (!this.alive) return;
+        this.sent.add(c.seq);
+        this.post({ type: 'chunk', seq: c.seq, data });
+      }
+    } catch { this.chunkError.set(true); } finally { this.pumping = false; }
+  }
+
+  protected resume(): void { void this.pump(0); }
+  protected jump(i: TimelineItem): void { this.post({ type: 'seek', ms: Math.max(0, i.t - LEAD_MS) }); this.frame()?.nativeElement.focus(); }
+  protected clock(ms: number): string { return fmtDuration(ms); }
+  protected tone(k: ItemKind) { return k === 'error' || k === 'rage' ? 'danger' : k === 'network' || k === 'dead' ? 'warning' : k === 'custom' ? 'primary' : 'neutral'; }
+}

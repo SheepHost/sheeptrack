@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest';
+import type { ExperimentAnalysis } from '../../core/api-product';
+import { buildExperiment, daysLeft, emptyExpForm, forest, rateBars, sampleProgress } from './exp.model';
+
+const cmp = (diff: number, lo: number, hi: number, significant: boolean) => ({ rateControl: 0.1, rateTest: 0.1 + diff, diff, relativeLift: diff * 10, z: 0, pValue: 0.5, ci: [lo, hi] as [number, number], relativeCi: null, significant });
+const a: ExperimentAnalysis = {
+  control: 'control', alpha: 0.05, chiSquare: { chi2: 0, df: 1, pValue: 1 }, minSampleSizePerVariant: 1000, mde: 0.1, sampleSizeReached: false, significant: true, leader: 'b',
+  variants: [
+    { variant: 'control', exposed: 400, converted: 40, rate: 0.1, frequentist: null, bayesian: { probBest: 0.1 } },
+    { variant: 'b', exposed: 500, converted: 80, rate: 0.16, frequentist: cmp(0.06, 0.01, 0.11, true), bayesian: { probBest: 0.9 } },
+  ],
+};
+
+describe('experiments model', () => {
+  it('validates the creation form', () => {
+    expect(buildExperiment(emptyExpForm()).errors).toMatchObject({ name: 'required', flagId: 'required', event: 'required' });
+    const ok = buildExperiment({ ...emptyExpForm(), name: ' X ', flagId: 'f', kind: 'funnel', steps: 'view\n\ncart\npay', mde: '5' });
+    expect(ok.body).toEqual({ name: 'X', flagId: 'f', goal: { kind: 'funnel', steps: [{ event: 'view' }, { event: 'cart' }, { event: 'pay' }] }, durationDays: 14, mde: 0.05 });
+    expect(buildExperiment({ ...emptyExpForm(), name: 'x', flagId: 'f', kind: 'funnel', steps: 'one' }).errors['steps']).toBe('steps');
+  });
+  it('scales the forest plot around zero', () => {
+    const f = forest(a);
+    expect(f.zero).toBe(0);
+    expect(f.rows[0]).toMatchObject({ variant: 'b', lo: expect.closeTo(1 / 11), hi: 1, significant: true });
+  });
+  it('scales rate bars and sample progress', () => {
+    expect(rateBars(a).map((b) => b.w)).toEqual([0.1 / 0.16, 1]);
+    expect(sampleProgress(a)).toBe(0.4);
+  });
+  it('counts days left', () => {
+    const now = Date.parse('2026-01-10T00:00:00Z');
+    expect(daysLeft('2026-01-01T00:00:00Z', 14, now)).toBe(5);
+    expect(daysLeft('2026-01-01T00:00:00Z', 3, now)).toBe(0);
+    expect(daysLeft(null, 3, now)).toBeNull();
+  });
+});

@@ -1,19 +1,204 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { AnalyticsApi, FunnelResult, toQueryFilters } from '../../core/api-analytics';
+import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
-import { EmptyState } from '../../ui/empty-state';
+import { Workspace } from '../../core/workspace';
+import { Button, Select, SegmentedControl, Stat, Table } from '../../ui';
+import { analysis, duration, pct, persisted } from '../analytics-shared/analysis';
+import { SaveWidget } from '../analytics-shared/save-widget';
+import { AnalysisState, EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
+import { DEFAULT_DRAFT, FunnelDraft, StepDraft, WindowUnit, barRows, buildQuery } from './funnels.logic';
 
-/** Placeholder: replace the body, keep the page shell (`.page`, `.page-head`). */
+/** Funnel builder (FR-ADV funnels): 2-10 steps, window, strict/loose order, optional steps, breakdown, period comparison, drop-off drill-down. */
 @Component({
   selector: 'st-funnels-page',
-  imports: [EmptyState],
+  imports: [SaveWidget, AnalysisState, EventInput, PropFilters, Button, Select, SegmentedControl, Stat, Table, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page">
-      <div class="page-head"><h1>{{ t('nav.funnels') }}</h1></div>
-      <st-empty-state [title]="t('placeholder.title')" [description]="t('placeholder.text')" />
+    <div class="page" style="--accent: var(--series-2)">
+      <div class="page-head"><h1>{{ t('nav.funnels') }}</h1><button st-button variant="secondary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button></div>
+
+      <section class="card editor" [attr.aria-label]="t('funnels.steps')">
+        <ol class="steps">
+          @for (s of draft().steps; track $index; let i = $index) {
+            <li>
+              <div class="srow">
+                <span class="n num">{{ i + 1 }}</span>
+                <st-event-input [label]="t('funnels.step', { n: i + 1 })" [hideLabel]="true" [placeholder]="t('funnels.eventPlaceholder')" [value]="s.event" (valueChange)="patchStep(i, { event: $event })" />
+                @if (i > 0 && i < draft().steps.length - 1) {
+                  <label class="chk"><input type="checkbox" [checked]="!!s.optional" (change)="patchStep(i, { optional: $any($event.target).checked })" />{{ t('funnels.optional') }}</label>
+                }
+                <div class="actions">
+                  <button st-button variant="ghost" size="sm" type="button" (click)="toggleFilters(i)" [attr.aria-expanded]="open().has(i)">{{ t('ana.filters') }}{{ s.properties?.length ? ' (' + s.properties!.length + ')' : '' }}</button>
+                  <button st-button variant="ghost" size="sm" type="button" [disabled]="i === 0" (click)="move(i, -1)" [attr.aria-label]="t('ana.moveUp')">↑</button>
+                  <button st-button variant="ghost" size="sm" type="button" [disabled]="i === draft().steps.length - 1" (click)="move(i, 1)" [attr.aria-label]="t('ana.moveDown')">↓</button>
+                  <button st-button variant="ghost" size="sm" type="button" [disabled]="draft().steps.length <= 2" (click)="removeStep(i)" [attr.aria-label]="t('ana.remove')">×</button>
+                </div>
+              </div>
+              @if (open().has(i)) { <div class="sfilters"><st-prop-filters [value]="s.properties ?? []" (valueChange)="patchStep(i, { properties: $event })" /></div> }
+            </li>
+          }
+        </ol>
+        <button st-button variant="secondary" size="sm" type="button" [disabled]="draft().steps.length >= 10" (click)="addStep()">{{ t('funnels.addStep') }}</button>
+
+        <div class="row opts">
+          <div class="field"><span>{{ t('funnels.window') }}</span>
+            <div class="win"><input class="f num" type="number" min="1" [value]="draft().windowValue" [attr.aria-label]="t('funnels.window')" (input)="patch({ windowValue: +$any($event.target).value || 1 })" />
+              <st-select [options]="units()" [value]="draft().windowUnit" [label]="t('funnels.window')" [hideLabel]="true" (valueChange)="patch({ windowUnit: $any($event) })" /></div></div>
+          <div class="field"><span>{{ t('funnels.order') }}</span>
+            <st-segmented [options]="orders()" [value]="draft().order" [label]="t('funnels.order')" (valueChange)="patch({ order: $any($event) })" /></div>
+          <label class="field bd"><span>{{ t('funnels.breakdown') }}</span>
+            <input class="f" [value]="draft().breakdown" [placeholder]="t('funnels.breakdownHint')" (input)="patch({ breakdown: $any($event.target).value })" /></label>
+          <label class="chk"><input type="checkbox" [checked]="draft().compare" (change)="patch({ compare: $any($event.target).checked })" />{{ t('funnels.compare') }}</label>
+        </div>
+      </section>
+
+      @if (!query()) {
+        <p class="muted">{{ t('funnels.needSteps') }}</p>
+      } @else {
+        <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!res()" [empty]="!!g() && g()!.steps[0].count === 0" [emptyTitle]="t('funnels.noData')" [emptyText]="t('funnels.noDataText')" (retry)="a.reload()">
+          @if (g(); as grp) {
+            <div class="stats">
+              <st-stat [label]="t('funnels.entered')" [value]="grp.steps[0].count" />
+              <st-stat [label]="t('funnels.converted')" [value]="grp.steps[grp.steps.length - 1].count" />
+              <st-stat [label]="t('funnels.conversion')" [value]="round(grp.conversionRate * 100)" suffix="%" [delta]="delta()" />
+              <div class="med"><span class="small muted">{{ t('funnels.median') }}</span><span class="v num">{{ dur(grp.medianConversionSeconds) }}</span></div>
+            </div>
+
+            @if ((res()?.groups?.length ?? 0) > 1) {
+              <div class="card groups">
+                <h2>{{ t('funnels.breakdown') }}</h2>
+                <st-segmented [options]="groupOptions()" [value]="'' + group()" [label]="t('funnels.breakdown')" (valueChange)="group.set(+$event)" />
+              </div>
+            }
+
+            <section class="card" [attr.aria-label]="t('nav.funnels')">
+              <ul class="bars">
+                @for (r of rows(); track r.index) {
+                  <li>
+                    <button type="button" class="bar" [class.sel]="selected() === r.index" [disabled]="r.index < 2" (click)="select(r.index)" [attr.aria-pressed]="selected() === r.index"
+                      [attr.aria-label]="r.event + ': ' + fmt(r.count) + ', ' + pct(r.fromFirst)">
+                      <span class="lbl"><span class="num idx">{{ r.index }}</span>{{ r.event }}@if (r.optional) { <em class="muted small"> {{ t('funnels.optional') }}</em> }</span>
+                      <span class="track">
+                        @if (r.index > 1) { <span class="lost" [style.width.%]="r.prevWidth * 100"></span> }
+                        <span class="fill" [style.width.%]="r.width * 100"></span>
+                        @if (r.ghost !== null) { <span class="pmark" [style.left.%]="r.ghost * 100" [title]="t('funnels.prevPeriod')"></span> }
+                      </span>
+                      <span class="val num"><b>{{ fmt(r.count) }}</b> <span class="muted">{{ pct(r.fromFirst) }}</span></span>
+                    </button>
+                    @if (r.index > 1) {
+                      <p class="small muted drop num">−{{ fmt(r.dropped) }} ({{ pct(r.fromPrev === null ? null : 1 - r.fromPrev) }}) · {{ dur(r.median) }}</p>
+                    }
+                  </li>
+                }
+              </ul>
+              <p class="small muted">{{ t('funnels.clickHint') }}</p>
+            </section>
+
+            @if ((res()?.groups?.length ?? 0) > 1) {
+              <st-table [columns]="groupCols()" [rows]="groupRows()" [caption]="t('funnels.breakdown')" csvName="funnel-breakdown" />
+            }
+          }
+        </st-analysis-state>
+
+        @if (selected(); as s) {
+          <section class="card" [attr.aria-label]="t('funnels.dropped')">
+            <div class="page-head"><h2>{{ t('funnels.dropped', { n: fmt(d.data()?.total ?? 0), s }) }}</h2></div>
+            <st-analysis-state [loading]="d.loading()" [error]="d.error()" [hasData]="!!d.data()" [empty]="d.data()?.users?.length === 0" (retry)="d.reload()">
+              <st-table [columns]="dropCols()" [rows]="d.data()?.users ?? []" [caption]="t('funnels.dropped', { n: d.data()?.total ?? 0, s })" csvName="funnel-dropped">
+                <ng-template #stCell let-row let-col="col">
+                  @if (col.key === 'sessionId') {
+                    @if (row.sessionId) { <a [routerLink]="['/sessions', row.sessionId]" [queryParams]="filters.params()">{{ t('funnels.openSession') }}</a> } @else { <span class="muted">-</span> }
+                  } @else if (col.key === 'lastEventAt') { {{ i18n.date(row.lastEventAt) }} } @else { {{ row[col.key] }} }
+                </ng-template>
+              </st-table>
+              @if ((d.data()?.users?.length ?? 0) < (d.data()?.total ?? 0)) {
+                <button st-button variant="secondary" type="button" (click)="more()">{{ t('ana.loadMore') }}</button>
+              }
+            </st-analysis-state>
+          </section>
+        }
+      }
+      <st-save-widget [(open)]="saveOpen" type="funnel" [params]="query()" [defaultTitle]="t('nav.funnels')" />
     </div>
   `,
+  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } 
+    .editor { display: grid; gap: var(--sp-4); }
+    .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+    .srow { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
+    .n { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--on-primary); font-size: var(--fs-12); flex: none; }
+    .sfilters { padding: var(--sp-2) 0 var(--sp-2) 32px; }
+    .opts { padding-top: var(--sp-3); border-top: 1px solid var(--border); }
+    .win { display: flex; gap: var(--sp-2); } .win .f { width: 72px; } .bd { flex: 1 1 200px; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-4); }
+    .stats > * { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); padding: var(--sp-4); }
+    .med { display: grid; gap: var(--sp-1); } .med .v { font-size: var(--fs-28); line-height: var(--lh-28); font-weight: 650; letter-spacing: var(--track-28); }
+    .groups { display: grid; gap: var(--sp-3); overflow-x: auto; }
+    .bars { list-style: none; margin: 0 0 var(--sp-3); padding: 0; display: grid; gap: var(--sp-3); }
+    .bar { all: unset; box-sizing: border-box; display: grid; grid-template-columns: minmax(80px, 200px) 1fr minmax(96px, auto); gap: var(--sp-3); align-items: center; width: 100%; min-height: var(--hit); cursor: pointer; border-radius: var(--r-control); padding: var(--sp-1) var(--sp-2); }
+    .bar:disabled { cursor: default; } .bar:focus-visible { outline: 2px solid var(--focus); }
+    .bar:not(:disabled):hover { background: var(--surface-2); } .bar.sel { background: var(--surface-2); box-shadow: inset 2px 0 0 var(--accent); }
+    .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .idx { color: var(--text-2); margin-right: var(--sp-2); }
+    .track { position: relative; height: 24px; }
+    .fill, .lost { position: absolute; inset: 0 auto 0 0; border-radius: 0 4px 4px 0; transition: width var(--dur-standard) var(--ease); }
+    .fill { background: var(--accent); }
+    .lost { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 35%, transparent) 0 3px, transparent 3px 7px); border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-left: 0; }
+    .pmark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: .7; }
+    .val { text-align: right; display: flex; justify-content: flex-end; gap: var(--sp-2); } .drop { margin: 0; padding-left: calc(min(200px, 24%) + var(--sp-5)); }
+    @media (max-width: 640px) { .bar { grid-template-columns: 1fr auto; } .track { grid-column: 1 / -1; grid-row: 2; } .drop { padding-left: var(--sp-2); } }
+    ${FORM_CSS}
+  `],
 })
 export class FunnelsPage {
   protected readonly t = inject(I18n).t;
+  protected readonly i18n = inject(I18n);
+  protected readonly filters = inject(GlobalFilters);
+  private readonly ws = inject(Workspace);
+  private readonly api = inject(AnalyticsApi);
+
+  protected readonly draft = persisted<FunnelDraft>('q', DEFAULT_DRAFT);
+  protected readonly open = signal(new Set<number>());
+  protected readonly group = signal(0);
+  protected readonly saveOpen = signal(false);
+  protected readonly selected = signal<number | null>(null);
+  protected readonly dropLimit = signal(50);
+  protected readonly pct = pct;
+  protected readonly dur = duration;
+  protected readonly round = (n: number) => Math.round(n * 10) / 10;
+  protected fmt = (n: number) => this.i18n.number(n);
+
+  protected readonly units = computed(() => (['minute', 'hour', 'day'] as WindowUnit[]).map((u) => ({ value: u, label: this.t('funnels.unit.' + u) })));
+  protected readonly orders = computed(() => [{ value: 'strict', label: this.t('funnels.strict') }, { value: 'loose', label: this.t('funnels.loose') }]);
+
+  protected readonly query = computed(() => buildQuery(this.draft(), toQueryFilters(this.filters.value())));
+  private readonly req = computed(() => { const p = this.ws.project()?.id, q = this.query(); return p && q ? { p, q } : null; });
+  protected readonly a = analysis(this.req, (r) => this.api.run<FunnelResult>(r.p, 'funnel', r.q));
+  protected readonly res = this.a.data;
+  protected readonly g = computed(() => this.res()?.groups[this.group()] ?? this.res()?.groups[0] ?? null);
+  private readonly prev = computed(() => { const r = this.res(), g = this.g(); return r?.previous?.groups.find((x) => x.breakdown === g?.breakdown) ?? r?.previous?.groups[0]; });
+  protected readonly rows = computed(() => { const g = this.g(); return g ? barRows(g, this.prev()) : []; });
+  protected readonly delta = computed(() => { const g = this.g(), p = this.prev(); return g && p && p.conversionRate > 0 ? Math.round(((g.conversionRate - p.conversionRate) / p.conversionRate) * 100) : null; });
+  protected readonly groupOptions = computed(() => (this.res()?.groups ?? []).map((x, i) => ({ value: '' + i, label: x.breakdown ?? '-' })));
+  protected readonly groupCols = computed(() => [
+    { key: 'name', label: this.draft().breakdown || this.t('funnels.breakdown') }, { key: 'entered', label: this.t('funnels.entered'), num: true },
+    { key: 'converted', label: this.t('funnels.converted'), num: true }, { key: 'rate', label: this.t('funnels.conversion'), num: true }, { key: 'median', label: this.t('funnels.median'), num: true },
+  ]);
+  protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: x.breakdown ?? '-', entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: pct(x.conversionRate), median: duration(x.medianConversionSeconds) })));
+
+  private readonly dreq = computed(() => { const p = this.ws.project()?.id, q = this.query(), s = this.selected(); return p && q && s ? { p, body: { ...q, step: s, limit: this.dropLimit() } } : null; });
+  protected readonly d = analysis(this.dreq, (r) => this.api.dropped(r.p, r.body), 0);
+  protected readonly dropCols = computed(() => [{ key: 'distinctId', label: this.t('funnels.user') }, { key: 'lastEventAt', label: this.t('funnels.lastEvent') }, { key: 'sessionId', label: this.t('funnels.session') }]);
+
+  protected patch(p: Partial<FunnelDraft>) { this.draft.update((d) => ({ ...d, ...p })); this.selected.set(null); }
+  protected patchStep(i: number, p: Partial<StepDraft>) { this.draft.update((d) => ({ ...d, steps: d.steps.map((s, j) => (j === i ? { ...s, ...p } : s)) })); this.selected.set(null); }
+  protected addStep() { this.draft.update((d) => ({ ...d, steps: [...d.steps, { event: '' }] })); }
+  protected removeStep(i: number) { this.draft.update((d) => ({ ...d, steps: d.steps.filter((_, j) => j !== i) })); this.selected.set(null); }
+  protected move(i: number, by: number) {
+    this.draft.update((d) => { const s = [...d.steps]; [s[i], s[i + by]] = [s[i + by], s[i]]; return { ...d, steps: s }; });
+    this.selected.set(null);
+  }
+  protected toggleFilters(i: number) { this.open.update((o) => { const n = new Set(o); n.has(i) ? n.delete(i) : n.add(i); return n; }); }
+  protected select(i: number) { this.selected.update((s) => (s === i ? null : i)); this.dropLimit.set(50); }
+  protected more() { this.dropLimit.update((n) => n + 100); }
 }

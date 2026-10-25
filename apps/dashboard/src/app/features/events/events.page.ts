@@ -1,19 +1,157 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { map } from 'rxjs';
+import { EventRow, ObserveApi, PropFilter, rangeBounds } from '../../core/api-observe';
+import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
-import { EmptyState } from '../../ui/empty-state';
+import { Badge, Button, Column, Input, Select, Sheet, Table } from '../../ui';
+import { Autocomplete, debounce } from '../observe/autocomplete';
+import { LoadError } from '../observe/load-error';
+import { OPS, parseEventFilters, propsSummary, serializeEventFilters, toEventsQuery } from './events.logic';
+import { ProjectGate } from '../observe/project-gate';
 
-/** Placeholder: replace the body, keep the page shell (`.page`, `.page-head`). */
+/** Event explorer (FR-ANA-01): filter by name / properties / user / session, cursor pagination, names and properties autocompleted. */
 @Component({
   selector: 'st-events-page',
-  imports: [EmptyState],
+  imports: [ProjectGate, Autocomplete, Badge, Button, Input, LoadError, RouterLink, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page">
-      <div class="page-head"><h1>{{ t('nav.events') }}</h1></div>
-      <st-empty-state [title]="t('placeholder.title')" [description]="t('placeholder.text')" />
-    </div>
+    <st-project-gate><div class="page">
+      <div class="page-head">
+        <h1>{{ t('nav.events') }}</h1>
+        <a st-button routerLink="/events/live" [queryParams]="global.params()">{{ t('events.live') }}</a>
+      </div>
+
+      <form class="card stack" (submit)="apply($event)">
+        <div class="fields">
+          <st-autocomplete [label]="t('events.name')" [(value)]="name" [options]="names()" (typed)="suggestNames()" />
+          <st-input [label]="t('events.user')" [(value)]="user" />
+          <st-input [label]="t('events.session')" [(value)]="session" />
+        </div>
+        <fieldset class="prop">
+          <legend class="small">{{ t('events.property') }}</legend>
+          <div class="fields">
+            <st-autocomplete [label]="t('events.propKey')" [(value)]="propKey" [options]="keys()" (typed)="suggestValues()" />
+            <st-select [options]="opOptions()" [(value)]="propOp" [label]="t('events.propOp')" />
+            <st-autocomplete [label]="t('events.propValue')" [(value)]="propValue" [options]="values()" (typed)="suggestValues()" />
+            <div class="add"><button st-button type="button" (click)="addProp()" [disabled]="!propKey()">{{ t('events.addProp') }}</button></div>
+          </div>
+          @if (props().length) {
+            <ul class="chips">
+              @for (p of props(); track $index) {
+                <li><button type="button" class="chip" (click)="removeProp($index)" [attr.aria-label]="t('events.removeProp')">{{ p.key }} {{ p.op }} {{ p.value ?? '' }} &times;</button></li>
+              }
+            </ul>
+          }
+        </fieldset>
+        <div class="row">
+          <button st-button variant="primary" type="submit">{{ t('sessions.apply') }}</button>
+          <button st-button variant="ghost" type="button" (click)="reset()">{{ t('sessions.reset') }}</button>
+        </div>
+      </form>
+
+      @if (error()) { <st-load-error (retry)="load(true)" /> }
+      <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.events')" [csvName]="'events'"
+        [emptyTitle]="hasFilters() ? t('events.noMatch') : t('events.empty')" (rowClick)="selected.set($event.raw)">
+        <ng-template #stCell let-row let-col="col">
+          @switch (col.key) {
+            @case ('name') { <st-badge [tone]="row.raw.name === '$error' ? 'danger' : row.raw.name.startsWith('$') ? 'neutral' : 'primary'">{{ row.name }}</st-badge> }
+            @case ('user') { <code class="cut" [title]="row.user">{{ row.user }}</code> }
+            @case ('props') { <span class="cut wide" [title]="row.props">{{ row.props }}</span> }
+            @default { {{ row[col.key] }} }
+          }
+        </ng-template>
+      </st-table>
+      @if (next()) { <div class="row"><button st-button type="button" (click)="load(false)" [loading]="loading()">{{ t('share.more') }}</button></div> }
+    </div></st-project-gate>
+
+    <st-sheet [open]="!!selected()" (openChange)="$event || selected.set(null)" [title]="selected()?.name ?? ''">
+      @if (selected(); as e) {
+        <p class="small muted">{{ i18n.date(e.ts) }} - <code>{{ e.distinctId }}</code></p>
+        <pre class="json" tabindex="0">{{ json(e) }}</pre>
+        @if (e.sessionId) {
+          <a st-button variant="primary" routerLink="/sessions/{{ e.sessionId }}" [queryParams]="replayParams(e)">{{ t('events.openSession') }}</a>
+        }
+      }
+    </st-sheet>
+  `,
+  styles: `
+    .page { grid-template-columns: minmax(0, 1fr); }
+    .fields { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); align-items: end; }
+    fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: var(--sp-2); }
+    .chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); list-style: none; margin: 0; padding: 0; }
+    .chip { min-height: var(--hit); padding: 0 var(--sp-3); border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface-2); cursor: pointer; font-size: var(--fs-13); }
+    .cut { display: inline-block; max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; } .cut.wide { max-width: 44ch; font-size: var(--fs-13); color: var(--text-2); }
+    .json { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow: auto; max-height: 50dvh; white-space: pre-wrap; word-break: break-word; }
   `,
 })
 export class EventsPage {
-  protected readonly t = inject(I18n).t;
+  protected readonly i18n = inject(I18n);
+  protected readonly t = this.i18n.t;
+  private readonly api = inject(ObserveApi);
+  private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  protected readonly global = inject(GlobalFilters);
+
+  private readonly f = toSignal(this.route.queryParams.pipe(map(parseEventFilters)), { initialValue: parseEventFilters({}) });
+  protected readonly hasFilters = computed(() => { const f = this.f(); return !!(f.name || f.user || f.session || f.props.length); });
+  /** Form model, mirrors the URL filters. */
+  protected readonly name = signal(''); protected readonly user = signal(''); protected readonly session = signal(''); protected readonly props = signal<PropFilter[]>([]);
+  protected readonly propKey = signal(''); protected readonly propOp = signal<string>('eq'); protected readonly propValue = signal('');
+  protected readonly opOptions = computed(() => OPS.map((o) => ({ value: o, label: this.t('events.op.' + o) })));
+  protected readonly names = signal<string[]>([]); protected readonly keys = signal<string[]>([]); protected readonly values = signal<string[]>([]);
+
+  protected readonly rowsData = signal<EventRow[]>([]);
+  protected readonly next = signal<string | null>(null);
+  protected readonly loading = signal(true);
+  protected readonly error = signal(false);
+  protected readonly selected = signal<EventRow | null>(null);
+  private gen = 0;
+
+  constructor() {
+    const names = debounce(() => void this.fetchNames(), 200), values = debounce(() => void this.fetchValues(), 200);
+    this.suggestNames = names; this.suggestValues = values;
+    inject(DestroyRef).onDestroy(() => { names.cancel(); values.cancel(); });
+    effect(() => {
+      const f = this.f(); this.global.value();
+      untracked(() => { this.name.set(f.name ?? ''); this.user.set(f.user ?? ''); this.session.set(f.session ?? ''); this.props.set(f.props); void this.fetchNames(); void this.fetchKeys(); this.load(true); });
+    });
+  }
+
+  protected suggestNames: () => void = () => undefined;
+  protected suggestValues: () => void = () => undefined;
+  private get project() { return this.global.value().project; }
+  private async fetchNames(): Promise<void> { const p = this.project; if (p) try { this.names.set((await this.api.eventNames(p, this.name() || undefined)).map((n) => n.name)); } catch { /* suggestions are optional */ } }
+  private async fetchKeys(): Promise<void> { const p = this.project; if (p) try { this.keys.set((await this.api.eventProps(p, this.name() || undefined)).map((k) => k.key)); } catch { /* optional */ } }
+  private async fetchValues(): Promise<void> { const p = this.project, k = this.propKey(); if (p && k) try { this.values.set((await this.api.propValues(p, k, this.name() || undefined)).map((v) => v.value)); } catch { /* optional */ } }
+
+  protected async load(reset: boolean): Promise<void> {
+    const g = this.global.value(); if (!g.project) return;
+    const gen = reset ? ++this.gen : this.gen;
+    this.loading.set(true); this.error.set(false);
+    if (reset) { this.rowsData.set([]); this.next.set(null); }
+    try {
+      const r = await this.api.events(g.project, toEventsQuery(this.f(), g, rangeBounds(g), reset ? null : this.next()));
+      if (gen !== this.gen) return; // a newer query superseded this one
+      this.rowsData.update((rows) => [...rows, ...r.events]); this.next.set(r.nextCursor);
+    } catch { if (gen === this.gen) this.error.set(true); } finally { if (gen === this.gen) this.loading.set(false); }
+  }
+
+  protected readonly columns = computed<Column[]>(() => [
+    { key: 'time', label: this.t('events.col.time') }, { key: 'name', label: this.t('events.col.name') }, { key: 'user', label: this.t('sessions.col.user') }, { key: 'props', label: this.t('events.col.props') },
+  ]);
+  protected readonly rows = computed(() => this.rowsData().map((e) => ({ raw: e, time: this.i18n.date(e.ts), name: e.name, user: e.distinctId, props: propsSummary(e.props) })));
+
+  protected addProp(): void {
+    const key = this.propKey().trim(); if (!key) return;
+    const p: PropFilter = { key, op: this.propOp() as PropFilter['op'], ...(this.propValue() ? { value: this.propValue() } : {}) };
+    this.props.update((a) => [...a, p]);
+    this.propKey.set(''); this.propValue.set('');
+  }
+  protected removeProp(i: number): void { this.props.update((a) => a.filter((_, j) => j !== i)); }
+  protected apply(e: Event): void { e.preventDefault(); void this.router.navigate([], { queryParams: serializeEventFilters({ name: this.name().trim() || null, user: this.user().trim() || null, session: this.session().trim() || null, props: this.props() }), queryParamsHandling: 'merge' }); }
+  protected reset(): void { this.name.set(''); this.user.set(''); this.session.set(''); this.props.set([]); this.apply(new Event('submit')); }
+  protected json = (e: EventRow) => JSON.stringify({ id: e.id, ts: e.ts, name: e.name, distinctId: e.distinctId, sessionId: e.sessionId, environment: e.environment, props: e.props }, null, 2);
+  protected replayParams = (e: EventRow) => ({ ...this.global.params(), at: e.ts });
 }

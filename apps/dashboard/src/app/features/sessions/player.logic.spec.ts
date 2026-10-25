@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { parsePlayerMessage } from './player-protocol';
+import { buildConsole, buildNetwork, buildTimeline, jumpTarget, loadMeta, toMarkers } from './player.logic';
+
+const ev = (name: string, ts: string, props: Record<string, unknown> = {}) => ({ id: name + ts, ts, name, distinctId: 'u', props });
+const origin = Date.parse('2026-10-25T10:00:00.000Z');
+
+describe('player messages (iframe -> dashboard)', () => {
+  it('accepts well-formed messages', () => {
+    expect(parsePlayerMessage({ type: 'ready', version: 1 })).toEqual({ type: 'ready', version: 1 });
+    expect(parsePlayerMessage({ type: 'time', current: 1, total: 9, playing: true })).toMatchObject({ type: 'time' });
+    expect(parsePlayerMessage({ type: 'needChunk', seq: 3 })).toEqual({ type: 'needChunk', seq: 3 });
+  });
+  it('rejects junk from the untrusted frame', () => {
+    for (const m of [null, 'x', [], { type: 'ready', version: 2 }, { type: 'needChunk', seq: -1 }, { type: 'needChunk', seq: 1.5 }, { type: 'time', current: 'a' }, { type: 'markerClick', marker: { t: 1, kind: 'nope' } }, { type: 'evil' }])
+      expect(parsePlayerMessage(m)).toBeNull();
+  });
+});
+
+describe('replay data mapping', () => {
+  const events = [
+    ev('$pageview', '2026-10-25T10:00:01.000Z', { url: 'https://x/' }),
+    ev('$autocapture', '2026-10-25T10:00:02.000Z', { selector: '#buy' }),
+    ev('$network', '2026-10-25T10:00:03.000Z', { method: 'GET', url: '/ok', status: 200, duration_ms: 12 }),
+    ev('$network', '2026-10-25T10:00:04.000Z', { method: 'POST', url: '/api', status: 500 }),
+    ev('$console', '2026-10-25T10:00:05.000Z', { level: 'warn', message: 'careful' }),
+    ev('add_to_cart', '2026-10-25T10:00:06.000Z'),
+    ev('$web_vitals', '2026-10-25T10:00:07.000Z'),
+  ];
+  it('builds a timeline relative to the replay origin; only failed requests and non-reserved events', () => {
+    const items = buildTimeline(events, origin);
+    expect(items.map((i) => [i.kind, i.t])).toEqual([['page', 1000], ['click', 2000], ['network', 4000], ['custom', 6000]]);
+    expect(items[2].label).toBe('POST /api 500');
+    expect(toMarkers(items).some((m) => (m.kind as string) === 'page')).toBe(false);
+  });
+  it('feeds the network and console panels', () => {
+    expect(buildNetwork(events, origin)).toEqual([
+      { t: 3000, method: 'GET', url: '/ok', status: 200, durationMs: 12 }, { t: 4000, method: 'POST', url: '/api', status: 500, durationMs: undefined },
+    ]);
+    expect(buildConsole(events, origin)).toEqual([{ t: 5000, level: 'warn', text: 'careful' }]);
+  });
+  it('derives the load metadata from the chunk index', () => {
+    const m = loadMeta([{ seq: 0, kind: 'dom', bytes: 1, firstTs: '2026-10-25T10:00:00.000Z', lastTs: '2026-10-25T10:00:30.000Z' }, { seq: 1, kind: 'dom', bytes: 1, firstTs: '2026-10-25T10:00:30.000Z', lastTs: '2026-10-25T10:01:00.000Z' }], 0);
+    expect(m).toMatchObject({ totalChunks: 2, durationMs: 60000 });
+    expect(m.chunks?.[1]).toEqual({ seq: 1, first_ts: origin + 30000, last_ts: origin + 60000 });
+  });
+  it('resolves jump targets from offsets and timestamps', () => {
+    expect(jumpTarget('1500', origin)).toBe(1500);
+    expect(jumpTarget('2026-10-25T10:00:09.000Z', origin)).toBe(9000);
+    expect(jumpTarget('2020-01-01T00:00:00Z', origin)).toBe(0);
+    expect(jumpTarget('garbage', origin)).toBeNull();
+    expect(jumpTarget(null, origin)).toBeNull();
+  });
+});

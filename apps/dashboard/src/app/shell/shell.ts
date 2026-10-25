@@ -13,14 +13,16 @@ import { Logo } from '../ui/logo';
 import { Select } from '../ui/select';
 import { NavItem, Sidebar } from '../ui/sidebar';
 import { Toolbar } from '../ui/toolbar';
+import { SupportBanner } from '../features/support-banner/support-banner';
 import { PreferencesSheet } from './preferences-sheet';
 
 /** Fixed chrome: translucent sidebar + toolbar around the routed view. Only the view (st-view) animates on navigation. */
 @Component({
   selector: 'st-shell',
-  imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, Select, DateRangePicker, Button, Icon, Logo, CommandPalette, PreferencesSheet],
+  imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, Select, DateRangePicker, Button, Icon, Logo, CommandPalette, PreferencesSheet, SupportBanner],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    <st-support-banner />
     <a class="skip" href="#main">{{ t('shell.skip') }}</a>
     <st-sidebar [items]="nav()" [queryParams]="filters.params()" [label]="t('shell.nav')" [(open)]="navOpen">
       <a brand class="brand" routerLink="/overview" [queryParams]="filters.params()"><st-logo [size]="28" /> <strong>SheepTrack</strong></a>

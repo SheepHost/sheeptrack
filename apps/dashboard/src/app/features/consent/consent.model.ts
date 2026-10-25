@@ -1,0 +1,69 @@
+// Pure helpers for the consent screens: validation (mirrors apps/server/src/consent/consent.lib.ts), colours, acceptance stats.
+import type { ConsentCategory, ConsentContent, ConsentLogRow } from '../../core/api-product';
+
+export const CATEGORY_KEYS: ConsentCategory[] = ['necessary', 'analytics', 'replay', 'personalization', 'marketing'];
+export const TEXT_FIELDS = ['title', 'body', 'accept_all', 'reject_all', 'customize', 'save', 'manage'] as const;
+export const MAX_VALIDITY_DAYS = 395;
+const COLOR = /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|[a-z]{3,20})$/i;
+const FONT = /^[\w ,'"-]{1,100}$/;
+const HEX6 = /^#[0-9a-f]{6}$/i;
+
+export const isHex6 = (c?: string): boolean => HEX6.test(c ?? '');
+const lum = (c: string) => [1, 3, 5].map((i) => { const v = parseInt(c.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+
+/** Text colour on the primary button: same rule as the SDK banner. */
+export const onPrimary = (primary: string): string => (isHex6(primary) && lum(primary) > 0.4 ? '#000' : '#fff');
+
+/** WCAG contrast ratio of two #rrggbb colours, null if either is not a 6-digit hex. */
+export function contrast(a?: string, b?: string): number | null {
+  if (!isHex6(a) || !isHex6(b)) return null;
+  const [x, y] = [lum(a!), lum(b!)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
+/** Field errors keyed `validity`, `style.primary`, `texts.fr.title`, `texts.en.categories.analytics`... (values are i18n codes). */
+export function validateContent(c: ConsentContent): Record<string, string> {
+  const e: Record<string, string> = {};
+  const s = c.settings;
+  if (!Number.isInteger(s.validity_days) || s.validity_days < 1 || s.validity_days > MAX_VALIDITY_DAYS) e['validity'] = 'validity';
+  for (const k of ['primary', 'background', 'text'] as const) if (s.style[k] && !COLOR.test(s.style[k]!)) e[`style.${k}`] = 'color';
+  if (s.style.font && !FONT.test(s.style.font)) e['style.font'] = 'font';
+  if (s.style.logo_url && !/^https?:\/\/[^\s"'<>()]+$/i.test(s.style.logo_url)) e['style.logo'] = 'url';
+  for (const lang of ['fr', 'en']) {
+    const t = c.texts[lang];
+    for (const f of TEXT_FIELDS) if (!t?.[f]?.trim() || t[f].length > (f === 'body' ? 3000 : 200)) e[`texts.${lang}.${f}`] = 'text';
+    for (const cat of c.categories) {
+      const x = t?.categories?.[cat.key];
+      if (x && (!x.label.trim() || !x.description.trim())) e[`texts.${lang}.categories.${cat.key}`] = 'text';
+    }
+  }
+  return e;
+}
+
+export interface CategoryStat { key: string; accepted: number; refused: number; rate: number }
+export interface ConsentStats { decisions: number; acceptAll: number; refuseAll: number; categories: CategoryStat[] }
+
+/** Counts the latest decision of each visitor (`rows` newest first, as the API returns them); withdraw rows count as refusals. */
+export function acceptanceStats(rows: ConsentLogRow[]): ConsentStats {
+  const latest = new Map<string, ConsentLogRow>();
+  for (const r of rows) if (!latest.has(r.consentId)) latest.set(r.consentId, r);
+  const optional = CATEGORY_KEYS.filter((k) => k !== 'necessary');
+  const cats = optional.map((key) => ({ key, accepted: 0, refused: 0, rate: 0 }));
+  let acceptAll = 0, refuseAll = 0;
+  for (const r of latest.values()) {
+    const ok = optional.map((k) => !!r.choices[k]);
+    ok.forEach((v, i) => (v ? cats[i].accepted++ : cats[i].refused++));
+    if (ok.every(Boolean)) acceptAll++;
+    if (!ok.some(Boolean)) refuseAll++;
+  }
+  for (const c of cats) c.rate = c.accepted + c.refused ? c.accepted / (c.accepted + c.refused) : 0;
+  return { decisions: latest.size, acceptAll, refuseAll, categories: cats };
+}
+
+export const withCategory = (c: ConsentContent, key: ConsentCategory, on: boolean): ConsentContent => ({
+  ...c, categories: on ? (c.categories.some((x) => x.key === key) ? c.categories : [...c.categories, { key, required: false }]) : c.categories.filter((x) => x.key !== key || key === 'necessary'),
+});
+
+/** Order categories canonically so the diff against the server copy stays stable. */
+export const normalized = (c: ConsentContent): string =>
+  JSON.stringify({ ...c, categories: [...c.categories].sort((a, b) => CATEGORY_KEYS.indexOf(a.key) - CATEGORY_KEYS.indexOf(b.key)) });

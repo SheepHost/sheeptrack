@@ -1,0 +1,227 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { BannerText, ConsentApi, ConsentCategory, ConsentContent, ConsentSettings, ConsentState } from '../../core/api-product';
+import { I18n } from '../../core/i18n';
+import { Badge, Button, ConfirmSheet, EmptyState, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
+import { ConsentPreview } from './consent-preview';
+import { CATEGORY_KEYS, TEXT_FIELDS, contrast, isHex6, normalized, validateContent, withCategory } from './consent.model';
+
+const BUTTONS = ['accept_all', 'reject_all', 'customize', 'save', 'manage'] as const;
+const FALLBACK = { primary: '#004d40', background: '#f9fafb', text: '#2a3a40' };
+
+@Component({
+  selector: 'st-consent-editor',
+  imports: [Badge, Button, ConfirmSheet, ConsentPreview, EmptyState, Input, SegmentedControl, Skeleton, Toggle],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <st-skeleton [loading]="loading()" [lines]="8">
+      @if (failed() || !c()) {
+        <st-empty-state [title]="t('consent.loadError')" [description]="forbidden() ? t('consent.adminOnly') : ''">
+          <button st-button type="button" (click)="load()">{{ t('consent.retry') }}</button></st-empty-state>
+      } @else {
+        @let cc = c()!;
+        <div class="layout">
+          <div class="stack form">
+            <div class="card row bar">
+              <st-badge [tone]="state()?.draft ? 'warning' : 'success'">{{ status() }}</st-badge>
+              <span class="small muted">{{ t('consent.versions', { n: state()?.versions?.length ?? 0 }) }}</span>
+              <span class="grow"></span>
+              <button st-button type="button" [loading]="saving()" [disabled]="!dirty()" (click)="saveDraft()">{{ t('consent.saveDraft') }}</button>
+              <button st-button variant="primary" type="button" [disabled]="!canPublish()" (click)="askPublish()">{{ t('consent.publish') }}</button>
+            </div>
+            @if (serverError(); as e) { <p class="err" role="alert">{{ e }}</p> }
+
+            <section class="card stack"><h2>{{ t('consent.section.behavior') }}</h2>
+              <div class="row"><st-toggle [label]="t('consent.enabled')" [checked]="cc.settings.enabled" (checkedChange)="setSettings({ enabled: $event })" /> <span>{{ t('consent.enabled') }}</span></div>
+              <st-segmented [label]="t('consent.regions')" [options]="regionOptions()" [value]="cc.settings.regions" (valueChange)="setSettings({ regions: $any($event) })" />
+              <p class="small muted">{{ t('consent.regionsHint') }}</p>
+              <div class="row"><st-toggle [label]="t('consent.gpc')" [checked]="cc.settings.respect_gpc" (checkedChange)="setSettings({ respect_gpc: $event })" /> <span>{{ t('consent.gpc') }}</span></div>
+              <p class="small muted">{{ t('consent.gpcHint') }}</p>
+              <div class="row"><st-toggle [label]="t('consent.exempt')" [checked]="cc.settings.exempt_analytics" (checkedChange)="setSettings({ exempt_analytics: $event })" /> <span>{{ t('consent.exempt') }}</span></div>
+              <p class="small muted">{{ t('consent.exemptHint') }}</p>
+              <st-input [label]="t('consent.validity')" inputmode="numeric" [value]="'' + cc.settings.validity_days" [error]="err('validity')" (valueChange)="setSettings({ validity_days: +$event || 0 })" />
+            </section>
+
+            <section class="card stack"><h2>{{ t('consent.section.categories') }}</h2>
+              <p class="small muted">{{ t('consent.categoriesHint') }}</p>
+              @for (k of keys; track k) {
+                <div class="row cat">
+                  <st-toggle [label]="t('consent.cat.' + k)" [checked]="has(k)" [disabled]="k === 'necessary'" (checkedChange)="toggleCat(k, $event)" />
+                  <span class="grow">{{ t('consent.cat.' + k) }}</span>
+                  @if (has(k) && k !== 'necessary') {
+                    <label class="row small"><st-toggle [label]="t('consent.required')" [checked]="isRequired(k)" (checkedChange)="setRequired(k, $event)" /> {{ t('consent.required') }}</label>
+                  }
+                </div>
+              }
+            </section>
+
+            <section class="card stack"><h2>{{ t('consent.section.texts') }}</h2>
+              <st-segmented [label]="t('consent.language')" [options]="langs" [(value)]="lang" />
+              @let tx = text();
+              @for (f of fields; track f) {
+                @if (f === 'body') {
+                  <label class="stack"><span class="small">{{ t('consent.text.' + f) }}</span>
+                    <textarea class="ctl" rows="5" [value]="tx[f]" (input)="setText({ body: $any($event.target).value })"></textarea></label>
+                  @if (err('texts.' + lang() + '.' + f); as e) { <p class="err small" role="alert">{{ e }}</p> }
+                } @else {
+                  <st-input [label]="t('consent.text.' + f)" [value]="tx[f]" [error]="err('texts.' + lang() + '.' + f)" (valueChange)="setField(f, $event)" />
+                }
+              }
+              @for (b of buttons; track b) { <st-input [label]="t('consent.text.' + b)" [value]="tx[b]" [error]="err('texts.' + lang() + '.' + b)" (valueChange)="setField(b, $event)" /> }
+              <h3>{{ t('consent.text.categories') }}</h3>
+              @for (cat of cc.categories; track cat.key) {
+                <div class="stack">
+                  <st-input [label]="t('consent.cat.' + cat.key)" [value]="tx.categories[cat.key]?.label ?? ''" (valueChange)="setCatText(cat.key, { label: $event })" />
+                  <st-input [label]="t('consent.catDescription', { c: t('consent.cat.' + cat.key) })" [value]="tx.categories[cat.key]?.description ?? ''"
+                    [error]="err('texts.' + lang() + '.categories.' + cat.key)" (valueChange)="setCatText(cat.key, { description: $event })" />
+                </div>
+              }
+            </section>
+
+            <section class="card stack"><h2>{{ t('consent.section.style') }}</h2>
+              <div class="grid-cards">
+                @for (k of colorKeys; track k) {
+                  <div class="color">
+                    <st-input [label]="t('consent.color.' + k)" [value]="cc.settings.style[k] ?? ''" [placeholder]="fallback[k]" [error]="err('style.' + k)" (valueChange)="setColor(k, $event)" />
+                    <input type="color" [attr.aria-label]="t('consent.color.' + k)" [value]="hex(cc.settings.style[k], fallback[k])" (input)="setColor(k, $any($event.target).value)" />
+                  </div>
+                }
+              </div>
+              @if (lowContrast()) { <p class="warn small" role="status">{{ t('consent.contrast', { r: lowContrast()! }) }}</p> }
+              <st-input [label]="t('consent.font')" [value]="cc.settings.style.font ?? ''" [error]="err('style.font')" (valueChange)="setStyle({ font: $event || undefined })" placeholder="system-ui, sans-serif" />
+              <st-input [label]="t('consent.logo')" type="url" [value]="cc.settings.style.logo_url ?? ''" [error]="err('style.logo')" (valueChange)="setStyle({ logo_url: $event || undefined })" placeholder="https://" />
+              <st-segmented [label]="t('consent.position')" [options]="positions()" [value]="cc.settings.style.position ?? 'bottom'" (valueChange)="setStyle({ position: $any($event) })" />
+            </section>
+          </div>
+
+          <aside class="preview card stack" [attr.aria-label]="t('consent.preview')">
+            <h2>{{ t('consent.preview') }}</h2>
+            <div class="row">
+              <st-segmented [label]="t('consent.language')" [options]="langs" [(value)]="lang" />
+              <st-segmented [label]="t('consent.theme')" [options]="themes()" [(value)]="theme" />
+              <st-segmented [label]="t('consent.step')" [options]="steps()" [(value)]="step" />
+            </div>
+            <st-consent-preview [content]="cc" [lang]="lang()" [dark]="theme() === 'dark'" [expanded]="step() === 'prefs'" />
+          </aside>
+        </div>
+      }
+    </st-skeleton>
+    <st-confirm-sheet [(open)]="confirmPublish" [title]="t('consent.publishTitle')" [message]="t('consent.publishMsg', { v: state()?.working?.version ?? 0 })" [confirmLabel]="t('consent.publish')" (confirmed)="publish()" />
+  `,
+  styles: `
+    .layout { display: grid; gap: var(--sp-5); grid-template-columns: minmax(0, 1fr); align-items: start; }
+    @media (min-width: 1100px) { .layout { grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); } .preview { position: sticky; top: calc(var(--toolbar-h) + var(--sp-4)); } }
+    .bar { position: sticky; top: var(--sp-2); z-index: 5; } .grow { flex: 1; }
+    .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); } .warn { color: var(--warning); }
+    .ctl { min-height: var(--hit); padding: var(--sp-2) var(--sp-3); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); width: 100%; resize: vertical; }
+    .color { display: flex; gap: var(--sp-2); align-items: end; } .color st-input { flex: 1; min-width: 0; }
+    .color input[type=color] { width: var(--hit); height: var(--hit); padding: 2px; border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--surface); cursor: pointer; }
+    .cat { padding: var(--sp-1) 0; border-bottom: 1px solid var(--border); }
+  `,
+})
+export class ConsentEditor {
+  readonly projectId = input.required<string>();
+  private readonly api = inject(ConsentApi);
+  private readonly toasts = inject(Toasts);
+  private readonly i18n = inject(I18n);
+  protected readonly t = this.i18n.t;
+  protected readonly keys = CATEGORY_KEYS;
+  protected readonly fields = ['title', 'body'] as const;
+  protected readonly buttons = BUTTONS;
+  protected readonly colorKeys = ['primary', 'background', 'text'] as const;
+  protected readonly fallback = FALLBACK;
+  protected readonly langs = [{ value: 'fr', label: 'FR' }, { value: 'en', label: 'EN' }];
+  protected readonly state = signal<ConsentState | null>(null);
+  protected readonly c = signal<ConsentContent | null>(null);
+  private baseline = '';
+  protected readonly loading = signal(true);
+  protected readonly failed = signal(false);
+  protected readonly forbidden = signal(false);
+  protected readonly saving = signal(false);
+  protected readonly serverError = signal('');
+  protected readonly confirmPublish = signal(false);
+  protected readonly lang = signal('fr');
+  protected readonly theme = signal('light');
+  protected readonly step = signal('first');
+
+  protected readonly dirty = computed(() => !!this.c() && normalized(this.c()!) !== this.baseline);
+  protected readonly errors = computed(() => (this.c() ? validateContent(this.c()!) : {}));
+  protected readonly canPublish = computed(() => !Object.keys(this.errors()).length && (this.dirty() || !!this.state()?.draft) && !this.saving());
+  protected readonly regionOptions = computed(() => [{ value: 'eu', label: this.t('consent.region.eu') }, { value: 'always', label: this.t('consent.region.always') }]);
+  protected readonly positions = computed(() => ['bottom', 'bottom-left', 'center'].map((v) => ({ value: v, label: this.t('consent.pos.' + v) })));
+  protected readonly themes = computed(() => [{ value: 'light', label: this.t('consent.theme.light') }, { value: 'dark', label: this.t('consent.theme.dark') }]);
+  protected readonly steps = computed(() => [{ value: 'first', label: this.t('consent.step.first') }, { value: 'prefs', label: this.t('consent.step.prefs') }]);
+  protected readonly status = computed(() => {
+    const s = this.state();
+    return s?.draft ? this.t('consent.status.draft', { v: s.draft.version }) : s?.published ? this.t('consent.status.published', { v: s.published.version }) : this.t('consent.status.none');
+  });
+  protected readonly text = computed<BannerText>(() => this.c()?.texts[this.lang()] ?? { title: '', body: '', accept_all: '', reject_all: '', customize: '', save: '', manage: '', categories: {} });
+  protected readonly lowContrast = computed(() => {
+    const st = this.c()?.settings.style, r = contrast(st?.text, st?.background);
+    return r !== null && r < 4.5 ? r.toFixed(1) : null;
+  });
+
+  constructor() { effect(() => { this.projectId(); untracked(() => void this.load()); }); }
+
+  protected async load(): Promise<void> {
+    this.loading.set(true); this.failed.set(false); this.forbidden.set(false); this.serverError.set('');
+    try { this.adopt(await firstValueFrom(this.api.get(this.projectId()))); }
+    catch (e) { this.failed.set(true); this.forbidden.set(e instanceof HttpErrorResponse && e.status === 403); } finally { this.loading.set(false); }
+  }
+
+  private adopt(s: ConsentState): void {
+    this.state.set(s);
+    const { version: _v, ...content } = s.working;
+    this.c.set(structuredClone(content)); this.baseline = normalized(content);
+  }
+
+  private edit(fn: (c: ConsentContent) => ConsentContent): void { this.c.update((c) => (c ? fn(c) : c)); }
+  protected setSettings(p: Partial<ConsentSettings>) { this.edit((c) => ({ ...c, settings: { ...c.settings, ...p } })); }
+  protected setStyle(p: Partial<ConsentSettings['style']>) { this.edit((c) => ({ ...c, settings: { ...c.settings, style: pruned({ ...c.settings.style, ...p }) } })); }
+  protected setText(p: Partial<BannerText>) { this.edit((c) => ({ ...c, texts: { ...c.texts, [this.lang()]: { ...this.text(), ...p } } })); }
+  protected setField(f: string, v: string) { this.setText({ [f]: v }); }
+  protected setColor(k: 'primary' | 'background' | 'text', v: string) { this.setStyle({ [k]: v || undefined }); }
+  protected setCatText(k: ConsentCategory, p: Partial<{ label: string; description: string }>) {
+    const cur = this.text().categories[k] ?? { label: '', description: '' };
+    this.setText({ categories: { ...this.text().categories, [k]: { ...cur, ...p } } });
+  }
+  protected has(k: ConsentCategory): boolean { return !!this.c()?.categories.some((x) => x.key === k); }
+  protected isRequired(k: ConsentCategory): boolean { return !!this.c()?.categories.find((x) => x.key === k)?.required; }
+  protected toggleCat(k: ConsentCategory, on: boolean) { this.edit((c) => withCategory(c, k, on)); }
+  protected setRequired(k: ConsentCategory, required: boolean) { this.edit((c) => ({ ...c, categories: c.categories.map((x) => (x.key === k ? { ...x, required } : x)) })); }
+  protected hex(v: string | undefined, fb: string): string { return isHex6(v) ? v! : fb; }
+  protected err(path: string): string { const e = this.errors()[path]; return e ? this.t('consent.err.' + e) : ''; }
+
+  protected async saveDraft(): Promise<boolean> {
+    if (Object.keys(this.errors()).length) { this.toasts.show(this.t('consent.invalid'), 'error'); return false; }
+    this.saving.set(true); this.serverError.set('');
+    try {
+      await firstValueFrom(this.api.save(this.projectId(), this.c()!));
+      this.adopt(await firstValueFrom(this.api.get(this.projectId())));
+      this.toasts.show(this.t('consent.draftSaved'), 'success');
+      return true;
+    } catch (e) { this.serverError.set(this.message(e)); return false; } finally { this.saving.set(false); }
+  }
+
+  protected askPublish(): void {
+    if (Object.keys(this.errors()).length) this.toasts.show(this.t('consent.invalid'), 'error'); else this.confirmPublish.set(true);
+  }
+
+  protected async publish(): Promise<void> {
+    if (this.dirty() && !(await this.saveDraft())) return;
+    this.saving.set(true);
+    try {
+      await firstValueFrom(this.api.publish(this.projectId()));
+      this.adopt(await firstValueFrom(this.api.get(this.projectId())));
+      this.toasts.show(this.t('consent.published'), 'success');
+    } catch (e) { this.serverError.set(this.message(e)); } finally { this.saving.set(false); }
+  }
+
+  private message(e: unknown): string {
+    const m = e instanceof HttpErrorResponse ? e.error?.message : null;
+    return Array.isArray(m) ? m.join(', ') : m ?? this.t('consent.saveFailed');
+  }
+}
+
+const pruned = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== '')) as T;

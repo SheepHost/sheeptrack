@@ -1,19 +1,135 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Router } from '@angular/router';
+import { Plus } from 'lucide-angular';
+import { firstValueFrom } from 'rxjs';
+import { Experiment, ExperimentsApi, FlagRow, FlagsApi } from '../../core/api-product';
+import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
-import { EmptyState } from '../../ui/empty-state';
+import { Badge, Button, Column, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table, Toasts } from '../../ui';
+import { ExpForm, buildExperiment, emptyExpForm, isMultivariate } from './exp.model';
 
-/** Placeholder: replace the body, keep the page shell (`.page`, `.page-head`). */
+export const statusTone = (s: string) => (s === 'running' ? 'success' : s === 'stopped' ? 'neutral' : 'info') as 'success' | 'neutral' | 'info';
+
 @Component({
   selector: 'st-experiments-page',
-  imports: [EmptyState],
+  imports: [Badge, Button, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
-      <div class="page-head"><h1>{{ t('nav.experiments') }}</h1></div>
-      <st-empty-state [title]="t('placeholder.title')" [description]="t('placeholder.text')" />
+      <div class="page-head">
+        <h1>{{ t('exp.title') }}</h1>
+        <button st-button variant="primary" type="button" (click)="openNew()"><st-icon [icon]="plus" [size]="16" /> {{ t('exp.new') }}</button>
+      </div>
+      @if (failed()) {
+        <st-empty-state [title]="t('exp.loadError')"><button st-button type="button" (click)="load()">{{ t('exp.retry') }}</button></st-empty-state>
+      } @else if (!loading() && !rows().length) {
+        <st-empty-state [title]="t('exp.empty')" [description]="t('exp.emptyHint')"><button st-button variant="primary" type="button" (click)="openNew()">{{ t('exp.new') }}</button></st-empty-state>
+      } @else {
+        <st-table [columns]="columns()" [rows]="rows()" [loading]="loading()" [caption]="t('exp.title')" [clickable]="true" (rowClick)="open($event)">
+          <ng-template #stCell let-row let-col="col">
+            @switch (col.key) {
+              @case ('name') { <strong>{{ row.name }}</strong> }
+              @case ('flag') { <span class="mono small">{{ row.flag?.key ?? '-' }}</span> @if (row.flag) { <st-badge [tone]="row.flag.environment === 'prod' ? 'danger' : 'info'">{{ row.flag.environment }}</st-badge> } }
+              @case ('status') { <st-badge [tone]="tone(row.status)">{{ t('exp.status.' + row.status) }}</st-badge> }
+              @case ('goal') { <span class="small">{{ row.goal.kind === 'event' ? row.goal.event : t('exp.goal.funnelN', { n: row.goal.steps?.length ?? 0 }) }}</span> }
+              @case ('startedAt') { <span class="small muted">{{ row.startedAt ? i18n.date(row.startedAt) : '-' }}</span> }
+            }
+          </ng-template>
+        </st-table>
+      }
     </div>
+
+    <st-sheet [(open)]="creating" [title]="t('exp.new')">
+      <form class="stack" id="exp-form" (submit)="$event.preventDefault(); create()" novalidate>
+        <st-input [label]="t('exp.name')" [value]="form().name" [error]="err('name')" (valueChange)="set({ name: $event })" [required]="true" />
+        <st-select [label]="t('exp.flag')" [options]="flagOptions()" [value]="form().flagId" (valueChange)="set({ flagId: $event })" />
+        @if (err('flagId'); as e) { <p class="err small" role="alert">{{ e }}</p> }
+        @if (selected(); as f) {
+          <p class="small muted">{{ t('exp.split') }} @for (v of f.variants; track v.key) { <span class="mono">{{ v.key }} {{ v.weight }}%</span>&nbsp; }</p>
+        } @else if (!multi().length) { <p class="small muted">{{ t('exp.noMultivariate') }}</p> }
+        <st-segmented [label]="t('exp.goal')" [options]="goals()" [value]="form().kind" (valueChange)="set({ kind: $any($event) })" />
+        @if (form().kind === 'event') {
+          <st-input [label]="t('exp.goal.event')" [value]="form().event" [error]="err('event')" (valueChange)="set({ event: $event })" placeholder="purchase" />
+        } @else {
+          <label class="stack"><span class="small">{{ t('exp.goal.steps') }}</span>
+            <textarea class="ctl mono" rows="4" [value]="form().steps" (input)="set({ steps: $any($event.target).value })"></textarea></label>
+          @if (err('steps'); as e) { <p class="err small" role="alert">{{ e }}</p> }
+        }
+        <div class="row">
+          <st-input [label]="t('exp.duration')" inputmode="numeric" [value]="form().durationDays" [error]="err('durationDays')" (valueChange)="set({ durationDays: $event })" />
+          <st-input [label]="t('exp.mde')" inputmode="decimal" [value]="form().mde" [error]="err('mde')" (valueChange)="set({ mde: $event })" />
+        </div>
+        <st-input [label]="t('exp.hypothesis')" [value]="form().hypothesis" (valueChange)="set({ hypothesis: $event })" />
+        @if (serverError(); as e) { <p class="err small" role="alert">{{ e }}</p> }
+      </form>
+      <ng-container sheet-actions>
+        <button st-button type="button" (click)="creating.set(false)">{{ t('common.cancel') }}</button>
+        <button st-button variant="primary" type="submit" form="exp-form" [loading]="saving()">{{ t('exp.create') }}</button>
+      </ng-container>
+    </st-sheet>
+  `,
+  styles: `
+    .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); }
+    .ctl { min-height: var(--hit); padding: var(--sp-2) var(--sp-3); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); width: 100%; resize: vertical; }
+    .row > * { flex: 1 1 120px; }
   `,
 })
 export class ExperimentsPage {
-  protected readonly t = inject(I18n).t;
+  private readonly filters = inject(GlobalFilters);
+  private readonly api = inject(ExperimentsApi);
+  private readonly flagsApi = inject(FlagsApi);
+  private readonly router = inject(Router);
+  private readonly toasts = inject(Toasts);
+  protected readonly i18n = inject(I18n);
+  protected readonly t = this.i18n.t;
+  protected readonly plus = Plus;
+  protected readonly tone = statusTone;
+  protected readonly rows = signal<Experiment[]>([]);
+  protected readonly flags = signal<FlagRow[]>([]);
+  protected readonly loading = signal(true);
+  protected readonly failed = signal(false);
+  protected readonly creating = signal(false);
+  protected readonly saving = signal(false);
+  protected readonly form = signal<ExpForm>(emptyExpForm());
+  protected readonly errors = signal<Record<string, string>>({});
+  protected readonly serverError = signal('');
+  protected readonly multi = computed(() => this.flags().filter((f) => isMultivariate(f.variants)));
+  protected readonly selected = computed(() => this.multi().find((f) => f.id === this.form().flagId) ?? null);
+  protected readonly flagOptions = computed(() => [{ value: '', label: '-' }, ...this.multi().map((f) => ({ value: f.id, label: `${f.key} (${f.environment})` }))]);
+  protected readonly goals = computed(() => [{ value: 'event', label: this.t('exp.goal.event') }, { value: 'funnel', label: this.t('exp.goal.funnel') }]);
+  protected readonly columns = computed<Column[]>(() => ['name', 'flag', 'status', 'goal', 'startedAt'].map((key) => ({ key, label: this.t('exp.col.' + key) })));
+
+  constructor() { effect(() => { if (this.filters.value().project) untracked(() => void this.load()); }); }
+
+  protected async load(): Promise<void> {
+    const p = this.filters.value().project;
+    if (!p) return;
+    this.loading.set(true); this.failed.set(false);
+    try {
+      const [rows, flags] = await Promise.all([firstValueFrom(this.api.list(p)), firstValueFrom(this.flagsApi.list(p, {})).catch(() => [] as FlagRow[])]);
+      this.rows.set(rows); this.flags.set(flags);
+    } catch { this.failed.set(true); } finally { this.loading.set(false); }
+  }
+
+  protected open(e: Experiment): void { void this.router.navigate(['/experiments', e.id], { queryParams: this.filters.params() }); }
+  protected openNew(): void { this.form.set(emptyExpForm()); this.errors.set({}); this.serverError.set(''); this.creating.set(true); }
+  protected set(p: Partial<ExpForm>): void { this.form.update((f) => ({ ...f, ...p })); }
+  protected err(k: string): string { const e = this.errors()[k]; return e ? this.t('exp.err.' + e) : ''; }
+
+  protected async create(): Promise<void> {
+    const p = this.filters.value().project, { body, errors } = buildExperiment(this.form());
+    this.errors.set(errors);
+    if (!p || !body) return;
+    this.saving.set(true); this.serverError.set('');
+    try {
+      const e = await firstValueFrom(this.api.create(p, body));
+      this.creating.set(false);
+      this.toasts.show(this.t('exp.created'), 'success');
+      await this.router.navigate(['/experiments', e.id], { queryParams: this.filters.params() });
+    } catch (e) {
+      const m = e instanceof HttpErrorResponse ? e.error?.message : null;
+      this.serverError.set(Array.isArray(m) ? m.join(', ') : m ?? this.t('exp.saveFailed'));
+    } finally { this.saving.set(false); }
+  }
 }

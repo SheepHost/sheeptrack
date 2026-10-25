@@ -1,19 +1,120 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
+import { rangeDates, AnalyticsApi, Frustration, HeatmapClicks, HeatmapPage, HeatmapScroll, HeatmapSnapshot } from '../../core/api-analytics';
+import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
-import { EmptyState } from '../../ui/empty-state';
+import { Workspace } from '../../core/workspace';
+import { SegmentedControl, Stat, Table } from '../../ui';
+import { analysis, pct, persisted } from '../analytics-shared/analysis';
+import { AnalysisState, FORM_CSS } from '../analytics-shared/parts';
+import { SeriesChart } from '../analytics-shared/series-chart';
+import { HeatCanvas } from './heat-canvas';
+import { HeatSnapshot } from './heat-snapshot';
+import { blobs, reachedAt } from './heatmaps.logic';
 
-/** Placeholder: replace the body, keep the page shell (`.page`, `.page-head`). */
+/**
+ * Heatmaps (FR-ADV): clicks on the page, scroll depth, rage / dead clicks.
+ * Background choice: the DOM snapshot of a replay (rrweb FullSnapshot, shown by the sandboxed player paused on it) when the
+ * server finds one; otherwise a blank page with the 500x500 density grid scaled to the stage (documented in the UI).
+ */
 @Component({
   selector: 'st-heatmaps-page',
-  imports: [EmptyState],
+  imports: [AnalysisState, SegmentedControl, Stat, Table, SeriesChart, HeatCanvas, HeatSnapshot],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page">
+    <div class="page" style="--accent: var(--series-6)">
       <div class="page-head"><h1>{{ t('nav.heatmaps') }}</h1></div>
-      <st-empty-state [title]="t('placeholder.title')" [description]="t('placeholder.text')" />
+      <section class="card editor">
+        <div class="row">
+          <label class="field grow"><span>{{ t('heatmaps.pattern') }}</span>
+            <input class="f" list="hm-pages" [value]="pattern()" placeholder="/pricing, /products/*" (input)="pattern.set($any($event.target).value)" /></label>
+          <div class="field"><span>{{ t('heatmaps.view') }}</span><st-segmented [options]="tabs()" [value]="tab()" [label]="t('heatmaps.view')" (valueChange)="tab.set($event)" /></div>
+        </div>
+        <datalist id="hm-pages">@for (p of pages.data() ?? []; track p.urlPattern) { <option [value]="p.urlPattern"></option> }</datalist>
+      </section>
+
+      @switch (tab()) {
+        @case ('scroll') {
+          <st-analysis-state [loading]="scroll.loading()" [error]="scroll.error()" [hasData]="!!scroll.data()" [empty]="!pattern().trim() || scroll.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="t('heatmaps.emptyText')" (retry)="scroll.reload()">
+            <div class="stats">
+              <st-stat [label]="t('heatmaps.views')" [value]="scroll.data()?.total ?? 0" />
+              @for (k of [25, 50, 75, 100]; track k) { <st-stat [label]="t('heatmaps.reached', { n: k })" [value]="round(reach(k) * 100)" suffix="%" /> }
+            </div>
+            <section class="card"><h2>{{ t('heatmaps.scrollDepth') }}</h2>
+              <st-series-chart [label]="t('heatmaps.scrollDepth')" [labels]="depthLabels()" [series]="depthSeries()" kind="area" [accent]="6" [loading]="scroll.loading()" [formatter]="pctFmt" /></section>
+          </st-analysis-state>
+        }
+        @case ('frustration') {
+          <st-analysis-state [loading]="frus.loading()" [error]="frus.error()" [hasData]="!!frus.data()" [empty]="frus.data()?.length === 0" [emptyTitle]="t('heatmaps.noFrustration')" [emptyText]="t('heatmaps.noFrustrationText')" (retry)="frus.reload()">
+            <st-table [columns]="frusCols()" [rows]="frusRows()" [caption]="t('heatmaps.frustration')" [clickable]="true" (rowClick)="pick($event.path)" csvName="frustration" />
+          </st-analysis-state>
+        }
+        @default {
+          <st-analysis-state [loading]="clicks.loading()" [error]="clicks.error()" [hasData]="!!clicks.data()" [empty]="!pattern().trim() || clicks.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="t('heatmaps.emptyText')" (retry)="clicks.reload()">
+            <section class="card">
+              <p class="small muted">{{ t('heatmaps.totalClicks', { n: i18n.number(clicks.data()?.total ?? 0) }) }} · {{ snap.data() ? t('heatmaps.fromReplay') : t('heatmaps.blank') }}</p>
+              <div class="stage" [class.blank]="!showSnapshot()">
+                @if (showSnapshot() && snap.data(); as s) { <st-heat-snapshot [project]="project()!" [sessionId]="s.sessionId" [seq]="s.seq" [pageViewAt]="s.pageViewAt" /> }
+                <st-heat-canvas [blobs]="heatBlobs()" [label]="t('heatmaps.clicksLabel')" />
+              </div>
+              @if (snap.data()) { <label class="chk"><input type="checkbox" [checked]="showSnapshot()" (change)="showSnapshot.set($any($event.target).checked)" />{{ t('heatmaps.showPage') }}</label> }
+            </section>
+          </st-analysis-state>
+        }
+      }
+
+      <section class="card">
+        <h2>{{ t('heatmaps.pages') }}</h2>
+        <st-analysis-state [loading]="pages.loading()" [error]="pages.error()" [hasData]="!!pages.data()" [empty]="pages.data()?.length === 0" [emptyTitle]="t('heatmaps.noPages')" [emptyText]="t('heatmaps.noPagesText')" (retry)="pages.reload()">
+          <st-table [columns]="pageCols()" [rows]="pageRows()" [caption]="t('heatmaps.pages')" [clickable]="true" (rowClick)="pick($event.urlPattern)" csvName="heatmap-pages" />
+        </st-analysis-state>
+      </section>
     </div>
   `,
+  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .editor { display: grid; gap: var(--sp-3); } .grow { flex: 1 1 260px; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--sp-4); } .stats > * { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); padding: var(--sp-4); }
+    .stage { position: relative; width: 100%; height: min(70vh, 640px); margin-block: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); overflow: hidden; background: var(--surface); }
+    .stage.blank { background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px); background-size: 10% 10%; background-color: var(--surface-2); }
+    ${FORM_CSS}`],
 })
 export class HeatmapsPage {
   protected readonly t = inject(I18n).t;
+  protected readonly i18n = inject(I18n);
+  private readonly filters = inject(GlobalFilters);
+  private readonly ws = inject(Workspace);
+  private readonly api = inject(AnalyticsApi);
+  protected readonly project = computed(() => this.ws.project()?.id ?? null);
+  protected readonly pattern = persisted<string>('p', '');
+  protected readonly tab = persisted<string>('tab', 'clicks');
+  protected readonly showSnapshot = signal(true);
+  protected readonly pctFmt = (v: number) => `${Math.round(v)}%`;
+  protected readonly round = (n: number) => Math.round(n * 10) / 10;
+  protected readonly tabs = computed(() => ['clicks', 'scroll', 'frustration'].map((v) => ({ value: v, label: this.t('heatmaps.tab.' + v) })));
+  protected readonly emptyTitle = computed(() => (this.pattern().trim() ? this.t('heatmaps.noData') : this.t('heatmaps.pick')));
+
+  private readonly range = computed(() => rangeDates(this.filters.value()));
+  private readonly base = computed(() => { const p = this.project(); return p ? { p, r: this.range() } : null; });
+  private readonly withPattern = computed(() => { const b = this.base(), u = this.pattern().trim(); return b && u ? { ...b, u } : null; });
+
+  protected readonly pages = analysis<{ p: string; r: { dateFrom: string; dateTo?: string } }, HeatmapPage[]>(this.base, (q) => this.api.heatPages(q.p, q.r), 0);
+  protected readonly clicks = analysis<{ p: string; u: string; r: { dateFrom: string; dateTo?: string } }, HeatmapClicks>(() => (this.tab() === 'clicks' ? this.withPattern() : null), (q) => this.api.heatClicks(q.p, q.u, q.r));
+  protected readonly scroll = analysis<{ p: string; u: string; r: { dateFrom: string; dateTo?: string } }, HeatmapScroll>(() => (this.tab() === 'scroll' ? this.withPattern() : null), (q) => this.api.heatScroll(q.p, q.u, q.r));
+  protected readonly frus = analysis<{ p: string; r: { dateFrom: string; dateTo?: string } }, Frustration[]>(() => (this.tab() === 'frustration' ? this.base() : null), (q) => this.api.heatFrustration(q.p, q.r), 0);
+  /** 404 = no replay holds a snapshot of this page: we fall back to the blank density grid. */
+  protected readonly snap = analysis<{ p: string; u: string }, HeatmapSnapshot>(() => { const w = this.tab() === 'clicks' ? this.withPattern() : null; return w ? { p: w.p, u: w.u } : null; }, (q) => this.api.heatSnapshot(q.p, q.u));
+
+  protected readonly heatBlobs = computed(() => { const c = this.clicks.data(); return c ? blobs(c.points, c.grid) : []; });
+  protected readonly depthLabels = computed(() => (this.scroll.data()?.depth ?? []).map((d) => `${d.pct}%`));
+  protected readonly depthSeries = computed(() => [{ name: this.t('heatmaps.reachedShare'), values: (this.scroll.data()?.depth ?? []).map((d) => d.share * 100) }]);
+  protected reach = (k: number) => reachedAt(this.scroll.data()?.depth ?? [], k);
+
+  protected readonly pageCols = computed(() => [{ key: 'urlPattern', label: this.t('heatmaps.page') }, { key: 'clicks', label: this.t('heatmaps.clicks'), num: true }, { key: 'pageViewsWithScroll', label: this.t('heatmaps.views'), num: true }]);
+  protected readonly pageRows = computed(() => (this.pages.data() ?? []));
+  protected readonly frusCols = computed(() => [{ key: 'path', label: this.t('heatmaps.page') }, { key: 'rageClicks', label: this.t('heatmaps.rage'), num: true }, { key: 'deadClicks', label: this.t('heatmaps.dead'), num: true }, { key: 'sessions', label: this.t('ana.sessions'), num: true }, { key: 'top', label: this.t('heatmaps.topElements') }]);
+  protected readonly frusRows = computed(() => (this.frus.data() ?? []).map((f) => ({ ...f, top: f.selectors.slice(0, 3).map((s) => `${s.selector} (${s.rageClicks + s.deadClicks})`).join(', ') })));
+  protected pct = pct;
+
+  constructor() {
+    effect(() => { if (this.pattern()) this.showSnapshot.set(true); });
+  }
+  protected pick(p: string) { this.pattern.set(p); this.tab.set('clicks'); }
 }

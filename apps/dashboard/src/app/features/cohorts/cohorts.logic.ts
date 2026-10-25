@@ -1,0 +1,30 @@
+import { CohortDefinition, CohortRule, PropFilter, PropOp } from '../../core/api-analytics';
+
+export type CountOp = 'gte' | 'gt' | 'eq' | 'lte' | 'lt';
+export interface EventRuleDraft { event: string; countOp: CountOp; count: number; days: number }
+export interface RulesDraft { match: 'all' | 'any'; person: PropFilter[]; events: EventRuleDraft[] }
+export const emptyRules = (): RulesDraft => ({ match: 'all', person: [], events: [{ event: '', countOp: 'gte', count: 1, days: 30 }] });
+
+/** Draft -> server definition; incomplete rows (no key / no event) are dropped. null when nothing is left (server requires a definition). */
+export function toDefinition(d: RulesDraft): CohortDefinition | null {
+  const rules: CohortRule[] = [
+    ...d.person.filter((p) => p.key.trim()).map((p): CohortRule => ({ type: 'person', key: p.key.trim(), op: p.op, ...(p.value !== undefined && p.value !== '' ? { value: p.value } : {}) })),
+    ...d.events.filter((e) => e.event.trim()).map((e): CohortRule => ({ type: 'event', event: e.event.trim(), countOp: e.countOp, count: Math.max(1, e.count), days: Math.min(400, Math.max(1, e.days)) })),
+  ];
+  return rules.length ? { match: d.match, rules } : null;
+}
+
+/** Server rules store the event comparison in `op` (create) or `countOp`; accept both. */
+export function fromDefinition(def: CohortDefinition | null): RulesDraft {
+  if (!def) return emptyRules();
+  const person = def.rules.filter((r) => r.type === 'person').map((r): PropFilter => ({ key: r.key ?? '', op: (r.op ?? 'eq') as PropOp, value: r.value }));
+  const events = def.rules.filter((r) => r.type === 'event').map((r): EventRuleDraft => ({ event: r.event ?? '', countOp: (r.countOp ?? r.op ?? 'gte') as CountOp, count: r.count ?? 1, days: r.days ?? 30 }));
+  return { match: def.match, person, events };
+}
+
+/** One id per line or comma separated; an optional "distinct_id" header and CSV quotes are ignored; de-duplicated. */
+export function parseCsvIds(text: string): string[] {
+  const ids = text.split(/\r?\n/).map((l) => (l.split(',')[0] ?? '').trim().replace(/^"|"$/g, '').replace(/""/g, '"')).filter(Boolean);
+  if (ids[0]?.toLowerCase() === 'distinct_id') ids.shift();
+  return [...new Set(ids)];
+}

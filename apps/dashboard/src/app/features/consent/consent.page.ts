@@ -1,19 +1,31 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
+import { SegmentedControl } from '../../ui';
 import { EmptyState } from '../../ui/empty-state';
+import { ConsentEditor } from './consent-editor';
+import { ConsentLog } from './consent-log';
 
-/** Placeholder: replace the body, keep the page shell (`.page`, `.page-head`). */
 @Component({
   selector: 'st-consent-page',
-  imports: [EmptyState],
+  imports: [ConsentEditor, ConsentLog, EmptyState, SegmentedControl],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
-      <div class="page-head"><h1>{{ t('nav.consent') }}</h1></div>
-      <st-empty-state [title]="t('placeholder.title')" [description]="t('placeholder.text')" />
+      <div class="page-head">
+        <h1>{{ t('consent.title') }}</h1>
+        <st-segmented [label]="t('consent.title')" [options]="tabs()" [(value)]="tab" />
+      </div>
+      @if (project(); as p) {
+        @if (tab() === 'banner') { <st-consent-editor [projectId]="p" /> } @else { <st-consent-log [projectId]="p" /> }
+      } @else { <st-empty-state [title]="t('consent.noProject')" /> }
     </div>
   `,
 })
 export class ConsentPage {
   protected readonly t = inject(I18n).t;
+  private readonly filters = inject(GlobalFilters);
+  protected readonly project = computed(() => this.filters.value().project);
+  protected readonly tab = signal('banner');
+  protected readonly tabs = computed(() => [{ value: 'banner', label: this.t('consent.tab.banner') }, { value: 'log', label: this.t('consent.tab.log') }]);
 }

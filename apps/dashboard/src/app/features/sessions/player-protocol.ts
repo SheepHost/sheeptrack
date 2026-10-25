@@ -1,0 +1,49 @@
+// Typed postMessage contract with the sandboxed player (packages/player/src/messages.ts, SEC-07). Kept as a local copy:
+// the dashboard does not depend on the player package. Times are ms since `first_ts` of chunk 0.
+export const SPEEDS = [0.5, 1, 2, 4, 8] as const;
+export type MarkerKind = 'click' | 'error' | 'network' | 'custom' | 'rage' | 'dead';
+export const MARKER_KINDS: readonly MarkerKind[] = ['click', 'error', 'network', 'custom', 'rage', 'dead'];
+export interface Marker { t: number; kind: MarkerKind; label?: string }
+export interface NetworkEntry { t: number; method: string; url: string; status: number; durationMs?: number }
+export interface ConsoleEntry { t: number; level: 'log' | 'info' | 'warn' | 'error' | 'debug'; text: string }
+export interface LoadMeta { totalChunks: number; durationMs?: number; chunks?: { seq: number; first_ts: number; last_ts: number }[] }
+
+export type ParentMessage =
+  | { type: 'load'; mode: 'dom' | 'frames'; meta: LoadMeta }
+  | { type: 'chunk'; seq: number; data: unknown }
+  | { type: 'seek'; ms: number }
+  | { type: 'play' }
+  | { type: 'pause' }
+  | { type: 'speed'; value: (typeof SPEEDS)[number] }
+  | { type: 'skipInactive'; value: boolean }
+  | { type: 'theme'; value: 'light' | 'dark' }
+  | { type: 'reducedMotion'; value: boolean }
+  | { type: 'markers'; items: Marker[] }
+  | { type: 'network'; items: NetworkEntry[] }
+  | { type: 'console'; items: ConsoleEntry[] };
+
+export type PlayerMessage =
+  | { type: 'ready'; version: 1 }
+  | { type: 'progress'; loaded: number; total: number }
+  | { type: 'time'; current: number; total: number; playing: boolean }
+  | { type: 'markerClick'; marker: Marker }
+  | { type: 'needChunk'; seq: number };
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/** Trust boundary: the iframe is untrusted, so every incoming message is validated; null when invalid. */
+export function parsePlayerMessage(data: unknown): PlayerMessage | null {
+  if (!isObj(data)) return null;
+  switch (data['type']) {
+    case 'ready': return data['version'] === 1 ? { type: 'ready', version: 1 } : null;
+    case 'progress': return num(data['loaded']) && num(data['total']) ? { type: 'progress', loaded: data['loaded'], total: data['total'] } : null;
+    case 'time': return num(data['current']) && num(data['total']) && typeof data['playing'] === 'boolean' ? { type: 'time', current: data['current'], total: data['total'], playing: data['playing'] } : null;
+    case 'needChunk': return Number.isInteger(data['seq']) && (data['seq'] as number) >= 0 ? { type: 'needChunk', seq: data['seq'] as number } : null;
+    case 'markerClick': {
+      const m = data['marker'];
+      return isObj(m) && num(m['t']) && MARKER_KINDS.includes(m['kind'] as MarkerKind) ? { type: 'markerClick', marker: { t: m['t'], kind: m['kind'] as MarkerKind, label: typeof m['label'] === 'string' ? m['label'] : undefined } } : null;
+    }
+    default: return null;
+  }
+}

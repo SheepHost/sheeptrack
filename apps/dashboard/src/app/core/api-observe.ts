@@ -1,0 +1,105 @@
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { apiUrl } from './api';
+import { Filters } from './filters';
+
+// ---- period helpers (shared by overview, events, sessions, errors) ----
+export interface Bounds { from: Date; to: Date }
+const H = 3600_000, D = 24 * H;
+const SPAN: Record<string, number> = { '1h': H, '24h': D, '7d': 7 * D, '30d': 30 * D, '90d': 90 * D };
+
+/** Global range filter -> [from, to). Custom ranges are whole local days, `to` inclusive in the UI. */
+export function rangeBounds(f: Pick<Filters, 'range' | 'from' | 'to'>, now = new Date()): Bounds {
+  if (f.range === 'custom' && f.from && f.to) {
+    const from = new Date(`${f.from}T00:00:00`), to = new Date(`${f.to}T00:00:00`);
+    if (from <= to) return { from, to: new Date(to.getTime() + D) };
+  }
+  return { from: new Date(now.getTime() - (SPAN[f.range] ?? 7 * D)), to: now };
+}
+export const previousBounds = (b: Bounds): Bounds => ({ from: new Date(2 * b.from.getTime() - b.to.getTime()), to: b.from });
+export const bucketUnit = (b: Bounds): 'hour' | 'day' => (b.to.getTime() - b.from.getTime() <= 2 * D ? 'hour' : 'day');
+/** Relative change in %, null when there is nothing to compare with. */
+export const deltaPct = (cur: number, prev: number): number | null => (prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null);
+
+// ---- API shapes (camelCase; checked against the server sources) ----
+export interface Ranked { value: string; pageviews: number; visitors: number }
+export interface WebResult {
+  pageviews: number; visitors: number; sessions: number; avgSessionSeconds: number | null; bounceRate: number | null;
+  series: { bucket: string; pageviews: number; visitors: number }[];
+  pages: Ranked[]; entryPages: Ranked[]; sources: Ranked[]; campaigns: Ranked[]; countries: Ranked[]; browsers: Ranked[]; systems: Ranked[]; platforms: Ranked[];
+}
+export interface SeriesResult { id: string; label: string; data: (number | null)[]; total: number | null }
+export interface TrendsResult { interval: string; buckets: string[]; series: SeriesResult[]; previous?: { buckets: string[]; series: SeriesResult[] } }
+export interface TrendSeries { id: string; event: string; math?: 'total' | 'unique' }
+export interface PropFilter { key: string; op: 'eq' | 'neq' | 'contains' | 'set' | 'not_set'; value?: string }
+
+export interface EventRow { id: string; ts: string; name: string; distinctId: string; personId: string; sessionId: string | null; environment: string; props: Record<string, unknown> }
+export interface SessionRow {
+  id: string; distinctId: string; environment: string; startedAt: string; endedAt: string; durationMs: number; entryUrl: string | null;
+  platform: string | null; os: string | null; appVersion: string | null; country: string | null; errorCount: number; hasReplay: boolean; bytes: number;
+}
+export interface TimelineEvent { id: string; ts: string; name: string; distinctId: string; props: Record<string, unknown> }
+export interface SessionDetail { session: SessionRow; events: TimelineEvent[] }
+export interface ChunkInfo { seq: number; kind: 'dom' | 'frames'; bytes: number; firstTs: string; lastTs: string }
+export type IssueStatus = 'open' | 'resolved' | 'ignored' | 'regressed';
+export interface Issue {
+  id: string; fingerprint: string; title: string; status: IssueStatus; firstSeen: string; lastSeen: string; count: number;
+  lastVersion: string | null; versions: string[]; resolvedVersion: string | null;
+}
+export interface Occurrence { id: string; ts: string; distinctId: string; sessionId: string | null; release: string | null; message: string | null; stack: string | null; stackResolved: string | null; url: string | null }
+export interface IssueSession { id: string; distinctId: string; startedAt: string; durationMs: number; errorCount: number; hasReplay: boolean; platform: string | null; appVersion: string | null; country: string | null }
+export interface IssueDetail { issue: Issue; occurrences: Occurrence[]; sessions: IssueSession[] }
+export interface Page<T> { items: T[]; nextCursor: string | null }
+export interface ShareInfo { kind: 'replay' | 'project'; projectId: string; expiresAt: string | null; session?: SessionRow; events?: TimelineEvent[] }
+export interface ShareLink { id: string; token: string; url: string; expiresAt: string | null }
+
+/** Drops empty values so a query object can be passed as-is. */
+export function toParams(q: Record<string, string | number | boolean | null | undefined>): HttpParams {
+  let p = new HttpParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== '') p = p.set(k, String(v));
+  return p;
+}
+
+type Q = Record<string, string | number | boolean | null | undefined>;
+
+/** Typed calls of the observation views (overview, events, sessions, errors, share). All promise based, for `resource()`. */
+@Injectable({ providedIn: 'root' })
+export class ObserveApi {
+  private readonly http = inject(HttpClient);
+  private get = <T>(path: string, q: Q = {}) => firstValueFrom(this.http.get<T>(apiUrl(path), { params: toParams(q) }));
+  private post = <T>(path: string, body: unknown) => firstValueFrom(this.http.post<T>(apiUrl(path), body));
+  private p = (id: string) => `/projects/${id}`;
+
+  static filters(b: Bounds, env: string | null, version: string | null) {
+    return { dateFrom: b.from.toISOString(), dateTo: b.to.toISOString(), ...(env ? { environment: env } : {}), ...(version ? { appVersion: version } : {}) };
+  }
+  web(project: string, filters: object, interval: 'hour' | 'day') { return this.post<WebResult>(`${this.p(project)}/analytics/web`, { interval, filters }); }
+  trends(project: string, filters: object, interval: 'hour' | 'day', series: TrendSeries[], compare = true) {
+    return this.post<TrendsResult>(`${this.p(project)}/analytics/trends`, { interval, series, compare, filters });
+  }
+
+  events(project: string, q: Q) { return this.get<{ events: EventRow[]; nextCursor: string | null }>(`${this.p(project)}/events`, q); }
+  eventNames(project: string, q?: string) { return this.get<{ name: string; count: number }[]>(`${this.p(project)}/events/names`, { q }); }
+  eventProps(project: string, event?: string) { return this.get<{ key: string; type: string; count: number }[]>(`${this.p(project)}/events/properties`, { event }); }
+  propValues(project: string, key: string, event?: string) { return this.get<{ value: string; count: number }[]>(`${this.p(project)}/events/property-values`, { key, event }); }
+
+  sessions(project: string, q: Q) { return this.get<Page<SessionRow>>(`${this.p(project)}/sessions`, q); }
+  session(project: string, id: string) { return this.get<SessionDetail>(`${this.p(project)}/sessions/${encodeURIComponent(id)}`); }
+  chunks(project: string, id: string) { return this.get<ChunkInfo[]>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/replay`); }
+  chunk(project: string, id: string, seq: number) { return this.get<unknown>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/replay/${seq}`); }
+  deleteSession(project: string, id: string) { return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/sessions/${encodeURIComponent(id)}`))); }
+  createShare(project: string, sessionId: string, expiresInDays: number) { return this.post<ShareLink>(`${this.p(project)}/share-links`, { targetKind: 'replay', targetId: sessionId, expiresInDays }); }
+
+  issues(project: string, q: Q) { return this.get<Page<Issue>>(`${this.p(project)}/issues`, q); }
+  issue(project: string, id: string) { return this.get<IssueDetail>(`${this.p(project)}/issues/${id}`, { limit: 30 }); }
+  setIssueStatus(project: string, id: string, status: 'open' | 'resolved' | 'ignored') {
+    return firstValueFrom(this.http.patch<Issue>(apiUrl(`${this.p(project)}/issues/${id}`), { status }));
+  }
+
+  shareInfo(token: string) { return this.get<ShareInfo>(`/share/${token}`); }
+  shareSessions(token: string, q: Q) { return this.get<Page<SessionRow>>(`/share/${token}/sessions`, q); }
+  shareSession(token: string, id: string) { return this.get<SessionDetail>(`/share/${token}/sessions/${encodeURIComponent(id)}`); }
+  shareChunks(token: string, id: string) { return this.get<ChunkInfo[]>(`/share/${token}/sessions/${encodeURIComponent(id)}/replay`); }
+  shareChunk(token: string, id: string, seq: number) { return this.get<unknown>(`/share/${token}/sessions/${encodeURIComponent(id)}/replay/${seq}`); }
+}

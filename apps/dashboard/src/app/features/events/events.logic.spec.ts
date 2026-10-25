@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import { AnimationGate, mergeLive, parseEventFilters, parseLiveEvent, parsePropFilters, propsSummary, serializeEventFilters, toEventsQuery } from './events.logic';
+
+const b = { from: new Date('2026-10-01T00:00:00Z'), to: new Date('2026-10-02T00:00:00Z') };
+
+describe('event filters in the URL', () => {
+  it('drops malformed property filters', () => {
+    expect(parsePropFilters('not json')).toEqual([]);
+    expect(parsePropFilters('[{"key":"plan","op":"eq","value":"pro"},{"key":"","op":"eq"},{"key":"x","op":"drop table"}]')).toEqual([{ key: 'plan', op: 'eq', value: 'pro' }]);
+  });
+  it('round-trips and builds the API query', () => {
+    const f = parseEventFilters({ name: 'signup', props: '[{"key":"plan","op":"eq","value":"pro"}]' });
+    expect(parseEventFilters(Object.fromEntries(Object.entries(serializeEventFilters(f)).filter(([, v]) => v)))).toEqual(f);
+    const q = toEventsQuery(f, { env: 'prod', version: null }, b, 'c1');
+    expect(q).toMatchObject({ name: 'signup', environment: 'prod', cursor: 'c1', limit: 50 });
+    expect(JSON.parse(q.properties!)).toEqual(f.props);
+    expect(q.appVersion).toBeUndefined();
+  });
+  it('summarizes scalar properties only', () => {
+    expect(propsSummary({ a: 1, o: { x: 1 }, b: 'x', c: null, d: 'y', e: 'z' })).toBe('a=1, b=x, d=y');
+  });
+});
+
+describe('live feed', () => {
+  const row = { id: 'e1', ts: '2026-10-25T10:00:00Z', name: 'x', distinctId: 'u', personId: 'u', sessionId: null, environment: 'prod', props: {} };
+  it('parses SSE data and rejects the rest', () => {
+    expect(parseLiveEvent(JSON.stringify(row))).toEqual(row);
+    expect(parseLiveEvent('{"message":"db down"}')).toBeNull();
+    expect(parseLiveEvent('nope')).toBeNull();
+    expect(parseLiveEvent(undefined)).toBeNull();
+  });
+  it('stops animating above 5 arrivals per second and when hidden', () => {
+    const g = new AnimationGate();
+    const r = [0, 100, 200, 300, 400, 500].map((t) => g.allow(t, false));
+    expect(r).toEqual([true, true, true, true, true, false]);
+    expect(g.allow(2000, false)).toBe(true); // calm again
+    expect(g.allow(2100, true)).toBe(false);
+  });
+  it('merges newest first without duplicates, bounded', () => {
+    const a = mergeLive([], row), again = mergeLive(a, row);
+    expect(again).toHaveLength(1);
+    expect(mergeLive([row], { ...row, id: 'e2' }, 1).map((r) => r.id)).toEqual(['e2']);
+  });
+});

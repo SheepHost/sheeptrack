@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { diffSnapshots, emptyForm, formToWrite, parseValue, reachPreview, rowToForm, serverErrorField } from './flag.model';
+import type { FlagRow } from '../../core/api-product';
+
+const row: FlagRow = {
+  id: '1', projectId: 'p', key: 'new-checkout', environment: 'prod', name: 'N', description: '', active: true, rolloutPercent: 50,
+  filters: [{ conditions: [{ property: 'country', operator: 'in', value: ['FR', 'ES'] }, { property: 'age', operator: 'gte', value: 18 }, { property: 'email', operator: 'is_set' }], rollout_percent: 20, variant: 'b' }],
+  variants: [{ key: 'a', weight: 70 }, { key: 'b', weight: 30 }], payloads: { b: { color: 'red' } }, serverOnly: false,
+  scheduleOn: null, scheduleOff: null, dependsOn: null, version: 3, updatedAt: '', updatedBy: null, effectiveActive: true,
+};
+
+describe('flag model', () => {
+  it('round-trips rules through the form', () => {
+    const { write, errors } = formToWrite(rowToForm(row));
+    expect(errors).toEqual({});
+    expect(write.filters).toEqual(row.filters);
+    expect(write.variants).toEqual(row.variants);
+    expect(write.payloads).toEqual(row.payloads);
+    expect(write.rolloutPercent).toBe(50);
+  });
+  it('parses values by operator', () => {
+    expect(parseValue('in', 'a, b ,,c').value).toEqual(['a', 'b', 'c']);
+    expect(parseValue('gt', '3.5').value).toBe(3.5);
+    expect(parseValue('gt', 'x').error).toBe('number');
+    expect(parseValue('is_set', '').error).toBeUndefined();
+    expect(parseValue('regex', '(').error).toBe('regexSyntax');
+    expect(parseValue('eq', ' ').error).toBe('required');
+  });
+  it('reports field errors', () => {
+    const f = emptyForm();
+    f.key = 'bad key'; f.rollout = 120; f.variants = [{ key: 'a', weight: 60 }, { key: 'b', weight: 30 }];
+    f.groups = [{ conditions: [{ property: '', operator: 'eq', value: '' }], rollout: '101', variant: '' }];
+    f.payloads = [{ key: 'a', json: '{oops' }];
+    expect(Object.keys(formToWrite(f).errors).sort()).toEqual(['groups.0.conditions.0', 'groups.0.rollout', 'key', 'payloads.0', 'rollout', 'variants']);
+  });
+  it('maps server messages to fields', () => {
+    expect(serverErrorField('filters[1].conditions[0]: unsafe regex (nested quantifiers are not allowed)')).toEqual({ path: 'groups.1.conditions.0', text: 'unsafe regex (nested quantifiers are not allowed)' });
+    expect(serverErrorField('variant weights must sum to 100').path).toBe('variants');
+    expect(serverErrorField('dependsOn: flag "x" not found in prod').path).toBe('dependsOn');
+  });
+  it('previews reach per group and variant', () => {
+    const r = reachPreview(rowToForm(row));
+    expect(r).toHaveLength(1);
+    expect(r[0].percent).toBe(20);
+    expect(r[0].variants).toEqual([{ key: 'a', percent: 0 }, { key: 'b', percent: 20 }]);
+    expect(reachPreview({ rollout: 40, groups: [], variants: [{ key: 'a', weight: 50 }, { key: 'b', weight: 50 }] })[0].variants[0].percent).toBe(20);
+  });
+  it('diffs snapshots', () => {
+    const a = { ...row }, b = { ...row, active: false, rolloutPercent: 10 };
+    expect(diffSnapshots(a, b).map((d) => d.field)).toEqual(['active', 'rolloutPercent']);
+    expect(diffSnapshots(null, a).length).toBeGreaterThan(3);
+  });
+});
+
+describe('canWriteFlag', () => {
+  it('follows FR-FLG-09', async () => {
+    const { canWriteFlag } = await import('./flag.model');
+    expect(canWriteFlag('member', 'prod')).toBe(false);
+    expect(canWriteFlag('member', 'dev')).toBe(true);
+    expect(canWriteFlag('admin', 'prod')).toBe(true);
+    expect(canWriteFlag('viewer', 'dev')).toBe(false);
+    expect(canWriteFlag(undefined, 'dev')).toBe(false);
+  });
+});

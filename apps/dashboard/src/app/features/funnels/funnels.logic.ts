@@ -1,0 +1,35 @@
+import { FunnelGroup, FunnelQuery, PropFilter, QueryFilters } from '../../core/api-analytics';
+import { cleanFilters } from '../analytics-shared/analysis';
+
+export type WindowUnit = 'minute' | 'hour' | 'day';
+export interface StepDraft { event: string; optional?: boolean; properties?: PropFilter[] }
+export interface FunnelDraft { steps: StepDraft[]; windowValue: number; windowUnit: WindowUnit; order: 'strict' | 'loose'; breakdown: string; compare: boolean }
+
+export const UNIT_SECONDS: Record<WindowUnit, number> = { minute: 60, hour: 3600, day: 86400 };
+export const DEFAULT_DRAFT: FunnelDraft = { steps: [{ event: '$pageview' }, { event: '' }], windowValue: 14, windowUnit: 'day', order: 'strict', breakdown: '', compare: false };
+const MAX_WINDOW = 90 * 86400;
+
+/** null while the draft is not runnable (fewer than 2 named steps), so the page shows the editor hint instead of an error. */
+export function buildQuery(d: FunnelDraft, filters: QueryFilters): FunnelQuery | null {
+  const steps = d.steps.filter((s) => s.event.trim());
+  if (steps.length < 2 || steps.length > 10) return null;
+  const windowSeconds = Math.min(MAX_WINDOW, Math.max(1, Math.round(d.windowValue * UNIT_SECONDS[d.windowUnit])));
+  return {
+    steps: steps.map((s, i) => ({ event: s.event.trim(), properties: cleanFilters(s.properties), ...(s.optional && i > 0 && i < steps.length - 1 ? { optional: true } : {}) })),
+    windowSeconds, order: d.order, ...(d.breakdown.trim() ? { breakdown: { property: d.breakdown.trim(), limit: 5 } } : {}),
+    ...(d.compare ? { compare: true } : {}), filters,
+  };
+}
+
+export interface BarRow { index: number; event: string; optional: boolean; count: number; width: number; prevWidth: number; dropped: number; fromPrev: number | null; fromFirst: number; median: number | null; ghost: number | null }
+
+/** Bar geometry (shares of the first step) for one group; `previous` adds the ghost marker of the compared period. */
+export function barRows(g: FunnelGroup, previous?: FunnelGroup): BarRow[] {
+  const first = g.steps[0]?.count || 1, pfirst = previous?.steps[0]?.count || 0;
+  return g.steps.map((s, i) => ({
+    index: s.index, event: s.event, optional: s.optional, count: s.count, width: s.count / first,
+    prevWidth: i ? g.steps[i - 1].count / first : 1, dropped: i ? Math.max(0, g.steps[i - 1].count - s.count) : 0,
+    fromPrev: s.conversionFromPrevious, fromFirst: s.conversionFromFirst, median: s.medianSecondsFromFirst,
+    ghost: previous?.steps[i] && pfirst ? previous.steps[i].count / pfirst : null,
+  }));
+}
