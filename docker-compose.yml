@@ -49,6 +49,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-change-me-32-chars}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-local-dev-encryption-key-change-me-32}
       PUBLIC_URL: http://localhost:${PORT:-3000}
+      # Le player doit avoir une origine distincte du dashboard (isolation SEC-07) : ouvrir le dashboard via localhost, jamais via 127.0.0.1.
+      PLAYER_ORIGIN: http://127.0.0.1:${PORT:-3000}
       TENANCY_MODE: ${TENANCY_MODE:-single}
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
       REQUIRE_EMAIL_VERIFICATION: "false"
