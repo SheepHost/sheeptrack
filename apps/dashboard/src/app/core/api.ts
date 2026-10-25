@@ -4,9 +4,12 @@ import { catchError, tap, throwError } from 'rxjs';
 import { AuthConfig, Me, NewProject, Organization, Project, ProjectPatch } from './models';
 
 export const API = '/api/v1';
-/** Single choke point for every API path: ids are interpolated raw by the callers, so refuse dot-segments and encoded separators (client-side path traversal). */
+/** Single choke point for every API path: ids are interpolated raw by the callers, so refuse control characters, dot-segments and encoded separators (client-side path traversal). */
 export const apiUrl = (path: string) => {
-  if (/(^|\/)(\.|%2e){1,2}(\/|$|\?|#)|%2f|%5c|\\/i.test(path)) throw new Error('Invalid API path');
+  const raw = path.split(/[?#]/)[0];
+  // Browsers drop tab/CR/LF inside URLs, so "/.\t./" would become "/../": reject controls, then compare with what the URL parser really resolves.
+  const resolved = new URL(`${API}${path}`, 'http://x').pathname;
+  if (/[\x00-\x20\x7f\\]/.test(path) || /%2f|%5c|%00/i.test(raw) || resolved !== `${API}${raw}` || /(^|\/)(\.|%2e){1,2}(\/|$)/i.test(raw)) throw new Error('Invalid API path');
   return `${API}${path}`;
 };
 
