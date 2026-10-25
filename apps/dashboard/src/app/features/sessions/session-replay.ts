@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, ElementRef, inject, input, output, resource, signal, untracked, viewChild } from '@angular/core';
 import { ChunkInfo, SessionDetail } from '../../core/api-observe';
 import { I18n } from '../../core/i18n';
+import { PlayerFrame } from './player-frame';
 import { Settings } from '../../core/settings';
 import { Badge, EmptyState, Select, Skeleton } from '../../ui';
 import { fmtDuration, valueOf } from '../observe/format';
@@ -36,7 +37,11 @@ const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'p
           <div class="layout">
             <div class="main">
               @if (d.chunks.length) {
-                <iframe #frame class="player" src="/player/index.html" sandbox="allow-scripts" allow="fullscreen" [title]="t('sessions.playerTitle')"></iframe>
+                @if (embed(); as e) {
+                  <!-- sandbox must be static (Angular forbids binding it). allow-same-origin only for a player on another origin (SEC-07). -->
+                  @if (e.external) { <iframe #frame class="player" [src]="e.url" sandbox="allow-scripts allow-same-origin" allow="fullscreen" [title]="t('sessions.playerTitle')"></iframe> }
+                  @else { <iframe #frame class="player" src="/player/index.html" sandbox="allow-scripts" allow="fullscreen" [title]="t('sessions.playerTitle')"></iframe> }
+                }
                 @if (chunkError()) {
                   <st-load-error (retry)="resume()" />
                 }
@@ -83,6 +88,7 @@ export class SessionReplay {
   protected readonly t = inject(I18n).t;
   protected readonly valueOf = valueOf;
   private readonly settings = inject(Settings);
+  protected readonly embed = inject(PlayerFrame).embed;
   readonly source = input.required<ReplaySource | null>();
   /** Event timestamp (ISO) or offset in ms to jump to once loaded. */
   readonly at = input<string | null>(null);

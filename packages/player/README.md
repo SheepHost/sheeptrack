@@ -6,9 +6,13 @@ Sandboxed replay player (SEC-07, FR-RPW-05/06/10/14, FR-RPF-06, FR-RPK-08). Stat
 
 ```html
 <iframe src="/player/index.html" sandbox="allow-scripts" allow="fullscreen"></iframe>
+<!-- with PLAYER_ORIGIN (another origin): -->
+<iframe src="https://player.example/player/index.html" sandbox="allow-scripts allow-same-origin" allow="fullscreen"></iframe>
 ```
 
-- **No `allow-same-origin`**: opaque origin, no access to the dashboard cookies. The parent fetches chunks (with its auth cookie) and forwards them by `postMessage`.
+Known limit: in an opaque-origin frame, Chrome makes rrweb's inner iframe cross-origin (sandbox flags are inherited), so rrweb cannot reach its `contentDocument` and the replay stays blank (checked with `e2e/sandbox.mjs`; rrweb uses `contentDocument` ~27 times, not patchable). The safe way to render is to serve the player from a **distinct origin** (`PLAYER_ORIGIN`, see `docs/install.md`) and add `allow-same-origin` only there: the player then cannot read the dashboard cookies or DOM. `allow-same-origin` + `allow-scripts` on the dashboard origin is forbidden. `node e2e/sandbox.mjs` (Playwright, see header) proves both cases in real Chrome.
+
+- **No `allow-same-origin` on the dashboard origin**: opaque origin, no access to the dashboard cookies. The parent fetches chunks (with its auth cookie) and forwards them by `postMessage`.
 - The server serves `/player/` with `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src * data:; frame-src 'self'` (same policy also in a `<meta>`).
 - The script is a classic `defer` script, not a module: module scripts in an opaque origin would need CORS headers.
 - rrweb rebuilds the DOM in an inner iframe with `sandbox="allow-same-origin"` (never `allow-scripts`). Recorded data is also stripped of `on*` attributes, `javascript:` URLs and `srcdoc` before replay (`src/sanitize.ts`). Canvas replay (`UNSAFE_replayCanvas`) is disabled on purpose: it needs `allow-scripts`. FR-RPW-09 canvas is therefore not supported.

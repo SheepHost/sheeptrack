@@ -4,7 +4,11 @@ import { catchError, tap, throwError } from 'rxjs';
 import { AuthConfig, Me, NewProject, Organization, Project, ProjectPatch } from './models';
 
 export const API = '/api/v1';
-export const apiUrl = (path: string) => `${API}${path}`;
+/** Single choke point for every API path: ids are interpolated raw by the callers, so refuse dot-segments and encoded separators (client-side path traversal). */
+export const apiUrl = (path: string) => {
+  if (/(^|\/)(\.|%2e){1,2}(\/|$|\?|#)|%2f|%5c|\\/i.test(path)) throw new Error('Invalid API path');
+  return `${API}${path}`;
+};
 
 const readCookie = (name: string): string | null => {
   const m = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));

@@ -4,7 +4,7 @@ export interface User { id: string; email: string; name?: string | null; totpEna
 export interface Organization { id: string; name: string; role?: Role }
 /** GET /me, POST /auth/login|signup, POST /me/switch-org. */
 export interface Me { user: User; organizations: Organization[]; currentOrganizationId: string | null; tenancyMode: 'single' | 'multi' }
-export interface AuthConfig { signupAllowed: boolean; oidcEnabled: boolean; tenancyMode: 'single' | 'multi' }
+export interface AuthConfig { signupAllowed: boolean; oidcEnabled: boolean; tenancyMode: 'single' | 'multi'; playerOrigin?: string | null }
 export interface ReplaySettings { enabled?: boolean; mask?: { all_inputs?: boolean; block_selector?: string; text_selector?: string }; wifi_only?: boolean }
 export interface Project {
   id: string; organizationId: string; name: string; publicKey: string;

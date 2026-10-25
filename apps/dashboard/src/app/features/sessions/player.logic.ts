@@ -61,3 +61,14 @@ export function jumpTarget(at: string | null | undefined, origin: number): numbe
   const v = /^\d+$/.test(at) ? Number(at) : Date.parse(at) - origin;
   return Number.isFinite(v) ? Math.max(0, v) : null;
 }
+
+/**
+ * How to embed the player (SEC-07). allow-same-origin is required for rrweb's inner iframe to be reachable, and is only
+ * safe when the player lives on another origin than the dashboard; otherwise stay on the safe (but blank) opaque origin.
+ */
+export function playerEmbed(playerOrigin: string | null | undefined, pageOrigin: string): { src: string; external: boolean } {
+  try {
+    if (playerOrigin && new URL(playerOrigin).origin !== pageOrigin) return { src: new URL('/player/index.html', playerOrigin).href, external: true };
+  } catch { /* invalid URL: fall through */ }
+  return { src: '/player/index.html', external: false };
+}

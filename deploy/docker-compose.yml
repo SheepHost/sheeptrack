@@ -27,6 +27,7 @@ services:
       PUBLIC_URL: https://tracking.sheephost.fr
       # Proxys de confiance pour X-Forwarded-For : sous-réseau du réseau Traefik (à resserrer si connu).
       TRUST_PROXY: ${TRUST_PROXY:?IP of the Traefik container only, see docs/install.md}
+      PLAYER_ORIGIN: ${PLAYER_ORIGIN:-}
       TENANCY_MODE: ${TENANCY_MODE:-single}
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
       SMTP_URL: ${SMTP_URL:-}

@@ -37,6 +37,7 @@ openssl rand -hex 32   # ENCRYPTION_KEY (ne jamais la changer ensuite : elle chi
 | `S3_BUCKET`, `S3_REGION` | non | défauts `sheeptrack`, `us-east-1` |
 | `JWT_SECRET`, `ENCRYPTION_KEY` | oui | sessions et chiffrement des secrets |
 | `TRUST_PROXY` | **oui** | IP du seul conteneur Traefik (`docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}" dokploy-traefik`). Jamais un sous-réseau entier : tout conteneur du réseau pourrait usurper l'IP client via `X-Forwarded-For`. |
+| `PLAYER_ORIGIN` | non | URL absolue d'un **second domaine** servant la même app (ex. `https://player.tracking.sheephost.fr`). Sans elle le replay reste blanc (voir ci-dessous). |
 | `TENANCY_MODE` | non | `single` (défaut) ou `multi` |
 | `SIGNUP_ENABLED` | non | inscription libre, `multi` seulement |
 | `SMTP_URL`, `SMTP_FROM` | non | e-mails d'invitation (vides = liens écrits dans les logs) |
@@ -45,6 +46,16 @@ openssl rand -hex 32   # ENCRYPTION_KEY (ne jamais la changer ensuite : elle chi
 
 3. Vérifier que le réseau `dokploy-network` existe (créé par Dokploy).
 4. Associer le domaine `tracking.sheephost.fr` : les labels Traefik du compose gèrent TLS (Let's Encrypt).
+
+### Replay (SEC-07) : domaine du player
+
+Le player rejoue le DOM enregistré dans une iframe interne ; Chrome n'y donne accès que si le player n'est PAS en origine opaque. `allow-same-origin` + `allow-scripts` sur la même origine que le dashboard est interdit (le contenu enregistré lirait les cookies), donc :
+
+1. Créer un second domaine (ex. `player.tracking.sheephost.fr`) vers le même conteneur : ajouter `|| Host(`player.tracking.sheephost.fr`)` à la règle Traefik `sheeptrack.rule`.
+2. Poser `PLAYER_ORIGIN=https://player.tracking.sheephost.fr`. Le serveur refuse de démarrer si c'est la même origine que `PUBLIC_URL`.
+3. Ne jamais poser de cookie `Domain=` sur le domaine parent ; ne pas se connecter au dashboard via ce second domaine.
+
+Sans `PLAYER_ORIGIN` : iframe `sandbox="allow-scripts"` seule, sûre mais replay vide. En dev, utiliser `http://127.0.0.1:3000` quand le dashboard est ouvert sur `http://localhost:3000` (cookies distincts).
 
 ## 4. Premier démarrage
 

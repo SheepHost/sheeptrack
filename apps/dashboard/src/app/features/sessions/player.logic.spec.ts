@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parsePlayerMessage } from './player-protocol';
-import { buildConsole, buildNetwork, buildTimeline, jumpTarget, loadMeta, toMarkers } from './player.logic';
+import { buildConsole, playerEmbed, buildNetwork, buildTimeline, jumpTarget, loadMeta, toMarkers } from './player.logic';
 
 const ev = (name: string, ts: string, props: Record<string, unknown> = {}) => ({ id: name + ts, ts, name, distinctId: 'u', props });
 const origin = Date.parse('2026-10-25T10:00:00.000Z');
@@ -50,5 +50,14 @@ describe('replay data mapping', () => {
     expect(jumpTarget('2020-01-01T00:00:00Z', origin)).toBe(0);
     expect(jumpTarget('garbage', origin)).toBeNull();
     expect(jumpTarget(null, origin)).toBeNull();
+  });
+});
+
+describe('playerEmbed (SEC-07)', () => {
+  it('only allows allow-same-origin on another origin than the dashboard', () => {
+    expect(playerEmbed(null, 'https://t.example')).toEqual({ src: '/player/index.html', external: false });
+    expect(playerEmbed('https://t.example', 'https://t.example').external).toBe(false);
+    expect(playerEmbed('nope', 'https://t.example').external).toBe(false);
+    expect(playerEmbed('https://p.t.example', 'https://t.example')).toEqual({ src: 'https://p.t.example/player/index.html', external: true });
   });
 });

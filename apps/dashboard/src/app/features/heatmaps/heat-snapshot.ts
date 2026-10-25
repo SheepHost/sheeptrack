@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, inject, inp
 import { firstValueFrom } from 'rxjs';
 import { AnalyticsApi } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
+import { PlayerFrame } from '../sessions/player-frame';
 import { snapshotMeta } from './heatmaps.logic';
 
 /**
@@ -11,7 +12,10 @@ import { snapshotMeta } from './heatmaps.logic';
 @Component({
   selector: 'st-heat-snapshot',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `<iframe #frame src="/player/index.html" sandbox="allow-scripts" [title]="t('heatmaps.snapshotTitle')"></iframe>`,
+  template: `@if (embed(); as e) {
+    @if (e.external) { <iframe #frame [src]="e.url" sandbox="allow-scripts allow-same-origin" [title]="t('heatmaps.snapshotTitle')"></iframe> }
+    @else { <iframe #frame src="/player/index.html" sandbox="allow-scripts" [title]="t('heatmaps.snapshotTitle')"></iframe> }
+  }`,
   styles: `:host { position: absolute; inset: 0; } iframe { width: 100%; height: 100%; border: 0; background: var(--surface); }`,
 })
 export class HeatSnapshot {
@@ -22,18 +26,19 @@ export class HeatSnapshot {
   readonly failed = signal(false);
   protected readonly t = inject(I18n).t;
   private readonly api = inject(AnalyticsApi);
-  private readonly frame = viewChild.required<ElementRef<HTMLIFrameElement>>('frame');
+  protected readonly embed = inject(PlayerFrame).embed;
+  private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
 
   constructor() {
     const onMsg = (e: MessageEvent) => {
-      if (e.source !== this.frame().nativeElement.contentWindow || (e.data as { type?: string })?.type !== 'ready') return;
+      if (e.source !== this.frame()?.nativeElement.contentWindow || (e.data as { type?: string })?.type !== 'ready') return;
       void this.feed().catch(() => this.failed.set(true));
     };
     addEventListener('message', onMsg);
     inject(DestroyRef).onDestroy(() => removeEventListener('message', onMsg));
   }
 
-  private post(m: object) { this.frame().nativeElement.contentWindow?.postMessage(m, '*'); }
+  private post(m: object) { this.frame()?.nativeElement.contentWindow?.postMessage(m, '*'); }
 
   private async feed(): Promise<void> {
     const p = this.project(), s = this.sessionId(), seq = this.seq();

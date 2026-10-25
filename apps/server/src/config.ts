@@ -43,7 +43,17 @@ export const config = {
   },
   dashboardDir: e.DASHBOARD_DIR || undefined,
   playerDir: e.PLAYER_DIR || undefined,
+  playerOrigin: undefined as string | undefined, // set below
   sdkDir: e.SDK_DIR || undefined,
 };
+
+/** Optional absolute URL of a second host serving /player (SEC-07): the dashboard then embeds the player with allow-same-origin, which is only safe on another origin. */
+function playerOrigin(): string | undefined {
+  if (!e.PLAYER_ORIGIN) return undefined;
+  const o = new URL(e.PLAYER_ORIGIN).origin;
+  if (o === new URL(config.publicUrl).origin) throw new Error('PLAYER_ORIGIN must differ from PUBLIC_URL (same origin + allow-same-origin would expose the dashboard cookies)');
+  return o;
+}
+config.playerOrigin = playerOrigin();
 
 export const secureCookies = config.publicUrl.startsWith('https://');
