@@ -1,0 +1,67 @@
+# Stack locale complète, une seule commande : docker compose up --build
+# app (API + dashboard + player + SDK) + PostgreSQL 17 + RustFS (S3). Dashboard : http://localhost:3000
+# Pour la production (Dokploy, S3 externe, Traefik) : deploy/docker-compose.yml.
+# Valeurs de développement uniquement : changer les secrets avant d'exposer cette stack.
+name: sheeptrack-local
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: sheeptrack
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d sheeptrack"]
+      interval: 2s
+      retries: 30
+
+  s3:
+    image: rustfs/rustfs:latest
+    environment:
+      RUSTFS_ACCESS_KEY: sheeptrack
+      RUSTFS_SECRET_KEY: sheeptrack-secret
+    volumes: [s3:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:9000/health || curl -fs http://localhost:9000/health"]
+      interval: 2s
+      retries: 30
+
+  app: &app
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    image: sheeptrack:local
+    depends_on:
+      db: { condition: service_healthy }
+      s3: { condition: service_healthy }
+      bucket: { condition: service_completed_successfully }
+    ports: ["${PORT:-3000}:3000"]
+    environment: &env
+      DATABASE_URL: postgresql://sheeptrack_app:sheeptrack-app@db:5432/sheeptrack
+      DATABASE_MIGRATE_URL: postgresql://postgres:postgres@db:5432/sheeptrack
+      S3_ENDPOINT: http://s3:9000
+      S3_REGION: us-east-1
+      S3_BUCKET: sheeptrack
+      S3_ACCESS_KEY: sheeptrack
+      S3_SECRET_KEY: sheeptrack-secret
+      JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-change-me-32-chars}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-local-dev-encryption-key-change-me-32}
+      PUBLIC_URL: http://localhost:${PORT:-3000}
+      TENANCY_MODE: ${TENANCY_MODE:-single}
+      SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
+      REQUIRE_EMAIL_VERIFICATION: "false"
+
+  # Crée le bucket S3 puis s'arrête (en production le bucket est fourni par l'opérateur).
+  bucket:
+    <<: *app
+    ports: []
+    depends_on:
+      s3: { condition: service_healthy }
+    entrypoint: ["node", "scripts/s3-init.mjs"]
+    restart: "no"
+
+volumes:
+  db:
+  s3:
