@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
 import { Prisma, type FeatureFlag } from '../generated/prisma/client.js';
@@ -8,7 +8,7 @@ import { PrismaService, type Tx } from '../core/prisma.service.js';
 import type { Principal, TenantStore } from '../core/tenant-context.js';
 import { IngestService } from '../ingest/ingest.service.js';
 import { cohortIds, isServerOnly, resolveCohorts } from '../ingest/ingest.lib.js';
-import { COHORT_LOOKUP, type CohortLookup } from './cohort-lookup.js';
+import { CohortsService } from '../cohorts/cohorts.service.js';
 import type { CreateFlagDto, EvaluateFlagDto, ListFlagsQuery, UpdateFlagDto } from './dto.js';
 import { effectiveActive, validateRules } from './flags.lib.js';
 
@@ -53,7 +53,7 @@ export class FlagsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly ingest: IngestService,
-    @Inject(COHORT_LOOKUP) private readonly cohorts: CohortLookup,
+    private readonly cohorts: CohortsService,
   ) {}
 
   /** FR-FLG-09: production flags are changed by owners and administrators only. */
@@ -190,7 +190,7 @@ export class FlagsService {
       ...(row.payloads ? { payloads: row.payloads as FlagDefinition['payloads'] } : {}),
     };
     const memberOf = new Set<string>();
-    for (const id of cohortIds([def])) if (await this.cohorts.isMember(id, dto.distinctId).catch(() => false)) memberOf.add(id);
+    for (const id of cohortIds([def])) if (await this.cohorts.isMember(projectId, id, dto.distinctId).catch(() => false)) memberOf.add(id);
     const r = resolveCohorts(def, memberOf);
     return evaluateFlag(r.flag, dto.distinctId, { ...dto.properties, ...r.props });
   }

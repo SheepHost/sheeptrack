@@ -1,0 +1,52 @@
+import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../core/prisma.service.js';
+import { EventStore } from './event-store.js';
+import * as acq from './sql/acquisition.js';
+import * as cohort from './sql/cohort.js';
+import type { Run, Scope } from './sql/common.js';
+import * as corr from './sql/correlation.js';
+import * as ev from './sql/events.js';
+import * as fun from './sql/funnel.js';
+import * as life from './sql/lifecycle.js';
+import * as paths from './sql/paths.js';
+import * as ret from './sql/retention.js';
+import * as trends from './sql/trends.js';
+
+/** PostgreSQL implementation: raw parameterized SQL on the partitioned events table, under the tenant's RLS context. */
+@Injectable()
+export class PgEventStore extends EventStore {
+  constructor(private readonly prisma: PrismaService) { super(); }
+
+  /** One transaction per query: RLS context + a statement timeout so a heavy query cannot pile up. */
+  private run<T>(s: Scope, fn: (run: Run) => Promise<T>): Promise<T> {
+    return this.prisma.withOrg(s.orgId, async (tx) => {
+      // JIT costs more than it saves on these short scans; a larger work_mem keeps hash aggregates in memory.
+      // Month-sized scans parallelize well: allow up to 4 workers (needs max_parallel_workers >= 4, see docs).
+      await tx.$executeRaw`SELECT set_config('statement_timeout', '30000', true), set_config('jit', 'off', true), set_config('work_mem', '64MB', true),
+        set_config('max_parallel_workers_per_gather', '4', true), set_config('parallel_setup_cost', '10', true), set_config('parallel_tuple_cost', '0.005', true),
+        set_config('min_parallel_table_scan_size', '1MB', true), set_config('min_parallel_index_scan_size', '256kB', true)`;
+      return fn((q) => tx.$queryRaw(q));
+    }, { timeout: 35_000 });
+  }
+
+  list: EventStore['list'] = (s, q) => this.run(s, (r) => ev.listEvents(r, s, q));
+  names: EventStore['names'] = (s, f, search, limit) => this.run(s, (r) => ev.eventNames(r, s, f, search, limit));
+  propertyKeys: EventStore['propertyKeys'] = (s, f, name) => this.run(s, (r) => ev.propertyKeys(r, s, f, name));
+  propertyValues: EventStore['propertyValues'] = (s, f, key, name, limit) => this.run(s, (r) => ev.propertyValues(r, s, f, key, name, limit));
+  live: EventStore['live'] = (s, after, limit, env) => this.run(s, (r) => ev.liveEvents(r, s, after, limit, env));
+  trends: EventStore['trends'] = (s, q) => trends.trends((fn) => this.run(s, fn), s, q);
+  funnel: EventStore['funnel'] = (s, q) => fun.funnel((fn) => this.run(s, fn), s, q);
+  funnelDropped: EventStore['funnelDropped'] = (s, q, step, limit, offset) => this.run(s, (r) => fun.funnelDropped(r, s, q, step, limit, offset));
+  retention: EventStore['retention'] = (s, q) => this.run(s, (r) => ret.retention(r, s, q));
+  paths: EventStore['paths'] = (s, q) => this.run(s, (r) => paths.paths(r, s, q));
+  lifecycle: EventStore['lifecycle'] = (s, q) => this.run(s, (r) => life.lifecycle(r, s, q));
+  stickiness: EventStore['stickiness'] = (s, q) => this.run(s, (r) => life.stickiness(r, s, q));
+  correlation: EventStore['correlation'] = (s, q) => this.run(s, (r) => corr.correlation(r, s, q));
+  attribution: EventStore['attribution'] = (s, q) => this.run(s, (r) => acq.attribution(r, s, q));
+  web: EventStore['web'] = (s, q) => this.run(s, (r) => acq.web(r, s, q));
+  cohortUids: EventStore['cohortUids'] = (s, d) => this.run(s, (r) => cohort.cohortUids(r, s, d));
+  exposureOutcomes: EventStore['exposureOutcomes'] = (s, q) => this.run(s, (r) => cohort.exposureOutcomes(r, s, q));
+  frustration: EventStore['frustration'] = (s, f, limit) => this.run(s, (r) => ev.frustration(r, s, f, limit));
+  heatmapDay: EventStore['heatmapDay'] = (s, day) => this.run(s, (r) => ev.heatmapDay(r, s, day));
+  pageSessions: EventStore['pageSessions'] = (s, glob, limit) => this.run(s, (r) => ev.pageSessions(r, s, glob, limit));
+}

@@ -298,6 +298,7 @@ model Event {
   @@id([projectId, ts, id])
   @@index([projectId, name, ts])
   @@index([projectId, distinctId, ts])
+  @@index([projectId, receivedAt])
   @@map("events")
 }
 

@@ -1,0 +1,75 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { PrismaService } from '../core/prisma.service.js';
+import { TenantContext } from '../core/tenant-context.js';
+import * as D from './dto.js';
+import { EventStore } from './event-store.js';
+import type { Filters, PropFilter, Scope } from './sql/common.js';
+
+/** Analysis types a dashboard widget can reference, with the DTO validating their parameters. */
+export const QUERY_TYPES = {
+  trends: D.TrendsQueryDto, funnel: D.FunnelQueryDto, retention: D.RetentionQueryDto, paths: D.PathsQueryDto,
+  lifecycle: D.LifecycleQueryDto, stickiness: D.StickinessQueryDto, correlation: D.CorrelationQueryDto,
+  attribution: D.AttributionQueryDto, web: D.WebQueryDto,
+} as const;
+export type QueryType = keyof typeof QUERY_TYPES;
+
+/** Turns the request filters into absolute bounds. */
+export function resolveFilters(d: D.FiltersDto | undefined, now = new Date()): Filters {
+  const to = d?.dateTo ? new Date(d.dateTo) : now;
+  const from = d?.dateFrom ? new Date(d.dateFrom) : new Date(to.getTime() - (d?.lastDays ?? 30) * 86400_000);
+  if (!(from < to)) throw new BadRequestException('dateFrom must be before dateTo');
+  if (to.getTime() - from.getTime() > 400 * 86400_000) throw new BadRequestException('Period is limited to 400 days');
+  return { from, to, environment: d?.environment, appVersion: d?.appVersion, properties: d?.properties as PropFilter[] | undefined, cohortIds: d?.cohortIds, excludeCohortIds: d?.excludeCohortIds };
+}
+
+@Injectable()
+export class AnalyticsService {
+  private readonly tz = new Map<string, string>();
+  constructor(readonly store: EventStore, private readonly prisma: PrismaService) {}
+
+  /** Tenant of the current request + the project timezone (cached, rarely changes). */
+  async scope(projectId: string, orgId = TenantContext.orgId()): Promise<Scope> {
+    let tz = this.tz.get(projectId);
+    if (!tz) {
+      const p = await this.prisma.project.findUnique({ where: { id: projectId }, select: { timezone: true, organizationId: true } });
+      if (!p || p.organizationId !== orgId) throw new NotFoundException();
+      tz = p.timezone;
+      this.tz.set(projectId, tz);
+      setTimeout(() => this.tz.delete(projectId), 60_000).unref();
+    }
+    return { orgId, projectId, tz };
+  }
+
+  /** Runs one analysis by type (dashboard widgets and the typed endpoints share it). */
+  async run(projectId: string, type: QueryType, q: any, orgId?: string): Promise<unknown> {
+    const s = await this.scope(projectId, orgId);
+    const f = resolveFilters(q.filters);
+    try {
+      switch (type) {
+        case 'trends': return await this.store.trends(s, { ...q, filters: f });
+        case 'funnel': return await this.store.funnel(s, { ...q, filters: f });
+        case 'retention': return await this.store.retention(s, { ...q, filters: f, periods: q.periods ?? 8 });
+        case 'paths': return await this.store.paths(s, { ...q, filters: f });
+        case 'lifecycle': return await this.store.lifecycle(s, { ...q, filters: f });
+        case 'stickiness': return await this.store.stickiness(s, { ...q, filters: f });
+        case 'correlation': return await this.store.correlation(s, { ...q, filters: f });
+        case 'attribution': return await this.store.attribution(s, { ...q, filters: f });
+        case 'web': return await this.store.web(s, { ...q, filters: f });
+      }
+    } catch (e) {
+      // Spec errors (formula, steps) are the caller's mistake, not a 500.
+      if (e instanceof Error && /^(Invalid formula|Unknown series|Series |A funnel|First and last|step must|Users cannot)/.test(e.message)) throw new BadRequestException(e.message);
+      throw e;
+    }
+  }
+
+  /** Validates saved widget parameters against the DTO of their type. */
+  static async validateParams(type: string, params: unknown): Promise<string[]> {
+    const cls = QUERY_TYPES[type as QueryType];
+    if (!cls) return [`Unknown query type "${type}"`];
+    const errors = await validate(plainToInstance(cls, params ?? {}) as object, { whitelist: true, forbidNonWhitelisted: true });
+    return errors.map((e) => `${e.property}: ${Object.values(e.constraints ?? { nested: 'invalid' }).join(', ')}`);
+  }
+}

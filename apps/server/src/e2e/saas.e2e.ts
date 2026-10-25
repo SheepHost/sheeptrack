@@ -3,7 +3,14 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import dns from 'node:dns/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { Client, start, type Harness } from './harness.js';
+
+// The SSO issuer check resolves the host (SSRF guard): answer id.example.com with a public IP, keep the rest real.
+const realLookup = dns.lookup;
+(dns as { lookup: unknown }).lookup = (h: string, o: object) => (h === 'id.example.com' ? Promise.resolve([{ address: '93.184.216.34', family: 4 }]) : (realLookup as (...a: unknown[]) => unknown)(h, o));
+syncBuiltinESMExports();
 
 const OPERATOR_EMAIL = `operator-${randomUUID()}@e2e.test`;
 process.env.REQUIRE_EMAIL_VERIFICATION = 'true';
