@@ -39,6 +39,16 @@ Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infr
 - `daily.flag_evaluations` vaut toujours 0 (compteur mensuel seulement) ; `daily` est recalculé à chaque requête.
 - Option : proxy d'assets pour le player (img-src/font-src externes).
 
+### Outillage de test et de développement (par ordre d'utilité)
+- Tests navigateur Playwright dans le dépôt : inscription (avec et sans vérification d'e-mail), connexion avec TOTP, déconnexion puis reconnexion, invitation (nouveau compte et compte existant), rendu de l'Aperçu (KPI), aide. Captures de référence en clair et en sombre pour détecter les régressions visuelles. Les bugs d'inscription et de KPI négatifs n'ont été trouvés qu'à la main.
+- Mesures dans un vrai Chrome (extension Claude in Chrome connectée) : le panneau intégré ralentit `requestAnimationFrame`, les animations y semblent figées et le délai d'affichage de 2 à 5 s est invérifiable.
+- Mailpit (récupérateur d'e-mails) dans `deploy/docker-compose.dev.yml` avec `SMTP_URL` de dev : aujourd'hui aucun e-mail ne part et le lien de vérification se lit dans les logs du serveur. Permet de tester inscription, invitation et renvoi comme un utilisateur.
+- Fournisseur OIDC de test (Keycloak ou équivalent) dans le compose de dev, pour vérifier liaison OIDC, TOTP après OIDC et SSO d'organisation autrement que par des mocks.
+- Script de seed versionné et unique : un projet de démo avec événements, sessions, erreurs, flags, expériences et replays, plus des comptes de test connus (aujourd'hui chaque agent recrée les siens ; voir `apps/server/scripts/seed-volume.mjs` pour le volume de référence).
+- Accessibilité automatisée (axe) dans les tests Playwright : le dashboard vise le WCAG sans contrôle continu.
+- CI et revue : autoriser le connecteur GitHub, configurer le remote et la CI (build, tests, e2e, taille du SDK, licences) ; renseigner la clé de projet SonarQube (`.sonarlint/connectedMode.json` ou `sonar-project.properties`) pour l'analyse de qualité et de sécurité.
+- Agents : règle de permission pour `git worktree remove` / `git branch -d` (refusé par le classifieur pendant le nettoyage) ; fusions de branches de worktrees à automatiser ; les worktrees d'agents peuvent disparaître lors d'une coupure d'usage (les agents ont dû recréer leurs branches) et `pnpm --filter` refuse de tourner dans un worktree dont `node_modules` est un lien symbolique.
+
 ### Serveur et exploitation
 - SDK Android : `release = 1.0(1)` est refusé par le téléversement de sourcemaps (`safeRelease`) ; la désobfuscation Android ne peut pas marcher telle quelle (le curl du README Android échouerait aussi).
 - SDK web : sans option `environment`, il envoie toujours `prod` ; l'« Environnement par défaut » du projet ne pilote rien.
