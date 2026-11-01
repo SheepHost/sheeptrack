@@ -1,4 +1,4 @@
-import { FROM_EVENTS, UID, num, sql, whereSql, type Filters, type Run, type Scope } from './common.js';
+import { FROM_EVENTS, MASK_BITS, UID, empty, join, num, preferHash, raw, sql, whereSql, type Filters, type Run, type Scope, type Sql } from './common.js';
 
 const bucketDate = (unit: 'day' | 'week', tz: string) =>
   unit === 'week' ? sql`date_trunc('week', e.ts AT TIME ZONE ${tz}::text)::date` : sql`(e.ts AT TIME ZONE ${tz}::text)::date`;
@@ -6,6 +6,22 @@ const edge = (unit: 'day' | 'week', tz: string, ts: Date, minusMs = 0) => {
   const t = sql`(${ts.toISOString()}::timestamptz - ${minusMs}::int * interval '1 millisecond') AT TIME ZONE ${tz}::text`;
   return unit === 'week' ? sql`date_trunc('week', ${t})::date` : sql`(${t})::date`;
 };
+const dayNumber = (d: string) => Date.parse(`${d}T00:00:00Z`) / 86400_000;
+
+/**
+ * Per unified user, one bit mask of the buckets (days / weeks) it was active in, computed per raw id first (a plain column, so the workers
+ * aggregate in parallel) and combined per unified id after. `extra` aggregates are combined with the given function. See MASK_BITS.
+ */
+function userMasks(s: Scope, f: Filters, where: Sql[], idx: Sql, maskFilter: Sql, extra: { name: string; inner: Sql; outer: string }[] = []): Sql {
+  const w = whereSql(s, f, where);
+  const ex = extra.map((x) => sql`, ${x.inner} AS ${raw(x.name)}`);
+  if (f.cohortIds?.length || f.excludeCohortIds?.length) {
+    return sql`SELECT ${UID} AS uid, bit_or(1::bigint << ${idx}) FILTER (WHERE ${maskFilter}) AS m ${ex.length ? join(ex, ' ') : empty} FROM ${FROM_EVENTS} WHERE ${w} GROUP BY 1`;
+  }
+  return sql`SELECT COALESCE(il.distinct_id, g.did) AS uid, bit_or(g.m) AS m ${extra.length ? join(extra.map((x) => sql`, ${raw(x.outer)}(g.${raw(x.name)}) AS ${raw(x.name)}`), ' ') : empty}
+    FROM (SELECT e.distinct_id AS did, bit_or(1::bigint << ${idx}) FILTER (WHERE ${maskFilter}) AS m ${ex.length ? join(ex, ' ') : empty} FROM events e WHERE ${w} GROUP BY 1) g
+    LEFT JOIN identity_links il ON il.project_id = ${s.projectId}::uuid AND il.anonymous_id = g.did GROUP BY 1`;
+}
 
 export interface LifecycleSpec { filters: Filters; interval: 'day' | 'week'; /** Activity = this event (default: any event). */ event?: string }
 export interface LifecycleResult {
@@ -26,29 +42,69 @@ export async function lifecycle(run: Run, s: Scope, q: LifecycleSpec): Promise<L
   const step = q.interval === 'week' ? 7 : 1;
   const f = q.filters;
   const name = q.event ? [sql`e.name = ${q.event}::text`] : [];
-  const rows = await run<{ d: string; status: string; n: number }>(sql`
-    WITH act AS (
-      SELECT ${UID} AS uid, ${bucketDate(q.interval, s.tz)} AS d
-      FROM ${FROM_EVENTS}
-      WHERE ${whereSql(s, { ...f, from: new Date(f.from.getTime() - step * 86400_000) }, name)}
-      GROUP BY 1, 2
-    ), bounds AS (SELECT ${edge(q.interval, s.tz, f.from)} AS lo, ${edge(q.interval, s.tz, f.to, 1)} AS hi),
-    first AS (
-      SELECT ${UID} AS uid, min(${bucketDate(q.interval, s.tz)}) AS fd
-      FROM ${FROM_EVENTS}
-      WHERE ${whereSql(s, { ...f, from: new Date(0) }, name)} AND ${UID} IN (SELECT uid FROM act)
-      GROUP BY 1
-    ), cur AS (SELECT a.uid, a.d, fi.fd FROM act a JOIN first fi ON fi.uid = a.uid, bounds b WHERE a.d >= b.lo)
-    SELECT d::text, 'new' AS status, count(*)::int AS n FROM cur WHERE fd = d GROUP BY d
-    UNION ALL SELECT c.d::text, 'returning', count(*)::int FROM cur c WHERE c.fd < c.d AND EXISTS (SELECT 1 FROM act p WHERE p.uid = c.uid AND p.d = c.d - ${step}::int) GROUP BY c.d
-    UNION ALL SELECT c.d::text, 'resurrecting', count(*)::int FROM cur c WHERE c.fd < c.d AND NOT EXISTS (SELECT 1 FROM act p WHERE p.uid = c.uid AND p.d = c.d - ${step}::int) GROUP BY c.d
-    UNION ALL SELECT (a.d + ${step}::int)::text, 'dormant', count(*)::int FROM act a, bounds b
-      WHERE a.d + ${step}::int BETWEEN b.lo AND b.hi AND NOT EXISTS (SELECT 1 FROM act n WHERE n.uid = a.uid AND n.d = a.d + ${step}::int) GROUP BY a.d`);
+  const cutoff = new Date(f.from.getTime() - step * 86400_000);
+  await preferHash(run);
   const labels = await run<{ d: string }>(sql`
     SELECT g::date::text AS d FROM generate_series(${edge(q.interval, s.tz, f.from)}, ${edge(q.interval, s.tz, f.to, 1)}, ${step}::int * interval '1 day') g`);
   const buckets = labels.map((l) => l.d);
+  const [{ d0 }] = await run<{ d0: string }>(sql`SELECT ${edge(q.interval, s.tz, cutoff)}::text AS d0`);
+  // Bucket 0 is the one holding the start of the lookback window; the period's buckets follow.
+  const bit = (d: string) => (dayNumber(d) - dayNumber(d0)) / step;
+  const last = buckets.length ? bit(buckets[buckets.length - 1]) : -1;
+
+  const rows: { d: string; status: string; n: number }[] = [];
+  if (last >= 0 && last < MASK_BITS) {
+    // Each user is reduced to the mask of its active buckets since the lookback start and the date of its very first event: every status
+    // of every bucket is then a test on two bits (this bucket, the one before), counted in one pass over the users.
+    const idx = sql`((${bucketDate(q.interval, s.tz)} - ${d0}::date) / ${step}::int)`;
+    const tests = buckets.map((d, j) => {
+      const b = 1n << BigInt(bit(d)), p = bit(d) > 0 ? 1n << BigInt(bit(d) - 1) : 0n;
+      const here = sql`(m & ${b}::bigint <> 0)`, before = sql`(m & ${p}::bigint <> 0)`;
+      return sql`(count(*) FILTER (WHERE ${here} AND fd = ${d}::date))::int AS ${raw(`n${j}`)},
+        (count(*) FILTER (WHERE ${here} AND ${before}))::int AS ${raw(`r${j}`)},
+        (count(*) FILTER (WHERE ${here} AND NOT ${before} AND fd < ${d}::date))::int AS ${raw(`s${j}`)},
+        (count(*) FILTER (WHERE ${before} AND NOT ${here}))::int AS ${raw(`z${j}`)}`;
+    });
+    const firstDay = q.interval === 'week' ? sql`date_trunc('week', t0 AT TIME ZONE ${s.tz}::text)::date` : sql`(t0 AT TIME ZONE ${s.tz}::text)::date`;
+    const [r] = await run<Record<string, number>>(sql`
+      SELECT ${join(tests, ', ')} FROM (
+        SELECT m, ${firstDay} AS fd FROM (${userMasks(s, { ...f, from: new Date(0) }, name, idx, sql`e.ts >= ${cutoff.toISOString()}::timestamptz`,
+          [{ name: 't0', inner: sql`min(e.ts)`, outer: 'min' }])}) u WHERE m IS NOT NULL AND m <> 0) x`);
+    buckets.forEach((d, j) => {
+      for (const [status, key] of [['new', 'n'], ['returning', 'r'], ['resurrecting', 's'], ['dormant', 'z']] as const) rows.push({ d, status, n: num(r[`${key}${j}`]) });
+    });
+  } else {
+    rows.push(...await lifecycleByWindows(run, s, q, name, cutoff, step));
+  }
   const pick = (status: string) => buckets.map((b) => num(rows.find((r) => r.status === status && r.d === b)?.n));
   return { interval: q.interval, buckets, new: pick('new'), returning: pick('returning'), resurrecting: pick('resurrecting'), dormant: pick('dormant') };
+}
+
+/** Periods too long for a bit mask: every (user, active bucket) pair, with lag / lead windows. */
+async function lifecycleByWindows(run: Run, s: Scope, q: LifecycleSpec, name: Sql[], cutoff: Date, step: number): Promise<{ d: string; status: string; n: number }[]> {
+  const f = q.filters;
+  // One pass over the history gives every (user, active day) with the time of its latest event; the users active in the lookback window
+  // and each one's first day ever both come from it, instead of scanning the events a second time.
+  return run<{ d: string; status: string; n: number }>(sql`
+    WITH ud AS MATERIALIZED (
+      SELECT uid, d, max(ts) AS last_ts FROM (
+        SELECT ${UID} AS uid, ${bucketDate(q.interval, s.tz)} AS d, e.ts
+        FROM ${FROM_EVENTS}
+        WHERE ${whereSql(s, { ...f, from: new Date(0) }, name)}) x
+      GROUP BY uid, d
+    ), bounds AS (SELECT ${edge(q.interval, s.tz, f.from)} AS lo, ${edge(q.interval, s.tz, f.to, 1)} AS hi),
+    -- first day ever of the users active in the lookback window
+    first AS (SELECT uid, min(d) AS fd FROM ud GROUP BY uid HAVING max(last_ts) >= ${cutoff.toISOString()}::timestamptz),
+    -- previous / next active day of the same user: returning = active the bucket before, resurrecting = not; dormant = active, but not the bucket after.
+    -- "C" collation: the user id is only grouped, and binary comparison sorts a million ids several times faster.
+    w AS MATERIALIZED (
+      SELECT a.uid, a.d, fi.fd, lag(a.d) OVER u AS pd, lead(a.d) OVER u AS nd
+      FROM (SELECT uid, d FROM ud WHERE last_ts >= ${cutoff.toISOString()}::timestamptz) a JOIN first fi ON fi.uid = a.uid
+      WINDOW u AS (PARTITION BY a.uid COLLATE "C" ORDER BY a.d))
+    SELECT w.d::text, CASE WHEN w.fd = w.d THEN 'new' WHEN w.pd = w.d - ${step}::int THEN 'returning' ELSE 'resurrecting' END AS status, count(*)::int AS n
+    FROM w, bounds b WHERE w.d >= b.lo GROUP BY 1, 2
+    UNION ALL SELECT (w.d + ${step}::int)::text, 'dormant', count(*)::int FROM w, bounds b
+      WHERE w.d + ${step}::int BETWEEN b.lo AND b.hi AND (w.nd IS NULL OR w.nd <> w.d + ${step}::int) GROUP BY w.d`);
 }
 
 export interface StickinessSpec { filters: Filters; interval: 'day' | 'week'; event?: string }
@@ -65,15 +121,22 @@ export interface StickinessResult {
 export async function stickiness(run: Run, s: Scope, q: StickinessSpec): Promise<StickinessResult> {
   const f = q.filters;
   const step = q.interval === 'week' ? 7 : 1;
-  const [{ len }] = await run<{ len: number }>(sql`
-    SELECT count(*)::int AS len FROM generate_series(${edge(q.interval, s.tz, f.from)}, ${edge(q.interval, s.tz, f.to, 1)}, ${step}::int * interval '1 day')`);
-  const rows = await run<{ active: number; users: number }>(sql`
-    SELECT active, count(*)::int AS users FROM (
-      SELECT uid, count(*)::int AS active FROM (
-        SELECT ${UID} AS uid, ${bucketDate(q.interval, s.tz)} AS d
-        FROM ${FROM_EVENTS}
-        WHERE ${whereSql(s, f, q.event ? [sql`e.name = ${q.event}::text`] : [])}
-        GROUP BY 1, 2) days GROUP BY uid) x GROUP BY active`);
+  const name = q.event ? [sql`e.name = ${q.event}::text`] : [];
+  await preferHash(run);
+  const [{ len, lo }] = await run<{ len: number; lo: string }>(sql`
+    SELECT count(*)::int AS len, min(g)::date::text AS lo FROM generate_series(${edge(q.interval, s.tz, f.from)}, ${edge(q.interval, s.tz, f.to, 1)}, ${step}::int * interval '1 day') g`);
+  // Few buckets: a user's active buckets are one mask, and the number of active buckets is its bit count.
+  const rows = len > 0 && len <= MASK_BITS
+    ? await run<{ active: number; users: number }>(sql`
+        SELECT active, count(*)::int AS users FROM (
+          SELECT bit_count(m::bit(64)) AS active FROM (${userMasks(s, f, name, sql`((${bucketDate(q.interval, s.tz)} - ${lo}::date) / ${step}::int)`, sql`true`)}) u) x GROUP BY active`)
+    : await run<{ active: number; users: number }>(sql`
+        SELECT active, count(*)::int AS users FROM (
+          SELECT uid, count(*)::int AS active FROM (
+            SELECT ${UID} AS uid, ${bucketDate(q.interval, s.tz)} AS d
+            FROM ${FROM_EVENTS}
+            WHERE ${whereSql(s, f, name)}
+            GROUP BY 1, 2) days GROUP BY uid) x GROUP BY active`);
   const totalUsers = rows.reduce((a, r) => a + num(r.users), 0);
   const buckets = Array.from({ length: len }, (_, i) => {
     const users = num(rows.find((r) => num(r.active) === i + 1)?.users);

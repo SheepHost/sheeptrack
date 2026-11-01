@@ -11,6 +11,7 @@ import * as life from './sql/lifecycle.js';
 import * as paths from './sql/paths.js';
 import * as ret from './sql/retention.js';
 import * as trends from './sql/trends.js';
+import * as web from './sql/web.js';
 
 /** PostgreSQL implementation: raw parameterized SQL on the partitioned events table, under the tenant's RLS context. */
 @Injectable()
@@ -38,12 +39,12 @@ export class PgEventStore extends EventStore {
   funnel: EventStore['funnel'] = (s, q) => fun.funnel((fn) => this.run(s, fn), s, q);
   funnelDropped: EventStore['funnelDropped'] = (s, q, step, limit, offset) => this.run(s, (r) => fun.funnelDropped(r, s, q, step, limit, offset));
   retention: EventStore['retention'] = (s, q) => this.run(s, (r) => ret.retention(r, s, q));
-  paths: EventStore['paths'] = (s, q) => this.run(s, (r) => paths.paths(r, s, q));
+  paths: EventStore['paths'] = (s, q) => paths.paths((fn) => this.run(s, fn), s, q);
   lifecycle: EventStore['lifecycle'] = (s, q) => this.run(s, (r) => life.lifecycle(r, s, q));
   stickiness: EventStore['stickiness'] = (s, q) => this.run(s, (r) => life.stickiness(r, s, q));
   correlation: EventStore['correlation'] = (s, q) => this.run(s, (r) => corr.correlation(r, s, q));
   attribution: EventStore['attribution'] = (s, q) => this.run(s, (r) => acq.attribution(r, s, q));
-  web: EventStore['web'] = (s, q) => this.run(s, (r) => acq.web(r, s, q));
+  web: EventStore['web'] = (s, q) => web.web((fn) => this.run(s, fn), s, q);
   cohortUids: EventStore['cohortUids'] = (s, d) => this.run(s, (r) => cohort.cohortUids(r, s, d));
   exposureOutcomes: EventStore['exposureOutcomes'] = (s, q) => this.run(s, (r) => cohort.exposureOutcomes(r, s, q));
   frustration: EventStore['frustration'] = (s, f, limit) => this.run(s, (r) => ev.frustration(r, s, f, limit));

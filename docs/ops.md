@@ -53,3 +53,31 @@ La restauration d'une seule organisation n'est pas outillée en v1 (les sauvegar
   (`POST .../export`, téléchargement `GET .../exports/:id`) : les exports sont supprimés avec l'organisation.
 - Accès support : le propriétaire accorde (`POST .../support-access`, 1 à 168 h), l'opérateur utilise `POST /api/v1/operator/support/impersonate`.
   `GET /api/v1/me` renvoie `support: { expiresAt }` pendant une session support (bannière à afficher par le tableau de bord).
+
+## Réglages PostgreSQL pour les analyses (NFR-05, détail dans docs/perf.md)
+
+Valeurs mesurées (machine 12 cœurs / 15 Go) ; adapter à la RAM : le gain vient surtout des workers parallèles et du cache.
+
+```
+shared_buffers = 25% de la RAM (2GB)        # cache des index couvrants et de pageview_facts
+effective_cache_size = 50-75% de la RAM (8GB)
+max_worker_processes = 24                   # défaut 8 : trop peu, une analyse lance jusqu'à 4 requêtes de 4 workers
+max_parallel_workers = 16                   # défaut 8
+random_page_cost = 1.1                      # SSD
+```
+
+L'application fixe déjà par transaction d'analyse `jit=off`, `work_mem=64MB`, `max_parallel_workers_per_gather=4` (les rôles non propriétaires ne peuvent pas
+modifier les réglages de serveur). Avec 2 à 4 cœurs, garder `max_parallel_workers` égal au nombre de cœurs : plus de workers ne va pas plus vite.
+
+- **Pool de connexions** : parcours et web analytics exécutent 4 requêtes en parallèle, les tendances une par série (×2 avec comparaison). Le pool Prisma (10 par défaut)
+  se partage avec les requêtes normales ; si des tableaux de bord affichent beaucoup de widgets à la fois, l'augmenter (`max` de l'adaptateur `pg`).
+- **VACUUM / visibility map** : les *index-only scans* n'évitent le tas que sur les pages marquées visibles. Les partitions de mois sont alimentées en insertion seule ;
+  pour qu'autovacuum les marque rapidement : `ALTER TABLE events_YYYYMM SET (autovacuum_vacuum_insert_scale_factor = 0.02)` (ou globalement dans `postgresql.conf`).
+  Après un chargement massif : `VACUUM (ANALYZE) events; VACUUM (ANALYZE) pageview_facts;`.
+- **Index couvrants sur une base volumineuse** : `CREATE INDEX` sur la table partitionnée bloque les écritures le temps de la construction. Avant de déployer la migration
+  `20261101000000_analytics_perf`, construire les index partition par partition sans verrou, avec les mêmes définitions et noms que la migration :
+  `CREATE INDEX CONCURRENTLY events_202610_cover ON events_202610 (project_id, name, ts) INCLUDE (organization_id, distinct_id, session_id, environment);`
+  puis `CREATE INDEX ... ON ONLY events (...)` et `ALTER INDEX ... ATTACH PARTITION` ; la migration retrouve alors des index équivalents. La migration remplit aussi
+  `pageview_facts` depuis les événements existants (une passe, verrou d'écriture sur `events` pendant la transaction).
+- **`pageview_facts`** : table dérivée, ~200 octets par page vue, supprimée avec les événements (effacement RGPD, rétention, purge d'organisation). Réparation :
+  `SELECT rebuild_pageview_facts('<project_id>');` en rôle propriétaire (`DATABASE_MIGRATE_URL`). Sans argument : tous les projets.

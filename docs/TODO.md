@@ -11,8 +11,8 @@ Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infr
 
 ## À faire
 - Phase D : revue Opus (code-review + apple-design), corrections.
-- Perf analytics (NFR-05) : voir docs/ops.md pour l'état des mesures.
-- Dashboard : exposer le filtre `errorClick` dans la liste des sessions ; compter les clics en erreur dans les heatmaps de frustration.
+- Perf analytics (NFR-05) : tout < 2 s au volume de référence sauf la web analytics (≈ 2 à 2,5 s, pistes : table de faits par session ou ClickHouse) ; voir docs/perf.md et docs/ops.md. Migrations `analytics_perf` et `replay_chunks_s3_key_idx` : index à créer avec `CONCURRENTLY` sur une grosse base.
+- Heatmaps de frustration : replier `$errorclick` dans `analytics/sql/events.ts` et supprimer la copie `heatmaps/frustration.ts`.
 - TOTP : la désactivation n'invalide pas les autres sessions (JWT sans état) ; pas de codes de secours.
 - `daily.flag_evaluations` vaut toujours 0 (compteur mensuel seulement) ; `daily` est recalculé à chaque requête.
 - Export RGPD par personne (`gdpr.service.ts`) encore en mémoire ; `retention.service` et `purge.service` chargent tous les projets.

@@ -1,4 +1,4 @@
-import { FROM_EVENTS, UID, and, join, num, previousPeriod, propFilterSql, raw, sql, whereSql, type Filters, type PropFilter, type Run, type Scope, type Sql } from './common.js';
+import { FROM_EVENTS, UID, and, join, num, preferHash, previousPeriod, propFilterSql, raw, sql, whereSql, type Filters, type PropFilter, type Run, type Scope, type Sql } from './common.js';
 
 export interface StepSpec { event: string; properties?: PropFilter[]; optional?: boolean }
 export interface FunnelSpec {
@@ -56,7 +56,12 @@ export function strictChain(q: FunnelSpec, withProps: boolean, exposure = false)
     ? sql`s1 AS (
     SELECT se.uid, min(se.ts) AS t1, min(se.ts) AS cur, true AS did, x.variant AS bd
     FROM se JOIN expo x ON x.uid = se.uid AND se.ts >= x.t0 WHERE se.step = 1 GROUP BY se.uid, x.variant)`
-    : sql`s1 AS (
+    : q.breakdown && !withProps
+      // Breakdown of the first step event: hash join on its timestamp instead of an ordered aggregate (which sorts every event).
+      ? sql`s1 AS (
+    SELECT t.uid, t.t1, t.t1 AS cur, true AS did, x.bd FROM (SELECT uid, min(ts) AS t1 FROM se WHERE step = 1 GROUP BY uid) t
+    JOIN (SELECT uid, ts, max(bd) AS bd FROM se WHERE step = 1 GROUP BY uid, ts) x ON x.uid = t.uid AND x.ts = t.t1)`
+      : sql`s1 AS (
     SELECT uid, min(ts) AS t1, min(ts) AS cur, true AS did, ${bdAgg(q)} AS bd${fp}
     FROM se WHERE step = 1 GROUP BY uid)`];
   q.steps.forEach((st, i) => {
@@ -85,7 +90,11 @@ function looseCalc(q: FunnelSpec): Sql {
                extract(epoch FROM ${req.length > 1 ? sql`GREATEST(${join(req, ', ')}) - LEAST(${join(req, ', ')})` : sql`interval '0'`}) AS ${raw(`t${k + 1}`)}`;
   });
   return sql`calc AS (SELECT uid, bd, ${join(q.steps.map((_, i) => sql`${raw(`f${i + 1}`)}`), ', ')}, ${join(rcols, ', ')}
-    FROM (SELECT uid, ${bdAgg(q)} AS bd, ${fcols} FROM se GROUP BY uid) u)`;
+    FROM (${q.breakdown
+      // The breakdown value is the one of the user's earliest event: found with a hash join on that timestamp instead of sorting every event.
+      ? sql`SELECT u.*, b.bd FROM (SELECT uid, min(ts) AS t0, ${fcols} FROM se GROUP BY uid) u
+            JOIN (SELECT s.uid, max(s.bd) AS bd FROM se s JOIN (SELECT uid, min(ts) AS t0 FROM se GROUP BY uid) m ON m.uid = s.uid AND m.t0 = s.ts GROUP BY s.uid) b ON b.uid = u.uid`
+      : sql`SELECT uid, ''::text AS bd, ${fcols} FROM se GROUP BY uid`}) u)`;
 }
 
 function looseRows(q: FunnelSpec): Sql {
@@ -126,6 +135,7 @@ function assemble(q: FunnelSpec, rows: Row[]): FunnelGroup[] {
 }
 
 async function runFunnel(run: Run, s: Scope, q: FunnelSpec): Promise<FunnelGroup[]> {
+  await preferHash(run);
   checkSteps(q.steps);
   const body = q.order === 'loose' ? sql`WITH ${seCte(s, q, false)}, ${looseCalc(q)} ${looseRows(q)}` : strictRowsFor(s, q);
   return assemble(q, (await run<Row>(body)).map((r) => ({ ...r, k: num(r.k), n: num(r.n), did: num(r.did), med: r.med === null ? null : Number(r.med) })));

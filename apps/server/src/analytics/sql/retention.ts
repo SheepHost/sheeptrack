@@ -1,4 +1,4 @@
-import { FROM_EVENTS, UID, num, propFilterSql, sql, whereSql, type Filters, type PropFilter, type Run, type Scope } from './common.js';
+import { FROM_EVENTS, UID, num, preferHash, propFilterSql, sql, whereSql, type Filters, type PropFilter, type Run, type Scope } from './common.js';
 
 export interface RetentionSpec {
   filters: Filters;
@@ -27,6 +27,7 @@ export async function retention(run: Run, s: Scope, q: RetentionSpec): Promise<R
   const lo = localBucket(q.period, s.tz, sql`${f.from.toISOString()}::timestamptz`);
   const hi = localBucket(q.period, s.tz, sql`(${f.to.toISOString()}::timestamptz - interval '1 millisecond')`);
   // Two separate scans (no shared materialized CTE): thin hash aggregates stay in memory on month-long ranges.
+  await preferHash(run);
   const rows = await run<{ cd: string; p: number; n: number }>(sql`
     WITH st AS (
       SELECT uid, min(d) AS cd FROM (

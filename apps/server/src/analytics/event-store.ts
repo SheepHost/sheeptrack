@@ -1,4 +1,4 @@
-import type { AttributionResult, AttributionSpec, WebResult, WebSpec } from './sql/acquisition.js';
+import type { AttributionResult, AttributionSpec } from './sql/acquisition.js';
 import type { CohortDefinition, ExposureSpec, VariantOutcome } from './sql/cohort.js';
 import type { Filters, Scope } from './sql/common.js';
 import type { CorrelationResult, CorrelationSpec } from './sql/correlation.js';
@@ -8,6 +8,7 @@ import type { LifecycleResult, LifecycleSpec, StickinessResult, StickinessSpec }
 import type { PathsResult, PathsSpec } from './sql/paths.js';
 import type { RetentionResult, RetentionSpec } from './sql/retention.js';
 import type { TrendsResult, TrendsSpec } from './sql/trends.js';
+import type { WebResult, WebSpec } from './sql/web.js';
 
 export type { Scope, Filters };
 
