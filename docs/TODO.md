@@ -1,21 +1,22 @@
-# Suite de l'orchestration (reprise)
+# Suite
 
-## En pause (2026-10-21) — travail non commité, à reprendre tel quel
-- Worktrees serveur (branches `worktree-agent-*` dans `.claude/worktrees/`) : analytics (~15 %), À finir puis fusionner dans main.
-- Main checkout, non commité : `apps/dashboard` (Organisation/Paramètres, ~70 %) ; `deploy/` + Dockerfile (infra ~20 % : manquent CI, k6, README, docs/install.md, docs/privacy/).
-- Dashboard à ajouter : bannière d'accès support (`/me.support`), écrans vérification d'e-mail et TOTP après OIDC (`/?totp=required`), liaison OIDC explicite (`POST /me/oidc/link`).
+## État (2026-11-01)
+Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infra). Build, tests unitaires et e2e serveur verts.
 
-## Écarts dashboard ↔ serveur à combler (après fusion phase B)
-- Serveur : endpoint de désactivation TOTP ; renvoi d'invitation ; lien e-mail d'invitation `/invitations/accept?token=` → aligner sur la route dashboard `/invitation/:token` ; `/usage` en série temporelle (par jour) ; `GET /projects/:id/events` (fourni par l'agent analytics ?).
-- Dashboard : après inscription, la redirection vers /projects ne se fait pas (session créée, reste sur /login) — à reproduire et corriger ; parcours login/invitation non testés en navigateur. Le modèle API est en camelCase (`publicKey`, `allowedOrigins`, `organizationId`).
+## Fait récemment
+- Écarts dashboard ↔ serveur comblés : désactivation TOTP, renvoi d'invitation, lien d'invitation `/invitation/:token`, `/usage` avec série `daily`, liaison OIDC, redirection après inscription (étape « vérifiez votre boîte mail »).
+- FR-RPW-14 : événement `$errorclick`, marqueur dans le player, filtre `errorClick` sur les sessions de replay.
+- Réconciliation S3 et export d'organisation en streaming (mémoire bornée).
+- Bundle initial du dashboard sous le budget (dictionnaires i18n chargés à la demande).
 
-## Perf analytics (NFR-05) à traiter
-- Hors 2 s au volume de référence (2,94 M événements/30 j) : rétention 2,1-2,3 s, tendance 3 séries 2,8 s, funnel souple+breakdown 2,4 s, stickiness 2,5 s ; très lents : parcours 8,3 s, lifecycle 7,3 s, web analytics 14,2 s → préagrégats ou ClickHouse (porte G2) ; régler shared_buffers / workers en prod.
-- Les analyses sont en POST : le test de fuite (GET seulement) ne les couvre pas, isolation vérifiée dans analytics.e2e.
-- Clics provoquant une erreur (FR-RPW-14) non détectés.
-
-## Phases restantes
-- B : server-analytics (Sonnet), server-features flags/expériences/consent/RGPD/rétention/audit + validation safe-regex des flags (Sonnet), infra Docker/CI/k6/docs (Haiku)
-- C : 3 agents dashboard (sessions/player/events/erreurs/heatmaps ; analytics ; flags/expériences/consentement/settings/org)
-- D : revue Opus (code-review + apple-design), corrections
-- Option : proxy d'assets pour le player (img-src/font-src externes)
+## À faire
+- Phase D : revue Opus (code-review + apple-design), corrections.
+- Perf analytics (NFR-05) : voir docs/ops.md pour l'état des mesures.
+- Dashboard : exposer le filtre `errorClick` dans la liste des sessions ; compter les clics en erreur dans les heatmaps de frustration.
+- TOTP : la désactivation n'invalide pas les autres sessions (JWT sans état) ; pas de codes de secours.
+- `daily.flag_evaluations` vaut toujours 0 (compteur mensuel seulement) ; `daily` est recalculé à chaque requête.
+- Export RGPD par personne (`gdpr.service.ts`) encore en mémoire ; `retention.service` et `purge.service` chargent tous les projets.
+- Export d'organisation : transaction ouverte pendant l'upload (délai 600 s) ; migration `replay_chunks_s3_key_idx` non concurrente, à créer avec `CONCURRENTLY` sur une grosse base.
+- Parcours OIDC (liaison, succès du TOTP après OIDC) non vérifiés avec un vrai fournisseur.
+- Les analyses sont en POST : le test de fuite (GET seulement) ne les couvre pas, l'isolation est vérifiée dans analytics.e2e.
+- Option : proxy d'assets pour le player (img-src/font-src externes).
