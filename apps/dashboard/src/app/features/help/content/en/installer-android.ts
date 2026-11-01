@@ -1,0 +1,89 @@
+import type { Guide } from '../../guide.model';
+
+const fence = '```';
+
+const guide: Guide = {
+  slug: 'installer-android',
+  category: 'install',
+  title: 'Install the Android SDK',
+  summary: 'Add the Kotlin SDK to an Android app, allow it on the project and mask sensitive screens.',
+  sections: [
+    {
+      id: 'add-the-sdk',
+      title: 'Add the SDK to your project',
+      body: `The SDK is written in Kotlin, with \`minSdk 24\` and no third-party dependency. The repository sets up no Maven publication: add it as a Gradle module, from the \`sdks/android\` folder of the SheepTrack repository.
+
+${fence}kotlin
+// settings.gradle.kts
+include(":sheeptrack")
+project(":sheeptrack").projectDir = file("PATH/TO/SheepTrack/sdks/android/sheeptrack")
+
+// app/build.gradle.kts
+dependencies { implementation(project(":sheeptrack")) }
+${fence}
+
+The SDK manifest adds the \`INTERNET\` and \`ACCESS_NETWORK_STATE\` permissions. For Jetpack Compose, add the \`:sheeptrack-compose\` module the same way (see below).`,
+    },
+    {
+      id: 'initialize',
+      title: 'Initialize in Application',
+      body: `Call \`init\` once, in \`Application.onCreate\`. Declare this class in \`android:name\` of the \`<application>\` tag in the manifest.
+
+${fence}kotlin
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        SheepTrack.init(this, "pk_xxx", Options(host = "https://YOUR-HOST"))
+    }
+}
+${fence}
+
+The same call, with your key and host, is with the **Android** stack of [Settings > Installation](/settings/install).
+
+The host must use HTTPS. HTTP is only accepted in a debuggable build; in release, the SDK stays inactive and logs an error in Logcat.
+
+\`Options\` fields: \`environment\` (default \`dev\` for a debuggable build, otherwise \`prod\`), \`flushAt\` (20 events), \`flushIntervalMs\` (10 s), \`sessionTimeoutMs\` (30 min), \`maxQueueBytes\` (50 MB), \`autoScreens\`, \`captureCrashes\` and \`replay\` (a \`ReplayOptions\`).`,
+    },
+    {
+      id: 'allow-the-app',
+      title: 'Allow the app on the project',
+      body: `A mobile app sends no web origin. Each request carries the \`X-App-Id\` header, which holds the app package name.
+
+In [Settings > Project](/settings/project), add this package name to **Mobile app identifiers** (one per line). Without it, the server answers 403.
+
+Launch the app, then check that events arrive in [Live events](/events/live).`,
+    },
+    {
+      id: 'what-is-collected',
+      title: 'What the SDK collects',
+      body: `- **Screens**: a \`$screen\` event (\`name\` property) each time an Activity resumes, using its simple class name. Turn it off with \`autoScreens = false\` and call \`SheepTrack.screen("Checkout")\` yourself.
+- **Sessions**: a new session starts after 30 minutes of inactivity, and the old one gets a \`$session_end\` event.
+- **Crashes**: an unhandled crash is saved as a \`$error\` and sent at the next launch. \`SheepTrack.captureException(t)\` sends a handled error.
+- **Context**: platform, device model and version, app version and build, network, language, orientation, screen size.
+- **Custom events**: \`SheepTrack.track("purchase", mapOf("amount" to 12))\`.
+
+Events are batched, compressed and kept on disk (50 MB at most) when the network is missing. They are sent every 10 seconds or every 20 events, when the app goes to the background and when the network comes back.
+
+To read stack traces of a released version, upload the \`mapping.txt\` file of each release.`,
+    },
+    {
+      id: 'consent-and-masking',
+      title: 'Consent, replay and masking',
+      body: `The SDK collects nothing until it has downloaded the project configuration, and writes to disk (id, session, event queue) only with the **Audience measurement** choice. Replay needs **Session replay**, and \`identify\` needs **Personalisation**.
+
+- \`SheepTrack.consent.show(activity)\` opens the native consent sheet. \`SheepTrack.consent.isValid\` tells whether a valid choice already exists.
+- \`consent.acceptAll()\`, \`consent.rejectAll()\` and \`consent.set(mapOf("analytics" to true))\` record a choice without showing the sheet. Categories not listed are refused.
+
+Replay captures screen images (2 per second during interaction, scaled to half size). Before sending, the SDK blacks out:
+
+- every \`EditText\`;
+- views passed to \`SheepTrack.mask(view)\`;
+- whole screens marked with \`SheepTrack.noCapture(activity)\`.
+
+Windows with \`FLAG_SECURE\` and dialogs are not captured. In Compose, add \`Modifier.sheepMask()\` to each sensitive field: Compose fields are not detected automatically. \`SheepTrack.replay.pause()\` and \`resume()\` suspend recording on a sensitive screen. \`ReplayOptions(wifiOnly = true)\` holds uploads until an unmetered network.`,
+    },
+  ],
+  related: ['prise-en-main', 'installer-sdk-web', 'identifier-utilisateurs', 'evenements-personnalises', 'erreurs-et-sourcemaps'],
+};
+
+export default guide;
