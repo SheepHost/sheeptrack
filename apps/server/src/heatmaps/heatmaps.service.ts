@@ -8,7 +8,7 @@ import { globToRegex, sql } from '../analytics/sql/common.js';
 import { HEATMAP_GRID } from '../analytics/sql/events.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
-import { frustration } from './frustration.js';
+import { frustration } from '../analytics/sql/events.js';
 
 const localDay = (tz: string, daysAgo: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(new Date(Date.now() - daysAgo * 86400_000));
 const dayRange = (from?: string, to?: string) => ({
