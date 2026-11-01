@@ -94,6 +94,15 @@ export class AuthController {
     return this.auth.totpVerify(t.principal!.id, dto.code);
   }
 
+  @NoTenant()
+  @Post('auth/totp/disable')
+  @HttpCode(200)
+  totpDisable(@Tenant() t: TenantStore, @Body() dto: TotpCodeDto) {
+    this.noSupport(t);
+    if (t.principal!.kind !== 'user') throw new ForbiddenException('Sessions only');
+    return this.auth.totpDisable(t.principal!.id, dto.code);
+  }
+
   // ---- OIDC: instance-wide provider (FR-PRJ-06) ----
   @Public()
   @Get('auth/oidc/login')
