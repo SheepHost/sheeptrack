@@ -43,7 +43,7 @@ import { SettingsNoProject } from './no-project';
     </div>
   `,
   styles: `
-    .grid2 { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: start; }
+    .grid2 { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: start; }
     .bar { justify-content: flex-end; }
   `,
 })

@@ -25,7 +25,11 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
 @media (prefers-contrast: more) { .card { border: 1px solid var(--border); } }
 /* One card header: title left, actions / tabs right, same height and gap everywhere. Title text is the only title (table captions are sr-only). */
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; min-height: var(--hit); }
+.card-head > div:first-child { flex: 1 1 20ch; min-width: 0; }
 .stack { display: grid; gap: var(--sp-3); align-content: start; }
+.card.stack { gap: var(--sp-4); }
+/* card titles are one level whatever the heading rank: 17px, not the page-section 22px */
+.card h2, .card h3 { font-size: var(--fs-17); line-height: var(--lh-17); letter-spacing: var(--track-17); font-weight: 600; }
 .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
 @media (max-width: 720px) { .page { padding-inline: var(--sp-4); } }
 @supports (corner-shape: squircle) { .card { corner-shape: squircle; border-radius: calc(var(--r-card) * 1.4); } }

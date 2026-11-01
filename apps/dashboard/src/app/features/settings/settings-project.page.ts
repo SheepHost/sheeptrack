@@ -78,7 +78,7 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
       [requireText]="project()?.name ?? ''" [danger]="true" [confirmLabel]="t('settings.delete')" (confirmed)="remove()" />
   `,
   styles: `
-    .grid2 { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: start; }
+    .grid2 { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: start; }
     .lbl { font-size: var(--fs-13); font-weight: 560; }
     .off { opacity: .5; pointer-events: none; transition: opacity var(--dur-fast) var(--ease); }
     .bar { justify-content: flex-end; }
