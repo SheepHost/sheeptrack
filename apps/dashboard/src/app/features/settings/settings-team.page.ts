@@ -2,9 +2,10 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, u
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
-import { Badge, Button, Column, EmptyState, Table, Toasts } from '../../ui';
+import { Badge, Button, Column, Table, Toasts } from '../../ui';
 import { OrganizationApi, Member } from '../organization/organization.api';
 import { ProjectMember, SettingsApi } from './settings.api';
+import { SettingsNoProject } from './no-project';
 
 type Row = Member & { override: ProjectMember['role'] | null };
 const ROLES: ProjectMember['role'][] = ['admin', 'member', 'viewer'];
@@ -12,12 +13,12 @@ const ROLES: ProjectMember['role'][] = ['admin', 'member', 'viewer'];
 /** Per-project role overrides (FR-PRJ-07). Owners keep their organization role; "inherit" removes the override. */
 @Component({
   selector: 'st-settings-team-page',
-  imports: [Badge, Button, EmptyState, Table],
+  imports: [SettingsNoProject, Badge, Button, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       @if (!ws.project() && !ws.loading()) {
-        <st-empty-state [title]="t('settings.noProject')" [description]="t('settings.noProjectHint')" />
+        <st-settings-no-project />
       } @else {
         <div><h2>{{ t('settings.team') }}</h2><p class="muted small">{{ t('team.hint') }}</p></div>
         @if (error()) { <p class="err" role="alert">{{ error() }} <button st-button size="sm" type="button" (click)="load()">{{ t('offline.retry') }}</button></p> }

@@ -4,18 +4,19 @@ import { ProjectsApi } from '../../core/api';
 import { I18n } from '../../core/i18n';
 import { Project, ProjectPatch } from '../../core/models';
 import { Workspace } from '../../core/workspace';
-import { Button, EmptyState, Input, Skeleton, Toasts } from '../../ui';
+import { Button, Input, Skeleton, Toasts } from '../../ui';
 import { diffPatch, parseNumber } from './settings.logic';
+import { SettingsNoProject } from './no-project';
 
 /** Retention (days) and monthly replay quota of the project (FR-PRJ-09). */
 @Component({
   selector: 'st-settings-retention-page',
-  imports: [Button, EmptyState, Input, Skeleton],
+  imports: [SettingsNoProject, Button, Input, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       @if (!project() && !ws.loading()) {
-        <st-empty-state [title]="t('settings.noProject')" [description]="t('settings.noProjectHint')" />
+        <st-settings-no-project />
       } @else {
         <st-skeleton [loading]="ws.loading() && !project()" [lines]="5">
           <form class="stack" (submit)="save($event)" novalidate>

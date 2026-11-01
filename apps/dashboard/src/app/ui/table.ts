@@ -52,7 +52,7 @@ export function toCsv(cols: Column[], rows: any[]): string {
           </table>
         </div>
       } @else {
-        <st-empty-state [title]="emptyTitle() || t('table.empty')"><ng-content select="[empty-action]" /></st-empty-state>
+        <st-empty-state [title]="emptyTitle() || t('table.empty')" [description]="emptyText()"><ng-content select="[empty-action]" /></st-empty-state>
       }
     </st-skeleton>
   `,
@@ -79,6 +79,7 @@ export class Table<T = any> {
   readonly caption = input('');
   readonly clickable = input(false);
   readonly emptyTitle = input('');
+  readonly emptyText = input('');
   readonly csvName = input('');
   readonly rowClick = output<T>();
   protected readonly cell = contentChild<TemplateRef<unknown>>('stCell');

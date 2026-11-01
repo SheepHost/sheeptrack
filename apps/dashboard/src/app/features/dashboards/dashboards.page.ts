@@ -24,6 +24,7 @@ import { AnalysisState, FORM_CSS } from '../analytics-shared/parts';
         </div>
       </div>
       <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!a.data()" [empty]="a.data()?.length === 0" [emptyTitle]="t('dashboards.none')" [emptyText]="t('dashboards.noneText')" (retry)="a.reload()">
+        <button empty-action st-button variant="primary" type="button" (click)="openNew()">{{ t('dashboards.newDashboard') }}</button>
         <ul class="cards">
           @for (d of a.data(); track d.id) {
             <li>

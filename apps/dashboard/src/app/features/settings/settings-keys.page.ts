@@ -2,18 +2,19 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, u
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
-import { Badge, Button, Column, ConfirmSheet, EmptyState, Input, Sheet, Table, Toasts } from '../../ui';
+import { Badge, Button, Column, ConfirmSheet, Input, Sheet, Table, Toasts } from '../../ui';
 import { ApiKey, NewApiKey, SCOPES, Scope, SettingsApi } from './settings.api';
+import { SettingsNoProject } from './no-project';
 
 /** Private API keys (FR-PRJ-08): the secret is shown once, at creation or rotation. */
 @Component({
   selector: 'st-settings-keys-page',
-  imports: [Badge, Button, ConfirmSheet, EmptyState, Input, Sheet, Table],
+  imports: [SettingsNoProject, Badge, Button, ConfirmSheet, Input, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       @if (!ws.project() && !ws.loading()) {
-        <st-empty-state [title]="t('settings.noProject')" [description]="t('settings.noProjectHint')" />
+        <st-settings-no-project />
       } @else {
         <div class="page-head">
           <div><h2>{{ t('settings.keys') }}</h2><p class="muted small">{{ t('keys.hint') }}</p></div>
