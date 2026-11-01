@@ -1,4 +1,4 @@
-# SheepTrack
+<h1><img src="docs/brand/logo.svg" alt="SheepTrack" width="281" height="64"></h1>
 
 Analytics produit, replay de sessions, feature flags et consentement RGPD, auto-hébergés.
 Une seule application (NestJS + dashboard Angular) et une base PostgreSQL 17 ; le stockage objet est un S3 externe (RustFS).
@@ -40,6 +40,7 @@ pnpm --filter @sheeptrack/server start      # http://localhost:3000
 - [Installation sur Dokploy](docs/install.md) : mise en production en moins de 15 minutes.
 - [Cahier des charges](docs/cdc.txt) et [architecture](docs/ARCHITECTURE.md).
 - Modèles RGPD (à faire valider juridiquement) : [docs/privacy/](docs/privacy/).
+- [Identité visuelle](docs/brand/BRAND.md) : logo, grille, couleurs et usages.
 
 ## Licence
 

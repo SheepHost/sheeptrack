@@ -20,6 +20,7 @@ import { Logo } from '../ui/logo';
     .card { width: min(400px, 100%); display: grid; gap: var(--sp-4); padding: var(--sp-6); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sheet);
       box-shadow: var(--elev-1); animation: st-rise-in var(--dur-standard) var(--ease); }
     .brand { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-17); }
+    .brand strong { font-weight: 600; letter-spacing: -0.01em; } /* wordmark: Inter 600, docs/brand/BRAND.md */
     h1 { font-size: var(--fs-22); line-height: var(--lh-22); }
   `,
 })

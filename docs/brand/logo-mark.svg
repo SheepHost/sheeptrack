@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="t"><title id="t">SheepTrack</title><style>.m{fill:#004d40}@media (prefers-color-scheme:dark){.m{fill:#47d1a8}}</style><!--
+  SheepTrack mark: a cloven hoofprint, the track a sheep leaves. Grid 64 x 64 u.
+  Each claw = straight inner edge + heel circle (r 11 = w/2) + outer arc (R 35.75) tangent to the heel,
+  R = (w^2 + h^2) / 2w with claw width w = 22 and tip-to-heel-centre h = 33, so the arc meets the tip.
+  Gap 6 u (constant: the inner edges are parallel). Stride: the left claw sits 4 u lower than the right.
+  Optical box 7..57 x 8..56 (50 x 48 u), centred on 32,32. Two paths, 4 segments each.
+--><g class="m"><path d="M29 12V45A11 11 0 0 1 7 45A35.75 35.75 0 0 1 29 12Z"/><path d="M35 8V41A11 11 0 0 0 57 41A35.75 35.75 0 0 0 35 8Z"/></g></svg>
