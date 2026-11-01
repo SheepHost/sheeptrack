@@ -158,7 +158,7 @@ test('issues grouped; source map applied on a real stack through the CLI; reopen
 let replaySid: string;
 test('sessions: filters, sort, cursor pagination, chunk relay, deletion', async () => {
   replaySid = `ses_${randomUUID()}`;
-  const s2 = `ses_${randomUUID()}`;
+  const s2 = `ses_${randomUUID()}`, s3 = `ses_${randomUUID()}`;
   await post([
     ev('$pageview', replaySid, { url: '/checkout', browser: 'Firefox', platform: 'web' }),
     ev('$feature_flag_called', replaySid, { flag: 'checkout', enabled: true, variant: 'blue' }),
@@ -167,11 +167,13 @@ test('sessions: filters, sort, cursor pagination, chunk relay, deletion', async 
     ev('$errorclick', replaySid, { selector: '#buy', fingerprint: 'abc', type: 'TypeError' }),
     ev('$click_custom', replaySid, {}),
     ev('$pageview', s2, { url: '/home', browser: 'Chrome', platform: 'web' }),
+    ev('$pageview', s3, { url: '/about', browser: 'Safari', platform: 'web' }), // keeps the pagination below independent of other tests' sessions
   ]);
   const ids = async (q: string) => (await A.client.req('GET', `${base()}/sessions?${q}`)).json.items.map((s: { id: string }) => s.id);
   assert.deepEqual(await ids('rageClick=true'), [replaySid]);
   assert.deepEqual(await ids('errorClick=true'), [replaySid]);
-  assert.deepEqual(await ids('errorClick=false'), [s2]);
+  const noErrorClick = await ids('errorClick=false');
+  assert.ok(noErrorClick.includes(s2) && noErrorClick.includes(s3) && !noErrorClick.includes(replaySid));
   assert.deepEqual(await ids('flag=checkout%3Dblue'), [replaySid]);
   assert.deepEqual(await ids('flag=checkout%3Dred'), []);
   assert.deepEqual(await ids('clickedSelector=%23buy'), [replaySid]);
