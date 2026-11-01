@@ -35,7 +35,7 @@ Parent to player:
 | `skipInactive` | `value: boolean` | |
 | `theme` | `value: 'light'\|'dark'` | default follows `prefers-color-scheme` |
 | `reducedMotion` | `value: boolean` | `prefers-reduced-motion` is honoured too |
-| `markers` | `items: {t, kind, label?}[]` | `kind`: `click, error, network, custom, rage, dead`. Added to the markers derived from chunks (clicks, `$rageclick`/`$deadclick`/`$error`/failed `$network` custom events, touches, errors) |
+| `markers` | `items: {t, kind, label?}[]` | `kind`: `click, error, network, custom, rage, dead, errorclick`. Added to the markers derived from chunks (clicks, `$rageclick`/`$deadclick`/`$errorclick`/`$error`/failed `$network` custom events, touches, errors) |
 | `network` | `items: {t, method, url, status, durationMs?}[]` | network panel; status >= 400 or 0 also adds a marker |
 | `console` | `items: {t, level, text}[]` | console panel, text only |
 

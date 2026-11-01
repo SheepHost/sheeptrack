@@ -302,10 +302,10 @@ export function init(publicKey: string, options: InitOptions) {
   addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && onHide());
   addEventListener('pagehide', onHide);
   if (o.pageviews !== false) { watchNavigation(); pageview(); }
-  if (o.autocapture !== false) installClicks(capture, nav, { frustration: o.frustration !== false });
+  const onError = o.autocapture !== false ? installClicks(capture, nav, { frustration: o.frustration !== false }) : undefined;
   installDebug(capture, {
     errors: o.errors !== false, network: o.network !== false, vitals: o.vitals !== false,
-    console: o.console === undefined ? ['warn', 'error'] : o.console, drop, host, release: o.release,
+    console: o.console === undefined ? ['warn', 'error'] : o.console, drop, host, release: o.release, onError,
   }, nav);
   document.addEventListener('DOMContentLoaded', activateScripts);
 }

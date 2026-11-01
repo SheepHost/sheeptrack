@@ -7,6 +7,7 @@ function customMarker(tag: string, p: Record<string, unknown>, t: number): Marke
   const label = typeof p.message === 'string' ? p.message.slice(0, 200) : tag;
   if (tag === '$rageclick') return { t, kind: 'rage', label };
   if (tag === '$deadclick') return { t, kind: 'dead', label };
+  if (tag === '$errorclick') return { t, kind: 'errorclick', label };
   if (tag === '$error') return { t, kind: 'error', label };
   if (tag === '$network') return failed(p.status) ? { t, kind: 'network', label: `${p.method ?? ''} ${p.url ?? ''} ${p.status}`.trim().slice(0, 200) } : { t, kind: 'custom', label: tag };
   return { t, kind: 'custom', label };

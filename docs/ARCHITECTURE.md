@@ -62,7 +62,7 @@ Types : `packages/protocol/src/index.ts`. Règles de transport :
 - Consentement côté serveur (FR-CMP-08/SEC-18) : un événement `identified: true` exige `consent.categories.personalization`, un chunk replay exige `consent.categories.replay`, vérifiés contre le **dernier** `consent_logs` de `consent.id` (cache mémoire court). Sinon l'événement est rejeté (identifié) ou anonymisé ; le chunk → 403.
 - `distinct_id` anonyme : préfixe `anon_`. Sans consentement `analytics`, le SDK n'écrit **rien** de persistant : id en mémoire (`sessionStorage` interdit aussi) — mode exempté FR-CMP-04.
 - Flags : `GET /i/v1/flags/definitions?key=&env=` → `{ flags: FlagDefinition[], etag }` (sans les flags `server_only`) ; `POST /i/v1/flags` pour l'évaluation serveur. Événement `$feature_flag_called` (props `flag`, `variant`/`enabled`) à la 1re évaluation d'un flag par session.
-- Événements réservés : `$pageview`, `$screen`, `$autocapture`, `$identify`, `$error` (props `message`, `stack`, `type`, `fingerprint?`, `release`), `$feature_flag_called`, `$web_vitals`, `$rageclick`, `$deadclick`, `$network`, `$console`, `$session_end`.
+- Événements réservés : `$pageview`, `$screen`, `$autocapture`, `$identify`, `$error` (props `message`, `stack`, `type`, `fingerprint?`, `release`), `$feature_flag_called`, `$web_vitals`, `$rageclick`, `$deadclick`, `$errorclick` (clic suivi d'une erreur sous 1 s ; props position + `fingerprint`, `type`), `$network`, `$console`, `$session_end`.
 
 ## Conventions de code
 

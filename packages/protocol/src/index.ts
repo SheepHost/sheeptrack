@@ -17,7 +17,7 @@ export interface ConsentState {
 export interface IngestEvent {
   /** UUIDv7, idempotency key (FR-COL-07). */
   id: string;
-  /** '$pageview', '$screen', '$autocapture', '$identify', '$error', '$feature_flag_called', '$web_vitals', '$rageclick', '$deadclick', '$network', '$console', or custom. */
+  /** '$pageview', '$screen', '$autocapture', '$identify', '$error', '$feature_flag_called', '$web_vitals', '$rageclick', '$deadclick', '$errorclick' (click followed by an error within 1 s: selector, x, y, fingerprint, type), '$network', '$console', or custom. */
   event: string;
   /** ISO 8601 client timestamp. */
   ts: string;

@@ -47,6 +47,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .marker[data-kind="network"] { background: var(--warn); border-radius: 2px; }
 .marker[data-kind="custom"] { background: transparent; box-shadow: inset 0 0 0 2px var(--info); }
 .marker[data-kind="rage"] { background: var(--accent); width: 4px; height: 12px; margin-left: -2px; top: 2px; border-radius: 2px; }
+.marker[data-kind="errorclick"] { background: var(--accent); width: 4px; height: 12px; margin-left: -2px; top: 2px; border-radius: 0; transform: rotate(45deg); }
 .marker[data-kind="dead"] { background: var(--muted); width: 4px; height: 12px; margin-left: -2px; top: 2px; border-radius: 2px; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 
