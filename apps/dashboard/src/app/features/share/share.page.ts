@@ -53,6 +53,7 @@ import { ReplaySource, SessionReplay } from '../sessions/session-replay';
     .nw { white-space: nowrap; }
     .bar { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5); border-bottom: 1px solid var(--border); background: var(--glass-bg); backdrop-filter: var(--glass-blur); }
     .brand { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text); text-decoration: none; margin-right: auto; }
+    .brand strong { font-weight: 600; letter-spacing: -0.01em; } /* wordmark: Inter 600, docs/brand/BRAND.md */
     @media (max-width: 720px) { .bar { padding-inline: var(--sp-4); flex-wrap: wrap; } }
   `,
 })

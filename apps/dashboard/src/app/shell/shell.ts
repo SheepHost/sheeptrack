@@ -62,6 +62,7 @@ import { PreferencesSheet } from './preferences-sheet';
     .skip { position: fixed; left: var(--sp-2); top: -100px; z-index: 3000; padding: var(--sp-2) var(--sp-3); background: var(--surface); border-radius: var(--r-control); }
     .skip:focus { top: var(--sp-2); }
     .brand { display: flex; align-items: center; gap: var(--sp-2); text-decoration: none; color: var(--text); font-size: var(--fs-17); }
+    .brand strong { font-weight: 600; letter-spacing: -0.01em; } /* wordmark: Inter 600, docs/brand/BRAND.md */
     .foot { display: grid; gap: var(--sp-1); } .foot span { padding: 0 var(--sp-3); overflow: hidden; text-overflow: ellipsis; }
     .foot button { justify-content: flex-start; }
     .main { min-width: 0; }
