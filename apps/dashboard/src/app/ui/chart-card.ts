@@ -2,7 +2,8 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRe
 import { I18n } from '../core/i18n';
 import { Settings } from '../core/settings';
 
-export interface ChartSeries { name: string; values: number[] }
+/** `dashed`: comparison series (previous period): neutral grey dashed line, never a third hue. */
+export interface ChartSeries { name: string; values: number[]; dashed?: boolean }
 
 const PAD = { l: 44, r: 12, t: 10, b: 24 }, H = 220, TWEEN_MS = 250;
 
@@ -32,10 +33,10 @@ export function resample(a: number[], n: number): number[] {
   selector: 'st-chart-card',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <header>
+    <header class="card-head">
       <h3>{{ title() }}</h3>
       @if (series().length > 1) {
-        <ul class="legend small">@for (s of series(); track s.name; let i = $index) { <li><i [style.background]="color(i)"></i>{{ s.name }}</li> }</ul>
+        <ul class="legend small">@for (s of series(); track s.name; let i = $index) { <li><i [style.background]="color(i)" [class.dashed]="s.dashed"></i>{{ s.name }}</li> }</ul>
       }
     </header>
     <div class="progress" [class.on]="loading()" role="progressbar" [attr.aria-busy]="loading()" [attr.aria-label]="loading() ? t('chart.loading') : null"><span></span></div>
@@ -48,7 +49,7 @@ export function resample(a: number[], n: number): number[] {
         }
         @for (xl of xLabels(); track xl.i) { <text [attr.x]="xl.x" [attr.y]="height - 6" text-anchor="middle" class="axis">{{ xl.text }}</text> }
         @for (p of paths(); track $index; let i = $index) {
-          <path [attr.d]="p" pathLength="1" [style.stroke]="color(i)" [class.draw]="drawing()" class="line" />
+          <path [attr.d]="p" [attr.pathLength]="series()[i]?.dashed ? null : 1" [style.stroke]="color(i)" [class.draw]="drawing() && !series()[i]?.dashed" [class.dashed]="series()[i]?.dashed" class="line" />
         }
         @if (active() !== null) {
           <line [attr.x1]="ax()" [attr.x2]="ax()" [attr.y1]="pad.t" [attr.y2]="height - pad.b" class="guide" />
@@ -58,26 +59,29 @@ export function resample(a: number[], n: number): number[] {
       <div class="tip small" [class.show]="active() !== null" [style.transform]="'translate(' + tipX() + 'px, 8px)'" aria-hidden="true">
         @if (active() !== null) {
           <strong>{{ labels()[active()!] }}</strong>
-          @for (s of series(); track s.name; let i = $index) { <div class="num"><i [style.background]="color(i)"></i>{{ s.name }} <b>{{ fmt()(s.values[active()!] ?? 0) }}</b></div> }
+          @for (s of series(); track s.name; let i = $index) { <div class="num"><i [style.background]="color(i)" [class.dashed]="s.dashed"></i>{{ s.name }} <b>{{ fmt()(s.values[active()!] ?? 0) }}</b></div> }
         }
       </div>
       <span class="sr-only" aria-live="polite">{{ announce() }}</span>
     </div>
   `,
   styles: `
-    :host { position: relative; display: block; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); }
-    header { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; margin-bottom: var(--sp-3); }
-    .legend { display: flex; gap: var(--sp-3); list-style: none; margin: 0; padding: 0; color: var(--text-2); }
-    i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+    :host { position: relative; display: block; overflow: hidden; background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); }
+    @media (prefers-contrast: more) { :host { border: 1px solid var(--border); } }
+    header { margin-bottom: var(--sp-2); }
+    .legend { display: flex; gap: var(--sp-4); flex-wrap: wrap; list-style: none; margin: 0; padding: 0; color: var(--text-2); }
+    i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: var(--sp-2); }
+    i.dashed { width: 16px; height: 0; border-radius: 0; background: none !important; border-top: 2px dashed var(--text-2); vertical-align: middle; }
     .progress { position: absolute; inset: 0 0 auto 0; height: 2px; overflow: hidden; opacity: 0; transition: opacity var(--dur-fast) linear; }
     .progress.on { opacity: 1; }
     .progress span { display: block; height: 100%; background: linear-gradient(90deg, transparent, var(--primary), transparent); transform: translateX(-100%); animation: var(--shimmer); }
     .plot { position: relative; min-width: 0; }
     svg { display: block; overflow: visible; touch-action: pan-y; }
     svg:focus-visible { outline-offset: 4px; border-radius: 4px; }
-    .grid { stroke: var(--border); stroke-width: 1; } .guide { stroke: var(--border-strong); stroke-width: 1; stroke-dasharray: 3 3; }
+    .grid { stroke: var(--border); stroke-width: 1; opacity: .7; } .guide { stroke: var(--border-strong); stroke-width: 1; stroke-dasharray: 3 3; }
     .axis { fill: var(--text-2); font-size: 12px; } .num { font-variant-numeric: tabular-nums; }
-    .line { fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+    .line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .line.dashed { stroke-width: 1.5; stroke-dasharray: 4 4; }
     .draw { animation: st-draw var(--dur-slow) var(--ease) backwards; }
     .dot { stroke: var(--surface); stroke-width: 2; }
     .tip { position: absolute; top: 0; left: 0; pointer-events: none; opacity: 0; transition: opacity 100ms linear; min-width: 120px; padding: var(--sp-2) var(--sp-3);
@@ -129,13 +133,14 @@ export class ChartCard {
   });
 
   constructor() {
+    const destroyRef = inject(DestroyRef);
     afterNextRender(() => {
       const el = this.plot().nativeElement;
       const ro = new ResizeObserver(() => this.width.set(Math.max(240, Math.floor(el.clientWidth))));
       ro.observe(el);
-      inject(DestroyRef).onDestroy(() => ro.disconnect());
+      destroyRef.onDestroy(() => ro.disconnect());
     });
-    inject(DestroyRef).onDestroy(() => cancelAnimationFrame(this.raf));
+    destroyRef.onDestroy(() => cancelAnimationFrame(this.raf));
 
     let first = true;
     effect(() => {
@@ -158,7 +163,7 @@ export class ChartCard {
     });
   }
 
-  protected color(i: number): string { return `var(--series-${(i % 6) + 1})`; }
+  protected color(i: number): string { return this.series()[i]?.dashed ? 'var(--text-2)' : `var(--series-${(i % 6) + 1})`; }
 
   protected move(e: PointerEvent): void {
     const r = (e.currentTarget as SVGElement).getBoundingClientRect(), n = this.n();

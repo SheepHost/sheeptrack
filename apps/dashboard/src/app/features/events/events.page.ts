@@ -8,7 +8,7 @@ import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, Input, Select, Sheet, Table } from '../../ui';
 import { Autocomplete, debounce } from '../observe/autocomplete';
 import { LoadError } from '../observe/load-error';
-import { OPS, parseEventFilters, propsSummary, serializeEventFilters, toEventsQuery } from './events.logic';
+import { OPS, parseEventFilters, propEntries, serializeEventFilters, toEventsQuery } from './events.logic';
 import { ProjectGate } from '../observe/project-gate';
 import { HelpLink } from '../help/help-link';
 
@@ -24,14 +24,14 @@ import { HelpLink } from '../help/help-link';
         <a st-button routerLink="/events/live" [queryParams]="global.params()">{{ t('events.live') }}</a>
       </div>
 
-      <form class="card stack" (submit)="apply($event)">
+      <form class="card form" (submit)="apply($event)">
         <div class="fields">
           <st-autocomplete [label]="t('events.name')" [(value)]="name" [options]="names()" (typed)="suggestNames()" />
           <st-input [label]="t('events.user')" [(value)]="user" />
           <st-input [label]="t('events.session')" [(value)]="session" />
         </div>
         <fieldset class="prop">
-          <legend class="small">{{ t('events.property') }}</legend>
+          <legend>{{ t('events.property') }}</legend>
           <div class="fields">
             <st-autocomplete [label]="t('events.propKey')" [(value)]="propKey" [options]="keys()" (typed)="suggestValues()" />
             <st-select [options]="opOptions()" [(value)]="propOp" [label]="t('events.propOp')" />
@@ -54,12 +54,19 @@ import { HelpLink } from '../help/help-link';
 
       @if (error()) { <st-load-error (retry)="load(true)" /> }
       <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.events')" [csvName]="'events'"
-        [emptyTitle]="hasFilters() ? t('events.noMatch') : t('events.empty')" (rowClick)="selected.set($event.raw)">
+        [emptyTitle]="hasFilters() ? t('events.noMatch') : t('events.empty')" [emptyText]="hasFilters() ? '' : t('events.emptyText')" (rowClick)="selected.set($event.raw)">
+        @if (!hasFilters()) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="global.params()">{{ t('overview.install') }}</a> }
         <ng-template #stCell let-row let-col="col">
           @switch (col.key) {
+            @case ('time') { <span class="nw">{{ row.time }}</span> }
             @case ('name') { <st-badge [tone]="row.raw.name === '$error' ? 'danger' : row.raw.name.startsWith('$') ? 'neutral' : 'primary'">{{ row.name }}</st-badge> }
             @case ('user') { <code class="cut" [title]="row.user">{{ row.user }}</code> }
-            @case ('props') { <span class="cut wide" [title]="row.props">{{ row.props }}</span> }
+            @case ('props') {
+              <span class="props" [attr.title]="row.props.all || null">
+                @for (p of row.props.shown; track p.k) { <span class="kv"><span class="k">{{ p.k }}</span> <span class="v">{{ p.v }}</span></span> }
+                @if (row.props.rest) { <span class="more">+{{ row.props.rest }}</span> }
+              </span>
+            }
             @default { {{ row[col.key] }} }
           }
         </ng-template>
@@ -79,11 +86,17 @@ import { HelpLink } from '../help/help-link';
   `,
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
-    .fields { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); align-items: end; }
-    fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: var(--sp-2); }
+    .form { display: grid; gap: var(--sp-5); }
+    .nw { white-space: nowrap; }
+    legend { padding: 0; margin-bottom: var(--sp-3); font-size: var(--fs-13); font-weight: 560; }
+    .fields { display: grid; gap: var(--sp-3) var(--sp-4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); align-items: end; }
+    fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: var(--sp-3); min-width: 0; }
     .chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); list-style: none; margin: 0; padding: 0; }
-    .chip { min-height: var(--hit); padding: 0 var(--sp-3); border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface-2); cursor: pointer; font-size: var(--fs-13); }
-    .cut { display: inline-block; max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; } .cut.wide { max-width: 44ch; font-size: var(--fs-13); color: var(--text-2); }
+    .chip { min-height: var(--hit); padding: 0 var(--sp-3); border: 0; border-radius: 999px; background: var(--surface-2); cursor: pointer; font-size: var(--fs-13); }
+    .cut { display: inline-block; max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+    .props { display: flex; align-items: baseline; max-width: 48ch; overflow: hidden; gap: var(--sp-4); font: var(--fs-13)/var(--lh-13) var(--font-mono); white-space: nowrap; }
+    .kv { display: inline-flex; gap: var(--sp-2); min-width: 0; } .k { color: var(--text-2); } .v { max-width: 20ch; overflow: hidden; text-overflow: ellipsis; }
+    .more { color: var(--text-2); }
     .json { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow: auto; max-height: 50dvh; white-space: pre-wrap; word-break: break-word; }
   `,
 })
@@ -142,7 +155,7 @@ export class EventsPage {
   protected readonly columns = computed<Column[]>(() => [
     { key: 'time', label: this.t('events.col.time') }, { key: 'name', label: this.t('events.col.name') }, { key: 'user', label: this.t('sessions.col.user') }, { key: 'props', label: this.t('events.col.props') },
   ]);
-  protected readonly rows = computed(() => this.rowsData().map((e) => ({ raw: e, time: this.i18n.date(e.ts), name: e.name, user: e.distinctId, props: propsSummary(e.props) })));
+  protected readonly rows = computed(() => this.rowsData().map((e) => ({ raw: e, time: this.i18n.date(e.ts), name: e.name, user: e.distinctId, props: propEntries(e.props, 2) })));
 
   protected addProp(): void {
     const key = this.propKey().trim(); if (!key) return;

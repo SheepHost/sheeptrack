@@ -5,7 +5,8 @@ import { AnalyticsApi, Annotation, MATHS, TrendsResult, toQueryFilters } from '.
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
-import { Button, SegmentedControl, Select, Table } from '../../ui';
+import { ListFilter } from 'lucide-angular';
+import { Button, Icon, IconButton, SegmentedControl, Select, Table } from '../../ui';
 import { analysis, bucketLabel, persisted } from '../analytics-shared/analysis';
 import { AnalysisState, EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
 import { SaveWidget } from '../analytics-shared/save-widget';
@@ -15,10 +16,10 @@ import { DEFAULT_DRAFT, InsightDraft, LETTERS, NEEDS_PROPERTY, SeriesDraft, anno
 /** Trends / insights query builder: series, formula, aggregates, breakdown, interval, comparison; saved as a dashboard widget. */
 @Component({
   selector: 'st-insights-page',
-  imports: [AnalysisState, EventInput, PropFilters, Button, Select, SegmentedControl, SeriesChart, Table, SaveWidget, RouterLink],
+  imports: [AnalysisState, EventInput, PropFilters, Button, Icon, IconButton, Select, SegmentedControl, SeriesChart, Table, SaveWidget, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page" style="--accent: var(--series-4)">
+    <div class="page">
       <div class="page-head">
         <h1>{{ t('insights.title') }}</h1>
         <div class="actions">
@@ -37,8 +38,8 @@ import { DEFAULT_DRAFT, InsightDraft, LETTERS, NEEDS_PROPERTY, SeriesDraft, anno
                 <st-select [options]="maths()" [value]="s.math" [label]="t('insights.math')" [hideLabel]="true" (valueChange)="patchSeries(i, { math: $any($event) })" />
                 @if (needsProp(s)) { <input class="f prop" [value]="s.property" [attr.aria-label]="t('insights.property')" [placeholder]="t('insights.property')" (input)="patchSeries(i, { property: $any($event.target).value })" /> }
                 <div class="actions">
-                  <button st-button variant="ghost" size="sm" type="button" (click)="toggle(i)" [attr.aria-expanded]="open().has(i)">{{ t('ana.filters') }}{{ s.properties.length ? ' (' + s.properties.length + ')' : '' }}</button>
-                  <button st-button variant="ghost" size="sm" type="button" [disabled]="draft().series.length <= 1" (click)="removeSeries(i)" [attr.aria-label]="t('ana.remove')">×</button>
+                  <button st-button variant="secondary" size="sm" type="button" (click)="toggle(i)" [attr.aria-expanded]="open().has(i)"><st-icon [icon]="filterIcon" [size]="16" />{{ t('ana.filters') }}{{ s.properties.length ? ' (' + s.properties.length + ')' : '' }}</button>
+                  <st-icon-button icon="remove" [label]="t('ana.remove')" [disabled]="draft().series.length <= 1" (pressed)="removeSeries(i)" />
                 </div>
               </div>
               @if (open().has(i)) { <div class="sf"><st-prop-filters [value]="s.properties" (valueChange)="patchSeries(i, { properties: $event })" /></div> }
@@ -72,17 +73,18 @@ import { DEFAULT_DRAFT, InsightDraft, LETTERS, NEEDS_PROPERTY, SeriesDraft, anno
     </div>
   `,
   styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } 
-    .editor { display: grid; gap: var(--sp-4); } .series { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+    .editor { display: grid; gap: var(--sp-5); } .editor > button { justify-self: start; } .series { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-4); }
     .srow { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; } .srow st-select { width: 150px; }
-    .n { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--on-primary); font-size: var(--fs-12); font-weight: 650; flex: none; }
+    .n { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--primary-tint); color: var(--primary-text); font-size: var(--fs-13); font-weight: 600; flex: none; }
     .srow .prop { width: 160px; } .sf { padding: var(--sp-2) 0 var(--sp-2) 32px; }
-    .opts { padding-top: var(--sp-3); border-top: 1px solid var(--border); } .grow { flex: 1 1 180px; }
+    .opts { gap: var(--sp-4); } .grow { flex: 1 1 180px; }
     .page-head .actions { align-items: center; }
     ${FORM_CSS}
   `],
 })
 export class InsightsPage {
   protected readonly t = inject(I18n).t;
+  protected readonly filterIcon = ListFilter;
   private readonly i18n = inject(I18n);
   protected readonly filters = inject(GlobalFilters);
   private readonly ws = inject(Workspace);

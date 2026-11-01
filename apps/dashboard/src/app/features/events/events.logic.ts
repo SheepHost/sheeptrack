@@ -29,6 +29,15 @@ export function propsSummary(p: Record<string, unknown>, max = 3): string {
   return Object.entries(p).filter(([, v]) => v !== null && v !== undefined && typeof v !== 'object').slice(0, max).map(([k, v]) => `${k}=${String(v).slice(0, 40)}`).join(', ');
 }
 
+export interface PropEntry { k: string; v: string }
+const scalar = ([, v]: [string, unknown]) => v !== null && v !== undefined && typeof v !== 'object';
+
+/** Scalar properties for the table cell: first `max` as key / value pairs, `rest` counts the others, `all` is the full list (one `k=v` per line) for the tooltip. */
+export function propEntries(p: Record<string, unknown>, max = 3): { shown: PropEntry[]; rest: number; all: string } {
+  const all = Object.entries(p).filter(scalar).map(([k, v]) => ({ k, v: String(v) }));
+  return { shown: all.slice(0, max).map((e) => ({ k: e.k, v: e.v.slice(0, 40) })), rest: Math.max(0, all.length - max), all: all.map((e) => `${e.k}=${e.v}`).join('\n') };
+}
+
 // ---- live feed (SSE) ----
 /** One `event` message of the live stream. The server sends JSON in `data`; anything else is ignored. */
 export function parseLiveEvent(data: unknown): EventRow | null {

@@ -29,11 +29,11 @@ import { HelpLink } from '../help/help-link';
         </st-empty-state>
       } @else {
         <st-skeleton [loading]="!data.hasValue()" [lines]="3">
-          <section class="grid-cards stats" [attr.aria-label]="t('overview.counters')">
+          <div class="cq"><section class="card kpis" [attr.data-n]="stats().length" [attr.aria-label]="t('overview.counters')">
             @for (s of stats(); track s.key) {
-              <div class="card"><st-stat [label]="s.label" [value]="s.value" [suffix]="s.suffix" [delta]="s.delta" /></div>
+              <st-stat [label]="s.label" [value]="s.value" [suffix]="s.suffix" [delta]="s.delta" [invert]="s.key === 'errors'" />
             }
-          </section>
+          </section></div>
         </st-skeleton>
 
         <st-chart-card [title]="t('overview.trend')" [labels]="labels()" [series]="series()" [loading]="data.isLoading()" />
@@ -41,7 +41,7 @@ import { HelpLink } from '../help/help-link';
         <div class="tops">
           @for (top of tops(); track top.key) {
             <section class="card stack">
-              <header class="head">
+              <header class="card-head">
                 <h3>{{ top.title }}</h3>
                 @if (top.key === 'device') {
                   <st-segmented [options]="deviceOptions()" [(value)]="device" [label]="t('overview.device')" />
@@ -60,11 +60,23 @@ import { HelpLink } from '../help/help-link';
   `,
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
-    .stats { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
+    /* KPI strip: one card, no tile frames. Columns follow the tile count so the last row is never a lone tile. */
+    .cq { container-type: inline-size; }
+    .kpis { display: grid; gap: var(--sp-5) var(--sp-4); grid-template-columns: repeat(2, minmax(0, 1fr)); padding: var(--sp-4) var(--sp-5); }
+    .kpis st-stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
+    @container (min-width: 560px) {
+      .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .kpis[data-n='4'] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .kpis[data-n='5'] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+      .kpis[data-n='5'] st-stat { grid-column: span 2; } .kpis[data-n='5'] st-stat:nth-child(n + 4) { grid-column: span 3; }
+      .kpis st-stat:last-child:nth-child(odd) { grid-column: auto; }
+    }
+    @container (min-width: 960px) {
+      .kpis[data-n='5'] { grid-template-columns: repeat(5, minmax(0, 1fr)); } .kpis[data-n='5'] st-stat, .kpis[data-n='5'] st-stat:nth-child(n + 4) { grid-column: auto; }
+      .kpis[data-n='6'] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    }
     .tops { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
-    .head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; }
     .val { display: inline-block; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-    .tops .card { padding: var(--sp-4) var(--sp-3); }
   `,
 })
 export class OverviewPage {
@@ -118,12 +130,12 @@ export class OverviewPage {
     return [
       { name: this.t('overview.visitors'), values: v(d.trends.series[0].data) },
       { name: this.t('overview.pageviews'), values: v(d.trends.series[1].data) },
-      ...(d.trends.previous ? [{ name: this.t('overview.previous'), values: v(d.trends.previous.series[0].data) }] : []),
+      ...(d.trends.previous ? [{ name: this.t('overview.previous'), values: v(d.trends.previous.series[0].data), dashed: true }] : []),
     ];
   });
 
   private readonly cols = (first: string): Column[] => [
-    { key: 'value', label: first }, { key: 'visitors', label: this.t('overview.visitors'), num: true }, { key: 'pageviews', label: this.t('overview.pageviews'), num: true },
+    { key: 'value', label: first, hideLabel: true }, { key: 'visitors', label: this.t('overview.visitors'), num: true }, { key: 'pageviews', label: this.t('overview.pageviews'), num: true },
   ];
   private readonly rows = (r: Ranked[] | undefined, label: (v: string) => string = (v) => v) =>
     (r ?? []).map((x) => ({ label: label(x.value), visitors: this.i18n.number(x.visitors), pageviews: this.i18n.number(x.pageviews) }));

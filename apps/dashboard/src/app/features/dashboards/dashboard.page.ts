@@ -5,7 +5,7 @@ import { AnalyticsApi, Annotation, Widget, WidgetResult } from '../../core/api-a
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
-import { Button, ConfirmSheet, Toasts } from '../../ui';
+import { Button, ConfirmSheet, IconButton, Toasts } from '../../ui';
 import { analysis, errorMessage } from '../analytics-shared/analysis';
 import { AnalysisState, FORM_CSS } from '../analytics-shared/parts';
 import { WIDGET_ROUTE, moveItem, widgetQuery } from './widget.logic';
@@ -14,7 +14,7 @@ import { WidgetView } from './widget-view';
 /** One dashboard: grid of saved widgets (rename, resize, reorder, remove, reopen in its view) and chart annotations. */
 @Component({
   selector: 'st-dashboard-page',
-  imports: [AnalysisState, Button, ConfirmSheet, WidgetView, RouterLink],
+  imports: [AnalysisState, Button, ConfirmSheet, IconButton, WidgetView, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page" style="--accent: var(--series-3)">
@@ -35,7 +35,7 @@ import { WidgetView } from './widget-view';
             <label class="field grow"><span>{{ t('dashboards.noteText') }}</span><input class="f" [value]="noteText()" maxlength="500" (input)="noteText.set($any($event.target).value)" /></label>
             <button st-button variant="primary" type="submit" [disabled]="!noteText().trim() || !noteDate()">{{ t('ana.save') }}</button>
           </form>
-          <ul>@for (n of notes(); track n.id) { <li><span class="num muted">{{ n.ts.slice(0, 10) }}</span><span>{{ n.text }}</span><button st-button variant="ghost" size="sm" type="button" (click)="removeNote(n)" [attr.aria-label]="t('ana.delete')">×</button></li> }</ul>
+          <ul>@for (n of notes(); track n.id) { <li><span class="num muted">{{ n.ts.slice(0, 10) }}</span><span>{{ n.text }}</span><st-icon-button icon="delete" [label]="t('ana.delete')" (pressed)="removeNote(n)" /></li> }</ul>
         </section>
       }
 
@@ -46,11 +46,11 @@ import { WidgetView } from './widget-view';
               <header>
                 <h2 [attr.title]="w.title">{{ w.title }}</h2>
                 <div class="actions">
-                  <button st-button variant="ghost" size="sm" type="button" [disabled]="i === 0" (click)="move(i, -1)" [attr.aria-label]="t('ana.moveUp')">↑</button>
-                  <button st-button variant="ghost" size="sm" type="button" [disabled]="i === widgets().length - 1" (click)="move(i, 1)" [attr.aria-label]="t('ana.moveDown')">↓</button>
-                  <button st-button variant="ghost" size="sm" type="button" (click)="toggleWide(i)" [attr.aria-pressed]="w.layout?.w === 2" [attr.aria-label]="t('dashboards.wide')">⇔</button>
-                  <button st-button variant="ghost" size="sm" type="button" (click)="retitle(i)" [attr.aria-label]="t('ana.edit')">✎</button>
-                  <button st-button variant="ghost" size="sm" type="button" (click)="remove(i)" [attr.aria-label]="t('ana.delete')">×</button>
+                  <st-icon-button icon="up" [label]="t('ana.moveUp')" [disabled]="i === 0" (pressed)="move(i, -1)" />
+                  <st-icon-button icon="down" [label]="t('ana.moveDown')" [disabled]="i === widgets().length - 1" (pressed)="move(i, 1)" />
+                  <st-icon-button icon="wide" [label]="t('dashboards.wide')" [toggled]="w.layout?.w === 2" (pressed)="toggleWide(i)" />
+                  <st-icon-button icon="edit" [label]="t('ana.edit')" (pressed)="retitle(i)" />
+                  <st-icon-button icon="delete" [label]="t('ana.delete')" (pressed)="remove(i)" />
                 </div>
               </header>
               @if (result(w); as res) {

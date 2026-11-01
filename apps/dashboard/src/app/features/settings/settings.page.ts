@@ -20,7 +20,7 @@ import { I18n } from '../../core/i18n';
     <router-outlet />
   `,
   styles: `
-    .tabs { display: flex; gap: var(--sp-1); border-bottom: 1px solid var(--border); overflow-x: auto; }
+    .tabs { display: flex; gap: var(--sp-1); border-bottom: 1px solid var(--border); overflow-x: auto; overflow-y: hidden; }
     .tabs a { display: inline-flex; align-items: center; min-height: var(--hit); padding: 0 var(--sp-3); color: var(--text-2); text-decoration: none; font-weight: 520;
       border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
     .tabs a.active { color: var(--primary-text); border-bottom-color: var(--primary-text); }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AnimationGate, mergeLive, parseEventFilters, parseLiveEvent, parsePropFilters, propsSummary, serializeEventFilters, toEventsQuery } from './events.logic';
+import { AnimationGate, mergeLive, parseEventFilters, parseLiveEvent, parsePropFilters, propEntries, propsSummary, serializeEventFilters, toEventsQuery } from './events.logic';
 
 const b = { from: new Date('2026-10-01T00:00:00Z'), to: new Date('2026-10-02T00:00:00Z') };
 
@@ -18,6 +18,10 @@ describe('event filters in the URL', () => {
   });
   it('summarizes scalar properties only', () => {
     expect(propsSummary({ a: 1, o: { x: 1 }, b: 'x', c: null, d: 'y', e: 'z' })).toBe('a=1, b=x, d=y');
+  });
+  it('splits scalar properties into shown pairs, a remainder count and a full tooltip', () => {
+    expect(propEntries({ a: 1, o: { x: 1 }, b: 'x', c: null, d: 'y', e: 'z' }, 2)).toEqual({ shown: [{ k: 'a', v: '1' }, { k: 'b', v: 'x' }], rest: 2, all: 'a=1\nb=x\nd=y\ne=z' });
+    expect(propEntries({})).toEqual({ shown: [], rest: 0, all: '' });
   });
 });
 

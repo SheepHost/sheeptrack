@@ -6,22 +6,23 @@ import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Project, ProjectPatch } from '../../core/models';
 import { Workspace } from '../../core/workspace';
-import { Button, ConfirmSheet, EmptyState, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
+import { Button, ConfirmSheet, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
 import { Select } from '../../ui/select';
 import { SettingsApi } from './settings.api';
 import { diffPatch, fromPercent, parseLines, parseOrigins, toPercent } from './settings.logic';
 import { Textarea } from './textarea';
+import { SettingsNoProject } from './no-project';
 
 const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? ['UTC', 'Europe/Paris'];
 
 @Component({
   selector: 'st-settings-project-page',
-  imports: [Button, ConfirmSheet, EmptyState, Input, SegmentedControl, Select, Skeleton, Textarea, Toggle],
+  imports: [SettingsNoProject, Button, ConfirmSheet, Input, SegmentedControl, Select, Skeleton, Textarea, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       @if (!project() && !ws.loading()) {
-        <st-empty-state [title]="t('settings.noProject')" [description]="t('settings.noProjectHint')" />
+        <st-settings-no-project />
       } @else {
         <st-skeleton [loading]="ws.loading() && !project()" [lines]="8">
           <form class="stack" (submit)="save($event)" novalidate>
@@ -77,7 +78,7 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
       [requireText]="project()?.name ?? ''" [danger]="true" [confirmLabel]="t('settings.delete')" (confirmed)="remove()" />
   `,
   styles: `
-    .grid2 { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: start; }
+    .grid2 { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: start; }
     .lbl { font-size: var(--fs-13); font-weight: 560; }
     .off { opacity: .5; pointer-events: none; transition: opacity var(--dur-fast) var(--ease); }
     .bar { justify-content: flex-end; }

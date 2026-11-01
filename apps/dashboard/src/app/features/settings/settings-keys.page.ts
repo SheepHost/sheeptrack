@@ -2,26 +2,28 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, u
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
-import { Badge, Button, Column, ConfirmSheet, EmptyState, Input, Sheet, Table, Toasts } from '../../ui';
+import { Badge, Button, Column, ConfirmSheet, Input, Sheet, Table, Toasts } from '../../ui';
 import { ApiKey, NewApiKey, SCOPES, Scope, SettingsApi } from './settings.api';
 import { HelpLink } from '../help/help-link';
+import { SettingsNoProject } from './no-project';
 
 /** Private API keys (FR-PRJ-08): the secret is shown once, at creation or rotation. */
 @Component({
   selector: 'st-settings-keys-page',
-  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, Sheet, Table],
+  imports: [HelpLink, SettingsNoProject, Badge, Button, ConfirmSheet, Input, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       @if (!ws.project() && !ws.loading()) {
-        <st-empty-state [title]="t('settings.noProject')" [description]="t('settings.noProjectHint')" />
+        <st-settings-no-project />
       } @else {
-        <div class="page-head">
+        <section class="card stack">
+        <header class="card-head">
           <div><h2>{{ t('settings.keys') }}</h2><st-help-link view="settings/keys" /><p class="muted small">{{ t('keys.hint') }}</p></div>
           @if (canEdit()) { <button st-button variant="primary" type="button" (click)="openCreate()">{{ t('keys.new') }}</button> }
-        </div>
+        </header>
         @if (error()) { <p class="err" role="alert">{{ error() }} <button st-button size="sm" type="button" (click)="load()">{{ t('offline.retry') }}</button></p> }
-        <st-table [columns]="columns()" [rows]="keys()" [loading]="loading()" [caption]="t('settings.keys')" [emptyTitle]="t('keys.empty')">
+        <st-table [columns]="columns()" [rows]="keys()" [loading]="loading()" [caption]="t('settings.keys')" [emptyTitle]="t('keys.empty')" [emptyText]="t('keys.emptyText')">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
               @case ('scopes') { <span class="row tight">@for (s of row.scopes; track s) { <st-badge>{{ s }}</st-badge> }</span> }
@@ -39,6 +41,7 @@ import { HelpLink } from '../help/help-link';
             }
           </ng-template>
         </st-table>
+        </section>
       }
     </div>
 

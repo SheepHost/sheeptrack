@@ -1,13 +1,13 @@
 import { ChangeDetectionStrategy, Component, computed, inject, model } from '@angular/core';
 import { I18n } from '../../core/i18n';
-import { Button, SegmentedControl, Select } from '../../ui';
+import { Button, IconButton, SegmentedControl, Select } from '../../ui';
 import { EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
 import { CountOp, EventRuleDraft, RulesDraft } from './cohorts.logic';
 
 /** Dynamic cohort rule editor: person properties plus behaviour ("did X at least N times in the last D days"). */
 @Component({
   selector: 'st-cohort-rules',
-  imports: [Button, SegmentedControl, Select, EventInput, PropFilters],
+  imports: [Button, IconButton, SegmentedControl, Select, EventInput, PropFilters],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="field"><span>{{ t('cohorts.match') }}</span><st-segmented [options]="matches()" [value]="value().match" [label]="t('cohorts.match')" (valueChange)="patch({ match: $any($event) })" /></div>
@@ -21,7 +21,7 @@ import { CountOp, EventRuleDraft, RulesDraft } from './cohorts.logic';
           <span class="muted small">{{ t('cohorts.timesIn') }}</span>
           <input class="f num n" type="number" min="1" max="400" [value]="e.days" [attr.aria-label]="t('cohorts.days')" (input)="patchEvent(i, { days: +$any($event.target).value || 1 })" />
           <span class="muted small">{{ t('cohorts.days') }}</span>
-          <button st-button variant="ghost" size="sm" type="button" (click)="removeEvent(i)" [attr.aria-label]="t('ana.remove')">×</button>
+          <st-icon-button icon="remove" [label]="t('ana.remove')" (pressed)="removeEvent(i)" />
         </div>
       }
       <button st-button variant="ghost" size="sm" type="button" (click)="addEvent()">{{ t('cohorts.addEvent') }}</button>

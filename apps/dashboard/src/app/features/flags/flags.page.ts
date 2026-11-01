@@ -20,20 +20,22 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
     <div class="page">
       <div class="page-head">
         <h1>{{ t('flags.title') }}</h1><st-help-link view="flags" />
-        <button st-button variant="primary" type="button" (click)="create()"><st-icon [icon]="plus" [size]="16" /> {{ t('flags.new') }}</button>
+        @if (loading() || allRows().length) { <button st-button variant="primary" type="button" (click)="create()"><st-icon [icon]="plus" [size]="16" /> {{ t('flags.new') }}</button> }
       </div>
+      @if (loading() || allRows().length) {
       <div class="row filters" role="search">
         <st-input class="grow" type="search" [label]="t('flags.search')" [(value)]="q" />
         <st-segmented [label]="t('flags.state')" [options]="states()" [(value)]="state" />
         <st-select [label]="t('flags.env')" [options]="envs()" [value]="env()" (valueChange)="setEnv($event)" />
         <st-select [label]="t('flags.modified')" [options]="mods()" [(value)]="modified" />
       </div>
+      }
       @if (lockedRows()) { <p class="notice small" role="status"><st-icon [icon]="lock" [size]="14" /> {{ t('flags.prodLocked') }}</p> }
 
       @if (failed()) {
         <st-empty-state [title]="t('flags.loadError')" [description]="t('flags.loadErrorHint')"><button st-button type="button" (click)="load()">{{ t('flags.retry') }}</button></st-empty-state>
       } @else if (!loading() && !allRows().length) {
-        <st-empty-state [title]="t('flags.empty')" [description]="t('flags.emptyHint')"><button st-button variant="primary" type="button" (click)="create()">{{ t('flags.new') }}</button></st-empty-state>
+        <st-empty-state [title]="t('flags.empty')" [description]="t('flags.emptyHint')"><button st-button variant="primary" type="button" (click)="create()">{{ t('flags.createFirst') }}</button></st-empty-state>
       } @else {
         <st-table [columns]="columns()" [rows]="rows()" [loading]="loading()" [caption]="t('flags.title')" [clickable]="true" [emptyTitle]="t('flags.noMatch')" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">

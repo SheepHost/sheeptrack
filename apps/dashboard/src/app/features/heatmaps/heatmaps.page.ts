@@ -2,8 +2,9 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } 
 import { rangeDates, AnalyticsApi, Frustration, HeatmapClicks, HeatmapPage, HeatmapScroll, HeatmapSnapshot } from '../../core/api-analytics';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
+import { RouterLink } from '@angular/router';
 import { Workspace } from '../../core/workspace';
-import { SegmentedControl, Stat, Table } from '../../ui';
+import { Button, SegmentedControl, Stat, Table } from '../../ui';
 import { analysis, pct, persisted } from '../analytics-shared/analysis';
 import { AnalysisState, FORM_CSS } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
@@ -19,7 +20,7 @@ import { HelpLink } from '../help/help-link';
  */
 @Component({
   selector: 'st-heatmaps-page',
-  imports: [HelpLink, AnalysisState, SegmentedControl, Stat, Table, SeriesChart, HeatCanvas, HeatSnapshot],
+  imports: [HelpLink, AnalysisState, Button, RouterLink, SegmentedControl, Stat, Table, SeriesChart, HeatCanvas, HeatSnapshot],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page" style="--accent: var(--series-6)">
@@ -35,12 +36,12 @@ import { HelpLink } from '../help/help-link';
 
       @switch (tab()) {
         @case ('scroll') {
-          <st-analysis-state [loading]="scroll.loading()" [error]="scroll.error()" [hasData]="!!scroll.data()" [empty]="!pattern().trim() || scroll.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="t('heatmaps.emptyText')" (retry)="scroll.reload()">
+          <st-analysis-state [loading]="scroll.loading()" [error]="scroll.error()" [hasData]="!!scroll.data() || !pattern().trim()" [empty]="!pattern().trim() || scroll.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="pattern().trim() ? t('heatmaps.emptyText') : t('heatmaps.pickText')" (retry)="scroll.reload()">
             <div class="stats">
               <st-stat [label]="t('heatmaps.views')" [value]="scroll.data()?.total ?? 0" />
               @for (k of [25, 50, 75, 100]; track k) { <st-stat [label]="t('heatmaps.reached', { n: k })" [value]="round(reach(k) * 100)" suffix="%" /> }
             </div>
-            <section class="card"><h2>{{ t('heatmaps.scrollDepth') }}</h2>
+            <section class="card"><header class="card-head"><h2>{{ t('heatmaps.scrollDepth') }}</h2></header>
               <st-series-chart [label]="t('heatmaps.scrollDepth')" [labels]="depthLabels()" [series]="depthSeries()" kind="area" [accent]="6" [loading]="scroll.loading()" [formatter]="pctFmt" /></section>
           </st-analysis-state>
         }
@@ -50,7 +51,7 @@ import { HelpLink } from '../help/help-link';
           </st-analysis-state>
         }
         @default {
-          <st-analysis-state [loading]="clicks.loading()" [error]="clicks.error()" [hasData]="!!clicks.data()" [empty]="!pattern().trim() || clicks.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="t('heatmaps.emptyText')" (retry)="clicks.reload()">
+          <st-analysis-state [loading]="clicks.loading()" [error]="clicks.error()" [hasData]="!!clicks.data() || !pattern().trim()" [empty]="!pattern().trim() || clicks.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="pattern().trim() ? t('heatmaps.emptyText') : t('heatmaps.pickText')" (retry)="clicks.reload()">
             <section class="card">
               <p class="small muted">{{ t('heatmaps.totalClicks', { n: i18n.number(clicks.data()?.total ?? 0) }) }} · {{ snap.data() ? t('heatmaps.fromReplay') : t('heatmaps.blank') }}</p>
               <div class="stage" [class.blank]="!showSnapshot()">
@@ -64,15 +65,16 @@ import { HelpLink } from '../help/help-link';
       }
 
       <section class="card">
-        <h2>{{ t('heatmaps.pages') }}</h2>
+        <header class="card-head"><h2>{{ t('heatmaps.pages') }}</h2></header>
         <st-analysis-state [loading]="pages.loading()" [error]="pages.error()" [hasData]="!!pages.data()" [empty]="pages.data()?.length === 0" [emptyTitle]="t('heatmaps.noPages')" [emptyText]="t('heatmaps.noPagesText')" (retry)="pages.reload()">
+          <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="filters.params()">{{ t('overview.install') }}</a>
           <st-table [columns]="pageCols()" [rows]="pageRows()" [caption]="t('heatmaps.pages')" [clickable]="true" (rowClick)="pick($event.urlPattern)" csvName="heatmap-pages" />
         </st-analysis-state>
       </section>
     </div>
   `,
   styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .editor { display: grid; gap: var(--sp-3); } .grow { flex: 1 1 260px; }
-    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--sp-4); } .stats > * { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); padding: var(--sp-4); }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--sp-4); } .stats > * { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); }
     .stage { position: relative; width: 100%; height: min(70vh, 640px); margin-block: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); overflow: hidden; background: var(--surface); }
     .stage.blank { background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px); background-size: 10% 10%; background-color: var(--surface-2); }
     ${FORM_CSS}`],
@@ -80,7 +82,7 @@ import { HelpLink } from '../help/help-link';
 export class HeatmapsPage {
   protected readonly t = inject(I18n).t;
   protected readonly i18n = inject(I18n);
-  private readonly filters = inject(GlobalFilters);
+  protected readonly filters = inject(GlobalFilters);
   private readonly ws = inject(Workspace);
   private readonly api = inject(AnalyticsApi);
   protected readonly project = computed(() => this.ws.project()?.id ?? null);

@@ -2,10 +2,11 @@ import { DestroyRef, ChangeDetectionStrategy, Component, computed, effect, injec
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
-import { Badge, Button, EmptyState, SegmentedControl, Skeleton, Toasts } from '../../ui';
+import { Badge, Button, SegmentedControl, Skeleton, Toasts } from '../../ui';
 import { SettingsApi } from './settings.api';
 import { FRAMEWORKS, Framework, hasEvents, snippetFor } from './settings.logic';
 import { HelpLink } from '../help/help-link';
+import { SettingsNoProject } from './no-project';
 
 type Probe = 'waiting' | 'received' | 'unavailable';
 const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
@@ -13,12 +14,12 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
 /** UC1: copy the snippet for your stack, then watch "first events received" flip live (light poll, paused when the tab is hidden). */
 @Component({
   selector: 'st-settings-install-page',
-  imports: [HelpLink, Badge, Button, EmptyState, SegmentedControl, Skeleton],
+  imports: [HelpLink, SettingsNoProject, Badge, Button, SegmentedControl, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       @if (!project()) {
-        <st-empty-state [title]="t('settings.noProject')" [description]="t('settings.noProjectHint')" />
+        <st-settings-no-project />
       } @else {
         <section class="card stack">
           <h2>{{ t('install.title') }}</h2><st-help-link view="settings/install" />

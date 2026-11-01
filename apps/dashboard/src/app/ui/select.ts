@@ -20,7 +20,7 @@ let uid = 0;
     </span>
   `,
   styles: `
-    :host { display: grid; gap: var(--sp-1); min-width: 0; flex: none; }
+    :host { display: grid; gap: var(--sp-2); min-width: 0; flex: none; }
     label { font-size: var(--fs-13); font-weight: 560; }
     .wrap { position: relative; display: block; }
     select { appearance: none; width: 100%; min-height: var(--hit); padding: 0 calc(var(--sp-3) + 20px) 0 var(--sp-3); background: var(--surface); color: var(--text);

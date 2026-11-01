@@ -4,7 +4,8 @@ import { AnalyticsApi, FunnelResult, toQueryFilters } from '../../core/api-analy
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
-import { Button, Select, SegmentedControl, Stat, Table } from '../../ui';
+import { ListFilter } from 'lucide-angular';
+import { Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table } from '../../ui';
 import { analysis, duration, pct, persisted } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
@@ -14,10 +15,10 @@ import { HelpLink } from '../help/help-link';
 /** Funnel builder (FR-ADV funnels): 2-10 steps, window, strict/loose order, optional steps, breakdown, period comparison, drop-off drill-down. */
 @Component({
   selector: 'st-funnels-page',
-  imports: [HelpLink, SaveWidget, AnalysisState, EventInput, PropFilters, Button, Select, SegmentedControl, Stat, Table, RouterLink],
+  imports: [HelpLink, SaveWidget, AnalysisState, EventInput, PropFilters, Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page" style="--accent: var(--series-2)">
+    <div class="page">
       <div class="page-head"><h1>{{ t('nav.funnels') }}</h1><st-help-link view="funnels" /><button st-button variant="secondary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button></div>
 
       <section class="card editor" [attr.aria-label]="t('funnels.steps')">
@@ -31,10 +32,10 @@ import { HelpLink } from '../help/help-link';
                   <label class="chk"><input type="checkbox" [checked]="!!s.optional" (change)="patchStep(i, { optional: $any($event.target).checked })" />{{ t('funnels.optional') }}</label>
                 }
                 <div class="actions">
-                  <button st-button variant="ghost" size="sm" type="button" (click)="toggleFilters(i)" [attr.aria-expanded]="open().has(i)">{{ t('ana.filters') }}{{ s.properties?.length ? ' (' + s.properties!.length + ')' : '' }}</button>
-                  <button st-button variant="ghost" size="sm" type="button" [disabled]="i === 0" (click)="move(i, -1)" [attr.aria-label]="t('ana.moveUp')">↑</button>
-                  <button st-button variant="ghost" size="sm" type="button" [disabled]="i === draft().steps.length - 1" (click)="move(i, 1)" [attr.aria-label]="t('ana.moveDown')">↓</button>
-                  <button st-button variant="ghost" size="sm" type="button" [disabled]="draft().steps.length <= 2" (click)="removeStep(i)" [attr.aria-label]="t('ana.remove')">×</button>
+                  <button st-button variant="secondary" size="sm" type="button" (click)="toggleFilters(i)" [attr.aria-expanded]="open().has(i)"><st-icon [icon]="filterIcon" [size]="16" />{{ t('ana.filters') }}{{ s.properties?.length ? ' (' + s.properties!.length + ')' : '' }}</button>
+                  <st-icon-button icon="up" [label]="t('ana.moveUp')" [disabled]="i === 0" (pressed)="move(i, -1)" />
+                  <st-icon-button icon="down" [label]="t('ana.moveDown')" [disabled]="i === draft().steps.length - 1" (pressed)="move(i, 1)" />
+                  <st-icon-button icon="remove" [label]="t('ana.remove')" [disabled]="draft().steps.length <= 2" (pressed)="removeStep(i)" />
                 </div>
               </div>
               @if (open().has(i)) { <div class="sfilters"><st-prop-filters [value]="s.properties ?? []" (valueChange)="patchStep(i, { properties: $event })" /></div> }
@@ -56,7 +57,7 @@ import { HelpLink } from '../help/help-link';
       </section>
 
       @if (!query()) {
-        <p class="muted">{{ t('funnels.needSteps') }}</p>
+        <st-empty-state [title]="t('funnels.needSteps')" [description]="t('funnels.needStepsText')" />
       } @else {
         <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!res()" [empty]="!!g() && g()!.steps[0].count === 0" [emptyTitle]="t('funnels.noData')" [emptyText]="t('funnels.noDataText')" (retry)="a.reload()">
           @if (g(); as grp) {
@@ -125,15 +126,17 @@ import { HelpLink } from '../help/help-link';
     </div>
   `,
   styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } 
-    .editor { display: grid; gap: var(--sp-4); }
-    .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+    .page { --accent: var(--primary); }
+    .editor { display: grid; gap: var(--sp-5); } .editor > button { justify-self: start; }
+    .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-4); }
     .srow { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
-    .n { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--on-primary); font-size: var(--fs-12); flex: none; }
+    .srow st-event-input { flex: 1 1 200px; }
+    .n { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--primary-tint); color: var(--primary-text); font-size: var(--fs-13); font-weight: 600; flex: none; }
     .sfilters { padding: var(--sp-2) 0 var(--sp-2) 32px; }
-    .opts { padding-top: var(--sp-3); border-top: 1px solid var(--border); }
+    .opts { gap: var(--sp-4); }
     .win { display: flex; gap: var(--sp-2); } .win .f { width: 72px; } .bd { flex: 1 1 200px; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-4); }
-    .stats > * { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); padding: var(--sp-4); }
+    .stats > * { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); align-content: start; }
     .med { display: grid; gap: var(--sp-1); } .med .v { font-size: var(--fs-28); line-height: var(--lh-28); font-weight: 650; letter-spacing: var(--track-28); }
     .groups { display: grid; gap: var(--sp-3); overflow-x: auto; }
     .bars { list-style: none; margin: 0 0 var(--sp-3); padding: 0; display: grid; gap: var(--sp-3); }
@@ -153,6 +156,7 @@ import { HelpLink } from '../help/help-link';
 })
 export class FunnelsPage {
   protected readonly t = inject(I18n).t;
+  protected readonly filterIcon = ListFilter;
   protected readonly i18n = inject(I18n);
   protected readonly filters = inject(GlobalFilters);
   private readonly ws = inject(Workspace);

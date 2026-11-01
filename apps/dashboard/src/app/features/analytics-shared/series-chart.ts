@@ -51,7 +51,7 @@ export function barPath(x: number, y: number, w: number, base: number, r = 4): s
             @for (a of areas(); track $index; let i = $index) { <path [attr.d]="a" [style.fill]="color(i)" class="area" /> }
           }
           @for (p of paths(); track $index; let i = $index) {
-            <path [attr.d]="p" pathLength="1" [style.stroke]="color(i)" [class.draw]="drawing()" [class.dashed]="series()[i]?.dashed" class="line" />
+            <path [attr.d]="p" [attr.pathLength]="series()[i]?.dashed ? null : 1" [style.stroke]="color(i)" [class.draw]="drawing() && !series()[i]?.dashed" [class.dashed]="series()[i]?.dashed" class="line" />
           }
         }
         @if (active() !== null) {
@@ -62,7 +62,7 @@ export function barPath(x: number, y: number, w: number, base: number, r = 4): s
       <div class="tip small" [class.show]="active() !== null" [style.transform]="'translate(' + tipX() + 'px, 8px)'" aria-hidden="true">
         @if (active() !== null) {
           <strong>{{ labels()[active()!] }}</strong>
-          @for (s of series(); track $index; let i = $index) { <div class="num"><i [style.background]="color(i)"></i>{{ s.name }} <b>{{ fmt()(s.values[active()!] ?? 0) }}</b></div> }
+          @for (s of series(); track $index; let i = $index) { <div class="num"><i [style.background]="color(i)" [class.dashed]="s.dashed"></i>{{ s.name }} <b>{{ fmt()(s.values[active()!] ?? 0) }}</b></div> }
           @for (a of notesAt(); track $index) { <div class="note-text">{{ a.text }}</div> }
         }
       </div>
@@ -76,19 +76,19 @@ export function barPath(x: number, y: number, w: number, base: number, r = 4): s
   styles: `
     :host { position: relative; display: block; min-width: 0; }
     .legend { display: flex; gap: var(--sp-3); flex-wrap: wrap; list-style: none; margin: 0 0 var(--sp-2); padding: 0; color: var(--text-2); }
-    i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
-    i.dashed { background: none !important; border: 1.5px dashed currentColor; }
+    i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: var(--sp-2); }
+    i.dashed { width: 16px; height: 0; border-radius: 0; background: none !important; border-top: 2px dashed currentColor; vertical-align: middle; }
     .progress { position: absolute; inset: 0 0 auto 0; height: 2px; overflow: hidden; opacity: 0; transition: opacity var(--dur-fast) linear; }
     .progress.on { opacity: 1; }
     .progress span { display: block; height: 100%; background: linear-gradient(90deg, transparent, var(--primary), transparent); transform: translateX(-100%); animation: var(--shimmer); }
     .plot { position: relative; min-width: 0; }
     svg { display: block; overflow: visible; touch-action: pan-y; }
     svg:focus-visible { outline-offset: 4px; border-radius: 4px; }
-    .grid { stroke: var(--border); stroke-width: 1; } .guide { stroke: var(--border-strong); stroke-width: 1; stroke-dasharray: 3 3; }
+    .grid { stroke: var(--border); stroke-width: 1; opacity: .7; } .guide { stroke: var(--border-strong); stroke-width: 1; stroke-dasharray: 3 3; }
     .note { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 2 3; opacity: .7; } .note-flag { fill: var(--text-2); }
     .axis { fill: var(--text-2); font-size: 12px; } .num { font-variant-numeric: tabular-nums; }
     .line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-    .line.dashed { stroke-dasharray: 4 4; opacity: .75; }
+    .line.dashed { stroke-width: 1.5; stroke-dasharray: 4 4; }
     .area { opacity: .12; stroke: none; }
     .bar { stroke: none; transition: opacity var(--dur-instant) linear; } .bar.dim { opacity: .45; }
     .draw { animation: st-draw var(--dur-slow) var(--ease) backwards; }
@@ -159,13 +159,14 @@ export class SeriesChart {
   });
 
   constructor() {
+    const destroyRef = inject(DestroyRef);
     afterNextRender(() => {
       const el = this.plot().nativeElement;
       const ro = new ResizeObserver(() => this.width.set(Math.max(240, Math.floor(el.clientWidth))));
       ro.observe(el);
-      inject(DestroyRef).onDestroy(() => ro.disconnect());
+      destroyRef.onDestroy(() => ro.disconnect());
     });
-    inject(DestroyRef).onDestroy(() => cancelAnimationFrame(this.raf));
+    destroyRef.onDestroy(() => cancelAnimationFrame(this.raf));
 
     let first = true;
     effect(() => {
