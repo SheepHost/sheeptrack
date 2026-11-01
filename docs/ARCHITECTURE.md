@@ -64,6 +64,10 @@ Types : `packages/protocol/src/index.ts`. Règles de transport :
 - Flags : `GET /i/v1/flags/definitions?key=&env=` → `{ flags: FlagDefinition[], etag }` (sans les flags `server_only`) ; `POST /i/v1/flags` pour l'évaluation serveur. Événement `$feature_flag_called` (props `flag`, `variant`/`enabled`) à la 1re évaluation d'un flag par session.
 - Événements réservés : `$pageview`, `$screen`, `$autocapture`, `$identify`, `$error` (props `message`, `stack`, `type`, `fingerprint?`, `release`), `$feature_flag_called`, `$web_vitals`, `$rageclick`, `$deadclick`, `$network`, `$console`, `$session_end`.
 
+## API d'administration : usage
+
+`GET /api/v1/organizations/:orgId/usage` → `{ period: 'YYYY-MM', usage: {...}, limits: {...}, daily }`. `daily` : `Array<{ day: 'YYYY-MM-DD' (UTC), events, replay_sessions, replay_bytes, flag_evaluations, projects }>`, un élément par jour du 1er du mois à aujourd'hui, jours sans activité à 0 (recalculé depuis les données stockées ; `flag_evaluations` n'est pas stocké par jour, donc 0 ; `projects` = projets créés ce jour-là).
+
 ## Conventions de code
 
 - TypeScript strict, ESM. Identifiants en anglais, textes UI en i18n fr + en (FR-UI-04).

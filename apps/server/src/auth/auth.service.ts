@@ -257,4 +257,15 @@ export class AuthService {
     await this.prisma.user.update({ where: { id: userId }, data: { totpEnabled: true } });
     return { totpEnabled: true };
   }
+
+  /** Needs a current code (no backup codes exist); clears the secret. Sessions are stateless JWTs, so none is revoked, as for enroll/verify. */
+  async totpDisable(userId: string, code: string) {
+    this.throttleTotp(userId);
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, include: { memberships: { select: { organizationId: true } } } });
+    if (!user.totpEnabled || !user.totpSecret) throw new HttpException('TOTP is not enabled', HttpStatus.CONFLICT);
+    if (!this.checkTotp(user.email, user.totpSecret, code)) throw new UnauthorizedException('Invalid TOTP code');
+    await this.prisma.user.update({ where: { id: userId }, data: { totpEnabled: false, totpSecret: null } });
+    for (const m of user.memberships) await this.audit.log(m.organizationId, `user:${userId}`, 'user.totp_disable', userId);
+    return { totpEnabled: false };
+  }
 }
