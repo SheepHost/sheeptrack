@@ -340,7 +340,7 @@ test('heatmaps: daily aggregation of clicks and scroll, frustration, replay snap
   const sess = { did: 'h1', at: noon, session: 'hs1' };
   await insert(pid, [
     click(500, 100), click(500, 100), click(500, 100), click(0, 0), click(5000, 100),
-    click(10, 10, '$rageclick'), click(10, 10, '$rageclick'), click(20, 20, '$deadclick'),
+    click(10, 10, '$rageclick'), click(10, 10, '$rageclick'), click(20, 20, '$deadclick'), click(30, 30, '$errorclick'),
     { ...sess, name: '$scroll_depth', props: { url: '/pricing', max_pct: 50 } }, { ...sess, name: '$scroll_depth', props: { url: '/pricing', max_pct: 100 } }, { ...sess, name: '$scroll_depth', props: { url: '/pricing', max_pct: 100 } },
     { ...sess, name: '$pageview', props: { url: 'https://example.com/pricing' } },
   ]);
@@ -353,7 +353,10 @@ test('heatmaps: daily aggregation of clicks and scroll, frustration, replay snap
   assert.equal(s.total, 3);
   assert.deepEqual([s.depth[10].share, s.depth[15].share], [1, 2 / 3]); // 50 % and 75 %
   const fr = (await A.client.req('GET', api(`/heatmaps/frustration?dateFrom=${at(0).toISOString()}`, pid))).json;
-  assert.deepEqual([fr[0].path, fr[0].rageClicks, fr[0].deadClicks, fr[0].sessions, fr[0].selectors[0].selector], ['/pricing', 2, 1, 1, 'button.buy']);
+  assert.deepEqual([fr[0].path, fr[0].rageClicks, fr[0].deadClicks, fr[0].errorClicks, fr[0].sessions, fr[0].selectors[0].selector], ['/pricing', 2, 1, 1, 1, 'button.buy']);
+  assert.deepEqual(fr[0].selectors[0], { selector: 'button.buy', rageClicks: 2, deadClicks: 1, errorClicks: 1 });
+  // tenant isolation: another org's project never sees these counts (RLS)
+  assert.equal((await B.client.req('GET', api(`/heatmaps/frustration?dateFrom=${at(0).toISOString()}`, pid))).status, 404);
   // snapshot: the chunk holding the rrweb FullSnapshot of a replayed session
   assert.equal((await A.client.req('GET', api('/heatmaps/snapshot?urlPattern=/pricing', pid))).status, 404);
   const { S3Service } = await import('../core/s3.service.js');

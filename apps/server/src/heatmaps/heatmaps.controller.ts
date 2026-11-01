@@ -37,7 +37,7 @@ export class HeatmapsController {
   /** Scroll depth: { total, depth: [{pct, reached, share}] }. */
   @Get('scroll') scroll(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: PatternDto) { return this.svc.scroll(t.orgId!, pid, q.urlPattern, q); }
 
-  /** Rage / dead clicks per page: [{path, rageClicks, deadClicks, sessions, selectors}]. */
+  /** Rage / dead / error clicks per page: [{path, rageClicks, deadClicks, errorClicks, sessions, selectors}]. */
   @Get('frustration') frustration(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: FrustrationDto) { return this.svc.frustration(t.orgId!, pid, q, q.limit ?? 50); }
 
   /** Latest replay snapshot of a page: { sessionId, seq, url, pageViewAt } (full snapshot chunk to render under the heatmap). */

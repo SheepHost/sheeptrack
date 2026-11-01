@@ -4,7 +4,7 @@ import { Filters } from '../../core/filters';
 
 export const SORTS = ['startedAt', 'durationMs', 'errorCount'] as const;
 export const TEXT_KEYS = ['country', 'platform', 'os', 'device', 'browser', 'url', 'event', 'errorText', 'distinctId', 'flag', 'clickedSelector', 'durMin', 'durMax'] as const;
-export const TRI_KEYS = ['hasError', 'rageClick', 'hasReplay'] as const; // 'true' | 'false' | null
+export const TRI_KEYS = ['hasError', 'rageClick', 'errorClick', 'hasReplay'] as const; // 'true' | 'false' | null
 export type TextKey = (typeof TEXT_KEYS)[number];
 export type TriKey = (typeof TRI_KEYS)[number];
 
@@ -42,6 +42,6 @@ export function toSessionQuery(f: SessionFilters, g: Pick<Filters, 'env' | 'vers
     durationMin: ms(f.durMin), durationMax: ms(f.durMax), country: f.country?.replaceAll(' ', ''), platform: f.platform ?? undefined, os: f.os ?? undefined,
     device: f.device ?? undefined, browser: f.browser ?? undefined, url: f.url ?? undefined, event: f.event ?? undefined, hasError: f.hasError ?? undefined,
     errorText: f.errorText ?? undefined, distinctId: f.distinctId ?? undefined, flag: f.flag ?? undefined, clickedSelector: f.clickedSelector ?? undefined,
-    rageClick: f.rageClick ?? undefined, hasReplay: f.hasReplay ?? undefined, sort: f.sort, order: f.order, limit, cursor: cursor ?? undefined,
+    rageClick: f.rageClick ?? undefined, errorClick: f.errorClick ?? undefined, hasReplay: f.hasReplay ?? undefined, sort: f.sort, order: f.order, limit, cursor: cursor ?? undefined,
   };
 }
