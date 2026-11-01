@@ -13,7 +13,7 @@ Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infr
 - Passe design : cartes et tableaux sans double cadre, KPI, graphique, états vides, boutons icône, formulaires. Bug des KPI négatifs corrigé.
 
 ## En cours
-- Logo : empreinte de sabot fusionnée (charte dans `docs/brand/BRAND.md`), mais le dessin ressemble à des poumons ; à retravailler avant de le considérer comme final (pointes plus marquées, griffes plus allongées et effilées, tester à 16 px et auprès de personnes).
+- Logo : redessiné en piste de deux empreintes à onglons effilés (charte et script dans `docs/brand/`) pour ne plus évoquer des poumons ; reste à le tester auprès de personnes (lecture à première vue, favicon 16 px).
 
 ## À faire
 
