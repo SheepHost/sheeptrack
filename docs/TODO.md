@@ -1,22 +1,56 @@
 # Suite
 
 ## État (2026-11-01)
-Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infra). Build, tests unitaires et e2e serveur verts.
+Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infra). Build, 49 tests serveur, 57 e2e serveur et 137 tests dashboard verts.
 
 ## Fait récemment
 - Écarts dashboard ↔ serveur comblés : désactivation TOTP, renvoi d'invitation, lien d'invitation `/invitation/:token`, `/usage` avec série `daily`, liaison OIDC, redirection après inscription (étape « vérifiez votre boîte mail »).
-- FR-RPW-14 : événement `$errorclick`, marqueur dans le player, filtre `errorClick` sur les sessions de replay.
+- FR-RPW-14 : événement `$errorclick`, marqueur dans le player, filtre `errorClick` sur les sessions, colonne dans les heatmaps de frustration (requête repliée dans `analytics/sql/events.ts`).
 - Réconciliation S3 et export d'organisation en streaming (mémoire bornée).
+- Perf analytics (NFR-05) : index couvrants, table `pageview_facts`, requêtes réécrites ; voir docs/perf.md.
 - Bundle initial du dashboard sous le budget (dictionnaires i18n chargés à la demande).
+- Aide intégrée : 25 guides fr/en, recherche, palette de commandes, raccourci `?`, lien « ? » par vue.
+- Passe design : cartes et tableaux sans double cadre, KPI, graphique, états vides, boutons icône, formulaires. Bug des KPI négatifs corrigé.
+
+## En cours
+- Refonte du logo (agent Opus + OpenRouter) : branche non fusionnée ; charte attendue dans `docs/brand/`.
 
 ## À faire
-- Phase D : revue Opus (code-review + apple-design), corrections.
-- Perf analytics (NFR-05) : tout < 2 s au volume de référence sauf la web analytics (≈ 2 à 2,5 s, pistes : table de faits par session ou ClickHouse) ; voir docs/perf.md et docs/ops.md. Migrations `analytics_perf` et `replay_chunks_s3_key_idx` : index à créer avec `CONCURRENTLY` sur une grosse base.
-- Heatmaps de frustration : replier `$errorclick` dans `analytics/sql/events.ts` et supprimer la copie `heatmaps/frustration.ts`.
+
+### Revue et vérification
+- Phase D : revue de code (`/code-review`), puis apple-design sur le dashboard, corrections.
+- Passer dans le navigateur, en clair, en sombre et à 375 px : Consentement, Erreurs, Tableaux de bord, Cohortes, Expériences, aide (index, page de guide, `?`, palette), tableaux posés directement sur le fond (Événements, Erreurs, Sessions).
+- Confirmer dans un vrai Chrome le délai d'affichage des pages (2 à 5 s observés dans le panneau intégré, probablement dû à la limitation de `requestAnimationFrame` ; à écarter).
+- Barre d'outils en largeur ~800 px : le sélecteur de période est recouvert par celui des environnements.
+- Mesures de perf à confirmer sur le matériel cible.
+
+### Produit
+- Perf : web analytics encore à 2 à 2,5 s (p95 jusqu'à 3,6 s sous charge). Pistes : table de faits par session, ou ClickHouse (porte G2).
+- Accents de couleur par vue (Cohortes, Tableaux de bord, Parcours, Heatmaps, Rétention) : trancher pour n'en garder qu'un.
+- Liens `/help/<slug>` à ajouter dans les états vides.
+- Chronologie du player : `buildTimeline` ignore `$errorclick` (le marqueur existe côté player).
+- Écrans manquants : export et effacement RGPD par personne, rotation de la clé publique, configuration SSO d'organisation (domaines DNS), liste et révocation des liens de partage (le texte `sessions.shareHint` promet des « réglages du projet »).
+- Libellé trompeur : connexion par mot de passe refusée avec SSO imposé (403 `ssoRequired`) affiché comme « Les inscriptions sont fermées ».
+- `aria-label` long pour le champ « Version » de la barre d'outils (touche `shell.ts`).
 - TOTP : la désactivation n'invalide pas les autres sessions (JWT sans état) ; pas de codes de secours.
 - `daily.flag_evaluations` vaut toujours 0 (compteur mensuel seulement) ; `daily` est recalculé à chaque requête.
-- Export RGPD par personne (`gdpr.service.ts`) encore en mémoire ; `retention.service` et `purge.service` chargent tous les projets.
-- Export d'organisation : transaction ouverte pendant l'upload (délai 600 s) ; migration `replay_chunks_s3_key_idx` non concurrente, à créer avec `CONCURRENTLY` sur une grosse base.
-- Parcours OIDC (liaison, succès du TOTP après OIDC) non vérifiés avec un vrai fournisseur.
-- Les analyses sont en POST : le test de fuite (GET seulement) ne les couvre pas, l'isolation est vérifiée dans analytics.e2e.
 - Option : proxy d'assets pour le player (img-src/font-src externes).
+
+### Serveur et exploitation
+- SDK Android : `release = 1.0(1)` est refusé par le téléversement de sourcemaps (`safeRelease`) ; la désobfuscation Android ne peut pas marcher telle quelle (le curl du README Android échouerait aussi).
+- SDK web : sans option `environment`, il envoie toujours `prod` ; l'« Environnement par défaut » du projet ne pilote rien.
+- Export RGPD par personne (`gdpr.service.ts`) encore en mémoire ; `retention.service` et `purge.service` chargent tous les projets.
+- Export d'organisation : transaction ouverte pendant l'upload (délai 600 s) ; un export de plus de 10 minutes échoue.
+- Migrations `analytics_perf` et `replay_chunks_s3_key_idx` : verrou d'écriture pendant la création des index ; sur une grosse base, créer les index avec `CONCURRENTLY` avant (procédure dans docs/ops.md, non testée).
+- Les triggers de `pageview_facts` sont sur le chemin d'ingestion (surcoût mesuré ≈ 1,2 ms par lot de 100) : à surveiller. Parcours et web analytics ouvrent jusqu'à 4 connexions par appel : surveiller le pool.
+- Les analyses sont en POST : le test de fuite (GET seulement) ne les couvre pas, l'isolation est vérifiée dans analytics.e2e.
+- Parcours OIDC (liaison, succès du TOTP après OIDC) non vérifiés avec un vrai fournisseur.
+
+### Documentation
+- `docs/install.md` §5 dit que l'envoi automatique du dump vers S3 n'existe pas, alors que le code le fait (job quotidien 04:15, 14 jours) : corriger.
+- Guides d'aide rédigés à partir du code, pas testés en conditions réelles : relecture par quelqu'un qui installe l'outil pour la première fois. `npm install @sheeptrack/web` : vérifier que le paquet est publié. Plafonds cités (20 `$error`, 100 `$console`, …) relus dans le code, jamais mesurés.
+- Modèles RGPD (docs/privacy) à faire valider juridiquement.
+
+### Nettoyage local
+- Worktrees et branches `worktree-agent-*` restants (dont `agent-a0cbf…`), conteneurs docker `sheeptrack-dev-*` et `sheeptrack-perf-pg-*`, serveur de test sur le port 3000.
+- Comptes de test en base de dev : `bug2@example.com`, `design@dev.test`, `demo@sheeptrack.local` (identifiants dans `.dev-login.txt`, non versionné) ; projet « Boutique démo » et ses 739 événements.
