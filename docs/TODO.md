@@ -4,7 +4,6 @@
 - Worktrees serveur (branches `worktree-agent-*` dans `.claude/worktrees/`) : analytics (~15 %), À finir puis fusionner dans main.
 - Main checkout, non commité : `apps/dashboard` (Organisation/Paramètres, ~70 %) ; `deploy/` + Dockerfile (infra ~20 % : manquent CI, k6, README, docs/install.md, docs/privacy/).
 - Dashboard à ajouter : bannière d'accès support (`/me.support`), écrans vérification d'e-mail et TOTP après OIDC (`/?totp=required`), liaison OIDC explicite (`POST /me/oidc/link`).
-- Ops : réconciliation S3 et export d'org tamponnés en mémoire (OK au volume de référence, à revoir au-delà).
 
 ## Écarts dashboard ↔ serveur à combler (après fusion phase B)
 - Serveur : endpoint de désactivation TOTP ; renvoi d'invitation ; lien e-mail d'invitation `/invitations/accept?token=` → aligner sur la route dashboard `/invitation/:token` ; `/usage` en série temporelle (par jour) ; `GET /projects/:id/events` (fourni par l'agent analytics ?).

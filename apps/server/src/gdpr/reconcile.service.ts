@@ -4,18 +4,27 @@ import { PrismaService } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
 import { runLocked } from '../retention/lock.js';
 
-const KEY_RE = /^o\/([0-9a-f-]{36})\/p\/([0-9a-f-]{36})\/(s\/.+)$/;
-const ANY_RE = /^o\/([0-9a-f-]{36})\/p\/([0-9a-f-]{36})\//;
+const UUID = '[0-9a-f-]{36}';
+const ORG_PREFIX_RE = new RegExp(`^o/(${UUID})/$`);
+const PROJECT_PREFIX_RE = new RegExp(`^o/(${UUID})/p/(${UUID})/$`);
 const MIN_AGE_MS = 24 * 3_600_000; // a blob is written before its row, and a row is committed before the blob is listed
+export const RECONCILE_BATCH = 1000; // keys / rows held in memory at a time (S3 list page and DeleteObjects limit)
+
+type Row = { session_id: string; seq: number; s3_key: string; created_at: Date };
+const byteOrder = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b)); // S3 lists in UTF-8 byte order, and so does COLLATE "C"
 
 /**
  * Daily S3 <-> database reconciliation (blob lifecycle): blobs without a row are deleted, rows without a blob are removed.
- * Objects younger than 24 h are ignored (ingestion in flight). Nothing is deleted if the bucket listing fails midway.
- * shortcut: the key set of the whole bucket is held in memory (fine up to a few million chunks).
+ * Objects younger than 24 h are ignored (ingestion in flight).
+ * Memory is bounded (a few RECONCILE_BATCH-sized pages) whatever the bucket size: per project, the bucket listing and replay_chunks (index
+ * (project_id, s3_key COLLATE "C")) are walked in the same key order and merged. Each deletion is decided from both sides at that key,
+ * so a failure midway (S3 listing, database) just stops the run; what was already removed was orphaned, the rest is for the next run.
  */
 @Injectable()
 export class ReconcileService {
   private readonly log = new Logger('Reconcile');
+  /** Page size on both sides; only tests change it, to cross page boundaries with a few rows. */
+  batch = RECONCILE_BATCH;
 
   constructor(private readonly prisma: PrismaService, private readonly s3: S3Service) {}
 
@@ -25,65 +34,114 @@ export class ReconcileService {
   }
 
   async run(now = new Date()): Promise<{ orphanBlobs: number; orphanRows: number }> {
-    const present = new Map<string, Set<string>>(); // "org|project" -> every replay key in the bucket
-    const old = new Map<string, string[]>(); // same, keys older than MIN_AGE_MS
-    const projectsSeen = new Set<string>();
-    for await (const o of this.s3.list('o/')) {
-      const any = ANY_RE.exec(o.key);
-      if (!any) continue;
-      projectsSeen.add(`${any[1]}|${any[2]}`);
-      if (!KEY_RE.test(o.key)) continue; // sourcemaps & co: only the project's existence matters
-      const k = `${any[1]}|${any[2]}`;
-      (present.get(k) ?? present.set(k, new Set()).get(k)!).add(o.key);
-      if (now.getTime() - o.lastModified.getTime() > MIN_AGE_MS) (old.get(k) ?? old.set(k, []).get(k)!).push(o.key);
-    }
-
-    const projects = await this.prisma.project.findMany({ select: { id: true, organizationId: true } });
-    const known = new Set(projects.map((p) => `${p.organizationId}|${p.id}`));
-    let orphanBlobs = 0;
+    let orphanBlobs = await this.deleteUnknownProjects();
     let orphanRows = 0;
-
-    // 1. Blobs without a row. A project that no longer exists loses its whole prefix.
-    for (const k of projectsSeen) {
-      if (known.has(k)) continue;
-      const [org, project] = k.split('|');
-      orphanBlobs += await this.s3.deletePrefix(`o/${org}/p/${project}/`);
-    }
-    for (const p of projects) {
-      const keys = old.get(`${p.organizationId}|${p.id}`) ?? [];
-      for (let i = 0; i < keys.length; i += 1000) {
-        const slice = keys.slice(i, i + 1000);
-        const rows = await this.prisma.withOrg(p.organizationId, (tx) => tx.replayChunk.findMany({ where: { projectId: p.id, s3Key: { in: slice } }, select: { s3Key: true } }));
-        const have = new Set(rows.map((r) => r.s3Key));
-        const orphans = slice.filter((key) => !have.has(key));
-        await this.s3.deleteKeys(orphans);
-        orphanBlobs += orphans.length;
-      }
-
-      // 2. Rows without a blob.
-      const keys2 = present.get(`${p.organizationId}|${p.id}`) ?? new Set<string>();
-      const before = new Date(now.getTime() - MIN_AGE_MS);
-      let cursor: { projectId_sessionId_seq: { projectId: string; sessionId: string; seq: number } } | undefined;
-      for (;;) {
-        const page = await this.prisma.withOrg(p.organizationId, (tx) => tx.replayChunk.findMany({
-          where: { projectId: p.id, createdAt: { lt: before } }, orderBy: [{ sessionId: 'asc' }, { seq: 'asc' }], take: 1000,
-          ...(cursor ? { cursor, skip: 1 } : {}), select: { sessionId: true, seq: true, s3Key: true },
-        }));
-        if (!page.length) break;
-        cursor = { projectId_sessionId_seq: { projectId: p.id, sessionId: page.at(-1)!.sessionId, seq: page.at(-1)!.seq } };
-        const gone = page.filter((r) => !keys2.has(r.s3Key));
-        if (gone.length) {
-          const sessionIds = [...new Set(gone.map((r) => r.sessionId))];
-          await this.prisma.withOrg(p.organizationId, async (tx) => {
-            await tx.replayChunk.deleteMany({ where: { projectId: p.id, OR: gone.map((r) => ({ sessionId: r.sessionId, seq: r.seq })) } });
-            await tx.$executeRaw`UPDATE sessions SET has_replay = false WHERE project_id = ${p.id}::uuid AND id = ANY(${sessionIds}::text[])
-              AND NOT EXISTS (SELECT 1 FROM replay_chunks c WHERE c.project_id = sessions.project_id AND c.session_id = sessions.id)`;
-          });
-          orphanRows += gone.length;
-        }
-      }
+    for await (const p of this.projects()) {
+      const r = await this.reconcileProject(p, now);
+      orphanBlobs += r.orphanBlobs;
+      orphanRows += r.orphanRows;
     }
     if (orphanBlobs || orphanRows) this.log.warn(`reconciliation: ${orphanBlobs} blob(s) without row removed, ${orphanRows} row(s) without blob removed`);
+    return { orphanBlobs, orphanRows };
+  }
+
+  private async *projects(): AsyncGenerator<{ id: string; organizationId: string }> {
+    let after = '00000000-0000-0000-0000-000000000000';
+    for (;;) {
+      const page = await this.prisma.project.findMany({ where: { id: { gt: after } }, orderBy: { id: 'asc' }, take: 500, select: { id: true, organizationId: true } });
+      yield* page;
+      if (page.length < 500) return;
+      after = page.at(-1)!.id;
+    }
+  }
+
+  /** A project that no longer exists loses its whole prefix, whatever the age of its objects. Only the prefixes are listed (orgs, then projects). */
+  private async deleteUnknownProjects(): Promise<number> {
+    let deleted = 0;
+    let batch: { org: string; project: string }[] = [];
+    const flush = async () => {
+      const rows = await this.prisma.project.findMany({ where: { id: { in: batch.map((b) => b.project) } }, select: { id: true, organizationId: true } });
+      const known = new Set(rows.map((r) => `${r.organizationId}|${r.id}`));
+      for (const b of batch) if (!known.has(`${b.org}|${b.project}`)) deleted += await this.s3.deletePrefix(`o/${b.org}/p/${b.project}/`);
+      batch = [];
+    };
+    for await (const orgPrefix of this.s3.listPrefixes('o/')) {
+      const org = ORG_PREFIX_RE.exec(orgPrefix)?.[1];
+      if (!org) continue;
+      for await (const projectPrefix of this.s3.listPrefixes(`o/${org}/p/`)) {
+        const m = PROJECT_PREFIX_RE.exec(projectPrefix);
+        if (!m) continue;
+        batch.push({ org: m[1], project: m[2] });
+        if (batch.length >= this.batch) await flush();
+      }
+    }
+    if (batch.length) await flush();
+    return deleted;
+  }
+
+  /** replay_chunks of a project in S3 key (byte) order, one page at a time. */
+  private async *chunkRows(orgId: string, projectId: string): AsyncGenerator<Row> {
+    let after = '';
+    for (;;) {
+      const page = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<Row[]>`
+        SELECT session_id, seq, s3_key, created_at FROM replay_chunks
+        WHERE project_id = ${projectId}::uuid AND s3_key COLLATE "C" > ${after} ORDER BY s3_key COLLATE "C" LIMIT ${this.batch}`);
+      yield* page;
+      if (page.length < this.batch) return;
+      after = page.at(-1)!.s3_key;
+    }
+  }
+
+  /** Merge of the project's replay blobs (`s/` prefix; sourcemaps & co are not replay) with its rows: a key on one side only is an orphan. */
+  private async reconcileProject(p: { id: string; organizationId: string }, now: Date) {
+    const before = now.getTime() - MIN_AGE_MS;
+    const bi = this.s3.list(`o/${p.organizationId}/p/${p.id}/s/`);
+    const ri = this.chunkRows(p.organizationId, p.id);
+    let orphanBlobs = 0;
+    let orphanRows = 0;
+    let blobKeys: string[] = [];
+    let goneRows: Row[] = [];
+    const flushBlobs = async () => {
+      await this.s3.deleteKeys(blobKeys);
+      orphanBlobs += blobKeys.length;
+      blobKeys = [];
+    };
+    const flushRows = async () => {
+      if (!goneRows.length) return;
+      const gone = goneRows;
+      goneRows = [];
+      const sessionIds = [...new Set(gone.map((r) => r.session_id))];
+      await this.prisma.withOrg(p.organizationId, async (tx) => {
+        await tx.replayChunk.deleteMany({ where: { projectId: p.id, OR: gone.map((r) => ({ sessionId: r.session_id, seq: r.seq })) } });
+        await tx.$executeRaw`UPDATE sessions SET has_replay = false WHERE project_id = ${p.id}::uuid AND id = ANY(${sessionIds}::text[])
+          AND NOT EXISTS (SELECT 1 FROM replay_chunks c WHERE c.project_id = sessions.project_id AND c.session_id = sessions.id)`;
+      });
+      orphanRows += gone.length;
+    };
+
+    let b = await bi.next();
+    let r = await ri.next();
+    while (!b.done || !r.done) {
+      const order = b.done ? 1 : r.done ? -1 : byteOrder(b.value.key, r.value.s3_key);
+      if (order === 0) { // both sides know the key
+        b = await bi.next();
+        r = await ri.next();
+      } else if (order < 0) { // blob without row
+        if (b.value!.lastModified.getTime() < before) {
+          blobKeys.push(b.value!.key);
+          if (blobKeys.length >= this.batch) await flushBlobs();
+        }
+        b = await bi.next();
+      } else { // row without blob
+        if (r.value!.created_at.getTime() < before) {
+          goneRows.push(r.value!);
+          if (goneRows.length >= this.batch) await flushRows();
+        }
+        r = await ri.next();
+      }
+    }
+    await flushBlobs();
+    await flushRows();
     return { orphanBlobs, orphanRows };
   }
 }

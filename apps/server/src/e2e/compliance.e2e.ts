@@ -2,7 +2,7 @@
 // backup (NFR-10), key rotation, flags oracle guard, /metrics access.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { Client, signup, start, type Harness } from './harness.js';
 import type { PurgeService } from '../retention/purge.service.js';
@@ -153,6 +153,64 @@ test('reconciliation: blobs without row and rows without blob are removed, in-fl
   assert.equal(await blob(withBoth), true);
   assert.equal(await count('replay_chunks', 'project_id=$1', [A.project.id]), 1);
   await s3.deleteKeys([withBoth]);
+});
+
+test('putStream: a 12 MiB body goes up as a real multipart upload and reads back identical (streamed)', async () => {
+  const key = `exports/${randomUUID()}/stream.bin`;
+  const hash = createHash('sha256');
+  async function* body() { for (let i = 0; i < 192; i++) { const c = randomBytes(64 * 1024); hash.update(c); yield c; } }
+  assert.equal(await s3.putStream(key, body(), 'application/octet-stream', 5 * 1024 * 1024), 12 * 1024 * 1024);
+  const { body: back, size } = await s3.getStream(key);
+  const check = createHash('sha256');
+  for await (const c of back) check.update(c);
+  assert.equal(size, 12 * 1024 * 1024);
+  assert.equal(check.digest('hex'), hash.digest('hex'));
+  await s3.deleteKeys([key]);
+});
+
+test('reconciliation over several pages and key orders (seq 2 sorts after 10 as a string, pages of 50): only the real orphans go', async () => {
+  const A = await newOrg('reconcile-pages');
+  const sid = `s_${randomUUID()}`;
+  const N = 130;
+  reconcile.batch = 50; // several pages without thousands of (slow) S3 deletions
+  const key = (i: number) => `o/${A.orgId}/p/${A.project.id}/s/${sid}/${i}.json.gz`;
+  await q(`INSERT INTO sessions (project_id, organization_id, id, distinct_id, started_at, ended_at, has_replay) VALUES ($1,$2,$3,'d',now(),now(),true)`, [A.project.id, A.orgId, sid]);
+  await q(`INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256, created_at)
+    SELECT $1::uuid, $2::uuid, $3, i, 'dom', 'o/' || $2 || '/p/' || $1 || '/s/' || $3 || '/' || i || '.json.gz', 2, now(), now(), 'x', now() - interval '3 days' FROM generate_series(0, $4::int - 1) i`,
+    [A.project.id, A.orgId, sid, N]);
+  const rowOnly = new Set([3, 70, 129]);
+  const blobOnly = [N + 1, N + 2, N + 20];
+  const toPut = [...Array.from({ length: N }, (_v, i) => i).filter((i) => !rowOnly.has(i)), ...blobOnly];
+  for (let i = 0; i < toPut.length; i += 50) await Promise.all(toPut.slice(i, i + 50).map((n) => s3.put(key(n), Buffer.from('{}'), 'application/json')));
+
+  const r = await reconcile.run(new Date(Date.now() + 2 * DAY)).finally(() => { reconcile.batch = 1000; });
+  assert.ok(r.orphanBlobs >= 3 && r.orphanRows >= 3, JSON.stringify(r));
+  assert.equal(await count('replay_chunks', 'project_id=$1', [A.project.id]), N - rowOnly.size);
+  const left: string[] = [];
+  for await (const o of s3.list(`o/${A.orgId}/p/${A.project.id}/`)) left.push(o.key);
+  assert.equal(left.length, N - rowOnly.size);
+  assert.ok(!blobOnly.some((n) => left.includes(key(n))) && !rowOnly.has(-1));
+  const rows = (await q(`SELECT s3_key FROM replay_chunks WHERE project_id=$1`, [A.project.id])).rows.map((x) => x.s3_key).sort();
+  assert.deepEqual(rows, [...left].sort());
+  await s3.deleteKeys(left);
+});
+
+test('organization export with more events than one batch: complete archive, same layout', async () => {
+  const A = await newOrg('exportbatch');
+  await q(`INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id) SELECT $1::uuid, $2::uuid, gen_random_uuid(), now() - (i || ' seconds')::interval, '$pageview', 'd' || i FROM generate_series(1, 1300) i`, [A.project.id, A.orgId]);
+  const exp = await A.client.req('POST', `/api/v1/organizations/${A.orgId}/export`);
+  assert.equal(exp.status, 201, exp.text);
+  assert.equal(exp.json.tables.events, 1300);
+  assert.equal(exp.json.eventsTruncated, false);
+  const dl = await fetch(`${h.base}/api/v1/organizations/${A.orgId}/exports/${exp.json.id}`, { headers: { cookie: [...A.client.cookies].map(([k, v]) => `${k}=${v}`).join('; ') } });
+  assert.equal(dl.status, 200);
+  assert.equal(Number(dl.headers.get('content-length')), exp.json.bytes);
+  const archive = JSON.parse(gunzipSync(Buffer.from(await dl.arrayBuffer())).toString());
+  assert.deepEqual(Object.keys(archive), ['exportedAt', 'format', 'organization', 'members', 'projects', 'apiKeys', 'tables', 'eventsTruncated', 'blobs']);
+  assert.equal(archive.tables.events.length, 1300);
+  assert.equal(new Set(archive.tables.events.map((e: { id: string }) => e.id)).size, 1300);
+  const ts = archive.tables.events.map((e: { ts: string }) => Date.parse(e.ts));
+  assert.deepEqual(ts, [...ts].sort((a, b) => a - b), 'events ordered by ts');
 });
 
 test('project deletion removes its S3 prefix', async () => {
