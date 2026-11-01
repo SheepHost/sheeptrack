@@ -9,15 +9,16 @@ import { analysis, duration, pct, persisted } from '../analytics-shared/analysis
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
 import { DEFAULT_DRAFT, FunnelDraft, StepDraft, WindowUnit, barRows, buildQuery } from './funnels.logic';
+import { HelpLink } from '../help/help-link';
 
 /** Funnel builder (FR-ADV funnels): 2-10 steps, window, strict/loose order, optional steps, breakdown, period comparison, drop-off drill-down. */
 @Component({
   selector: 'st-funnels-page',
-  imports: [SaveWidget, AnalysisState, EventInput, PropFilters, Button, Select, SegmentedControl, Stat, Table, RouterLink],
+  imports: [HelpLink, SaveWidget, AnalysisState, EventInput, PropFilters, Button, Select, SegmentedControl, Stat, Table, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page" style="--accent: var(--series-2)">
-      <div class="page-head"><h1>{{ t('nav.funnels') }}</h1><button st-button variant="secondary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button></div>
+      <div class="page-head"><h1>{{ t('nav.funnels') }}</h1><st-help-link view="funnels" /><button st-button variant="secondary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button></div>
 
       <section class="card editor" [attr.aria-label]="t('funnels.steps')">
         <ol class="steps">

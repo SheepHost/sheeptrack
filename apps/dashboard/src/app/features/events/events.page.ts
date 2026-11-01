@@ -10,16 +10,17 @@ import { Autocomplete, debounce } from '../observe/autocomplete';
 import { LoadError } from '../observe/load-error';
 import { OPS, parseEventFilters, propsSummary, serializeEventFilters, toEventsQuery } from './events.logic';
 import { ProjectGate } from '../observe/project-gate';
+import { HelpLink } from '../help/help-link';
 
 /** Event explorer (FR-ANA-01): filter by name / properties / user / session, cursor pagination, names and properties autocompleted. */
 @Component({
   selector: 'st-events-page',
-  imports: [ProjectGate, Autocomplete, Badge, Button, Input, LoadError, RouterLink, Select, Sheet, Table],
+  imports: [HelpLink, ProjectGate, Autocomplete, Badge, Button, Input, LoadError, RouterLink, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
       <div class="page-head">
-        <h1>{{ t('nav.events') }}</h1>
+        <h1>{{ t('nav.events') }}</h1><st-help-link view="events" />
         <a st-button routerLink="/events/live" [queryParams]="global.params()">{{ t('events.live') }}</a>
       </div>
 

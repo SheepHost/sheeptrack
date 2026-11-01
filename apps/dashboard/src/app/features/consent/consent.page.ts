@@ -5,15 +5,16 @@ import { SegmentedControl } from '../../ui';
 import { EmptyState } from '../../ui/empty-state';
 import { ConsentEditor } from './consent-editor';
 import { ConsentLog } from './consent-log';
+import { HelpLink } from '../help/help-link';
 
 @Component({
   selector: 'st-consent-page',
-  imports: [ConsentEditor, ConsentLog, EmptyState, SegmentedControl],
+  imports: [HelpLink, ConsentEditor, ConsentLog, EmptyState, SegmentedControl],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       <div class="page-head">
-        <h1>{{ t('consent.title') }}</h1>
+        <h1>{{ t('consent.title') }}</h1><st-help-link view="consent" />
         <st-segmented [label]="t('consent.title')" [options]="tabs()" [(value)]="tab" />
       </div>
       @if (project(); as p) {

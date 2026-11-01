@@ -8,17 +8,18 @@ import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table, Toasts } from '../../ui';
 import { ExpForm, buildExperiment, emptyExpForm, isMultivariate } from './exp.model';
+import { HelpLink } from '../help/help-link';
 
 export const statusTone = (s: string) => (s === 'running' ? 'success' : s === 'stopped' ? 'neutral' : 'info') as 'success' | 'neutral' | 'info';
 
 @Component({
   selector: 'st-experiments-page',
-  imports: [Badge, Button, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table],
+  imports: [HelpLink, Badge, Button, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       <div class="page-head">
-        <h1>{{ t('exp.title') }}</h1>
+        <h1>{{ t('exp.title') }}</h1><st-help-link view="experiments" />
         <button st-button variant="primary" type="button" (click)="openNew()"><st-icon [icon]="plus" [size]="16" /> {{ t('exp.new') }}</button>
       </div>
       @if (failed()) {

@@ -4,11 +4,12 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Badge, Button, Column, ConfirmSheet, EmptyState, Input, Sheet, Table, Toasts } from '../../ui';
 import { ApiKey, NewApiKey, SCOPES, Scope, SettingsApi } from './settings.api';
+import { HelpLink } from '../help/help-link';
 
 /** Private API keys (FR-PRJ-08): the secret is shown once, at creation or rotation. */
 @Component({
   selector: 'st-settings-keys-page',
-  imports: [Badge, Button, ConfirmSheet, EmptyState, Input, Sheet, Table],
+  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -16,7 +17,7 @@ import { ApiKey, NewApiKey, SCOPES, Scope, SettingsApi } from './settings.api';
         <st-empty-state [title]="t('settings.noProject')" [description]="t('settings.noProjectHint')" />
       } @else {
         <div class="page-head">
-          <div><h2>{{ t('settings.keys') }}</h2><p class="muted small">{{ t('keys.hint') }}</p></div>
+          <div><h2>{{ t('settings.keys') }}</h2><st-help-link view="settings/keys" /><p class="muted small">{{ t('keys.hint') }}</p></div>
           @if (canEdit()) { <button st-button variant="primary" type="button" (click)="openCreate()">{{ t('keys.new') }}</button> }
         </div>
         @if (error()) { <p class="err" role="alert">{{ error() }} <button st-button size="sm" type="button" (click)="load()">{{ t('offline.retry') }}</button></p> }

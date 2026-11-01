@@ -8,17 +8,18 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Badge, Button, Column, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl, Select, Table, Toasts, Toggle } from '../../ui';
 import { canWriteFlag } from './flag.model';
+import { HelpLink } from '../help/help-link';
 
 const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30 * 864e5 };
 
 @Component({
   selector: 'st-flags-page',
-  imports: [Badge, Button, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl, Select, Table, Toggle],
+  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl, Select, Table, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       <div class="page-head">
-        <h1>{{ t('flags.title') }}</h1>
+        <h1>{{ t('flags.title') }}</h1><st-help-link view="flags" />
         <button st-button variant="primary" type="button" (click)="create()"><st-icon [icon]="plus" [size]="16" /> {{ t('flags.new') }}</button>
       </div>
       <div class="row filters" role="search">

@@ -1,18 +1,19 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, Injector, computed, effect, inject, signal } from '@angular/core';
 import { Router, RouterLink, RouterOutlet } from '@angular/router';
-import { Activity, Bug, Building2, Flag, FlaskConical, Flame, FolderKanban, Funnel, House, LayoutDashboard, LogOut, Menu, Play, Repeat, Route, Search, Settings as SettingsIcon, ShieldCheck, SlidersHorizontal, Users } from 'lucide-angular';
+import { Activity, BookOpen, Bug, Building2, Flag, FlaskConical, Flame, FolderKanban, Funnel, House, LayoutDashboard, LogOut, Menu, Play, Repeat, Route, Search, Settings as SettingsIcon, ShieldCheck, SlidersHorizontal, Users } from 'lucide-angular';
 import { Auth } from '../core/auth';
 import { GlobalFilters, RangeKey } from '../core/filters';
 import { I18n } from '../core/i18n';
 import { Workspace } from '../core/workspace';
 import { Button } from '../ui/button';
-import { CommandPalette, Commands } from '../ui/command-palette';
+import { Command, CommandPalette, Commands } from '../ui/command-palette';
 import { DateRange, DateRangePicker } from '../ui/date-range';
 import { Icon } from '../ui/icon';
 import { Logo } from '../ui/logo';
 import { Select } from '../ui/select';
 import { NavItem, Sidebar } from '../ui/sidebar';
 import { Toolbar } from '../ui/toolbar';
+import { guideForUrl } from '../features/help/help.links';
 import { SupportBanner } from '../features/support-banner/support-banner';
 import { PreferencesSheet } from './preferences-sheet';
 
@@ -21,6 +22,7 @@ import { PreferencesSheet } from './preferences-sheet';
   selector: 'st-shell',
   imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, Select, DateRangePicker, Button, Icon, Logo, CommandPalette, PreferencesSheet, SupportBanner],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(document:keydown)': 'helpKey($event)' },
   template: `
     <st-support-banner />
     <a class="skip" href="#main">{{ t('shell.skip') }}</a>
@@ -81,9 +83,13 @@ export class Shell {
   protected readonly ws = inject(Workspace);
   protected readonly cmds = inject(Commands);
   private readonly router = inject(Router);
-  protected readonly t = inject(I18n).t;
+  private readonly i18n = inject(I18n);
+  private readonly injector = inject(Injector);
+  protected readonly t = this.i18n.t;
   protected readonly navOpen = signal(false);
   protected readonly prefs = signal(false);
+  private readonly paletteUsed = signal(false);
+  private readonly guideCmds = signal<Command[]>([]);
   protected readonly icons = { menu: Menu, search: Search, logout: LogOut, prefs: SlidersHorizontal };
 
   protected readonly nav = computed<NavItem[]>(() => {
@@ -91,7 +97,7 @@ export class Shell {
     return [
       n('overview', House), n('sessions', Play), n('events', Activity), n('funnels', Funnel), n('retention', Repeat), n('paths', Route),
       n('cohorts', Users), n('heatmaps', Flame), n('flags', Flag, 'b'), n('experiments', FlaskConical, 'b'), n('consent', ShieldCheck, 'b'), n('errors', Bug, 'b'),
-      n('dashboards', LayoutDashboard, 'c'), n('projects', FolderKanban, 'c'), n('settings', SettingsIcon, 'c'), n('organization', Building2, 'c'),
+      n('dashboards', LayoutDashboard, 'c'), n('projects', FolderKanban, 'c'), n('settings', SettingsIcon, 'c'), n('organization', Building2, 'c'), n('help', BookOpen, 'c'),
     ];
   });
   protected readonly orgOptions = computed(() => this.ws.orgs().map((o) => ({ value: o.id, label: o.name })));
@@ -105,12 +111,34 @@ export class Shell {
 
   constructor() {
     effect(() => {
-      const items: { id: string; label: string; group: string; icon?: NavItem['icon']; run: () => void }[] = [
+      const items: Command[] = [
         ...this.nav().map((i) => ({ id: i.path, label: i.label, group: this.t('palette.views'), icon: i.icon, run: () => void this.router.navigate([i.path], { queryParams: this.filters.params() }) })),
         ...this.ws.projects().map((p) => ({ id: `p-${p.id}`, label: p.name, group: this.t('filters.project'), run: () => void this.filters.set({ org: p.organizationId, project: p.id }) })),
+        ...this.guideCmds(),
       ];
       this.cmds.list.set(items);
     });
+    // Guides join the palette the first time it opens (and follow the language afterwards).
+    effect(() => {
+      if (this.cmds.open()) this.paletteUsed.set(true);
+    });
+    effect(() => {
+      if (!this.paletteUsed()) return;
+      const lang = this.i18n.lang();
+      void import('../features/help/help-commands')
+        .then((m) => m.guideCommands(this.injector, lang, (c) => `${this.t('nav.help')} · ${this.t('help.cat.' + c)}`, (slug) => void this.router.navigate(['/help', slug], { queryParams: this.filters.params() })))
+        .then((list) => this.guideCmds.set(list))
+        .catch(() => undefined);
+    });
+  }
+
+  /** `?` opens the guide of the current view (or the help home). Ignored while typing or when a dialog is open. */
+  protected helpKey(e: KeyboardEvent): void {
+    const el = e.target as HTMLElement | null;
+    if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || this.cmds.open() || el?.closest('input, textarea, select, [contenteditable], dialog')) return;
+    e.preventDefault();
+    const slug = guideForUrl(this.router.url);
+    void this.router.navigate(slug ? ['/help', slug] : ['/help'], { queryParams: this.filters.params() });
   }
 
   protected setRange(r: DateRange): void { void this.filters.set({ range: r.range as RangeKey, from: r.from, to: r.to }); }
