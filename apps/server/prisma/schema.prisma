@@ -296,10 +296,33 @@ model Event {
   props          Json     @default("{}")
 
   @@id([projectId, ts, id])
-  @@index([projectId, name, ts])
+  // Also in the database, not expressible here: covering indexes (project_id, name, ts) INCLUDE (...) and (project_id, ts) INCLUDE (...)
+  // for index-only scans (migration analytics_perf), which replace the plain (project_id, name, ts) index.
   @@index([projectId, distinctId, ts])
   @@index([projectId, receivedAt])
   @@map("events")
+}
+
+/// Projection of the $pageview / $screen rows of `events` (paths and web analytics, NFR-05). Maintained by triggers on `events`, never written by the app.
+model PageviewFact {
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  ts             DateTime @db.Timestamptz
+  id             String   @db.Uuid
+  distinctId     String   @map("distinct_id")
+  sessionId      String?  @map("session_id")
+  environment    String
+  appVersion     String?  @map("app_version")
+  path           String
+  source         String
+  campaign       String?
+  country        String?
+  browser        String?
+  os             String?
+  platform       String?
+
+  @@id([projectId, ts, id])
+  @@map("pageview_facts")
 }
 
 model Session {

@@ -1,6 +1,8 @@
 // NFR-02 / NFR-05: loads the reference volume (100k events/day and 5k sessions/day over 30 days, one project)
 // and measures p95 of the analysis queries through the real PgEventStore.
 //   pnpm build && node --env-file=.env scripts/seed-volume.mjs [--days 30] [--events-per-day 100000] [--runs 20] [--keep] [--explain]
+//   --keep leaves the org in place; --reuse benchmarks the one left by a previous --keep (no seeding); --only <text> runs the cases whose name contains it;
+//   DIST=<dir> benchmarks another build of the server (default ../dist), e.g. a copy of the previous release to compare before/after.
 // The test org is removed at the end unless --keep. Never run it against production.
 import { performance } from 'node:perf_hooks';
 import pg from 'pg';
@@ -57,8 +59,9 @@ console.log(`seeded ${count} events in ${((performance.now() - t0) / 1000).toFix
   return count;
 }
 
-const { PrismaService } = await import('../dist/core/prisma.service.js');
-const { PgEventStore } = await import('../dist/analytics/pg-event-store.js');
+const dist = process.env.DIST ?? '../dist';
+const { PrismaService } = await import(`${dist}/core/prisma.service.js`);
+const { PgEventStore } = await import(`${dist}/analytics/pg-event-store.js`);
 const prisma = new PrismaService();
 const store = new PgEventStore(prisma);
 const scope = { orgId, projectId, tz: 'Europe/Paris' };
@@ -82,7 +85,9 @@ const cases = {
 
 const p = (xs, q) => xs.slice().sort((a, b) => a - b)[Math.min(xs.length - 1, Math.ceil(q * xs.length) - 1)];
 console.log(`\n${RUNS} runs each, ${DAYS} days, ${count} events\n${'query'.padEnd(42)} p50 ms   p95 ms   max ms`);
+const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : '';
 for (const [name, fn] of Object.entries(cases)) {
+  if (!name.includes(only)) continue;
   const times = [];
   try {
     await fn(); // warm-up (plan + cache)

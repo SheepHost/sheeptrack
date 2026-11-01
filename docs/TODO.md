@@ -10,8 +10,8 @@
 - Serveur : endpoint de désactivation TOTP ; renvoi d'invitation ; lien e-mail d'invitation `/invitations/accept?token=` → aligner sur la route dashboard `/invitation/:token` ; `/usage` en série temporelle (par jour) ; `GET /projects/:id/events` (fourni par l'agent analytics ?).
 - Dashboard : après inscription, la redirection vers /projects ne se fait pas (session créée, reste sur /login) — à reproduire et corriger ; parcours login/invitation non testés en navigateur. Le modèle API est en camelCase (`publicKey`, `allowedOrigins`, `organizationId`).
 
-## Perf analytics (NFR-05) à traiter
-- Hors 2 s au volume de référence (2,94 M événements/30 j) : rétention 2,1-2,3 s, tendance 3 séries 2,8 s, funnel souple+breakdown 2,4 s, stickiness 2,5 s ; très lents : parcours 8,3 s, lifecycle 7,3 s, web analytics 14,2 s → préagrégats ou ClickHouse (porte G2) ; régler shared_buffers / workers en prod.
+## Perf analytics (NFR-05)
+- Traité : voir docs/perf.md. Tout < 2 s au volume de référence, sauf la web analytics (≈ 2 à 2,5 s) ; réglages prod dans docs/ops.md.
 - Les analyses sont en POST : le test de fuite (GET seulement) ne les couvre pas, isolation vérifiée dans analytics.e2e.
 - Clics provoquant une erreur (FR-RPW-14) non détectés.
 

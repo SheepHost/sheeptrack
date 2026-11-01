@@ -25,10 +25,25 @@ export interface Filters {
 
 /** Runs one parameterized statement inside the tenant transaction (RLS) of the scope. */
 export type Run = <T = Record<string, unknown>>(q: Sql) => Promise<T[]>;
+/** Runs fn in its own tenant transaction (own connection): forks run concurrently, month-sized scans are CPU bound. */
+export type Fork = <T>(fn: (run: Run) => Promise<T>) => Promise<T>;
+
+/**
+ * Heavy per-user / per-session analyses split their rows in SHARDS disjoint hash shards of the user (session) key, run concurrently, and add the
+ * counts up: the sorts and window passes that dominate them are single-threaded inside one statement.
+ */
+export const SHARDS = 4;
+export const inShard = (key: Sql, i: number): Sql => sql`(hashtext(${key}) & 2147483647) % ${SHARDS}::int = ${i}::int`;
+export const shards = <T>(fork: Fork, fn: (run: Run, i: number) => Promise<T>): Promise<T[]> =>
+  Promise.all(Array.from({ length: SHARDS }, (_, i) => fork((run) => fn(run, i))));
 
 /** Unified identity (FR-ADV-01): an anonymous id merged by $identify counts as the identified person. */
 export const UID = sql`COALESCE(il.distinct_id, e.distinct_id)`;
 export const FROM_EVENTS = sql`events e LEFT JOIN identity_links il ON il.project_id = e.project_id AND il.anonymous_id = e.distinct_id`;
+/** pageview_facts (page / screen views, properties already extracted): same alias and unified identity as FROM_EVENTS. */
+export const FROM_FACTS = sql`pageview_facts e LEFT JOIN identity_links il ON il.project_id = e.project_id AND il.anonymous_id = e.distinct_id`;
+/** The facts table cannot answer arbitrary property filters; everything else (period, environment, app version, cohorts) it can. */
+export const factsApply = (f: Filters): boolean => !f.properties?.length;
 
 const UNITS: readonly Unit[] = ['hour', 'day', 'week'];
 export const unitSql = (u: Unit): Sql => raw(UNITS.includes(u) ? `'${u}'` : `'day'`);
@@ -36,6 +51,21 @@ export const unitSql = (u: Unit): Sql => raw(UNITS.includes(u) ? `'${u}'` : `'da
 /** Local (project timezone) bucket start of an event timestamp, as `timestamp without time zone`. */
 export const bucketSql = (u: Unit, tz: string): Sql => sql`date_trunc(${unitSql(u)}, e.ts AT TIME ZONE ${tz}::text)`;
 export const BUCKET_FMT = 'YYYY-MM-DD"T"HH24:MI:SS';
+
+/**
+ * Distinct users per bucket without hashing every (bucket, user) pair: when the period has at most MASK_BITS buckets, a user's activity is one
+ * bigint (bit i = active in bucket i, combined with bit_or, which workers can pre-aggregate), counted per bit afterwards.
+ */
+export const MASK_BITS = 62;
+/** Index of an event's bucket in the period's bucket list (`first` = label of bucket 0, local time). Integer arithmetic on dates only: this runs once per event. */
+export const bucketIndexSql = (u: Unit, tz: string, first: string): Sql => {
+  const local = sql`(e.ts AT TIME ZONE ${tz}::text)`;
+  switch (u) {
+    case 'week': return sql`((date_trunc('week', ${local})::date - ${first}::date) / 7)`;
+    case 'hour': return sql`((${local}::date - ${first}::date) * 24 + extract(hour FROM ${local})::int - extract(hour FROM ${first}::timestamp)::int)`;
+    default: return sql`(${local}::date - ${first}::date)`;
+  }
+};
 
 /** Numeric value of an event property (null when absent or not a number). */
 export const numericProp = (key: string): Sql =>
@@ -61,11 +91,12 @@ export function propFilterSql(f: PropFilter): Sql {
 
 export const and = (parts: Sql[]): Sql => (parts.length ? join(parts, ' AND ') : sql`true`);
 
-/** WHERE conditions common to every event query. Needs FROM_EVENTS (cohorts use the unified id). */
-export function whereSql(s: Scope, f: Filters, extra: Sql[] = []): Sql {
+/** WHERE conditions common to every event query. Needs FROM_EVENTS (cohorts use the unified id); `facts`: FROM_FACTS instead (no property filters). */
+export function whereSql(s: Scope, f: Filters, extra: Sql[] = [], facts = false): Sql {
   const c: Sql[] = [sql`e.project_id = ${s.projectId}::uuid`, sql`e.ts >= ${f.from.toISOString()}::timestamptz`, sql`e.ts < ${f.to.toISOString()}::timestamptz`];
   if (f.environment) c.push(sql`e.environment = ${f.environment}::text`);
-  if (f.appVersion) c.push(sql`e.props ->> 'app_version' = ${f.appVersion}::text`);
+  if (f.appVersion) c.push(facts ? sql`e.app_version = ${f.appVersion}::text` : sql`e.props ->> 'app_version' = ${f.appVersion}::text`);
+  if (facts && f.properties?.length) throw new Error('pageview_facts cannot filter on arbitrary properties');
   for (const p of f.properties ?? []) c.push(propFilterSql(p));
   if (f.cohortIds?.length) c.push(sql`${UID} IN (SELECT m.distinct_id FROM cohort_members m WHERE m.cohort_id = ANY(${f.cohortIds}::uuid[]))`);
   if (f.excludeCohortIds?.length) c.push(sql`${UID} NOT IN (SELECT m.distinct_id FROM cohort_members m WHERE m.cohort_id = ANY(${f.excludeCohortIds}::uuid[]))`);
@@ -84,13 +115,17 @@ export function globToRegex(glob: string): string {
   return `^${esc}$`;
 }
 
-/** Path part of an URL: no origin, query or fragment ('https://a/b?c#d' → '/b'). Plain string functions: a regex per row is too slow on millions of events. */
-export const pathSql = (u: Sql): Sql =>
-  sql`COALESCE(NULLIF(split_part(split_part(CASE WHEN strpos(${u}, '://') = 0 THEN ${u} WHEN strpos(substr(${u}, strpos(${u}, '://') + 3), '/') = 0 THEN '/'
-        ELSE substr(substr(${u}, strpos(${u}, '://') + 3), strpos(substr(${u}, strpos(${u}, '://') + 3), '/')) END, '#', 1), '?', 1), ''), '/')`;
+/** Path part of an URL: no origin, query or fragment ('https://a/b?c#d' → '/b'). st_url_path (migration) = plain string functions: a regex per row is too slow on millions of events. */
+export const pathSql = (u: Sql): Sql => sql`st_url_path(${u})`;
 
 /** Lower-case host of an URL ('https://A.b:8080/c' → 'a.b'), null when absent. */
-export const hostSql = (u: Sql): Sql =>
-  sql`CASE WHEN strpos(${u}, '://') > 0 THEN NULLIF(lower(split_part(split_part(split_part(split_part(substr(${u}, strpos(${u}, '://') + 3), '/', 1), '?', 1), '#', 1), ':', 1)), '') END`;
+export const hostSql = (u: Sql): Sql => sql`st_url_host(${u})`;
+
+/**
+ * Steers a statement toward hash joins / hash aggregates. The planner cannot estimate the number of groups of an expression such as the
+ * unified id, and falls back to sorting and merge-joining a million rows; hashing them is several times faster.
+ * Sorts the statement really needs (window functions, ORDER BY) still happen: this only makes the alternatives look expensive.
+ */
+export const preferHash = (run: Run) => run(sql`SELECT set_config('enable_sort', 'off', true), set_config('enable_mergejoin', 'off', true)`);
 
 export const num = (v: unknown): number => (v === null || v === undefined ? 0 : Number(v));

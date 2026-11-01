@@ -1,4 +1,4 @@
-import { BUCKET_FMT, FROM_EVENTS, UID, bucketSql, numericProp, previousPeriod, propFilterSql, sql, unitSql, whereSql, type Filters, type PropFilter, type Run, type Scope, type Unit } from './common.js';
+import { BUCKET_FMT, FROM_EVENTS, MASK_BITS, UID, bucketIndexSql, bucketSql, numericProp, preferHash, previousPeriod, propFilterSql, raw, join, sql, unitSql, whereSql, type Filters, type Fork, type PropFilter, type Run, type Scope, type Unit } from './common.js';
 
 export type MathKind = 'total' | 'unique' | 'sum' | 'avg' | 'min' | 'max' | 'p50' | 'p90' | 'p99';
 export interface SeriesSpec { id: string; event: string; math?: MathKind; property?: string; properties?: PropFilter[]; label?: string }
@@ -37,7 +37,7 @@ function aggSql(math: MathKind): ReturnType<typeof sql> {
 }
 
 /** All bucket labels of the period, zero-filled by the caller. */
-async function bucketLabels(run: Run, s: Scope, f: Filters, unit: Unit): Promise<string[]> {
+export async function bucketLabels(run: Run, s: Scope, f: Filters, unit: Unit): Promise<string[]> {
   const rows = await run<{ b: string }>(sql`
     SELECT to_char(g, ${BUCKET_FMT}) AS b
     FROM generate_series(
@@ -52,22 +52,47 @@ async function oneSeries(run: Run, s: Scope, f: Filters, unit: Unit, sp: SeriesS
   const needVal = NEEDS_PROP.includes(math);
   if (needVal && !sp.property) throw new Error(`Series ${sp.id}: "${math}" needs a property`);
   const limit = Math.min(bd?.limit ?? 10, 50);
-  const rows = await run<{ b: string | null; bd: string | null; v: string | null }>(sql`
-    WITH ev AS (
+  await preferHash(run);
+  const scan = sql`
       SELECT ${bucketSql(unit, s.tz)} AS b, ${UID} AS uid,
              ${needVal ? numericProp(sp.property!) : sql`NULL::numeric`} AS val,
              ${bd ? sql`COALESCE(e.props ->> ${bd.property}::text, '(none)')` : sql`''::text`} AS bd
       FROM ${FROM_EVENTS}
       WHERE ${whereSql(s, f, [sql`e.name = ${sp.event}::text`, ...(sp.properties ?? []).map(propFilterSql)])}
-        ${needVal ? sql`AND jsonb_typeof(e.props -> ${sp.property!}::text) = 'number'` : sql``}
-    ), top AS (
-      SELECT bd FROM ev GROUP BY bd ORDER BY count(*) DESC, bd LIMIT ${limit}::int
-    ), kept AS MATERIALIZED (SELECT * FROM ev WHERE bd IN (SELECT bd FROM top))
-    ${math === 'unique'
-      // count(DISTINCT) over GROUPING SETS sorts every group; two hash passes over (bucket, user) pairs are much cheaper.
-      ? sql`SELECT to_char(b, ${BUCKET_FMT}) AS b, bd, count(*)::text AS v FROM (SELECT b, bd, uid FROM kept GROUP BY 1, 2, 3) x GROUP BY b, bd
-            UNION ALL SELECT NULL, bd, count(*)::text FROM (SELECT bd, uid FROM kept GROUP BY 1, 2) y GROUP BY bd`
-      : sql`SELECT to_char(b, ${BUCKET_FMT}) AS b, bd, ${aggSql(math)}::text AS v FROM kept GROUP BY GROUPING SETS ((b, bd), (bd))`}`);
+        ${needVal ? sql`AND jsonb_typeof(e.props -> ${sp.property!}::text) = 'number'` : sql``}`;
+  const cohortFilter = !!(f.cohortIds?.length || f.excludeCohortIds?.length);
+  const bdExpr = bd ? sql`COALESCE(e.props ->> ${bd.property}::text, '(none)')` : sql`''::text`;
+  const where = whereSql(s, f, [sql`e.name = ${sp.event}::text`, ...(sp.properties ?? []).map(propFilterSql)]);
+  // Unique users over few buckets: one bit mask per (value, user) instead of a hash of every (bucket, value, user) triple.
+  const masks = () => cohortFilter
+    ? sql`SELECT ${bdExpr} AS bd, ${UID} AS uid, bit_or(1::bigint << ${bucketIndexSql(unit, s.tz, labels[0])}) AS mask, count(*) AS c FROM ${FROM_EVENTS} WHERE ${where} GROUP BY 1, 2`
+    : sql`SELECT g.bd, COALESCE(il.distinct_id, g.did) AS uid, bit_or(g.mask) AS mask, sum(g.c) AS c
+          FROM (SELECT ${bdExpr} AS bd, e.distinct_id AS did, bit_or(1::bigint << ${bucketIndexSql(unit, s.tz, labels[0])}) AS mask, count(*) AS c FROM events e WHERE ${where} GROUP BY 1, 2) g
+          LEFT JOIN identity_links il ON il.project_id = ${s.projectId}::uuid AND il.anonymous_id = g.did GROUP BY 1, 2`;
+  const kept = bd
+    ? sql`, top AS (SELECT bd FROM m GROUP BY bd ORDER BY sum(c) DESC, bd LIMIT ${limit}::int), kept AS (SELECT m.* FROM m WHERE m.bd IN (SELECT bd FROM top))`
+    : sql`, kept AS (SELECT * FROM m)`;
+  const maskPath = math === 'unique' && labels.length > 0 && labels.length <= MASK_BITS;
+  type R = { b: string | null; bd: string | null; v: string | null };
+  // Breakdown: the `limit` values with the most events (ties by value) are kept; their event count is the (bd) grouping set / sum of c.
+  const rows: R[] = maskPath
+    ? (await run<Record<string, string>>(sql`
+        WITH m AS MATERIALIZED (${masks()}) ${kept}
+        SELECT bd, count(*)::text AS tot, ${join(labels.map((_, i) => sql`(count(*) FILTER (WHERE mask & ${1n << BigInt(i)}::bigint <> 0))::text AS ${raw(`c${i}`)}`), ', ')}
+        FROM kept GROUP BY bd`))
+      .flatMap((r) => [{ b: null, bd: r.bd, v: r.tot }, ...labels.map((l, i) => ({ b: l, bd: r.bd, v: r[`c${i}`] }))])
+    : await run<R>(math === 'unique'
+    // Distinct users: one hash pass collapses events to (bucket, value, user, events); the per-bucket and whole-period counts both read that small set.
+    ? sql`
+      WITH g AS MATERIALIZED (SELECT b, bd, uid, count(*) AS c FROM (${scan}) ev GROUP BY 1, 2, 3)
+      ${bd ? sql`, top AS (SELECT bd FROM g GROUP BY bd ORDER BY sum(c) DESC, bd LIMIT ${limit}::int), kept AS (SELECT g.* FROM g WHERE g.bd IN (SELECT bd FROM top))` : sql`, kept AS (SELECT * FROM g)`}
+      SELECT to_char(b, ${BUCKET_FMT}) AS b, bd, count(*)::text AS v FROM kept GROUP BY b, bd
+      UNION ALL SELECT NULL, bd, count(*)::text FROM (SELECT bd, uid FROM kept GROUP BY 1, 2) y GROUP BY bd`
+    : sql`
+      WITH r AS (
+        SELECT b, bd, ${aggSql(math)}::text AS v, count(*) AS cnt, grouping(b) AS tot FROM (${scan}) ev GROUP BY GROUPING SETS ((b, bd), (bd)))
+      ${bd ? sql`, top AS (SELECT bd FROM r WHERE tot = 1 ORDER BY cnt DESC, bd LIMIT ${limit}::int)` : sql``}
+      SELECT to_char(b, ${BUCKET_FMT}) AS b, bd, v FROM r ${bd ? sql`WHERE bd IN (SELECT bd FROM top)` : sql``}`);
   const byBd = new Map<string, Map<string | null, number>>();
   for (const r of rows) {
     const m = byBd.get(r.bd ?? '') ?? new Map();
@@ -122,8 +147,6 @@ function formulaSeries(expr: string, series: SeriesResult[], n: number): SeriesR
   return { id: 'F', label: expr, data: Array.from({ length: n }, (_, i) => at((s) => s.data[i])), total: at((s) => s.total) };
 }
 
-/** Each series (and each period) runs in its own transaction, concurrently: month-sized scans are CPU bound. */
-export type Fork = <T>(fn: (run: Run) => Promise<T>) => Promise<T>;
 
 async function period(fork: Fork, s: Scope, q: TrendsSpec, f: Filters) {
   const [buckets, ...parts] = await Promise.all([

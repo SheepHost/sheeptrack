@@ -1,4 +1,4 @@
-import { BUCKET_FMT, FROM_EVENTS, UID, bucketSql, hostSql, join, num, raw, pathSql, sql, whereSql, type Filters, type Run, type Scope, type Sql, type Unit } from './common.js';
+import { FROM_EVENTS, UID, hostSql, num, sql, whereSql, type Filters, type Run, type Scope, type Sql } from './common.js';
 
 
 export interface AttributionSpec {
@@ -58,64 +58,4 @@ function dimSql(d: AttributionSpec['dimension']): Sql {
     case 'source_medium_campaign': return sql`COALESCE(src, '(none)') || ' / ' || COALESCE(med, '(none)') || ' / ' || COALESCE(cmp, '(none)')`;
     default: return sql`COALESCE(src, '(none)')`;
   }
-}
-
-export interface WebSpec { filters: Filters; interval?: Unit }
-export interface Ranked { value: string; pageviews: number; visitors: number }
-export interface WebResult {
-  pageviews: number;
-  visitors: number;
-  sessions: number;
-  /** Average session duration in seconds (sessions started in the period). */
-  avgSessionSeconds: number | null;
-  /** Share of sessions with a single page view. */
-  bounceRate: number | null;
-  series: { bucket: string; pageviews: number; visitors: number }[];
-  pages: Ranked[]; entryPages: Ranked[]; sources: Ranked[]; campaigns: Ranked[]; countries: Ranked[]; browsers: Ranked[]; systems: Ranked[]; platforms: Ranked[];
-}
-
-/** Cookie-less web analytics (FR-ANA-07): everything comes from $pageview events and their properties. */
-export async function web(run: Run, s: Scope, q: WebSpec): Promise<WebResult> {
-  const f = q.filters;
-  const unit = q.interval ?? 'day';
-  const rawUrl = sql`COALESCE(e.props ->> 'url', e.props ->> 'screen', '')`;
-  // One scan of the page views into a temp table; every figure below reads it instead of re-scanning events.
-  await run(sql`
-    CREATE TEMP TABLE pv ON COMMIT DROP AS
-    SELECT uid, sid, session_id, ts, b, ${pathSql(sql`u`)} AS pages,
-           COALESCE(usrc, ${hostSql(sql`ref`)}, '(direct)') AS sources, campaigns, countries, browsers, systems, platforms
-    FROM (
-      SELECT ${UID} AS uid, COALESCE(e.session_id, ${UID}) AS sid, e.session_id, e.ts, ${bucketSql(unit, s.tz)} AS b,
-             ${rawUrl} AS u, e.props ->> 'referrer' AS ref, NULLIF(e.props ->> 'utm_source', '') AS usrc,
-             NULLIF(e.props ->> 'utm_campaign', '') AS campaigns, NULLIF(e.props ->> 'country', '') AS countries,
-             NULLIF(e.props ->> 'browser', '') AS browsers, NULLIF(e.props ->> 'os', '') AS systems, NULLIF(e.props ->> 'platform', '') AS platforms
-      FROM ${FROM_EVENTS} WHERE ${whereSql(s, f, [sql`e.name IN ('$pageview', '$screen')`])}) x`);
-  const dims = ['pages', 'sources', 'campaigns', 'countries', 'browsers', 'systems', 'platforms'];
-  const top = dims.map((name) => sql`
-    SELECT ${name}::text AS dim, v AS value, pv, vis FROM (
-      SELECT v, sum(c)::int AS pv, count(*)::int AS vis, row_number() OVER (ORDER BY sum(c) DESC, v) AS rn
-      FROM (SELECT ${raw(name)} AS v, uid, count(*) AS c FROM pv WHERE ${raw(name)} IS NOT NULL GROUP BY 1, 2) x GROUP BY v) y WHERE rn <= 10`);
-  const [totals, series, ranks, entries] = [
-    await run<{ pv: number; vis: number; sessions: number; dur: number | null; bounce: number | null }>(sql`
-      SELECT (SELECT count(*) FROM pv)::int AS pv, (SELECT count(DISTINCT uid) FROM pv)::int AS vis,
-             (SELECT count(DISTINCT session_id) FROM pv)::int AS sessions,
-             (SELECT avg(duration_ms) / 1000.0 FROM sessions WHERE project_id = ${s.projectId}::uuid AND started_at >= ${f.from.toISOString()}::timestamptz AND started_at < ${f.to.toISOString()}::timestamptz)::float8 AS dur,
-             (SELECT (count(*) FILTER (WHERE n = 1))::float8 / NULLIF(count(*), 0) FROM (SELECT count(*) AS n FROM pv WHERE session_id IS NOT NULL GROUP BY session_id) z) AS bounce`),
-    await run<{ b: string; pv: number; vis: number }>(sql`
-      SELECT to_char(b, ${BUCKET_FMT}) AS b, count(*)::int AS pv, count(DISTINCT uid)::int AS vis FROM pv GROUP BY b ORDER BY b`),
-    await run<{ dim: string; value: string; pv: number; vis: number }>(join(top, ' UNION ALL ')),
-    await run<{ value: string; pv: number; vis: number }>(sql`
-      SELECT pages AS value, count(*)::int AS pv, count(DISTINCT uid)::int AS vis FROM (
-        SELECT DISTINCT ON (sid) sid, pages, uid FROM pv ORDER BY sid, ts) b
-      GROUP BY pages ORDER BY pv DESC, pages LIMIT 10`),
-  ];
-  const t = totals[0];
-  const ranked = (dim: string): Ranked[] => ranks.filter((r) => r.dim === dim).sort((a, b) => num(b.pv) - num(a.pv) || a.value.localeCompare(b.value)).map((r) => ({ value: r.value, pageviews: num(r.pv), visitors: num(r.vis) }));
-  return {
-    pageviews: num(t.pv), visitors: num(t.vis), sessions: num(t.sessions),
-    avgSessionSeconds: t.dur === null ? null : Number(t.dur), bounceRate: t.bounce === null ? null : Number(t.bounce),
-    series: series.map((r) => ({ bucket: r.b, pageviews: num(r.pv), visitors: num(r.vis) })),
-    pages: ranked('pages'), entryPages: entries.map((r) => ({ value: r.value, pageviews: num(r.pv), visitors: num(r.vis) })),
-    sources: ranked('sources'), campaigns: ranked('campaigns'), countries: ranked('countries'), browsers: ranked('browsers'), systems: ranked('systems'), platforms: ranked('platforms'),
-  };
 }
