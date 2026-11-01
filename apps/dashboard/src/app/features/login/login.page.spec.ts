@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { Auth } from '../../core/auth';
+import { I18n } from '../../core/i18n';
 import { LoginPage } from './login.page';
 
 const me = { user: { id: 'u', email: 'a@b.c' }, organizations: [], currentOrganizationId: null, tenancyMode: 'multi' as const };
@@ -20,6 +21,7 @@ describe('LoginPage sign-up', () => {
 
   it('with e-mail verification there is no session: shows the check-your-inbox step instead of redirecting to /projects', async () => {
     const { f, c, http, nav, auth } = setup();
+    await TestBed.inject(I18n).ready;
     const p = c.submit(new Event('submit'));
     http.expectOne('/api/v1/auth/signup').flush({ verificationRequired: true, email: 'a@b.c' }, { status: 201, statusText: 'Created' });
     await p; f.detectChanges();

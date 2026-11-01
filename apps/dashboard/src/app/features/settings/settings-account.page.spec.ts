@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Auth } from '../../core/auth';
+import { I18n } from '../../core/i18n';
 import { SettingsAccountPage } from './settings-account.page';
 
 describe('SettingsAccountPage', () => {
@@ -9,6 +10,7 @@ describe('SettingsAccountPage', () => {
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
     const http = TestBed.inject(HttpTestingController), auth = TestBed.inject(Auth);
     auth.user.set({ id: 'u', email: 'a@b.c', totpEnabled: true });
+    await TestBed.inject(I18n).ready;
     const f = TestBed.createComponent(SettingsAccountPage), c = f.componentInstance as any;
     f.detectChanges();
     http.expectOne('/api/v1/auth/config').flush({ signupAllowed: false, oidcEnabled, tenancyMode: 'single' });
