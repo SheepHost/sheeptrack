@@ -990,5 +990,18 @@
   "org.usage.noLimit": "Sans limite",
   "org.usage.limit": "Limite : {n}",
   "org.usage.chart": "Part des limites du plan consommée",
-  "org.usage.chartSeries": "Consommé"
+  "org.usage.chartSeries": "Consommé",
+  "verify.pending.title": "Vérifiez votre boîte mail",
+  "verify.pending": "Un lien de confirmation a été envoyé à {email}. Cliquez dessus pour activer votre compte et vous connecter.",
+  "account.disable": "Désactiver la double authentification",
+  "account.disableCode": "Saisissez un code actuel de votre application pour confirmer la désactivation.",
+  "account.disableConfirm": "Désactiver",
+  "account.disabled": "Double authentification désactivée",
+  "account.oidc": "Identité SSO",
+  "account.oidcHint": "Liez explicitement l'identité de votre fournisseur SSO à ce compte pour vous connecter avec le SSO.",
+  "account.oidcLink": "Lier mon identité SSO",
+  "account.oidcFailed": "Impossible de lancer la liaison SSO.",
+  "org.resent": "Invitation renvoyée",
+  "org.usage.daily": "Consommation par jour",
+  "org.usage.dailyMetric": "Compteur affiché"
 }

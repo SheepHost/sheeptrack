@@ -990,5 +990,18 @@
   "org.usage.noLimit": "No limit",
   "org.usage.limit": "Limit: {n}",
   "org.usage.chart": "Share of plan limits used",
-  "org.usage.chartSeries": "Used"
+  "org.usage.chartSeries": "Used",
+  "verify.pending.title": "Check your inbox",
+  "verify.pending": "A confirmation link was sent to {email}. Click it to activate your account and sign in.",
+  "account.disable": "Disable two-factor",
+  "account.disableCode": "Enter a current code from your app to confirm.",
+  "account.disableConfirm": "Disable",
+  "account.disabled": "Two-factor disabled",
+  "account.oidc": "SSO identity",
+  "account.oidcHint": "Explicitly link your SSO provider identity to this account so you can sign in with SSO.",
+  "account.oidcLink": "Link my SSO identity",
+  "account.oidcFailed": "Could not start the SSO link.",
+  "org.resent": "Invitation resent",
+  "org.usage.daily": "Daily usage",
+  "org.usage.dailyMetric": "Counter shown"
 }

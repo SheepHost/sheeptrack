@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, effect, computed, inject, input, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
-import { ChartCard, EmptyState, Skeleton, Stat } from '../../ui';
+import { ChartCard, EmptyState, SegmentedControl, Skeleton, Stat } from '../../ui';
 import { Limits, OrganizationApi, Usage } from './organization.api';
 
 const GB = 1024 ** 3;
@@ -11,12 +11,22 @@ const METRICS = [
 ] as const satisfies readonly { key: keyof Usage['usage']; limit: keyof Limits | null; div: number }[];
 
 /** Share of each plan limit consumed (0..100+), for the chart. */
+/** Counters charted per day (`projects` is a gauge, not a daily flow). */
+const DAILY = METRICS.filter((m) => m.key !== 'projects');
+type DailyKey = (typeof DAILY)[number]['key'];
+
+/** One value per day for a counter (missing counter = 0), in GB for the replay volume; empty when the server sent no `daily`. */
+export const dailySeries = (u: Usage, key: DailyKey): { labels: string[]; values: number[] } => {
+  const div = DAILY.find((m) => m.key === key)!.div, days = u.daily ?? [];
+  return { labels: days.map((d) => d.day.slice(5)), values: days.map((d) => Math.round(((d[key] ?? 0) / div) * 100) / 100) };
+};
+
 export const usagePercents = (u: Usage): { key: string; pct: number }[] =>
   METRICS.flatMap((m) => { const max = m.limit ? u.limits[m.limit] : undefined; return max ? [{ key: m.key, pct: Math.round((u.usage[m.key] / max) * 1000) / 10 }] : []; });
 
 @Component({
   selector: 'st-organization-usage',
-  imports: [ChartCard, EmptyState, Skeleton, Stat],
+  imports: [ChartCard, EmptyState, SegmentedControl, Skeleton, Stat],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (failed()) {
@@ -34,11 +44,16 @@ export const usagePercents = (u: Usage): { key: string; pct: number }[] =>
             }
           </div>
           <st-chart-card [title]="t('org.usage.chart')" [labels]="chartLabels()" [series]="chartSeries()" [loading]="loading()" [formatter]="pct" />
+          @if (d.daily?.length) {
+            <div class="scroll"><st-segmented [label]="t('org.usage.dailyMetric')" [options]="dailyOptions()" [(value)]="dailyKey" /></div>
+            <st-chart-card [title]="t('org.usage.daily') + ' - ' + t('org.usage.' + dailyKey())" [labels]="daily().labels"
+              [series]="[{ name: t('org.usage.' + dailyKey()), values: daily().values }]" [loading]="loading()" />
+          }
         }
       </st-skeleton>
     }
   `,
-  styles: `:host { display: grid; gap: var(--sp-4); }`,
+  styles: `:host { display: grid; gap: var(--sp-4); } .scroll { overflow-x: auto; }`,
 })
 export class OrganizationUsage {
   readonly orgId = input.required<string>();
@@ -49,6 +64,9 @@ export class OrganizationUsage {
   protected readonly data = signal<Usage | null>(null);
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
+  protected readonly dailyKey = signal<string>('events');
+  protected readonly dailyOptions = computed(() => DAILY.map((m) => ({ value: m.key, label: this.t('org.usage.' + m.key) })));
+  protected readonly daily = computed(() => (this.data() ? dailySeries(this.data()!, this.dailyKey() as DailyKey) : { labels: [], values: [] }));
   protected readonly pct = (v: number) => `${v} %`;
   private readonly percents = computed(() => (this.data() ? usagePercents(this.data()!) : []));
   protected readonly chartLabels = computed(() => this.percents().map((p) => this.t('org.usage.' + p.key)));

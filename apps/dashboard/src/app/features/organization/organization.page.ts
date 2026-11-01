@@ -61,6 +61,8 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
                   <ng-template #stCell let-row let-col="col">
                     @switch (col.key) {
                       @case ('role') { <st-badge>{{ t('role.' + row.role) }}</st-badge> }
+                      @case ('email') { {{ row.email }} }
+                      @case ('expiresAt') { {{ col.value(row) }} }
                       @case ('actions') {
                         <span class="row tight">
                           <button st-button size="sm" type="button" (click)="resend(row)">{{ t('org.resend') }}</button>
@@ -190,15 +192,11 @@ export class OrganizationPage {
     } catch { this.emailError.set(this.t('org.inviteFailed')); } finally { this.busy.set(false); }
   }
 
-  /** No resend endpoint: revoke the pending invitation and issue a fresh one (new token, new 7 days). */
   protected async resend(i: Invitation): Promise<void> {
     const o = this.ws.org();
     if (!o) return;
-    try {
-      await firstValueFrom(this.api.invite(o.id, i.email, i.role));
-      await firstValueFrom(this.api.revokeInvitation(o.id, i.id));
-      this.toasts.show(this.t('org.invited'), 'success'); await this.load();
-    } catch { this.toasts.show(this.t('org.inviteFailed'), 'error'); }
+    try { await firstValueFrom(this.api.resendInvitation(o.id, i.id)); this.toasts.show(this.t('org.resent'), 'success'); await this.load(); }
+    catch { this.toasts.show(this.t('org.inviteFailed'), 'error'); }
   }
 
   protected async revoke(): Promise<void> {

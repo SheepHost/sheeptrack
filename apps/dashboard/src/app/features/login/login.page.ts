@@ -3,6 +3,8 @@ import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angu
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthApi, PendingLogin } from '../../core/api';
+import { ProductAuthApi } from '../../core/api-product';
+import { needsVerification } from '../../core/models';
 import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
 import { AuthCard } from '../../shell/auth-card';
@@ -23,7 +25,16 @@ export const authErrorKey = (err: unknown): string =>
   imports: [AuthCard, Input, Button],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <st-auth-card [title]="signup() ? t('auth.signup.title') : t('auth.login.title')">
+    <st-auth-card [title]="verify() ? t('verify.pending.title') : signup() ? t('auth.signup.title') : t('auth.login.title')">
+      @if (verify(); as mail) {
+        <div class="stack">
+          <p role="status">{{ t('verify.pending', { email: mail }) }}</p>
+          @if (resent()) { <p class="muted small" role="status">{{ t('verify.sent') }}</p> }
+          @else { <button st-button type="button" [loading]="busy()" (click)="resend(mail)">{{ t('verify.resend') }}</button> }
+          @if (error()) { <p class="err small" role="alert">{{ error() }}</p> }
+          <button st-button variant="ghost" type="button" (click)="verify.set(null); resent.set(false); error.set('')">{{ t('verify.back') }}</button>
+        </div>
+      } @else {
       <form class="stack" (submit)="submit($event)" novalidate>
         @if (signup()) {
           <st-input [label]="t('auth.name')" autocomplete="name" [(value)]="name" />
@@ -34,13 +45,14 @@ export const authErrorKey = (err: unknown): string =>
         @if (signup()) { <p class="muted small">{{ t('auth.passwordHint') }}</p> }
         <button st-button variant="primary" type="submit" [loading]="busy()">{{ signup() ? t('auth.signup.submit') : t('auth.login.submit') }}</button>
       </form>
-      @if (!signup()) { <a st-button [href]="oidc" class="wide">{{ t('auth.oidc') }}</a> }
+      @if (!signup() && oidcEnabled()) { <a st-button [href]="oidc" class="wide">{{ t('auth.oidc') }}</a> }
       @if (signupAllowed()) {
         <button st-button variant="ghost" type="button" (click)="signup.set(!signup()); error.set('')">{{ signup() ? t('auth.haveAccount') : t('auth.noAccount') }}</button>
       }
+      }
     </st-auth-card>
   `,
-  styles: `.wide { width: 100%; }`,
+  styles: `.wide { width: 100%; } .err { color: var(--danger-text); }`,
 })
 export class LoginPage {
   /** `?redirect=` query param, bound by withComponentInputBinding. */
@@ -48,6 +60,7 @@ export class LoginPage {
   private readonly api = inject(AuthApi);
   private readonly auth = inject(Auth);
   private readonly router = inject(Router);
+  private readonly productApi = inject(ProductAuthApi);
   private readonly pending = inject(PendingLogin);
   protected readonly t = inject(I18n).t;
   protected readonly email = signal('');
@@ -58,6 +71,10 @@ export class LoginPage {
   protected readonly busy = signal(false);
   protected readonly signup = signal(false);
   protected readonly signupAllowed = signal(false);
+  protected readonly oidcEnabled = signal(false);
+  /** E-mail address waiting for its confirmation link (sign-up with verification, or login of an unverified account). */
+  protected readonly verify = signal<string | null>(null);
+  protected readonly resent = signal(false);
   protected readonly oidc = this.api.oidcUrl();
 
   ngOnInit(): void {
@@ -65,7 +82,7 @@ export class LoginPage {
     if (f) void this.router.navigate(f.path, { queryParams: f.queryParams, replaceUrl: true });
   }
 
-  constructor() { firstValueFrom(this.api.config()).then((c) => this.signupAllowed.set(c.signupAllowed), () => undefined); }
+  constructor() { firstValueFrom(this.api.config()).then((c) => { this.signupAllowed.set(c.signupAllowed); this.oidcEnabled.set(c.oidcEnabled); }, () => undefined); }
 
   protected async submit(e: Event): Promise<void> {
     e.preventDefault();
@@ -79,9 +96,12 @@ export class LoginPage {
       const me = await firstValueFrom(this.signup()
         ? this.api.signup({ email: this.email(), password: this.password(), name: this.name() || undefined, organizationName: this.orgName() || undefined })
         : this.api.login(this.email(), this.password()));
+      // With e-mail verification the account exists but there is no session yet: wait for the link instead of navigating.
+      if (needsVerification(me)) { this.verify.set(me.email); return; }
       this.auth.setMe(me);
       await this.router.navigateByUrl(this.signup() ? '/projects' : target);
     } catch (err) {
+      if (err instanceof HttpErrorResponse && err.status === 403 && err.error?.emailNotVerified) { this.verify.set(this.email()); return; }
       if (err instanceof HttpErrorResponse && err.status === 401 && err.error?.totpRequired) {
         this.pending.creds = { email: this.email(), password: this.password() };
         await this.router.navigate(['/2fa'], { queryParams: { redirect: target } });
@@ -89,5 +109,13 @@ export class LoginPage {
       }
       this.error.set(this.t(authErrorKey(err)));
     } finally { this.busy.set(false); }
+  }
+
+  protected async resend(email: string): Promise<void> {
+    this.busy.set(true); this.error.set('');
+    // Same answer whatever the account state (the server does not reveal which addresses exist).
+    try { await firstValueFrom(this.productApi.resendVerification(email)); this.resent.set(true); }
+    catch (e) { if (e instanceof HttpErrorResponse && e.status === 429) this.error.set(this.t('auth.tooMany')); else this.resent.set(true); }
+    finally { this.busy.set(false); }
   }
 }

@@ -1,7 +1,7 @@
 import { HttpClient, HttpErrorResponse, HttpEventType, HttpInterceptorFn } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { catchError, tap, throwError } from 'rxjs';
-import { AuthConfig, Me, NewProject, Organization, Project, ProjectPatch } from './models';
+import { AuthConfig, Me, NewProject, Organization, Project, ProjectPatch, VerificationRequired } from './models';
 
 export const API = '/api/v1';
 /** Single choke point for every API path: ids are interpolated raw by the callers, so refuse control characters, dot-segments and encoded separators (client-side path traversal). */
@@ -60,15 +60,18 @@ export class AuthApi {
   config() { return this.http.get<AuthConfig>(apiUrl('/auth/config')); }
   /** A 401 with `totpRequired: true` means: call again with the TOTP code. */
   login(email: string, password: string, totp?: string) { return this.http.post<Me>(apiUrl('/auth/login'), { email, password, ...(totp ? { totp } : {}) }); }
-  signup(b: { email: string; password: string; name?: string; organizationName?: string }) { return this.http.post<Me>(apiUrl('/auth/signup'), b); }
+  signup(b: { email: string; password: string; name?: string; organizationName?: string }) { return this.http.post<Me | VerificationRequired>(apiUrl('/auth/signup'), b); }
   logout() { return this.http.post<void>(apiUrl('/auth/logout'), {}); }
   me() { return this.http.get<Me>(apiUrl('/me')); }
   switchOrg(organizationId: string) { return this.http.post<Me>(apiUrl('/me/switch-org'), { organizationId }); }
   totpEnroll() { return this.http.post<{ secret: string; otpauthUrl: string }>(apiUrl('/auth/totp/enroll'), {}); }
   totpVerify(code: string) { return this.http.post<{ totpEnabled: boolean }>(apiUrl('/auth/totp/verify'), { code }); }
+  totpDisable(code: string) { return this.http.post<{ totpEnabled: boolean }>(apiUrl('/auth/totp/disable'), { code }); }
   acceptInvitation(b: { token: string; password?: string; name?: string }) { return this.http.post<Me>(apiUrl('/invitations/accept'), b); }
   /** Full-page redirect: the server performs the OIDC dance and sets the session cookie. */
   oidcUrl() { return apiUrl('/auth/oidc/login'); }
+  /** Explicit link of the IdP identity to the signed-in account: returns the IdP URL to navigate to (the callback redirects to `/`). */
+  oidcLink() { return this.http.post<{ url: string }>(apiUrl('/me/oidc/link'), {}); }
 }
 
 @Injectable({ providedIn: 'root' })

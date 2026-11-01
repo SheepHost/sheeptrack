@@ -9,6 +9,8 @@ export const routes: Routes = [
   { path: 'login', loadChildren: () => import('./features/login/login.routes') },
   { path: '2fa', loadChildren: () => import('./features/two-factor/two-factor.routes') },
   { path: 'invitation/:token', loadChildren: () => import('./features/invitation/invitation.routes') },
+  // Link written by the server in invitation e-mails (`/invitations/accept?token=`), public whether or not a session exists.
+  { path: 'invitations/accept', redirectTo: ({ queryParams }) => `/invitation/${encodeURIComponent(queryParams['token'] ?? '')}` },
   { path: 'share/:token', loadChildren: () => import('./features/share/share.routes') },
   { path: 'dev/kit', loadChildren: () => import('./features/dev-kit/dev-kit.routes') },
   {

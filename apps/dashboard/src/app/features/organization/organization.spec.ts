@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { AuditEntry, Usage } from './organization.api';
 import { filterAudit } from './organization-audit';
-import { usagePercents } from './organization-usage';
+import { dailySeries, usagePercents } from './organization-usage';
+
+describe('dailySeries', () => {
+  const base = { period: '2026-10', usage: { events: 3, replay_sessions: 0, replay_bytes: 0, flag_evaluations: 0, projects: 1 }, limits: {} };
+  it('plots one value per day, missing counters as 0, replay volume in GB', () => {
+    const u = { ...base, daily: [{ day: '2026-10-01', events: 2, replay_bytes: 2 * 1024 ** 3 }, { day: '2026-10-02' }] } as Usage;
+    expect(dailySeries(u, 'events')).toEqual({ labels: ['10-01', '10-02'], values: [2, 0] });
+    expect(dailySeries(u, 'replay_bytes').values).toEqual([2, 0]);
+  });
+  it('tolerates a server that does not send `daily`', () => {
+    expect(dailySeries(base as Usage, 'events')).toEqual({ labels: [], values: [] });
+  });
+});
 
 describe('usagePercents', () => {
   it('only reports metrics that have a limit', () => {

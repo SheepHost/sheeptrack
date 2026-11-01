@@ -1,4 +1,4 @@
-import { Injectable, effect, inject, signal } from '@angular/core';
+import { Injectable, effect, inject, signal, untracked } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthApi, Connectivity } from './api';
@@ -17,8 +17,13 @@ export class Auth {
 
   constructor() {
     const net = inject(Connectivity);
+    // React to *new* 401s only: a stale counter must not sign out a user who has just logged in again.
+    let seen = net.unauthorized();
     effect(() => {
-      if (net.unauthorized() > 0 && this.user()) { this.user.set(null); void this.router.navigate(['/login']); }
+      const n = net.unauthorized();
+      if (n === seen) return;
+      seen = n;
+      if (untracked(() => this.user())) { this.user.set(null); void this.router.navigate(['/login']); }
     });
   }
 

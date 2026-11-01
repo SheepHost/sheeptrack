@@ -7,7 +7,9 @@ export interface Member { userId: string; email: string; name: string | null; ro
 export interface Invitation { id: string; email: string; role: Role; expiresAt: string; createdAt: string }
 export interface AuditEntry { id: string; actor: string; action: string; target: string | null; metadata: Record<string, unknown>; ts: string }
 export interface Limits { ingest_rps?: number; events_per_month?: number; replay_sessions_per_month?: number; replay_bytes_per_month?: number; projects?: number }
-export interface Usage { period: string; usage: Record<'events' | 'replay_sessions' | 'replay_bytes' | 'flag_evaluations' | 'projects', number>; limits: Limits }
+export type UsageCounters = Record<'events' | 'replay_sessions' | 'replay_bytes' | 'flag_evaluations' | 'projects', number>;
+/** `daily` is optional: older servers do not return it. */
+export interface Usage { period: string; usage: UsageCounters; limits: Limits; daily?: ({ day: string } & Partial<UsageCounters>)[] }
 export interface OrgDetail { id: string; name: string; status?: string; plan?: { name: string; limits: Limits; features?: unknown } | null }
 
 @Injectable({ providedIn: 'root' })
@@ -23,6 +25,7 @@ export class OrganizationApi {
   invitations(id: string) { return this.http.get<Invitation[]>(this.u(id, '/invitations')); }
   invite(id: string, email: string, role: Role) { return this.http.post<Invitation>(this.u(id, '/invitations'), { email, role }); }
   revokeInvitation(id: string, invId: string) { return this.http.delete<void>(this.u(id, `/invitations/${invId}`)); }
+  resendInvitation(id: string, invId: string) { return this.http.post<void>(this.u(id, `/invitations/${invId}/resend`), {}); }
   usage(id: string) { return this.http.get<Usage>(this.u(id, '/usage')); }
   audit(id: string, limit = 200, before?: string) { return this.http.get<AuditEntry[]>(this.u(id, '/audit'), { params: { limit, ...(before ? { before } : {}) } }); }
 }

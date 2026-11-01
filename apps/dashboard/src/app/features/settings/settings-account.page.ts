@@ -23,6 +23,18 @@ import { Badge, Button, Input, Toasts } from '../../ui';
         <p class="muted small">{{ t('account.totpHint') }}</p>
         @if (auth.user()?.totpEnabled) {
           <p class="small">{{ t('account.disableHint') }}</p>
+          @if (!disabling()) {
+            <div class="row"><button st-button variant="danger" type="button" (click)="disabling.set(true); code.set(''); error.set('')">{{ t('account.disable') }}</button></div>
+          } @else {
+            <form class="stack" (submit)="disable($event)" novalidate>
+              <p class="small">{{ t('account.disableCode') }}</p>
+              <st-input [label]="t('auth.2fa.code')" inputmode="numeric" autocomplete="one-time-code" [(value)]="code" [error]="error()" />
+              <div class="row">
+                <button st-button type="button" (click)="disabling.set(false)">{{ t('common.cancel') }}</button>
+                <button st-button variant="danger" type="submit" [loading]="busy()">{{ t('account.disableConfirm') }}</button>
+              </div>
+            </form>
+          }
         } @else if (!enrol()) {
           <div class="row"><button st-button variant="primary" type="button" [loading]="busy()" (click)="start()">{{ t('account.enable') }}</button></div>
         } @else {
@@ -38,6 +50,13 @@ import { Badge, Button, Input, Toasts } from '../../ui';
           </form>
         }
       </section>
+      @if (oidcEnabled()) {
+        <section class="card stack">
+          <h2>{{ t('account.oidc') }}</h2>
+          <p class="muted small">{{ t('account.oidcHint') }}</p>
+          <div class="row"><button st-button type="button" [loading]="busy()" (click)="linkOidc()">{{ t('account.oidcLink') }}</button></div>
+        </section>
+      }
     </div>
   `,
   styles: `.qr { background: #fff; padding: var(--sp-2); border-radius: var(--r-control); border: 1px solid var(--border); } .secret { word-break: break-all; user-select: all; }`,
@@ -52,6 +71,10 @@ export class SettingsAccountPage {
   protected readonly code = signal('');
   protected readonly error = signal('');
   protected readonly busy = signal(false);
+  protected readonly disabling = signal(false);
+  protected readonly oidcEnabled = signal(false);
+
+  constructor() { firstValueFrom(this.api.config()).then((c) => this.oidcEnabled.set(c.oidcEnabled), () => undefined); }
 
   protected async start(): Promise<void> {
     this.busy.set(true); this.error.set(''); this.code.set('');
@@ -74,5 +97,25 @@ export class SettingsAccountPage {
       if (u) this.auth.user.set({ ...u, totpEnabled: true });
       this.enrol.set(null); this.toasts.show(this.t('account.enabled'), 'success');
     } catch (err) { this.error.set(this.t(err instanceof HttpErrorResponse && err.status === 401 ? 'auth.2fa.invalid' : 'auth.network')); } finally { this.busy.set(false); }
+  }
+
+  protected async disable(e: Event): Promise<void> {
+    e.preventDefault();
+    const code = this.code().replace(/\s/g, '');
+    if (!/^\d{6}$/.test(code)) { this.error.set(this.t('auth.2fa.format')); return; }
+    this.busy.set(true); this.error.set('');
+    try {
+      await firstValueFrom(this.api.totpDisable(code));
+      const u = this.auth.user();
+      if (u) this.auth.user.set({ ...u, totpEnabled: false });
+      this.disabling.set(false); this.toasts.show(this.t('account.disabled'), 'success');
+    } catch (err) { this.error.set(this.t(err instanceof HttpErrorResponse && (err.status === 401 || err.status === 403) ? 'auth.2fa.invalid' : 'auth.network')); } finally { this.busy.set(false); }
+  }
+
+  /** The server returns the IdP URL; the callback links the identity to this session and redirects to `/`. */
+  protected async linkOidc(): Promise<void> {
+    this.busy.set(true);
+    try { location.assign((await firstValueFrom(this.api.oidcLink())).url); }
+    catch { this.toasts.show(this.t('account.oidcFailed'), 'error'); this.busy.set(false); }
   }
 }
