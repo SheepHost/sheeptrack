@@ -1,0 +1,56 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { Router, provideRouter } from '@angular/router';
+import { Auth } from '../../core/auth';
+import { LoginPage } from './login.page';
+
+const me = { user: { id: 'u', email: 'a@b.c' }, organizations: [], currentOrganizationId: null, tenancyMode: 'multi' as const };
+
+describe('LoginPage sign-up', () => {
+  function setup() {
+    TestBed.configureTestingModule({ providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()] });
+    const http = TestBed.inject(HttpTestingController), nav = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    const f = TestBed.createComponent(LoginPage), c = f.componentInstance as any;
+    f.detectChanges();
+    http.expectOne('/api/v1/auth/config').flush({ signupAllowed: true, oidcEnabled: false, tenancyMode: 'multi' });
+    c.signup.set(true); c.email.set('a@b.c'); c.password.set('correct-horse-battery');
+    return { f, c, http, nav, auth: TestBed.inject(Auth) };
+  }
+
+  it('with e-mail verification there is no session: shows the check-your-inbox step instead of redirecting to /projects', async () => {
+    const { f, c, http, nav, auth } = setup();
+    const p = c.submit(new Event('submit'));
+    http.expectOne('/api/v1/auth/signup').flush({ verificationRequired: true, email: 'a@b.c' }, { status: 201, statusText: 'Created' });
+    await p; f.detectChanges();
+    expect(nav).not.toHaveBeenCalled();
+    expect(auth.user()).toBeUndefined();
+    expect(f.nativeElement.textContent).toContain('a@b.c');
+    expect(f.nativeElement.querySelector('form')).toBeNull();
+  });
+
+  it('without verification the session is set and /projects opens', async () => {
+    const { c, http, nav, auth } = setup();
+    const p = c.submit(new Event('submit'));
+    http.expectOne('/api/v1/auth/signup').flush(me, { status: 201, statusText: 'Created' });
+    await p;
+    expect(auth.user()).toEqual(me.user);
+    expect(nav).toHaveBeenCalledWith('/projects');
+  });
+
+  it('a login refused for an unverified e-mail offers the same step', async () => {
+    const { c, http, nav } = setup();
+    c.signup.set(false);
+    const p = c.submit(new Event('submit'));
+    http.expectOne('/api/v1/auth/login').flush({ emailNotVerified: true }, { status: 403, statusText: 'Forbidden' });
+    await p;
+    expect(nav).not.toHaveBeenCalled();
+    expect(c.verify()).toBe('a@b.c');
+    expect(c.error()).toBe('');
+  });
+
+  it('hides the SSO button unless the server enables OIDC', () => {
+    const { f } = setup();
+    expect(f.nativeElement.querySelector('a')).toBeNull();
+  });
+});

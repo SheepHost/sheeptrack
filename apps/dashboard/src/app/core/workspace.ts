@@ -25,7 +25,8 @@ export class Workspace {
   readonly project = computed(() => this.projects().find((p) => p.id === this.filters.value().project) ?? null);
 
   constructor() {
-    effect(() => { if (this.auth.user()) untracked(() => void this.refresh()); });
+    // Signed out: forget the previous account's organizations so nothing is requested (or shown) on its behalf.
+    effect(() => { if (this.auth.user()) untracked(() => void this.refresh()); else untracked(() => { this.orgs.set([]); this.projects.set([]); this.tried = null; }); });
     // Persistent selection: when the URL carries no org/project, restore the last one (or the first available).
     effect(() => {
       const f = this.filters.value(); const orgs = this.orgs(); const projects = this.projects();

@@ -4,7 +4,10 @@ export interface User { id: string; email: string; name?: string | null; totpEna
 export interface Organization { id: string; name: string; role?: Role }
 /** GET /me, POST /auth/login|signup, POST /me/switch-org. */
 export interface Me { user: User; organizations: Organization[]; currentOrganizationId: string | null; tenancyMode: 'single' | 'multi' }
-export interface AuthConfig { signupAllowed: boolean; oidcEnabled: boolean; tenancyMode: 'single' | 'multi'; playerOrigin?: string | null }
+/** POST /auth/signup when e-mail verification is required: the account exists but no session is issued until the link is used. */
+export interface VerificationRequired { verificationRequired: true; email: string }
+export const needsVerification = (r: Me | VerificationRequired): r is VerificationRequired => 'verificationRequired' in r;
+export interface AuthConfig { signupAllowed: boolean; oidcEnabled: boolean; emailVerificationRequired?: boolean; tenancyMode: 'single' | 'multi'; playerOrigin?: string | null }
 export interface ReplaySettings { enabled?: boolean; mask?: { all_inputs?: boolean; block_selector?: string; text_selector?: string }; wifi_only?: boolean }
 export interface Project {
   id: string; organizationId: string; name: string; publicKey: string;
