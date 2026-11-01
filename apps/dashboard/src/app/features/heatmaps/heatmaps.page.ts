@@ -35,7 +35,7 @@ import { blobs, reachedAt } from './heatmaps.logic';
 
       @switch (tab()) {
         @case ('scroll') {
-          <st-analysis-state [loading]="scroll.loading()" [error]="scroll.error()" [hasData]="!!scroll.data()" [empty]="!pattern().trim() || scroll.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="t('heatmaps.emptyText')" (retry)="scroll.reload()">
+          <st-analysis-state [loading]="scroll.loading()" [error]="scroll.error()" [hasData]="!!scroll.data() || !pattern().trim()" [empty]="!pattern().trim() || scroll.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="pattern().trim() ? t('heatmaps.emptyText') : t('heatmaps.pickText')" (retry)="scroll.reload()">
             <div class="stats">
               <st-stat [label]="t('heatmaps.views')" [value]="scroll.data()?.total ?? 0" />
               @for (k of [25, 50, 75, 100]; track k) { <st-stat [label]="t('heatmaps.reached', { n: k })" [value]="round(reach(k) * 100)" suffix="%" /> }
@@ -50,7 +50,7 @@ import { blobs, reachedAt } from './heatmaps.logic';
           </st-analysis-state>
         }
         @default {
-          <st-analysis-state [loading]="clicks.loading()" [error]="clicks.error()" [hasData]="!!clicks.data()" [empty]="!pattern().trim() || clicks.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="t('heatmaps.emptyText')" (retry)="clicks.reload()">
+          <st-analysis-state [loading]="clicks.loading()" [error]="clicks.error()" [hasData]="!!clicks.data() || !pattern().trim()" [empty]="!pattern().trim() || clicks.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="pattern().trim() ? t('heatmaps.emptyText') : t('heatmaps.pickText')" (retry)="clicks.reload()">
             <section class="card">
               <p class="small muted">{{ t('heatmaps.totalClicks', { n: i18n.number(clicks.data()?.total ?? 0) }) }} · {{ snap.data() ? t('heatmaps.fromReplay') : t('heatmaps.blank') }}</p>
               <div class="stage" [class.blank]="!showSnapshot()">

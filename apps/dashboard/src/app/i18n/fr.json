@@ -123,7 +123,7 @@
   "heatmaps.tab.clicks": "Clics",
   "heatmaps.tab.scroll": "Profondeur de scroll",
   "heatmaps.tab.frustration": "Rage / dead / error clicks",
-  "heatmaps.pick": "Choisissez une page",
+  "heatmaps.pick": "Aucune page sélectionnée",
   "heatmaps.noData": "Aucune donnée pour cette page",
   "heatmaps.emptyText": "Les heatmaps sont agrégées chaque jour à partir des clics et du scroll ; vérifiez le motif et la période.",
   "heatmaps.views": "Pages vues",
@@ -888,7 +888,7 @@
   "keys.hint": "Les clés privées lisent et exportent les données via l'API. Elles ne vont jamais dans un navigateur.",
   "keys.new": "Nouvelle clé",
   "keys.create": "Créer la clé",
-  "keys.empty": "Aucune clé privée",
+  "keys.empty": "Aucune clé API privée dans ce projet",
   "keys.revoked": "Révoquée",
   "keys.active": "Active",
   "keys.rotate": "Renouveler",
@@ -1010,5 +1010,7 @@
   "funnels.needStepsText": "Nommez deux événements : l'entonnoir compte les utilisateurs qui les enchaînent et montre où ils décrochent.",
   "errors.emptyText": "Les erreurs JavaScript et les plantages captés par le SDK sont regroupés ici par cause.",
   "events.emptyText": "Élargissez la période, ou installez le SDK pour recevoir vos premiers événements.",
-  "consent.log.emptyText": "Chaque choix fait sur la bannière apparaît ici, avec la version de la politique et le pays."
+  "consent.log.emptyText": "Chaque choix fait sur la bannière apparaît ici, avec la version de la politique et le pays.",
+  "keys.emptyText": "Une clé privée permet à vos scripts et à votre CI de lire ou d'exporter les données par l'API, sans passer par le navigateur.",
+  "heatmaps.pickText": "Saisissez un motif d'URL ci-dessus ou cliquez sur une page de la liste pour voir où les visiteurs cliquent et jusqu'où ils défilent."
 }

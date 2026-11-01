@@ -19,7 +19,7 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : s === 's
     <div class="page">
       <div class="page-head">
         <h1>{{ t('exp.title') }}</h1>
-        <button st-button variant="primary" type="button" (click)="openNew()"><st-icon [icon]="plus" [size]="16" /> {{ t('exp.new') }}</button>
+        @if (loading() || rows().length) { <button st-button variant="primary" type="button" (click)="openNew()"><st-icon [icon]="plus" [size]="16" /> {{ t('exp.new') }}</button> }
       </div>
       @if (failed()) {
         <st-empty-state [title]="t('exp.loadError')"><button st-button type="button" (click)="load()">{{ t('exp.retry') }}</button></st-empty-state>

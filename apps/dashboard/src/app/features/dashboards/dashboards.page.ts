@@ -20,7 +20,7 @@ import { AnalysisState, FORM_CSS } from '../analytics-shared/parts';
         <h1>{{ t('nav.dashboards') }}</h1>
         <div class="actions">
           <a st-button variant="secondary" routerLink="/dashboards/insights" [queryParams]="filters.params()">{{ t('dashboards.newInsight') }}</a>
-          <button st-button variant="primary" type="button" (click)="openNew()">{{ t('dashboards.newDashboard') }}</button>
+          @if (a.data()?.length !== 0) { <button st-button variant="primary" type="button" (click)="openNew()">{{ t('dashboards.newDashboard') }}</button> }
         </div>
       </div>
       <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!a.data()" [empty]="a.data()?.length === 0" [emptyTitle]="t('dashboards.none')" [emptyText]="t('dashboards.noneText')" (retry)="a.reload()">

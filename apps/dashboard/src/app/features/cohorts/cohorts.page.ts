@@ -18,7 +18,7 @@ import { RulesDraft, emptyRules, parseCsvIds, toDefinition } from './cohorts.log
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page" style="--accent: var(--series-5)">
-      <div class="page-head"><h1>{{ t('nav.cohorts') }}</h1><button st-button variant="primary" type="button" (click)="openNew()">{{ t('cohorts.new') }}</button></div>
+      <div class="page-head"><h1>{{ t('nav.cohorts') }}</h1>@if (a.data()?.length !== 0) { <button st-button variant="primary" type="button" (click)="openNew()">{{ t('cohorts.new') }}</button> }</div>
       <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!a.data()" [empty]="a.data()?.length === 0" [emptyTitle]="t('cohorts.none')" [emptyText]="t('cohorts.noneText')" (retry)="a.reload()">
         <button empty-action st-button variant="primary" type="button" (click)="openNew()">{{ t('cohorts.new') }}</button>
         <st-table [columns]="cols()" [rows]="a.data() ?? []" [caption]="t('nav.cohorts')">

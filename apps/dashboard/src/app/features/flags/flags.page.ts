@@ -19,7 +19,7 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
     <div class="page">
       <div class="page-head">
         <h1>{{ t('flags.title') }}</h1>
-        <button st-button variant="primary" type="button" (click)="create()"><st-icon [icon]="plus" [size]="16" /> {{ t('flags.new') }}</button>
+        @if (loading() || allRows().length) { <button st-button variant="primary" type="button" (click)="create()"><st-icon [icon]="plus" [size]="16" /> {{ t('flags.new') }}</button> }
       </div>
       @if (loading() || allRows().length) {
       <div class="row filters" role="search">

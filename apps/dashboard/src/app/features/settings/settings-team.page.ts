@@ -20,7 +20,8 @@ const ROLES: ProjectMember['role'][] = ['admin', 'member', 'viewer'];
       @if (!ws.project() && !ws.loading()) {
         <st-settings-no-project />
       } @else {
-        <div><h2>{{ t('settings.team') }}</h2><p class="muted small">{{ t('team.hint') }}</p></div>
+        <section class="card stack">
+        <header class="card-head"><div><h2>{{ t('settings.team') }}</h2><p class="muted small">{{ t('team.hint') }}</p></div></header>
         @if (error()) { <p class="err" role="alert">{{ error() }} <button st-button size="sm" type="button" (click)="load()">{{ t('offline.retry') }}</button></p> }
         <st-table [columns]="columns()" [rows]="rows()" [loading]="loading()" [caption]="t('settings.team')" [emptyTitle]="t('team.empty')">
           <ng-template #stCell let-row let-col="col">
@@ -39,6 +40,7 @@ const ROLES: ProjectMember['role'][] = ['admin', 'member', 'viewer'];
             }
           </ng-template>
         </st-table>
+        </section>
       }
     </div>
   `,

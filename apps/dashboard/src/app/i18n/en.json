@@ -123,7 +123,7 @@
   "heatmaps.tab.clicks": "Clicks",
   "heatmaps.tab.scroll": "Scroll depth",
   "heatmaps.tab.frustration": "Rage / dead / error clicks",
-  "heatmaps.pick": "Pick a page",
+  "heatmaps.pick": "No page selected",
   "heatmaps.noData": "No data for this page",
   "heatmaps.emptyText": "Heatmaps are aggregated daily from click and scroll events; check the pattern and the date range.",
   "heatmaps.views": "Page views",
@@ -888,7 +888,7 @@
   "keys.hint": "Private keys read and export data through the API. They never go in a browser.",
   "keys.new": "New key",
   "keys.create": "Create key",
-  "keys.empty": "No private key yet",
+  "keys.empty": "No private API key in this project",
   "keys.revoked": "Revoked",
   "keys.active": "Active",
   "keys.rotate": "Rotate",
@@ -1010,5 +1010,7 @@
   "funnels.needStepsText": "Name two events: the funnel counts the users who go through them in order and shows where they drop off.",
   "errors.emptyText": "JavaScript errors and crashes caught by the SDK are grouped here by cause.",
   "events.emptyText": "Widen the period, or install the SDK to receive your first events.",
-  "consent.log.emptyText": "Every choice made on the banner appears here, with the policy version and the country."
+  "consent.log.emptyText": "Every choice made on the banner appears here, with the policy version and the country.",
+  "keys.emptyText": "A private key lets your scripts and CI read or export data through the API, without going through the browser.",
+  "heatmaps.pickText": "Enter a URL pattern above or click a page in the list to see where visitors click and how far they scroll."
 }
