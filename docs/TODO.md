@@ -25,6 +25,8 @@ Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infr
 - Mesures de perf à confirmer sur le matériel cible.
 
 ### Produit
+- API SheepTrack publique : l'API d'administration `/api/v1` existe et accepte les clés privées, mais elle n'est ni documentée ni garantie stable. À faire : spécification OpenAPI générée depuis les DTO, versionnage et politique de compatibilité, portées (lecture seule, écriture, par ressource) sur les clés privées, limites de débit et pagination homogènes, guide d'aide dédié, exemples curl et client TypeScript.
+- Serveur MCP SheepTrack : exposer l'API aux assistants IA (par exemple lire les tendances, funnels et rétention, lister sessions et erreurs, consulter et basculer des feature flags, lire les résultats d'une expérience). À décider : serveur MCP hébergé par l'application (`/mcp`, authentifié par clé privée avec portées) ou package séparé ; outils en lecture seule par défaut, écritures (flags, expériences) derrière une portée explicite et journalisées dans l'audit ; isolation par organisation (RLS) identique à l'API ; données personnelles et replays exclus ou masqués par défaut. Dépend de l'API ci-dessus.
 - Perf : web analytics encore à 2 à 2,5 s (p95 jusqu'à 3,6 s sous charge). Pistes : table de faits par session, ou ClickHouse (porte G2).
 - Accents de couleur par vue (Cohortes, Tableaux de bord, Parcours, Heatmaps, Rétention) : trancher pour n'en garder qu'un.
 - Liens `/help/<slug>` à ajouter dans les états vides.
