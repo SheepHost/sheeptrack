@@ -2,14 +2,14 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, mo
 import { AnalyticsApi, PROP_OPS, PropFilter, PropOp } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
-import { Button, EmptyState, Select, skeletonGate } from '../../ui';
+import { Button, EmptyState, IconButton, Select, skeletonGate } from '../../ui';
 
 /** Shared control styles (component styles are scoped, so features spread this string into their own `styles`). */
 export const FORM_CSS = `
   .f { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-control); min-width: 0; width: 100%; }
   .f:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-  .row { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: end; }
-  .field { display: grid; gap: var(--sp-1); min-width: 0; } .field > span { font-size: var(--fs-13); font-weight: 560; }
+  .row { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-4); align-items: end; }
+  .field { display: grid; gap: var(--sp-2); min-width: 0; } .field > span { font-size: var(--fs-13); font-weight: 560; }
   .chk { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); cursor: pointer; }
   .chk input { width: 16px; height: 16px; accent-color: var(--primary); }
   .actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
@@ -33,7 +33,7 @@ export const FORM_CSS = `
     } @else if (!hasData()) {
       @if (sk()) { <div class="sk" aria-hidden="true"><span></span><span></span><span></span></div> }
     } @else if (empty()) {
-      <st-empty-state [title]="emptyTitle() || t('ana.empty')" [description]="emptyText() || t('ana.emptyText')" />
+      <st-empty-state [title]="emptyTitle() || t('ana.empty')" [description]="emptyText() || t('ana.emptyText')"><ng-content select="[empty-action]" /></st-empty-state>
     } @else {
       <div class="body" [class.stale]="loading()"><ng-content /></div>
     }
@@ -93,7 +93,7 @@ const NO_VALUE: PropOp[] = ['set', 'not_set'];
 /** Editor for a list of property filters (key / operator / value). Values stay strings except numbers for comparisons and arrays for `in`. */
 @Component({
   selector: 'st-prop-filters',
-  imports: [Button, Select],
+  imports: [Button, IconButton, Select],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @for (f of value(); track $index; let i = $index) {
@@ -101,7 +101,7 @@ const NO_VALUE: PropOp[] = ['set', 'not_set'];
         <input class="f key" [value]="f.key" [attr.aria-label]="t('ana.propKey')" [placeholder]="t('ana.propKey')" (input)="patch(i, { key: $any($event.target).value })" />
         <st-select class="op" [options]="ops()" [value]="f.op" [label]="t('ana.propOp')" [hideLabel]="true" (valueChange)="patch(i, { op: $any($event) })" />
         @if (hasValue(f.op)) { <input class="f val" [value]="show(f.value)" [attr.aria-label]="t('ana.propValue')" [placeholder]="t('ana.propValue')" (input)="patch(i, { value: parse(f.op, $any($event.target).value) })" /> }
-        <button st-button variant="ghost" size="sm" type="button" (click)="remove(i)" [attr.aria-label]="t('ana.remove')">×</button>
+        <st-icon-button icon="remove" [label]="t('ana.remove')" (pressed)="remove(i)" />
       </div>
     }
     <button st-button variant="ghost" size="sm" type="button" (click)="add()">{{ t('ana.addFilter') }}</button>

@@ -6,6 +6,7 @@ export * from './confirm-sheet';
 export * from './date-range';
 export * from './empty-state';
 export * from './icon';
+export * from './icon-button';
 export * from './input';
 export * from './offline-banner';
 export * from './segmented-control';
