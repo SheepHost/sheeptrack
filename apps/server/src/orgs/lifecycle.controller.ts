@@ -1,22 +1,19 @@
 import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { gzipSync } from 'node:zlib';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { createGzip } from 'node:zlib';
 import { MinRole, Tenant } from '../auth/decorators.js';
 import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
 import { randomToken } from '../core/crypto.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
+import { archiveChunks, txExportSource, type ExportStats } from '../gdpr/org-export.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { GrantSupportDto, RequestDeletionDto } from './lifecycle.dto.js';
 
-/** Tenant tables exported as raw rows (names are constants, never user input). */
-const TABLES = [
-  'persons', 'sessions', 'replay_chunks', 'issues', 'sourcemaps', 'dashboards', 'feature_flags', 'feature_flag_history', 'experiments',
-  'cohorts', 'cohort_members', 'identity_links', 'heatmap_aggregates', 'annotations', 'consent_configs', 'consent_logs', 'org_usage', 'audit_log',
-] as const;
-const MAX_EXPORT_EVENTS = 1_000_000;
 const EXPORT_ID_RE = /^[A-Za-z0-9_-]{8,60}$/;
 const exportKey = (orgId: string, id: string) => `exports/${orgId}/${id}.json.gz`;
 
@@ -34,7 +31,8 @@ export class OrgLifecycleController {
   // ---- export ----
   /**
    * Full export: one gzipped JSON archive in S3 (all tenant tables, members, projects, key metadata, events) plus the
-   * list of every blob the organization owns in the bucket. shortcut: built in memory, events capped at 1M rows (flagged in the archive).
+   * list of every blob the organization owns in the bucket. Streamed end to end (DB cursors -> gzip -> multipart upload):
+   * memory is one batch plus one upload part whatever the volume. Events are capped at 1M rows (flagged in the archive).
    */
   @MinRole('owner')
   @Post('export')
@@ -46,27 +44,20 @@ export class OrgLifecycleController {
       this.prisma.project.findMany({ where: { organizationId: orgId } }),
       this.prisma.apiKey.findMany({ where: { organizationId: orgId }, select: { id: true, projectId: true, name: true, prefix: true, scopes: true, createdAt: true, revokedAt: true } }),
     ]);
-    const tables: Record<string, unknown[]> = {};
-    await this.prisma.withOrg(orgId, async (tx) => {
-      for (const name of TABLES) tables[name] = (await tx.$queryRawUnsafe<{ r: unknown }[]>(`SELECT row_to_json(_r) AS r FROM ${name} _r WHERE organization_id = $1::uuid`, orgId)).map((r) => r.r);
-      tables.events = (await tx.$queryRawUnsafe<{ r: unknown }[]>(`SELECT row_to_json(_r) AS r FROM events _r WHERE organization_id = $1::uuid ORDER BY ts LIMIT ${MAX_EXPORT_EVENTS + 1}`, orgId)).map((r) => r.r);
-    }, { timeout: 600_000 });
-    const eventsTruncated = tables.events.length > MAX_EXPORT_EVENTS;
-    if (eventsTruncated) tables.events.length = MAX_EXPORT_EVENTS;
-    const blobs: { key: string; size: number }[] = [];
-    for await (const o of this.s3.list(`o/${orgId}/`)) blobs.push({ key: o.key, size: o.size });
-
-    const archive = {
+    const head = {
       exportedAt: new Date().toISOString(), format: 'sheeptrack-org-export/1',
       organization: { id: org.id, name: org.name, plan: org.plan?.name ?? null, settings: org.settings, createdAt: org.createdAt },
       members: members.map((m) => ({ userId: m.userId, email: m.user.email, name: m.user.name, role: m.role })),
-      projects, apiKeys, tables, eventsTruncated, blobs,
+      projects, apiKeys,
     };
-    const body = gzipSync(JSON.stringify(archive, (_k, v) => (typeof v === 'bigint' ? Number(v) : v)));
     const id = `${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}-${randomToken(6)}`;
-    await this.s3.put(exportKey(orgId, id), body, 'application/gzip');
-    await this.audit.log(orgId, t.principal, 'organization.export', id, { bytes: body.length, blobs: blobs.length });
-    return { id, bytes: body.length, blobs: blobs.length, eventsTruncated, tables: Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, v.length])) };
+    const stats: ExportStats = { tables: {}, blobs: 0, eventsTruncated: false };
+    const bytes = await this.prisma.withOrg(orgId, (tx) => {
+      const source = txExportSource(tx, orgId, () => this.s3.list(`o/${orgId}/`));
+      return pipeline(Readable.from(archiveChunks(head, source, stats)), createGzip(), (gz) => this.s3.putStream(exportKey(orgId, id), gz, 'application/gzip'));
+    }, { timeout: 600_000 });
+    await this.audit.log(orgId, t.principal, 'organization.export', id, { bytes, blobs: stats.blobs });
+    return { id, bytes, blobs: stats.blobs, eventsTruncated: stats.eventsTruncated, tables: stats.tables };
   }
 
   @MinRole('owner')
@@ -74,10 +65,12 @@ export class OrgLifecycleController {
   async download(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('exportId') id: string, @Res() res: Response) {
     this.owner(t);
     if (!EXPORT_ID_RE.test(id)) throw new NotFoundException();
-    const body = await this.s3.get(exportKey(orgId, id)).catch(() => null);
-    if (!body) throw new NotFoundException();
+    const obj = await this.s3.getStream(exportKey(orgId, id)).catch(() => null);
+    if (!obj) throw new NotFoundException();
     await this.audit.log(orgId, t.principal, 'organization.export.download', id);
-    res.setHeader('Content-Type', 'application/gzip').setHeader('Content-Disposition', `attachment; filename="sheeptrack-${id}.json.gz"`).send(body);
+    res.setHeader('Content-Type', 'application/gzip').setHeader('Content-Disposition', `attachment; filename="sheeptrack-${id}.json.gz"`);
+    if (obj.size !== undefined) res.setHeader('Content-Length', obj.size);
+    await pipeline(obj.body, res).catch(() => undefined); // headers are out: a failure can only cut the connection (pipeline destroys both ends)
   }
 
   // ---- deletion with grace period ----
