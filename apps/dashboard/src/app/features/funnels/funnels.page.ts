@@ -127,7 +127,7 @@ import { DEFAULT_DRAFT, FunnelDraft, StepDraft, WindowUnit, barRows, buildQuery 
   styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } 
     .page { --accent: var(--primary); }
     .editor { display: grid; gap: var(--sp-5); } .editor > button { justify-self: start; }
-    .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+    .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-4); }
     .srow { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
     .srow st-event-input { flex: 1 1 200px; }
     .n { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--primary-tint); color: var(--primary-text); font-size: var(--fs-13); font-weight: 600; flex: none; }
