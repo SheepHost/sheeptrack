@@ -1,0 +1,102 @@
+import type { Guide } from '../../guide.model';
+
+const guide: Guide = {
+  slug: 'consentement',
+  category: 'privacy',
+  title: 'Consentement et bannière',
+  summary: 'Configurez la bannière de consentement, publiez-la par version, exportez le journal des choix et comprenez ce que le SDK fait selon la réponse du visiteur.',
+  sections: [
+    {
+      id: 'reglages',
+      title: 'Régler la bannière',
+      body: `La page [Consentement](/consent) est réservée aux propriétaires et administrateurs. L'onglet **Bannière** a quatre blocs : Comportement, Catégories, Textes, Apparence. L'aperçu en direct montre la première visite et l'écran des préférences, en thème clair ou sombre.
+
+**Comportement**
+
+- **Afficher la bannière** : si vous la désactivez puis publiez, le SDK ne demande rien et mesure sans cookie, sans stockage (voir plus bas).
+- **Régions d'affichage** : « UE uniquement » (par défaut) ou « Partout ». Le SDK devine l'UE à partir du fuseau horaire du navigateur (\`Europe/...\`). Hors des régions choisies, le visiteur n'est pas sollicité.
+- **Respecter Global Privacy Control** (activé par défaut) : un signal GPC du navigateur, ou Do Not Track activé, vaut refus des catégories facultatives. La bannière ne s'affiche pas.
+- **Mesure d'audience exemptée de consentement** (désactivé par défaut) : mesure anonyme sans cookie, sans bannière, sans identifiant persistant. Le replay et l'identification restent soumis au consentement. Vérifiez avec votre juriste que votre usage relève bien de l'exemption.
+- **Validité du choix (jours)** : de 1 à 395, 180 par défaut. Passé ce délai, la bannière revient.
+
+**Catégories.** « Strictement nécessaires » est toujours actif. Les quatre autres peuvent être retirées de la bannière : Mesure d'audience, Relecture de sessions, Personnalisation, Marketing.`,
+    },
+    {
+      id: 'textes',
+      title: 'Textes et apparence',
+      body: `Les textes existent par langue. Le français et l'anglais sont obligatoires. Le SDK choisit la langue du navigateur ; s'il ne la trouve pas, il prend l'anglais, puis la première langue disponible.
+
+Pour chaque langue :
+
+- **Titre** (200 caractères au plus) et **Message** (3000).
+- Les libellés des boutons **Tout accepter**, **Tout refuser**, **Personnaliser**, **Enregistrer**, et du lien **Gérer mes cookies** (200 caractères chacun).
+- Pour chaque catégorie, un nom (200) et une description (1000).
+
+Les textes par défaut mettent « Tout refuser » au même niveau que « Tout accepter ». Ils annoncent une conservation du choix de 6 mois, ce qui correspond à la validité par défaut de 180 jours : si vous changez la validité, changez aussi le texte.
+
+**Apparence**
+
+- Couleurs des boutons, du fond et du texte : une couleur CSS, par exemple \`#004d40\`. Un avertissement s'affiche si le contraste du texte est sous 4,5:1.
+- **Police**, **URL du logo** (le SDK n'affiche que les logos en https ou en chemin relatif) et **Position** : Bas, Bas gauche, Centre.
+
+Sans couleur choisie, la bannière suit le thème clair ou sombre du navigateur.`,
+    },
+    {
+      id: 'publication',
+      title: 'Brouillon, publication et versions',
+      body: `Ce que vous modifiez est un **brouillon**. Il n'y en a qu'un à la fois.
+
+- 1. **Enregistrer le brouillon** : l'état s'affiche « Brouillon v3 » par exemple. Rien n'est encore visible des visiteurs.
+- 2. **Publier** : la version est mise en ligne et le SDK la reçoit dans la minute qui suit. L'état devient « Publiée v3 ».
+
+Pas de configuration enregistrée : l'éditeur affiche « Valeurs par défaut, non enregistrées », et le SDK ne reçoit aucune bannière. Pour utiliser les valeurs par défaut, enregistrez puis publiez.
+
+**Chaque publication crée une nouvelle version, et tous les visiteurs sont sollicités à nouveau** : un choix n'est valable que pour la version sur laquelle il a été fait. Publiez quand le sens de la bannière change vraiment (nouvelle catégorie, nouvelle finalité), pas pour une faute de frappe.
+
+Les versions publiées sont comptées (« 3 versions publiées ») et conservées. Pour revenir à un texte précédent, modifiez le brouillon puis publiez : cela crée une nouvelle version.
+
+Quand une configuration est publiée, le serveur contrôle aussi les envois : un fragment de replay est refusé sans consentement « replay » valide, et un événement d'utilisateur identifié est ignoré sans consentement « personnalisation ». La preuve est la dernière ligne du journal pour ce visiteur, sur la version en cours et dans sa durée de validité. Sans configuration publiée, le serveur fait confiance au SDK.`,
+    },
+    {
+      id: 'sdk',
+      title: 'Ce que fait le SDK selon le choix',
+      body: `- **Aucun choix encore** (bannière active) : le SDK attend. Il garde en mémoire au plus 100 événements, n'envoie rien et n'écrit rien dans le navigateur.
+- **Fermer la bannière sans choisir** (touche Échap) : rien n'est enregistré. Le silence compte comme un refus.
+- **Refus de la mesure d'audience** : aucun événement n'est envoyé, et l'identifiant persistant, la file d'attente et le cache des flags sont effacés.
+- **Acceptation de la mesure d'audience** : le SDK écrit un identifiant anonyme persistant dans \`localStorage\` et envoie les événements.
+- **Relecture de sessions** : démarre seulement avec la catégorie « replay ». Retirer cette catégorie arrête l'enregistrement en cours.
+- **\`identify\`** : appliqué seulement avec la catégorie « personnalisation ». Sinon l'appel est mis en attente et exécuté si le visiteur accepte plus tard. Retirer la catégorie remet l'utilisateur en anonyme.
+- **Pas de bannière** (désactivée, hors région, ou mesure exemptée) : mesure en mémoire seulement, sans cookie ni stockage persistant.
+
+Le visiteur peut changer d'avis à tout moment. Depuis votre page :
+
+\`\`\`
+SheepTrack.consent.open();          // rouvre les préférences (« Gérer mes cookies »)
+SheepTrack.optIn(['analytics']);    // enregistre un choix par code
+SheepTrack.optOut();                // retrait : efface les données locales
+\`\`\`
+
+**Scripts tiers.** Un script déclaré \`type="text/plain"\` avec \`data-pt-category\` ne s'exécute que si la catégorie est acceptée :
+
+\`\`\`
+<script type="text/plain" data-pt-category="marketing" src="https://exemple.com/pixel.js"></script>
+\`\`\``,
+    },
+    {
+      id: 'journal',
+      title: 'Journal des choix et export CSV',
+      body: `L'onglet **Journal** garde la preuve de chaque choix : une ligne par décision, ajoutée à la suite et jamais modifiée. Colonnes : Date, Visiteur (identifiant de consentement anonyme), Version, Source, Pays, Choix.
+
+Sources possibles : \`banner\` (clic dans la bannière), \`api\` (appel \`optIn\`), \`sheet\` (fenêtre de consentement du SDK Android), \`withdraw\` (retrait d'un choix précédent). Le pays est déduit de l'adresse IP, qui n'est pas conservée.
+
+**Filtres** : Du, Au, Source, Pays (code ISO), Version de la politique, Identifiant visiteur. Le bloc **Acceptation et refus** compte, parmi les entrées chargées, la dernière décision de chaque visiteur : « Ont tout accepté » et « Ont tout refusé ».
+
+**Exporter en CSV** télécharge \`consent-log.csv\` avec les mêmes filtres, 100 000 lignes au plus, colonnes \`id\`, \`ts\`, \`consent_id\`, \`policy_version\`, \`source\`, \`country\`, puis une colonne par catégorie. L'export est inscrit au journal d'audit de l'organisation.
+
+Les lignes du journal sont supprimées après 395 jours par défaut. L'exploitant de l'instance règle cette durée avec la variable \`CONSENT_LOG_RETENTION_DAYS\` (voir le guide « RGPD et rétention des données »).`,
+    },
+  ],
+  related: ['rgpd-et-retention', 'replays', 'identifier-utilisateurs', 'installer-sdk-web'],
+};
+
+export default guide;

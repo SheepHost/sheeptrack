@@ -1,0 +1,87 @@
+import type { Guide } from '../../guide.model';
+
+const guide: Guide = {
+  slug: 'rgpd-et-retention',
+  category: 'privacy',
+  title: 'GDPR and data retention',
+  summary: 'Export or erase a person\'s data, set the retention period per project, and know what SheepTrack deletes, when, and what stays in backups.',
+  sections: [
+    {
+      id: 'personne',
+      title: 'Export or erase a person\'s data',
+      body: `These two actions exist in the API, not on a dashboard screen. They need the **admin** or **owner** role and a dashboard **session**: a private API key cannot call them.
+
+The identifier to use is the person's \`distinct_id\`, the one you pass to \`identify\`. Replace \`PROJECT_ID\` with the project id.
+
+- **Right of access**: \`GET /api/v1/projects/PROJECT_ID/persons/ID/export\` returns, as JSON, the person's record, identity links, sessions, the index of their replay chunks, their cohorts and their events (100,000 at most; \`eventsTruncated\` is \`true\` when the export is cut).
+- **Right to erasure**: \`DELETE /api/v1/projects/PROJECT_ID/persons/ID\` deletes their events, sessions, replay chunks (object storage files included), record, identity links and cohort memberships.
+
+Both actions also cover the identifiers linked to that person: the anonymous id merged during an \`identify\`, and those merged with it. The erasure response gives the number of rows deleted by type. The audit log of the [organization](/organization) records that an erasure happened, without writing the identifier.
+
+What erasure does not touch: the **consent journal**. It is attached to an anonymous consent id, not to the \`distinct_id\`, and it serves as proof. It is deleted when its own retention period ends (see below).
+
+To delete a single replay session, an admin can also call \`DELETE /api/v1/projects/PROJECT_ID/sessions/SESSION_ID\`: it removes the chunks, the events and the session.
+
+A visitor who withdraws consent erases nothing on the server: the SDK deletes their local data and stops sending, but what was already received stays until the retention period ends or until an erasure.`,
+    },
+    {
+      id: 'retention',
+      title: 'Set retention per project',
+      body: `Open [Settings, Retention](/settings/retention) (owner or admin).
+
+- **Events retention (days)**: 395 by default.
+- **Replay retention (days)**: 30 by default.
+- Values from 1 to 3650 days. Older data is deleted automatically.
+
+The setting is specific to each project. The consent journal has a separate period that applies to the whole instance: 395 days by default, set by the operator (variable \`CONSENT_LOG_RETENTION_DAYS\`).
+
+Example: a demo project with 30 days of events and 7 days of replay, a production project with 395 days and 30 days.`,
+    },
+    {
+      id: 'suppression',
+      title: 'What is deleted, and when',
+      body: `A daily task runs at **02:30** (server time). In order:
+
+- 1. Creation of the event partitions for the coming months.
+- 2. Deletion of monthly event partitions older than the longest retention of all projects on the instance.
+- 3. Deletion, project by project, of events older than the project's retention.
+- 4. Deletion of replay chunks older than the replay retention: the object storage file first, then the database row. A session with no chunk left is no longer marked as having a replay.
+- 5. Deletion of consent journal lines older than \`CONSENT_LOG_RETENTION_DAYS\`.
+- 6. Deletion of organizations whose grace period has ended (see below).
+
+Session records (metadata) stay until the longer of the two retentions, events or replays, has passed.
+
+At 03:00, a reconciliation task deletes replay files that have no database row and rows that have no file (objects younger than 24 hours are ignored).
+
+The IP address is never stored: only the country is derived from it.`,
+    },
+    {
+      id: 'projet-orga',
+      title: 'Delete a project or an organization, and backups',
+      body: `**Project.** [Settings, Project](/settings/project), danger zone: "Delete project". The project's events, related rows and replay files are deleted, irreversibly. If the object storage cleanup fails, the 03:00 reconciliation finishes it.
+
+**Organization.** Only an owner can request it, through the API: \`POST /api/v1/organizations/ORG_ID/deletion\`.
+
+- A grace period applies: 14 days by default (variable \`ORG_DELETION_GRACE_DAYS\`), 0 to 90 days in the request.
+- During that period, \`DELETE /api/v1/organizations/ORG_ID/deletion\` cancels the deletion.
+- After it, the 02:30 task deletes the files, the events and everything else in the organization.
+- Before that, \`POST /api/v1/organizations/ORG_ID/export\` creates a full archive, downloadable with \`GET /api/v1/organizations/ORG_ID/exports/EXPORT_ID\`. Exports are deleted with the organization.
+
+**Backups.** The database is backed up every day at 04:15 into object storage (\`backups/\`) and kept for 14 days. Erased or expired data therefore stays in backups for up to 14 days, and comes back if you restore a backup older than the erasure. Replay files are not in the database backup: they live in object storage. See the guide "Self-hosting".`,
+    },
+    {
+      id: 'modeles',
+      title: 'Document templates',
+      body: `The repository contains three templates in \`docs/privacy\`. Each carries a "to be validated by a lawyer" banner and bracketed fields to fill in.
+
+- \`politique-confidentialite.md\`: privacy policy template for SaaS mode (data controller, data collected, purposes, retention, recipients, rights, security).
+- \`contrat-sous-traitance.md\`: data processing agreement template (GDPR article 28) between the customer and the vendor, with its annexes. The delays (objection to sub-processors, breach notification, return of data) are values for you to set.
+- \`registre-traitements.md\`: record-of-processing sheet template (article 30).
+
+These templates reflect the behaviour described above. If you change retention or consent, update them before signing or publishing them. Have a lawyer review them: SheepTrack does not guarantee they fit your situation.`,
+    },
+  ],
+  related: ['consentement', 'partage-securise', 'equipe-et-roles', 'auto-hebergement'],
+};
+
+export default guide;

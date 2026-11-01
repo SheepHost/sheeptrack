@@ -1,0 +1,67 @@
+import type { Guide } from '../../guide.model';
+
+const guide: Guide = {
+  slug: 'partage-securise',
+  category: 'privacy',
+  title: 'Secure replay sharing',
+  summary: 'Give read-only access to a replay through a link that expires, and revoke it when it is no longer needed.',
+  sections: [
+    {
+      id: 'creer',
+      title: 'Create a share link',
+      body: `- 1. Open a session from [Sessions](/sessions).
+- 2. Click **Share**.
+- 3. In **Expires after**, pick 1, 7 or 30 days (7 by default).
+- 4. Click **Create link**, then copy it.
+
+The link is shown **only once**. SheepTrack only keeps a fingerprint of the token: if you lose the link, create another one.
+
+The member, admin and owner roles can create a link. A viewer can see the list of the project's links, without the tokens.
+
+The link looks like \`https://your-instance/share/TOKEN\`. Whoever opens it needs no account: they see a "Read-only" page with "Link valid until ...".`,
+    },
+    {
+      id: 'portee',
+      title: 'What the link gives access to',
+      body: `- A link created from a session opens **that session only**: metadata, the event timeline (clicks, errors, network requests, console, custom events) and the replay.
+- It gives access to no other dashboard page, no other project, and no action that changes anything.
+- The API can also create a **project-wide** link (\`targetKind\` set to \`project\`): it gives the list of the project's sessions and their replays, read-only. The dashboard does not offer this type of link.
+
+The link reads live data. If the session is deleted, or deleted by retention, the link shows nothing any more. See the guide "GDPR and data retention".
+
+Input fields are masked in replays by default, but other page content can show. Watch the session before sharing it.`,
+    },
+    {
+      id: 'expiration',
+      title: 'Expiry and denied access',
+      body: `The duration goes from 1 to 90 days through the API; the dashboard offers 1, 7 and 30 days. A link cannot be extended: create a new one.
+
+An unknown, expired or revoked link gets the same answer: "This link is not valid. It may have expired or been revoked. Ask the sender for a new one."
+
+Public access is rate limited per IP address, with a stricter quota for invalid tokens. Responses are not cached, are excluded from search engines and send no referrer.`,
+    },
+    {
+      id: 'revocation',
+      title: 'Revoke a link',
+      body: `A revoked link stops working immediately.
+
+For now, revocation goes through the API, with a dashboard session (member role or higher):
+
+\`\`\`
+GET    /api/v1/projects/PROJECT_ID/share-links            # list: id, scope, dates, status
+DELETE /api/v1/projects/PROJECT_ID/share-links/LINK_ID    # revoke
+\`\`\`
+
+A link's status is \`active\`, \`expired\` or \`revoked\`. Creation and revocation are recorded in the audit log of the [organization](/organization), with the link id and its expiry date.
+
+Good practice:
+
+- Choose the shortest duration that is enough.
+- Send the link to one person or to a restricted channel.
+- Revoke it when the exchange is over.`,
+    },
+  ],
+  related: ['replays', 'rgpd-et-retention', 'equipe-et-roles', 'auto-hebergement'],
+};
+
+export default guide;

@@ -1,0 +1,87 @@
+import type { Guide } from '../../guide.model';
+
+const guide: Guide = {
+  slug: 'rgpd-et-retention',
+  category: 'privacy',
+  title: 'RGPD et rétention des données',
+  summary: 'Exportez ou effacez les données d\'une personne, réglez la durée de conservation par projet et sachez ce que SheepTrack supprime, quand, et ce qui reste dans les sauvegardes.',
+  sections: [
+    {
+      id: 'personne',
+      title: 'Exporter ou effacer les données d\'une personne',
+      body: `Ces deux actions existent dans l'API, pas dans un écran du dashboard. Elles demandent le rôle **administrateur** ou **propriétaire** et une **session** de dashboard : une clé API privée ne peut pas les appeler.
+
+L'identifiant à utiliser est le \`distinct_id\` de la personne, celui que vous passez à \`identify\`. Remplacez \`PROJECT_ID\` par l'identifiant du projet.
+
+- **Droit d'accès** : \`GET /api/v1/projects/PROJECT_ID/persons/ID/export\` renvoie en JSON la fiche de la personne, ses liens d'identité, ses sessions, l'index de ses fragments de replay, ses cohortes et ses événements (100 000 au plus ; \`eventsTruncated\` vaut \`true\` si l'export est coupé).
+- **Droit à l'effacement** : \`DELETE /api/v1/projects/PROJECT_ID/persons/ID\` supprime ses événements, ses sessions, ses fragments de replay (fichiers du stockage objet inclus), sa fiche, ses liens d'identité et ses appartenances aux cohortes.
+
+Les deux actions couvrent aussi les identifiants liés à cette personne : l'identifiant anonyme fusionné lors d'un \`identify\`, et ceux qui ont été fusionnés avec lui. La réponse de l'effacement donne le nombre de lignes supprimées par type. Le journal d'audit de l'[organisation](/organization) note qu'un effacement a eu lieu, sans écrire l'identifiant.
+
+Ce que l'effacement ne touche pas : le **journal de consentement**. Il est rattaché à un identifiant de consentement anonyme, pas au \`distinct_id\`, et il sert de preuve. Il est supprimé à l'échéance de sa propre durée (voir plus bas).
+
+Pour supprimer une seule session de replay, un administrateur peut aussi appeler \`DELETE /api/v1/projects/PROJECT_ID/sessions/SESSION_ID\` : elle retire les fragments, les événements et la session.
+
+Un visiteur qui retire son consentement n'efface rien côté serveur : le SDK supprime ses données locales et arrête d'envoyer, mais ce qui a déjà été reçu reste jusqu'à l'échéance de rétention ou jusqu'à un effacement.`,
+    },
+    {
+      id: 'retention',
+      title: 'Régler la rétention par projet',
+      body: `Ouvrez [Paramètres, Rétention](/settings/retention) (propriétaire ou administrateur).
+
+- **Rétention des événements (jours)** : 395 par défaut.
+- **Rétention des replays (jours)** : 30 par défaut.
+- Valeurs de 1 à 3650 jours. Les données plus anciennes sont supprimées automatiquement.
+
+Le réglage est propre à chaque projet. Le journal de consentement a une durée distincte, valable pour toute l'instance : 395 jours par défaut, réglée par l'exploitant (variable \`CONSENT_LOG_RETENTION_DAYS\`).
+
+Exemple : un projet de démonstration avec 30 jours d'événements et 7 jours de replay, un projet de production avec 395 jours et 30 jours.`,
+    },
+    {
+      id: 'suppression',
+      title: 'Ce qui est supprimé, et quand',
+      body: `Une tâche quotidienne tourne à **02:30** (heure du serveur). Dans l'ordre :
+
+- 1. Création des partitions d'événements des mois à venir.
+- 2. Suppression des partitions mensuelles d'événements plus anciennes que la rétention la plus longue de tous les projets de l'instance.
+- 3. Suppression, projet par projet, des événements plus anciens que la rétention du projet.
+- 4. Suppression des fragments de replay plus vieux que la rétention des replays : le fichier du stockage objet d'abord, puis la ligne en base. Une session qui n'a plus de fragment n'est plus marquée comme ayant un replay.
+- 5. Suppression des lignes du journal de consentement plus vieilles que \`CONSENT_LOG_RETENTION_DAYS\`.
+- 6. Suppression des organisations dont le délai de grâce est écoulé (voir plus bas).
+
+Les fiches de session (métadonnées) restent tant que la plus longue des deux rétentions, événements ou replays, n'est pas dépassée.
+
+À 03:00, une tâche de réconciliation supprime les fichiers de replay sans ligne en base et les lignes sans fichier (les objets de moins de 24 h sont ignorés).
+
+L'adresse IP n'est jamais enregistrée : seul le pays en est déduit.`,
+    },
+    {
+      id: 'projet-orga',
+      title: 'Supprimer un projet ou une organisation, et les sauvegardes',
+      body: `**Projet.** [Paramètres, Projet](/settings/project), zone dangereuse : « Supprimer le projet ». Les événements, les lignes liées et les fichiers de replay du projet sont supprimés, de façon irréversible. Si le nettoyage du stockage objet échoue, la réconciliation de 03:00 le termine.
+
+**Organisation.** Seul un propriétaire peut la demander, par l'API : \`POST /api/v1/organizations/ORG_ID/deletion\`.
+
+- Un délai de grâce s'applique : 14 jours par défaut (variable \`ORG_DELETION_GRACE_DAYS\`), de 0 à 90 jours à la demande.
+- Pendant ce délai, \`DELETE /api/v1/organizations/ORG_ID/deletion\` annule la suppression.
+- Ensuite, la tâche de 02:30 supprime les fichiers, les événements et tout le reste de l'organisation.
+- Avant, \`POST /api/v1/organizations/ORG_ID/export\` crée une archive complète, téléchargeable par \`GET /api/v1/organizations/ORG_ID/exports/EXPORT_ID\`. Les exports sont supprimés avec l'organisation.
+
+**Sauvegardes.** Une sauvegarde de la base est faite chaque jour à 04:15 dans le stockage objet (\`backups/\`) et conservée 14 jours. Une donnée effacée ou expirée reste donc dans les sauvegardes jusqu'à 14 jours, et revient si vous restaurez une sauvegarde antérieure à l'effacement. Les fichiers de replay ne sont pas dans la sauvegarde de la base : ils sont dans le stockage objet. Voir le guide « Auto-hébergement ».`,
+    },
+    {
+      id: 'modeles',
+      title: 'Modèles de documents',
+      body: `Le dépôt contient trois modèles dans \`docs/privacy\`. Chacun porte un bandeau « à faire valider juridiquement » et des champs entre crochets à compléter.
+
+- \`politique-confidentialite.md\` : modèle de politique de confidentialité pour le mode SaaS (responsable de traitement, données collectées, finalités, durées, destinataires, droits, sécurité).
+- \`contrat-sous-traitance.md\` : modèle de contrat de sous-traitance (article 28 du RGPD) entre le client et l'éditeur, avec les annexes. Les délais (objection aux sous-traitants ultérieurs, notification d'une violation, restitution des données) sont des valeurs à fixer.
+- \`registre-traitements.md\` : modèle de fiche pour le registre des traitements (article 30).
+
+Ces modèles reprennent le comportement décrit plus haut. Si vous changez la rétention ou le consentement, mettez-les à jour avant de les signer ou de les publier. Faites-les relire par un juriste : SheepTrack ne garantit pas leur conformité à votre situation.`,
+    },
+  ],
+  related: ['consentement', 'partage-securise', 'equipe-et-roles', 'auto-hebergement'],
+};
+
+export default guide;

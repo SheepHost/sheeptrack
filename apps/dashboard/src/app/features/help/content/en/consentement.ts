@@ -1,0 +1,102 @@
+import type { Guide } from '../../guide.model';
+
+const guide: Guide = {
+  slug: 'consentement',
+  category: 'privacy',
+  title: 'Consent and banner',
+  summary: 'Configure the consent banner, publish it by version, export the journal of choices and understand what the SDK does depending on the visitor\'s answer.',
+  sections: [
+    {
+      id: 'reglages',
+      title: 'Set up the banner',
+      body: `The [Consent](/consent) page is reserved for owners and administrators. The **Banner** tab has four blocks: Behaviour, Categories, Texts, Appearance. The live preview shows the first visit and the preferences screen, in a light or dark theme.
+
+**Behaviour**
+
+- **Show the banner**: if you turn it off and publish, the SDK asks nothing and measures without cookies or storage (see below).
+- **Display regions**: "EU only" (default) or "Everywhere". The SDK guesses the EU from the browser time zone (\`Europe/...\`). Outside the chosen regions, the visitor is not asked.
+- **Respect Global Privacy Control** (on by default): a GPC signal from the browser, or Do Not Track turned on, counts as a refusal of optional categories. The banner is not shown.
+- **Audience measurement exempt from consent** (off by default): anonymous measurement with no cookie, no banner and no persistent id. Replay and identification still need consent. Check with your legal adviser that your use falls under the exemption.
+- **Choice validity (days)**: 1 to 395, 180 by default. After this period, the banner comes back.
+
+**Categories.** "Strictly necessary" is always on. The other four can be left out of the banner: Audience measurement, Session replay, Personalisation, Marketing.`,
+    },
+    {
+      id: 'textes',
+      title: 'Texts and appearance',
+      body: `Texts exist per language. French and English are required. The SDK picks the browser language; if it is not found, it uses English, then the first available language.
+
+For each language:
+
+- **Title** (200 characters at most) and **Message** (3000).
+- The labels of the buttons **Accept all**, **Reject all**, **Customise**, **Save choices**, and of the **Manage** link (200 characters each).
+- For each category, a name (200) and a description (1000).
+
+The default texts put "Reject all" at the same level as "Accept all". They state that the choice is kept for 6 months, which matches the default validity of 180 days: if you change the validity, change the text too.
+
+**Appearance**
+
+- Button, background and text colours: a CSS colour, for example \`#004d40\`. A warning shows when the text contrast is below 4.5:1.
+- **Font**, **Logo URL** (the SDK only shows logos served over https or with a relative path) and **Position**: Bottom, Bottom left, Centre.
+
+With no colour chosen, the banner follows the browser's light or dark theme.`,
+    },
+    {
+      id: 'publication',
+      title: 'Draft, publication and versions',
+      body: `What you edit is a **draft**. There is only one at a time.
+
+- 1. **Save draft**: the status reads for example "Draft v3". Visitors do not see anything yet.
+- 2. **Publish**: the version goes live and the SDK receives it within the next minute. The status becomes "Published v3".
+
+With no saved configuration, the editor shows "Defaults, not saved", and the SDK receives no banner. To use the default values, save then publish.
+
+**Every publication creates a new version, and all visitors are asked again**: a choice is only valid for the version it was made on. Publish when the meaning of the banner really changes (new category, new purpose), not for a typo.
+
+Published versions are counted ("3 published versions") and kept. To go back to an earlier text, edit the draft and publish: this creates a new version.
+
+When a configuration is published, the server also checks what is sent: a replay chunk is refused without a valid "replay" consent, and an identified-user event is ignored without "personalisation" consent. The proof is the latest journal line for that visitor, on the current version and within its validity period. With no published configuration, the server trusts the SDK.`,
+    },
+    {
+      id: 'sdk',
+      title: 'What the SDK does depending on the choice',
+      body: `- **No choice yet** (banner on): the SDK waits. It keeps at most 100 events in memory, sends nothing and writes nothing in the browser.
+- **Closing the banner without choosing** (Escape key): nothing is recorded. Silence counts as a refusal.
+- **Audience measurement refused**: no event is sent, and the persistent id, the queue and the flag cache are erased.
+- **Audience measurement accepted**: the SDK writes a persistent anonymous id in \`localStorage\` and sends events.
+- **Session replay**: starts only with the "replay" category. Removing that category stops the recording in progress.
+- **\`identify\`**: applied only with the "personalisation" category. Otherwise the call is kept on hold and runs if the visitor accepts later. Removing the category makes the user anonymous again.
+- **No banner** (turned off, outside the regions, or exempt measurement): in-memory measurement only, with no cookie or persistent storage.
+
+Visitors can change their mind at any time. From your page:
+
+\`\`\`
+SheepTrack.consent.open();          // reopens the preferences ("Manage my cookies")
+SheepTrack.optIn(['analytics']);    // records a choice from code
+SheepTrack.optOut();                // withdrawal: erases local data
+\`\`\`
+
+**Third-party scripts.** A script declared with \`type="text/plain"\` and \`data-pt-category\` only runs if the category is accepted:
+
+\`\`\`
+<script type="text/plain" data-pt-category="marketing" src="https://example.com/pixel.js"></script>
+\`\`\``,
+    },
+    {
+      id: 'journal',
+      title: 'Journal of choices and CSV export',
+      body: `The **Journal** tab keeps the proof of every choice: one line per decision, appended and never modified. Columns: Date, Visitor (anonymous consent id), Version, Source, Country, Choices.
+
+Possible sources: \`banner\` (click in the banner), \`api\` (an \`optIn\` call), \`sheet\` (the Android SDK consent sheet), \`withdraw\` (withdrawal of an earlier choice). The country is deduced from the IP address, which is not kept.
+
+**Filters**: From, To, Source, Country (ISO), Policy version, Visitor id. The **Acceptance and refusal** block counts, among the loaded entries, each visitor's latest decision: "Accepted everything" and "Refused everything".
+
+**Export CSV** downloads \`consent-log.csv\` with the same filters, 100,000 lines at most, with the columns \`id\`, \`ts\`, \`consent_id\`, \`policy_version\`, \`source\`, \`country\`, then one column per category. The export is recorded in the organization's audit log.
+
+Journal lines are deleted after 395 days by default. The instance operator sets this period with the \`CONSENT_LOG_RETENTION_DAYS\` variable (see the guide "GDPR and data retention").`,
+    },
+  ],
+  related: ['rgpd-et-retention', 'replays', 'identifier-utilisateurs', 'installer-sdk-web'],
+};
+
+export default guide;
