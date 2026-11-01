@@ -1,4 +1,4 @@
-<h1><img src="docs/brand/logo.svg" alt="SheepTrack" width="281" height="64"></h1>
+<h1><img src="docs/brand/logo.svg" alt="SheepTrack" width="280" height="64"></h1>
 
 Analytics produit, replay de sessions, feature flags et consentement RGPD, auto-hébergés.
 Une seule application (NestJS + dashboard Angular) et une base PostgreSQL 17 ; le stockage objet est un S3 externe (RustFS).
