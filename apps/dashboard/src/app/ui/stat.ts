@@ -38,11 +38,12 @@ export class Stat {
       untracked(() => {
         const dg = Number.isInteger(v) ? 0 : 1;
         this.final.set(this.i18n.number(v, dg));
-        if (this.played || this.settings.reducedMotion() || typeof requestAnimationFrame !== 'function') { this.played = true; this.shown.set(this.final()); return; }
+        if (this.played || this.settings.reducedMotion() || typeof requestAnimationFrame !== 'function' || document.hidden) { this.played = true; this.shown.set(this.final()); return; }
         this.played = true;
         const t0 = performance.now(), D = 400;
         const tick = (now: number) => {
-          const p = Math.min(1, (now - t0) / D);
+          // rAF timestamps can precede performance.now() on the first frame: clamp, or the value flashes negative
+          const p = Math.min(1, Math.max(0, (now - t0) / D));
           this.shown.set(this.i18n.number(v * (1 - (1 - p) ** 3), dg));
           if (p < 1 && this.host.nativeElement.isConnected) requestAnimationFrame(tick);
         };
