@@ -21,8 +21,11 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
 .page { max-width: 1120px; margin-inline: auto; padding: var(--sp-6) var(--sp-5) var(--sp-8); display: grid; gap: var(--sp-5); align-content: start; }
 .page-head { display: flex; align-items: end; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; }
 .grid-cards { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); }
-.stack { display: grid; gap: var(--sp-3); }
+.card { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); }
+@media (prefers-contrast: more) { .card { border: 1px solid var(--border); } }
+/* One card header: title left, actions / tabs right, same height and gap everywhere. Title text is the only title (table captions are sr-only). */
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; min-height: var(--hit); }
+.stack { display: grid; gap: var(--sp-3); align-content: start; }
 .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
 @media (max-width: 720px) { .page { padding-inline: var(--sp-4); } }
 @supports (corner-shape: squircle) { .card { corner-shape: squircle; border-radius: calc(var(--r-card) * 1.4); } }

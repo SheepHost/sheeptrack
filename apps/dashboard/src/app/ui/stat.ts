@@ -7,15 +7,16 @@ import { Settings } from '../core/settings';
   selector: 'st-stat',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <span class="label small muted">{{ label() }}</span>
+    <span class="label small">{{ label() }}</span>
     <span class="value num" aria-hidden="true">{{ shown() }}{{ suffix() }}</span>
     <span class="sr-only">{{ label() }}: {{ final() }}{{ suffix() }}</span>
     @if (delta() !== null) {
-      <span class="delta small num" [class.up]="delta()! > 0" [class.down]="delta()! < 0">{{ delta()! > 0 ? '+' : '' }}{{ delta() }}%</span>
+      <span class="delta small num" [class.up]="delta()! > 0 !== invert() && delta() !== 0" [class.down]="delta()! > 0 === invert() && delta() !== 0">{{ delta()! > 0 ? '+' : '' }}{{ delta() }}%</span>
     }
   `,
   styles: `
-    :host { display: grid; gap: var(--sp-1); }
+    :host { display: grid; gap: var(--sp-1); align-content: start; }
+    .label { color: var(--text-2); }
     .value { font-size: var(--fs-28); line-height: var(--lh-28); letter-spacing: var(--track-28); font-weight: 650; font-variant-numeric: tabular-nums; }
     .delta { color: var(--text-2); } .delta.up { color: var(--success); } .delta.down { color: var(--danger-text); }
   `,
@@ -25,6 +26,8 @@ export class Stat {
   readonly value = input.required<number>();
   readonly suffix = input('');
   readonly delta = input<number | null>(null);
+  /** More is worse (errors): an increase reads as bad, not good. */
+  readonly invert = input(false);
   private readonly i18n = inject(I18n);
   private readonly settings = inject(Settings);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);

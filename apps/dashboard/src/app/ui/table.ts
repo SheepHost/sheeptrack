@@ -7,7 +7,8 @@ import { EmptyState } from './empty-state';
 import { Icon } from './icon';
 import { Skeleton } from './skeleton';
 
-export interface Column<T = any> { key: string; label: string; num?: boolean; value?: (row: T) => string | number }
+/** `hideLabel`: header text stays for screen readers only (the card title already names the column, e.g. Pays / Pays). */
+export interface Column<T = any> { key: string; label: string; num?: boolean; hideLabel?: boolean; value?: (row: T) => string | number }
 export const CASCADE_ROWS = 8, CASCADE_STEP_MS = 20;
 
 export function toCsv(cols: Column[], rows: any[]): string {
@@ -17,7 +18,9 @@ export function toCsv(cols: Column[], rows: any[]): string {
 }
 
 /**
- * Airy data table. First 8 rows cascade in (20ms apart) the first time data arrives, then nothing animates (scroll stays calm).
+ * Airy data table, frameless: no border, fill or shadow of its own (the surrounding .card or the page provides the surface);
+ * rows are split by hairlines, the header is quiet. Inside a .card the outer cells align with the card title.
+ * First 8 rows cascade in (20ms apart) the first time data arrives, then nothing animates (scroll stays calm).
  * Custom cells: `<ng-template stCell let-row let-col="col">`. `csvName` adds an "Export CSV" button (FR-UI-07).
  */
 @Component({
@@ -33,7 +36,7 @@ export function toCsv(cols: Column[], rows: any[]): string {
         <div class="scroll" tabindex="0" [attr.aria-label]="caption()">
           <table>
             <caption class="sr-only">{{ caption() }}</caption>
-            <thead><tr>@for (c of columns(); track c.key) { <th scope="col" [class.num]="c.num">{{ c.label }}</th> }</tr></thead>
+            <thead><tr>@for (c of columns(); track c.key) { <th scope="col" [class.num]="c.num">@if (c.hideLabel) { <span class="sr-only">{{ c.label }}</span> } @else { {{ c.label }} }</th> }</tr></thead>
             <tbody [class.cascade]="cascade()">
               @for (r of rows(); track $index; let i = $index) {
                 <tr [style.--i]="i < max ? i : null" [attr.tabindex]="clickable() ? 0 : null" [class.click]="clickable()"
@@ -56,13 +59,16 @@ export function toCsv(cols: Column[], rows: any[]): string {
   styles: `
     :host { display: block; }
     .tools { display: flex; justify-content: flex-end; margin-bottom: var(--sp-2); }
-    .scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); box-shadow: var(--elev-1); }
-    table { width: 100%; border-collapse: collapse; font-size: var(--fs-13); }
-    th { text-align: left; font-weight: 560; color: var(--text-2); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); white-space: nowrap; }
-    td { padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); font-size: var(--fs-15); }
+    .scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: var(--fs-15); }
+    th { text-align: left; font-size: var(--fs-13); font-weight: 500; color: var(--text-2); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); white-space: nowrap; }
+    td { padding: var(--sp-3); border-bottom: 1px solid var(--border); }
     tr:last-child td { border-bottom: 0; }
+    :host-context(.card) :is(th, td):first-child { padding-left: 0; }
+    :host-context(.card) :is(th, td):last-child { padding-right: 0; }
     .num { text-align: right; font-variant-numeric: tabular-nums; }
     tr.click { cursor: pointer; } tr.click:hover td, tr.click:focus-visible td { background: var(--surface-2); }
+    tr.click:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
     .cascade tr[style*='--i'] { animation: st-rise-in var(--dur-standard) var(--ease) backwards; animation-delay: calc(var(--i) * 20ms); }
   `,
 })

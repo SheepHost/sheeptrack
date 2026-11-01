@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 
-/** `<button st-button variant="primary">` or `<a st-button>`. Press feedback is instant (scale .98, 100ms). */
+/** `<button st-button variant="primary">` or `<a st-button>`; `size="icon"` for icon-only buttons. Press feedback is instant (scale .98, 100ms). */
 @Component({
   selector: 'button[st-button], a[st-button]',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -16,6 +16,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
       transition: transform var(--dur-instant) var(--ease), background-color var(--dur-instant) var(--ease), opacity var(--dur-fast) var(--ease); }
     :host(:active) { transform: scale(0.98); }
     :host(.sm) { font-size: var(--fs-13); padding: 0 var(--sp-3); }
+    :host(.icon) { padding: 0; min-width: var(--hit); }
     :host(.primary) { background: var(--primary); color: var(--on-primary); }
     :host(.primary:hover) { background: color-mix(in srgb, var(--primary) 88%, var(--text)); }
     :host(.secondary) { background: var(--surface); border-color: var(--border-strong); color: var(--text); }
@@ -29,6 +30,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 })
 export class Button {
   readonly variant = input<'primary' | 'secondary' | 'ghost' | 'danger'>('secondary');
-  readonly size = input<'md' | 'sm'>('md');
+  /** `icon`: square, icon-only button (needs an aria-label); min size = --hit (44px on touch). */
+  readonly size = input<'md' | 'sm' | 'icon'>('md');
   readonly loading = input(false);
 }
