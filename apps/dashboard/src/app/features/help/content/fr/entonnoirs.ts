@@ -1,0 +1,62 @@
+import type { Guide } from '../../guide.model';
+
+const guide: Guide = {
+  slug: 'entonnoirs',
+  category: 'analytics',
+  title: 'Entonnoirs',
+  summary: 'Mesurer combien d\'utilisateurs franchissent chaque étape d\'un parcours et où ils décrochent.',
+  sections: [
+    {
+      id: 'questions',
+      title: 'À quoi ça sert',
+      body: `Un entonnoir suit les utilisateurs à travers une suite d'événements. Il répond à :
+
+- Quelle part des visiteurs va jusqu'au bout (inscription, achat) ?
+- À quelle étape perd-on le plus de monde ?
+- Combien de temps met-on pour convertir ?
+- Qui a décroché, et que s'est-il passé dans sa session ?
+
+L'écran est [Funnels](/funnels).`,
+    },
+    {
+      id: 'build',
+      title: 'Construire un entonnoir',
+      body: `Exemple : inscription → premier projet → premier événement.
+
+1. Ouvrez [Funnels](/funnels). Saisissez dans l'étape 1 \`signup\`, dans l'étape 2 \`project_created\`. Les noms d'événements proposés viennent de votre projet.
+2. « Ajouter une étape » pour la 3e : \`first_event_sent\`. Un entonnoir compte de 2 à 10 étapes. Les flèches ↑ ↓ réordonnent, × supprime.
+3. « Filtres » sur une étape ne garde que les événements qui correspondent, par exemple \`plan\` est \`pro\`.
+4. Cochez **Optionnelle** sur une étape intermédiaire que certains utilisateurs peuvent sauter. La première et la dernière étape ne peuvent pas l'être.
+5. Réglez la **Fenêtre de conversion** (minutes, heures ou jours). Elle part du premier événement de l'utilisateur et vaut 14 jours par défaut, 90 jours au maximum.
+6. Choisissez l'**Ordre des étapes** :
+   - **Strict** : les étapes doivent arriver dans l'ordre donné. D'autres événements peuvent s'intercaler.
+   - **Souple** : toutes les étapes doivent avoir lieu dans la fenêtre, dans n'importe quel ordre.
+7. Option : « Répartition par propriété » (par exemple \`country\`) compare les groupes, et « Comparer à la période précédente » ajoute un repère sur chaque barre.
+
+Le résultat se met à jour à chaque changement. Chaque utilisateur est compté une fois, à partir de son premier événement de l'étape 1 dans la période.`,
+    },
+    {
+      id: 'read',
+      title: 'Lire le résultat',
+      body: `- **Entrés** : utilisateurs ayant fait l'étape 1. **Convertis** : ceux qui ont fait la dernière. **Conversion** : le rapport des deux. **Temps médian de conversion** : durée médiane entre la première et la dernière étape.
+- Chaque barre montre le nombre d'utilisateurs de l'étape et leur part de l'étape 1. La zone hachurée est la part perdue depuis l'étape précédente. Sous la barre : perte en nombre et en pourcentage, puis temps médian depuis l'étape 1.
+- Avec une répartition, un sélecteur choisit le groupe affiché et un tableau compare les groupes (5 valeurs au maximum, \`(none)\` pour les événements sans la propriété).
+- **Cliquez sur une étape (à partir de la 2) pour lister les utilisateurs perdus avant elle** : identifiant, dernier événement et lien « Ouvrir le replay » vers leur dernière session. C'est le moyen le plus rapide de comprendre un décrochage. Le replay n'existe que si la session a été enregistrée : voir Replays.
+- Le tableau de pertes se charge par pages de 100 (« Charger plus »).`,
+    },
+    {
+      id: 'limits',
+      title: 'Pièges et limites',
+      body: `- Tous les événements de toutes les étapes doivent tomber dans la **période** choisie en haut de page. Un utilisateur dont l'étape 1 date d'avant la période est compté à son premier événement dans la période.
+- L'identité est unifiée : un visiteur anonyme qui s'identifie ensuite est une seule personne.
+- La fenêtre de conversion est une durée depuis l'étape 1, pas une durée entre deux étapes.
+- On ne peut pas lister les utilisateurs perdus à une étape optionnelle.
+- « Strict » ne signifie pas « consécutif » : seules les étapes suivantes sont contraintes.
+- Une étape sans nom est ignorée. Avec moins de deux étapes nommées, rien n'est calculé.
+- « Ajouter à un tableau de bord » enregistre l'entonnoir, période comprise : voir Tableaux de bord.`,
+    },
+  ],
+  related: ['tendances-et-evenements', 'replays', 'retention', 'tableaux-de-bord'],
+};
+
+export default guide;
