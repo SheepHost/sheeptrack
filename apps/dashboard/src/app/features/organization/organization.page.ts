@@ -9,18 +9,19 @@ import { Select } from '../../ui/select';
 import { Invitation, Member, OrgDetail, OrganizationApi } from './organization.api';
 import { OrganizationAudit } from './organization-audit';
 import { OrganizationUsage } from './organization-usage';
+import { HelpLink } from '../help/help-link';
 
 const ROLES: Role[] = ['owner', 'admin', 'member', 'viewer'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 @Component({
   selector: 'st-organization-page',
-  imports: [Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationUsage, SegmentedControl, Select, Sheet, Table],
+  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationUsage, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       <div class="page-head">
-        <h1>{{ t('nav.organization') }}</h1>
+        <h1>{{ t('nav.organization') }}</h1><st-help-link view="organization" />
         <div class="row">
           @if (ws.orgs().length > 1) { <st-select [label]="t('filters.org')" [hideLabel]="true" [options]="orgOptions()" [value]="ws.org()?.id ?? ''" (valueChange)="ws.selectOrg($event)" /> }
           @if (auth.tenancy() === 'multi') { <button st-button type="button" (click)="newOrg.set(true)">{{ t('org.new') }}</button> }

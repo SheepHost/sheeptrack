@@ -9,17 +9,18 @@ import { Badge, Button, Column, Input, Select, Table } from '../../ui';
 import { LoadError } from '../observe/load-error';
 import { ISSUE_SORTS, STATUS_FILTERS, StatusFilter, parseIssueParams, toIssuesQuery } from './errors.logic';
 import { ProjectGate } from '../observe/project-gate';
+import { HelpLink } from '../help/help-link';
 
 export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regressed' ? 'warning' : s === 'resolved' ? 'success' : 'neutral') as 'danger' | 'warning' | 'success' | 'neutral';
 
 /** Issues: errors grouped by fingerprint (FR-DBG-02). The version filter is the global one. */
 @Component({
   selector: 'st-errors-page',
-  imports: [ProjectGate, Badge, Button, Input, LoadError, Select, Table],
+  imports: [HelpLink, ProjectGate, Badge, Button, Input, LoadError, Select, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
-      <div class="page-head"><h1>{{ t('nav.errors') }}</h1></div>
+      <div class="page-head"><h1>{{ t('nav.errors') }}</h1><st-help-link view="errors" /></div>
       <div class="row filters">
         <st-select [options]="statusOptions()" [value]="status()" (valueChange)="set({ status: $event })" [label]="t('errors.status')" />
         <st-select [options]="sortOptions()" [value]="sort()" (valueChange)="set({ sort: $event })" [label]="t('sessions.sort')" />

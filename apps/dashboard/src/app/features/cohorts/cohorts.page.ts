@@ -10,15 +10,16 @@ import { analysis, errorMessage } from '../analytics-shared/analysis';
 import { AnalysisState, FORM_CSS } from '../analytics-shared/parts';
 import { CohortRules } from './cohort-rules';
 import { RulesDraft, emptyRules, parseCsvIds, toDefinition } from './cohorts.logic';
+import { HelpLink } from '../help/help-link';
 
 /** Cohorts list + creation (dynamic rules or static CSV import). */
 @Component({
   selector: 'st-cohorts-page',
-  imports: [AnalysisState, Table, Button, Badge, Sheet, SegmentedControl, CohortRules, RouterLink],
+  imports: [HelpLink, AnalysisState, Table, Button, Badge, Sheet, SegmentedControl, CohortRules, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page" style="--accent: var(--series-5)">
-      <div class="page-head"><h1>{{ t('nav.cohorts') }}</h1><button st-button variant="primary" type="button" (click)="openNew()">{{ t('cohorts.new') }}</button></div>
+      <div class="page-head"><h1>{{ t('nav.cohorts') }}</h1><st-help-link view="cohorts" /><button st-button variant="primary" type="button" (click)="openNew()">{{ t('cohorts.new') }}</button></div>
       <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!a.data()" [empty]="a.data()?.length === 0" [emptyTitle]="t('cohorts.none')" [emptyText]="t('cohorts.noneText')" (retry)="a.reload()">
         <st-table [columns]="cols()" [rows]="a.data() ?? []" [caption]="t('nav.cohorts')">
           <ng-template #stCell let-row let-col="col">

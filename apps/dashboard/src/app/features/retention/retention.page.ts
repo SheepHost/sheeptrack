@@ -9,15 +9,16 @@ import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { DEFAULT_DRAFT, RetentionDraft, average, buildQuery, intensity } from './retention.logic';
+import { HelpLink } from '../help/help-link';
 
 /** Cohort retention matrix (FR-ADV retention): start/return events, day or week, heatmap cells. */
 @Component({
   selector: 'st-retention-page',
-  imports: [SaveWidget, Button, AnalysisState, EventInput, PropFilters, Select, SegmentedControl, SeriesChart],
+  imports: [HelpLink, SaveWidget, Button, AnalysisState, EventInput, PropFilters, Select, SegmentedControl, SeriesChart],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page" style="--accent: var(--series-1)">
-      <div class="page-head"><h1>{{ t('nav.retention') }}</h1><button st-button variant="secondary" type="button" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button></div>
+      <div class="page-head"><h1>{{ t('nav.retention') }}</h1><st-help-link view="retention" /><button st-button variant="secondary" type="button" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button></div>
       <section class="card editor">
         <div class="row">
           <st-event-input [label]="t('retention.start')" [placeholder]="t('funnels.eventPlaceholder')" [value]="draft().startEvent" (valueChange)="patch({ startEvent: $event })" />

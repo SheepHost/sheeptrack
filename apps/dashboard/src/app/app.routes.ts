@@ -34,6 +34,7 @@ export const routes: Routes = [
       { path: 'dashboards', loadChildren: () => import('./features/dashboards/dashboards.routes') },
       { path: 'settings', loadChildren: () => import('./features/settings/settings.routes') },
       { path: 'organization', loadChildren: () => import('./features/organization/organization.routes') },
+      { path: 'help', loadChildren: () => import('./features/help/help.routes') },
       { path: 'projects', loadChildren: () => import('./features/projects/projects.routes') },
       { path: '**', loadComponent: () => import('./shell/not-found').then((m) => m.NotFound) },
     ],

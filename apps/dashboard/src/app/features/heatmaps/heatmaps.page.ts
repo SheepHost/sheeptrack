@@ -10,6 +10,7 @@ import { SeriesChart } from '../analytics-shared/series-chart';
 import { HeatCanvas } from './heat-canvas';
 import { HeatSnapshot } from './heat-snapshot';
 import { blobs, reachedAt } from './heatmaps.logic';
+import { HelpLink } from '../help/help-link';
 
 /**
  * Heatmaps (FR-ADV): clicks on the page, scroll depth, rage / dead clicks.
@@ -18,11 +19,11 @@ import { blobs, reachedAt } from './heatmaps.logic';
  */
 @Component({
   selector: 'st-heatmaps-page',
-  imports: [AnalysisState, SegmentedControl, Stat, Table, SeriesChart, HeatCanvas, HeatSnapshot],
+  imports: [HelpLink, AnalysisState, SegmentedControl, Stat, Table, SeriesChart, HeatCanvas, HeatSnapshot],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page" style="--accent: var(--series-6)">
-      <div class="page-head"><h1>{{ t('nav.heatmaps') }}</h1></div>
+      <div class="page-head"><h1>{{ t('nav.heatmaps') }}</h1><st-help-link view="heatmaps" /></div>
       <section class="card editor">
         <div class="row">
           <label class="field grow"><span>{{ t('heatmaps.pattern') }}</span>

@@ -8,16 +8,17 @@ import { Workspace } from '../../core/workspace';
 import { Button, Sheet } from '../../ui';
 import { analysis, errorMessage } from '../analytics-shared/analysis';
 import { AnalysisState, FORM_CSS } from '../analytics-shared/parts';
+import { HelpLink } from '../help/help-link';
 
 /** Saved dashboards (FR-ADV): list, create, open. Widgets are added from Insights / Funnels / Retention. */
 @Component({
   selector: 'st-dashboards-page',
-  imports: [AnalysisState, Button, Sheet, RouterLink],
+  imports: [HelpLink, AnalysisState, Button, Sheet, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page" style="--accent: var(--series-3)">
       <div class="page-head">
-        <h1>{{ t('nav.dashboards') }}</h1>
+        <h1>{{ t('nav.dashboards') }}</h1><st-help-link view="dashboards" />
         <div class="actions">
           <a st-button variant="secondary" routerLink="/dashboards/insights" [queryParams]="filters.params()">{{ t('dashboards.newInsight') }}</a>
           <button st-button variant="primary" type="button" (click)="openNew()">{{ t('dashboards.newDashboard') }}</button>

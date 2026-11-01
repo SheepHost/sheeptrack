@@ -7,16 +7,17 @@ import { Button, ChartCard, Column, EmptyState, SegmentedControl, Skeleton, Stat
 import { bucketLabel, countryName, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { ProjectGate } from '../observe/project-gate';
+import { HelpLink } from '../help/help-link';
 
 /** Overview (FR-UI, FR-ANA-07): animated counters with comparison, trend, and cookie-less web analytics. */
 @Component({
   selector: 'st-overview-page',
-  imports: [ProjectGate, Button, ChartCard, EmptyState, LoadError, RouterLink, SegmentedControl, Skeleton, Stat, Table],
+  imports: [HelpLink, ProjectGate, Button, ChartCard, EmptyState, LoadError, RouterLink, SegmentedControl, Skeleton, Stat, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
       <div class="page-head">
-        <h1>{{ t('nav.overview') }}</h1>
+        <h1>{{ t('nav.overview') }}</h1><st-help-link view="overview" />
         <button st-button size="sm" variant="ghost" type="button" (click)="data.reload()" [loading]="data.isLoading()">{{ t('observe.refresh') }}</button>
       </div>
 

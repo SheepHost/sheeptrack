@@ -12,15 +12,16 @@ import { LifecycleView } from './lifecycle.view';
 import { DEFAULT_PATHS, PathsDraft, buildPathsQuery } from './paths.logic';
 import { Sankey } from './sankey';
 import { StickinessView } from './stickiness.view';
+import { HelpLink } from '../help/help-link';
 
 /** User paths (Sankey) plus the acquisition/engagement sub-views: lifecycle, stickiness, correlation, attribution. */
 @Component({
   selector: 'st-paths-page',
-  imports: [AnalysisState, Sankey, SegmentedControl, Select, Table, LifecycleView, StickinessView, CorrelationView, AttributionView],
+  imports: [HelpLink, AnalysisState, Sankey, SegmentedControl, Select, Table, LifecycleView, StickinessView, CorrelationView, AttributionView],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page" style="--accent: var(--series-3)">
-      <div class="page-head"><h1>{{ t('nav.paths') }}</h1></div>
+      <div class="page-head"><h1>{{ t('nav.paths') }}</h1><st-help-link view="paths" /></div>
       <st-segmented [options]="tabs()" [value]="tab()" [label]="t('nav.paths')" (valueChange)="tab.set($event)" class="tabs" />
 
       @switch (tab()) {

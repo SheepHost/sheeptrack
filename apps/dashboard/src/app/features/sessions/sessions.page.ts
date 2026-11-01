@@ -10,18 +10,19 @@ import { countryName, fmtDuration, shortUrl, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { SessionFilters, TEXT_KEYS, TRI_KEYS, TextKey, TriKey, activeCount, parseSessionFilters, serializeSessionFilters, toSessionQuery } from './sessions.logic';
 import { ProjectGate } from '../observe/project-gate';
+import { HelpLink } from '../help/help-link';
 
 const TEXT_FIELDS: TextKey[] = ['url', 'event', 'distinctId', 'errorText', 'country', 'browser', 'device', 'os', 'platform', 'flag', 'clickedSelector', 'durMin', 'durMax'];
 
 /** Session list (FR-RPW-07): filters and sort live in the URL, cursor pagination with Previous / Next. */
 @Component({
   selector: 'st-sessions-page',
-  imports: [ProjectGate, Badge, Button, Input, LoadError, Select, Table],
+  imports: [HelpLink, ProjectGate, Badge, Button, Input, LoadError, Select, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
       <div class="page-head">
-        <h1>{{ t('nav.sessions') }}</h1>
+        <h1>{{ t('nav.sessions') }}</h1><st-help-link view="sessions" />
         <div class="row">
           <st-select [options]="sortOptions()" [value]="f().sort" (valueChange)="patch({ sort: $any($event) })" [label]="t('sessions.sort')" [hideLabel]="true" />
           <st-select [options]="orderOptions()" [value]="f().order" (valueChange)="patch({ order: $any($event) })" [label]="t('sessions.order')" [hideLabel]="true" />

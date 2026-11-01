@@ -11,15 +11,16 @@ import { Sheet } from '../../ui/sheet';
 import { Column, Table } from '../../ui/table';
 import { Toasts } from '../../ui/toast';
 import { Router } from '@angular/router';
+import { HelpLink } from '../help/help-link';
 
 @Component({
   selector: 'st-projects-page',
-  imports: [Table, Button, Sheet, Input],
+  imports: [HelpLink, Table, Button, Sheet, Input],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       <div class="page-head">
-        <h1>{{ t('nav.projects') }}</h1>
+        <h1>{{ t('nav.projects') }}</h1><st-help-link view="projects" />
         <button st-button variant="primary" type="button" [disabled]="!ws.org()" (click)="creating.set(true)">{{ t('projects.new') }}</button>
       </div>
       <st-table [columns]="columns()" [rows]="rows()" [loading]="ws.loading()" [clickable]="true" [caption]="t('nav.projects')" [emptyTitle]="t('projects.empty')" (rowClick)="open($event)">

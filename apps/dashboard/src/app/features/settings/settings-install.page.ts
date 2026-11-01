@@ -5,6 +5,7 @@ import { Workspace } from '../../core/workspace';
 import { Badge, Button, EmptyState, SegmentedControl, Skeleton, Toasts } from '../../ui';
 import { SettingsApi } from './settings.api';
 import { FRAMEWORKS, Framework, hasEvents, snippetFor } from './settings.logic';
+import { HelpLink } from '../help/help-link';
 
 type Probe = 'waiting' | 'received' | 'unavailable';
 const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
@@ -12,7 +13,7 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
 /** UC1: copy the snippet for your stack, then watch "first events received" flip live (light poll, paused when the tab is hidden). */
 @Component({
   selector: 'st-settings-install-page',
-  imports: [Badge, Button, EmptyState, SegmentedControl, Skeleton],
+  imports: [HelpLink, Badge, Button, EmptyState, SegmentedControl, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -20,7 +21,7 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
         <st-empty-state [title]="t('settings.noProject')" [description]="t('settings.noProjectHint')" />
       } @else {
         <section class="card stack">
-          <h2>{{ t('install.title') }}</h2>
+          <h2>{{ t('install.title') }}</h2><st-help-link view="settings/install" />
           <p class="muted small">{{ t('install.hint') }}</p>
           <div class="scroll"><st-segmented [label]="t('install.stack')" [options]="options()" [(value)]="fw" /></div>
           <st-skeleton [loading]="!host()" [lines]="4">

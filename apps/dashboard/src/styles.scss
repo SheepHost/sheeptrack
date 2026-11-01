@@ -26,3 +26,5 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
 .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
 @media (max-width: 720px) { .page { padding-inline: var(--sp-4); } }
 @supports (corner-shape: squircle) { .card { corner-shape: squircle; border-radius: calc(var(--r-card) * 1.4); } }
+.page-head > h1 + st-help-link, .page-head > div > h2 + st-help-link { margin-left: calc(var(--sp-2) * -1); }
+.page-head > h1 + st-help-link { margin-right: auto; }
