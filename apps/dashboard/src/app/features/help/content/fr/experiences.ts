@@ -1,0 +1,75 @@
+import type { Guide } from '../../guide.model';
+
+const guide: Guide = {
+  slug: 'experiences',
+  category: 'flags',
+  title: 'Expériences (tests A/B)',
+  summary: 'Comparez les variantes d\'un flag sur un objectif mesurable, lisez les résultats et déployez la gagnante.',
+  sections: [
+    {
+      id: 'principe',
+      title: 'Comment ça marche',
+      body: `Une expérience repose sur un **flag multivarié** : un flag avec au moins deux variantes (voir le guide « Feature flags »). Le flag répartit les utilisateurs entre les variantes ; l'expérience compte combien d'entre eux atteignent un **objectif**.
+
+- **Exposition** : la première fois qu'un utilisateur évalue le flag, le SDK envoie l'événement \`$feature_flag_called\`. Cet utilisateur est rangé dans la variante qu'il a vue. Un utilisateur qui a vu plusieurs variantes pendant l'expérience est exclu des deux côtés.
+- **Conversion** : l'utilisateur déclenche l'objectif après son exposition.
+- Les expositions viennent des événements du projet, tous environnements confondus. Utilisez donc une clé de flag réservée à l'expérience.
+- Un visiteur qui refuse la mesure d'audience n'envoie pas ces événements : il n'est pas compté. Voir le guide « Consentement et bannière ».`,
+    },
+    {
+      id: 'creer',
+      title: 'Créer et lancer une expérience',
+      body: `Ouvrez [Expériences](/experiments) puis **Nouvelle expérience**.
+
+- 1. **Nom** de l'expérience.
+- 2. **Flag multivarié** : la liste n'affiche que les flags avec au moins deux variantes. Le champ « Répartition » rappelle les poids définis dans le flag ; ils se règlent dans le flag, pas ici.
+- 3. **Objectif** :
+- **Événement** : le nom d'un événement, par exemple \`purchase\`.
+- **Funnel** : de 2 à 10 étapes, un événement par ligne. L'utilisateur convertit s'il suit les étapes dans l'ordre après son exposition.
+- 4. **Durée (jours)** : de 1 à 365, 14 par défaut. C'est un repère : l'expérience ne s'arrête pas toute seule, la page affiche « N jours restants ».
+- 5. **Effet minimal détectable %** : la plus petite différence relative qui vous intéresse, de 0,1 à 1000, 10 par défaut. Elle sert à calculer l'échantillon minimal.
+- 6. **Hypothèse** : texte libre, pour garder la raison du test.
+
+L'expérience est créée en **Brouillon**. **Démarrer** la passe **En cours** et fixe la date de départ : seules les expositions à partir de cet instant comptent. Tout rôle membre ou supérieur peut créer et démarrer une expérience. Une expérience en cours ne peut pas être supprimée.
+
+Exemple : le flag \`bouton-achat\` a deux variantes, \`control\` et \`vert\`. L'objectif est l'événement \`purchase\`, la durée 14 jours, l'effet minimal 10 %.`,
+    },
+    {
+      id: 'resultats',
+      title: 'Lire les résultats',
+      body: `Ouvrez l'expérience et utilisez **Actualiser** pour recalculer pendant qu'elle tourne.
+
+- **Utilisateurs exposés** et **Conversions** : totaux sur toutes les variantes.
+- **Échantillon minimal par variante** : le nombre d'utilisateurs nécessaires pour détecter l'effet minimal choisi, avec un seuil de 5 % et une puissance de 80 %. La barre montre l'avancement de la plus petite variante. « Pas encore atteint : attendez avant de décider » signifie que les chiffres sont trop fragiles.
+- **Verdict** : « X est en tête » quand la meilleure variante est significative face au contrôle, ou que sa probabilité d'être la meilleure dépasse 95 %. Sinon « Pas de décision à ce stade ». Le **Chi²** donne la valeur p globale entre toutes les variantes.
+
+Le tableau, une ligne par variante :
+
+- **Conversion** : conversions divisées par utilisateurs exposés.
+- **Gain relatif** : écart de conversion avec le **contrôle**, en proportion du taux du contrôle.
+- **Intervalle à 95 % (écart)** : fourchette de l'écart absolu avec le contrôle. Si elle contient 0, rien n'est prouvé.
+- **p** et **Significatif** : test de comparaison de deux proportions, seuil 5 %. « oui » veut dire p inférieur à 0,05.
+- **P(meilleure)** : probabilité estimée que cette variante ait le meilleur taux réel (approche bayésienne).
+
+Le **contrôle** est la variante nommée \`control\` si elle existe, sinon la première variante du flag.
+
+Deux règles simples : attendez l'échantillon minimal avant de conclure, et ne vous fiez pas à un « Significatif » isolé sur quelques dizaines d'utilisateurs.`,
+    },
+    {
+      id: 'terminer',
+      title: 'Arrêter et déployer la gagnante',
+      body: `**Arrêter** est réservé aux propriétaires et administrateurs, car cela peut modifier un flag de production.
+
+- 1. Cliquez sur **Arrêter**.
+- 2. Choisissez une **Variante gagnante**, ou laissez vide pour ne rien changer au flag.
+- 3. Confirmez. Pour un flag de production avec une gagnante, retapez la clé du flag.
+
+Les résultats sont alors **figés** à cet instant. Une expérience arrêtée ne peut pas être relancée ; créez-en une nouvelle si besoin.
+
+Si vous avez choisi une gagnante, le flag est mis à jour : actif, déploiement 100 %, poids 100 sur la gagnante et 0 sur les autres. Ses règles de ciblage ne changent pas. Le changement est une nouvelle version dans l'historique du flag, donc vous pouvez revenir en arrière (voir le guide « Feature flags »). Le flag peut ensuite être supprimé du code quand la gagnante est stable.`,
+    },
+  ],
+  related: ['feature-flags', 'entonnoirs', 'evenements-personnalises', 'consentement'],
+};
+
+export default guide;

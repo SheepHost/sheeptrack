@@ -1,0 +1,73 @@
+import type { Guide } from '../../guide.model';
+
+const guide: Guide = {
+  slug: 'usage-et-plan',
+  category: 'admin',
+  title: 'Usage, quotas et plan',
+  summary: 'Suivez la consommation mensuelle de l\'organisation, comprenez les limites du plan et ce qui se passe quand un quota est atteint.',
+  sections: [
+    {
+      id: 'usage',
+      title: 'Lire l\'usage du mois',
+      body: `Ouvrez [Organisation](/organization), onglet **Usage**. Tous les rôles peuvent le voir.
+
+La page affiche la **période** (le mois civil, en UTC, par exemple \`2026-11\`) et une carte par compteur :
+
+- **Événements** : événements acceptés depuis le début du mois.
+- **Sessions de replay** : sessions qui ont envoyé au moins un fragment ce mois-ci.
+- **Volume de replay** : taille des fragments reçus, en Go.
+- **Évaluations de flags** : évaluations faites par le serveur, c'est-à-dire les appels \`POST /i/v1/flags\` (chaque appel compte autant que de flags actifs évalués). Ce compteur n'a pas de limite.
+- **Projets** : nombre de projets de l'organisation.
+
+Chaque carte indique « Limite : n » ou « Sans limite ». Le graphique « Part des limites du plan consommée » montre, pour les compteurs qui ont une limite, le pourcentage atteint.
+
+Les compteurs sont agrégés en mémoire et enregistrés toutes les 10 secondes : ils peuvent avoir quelques secondes de retard. Une tâche de contrôle compare chaque nuit les compteurs aux données stockées.`,
+    },
+    {
+      id: 'serie',
+      title: 'La série journalière',
+      body: `Sous les cartes, **Consommation par jour** trace un compteur au choix (**Compteur affiché**) pour chaque jour du mois, du 1er à aujourd'hui, jours UTC.
+
+- Les jours sans activité valent 0.
+- La série est recalculée à chaque ouverture à partir des données stockées.
+- **Évaluations de flags** vaut toujours 0 dans la série : ce compteur n'existe que par mois.
+
+Exemple : le graphique montre un pic le 12 à 14 000 événements. Ouvrez [Événements](/events) sur cette journée pour voir quel événement l'explique.`,
+    },
+    {
+      id: 'plan',
+      title: 'Plans et limites',
+      body: `L'onglet **Plan** affiche le nom du plan de l'organisation, ou « Limites par défaut » si elle n'en a pas, avec ces limites :
+
+- **Projets**
+- **Événements par mois**
+- **Sessions de replay par mois**
+- **Volume de replay par mois** (en octets)
+- **Débit d'ingestion** (requêtes par seconde pour toute l'organisation)
+
+Une limite absente du plan veut dire **sans limite**. Sans plan, seul le débit d'ingestion est limité, à 1000 requêtes par seconde.
+
+Les plans sont créés et attribués par l'**opérateur de l'instance**, c'est-à-dire les adresses listées dans \`OPERATOR_EMAILS\`. Les propriétaires d'organisation ne modifient pas leurs limites : « Les modifications sont faites par l'opérateur de l'instance. » Un changement de plan s'applique en 30 secondes environ, sans redémarrage.
+
+Un plan peut aussi activer ou non des fonctions. Par exemple, sans la fonction SSO, le SSO d'organisation est refusé (voir le guide « SSO par organisation »).`,
+    },
+    {
+      id: 'limites',
+      title: 'Quand une limite est atteinte',
+      body: `Les quotas mensuels se remettent à zéro au changement de mois UTC.
+
+- **Événements** : une fois la limite atteinte, les envois d'événements reçoivent une erreur 429 (réessayer dans une heure). Ces événements ne sont pas enregistrés.
+- **Sessions et volume de replay** : le contrôle se fait au premier fragment de chaque session. Une session déjà commencée continue ; les nouvelles sont refusées jusqu'au mois suivant.
+- **Quota replay du projet** : en plus du plan, chaque projet peut limiter ses sessions de replay par mois dans [Paramètres, Rétention](/settings/retention) (rubrique Quota). Vide veut dire « Illimité ».
+- **Projets** : créer un projet au-delà de la limite est refusé.
+- **Débit d'ingestion** : au-delà du débit autorisé, les requêtes reçoivent une erreur 429 avec un délai avant nouvel essai. Par ailleurs, une clé publique est limitée à 100 requêtes par seconde.
+
+Les SDK réessaient avec un délai croissant après un 429, jamais sur les autres erreurs 4xx.
+
+Une organisation que l'opérateur a **suspendue** n'accepte plus aucun envoi (erreur 403).`,
+    },
+  ],
+  related: ['projets-et-cles', 'replays', 'rgpd-et-retention', 'equipe-et-roles'],
+};
+
+export default guide;
