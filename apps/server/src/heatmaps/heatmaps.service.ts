@@ -8,6 +8,7 @@ import { globToRegex, sql } from '../analytics/sql/common.js';
 import { HEATMAP_GRID } from '../analytics/sql/events.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
+import { frustration } from './frustration.js';
 
 const localDay = (tz: string, daysAgo: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(new Date(Date.now() - daysAgo * 86400_000));
 const dayRange = (from?: string, to?: string) => ({
@@ -87,7 +88,8 @@ export class HeatmapsService {
   }
 
   async frustration(orgId: string, projectId: string, q: { dateFrom?: string; dateTo?: string }, limit: number) {
-    return this.analytics.store.frustration(await this.analytics.scope(projectId, orgId), resolveFilters({ dateFrom: q.dateFrom, dateTo: q.dateTo }), limit);
+    const scope = await this.analytics.scope(projectId, orgId);
+    return this.prisma.withOrg(orgId, (tx) => frustration((query) => tx.$queryRaw(query), scope, resolveFilters({ dateFrom: q.dateFrom, dateTo: q.dateTo }), limit));
   }
 
   /**

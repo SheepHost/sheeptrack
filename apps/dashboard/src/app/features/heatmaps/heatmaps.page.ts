@@ -109,8 +109,8 @@ export class HeatmapsPage {
 
   protected readonly pageCols = computed(() => [{ key: 'urlPattern', label: this.t('heatmaps.page') }, { key: 'clicks', label: this.t('heatmaps.clicks'), num: true }, { key: 'pageViewsWithScroll', label: this.t('heatmaps.views'), num: true }]);
   protected readonly pageRows = computed(() => (this.pages.data() ?? []));
-  protected readonly frusCols = computed(() => [{ key: 'path', label: this.t('heatmaps.page') }, { key: 'rageClicks', label: this.t('heatmaps.rage'), num: true }, { key: 'deadClicks', label: this.t('heatmaps.dead'), num: true }, { key: 'sessions', label: this.t('ana.sessions'), num: true }, { key: 'top', label: this.t('heatmaps.topElements') }]);
-  protected readonly frusRows = computed(() => (this.frus.data() ?? []).map((f) => ({ ...f, top: f.selectors.slice(0, 3).map((s) => `${s.selector} (${s.rageClicks + s.deadClicks})`).join(', ') })));
+  protected readonly frusCols = computed(() => [{ key: 'path', label: this.t('heatmaps.page') }, { key: 'rageClicks', label: this.t('heatmaps.rage'), num: true }, { key: 'deadClicks', label: this.t('heatmaps.dead'), num: true }, { key: 'errorClicks', label: this.t('heatmaps.error'), num: true }, { key: 'sessions', label: this.t('ana.sessions'), num: true }, { key: 'top', label: this.t('heatmaps.topElements') }]);
+  protected readonly frusRows = computed(() => (this.frus.data() ?? []).map((f) => ({ ...f, top: f.selectors.slice(0, 3).map((s) => `${s.selector} (${s.rageClicks + s.deadClicks + s.errorClicks})`).join(', ') })));
   protected pct = pct;
 
   constructor() {

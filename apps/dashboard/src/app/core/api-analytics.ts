@@ -57,7 +57,7 @@ export interface Annotation { id: string; ts: string; text: string }
 export interface HeatmapPage { urlPattern: string; clicks: number; pageViewsWithScroll: number }
 export interface HeatmapClicks { urlPattern: string; grid: number; total: number; points: { x: number; y: number; count: number }[] }
 export interface HeatmapScroll { urlPattern: string; total: number; depth: { pct: number; reached: number; share: number }[] }
-export interface Frustration { path: string; rageClicks: number; deadClicks: number; sessions: number; selectors: { selector: string; rageClicks: number; deadClicks: number }[] }
+export interface Frustration { path: string; rageClicks: number; deadClicks: number; errorClicks: number; sessions: number; selectors: { selector: string; rageClicks: number; deadClicks: number; errorClicks: number }[] }
 export interface HeatmapSnapshot { sessionId: string; seq: number; url: string; pageViewAt: string }
 
 /** Global filters -> server FiltersDto. 1h is the only sub-day range, so it needs absolute bounds. */
