@@ -59,6 +59,10 @@ export class ReplayService {
       const rage = has(Prisma.sql`e.name = '$rageclick'`);
       add(q.rageClick === 'true' ? rage : Prisma.sql`NOT ${rage}`);
     }
+    if (q.errorClick) {
+      const ec = has(Prisma.sql`e.name = '$errorclick'`);
+      add(q.errorClick === 'true' ? ec : Prisma.sql`NOT ${ec}`);
+    }
     if (q.flag) {
       const i = q.flag.indexOf('=');
       add(has(Prisma.sql`e.name = '$feature_flag_called' AND e.props->>'flag' = ${q.flag.slice(0, i)} AND COALESCE(e.props->>'variant', e.props->>'enabled') = ${q.flag.slice(i + 1)}`));

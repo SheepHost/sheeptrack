@@ -5,6 +5,8 @@ type Capture = (name: string, props: Record<string, unknown>) => void;
 export interface DebugOpts {
   errors: boolean; network: boolean; console: string[] | false; vitals: boolean;
   drop: () => string[]; host: string; release?: string;
+  /** Called with the fingerprint and type of each captured $error (error clicks). */
+  onError?: (e: { fingerprint: string; type: string }) => void;
 }
 const ID_SEG = /\/(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=[/?#]|$)/gi;
 
@@ -22,6 +24,7 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
       const redact = (t: string) => (names ? t.replace(new RegExp(`([?&;#]|%3[bf]|%26|%23)(${names})(=|%3d)(?:%(?!26|23|3b)[0-9a-f]{2}|(?!:\\d+:\\d+(?:$|[\\s)]))[^&\\s)'"#%])*`, 'gi'), '$1$2$3[redacted]') : t);
       // Redact before and after cleanUrl (re-serialization re-encodes); also matches %-encoded separators.
       const urls = (t: string) => redact(abs(redact(t)));
+      o.onError?.({ fingerprint, type });
       capture('$error', { message: trunc(urls(message), 500), stack: trunc(urls(stack), 4000), type, fingerprint, release: o.release, filename: filename && cleanUrl(filename, o.drop()) });
     };
     addEventListener('error', (e) => err(e.error?.name || 'Error', e.message, e.error?.stack, e.filename));

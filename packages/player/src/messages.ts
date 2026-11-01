@@ -5,8 +5,8 @@ import type { DomChunk, FramesChunk } from '@sheeptrack/protocol';
 export const SPEEDS = [0.5, 1, 2, 4, 8] as const;
 export type Speed = (typeof SPEEDS)[number];
 export type PlayerMode = 'dom' | 'frames';
-export type MarkerKind = 'click' | 'error' | 'network' | 'custom' | 'rage' | 'dead';
-export const MARKER_KINDS: readonly MarkerKind[] = ['click', 'error', 'network', 'custom', 'rage', 'dead'];
+export type MarkerKind = 'click' | 'error' | 'network' | 'custom' | 'rage' | 'dead' | 'errorclick';
+export const MARKER_KINDS: readonly MarkerKind[] = ['click', 'error', 'network', 'custom', 'rage', 'dead', 'errorclick'];
 export const LOG_LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const;
 
 /** `t` everywhere = ms since `first_ts` of chunk 0 (the replay origin). */

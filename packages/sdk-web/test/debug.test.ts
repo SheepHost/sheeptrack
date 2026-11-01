@@ -54,6 +54,30 @@ it('a click followed by a DOM mutation is not a dead click', async () => {
   expect(be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$deadclick')).toHaveLength(0);
 });
 
+it('an error within 1 s of a click yields one $errorclick (position + fingerprint, no text); a late error does not', async () => {
+  const be = mockFetch(baseCfg());
+  const sdk = await load();
+  sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, network: false, console: false });
+  await tick(10);
+  const b = document.getElementById('go')!;
+  const boom = (m: string) => dispatchEvent(new ErrorEvent('error', { message: m, error: new TypeError(m) }));
+  click(b, 12, 34);
+  await tick(300);
+  boom('first'); boom('second');
+  click(b);
+  await tick(1500);
+  boom('too late');
+  await tick(5000);
+  const evs = be.events().flatMap((c) => c.body.batch);
+  const ec = evs.filter((e: any) => e.event === '$errorclick');
+  // earlier tests' SDK instances stay attached to window: each session must hold exactly one
+  const per = (n: string) => Object.values(Object.groupBy(evs.filter((e: any) => e.event === n), (e: any) => e.session_id)).map((g: any) => g.length);
+  expect(per('$errorclick').every((n) => n === 1)).toBe(true);
+  expect(ec[0].props).toMatchObject({ selector: 'button#go', x: 12, y: 34, type: 'TypeError' });
+  expect(ec[0].props.fingerprint).toBe(evs.find((e: any) => e.event === '$error').props.fingerprint);
+  expect(JSON.stringify(ec)).not.toMatch(/Secret label|first/);
+});
+
 it('strips sensitive params from error filename/message/stack and applies remote ignore_url_params to network URLs', async () => {
   const cfg = baseCfg();
   cfg.replay.mask.ignore_url_params = ['foo'];

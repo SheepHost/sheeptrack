@@ -164,11 +164,14 @@ test('sessions: filters, sort, cursor pagination, chunk relay, deletion', async 
     ev('$feature_flag_called', replaySid, { flag: 'checkout', enabled: true, variant: 'blue' }),
     ev('$autocapture', replaySid, { selector: '#buy' }),
     ev('$rageclick', replaySid, { selector: '#buy', count: 3 }),
+    ev('$errorclick', replaySid, { selector: '#buy', fingerprint: 'abc', type: 'TypeError' }),
     ev('$click_custom', replaySid, {}),
     ev('$pageview', s2, { url: '/home', browser: 'Chrome', platform: 'web' }),
   ]);
   const ids = async (q: string) => (await A.client.req('GET', `${base()}/sessions?${q}`)).json.items.map((s: { id: string }) => s.id);
   assert.deepEqual(await ids('rageClick=true'), [replaySid]);
+  assert.deepEqual(await ids('errorClick=true'), [replaySid]);
+  assert.deepEqual(await ids('errorClick=false'), [s2]);
   assert.deepEqual(await ids('flag=checkout%3Dblue'), [replaySid]);
   assert.deepEqual(await ids('flag=checkout%3Dred'), []);
   assert.deepEqual(await ids('clickedSelector=%23buy'), [replaySid]);

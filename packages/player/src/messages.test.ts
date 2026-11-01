@@ -10,7 +10,7 @@ describe('parseParentMessage', () => {
       { type: 'seek', ms: 1000 }, { type: 'play' }, { type: 'pause' },
       { type: 'speed', value: 0.5 }, { type: 'skipInactive', value: true },
       { type: 'theme', value: 'dark' }, { type: 'reducedMotion', value: false },
-      { type: 'markers', items: [{ t: 1, kind: 'rage' }] },
+      { type: 'markers', items: [{ t: 1, kind: 'rage' }, { t: 2, kind: 'errorclick' }] },
     ];
     for (const m of ok) expect(parseParentMessage(m)?.type).toBe(m.type);
   });

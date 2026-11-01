@@ -26,6 +26,7 @@ export class SessionsQuery {
   @ApiPropertyOptional({ description: 'Flag value received: "key=value" (variant, or true/false)' }) @IsOptional() @Matches(/^[^=]{1,100}=.{1,100}$/) flag?: string;
   @ApiPropertyOptional({ description: 'Clicked this CSS selector (exact, as captured)' }) @apply(...s(500)) clickedSelector?: string;
   @ApiPropertyOptional({ enum: bool, description: 'Had a rage click' }) @IsOptional() @IsIn(bool) rageClick?: 'true' | 'false';
+  @ApiPropertyOptional({ enum: bool, description: 'Had a click followed by an error' }) @IsOptional() @IsIn(bool) errorClick?: 'true' | 'false';
   @ApiPropertyOptional({ enum: bool }) @IsOptional() @IsIn(bool) hasReplay?: 'true' | 'false';
   @ApiPropertyOptional({ enum: ['prod', 'dev'] }) @IsOptional() @IsIn(['prod', 'dev']) environment?: 'prod' | 'dev';
   @ApiPropertyOptional({ enum: ['startedAt', 'durationMs', 'errorCount'], default: 'startedAt' }) @IsOptional() @IsIn(['startedAt', 'durationMs', 'errorCount']) sort?: 'startedAt' | 'durationMs' | 'errorCount';
