@@ -21,8 +21,8 @@ Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infr
 - Phase D : revue de code (`/code-review`), puis apple-design sur le dashboard, corrections.
 - Passer dans le navigateur, en clair, en sombre et à 375 px : Consentement, Erreurs, Tableaux de bord, Cohortes, Expériences, aide (index, page de guide, `?`, palette), tableaux posés directement sur le fond (Événements, Erreurs, Sessions).
 - Confirmer dans un vrai Chrome le délai d'affichage des pages (2 à 5 s observés dans le panneau intégré, probablement dû à la limitation de `requestAnimationFrame` ; à écarter).
-- Largeur étroite (~390 px) : la page déborde horizontalement et le tiroir de navigation est décalé vers la gauche (sidebar coupée) ; à corriger et à couvrir par un test Playwright.
-- Barre d'outils en largeur ~800 px : le sélecteur de période est recouvert par celui des environnements.
+- Largeur étroite (~390 px) : corrigé ; le shell est contraint, le débordement horizontal est supprimé et le tiroir de navigation reste dans la fenêtre. Couvert par un test Playwright.
+- Barre d'outils en largeur ~800 px : corrigé ; les sélecteurs de période et d'environnement ne se recouvrent plus. Couvert par un test Playwright.
 - Mesures de perf à confirmer sur le matériel cible.
 
 ### Produit
