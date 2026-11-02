@@ -134,7 +134,7 @@ import { HelpLink } from '../help/help-link';
     .n { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--primary-tint); color: var(--primary-text); font-size: var(--fs-13); font-weight: 600; flex: none; }
     .sfilters { padding: var(--sp-2) 0 var(--sp-2) 32px; }
     .opts { gap: var(--sp-4); }
-    .win { display: flex; gap: var(--sp-2); } .win .f { width: 72px; } .bd { flex: 1 1 200px; }
+    .win { display: flex; gap: var(--sp-2); } .win .f { width: 84px; text-align: center; } .bd { flex: 1 1 200px; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-4); }
     .stats > * { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); align-content: start; }
     .med { display: grid; gap: var(--sp-1); } .med .v { font-size: var(--fs-28); line-height: var(--lh-28); font-weight: 650; letter-spacing: var(--track-28); }

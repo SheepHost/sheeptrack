@@ -55,7 +55,7 @@ const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'p
                 <ol class="items">
                   @for (i of visible(); track $index) {
                     <li>
-                      <button type="button" class="item" [class.now]="i === current()" [disabled]="!d.chunks.length" (click)="jump(i)" [title]="i.label">
+                      <button type="button" class="item" [class.now]="i === current()" [attr.aria-current]="i === current() ? 'time' : null" [disabled]="!d.chunks.length" (click)="jump(i)" [title]="i.label">
                         <span class="t num">{{ clock(i.t) }}</span>
                         <st-badge [tone]="tone(i.kind)">{{ t('sessions.kind.' + i.kind) }}</st-badge>
                         <span class="label">{{ i.label }}</span>

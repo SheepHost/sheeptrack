@@ -39,8 +39,9 @@ export function toCsv(cols: Column[], rows: any[]): string {
             <thead><tr>@for (c of columns(); track c.key) { <th scope="col" [class.num]="c.num">@if (c.hideLabel) { <span class="sr-only">{{ c.label }}</span> } @else { {{ c.label }} }</th> }</tr></thead>
             <tbody [class.cascade]="cascade()">
               @for (r of rows(); track $index; let i = $index) {
-                <tr [style.--i]="i < max ? i : null" [attr.tabindex]="clickable() ? 0 : null" [class.click]="clickable()"
-                  (click)="clickable() && rowClick.emit(r)" (keydown.enter)="clickable() && rowClick.emit(r)">
+                <tr [style.--i]="i < max ? i : null" [attr.tabindex]="clickable() ? 0 : null" [attr.role]="clickable() ? 'button' : null" [class.click]="clickable()"
+                  (click)="clickable() && rowClick.emit(r)" (keydown.enter)="clickable() && rowClick.emit(r)"
+                  (keydown.space)="$event.preventDefault(); clickable() && rowClick.emit(r)">
                   @for (c of columns(); track c.key) {
                     <td [class.num]="c.num">
                       @if (cell(); as tpl) { <ng-container [ngTemplateOutlet]="tpl" [ngTemplateOutletContext]="{ $implicit: r, col: c }" /> } @else { {{ val(c, r) }} }
