@@ -37,7 +37,7 @@ export interface NavItem { path: string; label: string; icon: LucideIconData; gr
     a:hover { background: var(--surface-2); color: var(--text); }
     a.active { background: var(--primary-tint); color: var(--primary-text); }
     @media (max-width: 900px) {
-      :host { position: fixed; inset: 0 auto 0 0; width: min(var(--sidebar-w), 86vw); background: var(--glass-bg-solid); transform: translateX(-100%); visibility: hidden;
+      :host { position: fixed; inset-block: 0; inset-inline-start: 0; width: min(var(--sidebar-w), 86vw); max-width: 100%; background: var(--glass-bg-solid); transform: translateX(-100%); visibility: hidden;
         transition: transform var(--dur-standard) var(--ease), visibility 0s linear var(--dur-standard); box-shadow: var(--elev-2); }
       :host(.open) { transform: none; visibility: visible; transition-delay: 0s; }
     }
