@@ -21,7 +21,7 @@
   "scripts": {
     "build": "node scripts/build.mjs && tsc -p tsconfig.build.json",
     "size": "node scripts/build.mjs && node scripts/size.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "pnpm --filter @sheeptrack/protocol run build && tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {

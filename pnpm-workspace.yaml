@@ -1,6 +1,8 @@
 packages:
   - apps/*
   - packages/*
+blockExoticSubdeps: true
+minimumReleaseAge: 10080
 allowBuilds:
   '@prisma/engines': true
   '@scarf/scarf': false
