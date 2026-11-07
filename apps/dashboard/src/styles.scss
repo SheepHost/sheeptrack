@@ -9,7 +9,20 @@ h1, h2, h3, p { margin: 0; }
 h1 { font-size: var(--fs-28); line-height: var(--lh-28); letter-spacing: var(--track-28); font-weight: 650; }
 h2 { font-size: var(--fs-22); line-height: var(--lh-22); letter-spacing: var(--track-22); font-weight: 620; }
 h3 { font-size: var(--fs-17); line-height: var(--lh-17); letter-spacing: var(--track-17); font-weight: 600; }
-a { color: var(--primary-text); }
+a { color: var(--primary-text); text-underline-offset: 0.18em; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+/* Browser surfaces carry the palette too: selection, caret, native checkboxes/radios/ranges, scrollbars. */
+:root { accent-color: var(--primary); caret-color: var(--primary-text); scrollbar-color: var(--border-strong) transparent; }
+::selection { background: var(--primary-tint); color: var(--text); }
+/* Disclosures: summaries laid out as flex lose the native marker, so draw one (chevron, turns when open). */
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::after {
+  content: ''; flex: none; width: 0.45em; height: 0.45em; margin-inline: auto var(--sp-1);
+  border-right: 1.5px solid var(--text-2); border-bottom: 1.5px solid var(--text-2);
+  transform: translateY(-25%) rotate(45deg); transition: transform var(--dur-fast) var(--ease);
+}
+details[open] > summary::after { transform: translateY(25%) rotate(225deg); }
 code, kbd, pre { font-family: var(--font-mono); font-size: var(--fs-13); }
 button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -18,19 +31,25 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
 .small { font-size: var(--fs-13); line-height: var(--lh-13); letter-spacing: var(--track-13); }
 .caption { font-size: var(--fs-12); line-height: var(--lh-12); letter-spacing: var(--track-12); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.page { max-width: 1120px; margin-inline: auto; padding: var(--sp-6) var(--sp-5) var(--sp-8); display: grid; gap: var(--sp-5); align-content: start; }
+.page { max-width: 1120px; margin-inline: auto; padding: var(--sp-6) var(--sp-5) var(--sp-8); display: grid; gap: var(--sp-5); align-content: start;
+  grid-template-columns: minmax(0, 1fr); } /* the column never grows to a child's min-content: wide tables scroll inside, nothing is clipped */
 .page-head { display: flex; align-items: end; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; }
 .grid-cards { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
-.card { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); }
+.card { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); min-width: 0; } /* as a grid/flex item, never wider than its track */
 @media (prefers-contrast: more) { .card { border: 1px solid var(--border); } }
 /* One card header: title left, actions / tabs right, same height and gap everywhere. Title text is the only title (table captions are sr-only). */
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; min-height: var(--hit); }
 .card-head > div:first-child { flex: 1 1 20ch; min-width: 0; }
-.stack { display: grid; gap: var(--sp-3); align-content: start; }
+.stack { display: grid; gap: var(--sp-3); align-content: start; grid-template-columns: minmax(0, 1fr); }
 .card.stack { gap: var(--sp-4); }
 /* card titles are one level whatever the heading rank: 17px, not the page-section 22px */
 .card h2, .card h3 { font-size: var(--fs-17); line-height: var(--lh-17); letter-spacing: var(--track-17); font-weight: 600; }
 .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
+/* A switch and its label stay on one line; the label text wraps beside the switch, not under it. */
+label.row:has(> st-toggle) { flex-wrap: nowrap; }
+.row.tight { gap: var(--sp-2); }
+/* Form action bars: on phones the buttons share the width instead of wrapping ragged to the right. */
+@media (max-width: 480px) { .row.bar > [st-button] { flex: 1 1 auto; } }
 @media (max-width: 720px) { .page { padding-inline: var(--sp-4); } }
 @supports (corner-shape: squircle) { .card { corner-shape: squircle; border-radius: calc(var(--r-card) * 1.4); } }
 .page-head > h1 + st-help-link, .page-head > div > h2 + st-help-link { margin-left: calc(var(--sp-2) * -1); }

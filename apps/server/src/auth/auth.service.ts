@@ -4,6 +4,7 @@ import argon2 from 'argon2';
 import type { Request, Response } from 'express';
 import { Secret, TOTP } from 'otpauth';
 import { config, secureCookies } from '../config.js';
+import { defaultPlanId } from '../core/usage.service.js';
 import { MailerService } from '../core/mailer.service.js';
 import { isDisposable } from './disposable.js';
 import { AuditService } from '../core/audit.service.js';
@@ -65,7 +66,7 @@ export class AuthService {
       // Verified at once for OIDC (IdP vouches) and single mode (closed instance); open sign-up proves the address by e-mail.
       const emailVerifiedAt = input.oidc || config.tenancyMode === 'single' ? new Date() : null;
       const user = await tx.user.create({ data: { email, name: input.name, passwordHash, emailVerifiedAt, oidcIssuer: input.oidc?.issuer, oidcSubject: input.oidc?.subject } });
-      const org = await tx.organization.create({ data: { name: input.organizationName ?? `${input.name ?? email}'s organization` } });
+      const org = await tx.organization.create({ data: { name: input.organizationName ?? `${input.name ?? email}'s organization`, planId: await defaultPlanId(tx) } });
       await tx.membership.create({ data: { userId: user.id, organizationId: org.id, role: 'owner' } });
       return { user, org };
     });

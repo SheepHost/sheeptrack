@@ -76,7 +76,7 @@ import { HelpLink } from '../help/help-link';
       .kpis[data-n='6'] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
     }
     .tops { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
-    .val { display: inline-block; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+    .val { display: inline-block; max-width: min(28ch, 40vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
   `,
 })
 export class OverviewPage {

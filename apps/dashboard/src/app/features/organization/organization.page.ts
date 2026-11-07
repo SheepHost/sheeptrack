@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ActivatedRoute } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
@@ -9,6 +10,7 @@ import { Select } from '../../ui/select';
 import { Invitation, Member, OrgDetail, OrganizationApi } from './organization.api';
 import { OrganizationAudit } from './organization-audit';
 import { OrganizationUsage } from './organization-usage';
+import { OrganizationBilling } from './organization-billing';
 import { HelpLink } from '../help/help-link';
 
 const ROLES: Role[] = ['owner', 'admin', 'member', 'viewer'];
@@ -16,7 +18,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 @Component({
   selector: 'st-organization-page',
-  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationUsage, SegmentedControl, Select, Sheet, Table],
+  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationBilling, OrganizationUsage, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -86,6 +88,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
                 @for (l of limitRows(); track l.key) { <dt>{{ t('org.limit.' + l.key) }}</dt><dd class="num">{{ l.value }}</dd> }
               </dl>
             </section>
+            <st-organization-billing [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" />
           }
         }
       }
@@ -128,7 +131,8 @@ export class OrganizationPage {
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly roles = ROLES;
-  protected readonly tab = signal('members');
+  // Back from Stripe Checkout (?billing=…): open the Plan tab, whose billing card confirms the outcome.
+  protected readonly tab = signal(inject(ActivatedRoute).snapshot.queryParamMap.has('billing') ? 'plan' : 'members');
   protected readonly members = signal<Member[]>([]);
   protected readonly invitations = signal<Invitation[]>([]);
   protected readonly detail = signal<OrgDetail | null>(null);

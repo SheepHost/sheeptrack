@@ -21,11 +21,11 @@ import { HelpLink } from '../help/help-link';
         <h1>{{ t('nav.dashboards') }}</h1><st-help-link view="dashboards" />
         <div class="actions">
           <a st-button variant="secondary" routerLink="/dashboards/insights" [queryParams]="filters.params()">{{ t('dashboards.newInsight') }}</a>
-          @if (a.data()?.length !== 0) { <button st-button variant="primary" type="button" (click)="openNew()">{{ t('dashboards.newDashboard') }}</button> }
+          @if (ws.canWrite() && a.data()?.length !== 0) { <button st-button variant="primary" type="button" (click)="openNew()">{{ t('dashboards.newDashboard') }}</button> }
         </div>
       </div>
       <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!a.data()" [empty]="a.data()?.length === 0" [emptyTitle]="t('dashboards.none')" [emptyText]="t('dashboards.noneText')" (retry)="a.reload()">
-        <button empty-action st-button variant="primary" type="button" (click)="openNew()">{{ t('dashboards.newDashboard') }}</button>
+        @if (ws.canWrite()) { <button empty-action st-button variant="primary" type="button" (click)="openNew()">{{ t('dashboards.newDashboard') }}</button> }
         <ul class="cards">
           @for (d of a.data(); track d.id) {
             <li>
@@ -55,7 +55,7 @@ export class DashboardsPage {
   protected readonly t = inject(I18n).t;
   protected readonly i18n = inject(I18n);
   protected readonly filters = inject(GlobalFilters);
-  private readonly ws = inject(Workspace);
+  protected readonly ws = inject(Workspace);
   private readonly api = inject(AnalyticsApi);
   private readonly router = inject(Router);
   protected readonly a = analysis<string, Dashboard[]>(() => this.ws.project()?.id ?? null, (p) => this.api.dashboards(p), 0);

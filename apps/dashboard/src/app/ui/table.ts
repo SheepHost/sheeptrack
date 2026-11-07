@@ -60,10 +60,23 @@ export function toCsv(cols: Column[], rows: any[]): string {
   styles: `
     :host { display: block; }
     .tools { display: flex; justify-content: flex-end; margin-bottom: var(--sp-2); }
-    .scroll { overflow-x: auto; }
+    /* Scroll hint: shadows appear on the edge that has hidden columns (covers move with the content, shadows stay). */
+    .scroll {
+      --cover: var(--bg); overflow-x: auto;
+      background:
+        linear-gradient(to right, var(--cover) 40%, transparent) left / 2.5rem 100% no-repeat local,
+        linear-gradient(to left, var(--cover) 40%, transparent) right / 2.5rem 100% no-repeat local,
+        radial-gradient(farthest-side at 0 50%, var(--sh-c), transparent) left / 0.75rem 100% no-repeat scroll,
+        radial-gradient(farthest-side at 100% 50%, var(--sh-c), transparent) right / 0.75rem 100% no-repeat scroll;
+    }
+    :host-context(.card) .scroll { --cover: var(--surface); }
     table { width: 100%; border-collapse: collapse; font-size: var(--fs-15); }
     th { text-align: left; font-size: var(--fs-13); font-weight: 500; color: var(--text-2); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); white-space: nowrap; }
     td { padding: var(--sp-3); border-bottom: 1px solid var(--border); }
+    /* Label column (paths, URLs, ids) may break anywhere so narrow cards keep their numeric columns in view. */
+    td:first-child:not(.num) { overflow-wrap: anywhere; min-width: 9ch; }
+    td.num { white-space: nowrap; }
+    @media (max-width: 480px) { th, td { padding-inline: var(--sp-2); } } /* phones: denser rows keep more columns in view */
     tr:last-child td { border-bottom: 0; }
     :host-context(.card) :is(th, td):first-child { padding-left: 0; }
     :host-context(.card) :is(th, td):last-child { padding-right: 0; }

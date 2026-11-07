@@ -21,9 +21,15 @@ export class ProjectsController {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly purge: PurgeService) {}
 
   @Get()
-  list(@Tenant() t: TenantStore) {
+  async list(@Tenant() t: TenantStore) {
     // API keys only ever see their own project.
-    return this.prisma.project.findMany({ where: { organizationId: t.orgId, ...(t.projectId ? { id: t.projectId } : {}) }, orderBy: { createdAt: 'asc' } });
+    const rows = await this.prisma.project.findMany({ where: { organizationId: t.orgId, ...(t.projectId ? { id: t.projectId } : {}) }, orderBy: { createdAt: 'asc' } });
+    // Effective role per project (project override, as the guard applies it), so the dashboard shows only allowed actions.
+    const p = t.principal!;
+    const overrides = p.kind === 'user' && t.role !== 'owner'
+      ? await this.prisma.projectMember.findMany({ where: { userId: p.id, projectId: { in: rows.map((r) => r.id) } }, select: { projectId: true, role: true } })
+      : [];
+    return rows.map((r) => ({ ...r, role: overrides.find((o) => o.projectId === r.id)?.role ?? t.role }));
   }
 
   @MinRole('admin')

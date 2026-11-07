@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
+import { config } from '../config.js';
 import { PrismaService } from './prisma.service.js';
 
 export type UsageMetric = 'events' | 'replay_sessions' | 'replay_bytes' | 'flag_evaluations';
@@ -17,6 +18,14 @@ export interface OrgLimits {
 export const DEFAULT_LIMITS: OrgLimits = { ingest_rps: 1000 };
 
 export const limitsOf = (plan?: { limits: unknown } | null): OrgLimits => ({ ...DEFAULT_LIMITS, ...((plan?.limits as OrgLimits | null) ?? {}) });
+
+/** Id of the DEFAULT_PLAN plan (free tier), or null when unset or missing. */
+export async function defaultPlanId(db: Pick<PrismaService, 'plan'>): Promise<string | null> {
+  if (!config.defaultPlan) return null;
+  const plan = await db.plan.findUnique({ where: { name: config.defaultPlan }, select: { id: true } });
+  if (!plan) new Logger('Plans').warn(`DEFAULT_PLAN "${config.defaultPlan}" does not exist: organization left without a plan`);
+  return plan?.id ?? null;
+}
 
 export const usagePeriod = (d = new Date()) => d.toISOString().slice(0, 7);
 

@@ -26,10 +26,12 @@ describe('replay data mapping', () => {
     ev('$console', '2026-10-25T10:00:05.000Z', { level: 'warn', message: 'careful' }),
     ev('add_to_cart', '2026-10-25T10:00:06.000Z'),
     ev('$web_vitals', '2026-10-25T10:00:07.000Z'),
+    ev('$errorclick', '2026-10-25T10:00:08.000Z', { type: 'TypeError' }),
   ];
   it('builds a timeline relative to the replay origin; only failed requests and non-reserved events', () => {
     const items = buildTimeline(events, origin);
-    expect(items.map((i) => [i.kind, i.t])).toEqual([['page', 1000], ['click', 2000], ['network', 4000], ['custom', 6000]]);
+    expect(items.map((i) => [i.kind, i.t])).toEqual([['page', 1000], ['click', 2000], ['network', 4000], ['custom', 6000], ['errorclick', 8000]]);
+    expect(items[4].label).toBe('TypeError');
     expect(items[2].label).toBe('POST /api 500');
     expect(toMarkers(items).some((m) => (m.kind as string) === 'page')).toBe(false);
   });

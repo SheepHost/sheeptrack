@@ -188,7 +188,7 @@ export class FlagEditorPage {
   protected readonly evaluating = signal(false);
 
   protected readonly dirty = computed(() => JSON.stringify(this.form()) !== this.baseline);
-  protected readonly canWrite = computed(() => canWriteFlag(this.ws.org()?.role, this.form().environment));
+  protected readonly canWrite = computed(() => canWriteFlag(this.ws.role(), this.form().environment));
   protected readonly reach = computed(() => reachPreview(this.form()));
   protected readonly tabs = computed(() => [{ value: 'edit', label: this.t('flags.tab.edit') }, { value: 'history', label: this.t('flags.tab.history') }]);
   protected readonly depOptions = computed(() => [

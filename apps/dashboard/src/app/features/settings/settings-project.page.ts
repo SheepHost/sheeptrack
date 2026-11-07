@@ -82,7 +82,7 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
     .lbl { font-size: var(--fs-13); font-weight: 560; }
     .off { opacity: .5; pointer-events: none; transition: opacity var(--dur-fast) var(--ease); }
     .bar { justify-content: flex-end; }
-    .danger { border-color: var(--danger); }
+    .danger { border-color: var(--danger); margin-top: var(--sp-5); } /* sibling of the form inside the skeleton, outside the page grid gap */
   `,
 })
 export class SettingsProjectPage {
@@ -96,7 +96,7 @@ export class SettingsProjectPage {
   protected readonly zones = ZONES.map((z) => ({ value: z, label: z }));
   protected readonly envs = [{ value: 'prod', label: 'prod' }, { value: 'dev', label: 'dev' }];
   protected readonly project = this.ws.project;
-  protected readonly canEdit = computed(() => ['owner', 'admin'].includes(this.ws.org()?.role ?? ''));
+  protected readonly canEdit = this.ws.isAdmin;
 
   protected readonly name = signal('');
   protected readonly origins = signal('');

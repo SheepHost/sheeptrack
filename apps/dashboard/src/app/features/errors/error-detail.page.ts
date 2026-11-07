@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, re
 import { RouterLink } from '@angular/router';
 import { Issue, ObserveApi } from '../../core/api-observe';
 import { GlobalFilters } from '../../core/filters';
+import { Workspace } from '../../core/workspace';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Skeleton, Toasts } from '../../ui';
 import { fmtDuration, valueOf } from '../observe/format';
@@ -97,6 +98,7 @@ export class ErrorDetailPage {
   protected readonly valueOf = valueOf;
   protected readonly global = inject(GlobalFilters);
   private readonly api = inject(ObserveApi);
+  private readonly ws = inject(Workspace);
   private readonly toasts = inject(Toasts);
   protected readonly tone = statusTone;
   readonly id = input.required<string>();
@@ -113,7 +115,7 @@ export class ErrorDetailPage {
 
   constructor() { effect(() => { const d = valueOf(this.detail); if (d) untracked(() => this.issue.set(d.issue)); }); }
 
-  protected can = (to: 'open' | 'resolved' | 'ignored') => { const i = this.issue(); return !!i && canTransition(i.status, to); };
+  protected can = (to: 'open' | 'resolved' | 'ignored') => { const i = this.issue(); return !!i && this.ws.canWrite() && canTransition(i.status, to); };
   protected replayable = (id: string | null) => !!id && this.replay().has(id);
   protected replayParams = (ts: string) => ({ ...this.global.params(), at: ts });
   protected dur = fmtDuration;

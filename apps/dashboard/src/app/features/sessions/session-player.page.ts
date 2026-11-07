@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, signal } f
 import { Router, RouterLink } from '@angular/router';
 import { ObserveApi, SessionDetail, ShareLink } from '../../core/api-observe';
 import { GlobalFilters } from '../../core/filters';
+import { Workspace } from '../../core/workspace';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, Input, Select, Sheet, Toasts } from '../../ui';
 import { countryName, fmtDuration } from '../observe/format';
@@ -33,8 +34,8 @@ import { ProjectGate } from '../observe/project-gate';
           }
         </div>
         <div class="row">
-          <button st-button type="button" (click)="shareOpen.set(true)" [disabled]="!detail()">{{ t('sessions.share') }}</button>
-          <button st-button variant="danger" type="button" (click)="deleteOpen.set(true)" [disabled]="!detail()">{{ t('sessions.delete') }}</button>
+          @if (ws.canWrite()) { <button st-button type="button" (click)="shareOpen.set(true)" [disabled]="!detail()">{{ t('sessions.share') }}</button> }
+          @if (ws.isAdmin()) { <button st-button variant="danger" type="button" (click)="deleteOpen.set(true)" [disabled]="!detail()">{{ t('sessions.delete') }}</button> }
         </div>
       </div>
       <st-session-replay [source]="source()" [at]="at() ?? null" (loaded)="detail.set($event)" />
@@ -70,6 +71,7 @@ export class SessionPlayerPage {
   protected readonly t = this.i18n.t;
   protected readonly filters = inject(GlobalFilters);
   private readonly api = inject(ObserveApi);
+  protected readonly ws = inject(Workspace);
   private readonly router = inject(Router);
   private readonly toasts = inject(Toasts);
 

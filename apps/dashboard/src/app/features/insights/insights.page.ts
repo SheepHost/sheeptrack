@@ -24,7 +24,7 @@ import { DEFAULT_DRAFT, InsightDraft, LETTERS, NEEDS_PROPERTY, SeriesDraft, anno
         <h1>{{ t('insights.title') }}</h1>
         <div class="actions">
           <a st-button variant="ghost" routerLink="/dashboards" [queryParams]="filters.params()">{{ t('nav.dashboards') }}</a>
-          <button st-button variant="primary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button>
+          @if (ws.canWrite()) { <button st-button variant="primary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button> }
         </div>
       </div>
 
@@ -87,7 +87,7 @@ export class InsightsPage {
   protected readonly filterIcon = ListFilter;
   private readonly i18n = inject(I18n);
   protected readonly filters = inject(GlobalFilters);
-  private readonly ws = inject(Workspace);
+  protected readonly ws = inject(Workspace);
   private readonly api = inject(AnalyticsApi);
   protected readonly letters = LETTERS;
   protected readonly draft = persisted<InsightDraft>('q', DEFAULT_DRAFT);

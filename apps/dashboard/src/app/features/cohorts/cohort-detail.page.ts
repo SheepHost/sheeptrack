@@ -40,7 +40,7 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } fro
               @if (csvIds().length) { <p class="small muted">{{ t('cohorts.csvCount', { n: csvIds().length }) }}</p> }
             }
             @if (err()) { <p class="err" role="alert">{{ err() }}</p> }
-            <div class="actions"><button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!dirty()" (click)="save()">{{ t('ana.save') }}</button></div>
+            @if (ws.canWrite()) { <div class="actions"><button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!dirty()" (click)="save()">{{ t('ana.save') }}</button></div> }
           </section>
           <section class="card">
             <h2>{{ t('cohorts.members') }}</h2>
@@ -61,7 +61,7 @@ export class CohortDetailPage {
   protected readonly t = inject(I18n).t;
   protected readonly i18n = inject(I18n);
   protected readonly filters = inject(GlobalFilters);
-  private readonly ws = inject(Workspace);
+  protected readonly ws = inject(Workspace);
   private readonly api = inject(AnalyticsApi);
   private readonly router = inject(Router);
   private readonly toasts = inject(Toasts);

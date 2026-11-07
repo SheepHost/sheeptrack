@@ -113,7 +113,7 @@ export class SessionReplay {
   protected readonly items = computed<TimelineItem[]>(() => { const d = valueOf(this.data); return d ? buildTimeline(d.detail.events, d.origin) : []; });
   protected readonly visible = computed(() => {
     const f = this.filter();
-    return this.items().filter((i) => f === 'all' || i.kind === f || (f === 'frustration' && (i.kind === 'rage' || i.kind === 'dead')));
+    return this.items().filter((i) => f === 'all' || i.kind === f || (f === 'frustration' && (i.kind === 'rage' || i.kind === 'dead' || i.kind === 'errorclick')));
   });
   protected readonly filterOptions = computed(() => FILTERS.map((v) => ({ value: v, label: this.t('sessions.filter.' + v) })));
   protected readonly current = computed(() => { const now = this.time(); let cur: TimelineItem | undefined; for (const i of this.items()) if (i.t <= now) cur = i; return cur; });
@@ -179,5 +179,5 @@ export class SessionReplay {
   protected resume(): void { void this.pump(0); }
   protected jump(i: TimelineItem): void { this.post({ type: 'seek', ms: Math.max(0, i.t - LEAD_MS) }); this.frame()?.nativeElement.focus(); }
   protected clock(ms: number): string { return fmtDuration(ms); }
-  protected tone(k: ItemKind) { return k === 'error' || k === 'rage' ? 'danger' : k === 'network' || k === 'dead' ? 'warning' : k === 'custom' ? 'primary' : 'neutral'; }
+  protected tone(k: ItemKind) { return k === 'error' || k === 'rage' || k === 'errorclick' ? 'danger' : k === 'network' || k === 'dead' ? 'warning' : k === 'custom' ? 'primary' : 'neutral'; }
 }

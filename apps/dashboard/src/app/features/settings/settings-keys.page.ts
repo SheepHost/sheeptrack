@@ -19,7 +19,7 @@ import { SettingsNoProject } from './no-project';
       } @else {
         <section class="card stack">
         <header class="card-head">
-          <div><h2>{{ t('settings.keys') }}</h2><st-help-link view="settings/keys" /><p class="muted small">{{ t('keys.hint') }}</p></div>
+          <div><div class="row tight"><h2>{{ t('settings.keys') }}</h2><st-help-link view="settings/keys" /></div><p class="muted small">{{ t('keys.hint') }}</p></div>
           @if (canEdit()) { <button st-button variant="primary" type="button" (click)="openCreate()">{{ t('keys.new') }}</button> }
         </header>
         @if (error()) { <p class="err" role="alert">{{ error() }} <button st-button size="sm" type="button" (click)="load()">{{ t('offline.retry') }}</button></p> }
@@ -94,7 +94,7 @@ export class SettingsKeysPage {
   protected readonly secret = signal<NewApiKey | null>(null);
   protected readonly rotating = signal<ApiKey | null>(null);
   protected readonly revoking = signal<ApiKey | null>(null);
-  protected readonly canEdit = computed(() => ['owner', 'admin'].includes(this.ws.org()?.role ?? ''));
+  protected readonly canEdit = this.ws.isAdmin;
   protected readonly columns = computed<Column<ApiKey>[]>(() => [
     { key: 'name', label: this.t('projects.name') }, { key: 'prefix', label: this.t('keys.prefix') }, { key: 'scopes', label: this.t('keys.scopes') },
     { key: 'lastUsedAt', label: this.t('keys.lastUsed') }, { key: 'createdAt', label: this.t('projects.created') }, { key: 'status', label: this.t('keys.status') },

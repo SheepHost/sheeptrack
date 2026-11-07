@@ -49,6 +49,7 @@ export async function createApp(): Promise<NestExpressApplication> {
   app.set('trust proxy', config.trustProxy); // X-Forwarded-For only from TRUST_PROXY
   app.disable('x-powered-by');
   app.use('/i/v1', ingestCors, express.raw({ type: () => true, limit: LIMITS.replayChunkBytes }));
+  app.use('/api/v1/billing/webhook', express.raw({ type: () => true, limit: '1mb' })); // signature covers the exact bytes
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
   // After the body parsers, which can lose the async context.
@@ -63,7 +64,7 @@ export async function createApp(): Promise<NestExpressApplication> {
   const dash = dashboardDir();
   if (dash) {
     app.use(express.static(dash, { index: false }));
-    const skip = /^\/(api|i|player|sdk)(\/|$)|^\/(healthz|readyz|metrics)$/;
+    const skip = /^\/(api|i|player|sdk)(\/|$)|^\/(healthz|readyz|metrics|llms\.txt)$/;
     app.use((req: Request, res: Response, next: NextFunction) => {
       if (req.method !== 'GET' || skip.test(req.path) || !req.accepts('html')) return next();
       res.sendFile(join(dash, 'index.html'));

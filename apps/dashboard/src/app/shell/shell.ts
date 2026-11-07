@@ -58,7 +58,7 @@ import { PreferencesSheet } from './preferences-sheet';
     <st-preferences-sheet [(open)]="prefs" />
   `,
   styles: `
-    :host { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); min-width: 0; min-height: 100dvh; overflow-x: clip; }
+    :host { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); align-content: start; min-width: 0; min-height: 100dvh; overflow-x: clip; } /* start: a short page must not stretch the empty support-banner row */
     .skip { position: fixed; left: var(--sp-2); top: -100px; z-index: 3000; padding: var(--sp-2) var(--sp-3); background: var(--surface); border-radius: var(--r-control); }
     .skip:focus { top: var(--sp-2); }
     .brand { display: flex; align-items: center; gap: var(--sp-2); text-decoration: none; color: var(--text); font-size: var(--fs-17); }

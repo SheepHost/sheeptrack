@@ -1,8 +1,8 @@
 // Typed postMessage contract with the sandboxed player (packages/player/src/messages.ts, SEC-07). Kept as a local copy:
 // the dashboard does not depend on the player package. Times are ms since `first_ts` of chunk 0.
 export const SPEEDS = [0.5, 1, 2, 4, 8] as const;
-export type MarkerKind = 'click' | 'error' | 'network' | 'custom' | 'rage' | 'dead';
-export const MARKER_KINDS: readonly MarkerKind[] = ['click', 'error', 'network', 'custom', 'rage', 'dead'];
+export type MarkerKind = 'click' | 'error' | 'network' | 'custom' | 'rage' | 'dead' | 'errorclick';
+export const MARKER_KINDS: readonly MarkerKind[] = ['click', 'error', 'network', 'custom', 'rage', 'dead', 'errorclick'];
 export interface Marker { t: number; kind: MarkerKind; label?: string }
 export interface NetworkEntry { t: number; method: string; url: string; status: number; durationMs?: number }
 export interface ConsoleEntry { t: number; level: 'log' | 'info' | 'warn' | 'error' | 'debug'; text: string }

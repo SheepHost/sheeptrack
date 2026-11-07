@@ -49,6 +49,13 @@ export class IngestController {
     return this.ingest.recordConsent(p, body, req.ip);
   }
 
+  /** Installation check: key, origin, consent, first event; each failed check carries its fix (for coding agents). */
+  @Get('doctor')
+  async doctor(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Query('key') key?: string, @Query('origin') origin?: string) {
+    res.setHeader('Cache-Control', 'no-store');
+    return this.ingest.doctor(req, key, origin?.slice(0, 200));
+  }
+
   @Get('config')
   async config(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Query('key') key?: string) {
     const p = await this.ingest.gate(req, key);

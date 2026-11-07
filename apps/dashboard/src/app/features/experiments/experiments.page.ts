@@ -5,6 +5,7 @@ import { Plus } from 'lucide-angular';
 import { firstValueFrom } from 'rxjs';
 import { Experiment, ExperimentsApi, FlagRow, FlagsApi } from '../../core/api-product';
 import { GlobalFilters } from '../../core/filters';
+import { Workspace } from '../../core/workspace';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table, Toasts } from '../../ui';
 import { ExpForm, buildExperiment, emptyExpForm, isMultivariate } from './exp.model';
@@ -20,12 +21,12 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : s === 's
     <div class="page">
       <div class="page-head">
         <h1>{{ t('exp.title') }}</h1><st-help-link view="experiments" />
-        @if (loading() || rows().length) { <button st-button variant="primary" type="button" (click)="openNew()"><st-icon [icon]="plus" [size]="16" /> {{ t('exp.new') }}</button> }
+        @if (ws.canWrite() && (loading() || rows().length)) { <button st-button variant="primary" type="button" (click)="openNew()"><st-icon [icon]="plus" [size]="16" /> {{ t('exp.new') }}</button> }
       </div>
       @if (failed()) {
         <st-empty-state [title]="t('exp.loadError')"><button st-button type="button" (click)="load()">{{ t('exp.retry') }}</button></st-empty-state>
       } @else if (!loading() && !rows().length) {
-        <st-empty-state [title]="t('exp.empty')" [description]="t('exp.emptyHint')"><button st-button variant="primary" type="button" (click)="openNew()">{{ t('exp.new') }}</button></st-empty-state>
+        <st-empty-state [title]="t('exp.empty')" [description]="t('exp.emptyHint')">@if (ws.canWrite()) { <button st-button variant="primary" type="button" (click)="openNew()">{{ t('exp.new') }}</button> }</st-empty-state>
       } @else {
         <st-table [columns]="columns()" [rows]="rows()" [loading]="loading()" [caption]="t('exp.title')" [clickable]="true" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">
@@ -78,6 +79,7 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : s === 's
 })
 export class ExperimentsPage {
   private readonly filters = inject(GlobalFilters);
+  protected readonly ws = inject(Workspace);
   private readonly api = inject(ExperimentsApi);
   private readonly flagsApi = inject(FlagsApi);
   private readonly router = inject(Router);

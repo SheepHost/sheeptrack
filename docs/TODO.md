@@ -1,9 +1,19 @@
 # Suite
 
 ## État (2026-11-01)
-Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infra). Build, 49 tests serveur, 57 e2e serveur et 137 tests dashboard verts.
+Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infra). Build, 49 tests serveur, 57 e2e serveur et 139 tests dashboard verts.
 
 ## Fait récemment
+- Permissions : `GET /projects` renvoie le rôle effectif par projet (surcharge de projet comprise) ; le dashboard masque les actions que le rôle ne permet pas (création, modification, suppression, partage, consentement réservé aux admins). Balayage e2e de toutes les routes d'écriture (67) contre une organisation étrangère et un viewer.
+- Passe visuelle (22 vues × clair/sombre × 1280/375 px, captures Playwright) : grille `.page`, cartes et piles contraintes (plus de contenu rogné sur mobile, test Playwright ajouté), ligne vide du bandeau support sur les pages courtes, tableaux (ombres de défilement, colonne de libellé qui se replie, cellules resserrées sur téléphone), chevron des `<details>`, interrupteurs et barres d'actions sur mobile, titres des tableaux de Parcours, libellés du Sankey, sélection/curseur/barres de défilement/cases thématisés, erreur NG0203 (Parcours, Heatmaps), libellés anglais restants en français.
+- `apps/server/scripts/seed-demo.mjs` : jeu de démo réaliste par l'ingestion publique (sessions, entonnoir, erreurs, frustration, visiteurs récurrents).
+- SDK web : sans option `environment` (ni `data-env`), l'environnement est celui par défaut du projet (le serveur l'applique déjà).
+- Facturation en libre-service (FR-ORG-14, branche `saas-iteration`) : Stripe Checkout, portail client, webhook signé qui relit l'abonnement, plan gratuit `DEFAULT_PLAN` à l'inscription et à la fin d'un abonnement, carte « Abonnement » dans Organisation > Plan. Procédure dans docs/ops.md.
+- Installation par agent IA : `/llms.txt` (guide pour agents, hôte rempli), `GET /i/v1/doctor?key=&origin=` (contrôles clé, origine, consentement, premier événement, avec la correction), bouton « Copier le prompt pour votre agent » dans Paramètres > Installation.
+- Aide « Origines autorisées » corrigée : une liste vide refuse tous les navigateurs (le texte disait de la laisser vide en développement).
+- Chronologie du replay : `$errorclick` affiché (type « Clic en erreur », compté dans le filtre « frustration »).
+- Connexion refusée par SSO imposé (403 `ssoRequired`) : message dédié au lieu de « Les inscriptions sont fermées ».
+- `docs/install.md` §5 décrit la sauvegarde automatique vers S3 (04:15, 14 jours).
 - Écarts dashboard ↔ serveur comblés : désactivation TOTP, renvoi d'invitation, lien d'invitation `/invitation/:token`, `/usage` avec série `daily`, liaison OIDC, redirection après inscription (étape « vérifiez votre boîte mail »).
 - FR-RPW-14 : événement `$errorclick`, marqueur dans le player, filtre `errorClick` sur les sessions, colonne dans les heatmaps de frustration (requête repliée dans `analytics/sql/events.ts`).
 - Réconciliation S3 et export d'organisation en streaming (mémoire bornée).
@@ -19,30 +29,22 @@ Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infr
 
 ### Revue et vérification
 - Phase D : revue de code (`/code-review`), puis apple-design sur le dashboard, corrections.
-- Passer dans le navigateur, en clair, en sombre et à 375 px : Consentement, Erreurs, Tableaux de bord, Cohortes, Expériences, aide (index, page de guide, `?`, palette), tableaux posés directement sur le fond (Événements, Erreurs, Sessions).
+- Passe visuelle, reste : états remplis de Flags, Expériences, Cohortes, Tableaux de bord et Heatmaps (le jeu de démo ne crée que des événements), player de replay, palette de commandes, feuilles modales ; `select` natif du rôle dans Organisation à remplacer par `st-select`.
 - Confirmer dans un vrai Chrome le délai d'affichage des pages (2 à 5 s observés dans le panneau intégré, probablement dû à la limitation de `requestAnimationFrame` ; à écarter).
 - Largeur étroite (~390 px) : corrigé ; le shell est contraint, le débordement horizontal est supprimé et le tiroir de navigation reste dans la fenêtre. Couvert par un test Playwright.
 - Barre d'outils en largeur ~800 px : corrigé ; les sélecteurs de période et d'environnement ne se recouvrent plus. Couvert par un test Playwright.
 - Mesures de perf à confirmer sur le matériel cible.
 
 ### Produit
-- SDK intégrable par un agent IA dans un projet existant : un agent de code (Claude Code, Cursor, etc.) doit pouvoir installer et brancher SheepTrack sans intervention humaine, dans n'importe quelle pile. À faire :
-  - fichier d'instructions pour agents publié par l'application (par exemple `/llms.txt` et `/agents.md`, ou un skill) : détection de la pile (Angular, React, Next, Vue, Astro, HTML statique, Android), commandes d'installation exactes, où placer `init`, quelles variables d'environnement créer (clé publique, hôte), comment gérer le rendu côté serveur ;
-  - l'installation se fait avec la clé publique du projet, copiable depuis Paramètres > Installation, avec un bloc « Copier le prompt pour votre agent » qui contient la clé, l'hôte et les instructions déjà remplies ;
-  - une commande unique, par exemple `npx @sheeptrack/setup`, qui détecte le framework, ajoute la dépendance et le code d'initialisation, crée les variables d'environnement et affiche un diff, avec `--dry-run` et sortie lisible par machine ;
-  - API du SDK sans ambiguïté pour un agent : peu de points d'entrée, types TypeScript complets et commentés, messages d'erreur explicites avec la correction à appliquer (clé absente, origine non autorisée, consentement non publié) ;
-  - vérification automatique de l'installation : un point de contrôle (`sheeptrack doctor` ou un endpoint) qui confirme que le premier événement est arrivé et explique sinon pourquoi (origine, consentement, bloqueur de publicité) ;
-  - proposer le suivi d'événements métier à partir du code existant (liste d'événements recommandés avec conventions de nommage, sans données personnelles) ;
-  - lien avec le serveur MCP (outil « installer / vérifier ») et avec la documentation du SDK ci-dessous.
+- Agent IA, suite : commande `npx @sheeptrack/setup` (détection, diff, `--dry-run`, sortie machine), messages d'erreur du SDK avec la correction (clé absente, origine refusée), outil « installer / vérifier » dans le serveur MCP.
+- Facturation, suite : tester avec un vrai compte Stripe (mode test) et le CLI `stripe listen` ; page de tarifs publique ; dépassements facturés à l'usage (aujourd'hui les quotas bloquent) ; TVA (Stripe Tax) ; e-mails d'échec de paiement (Stripe les envoie si activés). Les organisations existantes sans plan gardent les limites par défaut.
 - Documentation du SDK : l'existant couvre l'installation (README de `packages/sdk-web` et de `sdks/android`, guides d'aide `installer-sdk-web`, `installer-android`, `identifier-utilisateurs`, `evenements-personnalises`, `consentement`) mais pas de référence complète. À faire : référence d'API exhaustive pour le web et Android (toutes les options d'`init` avec valeurs par défaut, chaque méthode avec signature et exemple, attributs `data-pt-*`, catégories de consentement et leur effet), liste des événements et propriétés réservés (`$pageview`, `$autocapture`, `$rageclick`, `$deadclick`, `$errorclick`, `$error`, `$identify`, `$scroll_depth`…), plafonds et limites (taille de file, longueurs, quotas), comportement hors ligne et à la fermeture de page, format du protocole d'ingestion `/i/v1` (lots, compression, ids, erreurs) pour écrire un SDK tiers ou un envoi serveur, recettes par framework (Angular, React, Astro, Next, Vue, SSR), guide de migration depuis un autre outil, dépannage (rien n'arrive : clé, origine autorisée, consentement non publié, bloqueurs de publicité), et contrôle que les exemples compilent et que la doc reste synchronisée avec `index.ts`. Le SDK iOS n'existe pas encore : à décider.
 - API SheepTrack publique : l'API d'administration `/api/v1` existe et accepte les clés privées, mais elle n'est ni documentée ni garantie stable. À faire : spécification OpenAPI générée depuis les DTO, versionnage et politique de compatibilité, portées (lecture seule, écriture, par ressource) sur les clés privées, limites de débit et pagination homogènes, guide d'aide dédié, exemples curl et client TypeScript.
 - Serveur MCP SheepTrack : exposer l'API aux assistants IA (par exemple lire les tendances, funnels et rétention, lister sessions et erreurs, consulter et basculer des feature flags, lire les résultats d'une expérience). À décider : serveur MCP hébergé par l'application (`/mcp`, authentifié par clé privée avec portées) ou package séparé ; outils en lecture seule par défaut, écritures (flags, expériences) derrière une portée explicite et journalisées dans l'audit ; isolation par organisation (RLS) identique à l'API ; données personnelles et replays exclus ou masqués par défaut. Dépend de l'API ci-dessus.
 - Perf : web analytics encore à 2 à 2,5 s (p95 jusqu'à 3,6 s sous charge). Pistes : table de faits par session, ou ClickHouse (porte G2).
 - Accents de couleur par vue (Cohortes, Tableaux de bord, Parcours, Heatmaps, Rétention) : trancher pour n'en garder qu'un.
 - Liens `/help/<slug>` à ajouter dans les états vides.
-- Chronologie du player : `buildTimeline` ignore `$errorclick` (le marqueur existe côté player).
 - Écrans manquants : export et effacement RGPD par personne, rotation de la clé publique, configuration SSO d'organisation (domaines DNS), liste et révocation des liens de partage (le texte `sessions.shareHint` promet des « réglages du projet »).
-- Libellé trompeur : connexion par mot de passe refusée avec SSO imposé (403 `ssoRequired`) affiché comme « Les inscriptions sont fermées ».
 - `aria-label` long pour le champ « Version » de la barre d'outils (touche `shell.ts`).
 - TOTP : la désactivation n'invalide pas les autres sessions (JWT sans état) ; pas de codes de secours.
 - `daily.flag_evaluations` vaut toujours 0 (compteur mensuel seulement) ; `daily` est recalculé à chaque requête.
@@ -53,14 +55,13 @@ Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infr
 - Mesures dans un vrai Chrome (extension Claude in Chrome connectée) : le panneau intégré ralentit `requestAnimationFrame`, les animations y semblent figées et le délai d'affichage de 2 à 5 s est invérifiable.
 - Mailpit (récupérateur d'e-mails) dans `deploy/docker-compose.dev.yml` avec `SMTP_URL` de dev : aujourd'hui aucun e-mail ne part et le lien de vérification se lit dans les logs du serveur. Permet de tester inscription, invitation et renvoi comme un utilisateur.
 - Fournisseur OIDC de test (Keycloak ou équivalent) dans le compose de dev, pour vérifier liaison OIDC, TOTP après OIDC et SSO d'organisation autrement que par des mocks.
-- Script de seed versionné et unique : un projet de démo avec événements, sessions, erreurs, flags, expériences et replays, plus des comptes de test connus (aujourd'hui chaque agent recrée les siens ; voir `apps/server/scripts/seed-volume.mjs` pour le volume de référence).
+- Script de seed : `seed-demo.mjs` couvre les événements ; reste flags, expériences, cohortes, tableaux de bord, replays et comptes de test connus.
 - Accessibilité automatisée (axe) dans les tests Playwright : le dashboard vise le WCAG sans contrôle continu.
 - CI et revue : autoriser le connecteur GitHub, configurer le remote et la CI (build, tests, e2e, taille du SDK, licences) ; renseigner la clé de projet SonarQube (`.sonarlint/connectedMode.json` ou `sonar-project.properties`) pour l'analyse de qualité et de sécurité.
 - Agents : règle de permission pour `git worktree remove` / `git branch -d` (refusé par le classifieur pendant le nettoyage) ; fusions de branches de worktrees à automatiser ; les worktrees d'agents peuvent disparaître lors d'une coupure d'usage (les agents ont dû recréer leurs branches) et `pnpm --filter` refuse de tourner dans un worktree dont `node_modules` est un lien symbolique.
 
 ### Serveur et exploitation
 - SDK Android : `release = 1.0(1)` est refusé par le téléversement de sourcemaps (`safeRelease`) ; la désobfuscation Android ne peut pas marcher telle quelle (le curl du README Android échouerait aussi).
-- SDK web : sans option `environment`, il envoie toujours `prod` ; l'« Environnement par défaut » du projet ne pilote rien.
 - Export RGPD par personne (`gdpr.service.ts`) encore en mémoire ; `retention.service` et `purge.service` chargent tous les projets.
 - Export d'organisation : transaction ouverte pendant l'upload (délai 600 s) ; un export de plus de 10 minutes échoue.
 - Migrations `analytics_perf` et `replay_chunks_s3_key_idx` : verrou d'écriture pendant la création des index ; sur une grosse base, créer les index avec `CONCURRENTLY` avant (procédure dans docs/ops.md, non testée).
@@ -69,7 +70,6 @@ Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infr
 - Parcours OIDC (liaison, succès du TOTP après OIDC) non vérifiés avec un vrai fournisseur.
 
 ### Documentation
-- `docs/install.md` §5 dit que l'envoi automatique du dump vers S3 n'existe pas, alors que le code le fait (job quotidien 04:15, 14 jours) : corriger.
 - Guides d'aide rédigés à partir du code, pas testés en conditions réelles : relecture par quelqu'un qui installe l'outil pour la première fois. `npm install @sheeptrack/web` : vérifier que le paquet est publié. Plafonds cités (20 `$error`, 100 `$console`, …) relus dans le code, jamais mesurés.
 - Modèles RGPD (docs/privacy) à faire valider juridiquement.
 

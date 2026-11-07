@@ -22,6 +22,8 @@ import {
   type CleanEvent, type ConsentLogLite, type ConsentPolicy, type parseBatch,
 } from './ingest.lib.js';
 
+export interface DoctorCheck { id: string; ok: boolean; message: string; fix?: string }
+
 export interface ProjectCtx {
   id: string;
   orgId: string;
@@ -116,6 +118,35 @@ export class IngestService {
     };
     this.projects.set(publicKey, { v, exp: Date.now() + CACHE_MS }); // null cached too: random keys cost one query per 30 s
     return v;
+  }
+
+  // ---------- installation check for humans and coding agents (GET /i/v1/doctor) ----------
+  /**
+   * Explains why events would not arrive, with the fix for each check. Public like the rest of /i/v1 and reveals only
+   * yes/no answers about the key's own project (never the origin list), none beyond what ingestion itself answers. Strict per-IP limit: it is a probe endpoint.
+   */
+  async doctor(req: Request, key: unknown, origin?: string): Promise<{ ok: boolean; checks: DoctorCheck[] }> {
+    const wait = this.flagsLimiter.take(`doctor:${req.ip}`, FLAGS_IP_RPS);
+    if (wait) throw new TooManyRequestsException(wait);
+    const p = typeof key === 'string' && key.startsWith('pk_') && key.length <= 100 ? await this.project(key) : null;
+    if (!p) return { ok: false, checks: [{ id: 'key', ok: false, message: 'Unknown public key', fix: 'Copy the project public key (pk_…) from Settings > Installation.' }] };
+    const checks: DoctorCheck[] = [{ id: 'key', ok: true, message: 'Public key is valid' }];
+    if (p.suspended) checks.push({ id: 'organization', ok: false, message: 'Organization suspended: ingestion is refused', fix: 'Contact the instance operator.' });
+    if (origin) {
+      const ok = originAllowed(p, origin);
+      checks.push(ok ? { id: 'origin', ok, message: `${origin} is allowed` }
+        : { id: 'origin', ok, message: `${origin} is not an allowed origin: browsers get 403 "Origin not allowed"`, fix: `Add ${origin} in Settings > Project > Allowed origins (wildcards such as https://*.example.com work).` });
+    } else if (!p.allowedOrigins.length) {
+      checks.push({ id: 'origin', ok: false, message: 'No allowed origin: every browser request is refused', fix: 'Add your site origins in Settings > Project > Allowed origins, then re-run with &origin=https://your-site.' });
+    }
+    checks.push({ id: 'consent', ok: true, message: (await this.consentConfig(p))
+      ? 'Consent banner published: the SDK shows it and stores ids only after the visitor agrees'
+      : 'No consent banner published: the SDK measures without cookies or storage (no replay); publish one in Consent to go further' });
+    // Yes/no only: a timestamp would expose the site's live activity to anyone holding the (public) key.
+    const [hit] = await this.prisma.withOrg(p.orgId, (tx) => tx.$queryRaw<unknown[]>`SELECT 1 FROM events WHERE project_id = ${p.id}::uuid LIMIT 1`);
+    checks.push(hit ? { id: 'events', ok: true, message: 'Events received' }
+      : { id: 'events', ok: false, message: 'No event received yet', fix: 'Load a page of the site, then check the browser network panel for POST /i/v1/events: 202 = accepted, 401 = key, 403 = origin; ad blockers can block the request (serve the SDK from your own domain).' });
+    return { ok: checks.every((c) => c.ok), checks };
   }
 
   // ---------- consent (FR-CMP-05/08, SEC-18) ----------
