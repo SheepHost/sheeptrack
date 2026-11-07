@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Project } from '../../core/models';
-import { diffPatch, fromPercent, hasEvents, parseNumber, parseOrigins, snippetFor, toPercent } from './settings.logic';
+import { agentPrompt, diffPatch, fromPercent, hasEvents, parseNumber, parseOrigins, snippetFor, toPercent } from './settings.logic';
 
 describe('parseOrigins', () => {
   it('accepts hosts, wildcards and ports, drops trailing slashes and duplicates', () => {
@@ -39,5 +39,14 @@ describe('install', () => {
     expect(hasEvents({ rows: [{}] })).toBe(true);
     expect(hasEvents({ total: 0, rows: [] })).toBe(false);
     expect(hasEvents(null)).toBe(false);
+  });
+});
+
+describe('agentPrompt', () => {
+  it('carries the key, the host, the guide URL and a ready-to-run doctor command', () => {
+    const p = agentPrompt('pk_1', 'https://t.example');
+    expect(p).toContain('Public key: pk_1');
+    expect(p).toContain('https://t.example/llms.txt');
+    expect(p).toContain('https://t.example/i/v1/doctor?key=pk_1&origin=');
   });
 });

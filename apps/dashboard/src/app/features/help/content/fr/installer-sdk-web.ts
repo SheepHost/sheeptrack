@@ -32,6 +32,23 @@ ${fence}
 Sans \`data-key\`, appelez vous-même \`SheepTrack.init('pk_xxx', { host: 'https://VOTRE-HOTE' })\`.`,
     },
     {
+      id: 'origines',
+      title: 'Autoriser les origines de votre site',
+      body: `Le serveur n'accepte les événements d'un navigateur que si l'origine de la page figure dans la liste du projet ([Paramètres > Projet](/settings/project), « Origines autorisées »). Liste vide : tout navigateur est refusé (réponse 403 « Origin not allowed »).
+
+- Ajoutez chaque origine exacte : \`https://www.example.com\` et \`https://example.com\` sont deux origines.
+- Les sous-domaines s'autorisent avec un joker : \`https://*.example.com\`.
+- En développement, ajoutez aussi \`http://localhost:5173\` (ou le port de votre serveur de dev).
+
+Pour vérifier une origine sans navigateur :
+
+${fence}bash
+curl "https://VOTRE-HOTE/i/v1/doctor?key=pk_xxx&origin=https://www.example.com"
+${fence}
+
+La réponse liste les contrôles (clé, origine, consentement, premier événement reçu) et la correction à appliquer pour chacun.`,
+    },
+    {
       id: 'npm',
       title: 'Avec npm',
       body: `${fence}bash

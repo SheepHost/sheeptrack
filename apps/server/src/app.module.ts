@@ -24,6 +24,7 @@ import { RetentionModule } from './retention/retention.module.js';
 import { DashboardsModule } from './dashboards/dashboards.module.js';
 import { ShareLinksModule } from './share-links/share-links.module.js';
 import { BillingModule } from './billing/billing.module.js';
+import { AgentsModule } from './agents/agents.module.js';
 import { ReplayModule } from './replay/replay.module.js';
 import { LiveModule } from './live/live.module.js';
 
@@ -61,6 +62,7 @@ import { LiveModule } from './live/live.module.js';
     DashboardsModule,
     ShareLinksModule,
     BillingModule,
+    AgentsModule,
     ReplayModule,
     LiveModule,
   ],

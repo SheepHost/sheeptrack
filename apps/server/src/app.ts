@@ -64,7 +64,7 @@ export async function createApp(): Promise<NestExpressApplication> {
   const dash = dashboardDir();
   if (dash) {
     app.use(express.static(dash, { index: false }));
-    const skip = /^\/(api|i|player|sdk)(\/|$)|^\/(healthz|readyz|metrics)$/;
+    const skip = /^\/(api|i|player|sdk)(\/|$)|^\/(healthz|readyz|metrics|llms\.txt)$/;
     app.use((req: Request, res: Response, next: NextFunction) => {
       if (req.method !== 'GET' || skip.test(req.path) || !req.accepts('html')) return next();
       res.sendFile(join(dash, 'index.html'));

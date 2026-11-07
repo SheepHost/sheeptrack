@@ -4,7 +4,7 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Badge, Button, SegmentedControl, Skeleton, Toasts } from '../../ui';
 import { SettingsApi } from './settings.api';
-import { FRAMEWORKS, Framework, hasEvents, snippetFor } from './settings.logic';
+import { FRAMEWORKS, Framework, agentPrompt, hasEvents, snippetFor } from './settings.logic';
 import { HelpLink } from '../help/help-link';
 import { SettingsNoProject } from './no-project';
 
@@ -28,7 +28,16 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
           <st-skeleton [loading]="!host()" [lines]="4">
             <pre class="code" tabindex="0"><code>{{ code() }}</code></pre>
           </st-skeleton>
-          <div class="row"><button st-button variant="primary" type="button" [disabled]="!host()" (click)="copy()">{{ t('install.copy') }}</button></div>
+          <div class="row"><button st-button variant="primary" type="button" [disabled]="!host()" (click)="copy(code())">{{ t('install.copy') }}</button></div>
+        </section>
+
+        <section class="card stack">
+          <h2>{{ t('install.agent.title') }}</h2>
+          <p class="muted small">{{ t('install.agent.hint') }}</p>
+          <div class="row">
+            <button st-button type="button" [disabled]="!host()" (click)="copy(prompt())">{{ t('install.agent.copy') }}</button>
+            @if (host()) { <a class="small" [href]="host() + '/llms.txt'" target="_blank" rel="noopener">llms.txt</a> }
+          </div>
         </section>
 
         <section class="card stack" aria-live="polite">
@@ -60,6 +69,7 @@ export class SettingsInstallPage {
   protected readonly probe = signal<Probe>('waiting');
   protected readonly options = computed(() => FRAMEWORKS.map((f) => ({ value: f, label: this.t('install.fw.' + f) })));
   protected readonly code = computed(() => snippetFor(this.fw() as Framework, this.project()?.publicKey ?? '', this.host()));
+  protected readonly prompt = computed(() => agentPrompt(this.project()?.publicKey ?? '', this.host()));
 
   constructor() {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -87,7 +97,7 @@ export class SettingsInstallPage {
     });
   }
 
-  protected async copy(): Promise<void> {
-    try { await navigator.clipboard.writeText(this.code()); this.toasts.show(this.t('projects.copied'), 'success'); } catch { this.toasts.show(this.t('projects.copyFailed'), 'error'); }
+  protected async copy(text: string): Promise<void> {
+    try { await navigator.clipboard.writeText(text); this.toasts.show(this.t('projects.copied'), 'success'); } catch { this.toasts.show(this.t('projects.copyFailed'), 'error'); }
   }
 }

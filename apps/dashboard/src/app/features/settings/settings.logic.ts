@@ -45,6 +45,28 @@ export function snippetFor(fw: Framework, key: string, host: string): string {
   }
 }
 
+/**
+ * Prompt pasted into a coding agent (Claude Code, Cursor, …): key and host filled in, the details live in the instance's /llms.txt.
+ * English on purpose: agents follow it best and the code they write is in English anyway.
+ */
+export function agentPrompt(key: string, host: string): string {
+  return [
+    `Add SheepTrack analytics to this project.`,
+    ``,
+    `- Public key: ${key}`,
+    `- Host: ${host}`,
+    ``,
+    `1. Read the integration guide at ${host}/llms.txt and follow it exactly (do not invent options).`,
+    `2. Detect the stack, install the SDK with the project's package manager, and call init once, in the browser only.`,
+    `   Put the key and host in public environment variables named after the framework convention, and add them to .env.example.`,
+    `3. Do not add track() calls for page views, clicks or errors: they are automatic.`,
+    `4. Tell me which origins (production and dev server URLs) I must add in Settings > Project > Allowed origins.`,
+    `5. Verify with: curl "${host}/i/v1/doctor?key=${key}&origin=<site origin>" and report every failed check with its fix.`,
+    `6. Then propose (without adding them yet) up to 10 business events from the code, named object_action in snake_case, with no personal data.`,
+    `Show me the diff before committing.`,
+  ].join('\n');
+}
+
 /** Tolerant to the not-yet-fixed shape of GET /projects/:id/events: a bare array, or an object wrapping one. */
 export function hasEvents(body: unknown): boolean {
   if (Array.isArray(body)) return body.length > 0;

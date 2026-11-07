@@ -32,6 +32,23 @@ ${fence}
 Without \`data-key\`, call \`SheepTrack.init('pk_xxx', { host: 'https://YOUR-HOST' })\` yourself.`,
     },
     {
+      id: 'origins',
+      title: 'Allow your site origins',
+      body: `The server only accepts events from a browser when the page origin is in the project list ([Settings > Project](/settings/project), "Allowed origins"). Empty list: every browser is refused (403 "Origin not allowed").
+
+- Add each exact origin: \`https://www.example.com\` and \`https://example.com\` are two origins.
+- Allow subdomains with a wildcard: \`https://*.example.com\`.
+- During development, also add \`http://localhost:5173\` (or your dev server port).
+
+To check an origin without a browser:
+
+${fence}bash
+curl "https://YOUR-HOST/i/v1/doctor?key=pk_xxx&origin=https://www.example.com"
+${fence}
+
+The response lists the checks (key, origin, consent, first event received) and the fix for each.`,
+    },
+    {
       id: 'npm',
       title: 'With npm',
       body: `${fence}bash
