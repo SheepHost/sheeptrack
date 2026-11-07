@@ -25,6 +25,16 @@ describe('batching', () => {
     expect(be.events()[1].body.batch[0].event).toBe('late');
   });
 
+  it('leaves the environment to the project default unless init sets it', async () => {
+    const be = mockFetch(baseCfg());
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    sdk.track('a');
+    await tick(5000);
+    expect(be.events()[0].body.batch[0]).not.toHaveProperty('environment');
+  });
+
   it('adds UUIDv7 ids, sanitised url, utm and SPA pageviews', async () => {
     const be = mockFetch(baseCfg());
     history.replaceState(null, '', '/a?utm_source=nl&token=SECRET&x=1');

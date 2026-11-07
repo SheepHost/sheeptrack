@@ -7,6 +7,7 @@ import { SENSITIVE_PARAMS, cleanUrl, pack, ua, uuid7 } from './util.js';
 
 export interface InitOptions {
   host: string;
+  /** Default: the project's "default environment" setting. */
   environment?: 'prod' | 'dev';
   /** App version, sent as `app_version` and with every `$error`. */
   release?: string;
@@ -25,7 +26,8 @@ const CATS: ConsentCategory[] = ['necessary', 'analytics', 'replay', 'personaliz
 const SESSION_MS = 30 * 60e3, QUEUE_MAX = 2000, QUEUE_BYTES = 1.5e6, PRE_MAX = 100;
 
 let o: Required<Pick<InitOptions, 'batchInterval' | 'batchSize'>> & InitOptions;
-let key = '', host = '', env: 'prod' | 'dev' = 'prod', inited = false;
+// env undefined = the project's default environment, applied by the server.
+let key = '', host = '', env: 'prod' | 'dev' | undefined, inited = false;
 let cfg: RemoteConfig | null = null;
 let ck: Stored | null = null; // stored consent choice
 let anonId = 'anon_' + uuid7(), userId: string | null = null, traits: Record<string, unknown> = {};
@@ -276,7 +278,7 @@ export function init(publicKey: string, options: InitOptions) {
   key = publicKey;
   o = { batchInterval: 5000, batchSize: 20, ...options };
   host = o.host.replace(/\/$/, '');
-  env = o.environment ?? 'prod';
+  env = o.environment;
   ck = rd('pt_consent');
   fl = createFlags({
     key, env, pollMs: o.flagsPollMs ?? 30000, capture, json: getJson, id: () => userId ?? anonId,

@@ -8,7 +8,7 @@ export interface FlagsCtx {
   load(): string | null;
   save(v: string): void;
   capture(name: string, p: Record<string, unknown>): void;
-  key: string; env: string; pollMs: number; canPost(): boolean;
+  key: string; env?: string; pollMs: number; canPost(): boolean;
 }
 
 export function createFlags(c: FlagsCtx) {
@@ -17,7 +17,7 @@ export function createFlags(c: FlagsCtx) {
   try { const s = c.load(); if (s) defs = JSON.parse(s); } catch { /* corrupt cache */ }
 
   async function reload(withServer = true) {
-    const d = await c.json(`/i/v1/flags/definitions?key=${encodeURIComponent(c.key)}&env=${c.env}`);
+    const d = await c.json(`/i/v1/flags/definitions?key=${encodeURIComponent(c.key)}${c.env ? `&env=${c.env}` : ''}`);
     if (d?.flags) { defs = d.flags; c.save(JSON.stringify(defs)); }
     // server_only flags are never shipped to the browser (SEC-16): ask the evaluation endpoint.
     if (withServer && c.canPost()) {

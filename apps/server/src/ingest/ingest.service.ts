@@ -123,7 +123,7 @@ export class IngestService {
   // ---------- installation check for humans and coding agents (GET /i/v1/doctor) ----------
   /**
    * Explains why events would not arrive, with the fix for each check. Public like the rest of /i/v1 and reveals only
-   * yes/no answers about the key's own project (never the origin list). Strict per-IP limit: it is a probe endpoint.
+   * yes/no answers about the key's own project (never the origin list), none beyond what ingestion itself answers. Strict per-IP limit: it is a probe endpoint.
    */
   async doctor(req: Request, key: unknown, origin?: string): Promise<{ ok: boolean; checks: DoctorCheck[] }> {
     const wait = this.flagsLimiter.take(`doctor:${req.ip}`, FLAGS_IP_RPS);
@@ -142,8 +142,9 @@ export class IngestService {
     checks.push({ id: 'consent', ok: true, message: (await this.consentConfig(p))
       ? 'Consent banner published: the SDK shows it and stores ids only after the visitor agrees'
       : 'No consent banner published: the SDK measures without cookies or storage (no replay); publish one in Consent to go further' });
-    const [hit] = await this.prisma.withOrg(p.orgId, (tx) => tx.$queryRaw<{ ts: Date }[]>`SELECT received_at AS ts FROM events WHERE project_id = ${p.id}::uuid ORDER BY received_at DESC LIMIT 1`);
-    checks.push(hit ? { id: 'events', ok: true, message: `Events received (last at ${hit.ts.toISOString()})` }
+    // Yes/no only: a timestamp would expose the site's live activity to anyone holding the (public) key.
+    const [hit] = await this.prisma.withOrg(p.orgId, (tx) => tx.$queryRaw<unknown[]>`SELECT 1 FROM events WHERE project_id = ${p.id}::uuid LIMIT 1`);
+    checks.push(hit ? { id: 'events', ok: true, message: 'Events received' }
       : { id: 'events', ok: false, message: 'No event received yet', fix: 'Load a page of the site, then check the browser network panel for POST /i/v1/events: 202 = accepted, 401 = key, 403 = origin; ad blockers can block the request (serve the SDK from your own domain).' });
     return { ok: checks.every((c) => c.ok), checks };
   }

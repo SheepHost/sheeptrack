@@ -19,7 +19,7 @@ ${fence}
 
 - \`data-key\` : la clé publique du projet. Avec elle, le script s'initialise seul.
 - \`data-host\` : l'adresse de votre instance. Sans elle, le SDK prend l'origine du script.
-- \`data-env="dev"\` : envoie les événements dans l'environnement \`dev\` (défaut : \`prod\`).
+- \`data-env="dev"\` : envoie les événements dans l'environnement \`dev\` (défaut : l'« Environnement par défaut » du projet).
 
 Le script charge \`replay.js\` et \`consent.js\` à la demande, depuis le même dossier. Servez les trois fichiers ensemble : l'instance le fait déjà sous \`/sdk/\`.
 

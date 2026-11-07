@@ -4,6 +4,7 @@
 Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infra). Build, 49 tests serveur, 57 e2e serveur et 139 tests dashboard verts.
 
 ## Fait récemment
+- SDK web : sans option `environment` (ni `data-env`), l'environnement est celui par défaut du projet (le serveur l'applique déjà).
 - Facturation en libre-service (FR-ORG-14, branche `saas-iteration`) : Stripe Checkout, portail client, webhook signé qui relit l'abonnement, plan gratuit `DEFAULT_PLAN` à l'inscription et à la fin d'un abonnement, carte « Abonnement » dans Organisation > Plan. Procédure dans docs/ops.md.
 - Installation par agent IA : `/llms.txt` (guide pour agents, hôte rempli), `GET /i/v1/doctor?key=&origin=` (contrôles clé, origine, consentement, premier événement, avec la correction), bouton « Copier le prompt pour votre agent » dans Paramètres > Installation.
 - Aide « Origines autorisées » corrigée : une liste vide refuse tous les navigateurs (le texte disait de la laisser vide en développement).
@@ -58,7 +59,6 @@ Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infr
 
 ### Serveur et exploitation
 - SDK Android : `release = 1.0(1)` est refusé par le téléversement de sourcemaps (`safeRelease`) ; la désobfuscation Android ne peut pas marcher telle quelle (le curl du README Android échouerait aussi).
-- SDK web : sans option `environment`, il envoie toujours `prod` ; l'« Environnement par défaut » du projet ne pilote rien.
 - Export RGPD par personne (`gdpr.service.ts`) encore en mémoire ; `retention.service` et `purge.service` chargent tous les projets.
 - Export d'organisation : transaction ouverte pendant l'upload (délai 600 s) ; un export de plus de 10 minutes échoue.
 - Migrations `analytics_perf` et `replay_chunks_s3_key_idx` : verrou d'écriture pendant la création des index ; sur une grosse base, créer les index avec `CONCURRENTLY` avant (procédure dans docs/ops.md, non testée).

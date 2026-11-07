@@ -39,7 +39,7 @@ Call \`init\` exactly once, in the browser only. On the server (SSR) \`init\` is
 <script src="${host}/sdk/sheeptrack.js" data-key="pk_xxx" data-host="${host}" defer></script>
 \`\`\`
 
-Optional attributes: \`data-env="dev"\` (default \`prod\`). The script defines \`window.SheepTrack\` (same API as npm); call it as
+Optional attributes: \`data-env="dev"\` (default: the project's "Default environment"). The script defines \`window.SheepTrack\` (same API as npm); call it as
 \`window.SheepTrack?.track('signup_clicked')\`.
 
 ### npm (all bundlers)
@@ -94,7 +94,7 @@ Every request carries \`X-App-Id: <applicationId>\`: the user must add it in Set
 \`\`\`ts
 init(publicKey: string, options: {
   host: string;                       // required: ${host}
-  environment?: 'prod' | 'dev';       // default 'prod'
+  environment?: 'prod' | 'dev';       // default: the project's "Default environment" setting
   release?: string;                   // app version, attached to errors
   autocapture?: boolean; pageviews?: boolean; errors?: boolean; network?: boolean; vitals?: boolean; frustration?: boolean; // default true
   console?: ('log' | 'info' | 'warn' | 'error' | 'debug')[] | false; // default ['warn', 'error']
