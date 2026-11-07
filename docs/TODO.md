@@ -1,9 +1,12 @@
 # Suite
 
 ## État (2026-11-01)
-Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infra). Build, 49 tests serveur, 57 e2e serveur et 137 tests dashboard verts.
+Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infra). Build, 49 tests serveur, 57 e2e serveur et 139 tests dashboard verts.
 
 ## Fait récemment
+- Chronologie du replay : `$errorclick` affiché (type « Clic en erreur », compté dans le filtre « frustration »).
+- Connexion refusée par SSO imposé (403 `ssoRequired`) : message dédié au lieu de « Les inscriptions sont fermées ».
+- `docs/install.md` §5 décrit la sauvegarde automatique vers S3 (04:15, 14 jours).
 - Écarts dashboard ↔ serveur comblés : désactivation TOTP, renvoi d'invitation, lien d'invitation `/invitation/:token`, `/usage` avec série `daily`, liaison OIDC, redirection après inscription (étape « vérifiez votre boîte mail »).
 - FR-RPW-14 : événement `$errorclick`, marqueur dans le player, filtre `errorClick` sur les sessions, colonne dans les heatmaps de frustration (requête repliée dans `analytics/sql/events.ts`).
 - Réconciliation S3 et export d'organisation en streaming (mémoire bornée).
@@ -40,9 +43,7 @@ Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infr
 - Perf : web analytics encore à 2 à 2,5 s (p95 jusqu'à 3,6 s sous charge). Pistes : table de faits par session, ou ClickHouse (porte G2).
 - Accents de couleur par vue (Cohortes, Tableaux de bord, Parcours, Heatmaps, Rétention) : trancher pour n'en garder qu'un.
 - Liens `/help/<slug>` à ajouter dans les états vides.
-- Chronologie du player : `buildTimeline` ignore `$errorclick` (le marqueur existe côté player).
 - Écrans manquants : export et effacement RGPD par personne, rotation de la clé publique, configuration SSO d'organisation (domaines DNS), liste et révocation des liens de partage (le texte `sessions.shareHint` promet des « réglages du projet »).
-- Libellé trompeur : connexion par mot de passe refusée avec SSO imposé (403 `ssoRequired`) affiché comme « Les inscriptions sont fermées ».
 - `aria-label` long pour le champ « Version » de la barre d'outils (touche `shell.ts`).
 - TOTP : la désactivation n'invalide pas les autres sessions (JWT sans état) ; pas de codes de secours.
 - `daily.flag_evaluations` vaut toujours 0 (compteur mensuel seulement) ; `daily` est recalculé à chaque requête.
@@ -69,7 +70,6 @@ Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infr
 - Parcours OIDC (liaison, succès du TOTP après OIDC) non vérifiés avec un vrai fournisseur.
 
 ### Documentation
-- `docs/install.md` §5 dit que l'envoi automatique du dump vers S3 n'existe pas, alors que le code le fait (job quotidien 04:15, 14 jours) : corriger.
 - Guides d'aide rédigés à partir du code, pas testés en conditions réelles : relecture par quelqu'un qui installe l'outil pour la première fois. `npm install @sheeptrack/web` : vérifier que le paquet est publié. Plafonds cités (20 `$error`, 100 `$console`, …) relus dans le code, jamais mesurés.
 - Modèles RGPD (docs/privacy) à faire valider juridiquement.
 

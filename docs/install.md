@@ -66,11 +66,12 @@ Sans `PLAYER_ORIGIN` : iframe `sandbox="allow-scripts"` seule, sûre mais replay
 
 ## 5. Sauvegarde et restauration
 
-Sauvegarde quotidienne (à planifier sur l'hôte, par exemple cron Dokploy) :
+Le serveur fait lui-même une sauvegarde quotidienne à 04:15 : `pg_dump` (format custom, compressé) envoyé dans le bucket S3 sous `backups/`, avec une rétention de 14 jours (les dumps plus anciens sont supprimés). Il faut que `DATABASE_MIGRATE_URL` soit défini, sinon la sauvegarde est sautée et un avertissement est écrit dans les logs. Le dump est gardé en mémoire avant l'envoi : sur une très grosse base, prévoir la RAM correspondante.
+
+Sauvegarde manuelle (avant une mise à jour, par exemple) :
 
 ```bash
 docker exec <conteneur-db> pg_dump -U postgres -Fc sheeptrack > sheeptrack-$(date +%F).dump
-# puis envoyer le fichier vers le bucket de sauvegarde (rétention 14 jours)
 ```
 
 Les blobs de replay sont dans le bucket S3 : les sauvegarder avec la même politique (RPO 24 h, RTO 2 h).
@@ -80,8 +81,6 @@ Restauration (à tester chaque trimestre) :
 ```bash
 docker exec -i <conteneur-db> pg_restore -U postgres -d sheeptrack --clean --if-exists < sheeptrack-AAAA-MM-JJ.dump
 ```
-
-Note : l'envoi automatique du dump vers S3 n'est pas encore implémenté ; il reste à planifier.
 
 ## 6. Mise à jour
 

@@ -29,6 +29,7 @@ export function buildTimeline(events: TimelineEvent[], origin: number): Timeline
       case '$autocapture': add('click', str(p['selector']) || str(p['tag']) || 'click'); break;
       case '$rageclick': add('rage', 'rage click'); break;
       case '$deadclick': add('dead', 'dead click'); break;
+      case '$errorclick': add('errorclick', str(p['type']) || 'error click'); break;
       case '$error': add('error', str(p['message'])); break;
       case '$network': if (failed(p['status'])) add('network', `${str(p['method'], 16)} ${str(p['url'])} ${p['status']}`.trim()); break;
       case '$pageview': case '$screen': add('page', str(p['url']) || str(p['screen'])); break;

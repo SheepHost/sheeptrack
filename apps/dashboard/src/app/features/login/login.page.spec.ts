@@ -1,10 +1,10 @@
-import { provideHttpClient } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
-import { LoginPage } from './login.page';
+import { LoginPage, authErrorKey } from './login.page';
 
 const me = { user: { id: 'u', email: 'a@b.c' }, organizations: [], currentOrganizationId: null, tenancyMode: 'multi' as const };
 
@@ -54,5 +54,14 @@ describe('LoginPage sign-up', () => {
   it('hides the SSO button unless the server enables OIDC', () => {
     const { f } = setup();
     expect(f.nativeElement.querySelector('a')).toBeNull();
+  });
+});
+
+describe('authErrorKey', () => {
+  const err = (status: number, error: unknown = null) => new HttpErrorResponse({ status, error });
+  it('tells an SSO-enforced login apart from closed sign-ups', () => {
+    expect(authErrorKey(err(403, { ssoRequired: true }))).toBe('auth.ssoRequired');
+    expect(authErrorKey(err(403))).toBe('auth.closed');
+    expect(authErrorKey(err(401))).toBe('auth.invalid');
   });
 });

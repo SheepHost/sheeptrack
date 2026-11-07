@@ -18,7 +18,7 @@ export const safeRedirect = (r: string | undefined): string => (r && r.startsWit
 /** Maps an auth error to an i18n key. */
 export const authErrorKey = (err: unknown): string =>
   !(err instanceof HttpErrorResponse) || err.status === 0 || err.status >= 500 ? 'auth.network'
-    : err.status === 429 ? 'auth.tooMany' : err.status === 409 ? 'auth.exists' : err.status === 403 ? 'auth.closed' : 'auth.invalid';
+    : err.status === 429 ? 'auth.tooMany' : err.status === 409 ? 'auth.exists' : err.status === 403 ? (err.error?.ssoRequired ? 'auth.ssoRequired' : 'auth.closed') : 'auth.invalid';
 
 @Component({
   selector: 'st-login-page',
