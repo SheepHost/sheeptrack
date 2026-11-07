@@ -59,7 +59,7 @@ export class SettingsTeamPage {
   protected readonly rows = signal<Row[]>([]);
   protected readonly loading = signal(false);
   protected readonly error = signal('');
-  protected readonly canEdit = computed(() => ['owner', 'admin'].includes(this.ws.org()?.role ?? ''));
+  protected readonly canEdit = this.ws.isAdmin;
   protected readonly columns = computed<Column<Row>[]>(() => [
     { key: 'member', label: this.t('team.member') }, { key: 'role', label: this.t('team.orgRole') }, { key: 'override', label: this.t('team.override') },
   ]);

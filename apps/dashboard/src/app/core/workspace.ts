@@ -3,7 +3,7 @@ import { firstValueFrom } from 'rxjs';
 import { Auth } from './auth';
 import { AuthApi, OrganizationsApi, ProjectsApi } from './api';
 import { GlobalFilters } from './filters';
-import { Organization, Project } from './models';
+import { Organization, Project, ROLE_RANK, Role } from './models';
 import { store } from './storage';
 
 const LAST = 'st.workspace';
@@ -23,6 +23,12 @@ export class Workspace {
   private tried: string | null = null; // avoids retry loops when a switch fails
   readonly org = computed(() => this.orgs().find((o) => o.id === this.filters.value().org) ?? null);
   readonly project = computed(() => this.projects().find((p) => p.id === this.filters.value().project) ?? null);
+  /** Effective role for the current project (what the server checks), else the organization role. */
+  readonly role = computed<Role | undefined>(() => this.project()?.role ?? this.org()?.role);
+  /** Member and above: create and edit (cohorts, dashboards, experiments, share links…). Server-enforced; this only hides actions. */
+  readonly canWrite = computed(() => ROLE_RANK[this.role() ?? 'viewer'] >= ROLE_RANK.member);
+  /** Admin and above: settings, consent, deletions, stopping experiments. */
+  readonly isAdmin = computed(() => ROLE_RANK[this.role() ?? 'viewer'] >= ROLE_RANK.admin);
 
   constructor() {
     // Signed out: forget the previous account's organizations so nothing is requested (or shown) on its behalf.

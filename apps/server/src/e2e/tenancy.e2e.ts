@@ -131,3 +131,50 @@ test('RLS: without org context the app role sees 0 rows; with context only its o
   // Partitions are not reachable directly (would bypass the parent's policy).
   await assert.rejects(prisma.$queryRawUnsafe('SELECT count(*) FROM events_default'));
 });
+
+/** Tenant-bound write routes (:orgId or :projectId) of the router, every method but GET/HEAD. */
+function writeRoutes(): { method: string; path: string }[] {
+  const express = h.app.getHttpAdapter().getInstance();
+  const stack: any[] = (express.router ?? express._router).stack;
+  return stack.flatMap((l) => {
+    const path = l.route?.path;
+    if (typeof path !== 'string' || !path.startsWith('/api/v1/') || !/:(orgId|projectId)\b/.test(path)) return [];
+    return Object.keys(l.route.methods).filter((m) => !['get', 'head', '_all'].includes(m)).map((m) => ({ method: m.toUpperCase(), path }));
+  });
+}
+
+/** Read-only queries sent as POST (analytics bodies), open to viewers by design. */
+const VIEWER_WRITES = /^\/api\/v1\/projects\/:projectId\/(insights|analytics|funnels|retention|paths|trends|lifecycle|stickiness|web|query|heatmaps|cohorts\/preview|aggregate)/;
+
+// Last in the file on purpose: a failing guard would mutate organization A.
+test('every tenant-bound write refuses a foreign organization (403/404) and a viewer (403), CSRF included', async () => {
+  const values = { projectId: p1.id, orgId: A.orgId, userId: A.userId, keyId, invitationId, sessionId, id: p1.id };
+  const routes = writeRoutes();
+  assert.ok(routes.length >= 30, `only ${routes.length} write routes found`);
+
+  const V = await signup(h.base, 'leak-viewer');
+  await h.owner.query(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'viewer')`, [V.userId, A.orgId]);
+
+  const foreign: string[] = [], viewer: string[] = [];
+  let viewerAllowed = 0;
+  for (const { method, path } of routes) {
+    const url = fill(path, values);
+    const b = await B.client.req(method, url, {});
+    if (![403, 404].includes(b.status)) foreign.push(`${method} ${path} → ${b.status}`);
+    const v = await V.client.req(method, url, {});
+    if (VIEWER_WRITES.test(path)) viewerAllowed++;
+    else if (v.status !== 403) viewer.push(`${method} ${path} → ${v.status}`);
+  }
+  assert.deepEqual(foreign, [], 'foreign organization reached a write route');
+  assert.deepEqual(viewer, [], 'viewer reached a write route');
+  if (process.env.E2E_VERBOSE) console.log(`write sweep: ${routes.length} routes, ${viewerAllowed} read-only POST open to viewers`);
+  assert.ok(routes.length - viewerAllowed >= 40, 'most write routes are role-checked');
+  assert.equal((await h.owner.query('SELECT count(*)::int AS n FROM projects WHERE organization_id = $1', [A.orgId])).rows[0].n, 2, 'projects of A untouched');
+
+  // The project list carries the effective role (project override wins), which the dashboard uses to hide actions.
+  await h.owner.query(`INSERT INTO project_members (project_id, user_id, organization_id, role) VALUES ($1, $2, $3, 'member')`, [p2.id, V.userId, A.orgId]);
+  assert.equal((await V.client.req('POST', '/api/v1/me/switch-org', { organizationId: A.orgId })).status < 300, true);
+  const roles = Object.fromEntries((await V.client.req('GET', '/api/v1/projects')).json.map((r: { id: string; role: string }) => [r.id, r.role]));
+  assert.deepEqual(roles, { [p1.id]: 'viewer', [p2.id]: 'member' });
+  assert.equal((await V.client.req('PATCH', `/api/v1/projects/${p2.id}/cohorts/${randomUUID()}`, {})).status !== 403, true, 'override really grants member writes');
+});

@@ -1,5 +1,6 @@
 // Hand-written from /api/docs-json (Prisma entities are returned as-is, hence camelCase).
 export type Role = 'owner' | 'admin' | 'member' | 'viewer';
+export const ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
 export interface User { id: string; email: string; name?: string | null; totpEnabled?: boolean }
 export interface Organization { id: string; name: string; role?: Role }
 /** GET /me, POST /auth/login|signup, POST /me/switch-org. */
@@ -15,6 +16,8 @@ export interface Project {
   eventSampleRate: number; sessionSampleRate: number; replaySampleRate: number;
   retentionEventsDays: number; retentionReplayDays: number; replayQuotaMonth: number | null;
   settings: { replay?: ReplaySettings } & Record<string, unknown>; createdAt?: string;
+  /** Effective role on this project (project override, else organization role). Absent on older servers. */
+  role?: Role;
 }
 export type ProjectPatch = Partial<Omit<Project, 'id' | 'organizationId' | 'publicKey' | 'createdAt'>>;
 export interface NewProject { name: string; allowedOrigins?: string[] }

@@ -94,7 +94,7 @@ export class SettingsKeysPage {
   protected readonly secret = signal<NewApiKey | null>(null);
   protected readonly rotating = signal<ApiKey | null>(null);
   protected readonly revoking = signal<ApiKey | null>(null);
-  protected readonly canEdit = computed(() => ['owner', 'admin'].includes(this.ws.org()?.role ?? ''));
+  protected readonly canEdit = this.ws.isAdmin;
   protected readonly columns = computed<Column<ApiKey>[]>(() => [
     { key: 'name', label: this.t('projects.name') }, { key: 'prefix', label: this.t('keys.prefix') }, { key: 'scopes', label: this.t('keys.scopes') },
     { key: 'lastUsedAt', label: this.t('keys.lastUsed') }, { key: 'createdAt', label: this.t('projects.created') }, { key: 'status', label: this.t('keys.status') },

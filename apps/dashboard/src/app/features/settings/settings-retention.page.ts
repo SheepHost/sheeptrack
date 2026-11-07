@@ -53,7 +53,7 @@ export class SettingsRetentionPage {
   private readonly toasts = inject(Toasts);
   protected readonly t = inject(I18n).t;
   protected readonly project = this.ws.project;
-  protected readonly canEdit = computed(() => ['owner', 'admin'].includes(this.ws.org()?.role ?? ''));
+  protected readonly canEdit = this.ws.isAdmin;
   protected readonly events = signal('');
   protected readonly replay = signal('');
   protected readonly quota = signal('');

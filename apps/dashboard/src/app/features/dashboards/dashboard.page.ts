@@ -24,7 +24,7 @@ import { WidgetView } from './widget-view';
         <div class="actions">
           <a st-button variant="secondary" routerLink="/dashboards/insights" [queryParams]="filters.params()">{{ t('dashboards.addWidget') }}</a>
           <button st-button variant="secondary" type="button" [attr.aria-expanded]="notesOpen()" (click)="notesOpen.set(!notesOpen())">{{ t('dashboards.annotations') }} ({{ notes().length }})</button>
-          <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button>
+          @if (ws.canWrite()) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button> }
         </div>
       </div>
 
@@ -75,7 +75,7 @@ export class DashboardPage {
   readonly id = input.required<string>();
   protected readonly t = inject(I18n).t;
   protected readonly filters = inject(GlobalFilters);
-  private readonly ws = inject(Workspace);
+  protected readonly ws = inject(Workspace);
   private readonly api = inject(AnalyticsApi);
   private readonly router = inject(Router);
   private readonly toasts = inject(Toasts);

@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { GlobalFilters } from '../../core/filters';
+import { Workspace } from '../../core/workspace';
 import { I18n } from '../../core/i18n';
 import { SegmentedControl } from '../../ui';
 import { EmptyState } from '../../ui/empty-state';
@@ -17,7 +18,9 @@ import { HelpLink } from '../help/help-link';
         <h1>{{ t('consent.title') }}</h1><st-help-link view="consent" />
         <st-segmented [label]="t('consent.title')" [options]="tabs()" [(value)]="tab" />
       </div>
-      @if (project(); as p) {
+      @if (!ws.isAdmin()) {
+        <st-empty-state [title]="t('org.adminOnly')" />
+      } @else if (project(); as p) {
         @if (tab() === 'banner') { <st-consent-editor [projectId]="p" /> } @else { <st-consent-log [projectId]="p" /> }
       } @else { <st-empty-state [title]="t('consent.noProject')" /> }
     </div>
@@ -26,6 +29,7 @@ import { HelpLink } from '../help/help-link';
 export class ConsentPage {
   protected readonly t = inject(I18n).t;
   private readonly filters = inject(GlobalFilters);
+  protected readonly ws = inject(Workspace);
   protected readonly project = computed(() => this.filters.value().project);
   protected readonly tab = signal('banner');
   protected readonly tabs = computed(() => [{ value: 'banner', label: this.t('consent.tab.banner') }, { value: 'log', label: this.t('consent.tab.log') }]);

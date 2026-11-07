@@ -119,7 +119,7 @@ export class FlagsPage {
     effect(() => { if (this.filters.value().project) untracked(() => void this.load()); });
   }
 
-  protected canWrite(r: FlagRow): boolean { return canWriteFlag(this.ws.org()?.role, r.environment); }
+  protected canWrite(r: FlagRow): boolean { return canWriteFlag(this.ws.role(), r.environment); }
   protected setEnv(v: string): void { void this.filters.set({ env: v || null }); }
   protected reset(): void { this.q.set(''); this.state.set('all'); this.modified.set('any'); void this.filters.set({ env: null }); }
   protected create(): void { void this.router.navigate(['/flags', 'new'], { queryParams: this.filters.params() }); }

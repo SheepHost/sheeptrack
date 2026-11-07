@@ -135,7 +135,7 @@ export class ExperimentPage {
   protected readonly stopping = signal(false);
   protected readonly confirmStop = signal(false);
   protected readonly winner = signal('');
-  protected readonly isAdmin = computed(() => ['owner', 'admin'].includes(this.ws.org()?.role ?? ''));
+  protected readonly isAdmin = this.ws.isAdmin;
   protected readonly exposed = computed(() => this.res()?.analysis?.variants.reduce((n, v) => n + v.exposed, 0) ?? 0);
   protected readonly converted = computed(() => this.res()?.analysis?.variants.reduce((n, v) => n + v.converted, 0) ?? 0);
   protected readonly progress = computed(() => { const a = this.res()?.analysis; return a ? sampleProgress(a) : null; });

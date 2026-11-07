@@ -96,7 +96,7 @@ export class SettingsProjectPage {
   protected readonly zones = ZONES.map((z) => ({ value: z, label: z }));
   protected readonly envs = [{ value: 'prod', label: 'prod' }, { value: 'dev', label: 'dev' }];
   protected readonly project = this.ws.project;
-  protected readonly canEdit = computed(() => ['owner', 'admin'].includes(this.ws.org()?.role ?? ''));
+  protected readonly canEdit = this.ws.isAdmin;
 
   protected readonly name = signal('');
   protected readonly origins = signal('');
