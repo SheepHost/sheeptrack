@@ -46,8 +46,8 @@ import { HelpLink } from '../help/help-link';
               <st-sankey [nodes]="res()?.nodes ?? []" [links]="res()?.links ?? []" [label]="t('nav.paths')" />
             </section>
             <div class="grid-2">
-              <st-table [columns]="cols()" [rows]="res()?.entries ?? []" [caption]="t('paths.entries')" csvName="paths-entries" />
-              <st-table [columns]="cols()" [rows]="res()?.exits ?? []" [caption]="t('paths.exits')" csvName="paths-exits" />
+              <section class="card stack"><h2>{{ t('paths.entries') }}</h2><st-table [columns]="cols()" [rows]="res()?.entries ?? []" [caption]="t('paths.entries')" csvName="paths-entries" /></section>
+              <section class="card stack"><h2>{{ t('paths.exits') }}</h2><st-table [columns]="cols()" [rows]="res()?.exits ?? []" [caption]="t('paths.exits')" csvName="paths-exits" /></section>
             </div>
           </st-analysis-state>
         }

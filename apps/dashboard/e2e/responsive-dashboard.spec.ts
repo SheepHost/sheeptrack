@@ -33,6 +33,9 @@ async function mockDashboardApi(page: Page): Promise<void> {
     if (path === '/api/v1/me') body = me;
     else if (path === '/api/v1/organizations') body = me.organizations;
     else if (path === '/api/v1/projects') body = [project];
+    else if (path === '/api/v1/organizations/org-1') body = { id: 'org-1', name: 'Test organization', plan: null };
+    else if (path === '/api/v1/organizations/org-1/members') body = [{ userId: 'user-1', email: 'a.rather.long.address@example-company.com', name: 'Test User', role: 'owner', createdAt: '2026-01-01T00:00:00Z' }];
+    else if (path === '/api/v1/organizations/org-1/invitations') body = [];
     else if (path.endsWith('/analytics/web')) {
       body = {
         pageviews: 10,
@@ -115,4 +118,17 @@ test('keeps toolbar selectors from overlapping at tablet width', async ({ page }
     expect(controls[i].left).toBeGreaterThanOrEqual(controls[i - 1].right);
     expect(controls[i].top).toBeLessThan(controls[i - 1].bottom);
   }
+});
+
+test('narrow pages never get clipped: no element of the view extends past a 375 px viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await mockDashboardApi(page);
+  await page.goto('/organization');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.locator('st-table').first()).toBeVisible();
+  // The shell clips horizontal overflow, so scrollWidth stays clean: measure the boxes instead.
+  const clipped = await page.evaluate(() => [...document.querySelectorAll('main *')]
+    .filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1 && !el.closest('.scroll'))
+    .map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`).slice(0, 5));
+  expect(clipped).toEqual([]);
 });

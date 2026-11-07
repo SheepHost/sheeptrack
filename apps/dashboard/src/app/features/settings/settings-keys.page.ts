@@ -19,7 +19,7 @@ import { SettingsNoProject } from './no-project';
       } @else {
         <section class="card stack">
         <header class="card-head">
-          <div><h2>{{ t('settings.keys') }}</h2><st-help-link view="settings/keys" /><p class="muted small">{{ t('keys.hint') }}</p></div>
+          <div><div class="row tight"><h2>{{ t('settings.keys') }}</h2><st-help-link view="settings/keys" /></div><p class="muted small">{{ t('keys.hint') }}</p></div>
           @if (canEdit()) { <button st-button variant="primary" type="button" (click)="openCreate()">{{ t('keys.new') }}</button> }
         </header>
         @if (error()) { <p class="err" role="alert">{{ error() }} <button st-button size="sm" type="button" (click)="load()">{{ t('offline.retry') }}</button></p> }

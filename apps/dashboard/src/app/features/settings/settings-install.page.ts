@@ -22,7 +22,7 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
         <st-settings-no-project />
       } @else {
         <section class="card stack">
-          <h2>{{ t('install.title') }}</h2><st-help-link view="settings/install" />
+          <div class="row tight"><h2>{{ t('install.title') }}</h2><st-help-link view="settings/install" /></div>
           <p class="muted small">{{ t('install.hint') }}</p>
           <div class="scroll"><st-segmented [label]="t('install.stack')" [options]="options()" [(value)]="fw" /></div>
           <st-skeleton [loading]="!host()" [lines]="4">

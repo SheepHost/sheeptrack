@@ -17,10 +17,11 @@ export class HeatCanvas {
   private readonly settings = inject(Settings);
 
   constructor() {
+    const destroy = inject(DestroyRef); // inject() is not allowed inside the afterNextRender callback (NG0203)
     afterNextRender(() => {
       const ro = new ResizeObserver(() => this.draw());
       ro.observe(this.host.nativeElement);
-      inject(DestroyRef).onDestroy(() => ro.disconnect());
+      destroy.onDestroy(() => ro.disconnect());
     });
     effect(() => { this.blobs(); this.settings.value(); queueMicrotask(() => this.draw()); }); // theme change -> new accent rgb
   }

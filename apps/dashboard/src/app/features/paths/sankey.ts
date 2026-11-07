@@ -3,7 +3,7 @@ import { PathLink, PathNode } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
 import { sankeyLayout } from './sankey.logic';
 
-const LABEL_W = 150, H = 360;
+const LABEL_W = 190, H = 360; // room for a 24-char label + its count on the last column
 
 /** Flow diagram (hand-made SVG Sankey). Nodes are focusable; hovering or focusing one highlights its flows. */
 @Component({
@@ -49,10 +49,11 @@ export class Sankey {
   protected short = (p: string) => (p.length > 24 ? p.slice(0, 23) + '…' : p);
 
   constructor() {
+    const destroy = inject(DestroyRef); // inject() is not allowed inside the afterNextRender callback (NG0203)
     afterNextRender(() => {
       const el = this.wrap().nativeElement, ro = new ResizeObserver(() => this.avail.set(Math.max(280, Math.floor(el.clientWidth))));
       ro.observe(el);
-      inject(DestroyRef).onDestroy(() => ro.disconnect());
+      destroy.onDestroy(() => ro.disconnect());
     });
   }
 }

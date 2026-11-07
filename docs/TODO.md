@@ -4,6 +4,9 @@
 Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infra). Build, 49 tests serveur, 57 e2e serveur et 139 tests dashboard verts.
 
 ## Fait récemment
+- Permissions : `GET /projects` renvoie le rôle effectif par projet (surcharge de projet comprise) ; le dashboard masque les actions que le rôle ne permet pas (création, modification, suppression, partage, consentement réservé aux admins). Balayage e2e de toutes les routes d'écriture (67) contre une organisation étrangère et un viewer.
+- Passe visuelle (22 vues × clair/sombre × 1280/375 px, captures Playwright) : grille `.page`, cartes et piles contraintes (plus de contenu rogné sur mobile, test Playwright ajouté), ligne vide du bandeau support sur les pages courtes, tableaux (ombres de défilement, colonne de libellé qui se replie, cellules resserrées sur téléphone), chevron des `<details>`, interrupteurs et barres d'actions sur mobile, titres des tableaux de Parcours, libellés du Sankey, sélection/curseur/barres de défilement/cases thématisés, erreur NG0203 (Parcours, Heatmaps), libellés anglais restants en français.
+- `apps/server/scripts/seed-demo.mjs` : jeu de démo réaliste par l'ingestion publique (sessions, entonnoir, erreurs, frustration, visiteurs récurrents).
 - SDK web : sans option `environment` (ni `data-env`), l'environnement est celui par défaut du projet (le serveur l'applique déjà).
 - Facturation en libre-service (FR-ORG-14, branche `saas-iteration`) : Stripe Checkout, portail client, webhook signé qui relit l'abonnement, plan gratuit `DEFAULT_PLAN` à l'inscription et à la fin d'un abonnement, carte « Abonnement » dans Organisation > Plan. Procédure dans docs/ops.md.
 - Installation par agent IA : `/llms.txt` (guide pour agents, hôte rempli), `GET /i/v1/doctor?key=&origin=` (contrôles clé, origine, consentement, premier événement, avec la correction), bouton « Copier le prompt pour votre agent » dans Paramètres > Installation.
@@ -26,7 +29,7 @@ Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infr
 
 ### Revue et vérification
 - Phase D : revue de code (`/code-review`), puis apple-design sur le dashboard, corrections.
-- Passer dans le navigateur, en clair, en sombre et à 375 px : Consentement, Erreurs, Tableaux de bord, Cohortes, Expériences, aide (index, page de guide, `?`, palette), tableaux posés directement sur le fond (Événements, Erreurs, Sessions).
+- Passe visuelle, reste : états remplis de Flags, Expériences, Cohortes, Tableaux de bord et Heatmaps (le jeu de démo ne crée que des événements), player de replay, palette de commandes, feuilles modales ; `select` natif du rôle dans Organisation à remplacer par `st-select`.
 - Confirmer dans un vrai Chrome le délai d'affichage des pages (2 à 5 s observés dans le panneau intégré, probablement dû à la limitation de `requestAnimationFrame` ; à écarter).
 - Largeur étroite (~390 px) : corrigé ; le shell est contraint, le débordement horizontal est supprimé et le tiroir de navigation reste dans la fenêtre. Couvert par un test Playwright.
 - Barre d'outils en largeur ~800 px : corrigé ; les sélecteurs de période et d'environnement ne se recouvrent plus. Couvert par un test Playwright.
@@ -52,7 +55,7 @@ Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infr
 - Mesures dans un vrai Chrome (extension Claude in Chrome connectée) : le panneau intégré ralentit `requestAnimationFrame`, les animations y semblent figées et le délai d'affichage de 2 à 5 s est invérifiable.
 - Mailpit (récupérateur d'e-mails) dans `deploy/docker-compose.dev.yml` avec `SMTP_URL` de dev : aujourd'hui aucun e-mail ne part et le lien de vérification se lit dans les logs du serveur. Permet de tester inscription, invitation et renvoi comme un utilisateur.
 - Fournisseur OIDC de test (Keycloak ou équivalent) dans le compose de dev, pour vérifier liaison OIDC, TOTP après OIDC et SSO d'organisation autrement que par des mocks.
-- Script de seed versionné et unique : un projet de démo avec événements, sessions, erreurs, flags, expériences et replays, plus des comptes de test connus (aujourd'hui chaque agent recrée les siens ; voir `apps/server/scripts/seed-volume.mjs` pour le volume de référence).
+- Script de seed : `seed-demo.mjs` couvre les événements ; reste flags, expériences, cohortes, tableaux de bord, replays et comptes de test connus.
 - Accessibilité automatisée (axe) dans les tests Playwright : le dashboard vise le WCAG sans contrôle continu.
 - CI et revue : autoriser le connecteur GitHub, configurer le remote et la CI (build, tests, e2e, taille du SDK, licences) ; renseigner la clé de projet SonarQube (`.sonarlint/connectedMode.json` ou `sonar-project.properties`) pour l'analyse de qualité et de sécurité.
 - Agents : règle de permission pour `git worktree remove` / `git branch -d` (refusé par le classifieur pendant le nettoyage) ; fusions de branches de worktrees à automatiser ; les worktrees d'agents peuvent disparaître lors d'une coupure d'usage (les agents ont dû recréer leurs branches) et `pnpm --filter` refuse de tourner dans un worktree dont `node_modules` est un lien symbolique.
