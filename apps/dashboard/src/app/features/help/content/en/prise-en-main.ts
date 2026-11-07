@@ -5,59 +5,56 @@ const fence = '```';
 const guide: Guide = {
   slug: 'prise-en-main',
   category: 'start',
-  title: 'Get started in 10 minutes',
-  summary: 'Create a project, install the SDK, watch the first event arrive, then open a replay.',
+  title: 'Get started in 5 minutes',
+  summary: 'Create a project with your site address, install the SDK (or let an AI agent do it) and watch the first event arrive.',
   sections: [
     {
       id: 'create-a-project',
-      title: 'Create a project',
-      body: `A project holds the data of one website or app. You must be an owner or admin of the organization to create one.
+      title: '1. Create the project',
+      body: `A project groups the data of one site or app. You need to be an owner or admin of the organization to create one.
 
-- Open [Projects](/projects) and click **New project**.
-- Enter the **Name**.
-- In **Allowed origins**, enter your site address, for example \`https://example.com\`. Separate several origins with commas. During development, leave the field empty: every origin is accepted.
-- Click **Create project**.
+On first sign-in, [Projects](/projects) shows the **Welcome to SheepTrack** form straight away. Later, use **New project**.
 
-The dashboard then opens [Settings > Installation](/settings/install) for this project.`,
-    },
-    {
-      id: 'copy-the-key',
-      title: 'Copy the public key',
-      body: `The **public key** starts with \`pk_\`. It can only send data, so it is safe to put in your site code.
+- **Name**: anything, for example the site name.
+- **Site address (production)**: paste the address as shown in the browser (\`www.example.com\`, \`https://example.com/pricing\`…). SheepTrack keeps its origin, here \`https://www.example.com\`.
+- **Development address** (optional): for example \`localhost:5173\`, to test locally.
 
-You can find it in the **Public key** column of [Projects](/projects). It is also already written in the snippet on [Settings > Installation](/settings/install).
-
-Do not mix it up with private keys (\`sk_\`), which read data and never go in a browser.`,
+These addresses become the **allowed origins**: the server refuses events from any other site. Click **Create and install**: the project's install page opens.`,
     },
     {
       id: 'install-the-sdk',
-      title: 'Install the SDK',
-      body: `On [Settings > Installation](/settings/install), pick your **Stack** (HTML, npm, Astro, Angular, React or Android), then click **Copy snippet**.
+      title: '2. Install the SDK',
+      body: `[Settings > Installation](/settings/install) shows three numbered steps. A finished step turns green.
 
-For an HTML site, paste the snippet in the \`<head>\` of your pages:
+**Step 1, Allow your site**: check the address list. Your site is missing, or \`www.\` is? Add it right there.
+
+**Step 2, Install the SDK**: pick your **Stack** (HTML, npm, Astro, Angular, React or Android), then click **Copy snippet**. For an HTML site, paste it in the \`<head>\` of your pages:
 
 ${fence}html
 <script src="https://YOUR-HOST/sdk/sheeptrack.js" data-key="pk_xxx" data-host="https://YOUR-HOST" defer></script>
 ${fence}
 
-The snippet shown in the dashboard already contains your key and your instance address. Deploy the page. The install guides cover each stack in detail.`,
+The snippet already holds the public key (\`pk_…\`) and your instance address. That key can only send data, so it may sit in the site code. Private keys (\`sk_…\`) never go in a browser.
+
+Using a coding agent (Claude Code, Cursor…)? Click **Copy the prompt for your agent** and paste it: it detects your stack, installs the SDK and checks the installation. See [Install with an AI agent](/help/installer-avec-un-agent).`,
     },
     {
       id: 'see-the-first-event',
-      title: 'See the first event',
-      body: `Load a page of your site. On [Settings > Installation](/settings/install), the **Installation check** block changes from "Waiting for the first event…" to **First events received**.
+      title: '3. See the first event',
+      body: `Deploy, then load a page of your site. In step 3, **Installation check** goes from "Waiting for the first event…" to **First events received**, without reloading. The SDK sends events in batches, every 5 seconds or from 20 events.
 
-Then open [Live events](/events/live): a \`$pageview\` event shows up within seconds. The SDK sends events in batches, every 5 seconds or from 20 events.
+The **What next?** suggestions then appear: overview, key action, funnel, team, consent.
 
-If nothing arrives:
+If nothing arrives, open **Nothing arriving?**:
 
-- Check that your site origin is listed in **Allowed origins** ([Settings > Project](/settings/project)). Otherwise the server answers 403.
-- Check that the snippet key belongs to the project selected in the header.
-- Open the browser console and network tab: calls to \`/i/v1/events\` must answer 202.`,
+- the exact page address must be listed in step 1 (\`www.example.com\` and \`example.com\` are two addresses);
+- in the browser Network tab, \`/i/v1/events\` must answer 202 (401: key, 403: origin);
+- an ad blocker can block sending;
+- the \`curl\` command shown runs a full diagnosis, with the fix for each point.`,
     },
     {
       id: 'open-a-replay',
-      title: 'Open a replay',
+      title: '4. Open a replay',
       body: `A replay is only recorded with the **Session replay** consent. A new project has no banner yet: the SDK then only measures in memory and records no replay.
 
 - Open [Consent](/consent) and click **Publish**.
@@ -69,7 +66,7 @@ By default the banner is shown to browsers in a European time zone (the **Displa
 If the session has no replay, the player shows "No replay for this session": sampling, consent or quota may be the cause.`,
     },
   ],
-  related: ['concepts', 'installer-sdk-web', 'installer-android'],
+  related: ['concepts', 'installer-avec-un-agent', 'installer-sdk-web', 'installer-android'],
 };
 
 export default guide;

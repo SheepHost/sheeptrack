@@ -28,11 +28,14 @@ const guide: Guide = {
 
 **Owner**: everything an admin does, plus
 - grant or remove the owner role, invite an owner;
-- configure the organization's SSO, export the organization, request its deletion, grant support access.
+- configure the organization's SSO, export the organization, request its deletion, grant support access;
+- subscribe to a plan and manage billing (when the instance offers it).
 
 An organization always keeps at least one owner: the last one can be neither demoted nor removed.
 
-A private API key acts as a **member** at most (if it has the "write" scope) or as a viewer. It never reaches admin-only actions.`,
+A private API key acts as a **member** at most (if it has the "write" scope) or as a viewer. It never reaches admin-only actions.
+
+The dashboard only shows the buttons your role allows on the selected project: a viewer does not see "New dashboard", "Share" or "Delete". The server enforces the same rules whatever tool is used.`,
     },
     {
       id: 'projet',

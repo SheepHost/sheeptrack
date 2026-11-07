@@ -132,3 +132,33 @@ test('narrow pages never get clipped: no element of the view extends past a 375 
     .map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`).slice(0, 5));
   expect(clipped).toEqual([]);
 });
+
+test('first run: welcome form turns typed addresses into origins and lands on the install steps', async ({ page }) => {
+  let projects: unknown[] = [];
+  let created: { allowedOrigins?: string[] } | undefined;
+  await page.route('**/api/v1/**', async (route) => {
+    const req = route.request(), path = new URL(req.url()).pathname;
+    let body: unknown = {};
+    if (path === '/api/v1/me') body = me;
+    else if (path === '/api/v1/organizations') body = me.organizations;
+    else if (path === '/api/v1/projects' && req.method() === 'POST') {
+      created = req.postDataJSON();
+      projects = [{ ...project, id: 'project-new', name: 'Shop', allowedOrigins: created!.allowedOrigins }];
+      return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(projects[0]) });
+    } else if (path === '/api/v1/projects') body = projects;
+    else if (path.endsWith('/snippet')) body = { publicKey: 'pk_test', host: 'http://127.0.0.1:4300' };
+    else if (path.endsWith('/events')) body = [];
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/projects');
+  const welcome = page.locator('.welcome');
+  await expect(welcome.getByRole('heading', { level: 1 })).toBeVisible();
+  await welcome.getByRole('textbox', { name: /^(Nom|Name)/ }).fill('Shop');
+  await welcome.getByRole('textbox', { name: /production/ }).fill('Shop.Example.com/pricing?x=1');
+  await welcome.getByRole('textbox', { name: /(développement|Development)/ }).fill('localhost:5173');
+  await welcome.locator('button[type=submit]').click();
+  await expect(page).toHaveURL(/\/settings\/install\?.*project=project-new/);
+  expect(created?.allowedOrigins).toEqual(['https://shop.example.com', 'http://localhost:5173']);
+  await expect(page.locator('.chips code')).toHaveText(['https://shop.example.com', 'http://localhost:5173']);
+});

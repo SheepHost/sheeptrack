@@ -38,7 +38,7 @@ It is not secret. What protects the project is the **allowed origins** list.`,
 
 The server compares the \`Origin\` header of each browser request. An origin that is not in the list gets a 403 error.
 
-- **Empty list** (origins and app identifiers): the project is in development mode and accepts everything. Fill in the origins before going to production.
+- **Empty list**: every browser is refused (browsers always send an \`Origin\`). Only requests without \`Origin\` get through (server script, \`curl\`). To test locally, add \`http://localhost:5173\` (or your port).
 - **Mobile apps**: they send no \`Origin\`. List their identifiers (package name or bundle id), one per line, in **Mobile app identifiers**; the SDK sends them in the \`X-App-Id\` header.
 
 The origin check stops browsers on other sites. A server-side script can write any \`Origin\`, so do not treat it as a secret.`,

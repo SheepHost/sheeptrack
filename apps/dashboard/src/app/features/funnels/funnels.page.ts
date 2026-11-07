@@ -57,7 +57,7 @@ import { HelpLink } from '../help/help-link';
       </section>
 
       @if (!query()) {
-        <st-empty-state [title]="t('funnels.needSteps')" [description]="t('funnels.needStepsText')" />
+        <st-empty-state [title]="t('funnels.needSteps')" [description]="t('funnels.needStepsText')" [help]="'entonnoirs'" />
       } @else {
         <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!res()" [empty]="!!g() && g()!.steps[0].count === 0" [emptyTitle]="t('funnels.noData')" [emptyText]="t('funnels.noDataText')" (retry)="a.reload()">
           @if (g(); as grp) {

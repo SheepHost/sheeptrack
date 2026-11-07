@@ -66,7 +66,7 @@ import { HelpLink } from '../help/help-link';
 
       <section class="card">
         <header class="card-head"><h2>{{ t('heatmaps.pages') }}</h2></header>
-        <st-analysis-state [loading]="pages.loading()" [error]="pages.error()" [hasData]="!!pages.data()" [empty]="pages.data()?.length === 0" [emptyTitle]="t('heatmaps.noPages')" [emptyText]="t('heatmaps.noPagesText')" (retry)="pages.reload()">
+        <st-analysis-state [loading]="pages.loading()" [error]="pages.error()" [hasData]="!!pages.data()" [empty]="pages.data()?.length === 0" [emptyTitle]="t('heatmaps.noPages')" [emptyHelp]="'heatmaps'" [emptyText]="t('heatmaps.noPagesText')" (retry)="pages.reload()">
           <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="filters.params()">{{ t('overview.install') }}</a>
           <st-table [columns]="pageCols()" [rows]="pageRows()" [caption]="t('heatmaps.pages')" [clickable]="true" (rowClick)="pick($event.urlPattern)" csvName="heatmap-pages" />
         </st-analysis-state>

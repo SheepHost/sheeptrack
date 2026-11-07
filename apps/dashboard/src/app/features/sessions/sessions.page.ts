@@ -51,7 +51,7 @@ const TEXT_FIELDS: TextKey[] = ['url', 'event', 'distinctId', 'errorText', 'coun
         <st-load-error (retry)="list.reload()" />
       } @else {
         <st-table [columns]="columns()" [rows]="rows()" [loading]="!list.hasValue()" [clickable]="true" [caption]="t('nav.sessions')"
-          [emptyTitle]="count() ? t('sessions.noMatch') : t('sessions.empty')" (rowClick)="open($event)">
+          [emptyTitle]="count() ? t('sessions.noMatch') : t('sessions.empty')" [emptyHelp]="'replays'" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
               @case ('user') { <code class="user" [title]="row.distinctId">{{ row.distinctId }}</code> }

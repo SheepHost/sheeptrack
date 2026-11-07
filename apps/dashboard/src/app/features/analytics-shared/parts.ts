@@ -1,7 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, model, output, signal } from '@angular/core';
 import { AnalyticsApi, PROP_OPS, PropFilter, PropOp } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
+import { Router } from '@angular/router';
 import { Workspace } from '../../core/workspace';
+import type { GuideSlug } from '../help/guide.model';
+import { guideForUrl } from '../help/help.links';
 import { Button, EmptyState, IconButton, Select, skeletonGate } from '../../ui';
 
 /** Shared control styles (component styles are scoped, so features spread this string into their own `styles`). */
@@ -33,7 +36,7 @@ export const FORM_CSS = `
     } @else if (!hasData()) {
       @if (sk()) { <div class="sk" aria-hidden="true"><span></span><span></span><span></span></div> }
     } @else if (empty()) {
-      <st-empty-state [title]="emptyTitle() || t('ana.empty')" [description]="emptyText() || t('ana.emptyText')"><ng-content select="[empty-action]" /></st-empty-state>
+      <st-empty-state [title]="emptyTitle() || t('ana.empty')" [description]="emptyText() || t('ana.emptyText')" [help]="help()"><ng-content select="[empty-action]" /></st-empty-state>
     } @else {
       <div class="body" [class.stale]="loading()"><ng-content /></div>
     }
@@ -56,6 +59,10 @@ export class AnalysisState {
   readonly empty = input(false);
   readonly emptyTitle = input('');
   readonly emptyText = input('');
+  readonly emptyHelp = input<GuideSlug | ''>('');
+  /** Explicit guide, else the guide of the current view. */
+  protected readonly help = computed(() => this.emptyHelp() || (guideForUrl(this.router.url) ?? ''));
+  private readonly router = inject(Router);
   readonly retry = output<void>();
   protected readonly t = inject(I18n).t;
   protected readonly sk = skeletonGate(() => this.loading() && !this.hasData());

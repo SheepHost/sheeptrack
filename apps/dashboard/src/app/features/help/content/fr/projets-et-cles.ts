@@ -38,7 +38,7 @@ Elle n'est pas secrète. Ce qui protège le projet, ce sont les **origines autor
 
 Le serveur compare l'en-tête \`Origin\` de chaque requête du navigateur. Une origine absente de la liste reçoit une erreur 403.
 
-- **Liste vide** (origines et identifiants d'application) : le projet est en mode développement et accepte tout. Renseignez les origines avant la mise en production.
+- **Liste vide** : tout navigateur est refusé (il envoie toujours un \`Origin\`). Seules les requêtes sans \`Origin\` passent (script serveur, \`curl\`). Pour tester en local, ajoutez \`http://localhost:5173\` (ou votre port).
 - **Applications mobiles** : elles n'envoient pas d'\`Origin\`. Listez leurs identifiants (nom de package ou bundle id), un par ligne, dans **Identifiants d'application mobile** ; le SDK les envoie dans l'en-tête \`X-App-Id\`.
 
 La vérification d'origine arrête les navigateurs d'autres sites. Un script côté serveur peut écrire n'importe quel \`Origin\`, donc ne la considérez pas comme un secret.`,

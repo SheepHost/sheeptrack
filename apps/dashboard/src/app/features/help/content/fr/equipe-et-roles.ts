@@ -28,11 +28,14 @@ const guide: Guide = {
 
 **Propriétaire** : tout ce que fait l'administrateur, plus
 - accorder ou retirer le rôle propriétaire, inviter un propriétaire ;
-- configurer le SSO de l'organisation, exporter l'organisation, demander sa suppression, accorder un accès support.
+- configurer le SSO de l'organisation, exporter l'organisation, demander sa suppression, accorder un accès support ;
+- souscrire un abonnement et gérer la facturation (si l'instance la propose).
 
 Une organisation garde toujours au moins un propriétaire : le dernier ne peut ni être rétrogradé ni retiré.
 
-Une clé API privée agit au plus comme un **membre** (si elle a le périmètre « write ») ou comme un lecteur. Elle n'atteint jamais les actions réservées aux administrateurs.`,
+Une clé API privée agit au plus comme un **membre** (si elle a le périmètre « write ») ou comme un lecteur. Elle n'atteint jamais les actions réservées aux administrateurs.
+
+Le dashboard n'affiche que les boutons permis par votre rôle sur le projet sélectionné : un lecteur ne voit pas « Nouveau tableau de bord », « Partager » ou « Supprimer ». Le serveur applique les mêmes règles, quel que soit l'outil utilisé.`,
     },
     {
       id: 'projet',

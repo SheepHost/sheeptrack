@@ -26,7 +26,7 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : s === 's
       @if (failed()) {
         <st-empty-state [title]="t('exp.loadError')"><button st-button type="button" (click)="load()">{{ t('exp.retry') }}</button></st-empty-state>
       } @else if (!loading() && !rows().length) {
-        <st-empty-state [title]="t('exp.empty')" [description]="t('exp.emptyHint')">@if (ws.canWrite()) { <button st-button variant="primary" type="button" (click)="openNew()">{{ t('exp.new') }}</button> }</st-empty-state>
+        <st-empty-state [title]="t('exp.empty')" [description]="t('exp.emptyHint')" [help]="'experiences'">@if (ws.canWrite()) { <button st-button variant="primary" type="button" (click)="openNew()">{{ t('exp.new') }}</button> }</st-empty-state>
       } @else {
         <st-table [columns]="columns()" [rows]="rows()" [loading]="loading()" [caption]="t('exp.title')" [clickable]="true" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">

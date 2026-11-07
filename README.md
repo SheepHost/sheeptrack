@@ -28,6 +28,17 @@ pnpm -r build
 pnpm --filter @sheeptrack/server start      # http://localhost:3000
 ```
 
+Données de démo (facultatif) : ajoutez `http://localhost:3000` aux origines autorisées d'un projet, puis
+`node apps/server/scripts/seed-demo.mjs --key pk_xxx` (sessions, entonnoir, erreurs, visiteurs récurrents sur 14 jours).
+
+## Premiers pas dans l'application
+
+1. **Créer un compte** sur `/login`. À la première connexion, l'écran **Bienvenue** demande le nom du projet et l'adresse du site : elle devient l'origine autorisée (seul ce site peut envoyer des événements).
+2. **Installer** : Paramètres > Installation guide en trois étapes (autoriser le site, copier le snippet de votre stack ou le prompt pour un agent IA, vérifier). L'étape 3 se coche dès le premier événement reçu.
+3. **Explorer** : les suggestions « Et maintenant ? » mènent à l'aperçu, aux événements métier, aux entonnoirs, à l'équipe et au consentement. Chaque vue a son lien « ? » et ses états vides renvoient au guide correspondant (`/help`, 27 guides fr/en).
+
+Pour un agent de code : `GET /llms.txt` (guide d'intégration) et `GET /i/v1/doctor?key=pk_…&origin=…` (diagnostic avec la correction de chaque problème).
+
 ## Tests
 
 - `pnpm -r test` : tests unitaires de chaque package.
@@ -38,6 +49,8 @@ pnpm --filter @sheeptrack/server start      # http://localhost:3000
 ## Documentation
 
 - [Installation sur Dokploy](docs/install.md) : mise en production en moins de 15 minutes.
+- [Exploitation](docs/ops.md) : tâches planifiées, sauvegardes, métriques, facturation Stripe (mode SaaS).
+- Guides utilisateur : dans l'application, `/help` (sources dans `apps/dashboard/src/app/features/help/content/`).
 - [Cahier des charges](docs/cdc.txt) et [architecture](docs/ARCHITECTURE.md).
 - Modèles RGPD (à faire valider juridiquement) : [docs/privacy/](docs/privacy/).
 - [Identité visuelle](docs/brand/BRAND.md) : logo, grille, couleurs et usages.

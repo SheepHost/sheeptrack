@@ -24,7 +24,7 @@ import { HelpLink } from '../help/help-link';
       @if (data.error()) {
         <st-load-error (retry)="data.reload()" />
       } @else if (empty()) {
-        <st-empty-state [title]="t('overview.empty')" [description]="t('overview.emptyHint')">
+        <st-empty-state [title]="t('overview.empty')" [description]="t('overview.emptyHint')" [help]="'installer-sdk-web'">
           <a st-button variant="primary" routerLink="/settings/install" [queryParams]="filters.params()">{{ t('overview.install') }}</a>
         </st-empty-state>
       } @else {

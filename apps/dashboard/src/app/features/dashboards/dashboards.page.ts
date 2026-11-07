@@ -24,7 +24,7 @@ import { HelpLink } from '../help/help-link';
           @if (ws.canWrite() && a.data()?.length !== 0) { <button st-button variant="primary" type="button" (click)="openNew()">{{ t('dashboards.newDashboard') }}</button> }
         </div>
       </div>
-      <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!a.data()" [empty]="a.data()?.length === 0" [emptyTitle]="t('dashboards.none')" [emptyText]="t('dashboards.noneText')" (retry)="a.reload()">
+      <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!a.data()" [empty]="a.data()?.length === 0" [emptyTitle]="t('dashboards.none')" [emptyHelp]="'tableaux-de-bord'" [emptyText]="t('dashboards.noneText')" (retry)="a.reload()">
         @if (ws.canWrite()) { <button empty-action st-button variant="primary" type="button" (click)="openNew()">{{ t('dashboards.newDashboard') }}</button> }
         <ul class="cards">
           @for (d of a.data(); track d.id) {

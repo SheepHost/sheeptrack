@@ -33,7 +33,7 @@ interface Row { id: string; e: EventRow; fresh: boolean }
       </div>
 
       @if (!visible().length) {
-        <st-empty-state [title]="t('events.liveEmpty')" [description]="t('events.liveEmptyHint')" />
+        <st-empty-state [title]="t('events.liveEmpty')" [description]="t('events.liveEmptyHint')" [help]="'installer-sdk-web'" />
       } @else {
         <ul class="feed card" [attr.aria-label]="t('events.live')">
           @for (r of visible(); track r.e.id) {

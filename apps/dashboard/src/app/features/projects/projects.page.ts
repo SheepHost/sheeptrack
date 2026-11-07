@@ -10,32 +10,58 @@ import { Input } from '../../ui/input';
 import { Sheet } from '../../ui/sheet';
 import { Column, Table } from '../../ui/table';
 import { Toasts } from '../../ui/toast';
-import { Router } from '@angular/router';
+import { NgTemplateOutlet } from '@angular/common';
+import { Router, RouterLink } from '@angular/router';
+import { siteOrigin } from '../settings/settings.logic';
 import { HelpLink } from '../help/help-link';
 
 @Component({
   selector: 'st-projects-page',
-  imports: [HelpLink, Table, Button, Sheet, Input],
+  imports: [HelpLink, Table, Button, Sheet, Input, NgTemplateOutlet, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    <ng-template #form>
+      <form class="stack" (submit)="create($event)" novalidate>
+        <st-input [label]="t('projects.name')" [required]="true" [(value)]="name" [error]="error()" [placeholder]="t('projects.namePlaceholder')" />
+        <st-input [label]="t('projects.site')" inputmode="url" autocomplete="url" placeholder="www.example.com" [(value)]="site" [error]="siteError()" />
+        <st-input [label]="t('projects.devSite')" inputmode="url" placeholder="localhost:5173" [(value)]="devSite" [error]="devError()" />
+        <p class="muted small">{{ t('projects.siteHint') }}</p>
+        <div class="row"><button st-button variant="primary" type="submit" [loading]="busy()">{{ t('projects.createAndInstall') }}</button></div>
+      </form>
+    </ng-template>
+
     <div class="page">
-      <div class="page-head">
-        <h1>{{ t('nav.projects') }}</h1><st-help-link view="projects" />
-        <button st-button variant="primary" type="button" [disabled]="!ws.org()" (click)="creating.set(true)">{{ t('projects.new') }}</button>
-      </div>
-      <st-table [columns]="columns()" [rows]="rows()" [loading]="ws.loading()" [clickable]="true" [caption]="t('nav.projects')" [emptyTitle]="t('projects.empty')" (rowClick)="open($event)">
-        <button empty-action st-button variant="primary" type="button" [disabled]="!ws.org()" (click)="creating.set(true)">{{ t('projects.new') }}</button>
-      </st-table>
+      @if (!ws.loading() && !rows().length) {
+        <section class="card stack welcome" aria-labelledby="welcome-title">
+          <h1 id="welcome-title">{{ t('welcome.title') }}</h1>
+          <p class="muted">{{ t('welcome.lede') }}</p>
+          <ol class="steps" [attr.aria-label]="t('welcome.steps')">
+            <li class="now"><span class="n" aria-hidden="true">1</span>{{ t('welcome.step1') }}</li>
+            <li><span class="n" aria-hidden="true">2</span>{{ t('welcome.step2') }}</li>
+            <li><span class="n" aria-hidden="true">3</span>{{ t('welcome.step3') }}</li>
+          </ol>
+          @if (canCreate()) { <ng-container [ngTemplateOutlet]="form" /> }
+          @else { <p class="muted" role="status">{{ t('welcome.askAdmin') }}</p> }
+          <p class="small muted">{{ t('welcome.help') }} <a routerLink="/help/prise-en-main">{{ t('welcome.guide') }}</a></p>
+        </section>
+      } @else {
+        <div class="page-head">
+          <h1>{{ t('nav.projects') }}</h1><st-help-link view="projects" />
+          @if (canCreate()) { <button st-button variant="primary" type="button" (click)="creating.set(true)">{{ t('projects.new') }}</button> }
+        </div>
+        <st-table [columns]="columns()" [rows]="rows()" [loading]="ws.loading()" [clickable]="true" [caption]="t('nav.projects')" [emptyTitle]="t('projects.empty')" (rowClick)="open($event)" />
+      }
     </div>
 
-    <st-sheet [(open)]="creating" [title]="t('projects.new')">
-      <form class="stack" (submit)="create($event)" novalidate>
-        <st-input [label]="t('projects.name')" [required]="true" [(value)]="name" [error]="error()" />
-        <st-input [label]="t('projects.origins')" type="url" placeholder="https://example.com" [(value)]="origins" />
-        <p class="muted small">{{ t('projects.originsHint') }}</p>
-        <div class="row"><button st-button variant="primary" type="submit" [loading]="busy()">{{ t('projects.create') }}</button></div>
-      </form>
-    </st-sheet>
+    <st-sheet [(open)]="creating" [title]="t('projects.new')"><ng-container [ngTemplateOutlet]="form" /></st-sheet>
+  `,
+  styles: `
+    .welcome { max-width: 40rem; justify-self: center; width: 100%; padding: var(--sp-6); gap: var(--sp-4); }
+    .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); color: var(--text-2); font-size: var(--fs-13); }
+    .steps li { display: flex; align-items: center; gap: var(--sp-2); }
+    .n { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; border: 1px solid var(--border-strong); font-variant-numeric: tabular-nums; }
+    .now { color: var(--text); font-weight: 560; } .now .n { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+    @media (max-width: 480px) { .welcome { padding: var(--sp-4); } }
   `,
 })
 export class ProjectsPage {
@@ -48,7 +74,13 @@ export class ProjectsPage {
   protected readonly t = this.i18n.t;
   protected readonly creating = signal(false);
   protected readonly name = signal('');
-  protected readonly origins = signal('');
+  protected readonly site = signal('');
+  protected readonly devSite = signal('');
+  // Errors only once something is typed: both fields are optional, the origins can be added later in Settings.
+  protected readonly siteError = computed(() => (this.site().trim() && !siteOrigin(this.site()) ? this.t('projects.siteInvalid') : ''));
+  protected readonly devError = computed(() => (this.devSite().trim() && !siteOrigin(this.devSite()) ? this.t('projects.siteInvalid') : ''));
+  /** Creating a project needs admin (server: MinRole admin). */
+  protected readonly canCreate = computed(() => !!this.ws.org() && ['owner', 'admin'].includes(this.ws.org()?.role ?? ''));
   protected readonly error = signal('');
   protected readonly busy = signal(false);
   protected readonly rows = computed(() => this.ws.projects().filter((p) => p.organizationId === this.filters.value().org));
@@ -69,11 +101,13 @@ export class ProjectsPage {
     const org = this.ws.org();
     if (!org || this.busy()) return;
     if (!this.name().trim()) { this.error.set(this.t('auth.required')); return; }
+    if (this.siteError() || this.devError()) return;
+    const allowedOrigins = [...new Set([siteOrigin(this.site()), siteOrigin(this.devSite())].filter((o): o is string => !!o))];
     this.error.set(''); this.busy.set(true);
     try {
-      const p = await firstValueFrom(this.api.create({ name: this.name().trim(), allowedOrigins: this.origins().split(',').map((s) => s.trim()).filter(Boolean) }));
+      const p = await firstValueFrom(this.api.create({ name: this.name().trim(), allowedOrigins }));
       await this.ws.refresh();
-      this.creating.set(false); this.name.set(''); this.origins.set('');
+      this.creating.set(false); this.name.set(''); this.site.set(''); this.devSite.set('');
       this.toasts.show(this.t('projects.created.toast'), 'success');
       await this.open(p); // UC1: straight to the snippet
     } catch { this.error.set(this.t('projects.failed')); } finally { this.busy.set(false); }

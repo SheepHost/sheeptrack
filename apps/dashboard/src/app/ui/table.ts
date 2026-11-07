@@ -2,6 +2,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, TemplateRef, computed, contentChild, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { Download } from 'lucide-angular';
 import { I18n } from '../core/i18n';
+import type { GuideSlug } from '../features/help/guide.model';
 import { Button } from './button';
 import { EmptyState } from './empty-state';
 import { Icon } from './icon';
@@ -53,7 +54,7 @@ export function toCsv(cols: Column[], rows: any[]): string {
           </table>
         </div>
       } @else {
-        <st-empty-state [title]="emptyTitle() || t('table.empty')" [description]="emptyText()"><ng-content select="[empty-action]" /></st-empty-state>
+        <st-empty-state [title]="emptyTitle() || t('table.empty')" [description]="emptyText()" [help]="emptyHelp()"><ng-content select="[empty-action]" /></st-empty-state>
       }
     </st-skeleton>
   `,
@@ -94,6 +95,7 @@ export class Table<T = any> {
   readonly clickable = input(false);
   readonly emptyTitle = input('');
   readonly emptyText = input('');
+  readonly emptyHelp = input<GuideSlug | ''>('');
   readonly csvName = input('');
   readonly rowClick = output<T>();
   protected readonly cell = contentChild<TemplateRef<unknown>>('stCell');

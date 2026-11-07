@@ -47,9 +47,21 @@ Example: the chart shows a peak on the 12th at 14,000 events. Open [Events](/eve
 
 A limit missing from the plan means **no limit**. With no plan, only the ingestion rate is limited, at 1000 requests per second.
 
-Plans are created and assigned by the **instance operator**, meaning the addresses listed in \`OPERATOR_EMAILS\`. Organization owners do not change their own limits: "Changes are made by the instance operator." A plan change takes effect in about 30 seconds, with no restart.
+Without online billing, plans are created and assigned by the **instance operator**, meaning the addresses listed in \`OPERATOR_EMAILS\`. Organization owners do not change their own limits: "Changes are made by the instance operator." A plan change takes effect in about 30 seconds, with no restart.
 
 A plan can also switch features on or off. For example, without the SSO feature, organization SSO is refused (see the guide "Organization SSO").`,
+    },
+    {
+      id: 'subscription',
+      title: 'Change plan (subscription)',
+      body: `When the instance offers online billing, the **Plan** tab of [Organization](/organization) shows a **Subscription** card under the limits.
+
+- **Choose a plan**: each offer shows its monthly price and limits. **Choose this plan** opens Stripe's secure payment page; back in the dashboard, the plan applies within seconds.
+- **Manage subscription and invoices**: payment method, invoices, plan change or cancellation, in the Stripe portal.
+- **Status**: Active, Trial, Payment overdue (the plan stays active while Stripe retries), Cancelled.
+- When a subscription ends, the organization returns to the instance's free plan.
+
+Only the organization **owner** subscribes or manages the subscription; other members see the status. On a self-hosted instance without billing, the card does not show and plans are assigned by the operator.`,
     },
     {
       id: 'limites',

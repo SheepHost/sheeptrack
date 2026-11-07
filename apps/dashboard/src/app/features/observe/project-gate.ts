@@ -14,7 +14,7 @@ import { Button, EmptyState } from '../../ui';
     @if (ws.project() || ws.loading() || !ws.orgs().length) {
       <ng-content />
     } @else {
-      <div class="page"><st-empty-state [title]="t('observe.noProject')" [description]="t('observe.noProjectHint')">
+      <div class="page"><st-empty-state [title]="t('observe.noProject')" [description]="t('observe.noProjectHint')" [help]="'prise-en-main'">
         <a st-button variant="primary" routerLink="/projects" [queryParams]="filters.params()">{{ t('nav.projects') }}</a>
       </st-empty-state></div>
     }

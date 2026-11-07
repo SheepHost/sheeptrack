@@ -46,7 +46,7 @@ const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'p
                   <st-load-error (retry)="resume()" />
                 }
               } @else {
-                <st-empty-state [title]="t('sessions.noReplay')" [description]="t('sessions.noReplayHint')" />
+                <st-empty-state [title]="t('sessions.noReplay')" [description]="t('sessions.noReplayHint')" [help]="'replays'" />
               }
             </div>
             <aside class="side" [attr.aria-label]="t('sessions.timeline')">

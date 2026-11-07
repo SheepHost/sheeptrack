@@ -23,7 +23,7 @@ import { SettingsNoProject } from './no-project';
           @if (canEdit()) { <button st-button variant="primary" type="button" (click)="openCreate()">{{ t('keys.new') }}</button> }
         </header>
         @if (error()) { <p class="err" role="alert">{{ error() }} <button st-button size="sm" type="button" (click)="load()">{{ t('offline.retry') }}</button></p> }
-        <st-table [columns]="columns()" [rows]="keys()" [loading]="loading()" [caption]="t('settings.keys')" [emptyTitle]="t('keys.empty')" [emptyText]="t('keys.emptyText')">
+        <st-table [columns]="columns()" [rows]="keys()" [loading]="loading()" [caption]="t('settings.keys')" [emptyTitle]="t('keys.empty')" [emptyHelp]="'projets-et-cles'" [emptyText]="t('keys.emptyText')">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
               @case ('scopes') { <span class="row tight">@for (s of row.scopes; track s) { <st-badge>{{ s }}</st-badge> }</span> }

@@ -54,7 +54,7 @@ import { HelpLink } from '../help/help-link';
 
       @if (error()) { <st-load-error (retry)="load(true)" /> }
       <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.events')" [csvName]="'events'"
-        [emptyTitle]="hasFilters() ? t('events.noMatch') : t('events.empty')" [emptyText]="hasFilters() ? '' : t('events.emptyText')" (rowClick)="selected.set($event.raw)">
+        [emptyTitle]="hasFilters() ? t('events.noMatch') : t('events.empty')" [emptyHelp]="'evenements-personnalises'" [emptyText]="hasFilters() ? '' : t('events.emptyText')" (rowClick)="selected.set($event.raw)">
         @if (!hasFilters()) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="global.params()">{{ t('overview.install') }}</a> }
         <ng-template #stCell let-row let-col="col">
           @switch (col.key) {

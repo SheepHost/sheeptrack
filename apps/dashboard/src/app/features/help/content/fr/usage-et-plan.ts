@@ -47,9 +47,21 @@ Exemple : le graphique montre un pic le 12 à 14 000 événements. Ouvrez [Évé
 
 Une limite absente du plan veut dire **sans limite**. Sans plan, seul le débit d'ingestion est limité, à 1000 requêtes par seconde.
 
-Les plans sont créés et attribués par l'**opérateur de l'instance**, c'est-à-dire les adresses listées dans \`OPERATOR_EMAILS\`. Les propriétaires d'organisation ne modifient pas leurs limites : « Les modifications sont faites par l'opérateur de l'instance. » Un changement de plan s'applique en 30 secondes environ, sans redémarrage.
+Sans facturation en ligne, les plans sont créés et attribués par l'**opérateur de l'instance**, c'est-à-dire les adresses listées dans \`OPERATOR_EMAILS\`. Les propriétaires d'organisation ne modifient pas leurs limites : « Les modifications sont faites par l'opérateur de l'instance. » Un changement de plan s'applique en 30 secondes environ, sans redémarrage.
 
 Un plan peut aussi activer ou non des fonctions. Par exemple, sans la fonction SSO, le SSO d'organisation est refusé (voir le guide « SSO par organisation »).`,
+    },
+    {
+      id: 'abonnement',
+      title: 'Changer de plan (abonnement)',
+      body: `Quand l'instance propose la facturation en ligne, l'onglet **Plan** d'[Organisation](/organization) affiche une carte **Abonnement** sous les limites.
+
+- **Choisir un plan** : chaque offre indique son prix mensuel et ses limites. **Choisir ce plan** ouvre la page de paiement sécurisée de Stripe ; au retour, le plan s'applique en quelques secondes.
+- **Gérer l'abonnement et les factures** : moyen de paiement, factures, changement de plan ou résiliation, dans le portail Stripe.
+- **Statut** : Actif, Essai, Paiement en retard (le plan reste actif pendant que Stripe réessaie), Résilié.
+- À la fin d'un abonnement, l'organisation revient au plan gratuit de l'instance.
+
+Seul le **propriétaire** de l'organisation souscrit ou gère l'abonnement ; les autres membres voient le statut. Sur une instance auto-hébergée sans facturation, la carte n'apparaît pas et les plans sont attribués par l'opérateur.`,
     },
     {
       id: 'limites',

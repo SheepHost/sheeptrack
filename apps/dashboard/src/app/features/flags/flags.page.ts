@@ -35,7 +35,7 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
       @if (failed()) {
         <st-empty-state [title]="t('flags.loadError')" [description]="t('flags.loadErrorHint')"><button st-button type="button" (click)="load()">{{ t('flags.retry') }}</button></st-empty-state>
       } @else if (!loading() && !allRows().length) {
-        <st-empty-state [title]="t('flags.empty')" [description]="t('flags.emptyHint')"><button st-button variant="primary" type="button" (click)="create()">{{ t('flags.createFirst') }}</button></st-empty-state>
+        <st-empty-state [title]="t('flags.empty')" [description]="t('flags.emptyHint')" [help]="'feature-flags'"><button st-button variant="primary" type="button" (click)="create()">{{ t('flags.createFirst') }}</button></st-empty-state>
       } @else {
         <st-table [columns]="columns()" [rows]="rows()" [loading]="loading()" [caption]="t('flags.title')" [clickable]="true" [emptyTitle]="t('flags.noMatch')" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">

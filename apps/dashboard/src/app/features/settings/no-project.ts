@@ -9,7 +9,7 @@ import { Button, EmptyState } from '../../ui';
   selector: 'st-settings-no-project',
   imports: [Button, EmptyState, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `<st-empty-state [title]="t('settings.noProject')" [description]="t('settings.noProjectHint')"><a st-button variant="primary" routerLink="/projects" [queryParams]="filters.params()">{{ t('nav.projects') }}</a></st-empty-state>`,
+  template: `<st-empty-state [title]="t('settings.noProject')" [description]="t('settings.noProjectHint')" [help]="'prise-en-main'"><a st-button variant="primary" routerLink="/projects" [queryParams]="filters.params()">{{ t('nav.projects') }}</a></st-empty-state>`,
 })
 export class SettingsNoProject {
   protected readonly t = inject(I18n).t;

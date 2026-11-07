@@ -1,4 +1,5 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { Auth } from './auth';
 import { AuthApi, OrganizationsApi, ProjectsApi } from './api';
@@ -12,6 +13,7 @@ const LAST = 'st.workspace';
 @Injectable({ providedIn: 'root' })
 export class Workspace {
   private readonly filters = inject(GlobalFilters);
+  private readonly router = inject(Router);
   private readonly auth = inject(Auth);
   private readonly orgApi = inject(OrganizationsApi);
   private readonly projectApi = inject(ProjectsApi);
@@ -36,7 +38,8 @@ export class Workspace {
     // Persistent selection: when the URL carries no org/project, restore the last one (or the first available).
     effect(() => {
       const f = this.filters.value(); const orgs = this.orgs(); const projects = this.projects();
-      if (!orgs.length) return;
+      // Never fight an in-flight navigation (e.g. "create project -> open its install page"): re-run once it settles.
+      if (!orgs.length || this.router.currentNavigation()) return;
       const last = JSON.parse(store.get(LAST) ?? '{}') as { org?: string; project?: string };
       const org = orgs.find((o) => o.id === (f.org ?? last.org))?.id ?? orgs[0].id;
       const inOrg = projects.filter((p) => p.organizationId === org);

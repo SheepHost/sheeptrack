@@ -2,9 +2,11 @@ import { DestroyRef, ChangeDetectionStrategy, Component, computed, effect, injec
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
-import { Badge, Button, SegmentedControl, Skeleton, Toasts } from '../../ui';
+import { RouterLink } from '@angular/router';
+import { ProjectsApi } from '../../core/api';
+import { Badge, Button, Input, SegmentedControl, Skeleton, Toasts } from '../../ui';
 import { SettingsApi } from './settings.api';
-import { FRAMEWORKS, Framework, agentPrompt, hasEvents, snippetFor } from './settings.logic';
+import { FRAMEWORKS, Framework, agentPrompt, hasEvents, siteOrigin, snippetFor } from './settings.logic';
 import { HelpLink } from '../help/help-link';
 import { SettingsNoProject } from './no-project';
 
@@ -14,38 +16,75 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
 /** UC1: copy the snippet for your stack, then watch "first events received" flip live (light poll, paused when the tab is hidden). */
 @Component({
   selector: 'st-settings-install-page',
-  imports: [HelpLink, SettingsNoProject, Badge, Button, SegmentedControl, Skeleton],
+  imports: [HelpLink, SettingsNoProject, Badge, Button, Input, RouterLink, SegmentedControl, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       @if (!project()) {
         <st-settings-no-project />
       } @else {
-        <section class="card stack">
-          <div class="row tight"><h2>{{ t('install.title') }}</h2><st-help-link view="settings/install" /></div>
+        <section class="card stack" aria-labelledby="step-origins">
+          <h2 id="step-origins" class="step"><span class="n" [class.done]="origins().length > 0" aria-hidden="true">1</span>{{ t('install.origins.title') }}</h2>
+          @if (origins().length) {
+            <p class="muted small">{{ t('install.origins.ok') }}</p>
+            <ul class="chips" role="list">@for (o of origins(); track o) { <li><code>{{ o }}</code></li> }</ul>
+          } @else {
+            <p class="warn small" role="status">{{ t('install.origins.none') }}</p>
+          }
+          @if (ws.isAdmin()) {
+            <form class="row add" (submit)="addOrigin($event)" novalidate>
+              <st-input class="grow" [label]="t('install.origins.add')" inputmode="url" placeholder="www.example.com" [(value)]="site" [error]="siteError()" />
+              <button st-button type="submit" [loading]="saving()" [disabled]="!site().trim()">{{ t('install.origins.addBtn') }}</button>
+            </form>
+          } @else if (!origins().length) {
+            <p class="muted small">{{ t('install.origins.askAdmin') }}</p>
+          }
+        </section>
+
+        <section class="card stack" aria-labelledby="step-install">
+          <div class="row tight"><h2 id="step-install" class="step"><span class="n" [class.done]="probe() === 'received'" aria-hidden="true">2</span>{{ t('install.title') }}</h2><st-help-link view="settings/install" /></div>
           <p class="muted small">{{ t('install.hint') }}</p>
           <div class="scroll"><st-segmented [label]="t('install.stack')" [options]="options()" [(value)]="fw" /></div>
           <st-skeleton [loading]="!host()" [lines]="4">
             <pre class="code" tabindex="0"><code>{{ code() }}</code></pre>
           </st-skeleton>
           <div class="row"><button st-button variant="primary" type="button" [disabled]="!host()" (click)="copy(code())">{{ t('install.copy') }}</button></div>
-        </section>
-
-        <section class="card stack">
-          <h2>{{ t('install.agent.title') }}</h2>
-          <p class="muted small">{{ t('install.agent.hint') }}</p>
-          <div class="row">
-            <button st-button type="button" [disabled]="!host()" (click)="copy(prompt())">{{ t('install.agent.copy') }}</button>
-            @if (host()) { <a class="small" [href]="host() + '/llms.txt'" target="_blank" rel="noopener">llms.txt</a> }
+          <div class="agent stack">
+            <h3>{{ t('install.agent.title') }}</h3>
+            <p class="muted small">{{ t('install.agent.hint') }}</p>
+            <div class="row">
+              <button st-button type="button" [disabled]="!host()" (click)="copy(prompt())">{{ t('install.agent.copy') }}</button>
+              @if (host()) { <a class="small" [href]="host() + '/llms.txt'" target="_blank" rel="noopener">llms.txt</a> }
+            </div>
           </div>
         </section>
 
-        <section class="card stack" aria-live="polite">
-          <h2>{{ t('install.verify') }}</h2>
+        <section class="card stack" aria-labelledby="step-verify" aria-live="polite">
+          <h2 id="step-verify" class="step"><span class="n" [class.done]="probe() === 'received'" aria-hidden="true">3</span>{{ t('install.verify') }}</h2>
           @switch (probe()) {
-            @case ('received') { <div class="row"><st-badge tone="success">{{ t('install.received') }}</st-badge><span class="muted small">{{ t('install.receivedHint') }}</span></div> }
+            @case ('received') {
+              <div class="row"><st-badge tone="success">{{ t('install.received') }}</st-badge><span class="muted small">{{ t('install.receivedHint') }}</span></div>
+              <h3>{{ t('install.next.title') }}</h3>
+              <ul class="next" role="list">
+                @for (n of next; track n.key) {
+                  <li><a [routerLink]="n.link" queryParamsHandling="merge"><strong>{{ t('install.next.' + n.key) }}</strong><span class="muted small">{{ t('install.next.' + n.key + 'Hint') }}</span></a></li>
+                }
+              </ul>
+            }
             @case ('unavailable') { <p class="muted small">{{ t('install.unavailable') }}</p> }
-            @default { <div class="row"><span class="pulse" aria-hidden="true"></span><span>{{ t('install.waiting') }}</span></div><p class="muted small">{{ t('install.waitingHint') }}</p> }
+            @default {
+              <div class="row"><span class="pulse" aria-hidden="true"></span><span>{{ t('install.waiting') }}</span></div>
+              <p class="muted small">{{ t('install.waitingHint') }}</p>
+              <details class="trouble">
+                <summary>{{ t('install.trouble.title') }}</summary>
+                <ul class="small">
+                  <li>{{ t('install.trouble.origin') }}</li>
+                  <li>{{ t('install.trouble.network') }}</li>
+                  <li>{{ t('install.trouble.blocker') }}</li>
+                  <li>{{ t('install.trouble.doctor') }} <code class="wrap">{{ doctorCmd() }}</code></li>
+                </ul>
+              </details>
+            }
           }
         </section>
       }
@@ -53,13 +92,27 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
   `,
   styles: `
     .card { min-width: 0; grid-template-columns: minmax(0, 1fr); } .scroll { overflow-x: auto; }
+    .step { display: flex; align-items: center; gap: var(--sp-2); }
+    .n { display: inline-grid; place-items: center; flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%; border: 1px solid var(--border-strong); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+    .n.done { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+    .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+    .chips code { padding: 2px var(--sp-2); border-radius: var(--r-control); background: var(--surface-2); }
+    .warn { color: var(--warning); font-weight: 560; }
+    .add { align-items: end; } .add .grow { flex: 1 1 16rem; }
+    .agent { border-top: 1px solid var(--border); padding-top: var(--sp-4); }
+    .next { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
+    .next a { display: grid; gap: var(--sp-1); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); text-decoration: none; color: var(--text); }
+    .next a:hover { background: var(--surface-2); }
+    .trouble summary { cursor: pointer; display: flex; align-items: center; min-height: var(--hit); font-weight: 560; }
+    .trouble ul { margin: 0; padding-left: 1.2em; display: grid; gap: var(--sp-2); } .wrap { overflow-wrap: anywhere; }
     .code { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow-x: auto; white-space: pre; }
     .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--primary-text); animation: st-pulse 1.6s ease-in-out infinite; }
     @keyframes st-pulse { 50% { opacity: .25; transform: scale(.7); } }
   `,
 })
 export class SettingsInstallPage {
-  private readonly ws = inject(Workspace);
+  protected readonly ws = inject(Workspace);
+  private readonly projects = inject(ProjectsApi);
   private readonly api = inject(SettingsApi);
   private readonly toasts = inject(Toasts);
   protected readonly t = inject(I18n).t;
@@ -69,6 +122,16 @@ export class SettingsInstallPage {
   protected readonly probe = signal<Probe>('waiting');
   protected readonly options = computed(() => FRAMEWORKS.map((f) => ({ value: f, label: this.t('install.fw.' + f) })));
   protected readonly code = computed(() => snippetFor(this.fw() as Framework, this.project()?.publicKey ?? '', this.host()));
+  protected readonly origins = computed(() => this.project()?.allowedOrigins ?? []);
+  protected readonly site = signal('');
+  protected readonly saving = signal(false);
+  protected readonly siteError = computed(() => (this.site().trim() && !siteOrigin(this.site()) ? this.t('projects.siteInvalid') : ''));
+  protected readonly doctorCmd = computed(() => `curl "${this.host()}/i/v1/doctor?key=${this.project()?.publicKey ?? ''}&origin=${this.origins()[0] ?? 'https://www.example.com'}"`);
+  /** After the first event: where most people go next, each with its own guide or screen. */
+  protected readonly next = [
+    { key: 'overview', link: '/overview' }, { key: 'events', link: '/help/evenements-personnalises' }, { key: 'funnels', link: '/funnels' },
+    { key: 'team', link: '/organization' }, { key: 'consent', link: '/consent' },
+  ];
   protected readonly prompt = computed(() => agentPrompt(this.project()?.publicKey ?? '', this.host()));
 
   constructor() {
@@ -95,6 +158,20 @@ export class SettingsInstallPage {
         clearTimeout(timer); void tick();
       });
     });
+  }
+
+  /** Step 1 inline: the most common reason nothing arrives is a missing allowed origin. */
+  protected async addOrigin(e: Event): Promise<void> {
+    e.preventDefault();
+    const p = this.project(), o = siteOrigin(this.site());
+    if (!p || !o || this.saving()) return;
+    this.saving.set(true);
+    try {
+      await firstValueFrom(this.projects.update(p.id, { allowedOrigins: [...new Set([...p.allowedOrigins, o])] }));
+      await this.ws.refresh();
+      this.site.set('');
+      this.toasts.show(this.t('install.origins.added', { origin: o }), 'success');
+    } catch { this.toasts.show(this.t('settings.saveFailed'), 'error'); } finally { this.saving.set(false); }
   }
 
   protected async copy(text: string): Promise<void> {

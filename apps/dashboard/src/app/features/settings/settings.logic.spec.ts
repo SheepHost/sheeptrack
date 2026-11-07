@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Project } from '../../core/models';
-import { agentPrompt, diffPatch, fromPercent, hasEvents, parseNumber, parseOrigins, snippetFor, toPercent } from './settings.logic';
+import { agentPrompt, siteOrigin, diffPatch, fromPercent, hasEvents, parseNumber, parseOrigins, snippetFor, toPercent } from './settings.logic';
 
 describe('parseOrigins', () => {
   it('accepts hosts, wildcards and ports, drops trailing slashes and duplicates', () => {
@@ -48,5 +48,18 @@ describe('agentPrompt', () => {
     expect(p).toContain('Public key: pk_1');
     expect(p).toContain('https://t.example/llms.txt');
     expect(p).toContain('https://t.example/i/v1/doctor?key=pk_1&origin=');
+  });
+});
+
+describe('siteOrigin', () => {
+  it('turns what people type into the origin the server checks', () => {
+    expect(siteOrigin('markapage.fr')).toBe('https://markapage.fr');
+    expect(siteOrigin(' https://www.markapage.fr/tarifs?x=1 ')).toBe('https://www.markapage.fr');
+    expect(siteOrigin('localhost:5173')).toBe('http://localhost:5173');
+    expect(siteOrigin('http://127.0.0.1:8080/app')).toBe('http://127.0.0.1:8080');
+    expect(siteOrigin('HTTPS://Shop.Example.com:8443/')).toBe('https://shop.example.com:8443');
+  });
+  it('refuses what cannot be a web origin', () => {
+    for (const v of ['', 'my site', 'intranet', 'ftp://x.fr', 'javascript:alert(1)', 'https://']) expect(siteOrigin(v)).toBeNull();
   });
 });

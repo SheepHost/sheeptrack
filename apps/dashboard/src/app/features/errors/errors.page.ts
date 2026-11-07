@@ -28,7 +28,7 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
       </div>
       @if (error()) { <st-load-error (retry)="load(true)" /> }
       <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.errors')"
-        [emptyTitle]="status() === 'active' && !q() ? t('errors.empty') : t('errors.noMatch')" [emptyText]="status() === 'active' && !q() ? t('errors.emptyText') : ''" (rowClick)="open($event)">
+        [emptyTitle]="status() === 'active' && !q() ? t('errors.empty') : t('errors.noMatch')" [emptyHelp]="'erreurs-et-sourcemaps'" [emptyText]="status() === 'active' && !q() ? t('errors.emptyText') : ''" (rowClick)="open($event)">
         <ng-template #stCell let-row let-col="col">
           @switch (col.key) {
             @case ('title') { <strong class="title" [title]="row.title">{{ row.title }}</strong> }
