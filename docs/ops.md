@@ -15,8 +15,29 @@ Plusieurs réplicas : un seul exécute chaque tâche (verrou session PostgreSQL)
 
 `DATABASE_MIGRATE_URL` (aussi utilisée par la sauvegarde : le rôle applicatif est soumis à la RLS et ne verrait rien), `METRICS_TOKEN`,
 `OPERATOR_EMAILS` (liste séparée par des virgules, e-mail vérifié exigé), `REQUIRE_EMAIL_VERIFICATION` (défaut `true` en mode multi ;
-ne pas passer à `false` en production multi), `SIGNUP_RATE_PER_HOUR` (défaut 5 par IP), `ORG_DELETION_GRACE_DAYS` (défaut 14).
+ne pas passer à `false` en production multi), `SIGNUP_RATE_PER_HOUR` (défaut 5 par IP), `ORG_DELETION_GRACE_DAYS` (défaut 14),
+`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (voir Facturation).
 L'image doit contenir le client `pg_dump` (même version majeure que PostgreSQL).
+
+## Facturation (Stripe, mode multi)
+
+Désactivée tant que `STRIPE_SECRET_KEY` n'est pas défini ; une instance auto-hébergée n'en a pas besoin.
+
+1. **Plan gratuit** : créer un plan sans prix Stripe (par exemple `Free`, `{"events_per_month": 100000, "replay_sessions_per_month": 500, "projects": 2}`)
+   et le désigner par `DEFAULT_PLAN=Free`. Les nouvelles organisations le reçoivent, et celles dont l'abonnement prend fin y reviennent.
+   Les organisations existantes sans plan gardent les limites par défaut : leur attribuer un plan depuis l'API opérateur.
+2. **Plans payants** : dans Stripe, créer un produit et un prix récurrent mensuel par plan, puis renseigner `stripePriceId` (`price_…`)
+   et `monthlyPriceCents` (affichage seulement) sur le plan via `PATCH /api/v1/operator/plans/:id`. Seuls les plans avec un prix Stripe
+   sont proposés en libre-service (`GET /api/v1/billing/plans`, public).
+3. **Webhook** : endpoint `https://<domaine>/api/v1/billing/webhook`, événements `checkout.session.completed` et
+   `customer.subscription.created|updated|deleted`. Copier le secret de signature dans `STRIPE_WEBHOOK_SECRET`.
+4. **Portail client** : activer le Customer Portal dans Stripe (moyen de paiement, factures, résiliation et, si voulu, changement de plan
+   entre les prix ci-dessus). Une organisation abonnée ne repasse pas par Checkout : les changements se font dans le portail.
+
+Comportement : seul le propriétaire de l'organisation s'abonne ou ouvre le portail (ni clé d'API ni session support). À chaque événement
+le serveur relit l'abonnement chez Stripe, ce qui rend les événements rejoués ou désordonnés sans effet. Statuts `active`, `trialing`
+et `past_due` : le plan du prix s'applique. Les autres statuts (`canceled`, `unpaid`, …) appliquent `DEFAULT_PLAN`. Chaque changement
+est inscrit dans le journal d'audit (`billing.*`). Version d'API Stripe épinglée : `2025-06-30.basil`.
 
 ## /metrics
 

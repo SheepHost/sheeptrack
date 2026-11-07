@@ -12,6 +12,12 @@ export type UsageCounters = Record<'events' | 'replay_sessions' | 'replay_bytes'
 export interface Usage { period: string; usage: UsageCounters; limits: Limits; daily?: ({ day: string } & Partial<UsageCounters>)[] }
 export interface OrgDetail { id: string; name: string; status?: string; plan?: { name: string; limits: Limits; features?: unknown } | null }
 
+export interface BillingPlan { id: string; name: string; monthlyPriceCents: number | null; limits: Limits }
+export interface Billing {
+  enabled: boolean; status: string; plan: { id: string; name: string } | null; currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean; hasCustomer: boolean; plans: BillingPlan[];
+}
+
 @Injectable({ providedIn: 'root' })
 export class OrganizationApi {
   private readonly http = inject(HttpClient);
@@ -27,5 +33,8 @@ export class OrganizationApi {
   revokeInvitation(id: string, invId: string) { return this.http.delete<void>(this.u(id, `/invitations/${invId}`)); }
   resendInvitation(id: string, invId: string) { return this.http.post<void>(this.u(id, `/invitations/${invId}/resend`), {}); }
   usage(id: string) { return this.http.get<Usage>(this.u(id, '/usage')); }
+  billing(id: string) { return this.http.get<Billing>(this.u(id, '/billing')); }
+  checkout(id: string, planId: string) { return this.http.post<{ url: string }>(this.u(id, '/billing/checkout'), { planId }); }
+  billingPortal(id: string) { return this.http.post<{ url: string }>(this.u(id, '/billing/portal'), {}); }
   audit(id: string, limit = 200, before?: string) { return this.http.get<AuditEntry[]>(this.u(id, '/audit'), { params: { limit, ...(before ? { before } : {}) } }); }
 }

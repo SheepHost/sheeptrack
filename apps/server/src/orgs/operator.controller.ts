@@ -45,15 +45,15 @@ export class OperatorController {
   async createPlan(@Tenant() t: TenantStore, @Body() dto: PlanDto) {
     await this.op(t);
     validatePlanJson(dto.limits, dto.features);
-    return this.prisma.plan.create({ data: { name: dto.name, limits: (dto.limits ?? {}) as object, features: (dto.features ?? {}) as object } })
-      .catch(() => { throw new HttpException('Plan name already used', HttpStatus.CONFLICT); });
+    return this.prisma.plan.create({ data: { name: dto.name, limits: (dto.limits ?? {}) as object, features: (dto.features ?? {}) as object, stripePriceId: dto.stripePriceId, monthlyPriceCents: dto.monthlyPriceCents } })
+      .catch(() => { throw new HttpException('Plan name or Stripe price already used', HttpStatus.CONFLICT); });
   }
 
   @Patch('plans/:id')
   async updatePlan(@Tenant() t: TenantStore, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdatePlanDto) {
     await this.op(t);
     validatePlanJson(dto.limits, dto.features);
-    return this.prisma.plan.update({ where: { id }, data: { name: dto.name, limits: dto.limits as object | undefined, features: dto.features as object | undefined } })
+    return this.prisma.plan.update({ where: { id }, data: { name: dto.name, limits: dto.limits as object | undefined, features: dto.features as object | undefined, stripePriceId: dto.stripePriceId, monthlyPriceCents: dto.monthlyPriceCents } })
       .catch(() => { throw new NotFoundException(); });
   }
 

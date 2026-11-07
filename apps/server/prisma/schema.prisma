@@ -31,6 +31,10 @@ model Plan {
   /// { ingest_rps?, events_per_month?, replay_sessions_per_month?, replay_bytes_per_month?, projects? } — null/absent = unlimited
   limits        Json           @default("{}")
   features      Json           @default("{}")
+  /// FR-ORG-14: Stripe recurring price; set = offered for self-serve checkout
+  stripePriceId String?        @unique @map("stripe_price_id")
+  /// Display only (the Stripe price is the source of truth for charging)
+  monthlyPriceCents Int?       @map("monthly_price_cents")
   organizations Organization[]
 
   @@map("plans")
@@ -47,6 +51,13 @@ model Organization {
   /// FR-ORG-12: deletion requested; executed once deletion_scheduled_at has passed
   deletionRequestedAt DateTime?  @map("deletion_requested_at") @db.Timestamptz
   deletionScheduledAt DateTime?  @map("deletion_scheduled_at") @db.Timestamptz
+  /// FR-ORG-14: Stripe customer and subscription mirrored by the webhook
+  stripeCustomerId     String?   @unique @map("stripe_customer_id")
+  stripeSubscriptionId String?   @unique @map("stripe_subscription_id")
+  /// none | active | trialing | past_due | canceled | incomplete | unpaid
+  billingStatus        String    @default("none") @map("billing_status")
+  currentPeriodEnd     DateTime? @map("current_period_end") @db.Timestamptz
+  cancelAtPeriodEnd    Boolean   @default(false) @map("cancel_at_period_end")
   supportGrants  SupportAccessGrant[]
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
   memberships    Membership[]

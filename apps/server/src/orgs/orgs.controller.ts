@@ -7,7 +7,7 @@ import { randomToken, sha256 } from '../core/crypto.js';
 import { MailerService } from '../core/mailer.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
-import { UsageService, limitsOf, usagePeriod, type UsageMetric } from '../core/usage.service.js';
+import { UsageService, defaultPlanId, limitsOf, usagePeriod, type UsageMetric } from '../core/usage.service.js';
 import { AuthService, normalizeEmail } from '../auth/auth.service.js';
 import { MinRole, NoTenant, Public, Tenant } from '../auth/decorators.js';
 import { AcceptInvitationDto, AuditQueryDto, CreateOrgDto, InviteDto, RoleDto, UpdateOrgDto } from './dto.js';
@@ -43,7 +43,7 @@ export class OrgsController {
     const p = t.principal!;
     if (config.tenancyMode !== 'multi') throw new ForbiddenException('Single-organization instance');
     if (p.kind !== 'user') throw new ForbiddenException('Sessions only');
-    const org = await this.prisma.organization.create({ data: { name: dto.name, memberships: { create: { userId: p.id, role: 'owner' } } } });
+    const org = await this.prisma.organization.create({ data: { name: dto.name, planId: await defaultPlanId(this.prisma), memberships: { create: { userId: p.id, role: 'owner' } } } });
     await this.audit.log(org.id, p, 'organization.create', org.id);
     return org;
   }

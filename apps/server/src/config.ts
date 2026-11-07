@@ -41,6 +41,10 @@ export const config = {
     accessKeyId: e.S3_ACCESS_KEY ?? '',
     secretAccessKey: e.S3_SECRET_KEY ?? '',
   },
+  /** Plan name given to new organizations and to those whose subscription ends (the free tier). Unset = no plan. */
+  defaultPlan: e.DEFAULT_PLAN || undefined,
+  /** FR-ORG-14: self-serve billing, enabled when both Stripe secrets are set (multi mode only). */
+  stripe: e.STRIPE_SECRET_KEY ? { secretKey: e.STRIPE_SECRET_KEY, webhookSecret: required('STRIPE_WEBHOOK_SECRET'), apiBase: (e.STRIPE_API_BASE ?? 'https://api.stripe.com').replace(/\/$/, '') } : undefined,
   dashboardDir: e.DASHBOARD_DIR || undefined,
   playerDir: e.PLAYER_DIR || undefined,
   playerOrigin: undefined as string | undefined, // set below
