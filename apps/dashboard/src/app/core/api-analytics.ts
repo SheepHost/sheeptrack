@@ -23,9 +23,6 @@ export type Interval = 'hour' | 'day' | 'week';
 export interface TrendsQuery { interval: Interval; series: SeriesDef[]; breakdown?: Breakdown; compare?: boolean; formula?: string; filters?: QueryFilters }
 export interface RetentionQuery { startEvent: string; returnEvent: string; startProperties?: PropFilter[]; period: 'day' | 'week'; periods?: number; filters?: QueryFilters }
 export interface PathsQuery { startPath?: string; endPath?: string; steps?: number; limit?: number; groupPatterns?: string[]; events?: string[]; filters?: QueryFilters }
-export interface LifecycleQuery { interval: 'day' | 'week'; event?: string; filters?: QueryFilters }
-export interface CorrelationQuery { steps: FunnelStepDef[]; windowSeconds?: number; minUsers?: number; limit?: number; filters?: QueryFilters }
-export interface AttributionQuery { conversionEvent: string; dimension: 'source' | 'medium' | 'campaign' | 'source_medium_campaign'; lookbackDays?: number; filters?: QueryFilters }
 
 // ---------- results ----------
 export interface FunnelStep { index: number; event: string; optional: boolean; count: number; reached: number; conversionFromPrevious: number | null; conversionFromFirst: number; dropOff: number; medianSecondsFromFirst: number | null }
