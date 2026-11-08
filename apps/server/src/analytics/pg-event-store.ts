@@ -49,7 +49,7 @@ export class PgEventStore extends EventStore {
   correlation: EventStore['correlation'] = (s, q) => this.run(s, (r) => corr.correlation(r, s, q));
   attribution: EventStore['attribution'] = (s, q) => this.run(s, (r) => acq.attribution(r, s, q));
   web: EventStore['web'] = (s, q) => web.web((fn) => this.run(s, fn), s, q);
-  cohortUids: EventStore['cohortUids'] = (s, d) => this.run(s, (r) => cohort.cohortUids(r, s, d));
+  cohortUids: EventStore['cohortUids'] = (s, d, limit) => this.run(s, (r) => cohort.cohortUids(r, s, d, limit));
   exposureOutcomes: EventStore['exposureOutcomes'] = (s, q) => this.run(s, (r) => cohort.exposureOutcomes(r, s, q));
   frustration: EventStore['frustration'] = (s, f, limit) => this.run(s, (r) => ev.frustration(r, s, f, limit));
   heatmapDay: EventStore['heatmapDay'] = (s, day) => this.run(s, (r) => ev.heatmapDay(r, s, day));

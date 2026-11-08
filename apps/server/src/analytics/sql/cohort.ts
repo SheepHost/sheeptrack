@@ -21,11 +21,11 @@ function ruleSql(s: Scope, r: CohortRule, now: Date): Sql {
     GROUP BY 1 HAVING count(*) ${CMP[r.op ?? 'gte']} ${r.count ?? 1}::int`;
 }
 
-/** Unified ids matching the rules (dynamic cohort evaluation). */
-export async function cohortUids(run: Run, s: Scope, d: CohortDefinition, now = new Date()): Promise<string[]> {
+/** Unified ids matching the rules (dynamic cohort evaluation), at most `limit`. */
+export async function cohortUids(run: Run, s: Scope, d: CohortDefinition, limit: number, now = new Date()): Promise<string[]> {
   if (!d.rules?.length) return [];
   const body = join(d.rules.map((r) => sql`(${ruleSql(s, r, now)})`), d.match === 'any' ? ' UNION ' : ' INTERSECT ');
-  return (await run<{ uid: string }>(body)).map((r) => r.uid);
+  return (await run<{ uid: string }>(sql`SELECT uid FROM (${body}) x LIMIT ${limit}::int`)).map((r) => r.uid);
 }
 
 // ---------- experiments ----------

@@ -83,7 +83,7 @@ export class CohortsService {
     const c = await this.get(orgId, projectId, id);
     if (c.kind !== 'dynamic') throw new BadRequestException('Static cohorts are not recomputed');
     const scope = await this.analytics.scope(projectId, orgId);
-    const uids = await this.analytics.store.cohortUids(scope, c.definition as unknown as CohortDefinition);
+    const uids = await this.analytics.store.cohortUids(scope, c.definition as unknown as CohortDefinition, MAX_MEMBERS + 1); // one more: "too large" without loading them all
     if (uids.length > MAX_MEMBERS) throw new BadRequestException(`Cohort too large (> ${MAX_MEMBERS} members)`);
     await this.replaceMembers(orgId, id, uids);
     return this.get(orgId, projectId, id);
