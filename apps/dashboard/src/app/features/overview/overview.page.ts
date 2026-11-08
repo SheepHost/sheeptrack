@@ -4,7 +4,8 @@ import { ObserveApi, Ranked, bucketUnit, deltaPct, previousBounds, rangeBounds }
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Button, Column, EmptyState, SegmentedControl, Skeleton, Stat, Table } from '../../ui';
-import { bucketLabel, countryName, valueOf } from '../observe/format';
+import { countryName, valueOf } from '../observe/format';
+import { bucketLabel } from '../analytics-shared/analysis';
 import { LoadError } from '../observe/load-error';
 import { ProjectGate } from '../observe/project-gate';
 import { WIDE_FILTERS, everReceived } from '../observe/ever-received';
