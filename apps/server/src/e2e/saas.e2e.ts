@@ -197,7 +197,9 @@ test('support access flow', async () => {
   assert.equal((await A.client.req('GET', '/api/v1/me')).json.support, null, 'the owner sees no banner');
 
   // Confined to the granting organization and to non-sensitive actions.
-  assert.equal((await session.req('GET', `/api/v1/organizations/${A.orgId}`)).status, 200);
+  const orgView = await session.req('GET', `/api/v1/organizations/${A.orgId}`);
+  assert.equal(orgView.status, 200);
+  assert.deepEqual(Object.keys(orgView.json).sort(), ['createdAt', 'deletionScheduledAt', 'id', 'name', 'plan', 'status'], 'no Stripe ids or settings');
   assert.equal((await session.req('GET', `/api/v1/organizations/${Other.orgId}`)).status, 404);
   assert.equal((await session.req('POST', '/api/v1/auth/totp/enroll')).status, 403);
   assert.equal((await session.req('POST', '/api/v1/me/switch-org', { organizationId: Other.orgId })).status, 403);

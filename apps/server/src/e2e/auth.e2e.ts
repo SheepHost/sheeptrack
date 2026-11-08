@@ -156,3 +156,17 @@ test('usage counters are flushed to org_usage', async () => {
   assert.equal(Number(row.value), 1);
   assert.equal((await u.client.req('GET', `/api/v1/organizations/${u.orgId}/usage`)).json.usage.events, 1);
 });
+
+test('last owner: two concurrent demotions of the last two owners leave one owner', async () => {
+  const A = await signup(h.base, 'owners-a');
+  const B = await signup(h.base, 'owners-b');
+  await h.owner.query(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'owner')`, [B.userId, A.orgId]);
+  const base = `/api/v1/organizations/${A.orgId}/members`;
+  const codes = (await Promise.all([
+    A.client.req('PATCH', `${base}/${B.userId}`, { role: 'admin' }),
+    B.client.req('PATCH', `${base}/${A.userId}`, { role: 'admin' }),
+  ])).map((r) => r.status).sort();
+  assert.deepEqual(codes, [200, 409]);
+  const owners = await h.owner.query(`SELECT count(*)::int n FROM memberships WHERE organization_id=$1 AND role='owner'`, [A.orgId]);
+  assert.equal(owners.rows[0].n, 1);
+});
