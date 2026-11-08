@@ -5,7 +5,7 @@ import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
 import { randomToken, sha256 } from '../core/crypto.js';
 import { MailerService } from '../core/mailer.service.js';
-import { PrismaService } from '../core/prisma.service.js';
+import { PrismaService, type Tx } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { UsageService, defaultPlanId, limitsOf, usagePeriod, type UsageMetric } from '../core/usage.service.js';
 import { AuthService, normalizeEmail } from '../auth/auth.service.js';
@@ -50,7 +50,11 @@ export class OrgsController {
 
   @Get('organizations/:orgId')
   get(@Param('orgId') orgId: string) {
-    return this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, include: { plan: true } });
+    // Viewers and read API keys reach this: no Stripe ids, no settings.
+    return this.prisma.organization.findUniqueOrThrow({
+      where: { id: orgId },
+      select: { id: true, name: true, status: true, createdAt: true, deletionScheduledAt: true, plan: { select: { id: true, name: true, limits: true, features: true } } },
+    });
   }
 
   @MinRole('admin')
@@ -74,8 +78,10 @@ export class OrgsController {
   async setRole(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('userId') userId: string, @Body() dto: RoleDto) {
     const m = await this.member(orgId, userId);
     if ((dto.role === 'owner' || m.role === 'owner') && t.role !== 'owner') throw new ForbiddenException('Only an owner can grant or revoke ownership');
-    if (m.role === 'owner' && dto.role !== 'owner') await this.keepAnOwner(orgId);
-    const updated = await this.prisma.membership.update({ where: { userId_organizationId: { userId, organizationId: orgId } }, data: { role: dto.role } });
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (m.role === 'owner' && dto.role !== 'owner') await this.keepAnOwner(tx, orgId);
+      return tx.membership.update({ where: { userId_organizationId: { userId, organizationId: orgId } }, data: { role: dto.role } });
+    });
     await this.audit.log(orgId, t.principal, 'member.role', userId, { from: m.role, to: dto.role });
     return updated;
   }
@@ -85,14 +91,14 @@ export class OrgsController {
   @HttpCode(204)
   async removeMember(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('userId') userId: string) {
     const m = await this.member(orgId, userId);
-    if (m.role === 'owner') {
-      if (t.role !== 'owner') throw new ForbiddenException('Only an owner can remove an owner');
-      await this.keepAnOwner(orgId);
-    }
-    await this.prisma.$transaction([
-      this.prisma.projectMember.deleteMany({ where: { organizationId: orgId, userId } }),
-      this.prisma.membership.delete({ where: { userId_organizationId: { userId, organizationId: orgId } } }),
-    ]);
+    if (m.role === 'owner' && t.role !== 'owner') throw new ForbiddenException('Only an owner can remove an owner');
+    await this.prisma.$transaction(async (tx) => {
+      if (m.role === 'owner') await this.keepAnOwner(tx, orgId);
+      await tx.projectMember.deleteMany({ where: { organizationId: orgId, userId } });
+      await tx.membership.delete({ where: { userId_organizationId: { userId, organizationId: orgId } } });
+      // A former member's share links stop working with their access.
+      await tx.shareLink.updateMany({ where: { organizationId: orgId, createdBy: userId, revokedAt: null }, data: { revokedAt: new Date() } });
+    });
     await this.audit.log(orgId, t.principal, 'member.remove', userId);
   }
 
@@ -102,8 +108,10 @@ export class OrgsController {
     return m;
   }
 
-  private async keepAnOwner(orgId: string) {
-    if ((await this.prisma.membership.count({ where: { organizationId: orgId, role: 'owner' } })) <= 1) {
+  /** Inside the transaction that demotes/removes an owner: the lock serializes two concurrent demotions of the last two owners. */
+  private async keepAnOwner(tx: Tx, orgId: string) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.owners:${orgId}`}))`;
+    if ((await tx.membership.count({ where: { organizationId: orgId, role: 'owner' } })) <= 1) {
       throw new HttpException('An organization keeps at least one owner', HttpStatus.CONFLICT);
     }
   }
@@ -182,6 +190,7 @@ export class OrgsController {
       userId = user.id;
     } else {
       if (await this.prisma.user.findUnique({ where: { email: inv.email } })) throw new HttpException('Log in first to accept', HttpStatus.UNAUTHORIZED);
+      await this.auth.assertNoSsoEnforced(inv.email); // no password account under enforced SSO: sign in through SSO, then accept
       if (!dto.password) throw new HttpException('password is required to create the account', HttpStatus.BAD_REQUEST);
       userId = (await this.prisma.user.create({ data: { email: inv.email, name: dto.name, emailVerifiedAt: new Date(), passwordHash: await this.auth.hashPassword(dto.password) } })).id;
     }

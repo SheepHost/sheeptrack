@@ -38,3 +38,12 @@ test('toFlagDefinition: row to wire shape, effective active, server_only kept, b
   assert.deepEqual(toFlagDefinition({ ...row, filters: { not: 'an array' }, serverOnly: false }).groups, []);
   assert.equal(toFlagDefinition(row).active, true);
 });
+
+test('toFlagDefinition: non-array filters = no group, server_only and optional fields only when set', () => {
+  const base = { key: 'f', active: true, rolloutPercent: 50, filters: { bogus: 1 }, variants: null, payloads: null, serverOnly: false };
+  assert.deepEqual(toFlagDefinition(base), { key: 'f', active: true, rollout_percent: 50, groups: [] });
+  const full = toFlagDefinition({ ...base, filters: [{ conditions: [] }], variants: [{ key: 'a', weight: 100 }], payloads: { a: 1 }, serverOnly: true });
+  assert.equal(full.server_only, true);
+  assert.equal(full.groups.length, 1);
+  assert.deepEqual(full.variants, [{ key: 'a', weight: 100 }]);
+});

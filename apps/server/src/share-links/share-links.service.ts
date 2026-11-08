@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ROLE_RANK } from '../auth/decorators.js';
 import { Interval } from '@nestjs/schedule';
 import type { Request } from 'express';
 import type { ShareLink } from '../generated/prisma/client.js';
@@ -38,6 +39,8 @@ export class ShareLinksService {
       if (!found) throw new NotFoundException('Session not found');
     } else if (dto.targetId) {
       throw new BadRequestException('A project link has no targetId');
+    } else if (ROLE_RANK[t.role ?? 'viewer'] < ROLE_RANK.admin) {
+      throw new ForbiddenException('Only an admin can share the whole project'); // every session, for up to 90 days
     }
     const token = randomToken(32);
     const row = await this.prisma.shareLink.create({

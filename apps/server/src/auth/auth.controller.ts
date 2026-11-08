@@ -39,7 +39,10 @@ export class AuthController {
   @Post('auth/signup')
   async signup(@Body() dto: SignupDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     this.auth.checkSignupAbuse(dto.email, req.ip ?? '');
-    const { user, orgId } = await this.auth.signup(dto);
+    const created = await this.auth.signup(dto);
+    // Existing address: same answer as a sign-up awaiting its e-mail link (an oracle remains only on instances without e-mail verification).
+    if (!created) return { verificationRequired: true, email: normalizeEmail(dto.email) };
+    const { user, orgId } = created;
     if (!user.emailVerifiedAt && config.requireEmailVerification) return { verificationRequired: true, email: user.email };
     await this.auth.issueSession(res, user.id, orgId);
     return this.auth.me(user.id, orgId);
@@ -75,7 +78,10 @@ export class AuthController {
   @Public()
   @Post('auth/logout')
   @HttpCode(204)
-  logout(@Res({ passthrough: true }) res: Response) {
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    // Revokes the user's sessions everywhere (stolen cookie included); CSRF-checked so a third-party page cannot do it, never for a support session.
+    const p = await this.auth.authenticate(req);
+    if (p?.kind === 'user' && !p.support && this.auth.csrfOk(req)) await this.auth.revokeSessions(p.id);
     this.auth.clearSession(res);
   }
 
@@ -89,18 +95,23 @@ export class AuthController {
   @NoTenant()
   @Post('auth/totp/verify')
   @HttpCode(200)
-  totpVerify(@Tenant() t: TenantStore, @Body() dto: TotpCodeDto) {
+  async totpVerify(@Tenant() t: TenantStore, @Body() dto: TotpCodeDto, @Res({ passthrough: true }) res: Response) {
     this.noSupport(t);
-    return this.auth.totpVerify(t.principal!.id, dto.code);
+    if (t.principal!.kind !== 'user') throw new ForbiddenException('Sessions only');
+    const out = await this.auth.totpVerify(t.principal!.id, dto.code);
+    await this.auth.issueSession(res, t.principal!.id, t.principal!.orgId); // other sessions were revoked
+    return out;
   }
 
   @NoTenant()
   @Post('auth/totp/disable')
   @HttpCode(200)
-  totpDisable(@Tenant() t: TenantStore, @Body() dto: TotpCodeDto) {
+  async totpDisable(@Tenant() t: TenantStore, @Body() dto: TotpCodeDto, @Res({ passthrough: true }) res: Response) {
     this.noSupport(t);
     if (t.principal!.kind !== 'user') throw new ForbiddenException('Sessions only');
-    return this.auth.totpDisable(t.principal!.id, dto.code);
+    const out = await this.auth.totpDisable(t.principal!.id, dto.code);
+    await this.auth.issueSession(res, t.principal!.id, t.principal!.orgId); // other sessions were revoked
+    return out;
   }
 
   // ---- OIDC: instance-wide provider (FR-PRJ-06) ----
@@ -132,6 +143,7 @@ export class AuthController {
     const info = await this.finish(req, state);
 
     if (state.link) return this.completeLink(req, res, state.link, info);
+    if (info.email) await this.auth.assertNoSsoEnforced(normalizeEmail(info.email)); // before any JIT sign-up
 
     let user = await this.prisma.user.findUnique({ where: { oidcIssuer_oidcSubject: { oidcIssuer: info.issuer, oidcSubject: info.subject } } });
     if (!user && info.email) {
@@ -147,8 +159,11 @@ export class AuthController {
     let orgId: string | undefined;
     if (!user) {
       if (!info.email || !info.emailVerified || !(await this.auth.signupAllowed())) throw new ForbiddenException('No account for this identity; ask for an invitation');
-      ({ user, orgId } = await this.auth.signup({ email: info.email, name: info.name, oidc: { issuer: info.issuer, subject: info.subject } }));
+      const created = await this.auth.signup({ email: info.email, name: info.name, oidc: { issuer: info.issuer, subject: info.subject } });
+      if (!created) throw new ForbiddenException('An account already exists for this e-mail: log in with your password, then link your SSO identity in your profile');
+      ({ user, orgId } = created);
     }
+    await this.auth.assertNoSsoEnforced(user.email); // the instance IdP is not the organization's SSO
     await this.finishLogin(res, user, orgId ?? (await this.auth.defaultOrg(user.id)));
   }
 
@@ -161,7 +176,7 @@ export class AuthController {
     if (!p?.sub) throw new ForbiddenException('OIDC login expired');
     this.auth.throttleTotp(p.sub);
     const user = await this.prisma.user.findUnique({ where: { id: p.sub } });
-    if (!user?.totpEnabled || !user.totpSecret || !this.auth.checkTotp(user.email, user.totpSecret, dto.code)) throw new ForbiddenException('Invalid TOTP code');
+    if (!user?.totpEnabled || !(await this.auth.useTotp(user, dto.code))) throw new ForbiddenException('Invalid TOTP code');
     res.clearCookie(OIDC_TOTP_COOKIE, { path: TOTP_PATH });
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     await this.auth.issueSession(res, user.id, p.org);

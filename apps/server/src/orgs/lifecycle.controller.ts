@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
+import { Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { Readable } from 'node:stream';
@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 import { MinRole, Tenant } from '../auth/decorators.js';
 import { config } from '../config.js';
+import { renewing } from '../billing/billing.service.js';
 import { AuditService } from '../core/audit.service.js';
 import { randomToken } from '../core/crypto.js';
 import { PrismaService } from '../core/prisma.service.js';
@@ -87,6 +88,10 @@ export class OrgLifecycleController {
   @HttpCode(200)
   async requestDeletion(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: RequestDeletionDto) {
     this.owner(t);
+    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { stripeSubscriptionId: true, billingStatus: true, cancelAtPeriodEnd: true } });
+    if (renewing(org)) {
+      throw new ConflictException({ statusCode: 409, message: 'Cancel the subscription from the billing portal first, then request the deletion', subscriptionActive: true });
+    }
     const now = new Date();
     const scheduled = new Date(now.getTime() + (dto.graceDays ?? config.orgDeletionGraceDays) * 86_400_000);
     await this.prisma.organization.update({ where: { id: orgId }, data: { deletionRequestedAt: now, deletionScheduledAt: scheduled } });

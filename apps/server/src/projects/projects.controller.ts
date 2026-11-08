@@ -36,13 +36,17 @@ export class ProjectsController {
   @MinRole('admin')
   @Post()
   async create(@Tenant() t: TenantStore, @Body() dto: CreateProjectDto) {
-    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: t.orgId }, include: { plan: true } });
-    const max = limitsOf(org.plan).projects;
-    if (max !== undefined && (await this.prisma.project.count({ where: { organizationId: t.orgId } })) >= max) {
-      throw new TooManyRequestsException(3600, 'Project limit of the plan reached'); // FR-ORG-06
-    }
-    const project = await this.prisma.project.create({
-      data: { ...dto, settings: dto.settings as object | undefined, organizationId: t.orgId!, publicKey: `pk_${randomToken(18)}` },
+    const project = await this.prisma.$transaction(async (tx) => {
+      // Serializes concurrent creations so the plan limit is not overshot (count then insert).
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.projects:${t.orgId}`}))`;
+      const org = await tx.organization.findUniqueOrThrow({ where: { id: t.orgId }, include: { plan: true } });
+      const max = limitsOf(org.plan).projects;
+      if (max !== undefined && (await tx.project.count({ where: { organizationId: t.orgId } })) >= max) {
+        throw new TooManyRequestsException(3600, 'Project limit of the plan reached'); // FR-ORG-06
+      }
+      return tx.project.create({
+        data: { ...dto, settings: dto.settings as object | undefined, organizationId: t.orgId!, publicKey: `pk_${randomToken(18)}` },
+      });
     });
     await this.audit.log(t.orgId!, t.principal, 'project.create', project.id, { name: project.name });
     return project;

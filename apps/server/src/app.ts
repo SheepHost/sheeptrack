@@ -17,7 +17,7 @@ import { TenantContext } from './core/tenant-context.js';
 (BigInt.prototype as unknown as { toJSON(): number }).toJSON = function (this: bigint) { return Number(this); };
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
-const PLAYER_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src * data:; frame-src 'self'";
+const PLAYER_CSP = `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src * data:; frame-src 'self'; frame-ancestors ${new URL(config.publicUrl).origin}`;
 
 function dashboardDir(): string | undefined {
   if (config.dashboardDir) return config.dashboardDir;
@@ -48,6 +48,13 @@ export async function createApp(): Promise<NestExpressApplication> {
   app.useLogger(app.get(Logger));
   app.set('trust proxy', config.trustProxy); // X-Forwarded-For only from TRUST_PROXY
   app.disable('x-powered-by');
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    // Anti-clickjacking; /player overrides the CSP below so the dashboard can embed it.
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
   app.use('/i/v1', ingestCors, express.raw({ type: () => true, limit: LIMITS.replayChunkBytes }));
   app.use('/api/v1/billing/webhook', express.raw({ type: () => true, limit: '1mb' })); // signature covers the exact bytes
   app.use(express.json({ limit: '1mb' }));

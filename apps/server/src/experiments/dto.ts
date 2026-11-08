@@ -8,7 +8,7 @@ export class GoalDto {
   @ApiPropertyOptional({ description: 'kind=event: goal event name' }) @ValidateIf((g: GoalDto) => g.kind === 'event') @IsString() @Length(1, 200) event?: string;
   @ApiPropertyOptional({ type: [PropFilterDto] }) @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => PropFilterDto) properties?: PropFilterDto[];
   @ApiPropertyOptional({ type: [StepDto], description: 'kind=funnel: 2..10 steps, counted after the exposure' }) @ValidateIf((g: GoalDto) => g.kind === 'funnel') @IsArray() @ArrayMinSize(2) @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => StepDto) steps?: StepDto[];
-  @ApiPropertyOptional({ description: 'Conversion window after exposure, seconds (default: until the end of the experiment)' }) @IsOptional() @IsInt() @Min(1) windowSeconds?: number;
+  @ApiPropertyOptional({ description: 'Conversion window after exposure, seconds (default: until the end of the experiment)' }) @IsOptional() @IsInt() @Min(1) @Max(90 * 86_400) windowSeconds?: number;
 }
 
 export class ExperimentFieldsDto {

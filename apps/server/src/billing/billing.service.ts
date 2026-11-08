@@ -3,10 +3,14 @@ import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { defaultPlanId } from '../core/usage.service.js';
-import { stripeRequest } from './stripe.js';
+import { StripeError, stripeRequest } from './stripe.js';
 
 /** Statuses during which the paid plan applies (past_due: Stripe is still retrying the card). */
-const PAID = new Set(['active', 'trialing', 'past_due']);
+export const PAID = new Set(['active', 'trialing', 'past_due']);
+
+/** A subscription that will keep charging: paid status and not set to end at the period end. */
+export const renewing = (o: { stripeSubscriptionId: string | null; billingStatus: string; cancelAtPeriodEnd: boolean }) =>
+  !!o.stripeSubscriptionId && PAID.has(o.billingStatus) && !o.cancelAtPeriodEnd;
 
 interface StripeSubscription {
   id: string; customer: string; status: string; cancel_at_period_end: boolean; metadata?: Record<string, string>;
@@ -79,6 +83,17 @@ export class BillingService {
     return { url: s.url };
   }
 
+  /** Organization deletion: ends the subscription at once so nothing is charged after the data is gone. No-op without billing. */
+  async cancelSubscription(orgId: string) {
+    if (!this.enabled) return;
+    const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { stripeSubscriptionId: true, billingStatus: true } });
+    if (!org?.stripeSubscriptionId || ['canceled', 'incomplete_expired'].includes(org.billingStatus)) return; // terminal: nothing to cancel
+    await stripeRequest(config.stripe!, 'DELETE', `subscriptions/${encodeURIComponent(org.stripeSubscriptionId)}`).catch((e: unknown) => {
+      if (!(e instanceof StripeError && e.status === 404)) throw e; // already gone at Stripe
+    });
+    await this.audit.log(orgId, 'system:stripe', 'billing.subscription.cancel', org.stripeSubscriptionId, { reason: 'organization.deletion' });
+  }
+
   /** Verified webhook event. Always re-reads the subscription from Stripe, so out-of-order or replayed events converge. */
   async handle(event: StripeEvent) {
     const o = event.data.object;
@@ -95,8 +110,9 @@ export class BillingService {
     if (org.stripeSubscriptionId && org.stripeSubscriptionId !== sub.id && PAID.has(org.billingStatus) && !PAID.has(sub.status)) return;
     const item = sub.items.data[0];
     const plan = item && (await this.prisma.plan.findUnique({ where: { stripePriceId: item.price.id } }));
-    if (PAID.has(sub.status) && !plan) this.log.error(`subscription ${sub.id}: price ${item?.price.id} matches no plan; plan left unchanged`);
-    const planId = PAID.has(sub.status) ? (plan?.id ?? org.planId) : await defaultPlanId(this.prisma);
+    if (PAID.has(sub.status) && !plan) this.log.error(`subscription ${sub.id}: price ${item?.price.id} matches no plan; default plan applied`);
+    // An unknown price must not keep the previous (possibly higher) plan.
+    const planId = PAID.has(sub.status) && plan ? plan.id : await defaultPlanId(this.prisma);
     const periodEnd = item?.current_period_end ?? sub.current_period_end;
     await this.prisma.organization.update({
       where: { id: org.id },

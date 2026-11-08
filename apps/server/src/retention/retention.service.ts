@@ -105,8 +105,12 @@ export class RetentionService {
   async deleteDueOrganizations(now = new Date()): Promise<number> {
     const due = await this.prisma.organization.findMany({ where: { deletionScheduledAt: { lte: now } }, select: { id: true } });
     for (const { id } of due) {
-      await this.purge.deleteOrganization(id);
-      this.log.log(`organization ${id} deleted after its grace period`);
+      try {
+        await this.purge.deleteOrganization(id);
+        this.log.log(`organization ${id} deleted after its grace period`);
+      } catch (e) {
+        this.log.error(`organization ${id} deletion failed, retried at the next run: ${(e as Error).message}`); // the others still go
+      }
     }
     return due.length;
   }
