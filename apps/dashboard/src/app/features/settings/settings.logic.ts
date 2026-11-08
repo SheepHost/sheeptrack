@@ -77,12 +77,13 @@ export function agentPrompt(key: string, host: string): string {
     `3. Do not add track() calls for page views, clicks or errors: they are automatic.`,
     `4. Tell me which origins (production and dev server URLs) I must add in Settings > Project > Allowed origins.`,
     `5. Verify with: curl "${host}/i/v1/doctor?key=${key}&origin=<site origin>" and report every failed check with its fix.`,
-    `6. Then propose (without adding them yet) up to 10 business events from the code, named object_action in snake_case, with no personal data.`,
+    `6. If the site shows the SheepTrack consent banner, add a "Manage my cookies" link in the site footer with the data-pt-consent-open attribute (llms.txt, section 4), so visitors can withdraw their consent at any time. Never pre-accept or hide the banner.`,
+    `7. Then propose (without adding them yet) up to 10 business events from the code, named object_action in snake_case, with no personal data.`,
     `Show me the diff before committing.`,
   ].join('\n');
 }
 
-export type AgentTask = 'install' | 'events' | 'identify' | 'flags' | 'privacy';
+export type AgentTask = 'install' | 'events' | 'identify' | 'flags' | 'privacy' | 'consent';
 
 /** Follow-up prompts for the work after install, each grounded in a section of /llms.txt so the agent invents no API. */
 export function agentPrompts(key: string, host: string): { id: AgentTask; text: string }[] {
@@ -133,6 +134,17 @@ export function agentPrompts(key: string, host: string): { id: AgentTask; text: 
       `3. Add data-pt-mask to that text, data-pt-block to whole sensitive areas, and replay.pause() / replay.resume() around fully sensitive screens.`,
       `4. List every track() and identify() call that sends personal data, with the fix.`,
       `5. Report file by file what you masked, blocked or paused.`,
+      end,
+    ]),
+    p('consent', [
+      `Fit the SheepTrack consent banner to this site and let visitors withdraw their consent at any time. ${installed}`,
+      ``,
+      `1. Read ${host}/llms.txt (section 4, "Consent banner") and use only what it lists.`,
+      `2. Add a "Manage my cookies" link (in the site's language) to the footer of every page, with the data-pt-consent-open attribute and no click handler: the SDK opens the preferences and hides its floating button.`,
+      `3. Find the brand colours, font and corner radius in the project's styles (CSS variables, Tailwind config, theme file) and set the banner's CSS variables on :root: --pt-primary, --pt-primary-text, --pt-bg, --pt-text, --pt-border, --pt-font, --pt-radius. Keep a text contrast of at least 4.5:1, dark mode included.`,
+      `4. Third-party scripts that need consent (ads, pixels, chat): load them with type="text/plain" and data-pt-category (marketing, analytics, personalization) so they run only after the visitor accepts.`,
+      `5. Never pre-accept, auto-accept, delay or hide the banner, and do not style "Reject all" weaker than "Accept all".`,
+      `6. Tell me which colours you picked and where the link is.`,
       end,
     ]),
   ];

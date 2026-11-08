@@ -112,6 +112,15 @@ Page views, clicks, errors, failed requests, web vitals, rage/dead clicks are ca
 calls for them. HTML attributes: \`data-pt-event="name"\` (track a click without code), \`data-pt-mask\` (mask text in replay),
 \`data-pt-block\` (hide an element from replay). Mask or block every element showing personal data.
 
+Consent banner (shown by the SDK when a banner is published in the dashboard):
+- Withdrawal must stay possible at any time. Once a choice exists the SDK shows a small floating "Manage my cookies" button;
+  replace it with a link in the site footer carrying \`data-pt-consent-open\` (\`<a href="#" data-pt-consent-open>Gérer mes cookies</a>\`),
+  which reopens the preferences without code and hides the floating button. Never pre-accept, auto-accept or hide the banner.
+- The banner already takes the page font, text/background colours and first button colour. To match the brand exactly, set CSS
+  variables on \`:root\` (no other styling hook exists, the banner lives in a Shadow DOM): \`--pt-primary\`, \`--pt-primary-text\`,
+  \`--pt-bg\`, \`--pt-text\`, \`--pt-border\`, \`--pt-font\`, \`--pt-radius\`. Colours set in the dashboard override them.
+- Third-party scripts that need consent: \`<script type="text/plain" data-pt-category="marketing" src="...">\`.
+
 Reserved event names (sent by the SDK, never use them): \`$pageview\`, \`$screen\`, \`$autocapture\`, \`$rageclick\`, \`$deadclick\`,
 \`$errorclick\`, \`$error\`, \`$console\`, \`$network\`, \`$web_vitals\`, \`$scroll_depth\`, \`$identify\`, \`$feature_flag_called\`, \`$session_end\`.
 

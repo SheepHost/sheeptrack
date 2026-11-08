@@ -81,6 +81,7 @@ const FALLBACK = { primary: '#004d40', background: '#f9fafb', text: '#2a3a40' };
             </section>
 
             <section class="card stack"><h2>{{ t('consent.section.style') }}</h2>
+              <p class="muted small">{{ t('consent.styleAuto') }}</p>
               <div class="grid-cards">
                 @for (k of colorKeys; track k) {
                   <div class="color">

@@ -39,7 +39,17 @@ Les textes par défaut mettent « Tout refuser » au même niveau que « Tout ac
 - Couleurs des boutons, du fond et du texte : une couleur CSS, par exemple \`#004d40\`. Un avertissement s'affiche si le contraste du texte est sous 4,5:1.
 - **Police**, **URL du logo** (le SDK n'affiche que les logos en https ou en chemin relatif) et **Position** : Bas, Bas gauche, Centre.
 
-Sans couleur choisie, la bannière suit le thème clair ou sombre du navigateur.`,
+**Sans réglage, la bannière reprend l'apparence du site** : sa police, la couleur du texte et du fond de la page, la couleur et l'arrondi de son premier bouton. Ce que vous choisissez ici l'emporte. Le site peut aussi fixer le style dans son CSS avec des variables, sans toucher au dashboard :
+
+\`\`\`
+:root {
+  --pt-primary: #c8005a; --pt-primary-text: #fff;  /* boutons */
+  --pt-bg: #fff; --pt-text: #222; --pt-border: #ddd;
+  --pt-font: "Inter", sans-serif; --pt-radius: 6px;
+}
+\`\`\`
+
+Ordre de priorité : réglages du dashboard, puis variables \`--pt-*\` du site, puis apparence lue sur la page, puis thème clair ou sombre par défaut.`,
     },
     {
       id: 'publication',
@@ -68,7 +78,16 @@ Quand une configuration est publiée, le serveur contrôle aussi les envois : un
 - **\`identify\`** : appliqué seulement avec la catégorie « personnalisation ». Sinon l'appel est mis en attente et exécuté si le visiteur accepte plus tard. Retirer la catégorie remet l'utilisateur en anonyme.
 - **Pas de bannière** (désactivée, hors région, ou mesure exemptée) : mesure en mémoire seulement, sans cookie ni stockage persistant.
 
-Le visiteur peut changer d'avis à tout moment. Depuis votre page :
+**Le visiteur peut changer d'avis ou retirer son consentement à tout moment** (RGPD : retirer doit être aussi simple que donner).
+
+- Une fois un choix fait, un petit bouton rond **Gérer mes cookies** reste en bas à gauche de chaque page et rouvre les préférences.
+- Pour le remplacer par votre propre lien (pied de page par exemple), ajoutez l'attribut \`data-pt-consent-open\` à n'importe quel élément : le bouton flottant disparaît et un clic sur l'élément rouvre les préférences, sans code.
+
+\`\`\`
+<a href="#" data-pt-consent-open>Gérer mes cookies</a>
+\`\`\`
+
+Par code :
 
 \`\`\`
 SheepTrack.consent.open();          // rouvre les préférences (« Gérer mes cookies »)

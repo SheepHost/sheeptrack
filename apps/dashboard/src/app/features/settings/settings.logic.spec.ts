@@ -51,7 +51,7 @@ describe('agentPrompt', () => {
   });
   it('gives every follow-up prompt the guide URL and a diff review, install first', () => {
     const ps = agentPrompts('pk_1', 'https://t.example');
-    expect(ps.map((p) => p.id)).toEqual(['install', 'events', 'identify', 'flags', 'privacy']);
+    expect(ps.map((p) => p.id)).toEqual(['install', 'events', 'identify', 'flags', 'privacy', 'consent']);
     for (const p of ps) { expect(p.text).toContain('https://t.example/llms.txt'); expect(p.text).toContain('diff before committing'); }
   });
 });

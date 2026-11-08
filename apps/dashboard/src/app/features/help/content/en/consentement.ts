@@ -39,7 +39,17 @@ The default texts put "Reject all" at the same level as "Accept all". They state
 - Button, background and text colours: a CSS colour, for example \`#004d40\`. A warning shows when the text contrast is below 4.5:1.
 - **Font**, **Logo URL** (the SDK only shows logos served over https or with a relative path) and **Position**: Bottom, Bottom left, Centre.
 
-With no colour chosen, the banner follows the browser's light or dark theme.`,
+**With no setting, the banner takes the site's look**: its font, the page text and background colours, and the colour and corner radius of its first button. What you choose here wins. The site can also set the style in its own CSS with variables, without touching the dashboard:
+
+\`\`\`
+:root {
+  --pt-primary: #c8005a; --pt-primary-text: #fff;  /* buttons */
+  --pt-bg: #fff; --pt-text: #222; --pt-border: #ddd;
+  --pt-font: "Inter", sans-serif; --pt-radius: 6px;
+}
+\`\`\`
+
+Precedence: dashboard settings, then the site's \`--pt-*\` variables, then the look read from the page, then the default light or dark theme.`,
     },
     {
       id: 'publication',
@@ -68,7 +78,16 @@ When a configuration is published, the server also checks what is sent: a replay
 - **\`identify\`**: applied only with the "personalisation" category. Otherwise the call is kept on hold and runs if the visitor accepts later. Removing the category makes the user anonymous again.
 - **No banner** (turned off, outside the regions, or exempt measurement): in-memory measurement only, with no cookie or persistent storage.
 
-Visitors can change their mind at any time. From your page:
+**Visitors can change their mind or withdraw consent at any time** (GDPR: withdrawing must be as easy as giving).
+
+- Once a choice is made, a small round **Manage my cookies** button stays at the bottom left of every page and reopens the preferences.
+- To replace it with your own link (in the footer for instance), add the \`data-pt-consent-open\` attribute to any element: the floating button goes away and a click on the element reopens the preferences, no code needed.
+
+\`\`\`
+<a href="#" data-pt-consent-open>Manage my cookies</a>
+\`\`\`
+
+From code:
 
 \`\`\`
 SheepTrack.consent.open();          // reopens the preferences ("Manage my cookies")
