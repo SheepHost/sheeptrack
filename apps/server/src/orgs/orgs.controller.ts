@@ -92,6 +92,8 @@ export class OrgsController {
     await this.prisma.$transaction([
       this.prisma.projectMember.deleteMany({ where: { organizationId: orgId, userId } }),
       this.prisma.membership.delete({ where: { userId_organizationId: { userId, organizationId: orgId } } }),
+      // A former member's share links stop working with their access.
+      this.prisma.shareLink.updateMany({ where: { organizationId: orgId, createdBy: userId, revokedAt: null }, data: { revokedAt: new Date() } }),
     ]);
     await this.audit.log(orgId, t.principal, 'member.remove', userId);
   }

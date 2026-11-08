@@ -218,6 +218,15 @@ test('sessions: replay chunks relayed (gzip), share links (expiry, revocation, s
   assert.equal((await sdk().req('GET', '/api/v1/share/not-a-real-token-at-all-0000')).status, 404);
   assert.ok(!JSON.stringify((await A.client.req('GET', `${base()}/share-links`)).json).includes(link.json.token), 'token stored hashed, never listed');
 
+  assert.equal((await M.client.req('POST', `${base()}/share-links`, { targetKind: 'project' })).status, 403, 'whole-project links need an admin');
+  // A removed member's links die with the membership.
+  const X = await signup(h.base, 'prod-x');
+  await h.owner.query(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'member')`, [X.userId, A.orgId]);
+  const xl = await X.client.req('POST', `${base()}/share-links`, { targetKind: 'replay', targetId: sid, expiresInDays: 1 });
+  assert.equal(xl.status, 201, xl.text);
+  assert.equal((await A.client.req('DELETE', `/api/v1/organizations/${A.orgId}/members/${X.userId}`)).status, 204);
+  assert.equal((await sdk().req('GET', `/api/v1/share/${xl.json.token}`)).status, 404, 'revoked with the member');
+
   const proj = (await A.client.req('POST', `${base()}/share-links`, { targetKind: 'project' })).json;
   const pl = await sdk().req('GET', `/api/v1/share/${proj.token}/sessions?limit=1`);
   assert.equal(pl.status, 200);
