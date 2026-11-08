@@ -1,0 +1,107 @@
+import { Body, Controller, Delete, ForbiddenException, Get, HttpException, Logger, Param, Post, Put, Req, Res } from '@nestjs/common';
+import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import type { Request, Response } from 'express';
+import { AnalyticsService } from '../analytics/analytics.service.js';
+import { MinRole, Public, Scope, Tenant } from '../auth/decorators.js';
+import { config } from '../config.js';
+import { AuditService } from '../core/audit.service.js';
+import { PrismaService } from '../core/prisma.service.js';
+import { RateLimiter } from '../core/rate-limiter.js';
+import type { TenantStore } from '../core/tenant-context.js';
+import { TooManyRequestsException } from '../core/too-many-requests.js';
+import { ExperimentsService } from '../experiments/experiments.service.js';
+import { FlagsService } from '../flags/flags.service.js';
+import { IngestService } from '../ingest/ingest.service.js';
+import { IssuesService } from '../issues/issues.service.js';
+import { UpdateMcpSettingsDto } from './dto.js';
+import { allowedTools, TOOLS, type ToolCtx } from './tools.js';
+
+const MCP_RPS = 5; // per key, burst 20: an agent loop, not a crawler
+const mcpSelect = { mcpEnabled: true, mcpTools: true, mcpWrite: true } as const;
+
+/**
+ * Hosted MCP server, stateless Streamable HTTP (one McpServer per request). Authenticated by a private project key
+ * (Authorization: Bearer sk_…) through the global AuthGuard, so tenant isolation is the REST API's.
+ */
+@ApiTags('mcp')
+@Controller('mcp')
+export class McpController {
+  private readonly log = new Logger('Mcp');
+  // Keyed by API key id, which only exists for authenticated keys: bounded, no sweep needed.
+  private readonly limiter = new RateLimiter();
+
+  constructor(
+    private readonly prisma: PrismaService, private readonly analytics: AnalyticsService, private readonly flags: FlagsService,
+    private readonly experiments: ExperimentsService, private readonly issues: IssuesService, private readonly ingest: IngestService,
+  ) {}
+
+  @Post()
+  @MinRole('viewer')
+  @Scope('read') // write tools check the write scope themselves
+  async handle(@Tenant() t: TenantStore, @Req() req: Request, @Res() res: Response) {
+    const p = t.principal!;
+    if (p.kind !== 'api_key' || !t.projectId) throw new ForbiddenException('The MCP endpoint accepts private project API keys only (Authorization: Bearer sk_…)');
+    const wait = this.limiter.take(`mcp:${p.id}`, MCP_RPS, 20);
+    if (wait) throw new TooManyRequestsException(wait);
+    const project = await this.prisma.project.findUniqueOrThrow({ where: { id: t.projectId }, select: { ...mcpSelect, publicKey: true } });
+    if (!project.mcpEnabled) throw new ForbiddenException('MCP is disabled for this project: an admin can enable it in Settings > AI agents (MCP)');
+
+    const ctx: ToolCtx = {
+      t: { ...t, orgId: t.orgId!, projectId: t.projectId }, publicKey: project.publicKey, req,
+      analytics: this.analytics, flags: this.flags, experiments: this.experiments, issues: this.issues, ingest: this.ingest,
+    };
+    const server = new McpServer({ name: 'sheeptrack', version: '1.0.0' });
+    for (const tool of allowedTools(project, p.scopes)) {
+      server.registerTool(tool.name, { description: tool.description, inputSchema: tool.input, annotations: { readOnlyHint: !tool.write } }, async (args: unknown) => {
+        try {
+          const out = await tool.run(ctx, args); // runs inside the request's TenantContext (set by AuthGuard)
+          return { content: [{ type: 'text' as const, text: JSON.stringify(out) }] };
+        } catch (e) {
+          if (!(e instanceof HttpException)) this.log.error(`Tool ${tool.name} failed: ${(e as Error).message}`);
+          return { isError: true, content: [{ type: 'text' as const, text: e instanceof HttpException ? e.message : 'Internal error' }] };
+        }
+      });
+    }
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.on('close', () => { void transport.close(); void server.close(); });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  }
+
+  /** Stateless server: no SSE stream to open, no session to end (MCP spec: 405). */
+  @Get() @Public() @ApiExcludeEndpoint()
+  get(@Res() res: Response) { this.notAllowed(res); }
+
+  @Delete() @Public() @ApiExcludeEndpoint()
+  delete(@Res() res: Response) { this.notAllowed(res); }
+
+  private notAllowed(res: Response) {
+    res.status(405).setHeader('Allow', 'POST').json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed: this MCP server is stateless, use POST' }, id: null });
+  }
+}
+
+/** MCP settings of a project: everyone reads them, admins change them. */
+@ApiTags('mcp')
+@Controller('api/v1/projects/:projectId/mcp')
+export class McpSettingsController {
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
+
+  @Get()
+  async get(@Param('projectId') id: string) {
+    return this.view(await this.prisma.project.findUniqueOrThrow({ where: { id }, select: mcpSelect }));
+  }
+
+  @MinRole('admin')
+  @Put()
+  async update(@Tenant() t: TenantStore, @Param('projectId') id: string, @Body() dto: UpdateMcpSettingsDto) {
+    const row = await this.prisma.project.update({ where: { id }, data: dto, select: mcpSelect });
+    await this.audit.log(t.orgId!, t.principal, 'project.mcp.update', id, { ...dto });
+    return this.view(row);
+  }
+
+  private view(p: { mcpEnabled: boolean; mcpTools: string[]; mcpWrite: boolean }) {
+    return { ...p, url: `${config.publicUrl}/mcp`, catalog: TOOLS.map((x) => ({ name: x.name, write: x.write })) };
+  }
+}
