@@ -40,4 +40,10 @@ class ProtocolTest {
         assertEquals(0x1f, g[0].toInt() and 0xff); assertEquals(0x8b, g[1].toInt() and 0xff)
         assertEquals("hello", GZIPInputStream(g.inputStream()).readBytes().decodeToString())
     }
+
+    @Test fun releaseIsAcceptedBySourcemapUpload() {
+        assertEquals("1.0+1", release("1.0", "1"))
+        assertEquals("1.0_beta_2_+42", release("1.0 beta(2)", "42"))
+        assertTrue(Regex("^[A-Za-z0-9_.+@-]{1,100}$").matches(release("x".repeat(200), "1"))) // server SAFE_RELEASE
+    }
 }

@@ -275,7 +275,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     fun errorProps(e: Throwable): Map<String, Any?> {
         val stack = e.stackTraceToString().take(8192)
         return mapOf("message" to (e.message ?: e.javaClass.name), "stack" to stack, "type" to e.javaClass.name,
-            "fingerprint" to murmur3(e.javaClass.name + (e.stackTrace.firstOrNull() ?: "")).toString(16), "release" to "${device.appVersion}(${device.appBuild})")
+            "fingerprint" to murmur3(e.javaClass.name + (e.stackTrace.firstOrNull() ?: "")).toString(16), "release" to release(device.appVersion, device.appBuild))
     }
 
     // Persisted crash events go out on the next launch, if analytics is (still) allowed.
