@@ -1,5 +1,6 @@
-import { FROM_EVENTS, UID, hostSql, num, sql, whereSql, type Filters, type Run, type Scope, type Sql } from './common.js';
+import { FROM_EVENTS, UID, hostSql, num, raw, sql, whereSql, type Filters, type Run, type Scope, type Sql } from './common.js';
 
+const ASC = raw('ASC'), DESC = raw('DESC');
 
 export interface AttributionSpec {
   filters: Filters;
@@ -13,31 +14,34 @@ export interface AttributionResult { conversions: number; rows: AttributionRow[]
 
 /**
  * First / last contact attribution (FR-ADV-09). A touch is an event carrying utm_source or an external referrer;
- * each conversion event is credited to the user's first and latest touch up to that moment. No touch → "(direct)".
+ * each conversion event is credited to the user's first and latest touch in the `lookbackDays` before it. No touch → "(direct)".
+ * The global filters select the conversions only: the touches that led to them are any of the user's events.
  */
 export async function attribution(run: Run, s: Scope, q: AttributionSpec): Promise<AttributionResult> {
-  const f = q.filters;
   const lookback = q.lookbackDays ?? 30;
+  // One indexed lookup per conversion (events by project, distinct_id, ts) on the raw ids of its user: no per-user window over the whole history.
+  const touch = (dir: Sql) => sql`LEFT JOIN LATERAL (
+      SELECT ${dimSql(q.dimension)} AS l FROM (
+        SELECT e.ts, NULLIF(e.props ->> 'utm_source', '') AS usrc, NULLIF(e.props ->> 'utm_medium', '') AS med, NULLIF(e.props ->> 'utm_campaign', '') AS cmp,
+               ${hostSql(sql`e.props ->> 'referrer'`)} AS rhost, ${hostSql(sql`e.props ->> 'url'`)} AS uhost
+        FROM events e
+        WHERE e.project_id = ${s.projectId}::uuid AND e.distinct_id = ANY(u.ids)
+          AND e.ts >= c.ts - ${lookback}::int * interval '1 day' AND e.ts <= c.ts
+          AND (e.props ->> 'utm_source' IS NOT NULL OR e.props ->> 'referrer' IS NOT NULL)) t0,
+        LATERAL (SELECT COALESCE(t0.usrc, t0.rhost) AS src) x
+      WHERE t0.usrc IS NOT NULL OR (t0.rhost IS NOT NULL AND t0.rhost IS DISTINCT FROM t0.uhost)
+      ORDER BY t0.ts ${dir} LIMIT 1) ${raw(dir === ASC ? 'ft' : 'lt')} ON true`;
   const rows = await run<{ first_l: string; last_l: string; n: number }>(sql`
-    WITH ev AS (
-      SELECT ${UID} AS uid, e.ts, e.name,
-             NULLIF(e.props ->> 'utm_source', '') AS usrc, NULLIF(e.props ->> 'utm_medium', '') AS med, NULLIF(e.props ->> 'utm_campaign', '') AS cmp,
-             ${hostSql(sql`e.props ->> 'referrer'`)} AS rhost, ${hostSql(sql`e.props ->> 'url'`)} AS uhost
-      FROM ${FROM_EVENTS}
-      WHERE ${whereSql(s, { ...f, from: new Date(f.from.getTime() - lookback * 86400_000) }, [])}
-        AND (e.name = ${q.conversionEvent}::text OR e.props ->> 'utm_source' IS NOT NULL OR e.props ->> 'referrer' IS NOT NULL)
-    ), t AS (
-      SELECT uid, ts, name, usrc, med, cmp,
-             (usrc IS NOT NULL OR (rhost IS NOT NULL AND rhost IS DISTINCT FROM uhost)) AS touch,
-             COALESCE(usrc, rhost) AS src
-      FROM ev
-    ), w AS (
-      SELECT uid, ts, name = ${q.conversionEvent}::text AS conv,
-             array_agg(${dimSql(q.dimension)}) FILTER (WHERE touch) OVER (PARTITION BY uid ORDER BY ts, touch DESC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS touches
-      FROM t
+    WITH c AS MATERIALIZED (
+      SELECT ${UID} AS uid, e.ts FROM ${FROM_EVENTS} WHERE ${whereSql(s, q.filters, [sql`e.name = ${q.conversionEvent}::text`])}
+    ), u AS (
+      -- raw ids whose events count as this unified user: itself and the anonymous ids merged into it
+      SELECT uid, uid || ARRAY(SELECT l.anonymous_id FROM identity_links l WHERE l.project_id = ${s.projectId}::uuid AND l.distinct_id = cu.uid) AS ids
+      FROM (SELECT DISTINCT uid FROM c) cu
     )
-    SELECT COALESCE(touches[1], '(direct)') AS first_l, COALESCE(touches[cardinality(touches)], '(direct)') AS last_l, count(*)::int AS n
-    FROM w WHERE conv AND ts >= ${f.from.toISOString()}::timestamptz GROUP BY 1, 2`);
+    SELECT COALESCE(ft.l, '(direct)') AS first_l, COALESCE(lt.l, '(direct)') AS last_l, count(*)::int AS n
+    FROM c JOIN u ON u.uid = c.uid ${touch(ASC)} ${touch(DESC)}
+    GROUP BY 1, 2`);
   const by = new Map<string, AttributionRow>();
   let conversions = 0;
   for (const r of rows) {

@@ -54,7 +54,8 @@ export function start(ctx: ReplayCtx): ReplayHandle {
       const st = await ctx.post(c.sid, c.seq, c.json); // retried with backoff by the core; 0 = gave up
       if (st === 403) { stop(); break; } // consent refused server-side (FR-CMP-08)
       if (dead) break;
-      pending.shift();
+      const i = pending.indexOf(c); // by identity: beacon() or the MAX_PENDING cap may have removed others meanwhile
+      if (i >= 0) pending.splice(i, 1);
     }
     sending = false;
   }
@@ -85,7 +86,7 @@ export function start(ctx: ReplayCtx): ReplayHandle {
       },
       maskAllInputs: mask.all_inputs !== false,
       maskInputOptions: { password: true, email: true, tel: true, text: true, search: true, url: true, number: true, textarea: true, select: true },
-      maskTextSelector: ['[data-pt-mask]', 'option', mask.text_selector].filter(Boolean).join(','),
+      maskTextSelector: ['[data-pt-mask]', 'option', '[contenteditable]:not([contenteditable=false])', mask.text_selector].filter(Boolean).join(','),
       blockSelector: ['[data-pt-block]', mask.block_selector].filter(Boolean).join(','),
       recordCanvas: false, // the player cannot replay canvas (needs allow-scripts)
       sampling: { mousemove: 50, scroll: 150 },
@@ -100,11 +101,12 @@ export function start(ctx: ReplayCtx): ReplayHandle {
     stop,
     pause() { stopFn?.(); stopFn = undefined; flush(); }, // user pause keeps what was recorded
     resume() { if (!stopFn && !dead) begin(); },
-    beacon() { // pagehide: ship the current buffer and anything still unacknowledged
+    beacon() { // hidden/pagehide: ship the current buffer and anything still unacknowledged
       if (dead) return;
       const c = cut();
       if (c) pending.push(c);
-      pending.splice(0).forEach((p) => ctx.beacon(p.sid, p.seq, p.json));
+      // A refused beacon (> ~64 KB, e.g. a full snapshot) stays queued; the chunk being POSTed is left to pump().
+      for (const p of pending.slice(sending ? 1 : 0)) if (ctx.beacon(p.sid, p.seq, p.json)) pending.splice(pending.indexOf(p), 1);
     },
   };
 }

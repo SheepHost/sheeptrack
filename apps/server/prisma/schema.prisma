@@ -80,6 +80,10 @@ model User {
   /// AES-256-GCM encrypted with ENCRYPTION_KEY
   totpSecret     String?         @map("totp_secret")
   totpEnabled    Boolean         @default(false) @map("totp_enabled")
+  /// Last accepted TOTP time step (30 s counter): a code is never accepted twice
+  totpLastStep   Int?            @map("totp_last_step")
+  /// Bumped to revoke every session (JWT claim `sv`)
+  sessionVersion Int             @default(0) @map("session_version")
   oidcIssuer     String?         @map("oidc_issuer")
   oidcSubject    String?         @map("oidc_subject")
   emailVerifiedAt DateTime?      @map("email_verified_at") @db.Timestamptz
@@ -158,6 +162,10 @@ model Project {
   replayQuotaMonth    Int?               @map("replay_quota_month")
   /// RemoteConfig.replay overrides: { enabled, triggers, mask, wifi_only }
   settings            Json               @default("{}")
+  /// Hosted MCP server (/mcp): off by default; allow-list of tool names; write tools also need mcp_write and a write-scoped key
+  mcpEnabled          Boolean            @default(false) @map("mcp_enabled")
+  mcpTools            String[]           @default(["get_project_overview", "list_events", "query_trends", "query_funnel", "query_retention", "query_paths", "list_errors", "list_flags", "get_experiment_results", "install_check"]) @map("mcp_tools")
+  mcpWrite            Boolean            @default(false) @map("mcp_write")
   createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz
   organization        Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   apiKeys             ApiKey[]

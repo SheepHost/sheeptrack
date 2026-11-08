@@ -12,6 +12,7 @@ import { HeatCanvas } from './heat-canvas';
 import { HeatSnapshot } from './heat-snapshot';
 import { blobs, reachedAt } from './heatmaps.logic';
 import { HelpLink } from '../help/help-link';
+import { ProjectGate } from '../observe/project-gate';
 
 /**
  * Heatmaps (FR-ADV): clicks on the page, scroll depth, rage / dead clicks.
@@ -20,10 +21,10 @@ import { HelpLink } from '../help/help-link';
  */
 @Component({
   selector: 'st-heatmaps-page',
-  imports: [HelpLink, AnalysisState, Button, RouterLink, SegmentedControl, Stat, Table, SeriesChart, HeatCanvas, HeatSnapshot],
+  imports: [ProjectGate, HelpLink, AnalysisState, Button, RouterLink, SegmentedControl, Stat, Table, SeriesChart, HeatCanvas, HeatSnapshot],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page" style="--accent: var(--series-6)">
+    <st-project-gate><div class="page" style="--accent: var(--series-6)">
       <div class="page-head"><h1>{{ t('nav.heatmaps') }}</h1><st-help-link view="heatmaps" /></div>
       <section class="card editor">
         <div class="row">
@@ -71,7 +72,7 @@ import { HelpLink } from '../help/help-link';
           <st-table [columns]="pageCols()" [rows]="pageRows()" [caption]="t('heatmaps.pages')" [clickable]="true" (rowClick)="pick($event.urlPattern)" csvName="heatmap-pages" />
         </st-analysis-state>
       </section>
-    </div>
+    </div></st-project-gate>
   `,
   styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .editor { display: grid; gap: var(--sp-3); } .grow { flex: 1 1 260px; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--sp-4); } .stats > * { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); }

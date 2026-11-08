@@ -27,6 +27,7 @@ import { BillingModule } from './billing/billing.module.js';
 import { AgentsModule } from './agents/agents.module.js';
 import { ReplayModule } from './replay/replay.module.js';
 import { LiveModule } from './live/live.module.js';
+import { McpModule } from './mcp/mcp.module.js';
 
 // Feature modules own their controllers/providers: this file should not need edits when they are filled in.
 @Module({
@@ -65,6 +66,7 @@ import { LiveModule } from './live/live.module.js';
     AgentsModule,
     ReplayModule,
     LiveModule,
+    McpModule,
   ],
   providers: [
     { provide: APP_PIPE, useValue: new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }) },

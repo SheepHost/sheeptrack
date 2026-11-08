@@ -20,6 +20,7 @@ export const VIEW_GUIDE = {
   settings: 'projets-et-cles',
   'settings/install': 'installer-sdk-web',
   'settings/keys': 'projets-et-cles',
+  'settings/mcp': 'connecter-un-assistant-ia',
   'settings/team': 'equipe-et-roles',
   'settings/account': 'securite-compte',
   'settings/retention': 'rgpd-et-retention',

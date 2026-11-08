@@ -85,3 +85,6 @@ internal fun uuid7(nowMs: Long = System.currentTimeMillis()): String {
 
 internal fun isoTs(ms: Long = System.currentTimeMillis()): String =
     java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(ms))
+
+/** "versionName+versionCode", restricted to what the source-map upload accepts (server safeRelease). */
+internal fun release(version: String, build: String): String = "$version+$build".replace(Regex("[^A-Za-z0-9_.+@-]"), "_").take(100)

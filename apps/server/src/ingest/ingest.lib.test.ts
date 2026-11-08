@@ -3,18 +3,19 @@ import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
 import {
-  cleanEvent, cohortIds, consentAllows, errorFingerprint, inflate, isServerOnly, originAllowed, parseBatch, parseUA, resolveCohorts,
+  TtlCache, cleanEvent, cohortIds, consentAllows, errorFingerprint, flagProps, inflate, isServerOnly, originAllowed, parseBatch, parseUA, resolveCohorts,
 } from './ingest.lib.js';
 
 const ev = (over: Record<string, unknown> = {}) => ({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b11', event: '$pageview', ts: '2026-10-20T10:12:03.120Z', distinct_id: 'anon_1', ...over });
 
-test('inflate: gzip detected by magic bytes, plain passthrough, size caps', () => {
+test('inflate: gzip detected by magic bytes, plain passthrough, size caps', async () => {
   const body = Buffer.from(JSON.stringify({ a: 1 }));
-  assert.deepEqual(inflate(gzipSync(body), 1000), body);
-  assert.deepEqual(inflate(body, 1000), body);
-  assert.throws(() => inflate(gzipSync(Buffer.alloc(5000)), 1000), { status: 413 });
-  assert.throws(() => inflate(Buffer.alloc(2000), 1000), { status: 413 });
-  assert.throws(() => inflate(Buffer.from([0x1f, 0x8b, 1, 2, 3]), 1000), { status: 400 });
+  assert.deepEqual(await inflate(gzipSync(body), 1000), body);
+  assert.deepEqual(await inflate(body, 1000), body);
+  await assert.rejects(inflate(gzipSync(Buffer.alloc(5000)), 1000), { status: 413 });
+  await assert.rejects(inflate(gzipSync(Buffer.alloc(64 * 1_048_576)), 8 * 1_048_576), { status: 413 }); // 64 MiB bomb, ~64 KiB gzipped
+  await assert.rejects(inflate(Buffer.alloc(2000), 1000), { status: 413 });
+  await assert.rejects(inflate(Buffer.from([0x1f, 0x8b, 1, 2, 3]), 1000), { status: 400 });
 });
 
 test('cleanEvent / parseBatch: invalid events dropped one by one, future ts clamped', () => {
@@ -25,6 +26,8 @@ test('cleanEvent / parseBatch: invalid events dropped one by one, future ts clam
   assert.equal(cleanEvent(ev({ props: [1] }), now), null);
   assert.equal(cleanEvent(ev({ environment: 'staging' }), now), null);
   assert.equal(cleanEvent(ev({ ts: '2030-01-01T00:00:00Z' }), now)!.at.getTime(), now);
+  assert.equal(cleanEvent(ev({ ts: '2030-01-01T00:00:00Z' }), now)!.clamped, true);
+  assert.equal(cleanEvent(ev(), now)!.clamped, undefined);
   const b = parseBatch({ api_key: 'pk_x', batch: [ev(), { nope: true }, ev({ distinct_id: '' })] });
   assert.equal(b.events.length, 1);
   assert.equal(b.rejected, 2);
@@ -84,11 +87,36 @@ test('cohorts: $cohort conditions resolved server-side, then evaluateFlag', () =
   assert.deepEqual(cohortIds([flag]), ['c1', 'c2']);
   assert.ok(isServerOnly(flag));
   assert.ok(isServerOnly({ ...flag, groups: [{ conditions: [{ property: 'email', operator: 'eq', value: 'a@b.c' }] }] }));
-  assert.ok(!isServerOnly({ ...flag, groups: [{ conditions: [{ property: 'country', operator: 'eq', value: 'FR' }] }] }));
+  assert.ok(isServerOnly({ ...flag, groups: [{ conditions: [{ property: 'country', operator: 'eq', value: 'FR' }] }] }));
+  assert.ok(!isServerOnly({ ...flag, groups: [{ conditions: [{ property: 'plan', operator: 'eq', value: 'pro' }] }] }));
   const run = (members: string[], f = flag) => { const r = resolveCohorts(f, new Set(members)); return evaluateFlag(r.flag, 'u1', r.props).enabled; };
   assert.equal(run(['c2']), true);
   assert.equal(run([]), false);
   const nin: FlagDefinition = { ...flag, groups: [{ conditions: [{ property: '$cohort', operator: 'nin', value: 'c1' }] }] };
   assert.equal(run(['c1'], nin), false);
   assert.equal(run(['c9'], nin), true);
+});
+
+test('flagProps: ids and e-mail never come from the caller (no membership oracle)', () => {
+  const p = flagProps({ plan: 'pro', email: 'victim@x.io', $email: 'v@x.io', distinct_id: 'victim', $distinct_id: 'victim', country: 'US' }, { email: 'me@x.io' }, 'me', 'FR');
+  assert.deepEqual(p, { plan: 'pro', email: 'me@x.io', country: 'FR', distinct_id: 'me', $distinct_id: 'me' });
+  assert.equal(flagProps({ email: 'victim@x.io' }, {}, 'me').email, undefined);
+  const flag: FlagDefinition = { key: 'f', active: true, rollout_percent: 100, groups: [{ conditions: [{ property: 'email', operator: 'eq', value: 'victim@x.io' }] }] };
+  assert.equal(evaluateFlag(flag, 'me', flagProps({ email: 'victim@x.io' }, {}, 'me')).enabled, false);
+});
+
+test('TtlCache: loads once per ttl, caches null, sweeps expired entries', async () => {
+  const c = new TtlCache<string | null>(1000);
+  let loads = 0;
+  const load = async () => { loads++; return null; };
+  assert.equal(await c.get('k', load, 0), null);
+  assert.equal(await c.get('k', load, 999), null);
+  assert.equal(loads, 1);
+  await c.get('k', load, 1000);
+  assert.equal(loads, 2);
+  c.set('x', 'v', 0);
+  assert.equal(await c.get('x', load, 500), 'v');
+  c.sweep(5000);
+  await c.get('x', load, 5000);
+  assert.equal(loads, 3);
 });

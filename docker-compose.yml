@@ -1,7 +1,8 @@
 # Stack locale complète, une seule commande : docker compose up --build
 # app (API + dashboard + player + SDK) + PostgreSQL 17 + RustFS (S3). Dashboard : http://localhost:3000
 # Pour la production (Dokploy, S3 externe, Traefik) : deploy/docker-compose.yml.
-# Valeurs de développement uniquement : changer les secrets avant d'exposer cette stack.
+# Valeurs de développement uniquement : le port n'écoute que sur 127.0.0.1. Ne pas exposer cette stack :
+# avec un PUBLIC_URL https, le serveur refuse ces secrets par défaut (utiliser deploy/docker-compose.yml).
 name: sheeptrack-local
 
 services:
@@ -18,7 +19,7 @@ services:
       retries: 30
 
   s3:
-    image: rustfs/rustfs:latest
+    image: rustfs/rustfs:latest@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
     environment:
       RUSTFS_ACCESS_KEY: sheeptrack
       RUSTFS_SECRET_KEY: sheeptrack-secret
@@ -37,7 +38,7 @@ services:
       db: { condition: service_healthy }
       s3: { condition: service_healthy }
       bucket: { condition: service_completed_successfully }
-    ports: ["${PORT:-3000}:3000"]
+    ports: ["127.0.0.1:${PORT:-3000}:3000"]
     environment: &env
       DATABASE_URL: postgresql://sheeptrack_app:sheeptrack-app@db:5432/sheeptrack
       DATABASE_MIGRATE_URL: postgresql://postgres:postgres@db:5432/sheeptrack

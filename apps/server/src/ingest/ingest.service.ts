@@ -3,7 +3,7 @@ import { Interval } from '@nestjs/schedule';
 import type { Request } from 'express';
 import { gzipSync } from 'node:zlib';
 import {
-  LIMITS, evaluateFlag,
+  CONSENT_CATEGORIES, LIMITS, evaluateFlag,
   type ConsentCategory, type ConsentRecord, type ConsentState, type FlagDefinition, type FlagsResponse, type RemoteConfig,
 } from '@sheeptrack/protocol';
 import type { ConsentConfig } from '../generated/prisma/client.js';
@@ -16,9 +16,10 @@ import { S3Service, objectKey } from '../core/s3.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { UsageService, limitsOf, type OrgLimits } from '../core/usage.service.js';
 import { UUID_RE } from '../auth/auth.guard.js';
-import { effectiveActive } from '../flags/flags.lib.js';
+import { CohortsService } from '../cohorts/cohorts.service.js';
+import { effectiveActive, toFlagDefinition } from '../flags/flags.lib.js';
 import {
-  SESSION_ID_RE, cohortIds, consentAllows, errorFingerprint, inflate, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
+  SESSION_ID_RE, TtlCache, cohortIds, consentAllows, errorFingerprint, flagProps, inflate, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
   type CleanEvent, type ConsentLogLite, type ConsentPolicy, type parseBatch,
 } from './ingest.lib.js';
 
@@ -44,21 +45,20 @@ const FLAGS_CACHE_MS = 10_000; // NFR-15: flag changes visible in < 30 s
 const IP_RPS = 200;
 const FLAGS_IP_RPS = 3; // sustained per IP, burst 30
 const FLAGS_KEY_RPS = 100;
-const MAX_INFLATED = 50 * 1_048_576;
-const CATEGORIES: ConsentCategory[] = ['necessary', 'analytics', 'replay', 'personalization', 'marketing'];
+const MAX_INFLATED = 4 * LIMITS.replayChunkBytes; // 8 MiB: SDKs flush chunks at ~1 MB raw, and it bounds a gzip bomb
 
-type Cached<T> = { v: T; exp: number };
-const fresh = <T>(c: Cached<T> | undefined): c is Cached<T> => !!c && c.exp > Date.now();
 const iso = (d: Date) => d.toISOString();
+/** Upserts lock their rows in this order: concurrent batches touching the same keys cannot deadlock. */
+const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 @Injectable()
 export class IngestService {
   private readonly limiter = new RateLimiter();
   private readonly flagsLimiter = new RateLimiter();
-  private readonly projects = new Map<string, Cached<ProjectCtx | null>>();
-  private readonly consentConfigs = new Map<string, Cached<ConsentConfig | null>>();
-  private readonly consentLogs = new Map<string, Cached<ConsentLogLite | null>>();
-  private readonly flagSets = new Map<string, Cached<{ all: FlagDefinition[]; pub: FlagDefinition[]; etag: string }>>();
+  private readonly projects = new TtlCache<ProjectCtx | null>(CACHE_MS); // null cached too: random keys cost one query per 30 s
+  private readonly consentConfigs = new TtlCache<ConsentConfig | null>(CACHE_MS);
+  private readonly consentLogs = new TtlCache<ConsentLogLite | null>(CACHE_MS);
+  private readonly flagSets = new TtlCache<{ all: FlagDefinition[]; pub: FlagDefinition[]; etag: string }>(FLAGS_CACHE_MS);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -66,15 +66,14 @@ export class IngestService {
     private readonly usage: UsageService,
     private readonly geo: GeoService,
     private readonly metrics: MetricsService,
+    private readonly cohorts: CohortsService,
   ) {}
 
   @Interval(60_000)
   sweep() {
     this.limiter.sweep();
     this.flagsLimiter.sweep();
-    for (const m of [this.projects, this.consentConfigs, this.consentLogs, this.flagSets] as Map<string, Cached<unknown>>[]) {
-      for (const [k, c] of m) if (!fresh(c)) m.delete(k);
-    }
+    for (const c of [this.projects, this.consentConfigs, this.consentLogs, this.flagSets]) c.sweep();
   }
 
   /** Drops the cached flag definitions and consent config of a project (called by the admin modules, NFR-15). */
@@ -85,39 +84,46 @@ export class IngestService {
   }
 
   // ---------- key, origin, rate limits (SEC-08, FR-ORG-06) ----------
-  async gate(req: Request, apiKey: unknown): Promise<ProjectCtx> {
-    const ipWait = this.limiter.take(`ip:${req.ip}`, IP_RPS);
-    if (ipWait) throw new TooManyRequestsException(ipWait);
+  /** First check of every /i/v1 call, before the body is decompressed or parsed. */
+  throttleIp(req: Request) {
+    const wait = this.limiter.take(`ip:${req.ip}`, IP_RPS);
+    if (wait) throw new TooManyRequestsException(wait);
+  }
+
+  /**
+   * Key, origin and per-key limits; the caller ran throttleIp first. `perKeyLimit` false for the cached GETs (config,
+   * flag definitions): SDK polls must not eat the event budget of the key.
+   */
+  async gate(req: Request, apiKey: unknown, perKeyLimit = true): Promise<ProjectCtx> {
     if (typeof apiKey !== 'string' || !apiKey.startsWith('pk_') || apiKey.length > 100) throw new UnauthorizedException('Invalid api key');
     const p = await this.project(apiKey);
     if (!p) throw new UnauthorizedException('Invalid api key');
     if (p.suspended) throw new ForbiddenException('Organization suspended');
     const appId = typeof req.headers['x-app-id'] === 'string' ? req.headers['x-app-id'] : undefined;
     if (!originAllowed(p, req.headers.origin, appId)) throw new ForbiddenException('Origin not allowed');
+    if (!perKeyLimit) return p;
     const wait = Math.max(
-      this.limiter.take(`key:${apiKey}`, LIMITS.requestsPerSecondPerKey),
+      this.limiter.take(`key:${apiKey}`, p.limits.ingest_rps || LIMITS.requestsPerSecondPerKey), // 0 = unset, as for the org bucket
       p.limits.ingest_rps ? this.limiter.take(`org:${p.orgId}`, p.limits.ingest_rps) : 0,
     );
     if (wait) throw new TooManyRequestsException(wait);
     return p;
   }
 
-  private async project(publicKey: string): Promise<ProjectCtx | null> {
-    const c = this.projects.get(publicKey);
-    if (fresh(c)) return c.v;
-    // A rotated-out key keeps working until previous_key_expires_at (public key rotation with overlap).
-    const row = await this.prisma.project.findFirst({
-      where: { OR: [{ publicKey }, { previousPublicKey: publicKey, previousKeyExpiresAt: { gt: new Date() } }] },
-      include: { organization: { include: { plan: true } } },
+  private project(publicKey: string): Promise<ProjectCtx | null> {
+    return this.projects.get(publicKey, async () => {
+      // A rotated-out key keeps working until previous_key_expires_at (public key rotation with overlap).
+      const row = await this.prisma.project.findFirst({
+        where: { OR: [{ publicKey }, { previousPublicKey: publicKey, previousKeyExpiresAt: { gt: new Date() } }] },
+        include: { organization: { include: { plan: true } } },
+      });
+      return row && {
+        id: row.id, orgId: row.organizationId, allowedOrigins: row.allowedOrigins, allowedAppIds: row.allowedAppIds,
+        environmentDefault: row.environmentDefault === 'dev' ? 'dev' : 'prod', eventSampleRate: row.eventSampleRate,
+        sessionSampleRate: row.sessionSampleRate, replaySampleRate: row.replaySampleRate, replayQuotaMonth: row.replayQuotaMonth,
+        settings: isObject(row.settings) ? row.settings : {}, limits: limitsOf(row.organization.plan), suspended: row.organization.status === 'suspended',
+      };
     });
-    const v: ProjectCtx | null = row && {
-      id: row.id, orgId: row.organizationId, allowedOrigins: row.allowedOrigins, allowedAppIds: row.allowedAppIds,
-      environmentDefault: row.environmentDefault === 'dev' ? 'dev' : 'prod', eventSampleRate: row.eventSampleRate,
-      sessionSampleRate: row.sessionSampleRate, replaySampleRate: row.replaySampleRate, replayQuotaMonth: row.replayQuotaMonth,
-      settings: isObject(row.settings) ? row.settings : {}, limits: limitsOf(row.organization.plan), suspended: row.organization.status === 'suspended',
-    };
-    this.projects.set(publicKey, { v, exp: Date.now() + CACHE_MS }); // null cached too: random keys cost one query per 30 s
-    return v;
   }
 
   // ---------- installation check for humans and coding agents (GET /i/v1/doctor) ----------
@@ -150,15 +156,13 @@ export class IngestService {
   }
 
   // ---------- consent (FR-CMP-05/08, SEC-18) ----------
-  private async consentConfig(p: ProjectCtx): Promise<ConsentConfig | null> {
-    const c = this.consentConfigs.get(p.id);
-    if (fresh(c)) return c.v;
-    const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentConfig.findFirst({
-      where: { projectId: p.id, publishedAt: { not: null } }, orderBy: { version: 'desc' },
-    }));
-    const v = row && (row.settings as { enabled?: boolean } | null)?.enabled !== false ? row : null;
-    this.consentConfigs.set(p.id, { v, exp: Date.now() + CACHE_MS });
-    return v;
+  private consentConfig(p: ProjectCtx): Promise<ConsentConfig | null> {
+    return this.consentConfigs.get(p.id, async () => {
+      const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentConfig.findFirst({
+        where: { projectId: p.id, publishedAt: { not: null } }, orderBy: { version: 'desc' },
+      }));
+      return row && (row.settings as { enabled?: boolean } | null)?.enabled !== false ? row : null;
+    });
   }
 
   private async policy(p: ProjectCtx): Promise<ConsentPolicy | null> {
@@ -166,16 +170,13 @@ export class IngestService {
     return cfg && { version: cfg.version, validityDays: Number((cfg.settings as { validity_days?: number }).validity_days ?? 180) };
   }
 
-  private async consentLog(p: ProjectCtx, consentId: string): Promise<ConsentLogLite | null> {
-    const k = `${p.id}|${consentId}`;
-    const c = this.consentLogs.get(k);
-    if (fresh(c)) return c.v;
-    const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.findFirst({
-      where: { projectId: p.id, consentId }, orderBy: { ts: 'desc' }, select: { choices: true, ts: true, policyVersion: true },
-    }));
-    const v = row && { choices: row.choices as ConsentLogLite['choices'], ts: row.ts, policyVersion: row.policyVersion };
-    this.consentLogs.set(k, { v, exp: Date.now() + CACHE_MS });
-    return v;
+  private consentLog(p: ProjectCtx, consentId: string): Promise<ConsentLogLite | null> {
+    return this.consentLogs.get(`${p.id}|${consentId}`, async () => {
+      const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.findFirst({
+        where: { projectId: p.id, consentId }, orderBy: { ts: 'desc' }, select: { choices: true, ts: true, policyVersion: true },
+      }));
+      return row && { choices: row.choices as ConsentLogLite['choices'], ts: row.ts, policyVersion: row.policyVersion };
+    });
   }
 
   async allows(p: ProjectCtx, category: ConsentCategory, state: ConsentState | undefined): Promise<boolean> {
@@ -191,13 +192,13 @@ export class IngestService {
     if (typeof r.consent_id !== 'string' || !r.consent_id || r.consent_id.length > 100) throw new BadRequestException('consent_id required');
     if (!Number.isInteger(r.policy_version) || r.policy_version < 0) throw new BadRequestException('policy_version must be an integer');
     if (!['banner', 'api', 'sheet', 'withdraw'].includes(r.source)) throw new BadRequestException('Invalid source');
-    if (!isObject(r.choices) || Object.entries(r.choices).some(([k, v]) => !CATEGORIES.includes(k as ConsentCategory) || typeof v !== 'boolean')) {
+    if (!isObject(r.choices) || Object.entries(r.choices).some(([k, v]) => !CONSENT_CATEGORIES.includes(k as ConsentCategory) || typeof v !== 'boolean')) {
       throw new BadRequestException('choices must map categories to booleans');
     }
     const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.create({
       data: { projectId: p.id, organizationId: p.orgId, consentId: r.consent_id, policyVersion: r.policy_version, choices: r.choices, source: r.source, country: this.geo.country(ip) },
     }));
-    this.consentLogs.set(`${p.id}|${r.consent_id}`, { v: { choices: r.choices, ts: row.ts, policyVersion: r.policy_version }, exp: Date.now() + CACHE_MS });
+    this.consentLogs.set(`${p.id}|${r.consent_id}`, { choices: r.choices, ts: row.ts, policyVersion: r.policy_version });
     return { id: row.id };
   }
 
@@ -229,8 +230,12 @@ export class IngestService {
         SELECT ${p.id}::uuid, ${p.orgId}::uuid, e.id, e.ts, e.name, e.distinct_id, e.session_id, e.env, e.props::jsonb
         FROM unnest(${accepted.map((e) => e.id)}::uuid[], ${accepted.map((e) => iso(e.at))}::timestamptz[], ${accepted.map((e) => e.event)}::text[],
                     ${accepted.map((e) => e.distinct_id)}::text[], ${accepted.map((e) => e.session_id ?? null)}::text[],
-                    ${accepted.map((e) => e.environment ?? p.environmentDefault)}::text[], ${accepted.map((e) => JSON.stringify(e.props))}::text[])
-             AS e(id, ts, name, distinct_id, session_id, env, props)
+                    ${accepted.map((e) => e.environment ?? p.environmentDefault)}::text[], ${accepted.map((e) => JSON.stringify(e.props))}::text[],
+                    ${accepted.map((e) => e.clamped === true)}::boolean[])
+             AS e(id, ts, name, distinct_id, session_id, env, props, clamped)
+        -- a clamped ts differs on each retry: dedupe those on the id (distinct_id + ts hit an index)
+        WHERE NOT (e.clamped AND EXISTS (SELECT 1 FROM events x WHERE x.project_id = ${p.id}::uuid AND x.distinct_id = e.distinct_id
+                                         AND x.ts >= now() - interval '2 hours' AND x.id = e.id))
         ON CONFLICT DO NOTHING
         RETURNING id`;
       const ids = new Set(rows.map((r) => r.id));
@@ -267,7 +272,7 @@ export class IngestService {
       by.set(e.session_id, a);
     }
     if (!by.size) return;
-    const xs = [...by.values()];
+    const xs = [...by.values()].sort((a, b) => byKey(a.id, b.id));
     await tx.$executeRaw`
       INSERT INTO sessions (project_id, organization_id, id, distinct_id, environment, started_at, ended_at, duration_ms, entry_url, platform, os, app_version, country, error_count)
       SELECT ${p.id}::uuid, ${p.orgId}::uuid, s.id, s.did, s.env, s.st, s.en, LEAST(extract(epoch FROM s.en - s.st) * 1000, 2147483647)::int,
@@ -300,7 +305,7 @@ export class IngestService {
       by.set(e.distinct_id, a);
     }
     if (!by.size) return;
-    const xs = [...by.entries()];
+    const xs = [...by.entries()].sort(([a], [b]) => byKey(a, b));
     await tx.$executeRaw`
       INSERT INTO persons (project_id, organization_id, distinct_id, traits, first_seen, last_seen)
       SELECT ${p.id}::uuid, ${p.orgId}::uuid, x.d, x.t::jsonb, x.f, x.l
@@ -334,7 +339,7 @@ export class IngestService {
       by.set(fp, a);
     }
     if (!by.size) return;
-    const xs = [...by.entries()];
+    const xs = [...by.entries()].sort(([a], [b]) => byKey(a, b));
     await tx.$executeRaw`
       INSERT INTO issues (project_id, organization_id, fingerprint, title, first_seen, last_seen, count, last_version, versions)
       SELECT ${p.id}::uuid, ${p.orgId}::uuid, x.fp, x.t, x.f, x.l, x.c, x.v, CASE WHEN x.v IS NULL THEN '{}'::text[] ELSE ARRAY[x.v] END
@@ -358,7 +363,7 @@ export class IngestService {
     const seq = Number(seqRaw);
     if (!Number.isInteger(seq) || seq < 0 || seq > 1_000_000) throw new BadRequestException('X-Seq (or ?seq=) must be a non-negative integer');
     if (body.length > LIMITS.replayChunkBytes) throw new PayloadTooLargeException();
-    const chunk = parseJson(inflate(body, MAX_INFLATED));
+    const chunk = parseJson(await inflate(body, MAX_INFLATED));
     if (!isObject(chunk) || typeof chunk.distinct_id !== 'string' || !isObject(chunk.consent) || !Array.isArray(chunk.events)
       || !Number.isFinite(chunk.first_ts) || !Number.isFinite(chunk.last_ts) || (kind === 'frames' && !Array.isArray(chunk.frames))) {
       throw new BadRequestException('Invalid replay chunk');
@@ -371,6 +376,8 @@ export class IngestService {
       tx.replayChunk.findFirst({ where: { projectId: p.id, sessionId }, select: { seq: true } }),
     ]));
     if (existing) return { duplicate: true };
+    // Storage is checked on every chunk (overQuota is cached in memory), session counts on the first one.
+    if (await this.usage.overQuota(p.orgId, 'replay_bytes', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay storage quota reached');
     if (!anyChunk) await this.checkReplayQuotas(p);
 
     const stored = isGzip(body) ? body : gzipSync(body);
@@ -406,10 +413,9 @@ export class IngestService {
     return { stored: true };
   }
 
-  /** Checked once per session, on its first chunk: org plan (FR-ORG-06) and project monthly quota (FR-PRJ-09). */
+  /** Session counts, checked once per session on its first chunk: org plan (FR-ORG-06) and project monthly quota (FR-PRJ-09). */
   private async checkReplayQuotas(p: ProjectCtx) {
     if (await this.usage.overQuota(p.orgId, 'replay_sessions', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay quota reached');
-    if (await this.usage.overQuota(p.orgId, 'replay_bytes', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay storage quota reached');
     if (p.replayQuotaMonth === null) return;
     const monthStart = new Date(new Date().toISOString().slice(0, 7) + '-01T00:00:00Z');
     const n = await this.prisma.withOrg(p.orgId, (tx) => tx.session.count({ where: { projectId: p.id, hasReplay: true, startedAt: { gte: monthStart } } }));
@@ -447,22 +453,14 @@ export class IngestService {
     };
   }
 
-  async flagSet(p: ProjectCtx, env: 'prod' | 'dev') {
-    const k = `${p.id}|${env}`;
-    const c = this.flagSets.get(k);
-    if (fresh(c)) return c.v;
-    const rows = await this.prisma.withOrg(p.orgId, (tx) => tx.featureFlag.findMany({ where: { projectId: p.id, environment: env }, orderBy: { key: 'asc' } }));
-    const active = effectiveActive(rows); // dependent flags (FR-FLG-13)
-    const all: FlagDefinition[] = rows.map((r) => ({
-      key: r.key, active: active.get(r.key) ?? r.active, rollout_percent: r.rolloutPercent, groups: Array.isArray(r.filters) ? (r.filters as unknown as FlagDefinition['groups']) : [],
-      ...(r.variants ? { variants: r.variants as FlagDefinition['variants'] } : {}),
-      ...(r.payloads ? { payloads: r.payloads as FlagDefinition['payloads'] } : {}),
-      ...(r.serverOnly ? { server_only: true } : {}),
-    }));
-    const pub = all.filter((f) => !isServerOnly(f));
-    const v = { all, pub, etag: `"${sha256(JSON.stringify(pub)).slice(0, 20)}"` };
-    this.flagSets.set(k, { v, exp: Date.now() + FLAGS_CACHE_MS });
-    return v;
+  flagSet(p: ProjectCtx, env: 'prod' | 'dev') {
+    return this.flagSets.get(`${p.id}|${env}`, async () => {
+      const rows = await this.prisma.withOrg(p.orgId, (tx) => tx.featureFlag.findMany({ where: { projectId: p.id, environment: env }, orderBy: { key: 'asc' } }));
+      const active = effectiveActive(rows); // dependent flags (FR-FLG-13)
+      const all = rows.map((r) => toFlagDefinition(r, active.get(r.key)));
+      const pub = all.filter((f) => !isServerOnly(f));
+      return { all, pub, etag: `"${sha256(JSON.stringify(pub)).slice(0, 20)}"` };
+    });
   }
 
   /**
@@ -481,7 +479,7 @@ export class IngestService {
   /**
    * POST /i/v1/flags: the project's ACTIVE flags (server_only included), cohorts resolved here. Inactive flags are neither
    * evaluated nor returned. A cohort that does not exist simply has no members: the answer is the same as for an empty one.
-   * Stored traits win over request properties.
+   * Stored traits win over request properties; ids and e-mail never come from the request (flagProps).
    */
   async evaluateFlags(p: ProjectCtx, body: unknown, ip: string | undefined): Promise<FlagsResponse> {
     if (!isObject(body) || typeof body.distinct_id !== 'string' || !body.distinct_id || body.distinct_id.length > 200) throw new BadRequestException('distinct_id required');
@@ -491,13 +489,8 @@ export class IngestService {
     const distinctId = body.distinct_id;
     const all = (await this.flagSet(p, env)).all.filter((f) => f.active);
     const ids = cohortIds(all).filter((id) => UUID_RE.test(id));
-    const [person, members] = await this.prisma.withOrg(p.orgId, (tx) => Promise.all([
-      tx.person.findUnique({ where: { projectId_distinctId: { projectId: p.id, distinctId } }, select: { traits: true } }),
-      ids.length ? tx.cohortMember.findMany({ where: { distinctId, cohortId: { in: ids } }, select: { cohortId: true } }) : [],
-    ]));
-    const memberOf = new Set(members.map((m) => m.cohortId));
-    const country = this.geo.country(ip);
-    const props = { ...(body.properties as Record<string, unknown> | undefined), ...(isObject(person?.traits) ? person.traits : {}), ...(country ? { country } : {}) };
+    const { traits, memberOf } = await this.cohorts.flagContext(p.orgId, p.id, distinctId, ids);
+    const props = flagProps(body.properties as Record<string, unknown> | undefined, traits, distinctId, this.geo.country(ip));
     const flags: FlagsResponse['flags'] = {};
     for (const f of all) {
       const r = resolveCohorts(f, memberOf);

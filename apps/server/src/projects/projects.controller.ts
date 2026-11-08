@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
 import { randomToken, sha256 } from '../core/crypto.js';
 import { PrismaService } from '../core/prisma.service.js';
+import { Prisma } from '../generated/prisma/client.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { limitsOf } from '../core/usage.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
@@ -35,13 +36,17 @@ export class ProjectsController {
   @MinRole('admin')
   @Post()
   async create(@Tenant() t: TenantStore, @Body() dto: CreateProjectDto) {
-    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: t.orgId }, include: { plan: true } });
-    const max = limitsOf(org.plan).projects;
-    if (max !== undefined && (await this.prisma.project.count({ where: { organizationId: t.orgId } })) >= max) {
-      throw new TooManyRequestsException(3600, 'Project limit of the plan reached'); // FR-ORG-06
-    }
-    const project = await this.prisma.project.create({
-      data: { ...dto, settings: dto.settings as object | undefined, organizationId: t.orgId!, publicKey: `pk_${randomToken(18)}` },
+    const project = await this.prisma.$transaction(async (tx) => {
+      // Serializes concurrent creations so the plan limit is not overshot (count then insert).
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.projects:${t.orgId}`}))`;
+      const org = await tx.organization.findUniqueOrThrow({ where: { id: t.orgId }, include: { plan: true } });
+      const max = limitsOf(org.plan).projects;
+      if (max !== undefined && (await tx.project.count({ where: { organizationId: t.orgId } })) >= max) {
+        throw new TooManyRequestsException(3600, 'Project limit of the plan reached'); // FR-ORG-06
+      }
+      return tx.project.create({
+        data: { ...dto, settings: dto.settings as object | undefined, organizationId: t.orgId!, publicKey: `pk_${randomToken(18)}` },
+      });
     });
     await this.audit.log(t.orgId!, t.principal, 'project.create', project.id, { name: project.name });
     return project;
@@ -65,10 +70,11 @@ export class ProjectsController {
   @Delete(':projectId')
   @HttpCode(204)
   async remove(@Tenant() t: TenantStore, @Param('projectId') id: string) {
-    await this.prisma.tenant(async (tx) => {
-      await tx.$executeRaw`DELETE FROM events WHERE project_id = ${id}::uuid`;
-      await tx.project.delete({ where: { id } });
-    });
+    await this.prisma.deleteBatched(t.orgId!, 'events', 'project_id, ts, id', Prisma.sql`project_id = ${id}::uuid`);
+    await this.prisma.withOrg(t.orgId!, async (tx) => {
+      await tx.$executeRaw`DELETE FROM events WHERE project_id = ${id}::uuid`; // the few ingested while the batches ran
+      await tx.project.delete({ where: { id } }); // the cascade (sessions, persons, ...) can take a while on a big project
+    }, { timeout: 600_000 });
     await this.purge.deleteProjectBlobs(t.orgId!, id).catch((err) => this.log.error(`S3 cleanup of project ${id} failed, left to reconciliation: ${(err as Error).message}`));
     await this.audit.log(t.orgId!, t.principal, 'project.delete', id);
   }

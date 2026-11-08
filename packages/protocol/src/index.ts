@@ -3,7 +3,8 @@
 
 export * from './flags.js';
 
-export type ConsentCategory = 'necessary' | 'analytics' | 'replay' | 'personalization' | 'marketing';
+export const CONSENT_CATEGORIES = ['necessary', 'analytics', 'replay', 'personalization', 'marketing'] as const;
+export type ConsentCategory = (typeof CONSENT_CATEGORIES)[number];
 
 /** Consent state attached to every batch and replay chunk; the server re-checks it against consent_logs (FR-CMP-08). */
 export interface ConsentState {
@@ -28,7 +29,7 @@ export interface IngestEvent {
   anonymous_id?: string;
   session_id?: string;
   environment?: 'prod' | 'dev';
-  /** Free properties. Reserved: url, referrer, utm_*, lang, viewport_w/h, os, os_version, browser, browser_version,
+  /** Free properties. Reserved: url, screen (mobile screen name), referrer, utm_*, lang, viewport_w/h, os, os_version, browser, browser_version,
    *  device_model, platform ('web'|'android'|'ios'|'capacitor'|'flutter'), app_version, app_build, network, orientation. */
   props?: Record<string, unknown>;
   /** Only on '$identify': person traits. */
@@ -61,7 +62,7 @@ export interface FramesChunk {
   last_ts: number;
   /** Screenshots already masked on device (FR-RPK-04). */
   frames: { ts: number; w: number; h: number; mime: 'image/webp' | 'image/jpeg'; data: string /* base64 */ }[];
-  /** Timeline events shown with the frames: touches, navigation, logs, errors. */
+  /** Timeline events shown with the frames: touches, navigation, logs, errors. Touch data x, y are in frame pixels (w × h). */
   events: { ts: number; type: 'touch' | 'screen' | 'orientation' | 'log' | 'error' | 'network'; data: Record<string, unknown> }[];
 }
 
@@ -116,5 +117,6 @@ export interface FlagsResponse {
 export const LIMITS = {
   eventBatchBytes: 1_048_576,
   replayChunkBytes: 2_097_152,
+  /** Default when the plan sets no ingest_rps; GET config and flag definitions (cached) are not counted. */
   requestsPerSecondPerKey: 100,
 } as const;

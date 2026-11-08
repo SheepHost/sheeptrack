@@ -77,7 +77,8 @@ export class OrganizationUsage {
       const id = this.orgId();
       untracked(async () => {
         this.loading.set(true); this.failed.set(false);
-        try { this.data.set(await firstValueFrom(this.api.usage(id))); } catch { this.failed.set(true); } finally { this.loading.set(false); }
+        const stale = () => id !== this.orgId();
+        try { const u = await firstValueFrom(this.api.usage(id)); if (!stale()) this.data.set(u); } catch { if (!stale()) this.failed.set(true); } finally { if (!stale()) this.loading.set(false); }
       });
     });
   }

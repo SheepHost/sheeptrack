@@ -1,9 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { config } from '../config.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
-import { runLocked } from './lock.js';
+import { runLocked } from '../core/lock.js';
 import { PurgeService } from './purge.service.js';
 
 const DAY = 86_400_000;
@@ -63,10 +64,8 @@ export class RetentionService {
       const events = new Date(now.getTime() - p.retentionEventsDays * DAY);
       // A session row is kept as long as its events or its replay might still be browsed.
       const sessions = new Date(now.getTime() - Math.max(p.retentionEventsDays, p.retentionReplayDays) * DAY);
-      await this.prisma.withOrg(p.organizationId, async (tx) => {
-        await tx.$executeRaw`DELETE FROM events WHERE project_id = ${p.id}::uuid AND ts < ${events}`;
-        await tx.$executeRaw`DELETE FROM sessions WHERE project_id = ${p.id}::uuid AND ended_at < ${sessions}`;
-      }, { timeout: 600_000 });
+      await this.prisma.deleteBatched(p.organizationId, 'events', 'project_id, ts, id', Prisma.sql`project_id = ${p.id}::uuid AND ts < ${events}`);
+      await this.prisma.deleteBatched(p.organizationId, 'sessions', 'project_id, id', Prisma.sql`project_id = ${p.id}::uuid AND ended_at < ${sessions}`);
     }
   }
 
@@ -106,8 +105,12 @@ export class RetentionService {
   async deleteDueOrganizations(now = new Date()): Promise<number> {
     const due = await this.prisma.organization.findMany({ where: { deletionScheduledAt: { lte: now } }, select: { id: true } });
     for (const { id } of due) {
-      await this.purge.deleteOrganization(id);
-      this.log.log(`organization ${id} deleted after its grace period`);
+      try {
+        await this.purge.deleteOrganization(id);
+        this.log.log(`organization ${id} deleted after its grace period`);
+      } catch (e) {
+        this.log.error(`organization ${id} deletion failed, retried at the next run: ${(e as Error).message}`); // the others still go
+      }
     }
     return due.length;
   }

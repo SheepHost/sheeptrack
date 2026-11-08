@@ -47,7 +47,7 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
                 }
                 @case ('environment') { <st-badge [tone]="row.environment === 'prod' ? 'danger' : 'info'">{{ row.environment }}</st-badge> }
                 @case ('active') {
-                  <span class="stop" (click)="$event.stopPropagation()" (keydown.enter)="$event.stopPropagation()" (keydown.space)="$event.stopPropagation()">
+                  <span class="stop" (click)="$event.stopPropagation()">
                     <st-toggle [label]="t('flags.toggleLabel', { key: row.key })" [checked]="row.active" [intercept]="true" [busy]="pending().has(row.id)"
                       [disabled]="!canWrite(row)" [title]="canWrite(row) ? '' : t('flags.prodLockedRow')" (requested)="request(row, $event)" />
                   </span>
@@ -129,7 +129,9 @@ export class FlagsPage {
     const p = this.filters.value().project;
     if (!p) return;
     this.loading.set(true); this.failed.set(false);
-    try { this.allRows.set(await firstValueFrom(this.api.list(p, {}))); } catch { this.failed.set(true); } finally { this.loading.set(false); }
+    const stale = () => this.filters.value().project !== p;
+    try { const rows = await firstValueFrom(this.api.list(p, {})); if (!stale()) this.allRows.set(rows); }
+    catch { if (!stale()) this.failed.set(true); } finally { if (!stale()) this.loading.set(false); }
   }
 
   /** Prod asks for confirmation first; dev toggles at once. */

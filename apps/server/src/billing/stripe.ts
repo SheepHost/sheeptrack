@@ -18,7 +18,7 @@ export class StripeError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-export async function stripeRequest<T>(cfg: { secretKey: string; apiBase: string }, method: 'GET' | 'POST', path: string, params: Record<string, unknown> = {}, idempotencyKey?: string): Promise<T> {
+export async function stripeRequest<T>(cfg: { secretKey: string; apiBase: string }, method: 'GET' | 'POST' | 'DELETE', path: string, params: Record<string, unknown> = {}, idempotencyKey?: string): Promise<T> {
   const query = method === 'GET' ? formEncode(params).toString() : '';
   const res = await fetch(`${cfg.apiBase}/v1/${path}${query ? `?${query}` : ''}`, {
     method,

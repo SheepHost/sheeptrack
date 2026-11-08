@@ -1,4 +1,4 @@
-import { BUCKET_FMT, FROM_EVENTS, MASK_BITS, UID, bucketIndexSql, bucketSql, numericProp, preferHash, previousPeriod, propFilterSql, raw, join, sql, unitSql, whereSql, type Filters, type Fork, type PropFilter, type Run, type Scope, type Unit } from './common.js';
+import { BUCKET_FMT, FROM_EVENTS, MASK_BITS, UID, bucketIndexSql, bucketSql, numericProp, preferHash, previousPeriod, propFilterSql, raw, join, sql, unitSql, whereSql, QueryError, type Filters, type Fork, type PropFilter, type Run, type Scope, type Unit } from './common.js';
 
 export type MathKind = 'total' | 'unique' | 'sum' | 'avg' | 'min' | 'max' | 'p50' | 'p90' | 'p99';
 export interface SeriesSpec { id: string; event: string; math?: MathKind; property?: string; properties?: PropFilter[]; label?: string }
@@ -50,7 +50,7 @@ export async function bucketLabels(run: Run, s: Scope, f: Filters, unit: Unit): 
 async function oneSeries(run: Run, s: Scope, f: Filters, unit: Unit, sp: SeriesSpec, bd: TrendsSpec['breakdown'], labels: string[]): Promise<SeriesResult[]> {
   const math = sp.math ?? 'total';
   const needVal = NEEDS_PROP.includes(math);
-  if (needVal && !sp.property) throw new Error(`Series ${sp.id}: "${math}" needs a property`);
+  if (needVal && !sp.property) throw new QueryError(`Series ${sp.id}: "${math}" needs a property`);
   const limit = Math.min(bd?.limit ?? 10, 50);
   await preferHash(run);
   const scan = sql`
@@ -112,13 +112,13 @@ async function oneSeries(run: Run, s: Scope, f: Filters, unit: Unit, sp: SeriesS
 /** Evaluates "A/B", "A+B", "A-B", "A*B" and parentheses; null when a term is null or divides by zero. */
 export function evalFormula(expr: string, vars: Record<string, number | null>): number | null {
   const toks = expr.match(/[A-Z]|\d+(?:\.\d+)?|[()+\-*/]/g);
-  if (!toks || toks.join('') !== expr.replace(/\s+/g, '')) throw new Error(`Invalid formula "${expr}"`);
+  if (!toks || toks.join('') !== expr.replace(/\s+/g, '')) throw new QueryError(`Invalid formula "${expr}"`);
   let i = 0;
   const factor = (): number | null => {
     const t = toks[i++];
     if (t === '(') { const v = add(); i++; return v; }
     if (t === '-') { const v = factor(); return v === null ? null : -v; }
-    if (/^[A-Z]$/.test(t)) { if (!(t in vars)) throw new Error(`Unknown series ${t} in formula`); return vars[t]; }
+    if (/^[A-Z]$/.test(t)) { if (!(t in vars)) throw new QueryError(`Unknown series ${t} in formula`); return vars[t]; }
     return Number(t);
   };
   const mul = (): number | null => {
@@ -138,7 +138,7 @@ export function evalFormula(expr: string, vars: Record<string, number | null>): 
     return v;
   };
   const out = add();
-  if (i !== toks.length) throw new Error(`Invalid formula "${expr}"`);
+  if (i !== toks.length) throw new QueryError(`Invalid formula "${expr}"`);
   return out;
 }
 

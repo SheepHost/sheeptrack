@@ -1,9 +1,10 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { AnalyticsService } from '../analytics/analytics.service.js';
-import { withAdvisoryLock } from '../analytics/lock.js';
 import type { CohortDefinition, CohortRule } from '../analytics/sql/cohort.js';
+import { runLocked } from '../core/lock.js';
 import { PrismaService } from '../core/prisma.service.js';
+import { isObject } from '../ingest/ingest.lib.js';
 import type { CohortDefinitionDto } from './dto.js';
 
 const MAX_MEMBERS = 100_000;
@@ -27,19 +28,8 @@ export function parseIds(csv: string): string[] {
 @Injectable()
 export class CohortsService {
   private readonly log = new Logger('CohortsService');
-  private readonly orgs = new Map<string, string>();
 
   constructor(private readonly prisma: PrismaService, private readonly analytics: AnalyticsService) {}
-
-  private async orgOf(projectId: string): Promise<string> {
-    let o = this.orgs.get(projectId);
-    if (!o) {
-      const p = await this.prisma.project.findUnique({ where: { id: projectId }, select: { organizationId: true } });
-      if (!p) throw new NotFoundException();
-      this.orgs.set(projectId, (o = p.organizationId));
-    }
-    return o;
-  }
 
   list(orgId: string, projectId: string) {
     return this.prisma.withOrg(orgId, async (tx) => {
@@ -83,7 +73,7 @@ export class CohortsService {
     const c = await this.get(orgId, projectId, id);
     if (c.kind !== 'dynamic') throw new BadRequestException('Static cohorts are not recomputed');
     const scope = await this.analytics.scope(projectId, orgId);
-    const uids = await this.analytics.store.cohortUids(scope, c.definition as unknown as CohortDefinition);
+    const uids = await this.analytics.store.cohortUids(scope, c.definition as unknown as CohortDefinition, MAX_MEMBERS + 1); // one more: "too large" without loading them all
     if (uids.length > MAX_MEMBERS) throw new BadRequestException(`Cohort too large (> ${MAX_MEMBERS} members)`);
     await this.replaceMembers(orgId, id, uids);
     return this.get(orgId, projectId, id);
@@ -125,33 +115,37 @@ export class CohortsService {
   }
 
   /**
-   * Server-side flag evaluation ($cohort conditions, SEC-16): is this person in the cohort?
-   * An anonymous id matches through its identity link, an identified id directly.
+   * Who server-side flags are evaluated for (SEC-16), shared by POST /i/v1/flags and the admin preview: an anonymous id
+   * follows its identity link first, since persons and cohort_members hold the unified id. Returns that person's stored
+   * traits and which of `cohortIds` (uuids) they belong to.
    */
+  async flagContext(orgId: string, projectId: string, distinctId: string, cohortIds: string[]): Promise<{ traits: Record<string, unknown>; memberOf: Set<string> }> {
+    const [row] = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<{ traits: unknown; cohorts: string[] }[]>`
+      WITH u AS (SELECT COALESCE((SELECT l.distinct_id FROM identity_links l WHERE l.project_id = ${projectId}::uuid AND l.anonymous_id = ${distinctId}::text), ${distinctId}::text) AS id)
+      SELECT (SELECT p.traits FROM persons p WHERE p.project_id = ${projectId}::uuid AND p.distinct_id = u.id) AS traits,
+             ARRAY(SELECT m.cohort_id::text FROM cohort_members m JOIN cohorts c ON c.id = m.cohort_id
+                   WHERE c.project_id = ${projectId}::uuid AND m.distinct_id = u.id AND m.cohort_id = ANY(${cohortIds}::uuid[])) AS cohorts
+      FROM u`);
+    return { traits: isObject(row?.traits) ? row.traits : {}, memberOf: new Set(row?.cohorts ?? []) };
+  }
+
+  /** Is this person in the cohort? See flagContext. */
   async isMember(projectId: string, cohortId: string, distinctId: string): Promise<boolean> {
-    const orgId = await this.orgOf(projectId);
-    const rows = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<{ one: number }[]>`
-      SELECT 1 AS one FROM cohort_members m JOIN cohorts c ON c.id = m.cohort_id
-      WHERE m.cohort_id = ${cohortId}::uuid AND c.project_id = ${projectId}::uuid
-        AND m.distinct_id IN (${distinctId}::text, (SELECT l.distinct_id FROM identity_links l WHERE l.project_id = ${projectId}::uuid AND l.anonymous_id = ${distinctId}::text))
-      LIMIT 1`);
-    return rows.length > 0;
+    const p = await this.prisma.project.findUnique({ where: { id: projectId }, select: { organizationId: true } });
+    if (!p) throw new NotFoundException();
+    return (await this.flagContext(p.organizationId, projectId, distinctId, [cohortId])).memberOf.has(cohortId);
   }
 
   @Cron(CronExpression.EVERY_HOUR)
-  async recomputeAll() {
-    try {
-      await withAdvisoryLock(this.prisma, 'cohorts.recompute', async () => {
-        const orgs = await this.prisma.organization.findMany({ where: { status: 'active' }, select: { id: true } });
-        for (const { id: orgId } of orgs) {
-          const cohorts = await this.prisma.withOrg(orgId, (tx) => tx.cohort.findMany({ where: { kind: 'dynamic' }, select: { id: true, projectId: true } }));
-          for (const c of cohorts) {
-            try { await this.recompute(orgId, c.projectId, c.id); } catch (e) { this.log.error(`cohort ${c.id}: ${(e as Error).message}`); }
-          }
+  recomputeAll() {
+    return runLocked(this.log, 'cohorts.recompute', async () => {
+      const orgs = await this.prisma.organization.findMany({ where: { status: 'active' }, select: { id: true } });
+      for (const { id: orgId } of orgs) {
+        const cohorts = await this.prisma.withOrg(orgId, (tx) => tx.cohort.findMany({ where: { kind: 'dynamic' }, select: { id: true, projectId: true } }));
+        for (const c of cohorts) {
+          try { await this.recompute(orgId, c.projectId, c.id); } catch (e) { this.log.error(`cohort ${c.id}: ${(e as Error).message}`); }
         }
-      });
-    } catch (e) {
-      this.log.error(`recomputeAll failed: ${(e as Error).message}`);
-    }
+      }
+    });
   }
 }

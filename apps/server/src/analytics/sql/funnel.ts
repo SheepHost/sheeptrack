@@ -1,4 +1,4 @@
-import { FROM_EVENTS, UID, and, join, num, preferHash, previousPeriod, propFilterSql, raw, sql, whereSql, type Filters, type PropFilter, type Run, type Scope, type Sql } from './common.js';
+import { FROM_EVENTS, UID, and, join, num, preferHash, previousPeriod, propFilterSql, raw, sql, whereSql, QueryError, type Filters, type PropFilter, type Run, type Scope, type Sql } from './common.js';
 
 export interface StepSpec { event: string; properties?: PropFilter[]; optional?: boolean }
 export interface FunnelSpec {
@@ -29,8 +29,8 @@ export interface DroppedUser { distinctId: string; sessionId: string | null; las
 export const DEFAULT_WINDOW_S = 14 * 86400;
 
 export function checkSteps(steps: StepSpec[]) {
-  if (steps.length < 2 || steps.length > 10) throw new Error('A funnel has 2 to 10 steps');
-  if (steps[0].optional || steps[steps.length - 1].optional) throw new Error('First and last steps cannot be optional');
+  if (steps.length < 2 || steps.length > 10) throw new QueryError('A funnel has 2 to 10 steps');
+  if (steps[0].optional || steps[steps.length - 1].optional) throw new QueryError('First and last steps cannot be optional');
 }
 
 /** `se`: one row per (user, matching step, event). One index range scan per step (an event matching several steps yields several rows). */
@@ -161,8 +161,8 @@ export async function funnel(fork: <T>(fn: (run: Run) => Promise<T>) => Promise<
 /** Users who reached step `step - 1` but not `step` (1-based), with the session of their last funnel event (UC2: replay link). */
 export async function funnelDropped(run: Run, s: Scope, q: FunnelSpec, step: number, limit: number, offset: number): Promise<{ total: number; users: DroppedUser[] }> {
   checkSteps(q.steps);
-  if (!Number.isInteger(step) || step < 2 || step > q.steps.length) throw new Error('step must be between 2 and the number of steps');
-  if (q.steps[step - 1].optional) throw new Error('Users cannot drop at an optional step');
+  if (!Number.isInteger(step) || step < 2 || step > q.steps.length) throw new QueryError('step must be between 2 and the number of steps');
+  if (q.steps[step - 1].optional) throw new QueryError('Users cannot drop at an optional step');
   const pre = q.order === 'loose'
     ? sql`WITH ${seCte(s, q, false, true)}, ${looseCalc(q)}, dropped AS (SELECT uid FROM calc WHERE ${raw(`r${step - 1}`)} AND NOT ${raw(`r${step}`)})`
     : sql`WITH ${seCte(s, q, false, true)}, ${strictChain(q, false).ctes}, dropped AS (

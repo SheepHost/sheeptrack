@@ -4,7 +4,7 @@ import { Gauge } from 'prom-client';
 import { MetricsService } from '../core/metrics.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { UsageService, usagePeriod } from '../core/usage.service.js';
-import { runLocked } from './lock.js';
+import { runLocked } from '../core/lock.js';
 
 export const DRIFT_THRESHOLD = 0.01;
 

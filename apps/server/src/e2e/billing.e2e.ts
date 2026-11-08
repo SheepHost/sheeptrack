@@ -91,6 +91,22 @@ test('an active subscription sends further changes to the portal', async () => {
   assert.equal(r.json.url, 'https://billing.stripe.test/p');
 });
 
+test('organization deletion is refused while the subscription renews', async () => {
+  const r = await owner.req('POST', `/api/v1/organizations/${orgId}/deletion`, { graceDays: 1 });
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.subscriptionActive, true);
+});
+
+test('a paid subscription on a price mapped to no plan gets DEFAULT_PLAN, not the previous plan', async () => {
+  const ev = { id: 'evt_px', type: 'customer.subscription.updated', data: { object: { id: SUB, object: 'subscription' } } };
+  subscription.items.data[0].price.id = `price_unknown_${run}`;
+  assert.equal((await webhook(ev)).status, 200);
+  assert.equal((await plan()).name, FREE);
+  subscription.items.data[0].price.id = PRICE;
+  assert.equal((await webhook(ev)).status, 200);
+  assert.equal((await plan()).name, `Pro-${run}`);
+});
+
 test('cancelled subscription falls back to DEFAULT_PLAN, from the re-read state (replay-safe)', async () => {
   subscription.status = 'canceled';
   const ev = { id: 'evt_2', type: 'customer.subscription.deleted', data: { object: { id: SUB, object: 'subscription' } } };
@@ -99,4 +115,13 @@ test('cancelled subscription falls back to DEFAULT_PLAN, from the re-read state 
   const p = await plan();
   assert.equal(p.name, FREE);
   assert.equal(p.billing_status, 'canceled');
+});
+
+test('purging the organization cancels its live subscription at Stripe first', async () => {
+  subscription.status = 'active';
+  assert.equal((await webhook({ id: 'evt_3', type: 'customer.subscription.updated', data: { object: { id: SUB, object: 'subscription' } } })).status, 200);
+  const { PurgeService } = await import('../retention/purge.service.js');
+  await h.app.get(PurgeService).deleteOrganization(orgId);
+  assert.ok(calls.some((c) => c.method === 'DELETE' && c.path === `/v1/subscriptions/${SUB}`), 'subscription cancelled');
+  assert.equal((await h.owner.query('SELECT 1 FROM organizations WHERE id=$1', [orgId])).rowCount, 0);
 });

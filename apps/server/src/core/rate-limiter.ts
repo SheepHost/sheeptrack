@@ -1,21 +1,23 @@
 /** In-memory token buckets (one process, no Redis by design). */
 export class RateLimiter {
-  private buckets = new Map<string, { tokens: number; ts: number }>();
+  private buckets = new Map<string, { tokens: number; ts: number; fullAt: number }>();
+  private takes = 0;
 
   /**
    * Takes one token from `key`'s bucket (refill `rate`/s, capacity `burst`).
    * Returns 0 when allowed, otherwise the seconds to wait (for Retry-After).
    */
   take(key: string, rate: number, burst = rate * 2, now = Date.now()): number {
-    const b = this.buckets.get(key) ?? { tokens: burst, ts: now };
+    // Self-cleaning: keys per e-mail/IP would otherwise grow forever.
+    if (++this.takes % 1000 === 0) for (const [k, x] of this.buckets) if (x.fullAt <= now) this.buckets.delete(k);
+    const b = this.buckets.get(key) ?? { tokens: burst, ts: now, fullAt: now };
     b.tokens = Math.min(burst, b.tokens + ((now - b.ts) / 1000) * rate);
     b.ts = now;
     this.buckets.set(key, b);
-    if (b.tokens >= 1) {
-      b.tokens -= 1;
-      return 0;
-    }
-    return Math.max(1, Math.ceil((1 - b.tokens) / rate));
+    const allowed = b.tokens >= 1;
+    if (allowed) b.tokens -= 1;
+    b.fullAt = now + ((burst - b.tokens) / rate) * 1000; // a full bucket is the same as no bucket
+    return allowed ? 0 : Math.max(1, Math.ceil((1 - b.tokens) / rate));
   }
 
   /** Drops buckets idle for `idleMs` (they would be full again anyway). */

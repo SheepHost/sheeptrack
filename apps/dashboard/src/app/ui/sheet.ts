@@ -15,7 +15,7 @@ let uid = 0;
   imports: [Button, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <dialog #dlg [attr.aria-labelledby]="id" (cancel)="$event.preventDefault(); close()" (click)="backdrop($event)">
+    <dialog #dlg [attr.aria-labelledby]="id" (cancel)="$event.preventDefault(); close()" (pointerdown)="downOnBackdrop = $event.target === $event.currentTarget" (click)="backdrop($event)">
       <div class="panel">
         <header>
           <h2 [id]="id">{{ title() }}</h2>
@@ -68,7 +68,9 @@ export class Sheet {
   }
 
   protected close(): void { this.open.set(false); }
-  protected backdrop(e: MouseEvent): void { if (e.target === this.dlg().nativeElement) this.close(); }
+  /** A drag that starts in a field and ends outside the panel also clicks the <dialog>: close only if it began there. */
+  protected downOnBackdrop = false;
+  protected backdrop(e: MouseEvent): void { if (e.target === this.dlg().nativeElement && this.downOnBackdrop) this.close(); }
 
   private finish(d: HTMLDialogElement): void {
     d.classList.add('closing');

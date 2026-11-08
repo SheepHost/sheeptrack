@@ -4,6 +4,8 @@ import type { ExperimentGoal } from '../analytics/sql/cohort.js';
 import type { PropFilter } from '../analytics/sql/common.js';
 import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
+import { snapshot, type FlagSnapshot } from '../flags/flags.service.js';
+import { IngestService } from '../ingest/ingest.service.js';
 import type { Principal } from '../core/tenant-context.js';
 import type { CreateExperimentDto, GoalDto, StopExperimentDto, UpdateExperimentDto } from './dto.js';
 import { analyze, type Arm, type ExperimentAnalysis } from './stats.js';
@@ -20,7 +22,7 @@ function storedGoal(g: GoalDto | undefined, f: { alpha?: number; mde?: number; h
 
 @Injectable()
 export class ExperimentsService {
-  constructor(private readonly prisma: PrismaService, private readonly analytics: AnalyticsService, private readonly audit: AuditService) {}
+  constructor(private readonly prisma: PrismaService, private readonly analytics: AnalyticsService, private readonly audit: AuditService, private readonly ingest: IngestService) {}
 
   private async load(orgId: string, projectId: string, id: string) {
     const e = await this.prisma.withOrg(orgId, (tx) => tx.experiment.findFirst({ where: { id, projectId }, include: { flag: true } }));
@@ -89,7 +91,7 @@ export class ExperimentsService {
     const scope = await this.analytics.scope(projectId, orgId);
     const to = e.endedAt ?? new Date();
     const outcomes = await this.analytics.store.exposureOutcomes(scope, {
-      flagKey: flag.key, from: e.startedAt!, to, goal, windowSeconds: g.windowSeconds, environment: undefined,
+      flagKey: flag.key, from: e.startedAt!, to, goal, windowSeconds: g.windowSeconds, environment: flag.environment, // dev exposures never mix into prod results
     });
     const keys = variantKeys(flag);
     const arms: Arm[] = keys.map((k) => outcomes.find((o) => o.variant === k) ?? { variant: k, exposed: 0, converted: 0 });
@@ -109,15 +111,21 @@ export class ExperimentsService {
     const out = await this.prisma.withOrg(orgId, async (tx) => {
       if (ship) {
         const flag = e.flag!;
-        const after = { active: true, rolloutPercent: 100, variants: keys.map((k) => ({ key: k, weight: k === d.winner ? 100 : 0 })) };
-        const upd = await tx.featureFlag.update({ where: { id: flag.id }, data: { ...after, version: { increment: 1 }, updatedBy: actor?.kind === 'user' ? actor.id : null } });
+        const before = snapshot(flag);
+        // Group-level rollout/variant overrides take precedence over the flag's: drop them, or a "50 %" group would stay at 50 %.
+        const filters = before.filters.map((g) => { const { rollout_percent: _r, variant: _v, ...rest } = g as Record<string, unknown>; return rest; });
+        const after: FlagSnapshot = { ...before, active: true, rolloutPercent: 100, filters, variants: keys.map((k) => ({ key: k, weight: k === d.winner ? 100 : 0 })) };
+        const upd = await tx.featureFlag.update({
+          where: { id: flag.id },
+          data: { active: true, rolloutPercent: 100, filters: filters as object[], variants: after.variants as object[], version: { increment: 1 }, updatedBy: actor?.kind === 'user' ? actor.id : null },
+        });
         await tx.featureFlagHistory.create({
-          data: { flagId: flag.id, organizationId: orgId, version: upd.version, changedBy: actor?.kind === 'user' ? actor.id : null,
-                  before: { active: flag.active, rolloutPercent: flag.rolloutPercent, variants: flag.variants } as object, after: after as object },
+          data: { flagId: flag.id, organizationId: orgId, version: upd.version, changedBy: actor?.kind === 'user' ? actor.id : null, before: before as object, after: after as object },
         });
       }
       return tx.experiment.update({ where: { id }, data: { status: 'stopped', endedAt, results: { ...frozen, winner: d.winner ?? null, shipped: ship } as unknown as object } });
     });
+    if (ship) this.ingest.invalidate(projectId); // SDKs get the shipped variant at once
     await this.audit.log(orgId, actor, 'experiment.stop', id, { winner: d.winner ?? null, shipped: ship });
     return out;
   }

@@ -109,10 +109,12 @@ export class ExperimentsPage {
     const p = this.filters.value().project;
     if (!p) return;
     this.loading.set(true); this.failed.set(false);
+    const stale = () => this.filters.value().project !== p;
     try {
       const [rows, flags] = await Promise.all([firstValueFrom(this.api.list(p)), firstValueFrom(this.flagsApi.list(p, {})).catch(() => [] as FlagRow[])]);
+      if (stale()) return;
       this.rows.set(rows); this.flags.set(flags);
-    } catch { this.failed.set(true); } finally { this.loading.set(false); }
+    } catch { if (!stale()) this.failed.set(true); } finally { if (!stale()) this.loading.set(false); }
   }
 
   protected open(e: Experiment): void { void this.router.navigate(['/experiments', e.id], { queryParams: this.filters.params() }); }

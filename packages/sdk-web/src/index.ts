@@ -3,7 +3,7 @@ import { installClicks, installScroll } from './autocapture.js';
 import type { Choices, ReplayHandle } from './ctx.js';
 import { installDebug } from './debug.js';
 import { createFlags } from './flags.js';
-import { SENSITIVE_PARAMS, cleanUrl, pack, ua, uuid7 } from './util.js';
+import { SENSITIVE_PARAMS, cleanUrl, pack, uuid7 } from './util.js';
 
 /** Copy of the protocol type so the published .d.ts does not import the private workspace package. */
 export type ConsentCategory = 'necessary' | 'analytics' | 'replay' | 'personalization' | 'marketing';
@@ -24,7 +24,8 @@ export interface InitOptions {
   sensitiveParams?: string[];
   batchInterval?: number; batchSize?: number; flagsPollMs?: number;
 }
-type Stored = { id: string; v: number; t: number; c: Choices };
+/** p: source of a consent proof the server has not acknowledged yet (re-sent on the next load). */
+type Stored = { id: string; v: number; t: number; c: Choices; p?: ConsentRecord['source'] };
 type Sess = { id: string; t: number; u: number; v: number; n: number };
 type Mode = 'wait' | 'off' | 'mem' | 'full';
 
@@ -40,7 +41,7 @@ let anonId = 'anon_' + uuid7(), userId: string | null = null, traits: Record<str
 let pendingId: [string, Record<string, unknown>] | null = null;
 let sess: Sess | undefined;
 let q: IngestEvent[] = [], pre: IngestEvent[] = [];
-let proof: Promise<unknown> = Promise.resolve();
+let proof: Promise<unknown> = Promise.resolve(), proofOf: Stored | undefined;
 let timer = 0, saveT = 0, busy = false, adopted = false, wake: (() => void) | undefined;
 let lastHref: string | undefined, ref = '', utm: Record<string, string> = {};
 let confirmed = false; // true once the fresh remote config has been loaded (a cached one is only a hint)
@@ -61,7 +62,9 @@ const valid = (c: Stored | null): c is Stored =>
   !!c && !!cfg && Date.now() < c.t + (cfg.consent?.validity_days ?? 180) * 864e5 && (!cfg.consent || c.v === cfg.consent.version);
 const allowed = (cat: ConsentCategory) => cat === 'necessary' || (valid(ck) && ck.c[cat] === true);
 const gpc = () => cfg?.consent?.respect_gpc !== false && ((navigator as any).globalPrivacyControl === true || navigator.doNotTrack === '1');
-const likelyEU = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone.startsWith('Europe/'); } catch { return true; } };
+// EU/EEA time zones, outermost regions included (Cyprus, Canaries, Madeira, Azores, Ceuta, French overseas).
+const EU_TZ = /^(Europe\/|Asia\/(Nicosia|Famagusta)$|Atlantic\/(Canary|Madeira|Azores|Reykjavik)$|Africa\/Ceuta$|Indian\/(Reunion|Mayotte)$|America\/(Guadeloupe|Martinique|Cayenne|Marigot|St_Barthelemy)$)/;
+const likelyEU = () => { try { return EU_TZ.test(Intl.DateTimeFormat().resolvedOptions().timeZone); } catch { return true; } };
 
 function mode(): Mode {
   if (valid(ck)) return ck.c.analytics ? 'full' : 'off';
@@ -88,7 +91,7 @@ async function req(url: string, init: RequestInit, tries = Infinity): Promise<Re
     await sleep(Math.max((Number(r?.headers.get('retry-after')) || 0) * 1000, Math.min(3e5, 1000 * 2 ** i) * (0.5 + Math.random() / 2)));
   }
 }
-const post = async (path: string, json: string, tries?: number) => (await req(host + path, { method: 'POST', body: await pack(json) }, tries))?.status ?? 0;
+const post = async (path: string, json: string, tries?: number, keepalive?: boolean) => (await req(host + path, { method: 'POST', body: await pack(json), keepalive }, tries))?.status ?? 0;
 const getJson = async (path: string, body?: unknown) => {
   const r = await req(host + path, body ? { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'text/plain' } } : {}, 1).catch(() => null);
   return r?.ok ? r.json().catch(() => null) : null;
@@ -97,7 +100,7 @@ const getJson = async (path: string, body?: unknown) => {
 const drop = () => [...SENSITIVE_PARAMS, ...(o?.sensitiveParams ?? []), ...(cfg?.replay.mask.ignore_url_params ?? [])].map((s) => s.toLowerCase());
 function props(): Record<string, unknown> {
   const d = document.documentElement;
-  return { url: cleanUrl(location.href, drop()), referrer: ref, lang: navigator.language, viewport_w: d.clientWidth, viewport_h: d.clientHeight, platform: 'web', ...ua(), app_version: o.release, ...utm };
+  return { url: cleanUrl(location.href, drop()), referrer: ref, lang: navigator.language, viewport_w: d.clientWidth, viewport_h: d.clientHeight, platform: 'web', app_version: o.release, ...utm };
 }
 function sid(): string {
   const t = Date.now();
@@ -118,7 +121,7 @@ function route(e: IngestEvent) {
   const s = cfg.sampling;
   sid();
   if (sess!.u >= s.sessions || (e.event !== '$identify' && Math.random() >= s.events)) return;
-  q.push(e);
+  if (q.push(e) > QUEUE_MAX) q.shift();
   if (q.length >= o.batchSize) void flush();
   else timer ||= setTimeout(() => { timer = 0; void flush(); }, o.batchInterval) as unknown as number;
   saveT ||= setTimeout(() => { saveT = 0; saveQ(); }, 1000) as unknown as number;
@@ -192,16 +195,24 @@ function settle() {
 function apply(choices: Choices, source: ConsentRecord['source']) {
   const prev = valid(ck) ? ck.c : null;
   const c: Choices = { ...choices, necessary: true };
-  ck = { id: ck?.id || uuid7(), v: cfg?.consent?.version ?? 0, t: Date.now(), c };
+  const withdrew = source === 'withdraw' || (!!prev && CATS.some((k) => prev[k] && !c[k]));
+  ck = { id: ck?.id || uuid7(), v: cfg?.consent?.version ?? 0, t: Date.now(), c, p: withdrew ? 'withdraw' : source };
   wr('pt_consent', ck);
+  sendProof(ck);
   if (!c.analytics) wipe();
   else if (!c.personalization) { userId = null; traits = {}; pendingId = null; wr('pt_u', null); }
   if (!c.replay) { rp?.stop(); rp = null; }
-  const withdrew = source === 'withdraw' || (!!prev && CATS.some((k) => prev[k] && !c[k]));
-  const rec: ConsentRecord = { api_key: key, consent_id: ck.id, policy_version: ck.v, choices: c, source: withdrew ? 'withdraw' : source };
-  proof = proof.then(() => post('/i/v1/consent', JSON.stringify(rec), 6));
   settle();
   fl?.reset();
+}
+/** keepalive: the proof must survive a navigation right after "Accept". Kept as pending (c.p) until a 2xx. */
+function sendProof(c: Stored) {
+  proofOf = c;
+  const rec: ConsentRecord = { api_key: key, consent_id: c.id, policy_version: c.v, choices: c.c, source: c.p! };
+  proof = proof.then(async () => {
+    const st = await post('/i/v1/consent', JSON.stringify(rec), 6, true);
+    if (st > 199 && st < 300) { delete c.p; if (ck === c) wr('pt_consent', c); }
+  });
 }
 function activateScripts() {
   if (!cfg || !confirmed) return;
@@ -223,6 +234,7 @@ async function showBanner(manage: boolean) {
   } catch { bannerOpen = false; }
 }
 function onConfig() {
+  if (ck?.p && ck !== proofOf && valid(ck)) sendProof(ck); // never acknowledged (offline, tab closed): before any event
   settle();
   const k = cfg?.consent;
   if (k?.enabled && !valid(ck) && !gpc() && (k.regions === 'always' || likelyEU())) void showBanner(false);
@@ -241,8 +253,8 @@ function maybeReplay(triggered = false) {
     rp = m.start({
       cfg: r, dropParams: drop(), sessionId: sid, distinctId: () => userId ?? anonId, consent: cs,
       nextSeq: () => { sid(); return sess!.n++; },
-      post: async (s, n, json) => { const st = await post(path(s, n), json, 6); if (st === 403) { rp?.stop(); rp = null; rpPaused = true; } return st; },
-      beacon: (s, n, json) => navigator.sendBeacon?.(host + path(s, n), new Blob([json], { type: 'text/plain' })),
+      post: async (s, n, json) => { await proof; const st = await post(path(s, n), json, 6); if (st === 403) { rp?.stop(); rp = null; rpPaused = true; } return st; },
+      beacon: (s, n, json) => !!navigator.sendBeacon?.(host + path(s, n), new Blob([json], { type: 'text/plain' })),
     });
   }).catch(() => {}).finally(() => { rpLoading = false; });
 }
@@ -286,14 +298,14 @@ export function init(publicKey: string, options: InitOptions) {
   host = o.host.replace(/\/$/, '');
   env = o.environment;
   ck = rd('pt_consent');
-  fl = createFlags({
+  const cached = ck?.c.analytics ? rd('pt_cfg') : null;
+  if (cached && cached.consent?.version === ck!.v) { cfg = cached; onConfig(); } // same policy version: safe to trust the stored choice
+  fl = createFlags({ // after the cached config: its cache is only readable once mode() can be 'full'
     key, env, pollMs: o.flagsPollMs ?? 30000, capture, json: getJson, id: () => userId ?? anonId,
     props: () => ({ ...props(), $platform: 'web', ...traits }),
     load: () => (mode() === 'full' ? localStorage.getItem('pt_flags') : null), save: (v) => w('pt_flags', JSON.parse(v)),
     canPost: () => canSend(),
   });
-  const cached = ck?.c.analytics ? rd('pt_cfg') : null;
-  if (cached && cached.consent?.version === ck!.v) { cfg = cached; onConfig(); } // same policy version: safe to trust the stored choice
   void (async () => {
     const r = await req(`${host}/i/v1/config?key=${encodeURIComponent(key)}`, {}, 5);
     const fresh = r?.ok ? await r.json().catch(() => null) : null;
@@ -307,7 +319,11 @@ export function init(publicKey: string, options: InitOptions) {
   const nav = (cb: () => void) => { navHooks.push(cb); };
   if (o.autocapture !== false) installScroll(capture, nav);
   addEventListener('online', () => wake?.());
-  addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && onHide());
+  addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { if (!rpPaused) rp?.resume(); return; }
+    onHide();
+    rp?.pause(); // no recording, and no session kept alive, in a hidden tab
+  });
   addEventListener('pagehide', onHide);
   if (o.pageviews !== false) { watchNavigation(); pageview(); }
   const onError = o.autocapture !== false ? installClicks(capture, nav, { frustration: o.frustration !== false }) : undefined;

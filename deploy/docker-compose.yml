@@ -23,6 +23,8 @@ services:
       # APP_DB_PASSWORD et POSTGRES_PASSWORD : alphanumériques (pas de caractères à encoder dans l'URL).
       DATABASE_URL: postgresql://sheeptrack_app:${APP_DB_PASSWORD:?}@db:5432/sheeptrack
       DATABASE_MIGRATE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?}@db:5432/sheeptrack
+      DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-20}
+      ANALYTICS_CONCURRENCY: ${ANALYTICS_CONCURRENCY:-5}
       S3_ENDPOINT: ${S3_ENDPOINT:?}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_BUCKET: ${S3_BUCKET:-sheeptrack}

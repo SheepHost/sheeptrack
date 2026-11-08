@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { ProjectsApi } from '../../core/api';
+import { Auth } from '../../core/auth';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Project } from '../../core/models';
@@ -66,6 +67,7 @@ import { HelpLink } from '../help/help-link';
 })
 export class ProjectsPage {
   protected readonly ws = inject(Workspace);
+  private readonly auth = inject(Auth);
   private readonly api = inject(ProjectsApi);
   private readonly filters = inject(GlobalFilters);
   private readonly toasts = inject(Toasts);
@@ -100,6 +102,8 @@ export class ProjectsPage {
     e.preventDefault();
     const org = this.ws.org();
     if (!org || this.busy()) return;
+    // The server creates the project in the session org: never in another org than the one shown.
+    if (this.auth.sessionOrg() !== org.id) { this.error.set(this.t('projects.orgPending')); return; }
     if (!this.name().trim()) { this.error.set(this.t('auth.required')); return; }
     if (this.siteError() || this.devError()) return;
     const allowedOrigins = [...new Set([siteOrigin(this.site()), siteOrigin(this.devSite())].filter((o): o is string => !!o))];

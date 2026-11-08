@@ -41,8 +41,7 @@ export function toCsv(cols: Column[], rows: any[]): string {
             <tbody [class.cascade]="cascade()">
               @for (r of rows(); track $index; let i = $index) {
                 <tr [style.--i]="i < max ? i : null" [attr.tabindex]="clickable() ? 0 : null" [attr.role]="clickable() ? 'button' : null" [class.click]="clickable()"
-                  (click)="clickable() && rowClick.emit(r)" (keydown.enter)="clickable() && rowClick.emit(r)"
-                  (keydown.space)="$event.preventDefault(); clickable() && rowClick.emit(r)">
+                  (click)="clickable() && rowClick.emit(r)" (keydown.enter)="key($event, r)" (keydown.space)="key($event, r)">
                   @for (c of columns(); track c.key) {
                     <td [class.num]="c.num">
                       @if (cell(); as tpl) { <ng-container [ngTemplateOutlet]="tpl" [ngTemplateOutletContext]="{ $implicit: r, col: c }" /> } @else { {{ val(c, r) }} }
@@ -116,6 +115,12 @@ export class Table<T = any> {
   }
 
   protected val(c: Column<T>, r: T): unknown { return c.value ? c.value(r) : (r as any)[c.key]; }
+
+  /** Enter/Space on the row itself only: a button or select inside the row keeps its own keys. */
+  protected key(e: Event, r: any): void {
+    if (!this.clickable() || e.target !== e.currentTarget) return;
+    e.preventDefault(); this.rowClick.emit(r);
+  }
 
   protected exportCsv(): void {
     const url = URL.createObjectURL(new Blob([toCsv(this.columns(), this.rows())], { type: 'text/csv' }));

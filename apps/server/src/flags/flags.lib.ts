@@ -1,6 +1,8 @@
 // Pure flag helpers (unit-tested in flags.lib.test.ts): regex safety, definition validation, dependent flags.
 import { BadRequestException } from '@nestjs/common';
-import type { Operator } from '@sheeptrack/protocol';
+import type { FlagDefinition, Operator } from '@sheeptrack/protocol';
+import type { FeatureFlag } from '../generated/prisma/client.js';
+import { isObject as isObj } from '../ingest/ingest.lib.js';
 
 export const MAX_REGEX_LENGTH = 200;
 
@@ -42,7 +44,6 @@ export function regexProblem(pattern: string): string | undefined {
 }
 
 const OPERATORS: Operator[] = ['eq', 'neq', 'in', 'nin', 'contains', 'ncontains', 'regex', 'gt', 'gte', 'lt', 'lte', 'semver_gte', 'semver_lt', 'is_set', 'is_not_set'];
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const bad = (msg: string) => new BadRequestException(msg);
 
 /** Validates FlagDefinition.groups / variants / payloads as stored in feature_flags. Throws 400. */
@@ -108,4 +109,16 @@ export function effectiveActive(flags: { key: string; active: boolean; dependsOn
   };
   for (const f of flags) resolve(f.key, new Set());
   return memo;
+}
+
+/** feature_flags row → wire definition. `active` = effective state (dependent flags, see effectiveActive). */
+export function toFlagDefinition(
+  r: Pick<FeatureFlag, 'key' | 'active' | 'rolloutPercent' | 'filters' | 'variants' | 'payloads' | 'serverOnly'>, active = r.active,
+): FlagDefinition {
+  return {
+    key: r.key, active, rollout_percent: r.rolloutPercent, groups: Array.isArray(r.filters) ? (r.filters as unknown as FlagDefinition['groups']) : [],
+    ...(r.variants ? { variants: r.variants as FlagDefinition['variants'] } : {}),
+    ...(r.payloads ? { payloads: r.payloads as FlagDefinition['payloads'] } : {}),
+    ...(r.serverOnly ? { server_only: true } : {}),
+  };
 }

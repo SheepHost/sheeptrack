@@ -3,6 +3,9 @@ import { Prisma } from '../../generated/prisma/client.js';
 export const { sql, join, empty, raw } = Prisma;
 export type Sql = Prisma.Sql;
 
+/** A query spec the caller got wrong (formula, steps, cursor): the API answers 400, not 500. */
+export class QueryError extends Error {}
+
 /** Tenant of a query. tz is the project timezone: day/week buckets are computed in it. */
 export interface Scope { orgId: string; projectId: string; tz: string }
 
@@ -98,8 +101,10 @@ export function whereSql(s: Scope, f: Filters, extra: Sql[] = [], facts = false)
   if (f.appVersion) c.push(facts ? sql`e.app_version = ${f.appVersion}::text` : sql`e.props ->> 'app_version' = ${f.appVersion}::text`);
   if (facts && f.properties?.length) throw new Error('pageview_facts cannot filter on arbitrary properties');
   for (const p of f.properties ?? []) c.push(propFilterSql(p));
-  if (f.cohortIds?.length) c.push(sql`${UID} IN (SELECT m.distinct_id FROM cohort_members m WHERE m.cohort_id = ANY(${f.cohortIds}::uuid[]))`);
-  if (f.excludeCohortIds?.length) c.push(sql`${UID} NOT IN (SELECT m.distinct_id FROM cohort_members m WHERE m.cohort_id = ANY(${f.excludeCohortIds}::uuid[]))`);
+  // Only cohorts of this project: an id of another project's cohort (same organization, so RLS allows it) matches nobody.
+  const members = (ids: string[]) => sql`SELECT m.distinct_id FROM cohort_members m JOIN cohorts co ON co.id = m.cohort_id AND co.project_id = ${s.projectId}::uuid WHERE m.cohort_id = ANY(${ids}::uuid[])`;
+  if (f.cohortIds?.length) c.push(sql`${UID} IN (${members(f.cohortIds)})`);
+  if (f.excludeCohortIds?.length) c.push(sql`${UID} NOT IN (${members(f.excludeCohortIds)})`);
   return and([...c, ...extra]);
 }
 

@@ -138,6 +138,20 @@ export function agentPrompts(key: string, host: string): { id: AgentTask; text: 
   ];
 }
 
+export type McpClient = 'claude-code' | 'json' | 'desktop';
+export const MCP_CLIENTS: McpClient[] = ['claude-code', 'json', 'desktop'];
+
+/** Config for an MCP client. `json` (Cursor, Windsurf, …) speaks HTTP; Claude Desktop goes through the mcp-remote bridge. */
+export function mcpSnippet(client: McpClient, url: string, key: string): string {
+  const auth = `Authorization: Bearer ${key}`;
+  const json = (server: object) => JSON.stringify({ mcpServers: { sheeptrack: server } }, null, 2);
+  switch (client) {
+    case 'claude-code': return `claude mcp add --transport http sheeptrack ${url} --header "${auth}"`;
+    case 'json': return json({ url, headers: { Authorization: `Bearer ${key}` } });
+    case 'desktop': return json({ command: 'npx', args: ['-y', 'mcp-remote', url, '--header', auth] });
+  }
+}
+
 /** Tolerant to the not-yet-fixed shape of GET /projects/:id/events: a bare array, or an object wrapping one. */
 export function hasEvents(body: unknown): boolean {
   if (Array.isArray(body)) return body.length > 0;

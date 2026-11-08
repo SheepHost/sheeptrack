@@ -7,16 +7,27 @@ function required(name: string): string {
   return v;
 }
 
+/** Production (https PUBLIC_URL) refuses short or placeholder secrets; dev/test keep the .env.example values. */
+export function checkSecret(name: string, value: string, production: boolean): string {
+  if (production && (value.length < 32 || value.includes('change-me'))) throw new Error(`${name} must be a random string of at least 32 characters (openssl rand -hex 32), not a default value`);
+  return value;
+}
+const production = (e.PUBLIC_URL ?? '').startsWith('https://');
+
 export const config = {
   port: Number(e.PORT ?? 3000),
   logLevel: e.LOG_LEVEL ?? 'info',
   databaseUrl: required('DATABASE_URL'),
+  /** Connections in the PostgreSQL pool, per replica. */
+  databasePoolMax: Number(e.DATABASE_POOL_MAX ?? 20),
+  /** Analytics queries running at once, per replica: their forks must leave pool connections for everything else. */
+  analyticsConcurrency: Number(e.ANALYTICS_CONCURRENCY ?? 5),
   publicUrl: (e.PUBLIC_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
   /** express "trust proxy" value: false or a list of addresses/subnets. */
   trustProxy: e.TRUST_PROXY ? e.TRUST_PROXY.split(',').map((s) => s.trim()) : false,
   geoipDbPath: e.GEOIP_DB_PATH || undefined,
-  jwtSecret: required('JWT_SECRET'),
-  encryptionKey: required('ENCRYPTION_KEY'),
+  jwtSecret: checkSecret('JWT_SECRET', required('JWT_SECRET'), production),
+  encryptionKey: checkSecret('ENCRYPTION_KEY', required('ENCRYPTION_KEY'), production),
   tenancyMode: (e.TENANCY_MODE === 'multi' ? 'multi' : 'single') as 'single' | 'multi',
   signupEnabled: e.SIGNUP_ENABLED === 'true',
   smtpUrl: e.SMTP_URL || undefined,

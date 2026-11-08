@@ -12,7 +12,8 @@ export const routes: Routes = [
   // Link written by the server in invitation e-mails (`/invitations/accept?token=`), public whether or not a session exists.
   { path: 'invitations/accept', redirectTo: ({ queryParams }) => `/invitation/${encodeURIComponent(queryParams['token'] ?? '')}` },
   { path: 'share/:token', loadChildren: () => import('./features/share/share.routes') },
-  { path: 'dev/kit', loadChildren: () => import('./features/dev-kit/dev-kit.routes') },
+  // Component gallery: not for the public, but kept in prod builds (no build config change needed).
+  { path: 'dev/kit', canActivate: [authGuard], loadChildren: () => import('./features/dev-kit/dev-kit.routes') },
   {
     path: '',
     loadComponent: () => import('./shell/shell').then((m) => m.Shell),
