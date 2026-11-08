@@ -1,26 +1,32 @@
 import { ChangeDetectionStrategy, Component, Injector, computed, effect, inject, signal } from '@angular/core';
-import { Router, RouterLink, RouterOutlet } from '@angular/router';
-import { Activity, BookOpen, Bug, Building2, Flag, FlaskConical, Flame, FolderKanban, Funnel, House, LayoutDashboard, LogOut, Menu, Play, Repeat, Route, Search, Settings as SettingsIcon, ShieldCheck, SlidersHorizontal, Users } from 'lucide-angular';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
+import { filter, map } from 'rxjs';
+import { Activity, BookOpen, Bug, Building2, CircleUser, Flag, FlaskConical, Flame, Funnel, House, LayoutDashboard, ListFilter, LogOut, Menu, Play, Repeat, Route, Search, Settings as SettingsIcon, SlidersHorizontal, TrendingUp, Users } from 'lucide-angular';
 import { Auth } from '../core/auth';
 import { GlobalFilters, RangeKey } from '../core/filters';
 import { I18n } from '../core/i18n';
 import { Workspace } from '../core/workspace';
+import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Command, CommandPalette, Commands } from '../ui/command-palette';
 import { DateRange, DateRangePicker } from '../ui/date-range';
 import { Icon } from '../ui/icon';
 import { Logo } from '../ui/logo';
-import { Select } from '../ui/select';
+import { Option, Select } from '../ui/select';
 import { NavItem, Sidebar } from '../ui/sidebar';
 import { Toolbar } from '../ui/toolbar';
 import { guideForUrl } from '../features/help/help.links';
+import { PATHS_TABS } from '../features/paths/paths.logic';
 import { SupportBanner } from '../features/support-banner/support-banner';
 import { PreferencesSheet } from './preferences-sheet';
+
+const NEW = '__new', MANAGE = '__manage';
 
 /** Fixed chrome: translucent sidebar + toolbar around the routed view. Only the view (st-view) animates on navigation. */
 @Component({
   selector: 'st-shell',
-  imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, Select, DateRangePicker, Button, Icon, Logo, CommandPalette, PreferencesSheet, SupportBanner],
+  imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, Select, DateRangePicker, Badge, Button, Icon, Logo, CommandPalette, PreferencesSheet, SupportBanner],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'helpKey($event)' },
   template: `
@@ -30,6 +36,7 @@ import { PreferencesSheet } from './preferences-sheet';
       <a brand class="brand" routerLink="/overview" [queryParams]="filters.params()"><st-logo [size]="28" /> <strong>SheepTrack</strong></a>
       <div footer class="foot">
         <span class="small muted" [title]="auth.user()?.email ?? ''">{{ auth.user()?.name || auth.user()?.email }}</span>
+        <a st-button variant="ghost" size="sm" routerLink="/account" [queryParams]="filters.params()" (click)="navOpen.set(false)"><st-icon [icon]="icons.account" [size]="16" /> {{ t('account.title') }}</a>
         <button st-button variant="ghost" size="sm" type="button" (click)="prefs.set(true)"><st-icon [icon]="icons.prefs" [size]="16" /> {{ t('prefs.title') }}</button>
         <button st-button variant="ghost" size="sm" type="button" (click)="auth.logout()"><st-icon [icon]="icons.logout" [size]="16" /> {{ t('auth.logout') }}</button>
       </div>
@@ -46,11 +53,20 @@ import { PreferencesSheet } from './preferences-sheet';
             <span class="err small" role="alert">{{ t('workspace.switchFailed') }}</span>
             <button st-button variant="secondary" size="sm" type="button" (click)="ws.retry()">{{ t('ana.retry') }}</button>
           }
-          <st-select [options]="projectOptions()" [value]="filters.value().project ?? ''" (valueChange)="filters.set({ project: $event || null })" [label]="t('filters.project')" [hideLabel]="true" />
-          <st-date-range [value]="range()" (valueChange)="setRange($event)" />
-          <st-select [options]="envOptions()" [value]="filters.value().env ?? ''" (valueChange)="filters.set({ env: $event || null })" [label]="t('filters.env')" [hideLabel]="true" />
-          <input class="ver" type="text" [attr.aria-label]="t('filters.version')" [placeholder]="t('filters.version')" [value]="filters.value().version ?? ''"
-            (change)="filters.set({ version: $any($event.target).value.trim() || null })" />
+          <st-select #proj [options]="projectOptions()" [value]="filters.value().project ?? ''" (valueChange)="pickProject($event, proj)" [label]="t('filters.project')" [hideLabel]="true" />
+          @if (analysisView()) {
+            <st-date-range [value]="range()" (valueChange)="setRange($event)" />
+            <button st-button class="more" variant="secondary" type="button" popovertarget="st-filters" [attr.aria-label]="t('filters.moreLabel', { n: moreCount() })">
+              <st-icon [icon]="icons.filter" [size]="16" /> <span class="lbl">{{ t('filters.more') }}</span>
+              @if (moreCount()) { <st-badge tone="primary">{{ moreCount() }}</st-badge> }
+            </button>
+            <div id="st-filters" class="pop stack" popover role="group" [attr.aria-label]="t('filters.more')">
+              <st-select [options]="envOptions()" [value]="filters.value().env ?? ''" (valueChange)="filters.set({ env: $event || null })" [label]="t('filters.env')" />
+              <label class="ver"><span>{{ t('filters.version') }}</span>
+                <input type="text" placeholder="1.4.0" [value]="filters.value().version ?? ''" (change)="filters.set({ version: $any($event.target).value.trim() || null })" />
+              </label>
+            </div>
+          }
         </ng-container>
         <ng-container end>
           <button st-button variant="secondary" type="button" (click)="cmds.open.set(true)"><st-icon [icon]="icons.search" [size]="16" /> <span class="lbl">{{ t('palette.open') }}</span> <kbd>Ctrl K</kbd></button>
@@ -71,7 +87,13 @@ import { PreferencesSheet } from './preferences-sheet';
     .foot button { justify-content: flex-start; }
     .main { min-width: 0; }
     main { view-transition-name: st-view; outline: none; }
-    .ver { width: 9ch; min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
+    .more { anchor-name: --st-filters; }
+    /* Top layer, so the toolbar's sideways scroll cannot clip it. Under the button where anchor positioning exists, top right otherwise. */
+    .pop { position: fixed; inset: auto var(--sp-3) auto auto; top: calc(var(--toolbar-h) + var(--sp-1)); width: min(18rem, calc(100vw - 2 * var(--sp-3))); margin: 0;
+      padding: var(--sp-4); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--elev-2); }
+    .pop { position-anchor: --st-filters; top: calc(anchor(bottom) + var(--sp-1)); left: anchor(left); position-try-fallbacks: flip-inline; }
+    .ver { display: grid; gap: var(--sp-2); } .ver span { font-size: var(--fs-13); font-weight: 560; }
+    .ver input { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
     kbd { font-size: var(--fs-12); color: var(--text-2); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
     .err { color: var(--danger-text); }
     .menu { display: none; } .scrim { display: none; }
@@ -96,21 +118,28 @@ export class Shell {
   protected readonly prefs = signal(false);
   private readonly paletteUsed = signal(false);
   private readonly guideCmds = signal<Command[]>([]);
-  protected readonly icons = { menu: Menu, search: Search, logout: LogOut, prefs: SlidersHorizontal };
+  protected readonly icons = { menu: Menu, search: Search, logout: LogOut, prefs: SlidersHorizontal, account: CircleUser, filter: ListFilter };
 
   protected readonly nav = computed<NavItem[]>(() => {
-    const n = (path: string, icon: NavItem['icon'], group = 'a'): NavItem => ({ path: `/${path}`, icon, group, label: this.t(`nav.${path}`) });
+    const n = (path: string, icon: NavItem['icon'], group: string): NavItem => ({ path: `/${path}`, icon, group, label: this.t(`nav.${path}`) });
+    const analyze = this.t('help.cat.analytics'), behavior = this.t('nav.group.behavior'), product = this.t('nav.group.product');
     return [
-      n('overview', House), n('sessions', Play), n('events', Activity), n('funnels', Funnel), n('retention', Repeat), n('paths', Route),
-      n('cohorts', Users), n('heatmaps', Flame), n('flags', Flag, 'b'), n('experiments', FlaskConical, 'b'), n('consent', ShieldCheck, 'b'), n('errors', Bug, 'b'),
-      n('dashboards', LayoutDashboard, 'c'), n('projects', FolderKanban, 'c'), n('settings', SettingsIcon, 'c'), n('organization', Building2, 'c'), n('help', BookOpen, 'c'),
+      n('overview', House, analyze), n('dashboards', LayoutDashboard, analyze), n('trends', TrendingUp, analyze), n('funnels', Funnel, analyze),
+      n('retention', Repeat, analyze), n('paths', Route, analyze), n('events', Activity, analyze),
+      n('sessions', Play, behavior), n('heatmaps', Flame, behavior), n('errors', Bug, behavior),
+      n('flags', Flag, product), n('experiments', FlaskConical, product), n('cohorts', Users, product),
+      n('settings', SettingsIcon, ''), n('organization', Building2, ''), n('help', BookOpen, ''),
     ];
   });
+  /** Period, environment and version only mean something on views flagged `data.filters` (app.routes.ts). */
+  protected readonly analysisView = toSignal(this.router.events.pipe(filter((e) => e instanceof NavigationEnd), map(() => this.flagged(this.router.routerState.snapshot.root))),
+    { initialValue: this.flagged(this.router.routerState.snapshot.root) });
+  protected readonly moreCount = computed(() => (this.filters.value().env ? 1 : 0) + (this.filters.value().version ? 1 : 0));
   protected readonly orgOptions = computed(() => this.ws.orgs().map((o) => ({ value: o.id, label: o.name })));
   protected readonly projectOptions = computed(() => {
     const org = this.filters.value().org;
-    const list = this.ws.projects().filter((p) => !org || p.organizationId === org).map((p) => ({ value: p.id, label: p.name }));
-    return list.length ? list : [{ value: '', label: this.t('filters.noProject') }];
+    const list: Option[] = this.ws.projects().filter((p) => !org || p.organizationId === org).map((p) => ({ value: p.id, label: p.name }));
+    return [...(list.length ? list : [{ value: '', label: this.t('filters.noProject') }]), { value: NEW, label: `+ ${this.t('projects.new')}` }, { value: MANAGE, label: this.t('projects.manage') }];
   });
   protected readonly envOptions = computed(() => [{ value: '', label: this.t('filters.envAll') }, { value: 'prod', label: 'prod' }, { value: 'dev', label: 'dev' }]);
   protected readonly range = computed<DateRange>(() => { const f = this.filters.value(); return { range: f.range, from: f.from, to: f.to }; });
@@ -119,6 +148,7 @@ export class Shell {
     effect(() => {
       const items: Command[] = [
         ...this.nav().map((i) => ({ id: i.path, label: i.label, group: this.t('palette.views'), icon: i.icon, run: () => void this.router.navigate([i.path], { queryParams: this.filters.params() }) })),
+        ...this.extraCmds(),
         ...this.ws.projects().map((p) => ({ id: `p-${p.id}`, label: p.name, group: this.t('filters.project'), run: () => void this.filters.set({ org: p.organizationId, project: p.id }) })),
         ...this.guideCmds(),
       ];
@@ -145,6 +175,28 @@ export class Shell {
     e.preventDefault();
     const slug = guideForUrl(this.router.url);
     void this.router.navigate(slug ? ['/help', slug] : ['/help'], { queryParams: this.filters.params() });
+  }
+
+  /** The two trailing entries of the project menu are actions: run them and put the menu back on the current project. */
+  protected pickProject(value: string, menu: Select): void {
+    if (value !== NEW && value !== MANAGE) { void this.filters.set({ project: value || null }); return; }
+    menu.value.set(this.filters.value().project ?? '');
+    void this.router.navigate(['/projects'], { queryParams: { ...this.filters.params(), ...(value === NEW ? { new: 1 } : {}) } });
+  }
+
+  /** Palette entries for screens outside the sidebar and for each Paths tab (?tab= is read by the Paths page). */
+  private extraCmds(): Command[] {
+    const go = (id: string, label: string, path: string, query: Record<string, string> = {}): Command =>
+      ({ id, label, group: this.t('palette.views'), run: () => void this.router.navigate([path], { queryParams: { ...this.filters.params(), ...query } }) });
+    return [
+      ...PATHS_TABS.filter((v) => v !== 'paths').map((v) => go(`paths-${v}`, `${this.t('nav.paths')} · ${this.t('paths.tab.' + v)}`, '/paths', { tab: v })),
+      go('projects', this.t('projects.manage'), '/projects'), go('consent', this.t('nav.consent'), '/settings/consent'), go('account', this.t('account.title'), '/account'),
+    ];
+  }
+
+  private flagged(r: ActivatedRouteSnapshot): boolean {
+    for (let x: ActivatedRouteSnapshot | null = r; x; x = x.firstChild) if (x.data['filters']) return true;
+    return false;
   }
 
   protected setRange(r: DateRange): void { void this.filters.set({ range: r.range as RangeKey, from: r.from, to: r.to }); }

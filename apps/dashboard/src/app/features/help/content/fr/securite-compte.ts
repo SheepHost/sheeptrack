@@ -11,7 +11,7 @@ const guide: Guide = {
       title: 'Activer la double authentification',
       body: `La double authentification (TOTP) demande, en plus du mot de passe, un code à 6 chiffres qui change toutes les 30 secondes. Une application d'authentification le génère sur votre téléphone.
 
-- 1. Ouvrez [Paramètres, Compte](/settings/account). Le badge indique « Désactivée ».
+- 1. Ouvrez [Mon compte](/account) (en bas de la barre latérale). Le badge indique « Désactivée ».
 - 2. Cliquez sur **Activer la double authentification**.
 - 3. Scannez le QR code avec votre application. Sans caméra, saisissez la clé affichée sous « Ou saisissez cette clé manuellement ».
 - 4. Saisissez le code à 6 chiffres affiché par l'application, puis **Confirmer et activer**.
@@ -23,7 +23,7 @@ Le badge passe à « Activée ». Le secret est stocké chiffré sur le serveur.
     {
       id: 'desactiver',
       title: 'Désactiver la double authentification',
-      body: `- 1. Dans [Paramètres, Compte](/settings/account), saisissez un **code actuel** de votre application.
+      body: `- 1. Dans [Mon compte](/account), saisissez un **code actuel** de votre application.
 - 2. Cliquez sur **Désactiver**.
 
 Le secret est supprimé. Un code faux est refusé et les essais sont limités (5 par tranche de 5 minutes environ).
@@ -61,7 +61,7 @@ Sur une instance à organisation unique, l'adresse est considérée comme vérif
 - Si aucun compte n'existe pour votre adresse, il est créé à la première connexion SSO, à condition que l'inscription soit autorisée et que le fournisseur confirme votre e-mail.
 - Si un compte existe déjà avec **un mot de passe ou un TOTP**, le SSO refuse de s'y rattacher tout seul. Connectez-vous avec votre mot de passe, puis liez l'identité vous-même.
 
-Pour la lier : [Paramètres, Compte](/settings/account), bloc **Identité SSO**, **Lier mon identité SSO**. Vous passez par le fournisseur puis revenez sur le dashboard. Une identité déjà liée à un autre compte est refusée. Ce bloc n'apparaît que si l'instance a un fournisseur SSO.
+Pour la lier : [Mon compte](/account), bloc **Identité SSO**, **Lier mon identité SSO**. Vous passez par le fournisseur puis revenez sur le dashboard. Une identité déjà liée à un autre compte est refusée. Ce bloc n'apparaît que si l'instance a un fournisseur SSO.
 
 Si votre compte a le TOTP, la connexion SSO demande aussi le code à 6 chiffres après le passage chez le fournisseur : vous avez 5 minutes pour le saisir.`,
     },

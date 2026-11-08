@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { funnelToDraft, moveItem, trendsToDraft, widgetQuery } from './widget.logic';
+import { funnelToDraft, moveItem, starterDashboard, trendsToDraft, widgetQuery } from './widget.logic';
 
 describe('widget.logic', () => {
   it('converts a funnel window back to the largest exact unit', () => {
@@ -17,5 +17,13 @@ describe('widget.logic', () => {
   it('moves items within bounds only', () => {
     expect(moveItem([1, 2, 3], 0, 1)).toEqual([2, 1, 3]);
     expect(moveItem([1, 2, 3], 0, -1)).toEqual([1, 2, 3]);
+  });
+
+  it('builds the starter dashboard: visitors, top pages, page view -> key event funnel, all on a rolling 30 days', () => {
+    const d = starterDashboard((k) => k);
+    expect(d.name).toBe('dashboards.starter');
+    expect(d.widgets.map((w) => w.type)).toEqual(['trends', 'trends', 'funnel']);
+    expect(d.widgets.map((w) => (w.params['filters'] as { lastDays: number }).lastDays)).toEqual([30, 30, 30]);
+    expect(widgetQuery(d.widgets[2])['q']).toContain('$pageview'); // reopens in Funnels with its steps
   });
 });

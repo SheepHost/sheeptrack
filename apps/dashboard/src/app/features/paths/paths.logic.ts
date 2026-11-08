@@ -1,6 +1,9 @@
 import { PathsQuery, QueryFilters } from '../../core/api-analytics';
 import { parsePatterns } from './sankey.logic';
 
+/** Tabs of the Paths page, in display order (also listed in the command palette). */
+export const PATHS_TABS = ['paths', 'lifecycle', 'stickiness', 'correlation', 'attribution'] as const;
+
 export interface PathsDraft { startPath: string; endPath: string; steps: number; limit: number; patterns: string }
 export const DEFAULT_PATHS: PathsDraft = { startPath: '', endPath: '', steps: 4, limit: 20, patterns: '' };
 

@@ -10,6 +10,9 @@ import { Autocomplete, debounce } from '../observe/autocomplete';
 import { LoadError } from '../observe/load-error';
 import { OPS, parseEventFilters, propEntries, serializeEventFilters, toEventsQuery } from './events.logic';
 import { ProjectGate } from '../observe/project-gate';
+import { funnelLink } from '../funnels/funnels.logic';
+import { trendLink } from '../insights/insights.logic';
+import { WIDE_FILTERS, everReceived } from '../observe/ever-received';
 import { HelpLink } from '../help/help-link';
 
 /** Event explorer (FR-ANA-01): filter by name / properties / user / session, cursor pagination, names and properties autocompleted. */
@@ -54,8 +57,10 @@ import { HelpLink } from '../help/help-link';
 
       @if (error()) { <st-load-error (retry)="load(true)" /> }
       <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.events')" [csvName]="'events'"
-        [emptyTitle]="hasFilters() ? t('events.noMatch') : t('events.empty')" [emptyHelp]="'evenements-personnalises'" [emptyText]="hasFilters() ? '' : t('events.emptyText')" (rowClick)="selected.set($event.raw)">
-        @if (!hasFilters()) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="global.params()">{{ t('overview.install') }}</a> }
+        [emptyTitle]="hasFilters() ? t('events.noMatch') : received() ? t('observe.filtered') : t('events.empty')" [emptyHelp]="'evenements-personnalises'"
+        [emptyText]="hasFilters() ? '' : received() ? t('observe.filteredHint') : t('events.emptyText')" (rowClick)="selected.set($event.raw)">
+        @if (!hasFilters() && received()) { <button empty-action st-button variant="primary" type="button" (click)="global.set(wide)">{{ t('observe.widen') }}</button> }
+        @if (!hasFilters() && received() === false) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="global.params()">{{ t('overview.install') }}</a> }
         <ng-template #stCell let-row let-col="col">
           @switch (col.key) {
             @case ('time') { <span class="nw">{{ row.time }}</span> }
@@ -78,9 +83,13 @@ import { HelpLink } from '../help/help-link';
       @if (selected(); as e) {
         <p class="small muted">{{ i18n.date(e.ts) }} - <code>{{ e.distinctId }}</code></p>
         <pre class="json" tabindex="0">{{ json(e) }}</pre>
-        @if (e.sessionId) {
-          <a st-button variant="primary" routerLink="/sessions/{{ e.sessionId }}" [queryParams]="replayParams(e)">{{ t('events.openSession') }}</a>
-        }
+        <div class="row">
+          @if (e.sessionId) {
+            <a st-button variant="primary" routerLink="/sessions/{{ e.sessionId }}" [queryParams]="replayParams(e)">{{ t('events.openSession') }}</a>
+          }
+          <a st-button routerLink="/funnels" [queryParams]="withQ(funnelLink(e.name, pagePath(e)))">{{ t('events.toFunnel') }}</a>
+          <a st-button routerLink="/trends" [queryParams]="withQ(trendLink(e.name))">{{ t('events.toTrend') }}</a>
+        </div>
       }
     </st-sheet>
   `,
@@ -121,6 +130,8 @@ export class EventsPage {
   protected readonly loading = signal(true);
   protected readonly error = signal(false);
   protected readonly selected = signal<EventRow | null>(null);
+  protected readonly received = everReceived(() => !this.loading() && !this.error() && !this.rowsData().length && !this.hasFilters());
+  protected readonly wide = WIDE_FILTERS;
   private gen = 0;
 
   constructor() {
@@ -168,4 +179,12 @@ export class EventsPage {
   protected reset(): void { this.name.set(''); this.user.set(''); this.session.set(''); this.props.set([]); this.apply(new Event('submit')); }
   protected json = (e: EventRow) => JSON.stringify({ id: e.id, ts: e.ts, name: e.name, distinctId: e.distinctId, sessionId: e.sessionId, environment: e.environment, props: e.props }, null, 2);
   protected replayParams = (e: EventRow) => ({ ...this.global.params(), at: e.ts });
+  protected readonly funnelLink = funnelLink;
+  protected readonly trendLink = trendLink;
+  protected withQ = (q: string) => ({ ...this.global.params(), q });
+  /** Path of a page view, so its funnel targets that page whatever the host (prod, preview, localhost); the home page means no filter. */
+  protected pagePath(e: EventRow): string {
+    if (e.name !== '$pageview') return '';
+    try { const p = new URL(String(e.props['url'])).pathname; return p === '/' ? '' : p; } catch { return ''; }
+  }
 }

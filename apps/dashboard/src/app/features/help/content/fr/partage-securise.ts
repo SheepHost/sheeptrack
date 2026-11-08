@@ -9,7 +9,7 @@ const guide: Guide = {
     {
       id: 'creer',
       title: 'Créer un lien de partage',
-      body: `- 1. Ouvrez une session depuis [Sessions](/sessions).
+      body: `- 1. Ouvrez une session depuis [Replays](/sessions).
 - 2. Cliquez sur **Partager**.
 - 3. Dans **Expire après**, choisissez 1, 7 ou 30 jours (7 par défaut).
 - 4. Cliquez sur **Créer le lien**, puis copiez-le.

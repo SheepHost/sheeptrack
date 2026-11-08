@@ -3,6 +3,7 @@ import { Params, RouterLink, RouterLinkActive } from '@angular/router';
 import { LucideIconData } from 'lucide-angular';
 import { Icon } from './icon';
 
+/** `group` is the visible title of the item's section; items without one form an untitled section. */
 export interface NavItem { path: string; label: string; icon: LucideIconData; group?: string }
 
 /** Translucent navigation rail (heavier material than the toolbar). Docks off-canvas under 900px: bind `open`. */
@@ -14,8 +15,9 @@ export interface NavItem { path: string; label: string; icon: LucideIconData; gr
   template: `
     <div class="brand"><ng-content select="[brand]" /></div>
     <nav [attr.aria-label]="label()">
-      @for (g of groups(); track g.name) {
-        <ul>
+      @for (g of groups(); track g.name; let gi = $index) {
+        @if (g.name) { <h2 class="gt" [id]="'nav-g' + gi">{{ g.name }}</h2> }
+        <ul [attr.aria-labelledby]="g.name ? 'nav-g' + gi : null">
           @for (i of g.items; track i.path) {
             <li><a [routerLink]="i.path" [queryParams]="queryParams()" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="open.set(false)">
               <st-icon [icon]="i.icon" /> <span>{{ i.label }}</span></a></li>
@@ -29,9 +31,11 @@ export interface NavItem { path: string; label: string; icon: LucideIconData; gr
     :host { position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3); overflow-y: auto; z-index: 30;
       background: var(--glass-bg); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); border-right: 1px solid var(--border); }
     .brand { padding: var(--sp-2) var(--sp-2) var(--sp-3); }
-    nav { display: grid; gap: var(--sp-3); flex: 1; align-content: start; }
+    nav { display: grid; flex: 1; align-content: start; }
     ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-    ul + ul { padding-top: var(--sp-3); border-top: 1px solid var(--border); }
+    ul + ul { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border); }
+    .gt { margin: var(--sp-4) 0 var(--sp-1); padding: 0 var(--sp-3); font-size: var(--fs-12); font-weight: 600; color: var(--text-2); }
+    .gt:first-child { margin-top: 0; }
     a { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--hit); padding: 0 var(--sp-3); border-radius: var(--r-control); color: var(--text-2); text-decoration: none;
       font-weight: 520; transition: background-color var(--dur-instant) var(--ease), color var(--dur-instant) var(--ease); }
     a:hover { background: var(--surface-2); color: var(--text); }

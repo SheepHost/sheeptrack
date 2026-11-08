@@ -64,7 +64,7 @@ Lancez l'application, puis vérifiez l'arrivée des événements dans [Événeme
 
 Les événements sont groupés, compressés et gardés sur disque (50 Mo au plus) quand le réseau manque. L'envoi se fait toutes les 10 secondes ou toutes les 20 événements, à la mise en arrière-plan et au retour du réseau.
 
-Pour que les stack traces d'une version publiée soient lisibles, téléversez le fichier \`mapping.txt\` de chaque release.`,
+La désobfuscation des piles Android (fichier \`mapping.txt\` de R8 ou ProGuard) n'est pas encore disponible : les piles d'une version minifiée restent obfusquées.`,
     },
     {
       id: 'consentement-et-masquage',

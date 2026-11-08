@@ -9,7 +9,7 @@ import { Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, T
 import { analysis, duration, pct, persisted } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
-import { DEFAULT_DRAFT, FunnelDraft, StepDraft, WindowUnit, barRows, buildQuery } from './funnels.logic';
+import { DEFAULT_DRAFT, FunnelDraft, StepDraft, WindowUnit, barRows, buildQuery, stepUrl, withStepUrl } from './funnels.logic';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
 
@@ -29,6 +29,10 @@ import { ProjectGate } from '../observe/project-gate';
               <div class="srow">
                 <span class="n num">{{ i + 1 }}</span>
                 <st-event-input [label]="t('funnels.step', { n: i + 1 })" [hideLabel]="true" [placeholder]="t('funnels.eventPlaceholder')" [value]="s.event" (valueChange)="patchStep(i, { event: $event })" />
+                @if (s.event === '$pageview') {
+                  <input class="f url" [value]="stepUrl(s)" [attr.aria-label]="t('funnels.stepUrl', { n: i + 1 })" [placeholder]="t('funnels.stepUrlHint')"
+                    (input)="patchStep(i, { properties: withStepUrl(s, $any($event.target).value).properties })" />
+                }
                 @if (i > 0 && i < draft().steps.length - 1) {
                   <label class="chk"><input type="checkbox" [checked]="!!s.optional" (change)="patchStep(i, { optional: $any($event.target).checked })" />{{ t('funnels.optional') }}</label>
                 }
@@ -45,16 +49,18 @@ import { ProjectGate } from '../observe/project-gate';
         </ol>
         <button st-button variant="secondary" size="sm" type="button" [disabled]="draft().steps.length >= 10" (click)="addStep()">{{ t('funnels.addStep') }}</button>
 
+        <details class="more" [open]="!!draft().breakdown || draft().compare">
+          <summary><span>{{ t('funnels.options') }}</span> <span class="muted small">{{ optsSummary() }}</span></summary>
         <div class="row opts">
           <div class="field"><span>{{ t('funnels.window') }}</span>
             <div class="win"><input class="f num" type="number" min="1" [value]="draft().windowValue" [attr.aria-label]="t('funnels.window')" (input)="patch({ windowValue: +$any($event.target).value || 1 })" />
               <st-select [options]="units()" [value]="draft().windowUnit" [label]="t('funnels.window')" [hideLabel]="true" (valueChange)="patch({ windowUnit: $any($event) })" /></div></div>
           <div class="field"><span>{{ t('funnels.order') }}</span>
             <st-segmented [options]="orders()" [value]="draft().order" [label]="t('funnels.order')" (valueChange)="patch({ order: $any($event) })" /></div>
-          <label class="field bd"><span>{{ t('funnels.breakdown') }}</span>
-            <input class="f" [value]="draft().breakdown" [placeholder]="t('funnels.breakdownHint')" (input)="patch({ breakdown: $any($event.target).value })" /></label>
+          <st-event-input class="bd" source="props" [label]="t('funnels.breakdown')" [placeholder]="t('funnels.breakdownHint')" [value]="draft().breakdown" (valueChange)="patch({ breakdown: $event })" />
           <label class="chk"><input type="checkbox" [checked]="draft().compare" (change)="patch({ compare: $any($event.target).checked })" />{{ t('funnels.compare') }}</label>
         </div>
+        </details>
       </section>
 
       @if (!query()) {
@@ -136,6 +142,9 @@ import { ProjectGate } from '../observe/project-gate';
     .sfilters { padding: var(--sp-2) 0 var(--sp-2) 32px; }
     .opts { gap: var(--sp-4); }
     .win { display: flex; gap: var(--sp-2); } .win .f { width: 84px; text-align: center; } .bd { flex: 1 1 200px; }
+    .srow .url { flex: 1 1 180px; width: auto; }
+    .more summary { cursor: pointer; display: flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); font-weight: 560; }
+    .more .opts { padding-top: var(--sp-3); }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-4); }
     .stats > * { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); align-content: start; }
     .med { display: grid; gap: var(--sp-1); } .med .v { font-size: var(--fs-28); line-height: var(--lh-28); font-weight: 650; letter-spacing: var(--track-28); }
@@ -163,13 +172,21 @@ export class FunnelsPage {
   private readonly ws = inject(Workspace);
   private readonly api = inject(AnalyticsApi);
 
-  protected readonly draft = persisted<FunnelDraft>('q', DEFAULT_DRAFT);
+  protected readonly draft = persisted<FunnelDraft>('q', DEFAULT_DRAFT, 'funnels');
   protected readonly open = signal(new Set<number>());
   protected readonly group = signal(0);
   protected readonly saveOpen = signal(false);
   protected readonly selected = signal<number | null>(null);
   protected readonly dropLimit = signal(50);
   protected readonly pct = pct;
+  protected readonly stepUrl = stepUrl;
+  protected readonly withStepUrl = withStepUrl;
+  /** Folded options stay readable: "14 days · strict · by country · compared". */
+  protected readonly optsSummary = computed(() => {
+    const d = this.draft();
+    return [`${d.windowValue} ${this.t('funnels.unit.' + d.windowUnit)}`, this.t(d.order === 'strict' ? 'funnels.strict' : 'funnels.loose'),
+      ...(d.breakdown ? [this.t('funnels.by', { p: d.breakdown })] : []), ...(d.compare ? [this.t('funnels.compared')] : [])].join(' · ');
+  });
   protected readonly dur = duration;
   protected readonly round = (n: number) => Math.round(n * 10) / 10;
   protected fmt = (n: number) => this.i18n.number(n);

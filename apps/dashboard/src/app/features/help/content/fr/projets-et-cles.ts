@@ -11,11 +11,11 @@ const guide: Guide = {
       title: 'Créer un projet',
       body: `Un projet correspond à un site ou une application. Il a ses événements, ses replays, ses flags, sa bannière de consentement et sa rétention.
 
-- 1. Ouvrez [Projets](/projects) puis **Nouveau projet**.
+- 1. Dans le menu des projets en haut de page, choisissez **+ Nouveau projet** (ou **Gérer les projets…** pour ouvrir la [liste](/projects)).
 - 2. Saisissez le **Nom** et, si vous le connaissez, les **Origines autorisées**.
 - 3. Copiez le snippet avec **Copier le snippet** et collez-le dans le \`<head>\` de votre site.
 
-Créer un projet demande le rôle administrateur ou propriétaire. Le plan de l'organisation peut limiter le nombre de projets (voir le guide « Usage, quotas et plan »).
+Créer un projet demande le rôle administrateur ou propriétaire. Le plan de l'organisation peut limiter le nombre de projets (voir le guide « Consommation, quotas et plan »).
 
 Les réglages vivent dans [Paramètres](/settings/project) : Projet, Installation, Clés, Équipe, Rétention, Compte. Le bloc **Projet** contient le nom, les origines, les identifiants d'application mobile, le fuseau horaire, l'environnement par défaut, l'échantillonnage, le replay et la zone dangereuse (suppression du projet).`,
     },

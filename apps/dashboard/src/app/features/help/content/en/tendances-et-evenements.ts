@@ -12,9 +12,9 @@ const guide: Guide = {
       body: `Two complementary views:
 
 - **[Events](/events)** lists the raw events received. Use it to check that an event arrives and to see its properties.
-- **Insights** counts an event per hour, day or week. Use it to answer "how many sign-ups per day?" or "how many different users bought this week?".
+- **Trends** counts an event per hour, day or week. Use it to answer "how many sign-ups per day?" or "how many different users bought this week?".
 
-The Insights page opens from [Dashboards](/dashboards), button "New insight" (or directly at [/dashboards/insights](/dashboards/insights)).`,
+The [Trends](/trends) page has its own entry in the sidebar, Analyze group.`,
     },
     {
       id: 'events',
@@ -34,7 +34,7 @@ Event names starting with \`$\` come from the SDK (\`$pageview\`, \`$autocapture
       title: 'Build an insight',
       body: `Example: compare sign-ups to visits to get a conversion rate.
 
-1. In "Insights", series **A** is prefilled with \`$pageview\`. Replace it with \`signup\` (use your own event names).
+1. In "Trends", series **A** is prefilled with \`$pageview\`. Replace it with \`signup\` (use your own event names).
 2. Pick the **Aggregate**:
    - **Total count**: how many times the event happened.
    - **Unique users**: how many different people triggered it.
@@ -65,7 +65,7 @@ The analysis recomputes on every change. The page address contains the query: co
 - Numeric aggregates ignore events whose property is missing or is not a number (the text \`"12"\` is not counted).
 - A series with an empty event name, or a numeric aggregate without a property, is silently ignored.
 - The period is capped at 400 days. The "Hour" interval over 90 days produces thousands of points: keep it for short periods.
-- Only events still retained are counted. Retention is 395 days by default and is set in [Settings](/settings/retention).
+- Only events still retained are counted. Retention is 395 days by default and is set in [Settings, Project](/settings/project), Data retention section.
 - Events dropped by the project's sampling ("Events kept (%)") do not exist: the figures are then lower than reality.`,
     },
   ],

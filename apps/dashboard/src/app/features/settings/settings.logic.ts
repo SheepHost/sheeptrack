@@ -160,3 +160,14 @@ export function hasEvents(body: unknown): boolean {
   if (typeof b['total'] === 'number') return b['total'] > 0;
   return ['events', 'rows', 'items', 'data'].some((k) => Array.isArray(b[k]) && (b[k] as unknown[]).length > 0);
 }
+
+/** What the install page shows of the first event: name, page (URL or mobile screen), time, device. Same tolerant body shape as hasEvents. */
+export interface FirstEvent { name: string; ts: string; url: string; device: string }
+export function firstEvent(body: unknown): FirstEvent | null {
+  const b = body as Record<string, unknown> | null;
+  const list = Array.isArray(body) ? body : (['events', 'rows', 'items', 'data'].map((k) => b?.[k]).find(Array.isArray) as unknown[] | undefined);
+  const e = list?.[0] as { name?: unknown; ts?: unknown; props?: Record<string, unknown> } | undefined;
+  if (!e || typeof e.name !== 'string') return null;
+  const p = e.props ?? {}, str = (v: unknown) => (typeof v === 'string' ? v : '');
+  return { name: e.name, ts: str(e.ts), url: str(p['url']) || str(p['screen']), device: [p['browser'], p['os']].map(str).filter(Boolean).join(' · ') || str(p['platform']) };
+}

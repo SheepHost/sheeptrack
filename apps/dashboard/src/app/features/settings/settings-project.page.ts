@@ -12,12 +12,13 @@ import { SettingsApi } from './settings.api';
 import { diffPatch, fromPercent, parseLines, parseOrigins, toPercent } from './settings.logic';
 import { Textarea } from './textarea';
 import { SettingsNoProject } from './no-project';
+import { SettingsRetention } from './settings-retention';
 
 const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? ['UTC', 'Europe/Paris'];
 
 @Component({
   selector: 'st-settings-project-page',
-  imports: [SettingsNoProject, Button, ConfirmSheet, Input, SegmentedControl, Select, Skeleton, Textarea, Toggle],
+  imports: [SettingsNoProject, SettingsRetention, Button, ConfirmSheet, Input, SegmentedControl, Select, Skeleton, Textarea, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -63,6 +64,8 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
               <button st-button variant="primary" type="submit" [loading]="busy()" [disabled]="!dirty() || !canEdit()">{{ t('settings.save') }}</button>
             </div>
           </form>
+
+          <st-settings-retention />
 
           @if (canEdit()) {
             <section class="card stack danger">
@@ -136,7 +139,9 @@ export class SettingsProjectPage {
   protected readonly dirty = computed(() => !!this.patch() && Object.keys(this.patch()!).length > 0);
 
   constructor() {
-    effect(() => { const p = this.project(); if (p) untracked(() => this.load(p)); });
+    // Both sections of the page refresh the project on save: keep the other section's unsaved edits.
+    let shown = '';
+    effect(() => { const p = this.project(); if (p) untracked(() => { if (p.id !== shown || !this.dirty()) this.load(p); shown = p.id; }); });
   }
 
   private load(p: Project): void {

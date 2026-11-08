@@ -48,16 +48,29 @@ export function analysis<R, T>(request: () => R | null, call: (r: R) => Observab
   return { data, loading, error, reload: () => untracked(() => fire(request())) };
 }
 
-/** Editor state kept in a JSON query parameter, so a link reproduces the analysis. Global filters stay in their own keys. */
-export function persisted<T>(key: string, fallback: T): WritableSignal<T> {
+/** localStorage that never throws (private mode, blocked site data): a draft is a convenience, never required. */
+function local(op: (s: Storage) => string | null | void): string | null {
+  try { return op(localStorage) ?? null; } catch { return null; }
+}
+
+/**
+ * Editor state kept in a JSON query parameter, so a link reproduces the analysis. Global filters stay in their own keys.
+ * With `store`, the last draft is also kept per project in localStorage and restored when the URL carries none (back from another view).
+ */
+export function persisted<T>(key: string, fallback: T, store?: string): WritableSignal<T> {
   const router = inject(Router), route = inject(ActivatedRoute);
   let init = fallback;
   const isStr = typeof fallback === 'string'; // plain strings (tabs) are stored raw, objects as JSON
-  try { const raw = route.snapshot.queryParamMap.get(key); if (raw) init = isStr ? (raw as T) : ({ ...fallback, ...(JSON.parse(raw) as object) } as T); } catch { /* malformed link: use defaults */ }
+  const slot = () => `st.draft.${store}.${route.snapshot.queryParamMap.get('project') ?? ''}`;
+  try {
+    const raw = route.snapshot.queryParamMap.get(key) ?? (store ? local((l) => l.getItem(slot())) : null);
+    if (raw) init = isStr ? (raw as T) : ({ ...fallback, ...(JSON.parse(raw) as object) } as T);
+  } catch { /* malformed link or draft: use defaults */ }
   const s = signal(init);
   effect((onCleanup) => {
     const v = isStr ? (s() as string) : JSON.stringify(s());
     const param = v === (isStr ? fallback : JSON.stringify(fallback)) ? null : v;
+    if (store) local((l) => (param === null ? l.removeItem(slot()) : l.setItem(slot(), param)));
     let t: ReturnType<typeof setTimeout>;
     const write = () => {
       // An in-flight navigation (a nav click) would be cancelled by ours: wait for it; leaving the page clears the timer.

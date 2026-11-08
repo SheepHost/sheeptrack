@@ -13,7 +13,7 @@ const guide: Guide = {
       title: '1. Créer le projet',
       body: `Un projet regroupe les données d'un site ou d'une application. Il faut être propriétaire ou administrateur de l'organisation pour en créer un.
 
-À la première connexion, [Projets](/projects) affiche directement le formulaire **Bienvenue sur SheepTrack**. Ensuite, utilisez **Nouveau projet**.
+À la première connexion, [Projets](/projects) affiche directement le formulaire **Bienvenue sur SheepTrack**. Ensuite, utilisez **+ Nouveau projet** dans le menu des projets, en haut de page.
 
 - **Nom** : comme vous voulez, par exemple le nom du site.
 - **Adresse du site (production)** : collez l'adresse telle qu'elle apparaît dans le navigateur (\`www.example.com\`, \`https://example.com/tarifs\`…). SheepTrack en garde l'origine, ici \`https://www.example.com\`.
@@ -28,7 +28,7 @@ Ces adresses deviennent les **origines autorisées** : le serveur refuse les év
 
 **Étape 1, Autoriser votre site** : vérifiez la liste des adresses. Il manque celle de votre site, ou \`www.\` est absent ? Ajoutez-la directement ici.
 
-**Étape 2, Installer le SDK** : choisissez votre **Stack** (HTML, npm, Astro, Angular, React ou Android), puis cliquez sur **Copier le snippet**. Pour un site HTML, collez-le dans le \`<head>\` de vos pages :
+**Étape 2, Installer le SDK** : choisissez votre **Technologie** (HTML, npm, Astro, Angular, React ou Android), puis cliquez sur **Copier le snippet**. Pour un site HTML, collez-le dans le \`<head>\` de vos pages :
 
 ${fence}html
 <script src="https://VOTRE-HOTE/sdk/sheeptrack.js" data-key="pk_xxx" data-host="https://VOTRE-HOTE" defer></script>
@@ -43,7 +43,7 @@ Vous utilisez un agent de code (Claude Code, Cursor…) ? Cliquez sur **Copier l
       title: '3. Voir le premier événement',
       body: `Déployez, puis chargez une page de votre site. À l'étape 3, **Vérification de l'installation** passe de « En attente du premier événement… » à **Premiers événements reçus**, sans recharger la page. Le SDK envoie ses événements par lots, toutes les 5 secondes ou à partir de 20 événements.
 
-Les suggestions **Et maintenant ?** s'affichent alors : aperçu, action clé, entonnoir, équipe, consentement.
+Le premier événement s'affiche (nom, page, heure, appareil) avec le bouton **Voir l'aperçu**, suivi de trois suggestions **Et maintenant ?** : suivre une action clé, créer un entonnoir, publier le bandeau de consentement. Sans événement après 15 minutes, la vérification s'arrête et propose de la relancer.
 
 Si rien n'arrive, dépliez **Rien n'arrive ?** :
 
@@ -57,9 +57,9 @@ Si rien n'arrive, dépliez **Rien n'arrive ?** :
       title: '4. Ouvrir un replay',
       body: `Le replay n'est enregistré qu'avec le consentement **Relecture de sessions**. Sur un projet neuf, aucune bannière n'existe encore : le SDK ne mesure alors qu'en mémoire et n'enregistre aucun replay.
 
-- Ouvrez [Consentement](/consent) et cliquez sur **Publier**.
+- Ouvrez [Paramètres, Consentement](/settings/consent) et cliquez sur **Publier**.
 - Rechargez votre site. La bannière apparaît : cliquez sur **Tout accepter**.
-- Naviguez quelques secondes, puis ouvrez [Sessions](/sessions) et cliquez sur la session. Le lecteur affiche le replay et la chronologie des événements.
+- Naviguez quelques secondes, puis ouvrez [Replays](/sessions) et cliquez sur la session. Le lecteur affiche le replay et la chronologie des événements.
 
 La bannière s'affiche par défaut pour les navigateurs en fuseau horaire européen (réglage **Régions d'affichage** : **UE uniquement**). Hors d'Europe, choisissez **Partout**.
 

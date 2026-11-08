@@ -11,7 +11,7 @@ const guide: Guide = {
       title: 'Turn on two-factor authentication',
       body: `Two-factor authentication (TOTP) asks, besides your password, for a 6-digit code that changes every 30 seconds. An authenticator app generates it on your phone.
 
-- 1. Open [Settings, Account](/settings/account). The badge reads "Off".
+- 1. Open [My account](/account) (bottom of the sidebar). The badge reads "Off".
 - 2. Click **Enable two-factor**.
 - 3. Scan the QR code with your app. With no camera, enter the key shown under "Or enter this key manually".
 - 4. Enter the 6-digit code the app shows, then **Confirm and enable**.
@@ -23,7 +23,7 @@ The badge turns to "On". The secret is stored encrypted on the server. The serve
     {
       id: 'desactiver',
       title: 'Turn off two-factor authentication',
-      body: `- 1. In [Settings, Account](/settings/account), enter a **current code** from your app.
+      body: `- 1. In [My account](/account), enter a **current code** from your app.
 - 2. Click **Disable**.
 
 The secret is deleted. A wrong code is refused and attempts are limited (about 5 per 5 minutes).
@@ -61,7 +61,7 @@ On a single-organization instance, the address counts as verified as soon as the
 - If no account exists for your address, one is created at the first SSO sign-in, provided sign-up is allowed and the provider confirms your email.
 - If an account already exists with **a password or a TOTP**, SSO refuses to attach itself to it. Sign in with your password, then link the identity yourself.
 
-To link it: [Settings, Account](/settings/account), **SSO identity** block, **Link my SSO identity**. You go through the provider and come back to the dashboard. An identity already linked to another account is refused. This block only shows if the instance has an SSO provider.
+To link it: [My account](/account), **SSO identity** block, **Link my SSO identity**. You go through the provider and come back to the dashboard. An identity already linked to another account is refused. This block only shows if the instance has an SSO provider.
 
 If your account has TOTP, SSO sign-in also asks for the 6-digit code after the provider step: you have 5 minutes to enter it.`,
     },

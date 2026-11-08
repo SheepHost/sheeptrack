@@ -12,6 +12,7 @@ export const VIEW_GUIDE = {
   heatmaps: 'heatmaps',
   flags: 'feature-flags',
   experiments: 'experiences',
+  trends: 'tendances-et-evenements',
   consent: 'consentement',
   errors: 'erreurs-et-sourcemaps',
   dashboards: 'tableaux-de-bord',
@@ -21,9 +22,8 @@ export const VIEW_GUIDE = {
   'settings/install': 'installer-sdk-web',
   'settings/keys': 'projets-et-cles',
   'settings/mcp': 'connecter-un-assistant-ia',
-  'settings/team': 'equipe-et-roles',
-  'settings/account': 'securite-compte',
-  'settings/retention': 'rgpd-et-retention',
+  'settings/consent': 'consentement',
+  account: 'securite-compte',
 } as const satisfies Record<string, GuideSlug>;
 
 export type HelpView = keyof typeof VIEW_GUIDE;

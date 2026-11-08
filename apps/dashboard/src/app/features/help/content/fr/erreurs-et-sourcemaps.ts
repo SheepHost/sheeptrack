@@ -4,7 +4,7 @@ const guide: Guide = {
   slug: 'erreurs-et-sourcemaps',
   category: 'replay',
   title: 'Erreurs et source maps',
-  summary: 'Suivre les erreurs regroupées par problème, gérer leur statut et lire des piles lisibles grâce aux source maps et au mapping Android.',
+  summary: 'Suivre les erreurs regroupées par problème, gérer leur statut et lire des piles lisibles grâce aux source maps.',
   sections: [
     {
       id: 'grouping',
@@ -67,19 +67,6 @@ node packages/cli/bin/sheeptrack.mjs sourcemaps upload --release 1.4.2 --dir dis
 Au chargement d'un problème, la pile est réécrite avec les fichiers d'origine, lignes et noms de fonctions. Le bouton « Voir la stack brute » montre la pile capturée. Si aucune source map n'existe pour cette version, un message l'indique.
 
 La désobfuscation se fait à l'affichage : vous pouvez téléverser les cartes **après** les erreurs, elles s'appliquent aux occurrences déjà reçues de cette version. Renvoyer un fichier du même nom le remplace.`,
-    },
-    {
-      id: 'android',
-      title: 'Piles lisibles : mapping.txt Android',
-      body: `Une application Android compilée avec R8 ou ProGuard envoie des piles obfusquées (\`at a.b.c(SourceFile:12)\`). Téléversez le fichier de correspondance de chaque version.
-
-\`\`\`
-node packages/cli/bin/sheeptrack.mjs sourcemaps upload --release 1.0 --file app/build/outputs/mapping/release/mapping.txt
-\`\`\`
-
-\`--file\` accepte un \`mapping.txt\` (téléversé sous ce nom) ; on peut le combiner avec \`--dir\`. Même clé « Téléverser des source maps » que pour le web. Le serveur retrouve alors les noms de classes, méthodes et numéros de ligne d'origine.
-
-Attention : le SDK Android envoie comme version \`versionName(versionCode)\`, par exemple \`1.0(1)\`. Or le téléversement n'accepte que les lettres, chiffres et les caractères \`_ . + @ -\` (100 caractères au plus) et refuse les parenthèses. À ce jour, la \`release\` d'une erreur Android n'a donc pas de forme téléversable à l'identique : vérifiez ce point avant de compter sur la désobfuscation Android.`,
     },
     {
       id: 'limits',

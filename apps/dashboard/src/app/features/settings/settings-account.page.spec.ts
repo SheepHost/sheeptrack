@@ -1,13 +1,14 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
 import { SettingsAccountPage } from './settings-account.page';
 
 describe('SettingsAccountPage', () => {
   async function setup(oidcEnabled = false) {
-    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])] });
     const http = TestBed.inject(HttpTestingController), auth = TestBed.inject(Auth);
     auth.user.set({ id: 'u', email: 'a@b.c', totpEnabled: true });
     await TestBed.inject(I18n).ready;

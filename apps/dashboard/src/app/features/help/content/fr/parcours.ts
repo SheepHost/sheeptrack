@@ -13,7 +13,7 @@ const guide: Guide = {
 
 - **Parcours** : par quelles pages passent les sessions, d'une page à la suivante.
 - **Cycle de vie** : combien d'utilisateurs sont nouveaux, récurrents, réactivés ou dormants.
-- **Stickiness** : sur combien de jours (ou semaines) les utilisateurs reviennent.
+- **Fidélité** : sur combien de jours (ou semaines) les utilisateurs reviennent.
 - **Corrélation** : quelles propriétés ou quels événements distinguent ceux qui réussissent de ceux qui échouent.
 - **Attribution** : quelle source ou campagne est créditée d'une conversion.`,
     },
@@ -40,7 +40,7 @@ Sous le diagramme, deux tableaux listent les pages d'entrée et de sortie. Ne co
 - **Réactivés** : de retour après une pause, déjà vus avant.
 - **Dormants** : actifs la période précédente, silencieux maintenant.
 
-**Stickiness** : même réglages. Chaque barre indique combien d'utilisateurs ont été actifs sur exactement 1, 2, 3... périodes de la plage choisie. Une plage de 30 jours donne 30 barres. Des barres concentrées à gauche indiquent que peu d'utilisateurs reviennent souvent.`,
+**Fidélité** : même réglages. Chaque barre indique combien d'utilisateurs ont été actifs sur exactement 1, 2, 3... périodes de la plage choisie. Une plage de 30 jours donne 30 barres. Des barres concentrées à gauche indiquent que peu d'utilisateurs reviennent souvent.`,
     },
     {
       id: 'correlation',
@@ -69,7 +69,7 @@ Un contact est un événement qui porte un \`utm_source\` ou un référent d'un 
       body: `- Un chemin comme \`/produits/42?ref=x\` est ramené à \`/produits/42\`. Sans regroupement, chaque identifiant produit crée son propre nœud : ajoutez un motif.
 - Une session sans identifiant de session est regroupée par utilisateur.
 - Le cycle de vie « Nouveaux » ne connaît que les données encore conservées dans le projet.
-- Les onglets Cycle de vie, Stickiness, Corrélation et Attribution ne peuvent pas être ajoutés à un tableau de bord depuis l'interface (l'API le permet).
+- Les onglets Cycle de vie, Fidélité, Corrélation et Attribution ne peuvent pas être ajoutés à un tableau de bord depuis l'interface (l'API le permet).
 - Les réglages de chaque onglet sont conservés dans l'adresse de la page.`,
     },
   ],

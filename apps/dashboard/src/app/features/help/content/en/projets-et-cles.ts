@@ -11,7 +11,7 @@ const guide: Guide = {
       title: 'Create a project',
       body: `A project matches a site or an app. It has its own events, replays, flags, consent banner and retention.
 
-- 1. Open [Projects](/projects), then **New project**.
+- 1. In the project menu at the top of the page, pick **+ New project** (or **Manage projects…** to open the [list](/projects)).
 - 2. Enter the **Name** and, if you know them, the **Allowed origins**.
 - 3. Copy the snippet with **Copy snippet** and paste it in the \`<head>\` of your site.
 

@@ -4,7 +4,7 @@ const guide: Guide = {
   slug: 'erreurs-et-sourcemaps',
   category: 'replay',
   title: 'Errors and source maps',
-  summary: 'Track errors grouped by issue, manage their status and read legible stacks thanks to source maps and the Android mapping.',
+  summary: 'Track errors grouped by issue, manage their status and read legible stacks thanks to source maps.',
   sections: [
     {
       id: 'grouping',
@@ -67,19 +67,6 @@ node packages/cli/bin/sheeptrack.mjs sourcemaps upload --release 1.4.2 --dir dis
 When an issue loads, its stack is rewritten with the original files, lines and function names. The "Show raw stack" button shows the captured stack. If no source map exists for that version, a message says so.
 
 De-obfuscation happens at display time: you can upload maps **after** the errors, and they apply to occurrences of that version already received. Uploading a file with the same name replaces it.`,
-    },
-    {
-      id: 'android',
-      title: 'Legible stacks: Android mapping.txt',
-      body: `An Android app built with R8 or ProGuard sends obfuscated stacks (\`at a.b.c(SourceFile:12)\`). Upload the mapping file of each version.
-
-\`\`\`
-node packages/cli/bin/sheeptrack.mjs sourcemaps upload --release 1.0 --file app/build/outputs/mapping/release/mapping.txt
-\`\`\`
-
-\`--file\` accepts a \`mapping.txt\` (uploaded under that name); it can be combined with \`--dir\`. Same "Upload source maps" key as for the web. The server then recovers the original class names, methods and line numbers.
-
-Warning: the Android SDK sends \`versionName(versionCode)\` as the version, for example \`1.0(1)\`. But the upload only accepts letters, digits and the characters \`_ . + @ -\` (100 characters at most) and rejects parentheses. As of now, an Android error's \`release\` therefore has no identical uploadable form: check this before relying on Android de-obfuscation.`,
     },
     {
       id: 'limits',

@@ -9,7 +9,7 @@ const guide: Guide = {
     {
       id: 'reglages',
       title: 'Set up the banner',
-      body: `The [Consent](/consent) page is reserved for owners and administrators. The **Banner** tab has four blocks: Behaviour, Categories, Texts, Appearance. The live preview shows the first visit and the preferences screen, in a light or dark theme.
+      body: `The [Settings, Consent](/settings/consent) tab is reserved for owners and administrators. The **Banner** tab has four blocks: Behaviour, Categories, Texts, Appearance. The live preview shows the first visit and the preferences screen, in a light or dark theme.
 
 **Behaviour**
 

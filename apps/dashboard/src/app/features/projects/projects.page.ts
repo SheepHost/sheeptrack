@@ -1,6 +1,8 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
 import { ProjectsApi } from '../../core/api';
+import { AnalyticsApi } from '../../core/api-analytics';
 import { Auth } from '../../core/auth';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
@@ -12,8 +14,11 @@ import { Sheet } from '../../ui/sheet';
 import { Column, Table } from '../../ui/table';
 import { Toasts } from '../../ui/toast';
 import { NgTemplateOutlet } from '@angular/common';
-import { Router, RouterLink } from '@angular/router';
-import { siteOrigin } from '../settings/settings.logic';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { map } from 'rxjs';
+import { hasEvents, siteOrigin } from '../settings/settings.logic';
+import { SettingsApi } from '../settings/settings.api';
+import { starterDashboard } from '../dashboards/widget.logic';
 import { HelpLink } from '../help/help-link';
 
 @Component({
@@ -50,7 +55,7 @@ import { HelpLink } from '../help/help-link';
           <h1>{{ t('nav.projects') }}</h1><st-help-link view="projects" />
           @if (canCreate()) { <button st-button variant="primary" type="button" (click)="creating.set(true)">{{ t('projects.new') }}</button> }
         </div>
-        <st-table [columns]="columns()" [rows]="rows()" [loading]="ws.loading()" [clickable]="true" [caption]="t('nav.projects')" [emptyTitle]="t('projects.empty')" (rowClick)="open($event)" />
+        <st-table [columns]="columns()" [rows]="rows()" [loading]="ws.loading()" [clickable]="true" [caption]="t('nav.projects')" [emptyTitle]="t('projects.empty')" (rowClick)="openRow($event)" />
       }
     </div>
 
@@ -69,12 +74,16 @@ export class ProjectsPage {
   protected readonly ws = inject(Workspace);
   private readonly auth = inject(Auth);
   private readonly api = inject(ProjectsApi);
+  private readonly analytics = inject(AnalyticsApi);
+  private readonly settings = inject(SettingsApi);
   private readonly filters = inject(GlobalFilters);
   private readonly toasts = inject(Toasts);
   private readonly router = inject(Router);
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly creating = signal(false);
+  /** `?new=1` (the "+ New project" entry of the toolbar project menu) opens the creation sheet. */
+  private readonly askNew = toSignal(inject(ActivatedRoute).queryParamMap.pipe(map((q) => q.has('new'))), { initialValue: false });
   protected readonly name = signal('');
   protected readonly site = signal('');
   protected readonly devSite = signal('');
@@ -93,9 +102,25 @@ export class ProjectsPage {
     { key: 'createdAt', label: this.t('projects.created'), value: (p) => (p.createdAt ? this.i18n.date(p.createdAt) : '') },
   ]);
 
+  constructor() {
+    effect(() => {
+      if (!this.askNew() || this.ws.loading()) return;
+      untracked(() => {
+        if (this.rows().length && this.canCreate()) this.creating.set(true); // no project yet: the Welcome form is already on screen
+        void this.router.navigate([], { queryParams: { new: null }, queryParamsHandling: 'merge', replaceUrl: true });
+      });
+    });
+  }
+
   /** Opens the install page (snippet + live verification) of that project. */
-  protected async open(p: Project): Promise<void> {
-    await this.router.navigate(['/settings/install'], { queryParams: { org: p.organizationId, project: p.id }, queryParamsHandling: 'merge' });
+  protected async open(p: Project, path = '/settings/install'): Promise<void> {
+    await this.router.navigate([path], { queryParams: { org: p.organizationId, project: p.id }, queryParamsHandling: 'merge' });
+  }
+
+  /** A row opens the project itself; one that never received an event opens its install page instead. */
+  protected async openRow(p: Project): Promise<void> {
+    const live = await firstValueFrom(this.settings.events(p.id)).then(hasEvents, () => true); // unknown: the Overview explains an empty project anyway
+    await this.open(p, live ? '/overview' : '/settings/install');
   }
 
   protected async create(e: Event): Promise<void> {
@@ -110,6 +135,8 @@ export class ProjectsPage {
     this.error.set(''); this.busy.set(true);
     try {
       const p = await firstValueFrom(this.api.create({ name: this.name().trim(), allowedOrigins }));
+      // Starter dashboard: a bonus, never a reason to fail the creation.
+      await firstValueFrom(this.analytics.createDashboard(p.id, starterDashboard(this.t))).catch(() => undefined);
       await this.ws.refresh();
       this.creating.set(false); this.name.set(''); this.site.set(''); this.devSite.set('');
       this.toasts.show(this.t('projects.created.toast'), 'success');

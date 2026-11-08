@@ -70,7 +70,7 @@ Only the organization **owner** subscribes or manages the subscription; other me
 
 - **Events**: once the limit is reached, event submissions get a 429 error (retry in one hour). Those events are not stored.
 - **Replay sessions and storage**: the check happens at the first chunk of each session. A session already started continues; new ones are refused until next month.
-- **Project replay quota**: besides the plan, each project can limit its replay sessions per month in [Settings, Retention](/settings/retention) (Quota section). Empty means "Unlimited".
+- **Project replay quota**: besides the plan, each project can limit its replay sessions per month in [Settings, Project](/settings/project) (Data retention section). Empty means "Unlimited".
 - **Projects**: creating a project beyond the limit is refused.
 - **Ingestion rate**: above the allowed rate, requests get a 429 error with a wait before the next try. A public key is also limited to 100 requests per second.
 

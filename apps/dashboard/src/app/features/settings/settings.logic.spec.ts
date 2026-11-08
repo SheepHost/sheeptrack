@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Project } from '../../core/models';
-import { agentPrompt, agentPrompts, siteOrigin, diffPatch, fromPercent, hasEvents, mcpSnippet, parseNumber, parseOrigins, snippetFor, toPercent } from './settings.logic';
+import { agentPrompt, agentPrompts, siteOrigin, diffPatch, firstEvent, fromPercent, hasEvents, mcpSnippet, parseNumber, parseOrigins, snippetFor, toPercent } from './settings.logic';
 
 describe('parseOrigins', () => {
   it('accepts hosts, wildcards and ports, drops trailing slashes and duplicates', () => {
@@ -75,5 +75,18 @@ describe('mcpSnippet', () => {
     expect(mcpSnippet('claude-code', url, 'sk_1')).toBe('claude mcp add --transport http sheeptrack https://st.example.com/mcp --header "Authorization: Bearer sk_1"');
     expect(JSON.parse(mcpSnippet('json', url, 'sk_1'))).toEqual({ mcpServers: { sheeptrack: { url, headers: { Authorization: 'Bearer sk_1' } } } });
     expect(JSON.parse(mcpSnippet('desktop', url, 'sk_1')).mcpServers.sheeptrack.args).toEqual(['-y', 'mcp-remote', url, '--header', 'Authorization: Bearer sk_1']);
+  });
+});
+
+describe('firstEvent', () => {
+  it('reads name, page, time and device from the events body', () => {
+    const e = { name: '$pageview', ts: '2026-11-08T10:00:00Z', props: { url: 'https://shop.example.com/', browser: 'Firefox', os: 'Linux' } };
+    expect(firstEvent({ events: [e] })).toEqual({ name: '$pageview', ts: '2026-11-08T10:00:00Z', url: 'https://shop.example.com/', device: 'Firefox · Linux' });
+    expect(firstEvent([{ name: 'app_open', ts: 't', props: { screen: 'Home', platform: 'android' } }])).toMatchObject({ url: 'Home', device: 'android' });
+  });
+  it('is null when there is no event or the shape is unknown', () => {
+    expect(firstEvent({ events: [] })).toBeNull();
+    expect(firstEvent({ total: 3 })).toBeNull();
+    expect(firstEvent(null)).toBeNull();
   });
 });

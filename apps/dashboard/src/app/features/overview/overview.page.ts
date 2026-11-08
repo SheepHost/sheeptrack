@@ -7,6 +7,8 @@ import { Button, ChartCard, Column, EmptyState, SegmentedControl, Skeleton, Stat
 import { bucketLabel, countryName, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { ProjectGate } from '../observe/project-gate';
+import { WIDE_FILTERS, everReceived } from '../observe/ever-received';
+import { funnelLink } from '../funnels/funnels.logic';
 import { HelpLink } from '../help/help-link';
 
 /** Overview (FR-UI, FR-ANA-07): animated counters with comparison, trend, and cookie-less web analytics. */
@@ -23,7 +25,11 @@ import { HelpLink } from '../help/help-link';
 
       @if (data.error()) {
         <st-load-error (retry)="data.reload()" />
-      } @else if (empty()) {
+      } @else if (empty() && received()) {
+        <st-empty-state [title]="t('observe.filtered')" [description]="t('observe.filteredHint')">
+          <button st-button variant="primary" type="button" (click)="filters.set(wide)">{{ t('observe.widen') }}</button>
+        </st-empty-state>
+      } @else if (empty() && received() === false) {
         <st-empty-state [title]="t('overview.empty')" [description]="t('overview.emptyHint')" [help]="'installer-sdk-web'">
           <a st-button variant="primary" routerLink="/settings/install" [queryParams]="filters.params()">{{ t('overview.install') }}</a>
         </st-empty-state>
@@ -49,7 +55,13 @@ import { HelpLink } from '../help/help-link';
               </header>
               <st-table [columns]="top.columns" [rows]="top.rows" [loading]="!data.hasValue()" [caption]="top.title" [emptyTitle]="t('observe.noData')">
                 <ng-template #stCell let-row let-col="col">
-                  @if (col.key === 'value') { <span class="val" [title]="row.label">{{ row.label }}</span> } @else { {{ row[col.key] }} }
+                  @if (col.key === 'value') { <span class="val" [title]="row.label">{{ row.label }}</span> }
+                  @else if (col.key === 'go') {
+                    <span class="go">
+                      <a routerLink="/heatmaps" [queryParams]="pageLink('p', row.label)" [attr.aria-label]="t('overview.toHeatmap', { page: row.label })">{{ t('nav.heatmaps') }}</a>
+                      <a routerLink="/funnels" [queryParams]="pageLink('q', funnelLink('$pageview', row.label === '/' ? '' : row.label))" [attr.aria-label]="t('overview.toFunnel', { page: row.label })">{{ t('overview.funnel') }}</a>
+                    </span>
+                  } @else { {{ row[col.key] }} }
                 </ng-template>
               </st-table>
             </section>
@@ -76,6 +88,7 @@ import { HelpLink } from '../help/help-link';
       .kpis[data-n='6'] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
     }
     .tops { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+    .go { display: inline-flex; gap: var(--sp-3); white-space: nowrap; font-size: var(--fs-13); }
     .val { display: inline-block; max-width: min(28ch, 40vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
   `,
 })
@@ -108,6 +121,11 @@ export class OverviewPage {
   });
 
   protected readonly empty = computed(() => { const d = valueOf(this.data); return !!d && d.web.pageviews === 0 && d.web.sessions === 0 && !d.trends.series[2]?.total; });
+  protected readonly received = everReceived(this.empty);
+  protected readonly wide = WIDE_FILTERS;
+  protected readonly funnelLink = funnelLink;
+  /** Heatmap (?p=) or funnel (?q=) of one page, keeping the global filters. */
+  protected pageLink(key: 'p' | 'q', value: string) { return { ...this.filters.params(), [key]: value }; }
 
   protected readonly stats = computed(() => {
     const d = valueOf(this.data);
@@ -143,7 +161,7 @@ export class OverviewPage {
   protected readonly tops = computed(() => {
     const w = valueOf(this.data)?.web, lang = this.i18n.lang();
     return [
-      { key: 'pages', title: this.t('overview.pages'), columns: this.cols(this.t('overview.page')), rows: this.rows(w?.pages) },
+      { key: 'pages', title: this.t('overview.pages'), columns: [...this.cols(this.t('overview.page')), { key: 'go', label: this.t('overview.fromPage'), hideLabel: true }], rows: this.rows(w?.pages) },
       { key: 'sources', title: this.t('overview.sources'), columns: this.cols(this.t('overview.source')), rows: this.rows(w?.sources) },
       { key: 'countries', title: this.t('overview.countries'), columns: this.cols(this.t('overview.country')), rows: this.rows(w?.countries, (c) => countryName(c, lang)) },
       { key: 'device', title: this.t('overview.devices'), columns: this.cols(this.t('overview.' + this.device())), rows: this.rows(w?.[this.device() as 'browsers' | 'systems' | 'platforms']) },

@@ -25,7 +25,7 @@ const guide: Guide = {
 - 2. **Flag multivarié** : la liste n'affiche que les flags avec au moins deux variantes. Le champ « Répartition » rappelle les poids définis dans le flag ; ils se règlent dans le flag, pas ici.
 - 3. **Objectif** :
 - **Événement** : le nom d'un événement, par exemple \`purchase\`.
-- **Funnel** : de 2 à 10 étapes, un événement par ligne. L'utilisateur convertit s'il suit les étapes dans l'ordre après son exposition.
+- **Entonnoir** : de 2 à 10 étapes, un événement par ligne. L'utilisateur convertit s'il suit les étapes dans l'ordre après son exposition.
 - 4. **Durée (jours)** : de 1 à 365, 14 par défaut. C'est un repère : l'expérience ne s'arrête pas toute seule, la page affiche « N jours restants ».
 - 5. **Effet minimal détectable %** : la plus petite différence relative qui vous intéresse, de 0,1 à 1000, 10 par défaut. Elle sert à calculer l'échantillon minimal.
 - 6. **Hypothèse** : texte libre, pour garder la raison du test.

@@ -9,7 +9,7 @@ const guide: Guide = {
     {
       id: 'reglages',
       title: 'Régler la bannière',
-      body: `La page [Consentement](/consent) est réservée aux propriétaires et administrateurs. L'onglet **Bannière** a quatre blocs : Comportement, Catégories, Textes, Apparence. L'aperçu en direct montre la première visite et l'écran des préférences, en thème clair ou sombre.
+      body: `L'onglet [Paramètres, Consentement](/settings/consent) est réservée aux propriétaires et administrateurs. L'onglet **Bannière** a quatre blocs : Comportement, Catégories, Textes, Apparence. L'aperçu en direct montre la première visite et l'écran des préférences, en thème clair ou sombre.
 
 **Comportement**
 

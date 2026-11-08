@@ -38,7 +38,7 @@ Sur le web, un \`track\` appelé avant \`init\` est ignoré. Les événements so
       id: 'proprietes',
       title: 'Propriétés',
       body: `- Mettez des propriétés **à plat** : \`{ plan: 'pro' }\`. Les filtres et les répartitions du dashboard lisent les clés de premier niveau ; un objet imbriqué ne peut pas être filtré.
-- Envoyez les montants et les compteurs comme des **nombres** (\`12\`, pas \`"12"\`). Les agrégats somme, moyenne, minimum, maximum et percentiles de [Tendances](/dashboards/insights) ne lisent que les nombres.
+- Envoyez les montants et les compteurs comme des **nombres** (\`12\`, pas \`"12"\`). Les agrégats somme, moyenne, minimum, maximum et percentiles de [Tendances](/trends) ne lisent que les nombres.
 - Évitez les noms réservés : \`url\`, \`referrer\`, \`lang\`, \`viewport_w\`, \`viewport_h\`, \`os\`, \`os_version\`, \`browser\`, \`browser_version\`, \`device_model\`, \`platform\`, \`app_version\`, \`app_build\`, \`network\`, \`orientation\` et \`utm_*\`. Le SDK les remplit seul, et une de vos propriétés du même nom prend leur place.
 - N'envoyez pas de données personnelles (e-mail, nom, adresse) dans les propriétés d'événement. Utilisez \`identify\` pour relier l'événement à une personne.
 

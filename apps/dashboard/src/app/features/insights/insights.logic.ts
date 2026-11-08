@@ -8,6 +8,8 @@ export const NEEDS_PROPERTY: Math_[] = ['sum', 'avg', 'min', 'max', 'p50', 'p90'
 export const LETTERS = 'ABCDE';
 export const emptySeries = (): SeriesDraft => ({ event: '', math: 'total', property: '', properties: [] });
 export const DEFAULT_DRAFT: InsightDraft = { series: [{ ...emptySeries(), event: '$pageview' }], formula: '', interval: 'day', breakdown: '', compare: false, chart: 'line' };
+/** `?q=` of a trend of `event` (total count, other settings at their defaults). */
+export const trendLink = (event: string): string => JSON.stringify({ series: [{ ...emptySeries(), event }] });
 
 /** Series ids are reassigned A, B, C... after dropping empty rows, so formulas always refer to the visible order. */
 export function buildQuery(d: InsightDraft, filters: QueryFilters): TrendsQuery | null {

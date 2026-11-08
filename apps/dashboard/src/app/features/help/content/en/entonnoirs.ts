@@ -25,13 +25,13 @@ The screen is [Funnels](/funnels).`,
 
 1. Open [Funnels](/funnels). Type \`signup\` in step 1 and \`project_created\` in step 2. Suggested event names come from your project.
 2. "Add step" for the third: \`first_event_sent\`. A funnel has 2 to 10 steps. The ↑ ↓ arrows reorder, × removes.
-3. "Filters" on a step keeps only matching events, for example \`plan\` is \`pro\`.
+3. "Filters" on a step keeps only matching events, for example \`plan\` is \`pro\`. A **Page view** step (\`$pageview\`, step 1 by default) also has a URL field: \`/pricing\` keeps only pages whose address contains \`/pricing\`.
 4. Tick **Optional** on a middle step that some users may skip. The first and last steps cannot be optional.
-5. Set the **Conversion window** (minutes, hours or days). It starts at the user's first event and is 14 days by default, 90 days at most.
+5. Unfold **Options** (its summary shows the current settings) and set the **Conversion window** (minutes, hours or days). It starts at the user's first event and is 14 days by default, 90 days at most.
 6. Pick the **Step order**:
    - **Strict**: steps must happen in the given order. Other events may happen in between.
    - **Any order**: all steps must happen within the window, in any order.
-7. Optional: "Breakdown by property" (for example \`country\`) compares groups, and "Compare with previous period" adds a marker on each bar.
+7. In the same options: "Breakdown by property" (for example \`country\`, suggested from the properties seen in the project) compares groups, and "Compare with previous period" adds a marker on each bar.
 
 The result updates on every change. Each user is counted once, from their first step 1 event in the period.`,
     },

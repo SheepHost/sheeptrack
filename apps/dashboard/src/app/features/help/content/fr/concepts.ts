@@ -41,7 +41,7 @@ Les événements dont le nom commence par \`$\` sont réservés au SDK. Voir la 
       title: 'Personnes et sessions',
       body: `Une **personne** est identifiée par un \`distinct_id\`. Tant que vous n'identifiez pas l'utilisateur, c'est un identifiant anonyme généré par le SDK, préfixé \`anon_\`. Après \`identify\`, c'est l'identifiant que vous fournissez, et l'identifiant anonyme est rattaché à cette personne : ses événements antérieurs comptent pour elle. Une personne peut aussi avoir des propriétés de personne (traits), comme son offre.
 
-Une **session** est une suite d'événements d'un même visiteur. Une nouvelle session démarre après 30 minutes sans activité. Les sessions se listent dans [Sessions](/sessions) ; celles qui ont un replay se rouvrent dans le lecteur.`,
+Une **session** est une suite d'événements d'un même visiteur. Une nouvelle session démarre après 30 minutes sans activité. Les sessions se listent dans [Replays](/sessions) ; celles qui ont un replay se rouvrent dans le lecteur.`,
     },
   ],
   related: ['prise-en-main', 'identifier-utilisateurs', 'evenements-personnalises', 'projets-et-cles'],

@@ -16,7 +16,7 @@ const guide: Guide = {
 - Cannot change anything. Does not see API keys, the Consent page, the members or the audit log.
 
 **Member**: everything a viewer does, plus
-- create and edit **dev** flags, experiments (create, start, delete), cohorts, dashboards and insights;
+- create and edit **dev** flags, experiments (create, start, delete), cohorts, dashboards and trends;
 - create replay share links.
 
 **Admin**: everything a member does, plus
@@ -40,7 +40,7 @@ The dashboard only shows the buttons your role allows on the selected project: a
     {
       id: 'projet',
       title: 'Change the role on a single project',
-      body: `In [Settings, Team](/settings/team), the **Project role** column replaces a member's organization role for that project only. "Inherit" means they keep their organization role.
+      body: `In [Organization, Members](/organization), the **Role on this project** column (project selected at the top of the page) replaces a member's organization role for that project only. "Inherit" means they keep their organization role.
 
 Example: a person who is a member of the organization can be an admin of the "Marketing site" project and a viewer on the other projects, or the reverse.
 

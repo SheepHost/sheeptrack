@@ -4,7 +4,7 @@ import { InsightDraft, emptySeries } from '../insights/insights.logic';
 import { RetentionDraft } from '../retention/retention.logic';
 
 export const WIDGET_ROUTE: Record<Widget['type'], { path: string; tab?: string }> = {
-  trends: { path: '/dashboards/insights' }, funnel: { path: '/funnels' }, retention: { path: '/retention' }, paths: { path: '/paths' },
+  trends: { path: '/trends' }, funnel: { path: '/funnels' }, retention: { path: '/retention' }, paths: { path: '/paths' },
   lifecycle: { path: '/paths', tab: 'lifecycle' }, stickiness: { path: '/paths', tab: 'stickiness' }, correlation: { path: '/paths', tab: 'correlation' },
   attribution: { path: '/paths', tab: 'attribution' }, web: { path: '/overview' },
 };
@@ -47,4 +47,20 @@ export function moveItem<T>(a: T[], i: number, by: number): T[] {
   const c = [...a];
   [c[i], c[j]] = [c[j], c[i]];
   return c;
+}
+
+/**
+ * "Getting started" dashboard given to every new project: visitors, top pages, and a funnel from a page view to a
+ * key event the team renames (`signup` is a placeholder). Rolling 30 days, so it stays current. `t` translates titles.
+ */
+export function starterDashboard(t: (key: string) => string): { name: string; widgets: Widget[] } {
+  const filters = { lastDays: 30 };
+  const visitors: TrendsQuery = { interval: 'day', series: [{ id: 'A', event: '$pageview', math: 'unique' }, { id: 'B', event: '$pageview', math: 'total' }], filters };
+  const pages: TrendsQuery = { interval: 'day', series: [{ id: 'A', event: '$pageview', math: 'total' }], breakdown: { property: 'url', limit: 5 }, filters };
+  const funnel: FunnelQuery = { steps: [{ event: '$pageview' }, { event: 'signup' }], windowSeconds: 86400, order: 'strict', filters };
+  const w = (title: string, type: Widget['type'], params: object): Widget => ({ title: t(title), type, params: params as Record<string, unknown> });
+  return {
+    name: t('dashboards.starter'),
+    widgets: [w('dashboards.starter.visitors', 'trends', visitors), w('dashboards.starter.pages', 'trends', pages), w('dashboards.starter.funnel', 'funnel', funnel)],
+  };
 }

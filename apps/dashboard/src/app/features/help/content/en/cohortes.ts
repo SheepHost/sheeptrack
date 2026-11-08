@@ -13,7 +13,7 @@ const guide: Guide = {
 
 Cohorts are managed in [Cohorts](/cohorts).
 
-The interface analyses (insights, funnels...) have no cohort filter yet. The API accepts it (\`filters.cohortIds\` to keep, \`filters.excludeCohortIds\` to exclude).`,
+The interface analyses (trends, funnels...) have no cohort filter yet. The API accepts it (\`filters.cohortIds\` to keep, \`filters.excludeCohortIds\` to exclude).`,
     },
     {
       id: 'dynamic',

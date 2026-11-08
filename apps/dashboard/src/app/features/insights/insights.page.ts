@@ -11,18 +11,19 @@ import { analysis, bucketLabel, persisted } from '../analytics-shared/analysis';
 import { AnalysisState, EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { SeriesChart } from '../analytics-shared/series-chart';
+import { HelpLink } from '../help/help-link';
 import { DEFAULT_DRAFT, InsightDraft, LETTERS, NEEDS_PROPERTY, SeriesDraft, annotationIndex, buildQuery, emptySeries, toChartSeries } from './insights.logic';
 import { ProjectGate } from '../observe/project-gate';
 
 /** Trends / insights query builder: series, formula, aggregates, breakdown, interval, comparison; saved as a dashboard widget. */
 @Component({
   selector: 'st-insights-page',
-  imports: [ProjectGate, AnalysisState, EventInput, PropFilters, Button, Icon, IconButton, Select, SegmentedControl, SeriesChart, Table, SaveWidget, RouterLink],
+  imports: [ProjectGate, HelpLink, AnalysisState, EventInput, PropFilters, Button, Icon, IconButton, Select, SegmentedControl, SeriesChart, Table, SaveWidget, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
       <div class="page-head">
-        <h1>{{ t('insights.title') }}</h1>
+        <h1>{{ t('insights.title') }}</h1><st-help-link view="trends" />
         <div class="actions">
           <a st-button variant="ghost" routerLink="/dashboards" [queryParams]="filters.params()">{{ t('nav.dashboards') }}</a>
           @if (ws.canWrite()) { <button st-button variant="primary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button> }
@@ -51,7 +52,7 @@ import { ProjectGate } from '../observe/project-gate';
 
         <div class="row opts">
           <div class="field"><span>{{ t('insights.interval') }}</span><st-segmented [options]="intervals()" [value]="draft().interval" [label]="t('insights.interval')" (valueChange)="patch({ interval: $any($event) })" /></div>
-          <label class="field grow"><span>{{ t('insights.breakdown') }}</span><input class="f" [value]="draft().breakdown" [placeholder]="t('funnels.breakdownHint')" (input)="patch({ breakdown: $any($event.target).value })" /></label>
+          <st-event-input class="grow" source="props" [label]="t('insights.breakdown')" [placeholder]="t('funnels.breakdownHint')" [value]="draft().breakdown" (valueChange)="patch({ breakdown: $event })" />
           @if (draft().series.length > 1 && !draft().breakdown.trim()) {
             <label class="field grow"><span>{{ t('insights.formula') }}</span><input class="f" [value]="draft().formula" placeholder="B/A*100" (input)="patch({ formula: $any($event.target).value })" /></label>
           }
@@ -91,7 +92,7 @@ export class InsightsPage {
   protected readonly ws = inject(Workspace);
   private readonly api = inject(AnalyticsApi);
   protected readonly letters = LETTERS;
-  protected readonly draft = persisted<InsightDraft>('q', DEFAULT_DRAFT);
+  protected readonly draft = persisted<InsightDraft>('q', DEFAULT_DRAFT, 'insights');
   protected readonly open = signal(new Set<number>());
   protected readonly saveOpen = signal(false);
   protected readonly annotations = signal<Annotation[]>([]);

@@ -32,7 +32,7 @@ Avec le paquet npm, importez \`flags\` depuis \`@sheeptrack/web\`.
 - Lire les flags : tous les rôles, lecteur compris.
 - Modifier un flag **dev** : membre, administrateur, propriétaire.
 - Modifier un flag **prod** : administrateur ou propriétaire seulement. Les autres voient le message « Les flags de production ne peuvent être modifiés que par les propriétaires et administrateurs ».
-- Le rôle pris en compte est celui que vous avez sur le projet. Un rôle défini dans [Équipe](/settings/team) remplace celui de l'organisation.
+- Le rôle pris en compte est celui que vous avez sur le projet. Un rôle défini dans [Organisation, Membres](/organization) remplace celui de l'organisation.
 - Une clé API privée agit au plus comme un membre : elle ne peut pas modifier la production.
 
 En prod, activer ou désactiver demande une confirmation, et enregistrer demande de retaper la clé du flag. Le changement arrive aux visiteurs en quelques dizaines de secondes (voir la dernière section).`,

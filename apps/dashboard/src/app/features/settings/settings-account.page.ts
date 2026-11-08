@@ -5,14 +5,16 @@ import { AuthApi } from '../../core/api';
 import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Input, Toasts } from '../../ui';
+import { HelpLink } from '../help/help-link';
 
-/** Account: TOTP enrolment (FR-PRJ-05). Theme, motion, transparency and language live in the Preferences sheet of the shell. */
+/** My account (/account, from the user menu): TOTP enrolment (FR-PRJ-05). Theme, motion, transparency and language live in the Preferences sheet of the shell. */
 @Component({
   selector: 'st-settings-account-page',
-  imports: [Badge, Button, Input],
+  imports: [HelpLink, Badge, Button, Input],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
+      <div class="page-head"><h1>{{ t('account.title') }}</h1><st-help-link view="account" /></div>
       <section class="card stack">
         <h2>{{ t('account.profile') }}</h2>
         <p><strong>{{ auth.user()?.name || auth.user()?.email }}</strong> <span class="muted small">{{ auth.user()?.email }}</span></p>
