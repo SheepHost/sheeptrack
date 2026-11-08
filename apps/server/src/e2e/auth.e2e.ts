@@ -166,7 +166,8 @@ test('last owner: two concurrent demotions of the last two owners leave one owne
     A.client.req('PATCH', `${base}/${B.userId}`, { role: 'admin' }),
     B.client.req('PATCH', `${base}/${A.userId}`, { role: 'admin' }),
   ])).map((r) => r.status).sort();
-  assert.deepEqual(codes, [200, 409]);
+  assert.equal(codes[0], 200);
+  assert.ok([403, 409].includes(codes[1]), codes.join(',')); // 403 when the first demotion lands before the second request is authorized
   const owners = await h.owner.query(`SELECT count(*)::int n FROM memberships WHERE organization_id=$1 AND role='owner'`, [A.orgId]);
   assert.equal(owners.rows[0].n, 1);
 });
