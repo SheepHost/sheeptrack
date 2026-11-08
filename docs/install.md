@@ -25,7 +25,7 @@ openssl rand -hex 32   # ENCRYPTION_KEY (ne jamais la changer ensuite : elle chi
 
 ## 3. Projet Dokploy
 
-1. Créer un service « Compose » à partir de ce dépôt avec **Compose Path = `./deploy/docker-compose.yml`**. Le `docker-compose.yml` racine est la stack locale : il publie le port 3000 sur l'hôte et échoue sur Dokploy (`port is already allocated`). Le compose de prod ne publie aucun port : Traefik joint l'app par `dokploy-network`. L'image est construite par Dokploy depuis le dépôt.
+1. Créer un service « Compose » à partir de ce dépôt avec **Compose Path = `./deploy/docker-compose.yml`**. Le `docker-compose.yml` racine est la stack locale : il publie le port 3000 sur `127.0.0.1` avec des secrets de dev et échoue sur Dokploy (`port is already allocated`). Le compose de prod ne publie aucun port : Traefik joint l'app par `dokploy-network`. L'image est construite par Dokploy depuis le dépôt.
 2. Renseigner les variables d'environnement Dokploy (modèle complet : `deploy/.env.example`) :
 
 | Variable | Obligatoire | Rôle |
