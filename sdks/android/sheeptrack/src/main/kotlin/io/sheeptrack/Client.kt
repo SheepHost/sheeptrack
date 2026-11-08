@@ -64,6 +64,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     private val flagCalled = HashSet<String>()
     private var failures = 0
     private var retryScheduled = false
+    @Volatile private var retryAt = 0L // tick/flushAt/network callbacks must not bypass the backoff (e.g. 429 Retry-After 3600)
     private var started = 0
 
     val sessionId get() = sid
@@ -227,7 +228,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     private fun sendOnce(path: String, body: ByteArray) = device.online() && transport.post(path, body).code in 200..299
 
     private fun drain() {
-        if (!device.online()) return
+        if (!device.online() || System.currentTimeMillis() < retryAt) return
         for (f in queue.files()) {
             val item = queue.read(f) ?: continue
             if ("/replay/" in item.path && (opt.replay.wifiOnly || config?.wifiOnly == true) && !device.unmetered()) continue
@@ -236,8 +237,9 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
                 r.code in 200..299 -> f.delete()
                 r.code == 0 || r.code == 429 || r.code >= 500 -> { // retryable: keep the file and back off
                     val delay = backoffMs(failures++, r.retryAfterSec)
+                    retryAt = System.currentTimeMillis() + delay
                     synchronized(lock) { if (retryScheduled) return; retryScheduled = true }
-                    main.postDelayed({ retryScheduled = false; flush() }, delay)
+                    main.postDelayed({ retryScheduled = false; retryAt = 0; flush() }, delay)
                     return
                 }
                 else -> f.delete() // other 4xx: never retried (e.g. 403 replay without consent)
