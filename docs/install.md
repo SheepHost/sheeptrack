@@ -34,7 +34,7 @@ openssl rand -hex 32   # ENCRYPTION_KEY (ne jamais la changer ensuite : elle chi
 | `APP_DB_PASSWORD` | oui | mot de passe du rôle `sheeptrack_app` (application, RLS) |
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | oui | stockage objet |
 | `S3_BUCKET`, `S3_REGION` | non | défauts `sheeptrack`, `us-east-1` |
-| `JWT_SECRET`, `ENCRYPTION_KEY` | oui | sessions et chiffrement des secrets |
+| `JWT_SECRET`, `ENCRYPTION_KEY` | oui | sessions et chiffrement des secrets ; avec un `PUBLIC_URL` https, le serveur refuse de démarrer si l'un fait moins de 32 caractères ou contient `change-me` |
 | `TRUST_PROXY` | **oui** | IP du seul conteneur Traefik (`docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}" dokploy-traefik`). Jamais un sous-réseau entier : tout conteneur du réseau pourrait usurper l'IP client via `X-Forwarded-For`. |
 | `PLAYER_ORIGIN` | non | URL absolue d'un **second domaine** servant la même app (ex. `https://player.tracking.sheephost.fr`). Sans elle le replay reste blanc (voir ci-dessous). |
 | `TENANCY_MODE` | non | `single` (défaut) ou `multi` |
