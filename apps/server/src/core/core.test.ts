@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canAutoLink } from '../auth/oidc.service.js';
 import { decrypt, encrypt } from './crypto.js';
+import { limiter } from './limit.js';
 import { RateLimiter } from './rate-limiter.js';
 import { limitsOf } from './usage.service.js';
 
@@ -38,4 +39,20 @@ test('canAutoLink: fail closed (OIDC e-mail linking)', () => {
 test('limitsOf: plan overrides defaults, no plan = defaults', () => {
   assert.equal(limitsOf(null).ingest_rps, 1000);
   assert.deepEqual(limitsOf({ limits: { ingest_rps: 5, projects: 2 } }), { ingest_rps: 5, projects: 2 });
+});
+
+test('limiter: at most n at once, every call runs, errors free their slot', async () => {
+  const slot = limiter(2);
+  let active = 0, peak = 0;
+  const job = (i: number) => slot(async () => {
+    active++; peak = Math.max(peak, active);
+    await new Promise((r) => setTimeout(r, 5));
+    active--;
+    if (i === 1) throw new Error('boom');
+    return i;
+  });
+  const out = await Promise.allSettled([0, 1, 2, 3, 4].map(job));
+  assert.equal(peak, 2);
+  assert.deepEqual(out.map((o) => (o.status === 'fulfilled' ? o.value : 'err')), [0, 'err', 2, 3, 4]);
+  assert.equal(await slot(async () => 'free'), 'free');
 });
