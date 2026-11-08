@@ -277,8 +277,8 @@ test('experiments: known effect, frequentist + Bayesian, funnel goal, stop freez
   const pid = await project('exp');
   const base = new Date(now - 2 * DAY);
   const flag = await h.owner.query(
-    `INSERT INTO feature_flags (project_id, organization_id, key, environment, active, variants) VALUES ($1, $2, 'exp', 'prod', true, $3) RETURNING id`,
-    [pid, A.orgId, JSON.stringify([{ key: 'control', weight: 50 }, { key: 'test', weight: 50 }])]);
+    `INSERT INTO feature_flags (project_id, organization_id, key, environment, active, variants, filters) VALUES ($1, $2, 'exp', 'prod', true, $3, $4) RETURNING id`,
+    [pid, A.orgId, JSON.stringify([{ key: 'control', weight: 50 }, { key: 'test', weight: 50 }]), JSON.stringify([{ conditions: [], rollout_percent: 50, variant: 'control' }])]);
   const flagId = flag.rows[0].id;
   const gen = (name: string, did: string, variant: string | null, from: number, to: number, offsetSec: number, extra = '{}') =>
     h.owner.query(
@@ -330,6 +330,19 @@ test('experiments: known effect, frequentist + Bayesian, funnel goal, stop freez
   const fl = (await h.owner.query('SELECT variants, rollout_percent, version FROM feature_flags WHERE id = $1', [flagId])).rows[0];
   assert.deepEqual(fl.variants, [{ key: 'control', weight: 0 }, { key: 'test', weight: 100 }]);
   assert.equal(fl.rollout_percent, 100);
+  const shipped = (await A.client.req('GET', api(`/flags/${flagId}`, pid))).json;
+  assert.deepEqual(shipped.filters, [{ conditions: [] }], 'group rollout/variant overrides removed: the winner really serves 100 %');
+  const hist = (await A.client.req('GET', api(`/flags/${flagId}/history`, pid))).json[0];
+  assert.equal(hist.before.filters[0].rollout_percent, 50, 'full snapshot before');
+  assert.equal(hist.after.name, '', 'full snapshot after');
+  // History rows written before this fix held only { active, rolloutPercent, variants }: rolling back to one must work.
+  await h.owner.query(`INSERT INTO feature_flag_history (flag_id, organization_id, version, after) VALUES ($1, $2, 999, $3)`,
+    [flagId, A.orgId, JSON.stringify({ active: true, rolloutPercent: 30, variants: [{ key: 'control', weight: 50 }, { key: 'test', weight: 50 }] })]);
+  const rb = await A.client.req('POST', api(`/flags/${flagId}/rollback`, pid), { version: 999 });
+  assert.equal(rb.status, 200, rb.text);
+  assert.equal(rb.json.rolloutPercent, 30);
+  assert.deepEqual(rb.json.filters, [{ conditions: [] }], 'fields absent from the old snapshot are kept');
+  assert.equal((await A.client.req('POST', api('/experiments', pid), { name: 'w', flagId, goal: { kind: 'event', event: 'purchase', windowSeconds: 2 ** 31 } })).status, 400, 'windowSeconds bounded');
 });
 
 test('heatmaps: daily aggregation of clicks and scroll, frustration, replay snapshot', async () => {
