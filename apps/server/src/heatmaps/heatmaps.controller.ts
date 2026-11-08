@@ -1,22 +1,20 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsDateString, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import { MinRole, Tenant } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
+import { DateRangeQueryDto } from '../analytics/dto.js';
 import { HeatmapsService } from './heatmaps.service.js';
 
-class RangeDto {
-  @ApiPropertyOptional({ description: 'Default: 30 days ago' }) @IsOptional() @IsDateString() dateFrom?: string;
-  @ApiPropertyOptional() @IsOptional() @IsDateString() dateTo?: string;
-}
-class PatternDto extends RangeDto {
+// Heatmap periods default to the last 30 days (heatmaps.service).
+class PatternDto extends DateRangeQueryDto {
   @ApiProperty({ description: 'Path or screen glob: /pricing, /products/*' }) @IsString() @MaxLength(300) urlPattern: string;
 }
 class SnapshotDto {
   @ApiProperty({ description: 'Path or screen glob' }) @IsString() @MaxLength(300) urlPattern: string;
 }
-class FrustrationDto extends RangeDto {
+class FrustrationDto extends DateRangeQueryDto {
   @ApiPropertyOptional({ default: 50 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
 }
 class AggregateDto {
@@ -29,7 +27,7 @@ export class HeatmapsController {
   constructor(private readonly svc: HeatmapsService) {}
 
   /** Pages with aggregated data. */
-  @Get('pages') pages(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: RangeDto) { return this.svc.pages(t.orgId!, pid, q); }
+  @Get('pages') pages(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: DateRangeQueryDto) { return this.svc.pages(t.orgId!, pid, q); }
 
   /** Click bins on a 500 x 500 grid normalized to the document size: { grid, total, points: [{x, y, count}] }. */
   @Get('clicks') clicks(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: PatternDto) { return this.svc.clicks(t.orgId!, pid, q.urlPattern, q); }

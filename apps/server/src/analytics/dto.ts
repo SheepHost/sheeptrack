@@ -106,10 +106,14 @@ export class WebQueryDto extends WithFilters {
   @ApiPropertyOptional({ enum: UNITS, default: 'day' }) @IsOptional() @IsIn(UNITS) interval?: Unit;
 }
 
+/** Optional period of a query-string endpoint; each endpoint picks its own default window. */
+export class DateRangeQueryDto {
+  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString() dateFrom?: string;
+  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString() dateTo?: string;
+}
+
 // ---------- events list (query string) ----------
-export class EventsListQueryDto {
-  @ApiPropertyOptional() @IsOptional() @IsDateString() dateFrom?: string;
-  @ApiPropertyOptional() @IsOptional() @IsDateString() dateTo?: string;
+export class EventsListQueryDto extends DateRangeQueryDto {
   @ApiPropertyOptional({ enum: ['prod', 'dev'] }) @IsOptional() @IsIn(['prod', 'dev']) environment?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) appVersion?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) name?: string;
@@ -120,9 +124,8 @@ export class EventsListQueryDto {
   @ApiPropertyOptional({ description: 'nextCursor of the previous page' }) @IsOptional() @IsString() @MaxLength(300) cursor?: string;
   @ApiPropertyOptional({ default: 50 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
 }
-export class EventMetaQueryDto {
-  @ApiPropertyOptional({ description: 'Default: last 7 days' }) @IsOptional() @IsDateString() dateFrom?: string;
-  @ApiPropertyOptional() @IsOptional() @IsDateString() dateTo?: string;
+/** Default period: last 7 days. */
+export class EventMetaQueryDto extends DateRangeQueryDto {
   @ApiPropertyOptional({ description: 'Substring search (names)' }) @IsOptional() @IsString() @MaxLength(200) q?: string;
   @ApiPropertyOptional({ description: 'Restrict to one event name (keys / values)' }) @IsOptional() @IsString() @MaxLength(200) event?: string;
   @ApiPropertyOptional({ description: 'Property key (values)' }) @IsOptional() @IsString() @MaxLength(200) key?: string;

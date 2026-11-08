@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsDateString, IsIn, IsObject, IsOptional, IsString, Length, ValidateNested } from 'class-validator';
 import { QUERY_TYPES, type QueryType } from '../analytics/analytics.service.js';
+import { DateRangeQueryDto } from '../analytics/dto.js';
 
 const WIDGET_TYPES = Object.keys(QUERY_TYPES) as QueryType[];
 
@@ -30,7 +31,4 @@ export class UpdateAnnotationDto {
   @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString() ts?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @Length(1, 500) text?: string;
 }
-export class AnnotationsQueryDto {
-  @ApiPropertyOptional() @IsOptional() @IsDateString() dateFrom?: string;
-  @ApiPropertyOptional() @IsOptional() @IsDateString() dateTo?: string;
-}
+export class AnnotationsQueryDto extends DateRangeQueryDto {}
