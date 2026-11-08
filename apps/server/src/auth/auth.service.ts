@@ -72,6 +72,7 @@ export class AuthService {
       return { user, org };
     });
     if (!created) {
+      if (this.signups.take(`dup:${email}`, 3 / 3600, 3)) return null; // no mail bombing of an address, silently
       await this.mailer.send(email, 'You already have a SheepTrack account',
         `Someone tried to create a SheepTrack account with this address, which already has one. Log in instead: ${config.publicUrl}/login\nIf it was not you, you can ignore this e-mail.\n`);
       return null;
