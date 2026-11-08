@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseIds } from '../cohorts/cohorts.service.js';
+import { dayRange } from '../heatmaps/heatmaps.service.js';
 import { globToRegex } from './sql/common.js';
 import { oddsRatio } from './sql/correlation.js';
 import { evalFormula } from './sql/trends.js';
@@ -29,4 +30,11 @@ test('URL globs', () => {
 
 test('cohort CSV import: header, quotes, duplicates', () => {
   assert.deepEqual(parseIds('distinct_id\n"a"\nb, c\r\na\n'), ['a', 'b', 'c']);
+});
+
+test('heatmap day range: one day allowed, reversed or > 400 days refused', () => {
+  assert.deepEqual(dayRange('2026-11-01', '2026-11-01'), { from: '2026-11-01', to: '2026-11-01' });
+  assert.deepEqual(dayRange(undefined, '2026-11-01'), { from: '2026-10-02', to: '2026-11-01' });
+  assert.throws(() => dayRange('2026-11-02', '2026-11-01'), /before/);
+  assert.throws(() => dayRange('2024-01-01', '2026-11-01'), /400 days/);
 });

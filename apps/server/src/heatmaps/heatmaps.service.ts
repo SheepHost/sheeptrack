@@ -1,5 +1,5 @@
 import { GetObjectCommand } from '@aws-sdk/client-s3';
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { gunzipSync } from 'node:zlib';
 import { AnalyticsService, resolveFilters } from '../analytics/analytics.service.js';
@@ -8,13 +8,16 @@ import { globToRegex, sql } from '../analytics/sql/common.js';
 import { HEATMAP_GRID } from '../analytics/sql/events.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
-import { frustration } from '../analytics/sql/events.js';
 
 const localDay = (tz: string, daysAgo: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(new Date(Date.now() - daysAgo * 86400_000));
-const dayRange = (from?: string, to?: string) => ({
-  from: (from ? new Date(from) : new Date(Date.now() - 30 * 86400_000)).toISOString().slice(0, 10),
-  to: (to ? new Date(to) : new Date()).toISOString().slice(0, 10),
-});
+/** Inclusive day range, same rules as resolveFilters (default last 30 days, at most 400) except that from = to is one day. */
+export function dayRange(from?: string, to?: string, now = new Date()) {
+  const t = to ? new Date(to) : now;
+  const f = from ? new Date(from) : new Date(t.getTime() - 30 * 86400_000);
+  if (!(f <= t)) throw new BadRequestException('dateFrom must be before dateTo');
+  if (t.getTime() - f.getTime() > 400 * 86400_000) throw new BadRequestException('Period is limited to 400 days');
+  return { from: f.toISOString().slice(0, 10), to: t.toISOString().slice(0, 10) };
+}
 
 @Injectable()
 export class HeatmapsService {
@@ -89,7 +92,7 @@ export class HeatmapsService {
 
   async frustration(orgId: string, projectId: string, q: { dateFrom?: string; dateTo?: string }, limit: number) {
     const scope = await this.analytics.scope(projectId, orgId);
-    return this.prisma.withOrg(orgId, (tx) => frustration((query) => tx.$queryRaw(query), scope, resolveFilters({ dateFrom: q.dateFrom, dateTo: q.dateTo }), limit));
+    return this.analytics.store.frustration(scope, resolveFilters({ dateFrom: q.dateFrom, dateTo: q.dateTo }), limit);
   }
 
   /**
