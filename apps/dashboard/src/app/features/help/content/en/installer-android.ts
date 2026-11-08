@@ -64,7 +64,7 @@ Launch the app, then check that events arrive in [Live events](/events/live).`,
 
 Events are batched, compressed and kept on disk (50 MB at most) when the network is missing. They are sent every 10 seconds or every 20 events, when the app goes to the background and when the network comes back.
 
-To read stack traces of a released version, upload the \`mapping.txt\` file of each release.`,
+De-obfuscating Android stack traces (the R8 or ProGuard \`mapping.txt\` file) is not available yet: stack traces of a minified build stay obfuscated.`,
     },
     {
       id: 'consent-and-masking',

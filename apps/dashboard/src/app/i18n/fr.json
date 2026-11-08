@@ -708,7 +708,7 @@
   "sessions.kind.errorclick": "Clic en erreur",
   "sessions.kind.page": "Page",
   "sessions.share": "Partager",
-  "sessions.shareHint": "Toute personne disposant du lien peut regarder cette session, en lecture seule, jusqu'à son expiration. Vous pouvez le révoquer dans les réglages du projet.",
+  "sessions.shareHint": "Toute personne disposant du lien peut regarder cette session, en lecture seule, jusqu'à son expiration. Choisissez une durée courte : la révocation ne se fait pour l'instant que par l'API (guide « Partage sécurisé de replays »).",
   "sessions.shareExpiry": "Expire après",
   "sessions.shareLink": "Lien",
   "sessions.shareCreate": "Créer le lien",

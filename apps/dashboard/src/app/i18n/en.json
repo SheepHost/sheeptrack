@@ -708,7 +708,7 @@
   "sessions.kind.errorclick": "Error click",
   "sessions.kind.page": "Page",
   "sessions.share": "Share",
-  "sessions.shareHint": "Anyone with the link can watch this session, read-only, until it expires. You can revoke it from the project settings.",
+  "sessions.shareHint": "Anyone with the link can watch this session, read-only, until it expires. Pick a short duration: for now a link can only be revoked through the API (\"Secure replay sharing\" guide).",
   "sessions.shareExpiry": "Expires after",
   "sessions.shareLink": "Link",
   "sessions.shareCreate": "Create link",
