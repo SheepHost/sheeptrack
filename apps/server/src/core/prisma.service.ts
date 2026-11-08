@@ -1,7 +1,6 @@
 import { Injectable, OnApplicationShutdown } from '@nestjs/common';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from '../generated/prisma/client.js';
-import type { Prisma } from '../generated/prisma/client.js';
+import { Prisma, PrismaClient } from '../generated/prisma/client.js';
 import { config } from '../config.js';
 import { TenantContext } from './tenant-context.js';
 
@@ -23,6 +22,19 @@ export class PrismaService extends PrismaClient implements OnApplicationShutdown
       await tx.$executeRaw`SELECT set_config('app.org_id', ${orgId}, true)`;
       return fn(tx);
     }, { maxWait: 5000, timeout: options?.timeout ?? 10000 });
+  }
+
+  /**
+   * DELETE FROM table WHERE where, `batch` rows per transaction: one huge DELETE outlives any transaction timeout and rolls back every time.
+   * Rows are picked by their primary key `key` (a ctid alone is not unique across the partitions of events). Returns the rows deleted.
+   */
+  async deleteBatched(orgId: string, table: 'events' | 'sessions', key: string, where: Prisma.Sql, batch = 50_000): Promise<number> {
+    const t = Prisma.raw(table), k = Prisma.raw(key);
+    for (let total = 0; ;) {
+      const n = await this.withOrg(orgId, (tx) => tx.$executeRaw(Prisma.sql`DELETE FROM ${t} WHERE (${k}) IN (SELECT ${k} FROM ${t} WHERE ${where} LIMIT ${batch}::int)`), { timeout: 300_000 });
+      total += n;
+      if (n < batch) return total;
+    }
   }
 
   /** withOrg() for the organization of the current request (TenantContext). */
