@@ -147,6 +147,22 @@ test('SSO: client secret encrypted at rest and never returned, domain needs a DN
   assert.equal(add.json.dnsRecord.name, `_sheeptrack-verify.${domain}`);
   assert.equal((await A.client.req('POST', `${base}/domains/${domain}/verify`)).status, 422, 'no TXT record');
   assert.equal((await A.client.req('PATCH', `${base}/domains/${domain}`, { ssoEnforced: true })).status, 409, 'unverified domain cannot be enforced');
+  // Enforced SSO (DNS proof and connection forced in the DB): password login, invitation sign-up and old sessions all refused.
+  await q(`UPDATE org_domains SET verified_at = now() WHERE organization_id=$1 AND domain=$2`, [A.orgId, domain]);
+  await q(`UPDATE sso_connections SET enabled = true WHERE organization_id=$1`, [A.orgId]);
+  const domainUser = await verifiedUser('sso-member', `member-${randomUUID().slice(0, 8)}@${domain}`);
+  assert.equal((await A.client.req('PATCH', `${base}/domains/${domain}`, { ssoEnforced: true })).status, 200);
+  assert.equal((await domainUser.client.req('GET', '/api/v1/me')).status, 401, 'password session of the domain revoked');
+  assert.equal((await A.client.req('GET', '/api/v1/me')).status, 200, 'the enforcing owner keeps theirs');
+  const login = await new Client(h.base).req('POST', '/api/v1/auth/login', { email: domainUser.email, password: PASSWORD });
+  assert.equal(login.status, 403);
+  assert.equal(login.json.ssoRequired, true);
+  const invitee = `new-${randomUUID().slice(0, 8)}@${domain}`;
+  assert.equal((await A.client.req('POST', `/api/v1/organizations/${A.orgId}/invitations`, { email: invitee, role: 'member' })).status, 201);
+  const accept = await new Client(h.base).req('POST', '/api/v1/invitations/accept', { token: /invitation\/([\w-]+)/.exec([...mails].reverse().find((m) => m.to === invitee)!.text)![1], password: PASSWORD });
+  assert.equal(accept.status, 403, accept.text);
+  assert.equal(accept.json.ssoRequired, true);
+  assert.equal((await q(`SELECT 1 FROM users WHERE email=$1`, [invitee])).rowCount, 0, 'no password account created');
   // Member of another organization cannot touch it.
   const B = await verifiedUser('sso-b');
   assert.equal((await B.client.req('GET', base)).status, 404);
@@ -181,13 +197,14 @@ test('support access flow', async () => {
   assert.equal((await session.req('POST', '/api/v1/auth/totp/enroll')).status, 403);
   assert.equal((await session.req('POST', '/api/v1/me/switch-org', { organizationId: Other.orgId })).status, 403);
   assert.equal((await session.req('POST', `/api/v1/organizations/${A.orgId}/deletion`, { graceDays: 0 })).status, 403);
-  const proj = await session.req('POST', '/api/v1/projects', { name: 'made-by-support' });
-  assert.equal(proj.status, 201, proj.text);
+  // Read-only: nothing it creates (project, invitation, role, key, share link) can outlive the grant.
+  assert.equal((await session.req('POST', '/api/v1/projects', { name: 'made-by-support' })).status, 403);
+  assert.equal((await session.req('POST', `/api/v1/organizations/${A.orgId}/invitations`, { email: `x-${randomUUID()}@e2e.test`, role: 'admin' })).status, 403);
+  assert.equal((await session.req('PATCH', `/api/v1/organizations/${A.orgId}/members/${A.userId}`, { role: 'admin' })).status, 403);
 
   const audit = (await q(`SELECT actor, action FROM audit_log WHERE organization_id=$1`, [A.orgId])).rows;
   assert.ok(audit.some((a) => a.action === 'support.grant'));
   assert.ok(audit.some((a) => a.action === 'support.impersonate'));
-  assert.ok(audit.some((a) => a.action === 'project.create' && a.actor.startsWith('support:') && a.actor.endsWith(`/as:${A.userId}`)), 'support actions carry the operator identity');
 
   // Expiry ends the session at once and blocks a new one.
   await q(`UPDATE support_access_grants SET expires_at = now() - interval '1 minute' WHERE id=$1`, [grant.json.id]);

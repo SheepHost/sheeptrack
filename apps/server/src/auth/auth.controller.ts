@@ -140,6 +140,7 @@ export class AuthController {
     const info = await this.finish(req, state);
 
     if (state.link) return this.completeLink(req, res, state.link, info);
+    if (info.email) await this.auth.assertNoSsoEnforced(normalizeEmail(info.email)); // before any JIT sign-up
 
     let user = await this.prisma.user.findUnique({ where: { oidcIssuer_oidcSubject: { oidcIssuer: info.issuer, oidcSubject: info.subject } } });
     if (!user && info.email) {
@@ -157,6 +158,7 @@ export class AuthController {
       if (!info.email || !info.emailVerified || !(await this.auth.signupAllowed())) throw new ForbiddenException('No account for this identity; ask for an invitation');
       ({ user, orgId } = await this.auth.signup({ email: info.email, name: info.name, oidc: { issuer: info.issuer, subject: info.subject } }));
     }
+    await this.auth.assertNoSsoEnforced(user.email); // the instance IdP is not the organization's SSO
     await this.finishLogin(res, user, orgId ?? (await this.auth.defaultOrg(user.id)));
   }
 

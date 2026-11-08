@@ -182,6 +182,7 @@ export class OrgsController {
       userId = user.id;
     } else {
       if (await this.prisma.user.findUnique({ where: { email: inv.email } })) throw new HttpException('Log in first to accept', HttpStatus.UNAUTHORIZED);
+      await this.auth.assertNoSsoEnforced(inv.email); // no password account under enforced SSO: sign in through SSO, then accept
       if (!dto.password) throw new HttpException('password is required to create the account', HttpStatus.BAD_REQUEST);
       userId = (await this.prisma.user.create({ data: { email: inv.email, name: dto.name, emailVerifiedAt: new Date(), passwordHash: await this.auth.hashPassword(dto.password) } })).id;
     }

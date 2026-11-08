@@ -112,7 +112,7 @@ export class AuthService {
     const ok = await argon2.verify(user?.passwordHash ?? (await this.dummyHash), password).catch(() => false);
     if (!user || !user.passwordHash || !ok) throw new UnauthorizedException('Invalid credentials');
     if (config.requireEmailVerification && !user.emailVerifiedAt) throw new ForbiddenException({ statusCode: 403, message: 'E-mail not verified', emailNotVerified: true });
-    if (await this.ssoEnforcedFor(user.email)) throw new ForbiddenException({ statusCode: 403, message: 'Your organization requires single sign-on', ssoRequired: true });
+    await this.assertNoSsoEnforced(user.email);
     if (user.totpEnabled) {
       if (!totpCode) throw new UnauthorizedException({ statusCode: 401, message: 'TOTP code required', totpRequired: true });
       if (!(await this.useTotp(user, totpCode))) throw new UnauthorizedException('Invalid TOTP code');
@@ -127,6 +127,11 @@ export class AuthService {
     return !!domain && !!(await this.prisma.orgDomain.findFirst({
       where: { domain, verifiedAt: { not: null }, ssoEnforced: true, organization: { ssoConnections: { some: { enabled: true } } } },
     }));
+  }
+
+  /** 403 `ssoRequired` for an address under enforced SSO: only the organization's SSO callback may open its session. */
+  async assertNoSsoEnforced(email: string) {
+    if (await this.ssoEnforcedFor(email)) throw new ForbiddenException({ statusCode: 403, message: 'Your organization requires single sign-on', ssoRequired: true });
   }
 
   /** Default organization for a fresh session: the oldest membership. */
