@@ -8,6 +8,7 @@ import type { GuideSlug } from '../help/guide.model';
 import { guideForUrl } from '../help/help.links';
 import { Button, EmptyState, IconButton, Select, skeletonGate } from '../../ui';
 import { Autocomplete } from '../observe/autocomplete';
+import { patchAt, removeAt } from '../../core/list';
 
 /**
  * Wraps an analysis result: thin progress bar while computing, skeleton on the very first load, an error with Retry
@@ -123,6 +124,6 @@ export class PropFilters {
     return ['gt', 'gte', 'lt', 'lte'].includes(op) && raw.trim() !== '' && !isNaN(+raw) ? +raw : raw;
   }
   protected add() { this.value.update((v) => [...v, { key: '', op: 'eq', value: '' }]); }
-  protected remove(i: number) { this.value.update((v) => v.filter((_, j) => j !== i)); }
-  protected patch(i: number, p: Partial<PropFilter>) { this.value.update((v) => v.map((f, j) => (j === i ? { ...f, ...p } : f))); }
+  protected remove(i: number) { this.value.update((v) => removeAt(v, i)); }
+  protected patch(i: number, p: Partial<PropFilter>) { this.value.update((v) => patchAt(v, i, p)); }
 }

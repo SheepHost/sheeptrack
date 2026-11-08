@@ -4,6 +4,7 @@ import { CohortLite } from '../../core/api-product';
 import { I18n } from '../../core/i18n';
 import { Button, Icon, Input, Select } from '../../ui';
 import { COHORT_PROP, CondForm, GroupForm, NO_VALUE, OPERATORS } from './flag.model';
+import { patchAt, removeAt } from '../../core/list';
 
 /** Condition groups: conditions inside a group are AND-ed, groups are OR-ed (first matching group decides, protocol/flags.ts). */
 @Component({
@@ -85,12 +86,12 @@ export class FlagRules {
 
   protected patch(gi: number, p: Partial<GroupForm>) { this.groups.update((gs) => gs.map((g, i) => (i === gi ? { ...g, ...p } : g))); }
   protected cond(gi: number, ci: number, p: Partial<CondForm>) {
-    this.groups.update((gs) => gs.map((g, i) => (i !== gi ? g : { ...g, conditions: g.conditions.map((c, j) => (j === ci ? { ...c, ...p } : c)) })));
+    this.groups.update((gs) => gs.map((g, i) => (i !== gi ? g : { ...g, conditions: patchAt(g.conditions, ci, p) })));
   }
   protected addCond(gi: number, cohort: boolean) {
     this.patch(gi, { conditions: [...this.groups()[gi].conditions, { property: cohort ? COHORT_PROP : '', operator: cohort ? 'in' : 'eq', value: '' }] });
   }
-  protected removeCond(gi: number, ci: number) { this.patch(gi, { conditions: this.groups()[gi].conditions.filter((_, j) => j !== ci) }); }
+  protected removeCond(gi: number, ci: number) { this.patch(gi, { conditions: removeAt(this.groups()[gi].conditions, ci) }); }
   protected addGroup() { this.groups.update((gs) => [...gs, { conditions: [{ property: '', operator: 'eq', value: '' }], rollout: '', variant: '' }]); }
   protected removeGroup(gi: number) { this.groups.update((gs) => gs.filter((_, i) => i !== gi)); }
 }

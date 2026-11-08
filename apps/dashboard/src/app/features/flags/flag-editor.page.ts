@@ -11,6 +11,7 @@ import { Badge, Button, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl,
 import { FlagHistory } from './flag-history';
 import { FlagRules } from './flag-rules';
 import { FlagForm, FormErrors, canWriteFlag, emptyForm, formToWrite, reachPreview, rowToForm, serverErrorField } from './flag.model';
+import { patchAt, removeAt } from '../../core/list';
 
 @Component({
   selector: 'st-flag-editor-page',
@@ -214,18 +215,18 @@ export class FlagEditorPage {
   protected applyRow(r: FlagRow): void { this.reset(rowToForm(r), r); this.tab.set('edit'); this.errors.set({}); }
 
   protected set(p: Partial<FlagForm>): void { this.form.update((f) => ({ ...f, ...p })); }
-  protected setVariant(i: number, p: Partial<{ key: string; weight: number }>) { this.form.update((f) => ({ ...f, variants: f.variants.map((v, j) => (j === i ? { ...v, ...p } : v)) })); }
+  protected setVariant(i: number, p: Partial<{ key: string; weight: number }>) { this.form.update((f) => ({ ...f, variants: patchAt(f.variants, i, p) })); }
   protected addVariant() { this.form.update((f) => ({ ...f, variants: [...f.variants, { key: f.variants.length ? '' : 'control', weight: 0 }] })); }
-  protected removeVariant(i: number) { this.form.update((f) => ({ ...f, variants: f.variants.filter((_, j) => j !== i) })); }
+  protected removeVariant(i: number) { this.form.update((f) => ({ ...f, variants: removeAt(f.variants, i) })); }
   protected equalize() {
     this.form.update((f) => {
       const n = f.variants.length, base = Math.floor((100 / n) * 100) / 100;
       return { ...f, variants: f.variants.map((v, i) => ({ ...v, weight: i === n - 1 ? Math.round((100 - base * (n - 1)) * 100) / 100 : base })) };
     });
   }
-  protected setPayload(i: number, p: Partial<{ key: string; json: string }>) { this.form.update((f) => ({ ...f, payloads: f.payloads.map((x, j) => (j === i ? { ...x, ...p } : x)) })); }
+  protected setPayload(i: number, p: Partial<{ key: string; json: string }>) { this.form.update((f) => ({ ...f, payloads: patchAt(f.payloads, i, p) })); }
   protected addPayload() { this.form.update((f) => ({ ...f, payloads: [...f.payloads, { key: f.variants[0]?.key || 'true', json: '{}' }] })); }
-  protected removePayload(i: number) { this.form.update((f) => ({ ...f, payloads: f.payloads.filter((_, j) => j !== i) })); }
+  protected removePayload(i: number) { this.form.update((f) => ({ ...f, payloads: removeAt(f.payloads, i) })); }
 
   protected err(path: string): string {
     const e = this.errors()[path];

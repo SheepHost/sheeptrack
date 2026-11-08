@@ -10,6 +10,7 @@ import { analysis, errorMessage } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
 import { WIDGET_ROUTE, moveItem, widgetQuery } from './widget.logic';
 import { WidgetView } from './widget-view';
+import { patchAt, removeAt } from '../../core/list';
 
 /** One dashboard: grid of saved widgets (rename, resize, reorder, remove, reopen in its view) and chart annotations. */
 @Component({
@@ -120,10 +121,10 @@ export class DashboardPage {
   }
   protected move(i: number, by: number) { void this.save(moveItem(this.widgets(), i, by)); }
   protected toggleWide(i: number) { void this.save(this.widgets().map((w, j) => (j === i ? { ...w, layout: { ...w.layout, w: w.layout?.w === 2 ? 1 : 2 } } : w))); }
-  protected remove(i: number) { void this.save(this.widgets().filter((_, j) => j !== i)); }
+  protected remove(i: number) { void this.save(removeAt(this.widgets(), i)); }
   protected retitle(i: number) {
     const t = prompt(this.t('dashboards.widgetTitle'), this.widgets()[i].title)?.trim(); // native prompt: one-line rename, no extra sheet to maintain
-    if (t) void this.save(this.widgets().map((w, j) => (j === i ? { ...w, title: t } : w)));
+    if (t) void this.save(patchAt(this.widgets(), i, { title: t }));
   }
   protected async removeDashboard() {
     const p = this.ws.project()?.id;

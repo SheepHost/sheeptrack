@@ -3,6 +3,7 @@ import { I18n } from '../../core/i18n';
 import { Button, IconButton, SegmentedControl, Select } from '../../ui';
 import { EventInput, PropFilters } from '../analytics-shared/parts';
 import { CountOp, EventRuleDraft, RulesDraft } from './cohorts.logic';
+import { patchAt, removeAt } from '../../core/list';
 
 /** Dynamic cohort rule editor: person properties plus behaviour ("did X at least N times in the last D days"). */
 @Component({
@@ -37,7 +38,7 @@ export class CohortRules {
   protected readonly matches = computed(() => [{ value: 'all', label: this.t('cohorts.matchAll') }, { value: 'any', label: this.t('cohorts.matchAny') }]);
   protected readonly ops = computed(() => (['gte', 'gt', 'eq', 'lte', 'lt'] as CountOp[]).map((o) => ({ value: o, label: this.t('ana.op.' + (o === 'eq' ? 'eq' : o)) })));
   protected patch(p: Partial<RulesDraft>) { this.value.update((v) => ({ ...v, ...p })); }
-  protected patchEvent(i: number, p: Partial<EventRuleDraft>) { this.value.update((v) => ({ ...v, events: v.events.map((e, j) => (j === i ? { ...e, ...p } : e)) })); }
+  protected patchEvent(i: number, p: Partial<EventRuleDraft>) { this.value.update((v) => ({ ...v, events: patchAt(v.events, i, p) })); }
   protected addEvent() { this.value.update((v) => ({ ...v, events: [...v.events, { event: '', countOp: 'gte', count: 1, days: 30 }] })); }
-  protected removeEvent(i: number) { this.value.update((v) => ({ ...v, events: v.events.filter((_, j) => j !== i) })); }
+  protected removeEvent(i: number) { this.value.update((v) => ({ ...v, events: removeAt(v.events, i) })); }
 }

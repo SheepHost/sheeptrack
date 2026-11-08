@@ -14,6 +14,7 @@ import { SeriesChart } from '../analytics-shared/series-chart';
 import { HelpLink } from '../help/help-link';
 import { DEFAULT_DRAFT, InsightDraft, LETTERS, NEEDS_PROPERTY, SeriesDraft, annotationIndex, buildQuery, emptySeries, toChartSeries } from './insights.logic';
 import { ProjectGate } from '../observe/project-gate';
+import { patchAt, removeAt, toggleIn } from '../../core/list';
 
 /** Trends / insights query builder: series, formula, aggregates, breakdown, interval, comparison; saved as a dashboard widget. */
 @Component({
@@ -124,8 +125,8 @@ export class InsightsPage {
   }
 
   protected patch(p: Partial<InsightDraft>) { this.draft.update((d) => ({ ...d, ...p })); }
-  protected patchSeries(i: number, p: Partial<SeriesDraft>) { this.draft.update((d) => ({ ...d, series: d.series.map((s, j) => (j === i ? { ...s, ...p } : s)) })); }
+  protected patchSeries(i: number, p: Partial<SeriesDraft>) { this.draft.update((d) => ({ ...d, series: patchAt(d.series, i, p) })); }
   protected addSeries() { this.draft.update((d) => ({ ...d, series: [...d.series, emptySeries()] })); }
-  protected removeSeries(i: number) { this.draft.update((d) => ({ ...d, series: d.series.filter((_, j) => j !== i) })); }
-  protected toggle(i: number) { this.open.update((o) => { const n = new Set(o); n.has(i) ? n.delete(i) : n.add(i); return n; }); }
+  protected removeSeries(i: number) { this.draft.update((d) => ({ ...d, series: removeAt(d.series, i) })); }
+  protected toggle(i: number) { this.open.update((o) => toggleIn(o, i)); }
 }

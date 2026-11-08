@@ -12,6 +12,7 @@ import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/part
 import { DEFAULT_DRAFT, FunnelDraft, StepDraft, WindowUnit, barRows, buildQuery, stepUrl, withStepUrl } from './funnels.logic';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
+import { patchAt, removeAt, toggleIn } from '../../core/list';
 
 /** Funnel builder (FR-ADV funnels): 2-10 steps, window, strict/loose order, optional steps, breakdown, period comparison, drop-off drill-down. */
 @Component({
@@ -213,14 +214,14 @@ export class FunnelsPage {
   protected readonly dropCols = computed(() => [{ key: 'distinctId', label: this.t('funnels.user') }, { key: 'lastEventAt', label: this.t('funnels.lastEvent') }, { key: 'sessionId', label: this.t('funnels.session') }]);
 
   protected patch(p: Partial<FunnelDraft>) { this.draft.update((d) => ({ ...d, ...p })); this.selected.set(null); }
-  protected patchStep(i: number, p: Partial<StepDraft>) { this.draft.update((d) => ({ ...d, steps: d.steps.map((s, j) => (j === i ? { ...s, ...p } : s)) })); this.selected.set(null); }
+  protected patchStep(i: number, p: Partial<StepDraft>) { this.draft.update((d) => ({ ...d, steps: patchAt(d.steps, i, p) })); this.selected.set(null); }
   protected addStep() { this.draft.update((d) => ({ ...d, steps: [...d.steps, { event: '' }] })); }
-  protected removeStep(i: number) { this.draft.update((d) => ({ ...d, steps: d.steps.filter((_, j) => j !== i) })); this.selected.set(null); }
+  protected removeStep(i: number) { this.draft.update((d) => ({ ...d, steps: removeAt(d.steps, i) })); this.selected.set(null); }
   protected move(i: number, by: number) {
     this.draft.update((d) => { const s = [...d.steps]; [s[i], s[i + by]] = [s[i + by], s[i]]; return { ...d, steps: s }; });
     this.selected.set(null);
   }
-  protected toggleFilters(i: number) { this.open.update((o) => { const n = new Set(o); n.has(i) ? n.delete(i) : n.add(i); return n; }); }
+  protected toggleFilters(i: number) { this.open.update((o) => toggleIn(o, i)); }
   protected select(i: number) { this.selected.update((s) => (s === i ? null : i)); this.dropLimit.set(50); }
   protected more() { this.dropLimit.update((n) => n + 100); }
 }
