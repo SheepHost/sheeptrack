@@ -8,13 +8,14 @@ import {
 
 const ev = (over: Record<string, unknown> = {}) => ({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b11', event: '$pageview', ts: '2026-10-20T10:12:03.120Z', distinct_id: 'anon_1', ...over });
 
-test('inflate: gzip detected by magic bytes, plain passthrough, size caps', () => {
+test('inflate: gzip detected by magic bytes, plain passthrough, size caps', async () => {
   const body = Buffer.from(JSON.stringify({ a: 1 }));
-  assert.deepEqual(inflate(gzipSync(body), 1000), body);
-  assert.deepEqual(inflate(body, 1000), body);
-  assert.throws(() => inflate(gzipSync(Buffer.alloc(5000)), 1000), { status: 413 });
-  assert.throws(() => inflate(Buffer.alloc(2000), 1000), { status: 413 });
-  assert.throws(() => inflate(Buffer.from([0x1f, 0x8b, 1, 2, 3]), 1000), { status: 400 });
+  assert.deepEqual(await inflate(gzipSync(body), 1000), body);
+  assert.deepEqual(await inflate(body, 1000), body);
+  await assert.rejects(inflate(gzipSync(Buffer.alloc(5000)), 1000), { status: 413 });
+  await assert.rejects(inflate(gzipSync(Buffer.alloc(64 * 1_048_576)), 8 * 1_048_576), { status: 413 }); // 64 MiB bomb, ~64 KiB gzipped
+  await assert.rejects(inflate(Buffer.alloc(2000), 1000), { status: 413 });
+  await assert.rejects(inflate(Buffer.from([0x1f, 0x8b, 1, 2, 3]), 1000), { status: 400 });
 });
 
 test('cleanEvent / parseBatch: invalid events dropped one by one, future ts clamped', () => {

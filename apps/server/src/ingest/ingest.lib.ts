@@ -1,19 +1,22 @@
 // Pure ingestion helpers (unit-tested in ingest.lib.test.ts).
 import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { gunzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { gunzip } from 'node:zlib';
 import type { ConsentCategory, ConsentState, FlagDefinition, IngestEvent } from '@sheeptrack/protocol';
 
 export const isGzip = (b: Buffer) => b.length > 2 && b[0] === 0x1f && b[1] === 0x8b;
 
-/** Gunzips when the magic bytes say so (Content-Encoding is optional), capping the inflated size (zip bombs). */
-export function inflate(body: Buffer, maxBytes: number): Buffer {
+const gunzipAsync = promisify(gunzip);
+
+/** Gunzips when the magic bytes say so (Content-Encoding is optional), capping the inflated size (zip bombs), off the event loop. */
+export async function inflate(body: Buffer, maxBytes: number): Promise<Buffer> {
   if (!isGzip(body)) {
     if (body.length > maxBytes) throw new PayloadTooLargeException();
     return body;
   }
   try {
-    return gunzipSync(body, { maxOutputLength: maxBytes });
+    return await gunzipAsync(body, { maxOutputLength: maxBytes });
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') throw new PayloadTooLargeException();
     throw new BadRequestException('Invalid gzip body');

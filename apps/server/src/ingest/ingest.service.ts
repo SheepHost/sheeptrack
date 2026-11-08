@@ -44,7 +44,7 @@ const FLAGS_CACHE_MS = 10_000; // NFR-15: flag changes visible in < 30 s
 const IP_RPS = 200;
 const FLAGS_IP_RPS = 3; // sustained per IP, burst 30
 const FLAGS_KEY_RPS = 100;
-const MAX_INFLATED = 50 * 1_048_576;
+const MAX_INFLATED = 4 * LIMITS.replayChunkBytes; // 8 MiB: SDKs flush chunks at ~1 MB raw, and it bounds a gzip bomb
 const CATEGORIES: ConsentCategory[] = ['necessary', 'analytics', 'replay', 'personalization', 'marketing'];
 
 type Cached<T> = { v: T; exp: number };
@@ -85,9 +85,14 @@ export class IngestService {
   }
 
   // ---------- key, origin, rate limits (SEC-08, FR-ORG-06) ----------
+  /** First check of every /i/v1 call, before the body is decompressed or parsed. */
+  throttleIp(req: Request) {
+    const wait = this.limiter.take(`ip:${req.ip}`, IP_RPS);
+    if (wait) throw new TooManyRequestsException(wait);
+  }
+
+  /** Key, origin and per-key limits; the caller ran throttleIp first. */
   async gate(req: Request, apiKey: unknown): Promise<ProjectCtx> {
-    const ipWait = this.limiter.take(`ip:${req.ip}`, IP_RPS);
-    if (ipWait) throw new TooManyRequestsException(ipWait);
     if (typeof apiKey !== 'string' || !apiKey.startsWith('pk_') || apiKey.length > 100) throw new UnauthorizedException('Invalid api key');
     const p = await this.project(apiKey);
     if (!p) throw new UnauthorizedException('Invalid api key');
@@ -358,7 +363,7 @@ export class IngestService {
     const seq = Number(seqRaw);
     if (!Number.isInteger(seq) || seq < 0 || seq > 1_000_000) throw new BadRequestException('X-Seq (or ?seq=) must be a non-negative integer');
     if (body.length > LIMITS.replayChunkBytes) throw new PayloadTooLargeException();
-    const chunk = parseJson(inflate(body, MAX_INFLATED));
+    const chunk = parseJson(await inflate(body, MAX_INFLATED));
     if (!isObject(chunk) || typeof chunk.distinct_id !== 'string' || !isObject(chunk.consent) || !Array.isArray(chunk.events)
       || !Number.isFinite(chunk.first_ts) || !Number.isFinite(chunk.last_ts) || (kind === 'frames' && !Array.isArray(chunk.frames))) {
       throw new BadRequestException('Invalid replay chunk');
