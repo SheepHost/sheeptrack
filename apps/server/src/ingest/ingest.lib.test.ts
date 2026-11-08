@@ -26,6 +26,8 @@ test('cleanEvent / parseBatch: invalid events dropped one by one, future ts clam
   assert.equal(cleanEvent(ev({ props: [1] }), now), null);
   assert.equal(cleanEvent(ev({ environment: 'staging' }), now), null);
   assert.equal(cleanEvent(ev({ ts: '2030-01-01T00:00:00Z' }), now)!.at.getTime(), now);
+  assert.equal(cleanEvent(ev({ ts: '2030-01-01T00:00:00Z' }), now)!.clamped, true);
+  assert.equal(cleanEvent(ev(), now)!.clamped, undefined);
   const b = parseBatch({ api_key: 'pk_x', batch: [ev(), { nope: true }, ev({ distinct_id: '' })] });
   assert.equal(b.events.length, 1);
   assert.equal(b.rejected, 2);

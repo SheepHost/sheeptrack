@@ -234,8 +234,12 @@ export class IngestService {
         SELECT ${p.id}::uuid, ${p.orgId}::uuid, e.id, e.ts, e.name, e.distinct_id, e.session_id, e.env, e.props::jsonb
         FROM unnest(${accepted.map((e) => e.id)}::uuid[], ${accepted.map((e) => iso(e.at))}::timestamptz[], ${accepted.map((e) => e.event)}::text[],
                     ${accepted.map((e) => e.distinct_id)}::text[], ${accepted.map((e) => e.session_id ?? null)}::text[],
-                    ${accepted.map((e) => e.environment ?? p.environmentDefault)}::text[], ${accepted.map((e) => JSON.stringify(e.props))}::text[])
-             AS e(id, ts, name, distinct_id, session_id, env, props)
+                    ${accepted.map((e) => e.environment ?? p.environmentDefault)}::text[], ${accepted.map((e) => JSON.stringify(e.props))}::text[],
+                    ${accepted.map((e) => e.clamped === true)}::boolean[])
+             AS e(id, ts, name, distinct_id, session_id, env, props, clamped)
+        -- a clamped ts differs on each retry: dedupe those on the id (distinct_id + ts hit an index)
+        WHERE NOT (e.clamped AND EXISTS (SELECT 1 FROM events x WHERE x.project_id = ${p.id}::uuid AND x.distinct_id = e.distinct_id
+                                         AND x.ts >= now() - interval '2 hours' AND x.id = e.id))
         ON CONFLICT DO NOTHING
         RETURNING id`;
       const ids = new Set(rows.map((r) => r.id));

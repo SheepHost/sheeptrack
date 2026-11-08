@@ -56,6 +56,8 @@ const MAX_FUTURE_MS = 3_600_000;
 export interface CleanEvent extends IngestEvent {
   /** Server-side timestamp (client ts, clamped). */
   at: Date;
+  /** The client ts was in the future and replaced by now: a retry gets another ts, so the (ts, id) key no longer dedupes it. */
+  clamped?: true;
 }
 
 /** Validates one event; returns null to reject it. Future timestamps are clamped to now (keeps partitions sane). */
@@ -70,7 +72,8 @@ export function cleanEvent(e: unknown, now = Date.now()): CleanEvent | null {
   if (e.props !== undefined && !isObject(e.props)) return null;
   if (e.traits !== undefined && !isObject(e.traits)) return null;
   if (e.identified !== undefined && typeof e.identified !== 'boolean') return null;
-  return { ...(e as unknown as IngestEvent), props: (e.props as Record<string, unknown>) ?? {}, at: new Date(t > now + MAX_FUTURE_MS ? now : t) };
+  const clamped = t > now + MAX_FUTURE_MS;
+  return { ...(e as unknown as IngestEvent), props: (e.props as Record<string, unknown>) ?? {}, at: new Date(clamped ? now : t), ...(clamped ? { clamped } : {}) };
 }
 
 export const MAX_BATCH_EVENTS = 1000;
