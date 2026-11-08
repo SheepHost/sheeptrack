@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Project } from '../../core/models';
-import { agentPrompt, siteOrigin, diffPatch, fromPercent, hasEvents, parseNumber, parseOrigins, snippetFor, toPercent } from './settings.logic';
+import { agentPrompt, siteOrigin, diffPatch, fromPercent, hasEvents, mcpSnippet, parseNumber, parseOrigins, snippetFor, toPercent } from './settings.logic';
 
 describe('parseOrigins', () => {
   it('accepts hosts, wildcards and ports, drops trailing slashes and duplicates', () => {
@@ -61,5 +61,14 @@ describe('siteOrigin', () => {
   });
   it('refuses what cannot be a web origin', () => {
     for (const v of ['', 'my site', 'intranet', 'ftp://x.fr', 'javascript:alert(1)', 'https://']) expect(siteOrigin(v)).toBeNull();
+  });
+});
+
+describe('mcpSnippet', () => {
+  const url = 'https://st.example.com/mcp';
+  it('fills the URL and key for each client', () => {
+    expect(mcpSnippet('claude-code', url, 'sk_1')).toBe('claude mcp add --transport http sheeptrack https://st.example.com/mcp --header "Authorization: Bearer sk_1"');
+    expect(JSON.parse(mcpSnippet('json', url, 'sk_1'))).toEqual({ mcpServers: { sheeptrack: { url, headers: { Authorization: 'Bearer sk_1' } } } });
+    expect(JSON.parse(mcpSnippet('desktop', url, 'sk_1')).mcpServers.sheeptrack.args).toEqual(['-y', 'mcp-remote', url, '--header', 'Authorization: Bearer sk_1']);
   });
 });
