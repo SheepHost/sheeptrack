@@ -1,13 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, IsString, Length, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
-import { PROP_OPS, PropFilterDto } from '../analytics/dto.js';
+import { PropFilterDto } from '../analytics/dto.js';
+import { PROP_OPS, type PropOp } from '../analytics/sql/common.js';
 
 export class CohortRuleDto {
   @ApiProperty({ enum: ['person', 'event'], description: 'person: filter on person traits; event: "did event X N times in Y days"' }) @IsIn(['person', 'event']) type: 'person' | 'event';
   // person rule
   @ApiPropertyOptional({ description: 'person: trait name' }) @ValidateIf((r: CohortRuleDto) => r.type === 'person') @IsString() @Length(1, 200) key?: string;
-  @ApiPropertyOptional({ enum: PROP_OPS }) @ValidateIf((r: CohortRuleDto) => r.type === 'person') @IsIn(PROP_OPS) op?: (typeof PROP_OPS)[number];
+  @ApiPropertyOptional({ enum: PROP_OPS }) @ValidateIf((r: CohortRuleDto) => r.type === 'person') @IsIn(PROP_OPS) op?: PropOp;
   @ApiPropertyOptional() @IsOptional() value?: unknown;
   // event rule
   @ApiPropertyOptional({ description: 'event: event name' }) @ValidateIf((r: CohortRuleDto) => r.type === 'event') @IsString() @Length(1, 200) event?: string;

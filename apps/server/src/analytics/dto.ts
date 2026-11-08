@@ -2,13 +2,12 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
-export const PROP_OPS = ['eq', 'neq', 'contains', 'gt', 'gte', 'lt', 'lte', 'in', 'set', 'not_set'] as const;
-export const UNITS = ['hour', 'day', 'week'] as const;
-export const MATHS = ['total', 'unique', 'sum', 'avg', 'min', 'max', 'p50', 'p90', 'p99'] as const;
+import { PROP_OPS, UNITS, type PropOp, type Unit } from './sql/common.js';
+import { MATHS, type MathKind } from './sql/trends.js';
 
 export class PropFilterDto {
   @ApiProperty({ description: 'Event property name' }) @IsString() @Length(1, 200) key: string;
-  @ApiProperty({ enum: PROP_OPS }) @IsIn(PROP_OPS) op: (typeof PROP_OPS)[number];
+  @ApiProperty({ enum: PROP_OPS }) @IsIn(PROP_OPS) op: PropOp;
   @ApiPropertyOptional({ description: 'Operand (string, number, or array for "in")' }) @IsOptional() value?: unknown;
 }
 
@@ -37,13 +36,13 @@ export class BreakdownDto {
 export class SeriesDto {
   @ApiProperty({ description: 'Letter used by formulas: A, B, ...' }) @Matches(/^[A-Z]$/) id: string;
   @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(200) event: string;
-  @ApiPropertyOptional({ enum: MATHS, default: 'total' }) @IsOptional() @IsIn(MATHS) math?: (typeof MATHS)[number];
+  @ApiPropertyOptional({ enum: MATHS, default: 'total' }) @IsOptional() @IsIn(MATHS) math?: MathKind;
   @ApiPropertyOptional({ description: 'Numeric property for sum / avg / min / max / percentiles' }) @IsOptional() @IsString() @Length(1, 200) property?: string;
   @ApiPropertyOptional({ type: [PropFilterDto] }) @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => PropFilterDto) properties?: PropFilterDto[];
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) label?: string;
 }
 export class TrendsQueryDto extends WithFilters {
-  @ApiProperty({ enum: UNITS }) @IsIn(UNITS) interval: (typeof UNITS)[number];
+  @ApiProperty({ enum: UNITS }) @IsIn(UNITS) interval: Unit;
   @ApiProperty({ type: [SeriesDto] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(5) @ValidateNested({ each: true }) @Type(() => SeriesDto) series: SeriesDto[];
   @ApiPropertyOptional({ type: BreakdownDto }) @IsOptional() @ValidateNested() @Type(() => BreakdownDto) breakdown?: BreakdownDto;
   @ApiPropertyOptional({ description: 'Also return the previous period of the same length' }) @IsOptional() @IsBoolean() compare?: boolean;
@@ -104,7 +103,7 @@ export class AttributionQueryDto extends WithFilters {
   @ApiPropertyOptional({ default: 30 }) @IsOptional() @IsInt() @Min(1) @Max(365) lookbackDays?: number;
 }
 export class WebQueryDto extends WithFilters {
-  @ApiPropertyOptional({ enum: UNITS, default: 'day' }) @IsOptional() @IsIn(UNITS) interval?: (typeof UNITS)[number];
+  @ApiPropertyOptional({ enum: UNITS, default: 'day' }) @IsOptional() @IsIn(UNITS) interval?: Unit;
 }
 
 // ---------- events list (query string) ----------
