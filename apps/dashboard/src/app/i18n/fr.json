@@ -88,6 +88,7 @@
   "dashboards.deleteTitle": "Supprimer ce tableau de bord ?",
   "dashboards.deleteMsg": "« {name} » et ses widgets seront supprimés.",
   "dashboards.pageviews": "Pages vues",
+  "dashboards.starter": "Démarrage",
   "funnels.steps": "Étapes de l'entonnoir",
   "funnels.step": "Étape {n}",
   "funnels.eventPlaceholder": "Nom de l'événement",
@@ -1179,5 +1180,8 @@
   "paths.tabHint.lifecycle": "Vos utilisateurs actifs par période : nouveaux, récurrents, réactivés et dormants.",
   "paths.tabHint.stickiness": "Combien d'utilisateurs reviennent sur 1, 2, 3… périodes de la plage choisie.",
   "paths.tabHint.correlation": "Les propriétés qui distinguent les utilisateurs qui atteignent l'événement de succès des autres.",
-  "paths.tabHint.attribution": "Les conversions créditées au premier ou au dernier contact, par source, support ou campagne."
+  "paths.tabHint.attribution": "Les conversions créditées au premier ou au dernier contact, par source, support ou campagne.",
+  "dashboards.starter.visitors": "Visiteurs et pages vues",
+  "dashboards.starter.pages": "Pages les plus vues",
+  "dashboards.starter.funnel": "Page vue → événement clé (renommez « signup » en votre événement)"
 }

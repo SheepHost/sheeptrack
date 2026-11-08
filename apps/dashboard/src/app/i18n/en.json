@@ -88,6 +88,7 @@
   "dashboards.deleteTitle": "Delete this dashboard?",
   "dashboards.deleteMsg": "\"{name}\" and its widgets will be removed.",
   "dashboards.pageviews": "Page views",
+  "dashboards.starter": "Getting started",
   "funnels.steps": "Funnel steps",
   "funnels.step": "Step {n}",
   "funnels.eventPlaceholder": "Event name",
@@ -1179,5 +1180,8 @@
   "paths.tabHint.lifecycle": "Your active users per period: new, returning, resurrected and dormant.",
   "paths.tabHint.stickiness": "How many users come back on 1, 2, 3… periods of the selected range.",
   "paths.tabHint.correlation": "The properties that set apart the users who reach the success event from the others.",
-  "paths.tabHint.attribution": "Conversions credited to the first or last touch, by source, medium or campaign."
+  "paths.tabHint.attribution": "Conversions credited to the first or last touch, by source, medium or campaign.",
+  "dashboards.starter.visitors": "Visitors and page views",
+  "dashboards.starter.pages": "Top pages",
+  "dashboards.starter.funnel": "Page view → key event (rename \"signup\" to your event)"
 }
