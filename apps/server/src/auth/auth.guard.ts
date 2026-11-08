@@ -35,11 +35,11 @@ export class AuthGuard implements CanActivate {
     if (!principal) throw new UnauthorizedException();
     const read = req.method === 'GET' || req.method === 'HEAD';
     if (principal.kind === 'user' && !read && !this.auth.csrfOk(req)) throw new ForbiddenException('CSRF token missing or invalid');
+    // A support session is read-only, so nothing it creates (invitation, role, key, share link) outlives the grant.
+    // Allow-list: POST queries declared as reads with @Scope('read') (analytics).
+    if (principal.support && !read && meta<string>(SCOPE) !== 'read') throw new ForbiddenException('Not available during a support session');
     TenantContext.set({ principal });
-    if (meta<boolean>(NO_TENANT)) {
-      if (principal.support && !read) throw new ForbiddenException('Not available during a support session');
-      return true;
-    }
+    if (meta<boolean>(NO_TENANT)) return true;
 
     const tenant = await this.resolve(principal, (req.params ?? {}) as Record<string, string>);
     if (principal.kind === 'api_key') {
