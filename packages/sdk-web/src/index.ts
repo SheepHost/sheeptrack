@@ -115,7 +115,7 @@ function route(e: IngestEvent) {
   const s = cfg.sampling;
   sid();
   if (sess!.u >= s.sessions || (e.event !== '$identify' && Math.random() >= s.events)) return;
-  q.push(e);
+  if (q.push(e) > QUEUE_MAX) q.shift();
   if (q.length >= o.batchSize) void flush();
   else timer ||= setTimeout(() => { timer = 0; void flush(); }, o.batchInterval) as unknown as number;
   saveT ||= setTimeout(() => { saveT = 0; saveQ(); }, 1000) as unknown as number;
@@ -313,7 +313,11 @@ export function init(publicKey: string, options: InitOptions) {
   const nav = (cb: () => void) => { navHooks.push(cb); };
   if (o.autocapture !== false) installScroll(capture, nav);
   addEventListener('online', () => wake?.());
-  addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && onHide());
+  addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { if (!rpPaused) rp?.resume(); return; }
+    onHide();
+    rp?.pause(); // no recording, and no session kept alive, in a hidden tab
+  });
   addEventListener('pagehide', onHide);
   if (o.pageviews !== false) { watchNavigation(); pageview(); }
   const onError = o.autocapture !== false ? installClicks(capture, nav, { frustration: o.frustration !== false }) : undefined;
