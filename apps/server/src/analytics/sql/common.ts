@@ -3,6 +3,9 @@ import { Prisma } from '../../generated/prisma/client.js';
 export const { sql, join, empty, raw } = Prisma;
 export type Sql = Prisma.Sql;
 
+/** A query spec the caller got wrong (formula, steps, cursor): the API answers 400, not 500. */
+export class QueryError extends Error {}
+
 /** Tenant of a query. tz is the project timezone: day/week buckets are computed in it. */
 export interface Scope { orgId: string; projectId: string; tz: string }
 

@@ -1,4 +1,4 @@
-import { FROM_EVENTS, UID, globToRegex, num, pathSql, sql, whereSql, type Filters, type Run, type Scope } from './common.js';
+import { FROM_EVENTS, QueryError, UID, globToRegex, num, pathSql, sql, whereSql, type Filters, type Run, type Scope } from './common.js';
 
 export interface EventRow { id: string; ts: string; name: string; distinctId: string; personId: string; sessionId: string | null; environment: string; props: Record<string, unknown> }
 export interface ListSpec { filters: Filters; name?: string; distinctId?: string; sessionId?: string; cursor?: string; limit: number }
@@ -6,6 +6,8 @@ export interface ListSpec { filters: Filters; name?: string; distinctId?: string
 type Raw = { id: string; ts: Date; name: string; distinct_id: string; uid: string; session_id: string | null; environment: string; props: Record<string, unknown> };
 const toRow = (r: Raw): EventRow => ({ id: r.id, ts: new Date(r.ts).toISOString(), name: r.name, distinctId: r.distinct_id, personId: r.uid, sessionId: r.session_id, environment: r.environment, props: r.props });
 const COLS = sql`e.id::text AS id, e.ts, e.name, e.distinct_id, ${UID} AS uid, e.session_id, e.environment, e.props`;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Keyset pagination on (ts, id) descending: stable while new events arrive. */
 export async function listEvents(run: Run, s: Scope, q: ListSpec): Promise<{ events: EventRow[]; nextCursor: string | null }> {
@@ -15,7 +17,7 @@ export async function listEvents(run: Run, s: Scope, q: ListSpec): Promise<{ eve
   if (q.sessionId) extra.push(sql`e.session_id = ${q.sessionId}::text`);
   if (q.cursor) {
     const [ts, id] = Buffer.from(q.cursor, 'base64url').toString().split('|');
-    if (!ts || !id || Number.isNaN(Date.parse(ts))) throw new Error('Invalid cursor');
+    if (!ts || !id || Number.isNaN(Date.parse(ts)) || !UUID.test(id)) throw new QueryError('Invalid cursor');
     extra.push(sql`(e.ts, e.id) < (${ts}::timestamptz, ${id}::uuid)`);
   }
   const rows = await run<Raw>(sql`
