@@ -23,7 +23,8 @@ export class Auth {
       const n = net.unauthorized();
       if (n === seen) return;
       seen = n;
-      if (untracked(() => this.user())) { this.user.set(null); void this.router.navigate(['/login']); }
+      // setMe also resets the cached session, so authGuard (e.g. on Back) asks the server again instead of reusing the old user.
+      if (untracked(() => this.user())) { this.setMe(null); void this.router.navigate(['/login'], { queryParams: { redirect: this.router.url } }); }
     });
   }
 

@@ -21,7 +21,9 @@ import { HelpLink } from '../help/help-link';
       @if (!ws.isAdmin()) {
         <st-empty-state [title]="t('org.adminOnly')" />
       } @else if (project(); as p) {
-        @if (tab() === 'banner') { <st-consent-editor [projectId]="p" /> } @else { <st-consent-log [projectId]="p" /> }
+        <!-- hidden, not destroyed: switching to the log must not drop an unsaved draft -->
+        <st-consent-editor [projectId]="p" [hidden]="tab() !== 'banner'" />
+        @if (tab() === 'log') { <st-consent-log [projectId]="p" /> }
       } @else { <st-empty-state [title]="t('consent.noProject')" /> }
     </div>
   `,

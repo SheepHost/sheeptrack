@@ -13,14 +13,15 @@ import { DEFAULT_PATHS, PathsDraft, buildPathsQuery } from './paths.logic';
 import { Sankey } from './sankey';
 import { StickinessView } from './stickiness.view';
 import { HelpLink } from '../help/help-link';
+import { ProjectGate } from '../observe/project-gate';
 
 /** User paths (Sankey) plus the acquisition/engagement sub-views: lifecycle, stickiness, correlation, attribution. */
 @Component({
   selector: 'st-paths-page',
-  imports: [HelpLink, AnalysisState, Sankey, SegmentedControl, Select, Table, LifecycleView, StickinessView, CorrelationView, AttributionView],
+  imports: [ProjectGate, HelpLink, AnalysisState, Sankey, SegmentedControl, Select, Table, LifecycleView, StickinessView, CorrelationView, AttributionView],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page" style="--accent: var(--series-3)">
+    <st-project-gate><div class="page" style="--accent: var(--series-3)">
       <div class="page-head"><h1>{{ t('nav.paths') }}</h1><st-help-link view="paths" /></div>
       <st-segmented [options]="tabs()" [value]="tab()" [label]="t('nav.paths')" (valueChange)="tab.set($event)" class="tabs" />
 
@@ -52,7 +53,7 @@ import { HelpLink } from '../help/help-link';
           </st-analysis-state>
         }
       }
-    </div>
+    </div></st-project-gate>
   `,
   styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .editor { display: grid; gap: var(--sp-3); } .grow { flex: 1 1 180px; } textarea.f { padding-block: var(--sp-2); resize: vertical; font-family: var(--font-mono); font-size: var(--fs-13); } .tabs { justify-self: start; max-width: 100%; overflow-x: auto; } ${FORM_CSS}`],
 })

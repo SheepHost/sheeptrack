@@ -29,7 +29,7 @@ export function score(label: string, q: string): number {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'global($event)' },
   template: `
-    <dialog #dlg aria-label="Command palette" (cancel)="$event.preventDefault(); close()" (click)="$event.target === dlg && close()">
+    <dialog #dlg aria-label="Command palette" (cancel)="$event.preventDefault(); close()" (pointerdown)="downOnBackdrop = $event.target === dlg" (click)="$event.target === dlg && downOnBackdrop && close()">
       <div class="panel">
         <div class="search">
           <st-icon [icon]="searchIcon" />
@@ -66,6 +66,7 @@ export class CommandPalette {
   protected readonly cmds = inject(Commands);
   protected readonly t = inject(I18n).t;
   protected readonly searchIcon = Search;
+  protected downOnBackdrop = false; // a text selection dragged out of the input must not close the palette
   protected readonly query = signal('');
   protected readonly cursor = signal(0);
   private readonly dlg = viewChild.required<ElementRef<HTMLDialogElement>>('dlg');

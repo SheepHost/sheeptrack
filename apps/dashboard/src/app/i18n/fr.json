@@ -19,7 +19,6 @@
   "ana.name": "Nom",
   "ana.open": "Ouvrir",
   "ana.table": "Tableau",
-  "ana.noProject": "Sélectionnez un projet pour voir ses analyses.",
   "ana.op.eq": "est",
   "ana.op.neq": "n'est pas",
   "ana.op.contains": "contient",
@@ -1151,5 +1150,7 @@
   "events.emptyText": "Élargissez la période, ou installez le SDK pour recevoir vos premiers événements.",
   "consent.log.emptyText": "Chaque choix fait sur la bannière apparaît ici, avec la version de la politique et le pays.",
   "keys.emptyText": "Une clé privée permet à vos scripts et à votre CI de lire ou d'exporter les données par l'API, sans passer par le navigateur.",
-  "heatmaps.pickText": "Saisissez un motif d'URL ci-dessus ou cliquez sur une page de la liste pour voir où les visiteurs cliquent et jusqu'où ils défilent."
+  "heatmaps.pickText": "Saisissez un motif d'URL ci-dessus ou cliquez sur une page de la liste pour voir où les visiteurs cliquent et jusqu'où ils défilent.",
+  "workspace.switchFailed": "Impossible de basculer vers cette organisation.",
+  "projects.orgPending": "Changement d'organisation en cours : réessayez dans un instant."
 }

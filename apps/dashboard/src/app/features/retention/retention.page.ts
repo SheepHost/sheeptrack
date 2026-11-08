@@ -10,14 +10,15 @@ import { AnalysisState, EventInput, FORM_CSS, PropFilters } from '../analytics-s
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { DEFAULT_DRAFT, RetentionDraft, average, buildQuery, intensity } from './retention.logic';
 import { HelpLink } from '../help/help-link';
+import { ProjectGate } from '../observe/project-gate';
 
 /** Cohort retention matrix (FR-ADV retention): start/return events, day or week, heatmap cells. */
 @Component({
   selector: 'st-retention-page',
-  imports: [HelpLink, SaveWidget, Button, AnalysisState, EventInput, PropFilters, Select, SegmentedControl, SeriesChart],
+  imports: [ProjectGate, HelpLink, SaveWidget, Button, AnalysisState, EventInput, PropFilters, Select, SegmentedControl, SeriesChart],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page" style="--accent: var(--series-1)">
+    <st-project-gate><div class="page" style="--accent: var(--series-1)">
       <div class="page-head"><h1>{{ t('nav.retention') }}</h1><st-help-link view="retention" /><button st-button variant="secondary" type="button" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button></div>
       <section class="card editor">
         <div class="row">
@@ -53,7 +54,7 @@ import { HelpLink } from '../help/help-link';
         }
       </st-analysis-state>
       <st-save-widget [(open)]="saveOpen" type="retention" [params]="req()?.q ?? null" [defaultTitle]="t('nav.retention')" />
-    </div>
+    </div></st-project-gate>
   `,
   styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } 
     .editor { display: grid; gap: var(--sp-3); } summary { cursor: pointer; min-height: var(--hit); display: flex; align-items: center; }
