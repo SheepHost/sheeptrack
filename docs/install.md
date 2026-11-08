@@ -25,12 +25,11 @@ openssl rand -hex 32   # ENCRYPTION_KEY (ne jamais la changer ensuite : elle chi
 
 ## 3. Projet Dokploy
 
-1. Créer un projet « Compose » à partir de ce dépôt, fichier `deploy/docker-compose.yml`.
-2. Renseigner les variables d'environnement Dokploy :
+1. Créer un service « Compose » à partir de ce dépôt avec **Compose Path = `./deploy/docker-compose.yml`**. Le `docker-compose.yml` racine est la stack locale : il publie le port 3000 sur l'hôte et échoue sur Dokploy (`port is already allocated`). Le compose de prod ne publie aucun port : Traefik joint l'app par `dokploy-network`. L'image est construite par Dokploy depuis le dépôt.
+2. Renseigner les variables d'environnement Dokploy (modèle complet : `deploy/.env.example`) :
 
 | Variable | Obligatoire | Rôle |
 |---|---|---|
-| `SHEEPTRACK_IMAGE` | oui | `ghcr.io/<owner>/sheeptrack@sha256:...` (digest publié par la CI) |
 | `POSTGRES_PASSWORD` | oui | mot de passe du superutilisateur `postgres` (migrations) |
 | `APP_DB_PASSWORD` | oui | mot de passe du rôle `sheeptrack_app` (application, RLS) |
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | oui | stockage objet |
@@ -43,6 +42,10 @@ openssl rand -hex 32   # ENCRYPTION_KEY (ne jamais la changer ensuite : elle chi
 | `SMTP_URL`, `SMTP_FROM` | non | e-mails d'invitation (vides = liens écrits dans les logs) |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | non | SSO |
 | `CONSENT_LOG_RETENTION_DAYS`, `LOG_LEVEL` | non | défauts 395 et `info` |
+| `OPERATOR_EMAILS` | non | opérateurs de l'instance (plans, organisations, support), e-mail vérifié requis |
+| `METRICS_TOKEN` | non | jeton Bearer pour `/metrics` ; vide = réseau interne seulement |
+| `REQUIRE_EMAIL_VERIFICATION`, `SIGNUP_RATE_PER_HOUR`, `ORG_DELETION_GRACE_DAYS`, `DEFAULT_PLAN` | non | mode `multi` : défauts `true`, 5, 14, aucun plan |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | non | facturation en libre-service (les deux ou aucune), webhook `POST /api/v1/billing/webhook` |
 
 3. Vérifier que le réseau `dokploy-network` existe (créé par Dokploy).
 4. Associer le domaine `tracking.sheephost.fr` : les labels Traefik du compose gèrent TLS (Let's Encrypt).

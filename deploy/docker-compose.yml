@@ -1,13 +1,19 @@
 # Stack de production pour Dokploy : app (NestJS + dashboard + player + SDK) et db (PostgreSQL 17).
+# Dans Dokploy, « Compose Path » = ./deploy/docker-compose.yml (pas le docker-compose.yml racine, qui est la stack locale).
 # Stockage objet : RustFS de Sheephost (bucket dédié, hors de ce compose).
-# Aucun secret dans ce fichier : toutes les valeurs viennent de l'environnement Dokploy.
+# Aucun secret dans ce fichier : toutes les valeurs viennent de l'environnement Dokploy (modèle : deploy/.env.example).
 # Les variables marquées :? font échouer le déploiement si elles sont absentes.
+# Aucun port publié sur l'hôte : seul Traefik joint l'app, via dokploy-network.
 name: sheeptrack
 
 services:
   app:
-    # Image épinglée par digest, produite par la CI (job docker) : ghcr.io/<owner>/sheeptrack@sha256:...
-    image: ${SHEEPTRACK_IMAGE:?renseigner SHEEPTRACK_IMAGE avec la référence ghcr.io/...@sha256:...}
+    # Image construite par Dokploy depuis le dépôt à chaque déploiement.
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: sheeptrack:prod
+    expose: ["3000"]
     restart: unless-stopped
     depends_on:
       db:
@@ -25,7 +31,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
       PUBLIC_URL: https://tracking.sheephost.fr
-      # Proxys de confiance pour X-Forwarded-For : sous-réseau du réseau Traefik (à resserrer si connu).
+      # Proxy de confiance pour X-Forwarded-For : IP du seul conteneur Traefik sur dokploy-network.
       TRUST_PROXY: ${TRUST_PROXY:?IP of the Traefik container only, see docs/install.md}
       PLAYER_ORIGIN: ${PLAYER_ORIGIN:-}
       TENANCY_MODE: ${TENANCY_MODE:-single}
@@ -37,6 +43,14 @@ services:
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       CONSENT_LOG_RETENTION_DAYS: ${CONSENT_LOG_RETENTION_DAYS:-395}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      OPERATOR_EMAILS: ${OPERATOR_EMAILS:-}
+      REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-true}
+      SIGNUP_RATE_PER_HOUR: ${SIGNUP_RATE_PER_HOUR:-5}
+      ORG_DELETION_GRACE_DAYS: ${ORG_DELETION_GRACE_DAYS:-14}
+      DEFAULT_PLAN: ${DEFAULT_PLAN:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
     networks: [internal, dokploy-network]
