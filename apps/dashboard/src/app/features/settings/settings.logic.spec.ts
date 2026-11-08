@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Project } from '../../core/models';
-import { agentPrompt, siteOrigin, diffPatch, fromPercent, hasEvents, mcpSnippet, parseNumber, parseOrigins, snippetFor, toPercent } from './settings.logic';
+import { agentPrompt, agentPrompts, siteOrigin, diffPatch, fromPercent, hasEvents, mcpSnippet, parseNumber, parseOrigins, snippetFor, toPercent } from './settings.logic';
 
 describe('parseOrigins', () => {
   it('accepts hosts, wildcards and ports, drops trailing slashes and duplicates', () => {
@@ -48,6 +48,11 @@ describe('agentPrompt', () => {
     expect(p).toContain('Public key: pk_1');
     expect(p).toContain('https://t.example/llms.txt');
     expect(p).toContain('https://t.example/i/v1/doctor?key=pk_1&origin=');
+  });
+  it('gives every follow-up prompt the guide URL and a diff review, install first', () => {
+    const ps = agentPrompts('pk_1', 'https://t.example');
+    expect(ps.map((p) => p.id)).toEqual(['install', 'events', 'identify', 'flags', 'privacy']);
+    for (const p of ps) { expect(p.text).toContain('https://t.example/llms.txt'); expect(p.text).toContain('diff before committing'); }
   });
 });
 

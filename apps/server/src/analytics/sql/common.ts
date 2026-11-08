@@ -9,8 +9,10 @@ export class QueryError extends Error {}
 /** Tenant of a query. tz is the project timezone: day/week buckets are computed in it. */
 export interface Scope { orgId: string; projectId: string; tz: string }
 
-export type Unit = 'hour' | 'day' | 'week';
-export type PropOp = 'eq' | 'neq' | 'contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'set' | 'not_set';
+export const UNITS = ['hour', 'day', 'week'] as const;
+export type Unit = (typeof UNITS)[number];
+export const PROP_OPS = ['eq', 'neq', 'contains', 'gt', 'gte', 'lt', 'lte', 'in', 'set', 'not_set'] as const;
+export type PropOp = (typeof PROP_OPS)[number];
 export interface PropFilter { key: string; op: PropOp; value?: unknown }
 
 /** Global filters shared by every query (period, environment, app version, property filters, cohorts). */
@@ -48,7 +50,6 @@ export const FROM_FACTS = sql`pageview_facts e LEFT JOIN identity_links il ON il
 /** The facts table cannot answer arbitrary property filters; everything else (period, environment, app version, cohorts) it can. */
 export const factsApply = (f: Filters): boolean => !f.properties?.length;
 
-const UNITS: readonly Unit[] = ['hour', 'day', 'week'];
 export const unitSql = (u: Unit): Sql => raw(UNITS.includes(u) ? `'${u}'` : `'day'`);
 
 /** Local (project timezone) bucket start of an event timestamp, as `timestamp without time zone`. */

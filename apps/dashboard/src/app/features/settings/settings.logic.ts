@@ -82,6 +82,62 @@ export function agentPrompt(key: string, host: string): string {
   ].join('\n');
 }
 
+export type AgentTask = 'install' | 'events' | 'identify' | 'flags' | 'privacy';
+
+/** Follow-up prompts for the work after install, each grounded in a section of /llms.txt so the agent invents no API. */
+export function agentPrompts(key: string, host: string): { id: AgentTask; text: string }[] {
+  const installed = `SheepTrack is already installed in this project (init is called once); if it is not, stop and tell me.`;
+  const end = `Show me the diff before committing.`;
+  const p = (id: AgentTask, lines: string[]) => ({ id, text: lines.join('\n') });
+  return [
+    { id: 'install', text: agentPrompt(key, host) },
+    p('events', [
+      `Instrument SheepTrack business events in this project. ${installed}`,
+      ``,
+      `1. Read ${host}/llms.txt (sections 4 and 6) and use only the API listed there.`,
+      `2. Find the key user actions in the code (sign-up, login, checkout, plan change, invitation, main feature use).`,
+      `3. Propose at most 20 events named object_action in snake_case, past tense (signup_completed, plan_upgraded), each with its file, its trigger and its properties. Wait for my go before writing code.`,
+      `4. Send each event once, after the action succeeded (not on a click whose action can still fail). Use data-pt-event="name" for plain clicks, track() otherwise.`,
+      `5. Properties: small non-personal values only (plan: 'pro', items: 3). Never e-mails, names, phone numbers, addresses, free text typed by users, tokens or third-party ids.`,
+      `6. Do not track page views, clicks, errors or any reserved $ event: they are automatic.`,
+      end,
+    ]),
+    p('identify', [
+      `Link SheepTrack analytics to logged-in users in this project. ${installed}`,
+      ``,
+      `1. Read ${host}/llms.txt (section 4) and use only identify() and reset().`,
+      `2. Call identify(userId, traits) after a successful login, after sign-up, and when a logged-in session is restored on page load.`,
+      `3. userId: the app's internal, stable user id. Never the e-mail or anything personal.`,
+      `4. Traits: non-personal attributes useful for analysis only (plan, role, organisation size, sign-up month).`,
+      `5. Call reset() on logout.`,
+      `6. identify() only applies once the visitor gave the "personalization" consent: do not bypass or pre-accept the consent banner.`,
+      end,
+    ]),
+    p('flags', [
+      `Put a feature of this project behind a SheepTrack feature flag. ${installed}`,
+      ``,
+      `- Flag key: <flag-key> (I create it in ${host}/flags)`,
+      `- Feature: <describe the feature, or ask me>`,
+      ``,
+      `1. Read ${host}/llms.txt (section 4) and use only flags.isEnabled, flags.getVariant, flags.getPayload and flags.onChange.`,
+      `2. Read the flag where the feature renders, and re-render on flags.onChange (unsubscribe on teardown) so a change applies without a reload.`,
+      `3. Keep the current behaviour while the flag is off or not loaded yet, with no flash of the new feature.`,
+      `4. Put the flag key in one constant, so removing the flag later is a one-place change.`,
+      end,
+    ]),
+    p('privacy', [
+      `Audit this project for personal data reaching SheepTrack. ${installed}`,
+      ``,
+      `1. Read ${host}/llms.txt (section 4): data-pt-mask, data-pt-block, replay.pause() and replay.resume().`,
+      `2. Form inputs are masked by default. Find the displayed text that is personal: names, e-mails, addresses, phone numbers, payment and billing details, messages, documents, avatars.`,
+      `3. Add data-pt-mask to that text, data-pt-block to whole sensitive areas, and replay.pause() / replay.resume() around fully sensitive screens.`,
+      `4. List every track() and identify() call that sends personal data, with the fix.`,
+      `5. Report file by file what you masked, blocked or paused.`,
+      end,
+    ]),
+  ];
+}
+
 export type McpClient = 'claude-code' | 'json' | 'desktop';
 export const MCP_CLIENTS: McpClient[] = ['claude-code', 'json', 'desktop'];
 

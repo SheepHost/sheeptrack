@@ -1,12 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../core/prisma.service.js';
-import { S3Service } from '../core/s3.service.js';
+import { ORG_ROOT, S3Service, objectKey, orgPrefix, projectsPrefix } from '../core/s3.service.js';
 import { runLocked } from '../core/lock.js';
 
 const UUID = '[0-9a-f-]{36}';
-const ORG_PREFIX_RE = new RegExp(`^o/(${UUID})/$`);
-const PROJECT_PREFIX_RE = new RegExp(`^o/(${UUID})/p/(${UUID})/$`);
+const ORG_PREFIX_RE = new RegExp(`^${orgPrefix(`(${UUID})`)}$`);
+const PROJECT_PREFIX_RE = new RegExp(`^${objectKey(`(${UUID})`, `(${UUID})`)}$`);
 const MIN_AGE_MS = 24 * 3_600_000; // a blob is written before its row, and a row is committed before the blob is listed
 export const RECONCILE_BATCH = 1000; // keys / rows held in memory at a time (S3 list page and DeleteObjects limit)
 
@@ -62,13 +62,13 @@ export class ReconcileService {
     const flush = async () => {
       const rows = await this.prisma.project.findMany({ where: { id: { in: batch.map((b) => b.project) } }, select: { id: true, organizationId: true } });
       const known = new Set(rows.map((r) => `${r.organizationId}|${r.id}`));
-      for (const b of batch) if (!known.has(`${b.org}|${b.project}`)) deleted += await this.s3.deletePrefix(`o/${b.org}/p/${b.project}/`);
+      for (const b of batch) if (!known.has(`${b.org}|${b.project}`)) deleted += await this.s3.deletePrefix(objectKey(b.org, b.project));
       batch = [];
     };
-    for await (const orgPrefix of this.s3.listPrefixes('o/')) {
+    for await (const orgPrefix of this.s3.listPrefixes(ORG_ROOT)) {
       const org = ORG_PREFIX_RE.exec(orgPrefix)?.[1];
       if (!org) continue;
-      for await (const projectPrefix of this.s3.listPrefixes(`o/${org}/p/`)) {
+      for await (const projectPrefix of this.s3.listPrefixes(projectsPrefix(org))) {
         const m = PROJECT_PREFIX_RE.exec(projectPrefix);
         if (!m) continue;
         batch.push({ org: m[1], project: m[2] });
@@ -95,7 +95,7 @@ export class ReconcileService {
   /** Merge of the project's replay blobs (`s/` prefix; sourcemaps & co are not replay) with its rows: a key on one side only is an orphan. */
   private async reconcileProject(p: { id: string; organizationId: string }, now: Date) {
     const before = now.getTime() - MIN_AGE_MS;
-    const bi = this.s3.list(`o/${p.organizationId}/p/${p.id}/s/`);
+    const bi = this.s3.list(objectKey(p.organizationId, p.id, 's/'));
     const ri = this.chunkRows(p.organizationId, p.id);
     let orphanBlobs = 0;
     let orphanRows = 0;

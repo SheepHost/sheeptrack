@@ -2,13 +2,12 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
-export const PROP_OPS = ['eq', 'neq', 'contains', 'gt', 'gte', 'lt', 'lte', 'in', 'set', 'not_set'] as const;
-export const UNITS = ['hour', 'day', 'week'] as const;
-export const MATHS = ['total', 'unique', 'sum', 'avg', 'min', 'max', 'p50', 'p90', 'p99'] as const;
+import { PROP_OPS, UNITS, type PropOp, type Unit } from './sql/common.js';
+import { MATHS, type MathKind } from './sql/trends.js';
 
 export class PropFilterDto {
   @ApiProperty({ description: 'Event property name' }) @IsString() @Length(1, 200) key: string;
-  @ApiProperty({ enum: PROP_OPS }) @IsIn(PROP_OPS) op: (typeof PROP_OPS)[number];
+  @ApiProperty({ enum: PROP_OPS }) @IsIn(PROP_OPS) op: PropOp;
   @ApiPropertyOptional({ description: 'Operand (string, number, or array for "in")' }) @IsOptional() value?: unknown;
 }
 
@@ -37,13 +36,13 @@ export class BreakdownDto {
 export class SeriesDto {
   @ApiProperty({ description: 'Letter used by formulas: A, B, ...' }) @Matches(/^[A-Z]$/) id: string;
   @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(200) event: string;
-  @ApiPropertyOptional({ enum: MATHS, default: 'total' }) @IsOptional() @IsIn(MATHS) math?: (typeof MATHS)[number];
+  @ApiPropertyOptional({ enum: MATHS, default: 'total' }) @IsOptional() @IsIn(MATHS) math?: MathKind;
   @ApiPropertyOptional({ description: 'Numeric property for sum / avg / min / max / percentiles' }) @IsOptional() @IsString() @Length(1, 200) property?: string;
   @ApiPropertyOptional({ type: [PropFilterDto] }) @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => PropFilterDto) properties?: PropFilterDto[];
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) label?: string;
 }
 export class TrendsQueryDto extends WithFilters {
-  @ApiProperty({ enum: UNITS }) @IsIn(UNITS) interval: (typeof UNITS)[number];
+  @ApiProperty({ enum: UNITS }) @IsIn(UNITS) interval: Unit;
   @ApiProperty({ type: [SeriesDto] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(5) @ValidateNested({ each: true }) @Type(() => SeriesDto) series: SeriesDto[];
   @ApiPropertyOptional({ type: BreakdownDto }) @IsOptional() @ValidateNested() @Type(() => BreakdownDto) breakdown?: BreakdownDto;
   @ApiPropertyOptional({ description: 'Also return the previous period of the same length' }) @IsOptional() @IsBoolean() compare?: boolean;
@@ -104,13 +103,17 @@ export class AttributionQueryDto extends WithFilters {
   @ApiPropertyOptional({ default: 30 }) @IsOptional() @IsInt() @Min(1) @Max(365) lookbackDays?: number;
 }
 export class WebQueryDto extends WithFilters {
-  @ApiPropertyOptional({ enum: UNITS, default: 'day' }) @IsOptional() @IsIn(UNITS) interval?: (typeof UNITS)[number];
+  @ApiPropertyOptional({ enum: UNITS, default: 'day' }) @IsOptional() @IsIn(UNITS) interval?: Unit;
+}
+
+/** Optional period of a query-string endpoint; each endpoint picks its own default window. */
+export class DateRangeQueryDto {
+  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString() dateFrom?: string;
+  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString() dateTo?: string;
 }
 
 // ---------- events list (query string) ----------
-export class EventsListQueryDto {
-  @ApiPropertyOptional() @IsOptional() @IsDateString() dateFrom?: string;
-  @ApiPropertyOptional() @IsOptional() @IsDateString() dateTo?: string;
+export class EventsListQueryDto extends DateRangeQueryDto {
   @ApiPropertyOptional({ enum: ['prod', 'dev'] }) @IsOptional() @IsIn(['prod', 'dev']) environment?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) appVersion?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) name?: string;
@@ -121,9 +124,8 @@ export class EventsListQueryDto {
   @ApiPropertyOptional({ description: 'nextCursor of the previous page' }) @IsOptional() @IsString() @MaxLength(300) cursor?: string;
   @ApiPropertyOptional({ default: 50 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
 }
-export class EventMetaQueryDto {
-  @ApiPropertyOptional({ description: 'Default: last 7 days' }) @IsOptional() @IsDateString() dateFrom?: string;
-  @ApiPropertyOptional() @IsOptional() @IsDateString() dateTo?: string;
+/** Default period: last 7 days. */
+export class EventMetaQueryDto extends DateRangeQueryDto {
   @ApiPropertyOptional({ description: 'Substring search (names)' }) @IsOptional() @IsString() @MaxLength(200) q?: string;
   @ApiPropertyOptional({ description: 'Restrict to one event name (keys / values)' }) @IsOptional() @IsString() @MaxLength(200) event?: string;
   @ApiPropertyOptional({ description: 'Property key (values)' }) @IsOptional() @IsString() @MaxLength(200) key?: string;

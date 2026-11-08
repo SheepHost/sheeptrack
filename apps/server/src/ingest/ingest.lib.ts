@@ -154,7 +154,8 @@ export interface ConsentLogLite {
 /**
  * FR-CMP-08 / SEC-18. The client must claim the category; when the project uses SheepTrack consent (policy set),
  * the claim must match the latest consent_logs row of that consent id, be within validity and on the current version.
- * shortcut: projects without a published consent config trust the client claim (consent handled outside SheepTrack).
+ * shortcut: projects without a published consent config trust the client claim (consent handled outside SheepTrack);
+ * revisit when such a project must prove consent server-side (e.g. accept a signed token or webhook from its third-party CMP).
  */
 export function consentAllows(category: ConsentCategory, state: ConsentState | undefined, policy: ConsentPolicy | null, log: ConsentLogLite | null, now = Date.now()): boolean {
   if (state?.categories?.[category] !== true) return false;

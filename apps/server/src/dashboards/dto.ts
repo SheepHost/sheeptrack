@@ -1,13 +1,15 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsDateString, IsIn, IsObject, IsOptional, IsString, Length, MaxLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsDateString, IsIn, IsObject, IsOptional, IsString, Length, ValidateNested } from 'class-validator';
+import { QUERY_TYPES, type QueryType } from '../analytics/analytics.service.js';
+import { DateRangeQueryDto } from '../analytics/dto.js';
 
-export const WIDGET_TYPES = ['trends', 'funnel', 'retention', 'paths', 'lifecycle', 'stickiness', 'correlation', 'attribution', 'web'] as const;
+const WIDGET_TYPES = Object.keys(QUERY_TYPES) as QueryType[];
 
 export class WidgetDto {
   @ApiPropertyOptional({ description: 'Generated when absent' }) @IsOptional() @IsString() @Length(1, 64) id?: string;
   @ApiProperty() @IsString() @Length(1, 200) title: string;
-  @ApiProperty({ enum: WIDGET_TYPES, description: 'Saved query: analysis type + its parameters' }) @IsIn(WIDGET_TYPES) type: (typeof WIDGET_TYPES)[number];
+  @ApiProperty({ enum: WIDGET_TYPES, description: 'Saved query: analysis type + its parameters' }) @IsIn(WIDGET_TYPES) type: QueryType;
   @ApiProperty({ type: 'object', additionalProperties: true, description: 'Body of POST /analytics/<type>' }) @IsObject() params: Record<string, unknown>;
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'Grid position { x, y, w, h }' }) @IsOptional() @IsObject() layout?: Record<string, unknown>;
 }
@@ -29,8 +31,4 @@ export class UpdateAnnotationDto {
   @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString() ts?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @Length(1, 500) text?: string;
 }
-export class AnnotationsQueryDto {
-  @ApiPropertyOptional() @IsOptional() @IsDateString() dateFrom?: string;
-  @ApiPropertyOptional() @IsOptional() @IsDateString() dateTo?: string;
-}
-export type { MaxLength };
+export class AnnotationsQueryDto extends DateRangeQueryDto {}

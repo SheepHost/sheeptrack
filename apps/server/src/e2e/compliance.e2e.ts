@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { Client, signup, start, type Harness } from './harness.js';
-import type { PurgeService } from '../retention/purge.service.js';
 import type { RetentionService } from '../retention/retention.service.js';
 import type { ReconcileService } from '../gdpr/reconcile.service.js';
 import type { MeteringService } from '../retention/metering.service.js';

@@ -2,11 +2,12 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Length, Matches, Max, Min } from 'class-validator';
 
-export const ISSUE_STATUSES = ['open', 'resolved', 'ignored', 'regressed'] as const;
+const ISSUE_STATUSES = ['open', 'resolved', 'ignored', 'regressed'] as const;
+const STATUS = ISSUE_STATUSES.join('|');
 
 export class IssuesQuery {
-  @ApiPropertyOptional({ description: 'Comma-separated: open, resolved, ignored, regressed (reopened by a newer version)' })
-  @IsOptional() @Matches(/^(open|resolved|ignored|regressed)(,(open|resolved|ignored|regressed))*$/) status?: string;
+  @ApiPropertyOptional({ description: `Comma-separated: ${ISSUE_STATUSES.join(', ')} (regressed: reopened by a newer version)` })
+  @IsOptional() @Matches(new RegExp(`^(${STATUS})(,(${STATUS}))*$`)) status?: string;
   @ApiPropertyOptional({ description: 'Only issues seen on this app version / release' }) @IsOptional() @IsString() @Length(1, 100) version?: string;
   @ApiPropertyOptional({ description: 'Last seen after' }) @IsOptional() @IsISO8601() from?: string;
   @ApiPropertyOptional({ description: 'Last seen before' }) @IsOptional() @IsISO8601() to?: string;

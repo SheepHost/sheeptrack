@@ -6,7 +6,7 @@ import { RouterLink } from '@angular/router';
 import { ProjectsApi } from '../../core/api';
 import { Badge, Button, Input, SegmentedControl, Skeleton, Toasts } from '../../ui';
 import { SettingsApi } from './settings.api';
-import { FRAMEWORKS, Framework, agentPrompt, hasEvents, siteOrigin, snippetFor } from './settings.logic';
+import { FRAMEWORKS, Framework, agentPrompts, hasEvents, siteOrigin, snippetFor } from './settings.logic';
 import { HelpLink } from '../help/help-link';
 import { SettingsNoProject } from './no-project';
 
@@ -50,12 +50,22 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
           </st-skeleton>
           <div class="row"><button st-button variant="primary" type="button" [disabled]="!host()" (click)="copy(code())">{{ t('install.copy') }}</button></div>
           <div class="agent stack">
-            <h3>{{ t('install.agent.title') }}</h3>
-            <p class="muted small">{{ t('install.agent.hint') }}</p>
-            <div class="row">
-              <button st-button type="button" [disabled]="!host()" (click)="copy(prompt())">{{ t('install.agent.copy') }}</button>
+            <div class="row tight">
+              <h3>{{ t('install.agent.title') }}</h3>
               @if (host()) { <a class="small" [href]="host() + '/llms.txt'" target="_blank" rel="noopener">llms.txt</a> }
             </div>
+            <p class="muted small">{{ t('install.agent.hint') }}</p>
+            <ul class="prompts" role="list">
+              @for (pr of prompts(); track pr.id) {
+                <li class="stack">
+                  <div class="row between">
+                    <div><strong>{{ t('install.agent.' + pr.id) }}</strong><p class="muted small">{{ t('install.agent.' + pr.id + 'Hint') }}</p></div>
+                    <button st-button type="button" [disabled]="!host()" (click)="copy(pr.text)">{{ t('install.agent.copy') }}</button>
+                  </div>
+                  <details><summary class="small">{{ t('install.agent.show') }}</summary><pre class="code" tabindex="0"><code>{{ pr.text }}</code></pre></details>
+                </li>
+              }
+            </ul>
           </div>
         </section>
 
@@ -100,6 +110,10 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
     .warn { color: var(--warning); font-weight: 560; }
     .add { align-items: end; } .add .grow { flex: 1 1 16rem; }
     .agent { border-top: 1px solid var(--border); padding-top: var(--sp-4); }
+    .prompts { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
+    .prompts > li { padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); min-width: 0; }
+    .prompts .between { justify-content: space-between; align-items: start; flex-wrap: wrap; } .prompts p { margin: 0; }
+    .prompts summary { cursor: pointer; display: flex; align-items: center; min-height: var(--hit); }
     .next { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
     .next a { display: grid; gap: var(--sp-1); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); text-decoration: none; color: var(--text); }
     .next a:hover { background: var(--surface-2); }
@@ -132,7 +146,7 @@ export class SettingsInstallPage {
     { key: 'overview', link: '/overview' }, { key: 'events', link: '/help/evenements-personnalises' }, { key: 'funnels', link: '/funnels' },
     { key: 'team', link: '/organization' }, { key: 'consent', link: '/consent' },
   ];
-  protected readonly prompt = computed(() => agentPrompt(this.project()?.publicKey ?? '', this.host()));
+  protected readonly prompts = computed(() => agentPrompts(this.project()?.publicKey ?? '', this.host()));
 
   constructor() {
     let timer: ReturnType<typeof setTimeout> | undefined;

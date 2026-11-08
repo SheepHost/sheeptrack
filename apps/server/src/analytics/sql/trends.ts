@@ -1,6 +1,7 @@
 import { BUCKET_FMT, FROM_EVENTS, MASK_BITS, UID, bucketIndexSql, bucketSql, numericProp, preferHash, previousPeriod, propFilterSql, raw, join, sql, unitSql, whereSql, QueryError, type Filters, type Fork, type PropFilter, type Run, type Scope, type Unit } from './common.js';
 
-export type MathKind = 'total' | 'unique' | 'sum' | 'avg' | 'min' | 'max' | 'p50' | 'p90' | 'p99';
+export const MATHS = ['total', 'unique', 'sum', 'avg', 'min', 'max', 'p50', 'p90', 'p99'] as const;
+export type MathKind = (typeof MATHS)[number];
 export interface SeriesSpec { id: string; event: string; math?: MathKind; property?: string; properties?: PropFilter[]; label?: string }
 export interface TrendsSpec {
   filters: Filters;
