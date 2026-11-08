@@ -14,12 +14,11 @@ export interface Analysis<T> {
   reload(): void;
 }
 
-export function errorMessage(e: unknown): string {
-  if (e instanceof HttpErrorResponse) {
-    const m = (e.error as { message?: string | string[] } | null)?.message;
-    return Array.isArray(m) ? m.join(', ') : (m ?? e.statusText ?? String(e.status));
-  }
-  return String(e);
+/** The server's validation message(s), else `fallback`, else the HTTP status. */
+export function errorMessage(e: unknown, fallback?: string): string {
+  const m = e instanceof HttpErrorResponse ? (e.error as { message?: string | string[] } | null)?.message : undefined;
+  if (m?.length) return Array.isArray(m) ? m.join(', ') : m;
+  return fallback ?? (e instanceof HttpErrorResponse ? e.statusText || String(e.status) : String(e));
 }
 
 /**

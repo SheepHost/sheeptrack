@@ -6,6 +6,7 @@ import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, EmptyState, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
 import { ConsentPreview } from './consent-preview';
 import { CATEGORY_KEYS, TEXT_FIELDS, contrast, isHex6, normalized, validateContent, withCategory } from './consent.model';
+import { errorMessage } from '../analytics-shared/analysis';
 
 const BUTTONS = ['accept_all', 'reject_all', 'customize', 'save', 'manage'] as const;
 const FALLBACK = { primary: '#004d40', background: '#f9fafb', text: '#2a3a40' };
@@ -201,7 +202,7 @@ export class ConsentEditor {
       this.adopt(await firstValueFrom(this.api.get(this.projectId())));
       this.toasts.show(this.t('consent.draftSaved'), 'success');
       return true;
-    } catch (e) { this.serverError.set(this.message(e)); return false; } finally { this.saving.set(false); }
+    } catch (e) { this.serverError.set(errorMessage(e, this.t('consent.saveFailed'))); return false; } finally { this.saving.set(false); }
   }
 
   protected askPublish(): void {
@@ -215,12 +216,7 @@ export class ConsentEditor {
       await firstValueFrom(this.api.publish(this.projectId()));
       this.adopt(await firstValueFrom(this.api.get(this.projectId())));
       this.toasts.show(this.t('consent.published'), 'success');
-    } catch (e) { this.serverError.set(this.message(e)); } finally { this.saving.set(false); }
-  }
-
-  private message(e: unknown): string {
-    const m = e instanceof HttpErrorResponse ? e.error?.message : null;
-    return Array.isArray(m) ? m.join(', ') : m ?? this.t('consent.saveFailed');
+    } catch (e) { this.serverError.set(errorMessage(e, this.t('consent.saveFailed'))); } finally { this.saving.set(false); }
   }
 }
 

@@ -1,4 +1,3 @@
-import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
 import { Plus } from 'lucide-angular';
@@ -10,6 +9,7 @@ import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table, Toasts } from '../../ui';
 import { ExpForm, buildExperiment, emptyExpForm, isMultivariate } from './exp.model';
 import { HelpLink } from '../help/help-link';
+import { errorMessage } from '../analytics-shared/analysis';
 
 export const statusTone = (s: string) => (s === 'running' ? 'success' : s === 'stopped' ? 'neutral' : 'info') as 'success' | 'neutral' | 'info';
 
@@ -132,8 +132,7 @@ export class ExperimentsPage {
       this.toasts.show(this.t('exp.created'), 'success');
       await this.router.navigate(['/experiments', e.id], { queryParams: this.filters.params() });
     } catch (e) {
-      const m = e instanceof HttpErrorResponse ? e.error?.message : null;
-      this.serverError.set(Array.isArray(m) ? m.join(', ') : m ?? this.t('exp.saveFailed'));
+      this.serverError.set(errorMessage(e, this.t('exp.saveFailed')));
     } finally { this.saving.set(false); }
   }
 }
