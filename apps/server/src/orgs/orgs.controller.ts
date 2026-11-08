@@ -219,6 +219,7 @@ export class OrgsController {
   /**
    * Per-day counters of the current UTC month up to today, recomputed from stored data (same sources as the nightly metering).
    * shortcut: flag_evaluations are only counted in org_usage per month, so the daily series is 0; `projects` = created that day.
+   * Revisit (store a per-day flag_evaluations counter) when the usage page charts flag evaluations per day or they are billed per day.
    */
   private async dailyUsage(orgId: string) {
     const from = new Date(`${usagePeriod()}-01T00:00:00Z`);
