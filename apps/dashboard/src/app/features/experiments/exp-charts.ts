@@ -1,11 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { ExperimentAnalysis } from '../../core/api-product';
 import { I18n } from '../../core/i18n';
+import { seriesColor } from '../analytics-shared/series-chart';
 import { forest, rateBars } from './exp.model';
 
 const W = 360, LABEL = 88, RIGHT = 56, ROW = 34;
 const BAR_X = LABEL, BAR_W = W - LABEL - RIGHT;
-const color = (i: number) => `var(--series-${(i % 6) + 1})`;
 
 /** Hand-rolled SVG charts: conversion rate, 95 % interval of the difference (forest plot), Bayesian P(best). */
 @Component({
@@ -71,7 +71,7 @@ export class ExpCharts {
   protected readonly control = computed(() => this.a().control);
   protected readonly rates = computed(() => rateBars(this.a()));
   protected readonly fo = computed(() => (this.a().variants.some((v) => v.frequentist) ? forest(this.a()) : null));
-  protected readonly color = color;
+  protected readonly color = seriesColor;
   protected h(n: number): number { return n * ROW; }
   protected pct(x: number, digits = 2): string { return `${this.i18n.number(x * 100, digits)} %`; }
 }
