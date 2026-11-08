@@ -10,8 +10,6 @@ import type { RetentionResult, RetentionSpec } from './sql/retention.js';
 import type { TrendsResult, TrendsSpec } from './sql/trends.js';
 import type { WebResult, WebSpec } from './sql/web.js';
 
-export type { Scope, Filters };
-
 /**
  * Read side of the event table. Every analytics feature goes through this contract, so the Postgres
  * implementation (PgEventStore, raw parameterized SQL) can be swapped for ClickHouse without touching callers.

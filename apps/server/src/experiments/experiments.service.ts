@@ -137,4 +137,3 @@ function seedOf(id: string): number {
   for (const c of id) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
   return h >>> 0;
 }
-export { seedOf };
