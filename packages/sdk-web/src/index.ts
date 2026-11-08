@@ -246,7 +246,7 @@ function maybeReplay(triggered = false) {
       cfg: r, dropParams: drop(), sessionId: sid, distinctId: () => userId ?? anonId, consent: cs,
       nextSeq: () => { sid(); return sess!.n++; },
       post: async (s, n, json) => { await proof; const st = await post(path(s, n), json, 6); if (st === 403) { rp?.stop(); rp = null; rpPaused = true; } return st; },
-      beacon: (s, n, json) => navigator.sendBeacon?.(host + path(s, n), new Blob([json], { type: 'text/plain' })),
+      beacon: (s, n, json) => !!navigator.sendBeacon?.(host + path(s, n), new Blob([json], { type: 'text/plain' })),
     });
   }).catch(() => {}).finally(() => { rpLoading = false; });
 }

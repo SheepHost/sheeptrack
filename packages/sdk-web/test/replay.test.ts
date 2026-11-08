@@ -19,11 +19,11 @@ it('SEC-02: no sensitive value appears in recorded chunks', async () => {
       <select><option selected>SSN-123-45-6789</option></select>
     </form>
     <p data-pt-mask>SSN-123-45-6789</p><div data-pt-block>jane.doe@example.com</div>
-    <a href="/next?email=jane.doe@example.com&ok=1">go</a>`;
+    <a href="/next?email=jane.doe@example.com&ok=1">go</a><div contenteditable><p>private note</p></div>`;
   const chunks: string[] = [];
   const h = start({
     cfg: baseCfg().replay, dropParams: ['token', 'email'], sessionId: () => 's1', distinctId: () => 'anon_1', consent: () => ({ categories: { replay: true } }),
-    nextSeq: (() => { let n = 0; return () => n++; })(), post: async (_s, _n, json) => { chunks.push(json); return 202; }, beacon: (_s, _n, j) => { chunks.push(j); },
+    nextSeq: (() => { let n = 0; return () => n++; })(), post: async (_s, _n, json) => { chunks.push(json); return 202; }, beacon: (_s, _n, j) => { chunks.push(j); return true; },
   });
   // typing after the snapshot goes through the incremental input event
   const pw = document.querySelector<HTMLInputElement>('input[type=password]')!;
@@ -41,7 +41,7 @@ it('SEC-02: no sensitive value appears in recorded chunks', async () => {
 
 const ctxFor = (chunks: string[], beacons: string[] = []) => ({
   cfg: baseCfg().replay, dropParams: ['token'], sessionId: () => 's1', distinctId: () => 'anon_1', consent: () => ({ categories: { replay: true } }),
-  nextSeq: (() => { let n = 0; return () => n++; })(), post: async (_s: string, _n: number, json: string) => { chunks.push(json); return 202; }, beacon: (_s: string, _n: number, j: string) => { beacons.push(j); },
+  nextSeq: (() => { let n = 0; return () => n++; })(), post: async (_s: string, _n: number, json: string) => { chunks.push(json); return 202; }, beacon: (_s: string, _n: number, j: string) => { beacons.push(j); return true; },
 });
 
 it('cleans the page href of Meta events', async () => {
@@ -69,4 +69,28 @@ it('stop() (consent withdrawn) sends nothing, pause() flushes', async () => {
   start(ctxFor(c2)).pause();
   await vi.advanceTimersByTimeAsync(10);
   expect(c2.length).toBe(1);
+});
+
+it('a refused beacon keeps the chunk; the chunk being POSTed is neither beaconed nor double-removed', async () => {
+  document.body.innerHTML = '<p>hi</p>';
+  const posted: number[] = [], beaconed: number[] = [];
+  let release!: () => void, accept = false;
+  const h = start({
+    ...ctxFor([]),
+    post: async (_s, n) => { posted.push(n); if (n === 0) await new Promise<void>((r) => { release = r; }); return 202; },
+    beacon: (_s, n) => { if (accept) beaconed.push(n); return accept; },
+  });
+  await vi.advanceTimersByTimeAsync(5000); // chunk 0 (full snapshot) in flight
+  document.body.insertAdjacentHTML('beforeend', '<p>a</p>');
+  await vi.advanceTimersByTimeAsync(10);
+  h.beacon(); // chunk 1 cut, beacon refused (too big): kept
+  expect(beaconed).toEqual([]);
+  accept = true;
+  document.body.insertAdjacentHTML('beforeend', '<p>b</p>');
+  await vi.advanceTimersByTimeAsync(10);
+  h.beacon(); // 1 and 2 accepted, 0 (in flight) left alone
+  expect(beaconed).toEqual([1, 2]);
+  release();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(posted).toEqual([0]); // nothing left to POST: 1 and 2 went by beacon, 0 by POST
 });
