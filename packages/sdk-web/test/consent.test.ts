@@ -203,3 +203,63 @@ describe('consent', () => {
     expect(bannerButtons().length).toBe(fresh === 1 ? 0 : 3); // version changed: back to the banner
   });
 });
+
+const manageBtn = () => document.querySelector('[data-pt-consent-manage]')?.shadowRoot?.querySelector('button') ?? null;
+
+describe('withdraw at any time', () => {
+  it('after a choice, a floating "Manage" button reopens the banner with the current choices', async () => {
+    mockFetch(baseCfg({ consent: consentCfg() }));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    expect(manageBtn()).toBeNull(); // no choice yet: the banner itself is shown
+    bannerButtons()[2].click(); // accept all
+    await tick(1500);
+    const m = manageBtn()!;
+    expect(m.getAttribute('aria-label')).toBe('Manage');
+    m.click();
+    await tick(10);
+    expect(manageBtn()).toBeNull(); // hidden while the banner is open
+    const boxes = [...document.querySelector('[data-pt-consent]')!.shadowRoot!.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
+    expect(boxes.find((b) => b.id === 'pt-analytics')!.checked).toBe(true);
+  });
+
+  it('a site link with data-pt-consent-open replaces the floating button and reopens the banner', async () => {
+    mockFetch(baseCfg({ consent: consentCfg() }));
+    localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: false } }));
+    document.body.innerHTML = '<footer><a href="#" data-pt-consent-open>Gérer mes cookies</a></footer>';
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(1500);
+    expect(manageBtn()).toBeNull();
+    expect(bannerButtons()).toHaveLength(0);
+    document.querySelector<HTMLAnchorElement>('[data-pt-consent-open]')!.click();
+    await tick(10);
+    expect(bannerButtons()).toHaveLength(3);
+  });
+
+  it('takes its look from the page: font, colours and the first button', async () => {
+    mockFetch(baseCfg({ consent: consentCfg() }));
+    document.body.style.cssText = 'font-family: Georgia, serif; color: rgb(10, 20, 30); background-color: rgb(250, 240, 230)';
+    document.body.innerHTML = '<button style="background-color: rgb(200, 0, 80); color: rgb(255, 255, 255); border-radius: 20px">Buy</button>';
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    const w = document.querySelector('[data-pt-consent]')!.shadowRoot!.querySelector<HTMLElement>('.w')!;
+    expect(w.style.getPropertyValue('--f')).toContain('Georgia');
+    expect(w.style.getPropertyValue('--abg')).toBe('rgb(250, 240, 230)');
+    expect(w.style.getPropertyValue('--ap')).toBe('rgb(200, 0, 80)');
+    expect(w.style.getPropertyValue('--ar')).toBe('20px');
+    document.body.style.cssText = '';
+  });
+});
+
+describe('rgb', () => {
+  it('reads hex and computed colours, ignores transparent ones', async () => {
+    const { rgb } = await import('../src/consent.js');
+    expect(rgb('#ff8000')).toEqual([255, 128, 0]);
+    expect(rgb('rgb(1, 2, 3)')).toEqual([1, 2, 3]);
+    expect(rgb('rgba(0, 0, 0, 0)')).toBeNull();
+    expect(rgb('transparent')).toBeNull();
+  });
+});

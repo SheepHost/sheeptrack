@@ -45,7 +45,8 @@ let proof: Promise<unknown> = Promise.resolve(), proofOf: Stored | undefined;
 let timer = 0, saveT = 0, busy = false, adopted = false, wake: (() => void) | undefined;
 let lastHref: string | undefined, ref = '', utm: Record<string, string> = {};
 let confirmed = false; // true once the fresh remote config has been loaded (a cached one is only a hint)
-let rp: ReplayHandle | null = null, rpLoading = false, rpPaused = false, bannerOpen = false;
+let rp: ReplayHandle | null = null, rpLoading = false, rpPaused = false, bannerOpen = false, managing = false;
+let unManage: (() => void) | undefined;
 let fl: ReturnType<typeof createFlags> | undefined;
 const navHooks: (() => void)[] = [];
 let onReady: () => void;
@@ -228,16 +229,30 @@ async function showBanner(manage: boolean) {
   const k = cfg?.consent;
   if (!k || bannerOpen) return;
   bannerOpen = true;
+  unManage?.(); unManage = undefined;
   try {
     const m = await import('./consent.js');
-    m.show({ cfg: k, current: manage && ck ? ck.c : null, onChoice: (c) => apply(c, 'banner'), onClose: () => { bannerOpen = false; } });
+    m.show({ cfg: k, current: manage && ck ? ck.c : null, onChoice: (c) => apply(c, 'banner'), onClose: () => { bannerOpen = false; void manageButton(); } });
   } catch { bannerOpen = false; }
+}
+/** Floating "Manage my cookies" once a choice exists, unless the site has its own [data-pt-consent-open] link. */
+async function manageButton() {
+  const k = cfg?.consent;
+  if (!k?.enabled || !valid(ck) || bannerOpen || unManage || managing || typeof document === 'undefined') return;
+  managing = true;
+  try {
+    if (document.readyState === 'loading') await new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }));
+    await new Promise((r) => setTimeout(r, 1000)); // let a client-rendered app draw its own footer link first
+    if (bannerOpen || unManage || document.querySelector('[data-pt-consent-open]')) return;
+    unManage = (await import('./consent.js')).manage(k, () => void showBanner(true));
+  } catch { /* chunk blocked */ } finally { managing = false; }
 }
 function onConfig() {
   if (ck?.p && ck !== proofOf && valid(ck)) sendProof(ck); // never acknowledged (offline, tab closed): before any event
   settle();
   const k = cfg?.consent;
   if (k?.enabled && !valid(ck) && !gpc() && (k.regions === 'always' || likelyEU())) void showBanner(false);
+  else void manageButton();
 }
 
 // ---- replay (lazy) ----
@@ -319,6 +334,12 @@ export function init(publicKey: string, options: InitOptions) {
   const nav = (cb: () => void) => { navHooks.push(cb); };
   if (o.autocapture !== false) installScroll(capture, nav);
   addEventListener('online', () => wake?.());
+  // Any element with data-pt-consent-open (a footer "Manage my cookies" link) reopens the banner, no code needed.
+  document.addEventListener('click', (e) => {
+    if (!(e.target as Element | null)?.closest?.('[data-pt-consent-open]')) return;
+    e.preventDefault();
+    void consent.open();
+  });
   addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') { if (!rpPaused) rp?.resume(); return; }
     onHide();

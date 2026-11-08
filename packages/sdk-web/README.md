@@ -25,6 +25,8 @@ Mark clickable elements with `data-pt-event="name"`. Mask text with `data-pt-mas
 
 Without consent nothing is written to storage (no cookie, localStorage or sessionStorage); the anonymous id lives in memory.
 
+Consent banner: once a choice exists, a floating "Manage my cookies" button lets visitors withdraw at any time. Put `data-pt-consent-open` on your own footer link to replace it (`<a href="#" data-pt-consent-open>Manage my cookies</a>`). The banner takes the page font and colours; set `--pt-primary`, `--pt-primary-text`, `--pt-bg`, `--pt-text`, `--pt-border`, `--pt-font`, `--pt-radius` on `:root` to match the brand exactly (dashboard colours win).
+
 ## Astro
 
 ```astro
