@@ -6,8 +6,12 @@ import {
 } from '@aws-sdk/client-s3';
 import { config } from '../config.js';
 
-/** Object key partitioned by organization then project (FR-ORG-04). */
-export const objectKey = (orgId: string, projectId: string, path: string) => `o/${orgId}/p/${projectId}/${path}`;
+/** Bucket layout (FR-ORG-04), spelled only here: `o/{org}/p/{project}/{path}`, organization exports under `exports/{org}/`. */
+export const ORG_ROOT = 'o/';
+export const orgPrefix = (orgId: string) => `${ORG_ROOT}${orgId}/`;
+export const projectsPrefix = (orgId: string) => `${orgPrefix(orgId)}p/`;
+export const objectKey = (orgId: string, projectId: string, path = '') => `${projectsPrefix(orgId)}${projectId}/${path}`;
+export const exportKey = (orgId: string, file = '') => `exports/${orgId}/${file}`;
 
 const PART_SIZE = 8 * 1024 * 1024;
 

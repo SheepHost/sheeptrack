@@ -10,13 +10,12 @@ import { renewing } from '../billing/billing.service.js';
 import { AuditService } from '../core/audit.service.js';
 import { randomToken } from '../core/crypto.js';
 import { PrismaService } from '../core/prisma.service.js';
-import { S3Service } from '../core/s3.service.js';
+import { S3Service, exportKey, orgPrefix } from '../core/s3.service.js';
 import { archiveChunks, txExportSource, type ExportStats } from '../gdpr/org-export.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { GrantSupportDto, RequestDeletionDto } from './lifecycle.dto.js';
 
 const EXPORT_ID_RE = /^[A-Za-z0-9_-]{8,60}$/;
-const exportKey = (orgId: string, id: string) => `exports/${orgId}/${id}.json.gz`;
 
 /** FR-ORG-12 (export, deletion with grace period) and FR-ORG-13 (support access grants). Owner only; refused in a support session. */
 @ApiTags('organizations')
@@ -54,8 +53,8 @@ export class OrgLifecycleController {
     const id = `${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}-${randomToken(6)}`;
     const stats: ExportStats = { tables: {}, blobs: 0, eventsTruncated: false };
     const bytes = await this.prisma.withOrg(orgId, (tx) => {
-      const source = txExportSource(tx, orgId, () => this.s3.list(`o/${orgId}/`));
-      return pipeline(Readable.from(archiveChunks(head, source, stats)), createGzip(), (gz) => this.s3.putStream(exportKey(orgId, id), gz, 'application/gzip'));
+      const source = txExportSource(tx, orgId, () => this.s3.list(orgPrefix(orgId)));
+      return pipeline(Readable.from(archiveChunks(head, source, stats)), createGzip(), (gz) => this.s3.putStream(exportKey(orgId, `${id}.json.gz`), gz, 'application/gzip'));
     }, { timeout: 600_000 });
     await this.audit.log(orgId, t.principal, 'organization.export', id, { bytes, blobs: stats.blobs });
     return { id, bytes, blobs: stats.blobs, eventsTruncated: stats.eventsTruncated, tables: stats.tables };
@@ -66,7 +65,7 @@ export class OrgLifecycleController {
   async download(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('exportId') id: string, @Res() res: Response) {
     this.owner(t);
     if (!EXPORT_ID_RE.test(id)) throw new NotFoundException();
-    const obj = await this.s3.getStream(exportKey(orgId, id)).catch(() => null);
+    const obj = await this.s3.getStream(exportKey(orgId, `${id}.json.gz`)).catch(() => null);
     if (!obj) throw new NotFoundException();
     await this.audit.log(orgId, t.principal, 'organization.export.download', id);
     res.setHeader('Content-Type', 'application/gzip').setHeader('Content-Disposition', `attachment; filename="sheeptrack-${id}.json.gz"`);
