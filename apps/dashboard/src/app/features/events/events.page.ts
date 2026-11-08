@@ -10,6 +10,7 @@ import { Autocomplete, debounce } from '../observe/autocomplete';
 import { LoadError } from '../observe/load-error';
 import { OPS, parseEventFilters, propEntries, serializeEventFilters, toEventsQuery } from './events.logic';
 import { ProjectGate } from '../observe/project-gate';
+import { WIDE_FILTERS, everReceived } from '../observe/ever-received';
 import { HelpLink } from '../help/help-link';
 
 /** Event explorer (FR-ANA-01): filter by name / properties / user / session, cursor pagination, names and properties autocompleted. */
@@ -54,8 +55,10 @@ import { HelpLink } from '../help/help-link';
 
       @if (error()) { <st-load-error (retry)="load(true)" /> }
       <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.events')" [csvName]="'events'"
-        [emptyTitle]="hasFilters() ? t('events.noMatch') : t('events.empty')" [emptyHelp]="'evenements-personnalises'" [emptyText]="hasFilters() ? '' : t('events.emptyText')" (rowClick)="selected.set($event.raw)">
-        @if (!hasFilters()) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="global.params()">{{ t('overview.install') }}</a> }
+        [emptyTitle]="hasFilters() ? t('events.noMatch') : received() ? t('observe.filtered') : t('events.empty')" [emptyHelp]="'evenements-personnalises'"
+        [emptyText]="hasFilters() ? '' : received() ? t('observe.filteredHint') : t('events.emptyText')" (rowClick)="selected.set($event.raw)">
+        @if (!hasFilters() && received()) { <button empty-action st-button variant="primary" type="button" (click)="global.set(wide)">{{ t('observe.widen') }}</button> }
+        @if (!hasFilters() && received() === false) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="global.params()">{{ t('overview.install') }}</a> }
         <ng-template #stCell let-row let-col="col">
           @switch (col.key) {
             @case ('time') { <span class="nw">{{ row.time }}</span> }
@@ -121,6 +124,8 @@ export class EventsPage {
   protected readonly loading = signal(true);
   protected readonly error = signal(false);
   protected readonly selected = signal<EventRow | null>(null);
+  protected readonly received = everReceived(() => !this.loading() && !this.error() && !this.rowsData().length && !this.hasFilters());
+  protected readonly wide = WIDE_FILTERS;
   private gen = 0;
 
   constructor() {

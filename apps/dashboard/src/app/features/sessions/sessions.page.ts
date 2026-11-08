@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, resource, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 import { ObserveApi, SessionRow, rangeBounds } from '../../core/api-observe';
 import { GlobalFilters } from '../../core/filters';
@@ -10,6 +10,7 @@ import { countryName, fmtDuration, shortUrl, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { SessionFilters, TEXT_KEYS, TRI_KEYS, TextKey, TriKey, activeCount, parseSessionFilters, serializeSessionFilters, toSessionQuery } from './sessions.logic';
 import { ProjectGate } from '../observe/project-gate';
+import { WIDE_FILTERS, everReceived } from '../observe/ever-received';
 import { HelpLink } from '../help/help-link';
 
 const TEXT_FIELDS: TextKey[] = ['url', 'event', 'distinctId', 'errorText', 'country', 'browser', 'device', 'os', 'platform', 'flag', 'clickedSelector', 'durMin', 'durMax'];
@@ -17,7 +18,7 @@ const TEXT_FIELDS: TextKey[] = ['url', 'event', 'distinctId', 'errorText', 'coun
 /** Session list (FR-RPW-07): filters and sort live in the URL, cursor pagination with Previous / Next. */
 @Component({
   selector: 'st-sessions-page',
-  imports: [HelpLink, ProjectGate, Badge, Button, Input, LoadError, Select, Table],
+  imports: [HelpLink, ProjectGate, Badge, Button, Input, LoadError, RouterLink, Select, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -51,7 +52,8 @@ const TEXT_FIELDS: TextKey[] = ['url', 'event', 'distinctId', 'errorText', 'coun
         <st-load-error (retry)="list.reload()" />
       } @else {
         <st-table [columns]="columns()" [rows]="rows()" [loading]="!list.hasValue()" [clickable]="true" [caption]="t('nav.sessions')"
-          [emptyTitle]="count() ? t('sessions.noMatch') : t('sessions.empty')" [emptyHelp]="'replays'" (rowClick)="open($event)">
+          [emptyTitle]="count() ? t('sessions.noMatch') : received() ? t('sessions.empty') : t('events.empty')" [emptyHelp]="'replays'"
+          [emptyText]="count() ? '' : received() ? t('sessions.emptyCause') : t('events.emptyText')" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
               @case ('user') { <code class="user" [title]="row.distinctId">{{ row.distinctId }}</code> }
@@ -62,7 +64,10 @@ const TEXT_FIELDS: TextKey[] = ['url', 'event', 'distinctId', 'errorText', 'coun
               @default { {{ row[col.key] }} }
             }
           </ng-template>
-          <button empty-action st-button variant="secondary" type="button" (click)="reset()" [hidden]="!count()">{{ t('sessions.reset') }}</button>
+          @if (count()) { <button empty-action st-button variant="secondary" type="button" (click)="reset()">{{ t('sessions.reset') }}</button> }
+          @if (!count() && received()) { <button empty-action st-button variant="primary" type="button" (click)="global.set(wide)">{{ t('observe.widen') }}</button> }
+          @if (!count() && received()) { <a empty-action st-button routerLink="/settings/consent" [queryParams]="global.params()">{{ t('nav.consent') }}</a> }
+          @if (!count() && received() === false) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="global.params()">{{ t('overview.install') }}</a> }
         </st-table>
         <nav class="row pager" [attr.aria-label]="t('sessions.pagination')">
           <button st-button size="sm" type="button" (click)="prev()" [disabled]="index() === 0">{{ t('sessions.prev') }}</button>
@@ -108,6 +113,8 @@ export class SessionsPage {
     },
     loader: ({ params }) => this.api.sessions(params.project, params.q),
   });
+  protected readonly received = everReceived(() => !this.count() && valueOf(this.list)?.items.length === 0);
+  protected readonly wide = WIDE_FILTERS;
 
   constructor() {
     // New filters / period / project: back to page one, and the form mirrors the URL.

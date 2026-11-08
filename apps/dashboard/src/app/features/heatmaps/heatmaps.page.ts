@@ -13,6 +13,7 @@ import { HeatSnapshot } from './heat-snapshot';
 import { blobs, reachedAt } from './heatmaps.logic';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
+import { everReceived } from '../observe/ever-received';
 
 /**
  * Heatmaps (FR-ADV): clicks on the page, scroll depth, rage / dead clicks.
@@ -67,8 +68,9 @@ import { ProjectGate } from '../observe/project-gate';
 
       <section class="card">
         <header class="card-head"><h2>{{ t('heatmaps.pages') }}</h2></header>
-        <st-analysis-state [loading]="pages.loading()" [error]="pages.error()" [hasData]="!!pages.data()" [empty]="pages.data()?.length === 0" [emptyTitle]="t('heatmaps.noPages')" [emptyHelp]="'heatmaps'" [emptyText]="t('heatmaps.noPagesText')" (retry)="pages.reload()">
-          <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="filters.params()">{{ t('overview.install') }}</a>
+        <st-analysis-state [loading]="pages.loading()" [error]="pages.error()" [hasData]="!!pages.data()" [empty]="pages.data()?.length === 0" [emptyTitle]="received() ? t('heatmaps.tomorrow') : t('heatmaps.noPages')" [emptyHelp]="'heatmaps'" [emptyText]="received() ? t('heatmaps.tomorrowText') : t('heatmaps.noPagesText')" (retry)="pages.reload()">
+          @if (received()) { <a empty-action st-button routerLink="/settings/consent" [queryParams]="filters.params()">{{ t('nav.consent') }}</a> }
+          @if (received() === false) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="filters.params()">{{ t('overview.install') }}</a> }
           <st-table [columns]="pageCols()" [rows]="pageRows()" [caption]="t('heatmaps.pages')" [clickable]="true" (rowClick)="pick($event.urlPattern)" csvName="heatmap-pages" />
         </st-analysis-state>
       </section>
@@ -106,6 +108,7 @@ export class HeatmapsPage {
   /** 404 = no replay holds a snapshot of this page: we fall back to the blank density grid. */
   protected readonly snap = analysis<{ p: string; u: string }, HeatmapSnapshot>(() => { const w = this.tab() === 'clicks' ? this.withPattern() : null; return w ? { p: w.p, u: w.u } : null; }, (q) => this.api.heatSnapshot(q.p, q.u));
 
+  protected readonly received = everReceived(() => this.pages.data()?.length === 0);
   protected readonly heatBlobs = computed(() => { const c = this.clicks.data(); return c ? blobs(c.points, c.grid) : []; });
   protected readonly depthLabels = computed(() => (this.scroll.data()?.depth ?? []).map((d) => `${d.pct}%`));
   protected readonly depthSeries = computed(() => [{ name: this.t('heatmaps.reachedShare'), values: (this.scroll.data()?.depth ?? []).map((d) => d.share * 100) }]);

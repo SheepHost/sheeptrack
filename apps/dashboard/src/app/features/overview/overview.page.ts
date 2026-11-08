@@ -7,6 +7,7 @@ import { Button, ChartCard, Column, EmptyState, SegmentedControl, Skeleton, Stat
 import { bucketLabel, countryName, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { ProjectGate } from '../observe/project-gate';
+import { WIDE_FILTERS, everReceived } from '../observe/ever-received';
 import { HelpLink } from '../help/help-link';
 
 /** Overview (FR-UI, FR-ANA-07): animated counters with comparison, trend, and cookie-less web analytics. */
@@ -23,7 +24,11 @@ import { HelpLink } from '../help/help-link';
 
       @if (data.error()) {
         <st-load-error (retry)="data.reload()" />
-      } @else if (empty()) {
+      } @else if (empty() && received()) {
+        <st-empty-state [title]="t('observe.filtered')" [description]="t('observe.filteredHint')">
+          <button st-button variant="primary" type="button" (click)="filters.set(wide)">{{ t('observe.widen') }}</button>
+        </st-empty-state>
+      } @else if (empty() && received() === false) {
         <st-empty-state [title]="t('overview.empty')" [description]="t('overview.emptyHint')" [help]="'installer-sdk-web'">
           <a st-button variant="primary" routerLink="/settings/install" [queryParams]="filters.params()">{{ t('overview.install') }}</a>
         </st-empty-state>
@@ -108,6 +113,8 @@ export class OverviewPage {
   });
 
   protected readonly empty = computed(() => { const d = valueOf(this.data); return !!d && d.web.pageviews === 0 && d.web.sessions === 0 && !d.trends.series[2]?.total; });
+  protected readonly received = everReceived(this.empty);
+  protected readonly wide = WIDE_FILTERS;
 
   protected readonly stats = computed(() => {
     const d = valueOf(this.data);
