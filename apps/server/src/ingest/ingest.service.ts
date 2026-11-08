@@ -95,16 +95,20 @@ export class IngestService {
     if (wait) throw new TooManyRequestsException(wait);
   }
 
-  /** Key, origin and per-key limits; the caller ran throttleIp first. */
-  async gate(req: Request, apiKey: unknown): Promise<ProjectCtx> {
+  /**
+   * Key, origin and per-key limits; the caller ran throttleIp first. `perKeyLimit` false for the cached GETs (config,
+   * flag definitions): SDK polls must not eat the event budget of the key.
+   */
+  async gate(req: Request, apiKey: unknown, perKeyLimit = true): Promise<ProjectCtx> {
     if (typeof apiKey !== 'string' || !apiKey.startsWith('pk_') || apiKey.length > 100) throw new UnauthorizedException('Invalid api key');
     const p = await this.project(apiKey);
     if (!p) throw new UnauthorizedException('Invalid api key');
     if (p.suspended) throw new ForbiddenException('Organization suspended');
     const appId = typeof req.headers['x-app-id'] === 'string' ? req.headers['x-app-id'] : undefined;
     if (!originAllowed(p, req.headers.origin, appId)) throw new ForbiddenException('Origin not allowed');
+    if (!perKeyLimit) return p;
     const wait = Math.max(
-      this.limiter.take(`key:${apiKey}`, LIMITS.requestsPerSecondPerKey),
+      this.limiter.take(`key:${apiKey}`, p.limits.ingest_rps ?? LIMITS.requestsPerSecondPerKey),
       p.limits.ingest_rps ? this.limiter.take(`org:${p.orgId}`, p.limits.ingest_rps) : 0,
     );
     if (wait) throw new TooManyRequestsException(wait);

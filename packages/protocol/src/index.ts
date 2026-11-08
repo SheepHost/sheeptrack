@@ -116,5 +116,6 @@ export interface FlagsResponse {
 export const LIMITS = {
   eventBatchBytes: 1_048_576,
   replayChunkBytes: 2_097_152,
+  /** Default when the plan sets no ingest_rps; GET config and flag definitions (cached) are not counted. */
   requestsPerSecondPerKey: 100,
 } as const;

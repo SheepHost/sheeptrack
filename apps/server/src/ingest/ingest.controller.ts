@@ -63,7 +63,7 @@ export class IngestController {
   @Get('config')
   async config(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Query('key') key?: string) {
     this.ingest.throttleIp(req);
-    const p = await this.ingest.gate(req, key);
+    const p = await this.ingest.gate(req, key, false);
     res.setHeader('Cache-Control', 'public, max-age=30');
     return this.ingest.remoteConfig(p);
   }
@@ -71,7 +71,7 @@ export class IngestController {
   @Get('flags/definitions')
   async definitions(@Req() req: Request, @Res() res: Response, @Query('key') key?: string, @Query('env') env?: string) {
     this.ingest.throttleIp(req);
-    const p = await this.ingest.gate(req, key);
+    const p = await this.ingest.gate(req, key, false);
     const set = await this.ingest.flagSet(p, env === 'dev' ? 'dev' : env === 'prod' ? 'prod' : p.environmentDefault);
     res.setHeader('ETag', set.etag);
     res.setHeader('Cache-Control', 'no-cache');
