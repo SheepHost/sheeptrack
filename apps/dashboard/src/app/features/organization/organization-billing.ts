@@ -3,6 +3,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Toasts } from '../../ui';
+import { LoadError } from '../observe/load-error';
 import { Billing, BillingPlan, OrganizationApi } from './organization.api';
 
 /** Statuses during which the paid plan applies (mirrors the server). */
@@ -12,7 +13,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
 /** FR-ORG-14: subscription status, self-serve plans (Stripe Checkout) and the billing portal. Hidden when billing is off. */
 @Component({
   selector: 'st-organization-billing',
-  imports: [Badge, Button],
+  imports: [Badge, Button, LoadError],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (data(); as b) {
@@ -48,7 +49,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
           }
         </section>
       }
-    }
+    } @else if (failed()) { <st-load-error (retry)="load(orgId())" /> }
   `,
   styles: `
     .plans { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); }
@@ -66,6 +67,7 @@ export class OrganizationBilling {
   protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly data = signal<Billing | null>(null);
+  protected readonly failed = signal(false);
   protected readonly busy = signal<string | null>(null);
   protected readonly paid = computed(() => PAID_STATUSES.includes(this.data()?.status ?? ''));
   protected readonly tone = billingTone;
@@ -83,8 +85,10 @@ export class OrganizationBilling {
     }
   }
 
-  private async load(id: string) {
-    try { this.data.set(await firstValueFrom(this.api.billing(id))); } catch { this.data.set(null); }
+  protected async load(id: string) {
+    this.failed.set(false);
+    try { const b = await firstValueFrom(this.api.billing(id)); if (id === this.orgId()) this.data.set(b); }
+    catch { if (id === this.orgId()) { this.data.set(null); this.failed.set(true); } }
   }
 
   /** shortcut: prices shown in EUR (display only, Stripe charges its own price currency); add a currency column for multi-currency. */
