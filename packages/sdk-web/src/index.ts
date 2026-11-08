@@ -56,7 +56,9 @@ const valid = (c: Stored | null): c is Stored =>
   !!c && !!cfg && Date.now() < c.t + (cfg.consent?.validity_days ?? 180) * 864e5 && (!cfg.consent || c.v === cfg.consent.version);
 const allowed = (cat: ConsentCategory) => cat === 'necessary' || (valid(ck) && ck.c[cat] === true);
 const gpc = () => cfg?.consent?.respect_gpc !== false && ((navigator as any).globalPrivacyControl === true || navigator.doNotTrack === '1');
-const likelyEU = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone.startsWith('Europe/'); } catch { return true; } };
+// EU/EEA time zones, outermost regions included (Cyprus, Canaries, Madeira, Azores, Ceuta, French overseas).
+const EU_TZ = /^(Europe\/|Asia\/(Nicosia|Famagusta)$|Atlantic\/(Canary|Madeira|Azores|Reykjavik)$|Africa\/Ceuta$|Indian\/(Reunion|Mayotte)$|America\/(Guadeloupe|Martinique|Cayenne|Marigot|St_Barthelemy)$)/;
+const likelyEU = () => { try { return EU_TZ.test(Intl.DateTimeFormat().resolvedOptions().timeZone); } catch { return true; } };
 
 function mode(): Mode {
   if (valid(ck)) return ck.c.analytics ? 'full' : 'off';

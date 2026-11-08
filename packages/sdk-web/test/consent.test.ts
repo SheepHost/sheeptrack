@@ -69,6 +69,16 @@ describe('consent', () => {
     expect(JSON.parse(localStorage.getItem('pt_consent')!).p).toBeUndefined();
   });
 
+  it.each([['Asia/Nicosia', 3], ['Atlantic/Canary', 3], ['America/Cayenne', 3], ['Indian/Reunion', 3], ['Europe/Paris', 3], ['America/New_York', 0], ['Asia/Tokyo', 0]])(
+    "regions 'eu': %s gets %i banner buttons", async (tz, n) => {
+      const real = Intl.DateTimeFormat;
+      vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(((...a: any[]) => Object.assign(new real(...a), { resolvedOptions: () => ({ timeZone: tz }) })) as any);
+      mockFetch(baseCfg({ consent: consentCfg({ regions: 'eu' }) }));
+      const sdk = await load();
+      sdk.init('pk', opts);
+      await tick(10);
+      expect(bannerButtons()).toHaveLength(n);
+    });
 
   it('refusal is remembered, nothing is sent, no persistent id', async () => {
     const be = mockFetch(baseCfg({ consent: consentCfg() }));
