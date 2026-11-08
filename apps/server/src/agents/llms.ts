@@ -135,5 +135,6 @@ names, phone numbers, addresses, free text typed by the user, tokens or ids from
 ## Reference
 
 - REST API (private keys \`sk_…\`, OpenAPI): ${host}/api/docs (JSON: ${host}/api/docs-json)
+- MCP server (Streamable HTTP, private key in \`Authorization: Bearer sk_…\`, enable it in ${host}/settings/mcp): ${host}/mcp
 - Guides: ${host}/help
 `;

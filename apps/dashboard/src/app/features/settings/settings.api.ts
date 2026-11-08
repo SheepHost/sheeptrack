@@ -7,6 +7,8 @@ export type Scope = 'read' | 'write' | 'export' | 'sourcemaps';
 export const SCOPES: Scope[] = ['read', 'write', 'export', 'sourcemaps'];
 export interface ApiKey { id: string; name: string; prefix: string; scopes: Scope[]; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }
 export type NewApiKey = ApiKey & { secret: string };
+export interface McpSettings { mcpEnabled: boolean; mcpTools: string[]; mcpWrite: boolean; url: string; catalog: { name: string; write: boolean }[] }
+export type McpPatch = Partial<Pick<McpSettings, 'mcpEnabled' | 'mcpTools' | 'mcpWrite'>>;
 export interface ProjectMember { userId: string; email: string; name: string | null; role: Exclude<Role, 'owner'> }
 
 @Injectable({ providedIn: 'root' })
@@ -22,5 +24,7 @@ export class SettingsApi {
   members(id: string) { return this.http.get<ProjectMember[]>(this.p(id, '/members')); }
   setMember(id: string, userId: string, role: ProjectMember['role']) { return this.http.put<void>(this.p(id, `/members/${userId}`), { role }); }
   removeMember(id: string, userId: string) { return this.http.delete<void>(this.p(id, `/members/${userId}`)); }
+  mcp(id: string) { return this.http.get<McpSettings>(this.p(id, '/mcp')); }
+  setMcp(id: string, patch: McpPatch) { return this.http.put<McpSettings>(this.p(id, '/mcp'), patch); }
   deleteProject(id: string) { return this.http.delete<void>(this.p(id, '')); }
 }
