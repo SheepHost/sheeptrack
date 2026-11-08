@@ -112,9 +112,10 @@ export class SettingsKeysPage {
     const p = this.ws.project();
     if (!p) return;
     this.loading.set(true); this.error.set('');
-    try { this.keys.set(await firstValueFrom(this.api.keys(p.id))); }
-    catch (e) { this.keys.set([]); this.error.set(this.t((e as { status?: number }).status === 403 ? 'keys.forbidden' : 'keys.loadFailed')); }
-    finally { this.loading.set(false); }
+    const stale = () => this.ws.project()?.id !== p.id;
+    try { const k = await firstValueFrom(this.api.keys(p.id)); if (!stale()) this.keys.set(k); }
+    catch (e) { if (!stale()) { this.keys.set([]); this.error.set(this.t((e as { status?: number }).status === 403 ? 'keys.forbidden' : 'keys.loadFailed')); } }
+    finally { if (!stale()) this.loading.set(false); }
   }
 
   protected openCreate(): void { this.name.set(''); this.nameError.set(''); this.picked.set(['read']); this.creating.set(true); }

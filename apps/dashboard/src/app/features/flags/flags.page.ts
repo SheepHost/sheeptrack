@@ -129,7 +129,9 @@ export class FlagsPage {
     const p = this.filters.value().project;
     if (!p) return;
     this.loading.set(true); this.failed.set(false);
-    try { this.allRows.set(await firstValueFrom(this.api.list(p, {}))); } catch { this.failed.set(true); } finally { this.loading.set(false); }
+    const stale = () => this.filters.value().project !== p;
+    try { const rows = await firstValueFrom(this.api.list(p, {})); if (!stale()) this.allRows.set(rows); }
+    catch { if (!stale()) this.failed.set(true); } finally { if (!stale()) this.loading.set(false); }
   }
 
   /** Prod asks for confirmation first; dev toggles at once. */
