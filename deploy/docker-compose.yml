@@ -58,9 +58,8 @@ services:
       - traefik.enable=true
       - traefik.docker.network=dokploy-network
       - traefik.http.routers.sheeptrack.rule=Host(`tracking.sheephost.fr`)
-      - traefik.http.routers.sheeptrack.entrypoints=websecure
-      - traefik.http.routers.sheeptrack.tls=true
-      - traefik.http.routers.sheeptrack.tls.certresolver=letsencrypt
+      # TLS terminé en amont par Caddy, qui transmet en HTTP à Traefik (entrypoint web).
+      - traefik.http.routers.sheeptrack.entrypoints=web
       - traefik.http.services.sheeptrack.loadbalancer.server.port=3000
 
   db:
