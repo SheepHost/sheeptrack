@@ -7,10 +7,13 @@ import { persisted } from './analysis';
 @Component({ template: '' })
 class Host { readonly q = persisted('q', { a: 1 }); }
 
+@Component({ template: '' })
+class Stored { readonly q = persisted('q', { a: 1 }, 'test'); }
+
 describe('persisted()', () => {
   let router: Router, nav: ReturnType<typeof vi.spyOn>;
   beforeEach(async () => {
-    TestBed.configureTestingModule({ providers: [provideRouter([{ path: 'x', component: Host }])] });
+    TestBed.configureTestingModule({ providers: [provideRouter([{ path: 'x', component: Host }, { path: 'y', component: Stored }])] });
     router = TestBed.inject(Router);
     await router.navigateByUrl(`/x?q=${encodeURIComponent('{"a":2}')}`);
     vi.useFakeTimers();
@@ -42,5 +45,17 @@ describe('persisted()', () => {
     expect(nav).not.toHaveBeenCalled();
     current.set(null); vi.advanceTimersByTime(100);
     expect(nav).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the draft per project in localStorage and restores it when the URL has none', async () => {
+    localStorage.removeItem('st.draft.test.p1');
+    nav.mockRestore(); vi.useRealTimers();
+    await router.navigateByUrl('/y?project=p1');
+    const f = TestBed.createComponent(Stored);
+    f.componentInstance.q.set({ a: 5 }); TestBed.tick();
+    expect(localStorage.getItem('st.draft.test.p1')).toBe('{"a":5}');
+    f.destroy();
+    expect(TestBed.createComponent(Stored).componentInstance.q()).toEqual({ a: 5 });
+    localStorage.removeItem('st.draft.test.p1');
   });
 });

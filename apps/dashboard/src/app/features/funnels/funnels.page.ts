@@ -163,7 +163,7 @@ export class FunnelsPage {
   private readonly ws = inject(Workspace);
   private readonly api = inject(AnalyticsApi);
 
-  protected readonly draft = persisted<FunnelDraft>('q', DEFAULT_DRAFT);
+  protected readonly draft = persisted<FunnelDraft>('q', DEFAULT_DRAFT, 'funnels');
   protected readonly open = signal(new Set<number>());
   protected readonly group = signal(0);
   protected readonly saveOpen = signal(false);

@@ -91,7 +91,7 @@ export class InsightsPage {
   protected readonly ws = inject(Workspace);
   private readonly api = inject(AnalyticsApi);
   protected readonly letters = LETTERS;
-  protected readonly draft = persisted<InsightDraft>('q', DEFAULT_DRAFT);
+  protected readonly draft = persisted<InsightDraft>('q', DEFAULT_DRAFT, 'insights');
   protected readonly open = signal(new Set<number>());
   protected readonly saveOpen = signal(false);
   protected readonly annotations = signal<Annotation[]>([]);
