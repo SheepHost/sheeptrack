@@ -4,6 +4,7 @@ import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
 import { Prisma, type FeatureFlag } from '../generated/prisma/client.js';
 import { ROLE_RANK } from '../auth/decorators.js';
 import { AuditService, actorOf } from '../core/audit.service.js';
+import { runLocked } from '../core/lock.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
 import type { Principal, TenantStore } from '../core/tenant-context.js';
 import { IngestService } from '../ingest/ingest.service.js';
@@ -204,18 +205,11 @@ export class FlagsService {
 
   // ---------- FR-FLG-13: scheduled activation, once a minute ----------
   @Cron(CronExpression.EVERY_MINUTE)
-  async runSchedules() {
-    try {
-      // The advisory lock lives as long as this transaction: one replica applies the schedules.
-      await this.prisma.$transaction(async (tx) => {
-        const [{ ok }] = await tx.$queryRaw<{ ok: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtext('sheeptrack.flag_schedules')) AS ok`;
-        if (!ok) return;
-        const due = await tx.$queryRaw<{ organization_id: string; flag_id: string }[]>`SELECT organization_id, flag_id FROM due_flag_schedules()`;
-        for (const d of due) await this.applySchedule(d.organization_id, d.flag_id).catch((e) => this.log.error(`schedule ${d.flag_id}: ${(e as Error).message}`));
-      }, { timeout: 55_000, maxWait: 5000 });
-    } catch (e) {
-      this.log.error(`flag schedules failed: ${(e as Error).message}`);
-    }
+  runSchedules() {
+    return runLocked(this.log, 'flag_schedules', async () => {
+      const due = await this.prisma.$queryRaw<{ organization_id: string; flag_id: string }[]>`SELECT organization_id, flag_id FROM due_flag_schedules()`;
+      for (const d of due) await this.applySchedule(d.organization_id, d.flag_id).catch((e) => this.log.error(`schedule ${d.flag_id}: ${(e as Error).message}`));
+    });
   }
 
   /** Applies due dates (the later one wins when both are due) and clears them. Public for tests. */
