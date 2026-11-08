@@ -10,7 +10,7 @@ import { IngestService } from '../ingest/ingest.service.js';
 import { cohortIds, isServerOnly, resolveCohorts } from '../ingest/ingest.lib.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import type { CreateFlagDto, EvaluateFlagDto, ListFlagsQuery, UpdateFlagDto } from './dto.js';
-import { effectiveActive, validateRules } from './flags.lib.js';
+import { effectiveActive, toFlagDefinition, validateRules } from './flags.lib.js';
 
 /** What feature_flag_history stores in before / after (JSON-safe: dates as ISO strings). */
 export interface FlagSnapshot {
@@ -27,7 +27,7 @@ export interface FlagSnapshot {
   dependsOn: string | null;
 }
 
-const snapshot = (f: FeatureFlag): FlagSnapshot => ({
+export const snapshot = (f: FeatureFlag): FlagSnapshot => ({
   name: f.name, description: f.description, active: f.active, filters: (f.filters as unknown[]) ?? [], rolloutPercent: f.rolloutPercent,
   variants: (f.variants as unknown[] | null) ?? null, payloads: (f.payloads as Record<string, unknown> | null) ?? null, serverOnly: f.serverOnly,
   scheduleOn: f.scheduleOn?.toISOString() ?? null, scheduleOff: f.scheduleOff?.toISOString() ?? null, dependsOn: f.dependsOn,
@@ -72,7 +72,8 @@ export class FlagsService {
       },
       orderBy: [{ key: 'asc' }, { environment: 'asc' }], take: 500,
     }));
-    return Promise.all(rows.map((r) => this.present(projectId, r)));
+    const eff = await this.effectiveByEnv(projectId);
+    return rows.map((r) => this.withEffective(r, eff));
   }
 
   async get(projectId: string, flagId: string) {
@@ -86,10 +87,19 @@ export class FlagsService {
     return row;
   }
 
+  /** Value actually served once dependencies are applied, per environment then key: one query for the whole project. */
+  private async effectiveByEnv(projectId: string, environment?: string) {
+    const all = await this.prisma.tenant((tx) => tx.featureFlag.findMany({ where: { projectId, ...(environment ? { environment } : {}) }, select: { key: true, active: true, dependsOn: true, environment: true } }));
+    return new Map([...new Set(all.map((f) => f.environment))].map((env) => [env, effectiveActive(all.filter((f) => f.environment === env))]));
+  }
+
+  private withEffective(row: FeatureFlag, eff: Map<string, Map<string, boolean>>) {
+    return { ...row, effectiveActive: eff.get(row.environment)?.get(row.key) ?? row.active };
+  }
+
   /** Row + the value actually served once dependencies are applied. */
   private async present(projectId: string, row: FeatureFlag) {
-    const siblings = await this.prisma.tenant((tx) => tx.featureFlag.findMany({ where: { projectId, environment: row.environment }, select: { key: true, active: true, dependsOn: true } }));
-    return { ...row, effectiveActive: effectiveActive(siblings).get(row.key) ?? row.active };
+    return this.withEffective(row, await this.effectiveByEnv(projectId, row.environment));
   }
 
   async create(t: TenantStore, projectId: string, dto: CreateFlagDto) {
@@ -133,9 +143,12 @@ export class FlagsService {
   async rollback(t: TenantStore, projectId: string, flagId: string, version: number) {
     const target = await this.prisma.tenant((tx) => tx.featureFlagHistory.findFirst({ where: { flagId, version, flag: { projectId } } }));
     if (!target?.after) throw new NotFoundException(`No history version ${version}`);
-    const a = target.after as unknown as FlagSnapshot;
+    const a = target.after as unknown as Partial<FlagSnapshot>; // older versions (experiment "ship") stored only some fields
     const future = (d: string | null) => (d && new Date(d) > new Date() ? d : null); // a past date would fire again at once
-    return this.mutate(t, projectId, flagId, 'flag.rollback', () => ({ ...a, scheduleOn: future(a.scheduleOn), scheduleOff: future(a.scheduleOff) }), { restoredVersion: version });
+    return this.mutate(t, projectId, flagId, 'flag.rollback', (cur) => {
+      const m = { ...cur, ...a };
+      return { ...m, scheduleOn: future(m.scheduleOn), scheduleOff: future(m.scheduleOff) };
+    }, { restoredVersion: version });
   }
 
   private async mutate(t: TenantStore, projectId: string, flagId: string, action: string, next: (cur: FlagSnapshot) => Omit<FlagSnapshot, 'serverOnly'>, extra: Record<string, unknown> = {}) {
@@ -182,13 +195,7 @@ export class FlagsService {
   /** Admin preview: what would this user get? Cohorts go through the CohortLookup (cohort_members or CohortsService). */
   async evaluate(projectId: string, flagId: string, dto: EvaluateFlagDto) {
     const row = await this.find(projectId, flagId);
-    const siblings = await this.prisma.tenant((tx) => tx.featureFlag.findMany({ where: { projectId, environment: row.environment }, select: { key: true, active: true, dependsOn: true } }));
-    const def: FlagDefinition = {
-      key: row.key, active: effectiveActive(siblings).get(row.key) ?? row.active, rollout_percent: row.rolloutPercent,
-      groups: row.filters as unknown as FlagDefinition['groups'],
-      ...(row.variants ? { variants: row.variants as FlagDefinition['variants'] } : {}),
-      ...(row.payloads ? { payloads: row.payloads as FlagDefinition['payloads'] } : {}),
-    };
+    const def: FlagDefinition = { ...toFlagDefinition(row), active: (await this.present(projectId, row)).effectiveActive };
     const memberOf = new Set<string>();
     for (const id of cohortIds([def])) if (await this.cohorts.isMember(projectId, id, dto.distinctId).catch(() => false)) memberOf.add(id);
     const r = resolveCohorts(def, memberOf);

@@ -1,6 +1,16 @@
 // Pure flag helpers (unit-tested in flags.lib.test.ts): regex safety, definition validation, dependent flags.
 import { BadRequestException } from '@nestjs/common';
-import type { Operator } from '@sheeptrack/protocol';
+import type { FlagDefinition, Operator } from '@sheeptrack/protocol';
+
+/** Stored flag row → protocol definition (non-array filters count as no group). `active` is the row's own value: apply effectiveActive() on top. */
+export function toFlagDefinition(r: { key: string; active: boolean; rolloutPercent: number; filters: unknown; variants: unknown; payloads: unknown; serverOnly: boolean }): FlagDefinition {
+  return {
+    key: r.key, active: r.active, rollout_percent: r.rolloutPercent, groups: Array.isArray(r.filters) ? (r.filters as FlagDefinition['groups']) : [],
+    ...(r.variants ? { variants: r.variants as FlagDefinition['variants'] } : {}),
+    ...(r.payloads ? { payloads: r.payloads as FlagDefinition['payloads'] } : {}),
+    ...(r.serverOnly ? { server_only: true } : {}),
+  };
+}
 
 export const MAX_REGEX_LENGTH = 200;
 
