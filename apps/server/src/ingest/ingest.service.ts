@@ -376,6 +376,8 @@ export class IngestService {
       tx.replayChunk.findFirst({ where: { projectId: p.id, sessionId }, select: { seq: true } }),
     ]));
     if (existing) return { duplicate: true };
+    // Storage is checked on every chunk (overQuota is cached in memory), session counts on the first one.
+    if (await this.usage.overQuota(p.orgId, 'replay_bytes', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay storage quota reached');
     if (!anyChunk) await this.checkReplayQuotas(p);
 
     const stored = isGzip(body) ? body : gzipSync(body);
@@ -411,10 +413,9 @@ export class IngestService {
     return { stored: true };
   }
 
-  /** Checked once per session, on its first chunk: org plan (FR-ORG-06) and project monthly quota (FR-PRJ-09). */
+  /** Session counts, checked once per session on its first chunk: org plan (FR-ORG-06) and project monthly quota (FR-PRJ-09). */
   private async checkReplayQuotas(p: ProjectCtx) {
     if (await this.usage.overQuota(p.orgId, 'replay_sessions', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay quota reached');
-    if (await this.usage.overQuota(p.orgId, 'replay_bytes', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay storage quota reached');
     if (p.replayQuotaMonth === null) return;
     const monthStart = new Date(new Date().toISOString().slice(0, 7) + '-01T00:00:00Z');
     const n = await this.prisma.withOrg(p.orgId, (tx) => tx.session.count({ where: { projectId: p.id, hasReplay: true, startedAt: { gte: monthStart } } }));
