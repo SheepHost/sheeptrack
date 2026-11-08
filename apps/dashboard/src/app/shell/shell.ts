@@ -42,6 +42,10 @@ import { PreferencesSheet } from './preferences-sheet';
           @if (ws.orgs().length > 1) {
             <st-select [options]="orgOptions()" [value]="filters.value().org ?? ''" (valueChange)="ws.selectOrg($event)" [label]="t('filters.org')" [hideLabel]="true" />
           }
+          @if (ws.failed()) {
+            <span class="err small" role="alert">{{ t('workspace.switchFailed') }}</span>
+            <button st-button variant="secondary" size="sm" type="button" (click)="ws.retry()">{{ t('ana.retry') }}</button>
+          }
           <st-select [options]="projectOptions()" [value]="filters.value().project ?? ''" (valueChange)="filters.set({ project: $event || null })" [label]="t('filters.project')" [hideLabel]="true" />
           <st-date-range [value]="range()" (valueChange)="setRange($event)" />
           <st-select [options]="envOptions()" [value]="filters.value().env ?? ''" (valueChange)="filters.set({ env: $event || null })" [label]="t('filters.env')" [hideLabel]="true" />
@@ -69,6 +73,7 @@ import { PreferencesSheet } from './preferences-sheet';
     main { view-transition-name: st-view; outline: none; }
     .ver { width: 9ch; min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
     kbd { font-size: var(--fs-12); color: var(--text-2); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+    .err { color: var(--danger-text); }
     .menu { display: none; } .scrim { display: none; }
     @media (max-width: 900px) {
       :host { grid-template-columns: minmax(0, 1fr); }

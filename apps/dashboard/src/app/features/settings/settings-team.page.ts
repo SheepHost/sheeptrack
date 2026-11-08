@@ -70,11 +70,13 @@ export class SettingsTeamPage {
     const p = this.ws.project(), o = this.ws.org();
     if (!p || !o) return;
     this.loading.set(true); this.error.set('');
+    const stale = () => this.ws.project()?.id !== p.id; // switched project meanwhile: its own load owns the table
     try {
       const [members, overrides] = await Promise.all([firstValueFrom(this.orgApi.members(o.id)), firstValueFrom(this.api.members(p.id))]);
+      if (stale()) return;
       this.rows.set(members.map((m) => ({ ...m, override: overrides.find((x) => x.userId === m.userId)?.role ?? null })));
-    } catch (e) { this.rows.set([]); this.error.set(this.t((e as { status?: number }).status === 403 ? 'keys.forbidden' : 'keys.loadFailed')); }
-    finally { this.loading.set(false); }
+    } catch (e) { if (!stale()) { this.rows.set([]); this.error.set(this.t((e as { status?: number }).status === 403 ? 'keys.forbidden' : 'keys.loadFailed')); } }
+    finally { if (!stale()) this.loading.set(false); }
   }
 
   protected async change(row: Row, value: string): Promise<void> {

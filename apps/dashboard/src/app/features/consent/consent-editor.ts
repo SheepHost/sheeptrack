@@ -165,9 +165,10 @@ export class ConsentEditor {
   constructor() { effect(() => { this.projectId(); untracked(() => void this.load()); }); }
 
   protected async load(): Promise<void> {
+    const id = this.projectId(), stale = () => id !== this.projectId(); // a late answer for project A must never be saved into B
     this.loading.set(true); this.failed.set(false); this.forbidden.set(false); this.serverError.set('');
-    try { this.adopt(await firstValueFrom(this.api.get(this.projectId()))); }
-    catch (e) { this.failed.set(true); this.forbidden.set(e instanceof HttpErrorResponse && e.status === 403); } finally { this.loading.set(false); }
+    try { const s = await firstValueFrom(this.api.get(id)); if (!stale()) this.adopt(s); }
+    catch (e) { if (!stale()) { this.failed.set(true); this.forbidden.set(e instanceof HttpErrorResponse && e.status === 403); } } finally { if (!stale()) this.loading.set(false); }
   }
 
   private adopt(s: ConsentState): void {

@@ -55,11 +55,17 @@ export function persisted<T>(key: string, fallback: T): WritableSignal<T> {
   const isStr = typeof fallback === 'string'; // plain strings (tabs) are stored raw, objects as JSON
   try { const raw = route.snapshot.queryParamMap.get(key); if (raw) init = isStr ? (raw as T) : ({ ...fallback, ...(JSON.parse(raw) as object) } as T); } catch { /* malformed link: use defaults */ }
   const s = signal(init);
-  let t: ReturnType<typeof setTimeout> | undefined;
-  effect(() => {
+  effect((onCleanup) => {
     const v = isStr ? (s() as string) : JSON.stringify(s());
-    clearTimeout(t);
-    t = setTimeout(() => void router.navigate([], { queryParams: { [key]: v === (isStr ? fallback : JSON.stringify(fallback)) ? null : v }, queryParamsHandling: 'merge', replaceUrl: true }), 400);
+    const param = v === (isStr ? fallback : JSON.stringify(fallback)) ? null : v;
+    let t: ReturnType<typeof setTimeout>;
+    const write = () => {
+      // An in-flight navigation (a nav click) would be cancelled by ours: wait for it; leaving the page clears the timer.
+      if (router.currentNavigation()) { t = setTimeout(write, 100); return; }
+      if (route.snapshot.queryParamMap.get(key) !== param) void router.navigate([], { queryParams: { [key]: param }, queryParamsHandling: 'merge', replaceUrl: true });
+    };
+    t = setTimeout(write, 400);
+    onCleanup(() => clearTimeout(t));
   });
   return s;
 }

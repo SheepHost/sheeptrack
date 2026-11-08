@@ -174,13 +174,14 @@ export class OrganizationPage {
     const o = this.ws.org();
     if (!o) return;
     this.loading.set(true); this.error.set('');
+    const stale = () => this.ws.org()?.id !== o.id;
     try {
-      firstValueFrom(this.api.get(o.id)).then((d) => this.detail.set(d), () => this.detail.set(null));
+      firstValueFrom(this.api.get(o.id)).then((d) => { if (!stale()) this.detail.set(d); }, () => { if (!stale()) this.detail.set(null); });
       if (this.isAdmin()) {
         const [m, i] = await Promise.all([firstValueFrom(this.api.members(o.id)), firstValueFrom(this.api.invitations(o.id))]);
-        this.members.set(m); this.invitations.set(i);
+        if (!stale()) { this.members.set(m); this.invitations.set(i); }
       }
-    } catch { this.error.set(this.t('keys.loadFailed')); } finally { this.loading.set(false); }
+    } catch { if (!stale()) this.error.set(this.t('keys.loadFailed')); } finally { if (!stale()) this.loading.set(false); }
   }
 
   protected openInvite(): void { this.email.set(''); this.emailError.set(''); this.inviteRole.set('member'); this.inviting.set(true); }

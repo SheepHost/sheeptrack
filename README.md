@@ -28,6 +28,8 @@ pnpm -r build
 pnpm --filter @sheeptrack/server start      # http://localhost:3000
 ```
 
+Essai rapide sans Node : `docker compose up --build` (stack complète, http://localhost:3000). Le port n'écoute que sur `127.0.0.1` et les secrets sont des valeurs de dev : pour la production, voir [docs/install.md](docs/install.md).
+
 Données de démo (facultatif) : ajoutez `http://localhost:3000` aux origines autorisées d'un projet, puis
 `node apps/server/scripts/seed-demo.mjs --key pk_xxx` (sessions, entonnoir, erreurs, visiteurs récurrents sur 14 jours).
 
@@ -38,6 +40,7 @@ Données de démo (facultatif) : ajoutez `http://localhost:3000` aux origines au
 3. **Explorer** : les suggestions « Et maintenant ? » mènent à l'aperçu, aux événements métier, aux entonnoirs, à l'équipe et au consentement. Chaque vue a son lien « ? » et ses états vides renvoient au guide correspondant (`/help`, 27 guides fr/en).
 
 Pour un agent de code : `GET /llms.txt` (guide d'intégration) et `GET /i/v1/doctor?key=pk_…&origin=…` (diagnostic avec la correction de chaque problème).
+Pour un assistant IA (Claude, Cursor…) : serveur MCP `POST /mcp` avec une clé privée, à activer dans Paramètres > Agents IA (MCP).
 
 ## Tests
 

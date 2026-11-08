@@ -104,11 +104,14 @@ export class DashboardPage {
 
   private async loadNotes(p: string) { this.notes.set(await firstValueFrom(this.api.annotations(p)).catch(() => [])); }
 
+  /** Each edit starts from widgets(): a click during a save would resend the old list and resurrect a deleted widget. */
+  private saving = false;
   private async save(widgets: Widget[]): Promise<void> {
     const p = this.ws.project()?.id;
-    if (!p) return;
+    if (!p || this.saving) return;
+    this.saving = true;
     try { this.d.data.set(await firstValueFrom(this.api.updateDashboard(p, this.id(), { widgets }))); }
-    catch (e) { this.toasts.show(errorMessage(e), 'error'); this.d.reload(); }
+    catch (e) { this.toasts.show(errorMessage(e), 'error'); this.d.reload(); } finally { this.saving = false; }
   }
   protected rename() {
     const n = this.name().trim(), p = this.ws.project()?.id;
