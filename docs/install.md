@@ -25,7 +25,7 @@ openssl rand -hex 32   # ENCRYPTION_KEY (ne jamais la changer ensuite : elle chi
 
 ## 3. Projet Dokploy
 
-1. Créer un service « Compose » à partir de ce dépôt avec **Compose Path = `./deploy/docker-compose.yml`**. Le `docker-compose.yml` racine est la stack locale : il publie le port 3000 sur l'hôte et échoue sur Dokploy (`port is already allocated`). Le compose de prod ne publie aucun port : Traefik joint l'app par `dokploy-network`. L'image est construite par Dokploy depuis le dépôt.
+1. Créer un service « Compose » à partir de ce dépôt avec **Compose Path = `./deploy/docker-compose.yml`**. Le `docker-compose.yml` racine est la stack locale : il publie le port 3000 sur `127.0.0.1` avec des secrets de dev et échoue sur Dokploy (`port is already allocated`). Le compose de prod ne publie aucun port : Traefik joint l'app par `dokploy-network`. L'image est construite par Dokploy depuis le dépôt.
 2. Renseigner les variables d'environnement Dokploy (modèle complet : `deploy/.env.example`) :
 
 | Variable | Obligatoire | Rôle |
@@ -34,12 +34,12 @@ openssl rand -hex 32   # ENCRYPTION_KEY (ne jamais la changer ensuite : elle chi
 | `APP_DB_PASSWORD` | oui | mot de passe du rôle `sheeptrack_app` (application, RLS) |
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | oui | stockage objet |
 | `S3_BUCKET`, `S3_REGION` | non | défauts `sheeptrack`, `us-east-1` |
-| `JWT_SECRET`, `ENCRYPTION_KEY` | oui | sessions et chiffrement des secrets |
+| `JWT_SECRET`, `ENCRYPTION_KEY` | oui | sessions et chiffrement des secrets ; avec un `PUBLIC_URL` https, le serveur refuse de démarrer si l'un fait moins de 32 caractères ou contient `change-me` |
 | `TRUST_PROXY` | **oui** | IP du seul conteneur Traefik (`docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}" dokploy-traefik`). Jamais un sous-réseau entier : tout conteneur du réseau pourrait usurper l'IP client via `X-Forwarded-For`. |
 | `PLAYER_ORIGIN` | non | URL absolue d'un **second domaine** servant la même app (ex. `https://player.tracking.sheephost.fr`). Sans elle le replay reste blanc (voir ci-dessous). |
 | `TENANCY_MODE` | non | `single` (défaut) ou `multi` |
 | `SIGNUP_ENABLED` | non | inscription libre, `multi` seulement |
-| `SMTP_URL`, `SMTP_FROM` | non | e-mails d'invitation (vides = liens écrits dans les logs) |
+| `SMTP_URL`, `SMTP_FROM` | non (**oui** en `multi`) | e-mails d'invitation et de vérification. En `multi`, la vérification d'e-mail est active par défaut : sans SMTP les nouveaux comptes ne reçoivent jamais leur lien (en `single`, vide = liens écrits dans les logs) |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | non | SSO |
 | `CONSENT_LOG_RETENTION_DAYS`, `LOG_LEVEL` | non | défauts 395 et `info` |
 | `OPERATOR_EMAILS` | non | opérateurs de l'instance (plans, organisations, support), e-mail vérifié requis |

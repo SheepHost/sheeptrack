@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canAutoLink } from '../auth/oidc.service.js';
+import { checkSecret } from '../config.js';
 import { decrypt, encrypt } from './crypto.js';
 import { RateLimiter } from './rate-limiter.js';
 import { limitsOf } from './usage.service.js';
@@ -38,4 +39,12 @@ test('canAutoLink: fail closed (OIDC e-mail linking)', () => {
 test('limitsOf: plan overrides defaults, no plan = defaults', () => {
   assert.equal(limitsOf(null).ingest_rps, 1000);
   assert.deepEqual(limitsOf({ limits: { ingest_rps: 5, projects: 2 } }), { ingest_rps: 5, projects: 2 });
+});
+
+test('checkSecret: production refuses short or placeholder secrets, dev keeps defaults', () => {
+  const dev = 'change-me-jwt-secret-at-least-32-characters';
+  assert.equal(checkSecret('JWT_SECRET', dev, false), dev);
+  assert.throws(() => checkSecret('JWT_SECRET', dev, true), /JWT_SECRET/);
+  assert.throws(() => checkSecret('JWT_SECRET', 'a'.repeat(31), true), /at least 32/);
+  assert.equal(checkSecret('JWT_SECRET', 'a'.repeat(64), true), 'a'.repeat(64));
 });

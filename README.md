@@ -28,6 +28,8 @@ pnpm -r build
 pnpm --filter @sheeptrack/server start      # http://localhost:3000
 ```
 
+Essai rapide sans Node : `docker compose up --build` (stack complète, http://localhost:3000). Le port n'écoute que sur `127.0.0.1` et les secrets sont des valeurs de dev : pour la production, voir [docs/install.md](docs/install.md).
+
 Données de démo (facultatif) : ajoutez `http://localhost:3000` aux origines autorisées d'un projet, puis
 `node apps/server/scripts/seed-demo.mjs --key pk_xxx` (sessions, entonnoir, erreurs, visiteurs récurrents sur 14 jours).
 
