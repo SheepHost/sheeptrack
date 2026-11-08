@@ -17,7 +17,7 @@ import { barRows } from '../funnels/funnels.logic';
       @case ('funnel') {
         <ul class="bars">
           @for (r of funnel(); track r.index) {
-            <li><span class="l">{{ r.index }}. {{ r.event }}</span><span class="t"><span class="f" [style.width.%]="r.width * 100"></span></span><span class="v num">{{ i18n.number(r.count) }} <span class="muted">{{ pct(r.fromFirst, 0) }}</span></span></li>
+            <li><span class="l">{{ r.index }}. {{ r.event }}</span><span class="t"><span class="fill" [style.width.%]="r.width * 100"></span></span><span class="v num">{{ i18n.number(r.count) }} <span class="muted">{{ pct(r.fromFirst, 0) }}</span></span></li>
           }
         </ul>
       }
@@ -36,7 +36,7 @@ import { barRows } from '../funnels/funnels.logic';
     :host { display: block; min-width: 0; }
     .bars, .list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); font-size: var(--fs-13); }
     .bars li { display: grid; grid-template-columns: minmax(60px, 120px) 1fr auto; gap: var(--sp-2); align-items: center; }
-    .l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .t { height: 14px; position: relative; } .f { position: absolute; inset: 0 auto 0 0; background: var(--accent, var(--series-3)); border-radius: 0 4px 4px 0; }
+    .l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .t { height: 14px; position: relative; } .fill { position: absolute; inset: 0 auto 0 0; background: var(--accent, var(--series-3)); border-radius: 0 4px 4px 0; }
     .list li { display: flex; justify-content: space-between; gap: var(--sp-3); border-bottom: 1px solid var(--border); padding-bottom: var(--sp-1); } .num { font-variant-numeric: tabular-nums; }
   `,
 })

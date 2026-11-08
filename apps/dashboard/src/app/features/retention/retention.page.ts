@@ -6,7 +6,7 @@ import { Workspace } from '../../core/workspace';
 import { Button, Select, SegmentedControl } from '../../ui';
 import { analysis, pct, persisted } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
-import { AnalysisState, EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
+import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { DEFAULT_DRAFT, RetentionDraft, average, buildQuery, intensity } from './retention.logic';
 import { HelpLink } from '../help/help-link';
@@ -21,7 +21,7 @@ import { ProjectGate } from '../observe/project-gate';
     <st-project-gate><div class="page" style="--accent: var(--series-1)">
       <div class="page-head"><h1>{{ t('nav.retention') }}</h1><st-help-link view="retention" /><button st-button variant="secondary" type="button" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button></div>
       <section class="card editor">
-        <div class="row">
+        <div class="form-row">
           <st-event-input [label]="t('retention.start')" [placeholder]="t('funnels.eventPlaceholder')" [value]="draft().startEvent" (valueChange)="patch({ startEvent: $event })" />
           <st-event-input [label]="t('retention.return')" [placeholder]="t('funnels.eventPlaceholder')" [value]="draft().returnEvent" (valueChange)="patch({ returnEvent: $event })" />
           <div class="field"><span>{{ t('retention.period') }}</span>
@@ -67,7 +67,7 @@ import { ProjectGate } from '../observe/project-gate';
       background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-control); box-shadow: var(--elev-2); padding: var(--sp-1) var(--sp-2); white-space: nowrap; }
     td.c[data-tip]:hover::after, td.c[data-tip]:focus-visible::after { opacity: 1; }
     tr.avg th, tr.avg td { font-weight: 650; }
-    ${FORM_CSS}
+   
   `],
 })
 export class RetentionPage {

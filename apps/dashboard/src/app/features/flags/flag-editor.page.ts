@@ -84,7 +84,7 @@ import { FlagForm, FormErrors, canWriteFlag, emptyForm, formToWrite, reachPrevie
                     <button st-button variant="ghost" size="sm" type="button" [attr.aria-label]="t('flags.removePayload')" (click)="removePayload(i)"><st-icon [icon]="trash" [size]="16" /></button>
                   </div>
                   <label class="stack"><span class="small">{{ t('flags.payloadJson') }}</span>
-                    <textarea class="ctl mono" rows="4" spellcheck="false" [value]="p.json" (input)="setPayload(i, { json: $any($event.target).value })"></textarea></label>
+                    <textarea class="f mono" rows="4" spellcheck="false" [value]="p.json" (input)="setPayload(i, { json: $any($event.target).value })"></textarea></label>
                   @if (err('payloads.' + i); as e) { <p class="err small" role="alert">{{ e }}</p> }
                 </div>
               }
@@ -93,8 +93,8 @@ import { FlagForm, FormErrors, canWriteFlag, emptyForm, formToWrite, reachPrevie
 
             <section class="card stack"><h2>{{ t('flags.section.schedule') }}</h2>
               <div class="grid-cards">
-                <label class="stack"><span class="small">{{ t('flags.scheduleOn') }}</span><input class="ctl" type="datetime-local" [value]="form().scheduleOn" (input)="set({ scheduleOn: $any($event.target).value })" /></label>
-                <label class="stack"><span class="small">{{ t('flags.scheduleOff') }}</span><input class="ctl" type="datetime-local" [value]="form().scheduleOff" (input)="set({ scheduleOff: $any($event.target).value })" /></label>
+                <label class="stack"><span class="small">{{ t('flags.scheduleOn') }}</span><input class="f" type="datetime-local" [value]="form().scheduleOn" (input)="set({ scheduleOn: $any($event.target).value })" /></label>
+                <label class="stack"><span class="small">{{ t('flags.scheduleOff') }}</span><input class="f" type="datetime-local" [value]="form().scheduleOff" (input)="set({ scheduleOff: $any($event.target).value })" /></label>
                 <st-select [label]="t('flags.dependsOn')" [options]="depOptions()" [value]="form().dependsOn" (valueChange)="set({ dependsOn: $event })" />
               </div>
               @if (err('scheduleOff') || err('dependsOn'); as e) { <p class="err small" role="alert">{{ e }}</p> }
@@ -111,7 +111,7 @@ import { FlagForm, FormErrors, canWriteFlag, emptyForm, formToWrite, reachPrevie
               <p class="small muted">{{ t('flags.previewHint') }} @if (dirty()) { <strong>{{ t('flags.previewDirty') }}</strong> }</p>
               <div class="grid-cards">
                 <st-input [label]="t('flags.distinctId')" [(value)]="distinctId" />
-                <label class="stack"><span class="small">{{ t('flags.properties') }}</span><textarea class="ctl mono" rows="3" spellcheck="false" [value]="props()" (input)="props.set($any($event.target).value)"></textarea></label>
+                <label class="stack"><span class="small">{{ t('flags.properties') }}</span><textarea class="f mono" rows="3" spellcheck="false" [value]="props()" (input)="props.set($any($event.target).value)"></textarea></label>
               </div>
               <div class="row">
                 <button st-button type="button" [loading]="evaluating()" (click)="evaluate()">{{ t('flags.evaluate') }}</button>
@@ -141,8 +141,6 @@ import { FlagForm, FormErrors, canWriteFlag, emptyForm, formToWrite, reachPrevie
     .back { display: inline-flex; align-items: center; gap: var(--sp-1); width: fit-content; text-decoration: none; }
     .notice { padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); }
     .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); }
-    .ctl { min-height: var(--hit); padding: var(--sp-2) var(--sp-3); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); width: 100%; }
-    textarea.ctl { resize: vertical; }
     .range input { flex: 1; accent-color: var(--primary); min-height: var(--hit); } .range .row { flex-wrap: nowrap; } output { min-width: 5ch; text-align: right; }
     .actions { justify-content: flex-start; }
     .reach { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }

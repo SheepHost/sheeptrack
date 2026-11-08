@@ -7,7 +7,7 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Button, Sheet } from '../../ui';
 import { analysis, errorMessage } from '../analytics-shared/analysis';
-import { AnalysisState, FORM_CSS } from '../analytics-shared/parts';
+import { AnalysisState } from '../analytics-shared/parts';
 import { HelpLink } from '../help/help-link';
 
 /** Saved dashboards (FR-ADV): list, create, open. Widgets are added from Insights / Funnels / Retention. */
@@ -49,7 +49,7 @@ import { HelpLink } from '../help/help-link';
   `,
   styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-4); }
     a.card { display: grid; gap: var(--sp-2); text-decoration: none; color: inherit; min-height: 88px; align-content: start; transition: transform var(--dur-instant) var(--ease); } a.card:hover { background: var(--surface-2); } a.card:active { transform: scale(.985); }
-    a.card:focus-visible { outline: 2px solid var(--focus); } .err { color: var(--danger-text); margin: 0; } .page-head .actions { align-items: center; } ${FORM_CSS}`],
+    a.card:focus-visible { outline: 2px solid var(--focus); } .err { color: var(--danger-text); margin: 0; } .page-head .actions { align-items: center; }`],
 })
 export class DashboardsPage {
   protected readonly t = inject(I18n).t;

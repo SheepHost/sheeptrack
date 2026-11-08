@@ -5,7 +5,7 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Badge, Table } from '../../ui';
 import { analysis, persisted } from '../analytics-shared/analysis';
-import { AnalysisState, EventInput, FORM_CSS } from '../analytics-shared/parts';
+import { AnalysisState, EventInput } from '../analytics-shared/parts';
 
 /** Correlation: which properties distinguish users who reach the success event from those who do not (FR-ADV correlation). */
 @Component({
@@ -13,7 +13,7 @@ import { AnalysisState, EventInput, FORM_CSS } from '../analytics-shared/parts';
   imports: [AnalysisState, EventInput, Table, Badge],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <section class="card editor row">
+    <section class="card editor form-row">
       <st-event-input [label]="t('paths.corrStart')" [placeholder]="t('funnels.eventPlaceholder')" [value]="draft().start" (valueChange)="patch({ start: $event })" />
       <st-event-input [label]="t('paths.corrSuccess')" [placeholder]="t('funnels.eventPlaceholder')" [value]="draft().success" (valueChange)="patch({ success: $event })" />
     </section>
@@ -26,7 +26,6 @@ import { AnalysisState, EventInput, FORM_CSS } from '../analytics-shared/parts';
       </st-table>
     </st-analysis-state>
   `,
-  styles: [`.editor { gap: var(--sp-3); } ${FORM_CSS}`],
 })
 export class CorrelationView {
   protected readonly t = inject(I18n).t;

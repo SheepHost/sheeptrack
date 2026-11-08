@@ -6,7 +6,7 @@ import { RouterLink } from '@angular/router';
 import { Workspace } from '../../core/workspace';
 import { Button, SegmentedControl, Stat, Table } from '../../ui';
 import { analysis, pct, persisted } from '../analytics-shared/analysis';
-import { AnalysisState, FORM_CSS } from '../analytics-shared/parts';
+import { AnalysisState } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { HeatCanvas } from './heat-canvas';
 import { HeatSnapshot } from './heat-snapshot';
@@ -28,7 +28,7 @@ import { everReceived } from '../observe/ever-received';
     <st-project-gate><div class="page" style="--accent: var(--series-6)">
       <div class="page-head"><h1>{{ t('nav.heatmaps') }}</h1><st-help-link view="heatmaps" /></div>
       <section class="card editor">
-        <div class="row">
+        <div class="form-row">
           <label class="field grow"><span>{{ t('heatmaps.pattern') }}</span>
             <input class="f" list="hm-pages" [value]="pattern()" placeholder="/pricing, /products/*" (input)="pattern.set($any($event.target).value)" /></label>
           <div class="field"><span>{{ t('heatmaps.view') }}</span><st-segmented [options]="tabs()" [value]="tab()" [label]="t('heatmaps.view')" (valueChange)="tab.set($event)" /></div>
@@ -80,7 +80,7 @@ import { everReceived } from '../observe/ever-received';
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--sp-4); } .stats > * { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); }
     .stage { position: relative; width: 100%; height: min(70vh, 640px); margin-block: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); overflow: hidden; background: var(--surface); }
     .stage.blank { background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px); background-size: 10% 10%; background-color: var(--surface-2); }
-    ${FORM_CSS}`],
+   `],
 })
 export class HeatmapsPage {
   protected readonly t = inject(I18n).t;

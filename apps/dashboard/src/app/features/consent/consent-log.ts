@@ -33,8 +33,8 @@ import { acceptanceStats } from './consent.model';
 
     <section class="stack">
       <div class="row filters" role="search">
-        <label class="stack"><span class="small">{{ t('consent.log.from') }}</span><input class="ctl" type="date" [value]="from()" (input)="from.set($any($event.target).value)" /></label>
-        <label class="stack"><span class="small">{{ t('consent.log.to') }}</span><input class="ctl" type="date" [value]="to()" (input)="to.set($any($event.target).value)" /></label>
+        <label class="stack"><span class="small">{{ t('consent.log.from') }}</span><input class="f" type="date" [value]="from()" (input)="from.set($any($event.target).value)" /></label>
+        <label class="stack"><span class="small">{{ t('consent.log.to') }}</span><input class="f" type="date" [value]="to()" (input)="to.set($any($event.target).value)" /></label>
         <st-select [label]="t('consent.log.source')" [options]="sources()" [(value)]="source" />
         <st-input [label]="t('consent.log.country')" [(value)]="country" />
         <st-input [label]="t('consent.log.version')" inputmode="numeric" [(value)]="version" />
@@ -62,7 +62,6 @@ import { acceptanceStats } from './consent.model';
   styles: `
     :host { display: grid; gap: var(--sp-5); }
     .filters { align-items: end; } .filters > * { flex: 1 1 130px; min-width: 0; } .filters button { flex: none; }
-    .ctl { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); width: 100%; }
     .cats { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
     .cats li { display: grid; grid-template-columns: minmax(110px, 1fr) 2fr minmax(120px, 1fr); gap: var(--sp-3); align-items: center; }
     .bar { display: block; height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }

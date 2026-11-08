@@ -5,7 +5,7 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Button, Select, Sheet, Toasts } from '../../ui';
 import { errorMessage } from './analysis';
-import { FORM_CSS } from './parts';
+
 
 const NEW = '__new__';
 
@@ -28,7 +28,7 @@ const NEW = '__new__';
       </ng-container>
     </st-sheet>
   `,
-  styles: [`.form { display: grid; gap: var(--sp-3); } .err { color: var(--danger-text); margin: 0; } ${FORM_CSS}`],
+  styles: [`.form { display: grid; gap: var(--sp-3); } .err { color: var(--danger-text); margin: 0; }`],
 })
 export class SaveWidget {
   readonly open = model(false);

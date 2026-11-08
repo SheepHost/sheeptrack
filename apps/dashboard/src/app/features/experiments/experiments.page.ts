@@ -55,7 +55,7 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : s === 's
           <st-input [label]="t('exp.goal.event')" [value]="form().event" [error]="err('event')" (valueChange)="set({ event: $event })" placeholder="purchase" />
         } @else {
           <label class="stack"><span class="small">{{ t('exp.goal.steps') }}</span>
-            <textarea class="ctl mono" rows="4" [value]="form().steps" (input)="set({ steps: $any($event.target).value })"></textarea></label>
+            <textarea class="f mono" rows="4" [value]="form().steps" (input)="set({ steps: $any($event.target).value })"></textarea></label>
           @if (err('steps'); as e) { <p class="err small" role="alert">{{ e }}</p> }
         }
         <div class="row">
@@ -73,7 +73,6 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : s === 's
   `,
   styles: `
     .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); }
-    .ctl { min-height: var(--hit); padding: var(--sp-2) var(--sp-3); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); width: 100%; resize: vertical; }
     .row > * { flex: 1 1 120px; }
   `,
 })

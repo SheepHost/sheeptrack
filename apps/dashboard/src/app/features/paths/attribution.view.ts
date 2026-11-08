@@ -5,7 +5,7 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Select, Table } from '../../ui';
 import { analysis, persisted } from '../analytics-shared/analysis';
-import { AnalysisState, EventInput, FORM_CSS } from '../analytics-shared/parts';
+import { AnalysisState, EventInput } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
 
 type Dim = 'source' | 'medium' | 'campaign' | 'source_medium_campaign';
@@ -17,7 +17,7 @@ interface Draft { conversionEvent: string; dimension: Dim; lookbackDays: number 
   imports: [AnalysisState, SeriesChart, EventInput, Select, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <section class="card editor row">
+    <section class="card editor form-row">
       <st-event-input [label]="t('paths.conversion')" [placeholder]="t('funnels.eventPlaceholder')" [value]="draft().conversionEvent" (valueChange)="patch({ conversionEvent: $event })" />
       <st-select [options]="dims()" [value]="draft().dimension" [label]="t('paths.dimension')" (valueChange)="patch({ dimension: $any($event) })" />
       <st-select [options]="lookbacks()" [value]="'' + draft().lookbackDays" [label]="t('paths.lookback')" (valueChange)="patch({ lookbackDays: +$event })" />
@@ -29,7 +29,6 @@ interface Draft { conversionEvent: string; dimension: Dim; lookbackDays: number 
       <st-table [columns]="cols()" [rows]="rows()" [caption]="t('paths.tab.attribution')" csvName="attribution" />
     </st-analysis-state>
   `,
-  styles: [`.editor { gap: var(--sp-3); } ${FORM_CSS}`],
 })
 export class AttributionView {
   protected readonly t = inject(I18n).t;

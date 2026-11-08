@@ -8,7 +8,7 @@ import { Workspace } from '../../core/workspace';
 import { ListFilter } from 'lucide-angular';
 import { Button, Icon, IconButton, SegmentedControl, Select, Table } from '../../ui';
 import { analysis, bucketLabel, persisted } from '../analytics-shared/analysis';
-import { AnalysisState, EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
+import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { HelpLink } from '../help/help-link';
@@ -50,7 +50,7 @@ import { ProjectGate } from '../observe/project-gate';
         </ol>
         <button st-button variant="secondary" size="sm" type="button" [disabled]="draft().series.length >= 5" (click)="addSeries()">{{ t('insights.addSeries') }}</button>
 
-        <div class="row opts">
+        <div class="form-row opts">
           <div class="field"><span>{{ t('insights.interval') }}</span><st-segmented [options]="intervals()" [value]="draft().interval" [label]="t('insights.interval')" (valueChange)="patch({ interval: $any($event) })" /></div>
           <st-event-input class="grow" source="props" [label]="t('insights.breakdown')" [placeholder]="t('funnels.breakdownHint')" [value]="draft().breakdown" (valueChange)="patch({ breakdown: $event })" />
           @if (draft().series.length > 1 && !draft().breakdown.trim()) {
@@ -81,7 +81,7 @@ import { ProjectGate } from '../observe/project-gate';
     .srow .prop { width: 160px; } .sf { padding: var(--sp-2) 0 var(--sp-2) 32px; }
     .opts { gap: var(--sp-4); } .grow { flex: 1 1 180px; }
     .page-head .actions { align-items: center; }
-    ${FORM_CSS}
+   
   `],
 })
 export class InsightsPage {

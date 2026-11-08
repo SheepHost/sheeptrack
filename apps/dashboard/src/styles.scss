@@ -44,6 +44,17 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
 .card.stack { gap: var(--sp-4); }
 /* card titles are one level whatever the heading rank: 17px, not the page-section 22px */
 .card h2, .card h3 { font-size: var(--fs-17); line-height: var(--lh-17); letter-spacing: var(--track-17); font-weight: 600; }
+/* Form controls: one look for raw inputs, selects and textareas (.f), labelled fields, checkboxes and form rows.
+   Before .row so a ".row actions" bar keeps the row gap. */
+.f { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-control); min-width: 0; width: 100%; }
+.f:focus-visible { outline-offset: 1px; }
+textarea.f { padding-block: var(--sp-2); resize: vertical; }
+.form-row { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-4); align-items: end; }
+.field { display: grid; gap: var(--sp-2); min-width: 0; } .field > span { font-size: var(--fs-13); font-weight: 560; }
+.chk { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); cursor: pointer; }
+.chk input { width: 16px; height: 16px; accent-color: var(--primary); }
+.actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--sp-4); }
 .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
 /* A switch and its label stay on one line; the label text wraps beside the switch, not under it. */
 label.row:has(> st-toggle) { flex-wrap: nowrap; }

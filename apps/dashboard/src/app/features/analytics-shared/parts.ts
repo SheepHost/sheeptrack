@@ -8,19 +8,6 @@ import type { GuideSlug } from '../help/guide.model';
 import { guideForUrl } from '../help/help.links';
 import { Button, EmptyState, IconButton, Select, skeletonGate } from '../../ui';
 
-/** Shared control styles (component styles are scoped, so features spread this string into their own `styles`). */
-export const FORM_CSS = `
-  .f { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-control); min-width: 0; width: 100%; }
-  .f:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-  .row { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-4); align-items: end; }
-  .field { display: grid; gap: var(--sp-2); min-width: 0; } .field > span { font-size: var(--fs-13); font-weight: 560; }
-  .chk { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); cursor: pointer; }
-  .chk input { width: 16px; height: 16px; accent-color: var(--primary); }
-  .actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
-  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--sp-4); }
-  h2 { font-size: var(--fs-17); line-height: var(--lh-17); letter-spacing: var(--track-17); margin: 0; }
-`;
-
 /**
  * Wraps an analysis result: thin progress bar while computing, skeleton on the very first load, an error with Retry
  * (previous data stays hidden behind it), or an empty state. The projected content shows when there is data.
@@ -82,7 +69,7 @@ export class AnalysisState {
     </label>
     <datalist [id]="id">@for (n of names(); track n) { <option [value]="shown(n)"></option> }</datalist>
   `,
-  styles: [`:host { display: block; min-width: 0; flex: 1 1 180px; } ${FORM_CSS}`],
+  styles: [`:host { display: block; min-width: 0; flex: 1 1 180px; }`],
 })
 export class EventInput {
   readonly label = input.required<string>();
@@ -127,7 +114,7 @@ const NO_VALUE: PropOp[] = ['set', 'not_set'];
     }
     <button st-button variant="ghost" size="sm" type="button" (click)="add()">{{ t('ana.addFilter') }}</button>
   `,
-  styles: [`:host { display: grid; gap: var(--sp-2); justify-items: start; } .line { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; width: 100%; } .key { flex: 1 1 140px; width: auto; } .val { flex: 1 1 140px; width: auto; } .op { width: 120px; } ${FORM_CSS}`],
+  styles: [`:host { display: grid; gap: var(--sp-2); justify-items: start; } .line { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; width: 100%; } .key { flex: 1 1 140px; width: auto; } .val { flex: 1 1 140px; width: auto; } .op { width: 120px; }`],
 })
 export class PropFilters {
   readonly value = model<PropFilter[]>([]);

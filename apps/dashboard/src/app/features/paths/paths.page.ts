@@ -8,7 +8,7 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { SegmentedControl, Select, Table } from '../../ui';
 import { analysis, persisted } from '../analytics-shared/analysis';
-import { AnalysisState, FORM_CSS } from '../analytics-shared/parts';
+import { AnalysisState } from '../analytics-shared/parts';
 import { AttributionView } from './attribution.view';
 import { CorrelationView } from './correlation.view';
 import { LifecycleView } from './lifecycle.view';
@@ -36,7 +36,7 @@ import { ProjectGate } from '../observe/project-gate';
         @case ('attribution') { <st-attribution-view /> }
         @default {
           <section class="card editor">
-            <div class="row">
+            <div class="form-row">
               <label class="field grow"><span>{{ t('paths.start') }}</span><input class="f" [value]="draft().startPath" placeholder="/pricing" (input)="patch({ startPath: $any($event.target).value })" /></label>
               <label class="field grow"><span>{{ t('paths.end') }}</span><input class="f" [value]="draft().endPath" placeholder="/checkout" (input)="patch({ endPath: $any($event.target).value })" /></label>
               <st-select [options]="stepOptions" [value]="'' + draft().steps" [label]="t('paths.steps')" (valueChange)="patch({ steps: +$event })" />
@@ -59,7 +59,7 @@ import { ProjectGate } from '../observe/project-gate';
       }
     </div></st-project-gate>
   `,
-  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .editor { display: grid; gap: var(--sp-3); } .grow { flex: 1 1 180px; } textarea.f { padding-block: var(--sp-2); resize: vertical; font-family: var(--font-mono); font-size: var(--fs-13); } .tabs { justify-self: start; max-width: 100%; overflow-x: auto; } .hint { margin-top: calc(-1 * var(--sp-2)); } ${FORM_CSS}`],
+  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .editor { display: grid; gap: var(--sp-3); } .grow { flex: 1 1 180px; } textarea.f { padding-block: var(--sp-2); resize: vertical; font-family: var(--font-mono); font-size: var(--fs-13); } .tabs { justify-self: start; max-width: 100%; overflow-x: auto; } .hint { margin-top: calc(-1 * var(--sp-2)); }`],
 })
 export class PathsPage {
   protected readonly t = inject(I18n).t;

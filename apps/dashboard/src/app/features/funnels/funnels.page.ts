@@ -8,7 +8,7 @@ import { ListFilter } from 'lucide-angular';
 import { Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table } from '../../ui';
 import { analysis, duration, pct, persisted } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
-import { AnalysisState, EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
+import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { DEFAULT_DRAFT, FunnelDraft, StepDraft, WindowUnit, barRows, buildQuery, stepUrl, withStepUrl } from './funnels.logic';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
@@ -51,7 +51,7 @@ import { ProjectGate } from '../observe/project-gate';
 
         <details class="more" [open]="!!draft().breakdown || draft().compare">
           <summary><span>{{ t('funnels.options') }}</span> <span class="muted small">{{ optsSummary() }}</span></summary>
-        <div class="row opts">
+        <div class="form-row opts">
           <div class="field"><span>{{ t('funnels.window') }}</span>
             <div class="win"><input class="f num" type="number" min="1" [value]="draft().windowValue" [attr.aria-label]="t('funnels.window')" (input)="patch({ windowValue: +$any($event.target).value || 1 })" />
               <st-select [options]="units()" [value]="draft().windowUnit" [label]="t('funnels.window')" [hideLabel]="true" (valueChange)="patch({ windowUnit: $any($event) })" /></div></div>
@@ -161,7 +161,7 @@ import { ProjectGate } from '../observe/project-gate';
     .pmark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: .7; }
     .val { text-align: right; display: flex; justify-content: flex-end; gap: var(--sp-2); } .drop { margin: 0; padding-left: calc(min(200px, 24%) + var(--sp-5)); }
     @media (max-width: 640px) { .bar { grid-template-columns: 1fr auto; } .track { grid-column: 1 / -1; grid-row: 2; } .drop { padding-left: var(--sp-2); } }
-    ${FORM_CSS}
+   
   `],
 })
 export class FunnelsPage {

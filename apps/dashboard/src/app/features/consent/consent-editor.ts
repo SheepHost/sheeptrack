@@ -62,7 +62,7 @@ const FALLBACK = { primary: '#004d40', background: '#f9fafb', text: '#2a3a40' };
               @for (f of fields; track f) {
                 @if (f === 'body') {
                   <label class="stack"><span class="small">{{ t('consent.text.' + f) }}</span>
-                    <textarea class="ctl" rows="5" [value]="tx[f]" (input)="setText({ body: $any($event.target).value })"></textarea></label>
+                    <textarea class="f" rows="5" [value]="tx[f]" (input)="setText({ body: $any($event.target).value })"></textarea></label>
                   @if (err('texts.' + lang() + '.' + f); as e) { <p class="err small" role="alert">{{ e }}</p> }
                 } @else {
                   <st-input [label]="t('consent.text.' + f)" [value]="tx[f]" [error]="err('texts.' + lang() + '.' + f)" (valueChange)="setField(f, $event)" />
@@ -114,7 +114,6 @@ const FALLBACK = { primary: '#004d40', background: '#f9fafb', text: '#2a3a40' };
     @media (min-width: 1100px) { .layout { grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); } .preview { position: sticky; top: calc(var(--toolbar-h) + var(--sp-4)); } }
     .bar { position: sticky; top: var(--sp-2); z-index: 5; } .grow { flex: 1; }
     .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); } .warn { color: var(--warning); }
-    .ctl { min-height: var(--hit); padding: var(--sp-2) var(--sp-3); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); width: 100%; resize: vertical; }
     .color { display: flex; gap: var(--sp-2); align-items: end; } .color st-input { flex: 1; min-width: 0; }
     .color input[type=color] { width: var(--hit); height: var(--hit); padding: 2px; border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--surface); cursor: pointer; }
     .cat { padding: var(--sp-1) 0; border-bottom: 1px solid var(--border); }

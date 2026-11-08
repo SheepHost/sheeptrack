@@ -5,7 +5,7 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { SegmentedControl } from '../../ui';
 import { analysis, pct, persisted } from '../analytics-shared/analysis';
-import { AnalysisState, EventInput, FORM_CSS } from '../analytics-shared/parts';
+import { AnalysisState, EventInput } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
 
 /** Stickiness: how many users were active on 1, 2, 3... periods of the range (FR-ADV stickiness). */
@@ -14,7 +14,7 @@ import { SeriesChart } from '../analytics-shared/series-chart';
   imports: [AnalysisState, SeriesChart, SegmentedControl, EventInput],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <section class="card editor row">
+    <section class="card editor form-row">
       <div class="field"><span>{{ t('insights.interval') }}</span><st-segmented [options]="intervals()" [value]="draft().interval" [label]="t('insights.interval')" (valueChange)="patch({ interval: $any($event) })" /></div>
       <st-event-input [label]="t('paths.activity')" [placeholder]="t('paths.anyEvent')" [value]="draft().event" (valueChange)="patch({ event: $event })" />
     </section>
@@ -25,7 +25,6 @@ import { SeriesChart } from '../analytics-shared/series-chart';
       </section>
     </st-analysis-state>
   `,
-  styles: [`.editor { gap: var(--sp-3); } ${FORM_CSS}`],
 })
 export class StickinessView {
   protected readonly t = inject(I18n).t;
