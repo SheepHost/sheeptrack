@@ -3,7 +3,7 @@ import { installClicks, installScroll } from './autocapture.js';
 import type { Choices, ReplayHandle } from './ctx.js';
 import { installDebug } from './debug.js';
 import { createFlags } from './flags.js';
-import { SENSITIVE_PARAMS, cleanUrl, pack, ua, uuid7 } from './util.js';
+import { SENSITIVE_PARAMS, cleanUrl, pack, uuid7 } from './util.js';
 
 export interface InitOptions {
   host: string;
@@ -94,7 +94,7 @@ const getJson = async (path: string, body?: unknown) => {
 const drop = () => [...SENSITIVE_PARAMS, ...(o?.sensitiveParams ?? []), ...(cfg?.replay.mask.ignore_url_params ?? [])].map((s) => s.toLowerCase());
 function props(): Record<string, unknown> {
   const d = document.documentElement;
-  return { url: cleanUrl(location.href, drop()), referrer: ref, lang: navigator.language, viewport_w: d.clientWidth, viewport_h: d.clientHeight, platform: 'web', ...ua(), app_version: o.release, ...utm };
+  return { url: cleanUrl(location.href, drop()), referrer: ref, lang: navigator.language, viewport_w: d.clientWidth, viewport_h: d.clientHeight, platform: 'web', app_version: o.release, ...utm };
 }
 function sid(): string {
   const t = Date.now();
@@ -292,14 +292,14 @@ export function init(publicKey: string, options: InitOptions) {
   host = o.host.replace(/\/$/, '');
   env = o.environment;
   ck = rd('pt_consent');
-  fl = createFlags({
+  const cached = ck?.c.analytics ? rd('pt_cfg') : null;
+  if (cached && cached.consent?.version === ck!.v) { cfg = cached; onConfig(); } // same policy version: safe to trust the stored choice
+  fl = createFlags({ // after the cached config: its cache is only readable once mode() can be 'full'
     key, env, pollMs: o.flagsPollMs ?? 30000, capture, json: getJson, id: () => userId ?? anonId,
     props: () => ({ ...props(), $platform: 'web', ...traits }),
     load: () => (mode() === 'full' ? localStorage.getItem('pt_flags') : null), save: (v) => w('pt_flags', JSON.parse(v)),
     canPost: () => canSend(),
   });
-  const cached = ck?.c.analytics ? rd('pt_cfg') : null;
-  if (cached && cached.consent?.version === ck!.v) { cfg = cached; onConfig(); } // same policy version: safe to trust the stored choice
   void (async () => {
     const r = await req(`${host}/i/v1/config?key=${encodeURIComponent(key)}`, {}, 5);
     const fresh = r?.ok ? await r.json().catch(() => null) : null;

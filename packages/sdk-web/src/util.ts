@@ -41,12 +41,3 @@ export async function pack(s: string): Promise<Blob> {
   const z = await new Response(new Blob([s]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
   return new Blob([z], { type: 'text/plain' });
 }
-
-export function ua(): { os: string; os_version?: string; browser: string; browser_version?: string } {
-  const s = navigator.userAgent;
-  const m = (r: RegExp) => s.match(r)?.[1];
-  const os = /Windows/.test(s) ? 'Windows' : /Android/.test(s) ? 'Android' : /iPhone|iPad|iPod/.test(s) ? 'iOS' : /Mac OS X/.test(s) ? 'macOS' : /CrOS/.test(s) ? 'ChromeOS' : /Linux/.test(s) ? 'Linux' : 'Other';
-  const os_version = m(/(?:Windows NT|Android|OS|Mac OS X) ([\d._]+)/)?.replace(/_/g, '.');
-  const [browser, r] = /Edg\//.test(s) ? ['Edge', /Edg\/([\d.]+)/] : /OPR\//.test(s) ? ['Opera', /OPR\/([\d.]+)/] : /Firefox\//.test(s) ? ['Firefox', /Firefox\/([\d.]+)/] : /Chrome\//.test(s) ? ['Chrome', /Chrome\/([\d.]+)/] : /Safari\//.test(s) ? ['Safari', /Version\/([\d.]+)/] : ['Other', /$^/];
-  return { os, os_version, browser: browser as string, browser_version: m(r as RegExp) };
-}
