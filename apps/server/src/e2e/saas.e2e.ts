@@ -116,7 +116,8 @@ test('plans: operator CRUD, limits applied to the organization without restart',
   const set = await op.client.req('PATCH', `/api/v1/operator/organizations/${A.orgId}`, { planId: plan.json.id });
   assert.equal(set.status, 200, set.text);
 
-  assert.equal((await A.client.req('POST', '/api/v1/projects', { name: 'one' })).status, 201);
+  const burst = await Promise.all([1, 2, 3].map((i) => A.client.req('POST', '/api/v1/projects', { name: `one-${i}` })));
+  assert.deepEqual(burst.map((r) => r.status).sort(), [201, 429, 429], 'concurrent creations cannot overshoot the limit');
   assert.equal((await A.client.req('POST', '/api/v1/projects', { name: 'two' })).status, 429, 'plan limit');
   assert.equal((await op.client.req('DELETE', `/api/v1/operator/plans/${plan.json.id}`)).status, 409, 'plan in use');
   assert.equal((await A.client.req('PUT', `/api/v1/organizations/${A.orgId}/sso`, { issuer: 'https://id.example.com', clientId: 'c', clientSecret: 's' })).status, 403, 'feature switched off by the plan');
