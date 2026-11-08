@@ -1,6 +1,5 @@
 export * from './badge';
 export * from './button';
-export * from './chart-card';
 export * from './command-palette';
 export * from './confirm-sheet';
 export * from './date-range';

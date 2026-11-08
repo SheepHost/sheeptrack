@@ -3,18 +3,19 @@ import { RouterLink } from '@angular/router';
 import { ObserveApi, Ranked, bucketUnit, deltaPct, previousBounds, rangeBounds } from '../../core/api-observe';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
-import { Button, ChartCard, Column, EmptyState, SegmentedControl, Skeleton, Stat, Table } from '../../ui';
+import { Button, Column, EmptyState, SegmentedControl, Skeleton, Stat, Table } from '../../ui';
 import { bucketLabel, countryName, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { ProjectGate } from '../observe/project-gate';
 import { WIDE_FILTERS, everReceived } from '../observe/ever-received';
 import { funnelLink } from '../funnels/funnels.logic';
 import { HelpLink } from '../help/help-link';
+import { SeriesChart } from '../analytics-shared/series-chart';
 
 /** Overview (FR-UI, FR-ANA-07): animated counters with comparison, trend, and cookie-less web analytics. */
 @Component({
   selector: 'st-overview-page',
-  imports: [HelpLink, ProjectGate, Button, ChartCard, EmptyState, LoadError, RouterLink, SegmentedControl, Skeleton, Stat, Table],
+  imports: [HelpLink, ProjectGate, Button, EmptyState, SeriesChart, LoadError, RouterLink, SegmentedControl, Skeleton, Stat, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -42,7 +43,8 @@ import { HelpLink } from '../help/help-link';
           </section></div>
         </st-skeleton>
 
-        <st-chart-card [title]="t('overview.trend')" [labels]="labels()" [series]="series()" [loading]="data.isLoading()" />
+        <section class="card"><header class="card-head"><h3>{{ t('overview.trend') }}</h3></header>
+          <st-series-chart [label]="t('overview.trend')" [labels]="labels()" [series]="series()" [loading]="data.isLoading()" /></section>
 
         <div class="tops">
           @for (top of tops(); track top.key) {

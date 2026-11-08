@@ -4,7 +4,8 @@ import { Connectivity } from '../../core/api';
 import { I18n } from '../../core/i18n';
 import { Settings } from '../../core/settings';
 import { PreferencesSheet } from '../../shell/preferences-sheet';
-import { Badge, Button, ChartCard, ChartSeries, CommandPalette, Commands, ConfirmSheet, DateRange, DateRangePicker, EmptyState, Icon, Input, Logo, SegmentedControl, Select, Sheet, Skeleton, Stat, Table, Toasts, Toggle } from '../../ui';
+import { Serie, SeriesChart } from '../analytics-shared/series-chart';
+import { Badge, Button, CommandPalette, Commands, ConfirmSheet, DateRange, DateRangePicker, EmptyState, Icon, Input, Logo, SegmentedControl, Select, Sheet, Skeleton, Stat, Table, Toasts, Toggle } from '../../ui';
 
 const DAYS = (n: number) => Array.from({ length: n }, (_, i) => `${i + 1}`);
 const wave = (n: number, a: number, p: number) => Array.from({ length: n }, (_, i) => Math.round(a * (1.4 + Math.sin(i / p) + Math.cos(i / (p * 2.3)) * 0.4)));
@@ -12,7 +13,7 @@ const wave = (n: number, a: number, p: number) => Array.from({ length: n }, (_, 
 /** Living style guide at /dev/kit - every kit component in its states. Used for reference screenshots. */
 @Component({
   selector: 'st-dev-kit',
-  imports: [Badge, Button, ChartCard, CommandPalette, ConfirmSheet, DateRangePicker, EmptyState, Icon, Input, Logo, PreferencesSheet, SegmentedControl, Select, Sheet, Skeleton, Stat, Table, Toggle],
+  imports: [Badge, Button, CommandPalette, ConfirmSheet, DateRangePicker, EmptyState, Icon, Input, Logo, PreferencesSheet, SegmentedControl, Select, SeriesChart, Sheet, Skeleton, Stat, Table, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -71,7 +72,8 @@ const wave = (n: number, a: number, p: number) => Array.from({ length: n }, (_, 
           <st-segmented label="Period" [options]="periods" [(value)]="period" />
           <button st-button type="button" (click)="reload()">Recompute</button>
         </div>
-        <st-chart-card title="Events per day" [labels]="labels()" [series]="series()" [loading]="chartLoading()" />
+        <section class="card"><header class="card-head"><h3>Events per day</h3></header>
+          <st-series-chart label="Events per day" [labels]="labels()" [series]="series()" [loading]="chartLoading()" /></section>
       </section>
 
       <section class="stack"><h2>Table &amp; skeleton</h2>
@@ -132,7 +134,7 @@ export class DevKitPage {
   protected readonly periods = [{ value: '7', label: '7 d' }, { value: '14', label: '14 d' }, { value: '30', label: '30 d' }];
   protected readonly chartLoading = signal(false);
   protected readonly labels = computed(() => DAYS(+this.period()));
-  protected readonly series = computed<ChartSeries[]>(() => (this.chartLoading() ? [] : [{ name: 'Events', values: wave(+this.period(), 400, 3) }, { name: 'Sessions', values: wave(+this.period(), 140, 4.5) }]));
+  protected readonly series = computed<Serie[]>(() => (this.chartLoading() ? [] : [{ name: 'Events', values: wave(+this.period(), 400, 3) }, { name: 'Sessions', values: wave(+this.period(), 140, 4.5) }]));
 
   protected readonly tableLoading = signal(false);
   protected readonly cols = [{ key: 'id', label: 'Session' }, { key: 'country', label: 'Country' }, { key: 'dur', label: 'Duration (s)', num: true }, { key: 'events', label: 'Events', num: true }];
