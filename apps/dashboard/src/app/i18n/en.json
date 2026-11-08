@@ -955,13 +955,10 @@
   "install.origins.askAdmin": "Ask an admin to add your site address in Settings > Project.",
   "install.next.title": "What next?",
   "install.next.overview": "See the overview",
-  "install.next.overviewHint": "Visitors, pages, sources and devices at a glance.",
   "install.next.events": "Track a key action",
   "install.next.eventsHint": "Sign-up, purchase… with track() or the data-pt-event attribute.",
-  "install.next.funnels": "Measure a conversion",
+  "install.next.funnels": "Create a funnel",
   "install.next.funnelsHint": "A funnel shows where visitors drop off.",
-  "install.next.team": "Invite your team",
-  "install.next.teamHint": "Each member gets a role: read, edit or admin.",
   "install.next.consent": "Publish the consent banner",
   "install.next.consentHint": "Required for replays and persistent ids (GDPR).",
   "install.trouble.title": "Nothing arriving?",
@@ -1183,5 +1180,11 @@
   "paths.tabHint.attribution": "Conversions credited to the first or last touch, by source, medium or campaign.",
   "dashboards.starter.visitors": "Visitors and page views",
   "dashboards.starter.pages": "Top pages",
-  "dashboards.starter.funnel": "Page view → key event (rename \"signup\" to your event)"
+  "dashboards.starter.funnel": "Page view → key event (rename \"signup\" to your event)",
+  "install.first.name": "Event",
+  "install.first.url": "Page",
+  "install.first.time": "Received",
+  "install.first.device": "Device",
+  "install.gaveUp": "Still nothing after 15 minutes: checking stopped. Go through the common causes below, then check again.",
+  "install.recheck": "Check again"
 }

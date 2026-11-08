@@ -43,7 +43,7 @@ Vous utilisez un agent de code (Claude Code, Cursor…) ? Cliquez sur **Copier l
       title: '3. Voir le premier événement',
       body: `Déployez, puis chargez une page de votre site. À l'étape 3, **Vérification de l'installation** passe de « En attente du premier événement… » à **Premiers événements reçus**, sans recharger la page. Le SDK envoie ses événements par lots, toutes les 5 secondes ou à partir de 20 événements.
 
-Les suggestions **Et maintenant ?** s'affichent alors : aperçu, action clé, entonnoir, équipe, consentement.
+Le premier événement s'affiche (nom, page, heure, appareil) avec le bouton **Voir l'aperçu**, suivi de trois suggestions **Et maintenant ?** : suivre une action clé, créer un entonnoir, publier le bandeau de consentement. Sans événement après 15 minutes, la vérification s'arrête et propose de la relancer.
 
 Si rien n'arrive, dépliez **Rien n'arrive ?** :
 

@@ -955,13 +955,10 @@
   "install.origins.askAdmin": "Demandez à un administrateur d'ajouter l'adresse de votre site dans Paramètres > Projet.",
   "install.next.title": "Et maintenant ?",
   "install.next.overview": "Voir l'aperçu",
-  "install.next.overviewHint": "Visiteurs, pages, sources et appareils en un coup d'œil.",
   "install.next.events": "Suivre une action clé",
   "install.next.eventsHint": "Inscription, achat… avec track() ou l'attribut data-pt-event.",
-  "install.next.funnels": "Mesurer une conversion",
+  "install.next.funnels": "Créer un entonnoir",
   "install.next.funnelsHint": "Un entonnoir montre où les visiteurs décrochent.",
-  "install.next.team": "Inviter votre équipe",
-  "install.next.teamHint": "Chaque membre reçoit un rôle : lecture, édition ou administration.",
   "install.next.consent": "Publier le bandeau de consentement",
   "install.next.consentHint": "Requis pour les replays et les identifiants persistants (RGPD).",
   "install.trouble.title": "Rien n'arrive ?",
@@ -1183,5 +1180,11 @@
   "paths.tabHint.attribution": "Les conversions créditées au premier ou au dernier contact, par source, support ou campagne.",
   "dashboards.starter.visitors": "Visiteurs et pages vues",
   "dashboards.starter.pages": "Pages les plus vues",
-  "dashboards.starter.funnel": "Page vue → événement clé (renommez « signup » en votre événement)"
+  "dashboards.starter.funnel": "Page vue → événement clé (renommez « signup » en votre événement)",
+  "install.first.name": "Événement",
+  "install.first.url": "Page",
+  "install.first.time": "Reçu le",
+  "install.first.device": "Appareil",
+  "install.gaveUp": "Toujours rien après 15 minutes : la vérification s'est arrêtée. Parcourez les causes fréquentes ci-dessous, puis relancez-la.",
+  "install.recheck": "Relancer la vérification"
 }

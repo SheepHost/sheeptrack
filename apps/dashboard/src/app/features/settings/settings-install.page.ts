@@ -6,11 +6,11 @@ import { RouterLink } from '@angular/router';
 import { ProjectsApi } from '../../core/api';
 import { Badge, Button, Input, SegmentedControl, Skeleton, Toasts } from '../../ui';
 import { SettingsApi } from './settings.api';
-import { FRAMEWORKS, Framework, agentPrompts, hasEvents, siteOrigin, snippetFor } from './settings.logic';
+import { FRAMEWORKS, FirstEvent, Framework, agentPrompts, firstEvent, hasEvents, siteOrigin, snippetFor } from './settings.logic';
 import { HelpLink } from '../help/help-link';
 import { SettingsNoProject } from './no-project';
 
-type Probe = 'waiting' | 'received' | 'unavailable';
+type Probe = 'waiting' | 'received' | 'unavailable' | 'gaveUp';
 const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
 
 /** UC1: copy the snippet for your stack, then watch "first events received" flip live (light poll, paused when the tab is hidden). */
@@ -74,6 +74,15 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
           @switch (probe()) {
             @case ('received') {
               <div class="row"><st-badge tone="success">{{ t('install.received') }}</st-badge><span class="muted small">{{ t('install.receivedHint') }}</span></div>
+              @if (first(); as e) {
+                <dl class="first">
+                  <dt>{{ t('install.first.name') }}</dt><dd><code>{{ e.name }}</code></dd>
+                  @if (e.url) { <dt>{{ t('install.first.url') }}</dt><dd class="wrap">{{ e.url }}</dd> }
+                  @if (e.ts) { <dt>{{ t('install.first.time') }}</dt><dd>{{ i18n.date(e.ts) }}</dd> }
+                  @if (e.device) { <dt>{{ t('install.first.device') }}</dt><dd>{{ e.device }}</dd> }
+                </dl>
+              }
+              <div class="row"><a st-button variant="primary" routerLink="/overview" queryParamsHandling="merge">{{ t('install.next.overview') }}</a></div>
               <h3>{{ t('install.next.title') }}</h3>
               <ul class="next" role="list">
                 @for (n of next; track n.key) {
@@ -83,9 +92,14 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
             }
             @case ('unavailable') { <p class="muted small">{{ t('install.unavailable') }}</p> }
             @default {
-              <div class="row"><span class="pulse" aria-hidden="true"></span><span>{{ t('install.waiting') }}</span></div>
-              <p class="muted small">{{ t('install.waitingHint') }}</p>
-              <details class="trouble">
+              @if (probe() === 'gaveUp') {
+                <p class="warn small" role="status">{{ t('install.gaveUp') }}</p>
+                <div class="row"><button st-button type="button" (click)="recheck()">{{ t('install.recheck') }}</button></div>
+              } @else {
+                <div class="row"><span class="pulse" aria-hidden="true"></span><span>{{ t('install.waiting') }}</span></div>
+                <p class="muted small">{{ t('install.waitingHint') }}</p>
+              }
+              <details class="trouble" [open]="probe() === 'gaveUp'">
                 <summary>{{ t('install.trouble.title') }}</summary>
                 <ul class="small">
                   <li>{{ t('install.trouble.origin') }}</li>
@@ -117,6 +131,8 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
     .next { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
     .next a { display: grid; gap: var(--sp-1); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); text-decoration: none; color: var(--text); }
     .next a:hover { background: var(--surface-2); }
+    .first { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-1) var(--sp-4); margin: 0; font-size: var(--fs-13); }
+    .first dt { color: var(--text-2); } .first dd { margin: 0; min-width: 0; }
     .trouble summary { cursor: pointer; display: flex; align-items: center; min-height: var(--hit); font-weight: 560; }
     .trouble ul { margin: 0; padding-left: 1.2em; display: grid; gap: var(--sp-2); } .wrap { overflow-wrap: anywhere; }
     .code { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow-x: auto; white-space: pre; }
@@ -129,8 +145,12 @@ export class SettingsInstallPage {
   private readonly projects = inject(ProjectsApi);
   private readonly api = inject(SettingsApi);
   private readonly toasts = inject(Toasts);
-  protected readonly t = inject(I18n).t;
+  protected readonly i18n = inject(I18n);
+  protected readonly t = this.i18n.t;
   protected readonly project = this.ws.project;
+  /** The first event received, shown as proof that the install works. */
+  protected readonly first = signal<FirstEvent | null>(null);
+  private readonly attempt = signal(0); // "Check again" after giving up restarts the poll
   protected readonly fw = signal<string>('html');
   protected readonly host = signal('');
   protected readonly probe = signal<Probe>('waiting');
@@ -143,8 +163,7 @@ export class SettingsInstallPage {
   protected readonly doctorCmd = computed(() => `curl "${this.host()}/i/v1/doctor?key=${this.project()?.publicKey ?? ''}&origin=${this.origins()[0] ?? 'https://www.example.com'}"`);
   /** After the first event: where most people go next, each with its own guide or screen. */
   protected readonly next = [
-    { key: 'overview', link: '/overview' }, { key: 'events', link: '/help/evenements-personnalises' }, { key: 'funnels', link: '/funnels' },
-    { key: 'team', link: '/organization' }, { key: 'consent', link: '/consent' },
+    { key: 'events', link: '/help/evenements-personnalises' }, { key: 'funnels', link: '/funnels' }, { key: 'consent', link: '/settings/consent' },
   ];
   protected readonly prompts = computed(() => agentPrompts(this.project()?.publicKey ?? '', this.host()));
 
@@ -154,25 +173,30 @@ export class SettingsInstallPage {
     inject(DestroyRef).onDestroy(() => { run++; clearTimeout(timer); });
     effect(() => {
       const p = this.project();
+      this.attempt();
       if (!p) return;
       const id = ++run, started = Date.now();
       untracked(() => {
-        this.probe.set('waiting'); this.host.set('');
+        this.probe.set('waiting'); this.host.set(''); this.first.set(null);
         // The instance's public URL comes from the server so the snippet is right behind a proxy.
         firstValueFrom(this.api.snippet(p.id)).then((s) => id === run && this.host.set(s.host), () => id === run && this.host.set(location.origin));
         const tick = async () => {
           if (id !== run) return;
           if (!document.hidden) {
             try {
-              if (hasEvents(await firstValueFrom(this.api.events(p.id)))) { if (id === run) this.probe.set('received'); return; }
+              const body = await firstValueFrom(this.api.events(p.id));
+              if (hasEvents(body)) { if (id === run) { this.first.set(firstEvent(body)); this.probe.set('received'); } return; }
             } catch (e) { if ((e as { status?: number }).status === 404) { if (id === run) this.probe.set('unavailable'); return; } }
           }
           if (Date.now() - started < GIVE_UP_MS) timer = setTimeout(tick, POLL_MS);
+          else if (id === run) this.probe.set('gaveUp');
         };
         clearTimeout(timer); void tick();
       });
     });
   }
+
+  protected recheck(): void { this.attempt.update((n) => n + 1); }
 
   /** Step 1 inline: the most common reason nothing arrives is a missing allowed origin. */
   protected async addOrigin(e: Event): Promise<void> {

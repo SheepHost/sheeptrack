@@ -43,7 +43,7 @@ Using a coding agent (Claude Code, Cursor…)? Click **Copy the prompt for your 
       title: '3. See the first event',
       body: `Deploy, then load a page of your site. In step 3, **Installation check** goes from "Waiting for the first event…" to **First events received**, without reloading. The SDK sends events in batches, every 5 seconds or from 20 events.
 
-The **What next?** suggestions then appear: overview, key action, funnel, team, consent.
+The first event shows up (name, page, time, device) with a **See the overview** button, followed by three **What next?** suggestions: track a key action, create a funnel, publish the consent banner. With no event after 15 minutes, checking stops and offers to start again.
 
 If nothing arrives, open **Nothing arriving?**:
 
