@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { Prisma } from '../generated/prisma/client.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { AuditService } from '../core/audit.service.js';
 import { sha256 } from '../core/crypto.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
@@ -7,24 +7,24 @@ import { S3Service } from '../core/s3.service.js';
 import type { Principal } from '../core/tenant-context.js';
 
 const MAX_EXPORT_EVENTS = 100_000;
+/** Export and erasure read / delete a whole person: far beyond the 10 s default transaction timeout for a heavy user. */
+const LONG = { timeout: 300_000 };
 
 /** SEC-05 / UC5: right of access and erasure for one distinct_id and every identity linked to it. */
 @Injectable()
 export class GdprService {
   constructor(private readonly prisma: PrismaService, private readonly s3: S3Service, private readonly audit: AuditService) {}
 
-  /** The distinct_id plus transitive identity_links in both directions (anonymous ids merged into it, ids it was merged into). */
+  /** The distinct_id plus transitive identity_links in both directions (anonymous ids merged into it, ids it was merged into), to the fixpoint. */
   private async identities(tx: Tx, projectId: string, distinctId: string): Promise<string[]> {
-    const ids = new Set([distinctId]);
-    for (let round = 0; round < 5; round++) {
-      const links = await tx.identityLink.findMany({
-        where: { projectId, OR: [{ distinctId: { in: [...ids] } }, { anonymousId: { in: [...ids] } }] }, select: { anonymousId: true, distinctId: true },
-      });
-      const before = ids.size;
-      for (const l of links) { ids.add(l.anonymousId); ids.add(l.distinctId); }
-      if (ids.size === before) break;
-    }
-    return [...ids];
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      WITH RECURSIVE ids(id) AS (
+        SELECT ${distinctId}::text
+        UNION -- not ALL: an id already reached adds no row, so the walk stops at the fixpoint
+        SELECT CASE WHEN l.anonymous_id = ids.id THEN l.distinct_id ELSE l.anonymous_id END
+        FROM identity_links l JOIN ids ON l.project_id = ${projectId}::uuid AND (l.anonymous_id = ids.id OR l.distinct_id = ids.id))
+      SELECT id FROM ids`;
+    return rows.map((r) => r.id);
   }
 
   async exportPerson(orgId: string, projectId: string, distinctId: string) {
@@ -47,10 +47,14 @@ export class GdprService {
         persons, identityLinks, sessions, replayChunks: chunks, cohorts: cohorts.map((c) => c.cohort),
         events: events.slice(0, MAX_EXPORT_EVENTS), eventsTruncated: events.length > MAX_EXPORT_EVENTS,
       };
-    });
+    }, LONG);
   }
 
-  /** Blobs first (a failure leaves every row in place so the request can simply be repeated), then rows in one transaction. */
+  /**
+   * Blobs first, then events by batches, then the other rows and the identity links in one last transaction: until it commits,
+   * a failed run leaves the links (so the same ids are found again) and the chunk rows (their already deleted blobs are deleted again,
+   * which S3 accepts), and repeating the request finishes the job.
+   */
   async erasePerson(orgId: string, projectId: string, distinctId: string, actor: Principal | undefined) {
     const { ids, keys } = await this.prisma.withOrg(orgId, async (tx) => {
       const ids = await this.identities(tx, projectId, distinctId);
@@ -58,12 +62,13 @@ export class GdprService {
         SELECT c.s3_key FROM replay_chunks c JOIN sessions s ON s.project_id = c.project_id AND s.id = c.session_id
         WHERE c.project_id = ${projectId}::uuid AND s.distinct_id = ANY(${ids}::text[])`;
       return { ids, keys: rows.map((r) => r.s3_key) };
-    });
+    }, LONG);
     await this.s3.deleteKeys(keys);
 
+    const ids2 = await this.prisma.withOrg(orgId, (tx) => this.identities(tx, projectId, distinctId)); // links added since the first pass
+    const all = [...new Set([...ids, ...ids2])];
+    const batched = await this.prisma.deleteBatched(orgId, 'events', 'project_id, ts, id', Prisma.sql`project_id = ${projectId}::uuid AND distinct_id = ANY(${all}::text[])`);
     const deleted = await this.prisma.withOrg(orgId, async (tx) => {
-      const ids2 = await this.identities(tx, projectId, distinctId); // links added since the first pass
-      const all = [...new Set([...ids, ...ids2])];
       const chunks = await tx.$executeRaw`DELETE FROM replay_chunks c USING sessions s WHERE c.project_id = s.project_id AND c.session_id = s.id
         AND c.project_id = ${projectId}::uuid AND s.distinct_id = ANY(${all}::text[])`;
       const events = await tx.$executeRaw`DELETE FROM events WHERE project_id = ${projectId}::uuid AND distinct_id = ANY(${all}::text[])`;
@@ -71,8 +76,8 @@ export class GdprService {
       const persons = await tx.person.deleteMany({ where: { projectId, distinctId: { in: all } } });
       const links = await tx.identityLink.deleteMany({ where: { projectId, OR: [{ distinctId: { in: all } }, { anonymousId: { in: all } }] } });
       const cohorts = await tx.cohortMember.deleteMany({ where: { distinctId: { in: all }, cohort: { projectId } } });
-      return { identities: all.length, events, sessions, replayChunks: chunks, persons: persons.count, identityLinks: links.count, cohortMembers: cohorts.count };
-    }, );
+      return { identities: all.length, events: batched + events, sessions, replayChunks: chunks, persons: persons.count, identityLinks: links.count, cohortMembers: cohorts.count };
+    }, LONG);
     // The audit trail records that an erasure happened, never the identifier itself.
     await this.audit.log(orgId, actor, 'person.erase', `${projectId}:${sha256(distinctId).slice(0, 16)}`, { ...deleted, blobs: keys.length } as Prisma.InputJsonValue);
     return { ...deleted, blobs: keys.length };

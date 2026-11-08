@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { AnalyticsService, type QueryType } from '../analytics/analytics.service.js';
+import { limiter } from '../core/limit.js';
 import { PrismaService } from '../core/prisma.service.js';
 import type { WidgetDto } from './dto.js';
 
@@ -45,14 +46,15 @@ export class DashboardsService {
     await this.prisma.withOrg(orgId, (tx) => tx.dashboard.delete({ where: { id } }));
   }
 
-  /** Runs every widget; a failing widget reports its error without breaking the others. */
+  /** Runs every widget, two at a time (each may fork); a failing widget reports its error without breaking the others. */
   async results(orgId: string, projectId: string, id: string) {
     const d = await this.get(orgId, projectId, id);
     const widgets = d.widgets as unknown as (WidgetDto & { id: string })[];
-    return Promise.all(widgets.map(async (w) => {
+    const slot = limiter(2);
+    return Promise.all(widgets.map((w) => slot(async () => {
       try { return { id: w.id, type: w.type, result: await this.analytics.run(projectId, w.type as QueryType, w.params, orgId) }; }
       catch (e) { return { id: w.id, type: w.type, error: (e as Error).message }; }
-    }));
+    })));
   }
 
   // ---- annotations (FR-ADV-10) ----

@@ -5,7 +5,7 @@ import { PrismaService } from '../core/prisma.service.js';
 import { TenantContext } from '../core/tenant-context.js';
 import * as D from './dto.js';
 import { EventStore } from './event-store.js';
-import type { Filters, PropFilter, Scope } from './sql/common.js';
+import { QueryError, type Filters, type PropFilter, type Scope } from './sql/common.js';
 
 /** Analysis types a dashboard widget can reference, with the DTO validating their parameters. */
 export const QUERY_TYPES = {
@@ -22,6 +22,12 @@ export function resolveFilters(d: D.FiltersDto | undefined, now = new Date()): F
   if (!(from < to)) throw new BadRequestException('dateFrom must be before dateTo');
   if (to.getTime() - from.getTime() > 400 * 86400_000) throw new BadRequestException('Period is limited to 400 days');
   return { from, to, environment: d?.environment, appVersion: d?.appVersion, properties: d?.properties as PropFilter[] | undefined, cohortIds: d?.cohortIds, excludeCohortIds: d?.excludeCohortIds };
+}
+
+/** class-validator errors of `plain` read as `cls`, one "property: reasons" line each (empty = valid). */
+export async function validationErrors(cls: new () => object, plain: unknown): Promise<string[]> {
+  const errors = await validate(plainToInstance(cls, (plain ?? {}) as object), { whitelist: true, forbidNonWhitelisted: true });
+  return errors.map((e) => `${e.property}: ${Object.values(e.constraints ?? { nested: 'invalid' }).join(', ')}`);
 }
 
 @Injectable()
@@ -60,7 +66,7 @@ export class AnalyticsService {
       }
     } catch (e) {
       // Spec errors (formula, steps) are the caller's mistake, not a 500.
-      if (e instanceof Error && /^(Invalid formula|Unknown series|Series |A funnel|First and last|step must|Users cannot)/.test(e.message)) throw new BadRequestException(e.message);
+      if (e instanceof QueryError) throw new BadRequestException(e.message);
       throw e;
     }
   }
@@ -69,7 +75,6 @@ export class AnalyticsService {
   static async validateParams(type: string, params: unknown): Promise<string[]> {
     const cls = QUERY_TYPES[type as QueryType];
     if (!cls) return [`Unknown query type "${type}"`];
-    const errors = await validate(plainToInstance(cls, params ?? {}) as object, { whitelist: true, forbidNonWhitelisted: true });
-    return errors.map((e) => `${e.property}: ${Object.values(e.constraints ?? { nested: 'invalid' }).join(', ')}`);
+    return validationErrors(cls, params);
   }
 }

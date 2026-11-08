@@ -1,8 +1,8 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { AnalyticsService } from '../analytics/analytics.service.js';
-import { withAdvisoryLock } from '../analytics/lock.js';
 import type { CohortDefinition, CohortRule } from '../analytics/sql/cohort.js';
+import { runLocked } from '../core/lock.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { isObject } from '../ingest/ingest.lib.js';
 import type { CohortDefinitionDto } from './dto.js';
@@ -73,7 +73,7 @@ export class CohortsService {
     const c = await this.get(orgId, projectId, id);
     if (c.kind !== 'dynamic') throw new BadRequestException('Static cohorts are not recomputed');
     const scope = await this.analytics.scope(projectId, orgId);
-    const uids = await this.analytics.store.cohortUids(scope, c.definition as unknown as CohortDefinition);
+    const uids = await this.analytics.store.cohortUids(scope, c.definition as unknown as CohortDefinition, MAX_MEMBERS + 1); // one more: "too large" without loading them all
     if (uids.length > MAX_MEMBERS) throw new BadRequestException(`Cohort too large (> ${MAX_MEMBERS} members)`);
     await this.replaceMembers(orgId, id, uids);
     return this.get(orgId, projectId, id);
@@ -137,19 +137,15 @@ export class CohortsService {
   }
 
   @Cron(CronExpression.EVERY_HOUR)
-  async recomputeAll() {
-    try {
-      await withAdvisoryLock(this.prisma, 'cohorts.recompute', async () => {
-        const orgs = await this.prisma.organization.findMany({ where: { status: 'active' }, select: { id: true } });
-        for (const { id: orgId } of orgs) {
-          const cohorts = await this.prisma.withOrg(orgId, (tx) => tx.cohort.findMany({ where: { kind: 'dynamic' }, select: { id: true, projectId: true } }));
-          for (const c of cohorts) {
-            try { await this.recompute(orgId, c.projectId, c.id); } catch (e) { this.log.error(`cohort ${c.id}: ${(e as Error).message}`); }
-          }
+  recomputeAll() {
+    return runLocked(this.log, 'cohorts.recompute', async () => {
+      const orgs = await this.prisma.organization.findMany({ where: { status: 'active' }, select: { id: true } });
+      for (const { id: orgId } of orgs) {
+        const cohorts = await this.prisma.withOrg(orgId, (tx) => tx.cohort.findMany({ where: { kind: 'dynamic' }, select: { id: true, projectId: true } }));
+        for (const c of cohorts) {
+          try { await this.recompute(orgId, c.projectId, c.id); } catch (e) { this.log.error(`cohort ${c.id}: ${(e as Error).message}`); }
         }
-      });
-    } catch (e) {
-      this.log.error(`recomputeAll failed: ${(e as Error).message}`);
-    }
+      }
+    });
   }
 }

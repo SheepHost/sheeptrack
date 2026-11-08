@@ -1,9 +1,9 @@
 import { BadRequestException, Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { MinRole, Scope } from '../auth/decorators.js';
-import { AnalyticsService, resolveFilters } from './analytics.service.js';
+import { AnalyticsService, resolveFilters, validationErrors } from './analytics.service.js';
 import * as D from './dto.js';
-import type { PropFilter } from './sql/common.js';
+import { QueryError } from './sql/common.js';
 
 const parseJson = <T>(s: string | undefined, what: string): T | undefined => {
   if (!s) return undefined;
@@ -22,12 +22,17 @@ export class AnalyticsController {
   @Get('events')
   async list(@Param('projectId') pid: string, @Query() q: D.EventsListQueryDto) {
     const s = await this.svc.scope(pid);
-    const filters = resolveFilters({
-      dateFrom: q.dateFrom, dateTo: q.dateTo, environment: q.environment, appVersion: q.appVersion,
-      properties: parseJson<PropFilter[]>(q.properties, 'properties') as D.PropFilterDto[] | undefined,
-      cohortIds: q.cohortIds?.split(',').filter(Boolean),
-    });
-    return this.svc.store.list(s, { filters, name: q.name, distinctId: q.distinctId, sessionId: q.sessionId, cursor: q.cursor, limit: q.limit ?? 50 });
+    // The query string carries them as JSON / CSV: validate them as the body filters of the other analyses are.
+    const extra = { properties: parseJson<D.PropFilterDto[]>(q.properties, 'properties'), cohortIds: q.cohortIds?.split(',').filter(Boolean) };
+    const errors = await validationErrors(D.FiltersDto, extra);
+    if (errors.length) throw new BadRequestException(errors);
+    const filters = resolveFilters({ dateFrom: q.dateFrom, dateTo: q.dateTo, environment: q.environment, appVersion: q.appVersion, ...extra });
+    try {
+      return await this.svc.store.list(s, { filters, name: q.name, distinctId: q.distinctId, sessionId: q.sessionId, cursor: q.cursor, limit: q.limit ?? 50 });
+    } catch (e) {
+      if (e instanceof QueryError) throw new BadRequestException(e.message);
+      throw e;
+    }
   }
 
   private metaFilters(q: D.EventMetaQueryDto) {
@@ -68,7 +73,7 @@ export class AnalyticsController {
     try {
       return await this.svc.store.funnelDropped(s, { ...q, filters: resolveFilters(q.filters) }, step, limit ?? 100, offset ?? 0);
     } catch (e) {
-      if (e instanceof Error && /^(A funnel|First and last|step must|Users cannot)/.test(e.message)) throw new BadRequestException(e.message);
+      if (e instanceof QueryError) throw new BadRequestException(e.message);
       throw e;
     }
   }

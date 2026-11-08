@@ -7,6 +7,12 @@ const edge = (unit: 'day' | 'week', tz: string, ts: Date, minusMs = 0) => {
   return unit === 'week' ? sql`date_trunc('week', ${t})::date` : sql`(${t})::date`;
 };
 const dayNumber = (d: string) => Date.parse(`${d}T00:00:00Z`) / 86400_000;
+/**
+ * How far before the period "seen before" looks (persons.first_seen would ignore the event / environment filters).
+ * shortcut: a user idle for longer than this counts as new again; upgrade to a per-filter first-seen table if that matters.
+ */
+export const HISTORY_DAYS = 365;
+const historyStart = (cutoff: Date) => new Date(cutoff.getTime() - HISTORY_DAYS * 86400_000);
 
 /**
  * Per unified user, one bit mask of the buckets (days / weeks) it was active in, computed per raw id first (a plain column, so the workers
@@ -27,7 +33,7 @@ export interface LifecycleSpec { filters: Filters; interval: 'day' | 'week'; /**
 export interface LifecycleResult {
   interval: 'day' | 'week';
   buckets: string[];
-  /** First activity ever (within the project data). */
+  /** First activity in the HISTORY_DAYS before the period. */
   new: number[];
   /** Active now and in the previous bucket. */
   returning: number[];
@@ -68,7 +74,7 @@ export async function lifecycle(run: Run, s: Scope, q: LifecycleSpec): Promise<L
     const firstDay = q.interval === 'week' ? sql`date_trunc('week', t0 AT TIME ZONE ${s.tz}::text)::date` : sql`(t0 AT TIME ZONE ${s.tz}::text)::date`;
     const [r] = await run<Record<string, number>>(sql`
       SELECT ${join(tests, ', ')} FROM (
-        SELECT m, ${firstDay} AS fd FROM (${userMasks(s, { ...f, from: new Date(0) }, name, idx, sql`e.ts >= ${cutoff.toISOString()}::timestamptz`,
+        SELECT m, ${firstDay} AS fd FROM (${userMasks(s, { ...f, from: historyStart(cutoff) }, name, idx, sql`e.ts >= ${cutoff.toISOString()}::timestamptz`,
           [{ name: 't0', inner: sql`min(e.ts)`, outer: 'min' }])}) u WHERE m IS NOT NULL AND m <> 0) x`);
     buckets.forEach((d, j) => {
       for (const [status, key] of [['new', 'n'], ['returning', 'r'], ['resurrecting', 's'], ['dormant', 'z']] as const) rows.push({ d, status, n: num(r[`${key}${j}`]) });
@@ -90,7 +96,7 @@ async function lifecycleByWindows(run: Run, s: Scope, q: LifecycleSpec, name: Sq
       SELECT uid, d, max(ts) AS last_ts FROM (
         SELECT ${UID} AS uid, ${bucketDate(q.interval, s.tz)} AS d, e.ts
         FROM ${FROM_EVENTS}
-        WHERE ${whereSql(s, { ...f, from: new Date(0) }, name)}) x
+        WHERE ${whereSql(s, { ...f, from: historyStart(cutoff) }, name)}) x
       GROUP BY uid, d
     ), bounds AS (SELECT ${edge(q.interval, s.tz, f.from)} AS lo, ${edge(q.interval, s.tz, f.to, 1)} AS hi),
     -- first day ever of the users active in the lookback window

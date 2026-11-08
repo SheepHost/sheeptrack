@@ -81,13 +81,13 @@ export async function web(fork: Fork, s: Scope, q: WebSpec): Promise<WebResult> 
 
   const sessions = fork(async (run) => {
     await preferHash(run);
-    const [t] = await run<{ sessions: number; single: number }>(sql`
-      SELECT count(*)::int AS sessions, (count(*) FILTER (WHERE n = 1))::int AS single
-      FROM (SELECT session_id, count(*) AS n FROM (${pv(s, f, ['session_id'])}) x WHERE session_id IS NOT NULL GROUP BY session_id) z`);
-    const [d] = await run<{ dur: number | null }>(sql`
-      SELECT (avg(duration_ms) / 1000.0)::float8 AS dur FROM sessions
-      WHERE project_id = ${s.projectId}::uuid AND started_at >= ${f.from.toISOString()}::timestamptz AND started_at < ${f.to.toISOString()}::timestamptz`);
-    return { sessions: num(t.sessions), single: num(t.single), dur: d.dur === null ? null : Number(d.dur) };
+    // Durations of the sessions holding the filtered page views only (environment, version, properties, cohorts apply to them too).
+    const [t] = await run<{ sessions: number; single: number; dur: number | null }>(sql`
+      WITH z AS MATERIALIZED (SELECT session_id, count(*) AS n FROM (${pv(s, f, ['session_id'])}) x WHERE session_id IS NOT NULL GROUP BY session_id)
+      SELECT (SELECT count(*) FROM z)::int AS sessions, (SELECT count(*) FROM z WHERE n = 1)::int AS single,
+        (SELECT (avg(se.duration_ms) / 1000.0)::float8 FROM sessions se JOIN z ON z.session_id = se.id
+         WHERE se.project_id = ${s.projectId}::uuid AND se.started_at >= ${f.from.toISOString()}::timestamptz AND se.started_at < ${f.to.toISOString()}::timestamptz) AS dur`);
+    return { sessions: num(t.sessions), single: num(t.single), dur: t.dur === null ? null : Number(t.dur) };
   });
 
   const series = fork(async (run) => {

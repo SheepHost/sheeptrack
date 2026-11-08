@@ -1,4 +1,4 @@
-import { FROM_EVENTS, UID, globToRegex, num, pathSql, sql, whereSql, type Filters, type Run, type Scope } from './common.js';
+import { FROM_EVENTS, QueryError, UID, globToRegex, num, pathSql, sql, whereSql, type Filters, type Run, type Scope } from './common.js';
 
 export interface EventRow { id: string; ts: string; name: string; distinctId: string; personId: string; sessionId: string | null; environment: string; props: Record<string, unknown> }
 export interface ListSpec { filters: Filters; name?: string; distinctId?: string; sessionId?: string; cursor?: string; limit: number }
@@ -6,6 +6,8 @@ export interface ListSpec { filters: Filters; name?: string; distinctId?: string
 type Raw = { id: string; ts: Date; name: string; distinct_id: string; uid: string; session_id: string | null; environment: string; props: Record<string, unknown> };
 const toRow = (r: Raw): EventRow => ({ id: r.id, ts: new Date(r.ts).toISOString(), name: r.name, distinctId: r.distinct_id, personId: r.uid, sessionId: r.session_id, environment: r.environment, props: r.props });
 const COLS = sql`e.id::text AS id, e.ts, e.name, e.distinct_id, ${UID} AS uid, e.session_id, e.environment, e.props`;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Keyset pagination on (ts, id) descending: stable while new events arrive. */
 export async function listEvents(run: Run, s: Scope, q: ListSpec): Promise<{ events: EventRow[]; nextCursor: string | null }> {
@@ -15,7 +17,7 @@ export async function listEvents(run: Run, s: Scope, q: ListSpec): Promise<{ eve
   if (q.sessionId) extra.push(sql`e.session_id = ${q.sessionId}::text`);
   if (q.cursor) {
     const [ts, id] = Buffer.from(q.cursor, 'base64url').toString().split('|');
-    if (!ts || !id || Number.isNaN(Date.parse(ts))) throw new Error('Invalid cursor');
+    if (!ts || !id || Number.isNaN(Date.parse(ts)) || !UUID.test(id)) throw new QueryError('Invalid cursor');
     extra.push(sql`(e.ts, e.id) < (${ts}::timestamptz, ${id}::uuid)`);
   }
   const rows = await run<Raw>(sql`
@@ -96,31 +98,28 @@ export async function liveEvents(run: Run, s: Scope, after: LiveCursor | null, l
 export interface SelectorFrustration { selector: string; rageClicks: number; deadClicks: number; errorClicks: number }
 export interface FrustrationRow { path: string; rageClicks: number; deadClicks: number; errorClicks: number; sessions: number; selectors: SelectorFrustration[] }
 
-const total = (r: { rageClicks: number; deadClicks: number; errorClicks: number }) => r.rageClicks + r.deadClicks + r.errorClicks;
 const NAMES = sql`e.name IN ('$rageclick', '$deadclick', '$errorclick')`;
 const PATH = pathSql(sql`COALESCE(e.props ->> 'url', e.props ->> 'screen', '')`);
+const SELECTOR = sql`e.props ->> 'selector'`;
 
-/** Rage / dead / error clicks per page, with the most frustrating elements (FR-RPW-14). */
+/** Rage / dead / error clicks per page, with the most frustrating elements (FR-RPW-14). Ranked in SQL: a busy site has far too many (page, selector) pairs to return them all. */
 export async function frustration(run: Run, s: Scope, f: Filters, limit: number): Promise<FrustrationRow[]> {
   const count = (name: string) => sql`(count(*) FILTER (WHERE e.name = ${name}::text))::int`;
-  const rows = await run<{ path: string; selector: string | null; rage: number; dead: number; err: number }>(sql`
-    SELECT ${PATH} AS path, e.props ->> 'selector' AS selector, ${count('$rageclick')} AS rage, ${count('$deadclick')} AS dead, ${count('$errorclick')} AS err
-    FROM ${FROM_EVENTS} WHERE ${whereSql(s, f, [NAMES])} GROUP BY 1, 2`);
-  const by = new Map<string, FrustrationRow>();
-  for (const r of rows) {
-    const p = by.get(r.path) ?? { path: r.path, rageClicks: 0, deadClicks: 0, errorClicks: 0, sessions: 0, selectors: [] };
-    p.rageClicks += num(r.rage); p.deadClicks += num(r.dead); p.errorClicks += num(r.err);
-    if (r.selector) p.selectors.push({ selector: r.selector, rageClicks: num(r.rage), deadClicks: num(r.dead), errorClicks: num(r.err) });
-    by.set(r.path, p);
-  }
-  // Sessions per page cannot be summed over selectors: count them exactly.
-  const exact = await run<{ path: string; sess: number }>(sql`
-    SELECT ${PATH} AS path, count(DISTINCT e.session_id)::int AS sess FROM ${FROM_EVENTS} WHERE ${whereSql(s, f, [NAMES])} GROUP BY 1`);
-  for (const r of exact) { const p = by.get(r.path); if (p) p.sessions = num(r.sess); }
-  return [...by.values()]
-    .map((p) => ({ ...p, selectors: p.selectors.sort((a, b) => total(b) - total(a)).slice(0, 5) }))
-    .sort((a, b) => total(b) - total(a) || a.path.localeCompare(b.path))
-    .slice(0, limit);
+  const counts = sql`${count('$rageclick')} AS rage, ${count('$deadclick')} AS dead, ${count('$errorclick')} AS err`;
+  const pages = await run<{ path: string; rage: number; dead: number; err: number; sess: number }>(sql`
+    SELECT ${PATH} AS path, ${counts}, count(DISTINCT e.session_id)::int AS sess
+    FROM ${FROM_EVENTS} WHERE ${whereSql(s, f, [NAMES])} GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT ${limit}::int`);
+  if (!pages.length) return [];
+  const sels = await run<{ path: string; selector: string; rage: number; dead: number; err: number }>(sql`
+    SELECT path, selector, rage, dead, err FROM (
+      SELECT ${PATH} AS path, ${SELECTOR} AS selector, ${counts}, row_number() OVER (PARTITION BY ${PATH} ORDER BY count(*) DESC, ${SELECTOR}) AS rn
+      FROM ${FROM_EVENTS} WHERE ${whereSql(s, f, [NAMES, sql`${SELECTOR} IS NOT NULL`, sql`${PATH} = ANY(${pages.map((p) => p.path)}::text[])`])}
+      GROUP BY 1, 2) x
+    WHERE rn <= 5 ORDER BY rn`);
+  return pages.map((p) => ({
+    path: p.path, rageClicks: num(p.rage), deadClicks: num(p.dead), errorClicks: num(p.err), sessions: num(p.sess),
+    selectors: sels.filter((x) => x.path === p.path).map((x) => ({ selector: x.selector, rageClicks: num(x.rage), deadClicks: num(x.dead), errorClicks: num(x.err) })),
+  }));
 }
 
 export const HEATMAP_GRID = 500;

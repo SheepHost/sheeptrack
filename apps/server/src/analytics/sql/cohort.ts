@@ -21,11 +21,11 @@ function ruleSql(s: Scope, r: CohortRule, now: Date): Sql {
     GROUP BY 1 HAVING count(*) ${CMP[r.op ?? 'gte']} ${r.count ?? 1}::int`;
 }
 
-/** Unified ids matching the rules (dynamic cohort evaluation). */
-export async function cohortUids(run: Run, s: Scope, d: CohortDefinition, now = new Date()): Promise<string[]> {
+/** Unified ids matching the rules (dynamic cohort evaluation), at most `limit`. */
+export async function cohortUids(run: Run, s: Scope, d: CohortDefinition, limit: number, now = new Date()): Promise<string[]> {
   if (!d.rules?.length) return [];
   const body = join(d.rules.map((r) => sql`(${ruleSql(s, r, now)})`), d.match === 'any' ? ' UNION ' : ' INTERSECT ');
-  return (await run<{ uid: string }>(body)).map((r) => r.uid);
+  return (await run<{ uid: string }>(sql`SELECT uid FROM (${body}) x LIMIT ${limit}::int`)).map((r) => r.uid);
 }
 
 // ---------- experiments ----------
@@ -66,7 +66,8 @@ export async function exposureOutcomes(run: Run, s: Scope, q: ExposureSpec): Pro
       FROM expo x LEFT JOIN conv c ON c.uid = x.uid GROUP BY x.variant`;
   } else {
     checkSteps(q.goal.steps);
-    const spec = { filters: { from: q.from, to: q.to, environment: q.environment }, steps: q.goal.steps, windowSeconds: win };
+    // No window = until `to` (strictChain would otherwise apply the 14-day funnel default).
+    const spec = { filters: { from: q.from, to: q.to, environment: q.environment }, steps: q.goal.steps, windowSeconds: win ?? Math.ceil((q.to.getTime() - q.from.getTime()) / 1000) };
     const { ctes, last } = strictChain(spec, false, true);
     body = sql`WITH ${expoCte(s, q)}, ${seCte(s, spec, false)}, ${ctes},
       done AS (SELECT bd, count(*)::int AS n FROM ${raw(`s${last}`)} GROUP BY bd)

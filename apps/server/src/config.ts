@@ -18,6 +18,10 @@ export const config = {
   port: Number(e.PORT ?? 3000),
   logLevel: e.LOG_LEVEL ?? 'info',
   databaseUrl: required('DATABASE_URL'),
+  /** Connections in the PostgreSQL pool, per replica. */
+  databasePoolMax: Number(e.DATABASE_POOL_MAX ?? 20),
+  /** Analytics queries running at once, per replica: their forks must leave pool connections for everything else. */
+  analyticsConcurrency: Number(e.ANALYTICS_CONCURRENCY ?? 5),
   publicUrl: (e.PUBLIC_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
   /** express "trust proxy" value: false or a list of addresses/subnets. */
   trustProxy: e.TRUST_PROXY ? e.TRUST_PROXY.split(',').map((s) => s.trim()) : false,

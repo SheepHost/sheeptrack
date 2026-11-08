@@ -36,8 +36,8 @@ export abstract class EventStore {
   abstract attribution(s: Scope, q: AttributionSpec): Promise<AttributionResult>;
   abstract web(s: Scope, q: WebSpec): Promise<WebResult>;
 
-  /** Unified ids that currently match a dynamic cohort definition. */
-  abstract cohortUids(s: Scope, d: CohortDefinition): Promise<string[]>;
+  /** Unified ids that currently match a dynamic cohort definition (at most `limit`). */
+  abstract cohortUids(s: Scope, d: CohortDefinition, limit: number): Promise<string[]>;
   /** Per variant: exposed users ($feature_flag_called) and how many reached the goal afterwards. */
   abstract exposureOutcomes(s: Scope, q: ExposureSpec): Promise<VariantOutcome[]>;
 
