@@ -3,14 +3,28 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
+import { Secret, TOTP } from 'otpauth';
 import { config } from '../config.js';
+import { encrypt } from '../core/crypto.js';
 import { AuthService, SESSION_COOKIE } from './auth.service.js';
 import { implicitLinkAllowed } from './oidc.service.js';
 import { isDisposable } from './disposable.js';
 import { dnsRecordValue, txtMatches } from './sso.service.js';
 
 const jwt = new JwtService({ secret: config.jwtSecret, signOptions: { algorithm: 'HS256' }, verifyOptions: { algorithms: ['HS256'] } });
-const auth = new AuthService({} as never, jwt, {} as never, {} as never);
+const users = new Map<string, { sessionVersion: number; totpLastStep: number | null }>();
+const fakePrisma = {
+  user: {
+    findUnique: async ({ where }: { where: { id: string } }) => users.get(where.id) ?? { sessionVersion: 0, totpLastStep: null },
+    updateMany: async ({ where, data }: { where: { id: string; OR: [unknown, { totpLastStep: { lt: number } }] }; data: { totpLastStep: number } }) => {
+      const u = users.get(where.id)!;
+      if (u.totpLastStep !== null && u.totpLastStep >= where.OR[1].totpLastStep.lt) return { count: 0 };
+      u.totpLastStep = data.totpLastStep;
+      return { count: 1 };
+    },
+  },
+};
+const auth = new AuthService(fakePrisma as never, jwt, {} as never, {} as never);
 const asCookie = (token: string) => ({ headers: {}, cookies: { [SESSION_COOKIE]: token } }) as unknown as Request;
 
 test('session token: accepted only with typ=session and a UUID subject', async () => {
@@ -97,4 +111,25 @@ test('pinnedLookup rejects blocked addresses and passes public ones', async () =
   await assert.rejects(run('2002:7f00:1::', true), /not public/);
   assert.equal(await run('93.184.216.34', false), '93.184.216.34');
   assert.deepEqual(await run('93.184.216.34', true), [{ address: '93.184.216.34', family: 4 }]);
+});
+
+test('session version: a bumped version revokes older tokens, tokens without sv count as 0', async () => {
+  const sub = randomUUID();
+  users.set(sub, { sessionVersion: 0, totpLastStep: null });
+  const legacy = await jwt.signAsync({ sub, typ: 'session' }, { expiresIn: 60 });
+  assert.equal((await auth.authenticate(asCookie(legacy)))?.id, sub);
+  users.get(sub)!.sessionVersion = 1;
+  assert.equal(await auth.authenticate(asCookie(legacy)), null, 'revoked');
+  const fresh = await auth.signToken('session', { sub, sv: 1 }, 60);
+  assert.equal((await auth.authenticate(asCookie(fresh)))?.id, sub);
+});
+
+test('TOTP: a valid code is accepted once (no replay)', async () => {
+  const id = randomUUID();
+  users.set(id, { sessionVersion: 0, totpLastStep: null });
+  const secret = new Secret({ size: 20 }).base32;
+  const user = { id, email: 'a@b.fr', totpSecret: encrypt(secret) };
+  const code = new TOTP({ secret: Secret.fromBase32(secret), digits: 6, period: 30 }).generate();
+  assert.equal(await auth.useTotp(user, code), true);
+  assert.equal(await auth.useTotp(user, code), false, 'same code replayed');
 });

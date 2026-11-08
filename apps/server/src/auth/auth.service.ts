@@ -115,7 +115,7 @@ export class AuthService {
     if (await this.ssoEnforcedFor(user.email)) throw new ForbiddenException({ statusCode: 403, message: 'Your organization requires single sign-on', ssoRequired: true });
     if (user.totpEnabled) {
       if (!totpCode) throw new UnauthorizedException({ statusCode: 401, message: 'TOTP code required', totpRequired: true });
-      if (!this.checkTotp(user.email, user.totpSecret!, totpCode)) throw new UnauthorizedException('Invalid TOTP code');
+      if (!(await this.useTotp(user, totpCode))) throw new UnauthorizedException('Invalid TOTP code');
     }
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     return user;
@@ -149,10 +149,16 @@ export class AuthService {
   /** `support` = operator acting as userId (FR-ORG-13); such a session lives at most until the grant expires. */
   async issueSession(res: Response, userId: string, orgId?: string, support?: { operatorId: string; expiresInSec: number }) {
     const ttl = support ? support.expiresInSec : SESSION_DAYS * 86_400;
-    const token = await this.signToken('session', { sub: userId, org: orgId, ...(support ? { imp: support.operatorId } : {}) }, ttl);
+    const { sessionVersion: sv } = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { sessionVersion: true } });
+    const token = await this.signToken('session', { sub: userId, org: orgId, sv, ...(support ? { imp: support.operatorId } : {}) }, ttl);
     const opts = { sameSite: 'lax' as const, secure: secureCookies, path: '/', maxAge: ttl * 1000 };
     res.cookie(SESSION_COOKIE, token, { ...opts, httpOnly: true });
     res.cookie(CSRF_COOKIE, randomToken(24), { ...opts, httpOnly: false }); // double-submit: the SPA echoes it in X-CSRF-Token
+  }
+
+  /** Revokes every session of the user (logout, second factor change, SSO enforcement). */
+  revokeSessions(userId: string) {
+    return this.prisma.user.update({ where: { id: userId }, data: { sessionVersion: { increment: 1 } } });
   }
 
   clearSession(res: Response) {
@@ -178,8 +184,10 @@ export class AuthService {
     }
     const token = req.cookies?.[SESSION_COOKIE];
     if (!token) return null;
-    const p = await this.readToken<{ org?: string; imp?: string }>('session', token);
+    const p = await this.readToken<{ org?: string; imp?: string; sv?: number }>('session', token);
     if (!p?.sub || !UUID.test(p.sub)) return null;
+    const user = await this.prisma.user.findUnique({ where: { id: p.sub }, select: { sessionVersion: true } });
+    if (!user || user.sessionVersion !== (p.sv ?? 0)) return null; // revoked (tokens issued before `sv` count as 0)
     if (!p.imp) return { kind: 'user', id: p.sub, orgId: p.org };
     return this.supportPrincipal(p.sub, p.org, p.imp);
   }
@@ -239,8 +247,16 @@ export class AuthService {
     return new TOTP({ issuer: 'SheepTrack', label: email, secret: Secret.fromBase32(base32), algorithm: 'SHA1', digits: 6, period: 30 });
   }
 
-  checkTotp(email: string, encSecret: string, code: string) {
-    return this.totp(email, decrypt(encSecret)).validate({ token: code.replace(/\s/g, ''), window: 1 }) !== null;
+  /** Valid code (±1 step) whose time step is newer than the last accepted one: a code works once (no replay). */
+  async useTotp(user: { id: string; email: string; totpSecret: string | null }, code: string): Promise<boolean> {
+    if (!user.totpSecret) return false;
+    const delta = this.totp(user.email, decrypt(user.totpSecret)).validate({ token: code.replace(/\s/g, ''), window: 1 });
+    if (delta === null) return false;
+    const step = Math.floor(Date.now() / 30_000) + delta;
+    const { count } = await this.prisma.user.updateMany({
+      where: { id: user.id, OR: [{ totpLastStep: null }, { totpLastStep: { lt: step } }] }, data: { totpLastStep: step },
+    });
+    return count === 1;
   }
 
   async totpEnroll(userId: string) {
@@ -254,18 +270,18 @@ export class AuthService {
   async totpVerify(userId: string, code: string) {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
     if (!user.totpSecret) throw new ForbiddenException('Call /auth/totp/enroll first');
-    if (!this.checkTotp(user.email, user.totpSecret, code)) throw new UnauthorizedException('Invalid TOTP code');
-    await this.prisma.user.update({ where: { id: userId }, data: { totpEnabled: true } });
+    if (!(await this.useTotp(user, code))) throw new UnauthorizedException('Invalid TOTP code');
+    await this.prisma.user.update({ where: { id: userId }, data: { totpEnabled: true, sessionVersion: { increment: 1 } } });
     return { totpEnabled: true };
   }
 
-  /** Needs a current code (no backup codes exist); clears the secret. Sessions are stateless JWTs, so none is revoked, as for enroll/verify. */
+  /** Needs a current code (no backup codes exist); clears the secret. Like enabling, revokes every session (the caller re-issues its own). */
   async totpDisable(userId: string, code: string) {
     this.throttleTotp(userId);
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, include: { memberships: { select: { organizationId: true } } } });
     if (!user.totpEnabled || !user.totpSecret) throw new HttpException('TOTP is not enabled', HttpStatus.CONFLICT);
-    if (!this.checkTotp(user.email, user.totpSecret, code)) throw new UnauthorizedException('Invalid TOTP code');
-    await this.prisma.user.update({ where: { id: userId }, data: { totpEnabled: false, totpSecret: null } });
+    if (!(await this.useTotp(user, code))) throw new UnauthorizedException('Invalid TOTP code');
+    await this.prisma.user.update({ where: { id: userId }, data: { totpEnabled: false, totpSecret: null, totpLastStep: null, sessionVersion: { increment: 1 } } });
     for (const m of user.memberships) await this.audit.log(m.organizationId, `user:${userId}`, 'user.totp_disable', userId);
     return { totpEnabled: false };
   }

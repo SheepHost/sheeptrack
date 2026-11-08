@@ -111,6 +111,10 @@ export class SsoController {
       decrypt(conn.clientSecretEnc); // fails loudly if the stored secret cannot be decrypted (ENCRYPTION_KEY changed)
     }
     await this.prisma.orgDomain.update({ where: { organizationId_domain: { organizationId: orgId, domain: row.domain } }, data: { ssoEnforced: dto.ssoEnforced } });
+    // Password sessions of the domain's addresses end now; the owner who flips the switch keeps theirs.
+    if (dto.ssoEnforced && !row.ssoEnforced) {
+      await this.prisma.user.updateMany({ where: { email: { endsWith: `@${row.domain}` }, id: { not: t.principal!.id } }, data: { sessionVersion: { increment: 1 } } });
+    }
     await this.audit.log(orgId, t.principal, 'sso.domain.enforce', row.domain, { ssoEnforced: dto.ssoEnforced });
     return { domain: row.domain, ssoEnforced: dto.ssoEnforced };
   }

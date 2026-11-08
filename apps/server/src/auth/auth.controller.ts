@@ -75,7 +75,10 @@ export class AuthController {
   @Public()
   @Post('auth/logout')
   @HttpCode(204)
-  logout(@Res({ passthrough: true }) res: Response) {
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    // Revokes the user's sessions everywhere (stolen cookie included); CSRF-checked so a third-party page cannot do it, never for a support session.
+    const p = await this.auth.authenticate(req);
+    if (p?.kind === 'user' && !p.support && this.auth.csrfOk(req)) await this.auth.revokeSessions(p.id);
     this.auth.clearSession(res);
   }
 
@@ -89,18 +92,23 @@ export class AuthController {
   @NoTenant()
   @Post('auth/totp/verify')
   @HttpCode(200)
-  totpVerify(@Tenant() t: TenantStore, @Body() dto: TotpCodeDto) {
+  async totpVerify(@Tenant() t: TenantStore, @Body() dto: TotpCodeDto, @Res({ passthrough: true }) res: Response) {
     this.noSupport(t);
-    return this.auth.totpVerify(t.principal!.id, dto.code);
+    if (t.principal!.kind !== 'user') throw new ForbiddenException('Sessions only');
+    const out = await this.auth.totpVerify(t.principal!.id, dto.code);
+    await this.auth.issueSession(res, t.principal!.id, t.principal!.orgId); // other sessions were revoked
+    return out;
   }
 
   @NoTenant()
   @Post('auth/totp/disable')
   @HttpCode(200)
-  totpDisable(@Tenant() t: TenantStore, @Body() dto: TotpCodeDto) {
+  async totpDisable(@Tenant() t: TenantStore, @Body() dto: TotpCodeDto, @Res({ passthrough: true }) res: Response) {
     this.noSupport(t);
     if (t.principal!.kind !== 'user') throw new ForbiddenException('Sessions only');
-    return this.auth.totpDisable(t.principal!.id, dto.code);
+    const out = await this.auth.totpDisable(t.principal!.id, dto.code);
+    await this.auth.issueSession(res, t.principal!.id, t.principal!.orgId); // other sessions were revoked
+    return out;
   }
 
   // ---- OIDC: instance-wide provider (FR-PRJ-06) ----
@@ -161,7 +169,7 @@ export class AuthController {
     if (!p?.sub) throw new ForbiddenException('OIDC login expired');
     this.auth.throttleTotp(p.sub);
     const user = await this.prisma.user.findUnique({ where: { id: p.sub } });
-    if (!user?.totpEnabled || !user.totpSecret || !this.auth.checkTotp(user.email, user.totpSecret, dto.code)) throw new ForbiddenException('Invalid TOTP code');
+    if (!user?.totpEnabled || !(await this.auth.useTotp(user, dto.code))) throw new ForbiddenException('Invalid TOTP code');
     res.clearCookie(OIDC_TOTP_COOKIE, { path: TOTP_PATH });
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     await this.auth.issueSession(res, user.id, p.org);
