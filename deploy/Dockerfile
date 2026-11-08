@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 # Image unique : API NestJS + dashboard, player et SDK web servis en statique (CDC SEC-12, NFR-13).
 # Build depuis la racine du dépôt : docker build -f deploy/Dockerfile .
-ARG NODE_IMAGE=node:24-alpine
+# Épinglée par digest (chaîne d'approvisionnement) : mettre à jour tag et digest ensemble.
+ARG NODE_IMAGE=node:24-alpine@sha256:a34ab6d7f6f4813f4d0c5469d74685604b962fbdbf5793a7bc7b4998ecb867c8
 
 FROM ${NODE_IMAGE} AS build
 # Angular 22 exige Node >= 24.15 : l'image node:24 courante satisfait cette contrainte.
