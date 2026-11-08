@@ -181,7 +181,8 @@ internal class ReplayRecorder(private val c: Client) {
                     val x = e.x.toInt(); val y = e.y.toInt()
                     // a touch inside a masked area (e.g. a PIN pad) is recorded without coordinates
                     val masked = pointInRects(x, y, sensitiveRects(a.window.decorView))
-                    event("touch", if (masked) mapOf("action" to kind, "masked" to true) else mapOf("action" to kind, "x" to e.x.toInt(), "y" to e.y.toInt()))
+                    val s = c.opt.replay.scale // frames are scaled: coordinates go out in frame pixels
+                    event("touch", if (masked) mapOf("action" to kind, "masked" to true) else mapOf("action" to kind, "x" to (e.x * s).toInt(), "y" to (e.y * s).toInt()))
                 }
                 wake(a)
             }

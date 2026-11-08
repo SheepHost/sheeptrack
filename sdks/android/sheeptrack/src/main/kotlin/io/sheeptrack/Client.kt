@@ -176,7 +176,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         if (flushNow) flush()
     }
 
-    fun screen(name: String) { io.execute { trigger(triggers.screen(name)) }; emit("\$screen", mapOf("name" to name)); replay.onScreen(name) }
+    fun screen(name: String) { io.execute { trigger(triggers.screen(name)) }; emit("\$screen", mapOf("screen" to name, "name" to name)); replay.onScreen(name) }
 
     fun identify(userId: String, userTraits: Map<String, Any?>) {
         if (!allowed("personalization") || config == null) return

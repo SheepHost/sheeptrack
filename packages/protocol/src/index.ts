@@ -61,7 +61,7 @@ export interface FramesChunk {
   last_ts: number;
   /** Screenshots already masked on device (FR-RPK-04). */
   frames: { ts: number; w: number; h: number; mime: 'image/webp' | 'image/jpeg'; data: string /* base64 */ }[];
-  /** Timeline events shown with the frames: touches, navigation, logs, errors. */
+  /** Timeline events shown with the frames: touches, navigation, logs, errors. Touch data x, y are in frame pixels (w × h). */
   events: { ts: number; type: 'touch' | 'screen' | 'orientation' | 'log' | 'error' | 'network'; data: Record<string, unknown> }[];
 }
 
