@@ -36,39 +36,34 @@ export async function correlation(run: Run, s: Scope, q: CorrelationSpec): Promi
   const { ctes, last } = funnelOutcomeCtes(s, q as FunnelSpec);
   const minUsers = q.minUsers ?? 5;
   const stepNames = [...new Set(q.steps.map((st) => st.event))];
-  const rows = await run<{ kind: 'property' | 'event'; k: string; v: string | null; ok: boolean; n: number }>(sql`
+  const limit = Math.min(q.limit ?? 30, 200);
+  // Counted, filtered (minUsers) and ranked by |ln odds ratio| in SQL: a property-rich funnel has far more (key, value) pairs than it returns.
+  const z = sql`(CASE WHEN sw = 0 OR swo = 0 OR fw = 0 OR fwo = 0 THEN 0.5 ELSE 0 END)`;
+  const rows = await run<{ su: number; fu: number; kind: 'property' | 'event' | null; k: string; v: string | null; sw: number; fw: number }>(sql`
     WITH ${ctes},
     pop AS (SELECT s1.uid, s1.t1, s1.fp, (sl.uid IS NOT NULL) AS ok FROM s1 LEFT JOIN ${raw(`s${last}`)} sl ON sl.uid = s1.uid),
-    props AS (
-      SELECT 'property'::text AS kind, kv.key AS k, kv.value AS v, ok, count(DISTINCT uid)::int AS n
+    tot AS (SELECT (count(*) FILTER (WHERE ok))::int AS su, (count(*) FILTER (WHERE NOT ok))::int AS fu FROM pop),
+    items AS (
+      SELECT 'property'::text AS kind, kv.key AS k, kv.value AS v, (count(DISTINCT uid) FILTER (WHERE ok))::int AS sw, (count(DISTINCT uid) FILTER (WHERE NOT ok))::int AS fw
       FROM pop, LATERAL jsonb_each_text(pop.fp) kv
       WHERE jsonb_typeof(pop.fp) = 'object' AND length(kv.value) <= 100 AND kv.key NOT IN ('url', 'referrer', 'title', 'path', 'selector')
-      GROUP BY kv.key, kv.value, ok),
-    evs AS (
-      SELECT 'event'::text AS kind, e.name AS k, NULL::text AS v, p.ok, count(DISTINCT p.uid)::int AS n
+      GROUP BY kv.key, kv.value
+      UNION ALL
+      SELECT 'event'::text, e.name, NULL::text, (count(DISTINCT p.uid) FILTER (WHERE p.ok))::int, (count(DISTINCT p.uid) FILTER (WHERE NOT p.ok))::int
       FROM ${FROM_EVENTS} JOIN pop p ON p.uid = ${UID} AND e.ts >= p.t1 AND e.ts <= p.t1 + ${win}::int * interval '1 second'
       WHERE ${whereSql(s, q.filters, [sql`e.name <> ALL(${stepNames}::text[])`])}
-      GROUP BY e.name, p.ok),
-    tot AS (SELECT 'total'::text AS kind, NULL::text AS k, NULL::text AS v, ok, count(*)::int AS n FROM pop GROUP BY ok)
-    SELECT * FROM props UNION ALL SELECT * FROM evs UNION ALL SELECT * FROM tot`);
-  const successUsers = num(rows.find((r) => r.kind === ('total' as string) && r.ok)?.n);
-  const failureUsers = num(rows.find((r) => r.kind === ('total' as string) && !r.ok)?.n);
-  const by = new Map<string, CorrelationItem>();
-  for (const r of rows) {
-    if ((r.kind as string) === 'total') continue;
-    const id = `${r.kind}\u0000${r.k}\u0000${r.v ?? ''}`;
-    const it = by.get(id) ?? { kind: r.kind, key: r.k, ...(r.kind === 'property' ? { value: r.v ?? '' } : {}), successWith: 0, successWithout: 0, failureWith: 0, failureWithout: 0, oddsRatio: 1, correlation: 'success' as const };
-    if (r.ok) it.successWith = num(r.n); else it.failureWith = num(r.n);
-    by.set(id, it);
-  }
-  const items = [...by.values()]
-    .filter((it) => it.successWith + it.failureWith >= minUsers)
-    .map((it) => {
-      const successWithout = successUsers - it.successWith, failureWithout = failureUsers - it.failureWith;
-      const or = oddsRatio(it.successWith, successWithout, it.failureWith, failureWithout);
-      return { ...it, successWithout, failureWithout, oddsRatio: or, correlation: (or >= 1 ? 'success' : 'failure') as 'success' | 'failure' };
-    })
-    .sort((a, b) => Math.abs(Math.log(b.oddsRatio)) - Math.abs(Math.log(a.oddsRatio)) || a.key.localeCompare(b.key))
-    .slice(0, Math.min(q.limit ?? 30, 200));
+      GROUP BY e.name),
+    kept AS (SELECT i.*, t.su - i.sw AS swo, t.fu - i.fw AS fwo FROM items i, tot t WHERE i.sw + i.fw >= ${minUsers}::int)
+    SELECT t.su, t.fu, x.kind, x.k, x.v, x.sw, x.fw FROM tot t LEFT JOIN LATERAL (
+      SELECT kind, k, v, sw, fw FROM kept
+      ORDER BY abs(ln(((sw + ${z}) * (fwo + ${z}))::float8 / ((swo + ${z}) * (fw + ${z})))) DESC, k, v
+      LIMIT ${limit}::int) x ON true`);
+  const successUsers = num(rows[0]?.su), failureUsers = num(rows[0]?.fu);
+  const items = rows.filter((r) => r.kind).map((r): CorrelationItem => {
+    const successWith = num(r.sw), failureWith = num(r.fw);
+    const successWithout = successUsers - successWith, failureWithout = failureUsers - failureWith;
+    const or = oddsRatio(successWith, successWithout, failureWith, failureWithout);
+    return { kind: r.kind!, key: r.k, ...(r.kind === 'property' ? { value: r.v ?? '' } : {}), successWith, successWithout, failureWith, failureWithout, oddsRatio: or, correlation: or >= 1 ? 'success' : 'failure' };
+  });
   return { successUsers, failureUsers, items };
 }
