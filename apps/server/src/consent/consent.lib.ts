@@ -1,8 +1,9 @@
 // Consent banner configuration: CNIL-aligned defaults (FR-CMP-03/06/09) and validation (unit-tested in consent.lib.test.ts).
 import { BadRequestException } from '@nestjs/common';
-import type { ConsentCategory } from '@sheeptrack/protocol';
+import { CONSENT_CATEGORIES, type ConsentCategory } from '@sheeptrack/protocol';
+import { isObject as isObj } from '../ingest/ingest.lib.js';
 
-export const CATEGORY_KEYS: ConsentCategory[] = ['necessary', 'analytics', 'replay', 'personalization', 'marketing'];
+export const CATEGORY_KEYS = CONSENT_CATEGORIES;
 /** 13 months: the longest lifetime the CNIL accepts for an audience-measurement tracker (FR-CMP-04). */
 export const MAX_VALIDITY_DAYS = 395;
 
@@ -63,7 +64,6 @@ export const DEFAULT_SETTINGS: ConsentSettings = { enabled: true, exempt_analyti
 export const defaultContent = (): ConsentContent => structuredClone({ categories: DEFAULT_CATEGORIES, texts: DEFAULT_TEXTS, settings: DEFAULT_SETTINGS });
 
 const bad = (m: string) => new BadRequestException(m);
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown, max: number, where: string): string => {
   if (typeof v !== 'string' || !v.trim() || v.length > max) throw bad(`${where} must be a non-empty string of at most ${max} characters`);
   return v;

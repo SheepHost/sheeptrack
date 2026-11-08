@@ -55,21 +55,40 @@ export async function propertyValues(run: Run, s: Scope, f: Filters, key: string
   return rows.map((r) => ({ value: r.value, count: num(r.n) }));
 }
 
-/** Cursor of the live feed: events are ordered by arrival (received_at, id), not by their client timestamp. */
-export interface LiveCursor { at: string; id: string }
+/**
+ * Cursor of the live feed: events are ordered by arrival (received_at, id), not by their client timestamp. received_at is
+ * the inserting transaction's start, so a long transaction commits rows older than the cursor: every poll re-reads the
+ * LIVE_OVERLAP_MS before it, minus the ids already sent (kept while they are inside that window).
+ */
+export interface LiveCursor { at: string; id: string; sent?: { id: string; at: string }[] }
+export const LIVE_OVERLAP_MS = 15_000;
+// shortcut: past LIVE_SENT_MAX events in 15 s the oldest ids are forgotten and may be sent twice; fine at live-feed volumes.
+const LIVE_SENT_MAX = 5000;
+
+/** Next cursor after `rows` (received_at as `at`, ascending): latest arrival seen, sent ids pruned to the overlap window. */
+export function nextLiveCursor(prev: LiveCursor | null, rows: { id: string; at: string }[]): LiveCursor | null {
+  const last = rows[rows.length - 1];
+  if (!last) return prev;
+  const top = prev && prev.at > last.at ? prev : { at: last.at, id: last.id };
+  const keepFrom = Date.parse(top.at) - LIVE_OVERLAP_MS - 1000; // 1 s margin over the SQL window
+  const sent = [...(prev?.sent ?? []), ...rows].filter((x) => Date.parse(x.at) >= keepFrom).slice(-LIVE_SENT_MAX);
+  return { at: top.at, id: top.id, sent };
+}
+
 export async function liveEvents(run: Run, s: Scope, after: LiveCursor | null, limit: number, env?: string): Promise<{ events: EventRow[]; cursor: LiveCursor | null }> {
   const envSql = env ? sql`AND e.environment = ${env}::text` : sql``;
   const raw = after
     ? await run<Raw & { rc: string }>(sql`
         SELECT ${COLS}, to_char(e.received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS rc
-        FROM ${FROM_EVENTS} WHERE e.project_id = ${s.projectId}::uuid ${envSql} AND (e.received_at, e.id) > (${after.at}::timestamptz, ${after.id}::uuid)
+        FROM ${FROM_EVENTS} WHERE e.project_id = ${s.projectId}::uuid ${envSql}
+          AND e.received_at > ${after.at}::timestamptz - ${LIVE_OVERLAP_MS}::int * interval '1 millisecond'
+          AND e.id <> ALL(${(after.sent ?? []).map((x) => x.id)}::uuid[])
         ORDER BY e.received_at, e.id LIMIT ${limit}::int`)
     : (await run<Raw & { rc: string }>(sql`
         SELECT ${COLS}, to_char(e.received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS rc
         FROM ${FROM_EVENTS} WHERE e.project_id = ${s.projectId}::uuid ${envSql}
         ORDER BY e.received_at DESC, e.id DESC LIMIT ${limit}::int`)).reverse();
-  const last = raw[raw.length - 1];
-  return { events: raw.map(toRow), cursor: last ? { at: last.rc, id: last.id } : after };
+  return { events: raw.map(toRow), cursor: nextLiveCursor(after, raw.map((r) => ({ id: r.id, at: r.rc }))) };
 }
 
 // ---------- frustration & heatmap inputs ----------

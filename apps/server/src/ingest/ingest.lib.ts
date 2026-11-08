@@ -1,19 +1,22 @@
 // Pure ingestion helpers (unit-tested in ingest.lib.test.ts).
 import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { gunzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { gunzip } from 'node:zlib';
 import type { ConsentCategory, ConsentState, FlagDefinition, IngestEvent } from '@sheeptrack/protocol';
 
 export const isGzip = (b: Buffer) => b.length > 2 && b[0] === 0x1f && b[1] === 0x8b;
 
-/** Gunzips when the magic bytes say so (Content-Encoding is optional), capping the inflated size (zip bombs). */
-export function inflate(body: Buffer, maxBytes: number): Buffer {
+const gunzipAsync = promisify(gunzip);
+
+/** Gunzips when the magic bytes say so (Content-Encoding is optional), capping the inflated size (zip bombs), off the event loop. */
+export async function inflate(body: Buffer, maxBytes: number): Promise<Buffer> {
   if (!isGzip(body)) {
     if (body.length > maxBytes) throw new PayloadTooLargeException();
     return body;
   }
   try {
-    return gunzipSync(body, { maxOutputLength: maxBytes });
+    return await gunzipAsync(body, { maxOutputLength: maxBytes });
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') throw new PayloadTooLargeException();
     throw new BadRequestException('Invalid gzip body');
@@ -29,6 +32,23 @@ export function parseJson(buf: Buffer): unknown {
 }
 
 export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** In-memory TTL cache (one process): get() loads on a miss or once expired; null results are cached like any value. */
+export class TtlCache<T> {
+  private readonly m = new Map<string, { v: T; exp: number }>();
+  constructor(private readonly ttlMs: number) {}
+
+  async get(k: string, load: () => Promise<T>, now = Date.now()): Promise<T> {
+    const c = this.m.get(k);
+    if (c && c.exp > now) return c.v;
+    const v = await load();
+    this.set(k, v, now);
+    return v;
+  }
+  set(k: string, v: T, now = Date.now()) { this.m.set(k, { v, exp: now + this.ttlMs }); }
+  delete(k: string) { this.m.delete(k); }
+  sweep(now = Date.now()) { for (const [k, c] of this.m) if (c.exp <= now) this.m.delete(k); }
+}
 
 /**
  * Web: Origin must be listed (exact, `*`, or `https://*.example.com`). Mobile (no Origin): X-App-Id must be listed.
@@ -53,6 +73,8 @@ const MAX_FUTURE_MS = 3_600_000;
 export interface CleanEvent extends IngestEvent {
   /** Server-side timestamp (client ts, clamped). */
   at: Date;
+  /** The client ts was in the future and replaced by now: a retry gets another ts, so the (ts, id) key no longer dedupes it. */
+  clamped?: true;
 }
 
 /** Validates one event; returns null to reject it. Future timestamps are clamped to now (keeps partitions sane). */
@@ -67,7 +89,8 @@ export function cleanEvent(e: unknown, now = Date.now()): CleanEvent | null {
   if (e.props !== undefined && !isObject(e.props)) return null;
   if (e.traits !== undefined && !isObject(e.traits)) return null;
   if (e.identified !== undefined && typeof e.identified !== 'boolean') return null;
-  return { ...(e as unknown as IngestEvent), props: (e.props as Record<string, unknown>) ?? {}, at: new Date(t > now + MAX_FUTURE_MS ? now : t) };
+  const clamped = t > now + MAX_FUTURE_MS;
+  return { ...(e as unknown as IngestEvent), props: (e.props as Record<string, unknown>) ?? {}, at: new Date(clamped ? now : t), ...(clamped ? { clamped } : {}) };
 }
 
 export const MAX_BATCH_EVENTS = 1000;
@@ -171,9 +194,21 @@ export function resolveCohorts(flag: FlagDefinition, memberOf: Set<string>): { f
   return { flag: { ...flag, groups }, props };
 }
 
-const SERVER_ONLY_PROPS = new Set(['$cohort', 'distinct_id', '$distinct_id', 'email', '$email']);
-/** Flags that must never reach SDKs: cohorts, id lists, e-mails (SEC-16). */
+// country: SDKs cannot know it, only the server's GeoIP does, so such flags are evaluated by POST /i/v1/flags.
+const SERVER_ONLY_PROPS = new Set(['$cohort', 'distinct_id', '$distinct_id', 'email', '$email', 'country']);
+/** Flags that must never reach SDKs: cohorts, id lists, e-mails, country (SEC-16). */
 export const isServerOnly = (f: FlagDefinition) => !!f.server_only || f.groups.some((g) => g.conditions.some((c) => SERVER_ONLY_PROPS.has(c.property)));
 
 /** Client session ids end up in S3 keys: keep them to a safe charset. */
 export const SESSION_ID_RE = /^[A-Za-z0-9_.-]{1,200}$/;
+
+const SPOOFABLE_PROPS = ['distinct_id', '$distinct_id', 'email', '$email'];
+/**
+ * Properties of POST /i/v1/flags. The ids and e-mail of server_only conditions never come from the caller (else anyone
+ * holding the public key could ask "is victim@x in this list"): ids are the evaluated distinct_id, e-mail a stored trait.
+ */
+export function flagProps(client: Record<string, unknown> | undefined, traits: Record<string, unknown>, distinctId: string, country?: string): Record<string, unknown> {
+  const props: Record<string, unknown> = { ...client };
+  for (const k of SPOOFABLE_PROPS) delete props[k];
+  return { ...props, ...traits, ...(country ? { country } : {}), distinct_id: distinctId, $distinct_id: distinctId };
+}

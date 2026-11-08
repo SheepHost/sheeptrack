@@ -8,8 +8,8 @@ import { IngestService } from './ingest.service.js';
 
 /** Bodies of /i/v1 arrive as raw Buffers (express.raw in app.ts): gzip is detected by magic bytes, any content-type. */
 const raw = (req: Request): Buffer => (Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
-const json = (req: Request, max: number) => parseJson(inflate(raw(req), max));
-const MAX_JSON = 10 * LIMITS.eventBatchBytes;
+const json = async (req: Request, max: number) => parseJson(await inflate(raw(req), max));
+const MAX_JSON = 2 * LIMITS.eventBatchBytes;
 
 /** Public ingestion API (CDC "API d'ingestion"): write-only public key, origin check, rate limits. */
 @ApiExcludeController()
@@ -21,8 +21,9 @@ export class IngestController {
   @Post('events')
   @HttpCode(202)
   async events(@Req() req: Request, @Query('key') key?: string) {
+    this.ingest.throttleIp(req); // before any decompression or parsing: the per-key limits need a valid key
     if (raw(req).length > LIMITS.eventBatchBytes) throw new PayloadTooLargeException();
-    const batch = parseBatch(json(req, MAX_JSON));
+    const batch = parseBatch(await json(req, MAX_JSON));
     const p = await this.ingest.gate(req, batch.apiKey ?? key);
     return this.ingest.ingestEvents(p, batch, req);
   }
@@ -30,6 +31,7 @@ export class IngestController {
   @Post('replay/:sessionId/chunks')
   @HttpCode(202)
   async chunks(@Req() req: Request, @Param('sessionId') sessionId: string, @Query('key') key?: string, @Query('seq') seq?: string, @Headers('x-seq') xSeq?: string) {
+    this.ingest.throttleIp(req);
     const p = await this.ingest.gate(req, key);
     return this.ingest.ingestReplay(p, 'dom', sessionId, xSeq ?? seq, raw(req));
   }
@@ -37,6 +39,7 @@ export class IngestController {
   @Post('replay/:sessionId/frames')
   @HttpCode(202)
   async frames(@Req() req: Request, @Param('sessionId') sessionId: string, @Query('key') key?: string, @Query('seq') seq?: string, @Headers('x-seq') xSeq?: string) {
+    this.ingest.throttleIp(req);
     const p = await this.ingest.gate(req, key);
     return this.ingest.ingestReplay(p, 'frames', sessionId, xSeq ?? seq, raw(req));
   }
@@ -44,7 +47,8 @@ export class IngestController {
   @Post('consent')
   @HttpCode(202)
   async consent(@Req() req: Request, @Query('key') key?: string) {
-    const body = json(req, MAX_JSON);
+    this.ingest.throttleIp(req);
+    const body = await json(req, MAX_JSON);
     const p = await this.ingest.gate(req, isObject(body) ? body.api_key ?? key : key);
     return this.ingest.recordConsent(p, body, req.ip);
   }
@@ -58,14 +62,16 @@ export class IngestController {
 
   @Get('config')
   async config(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Query('key') key?: string) {
-    const p = await this.ingest.gate(req, key);
+    this.ingest.throttleIp(req);
+    const p = await this.ingest.gate(req, key, false);
     res.setHeader('Cache-Control', 'public, max-age=30');
     return this.ingest.remoteConfig(p);
   }
 
   @Get('flags/definitions')
   async definitions(@Req() req: Request, @Res() res: Response, @Query('key') key?: string, @Query('env') env?: string) {
-    const p = await this.ingest.gate(req, key);
+    this.ingest.throttleIp(req);
+    const p = await this.ingest.gate(req, key, false);
     const set = await this.ingest.flagSet(p, env === 'dev' ? 'dev' : env === 'prod' ? 'prod' : p.environmentDefault);
     res.setHeader('ETag', set.etag);
     res.setHeader('Cache-Control', 'no-cache');
@@ -76,7 +82,8 @@ export class IngestController {
   @Post('flags')
   @HttpCode(200)
   async flags(@Req() req: Request, @Query('key') key?: string) {
-    const body = json(req, MAX_JSON);
+    this.ingest.throttleIp(req);
+    const body = await json(req, MAX_JSON);
     const p = await this.ingest.gate(req, isObject(body) ? body.api_key ?? key : key);
     return this.ingest.evaluateFlags(p, body, req.ip);
   }
