@@ -27,7 +27,7 @@ A visitor who withdraws consent erases nothing on the server: the SDK deletes th
     {
       id: 'retention',
       title: 'Set retention per project',
-      body: `Open [Settings, Retention](/settings/retention) (owner or admin).
+      body: `Open [Settings, Project](/settings/project), **Data retention** section (owner or admin).
 
 - **Events retention (days)**: 395 by default.
 - **Replay retention (days)**: 30 by default.

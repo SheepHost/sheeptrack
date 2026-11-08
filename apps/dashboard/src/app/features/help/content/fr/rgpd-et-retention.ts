@@ -27,7 +27,7 @@ Un visiteur qui retire son consentement n'efface rien côté serveur : le SDK su
     {
       id: 'retention',
       title: 'Régler la rétention par projet',
-      body: `Ouvrez [Paramètres, Rétention](/settings/retention) (propriétaire ou administrateur).
+      body: `Ouvrez [Paramètres, Projet](/settings/project), section **Conservation des données** (propriétaire ou administrateur).
 
 - **Rétention des événements (jours)** : 395 par défaut.
 - **Rétention des replays (jours)** : 30 par défaut.

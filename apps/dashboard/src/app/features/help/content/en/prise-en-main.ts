@@ -13,7 +13,7 @@ const guide: Guide = {
       title: '1. Create the project',
       body: `A project groups the data of one site or app. You need to be an owner or admin of the organization to create one.
 
-On first sign-in, [Projects](/projects) shows the **Welcome to SheepTrack** form straight away. Later, use **New project**.
+On first sign-in, [Projects](/projects) shows the **Welcome to SheepTrack** form straight away. Later, use **+ New project** in the project menu at the top of the page.
 
 - **Name**: anything, for example the site name.
 - **Site address (production)**: paste the address as shown in the browser (\`www.example.com\`, \`https://example.com/pricing\`…). SheepTrack keeps its origin, here \`https://www.example.com\`.
@@ -57,9 +57,9 @@ If nothing arrives, open **Nothing arriving?**:
       title: '4. Open a replay',
       body: `A replay is only recorded with the **Session replay** consent. A new project has no banner yet: the SDK then only measures in memory and records no replay.
 
-- Open [Consent](/consent) and click **Publish**.
+- Open [Settings, Consent](/settings/consent) and click **Publish**.
 - Reload your site. The banner appears: click **Accept all**.
-- Browse for a few seconds, then open [Sessions](/sessions) and click the session. The player shows the replay and the event timeline.
+- Browse for a few seconds, then open [Replays](/sessions) and click the session. The player shows the replay and the event timeline.
 
 By default the banner is shown to browsers in a European time zone (the **Display regions** setting is **EU only**). Outside Europe, pick **Everywhere**.
 

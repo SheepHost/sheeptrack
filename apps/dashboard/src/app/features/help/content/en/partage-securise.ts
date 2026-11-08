@@ -9,7 +9,7 @@ const guide: Guide = {
     {
       id: 'creer',
       title: 'Create a share link',
-      body: `- 1. Open a session from [Sessions](/sessions).
+      body: `- 1. Open a session from [Replays](/sessions).
 - 2. Click **Share**.
 - 3. In **Expires after**, pick 1, 7 or 30 days (7 by default).
 - 4. Click **Create link**, then copy it.

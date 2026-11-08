@@ -16,7 +16,7 @@ L'écran est [Tableaux de bord](/dashboards).`,
     {
       id: 'build',
       title: 'Créer un tableau de bord et y ajouter des widgets',
-      body: `1. Construisez une analyse dans [Tendances](/dashboards/insights), [Funnels](/funnels) ou [Rétention](/retention). Les trois peuvent être enregistrées.
+      body: `1. Construisez une analyse dans [Tendances](/trends), [Entonnoirs](/funnels) ou [Rétention](/retention). Les trois peuvent être enregistrées.
 2. Cliquez sur « Ajouter à un tableau de bord ».
 3. Donnez un **titre de widget**, puis choisissez un tableau de bord existant ou « Nouveau tableau de bord... » et saisissez son nom.
 4. Enregistrez. Le widget apparaît à la fin du tableau de bord choisi.

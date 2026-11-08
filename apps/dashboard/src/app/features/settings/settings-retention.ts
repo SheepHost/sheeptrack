@@ -4,50 +4,35 @@ import { ProjectsApi } from '../../core/api';
 import { I18n } from '../../core/i18n';
 import { Project, ProjectPatch } from '../../core/models';
 import { Workspace } from '../../core/workspace';
-import { Button, Input, Skeleton, Toasts } from '../../ui';
+import { Button, Input, Toasts } from '../../ui';
 import { diffPatch, parseNumber } from './settings.logic';
-import { SettingsNoProject } from './no-project';
 
-/** Retention (days) and monthly replay quota of the project (FR-PRJ-09). */
+/** "Data retention" section of Settings > Project: retention (days) and monthly replay quota (FR-PRJ-09). Saved on its own. */
 @Component({
-  selector: 'st-settings-retention-page',
-  imports: [SettingsNoProject, Button, Input, Skeleton],
+  selector: 'st-settings-retention',
+  imports: [Button, Input],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page">
-      @if (!project() && !ws.loading()) {
-        <st-settings-no-project />
-      } @else {
-        <st-skeleton [loading]="ws.loading() && !project()" [lines]="5">
-          <form class="stack" (submit)="save($event)" novalidate>
-            <section class="card stack">
-              <h2>{{ t('settings.retention') }}</h2>
-              <div class="grid2">
-                <st-input [label]="t('settings.retEvents')" inputmode="numeric" [(value)]="events" [error]="daysError(events())" />
-                <st-input [label]="t('settings.retReplay')" inputmode="numeric" [(value)]="replay" [error]="daysError(replay())" />
-              </div>
-              <p class="muted small">{{ t('settings.retHint') }}</p>
-            </section>
-            <section class="card stack">
-              <h2>{{ t('settings.quota') }}</h2>
-              <st-input [label]="t('settings.quotaLabel')" inputmode="numeric" [placeholder]="t('settings.unlimited')" [(value)]="quota" [error]="quotaError()" />
-              <p class="muted small">{{ t('settings.quotaHint') }}</p>
-            </section>
-            <div class="row bar">
-              @if (!canEdit()) { <p class="muted small">{{ t('settings.readOnly') }}</p> }
-              <button st-button variant="primary" type="submit" [loading]="busy()" [disabled]="!dirty() || !canEdit()">{{ t('settings.save') }}</button>
-            </div>
-          </form>
-        </st-skeleton>
-      }
-    </div>
+    <form class="card stack" (submit)="save($event)" novalidate aria-labelledby="ret-title">
+      <h2 id="ret-title">{{ t('settings.dataRetention') }}</h2>
+      <div class="grid2">
+        <st-input [label]="t('settings.retEvents')" inputmode="numeric" [(value)]="events" [error]="daysError(events())" />
+        <st-input [label]="t('settings.retReplay')" inputmode="numeric" [(value)]="replay" [error]="daysError(replay())" />
+      </div>
+      <p class="muted small">{{ t('settings.retHint') }}</p>
+      <st-input [label]="t('settings.quotaLabel')" inputmode="numeric" [placeholder]="t('settings.unlimited')" [(value)]="quota" [error]="quotaError()" />
+      <p class="muted small">{{ t('settings.quotaHint') }}</p>
+      <div class="row bar">
+        <button st-button variant="primary" type="submit" [loading]="busy()" [disabled]="!dirty() || !canEdit()">{{ t('settings.saveRetention') }}</button>
+      </div>
+    </form>
   `,
   styles: `
     .grid2 { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: start; }
     .bar { justify-content: flex-end; }
   `,
 })
-export class SettingsRetentionPage {
+export class SettingsRetention {
   protected readonly ws = inject(Workspace);
   private readonly api = inject(ProjectsApi);
   private readonly toasts = inject(Toasts);
@@ -69,7 +54,9 @@ export class SettingsRetentionPage {
   });
   protected readonly dirty = computed(() => !!this.patch() && Object.keys(this.patch()!).length > 0);
 
-  constructor() { effect(() => { const p = this.project(); if (p) untracked(() => this.load(p)); }); }
+  constructor() { // Both sections of the page refresh the project on save: keep the other section's unsaved edits.
+    let shown = '';
+    effect(() => { const p = this.project(); if (p) untracked(() => { if (p.id !== shown || !this.dirty()) this.load(p); shown = p.id; }); }); }
 
   private load(p: Project): void {
     this.events.set(String(p.retentionEventsDays)); this.replay.set(String(p.retentionReplayDays)); this.quota.set(p.replayQuotaMonth === null ? '' : String(p.replayQuotaMonth));

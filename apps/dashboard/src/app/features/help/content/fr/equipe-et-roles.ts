@@ -16,7 +16,7 @@ const guide: Guide = {
 - Ne peut rien modifier. Ne voit pas les clés API, la page Consentement, les membres ni le journal d'audit.
 
 **Membre** : tout ce que fait le lecteur, plus
-- créer et modifier les flags **dev**, les expériences (créer, démarrer, supprimer), les cohortes, les tableaux de bord et les insights ;
+- créer et modifier les flags **dev**, les expériences (créer, démarrer, supprimer), les cohortes, les tableaux de bord et les tendances ;
 - créer des liens de partage de replay.
 
 **Administrateur** : tout ce que fait le membre, plus
@@ -40,7 +40,7 @@ Le dashboard n'affiche que les boutons permis par votre rôle sur le projet sél
     {
       id: 'projet',
       title: 'Changer le rôle sur un seul projet',
-      body: `Dans [Paramètres, Équipe](/settings/team), la colonne **Rôle sur le projet** remplace, pour ce projet seulement, le rôle d'organisation d'un membre. « Hérité » signifie qu'il garde son rôle d'organisation.
+      body: `Dans [Organisation, Membres](/organization), la colonne **Rôle sur ce projet** (projet sélectionné en haut de page) remplace, pour ce projet seulement, le rôle d'organisation d'un membre. « Hérité » signifie qu'il garde son rôle d'organisation.
 
 Exemple : une personne membre de l'organisation peut être administratrice du projet « Site vitrine » et lectrice sur les autres projets, ou l'inverse.
 

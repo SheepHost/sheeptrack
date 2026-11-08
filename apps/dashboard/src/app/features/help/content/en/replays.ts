@@ -9,7 +9,7 @@ const guide: Guide = {
     {
       id: 'list',
       title: 'Find a session',
-      body: `[Sessions](/sessions) lists the project's sessions over the period chosen at the top of the page, 25 per page (Previous / Next). A session can exist without a replay: its "Replay" badge tells whether it was recorded.
+      body: `[Replays](/sessions) lists the project's sessions over the period chosen at the top of the page, 25 per page (Previous / Next). A session can exist without a replay: its "Replay" badge tells whether it was recorded.
 
 Sort by **Date**, **Duration** or **Errors**, ascending or descending. Open "Filters": they all combine, and their count is displayed. Click "Apply" to run the search.
 
@@ -60,7 +60,7 @@ In your code, \`data-pt-mask\` replaces an element's text with asterisks while k
 
 The SDK also strips from snapshots: field values, attributes whose name suggests a password, token, email or card, credentials and anchors in addresses, and sensitive URL parameters. \`canvas\` elements are not recorded.
 
-Replay is recorded only if the visitor accepted the "Session replay" category of the [consent banner](/consent); the server rejects the data otherwise. On Android, \`EditText\` fields are always masked; \`SheepTrack.mask(view)\` masks a view, \`SheepTrack.noCapture(activity)\` a whole screen.`,
+Replay is recorded only if the visitor accepted the "Session replay" category of the [consent banner](/settings/consent); the server rejects the data otherwise. On Android, \`EditText\` fields are always masked; \`SheepTrack.mask(view)\` masks a view, \`SheepTrack.noCapture(activity)\` a whole screen.`,
     },
     {
       id: 'share',
@@ -73,7 +73,7 @@ Replay is recorded only if the visitor accepted the "Session replay" category of
       id: 'limits',
       title: 'Pitfalls and limits',
       body: `- **No replay for this session**: the replay was not recorded. Possible causes: replay disabled, session not picked by sampling, "Session replay" consent refused, monthly session quota reached, or retention elapsed.
-- **Retention**: 30 days by default for replays, 395 for events; adjustable in [Settings](/settings/retention). With these values, the replay disappears long before the session's events.
+- **Retention**: 30 days by default for replays, 395 for events; adjustable in [Settings, Project](/settings/project), Data retention section. With these values, the replay disappears long before the session's events.
 - **The replay stays blank** (self-hosting): the player needs a second domain, see "PLAYER_ORIGIN" in the self-hosting guide.
 - The period filters on the session start.
 - Content filters (URL, event, error...) search the session's events, ±10 minutes around it.

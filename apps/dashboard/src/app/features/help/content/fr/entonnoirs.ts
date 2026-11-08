@@ -16,14 +16,14 @@ const guide: Guide = {
 - Combien de temps met-on pour convertir ?
 - Qui a décroché, et que s'est-il passé dans sa session ?
 
-L'écran est [Funnels](/funnels).`,
+L'écran est [Entonnoirs](/funnels).`,
     },
     {
       id: 'build',
       title: 'Construire un entonnoir',
       body: `Exemple : inscription → premier projet → premier événement.
 
-1. Ouvrez [Funnels](/funnels). Saisissez dans l'étape 1 \`signup\`, dans l'étape 2 \`project_created\`. Les noms d'événements proposés viennent de votre projet.
+1. Ouvrez [Entonnoirs](/funnels). Saisissez dans l'étape 1 \`signup\`, dans l'étape 2 \`project_created\`. Les noms d'événements proposés viennent de votre projet.
 2. « Ajouter une étape » pour la 3e : \`first_event_sent\`. Un entonnoir compte de 2 à 10 étapes. Les flèches ↑ ↓ réordonnent, × supprime.
 3. « Filtres » sur une étape ne garde que les événements qui correspondent, par exemple \`plan\` est \`pro\`.
 4. Cochez **Optionnelle** sur une étape intermédiaire que certains utilisateurs peuvent sauter. La première et la dernière étape ne peuvent pas l'être.

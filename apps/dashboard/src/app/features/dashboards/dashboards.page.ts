@@ -20,7 +20,7 @@ import { HelpLink } from '../help/help-link';
       <div class="page-head">
         <h1>{{ t('nav.dashboards') }}</h1><st-help-link view="dashboards" />
         <div class="actions">
-          <a st-button variant="secondary" routerLink="/dashboards/insights" [queryParams]="filters.params()">{{ t('dashboards.newInsight') }}</a>
+          <a st-button variant="secondary" routerLink="/trends" [queryParams]="filters.params()">{{ t('dashboards.newInsight') }}</a>
           @if (ws.canWrite() && a.data()?.length !== 0) { <button st-button variant="primary" type="button" (click)="openNew()">{{ t('dashboards.newDashboard') }}</button> }
         </div>
       </div>

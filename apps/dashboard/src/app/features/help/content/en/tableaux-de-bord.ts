@@ -16,7 +16,7 @@ The screen is [Dashboards](/dashboards).`,
     {
       id: 'build',
       title: 'Create a dashboard and add widgets',
-      body: `1. Build an analysis in [Insights](/dashboards/insights), [Funnels](/funnels) or [Retention](/retention). All three can be saved.
+      body: `1. Build an analysis in [Trends](/trends), [Funnels](/funnels) or [Retention](/retention). All three can be saved.
 2. Click "Add to dashboard".
 3. Give a **widget title**, then choose an existing dashboard or "New dashboard..." and type its name.
 4. Save. The widget appears at the end of the chosen dashboard.
@@ -50,7 +50,7 @@ To change a widget's period, open it ("Open →"), adjust the analysis, add it a
 
 1. On a dashboard, click "Annotations".
 2. Pick the **Date**, type the note (500 characters at most), save.
-3. A marker appears at that date on trend charts, in dashboards and on the Insights page; its note shows on hover.
+3. A marker appears at that date on trend charts, in dashboards and on the Trends page; its note shows on hover.
 
 Annotations belong to the project, not to a dashboard. They are dated to the day (midnight UTC) and can be deleted with ×.`,
     },
@@ -58,8 +58,8 @@ Annotations belong to the project, not to a dashboard. They are dated to the day
       id: 'limits',
       title: 'Pitfalls and limits',
       body: `- A dashboard holds at most 50 widgets.
-- From the interface, only insights, funnels and retention can be saved. The tabs of [Paths](/paths) (lifecycle, stickiness, correlation, attribution) cannot be added.
-- The chart type (line, area, bars) is not saved: insights are displayed as lines.
+- From the interface, only trends, funnels and retention can be saved. The tabs of [Paths](/paths) (lifecycle, stickiness, correlation, attribution) cannot be added.
+- The chart type (line, area, bars) is not saved: trends are displayed as lines.
 - A compact widget summarises the analysis: a funnel shows its bars, retention its average curve, a correlation its first 6 rows. Open the analysis for the detail.
 - If a widget fails (parameters that became invalid), it shows its error without preventing the others from displaying.
 - Results are computed on opening: a dashboard full of widgets over long periods opens slowly.`,

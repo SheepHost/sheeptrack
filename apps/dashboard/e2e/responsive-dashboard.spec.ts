@@ -104,10 +104,10 @@ test('does not overflow horizontally and positions the mobile navigation drawer 
   expect(box!.x + box!.width).toBeLessThanOrEqual(390);
 });
 
-test('keeps toolbar selectors from overlapping at tablet width', async ({ page }) => {
+test('keeps toolbar controls (project, period, filters) from overlapping at tablet width', async ({ page }) => {
   await openOverview(page, 800);
 
-  const controls = await page.locator('st-toolbar .start > st-select').evaluateAll((elements) =>
+  const controls = await page.locator('st-toolbar .start > :is(st-select, st-date-range, button)').evaluateAll((elements) =>
     elements.map((element) => {
       const rect = element.getBoundingClientRect();
       return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };

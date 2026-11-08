@@ -14,7 +14,7 @@ const guide: Guide = {
 - **[Événements](/events)** liste les événements bruts reçus. Utilisez-la pour vérifier qu'un événement arrive et voir ses propriétés.
 - **Tendances** compte un événement par heure, jour ou semaine. Utilisez-la pour répondre à « combien d'inscriptions par jour ? » ou « combien d'utilisateurs différents ont acheté cette semaine ? ».
 
-La page Tendances s'ouvre depuis [Tableaux de bord](/dashboards), bouton « Nouvelle tendance » (ou directement sur [/dashboards/insights](/dashboards/insights)).`,
+La page [Tendances](/trends) a sa propre entrée dans la barre latérale, groupe Analyser.`,
     },
     {
       id: 'events',
@@ -65,7 +65,7 @@ L'analyse se recalcule à chaque modification. L'adresse de la page contient la 
 - Les agrégats numériques ignorent les événements dont la propriété est absente ou n'est pas un nombre (du texte \`"12"\` n'est pas compté).
 - Une série dont le nom d'événement est vide ou dont l'agrégat numérique n'a pas de propriété est ignorée sans message.
 - La période est limitée à 400 jours. L'intervalle « Heure » sur 90 jours donne des milliers de points : réservez-le aux périodes courtes.
-- Seuls les événements encore conservés sont comptés. La conservation est de 395 jours par défaut et se règle dans [Paramètres](/settings/retention).
+- Seuls les événements encore conservés sont comptés. La conservation est de 395 jours par défaut et se règle dans [Paramètres, Projet](/settings/project), section Conservation des données.
 - Les événements écartés par l'échantillonnage du projet (« Événements conservés (%) ») n'existent pas : les chiffres sont alors inférieurs à la réalité.`,
     },
   ],

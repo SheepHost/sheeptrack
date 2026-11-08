@@ -4,7 +4,7 @@ import { InsightDraft, emptySeries } from '../insights/insights.logic';
 import { RetentionDraft } from '../retention/retention.logic';
 
 export const WIDGET_ROUTE: Record<Widget['type'], { path: string; tab?: string }> = {
-  trends: { path: '/dashboards/insights' }, funnel: { path: '/funnels' }, retention: { path: '/retention' }, paths: { path: '/paths' },
+  trends: { path: '/trends' }, funnel: { path: '/funnels' }, retention: { path: '/retention' }, paths: { path: '/paths' },
   lifecycle: { path: '/paths', tab: 'lifecycle' }, stickiness: { path: '/paths', tab: 'stickiness' }, correlation: { path: '/paths', tab: 'correlation' },
   attribution: { path: '/paths', tab: 'attribution' }, web: { path: '/overview' },
 };

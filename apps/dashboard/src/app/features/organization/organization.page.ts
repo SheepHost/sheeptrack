@@ -12,6 +12,7 @@ import { OrganizationAudit } from './organization-audit';
 import { OrganizationUsage } from './organization-usage';
 import { OrganizationBilling } from './organization-billing';
 import { HelpLink } from '../help/help-link';
+import { ProjectMember, SettingsApi } from '../settings/settings.api';
 
 const ROLES: Role[] = ['owner', 'admin', 'member', 'viewer'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -41,7 +42,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
               <st-empty-state [title]="t('org.adminOnly')" />
             } @else {
               <section class="stack">
-                <div class="page-head"><h2>{{ t('org.members') }}</h2><button st-button variant="primary" type="button" (click)="openInvite()">{{ t('org.invite') }}</button></div>
+                <div class="page-head"><h2>{{ t('org.members') }}</h2>@if (projectHere()) { <p class="muted small hint">{{ t('team.hint', { project: ws.project()!.name }) }}</p> }<button st-button variant="primary" type="button" (click)="openInvite()">{{ t('org.invite') }}</button></div>
                 @if (error()) { <p class="err" role="alert">{{ error() }} <button st-button size="sm" type="button" (click)="load()">{{ t('offline.retry') }}</button></p> }
                 <st-table [columns]="memberCols()" [rows]="members()" [loading]="loading()" [caption]="t('org.members')" [emptyTitle]="t('org.members.empty')">
                   <ng-template #stCell let-row let-col="col">
@@ -51,6 +52,15 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
                         <select class="sel" [attr.aria-label]="t('org.role')" [disabled]="!canChange(row)" (change)="setRole(row, $any($event.target).value)">
                           @for (r of roles; track r) { <option [value]="r" [selected]="row.role === r" [disabled]="r === 'owner' && myRole() !== 'owner'">{{ t('role.' + r) }}</option> }
                         </select>
+                      }
+                      @case ('project') {
+                        @if (row.role === 'owner') { <span class="muted">{{ t('team.inherit') }}</span> }
+                        @else {
+                          <select class="sel" [attr.aria-label]="t('team.override') + ' (' + ws.project()!.name + ')'" (change)="setOverride(row, $any($event.target).value)">
+                            <option value="" [selected]="!overrides()[row.userId]">{{ t('team.inherit') }}</option>
+                            @for (r of projectRoles; track r) { <option [value]="r" [selected]="overrides()[row.userId] === r">{{ t('role.' + r) }}</option> }
+                          </select>
+                        }
                       }
                       @case ('actions') { @if (canChange(row)) { <button st-button size="sm" variant="danger" type="button" (click)="removing.set(row)">{{ t('org.remove') }}</button> } }
                     }
@@ -120,6 +130,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     .err { color: var(--danger-text); } .tight { gap: var(--sp-1); flex-wrap: nowrap; }
     .sel { min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
     .sel:disabled { opacity: .6; }
+    .hint { flex: 1 1 16rem; margin: 0; }
     .limits { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-2) var(--sp-5); margin: 0; } dd { margin: 0; text-align: right; } dt { color: var(--text-2); }
   `,
 })
@@ -127,10 +138,15 @@ export class OrganizationPage {
   protected readonly ws = inject(Workspace);
   protected readonly auth = inject(Auth);
   private readonly api = inject(OrganizationApi);
+  private readonly settingsApi = inject(SettingsApi);
   private readonly toasts = inject(Toasts);
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly roles = ROLES;
+  protected readonly projectRoles: ProjectMember['role'][] = ['admin', 'member', 'viewer'];
+  /** Per-project role overrides of the selected project (FR-PRJ-07), by user id. Owners keep their organization role. */
+  protected readonly overrides = signal<Record<string, ProjectMember['role']>>({});
+  protected readonly projectHere = computed(() => { const p = this.ws.project(); return !!p && p.organizationId === this.ws.org()?.id; });
   // Back from Stripe Checkout (?billing=…): open the Plan tab, whose billing card confirms the outcome.
   protected readonly tab = signal(inject(ActivatedRoute).snapshot.queryParamMap.has('billing') ? 'plan' : 'members');
   protected readonly members = signal<Member[]>([]);
@@ -154,7 +170,8 @@ export class OrganizationPage {
   protected readonly roleOptions = computed(() => ROLES.filter((r) => r !== 'owner' || this.myRole() === 'owner').map((r) => ({ value: r, label: this.t('role.' + r) })));
   protected readonly tabs = computed(() => ['members', 'usage', 'audit', 'plan'].map((v) => ({ value: v, label: this.t('org.tab.' + v) })));
   protected readonly memberCols = computed<Column<Member>[]>(() => [
-    { key: 'member', label: this.t('team.member') }, { key: 'role', label: this.t('org.role') }, { key: 'actions', label: '' },
+    { key: 'member', label: this.t('team.member') }, { key: 'role', label: this.t('org.role') },
+    ...(this.projectHere() ? [{ key: 'project', label: this.t('team.override') }] : []), { key: 'actions', label: '' },
   ]);
   protected readonly inviteCols = computed<Column<Invitation>[]>(() => [
     { key: 'email', label: this.t('auth.email') }, { key: 'role', label: this.t('org.role') },
@@ -166,7 +183,31 @@ export class OrganizationPage {
     return keys.map((key) => ({ key, value: l[key] === undefined ? this.t('org.usage.noLimit') : this.i18n.number(l[key]!) }));
   });
 
-  constructor() { effect(() => { const o = this.ws.org(); if (o) untracked(() => void this.load()); }); }
+  constructor() {
+    effect(() => { const o = this.ws.org(); if (o) untracked(() => void this.load()); });
+    effect(() => { const p = this.projectHere() && this.isAdmin() ? this.ws.project()!.id : null; untracked(() => void this.loadOverrides(p)); });
+  }
+
+  private async loadOverrides(project: string | null): Promise<void> {
+    this.overrides.set({});
+    if (!project) return;
+    try {
+      const list = await firstValueFrom(this.settingsApi.members(project));
+      if (this.ws.project()?.id === project) this.overrides.set(Object.fromEntries(list.map((m) => [m.userId, m.role])));
+    } catch { /* the column then shows "inherit"; saving still reports its own error */ }
+  }
+
+  protected async setOverride(m: Member, value: string): Promise<void> {
+    const p = this.ws.project();
+    if (!p) return;
+    const role = (value || null) as ProjectMember['role'] | null, before = this.overrides();
+    const next = { ...before }; if (role) next[m.userId] = role; else delete next[m.userId];
+    this.overrides.set(next); // optimistic
+    try {
+      await firstValueFrom(role ? this.settingsApi.setMember(p.id, m.userId, role) : this.settingsApi.removeMember(p.id, m.userId));
+      this.toasts.show(this.t('settings.saved'), 'success');
+    } catch { this.overrides.set(before); this.toasts.show(this.t('settings.saveFailed'), 'error'); }
+  }
 
   protected canChange(m: Member): boolean { return m.role !== 'owner' || this.myRole() === 'owner'; }
 

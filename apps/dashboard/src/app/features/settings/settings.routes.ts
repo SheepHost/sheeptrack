@@ -1,4 +1,8 @@
-import { Routes } from '@angular/router';
+import { inject } from '@angular/core';
+import { Params, Router, Routes } from '@angular/router';
+
+/** Redirect that keeps the global filters (project, period…) of the old URL. */
+const moved = (path: string) => ({ queryParams }: { queryParams: Params }) => inject(Router).createUrlTree([path], { queryParams });
 
 export default [
   {
@@ -9,10 +13,12 @@ export default [
       { path: 'project', loadComponent: () => import('./settings-project.page').then((m) => m.SettingsProjectPage) },
       { path: 'install', loadComponent: () => import('./settings-install.page').then((m) => m.SettingsInstallPage) },
       { path: 'keys', loadComponent: () => import('./settings-keys.page').then((m) => m.SettingsKeysPage) },
+      { path: 'consent', loadComponent: () => import('../consent/consent.page').then((m) => m.ConsentPage) },
       { path: 'mcp', loadComponent: () => import('./settings-mcp.page').then((m) => m.SettingsMcpPage) },
-      { path: 'team', loadComponent: () => import('./settings-team.page').then((m) => m.SettingsTeamPage) },
-      { path: 'retention', loadComponent: () => import('./settings-retention.page').then((m) => m.SettingsRetentionPage) },
-      { path: 'account', loadComponent: () => import('./settings-account.page').then((m) => m.SettingsAccountPage) },
+      // Former tabs: retention is a section of Project, per-project roles a column of Organisation > Members, the account is in the user menu.
+      { path: 'retention', redirectTo: moved('/settings/project') },
+      { path: 'team', redirectTo: moved('/organization') },
+      { path: 'account', redirectTo: moved('/account') },
     ],
   },
 ] satisfies Routes;

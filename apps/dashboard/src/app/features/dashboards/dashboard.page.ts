@@ -22,7 +22,7 @@ import { WidgetView } from './widget-view';
         <div class="titles"><a routerLink="/dashboards" [queryParams]="filters.params()" class="small">← {{ t('nav.dashboards') }}</a>
           <input class="f title" [value]="name()" [attr.aria-label]="t('ana.name')" (input)="name.set($any($event.target).value)" (blur)="rename()" (keydown.enter)="$any($event.target).blur()" /></div>
         <div class="actions">
-          <a st-button variant="secondary" routerLink="/dashboards/insights" [queryParams]="filters.params()">{{ t('dashboards.addWidget') }}</a>
+          <a st-button variant="secondary" routerLink="/trends" [queryParams]="filters.params()">{{ t('dashboards.addWidget') }}</a>
           <button st-button variant="secondary" type="button" [attr.aria-expanded]="notesOpen()" (click)="notesOpen.set(!notesOpen())">{{ t('dashboards.annotations') }} ({{ notes().length }})</button>
           @if (ws.canWrite()) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button> }
         </div>

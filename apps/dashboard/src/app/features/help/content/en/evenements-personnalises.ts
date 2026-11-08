@@ -38,7 +38,7 @@ On the web, a \`track\` called before \`init\` is ignored. Events are sent in ba
       id: 'properties',
       title: 'Properties',
       body: `- Use **flat** properties: \`{ plan: 'pro' }\`. Dashboard filters and breakdowns read top-level keys; a nested object cannot be filtered.
-- Send amounts and counters as **numbers** (\`12\`, not \`"12"\`). The sum, average, minimum, maximum and percentile aggregates in [Trends](/dashboards/insights) only read numbers.
+- Send amounts and counters as **numbers** (\`12\`, not \`"12"\`). The sum, average, minimum, maximum and percentile aggregates in [Trends](/trends) only read numbers.
 - Avoid reserved names: \`url\`, \`referrer\`, \`lang\`, \`viewport_w\`, \`viewport_h\`, \`os\`, \`os_version\`, \`browser\`, \`browser_version\`, \`device_model\`, \`platform\`, \`app_version\`, \`app_build\`, \`network\`, \`orientation\` and \`utm_*\`. The SDK fills them itself, and a property of yours with the same name takes their place.
 - Do not send personal data (email, name, address) in event properties. Use \`identify\` to link the event to a person.
 

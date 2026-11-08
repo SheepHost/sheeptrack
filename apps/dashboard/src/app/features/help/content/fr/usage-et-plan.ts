@@ -3,13 +3,13 @@ import type { Guide } from '../../guide.model';
 const guide: Guide = {
   slug: 'usage-et-plan',
   category: 'admin',
-  title: 'Usage, quotas et plan',
+  title: 'Consommation, quotas et plan',
   summary: 'Suivez la consommation mensuelle de l\'organisation, comprenez les limites du plan et ce qui se passe quand un quota est atteint.',
   sections: [
     {
       id: 'usage',
       title: 'Lire l\'usage du mois',
-      body: `Ouvrez [Organisation](/organization), onglet **Usage**. Tous les rôles peuvent le voir.
+      body: `Ouvrez [Organisation](/organization), onglet **Consommation**. Tous les rôles peuvent le voir.
 
 La page affiche la **période** (le mois civil, en UTC, par exemple \`2026-11\`) et une carte par compteur :
 
@@ -70,7 +70,7 @@ Seul le **propriétaire** de l'organisation souscrit ou gère l'abonnement ; les
 
 - **Événements** : une fois la limite atteinte, les envois d'événements reçoivent une erreur 429 (réessayer dans une heure). Ces événements ne sont pas enregistrés.
 - **Sessions et volume de replay** : le contrôle se fait au premier fragment de chaque session. Une session déjà commencée continue ; les nouvelles sont refusées jusqu'au mois suivant.
-- **Quota replay du projet** : en plus du plan, chaque projet peut limiter ses sessions de replay par mois dans [Paramètres, Rétention](/settings/retention) (rubrique Quota). Vide veut dire « Illimité ».
+- **Quota replay du projet** : en plus du plan, chaque projet peut limiter ses sessions de replay par mois dans [Paramètres, Projet](/settings/project) (section Conservation des données). Vide veut dire « Illimité ».
 - **Projets** : créer un projet au-delà de la limite est refusé.
 - **Débit d'ingestion** : au-delà du débit autorisé, les requêtes reçoivent une erreur 429 avec un délai avant nouvel essai. Par ailleurs, une clé publique est limitée à 100 requêtes par seconde.
 

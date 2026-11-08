@@ -9,7 +9,7 @@ const guide: Guide = {
     {
       id: 'list',
       title: 'Retrouver une session',
-      body: `[Sessions](/sessions) liste les sessions du projet sur la période choisie en haut de page, 25 par page (Précédent / Suivant). Une session peut exister sans replay : son badge « Replay » indique si elle a été enregistrée.
+      body: `[Replays](/sessions) liste les sessions du projet sur la période choisie en haut de page, 25 par page (Précédent / Suivant). Une session peut exister sans replay : son badge « Replay » indique si elle a été enregistrée.
 
 Triez par **Date**, **Durée** ou **Erreurs**, en ordre croissant ou décroissant. Ouvrez « Filtres » : tous se cumulent, et leur nombre s'affiche. Cliquez sur « Appliquer » pour lancer la recherche.
 
@@ -60,7 +60,7 @@ Dans votre code, \`data-pt-mask\` remplace le texte d'un élément par des asté
 
 Le SDK retire aussi des instantanés : les valeurs des champs, les attributs dont le nom évoque un mot de passe, jeton, e-mail ou carte, les identifiants et ancres dans les adresses et les paramètres d'URL sensibles. Les \`canvas\` ne sont pas enregistrés.
 
-Le replay n'est enregistré que si le visiteur a accepté la catégorie « Relecture de sessions » de la [bannière de consentement](/consent) ; le serveur refuse les données sinon. Sur Android, les \`EditText\` sont toujours masqués ; \`SheepTrack.mask(view)\` masque une vue, \`SheepTrack.noCapture(activity)\` un écran entier.`,
+Le replay n'est enregistré que si le visiteur a accepté la catégorie « Relecture de sessions » de la [bannière de consentement](/settings/consent) ; le serveur refuse les données sinon. Sur Android, les \`EditText\` sont toujours masqués ; \`SheepTrack.mask(view)\` masque une vue, \`SheepTrack.noCapture(activity)\` un écran entier.`,
     },
     {
       id: 'share',
@@ -73,7 +73,7 @@ Le replay n'est enregistré que si le visiteur a accepté la catégorie « Relec
       id: 'limits',
       title: 'Pièges et limites',
       body: `- **Pas de replay pour cette session** : le replay n'a pas été enregistré. Causes possibles : replay désactivé, session non tirée par l'échantillonnage, consentement « Relecture de sessions » refusé, quota mensuel de sessions atteint, ou durée de conservation dépassée.
-- **Conservation** : 30 jours par défaut pour les replays, 395 pour les événements ; réglable dans [Paramètres](/settings/retention). Avec ces valeurs, le replay disparaît bien avant les événements de la session.
+- **Conservation** : 30 jours par défaut pour les replays, 395 pour les événements ; réglable dans [Paramètres, Projet](/settings/project), section Conservation des données. Avec ces valeurs, le replay disparaît bien avant les événements de la session.
 - **Le replay reste blanc** (auto-hébergement) : le lecteur exige un second domaine, voir « PLAYER_ORIGIN » dans le guide d'auto-hébergement.
 - La période filtre sur le début de la session.
 - Les filtres sur le contenu (URL, événement, erreur...) cherchent dans les événements de la session, ±10 minutes autour d'elle.

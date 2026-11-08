@@ -15,7 +15,7 @@ import { HelpLink } from '../help/help-link';
   template: `
     <div class="page">
       <div class="page-head">
-        <h1>{{ t('consent.title') }}</h1><st-help-link view="consent" />
+        <h2>{{ t('consent.title') }}</h2><st-help-link view="consent" />
         <st-segmented [label]="t('consent.title')" [options]="tabs()" [(value)]="tab" />
       </div>
       @if (!ws.isAdmin()) {

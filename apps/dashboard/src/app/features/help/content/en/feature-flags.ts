@@ -32,7 +32,7 @@ With the npm package, import \`flags\` from \`@sheeptrack/web\`.
 - Read flags: every role, viewers included.
 - Change a **dev** flag: member, admin, owner.
 - Change a **prod** flag: admin or owner only. Others see "Production flags can only be changed by owners and administrators".
-- The role that counts is your role on the project. A role set in [Team](/settings/team) replaces the organization role.
+- The role that counts is your role on the project. A role set in [Organization, Members](/organization) replaces the organization role.
 - A private API key acts as a member at most: it cannot change production.
 
 In prod, turning a flag on or off asks for confirmation, and saving asks you to retype the flag key. The change reaches visitors within about 30 seconds (see the last section).`,
