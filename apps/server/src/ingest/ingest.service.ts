@@ -108,7 +108,7 @@ export class IngestService {
     if (!originAllowed(p, req.headers.origin, appId)) throw new ForbiddenException('Origin not allowed');
     if (!perKeyLimit) return p;
     const wait = Math.max(
-      this.limiter.take(`key:${apiKey}`, p.limits.ingest_rps ?? LIMITS.requestsPerSecondPerKey),
+      this.limiter.take(`key:${apiKey}`, p.limits.ingest_rps || LIMITS.requestsPerSecondPerKey), // 0 = unset, as for the org bucket
       p.limits.ingest_rps ? this.limiter.take(`org:${p.orgId}`, p.limits.ingest_rps) : 0,
     );
     if (wait) throw new TooManyRequestsException(wait);
