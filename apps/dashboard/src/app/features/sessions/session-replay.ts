@@ -160,18 +160,19 @@ export class SessionReplay {
     if (to !== null) this.post({ type: 'seek', ms: Math.max(0, to - LEAD_MS) });
   }
 
-  /** Sequential download from `from` on: one chunk in flight, each forwarded as soon as it arrives. */
+  /** Sequential download from position `from` on: one chunk in flight, each forwarded as soon as it arrives. */
   private async pump(from: number): Promise<void> {
     const src = this.source(), d = valueOf(this.data);
     if (!src || !d || this.pumping) return;
     this.pumping = true; this.chunkError.set(false);
     try {
-      for (const c of d.chunks) {
-        if (c.seq < from || this.sent.has(c.seq)) continue;
-        const data = await src.chunk(c.seq);
+      // The player counts chunks by position (0..N-1); stored seqs can have gaps.
+      for (let i = from; i < d.chunks.length; i++) {
+        if (this.sent.has(i)) continue;
+        const data = await src.chunk(d.chunks[i].seq);
         if (!this.alive) return;
-        this.sent.add(c.seq);
-        this.post({ type: 'chunk', seq: c.seq, data });
+        this.sent.add(i);
+        this.post({ type: 'chunk', seq: i, data });
       }
     } catch { this.chunkError.set(true); } finally { this.pumping = false; }
   }

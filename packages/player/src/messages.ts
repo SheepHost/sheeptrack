@@ -24,6 +24,7 @@ export interface LoadMeta {
 
 export type ParentMessage =
   | { type: 'load'; mode: PlayerMode; meta: LoadMeta }
+  /** seq: chunk position 0..totalChunks-1, not the stored seq (which can have gaps). */
   | { type: 'chunk'; seq: number; data: DomChunk | FramesChunk }
   | { type: 'seek'; ms: number }
   | { type: 'play' }

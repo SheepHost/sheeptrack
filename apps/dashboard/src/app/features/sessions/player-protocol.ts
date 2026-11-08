@@ -10,7 +10,7 @@ export interface LoadMeta { totalChunks: number; durationMs?: number; chunks?: {
 
 export type ParentMessage =
   | { type: 'load'; mode: 'dom' | 'frames'; meta: LoadMeta }
-  | { type: 'chunk'; seq: number; data: unknown }
+  | { type: 'chunk'; seq: number; data: unknown } // seq = position 0..totalChunks-1, not the stored seq
   | { type: 'seek'; ms: number }
   | { type: 'play' }
   | { type: 'pause' }
