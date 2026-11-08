@@ -48,7 +48,7 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
           <st-skeleton [loading]="!host()" [lines]="4">
             <pre class="code" tabindex="0"><code>{{ code() }}</code></pre>
           </st-skeleton>
-          <div class="row"><button st-button variant="primary" type="button" [disabled]="!host()" (click)="copy(code())">{{ t('install.copy') }}</button></div>
+          <div class="row"><button st-button variant="primary" type="button" [disabled]="!host()" (click)="toasts.copy(code(), 'projects.copied')">{{ t('install.copy') }}</button></div>
           <div class="agent stack">
             <div class="row tight">
               <h3>{{ t('install.agent.title') }}</h3>
@@ -60,7 +60,7 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
                 <li class="stack">
                   <div class="row between">
                     <div><strong>{{ t('install.agent.' + pr.id) }}</strong><p class="muted small">{{ t('install.agent.' + pr.id + 'Hint') }}</p></div>
-                    <button st-button type="button" [disabled]="!host()" (click)="copy(pr.text)">{{ t('install.agent.copy') }}</button>
+                    <button st-button type="button" [disabled]="!host()" (click)="toasts.copy(pr.text, 'projects.copied')">{{ t('install.agent.copy') }}</button>
                   </div>
                   <details><summary class="small">{{ t('install.agent.show') }}</summary><pre class="code" tabindex="0"><code>{{ pr.text }}</code></pre></details>
                 </li>
@@ -144,7 +144,7 @@ export class SettingsInstallPage {
   protected readonly ws = inject(Workspace);
   private readonly projects = inject(ProjectsApi);
   private readonly api = inject(SettingsApi);
-  private readonly toasts = inject(Toasts);
+  protected readonly toasts = inject(Toasts);
   protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly project = this.ws.project;
@@ -212,7 +212,4 @@ export class SettingsInstallPage {
     } catch { this.toasts.show(this.t('settings.saveFailed'), 'error'); } finally { this.saving.set(false); }
   }
 
-  protected async copy(text: string): Promise<void> {
-    try { await navigator.clipboard.writeText(text); this.toasts.show(this.t('projects.copied'), 'success'); } catch { this.toasts.show(this.t('projects.copyFailed'), 'error'); }
-  }
 }

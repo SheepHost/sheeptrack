@@ -9,6 +9,7 @@ const LIFETIME = 4000, EXIT = 150;
 export class Toasts {
   readonly items = signal<ToastItem[]>([]);
   private seq = 0;
+  private readonly t = inject(I18n).t;
   private timers = new Map<number, { t?: ReturnType<typeof setTimeout>; left: number; at: number }>();
 
   show(message: string, tone: ToastItem['tone'] = 'info'): number {
@@ -17,6 +18,10 @@ export class Toasts {
     this.timers.set(id, { left: LIFETIME, at: 0 });
     this.resume(id);
     return id;
+  }
+  /** Copies `text` to the clipboard and confirms with a toast; `okKey` is the i18n key of the success message. */
+  async copy(text: string, okKey: string): Promise<void> {
+    try { await navigator.clipboard.writeText(text); this.show(this.t(okKey), 'success'); } catch { this.show(this.t('copy.failed'), 'error'); }
   }
   pause(id: number): void {
     const s = this.timers.get(id);

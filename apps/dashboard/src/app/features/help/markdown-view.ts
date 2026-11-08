@@ -13,7 +13,7 @@ import { parseMarkdown } from './markdown';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <pre tabindex="0" [attr.aria-label]="lang() || null"><code>{{ text() }}</code></pre>
-    <button st-button size="sm" variant="secondary" type="button" (click)="copy()" [attr.aria-label]="t('help.copyCode')">{{ t('help.copy') }}</button>
+    <button st-button size="sm" variant="secondary" type="button" (click)="toasts.copy(text(), 'help.copied')" [attr.aria-label]="t('help.copyCode')">{{ t('help.copy') }}</button>
   `,
   styles: `
     :host { position: relative; display: block; }
@@ -26,10 +26,7 @@ export class CodeBlock {
   readonly text = input.required<string>();
   readonly lang = input('');
   protected readonly t = inject(I18n).t;
-  private readonly toasts = inject(Toasts);
-  protected async copy(): Promise<void> {
-    try { await navigator.clipboard.writeText(this.text()); this.toasts.show(this.t('help.copied'), 'success'); } catch { this.toasts.show(this.t('help.copyFailed'), 'error'); }
-  }
+  protected readonly toasts = inject(Toasts);
 }
 
 /** Renders a guide body from the parsed tree with Angular bindings only: text is always escaped, links come from `safeLink`. */
