@@ -11,14 +11,15 @@ import { AnalysisState, FORM_CSS } from '../analytics-shared/parts';
 import { CohortRules } from './cohort-rules';
 import { RulesDraft, emptyRules, parseCsvIds, toDefinition } from './cohorts.logic';
 import { HelpLink } from '../help/help-link';
+import { ProjectGate } from '../observe/project-gate';
 
 /** Cohorts list + creation (dynamic rules or static CSV import). */
 @Component({
   selector: 'st-cohorts-page',
-  imports: [HelpLink, AnalysisState, Table, Button, Badge, Sheet, SegmentedControl, CohortRules, RouterLink],
+  imports: [ProjectGate, HelpLink, AnalysisState, Table, Button, Badge, Sheet, SegmentedControl, CohortRules, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page" style="--accent: var(--series-5)">
+    <st-project-gate><div class="page" style="--accent: var(--series-5)">
       <div class="page-head"><h1>{{ t('nav.cohorts') }}</h1><st-help-link view="cohorts" />@if (ws.canWrite() && a.data()?.length !== 0) { <button st-button variant="primary" type="button" (click)="openNew()">{{ t('cohorts.new') }}</button> }</div>
       <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!a.data()" [empty]="a.data()?.length === 0" [emptyTitle]="t('cohorts.none')" [emptyText]="t('cohorts.noneText')" (retry)="a.reload()">
         @if (ws.canWrite()) { <button empty-action st-button variant="primary" type="button" (click)="openNew()">{{ t('cohorts.new') }}</button> }
@@ -52,7 +53,7 @@ import { HelpLink } from '../help/help-link';
           <button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!valid()" (click)="create()">{{ t('ana.save') }}</button>
         </ng-container>
       </st-sheet>
-    </div>
+    </div></st-project-gate>
   `,
   styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .form { display: grid; gap: var(--sp-3); } .err { color: var(--danger-text); margin: 0; } textarea.f { padding-block: var(--sp-2); font-family: var(--font-mono); } ${FORM_CSS}`],
 })

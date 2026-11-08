@@ -19,7 +19,6 @@
   "ana.name": "Name",
   "ana.open": "Open",
   "ana.table": "Table",
-  "ana.noProject": "Select a project to see its analytics.",
   "ana.op.eq": "is",
   "ana.op.neq": "is not",
   "ana.op.contains": "contains",

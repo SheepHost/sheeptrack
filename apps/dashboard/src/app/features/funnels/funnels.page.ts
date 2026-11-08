@@ -11,14 +11,15 @@ import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
 import { DEFAULT_DRAFT, FunnelDraft, StepDraft, WindowUnit, barRows, buildQuery } from './funnels.logic';
 import { HelpLink } from '../help/help-link';
+import { ProjectGate } from '../observe/project-gate';
 
 /** Funnel builder (FR-ADV funnels): 2-10 steps, window, strict/loose order, optional steps, breakdown, period comparison, drop-off drill-down. */
 @Component({
   selector: 'st-funnels-page',
-  imports: [HelpLink, SaveWidget, AnalysisState, EventInput, PropFilters, Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table, RouterLink],
+  imports: [ProjectGate, HelpLink, SaveWidget, AnalysisState, EventInput, PropFilters, Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page">
+    <st-project-gate><div class="page">
       <div class="page-head"><h1>{{ t('nav.funnels') }}</h1><st-help-link view="funnels" /><button st-button variant="secondary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button></div>
 
       <section class="card editor" [attr.aria-label]="t('funnels.steps')">
@@ -123,7 +124,7 @@ import { HelpLink } from '../help/help-link';
         }
       }
       <st-save-widget [(open)]="saveOpen" type="funnel" [params]="query()" [defaultTitle]="t('nav.funnels')" />
-    </div>
+    </div></st-project-gate>
   `,
   styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } 
     .page { --accent: var(--primary); }
