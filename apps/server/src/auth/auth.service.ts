@@ -54,15 +54,16 @@ export class AuthService {
     if (isDisposable(email)) throw new HttpException('Disposable e-mail addresses are not accepted', HttpStatus.BAD_REQUEST);
   }
 
+  /** null when the address already has an account: its owner gets an e-mail, the caller answers as for a fresh sign-up (no account oracle). */
   async signup(input: { email: string; password?: string; name?: string; organizationName?: string; oidc?: { issuer: string; subject: string } }) {
     const email = normalizeEmail(input.email);
     const passwordHash = input.password ? await this.hashPassword(input.password) : null;
-    const { user, org } = await this.prisma.$transaction(async (tx) => {
+    const created = await this.prisma.$transaction(async (tx) => {
       // Serializes concurrent sign-ups so "first user" in single mode is decided once.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('sheeptrack.signup'))`;
       const allowed = config.tenancyMode === 'multi' ? config.signupEnabled : (await tx.user.count()) === 0;
       if (!allowed) throw new ForbiddenException('Sign-up is closed');
-      if (await tx.user.findUnique({ where: { email } })) throw new HttpException('Email already registered', HttpStatus.CONFLICT);
+      if (await tx.user.findUnique({ where: { email } })) return null;
       // Verified at once for OIDC (IdP vouches) and single mode (closed instance); open sign-up proves the address by e-mail.
       const emailVerifiedAt = input.oidc || config.tenancyMode === 'single' ? new Date() : null;
       const user = await tx.user.create({ data: { email, name: input.name, passwordHash, emailVerifiedAt, oidcIssuer: input.oidc?.issuer, oidcSubject: input.oidc?.subject } });
@@ -70,6 +71,12 @@ export class AuthService {
       await tx.membership.create({ data: { userId: user.id, organizationId: org.id, role: 'owner' } });
       return { user, org };
     });
+    if (!created) {
+      await this.mailer.send(email, 'You already have a SheepTrack account',
+        `Someone tried to create a SheepTrack account with this address, which already has one. Log in instead: ${config.publicUrl}/login\nIf it was not you, you can ignore this e-mail.\n`);
+      return null;
+    }
+    const { user, org } = created;
     await this.audit.log(org.id, `user:${user.id}`, 'organization.create', org.id, { via: 'signup' });
     if (!user.emailVerifiedAt && config.requireEmailVerification) await this.sendVerification(user.id, email);
     return { user, orgId: org.id };

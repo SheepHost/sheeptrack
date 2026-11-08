@@ -69,6 +69,11 @@ test('e-mail verification: no session before the link, single-use token, expiry'
   assert.equal((await c.req('GET', '/api/v1/me')).status, 200, 'session issued by the link');
   assert.equal((await new Client(h.base).req('POST', '/api/v1/auth/verify-email', { token })).status, 404, 'single use');
   assert.equal((await new Client(h.base).req('POST', '/api/v1/auth/login', { email, password: PASSWORD })).status, 200);
+  const dup = await new Client(h.base).req('POST', '/api/v1/auth/signup', { email: email.toUpperCase(), password: 'another password 123' });
+  assert.equal(dup.status, 201, 'no account oracle');
+  assert.deepEqual(dup.json, { verificationRequired: true, email });
+  assert.match(mails.at(-1)!.text, /already has one/);
+  assert.equal(mails.at(-1)!.to, email);
 
   // Expired link, then a fresh one through "resend".
   const e2 = `expired-${randomUUID()}@e2e.test`;

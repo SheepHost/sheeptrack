@@ -39,7 +39,10 @@ export class AuthController {
   @Post('auth/signup')
   async signup(@Body() dto: SignupDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     this.auth.checkSignupAbuse(dto.email, req.ip ?? '');
-    const { user, orgId } = await this.auth.signup(dto);
+    const created = await this.auth.signup(dto);
+    // Existing address: same answer as a sign-up awaiting its e-mail link (an oracle remains only on instances without e-mail verification).
+    if (!created) return { verificationRequired: true, email: normalizeEmail(dto.email) };
+    const { user, orgId } = created;
     if (!user.emailVerifiedAt && config.requireEmailVerification) return { verificationRequired: true, email: user.email };
     await this.auth.issueSession(res, user.id, orgId);
     return this.auth.me(user.id, orgId);
@@ -156,7 +159,9 @@ export class AuthController {
     let orgId: string | undefined;
     if (!user) {
       if (!info.email || !info.emailVerified || !(await this.auth.signupAllowed())) throw new ForbiddenException('No account for this identity; ask for an invitation');
-      ({ user, orgId } = await this.auth.signup({ email: info.email, name: info.name, oidc: { issuer: info.issuer, subject: info.subject } }));
+      const created = await this.auth.signup({ email: info.email, name: info.name, oidc: { issuer: info.issuer, subject: info.subject } });
+      if (!created) throw new ForbiddenException('An account already exists for this e-mail: log in with your password, then link your SSO identity in your profile');
+      ({ user, orgId } = created);
     }
     await this.auth.assertNoSsoEnforced(user.email); // the instance IdP is not the organization's SSO
     await this.finishLogin(res, user, orgId ?? (await this.auth.defaultOrg(user.id)));
