@@ -1,9 +1,15 @@
-import type { ConsentCategory, ConsentRecord, ConsentState, IngestEvent, RemoteConfig } from '@sheeptrack/protocol';
+import type { ConsentCategory as ProtocolCategory, ConsentRecord, ConsentState, IngestEvent, RemoteConfig } from '@sheeptrack/protocol';
 import { installClicks, installScroll } from './autocapture.js';
 import type { Choices, ReplayHandle } from './ctx.js';
 import { installDebug } from './debug.js';
 import { createFlags } from './flags.js';
 import { SENSITIVE_PARAMS, cleanUrl, pack, ua, uuid7 } from './util.js';
+
+/** Copy of the protocol type so the published .d.ts does not import the private workspace package. */
+export type ConsentCategory = 'necessary' | 'analytics' | 'replay' | 'personalization' | 'marketing';
+// Fails to compile if the copy drifts from the protocol.
+const sameCategories: [ConsentCategory, ProtocolCategory] extends [ProtocolCategory, ConsentCategory] ? true : never = true;
+void sameCategories;
 
 export interface InitOptions {
   host: string;

@@ -24,16 +24,17 @@
     "typecheck": "pnpm --filter @sheeptrack/protocol run build && tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
-  "dependencies": {
-    "rrweb": "2.0.0-alpha.20"
-  },
   "devDependencies": {
     "@sheeptrack/protocol": "workspace:*",
     "@types/node": "^24.19.2",
     "esbuild": "^0.28.2",
     "happy-dom": "^21.0.3",
     "jsdom": "^30.1.3",
+    "rrweb": "2.0.0-alpha.20",
     "typescript": "^7.0.2",
     "vitest": "^5.0.5"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
