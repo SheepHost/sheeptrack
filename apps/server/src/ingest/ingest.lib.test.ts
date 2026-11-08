@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
 import {
-  cleanEvent, cohortIds, consentAllows, errorFingerprint, flagProps, inflate, isServerOnly, originAllowed, parseBatch, parseUA, resolveCohorts,
+  TtlCache, cleanEvent, cohortIds, consentAllows, errorFingerprint, flagProps, inflate, isServerOnly, originAllowed, parseBatch, parseUA, resolveCohorts,
 } from './ingest.lib.js';
 
 const ev = (over: Record<string, unknown> = {}) => ({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b11', event: '$pageview', ts: '2026-10-20T10:12:03.120Z', distinct_id: 'anon_1', ...over });
@@ -103,4 +103,20 @@ test('flagProps: ids and e-mail never come from the caller (no membership oracle
   assert.equal(flagProps({ email: 'victim@x.io' }, {}, 'me').email, undefined);
   const flag: FlagDefinition = { key: 'f', active: true, rollout_percent: 100, groups: [{ conditions: [{ property: 'email', operator: 'eq', value: 'victim@x.io' }] }] };
   assert.equal(evaluateFlag(flag, 'me', flagProps({ email: 'victim@x.io' }, {}, 'me')).enabled, false);
+});
+
+test('TtlCache: loads once per ttl, caches null, sweeps expired entries', async () => {
+  const c = new TtlCache<string | null>(1000);
+  let loads = 0;
+  const load = async () => { loads++; return null; };
+  assert.equal(await c.get('k', load, 0), null);
+  assert.equal(await c.get('k', load, 999), null);
+  assert.equal(loads, 1);
+  await c.get('k', load, 1000);
+  assert.equal(loads, 2);
+  c.set('x', 'v', 0);
+  assert.equal(await c.get('x', load, 500), 'v');
+  c.sweep(5000);
+  await c.get('x', load, 5000);
+  assert.equal(loads, 3);
 });

@@ -3,7 +3,8 @@
 
 export * from './flags.js';
 
-export type ConsentCategory = 'necessary' | 'analytics' | 'replay' | 'personalization' | 'marketing';
+export const CONSENT_CATEGORIES = ['necessary', 'analytics', 'replay', 'personalization', 'marketing'] as const;
+export type ConsentCategory = (typeof CONSENT_CATEGORIES)[number];
 
 /** Consent state attached to every batch and replay chunk; the server re-checks it against consent_logs (FR-CMP-08). */
 export interface ConsentState {
@@ -28,7 +29,7 @@ export interface IngestEvent {
   anonymous_id?: string;
   session_id?: string;
   environment?: 'prod' | 'dev';
-  /** Free properties. Reserved: url, referrer, utm_*, lang, viewport_w/h, os, os_version, browser, browser_version,
+  /** Free properties. Reserved: url, screen (mobile screen name), referrer, utm_*, lang, viewport_w/h, os, os_version, browser, browser_version,
    *  device_model, platform ('web'|'android'|'ios'|'capacitor'|'flutter'), app_version, app_build, network, orientation. */
   props?: Record<string, unknown>;
   /** Only on '$identify': person traits. */

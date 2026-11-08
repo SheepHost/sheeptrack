@@ -33,6 +33,23 @@ export function parseJson(buf: Buffer): unknown {
 
 export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/** In-memory TTL cache (one process): get() loads on a miss or once expired; null results are cached like any value. */
+export class TtlCache<T> {
+  private readonly m = new Map<string, { v: T; exp: number }>();
+  constructor(private readonly ttlMs: number) {}
+
+  async get(k: string, load: () => Promise<T>, now = Date.now()): Promise<T> {
+    const c = this.m.get(k);
+    if (c && c.exp > now) return c.v;
+    const v = await load();
+    this.set(k, v, now);
+    return v;
+  }
+  set(k: string, v: T, now = Date.now()) { this.m.set(k, { v, exp: now + this.ttlMs }); }
+  delete(k: string) { this.m.delete(k); }
+  sweep(now = Date.now()) { for (const [k, c] of this.m) if (c.exp <= now) this.m.delete(k); }
+}
+
 /**
  * Web: Origin must be listed (exact, `*`, or `https://*.example.com`). Mobile (no Origin): X-App-Id must be listed.
  * Nothing configured at all = dev mode, everything accepted.

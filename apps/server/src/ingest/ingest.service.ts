@@ -3,7 +3,7 @@ import { Interval } from '@nestjs/schedule';
 import type { Request } from 'express';
 import { gzipSync } from 'node:zlib';
 import {
-  LIMITS, evaluateFlag,
+  CONSENT_CATEGORIES, LIMITS, evaluateFlag,
   type ConsentCategory, type ConsentRecord, type ConsentState, type FlagDefinition, type FlagsResponse, type RemoteConfig,
 } from '@sheeptrack/protocol';
 import type { ConsentConfig } from '../generated/prisma/client.js';
@@ -17,9 +17,9 @@ import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { UsageService, limitsOf, type OrgLimits } from '../core/usage.service.js';
 import { UUID_RE } from '../auth/auth.guard.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
-import { effectiveActive } from '../flags/flags.lib.js';
+import { effectiveActive, toFlagDefinition } from '../flags/flags.lib.js';
 import {
-  SESSION_ID_RE, cohortIds, consentAllows, errorFingerprint, flagProps, inflate, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
+  SESSION_ID_RE, TtlCache, cohortIds, consentAllows, errorFingerprint, flagProps, inflate, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
   type CleanEvent, type ConsentLogLite, type ConsentPolicy, type parseBatch,
 } from './ingest.lib.js';
 
@@ -46,10 +46,7 @@ const IP_RPS = 200;
 const FLAGS_IP_RPS = 3; // sustained per IP, burst 30
 const FLAGS_KEY_RPS = 100;
 const MAX_INFLATED = 4 * LIMITS.replayChunkBytes; // 8 MiB: SDKs flush chunks at ~1 MB raw, and it bounds a gzip bomb
-const CATEGORIES: ConsentCategory[] = ['necessary', 'analytics', 'replay', 'personalization', 'marketing'];
 
-type Cached<T> = { v: T; exp: number };
-const fresh = <T>(c: Cached<T> | undefined): c is Cached<T> => !!c && c.exp > Date.now();
 const iso = (d: Date) => d.toISOString();
 /** Upserts lock their rows in this order: concurrent batches touching the same keys cannot deadlock. */
 const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -58,10 +55,10 @@ const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export class IngestService {
   private readonly limiter = new RateLimiter();
   private readonly flagsLimiter = new RateLimiter();
-  private readonly projects = new Map<string, Cached<ProjectCtx | null>>();
-  private readonly consentConfigs = new Map<string, Cached<ConsentConfig | null>>();
-  private readonly consentLogs = new Map<string, Cached<ConsentLogLite | null>>();
-  private readonly flagSets = new Map<string, Cached<{ all: FlagDefinition[]; pub: FlagDefinition[]; etag: string }>>();
+  private readonly projects = new TtlCache<ProjectCtx | null>(CACHE_MS); // null cached too: random keys cost one query per 30 s
+  private readonly consentConfigs = new TtlCache<ConsentConfig | null>(CACHE_MS);
+  private readonly consentLogs = new TtlCache<ConsentLogLite | null>(CACHE_MS);
+  private readonly flagSets = new TtlCache<{ all: FlagDefinition[]; pub: FlagDefinition[]; etag: string }>(FLAGS_CACHE_MS);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -76,9 +73,7 @@ export class IngestService {
   sweep() {
     this.limiter.sweep();
     this.flagsLimiter.sweep();
-    for (const m of [this.projects, this.consentConfigs, this.consentLogs, this.flagSets] as Map<string, Cached<unknown>>[]) {
-      for (const [k, c] of m) if (!fresh(c)) m.delete(k);
-    }
+    for (const c of [this.projects, this.consentConfigs, this.consentLogs, this.flagSets]) c.sweep();
   }
 
   /** Drops the cached flag definitions and consent config of a project (called by the admin modules, NFR-15). */
@@ -115,22 +110,20 @@ export class IngestService {
     return p;
   }
 
-  private async project(publicKey: string): Promise<ProjectCtx | null> {
-    const c = this.projects.get(publicKey);
-    if (fresh(c)) return c.v;
-    // A rotated-out key keeps working until previous_key_expires_at (public key rotation with overlap).
-    const row = await this.prisma.project.findFirst({
-      where: { OR: [{ publicKey }, { previousPublicKey: publicKey, previousKeyExpiresAt: { gt: new Date() } }] },
-      include: { organization: { include: { plan: true } } },
+  private project(publicKey: string): Promise<ProjectCtx | null> {
+    return this.projects.get(publicKey, async () => {
+      // A rotated-out key keeps working until previous_key_expires_at (public key rotation with overlap).
+      const row = await this.prisma.project.findFirst({
+        where: { OR: [{ publicKey }, { previousPublicKey: publicKey, previousKeyExpiresAt: { gt: new Date() } }] },
+        include: { organization: { include: { plan: true } } },
+      });
+      return row && {
+        id: row.id, orgId: row.organizationId, allowedOrigins: row.allowedOrigins, allowedAppIds: row.allowedAppIds,
+        environmentDefault: row.environmentDefault === 'dev' ? 'dev' : 'prod', eventSampleRate: row.eventSampleRate,
+        sessionSampleRate: row.sessionSampleRate, replaySampleRate: row.replaySampleRate, replayQuotaMonth: row.replayQuotaMonth,
+        settings: isObject(row.settings) ? row.settings : {}, limits: limitsOf(row.organization.plan), suspended: row.organization.status === 'suspended',
+      };
     });
-    const v: ProjectCtx | null = row && {
-      id: row.id, orgId: row.organizationId, allowedOrigins: row.allowedOrigins, allowedAppIds: row.allowedAppIds,
-      environmentDefault: row.environmentDefault === 'dev' ? 'dev' : 'prod', eventSampleRate: row.eventSampleRate,
-      sessionSampleRate: row.sessionSampleRate, replaySampleRate: row.replaySampleRate, replayQuotaMonth: row.replayQuotaMonth,
-      settings: isObject(row.settings) ? row.settings : {}, limits: limitsOf(row.organization.plan), suspended: row.organization.status === 'suspended',
-    };
-    this.projects.set(publicKey, { v, exp: Date.now() + CACHE_MS }); // null cached too: random keys cost one query per 30 s
-    return v;
   }
 
   // ---------- installation check for humans and coding agents (GET /i/v1/doctor) ----------
@@ -163,15 +156,13 @@ export class IngestService {
   }
 
   // ---------- consent (FR-CMP-05/08, SEC-18) ----------
-  private async consentConfig(p: ProjectCtx): Promise<ConsentConfig | null> {
-    const c = this.consentConfigs.get(p.id);
-    if (fresh(c)) return c.v;
-    const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentConfig.findFirst({
-      where: { projectId: p.id, publishedAt: { not: null } }, orderBy: { version: 'desc' },
-    }));
-    const v = row && (row.settings as { enabled?: boolean } | null)?.enabled !== false ? row : null;
-    this.consentConfigs.set(p.id, { v, exp: Date.now() + CACHE_MS });
-    return v;
+  private consentConfig(p: ProjectCtx): Promise<ConsentConfig | null> {
+    return this.consentConfigs.get(p.id, async () => {
+      const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentConfig.findFirst({
+        where: { projectId: p.id, publishedAt: { not: null } }, orderBy: { version: 'desc' },
+      }));
+      return row && (row.settings as { enabled?: boolean } | null)?.enabled !== false ? row : null;
+    });
   }
 
   private async policy(p: ProjectCtx): Promise<ConsentPolicy | null> {
@@ -179,16 +170,13 @@ export class IngestService {
     return cfg && { version: cfg.version, validityDays: Number((cfg.settings as { validity_days?: number }).validity_days ?? 180) };
   }
 
-  private async consentLog(p: ProjectCtx, consentId: string): Promise<ConsentLogLite | null> {
-    const k = `${p.id}|${consentId}`;
-    const c = this.consentLogs.get(k);
-    if (fresh(c)) return c.v;
-    const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.findFirst({
-      where: { projectId: p.id, consentId }, orderBy: { ts: 'desc' }, select: { choices: true, ts: true, policyVersion: true },
-    }));
-    const v = row && { choices: row.choices as ConsentLogLite['choices'], ts: row.ts, policyVersion: row.policyVersion };
-    this.consentLogs.set(k, { v, exp: Date.now() + CACHE_MS });
-    return v;
+  private consentLog(p: ProjectCtx, consentId: string): Promise<ConsentLogLite | null> {
+    return this.consentLogs.get(`${p.id}|${consentId}`, async () => {
+      const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.findFirst({
+        where: { projectId: p.id, consentId }, orderBy: { ts: 'desc' }, select: { choices: true, ts: true, policyVersion: true },
+      }));
+      return row && { choices: row.choices as ConsentLogLite['choices'], ts: row.ts, policyVersion: row.policyVersion };
+    });
   }
 
   async allows(p: ProjectCtx, category: ConsentCategory, state: ConsentState | undefined): Promise<boolean> {
@@ -204,13 +192,13 @@ export class IngestService {
     if (typeof r.consent_id !== 'string' || !r.consent_id || r.consent_id.length > 100) throw new BadRequestException('consent_id required');
     if (!Number.isInteger(r.policy_version) || r.policy_version < 0) throw new BadRequestException('policy_version must be an integer');
     if (!['banner', 'api', 'sheet', 'withdraw'].includes(r.source)) throw new BadRequestException('Invalid source');
-    if (!isObject(r.choices) || Object.entries(r.choices).some(([k, v]) => !CATEGORIES.includes(k as ConsentCategory) || typeof v !== 'boolean')) {
+    if (!isObject(r.choices) || Object.entries(r.choices).some(([k, v]) => !CONSENT_CATEGORIES.includes(k as ConsentCategory) || typeof v !== 'boolean')) {
       throw new BadRequestException('choices must map categories to booleans');
     }
     const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.create({
       data: { projectId: p.id, organizationId: p.orgId, consentId: r.consent_id, policyVersion: r.policy_version, choices: r.choices, source: r.source, country: this.geo.country(ip) },
     }));
-    this.consentLogs.set(`${p.id}|${r.consent_id}`, { v: { choices: r.choices, ts: row.ts, policyVersion: r.policy_version }, exp: Date.now() + CACHE_MS });
+    this.consentLogs.set(`${p.id}|${r.consent_id}`, { choices: r.choices, ts: row.ts, policyVersion: r.policy_version });
     return { id: row.id };
   }
 
@@ -465,22 +453,14 @@ export class IngestService {
     };
   }
 
-  async flagSet(p: ProjectCtx, env: 'prod' | 'dev') {
-    const k = `${p.id}|${env}`;
-    const c = this.flagSets.get(k);
-    if (fresh(c)) return c.v;
-    const rows = await this.prisma.withOrg(p.orgId, (tx) => tx.featureFlag.findMany({ where: { projectId: p.id, environment: env }, orderBy: { key: 'asc' } }));
-    const active = effectiveActive(rows); // dependent flags (FR-FLG-13)
-    const all: FlagDefinition[] = rows.map((r) => ({
-      key: r.key, active: active.get(r.key) ?? r.active, rollout_percent: r.rolloutPercent, groups: Array.isArray(r.filters) ? (r.filters as unknown as FlagDefinition['groups']) : [],
-      ...(r.variants ? { variants: r.variants as FlagDefinition['variants'] } : {}),
-      ...(r.payloads ? { payloads: r.payloads as FlagDefinition['payloads'] } : {}),
-      ...(r.serverOnly ? { server_only: true } : {}),
-    }));
-    const pub = all.filter((f) => !isServerOnly(f));
-    const v = { all, pub, etag: `"${sha256(JSON.stringify(pub)).slice(0, 20)}"` };
-    this.flagSets.set(k, { v, exp: Date.now() + FLAGS_CACHE_MS });
-    return v;
+  flagSet(p: ProjectCtx, env: 'prod' | 'dev') {
+    return this.flagSets.get(`${p.id}|${env}`, async () => {
+      const rows = await this.prisma.withOrg(p.orgId, (tx) => tx.featureFlag.findMany({ where: { projectId: p.id, environment: env }, orderBy: { key: 'asc' } }));
+      const active = effectiveActive(rows); // dependent flags (FR-FLG-13)
+      const all = rows.map((r) => toFlagDefinition(r, active.get(r.key)));
+      const pub = all.filter((f) => !isServerOnly(f));
+      return { all, pub, etag: `"${sha256(JSON.stringify(pub)).slice(0, 20)}"` };
+    });
   }
 
   /**
