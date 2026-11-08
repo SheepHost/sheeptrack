@@ -16,6 +16,16 @@ test('RateLimiter: burst, refill, Retry-After, isolation per key', () => {
   assert.equal(r.size, 0);
 });
 
+test('RateLimiter: sweeps refilled buckets by itself, keeps the ones still draining', () => {
+  const r = new RateLimiter();
+  const t0 = 1_000_000;
+  r.take('slow', 1 / 3600, 1, t0); // empty for an hour
+  for (let i = 0; i < 998; i++) r.take(`k${i}`, 1, 1, t0); // full again after 1 s
+  r.take('trigger', 1, 1, t0 + 5_000); // 1000th take
+  assert.equal(r.size, 2, 'only "slow" and the new key remain');
+  assert.equal(r.take('slow', 1 / 3600, 1, t0 + 6_000) > 0, true, 'slow bucket still enforced');
+});
+
 test('encrypt/decrypt round trip, tampering detected', () => {
   const c = encrypt('JBSWY3DPEHPK3PXP');
   assert.equal(decrypt(c), 'JBSWY3DPEHPK3PXP');
