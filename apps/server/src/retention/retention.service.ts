@@ -3,7 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { config } from '../config.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
-import { runLocked } from './lock.js';
+import { runLocked } from '../core/lock.js';
 import { PurgeService } from './purge.service.js';
 
 const DAY = 86_400_000;

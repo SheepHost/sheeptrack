@@ -3,7 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { spawn } from 'node:child_process';
 import { config } from '../config.js';
 import { S3Service } from '../core/s3.service.js';
-import { runLocked } from './lock.js';
+import { runLocked } from '../core/lock.js';
 
 export const BACKUP_PREFIX = 'backups/';
 const DAY = 86_400_000;

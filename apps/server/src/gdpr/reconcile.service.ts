@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
-import { runLocked } from '../retention/lock.js';
+import { runLocked } from '../core/lock.js';
 
 const UUID = '[0-9a-f-]{36}';
 const ORG_PREFIX_RE = new RegExp(`^o/(${UUID})/$`);

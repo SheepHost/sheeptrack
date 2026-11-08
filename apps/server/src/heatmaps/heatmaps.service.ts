@@ -3,9 +3,9 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { Cron } from '@nestjs/schedule';
 import { gunzipSync } from 'node:zlib';
 import { AnalyticsService, resolveFilters } from '../analytics/analytics.service.js';
-import { withAdvisoryLock } from '../analytics/lock.js';
 import { globToRegex, sql } from '../analytics/sql/common.js';
 import { HEATMAP_GRID } from '../analytics/sql/events.js';
+import { runLocked } from '../core/lock.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
 
@@ -42,18 +42,14 @@ export class HeatmapsService {
 
   /** Daily job: yesterday (project timezone) for every project; 2 days back too, to catch late events. */
   @Cron('0 30 2 * * *')
-  async aggregateAll() {
-    try {
-      await withAdvisoryLock(this.prisma, 'heatmaps.aggregate', async () => {
-        for (const p of await this.prisma.project.findMany({ select: { id: true, organizationId: true, timezone: true } })) {
-          for (const back of [1, 2]) {
-            try { await this.aggregateDay(p.organizationId, p.id, localDay(p.timezone, back)); } catch (e) { this.log.error(`project ${p.id}: ${(e as Error).message}`); }
-          }
+  aggregateAll() {
+    return runLocked(this.log, 'heatmaps.aggregate', async () => {
+      for (const p of await this.prisma.project.findMany({ select: { id: true, organizationId: true, timezone: true } })) {
+        for (const back of [1, 2]) {
+          try { await this.aggregateDay(p.organizationId, p.id, localDay(p.timezone, back)); } catch (e) { this.log.error(`project ${p.id}: ${(e as Error).message}`); }
         }
-      });
-    } catch (e) {
-      this.log.error(`aggregateAll failed: ${(e as Error).message}`);
-    }
+      }
+    });
   }
 
   async clicks(orgId: string, projectId: string, pattern: string, q: { dateFrom?: string; dateTo?: string }) {
