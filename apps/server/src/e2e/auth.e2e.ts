@@ -20,11 +20,18 @@ test('login, TOTP enrollment then required at login, logout', async () => {
   const r1 = await c.req('POST', '/api/v1/auth/login', pw);
   assert.equal(r1.status, 401);
   assert.equal(r1.json.totpRequired, true);
-  const r2 = await c.req('POST', '/api/v1/auth/login', { ...pw, totp: totp.generate() });
+  const next = totp.generate({ timestamp: Date.now() + 30_000 }); // the current step was used by /verify
+  const r2 = await c.req('POST', '/api/v1/auth/login', { ...pw, totp: next });
   assert.equal(r2.status, 200, r2.text);
+  assert.equal((await new Client(h.base).req('POST', '/api/v1/auth/login', { ...pw, totp: next })).status, 401, 'TOTP code replayed');
   assert.equal((await c.req('GET', '/api/v1/me')).json.user.email, u.email);
+  assert.equal((await u.client.req('GET', '/api/v1/me')).status, 200, '/verify re-issued the enrolling session');
+  const stolen = new Client(h.base);
+  stolen.cookies = new Map(c.cookies);
   assert.equal((await c.req('POST', '/api/v1/auth/logout')).status, 204);
   assert.equal((await c.req('GET', '/api/v1/me')).status, 401);
+  assert.equal((await stolen.req('GET', '/api/v1/me')).status, 401, 'a copied cookie dies with the logout');
+  assert.equal((await u.client.req('GET', '/api/v1/me')).status, 401, 'logout ends every session of the user');
 });
 
 test('TOTP disable: needs a session and a valid code, clears the secret, audits, stays 409 when off', async () => {
@@ -36,10 +43,13 @@ test('TOTP disable: needs a session and a valid code, clears the secret, audits,
   assert.equal((await u.client.req('POST', '/api/v1/auth/totp/verify', { code: totp.generate() })).status, 200);
   assert.equal((await u.client.req('POST', '/api/v1/auth/totp/disable', { code: '000000' })).status, 401);
   assert.equal((await u.client.req('GET', '/api/v1/me')).json.user.totpEnabled, true);
-  const ok = await u.client.req('POST', '/api/v1/auth/totp/disable', { code: totp.generate() });
+  const other = new Client(h.base);
+  other.cookies = new Map(u.client.cookies);
+  const ok = await u.client.req('POST', '/api/v1/auth/totp/disable', { code: totp.generate({ timestamp: Date.now() + 30_000 }) });
   assert.equal(ok.status, 200, ok.text);
   assert.deepEqual(ok.json, { totpEnabled: false });
   assert.equal((await u.client.req('GET', '/api/v1/me')).json.user.totpEnabled, false);
+  assert.equal((await other.req('GET', '/api/v1/me')).status, 401, 'other sessions revoked');
   assert.equal((await new Client(h.base).req('POST', '/api/v1/auth/login', { email: u.email, password: 'correct horse battery' })).status, 200, 'no TOTP asked any more');
   const audit = await u.client.req('GET', `/api/v1/organizations/${u.orgId}/audit`);
   assert.ok(audit.json.some((a: { action: string }) => a.action === 'user.totp_disable'));
