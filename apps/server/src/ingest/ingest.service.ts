@@ -16,9 +16,10 @@ import { S3Service, objectKey } from '../core/s3.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { UsageService, limitsOf, type OrgLimits } from '../core/usage.service.js';
 import { UUID_RE } from '../auth/auth.guard.js';
+import { CohortsService } from '../cohorts/cohorts.service.js';
 import { effectiveActive } from '../flags/flags.lib.js';
 import {
-  SESSION_ID_RE, cohortIds, consentAllows, errorFingerprint, inflate, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
+  SESSION_ID_RE, cohortIds, consentAllows, errorFingerprint, flagProps, inflate, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
   type CleanEvent, type ConsentLogLite, type ConsentPolicy, type parseBatch,
 } from './ingest.lib.js';
 
@@ -68,6 +69,7 @@ export class IngestService {
     private readonly usage: UsageService,
     private readonly geo: GeoService,
     private readonly metrics: MetricsService,
+    private readonly cohorts: CohortsService,
   ) {}
 
   @Interval(60_000)
@@ -493,7 +495,7 @@ export class IngestService {
   /**
    * POST /i/v1/flags: the project's ACTIVE flags (server_only included), cohorts resolved here. Inactive flags are neither
    * evaluated nor returned. A cohort that does not exist simply has no members: the answer is the same as for an empty one.
-   * Stored traits win over request properties.
+   * Stored traits win over request properties; ids and e-mail never come from the request (flagProps).
    */
   async evaluateFlags(p: ProjectCtx, body: unknown, ip: string | undefined): Promise<FlagsResponse> {
     if (!isObject(body) || typeof body.distinct_id !== 'string' || !body.distinct_id || body.distinct_id.length > 200) throw new BadRequestException('distinct_id required');
@@ -503,13 +505,8 @@ export class IngestService {
     const distinctId = body.distinct_id;
     const all = (await this.flagSet(p, env)).all.filter((f) => f.active);
     const ids = cohortIds(all).filter((id) => UUID_RE.test(id));
-    const [person, members] = await this.prisma.withOrg(p.orgId, (tx) => Promise.all([
-      tx.person.findUnique({ where: { projectId_distinctId: { projectId: p.id, distinctId } }, select: { traits: true } }),
-      ids.length ? tx.cohortMember.findMany({ where: { distinctId, cohortId: { in: ids } }, select: { cohortId: true } }) : [],
-    ]));
-    const memberOf = new Set(members.map((m) => m.cohortId));
-    const country = this.geo.country(ip);
-    const props = { ...(body.properties as Record<string, unknown> | undefined), ...(isObject(person?.traits) ? person.traits : {}), ...(country ? { country } : {}) };
+    const { traits, memberOf } = await this.cohorts.flagContext(p.orgId, p.id, distinctId, ids);
+    const props = flagProps(body.properties as Record<string, unknown> | undefined, traits, distinctId, this.geo.country(ip));
     const flags: FlagsResponse['flags'] = {};
     for (const f of all) {
       const r = resolveCohorts(f, memberOf);

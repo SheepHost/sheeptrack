@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
 import {
-  cleanEvent, cohortIds, consentAllows, errorFingerprint, inflate, isServerOnly, originAllowed, parseBatch, parseUA, resolveCohorts,
+  cleanEvent, cohortIds, consentAllows, errorFingerprint, flagProps, inflate, isServerOnly, originAllowed, parseBatch, parseUA, resolveCohorts,
 } from './ingest.lib.js';
 
 const ev = (over: Record<string, unknown> = {}) => ({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b11', event: '$pageview', ts: '2026-10-20T10:12:03.120Z', distinct_id: 'anon_1', ...over });
@@ -87,11 +87,20 @@ test('cohorts: $cohort conditions resolved server-side, then evaluateFlag', () =
   assert.deepEqual(cohortIds([flag]), ['c1', 'c2']);
   assert.ok(isServerOnly(flag));
   assert.ok(isServerOnly({ ...flag, groups: [{ conditions: [{ property: 'email', operator: 'eq', value: 'a@b.c' }] }] }));
-  assert.ok(!isServerOnly({ ...flag, groups: [{ conditions: [{ property: 'country', operator: 'eq', value: 'FR' }] }] }));
+  assert.ok(isServerOnly({ ...flag, groups: [{ conditions: [{ property: 'country', operator: 'eq', value: 'FR' }] }] }));
+  assert.ok(!isServerOnly({ ...flag, groups: [{ conditions: [{ property: 'plan', operator: 'eq', value: 'pro' }] }] }));
   const run = (members: string[], f = flag) => { const r = resolveCohorts(f, new Set(members)); return evaluateFlag(r.flag, 'u1', r.props).enabled; };
   assert.equal(run(['c2']), true);
   assert.equal(run([]), false);
   const nin: FlagDefinition = { ...flag, groups: [{ conditions: [{ property: '$cohort', operator: 'nin', value: 'c1' }] }] };
   assert.equal(run(['c1'], nin), false);
   assert.equal(run(['c9'], nin), true);
+});
+
+test('flagProps: ids and e-mail never come from the caller (no membership oracle)', () => {
+  const p = flagProps({ plan: 'pro', email: 'victim@x.io', $email: 'v@x.io', distinct_id: 'victim', $distinct_id: 'victim', country: 'US' }, { email: 'me@x.io' }, 'me', 'FR');
+  assert.deepEqual(p, { plan: 'pro', email: 'me@x.io', country: 'FR', distinct_id: 'me', $distinct_id: 'me' });
+  assert.equal(flagProps({ email: 'victim@x.io' }, {}, 'me').email, undefined);
+  const flag: FlagDefinition = { key: 'f', active: true, rollout_percent: 100, groups: [{ conditions: [{ property: 'email', operator: 'eq', value: 'victim@x.io' }] }] };
+  assert.equal(evaluateFlag(flag, 'me', flagProps({ email: 'victim@x.io' }, {}, 'me')).enabled, false);
 });

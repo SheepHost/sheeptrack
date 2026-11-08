@@ -177,9 +177,21 @@ export function resolveCohorts(flag: FlagDefinition, memberOf: Set<string>): { f
   return { flag: { ...flag, groups }, props };
 }
 
-const SERVER_ONLY_PROPS = new Set(['$cohort', 'distinct_id', '$distinct_id', 'email', '$email']);
-/** Flags that must never reach SDKs: cohorts, id lists, e-mails (SEC-16). */
+// country: SDKs cannot know it, only the server's GeoIP does, so such flags are evaluated by POST /i/v1/flags.
+const SERVER_ONLY_PROPS = new Set(['$cohort', 'distinct_id', '$distinct_id', 'email', '$email', 'country']);
+/** Flags that must never reach SDKs: cohorts, id lists, e-mails, country (SEC-16). */
 export const isServerOnly = (f: FlagDefinition) => !!f.server_only || f.groups.some((g) => g.conditions.some((c) => SERVER_ONLY_PROPS.has(c.property)));
 
 /** Client session ids end up in S3 keys: keep them to a safe charset. */
 export const SESSION_ID_RE = /^[A-Za-z0-9_.-]{1,200}$/;
+
+const SPOOFABLE_PROPS = ['distinct_id', '$distinct_id', 'email', '$email'];
+/**
+ * Properties of POST /i/v1/flags. The ids and e-mail of server_only conditions never come from the caller (else anyone
+ * holding the public key could ask "is victim@x in this list"): ids are the evaluated distinct_id, e-mail a stored trait.
+ */
+export function flagProps(client: Record<string, unknown> | undefined, traits: Record<string, unknown>, distinctId: string, country?: string): Record<string, unknown> {
+  const props: Record<string, unknown> = { ...client };
+  for (const k of SPOOFABLE_PROPS) delete props[k];
+  return { ...props, ...traits, ...(country ? { country } : {}), distinct_id: distinctId, $distinct_id: distinctId };
+}
