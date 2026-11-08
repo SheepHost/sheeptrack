@@ -17,6 +17,13 @@ describe('Auth', () => {
     expect(auth.user()).toBeNull();
   });
 
+  it('a 401 drops the cached session so the guard does not reopen the shell', async () => {
+    const auth = TestBed.inject(Auth), net = TestBed.inject(Connectivity);
+    auth.setMe(me); TestBed.tick();
+    net.unauthorized.update((n) => n + 1); TestBed.tick();
+    expect(await auth.ensure()).toBeNull();
+  });
+
   it('a stale 401 counter does not sign out a user who just logged in again', () => {
     const auth = TestBed.inject(Auth), net = TestBed.inject(Connectivity);
     TestBed.tick();
