@@ -18,7 +18,8 @@ export interface InitOptions {
   sensitiveParams?: string[];
   batchInterval?: number; batchSize?: number; flagsPollMs?: number;
 }
-type Stored = { id: string; v: number; t: number; c: Choices };
+/** p: source of a consent proof the server has not acknowledged yet (re-sent on the next load). */
+type Stored = { id: string; v: number; t: number; c: Choices; p?: ConsentRecord['source'] };
 type Sess = { id: string; t: number; u: number; v: number; n: number };
 type Mode = 'wait' | 'off' | 'mem' | 'full';
 
@@ -34,7 +35,7 @@ let anonId = 'anon_' + uuid7(), userId: string | null = null, traits: Record<str
 let pendingId: [string, Record<string, unknown>] | null = null;
 let sess: Sess | undefined;
 let q: IngestEvent[] = [], pre: IngestEvent[] = [];
-let proof: Promise<unknown> = Promise.resolve();
+let proof: Promise<unknown> = Promise.resolve(), proofOf: Stored | undefined;
 let timer = 0, saveT = 0, busy = false, adopted = false, wake: (() => void) | undefined;
 let lastHref: string | undefined, ref = '', utm: Record<string, string> = {};
 let confirmed = false; // true once the fresh remote config has been loaded (a cached one is only a hint)
@@ -82,7 +83,7 @@ async function req(url: string, init: RequestInit, tries = Infinity): Promise<Re
     await sleep(Math.max((Number(r?.headers.get('retry-after')) || 0) * 1000, Math.min(3e5, 1000 * 2 ** i) * (0.5 + Math.random() / 2)));
   }
 }
-const post = async (path: string, json: string, tries?: number) => (await req(host + path, { method: 'POST', body: await pack(json) }, tries))?.status ?? 0;
+const post = async (path: string, json: string, tries?: number, keepalive?: boolean) => (await req(host + path, { method: 'POST', body: await pack(json), keepalive }, tries))?.status ?? 0;
 const getJson = async (path: string, body?: unknown) => {
   const r = await req(host + path, body ? { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'text/plain' } } : {}, 1).catch(() => null);
   return r?.ok ? r.json().catch(() => null) : null;
@@ -186,16 +187,24 @@ function settle() {
 function apply(choices: Choices, source: ConsentRecord['source']) {
   const prev = valid(ck) ? ck.c : null;
   const c: Choices = { ...choices, necessary: true };
-  ck = { id: ck?.id || uuid7(), v: cfg?.consent?.version ?? 0, t: Date.now(), c };
+  const withdrew = source === 'withdraw' || (!!prev && CATS.some((k) => prev[k] && !c[k]));
+  ck = { id: ck?.id || uuid7(), v: cfg?.consent?.version ?? 0, t: Date.now(), c, p: withdrew ? 'withdraw' : source };
   wr('pt_consent', ck);
+  sendProof(ck);
   if (!c.analytics) wipe();
   else if (!c.personalization) { userId = null; traits = {}; pendingId = null; wr('pt_u', null); }
   if (!c.replay) { rp?.stop(); rp = null; }
-  const withdrew = source === 'withdraw' || (!!prev && CATS.some((k) => prev[k] && !c[k]));
-  const rec: ConsentRecord = { api_key: key, consent_id: ck.id, policy_version: ck.v, choices: c, source: withdrew ? 'withdraw' : source };
-  proof = proof.then(() => post('/i/v1/consent', JSON.stringify(rec), 6));
   settle();
   fl?.reset();
+}
+/** keepalive: the proof must survive a navigation right after "Accept". Kept as pending (c.p) until a 2xx. */
+function sendProof(c: Stored) {
+  proofOf = c;
+  const rec: ConsentRecord = { api_key: key, consent_id: c.id, policy_version: c.v, choices: c.c, source: c.p! };
+  proof = proof.then(async () => {
+    const st = await post('/i/v1/consent', JSON.stringify(rec), 6, true);
+    if (st > 199 && st < 300) { delete c.p; if (ck === c) wr('pt_consent', c); }
+  });
 }
 function activateScripts() {
   if (!cfg || !confirmed) return;
@@ -217,6 +226,7 @@ async function showBanner(manage: boolean) {
   } catch { bannerOpen = false; }
 }
 function onConfig() {
+  if (ck?.p && ck !== proofOf && valid(ck)) sendProof(ck); // never acknowledged (offline, tab closed): before any event
   settle();
   const k = cfg?.consent;
   if (k?.enabled && !valid(ck) && !gpc() && (k.regions === 'always' || likelyEU())) void showBanner(false);
@@ -235,7 +245,7 @@ function maybeReplay(triggered = false) {
     rp = m.start({
       cfg: r, dropParams: drop(), sessionId: sid, distinctId: () => userId ?? anonId, consent: cs,
       nextSeq: () => { sid(); return sess!.n++; },
-      post: async (s, n, json) => { const st = await post(path(s, n), json, 6); if (st === 403) { rp?.stop(); rp = null; rpPaused = true; } return st; },
+      post: async (s, n, json) => { await proof; const st = await post(path(s, n), json, 6); if (st === 403) { rp?.stop(); rp = null; rpPaused = true; } return st; },
       beacon: (s, n, json) => navigator.sendBeacon?.(host + path(s, n), new Blob([json], { type: 'text/plain' })),
     });
   }).catch(() => {}).finally(() => { rpLoading = false; });
