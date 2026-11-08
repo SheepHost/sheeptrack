@@ -50,6 +50,8 @@ const CATEGORIES: ConsentCategory[] = ['necessary', 'analytics', 'replay', 'pers
 type Cached<T> = { v: T; exp: number };
 const fresh = <T>(c: Cached<T> | undefined): c is Cached<T> => !!c && c.exp > Date.now();
 const iso = (d: Date) => d.toISOString();
+/** Upserts lock their rows in this order: concurrent batches touching the same keys cannot deadlock. */
+const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 @Injectable()
 export class IngestService {
@@ -276,7 +278,7 @@ export class IngestService {
       by.set(e.session_id, a);
     }
     if (!by.size) return;
-    const xs = [...by.values()];
+    const xs = [...by.values()].sort((a, b) => byKey(a.id, b.id));
     await tx.$executeRaw`
       INSERT INTO sessions (project_id, organization_id, id, distinct_id, environment, started_at, ended_at, duration_ms, entry_url, platform, os, app_version, country, error_count)
       SELECT ${p.id}::uuid, ${p.orgId}::uuid, s.id, s.did, s.env, s.st, s.en, LEAST(extract(epoch FROM s.en - s.st) * 1000, 2147483647)::int,
@@ -309,7 +311,7 @@ export class IngestService {
       by.set(e.distinct_id, a);
     }
     if (!by.size) return;
-    const xs = [...by.entries()];
+    const xs = [...by.entries()].sort(([a], [b]) => byKey(a, b));
     await tx.$executeRaw`
       INSERT INTO persons (project_id, organization_id, distinct_id, traits, first_seen, last_seen)
       SELECT ${p.id}::uuid, ${p.orgId}::uuid, x.d, x.t::jsonb, x.f, x.l
@@ -343,7 +345,7 @@ export class IngestService {
       by.set(fp, a);
     }
     if (!by.size) return;
-    const xs = [...by.entries()];
+    const xs = [...by.entries()].sort(([a], [b]) => byKey(a, b));
     await tx.$executeRaw`
       INSERT INTO issues (project_id, organization_id, fingerprint, title, first_seen, last_seen, count, last_version, versions)
       SELECT ${p.id}::uuid, ${p.orgId}::uuid, x.fp, x.t, x.f, x.l, x.c, x.v, CASE WHEN x.v IS NULL THEN '{}'::text[] ELSE ARRAY[x.v] END
