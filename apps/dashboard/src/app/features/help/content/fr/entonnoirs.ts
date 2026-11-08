@@ -25,13 +25,13 @@ L'écran est [Entonnoirs](/funnels).`,
 
 1. Ouvrez [Entonnoirs](/funnels). Saisissez dans l'étape 1 \`signup\`, dans l'étape 2 \`project_created\`. Les noms d'événements proposés viennent de votre projet.
 2. « Ajouter une étape » pour la 3e : \`first_event_sent\`. Un entonnoir compte de 2 à 10 étapes. Les flèches ↑ ↓ réordonnent, × supprime.
-3. « Filtres » sur une étape ne garde que les événements qui correspondent, par exemple \`plan\` est \`pro\`.
+3. « Filtres » sur une étape ne garde que les événements qui correspondent, par exemple \`plan\` est \`pro\`. Une étape **Page vue** (\`$pageview\`, l'étape 1 par défaut) a en plus un champ URL : \`/pricing\` ne garde que les pages dont l'adresse contient \`/pricing\`.
 4. Cochez **Optionnelle** sur une étape intermédiaire que certains utilisateurs peuvent sauter. La première et la dernière étape ne peuvent pas l'être.
-5. Réglez la **Fenêtre de conversion** (minutes, heures ou jours). Elle part du premier événement de l'utilisateur et vaut 14 jours par défaut, 90 jours au maximum.
+5. Dépliez **Options** (son résumé montre les réglages en cours) et réglez la **Fenêtre de conversion** (minutes, heures ou jours). Elle part du premier événement de l'utilisateur et vaut 14 jours par défaut, 90 jours au maximum.
 6. Choisissez l'**Ordre des étapes** :
    - **Strict** : les étapes doivent arriver dans l'ordre donné. D'autres événements peuvent s'intercaler.
    - **Souple** : toutes les étapes doivent avoir lieu dans la fenêtre, dans n'importe quel ordre.
-7. Option : « Répartition par propriété » (par exemple \`country\`) compare les groupes, et « Comparer à la période précédente » ajoute un repère sur chaque barre.
+7. Dans les mêmes options : « Répartition par propriété » (par exemple \`country\`, proposée parmi les propriétés vues dans le projet) compare les groupes, et « Comparer à la période précédente » ajoute un repère sur chaque barre.
 
 Le résultat se met à jour à chaque changement. Chaque utilisateur est compté une fois, à partir de son premier événement de l'étape 1 dans la période.`,
     },

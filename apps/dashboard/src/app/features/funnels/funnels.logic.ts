@@ -9,6 +9,20 @@ export const UNIT_SECONDS: Record<WindowUnit, number> = { minute: 60, hour: 3600
 export const DEFAULT_DRAFT: FunnelDraft = { steps: [{ event: '$pageview' }, { event: '' }], windowValue: 14, windowUnit: 'day', order: 'strict', breakdown: '', compare: false };
 const MAX_WINDOW = 90 * 86400;
 
+/** A page-view step is narrowed by URL with its first `url contains` filter, edited right in the step row. */
+const isUrl = (f: PropFilter) => f.key === 'url' && f.op === 'contains';
+export const stepUrl = (s: StepDraft): string => String(s.properties?.find(isUrl)?.value ?? '');
+export function withStepUrl(s: StepDraft, url: string): StepDraft {
+  const rest = (s.properties ?? []).filter((f) => !isUrl(f)), v = url.trim();
+  return { ...s, properties: v ? [{ key: 'url', op: 'contains', value: v }, ...rest] : rest };
+}
+
+/** `?q=` of a funnel from a page view (narrowed to `url` when given) to `event`; from a page view alone, step 2 is left to fill. */
+export function funnelLink(event: string, url = ''): string {
+  const first = withStepUrl({ event: '$pageview' }, url);
+  return JSON.stringify({ steps: [first, { event: event === '$pageview' ? '' : event }] });
+}
+
 /** null while the draft is not runnable (fewer than 2 named steps), so the page shows the editor hint instead of an error. */
 export function buildQuery(d: FunnelDraft, filters: QueryFilters): FunnelQuery | null {
   const steps = d.steps.filter((s) => s.event.trim());

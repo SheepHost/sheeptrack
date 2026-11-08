@@ -52,7 +52,7 @@ import { ProjectGate } from '../observe/project-gate';
 
         <div class="row opts">
           <div class="field"><span>{{ t('insights.interval') }}</span><st-segmented [options]="intervals()" [value]="draft().interval" [label]="t('insights.interval')" (valueChange)="patch({ interval: $any($event) })" /></div>
-          <label class="field grow"><span>{{ t('insights.breakdown') }}</span><input class="f" [value]="draft().breakdown" [placeholder]="t('funnels.breakdownHint')" (input)="patch({ breakdown: $any($event.target).value })" /></label>
+          <st-event-input class="grow" source="props" [label]="t('insights.breakdown')" [placeholder]="t('funnels.breakdownHint')" [value]="draft().breakdown" (valueChange)="patch({ breakdown: $event })" />
           @if (draft().series.length > 1 && !draft().breakdown.trim()) {
             <label class="field grow"><span>{{ t('insights.formula') }}</span><input class="f" [value]="draft().formula" placeholder="B/A*100" (input)="patch({ formula: $any($event.target).value })" /></label>
           }

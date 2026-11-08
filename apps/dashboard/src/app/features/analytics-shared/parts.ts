@@ -3,6 +3,7 @@ import { AnalyticsApi, PROP_OPS, PropFilter, PropOp } from '../../core/api-analy
 import { I18n } from '../../core/i18n';
 import { Router } from '@angular/router';
 import { Workspace } from '../../core/workspace';
+import { ObserveApi } from '../../core/api-observe';
 import type { GuideSlug } from '../help/guide.model';
 import { guideForUrl } from '../help/help.links';
 import { Button, EmptyState, IconButton, Select, skeletonGate } from '../../ui';
@@ -68,15 +69,18 @@ export class AnalysisState {
   protected readonly sk = skeletonGate(() => this.loading() && !this.hasData());
 }
 
-/** Event-name field with project autocompletion (native datalist: keyboard and mobile friendly). */
+/**
+ * Event-name field with project autocompletion (native datalist: keyboard and mobile friendly). `$pageview` reads as
+ * "Page view". With `source="props"` it completes the property keys seen in the project instead (breakdowns).
+ */
 @Component({
   selector: 'st-event-input',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <label class="field"><span [class.sr-only]="hideLabel()">{{ label() }}</span>
-      <input class="f" [value]="value()" [attr.list]="id" [placeholder]="placeholder()" (input)="value.set($any($event.target).value)" autocomplete="off" spellcheck="false" />
+      <input class="f" [value]="shown(value())" [attr.list]="id" [placeholder]="placeholder()" (input)="value.set(raw($any($event.target).value))" autocomplete="off" spellcheck="false" />
     </label>
-    <datalist [id]="id">@for (n of names(); track n) { <option [value]="n"></option> }</datalist>
+    <datalist [id]="id">@for (n of names(); track n) { <option [value]="shown(n)"></option> }</datalist>
   `,
   styles: [`:host { display: block; min-width: 0; flex: 1 1 180px; } ${FORM_CSS}`],
 })
@@ -85,13 +89,23 @@ export class EventInput {
   readonly hideLabel = input(false);
   readonly placeholder = input('');
   readonly value = model('');
+  readonly source = input<'events' | 'props'>('events');
   private static n = 0;
   protected readonly id = `st-ev-${EventInput.n++}`;
   private readonly api = inject(AnalyticsApi);
+  private readonly observe = inject(ObserveApi);
   private readonly ws = inject(Workspace);
+  private readonly t = inject(I18n).t;
   protected readonly names = signal<string[]>([]);
+  protected readonly shown = (v: string) => (v === '$pageview' && this.source() === 'events' ? this.t('ana.pageview') : v);
+  protected readonly raw = (v: string) => (v === this.t('ana.pageview') && this.source() === 'events' ? '$pageview' : v);
   constructor() {
-    effect(() => { const p = this.ws.project()?.id; if (p) void this.api.eventNames(p).then((n) => this.names.set(n)); });
+    effect(() => {
+      const p = this.ws.project()?.id;
+      if (!p) return;
+      if (this.source() === 'props') void this.observe.eventProps(p).then((k) => this.names.set(k.map((x) => x.key)), () => undefined);
+      else void this.api.eventNames(p).then((n) => this.names.set(n));
+    });
   }
 }
 

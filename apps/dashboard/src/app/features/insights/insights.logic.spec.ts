@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { annotationIndex, buildQuery, DEFAULT_DRAFT, emptySeries, toChartSeries } from './insights.logic';
+import { annotationIndex, buildQuery, DEFAULT_DRAFT, emptySeries, toChartSeries, trendLink } from './insights.logic';
 
 describe('insights.logic', () => {
   it('reassigns letters, drops empty rows and requires a property for sum', () => {
@@ -19,5 +19,9 @@ describe('insights.logic', () => {
     const b = ['2026-10-20T00:00:00', '2026-10-21T00:00:00', '2026-10-22T00:00:00'];
     expect(annotationIndex(b, '2026-10-21T13:00:00')).toBe(1);
     expect(annotationIndex(b, '2026-10-19T13:00:00')).toBeNull();
+  });
+
+  it('links a trend of one event', () => {
+    expect(JSON.parse(trendLink('signup'))).toEqual({ series: [{ event: 'signup', math: 'total', property: '', properties: [] }] });
   });
 });
