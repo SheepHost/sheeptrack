@@ -35,6 +35,14 @@ export class I18n {
   readonly number = (n: number, digits?: number): string =>
     digits === undefined ? this.nf().format(n) : n.toLocaleString(this.lang(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
   readonly date = (d: Date | string | number): string => this.df().format(new Date(d));
+  /** 0.123 -> "12.3%"; null -> "-". */
+  readonly pct = (v: number | null | undefined, digits = 1): string => (v == null ? '-' : `${this.number(v * 100, digits)}%`);
+  /** Seconds: 90 -> "1.5 min", 7200 -> "2 h", 400000 -> "4.6 d"; null -> "-". */
+  readonly duration = (s: number | null | undefined): string => {
+    if (s == null) return '-';
+    if (s < 60) return `${Math.round(s)} s`;
+    return s < 3600 ? `${this.number(s / 60, 1)} min` : s < 86400 ? `${this.number(s / 3600, 1)} h` : `${this.number(s / 86400, 1)} d`;
+  };
 
   private activate(lang: Lang): Promise<void> {
     if (lang !== 'en') void this.load('en').catch(() => undefined); // English fallback for missing keys

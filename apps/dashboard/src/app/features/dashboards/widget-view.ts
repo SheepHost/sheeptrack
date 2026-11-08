@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { AttributionResult, CorrelationResult, FunnelResult, LifecycleResult, PathsResult, RetentionResult, StickinessResult, TrendsResult, WidgetType } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
-import { bucketLabel, pct } from '../analytics-shared/analysis';
+import { bucketLabel } from '../analytics-shared/analysis';
 import { ChartAnnotation, SeriesChart } from '../analytics-shared/series-chart';
 import { annotationIndex, toChartSeries } from '../insights/insights.logic';
 import { average } from '../retention/retention.logic';
@@ -47,7 +47,7 @@ export class WidgetView {
   readonly annotations = input<{ ts: string; text: string }[]>([]);
   protected readonly i18n = inject(I18n);
   protected readonly t = inject(I18n).t;
-  protected readonly pct = pct;
+  protected readonly pct = inject(I18n).pct;
 
   private readonly trends = computed(() => (this.type() === 'trends' ? (this.result() as TrendsResult) : null));
   protected readonly funnel = computed(() => { const g = this.type() === 'funnel' ? (this.result() as FunnelResult).groups[0] : null; return g ? barRows(g) : []; });

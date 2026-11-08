@@ -6,7 +6,7 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { ListFilter } from 'lucide-angular';
 import { Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table } from '../../ui';
-import { analysis, duration, pct, persisted, runAnalysis } from '../analytics-shared/analysis';
+import { analysis, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { DEFAULT_DRAFT, FunnelDraft, StepDraft, WindowUnit, barRows, buildQuery, stepUrl, withStepUrl } from './funnels.logic';
@@ -178,7 +178,7 @@ export class FunnelsPage {
   protected readonly saveOpen = signal(false);
   protected readonly selected = signal<number | null>(null);
   protected readonly dropLimit = signal(50);
-  protected readonly pct = pct;
+  protected readonly pct = inject(I18n).pct;
   protected readonly stepUrl = stepUrl;
   protected readonly withStepUrl = withStepUrl;
   /** Folded options stay readable: "14 days · strict · by country · compared". */
@@ -187,7 +187,7 @@ export class FunnelsPage {
     return [`${d.windowValue} ${this.t('funnels.unit.' + d.windowUnit)}`, this.t(d.order === 'strict' ? 'funnels.strict' : 'funnels.loose'),
       ...(d.breakdown ? [this.t('funnels.by', { p: d.breakdown })] : []), ...(d.compare ? [this.t('funnels.compared')] : [])].join(' · ');
   });
-  protected readonly dur = duration;
+  protected readonly dur = inject(I18n).duration;
   protected readonly round = (n: number) => Math.round(n * 10) / 10;
   protected fmt = (n: number) => this.i18n.number(n);
 
@@ -206,7 +206,7 @@ export class FunnelsPage {
     { key: 'name', label: this.draft().breakdown || this.t('funnels.breakdown') }, { key: 'entered', label: this.t('funnels.entered'), num: true },
     { key: 'converted', label: this.t('funnels.converted'), num: true }, { key: 'rate', label: this.t('funnels.conversion'), num: true }, { key: 'median', label: this.t('funnels.median'), num: true },
   ]);
-  protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: x.breakdown ?? '-', entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: pct(x.conversionRate), median: duration(x.medianConversionSeconds) })));
+  protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: x.breakdown ?? '-', entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: this.pct(x.conversionRate), median: this.dur(x.medianConversionSeconds) })));
 
   private readonly dreq = computed(() => { const p = this.ws.project()?.id, q = this.query(), s = this.selected(); return p && q && s ? { p, body: { ...q, step: s, limit: this.dropLimit() } } : null; });
   protected readonly d = analysis(this.dreq, (r) => this.api.dropped(r.p, r.body), 0);

@@ -3,7 +3,7 @@ import { RetentionResult, toQueryFilters } from '../../core/api-analytics';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Button, Select, SegmentedControl } from '../../ui';
-import { pct, persisted, runAnalysis } from '../analytics-shared/analysis';
+import { persisted, runAnalysis } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
@@ -76,7 +76,7 @@ export class RetentionPage {
 
   protected readonly draft = persisted<RetentionDraft>('q', DEFAULT_DRAFT);
   protected readonly saveOpen = signal(false);
-  protected readonly pct = pct;
+  protected readonly pct = inject(I18n).pct;
   protected readonly pctFmt = (v: number) => `${Math.round(v)}%`;
   protected readonly periodOptions = computed(() => [{ value: 'day', label: this.t('ana.period.day') }, { value: 'week', label: this.t('ana.period.week') }]);
   protected readonly countOptions = [4, 8, 12, 26].map((n) => ({ value: '' + n, label: '' + n }));
@@ -95,7 +95,7 @@ export class RetentionPage {
     return `background: color-mix(in srgb, var(--accent) ${a}%, var(--surface)); color: ${a > 55 ? 'var(--on-primary)' : 'var(--text)'}`;
   }
   protected tip(c: { date: string; retained: (number | null)[] } | null, k: number, v: number): string {
-    return `${this.labels()[k]}: ${pct(v)}${c ? ` (${this.i18n.number(c.retained[k] ?? 0)})` : ''}`;
+    return `${this.labels()[k]}: ${this.pct(v)}${c ? ` (${this.i18n.number(c.retained[k] ?? 0)})` : ''}`;
   }
   protected patch(p: Partial<RetentionDraft>) { this.draft.update((d) => ({ ...d, ...p })); }
 }

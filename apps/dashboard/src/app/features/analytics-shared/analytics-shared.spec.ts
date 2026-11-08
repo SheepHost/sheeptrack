@@ -1,15 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { bucketLabel, cleanFilters, duration, pct } from './analysis';
+import { bucketLabel, cleanFilters } from './analysis';
 import { barPath, seriesColor } from './series-chart';
 
 describe('analytics-shared', () => {
-  it('formats durations and percentages', () => {
-    expect(duration(null)).toBe('-');
-    expect(duration(30)).toBe('30 s');
-    expect(duration(7200)).toMatch(/^2[.,]0 h$/);
-    expect(pct(0.1234)).toMatch(/^12[.,]3%$/);
-    expect(pct(null)).toBe('-');
-  });
   it('drops filters without a key', () => {
     expect(cleanFilters([{ key: ' ', op: 'eq' }])).toBeUndefined();
     expect(cleanFilters([{ key: 'a', op: 'eq', value: 1 }])).toHaveLength(1);

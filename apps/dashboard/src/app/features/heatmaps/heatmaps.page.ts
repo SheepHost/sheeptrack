@@ -5,7 +5,7 @@ import { I18n } from '../../core/i18n';
 import { RouterLink } from '@angular/router';
 import { Workspace } from '../../core/workspace';
 import { Button, SegmentedControl, Stat, Table } from '../../ui';
-import { analysis, pct, persisted } from '../analytics-shared/analysis';
+import { analysis, persisted } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { HeatCanvas } from './heat-canvas';
@@ -118,7 +118,7 @@ export class HeatmapsPage {
   protected readonly pageRows = computed(() => (this.pages.data() ?? []));
   protected readonly frusCols = computed(() => [{ key: 'path', label: this.t('heatmaps.page') }, { key: 'rageClicks', label: this.t('heatmaps.rage'), num: true }, { key: 'deadClicks', label: this.t('heatmaps.dead'), num: true }, { key: 'errorClicks', label: this.t('heatmaps.error'), num: true }, { key: 'sessions', label: this.t('ana.sessions'), num: true }, { key: 'top', label: this.t('heatmaps.topElements') }]);
   protected readonly frusRows = computed(() => (this.frus.data() ?? []).map((f) => ({ ...f, top: f.selectors.slice(0, 3).map((s) => `${s.selector} (${s.rageClicks + s.deadClicks + s.errorClicks})`).join(', ') })));
-  protected pct = pct;
+  protected readonly pct = inject(I18n).pct;
 
   constructor() {
     effect(() => { if (this.pattern()) this.showSnapshot.set(true); });

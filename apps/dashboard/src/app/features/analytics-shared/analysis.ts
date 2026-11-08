@@ -91,19 +91,6 @@ export function persisted<T>(key: string, fallback: T, store?: string): Writable
   return s;
 }
 
-const nf = (digits: number) => new Intl.NumberFormat(typeof document !== 'undefined' ? document.documentElement.lang || undefined : undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
-export const pct = (v: number | null | undefined, digits = 1): string => (v == null ? '-' : `${nf(digits).format(v * 100)}%`);
-
-/** 90 -> "1.5 min", 7200 -> "2 h", 400000 -> "4.6 d". */
-export function duration(s: number | null | undefined): string {
-  if (s == null) return '-';
-  const f = nf(1);
-  if (s < 60) return `${Math.round(s)} s`;
-  if (s < 3600) return `${f.format(s / 60)} min`;
-  if (s < 86400) return `${f.format(s / 3600)} h`;
-  return `${f.format(s / 86400)} d`;
-}
-
 /** Bucket "2026-10-22T00:00:00" -> short label in the active language (hour buckets keep the time). */
 export function bucketLabel(b: string, interval: string, lang: string): string {
   const d = new Date(b.length === 10 ? `${b}T00:00:00` : b);
