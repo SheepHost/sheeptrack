@@ -87,7 +87,7 @@ export class BillingService {
   async cancelSubscription(orgId: string) {
     if (!this.enabled) return;
     const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { stripeSubscriptionId: true, billingStatus: true } });
-    if (!org?.stripeSubscriptionId || org.billingStatus === 'canceled') return;
+    if (!org?.stripeSubscriptionId || ['canceled', 'incomplete_expired'].includes(org.billingStatus)) return; // terminal: nothing to cancel
     await stripeRequest(config.stripe!, 'DELETE', `subscriptions/${encodeURIComponent(org.stripeSubscriptionId)}`).catch((e: unknown) => {
       if (!(e instanceof StripeError && e.status === 404)) throw e; // already gone at Stripe
     });
