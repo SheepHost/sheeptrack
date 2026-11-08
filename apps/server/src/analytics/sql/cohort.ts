@@ -66,7 +66,8 @@ export async function exposureOutcomes(run: Run, s: Scope, q: ExposureSpec): Pro
       FROM expo x LEFT JOIN conv c ON c.uid = x.uid GROUP BY x.variant`;
   } else {
     checkSteps(q.goal.steps);
-    const spec = { filters: { from: q.from, to: q.to, environment: q.environment }, steps: q.goal.steps, windowSeconds: win };
+    // No window = until `to` (strictChain would otherwise apply the 14-day funnel default).
+    const spec = { filters: { from: q.from, to: q.to, environment: q.environment }, steps: q.goal.steps, windowSeconds: win ?? Math.ceil((q.to.getTime() - q.from.getTime()) / 1000) };
     const { ctes, last } = strictChain(spec, false, true);
     body = sql`WITH ${expoCte(s, q)}, ${seCte(s, spec, false)}, ${ctes},
       done AS (SELECT bd, count(*)::int AS n FROM ${raw(`s${last}`)} GROUP BY bd)
