@@ -59,7 +59,7 @@ import { ProjectGate } from '../observe/project-gate';
       }
     </div></st-project-gate>
   `,
-  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .editor { display: grid; gap: var(--sp-3); } .grow { flex: 1 1 180px; } textarea.f { padding-block: var(--sp-2); resize: vertical; font-family: var(--font-mono); font-size: var(--fs-13); } .tabs { justify-self: start; max-width: 100%; overflow-x: auto; } .hint { margin-top: calc(-1 * var(--sp-2)); }`],
+  styles: [`.editor { display: grid; gap: var(--sp-3); } .grow { flex: 1 1 180px; } textarea.f { padding-block: var(--sp-2); resize: vertical; font-family: var(--font-mono); font-size: var(--fs-13); } .tabs { justify-self: start; max-width: 100%; overflow-x: auto; } .hint { margin-top: calc(-1 * var(--sp-2)); }`],
 })
 export class PathsPage {
   protected readonly t = inject(I18n).t;

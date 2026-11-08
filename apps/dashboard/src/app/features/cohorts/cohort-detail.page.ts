@@ -54,7 +54,7 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } fro
       <st-confirm-sheet [(open)]="del" [title]="t('cohorts.deleteTitle')" [message]="t('cohorts.deleteMsg', { name: cohort()?.name ?? '' })" [confirmLabel]="t('ana.delete')" [danger]="true" (confirmed)="remove()" />
     </div>
   `,
-  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .form { display: grid; gap: var(--sp-4); } .grow { flex: 1 1 220px; } .err { color: var(--danger-text); margin: 0; } h1 { margin: 0; } .page-head .actions { align-items: center; }`],
+  styles: [`.form { display: grid; gap: var(--sp-4); } .grow { flex: 1 1 220px; } .err { color: var(--danger-text); margin: 0; } h1 { margin: 0; } .page-head .actions { align-items: center; }`],
 })
 export class CohortDetailPage {
   readonly id = input.required<string>();

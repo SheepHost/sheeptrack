@@ -61,6 +61,9 @@ label.row:has(> st-toggle) { flex-wrap: nowrap; }
 .row.tight { gap: var(--sp-2); }
 /* Form action bars: on phones the buttons share the width instead of wrapping ragged to the right. */
 @media (max-width: 480px) { .row.bar > [st-button] { flex: 1 1 auto; } }
+/* Routed pages are block hosts that never widen their track; zero specificity so a page's own :host rule wins. */
+:where(main > :not(router-outlet)) { display: block; min-width: 0; }
+.page > * { min-width: 0; }
 @media (max-width: 720px) { .page { padding-inline: var(--sp-4); } }
 @supports (corner-shape: squircle) { .card { corner-shape: squircle; border-radius: calc(var(--r-card) * 1.4); } }
 .page-head > h1 + st-help-link, .page-head > div > h2 + st-help-link { margin-left: calc(var(--sp-2) * -1); }

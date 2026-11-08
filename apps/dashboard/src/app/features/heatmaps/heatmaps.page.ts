@@ -76,7 +76,7 @@ import { everReceived } from '../observe/ever-received';
       </section>
     </div></st-project-gate>
   `,
-  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .editor { display: grid; gap: var(--sp-3); } .grow { flex: 1 1 260px; }
+  styles: [`.editor { display: grid; gap: var(--sp-3); } .grow { flex: 1 1 260px; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--sp-4); } .stats > * { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); }
     .stage { position: relative; width: 100%; height: min(70vh, 640px); margin-block: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); overflow: hidden; background: var(--surface); }
     .stage.blank { background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px); background-size: 10% 10%; background-color: var(--surface-2); }

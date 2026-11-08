@@ -56,7 +56,7 @@ import { ProjectGate } from '../observe/project-gate';
       <st-save-widget [(open)]="saveOpen" type="retention" [params]="req()?.q ?? null" [defaultTitle]="t('nav.retention')" />
     </div></st-project-gate>
   `,
-  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } 
+  styles: [`
     .editor { display: grid; gap: var(--sp-3); } summary { cursor: pointer; min-height: var(--hit); display: flex; align-items: center; }
     .matrix { overflow-x: auto; padding: 0; } table { border-collapse: separate; border-spacing: 2px; width: 100%; font-size: var(--fs-13); }
     th, td { padding: var(--sp-2) var(--sp-3); text-align: right; white-space: nowrap; } th[scope=row] { text-align: left; position: sticky; left: 0; background: var(--surface); font-weight: 560; }

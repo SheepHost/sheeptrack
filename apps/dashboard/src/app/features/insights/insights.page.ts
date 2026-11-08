@@ -74,7 +74,7 @@ import { ProjectGate } from '../observe/project-gate';
       <st-save-widget [(open)]="saveOpen" type="trends" [params]="query()" [defaultTitle]="defaultTitle()" />
     </div></st-project-gate>
   `,
-  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } 
+  styles: [`
     .editor { display: grid; gap: var(--sp-5); } .editor > button { justify-self: start; } .series { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-4); }
     .srow { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; } .srow st-select { width: 150px; }
     .n { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--primary-tint); color: var(--primary-text); font-size: var(--fs-13); font-weight: 600; flex: none; }

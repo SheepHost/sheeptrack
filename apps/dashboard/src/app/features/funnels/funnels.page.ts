@@ -132,7 +132,7 @@ import { ProjectGate } from '../observe/project-gate';
       <st-save-widget [(open)]="saveOpen" type="funnel" [params]="query()" [defaultTitle]="t('nav.funnels')" />
     </div></st-project-gate>
   `,
-  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } 
+  styles: [`
     .page { --accent: var(--primary); }
     .editor { display: grid; gap: var(--sp-5); } .editor > button { justify-self: start; }
     .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-4); }

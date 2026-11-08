@@ -70,7 +70,6 @@ class Hl { readonly s = input.required<Segment[]>(); }
     </div>
   `,
   styles: `
-    :host { display: block; min-width: 0; }
     .lede { max-width: 68ch; }
     .search { display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-3); max-width: 560px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
     .search:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }

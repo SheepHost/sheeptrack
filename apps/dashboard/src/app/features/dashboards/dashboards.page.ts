@@ -47,7 +47,7 @@ import { HelpLink } from '../help/help-link';
       </st-sheet>
     </div>
   `,
-  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-4); }
+  styles: [`.cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-4); }
     a.card { display: grid; gap: var(--sp-2); text-decoration: none; color: inherit; min-height: 88px; align-content: start; transition: transform var(--dur-instant) var(--ease); } a.card:hover { background: var(--surface-2); } a.card:active { transform: scale(.985); }
     a.card:focus-visible { outline: 2px solid var(--focus); } .err { color: var(--danger-text); margin: 0; } .page-head .actions { align-items: center; }`],
 })

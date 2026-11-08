@@ -65,7 +65,7 @@ import { WidgetView } from './widget-view';
       <st-confirm-sheet [(open)]="del" [title]="t('dashboards.deleteTitle')" [message]="t('dashboards.deleteMsg', { name: name() })" [confirmLabel]="t('ana.delete')" [danger]="true" (confirmed)="removeDashboard()" />
     </div>
   `,
-  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .titles { display: grid; gap: var(--sp-1); } .title { font-size: var(--fs-22); font-weight: 650; border-color: transparent; background: transparent; min-width: 240px; } .title:hover, .title:focus { border-color: var(--border-strong); background: var(--surface); }
+  styles: [`.titles { display: grid; gap: var(--sp-1); } .title { font-size: var(--fs-22); font-weight: 650; border-color: transparent; background: transparent; min-width: 240px; } .title:hover, .title:focus { border-color: var(--border-strong); background: var(--surface); }
     .page-head .actions { align-items: center; } .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); } .widget { display: grid; gap: var(--sp-3); align-content: start; } .widget.wide { grid-column: 1 / -1; }
     @media (max-width: 800px) { .grid { grid-template-columns: minmax(0, 1fr); } }
     .widget header { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); } .widget h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .widget header .actions { flex: none; gap: 0; }
