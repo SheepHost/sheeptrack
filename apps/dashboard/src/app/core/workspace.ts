@@ -22,6 +22,8 @@ export class Workspace {
   readonly orgs = signal<Organization[]>([]);
   readonly projects = signal<Project[]>([]);
   readonly loading = signal(false);
+  /** Organization whose session switch failed (the header fell back to the session org); shown with a Retry. */
+  readonly failed = signal<string | null>(null);
   private tried: string | null = null; // avoids retry loops when a switch fails
   readonly org = computed(() => this.orgs().find((o) => o.id === this.filters.value().org) ?? null);
   readonly project = computed(() => this.projects().find((p) => p.id === this.filters.value().project) ?? null);
@@ -60,8 +62,25 @@ export class Workspace {
 
   /** The server scopes every request to the session's organization: rebind it, then reload that organization's projects. */
   private async switchSession(org: string): Promise<void> {
-    this.tried = org;
-    try { this.auth.setMe(await firstValueFrom(this.authApi.switchOrg(org))); await this.refresh(); } catch { /* keep current session org */ }
+    this.tried = org; this.failed.set(null);
+    try {
+      this.auth.setMe(await firstValueFrom(this.authApi.switchOrg(org)));
+      // Picked another org meanwhile (X→Y→Z): let the selection effect switch again.
+      if (this.filters.value().org !== org) { this.tried = null; return; }
+      await this.refresh();
+    } catch {
+      if (this.filters.value().org !== org) return;
+      // Never show org Y while the server still scopes requests (e.g. project creation) to the session org.
+      this.failed.set(org);
+      const session = this.auth.sessionOrg();
+      if (session) void this.filters.set({ org: session, project: null });
+    }
+  }
+
+  retry(): void {
+    const org = this.failed();
+    this.failed.set(null); this.tried = null;
+    if (org) this.selectOrg(org);
   }
 
   selectOrg(org: string): void {
