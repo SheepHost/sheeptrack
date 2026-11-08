@@ -1,10 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { AnalyticsApi, RetentionResult, toQueryFilters } from '../../core/api-analytics';
+import { RetentionResult, toQueryFilters } from '../../core/api-analytics';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
-import { Workspace } from '../../core/workspace';
 import { Button, Select, SegmentedControl } from '../../ui';
-import { analysis, pct, persisted } from '../analytics-shared/analysis';
+import { pct, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
@@ -53,7 +52,7 @@ import { ProjectGate } from '../observe/project-gate';
           </section>
         }
       </st-analysis-state>
-      <st-save-widget [(open)]="saveOpen" type="retention" [params]="req()?.q ?? null" [defaultTitle]="t('nav.retention')" />
+      <st-save-widget [(open)]="saveOpen" type="retention" [params]="query()" [defaultTitle]="t('nav.retention')" />
     </div></st-project-gate>
   `,
   styles: [`
@@ -74,8 +73,6 @@ export class RetentionPage {
   protected readonly t = inject(I18n).t;
   protected readonly i18n = inject(I18n);
   private readonly filters = inject(GlobalFilters);
-  private readonly ws = inject(Workspace);
-  private readonly api = inject(AnalyticsApi);
 
   protected readonly draft = persisted<RetentionDraft>('q', DEFAULT_DRAFT);
   protected readonly saveOpen = signal(false);
@@ -84,8 +81,8 @@ export class RetentionPage {
   protected readonly periodOptions = computed(() => [{ value: 'day', label: this.t('ana.period.day') }, { value: 'week', label: this.t('ana.period.week') }]);
   protected readonly countOptions = [4, 8, 12, 26].map((n) => ({ value: '' + n, label: '' + n }));
 
-  protected readonly req = computed(() => { const p = this.ws.project()?.id, q = buildQuery(this.draft(), toQueryFilters(this.filters.value())); return p && q ? { p, q } : null; });
-  protected readonly a = analysis(this.req, (r) => this.api.run<RetentionResult>(r.p, 'retention', r.q));
+  protected readonly query = computed(() => buildQuery(this.draft(), toQueryFilters(this.filters.value())));
+  protected readonly a = runAnalysis<RetentionResult>('retention', () => this.query());
   protected readonly res = this.a.data;
   protected readonly labels = computed(() => Array.from({ length: (this.res()?.periods ?? 0) + 1 }, (_, k) => `${this.res()?.period === 'week' ? 'W' : 'D'}${k}`));
   protected readonly avg = computed(() => average(this.res()?.cohorts ?? [], this.labels().length));

@@ -7,7 +7,7 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { ListFilter } from 'lucide-angular';
 import { Button, Icon, IconButton, SegmentedControl, Select, Table } from '../../ui';
-import { analysis, bucketLabel, persisted } from '../analytics-shared/analysis';
+import { bucketLabel, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { SeriesChart } from '../analytics-shared/series-chart';
@@ -103,8 +103,7 @@ export class InsightsPage {
   protected readonly needsProp = (s: SeriesDraft) => NEEDS_PROPERTY.includes(s.math);
 
   protected readonly query = computed(() => buildQuery(this.draft(), toQueryFilters(this.filters.value())));
-  private readonly req = computed(() => { const p = this.ws.project()?.id, q = this.query(); return p && q ? { p, q } : null; });
-  protected readonly a = analysis(this.req, (r) => this.api.run<TrendsResult>(r.p, 'trends', r.q));
+  protected readonly a = runAnalysis<TrendsResult>('trends', () => this.query());
   protected readonly res = this.a.data;
   protected readonly labels = computed(() => (this.res()?.buckets ?? []).map((b) => bucketLabel(b, this.res()!.interval, this.i18n.lang())));
   protected readonly chartSeries = computed(() => (this.res() ? toChartSeries(this.res()!, this.t('ana.previous')) : []));

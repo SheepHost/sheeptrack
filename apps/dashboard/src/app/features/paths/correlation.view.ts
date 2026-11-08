@@ -1,10 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
-import { AnalyticsApi, CorrelationResult, toQueryFilters } from '../../core/api-analytics';
-import { GlobalFilters } from '../../core/filters';
+import { CorrelationResult } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
-import { Workspace } from '../../core/workspace';
 import { Badge, Table } from '../../ui';
-import { analysis, persisted } from '../analytics-shared/analysis';
+import { persisted, runAnalysis } from '../analytics-shared/analysis';
 import { AnalysisState, EventInput } from '../analytics-shared/parts';
 
 /** Correlation: which properties distinguish users who reach the success event from those who do not (FR-ADV correlation). */
@@ -30,15 +28,11 @@ import { AnalysisState, EventInput } from '../analytics-shared/parts';
 export class CorrelationView {
   protected readonly t = inject(I18n).t;
   protected readonly i18n = inject(I18n);
-  private readonly filters = inject(GlobalFilters);
-  private readonly ws = inject(Workspace);
-  private readonly api = inject(AnalyticsApi);
   protected readonly draft = persisted<{ start: string; success: string }>('cq', { start: '$pageview', success: 'purchase' });
-  private readonly req = computed(() => {
-    const p = this.ws.project()?.id, d = this.draft();
-    return p && d.start.trim() && d.success.trim() ? { p, q: { steps: [{ event: d.start.trim() }, { event: d.success.trim() }], limit: 30, filters: toQueryFilters(this.filters.value()) } } : null;
+  protected readonly a = runAnalysis<CorrelationResult>('correlation', (filters) => {
+    const d = this.draft();
+    return d.start.trim() && d.success.trim() ? { steps: [{ event: d.start.trim() }, { event: d.success.trim() }], limit: 30, filters } : null;
   });
-  protected readonly a = analysis(this.req, (r) => this.api.run<CorrelationResult>(r.p, 'correlation', r.q));
   protected readonly res = this.a.data;
   protected readonly cols = computed(() => [
     { key: 'prop', label: this.t('paths.property') }, { key: 'odds', label: this.t('paths.odds'), num: true },

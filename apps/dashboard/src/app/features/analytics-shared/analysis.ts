@@ -1,8 +1,10 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { WritableSignal, effect, inject, signal, untracked } from '@angular/core';
+import { WritableSignal, computed, effect, inject, signal, untracked } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Observable, Subscription } from 'rxjs';
-import { PropFilter } from '../../core/api-analytics';
+import { AnalyticsApi, PropFilter, QueryFilters, toQueryFilters } from '../../core/api-analytics';
+import { GlobalFilters } from '../../core/filters';
+import { Workspace } from '../../core/workspace';
 
 export interface Analysis<T> {
   /** Last good result: kept while a new one computes so the chart can interpolate. */
@@ -46,6 +48,13 @@ export function analysis<R, T>(request: () => R | null, call: (r: R) => Observab
     });
   });
   return { data, loading, error, reload: () => untracked(() => fire(request())) };
+}
+
+/** Runs analytics query `kind` for the current project; `query` gets the global filters and returns null while incomplete. */
+export function runAnalysis<T>(kind: string, query: (filters: QueryFilters) => object | null): Analysis<T> {
+  const ws = inject(Workspace), filters = inject(GlobalFilters), api = inject(AnalyticsApi);
+  const req = computed(() => { const p = ws.project()?.id, q = query(toQueryFilters(filters.value())); return p && q ? { p, q } : null; });
+  return analysis(req, (r) => api.run<T>(r.p, kind, r.q));
 }
 
 /** localStorage that never throws (private mode, blocked site data): a draft is a convenience, never required. */

@@ -1,10 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
-import { AnalyticsApi, AttributionResult, toQueryFilters } from '../../core/api-analytics';
-import { GlobalFilters } from '../../core/filters';
+import { AttributionResult } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
-import { Workspace } from '../../core/workspace';
 import { Select, Table } from '../../ui';
-import { analysis, persisted } from '../analytics-shared/analysis';
+import { persisted, runAnalysis } from '../analytics-shared/analysis';
 import { AnalysisState, EventInput } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
 
@@ -33,14 +31,10 @@ interface Draft { conversionEvent: string; dimension: Dim; lookbackDays: number 
 export class AttributionView {
   protected readonly t = inject(I18n).t;
   private readonly i18n = inject(I18n);
-  private readonly filters = inject(GlobalFilters);
-  private readonly ws = inject(Workspace);
-  private readonly api = inject(AnalyticsApi);
   protected readonly lookbacks = computed(() => [7, 14, 30, 90].map((n) => ({ value: '' + n, label: this.t('paths.days', { n }) })));
   protected readonly draft = persisted<Draft>('aq', { conversionEvent: 'purchase', dimension: 'source', lookbackDays: 30 });
   protected readonly dims = computed(() => (['source', 'medium', 'campaign', 'source_medium_campaign'] as Dim[]).map((v) => ({ value: v, label: this.t('paths.dim.' + v) })));
-  private readonly req = computed(() => { const p = this.ws.project()?.id, d = this.draft(); return p && d.conversionEvent.trim() ? { p, q: { ...d, conversionEvent: d.conversionEvent.trim(), filters: toQueryFilters(this.filters.value()) } } : null; });
-  protected readonly a = analysis(this.req, (r) => this.api.run<AttributionResult>(r.p, 'attribution', r.q));
+  protected readonly a = runAnalysis<AttributionResult>('attribution', (filters) => { const d = this.draft(); return d.conversionEvent.trim() ? { ...d, conversionEvent: d.conversionEvent.trim(), filters } : null; });
   protected readonly res = this.a.data;
   protected readonly labels = computed(() => (this.res()?.rows ?? []).map((r) => r.label));
   protected readonly series = computed(() => (this.res() ? [{ name: this.t('paths.firstTouch'), values: this.res()!.rows.map((r) => r.firstTouch) }, { name: this.t('paths.lastTouch'), values: this.res()!.rows.map((r) => r.lastTouch) }] : []));

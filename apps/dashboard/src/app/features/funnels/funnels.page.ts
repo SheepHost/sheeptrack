@@ -6,7 +6,7 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { ListFilter } from 'lucide-angular';
 import { Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table } from '../../ui';
-import { analysis, duration, pct, persisted } from '../analytics-shared/analysis';
+import { analysis, duration, pct, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { DEFAULT_DRAFT, FunnelDraft, StepDraft, WindowUnit, barRows, buildQuery, stepUrl, withStepUrl } from './funnels.logic';
@@ -195,8 +195,7 @@ export class FunnelsPage {
   protected readonly orders = computed(() => [{ value: 'strict', label: this.t('funnels.strict') }, { value: 'loose', label: this.t('funnels.loose') }]);
 
   protected readonly query = computed(() => buildQuery(this.draft(), toQueryFilters(this.filters.value())));
-  private readonly req = computed(() => { const p = this.ws.project()?.id, q = this.query(); return p && q ? { p, q } : null; });
-  protected readonly a = analysis(this.req, (r) => this.api.run<FunnelResult>(r.p, 'funnel', r.q));
+  protected readonly a = runAnalysis<FunnelResult>('funnel', () => this.query());
   protected readonly res = this.a.data;
   protected readonly g = computed(() => this.res()?.groups[this.group()] ?? this.res()?.groups[0] ?? null);
   private readonly prev = computed(() => { const r = this.res(), g = this.g(); return r?.previous?.groups.find((x) => x.breakdown === g?.breakdown) ?? r?.previous?.groups[0]; });
