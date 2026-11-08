@@ -32,6 +32,8 @@ Permissions added by the manifest merger: `INTERNET`, `ACCESS_NETWORK_STATE`. Ev
   anonymous mode (if enabled by the project) runs, in memory. Nothing is written to disk (ids, session, event queue, crashes)
   without the `analytics` choice; replay needs `replay`. Withdrawal deletes the persistent id/session and purges the queues, and
   a `withdraw` proof is sent to `POST /i/v1/consent`. A choice is valid for `validity_days` and for one config `version`.
+  Unlike the web SDK, a project with no published banner (`consent` null in the config) collects **nothing** on Android: there is
+  no cookieless fallback, publish a banner (or enable the exempt mode) to measure.
 - **Flags**: rules from `GET /i/v1/flags/definitions` are cached on disk and evaluated locally (port of `packages/protocol/src/flags.ts`,
   verified against `test-vectors/flags.json`). `server_only` flags are not evaluated (the default value is returned). `$feature_flag_called`
   once per flag and session.
