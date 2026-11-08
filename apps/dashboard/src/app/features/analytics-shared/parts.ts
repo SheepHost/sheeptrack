@@ -7,6 +7,7 @@ import { ObserveApi } from '../../core/api-observe';
 import type { GuideSlug } from '../help/guide.model';
 import { guideForUrl } from '../help/help.links';
 import { Button, EmptyState, IconButton, Select, skeletonGate } from '../../ui';
+import { Autocomplete } from '../observe/autocomplete';
 
 /**
  * Wraps an analysis result: thin progress bar while computing, skeleton on the very first load, an error with Retry
@@ -62,13 +63,9 @@ export class AnalysisState {
  */
 @Component({
   selector: 'st-event-input',
+  imports: [Autocomplete],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    <label class="field"><span [class.sr-only]="hideLabel()">{{ label() }}</span>
-      <input class="f" [value]="shown(value())" [attr.list]="id" [placeholder]="placeholder()" (input)="value.set(raw($any($event.target).value))" autocomplete="off" spellcheck="false" />
-    </label>
-    <datalist [id]="id">@for (n of names(); track n) { <option [value]="shown(n)"></option> }</datalist>
-  `,
+  template: `<st-autocomplete [label]="label()" [hideLabel]="hideLabel()" [placeholder]="placeholder()" [options]="options()" [value]="shown(value())" (valueChange)="value.set(raw($event))" />`,
   styles: [`:host { display: block; min-width: 0; flex: 1 1 180px; }`],
 })
 export class EventInput {
@@ -77,14 +74,13 @@ export class EventInput {
   readonly placeholder = input('');
   readonly value = model('');
   readonly source = input<'events' | 'props'>('events');
-  private static n = 0;
-  protected readonly id = `st-ev-${EventInput.n++}`;
   private readonly api = inject(AnalyticsApi);
   private readonly observe = inject(ObserveApi);
   private readonly ws = inject(Workspace);
   private readonly t = inject(I18n).t;
-  protected readonly names = signal<string[]>([]);
+  private readonly names = signal<string[]>([]);
   protected readonly shown = (v: string) => (v === '$pageview' && this.source() === 'events' ? this.t('ana.pageview') : v);
+  protected readonly options = computed(() => this.names().map(this.shown));
   protected readonly raw = (v: string) => (v === this.t('ana.pageview') && this.source() === 'events' ? '$pageview' : v);
   constructor() {
     effect(() => {
