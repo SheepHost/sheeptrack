@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // sheeptrack sourcemaps upload --release 1.4.2 --dir dist [--file app/build/outputs/mapping/release/mapping.txt]
 // No dependency: Node's fetch / FormData / fs. The private key (scope "sourcemaps") comes from --key or SHEEPTRACK_API_KEY.
+import { realpathSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -96,6 +97,7 @@ export async function main(argv, env = process.env) {
   return failed ? 1 : 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// realpath: npm runs bins through a node_modules/.bin symlink, argv[1] is the link.
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => { console.error(e.message); process.exitCode = 1; });
 }

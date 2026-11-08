@@ -32,6 +32,8 @@ Permissions added by the manifest merger: `INTERNET`, `ACCESS_NETWORK_STATE`. Ev
   anonymous mode (if enabled by the project) runs, in memory. Nothing is written to disk (ids, session, event queue, crashes)
   without the `analytics` choice; replay needs `replay`. Withdrawal deletes the persistent id/session and purges the queues, and
   a `withdraw` proof is sent to `POST /i/v1/consent`. A choice is valid for `validity_days` and for one config `version`.
+  Unlike the web SDK, a project with no published banner (`consent` null in the config) collects **nothing** on Android: there is
+  no cookieless fallback, publish a banner (or enable the exempt mode) to measure.
 - **Flags**: rules from `GET /i/v1/flags/definitions` are cached on disk and evaluated locally (port of `packages/protocol/src/flags.ts`,
   verified against `test-vectors/flags.json`). `server_only` flags are not evaluated (the default value is returned). `$feature_flag_called`
   once per flag and session.
@@ -44,7 +46,7 @@ Permissions added by the manifest merger: `INTERNET`, `ACCESS_NETWORK_STATE`. Ev
   Compose: add `implementation(project(":sheeptrack-compose"))` and use `Modifier.sheepMask()`; Compose text fields are not detected
   automatically, mask each sensitive one. Views mapped through custom `WebView` content are not inspected.
 - **Errors**: a chained `Thread.setDefaultUncaughtExceptionHandler` writes a `$error` event (message, stack, type, fingerprint,
-  release=`versionName(versionCode)`) to disk; it is sent at the next launch. `SheepTrack.captureException(t)` for handled ones.
+  release=`versionName+versionCode`) to disk; it is sent at the next launch. `SheepTrack.captureException(t)` for handled ones.
 
 ## ProGuard / R8
 
@@ -53,7 +55,7 @@ mapping of each release so the server can de-obfuscate (FR-RPK-09):
 
 ```sh
 curl -X POST "$HOST/api/v1/sourcemaps" -H "Authorization: Bearer $PRIVATE_KEY" \
-  -F release="1.0(1)" -F platform=android -F file=@app/build/outputs/mapping/release/mapping.txt
+  -F release="1.0+1" -F platform=android -F file=@app/build/outputs/mapping/release/mapping.txt
 ```
 
 (Adapt the field names to the final `POST /api/v1/sourcemaps` contract; `release` must equal the `release` prop of `$error`.)

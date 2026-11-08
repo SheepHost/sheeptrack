@@ -46,6 +46,12 @@ describe('replay data mapping', () => {
     expect(m).toMatchObject({ totalChunks: 2, durationMs: 60000 });
     expect(m.chunks?.[1]).toEqual({ seq: 1, first_ts: origin + 30000, last_ts: origin + 60000 });
   });
+  it('indexes chunks by position when stored seqs have gaps', () => {
+    const c = (seq: number) => ({ seq, kind: 'dom' as const, bytes: 1, firstTs: '2026-10-25T10:00:00.000Z', lastTs: '2026-10-25T10:00:30.000Z' });
+    const m = loadMeta([c(1), c(2), c(4)], 0);
+    expect(m.totalChunks).toBe(3);
+    expect(m.chunks?.map((x) => x.seq)).toEqual([0, 1, 2]);
+  });
   it('resolves jump targets from offsets and timestamps', () => {
     expect(jumpTarget('1500', origin)).toBe(1500);
     expect(jumpTarget('2026-10-25T10:00:09.000Z', origin)).toBe(9000);

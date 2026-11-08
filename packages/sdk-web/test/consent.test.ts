@@ -45,7 +45,40 @@ describe('consent', () => {
     expect(evs[1]).toMatchObject({ distinct_id: 'u1', identified: true, anonymous_id: evs[0].distinct_id });
     expect(be.events()[0].body.consent.id).toBeTruthy();
     expect(localStorage.getItem('pt_id')).toBeTruthy();
+    expect(be.calls.find((c) => c.url.endsWith('/consent'))!.keepalive).toBe(true); // survives a navigation right after Accept
+    expect(JSON.parse(localStorage.getItem('pt_consent')!).p).toBeUndefined(); // acknowledged
   });
+
+  it('a proof never acknowledged is re-sent on the next load, before any replay chunk', async () => {
+    let st = 503;
+    const be = mockFetch(baseCfg({ consent: consentCfg() }), { consentStatus: () => st });
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    bannerButtons()[2].click();
+    await tick(120_000); // 6 tries, all failed
+    expect(JSON.parse(localStorage.getItem('pt_consent')!).p).toBe('banner');
+    expect(be.calls.some((c) => c.url.includes('/replay/'))).toBe(false); // the first chunk waits for the proof
+    st = 202; be.calls.length = 0;
+    const next = await load();
+    next.init('pk', opts);
+    await tick(10);
+    const proofs = be.calls.filter((c) => c.url.endsWith('/consent'));
+    expect(proofs).toHaveLength(1);
+    expect(proofs[0].body).toMatchObject({ source: 'banner', choices: { analytics: true } });
+    expect(JSON.parse(localStorage.getItem('pt_consent')!).p).toBeUndefined();
+  });
+
+  it.each([['Asia/Nicosia', 3], ['Atlantic/Canary', 3], ['America/Cayenne', 3], ['Indian/Reunion', 3], ['Europe/Paris', 3], ['America/New_York', 0], ['Asia/Tokyo', 0]])(
+    "regions 'eu': %s gets %i banner buttons", async (tz, n) => {
+      const real = Intl.DateTimeFormat;
+      vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(((...a: any[]) => Object.assign(new real(...a), { resolvedOptions: () => ({ timeZone: tz }) })) as any);
+      mockFetch(baseCfg({ consent: consentCfg({ regions: 'eu' }) }));
+      const sdk = await load();
+      sdk.init('pk', opts);
+      await tick(10);
+      expect(bannerButtons()).toHaveLength(n);
+    });
 
   it('refusal is remembered, nothing is sent, no persistent id', async () => {
     const be = mockFetch(baseCfg({ consent: consentCfg() }));

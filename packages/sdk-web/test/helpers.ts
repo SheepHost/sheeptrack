@@ -13,9 +13,9 @@ export const consentCfg = (over: object = {}): RemoteConfig['consent'] => ({
   style: {}, ...over,
 });
 
-export interface Call { url: string; body: any; raw: Blob | string | undefined }
+export interface Call { url: string; body: any; raw: Blob | string | undefined; keepalive?: boolean }
 /** Fake backend. `respond` can override the status of /events calls. */
-export function mockFetch(cfg: RemoteConfig, opts: { flags?: unknown[]; status?: () => number } = {}) {
+export function mockFetch(cfg: RemoteConfig, opts: { flags?: unknown[]; status?: () => number; consentStatus?: () => number } = {}) {
   const calls: Call[] = [];
   const f = vi.fn(async (url: string, init?: RequestInit) => {
     const u = String(url);
@@ -30,8 +30,9 @@ export function mockFetch(cfg: RemoteConfig, opts: { flags?: unknown[]; status?:
         : new TextDecoder().decode(buf);
       try { body = JSON.parse(text); } catch { /* not json */ }
     }
-    calls.push({ url: u, body, raw });
+    calls.push({ url: u, body, raw, keepalive: init?.keepalive });
     if (u.includes('/events') && opts.status) return new Response('', { status: opts.status() });
+    if (u.includes('/consent') && opts.consentStatus) return new Response('', { status: opts.consentStatus() });
     return new Response('{"flags":{}}', { status: 202 });
   });
   vi.stubGlobal('fetch', f);

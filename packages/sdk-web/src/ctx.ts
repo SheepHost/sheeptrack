@@ -13,7 +13,8 @@ export interface ReplayCtx {
   dropParams: string[];
   /** Resolves with the final HTTP status (0 = gave up). */
   post(sid: string, seq: number, json: string): Promise<number>;
-  beacon(sid: string, seq: number, json: string): void;
+  /** false when the browser refused it (size limit): the chunk is kept for a later POST. */
+  beacon(sid: string, seq: number, json: string): boolean;
 }
 export interface ReplayHandle { stop(): void; pause(): void; resume(): void; beacon(): void }
 
