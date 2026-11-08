@@ -1,12 +1,28 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { I18n } from '../../core/i18n';
 import { Settings } from '../../core/settings';
-import { niceStep, resample } from '../../ui/chart-card';
 
 export interface Serie { name: string; values: number[]; dashed?: boolean }
 export interface ChartAnnotation { index: number; text: string }
 
 const PAD = { l: 44, r: 12, t: 12, b: 26 }, TWEEN_MS = 250;
+
+/** Round step so axes read 0, 50, 100... */
+export function niceStep(max: number, intervals = 4): number {
+  if (max <= 0) return 1;
+  const raw = max / intervals, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+}
+
+/** Linear resample of `a` onto `n` points (for interpolating between periods with different lengths). */
+export function resample(a: number[], n: number): number[] {
+  if (!a.length) return Array(n).fill(0);
+  if (a.length === 1 || n === 1) return Array(n).fill(a[0]);
+  return Array.from({ length: n }, (_, j) => {
+    const x = (j * (a.length - 1)) / (n - 1), i = Math.floor(x), f = x - i;
+    return a[i] + ((a[Math.min(i + 1, a.length - 1)] - a[i]) * f);
+  });
+}
 
 /** Colour of series `i` when the view's accent is palette slot `accent` (1-6): order is fixed, never cycled by data. */
 export const seriesColor = (i: number, accent = 1) => `var(--series-${((accent - 1 + i) % 6) + 1})`;
@@ -188,7 +204,8 @@ export class SeriesChart {
     });
   }
 
-  protected color(i: number): string { return seriesColor(i, this.accent()); }
+  /** Comparison series (previous period) are a neutral grey dashed line, never one more hue. */
+  protected color(i: number): string { return this.series()[i]?.dashed ? 'var(--text-2)' : seriesColor(i, this.accent()); }
 
   protected move(e: PointerEvent): void {
     const r = (e.currentTarget as SVGElement).getBoundingClientRect(), n = this.n(), w = Math.max(1, this.width() - PAD.l - PAD.r);

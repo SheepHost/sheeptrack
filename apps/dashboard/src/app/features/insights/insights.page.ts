@@ -7,13 +7,14 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { ListFilter } from 'lucide-angular';
 import { Button, Icon, IconButton, SegmentedControl, Select, Table } from '../../ui';
-import { analysis, bucketLabel, persisted } from '../analytics-shared/analysis';
-import { AnalysisState, EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
+import { bucketLabel, persisted, runAnalysis } from '../analytics-shared/analysis';
+import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { HelpLink } from '../help/help-link';
 import { DEFAULT_DRAFT, InsightDraft, LETTERS, NEEDS_PROPERTY, SeriesDraft, annotationIndex, buildQuery, emptySeries, toChartSeries } from './insights.logic';
 import { ProjectGate } from '../observe/project-gate';
+import { patchAt, removeAt, toggleIn } from '../../core/list';
 
 /** Trends / insights query builder: series, formula, aggregates, breakdown, interval, comparison; saved as a dashboard widget. */
 @Component({
@@ -50,7 +51,7 @@ import { ProjectGate } from '../observe/project-gate';
         </ol>
         <button st-button variant="secondary" size="sm" type="button" [disabled]="draft().series.length >= 5" (click)="addSeries()">{{ t('insights.addSeries') }}</button>
 
-        <div class="row opts">
+        <div class="form-row opts">
           <div class="field"><span>{{ t('insights.interval') }}</span><st-segmented [options]="intervals()" [value]="draft().interval" [label]="t('insights.interval')" (valueChange)="patch({ interval: $any($event) })" /></div>
           <st-event-input class="grow" source="props" [label]="t('insights.breakdown')" [placeholder]="t('funnels.breakdownHint')" [value]="draft().breakdown" (valueChange)="patch({ breakdown: $event })" />
           @if (draft().series.length > 1 && !draft().breakdown.trim()) {
@@ -74,14 +75,14 @@ import { ProjectGate } from '../observe/project-gate';
       <st-save-widget [(open)]="saveOpen" type="trends" [params]="query()" [defaultTitle]="defaultTitle()" />
     </div></st-project-gate>
   `,
-  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } 
+  styles: [`
     .editor { display: grid; gap: var(--sp-5); } .editor > button { justify-self: start; } .series { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-4); }
     .srow { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; } .srow st-select { width: 150px; }
     .n { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--primary-tint); color: var(--primary-text); font-size: var(--fs-13); font-weight: 600; flex: none; }
     .srow .prop { width: 160px; } .sf { padding: var(--sp-2) 0 var(--sp-2) 32px; }
     .opts { gap: var(--sp-4); } .grow { flex: 1 1 180px; }
     .page-head .actions { align-items: center; }
-    ${FORM_CSS}
+   
   `],
 })
 export class InsightsPage {
@@ -103,8 +104,7 @@ export class InsightsPage {
   protected readonly needsProp = (s: SeriesDraft) => NEEDS_PROPERTY.includes(s.math);
 
   protected readonly query = computed(() => buildQuery(this.draft(), toQueryFilters(this.filters.value())));
-  private readonly req = computed(() => { const p = this.ws.project()?.id, q = this.query(); return p && q ? { p, q } : null; });
-  protected readonly a = analysis(this.req, (r) => this.api.run<TrendsResult>(r.p, 'trends', r.q));
+  protected readonly a = runAnalysis<TrendsResult>('trends', () => this.query());
   protected readonly res = this.a.data;
   protected readonly labels = computed(() => (this.res()?.buckets ?? []).map((b) => bucketLabel(b, this.res()!.interval, this.i18n.lang())));
   protected readonly chartSeries = computed(() => (this.res() ? toChartSeries(this.res()!, this.t('ana.previous')) : []));
@@ -125,8 +125,8 @@ export class InsightsPage {
   }
 
   protected patch(p: Partial<InsightDraft>) { this.draft.update((d) => ({ ...d, ...p })); }
-  protected patchSeries(i: number, p: Partial<SeriesDraft>) { this.draft.update((d) => ({ ...d, series: d.series.map((s, j) => (j === i ? { ...s, ...p } : s)) })); }
+  protected patchSeries(i: number, p: Partial<SeriesDraft>) { this.draft.update((d) => ({ ...d, series: patchAt(d.series, i, p) })); }
   protected addSeries() { this.draft.update((d) => ({ ...d, series: [...d.series, emptySeries()] })); }
-  protected removeSeries(i: number) { this.draft.update((d) => ({ ...d, series: d.series.filter((_, j) => j !== i) })); }
-  protected toggle(i: number) { this.open.update((o) => { const n = new Set(o); n.has(i) ? n.delete(i) : n.add(i); return n; }); }
+  protected removeSeries(i: number) { this.draft.update((d) => ({ ...d, series: removeAt(d.series, i) })); }
+  protected toggle(i: number) { this.open.update((o) => toggleIn(o, i)); }
 }

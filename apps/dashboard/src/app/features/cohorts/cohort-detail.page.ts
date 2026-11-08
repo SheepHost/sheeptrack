@@ -7,7 +7,7 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Badge, Button, ConfirmSheet, Table, Toasts } from '../../ui';
 import { analysis, errorMessage } from '../analytics-shared/analysis';
-import { AnalysisState, FORM_CSS } from '../analytics-shared/parts';
+import { AnalysisState } from '../analytics-shared/parts';
 import { CohortRules } from './cohort-rules';
 import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } from './cohorts.logic';
 
@@ -29,7 +29,7 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } fro
       <st-analysis-state [loading]="c.loading()" [error]="c.error()" [hasData]="!!cohort()" (retry)="c.reload()">
         @if (cohort(); as co) {
           <section class="card form">
-            <div class="row">
+            <div class="form-row">
               <label class="field grow"><span>{{ t('ana.name') }}</span><input class="f" [value]="name()" (input)="name.set($any($event.target).value)" /></label>
               <st-badge [tone]="co.kind === 'dynamic' ? 'primary' : 'neutral'">{{ t('cohorts.kind.' + co.kind) }}</st-badge>
               <span class="small muted num">{{ t('cohorts.membersCount', { n: i18n.number(members.data()?.total ?? co.memberCount ?? 0) }) }}@if (co.lastComputedAt) { · {{ t('cohorts.computedAt', { d: i18n.date(co.lastComputedAt) }) }} }</span>
@@ -54,7 +54,7 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } fro
       <st-confirm-sheet [(open)]="del" [title]="t('cohorts.deleteTitle')" [message]="t('cohorts.deleteMsg', { name: cohort()?.name ?? '' })" [confirmLabel]="t('ana.delete')" [danger]="true" (confirmed)="remove()" />
     </div>
   `,
-  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .form { display: grid; gap: var(--sp-4); } .grow { flex: 1 1 220px; } .err { color: var(--danger-text); margin: 0; } h1 { margin: 0; } .page-head .actions { align-items: center; } ${FORM_CSS}`],
+  styles: [`.form { display: grid; gap: var(--sp-4); } .grow { flex: 1 1 220px; } .err { color: var(--danger-text); margin: 0; } h1 { margin: 0; } .page-head .actions { align-items: center; }`],
 })
 export class CohortDetailPage {
   readonly id = input.required<string>();

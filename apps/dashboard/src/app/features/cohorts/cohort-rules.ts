@@ -1,8 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, model } from '@angular/core';
 import { I18n } from '../../core/i18n';
 import { Button, IconButton, SegmentedControl, Select } from '../../ui';
-import { EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
+import { EventInput, PropFilters } from '../analytics-shared/parts';
 import { CountOp, EventRuleDraft, RulesDraft } from './cohorts.logic';
+import { patchAt, removeAt } from '../../core/list';
 
 /** Dynamic cohort rule editor: person properties plus behaviour ("did X at least N times in the last D days"). */
 @Component({
@@ -29,7 +30,7 @@ import { CountOp, EventRuleDraft, RulesDraft } from './cohorts.logic';
   `,
   styles: [`:host { display: grid; gap: var(--sp-4); } fieldset { border: 1px solid var(--border); border-radius: var(--r-control); padding: var(--sp-3); display: grid; gap: var(--sp-2); justify-items: start; margin: 0; }
     legend { font-size: var(--fs-13); font-weight: 560; padding-inline: var(--sp-1); } .erow { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; width: 100%; }
-    .erow st-select { width: 90px; } .erow .n { width: 84px; text-align: center; } ${FORM_CSS}`],
+    .erow st-select { width: 90px; } .erow .n { width: 84px; text-align: center; }`],
 })
 export class CohortRules {
   readonly value = model.required<RulesDraft>();
@@ -37,7 +38,7 @@ export class CohortRules {
   protected readonly matches = computed(() => [{ value: 'all', label: this.t('cohorts.matchAll') }, { value: 'any', label: this.t('cohorts.matchAny') }]);
   protected readonly ops = computed(() => (['gte', 'gt', 'eq', 'lte', 'lt'] as CountOp[]).map((o) => ({ value: o, label: this.t('ana.op.' + (o === 'eq' ? 'eq' : o)) })));
   protected patch(p: Partial<RulesDraft>) { this.value.update((v) => ({ ...v, ...p })); }
-  protected patchEvent(i: number, p: Partial<EventRuleDraft>) { this.value.update((v) => ({ ...v, events: v.events.map((e, j) => (j === i ? { ...e, ...p } : e)) })); }
+  protected patchEvent(i: number, p: Partial<EventRuleDraft>) { this.value.update((v) => ({ ...v, events: patchAt(v.events, i, p) })); }
   protected addEvent() { this.value.update((v) => ({ ...v, events: [...v.events, { event: '', countOp: 'gte', count: 1, days: 30 }] })); }
-  protected removeEvent(i: number) { this.value.update((v) => ({ ...v, events: v.events.filter((_, j) => j !== i) })); }
+  protected removeEvent(i: number) { this.value.update((v) => ({ ...v, events: removeAt(v.events, i) })); }
 }

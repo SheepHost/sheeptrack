@@ -6,12 +6,13 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { ListFilter } from 'lucide-angular';
 import { Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table } from '../../ui';
-import { analysis, duration, pct, persisted } from '../analytics-shared/analysis';
+import { analysis, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
-import { AnalysisState, EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
+import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { DEFAULT_DRAFT, FunnelDraft, StepDraft, WindowUnit, barRows, buildQuery, stepUrl, withStepUrl } from './funnels.logic';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
+import { patchAt, removeAt, toggleIn } from '../../core/list';
 
 /** Funnel builder (FR-ADV funnels): 2-10 steps, window, strict/loose order, optional steps, breakdown, period comparison, drop-off drill-down. */
 @Component({
@@ -51,7 +52,7 @@ import { ProjectGate } from '../observe/project-gate';
 
         <details class="more" [open]="!!draft().breakdown || draft().compare">
           <summary><span>{{ t('funnels.options') }}</span> <span class="muted small">{{ optsSummary() }}</span></summary>
-        <div class="row opts">
+        <div class="form-row opts">
           <div class="field"><span>{{ t('funnels.window') }}</span>
             <div class="win"><input class="f num" type="number" min="1" [value]="draft().windowValue" [attr.aria-label]="t('funnels.window')" (input)="patch({ windowValue: +$any($event.target).value || 1 })" />
               <st-select [options]="units()" [value]="draft().windowUnit" [label]="t('funnels.window')" [hideLabel]="true" (valueChange)="patch({ windowUnit: $any($event) })" /></div></div>
@@ -132,7 +133,7 @@ import { ProjectGate } from '../observe/project-gate';
       <st-save-widget [(open)]="saveOpen" type="funnel" [params]="query()" [defaultTitle]="t('nav.funnels')" />
     </div></st-project-gate>
   `,
-  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } 
+  styles: [`
     .page { --accent: var(--primary); }
     .editor { display: grid; gap: var(--sp-5); } .editor > button { justify-self: start; }
     .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-4); }
@@ -161,7 +162,7 @@ import { ProjectGate } from '../observe/project-gate';
     .pmark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: .7; }
     .val { text-align: right; display: flex; justify-content: flex-end; gap: var(--sp-2); } .drop { margin: 0; padding-left: calc(min(200px, 24%) + var(--sp-5)); }
     @media (max-width: 640px) { .bar { grid-template-columns: 1fr auto; } .track { grid-column: 1 / -1; grid-row: 2; } .drop { padding-left: var(--sp-2); } }
-    ${FORM_CSS}
+   
   `],
 })
 export class FunnelsPage {
@@ -178,7 +179,7 @@ export class FunnelsPage {
   protected readonly saveOpen = signal(false);
   protected readonly selected = signal<number | null>(null);
   protected readonly dropLimit = signal(50);
-  protected readonly pct = pct;
+  protected readonly pct = inject(I18n).pct;
   protected readonly stepUrl = stepUrl;
   protected readonly withStepUrl = withStepUrl;
   /** Folded options stay readable: "14 days · strict · by country · compared". */
@@ -187,7 +188,7 @@ export class FunnelsPage {
     return [`${d.windowValue} ${this.t('funnels.unit.' + d.windowUnit)}`, this.t(d.order === 'strict' ? 'funnels.strict' : 'funnels.loose'),
       ...(d.breakdown ? [this.t('funnels.by', { p: d.breakdown })] : []), ...(d.compare ? [this.t('funnels.compared')] : [])].join(' · ');
   });
-  protected readonly dur = duration;
+  protected readonly dur = inject(I18n).duration;
   protected readonly round = (n: number) => Math.round(n * 10) / 10;
   protected fmt = (n: number) => this.i18n.number(n);
 
@@ -195,8 +196,7 @@ export class FunnelsPage {
   protected readonly orders = computed(() => [{ value: 'strict', label: this.t('funnels.strict') }, { value: 'loose', label: this.t('funnels.loose') }]);
 
   protected readonly query = computed(() => buildQuery(this.draft(), toQueryFilters(this.filters.value())));
-  private readonly req = computed(() => { const p = this.ws.project()?.id, q = this.query(); return p && q ? { p, q } : null; });
-  protected readonly a = analysis(this.req, (r) => this.api.run<FunnelResult>(r.p, 'funnel', r.q));
+  protected readonly a = runAnalysis<FunnelResult>('funnel', () => this.query());
   protected readonly res = this.a.data;
   protected readonly g = computed(() => this.res()?.groups[this.group()] ?? this.res()?.groups[0] ?? null);
   private readonly prev = computed(() => { const r = this.res(), g = this.g(); return r?.previous?.groups.find((x) => x.breakdown === g?.breakdown) ?? r?.previous?.groups[0]; });
@@ -207,21 +207,21 @@ export class FunnelsPage {
     { key: 'name', label: this.draft().breakdown || this.t('funnels.breakdown') }, { key: 'entered', label: this.t('funnels.entered'), num: true },
     { key: 'converted', label: this.t('funnels.converted'), num: true }, { key: 'rate', label: this.t('funnels.conversion'), num: true }, { key: 'median', label: this.t('funnels.median'), num: true },
   ]);
-  protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: x.breakdown ?? '-', entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: pct(x.conversionRate), median: duration(x.medianConversionSeconds) })));
+  protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: x.breakdown ?? '-', entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: this.pct(x.conversionRate), median: this.dur(x.medianConversionSeconds) })));
 
   private readonly dreq = computed(() => { const p = this.ws.project()?.id, q = this.query(), s = this.selected(); return p && q && s ? { p, body: { ...q, step: s, limit: this.dropLimit() } } : null; });
   protected readonly d = analysis(this.dreq, (r) => this.api.dropped(r.p, r.body), 0);
   protected readonly dropCols = computed(() => [{ key: 'distinctId', label: this.t('funnels.user') }, { key: 'lastEventAt', label: this.t('funnels.lastEvent') }, { key: 'sessionId', label: this.t('funnels.session') }]);
 
   protected patch(p: Partial<FunnelDraft>) { this.draft.update((d) => ({ ...d, ...p })); this.selected.set(null); }
-  protected patchStep(i: number, p: Partial<StepDraft>) { this.draft.update((d) => ({ ...d, steps: d.steps.map((s, j) => (j === i ? { ...s, ...p } : s)) })); this.selected.set(null); }
+  protected patchStep(i: number, p: Partial<StepDraft>) { this.draft.update((d) => ({ ...d, steps: patchAt(d.steps, i, p) })); this.selected.set(null); }
   protected addStep() { this.draft.update((d) => ({ ...d, steps: [...d.steps, { event: '' }] })); }
-  protected removeStep(i: number) { this.draft.update((d) => ({ ...d, steps: d.steps.filter((_, j) => j !== i) })); this.selected.set(null); }
+  protected removeStep(i: number) { this.draft.update((d) => ({ ...d, steps: removeAt(d.steps, i) })); this.selected.set(null); }
   protected move(i: number, by: number) {
     this.draft.update((d) => { const s = [...d.steps]; [s[i], s[i + by]] = [s[i + by], s[i]]; return { ...d, steps: s }; });
     this.selected.set(null);
   }
-  protected toggleFilters(i: number) { this.open.update((o) => { const n = new Set(o); n.has(i) ? n.delete(i) : n.add(i); return n; }); }
+  protected toggleFilters(i: number) { this.open.update((o) => toggleIn(o, i)); }
   protected select(i: number) { this.selected.update((s) => (s === i ? null : i)); this.dropLimit.set(50); }
   protected more() { this.dropLimit.update((n) => n + 100); }
 }

@@ -5,7 +5,6 @@ import { map } from 'rxjs';
 
 export type RangeKey = '1h' | '24h' | '7d' | '30d' | '90d' | 'custom';
 export const RANGES: RangeKey[] = ['1h', '24h', '7d', '30d', '90d', 'custom'];
-export const ENVS = ['prod', 'dev'] as const;
 export const DEFAULT_RANGE: RangeKey = '7d';
 
 /** Global filters (FR-UI-03). Everything here lives in the URL query string so a link reproduces the view. */

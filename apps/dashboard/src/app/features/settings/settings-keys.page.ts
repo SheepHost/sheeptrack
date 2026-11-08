@@ -63,7 +63,7 @@ import { SettingsNoProject } from './no-project';
         <p class="small">{{ t('keys.secretHint') }}</p>
         <pre class="code" tabindex="0">{{ k.secret }}</pre>
       }
-      <ng-container sheet-actions><button st-button variant="primary" type="button" (click)="copySecret(secret()?.secret ?? '')">{{ t('keys.copy') }}</button></ng-container>
+      <ng-container sheet-actions><button st-button variant="primary" type="button" (click)="toasts.copy(secret()?.secret ?? '', 'keys.copied')">{{ t('keys.copy') }}</button></ng-container>
     </st-sheet>
 
     <st-confirm-sheet [open]="!!rotating()" (openChange)="$event || rotating.set(null)" [title]="t('keys.rotate')" [message]="t('keys.rotateConfirm', { name: rotating()?.name ?? '' })"
@@ -79,7 +79,7 @@ import { SettingsNoProject } from './no-project';
 export class SettingsKeysPage {
   protected readonly ws = inject(Workspace);
   private readonly api = inject(SettingsApi);
-  private readonly toasts = inject(Toasts);
+  protected readonly toasts = inject(Toasts);
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly scopes = SCOPES;
@@ -149,9 +149,5 @@ export class SettingsKeysPage {
     this.keys.set(before.map((x) => (x.id === k.id ? { ...x, revokedAt: new Date().toISOString() } : x)));
     try { await firstValueFrom(this.api.revokeKey(p.id, k.id)); this.toasts.show(this.t('keys.revokedToast'), 'success'); }
     catch { this.keys.set(before); this.toasts.show(this.t('keys.failed'), 'error'); }
-  }
-
-  protected async copySecret(s: string): Promise<void> {
-    try { await navigator.clipboard.writeText(s); this.toasts.show(this.t('keys.copied'), 'success'); } catch { this.toasts.show(this.t('projects.copyFailed'), 'error'); }
   }
 }

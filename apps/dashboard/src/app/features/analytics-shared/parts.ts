@@ -7,19 +7,8 @@ import { ObserveApi } from '../../core/api-observe';
 import type { GuideSlug } from '../help/guide.model';
 import { guideForUrl } from '../help/help.links';
 import { Button, EmptyState, IconButton, Select, skeletonGate } from '../../ui';
-
-/** Shared control styles (component styles are scoped, so features spread this string into their own `styles`). */
-export const FORM_CSS = `
-  .f { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-control); min-width: 0; width: 100%; }
-  .f:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-  .row { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-4); align-items: end; }
-  .field { display: grid; gap: var(--sp-2); min-width: 0; } .field > span { font-size: var(--fs-13); font-weight: 560; }
-  .chk { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); cursor: pointer; }
-  .chk input { width: 16px; height: 16px; accent-color: var(--primary); }
-  .actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
-  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--sp-4); }
-  h2 { font-size: var(--fs-17); line-height: var(--lh-17); letter-spacing: var(--track-17); margin: 0; }
-`;
+import { Autocomplete } from '../observe/autocomplete';
+import { patchAt, removeAt } from '../../core/list';
 
 /**
  * Wraps an analysis result: thin progress bar while computing, skeleton on the very first load, an error with Retry
@@ -75,14 +64,10 @@ export class AnalysisState {
  */
 @Component({
   selector: 'st-event-input',
+  imports: [Autocomplete],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    <label class="field"><span [class.sr-only]="hideLabel()">{{ label() }}</span>
-      <input class="f" [value]="shown(value())" [attr.list]="id" [placeholder]="placeholder()" (input)="value.set(raw($any($event.target).value))" autocomplete="off" spellcheck="false" />
-    </label>
-    <datalist [id]="id">@for (n of names(); track n) { <option [value]="shown(n)"></option> }</datalist>
-  `,
-  styles: [`:host { display: block; min-width: 0; flex: 1 1 180px; } ${FORM_CSS}`],
+  template: `<st-autocomplete [label]="label()" [hideLabel]="hideLabel()" [placeholder]="placeholder()" [options]="options()" [value]="shown(value())" (valueChange)="value.set(raw($event))" />`,
+  styles: [`:host { display: block; min-width: 0; flex: 1 1 180px; }`],
 })
 export class EventInput {
   readonly label = input.required<string>();
@@ -90,14 +75,13 @@ export class EventInput {
   readonly placeholder = input('');
   readonly value = model('');
   readonly source = input<'events' | 'props'>('events');
-  private static n = 0;
-  protected readonly id = `st-ev-${EventInput.n++}`;
   private readonly api = inject(AnalyticsApi);
   private readonly observe = inject(ObserveApi);
   private readonly ws = inject(Workspace);
   private readonly t = inject(I18n).t;
-  protected readonly names = signal<string[]>([]);
+  private readonly names = signal<string[]>([]);
   protected readonly shown = (v: string) => (v === '$pageview' && this.source() === 'events' ? this.t('ana.pageview') : v);
+  protected readonly options = computed(() => this.names().map(this.shown));
   protected readonly raw = (v: string) => (v === this.t('ana.pageview') && this.source() === 'events' ? '$pageview' : v);
   constructor() {
     effect(() => {
@@ -127,7 +111,7 @@ const NO_VALUE: PropOp[] = ['set', 'not_set'];
     }
     <button st-button variant="ghost" size="sm" type="button" (click)="add()">{{ t('ana.addFilter') }}</button>
   `,
-  styles: [`:host { display: grid; gap: var(--sp-2); justify-items: start; } .line { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; width: 100%; } .key { flex: 1 1 140px; width: auto; } .val { flex: 1 1 140px; width: auto; } .op { width: 120px; } ${FORM_CSS}`],
+  styles: [`:host { display: grid; gap: var(--sp-2); justify-items: start; } .line { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; width: 100%; } .key { flex: 1 1 140px; width: auto; } .val { flex: 1 1 140px; width: auto; } .op { width: 120px; }`],
 })
 export class PropFilters {
   readonly value = model<PropFilter[]>([]);
@@ -140,6 +124,6 @@ export class PropFilters {
     return ['gt', 'gte', 'lt', 'lte'].includes(op) && raw.trim() !== '' && !isNaN(+raw) ? +raw : raw;
   }
   protected add() { this.value.update((v) => [...v, { key: '', op: 'eq', value: '' }]); }
-  protected remove(i: number) { this.value.update((v) => v.filter((_, j) => j !== i)); }
-  protected patch(i: number, p: Partial<PropFilter>) { this.value.update((v) => v.map((f, j) => (j === i ? { ...f, ...p } : f))); }
+  protected remove(i: number) { this.value.update((v) => removeAt(v, i)); }
+  protected patch(i: number, p: Partial<PropFilter>) { this.value.update((v) => patchAt(v, i, p)); }
 }

@@ -14,6 +14,7 @@ import { funnelLink } from '../funnels/funnels.logic';
 import { trendLink } from '../insights/insights.logic';
 import { WIDE_FILTERS, everReceived } from '../observe/ever-received';
 import { HelpLink } from '../help/help-link';
+import { removeAt } from '../../core/list';
 
 /** Event explorer (FR-ANA-01): filter by name / properties / user / session, cursor pagination, names and properties autocompleted. */
 @Component({
@@ -174,7 +175,7 @@ export class EventsPage {
     this.props.update((a) => [...a, p]);
     this.propKey.set(''); this.propValue.set('');
   }
-  protected removeProp(i: number): void { this.props.update((a) => a.filter((_, j) => j !== i)); }
+  protected removeProp(i: number): void { this.props.update((a) => removeAt(a, i)); }
   protected apply(e: Event): void { e.preventDefault(); void this.router.navigate([], { queryParams: serializeEventFilters({ name: this.name().trim() || null, user: this.user().trim() || null, session: this.session().trim() || null, props: this.props() }), queryParamsHandling: 'merge' }); }
   protected reset(): void { this.name.set(''); this.user.set(''); this.session.set(''); this.props.set([]); this.apply(new Event('submit')); }
   protected json = (e: EventRow) => JSON.stringify({ id: e.id, ts: e.ts, name: e.name, distinctId: e.distinctId, sessionId: e.sessionId, environment: e.environment, props: e.props }, null, 2);

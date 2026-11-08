@@ -11,6 +11,7 @@ import { Badge, Button, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl,
 import { FlagHistory } from './flag-history';
 import { FlagRules } from './flag-rules';
 import { FlagForm, FormErrors, canWriteFlag, emptyForm, formToWrite, reachPreview, rowToForm, serverErrorField } from './flag.model';
+import { patchAt, removeAt } from '../../core/list';
 
 @Component({
   selector: 'st-flag-editor-page',
@@ -84,7 +85,7 @@ import { FlagForm, FormErrors, canWriteFlag, emptyForm, formToWrite, reachPrevie
                     <button st-button variant="ghost" size="sm" type="button" [attr.aria-label]="t('flags.removePayload')" (click)="removePayload(i)"><st-icon [icon]="trash" [size]="16" /></button>
                   </div>
                   <label class="stack"><span class="small">{{ t('flags.payloadJson') }}</span>
-                    <textarea class="ctl mono" rows="4" spellcheck="false" [value]="p.json" (input)="setPayload(i, { json: $any($event.target).value })"></textarea></label>
+                    <textarea class="f mono" rows="4" spellcheck="false" [value]="p.json" (input)="setPayload(i, { json: $any($event.target).value })"></textarea></label>
                   @if (err('payloads.' + i); as e) { <p class="err small" role="alert">{{ e }}</p> }
                 </div>
               }
@@ -93,8 +94,8 @@ import { FlagForm, FormErrors, canWriteFlag, emptyForm, formToWrite, reachPrevie
 
             <section class="card stack"><h2>{{ t('flags.section.schedule') }}</h2>
               <div class="grid-cards">
-                <label class="stack"><span class="small">{{ t('flags.scheduleOn') }}</span><input class="ctl" type="datetime-local" [value]="form().scheduleOn" (input)="set({ scheduleOn: $any($event.target).value })" /></label>
-                <label class="stack"><span class="small">{{ t('flags.scheduleOff') }}</span><input class="ctl" type="datetime-local" [value]="form().scheduleOff" (input)="set({ scheduleOff: $any($event.target).value })" /></label>
+                <label class="stack"><span class="small">{{ t('flags.scheduleOn') }}</span><input class="f" type="datetime-local" [value]="form().scheduleOn" (input)="set({ scheduleOn: $any($event.target).value })" /></label>
+                <label class="stack"><span class="small">{{ t('flags.scheduleOff') }}</span><input class="f" type="datetime-local" [value]="form().scheduleOff" (input)="set({ scheduleOff: $any($event.target).value })" /></label>
                 <st-select [label]="t('flags.dependsOn')" [options]="depOptions()" [value]="form().dependsOn" (valueChange)="set({ dependsOn: $event })" />
               </div>
               @if (err('scheduleOff') || err('dependsOn'); as e) { <p class="err small" role="alert">{{ e }}</p> }
@@ -111,7 +112,7 @@ import { FlagForm, FormErrors, canWriteFlag, emptyForm, formToWrite, reachPrevie
               <p class="small muted">{{ t('flags.previewHint') }} @if (dirty()) { <strong>{{ t('flags.previewDirty') }}</strong> }</p>
               <div class="grid-cards">
                 <st-input [label]="t('flags.distinctId')" [(value)]="distinctId" />
-                <label class="stack"><span class="small">{{ t('flags.properties') }}</span><textarea class="ctl mono" rows="3" spellcheck="false" [value]="props()" (input)="props.set($any($event.target).value)"></textarea></label>
+                <label class="stack"><span class="small">{{ t('flags.properties') }}</span><textarea class="f mono" rows="3" spellcheck="false" [value]="props()" (input)="props.set($any($event.target).value)"></textarea></label>
               </div>
               <div class="row">
                 <button st-button type="button" [loading]="evaluating()" (click)="evaluate()">{{ t('flags.evaluate') }}</button>
@@ -141,8 +142,6 @@ import { FlagForm, FormErrors, canWriteFlag, emptyForm, formToWrite, reachPrevie
     .back { display: inline-flex; align-items: center; gap: var(--sp-1); width: fit-content; text-decoration: none; }
     .notice { padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); }
     .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); }
-    .ctl { min-height: var(--hit); padding: var(--sp-2) var(--sp-3); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); width: 100%; }
-    textarea.ctl { resize: vertical; }
     .range input { flex: 1; accent-color: var(--primary); min-height: var(--hit); } .range .row { flex-wrap: nowrap; } output { min-width: 5ch; text-align: right; }
     .actions { justify-content: flex-start; }
     .reach { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
@@ -216,18 +215,18 @@ export class FlagEditorPage {
   protected applyRow(r: FlagRow): void { this.reset(rowToForm(r), r); this.tab.set('edit'); this.errors.set({}); }
 
   protected set(p: Partial<FlagForm>): void { this.form.update((f) => ({ ...f, ...p })); }
-  protected setVariant(i: number, p: Partial<{ key: string; weight: number }>) { this.form.update((f) => ({ ...f, variants: f.variants.map((v, j) => (j === i ? { ...v, ...p } : v)) })); }
+  protected setVariant(i: number, p: Partial<{ key: string; weight: number }>) { this.form.update((f) => ({ ...f, variants: patchAt(f.variants, i, p) })); }
   protected addVariant() { this.form.update((f) => ({ ...f, variants: [...f.variants, { key: f.variants.length ? '' : 'control', weight: 0 }] })); }
-  protected removeVariant(i: number) { this.form.update((f) => ({ ...f, variants: f.variants.filter((_, j) => j !== i) })); }
+  protected removeVariant(i: number) { this.form.update((f) => ({ ...f, variants: removeAt(f.variants, i) })); }
   protected equalize() {
     this.form.update((f) => {
       const n = f.variants.length, base = Math.floor((100 / n) * 100) / 100;
       return { ...f, variants: f.variants.map((v, i) => ({ ...v, weight: i === n - 1 ? Math.round((100 - base * (n - 1)) * 100) / 100 : base })) };
     });
   }
-  protected setPayload(i: number, p: Partial<{ key: string; json: string }>) { this.form.update((f) => ({ ...f, payloads: f.payloads.map((x, j) => (j === i ? { ...x, ...p } : x)) })); }
+  protected setPayload(i: number, p: Partial<{ key: string; json: string }>) { this.form.update((f) => ({ ...f, payloads: patchAt(f.payloads, i, p) })); }
   protected addPayload() { this.form.update((f) => ({ ...f, payloads: [...f.payloads, { key: f.variants[0]?.key || 'true', json: '{}' }] })); }
-  protected removePayload(i: number) { this.form.update((f) => ({ ...f, payloads: f.payloads.filter((_, j) => j !== i) })); }
+  protected removePayload(i: number) { this.form.update((f) => ({ ...f, payloads: removeAt(f.payloads, i) })); }
 
   protected err(path: string): string {
     const e = this.errors()[path];

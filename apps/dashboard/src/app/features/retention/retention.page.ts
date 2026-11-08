@@ -1,12 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { AnalyticsApi, RetentionResult, toQueryFilters } from '../../core/api-analytics';
+import { RetentionResult, toQueryFilters } from '../../core/api-analytics';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
-import { Workspace } from '../../core/workspace';
 import { Button, Select, SegmentedControl } from '../../ui';
-import { analysis, pct, persisted } from '../analytics-shared/analysis';
+import { persisted, runAnalysis } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
-import { AnalysisState, EventInput, FORM_CSS, PropFilters } from '../analytics-shared/parts';
+import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { DEFAULT_DRAFT, RetentionDraft, average, buildQuery, intensity } from './retention.logic';
 import { HelpLink } from '../help/help-link';
@@ -21,7 +20,7 @@ import { ProjectGate } from '../observe/project-gate';
     <st-project-gate><div class="page" style="--accent: var(--series-1)">
       <div class="page-head"><h1>{{ t('nav.retention') }}</h1><st-help-link view="retention" /><button st-button variant="secondary" type="button" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button></div>
       <section class="card editor">
-        <div class="row">
+        <div class="form-row">
           <st-event-input [label]="t('retention.start')" [placeholder]="t('funnels.eventPlaceholder')" [value]="draft().startEvent" (valueChange)="patch({ startEvent: $event })" />
           <st-event-input [label]="t('retention.return')" [placeholder]="t('funnels.eventPlaceholder')" [value]="draft().returnEvent" (valueChange)="patch({ returnEvent: $event })" />
           <div class="field"><span>{{ t('retention.period') }}</span>
@@ -53,10 +52,10 @@ import { ProjectGate } from '../observe/project-gate';
           </section>
         }
       </st-analysis-state>
-      <st-save-widget [(open)]="saveOpen" type="retention" [params]="req()?.q ?? null" [defaultTitle]="t('nav.retention')" />
+      <st-save-widget [(open)]="saveOpen" type="retention" [params]="query()" [defaultTitle]="t('nav.retention')" />
     </div></st-project-gate>
   `,
-  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } 
+  styles: [`
     .editor { display: grid; gap: var(--sp-3); } summary { cursor: pointer; min-height: var(--hit); display: flex; align-items: center; }
     .matrix { overflow-x: auto; padding: 0; } table { border-collapse: separate; border-spacing: 2px; width: 100%; font-size: var(--fs-13); }
     th, td { padding: var(--sp-2) var(--sp-3); text-align: right; white-space: nowrap; } th[scope=row] { text-align: left; position: sticky; left: 0; background: var(--surface); font-weight: 560; }
@@ -67,25 +66,23 @@ import { ProjectGate } from '../observe/project-gate';
       background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-control); box-shadow: var(--elev-2); padding: var(--sp-1) var(--sp-2); white-space: nowrap; }
     td.c[data-tip]:hover::after, td.c[data-tip]:focus-visible::after { opacity: 1; }
     tr.avg th, tr.avg td { font-weight: 650; }
-    ${FORM_CSS}
+   
   `],
 })
 export class RetentionPage {
   protected readonly t = inject(I18n).t;
   protected readonly i18n = inject(I18n);
   private readonly filters = inject(GlobalFilters);
-  private readonly ws = inject(Workspace);
-  private readonly api = inject(AnalyticsApi);
 
   protected readonly draft = persisted<RetentionDraft>('q', DEFAULT_DRAFT);
   protected readonly saveOpen = signal(false);
-  protected readonly pct = pct;
+  protected readonly pct = inject(I18n).pct;
   protected readonly pctFmt = (v: number) => `${Math.round(v)}%`;
   protected readonly periodOptions = computed(() => [{ value: 'day', label: this.t('ana.period.day') }, { value: 'week', label: this.t('ana.period.week') }]);
   protected readonly countOptions = [4, 8, 12, 26].map((n) => ({ value: '' + n, label: '' + n }));
 
-  protected readonly req = computed(() => { const p = this.ws.project()?.id, q = buildQuery(this.draft(), toQueryFilters(this.filters.value())); return p && q ? { p, q } : null; });
-  protected readonly a = analysis(this.req, (r) => this.api.run<RetentionResult>(r.p, 'retention', r.q));
+  protected readonly query = computed(() => buildQuery(this.draft(), toQueryFilters(this.filters.value())));
+  protected readonly a = runAnalysis<RetentionResult>('retention', () => this.query());
   protected readonly res = this.a.data;
   protected readonly labels = computed(() => Array.from({ length: (this.res()?.periods ?? 0) + 1 }, (_, k) => `${this.res()?.period === 'week' ? 'W' : 'D'}${k}`));
   protected readonly avg = computed(() => average(this.res()?.cohorts ?? [], this.labels().length));
@@ -98,7 +95,7 @@ export class RetentionPage {
     return `background: color-mix(in srgb, var(--accent) ${a}%, var(--surface)); color: ${a > 55 ? 'var(--on-primary)' : 'var(--text)'}`;
   }
   protected tip(c: { date: string; retained: (number | null)[] } | null, k: number, v: number): string {
-    return `${this.labels()[k]}: ${pct(v)}${c ? ` (${this.i18n.number(c.retained[k] ?? 0)})` : ''}`;
+    return `${this.labels()[k]}: ${this.pct(v)}${c ? ` (${this.i18n.number(c.retained[k] ?? 0)})` : ''}`;
   }
   protected patch(p: Partial<RetentionDraft>) { this.draft.update((d) => ({ ...d, ...p })); }
 }

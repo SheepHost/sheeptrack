@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, effect, computed, inject, input, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
-import { ChartCard, EmptyState, SegmentedControl, Skeleton, Stat } from '../../ui';
+import { EmptyState, SegmentedControl, Skeleton, Stat } from '../../ui';
+import { SeriesChart } from '../analytics-shared/series-chart';
 import { Limits, OrganizationApi, Usage } from './organization.api';
 
 const GB = 1024 ** 3;
@@ -26,7 +27,7 @@ export const usagePercents = (u: Usage): { key: string; pct: number }[] =>
 
 @Component({
   selector: 'st-organization-usage',
-  imports: [ChartCard, EmptyState, SegmentedControl, Skeleton, Stat],
+  imports: [EmptyState, SegmentedControl, SeriesChart, Skeleton, Stat],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (failed()) {
@@ -43,11 +44,13 @@ export const usagePercents = (u: Usage): { key: string; pct: number }[] =>
               </div>
             }
           </div>
-          <st-chart-card [title]="t('org.usage.chart')" [labels]="chartLabels()" [series]="chartSeries()" [loading]="loading()" [formatter]="pct" />
+          <section class="card"><header class="card-head"><h3>{{ t('org.usage.chart') }}</h3></header>
+            <st-series-chart [label]="t('org.usage.chart')" [labels]="chartLabels()" [series]="chartSeries()" [loading]="loading()" [formatter]="pct" /></section>
           @if (d.daily?.length) {
             <div class="scroll"><st-segmented [label]="t('org.usage.dailyMetric')" [options]="dailyOptions()" [(value)]="dailyKey" /></div>
-            <st-chart-card [title]="t('org.usage.daily') + ' - ' + t('org.usage.' + dailyKey())" [labels]="daily().labels"
-              [series]="[{ name: t('org.usage.' + dailyKey()), values: daily().values }]" [loading]="loading()" />
+            <section class="card"><header class="card-head"><h3>{{ t('org.usage.daily') + ' - ' + t('org.usage.' + dailyKey()) }}</h3></header>
+              <st-series-chart [label]="t('org.usage.daily') + ' - ' + t('org.usage.' + dailyKey())" [labels]="daily().labels"
+                [series]="[{ name: t('org.usage.' + dailyKey()), values: daily().values }]" [loading]="loading()" /></section>
           }
         }
       </st-skeleton>

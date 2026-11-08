@@ -7,9 +7,10 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Button, ConfirmSheet, IconButton, Toasts } from '../../ui';
 import { analysis, errorMessage } from '../analytics-shared/analysis';
-import { AnalysisState, FORM_CSS } from '../analytics-shared/parts';
+import { AnalysisState } from '../analytics-shared/parts';
 import { WIDGET_ROUTE, moveItem, widgetQuery } from './widget.logic';
 import { WidgetView } from './widget-view';
+import { patchAt, removeAt } from '../../core/list';
 
 /** One dashboard: grid of saved widgets (rename, resize, reorder, remove, reopen in its view) and chart annotations. */
 @Component({
@@ -30,7 +31,7 @@ import { WidgetView } from './widget-view';
 
       @if (notesOpen()) {
         <section class="card notes" [attr.aria-label]="t('dashboards.annotations')">
-          <form class="row" (submit)="$event.preventDefault(); addNote()">
+          <form class="form-row" (submit)="$event.preventDefault(); addNote()">
             <label class="field"><span>{{ t('dashboards.noteDate') }}</span><input class="f" type="date" [value]="noteDate()" (input)="noteDate.set($any($event.target).value)" /></label>
             <label class="field grow"><span>{{ t('dashboards.noteText') }}</span><input class="f" [value]="noteText()" maxlength="500" (input)="noteText.set($any($event.target).value)" /></label>
             <button st-button variant="primary" type="submit" [disabled]="!noteText().trim() || !noteDate()">{{ t('ana.save') }}</button>
@@ -65,11 +66,11 @@ import { WidgetView } from './widget-view';
       <st-confirm-sheet [(open)]="del" [title]="t('dashboards.deleteTitle')" [message]="t('dashboards.deleteMsg', { name: name() })" [confirmLabel]="t('ana.delete')" [danger]="true" (confirmed)="removeDashboard()" />
     </div>
   `,
-  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .titles { display: grid; gap: var(--sp-1); } .title { font-size: var(--fs-22); font-weight: 650; border-color: transparent; background: transparent; min-width: 240px; } .title:hover, .title:focus { border-color: var(--border-strong); background: var(--surface); }
+  styles: [`.titles { display: grid; gap: var(--sp-1); } .title { font-size: var(--fs-22); font-weight: 650; border-color: transparent; background: transparent; min-width: 240px; } .title:hover, .title:focus { border-color: var(--border-strong); background: var(--surface); }
     .page-head .actions { align-items: center; } .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); } .widget { display: grid; gap: var(--sp-3); align-content: start; } .widget.wide { grid-column: 1 / -1; }
     @media (max-width: 800px) { .grid { grid-template-columns: minmax(0, 1fr); } }
     .widget header { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); } .widget h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .widget header .actions { flex: none; gap: 0; }
-    .err { color: var(--danger-text); margin: 0; } .notes ul { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: grid; gap: var(--sp-1); } .notes li { display: flex; gap: var(--sp-3); align-items: center; } .notes li span:nth-child(2) { flex: 1; } .grow { flex: 1 1 200px; } ${FORM_CSS}`],
+    .err { color: var(--danger-text); margin: 0; } .notes ul { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: grid; gap: var(--sp-1); } .notes li { display: flex; gap: var(--sp-3); align-items: center; } .notes li span:nth-child(2) { flex: 1; } .grow { flex: 1 1 200px; }`],
 })
 export class DashboardPage {
   readonly id = input.required<string>();
@@ -120,10 +121,10 @@ export class DashboardPage {
   }
   protected move(i: number, by: number) { void this.save(moveItem(this.widgets(), i, by)); }
   protected toggleWide(i: number) { void this.save(this.widgets().map((w, j) => (j === i ? { ...w, layout: { ...w.layout, w: w.layout?.w === 2 ? 1 : 2 } } : w))); }
-  protected remove(i: number) { void this.save(this.widgets().filter((_, j) => j !== i)); }
+  protected remove(i: number) { void this.save(removeAt(this.widgets(), i)); }
   protected retitle(i: number) {
     const t = prompt(this.t('dashboards.widgetTitle'), this.widgets()[i].title)?.trim(); // native prompt: one-line rename, no extra sheet to maintain
-    if (t) void this.save(this.widgets().map((w, j) => (j === i ? { ...w, title: t } : w)));
+    if (t) void this.save(patchAt(this.widgets(), i, { title: t }));
   }
   protected async removeDashboard() {
     const p = this.ws.project()?.id;

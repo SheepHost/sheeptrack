@@ -52,7 +52,7 @@ import { ProjectGate } from '../observe/project-gate';
       </div>
       <ng-container sheet-actions>
         @if (link(); as l) {
-          <button st-button variant="primary" type="button" (click)="copy(l.url)">{{ t('sessions.copy') }}</button>
+          <button st-button variant="primary" type="button" (click)="toasts.copy(l.url, 'sessions.copied')">{{ t('sessions.copy') }}</button>
         } @else {
           <button st-button variant="primary" type="button" [loading]="busy()" (click)="createLink()">{{ t('sessions.shareCreate') }}</button>
         }
@@ -73,7 +73,7 @@ export class SessionPlayerPage {
   private readonly api = inject(ObserveApi);
   protected readonly ws = inject(Workspace);
   private readonly router = inject(Router);
-  private readonly toasts = inject(Toasts);
+  protected readonly toasts = inject(Toasts);
 
   /** Route param `:id` and optional `?at=` (event timestamp or ms offset), bound by withComponentInputBinding. */
   readonly id = input.required<string>();
@@ -100,10 +100,6 @@ export class SessionPlayerPage {
     if (!p) return;
     this.busy.set(true);
     try { this.link.set(await this.api.createShare(p, this.id(), Number(this.expiry()))); } catch (e) { this.fail(e); } finally { this.busy.set(false); }
-  }
-
-  protected async copy(url: string): Promise<void> {
-    try { await navigator.clipboard.writeText(url); this.toasts.show(this.t('sessions.copied'), 'success'); } catch { this.toasts.show(this.t('sessions.copyFailed'), 'error'); }
   }
 
   protected async remove(): Promise<void> {

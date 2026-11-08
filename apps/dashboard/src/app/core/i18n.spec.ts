@@ -18,4 +18,14 @@ describe('I18n', () => {
     await vi.waitFor(() => expect(i18n.lang()).toBe(target));
     expect(i18n.t('prefs.language')).toBe(labels[target]);
   });
+
+  it('formats durations and percentages', () => {
+    TestBed.configureTestingModule({});
+    const { duration, pct } = TestBed.inject(I18n);
+    expect(duration(null)).toBe('-');
+    expect(duration(30)).toBe('30 s');
+    expect(duration(7200)).toMatch(/^2[.,]0 h$/);
+    expect(pct(0.1234)).toMatch(/^12[.,]3%$/);
+    expect(pct(null)).toBe('-');
+  });
 });

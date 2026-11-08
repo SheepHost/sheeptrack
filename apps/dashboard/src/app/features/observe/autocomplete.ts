@@ -7,7 +7,7 @@ let uid = 0;
   selector: 'st-autocomplete',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <label [for]="id">{{ label() }}</label>
+    <label [for]="id" [class.sr-only]="hideLabel()">{{ label() }}</label>
     <input [id]="id" type="text" [attr.list]="id + '-list'" [placeholder]="placeholder()" [value]="value()" autocomplete="off" spellcheck="false"
       (input)="value.set($any($event.target).value); typed.emit(value())" />
     <datalist [id]="id + '-list'">@for (o of options(); track o) { <option [value]="o"></option> }</datalist>
@@ -21,6 +21,7 @@ let uid = 0;
 })
 export class Autocomplete {
   readonly label = input.required<string>();
+  readonly hideLabel = input(false);
   readonly value = model('');
   readonly options = input<string[]>([]);
   readonly placeholder = input('');

@@ -7,7 +7,7 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Badge, Button, SegmentedControl, Sheet, Table } from '../../ui';
 import { analysis, errorMessage } from '../analytics-shared/analysis';
-import { AnalysisState, FORM_CSS } from '../analytics-shared/parts';
+import { AnalysisState } from '../analytics-shared/parts';
 import { CohortRules } from './cohort-rules';
 import { RulesDraft, emptyRules, parseCsvIds, toDefinition } from './cohorts.logic';
 import { HelpLink } from '../help/help-link';
@@ -55,7 +55,7 @@ import { ProjectGate } from '../observe/project-gate';
       </st-sheet>
     </div></st-project-gate>
   `,
-  styles: [`:host { display: block; min-width: 0; } .page > * { min-width: 0; } .form { display: grid; gap: var(--sp-3); } .err { color: var(--danger-text); margin: 0; } textarea.f { padding-block: var(--sp-2); font-family: var(--font-mono); } ${FORM_CSS}`],
+  styles: [`.form { display: grid; gap: var(--sp-3); } .err { color: var(--danger-text); margin: 0; } textarea.f { padding-block: var(--sp-2); font-family: var(--font-mono); }`],
 })
 export class CohortsPage {
   protected readonly t = inject(I18n).t;

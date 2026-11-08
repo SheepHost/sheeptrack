@@ -10,12 +10,6 @@ export function countryName(code: string | null | undefined, lang: string): stri
   try { return new Intl.DisplayNames([lang], { type: 'region' }).of(code.toUpperCase()) ?? code; } catch { return code; }
 }
 
-/** Axis label of a trends bucket ("2026-10-14T00:00:00"): clock time for hourly data, day/month otherwise. */
-export function bucketLabel(bucket: string, unit: 'hour' | 'day', lang: string): string {
-  const d = new Date(bucket);
-  return unit === 'hour' ? d.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(lang, { day: 'numeric', month: 'short' });
-}
-
 /** Path of a URL for compact display; falls back to the raw value (screens, relative paths). */
 export function shortUrl(u: string | null | undefined): string {
   if (!u) return '-';

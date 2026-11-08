@@ -73,7 +73,7 @@ import { MCP_CLIENTS, McpClient, mcpSnippet } from './settings.logic';
                 <h3 class="step"><span class="n" aria-hidden="true">3</span>{{ t('mcp.clientTitle') }}</h3>
                 <div class="scroll"><st-segmented [label]="t('mcp.client')" [options]="clients()" [(value)]="client" /></div>
                 <pre class="code" tabindex="0"><code>{{ snippet() }}</code></pre>
-                <div class="row"><button st-button variant="primary" type="button" (click)="copy(snippet(), 'projects.copied')">{{ t('install.copy') }}</button></div>
+                <div class="row"><button st-button variant="primary" type="button" (click)="toasts.copy(snippet(), 'projects.copied')">{{ t('install.copy') }}</button></div>
                 @if (!secret()) { <p class="muted small">{{ t('mcp.placeholderHint') }}</p> }
               </section>
             }
@@ -87,7 +87,7 @@ import { MCP_CLIENTS, McpClient, mcpSnippet } from './settings.logic';
         <p class="small">{{ t('keys.secretHint') }}</p>
         <pre class="code" tabindex="0">{{ k.secret }}</pre>
       }
-      <ng-container sheet-actions><button st-button variant="primary" type="button" (click)="copy(secret()?.secret ?? '', 'keys.copied')">{{ t('keys.copy') }}</button></ng-container>
+      <ng-container sheet-actions><button st-button variant="primary" type="button" (click)="toasts.copy(secret()?.secret ?? '', 'keys.copied')">{{ t('keys.copy') }}</button></ng-container>
     </st-sheet>
   `,
   styles: `
@@ -104,7 +104,7 @@ import { MCP_CLIENTS, McpClient, mcpSnippet } from './settings.logic';
 export class SettingsMcpPage {
   protected readonly ws = inject(Workspace);
   private readonly api = inject(SettingsApi);
-  private readonly toasts = inject(Toasts);
+  protected readonly toasts = inject(Toasts);
   protected readonly t = inject(I18n).t;
   protected readonly canEdit = this.ws.isAdmin;
   protected readonly s = signal<McpSettings | null>(null);
@@ -153,7 +153,4 @@ export class SettingsMcpPage {
     } catch { this.toasts.show(this.t('keys.failed'), 'error'); } finally { this.creating.set(false); }
   }
 
-  protected async copy(text: string, done: string): Promise<void> {
-    try { await navigator.clipboard.writeText(text); this.toasts.show(this.t(done), 'success'); } catch { this.toasts.show(this.t('projects.copyFailed'), 'error'); }
-  }
 }

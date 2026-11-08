@@ -85,7 +85,6 @@ import { pickActive } from './search';
     </div>
   `,
   styles: `
-    :host { display: block; min-width: 0; }
     ol, ul { list-style: none; margin: 0; padding: 0; }
     .crumbs ol { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); color: var(--text-2); }
     .crumbs li + li::before { content: '/'; margin-right: var(--sp-2); }
