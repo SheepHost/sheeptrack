@@ -1,7 +1,6 @@
 import { BadRequestException, Controller, Delete, Get, HttpCode, Param, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { pipeline } from 'node:stream/promises';
 import { MinRole, Tenant } from '../auth/decorators.js';
 import { AuditService } from '../core/audit.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
@@ -11,12 +10,12 @@ import { ReplayService } from './replay.service.js';
 /** Relays one gzip chunk blob (shared with the public share-link routes). */
 export async function sendChunk(replay: ReplayService, res: Response, orgId: string, projectId: string, sessionId: string, seqRaw: string) {
   if (!/^\d{1,7}$/.test(seqRaw)) throw new BadRequestException('seq must be a non-negative integer');
-  const { body, bytes } = await replay.chunkStream(orgId, projectId, sessionId, Number(seqRaw));
+  const gz = await replay.chunkGzip(orgId, projectId, sessionId, Number(seqRaw));
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Content-Encoding', 'gzip');
-  res.setHeader('Content-Length', String(bytes));
+  res.setHeader('Content-Length', String(gz.length));
   res.setHeader('Cache-Control', 'private, max-age=300');
-  await pipeline(body, res);
+  res.end(gz);
 }
 
 /** Session list, detail and replay chunks (FR-RPW-07/08/16). */

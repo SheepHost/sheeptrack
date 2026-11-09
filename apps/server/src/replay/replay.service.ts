@@ -1,9 +1,10 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { DeleteObjectsCommand, GetObjectCommand } from '@aws-sdk/client-s3';
-import type { Readable } from 'node:stream';
+import { DeleteObjectsCommand } from '@aws-sdk/client-s3';
+import { gzipSync } from 'node:zlib';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
+import { isGzip } from '../ingest/ingest.lib.js';
 import type { SessionsQuery } from './dto.js';
 
 const SORT_COLUMNS = { startedAt: 'started_at', durationMs: 'duration_ms', errorCount: 'error_count' } as const;
@@ -105,16 +106,20 @@ export class ReplayService {
     });
   }
 
-  /** The gzip blob of one chunk, read from S3 by the API (no signed URL leaves the server). */
-  async chunkStream(orgId: string, projectId: string, id: string, seq: number): Promise<{ body: Readable; bytes: number }> {
-    const chunk = await this.prisma.withOrg(orgId, (tx) => tx.replayChunk.findUnique({ where: { projectId_sessionId_seq: { projectId, sessionId: id, seq } }, select: { s3Key: true, bytes: true } }));
+  /**
+   * The gzip blob of one chunk, read from S3 by the API (no signed URL leaves the server). Some stores (RustFS) hand back an object written with
+   * Content-Encoding: gzip already inflated: it is gzipped again so the response always matches its Content-Encoding. Bounded by LIMITS.replayChunkBytes.
+   */
+  async chunkGzip(orgId: string, projectId: string, id: string, seq: number): Promise<Buffer> {
+    const chunk = await this.prisma.withOrg(orgId, (tx) => tx.replayChunk.findUnique({ where: { projectId_sessionId_seq: { projectId, sessionId: id, seq } }, select: { s3Key: true } }));
     if (!chunk) throw new NotFoundException('Chunk not found');
+    let blob: Buffer;
     try {
-      const r = await this.s3.client.send(new GetObjectCommand({ Bucket: this.s3.bucket, Key: chunk.s3Key }));
-      return { body: r.Body as Readable, bytes: chunk.bytes };
+      blob = await this.s3.get(chunk.s3Key);
     } catch {
       throw new NotFoundException('Chunk blob not found');
     }
+    return isGzip(blob) ? blob : gzipSync(blob);
   }
 
   /** Deletes the session, its chunks (rows then blobs) and its events. */
