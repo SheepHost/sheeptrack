@@ -99,4 +99,7 @@ it('srcset: each candidate made absolute and cleaned, descriptors kept', () => {
   const o = location.origin;
   expect(cleanSrcset('/a-640.webp 640w, https://cdn.example.com/b.webp?token=x&w=2 960w', ['token']))
     .toBe(`${o}/a-640.webp 640w, https://cdn.example.com/b.webp?w=2 960w`);
+  // comma without a space between candidates: the second one is still cleaned
+  expect(cleanSrcset('/a.webp 1x,/b.webp?token=x 2x,/c.webp?token=y', ['token'])).toBe(`${o}/a.webp 1x, ${o}/b.webp 2x, ${o}/c.webp`);
+  expect(cleanSrcset('data:image/png;base64,AAA 1x', ['token'])).toBe('data:image/png;base64,AAA 1x');
 });

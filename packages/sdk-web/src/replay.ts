@@ -29,9 +29,20 @@ function clean(u: string, drop: string[]) {
     return x.href; // absolute: the player replays on another origin, where a relative URL would not resolve
   } catch { return u; }
 }
-/** srcset is a list of "url descriptor" candidates: each URL is cleaned on its own. */
-export const cleanSrcset = (v: string, drop: string[]) =>
-  v.split(/,\s+/).map((c) => { const [u, ...d] = c.trim().split(/\s+/); return u && !u.startsWith('data:') ? [clean(u, drop), ...d].join(' ') : c.trim(); }).join(', ');
+/** srcset parsed as the HTML spec does (URL up to whitespace, descriptors up to the next comma, with or without a space), each URL cleaned. */
+export function cleanSrcset(v: string, drop: string[]): string {
+  const out: string[] = [];
+  let rest = v.replace(/^[\s,]+/, '');
+  while (rest) {
+    let url = /^\S+/.exec(rest)![0], desc = '';
+    rest = rest.slice(url.length);
+    if (/,$/.test(url)) url = url.replace(/,+$/, ''); // "a.webp," ends the candidate
+    else { const d = /^[^,]*/.exec(rest)![0]; desc = d.trim(); rest = rest.slice(d.length); }
+    rest = rest.replace(/^[\s,]+/, '');
+    out.push([url.startsWith('data:') ? url : clean(url, drop), desc].filter(Boolean).join(' '));
+  }
+  return out.join(', ');
+}
 function scrubEvent(e: any, drop: string[]) {
   const d = e.data;
   if (e.type === 4 && typeof d?.href === 'string') d.href = clean(d.href, drop);
