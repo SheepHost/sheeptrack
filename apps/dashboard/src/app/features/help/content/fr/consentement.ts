@@ -95,6 +95,16 @@ SheepTrack.optIn(['analytics']);    // enregistre un choix par code
 SheepTrack.optOut();                // retrait : efface les données locales
 \`\`\`
 
+**Piloter vos autres outils** (PostHog, gtag, pixels chargés depuis npm ou en JS) avec le choix SheepTrack, sans second bandeau :
+
+\`\`\`
+SheepTrack.consent.get();           // { analytics: true, marketing: false, ... } ou null tant que rien n'est choisi
+SheepTrack.consent.onChange((c) => { if (c?.marketing) chargerPixel(); });  // à chaque changement
+addEventListener('pt:consent', (e) => console.log(e.detail));               // idem, utilisable avant le chargement du SDK
+\`\`\`
+
+Bouton flottant, \`data-pt-consent-open\`, variables \`--pt-*\`, \`consent.get\` et \`consent.onChange\` demandent \`@sheeptrack/web\` 0.2.0 ou plus.
+
 **Scripts tiers.** Un script déclaré \`type="text/plain"\` avec \`data-pt-category\` ne s'exécute que si la catégorie est acceptée :
 
 \`\`\`

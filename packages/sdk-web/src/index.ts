@@ -7,6 +7,7 @@ import { SENSITIVE_PARAMS, cleanUrl, pack, uuid7 } from './util.js';
 
 /** Copy of the protocol type so the published .d.ts does not import the private workspace package. */
 export type ConsentCategory = 'necessary' | 'analytics' | 'replay' | 'personalization' | 'marketing';
+export type ConsentChoices = Partial<Record<ConsentCategory, boolean>>;
 // Fails to compile if the copy drifts from the protocol.
 const sameCategories: [ConsentCategory, ProtocolCategory] extends [ProtocolCategory, ConsentCategory] ? true : never = true;
 void sameCategories;
@@ -49,6 +50,8 @@ let rp: ReplayHandle | null = null, rpLoading = false, rpPaused = false, bannerO
 let unManage: (() => void) | undefined;
 let fl: ReturnType<typeof createFlags> | undefined;
 const navHooks: (() => void)[] = [];
+const consentSubs = new Set<(c: ConsentChoices | null) => void>();
+let lastC = 'null';
 let onReady: () => void;
 const ready = new Promise<void>((r) => { onReady = r; });
 
@@ -183,7 +186,16 @@ function wipe() {
   q = []; pre = []; userId = null; traits = {}; sess = undefined; adopted = false;
   anonId = 'anon_' + uuid7();
 }
+/** Tells the site (consent.onChange, window 'pt:consent') whenever the effective choice changes, null included. */
+function notify() {
+  const c = consent.get(), j = JSON.stringify(c);
+  if (j === lastC) return;
+  lastC = j;
+  consentSubs.forEach((f) => { try { f(c); } catch { /* a site callback must not break the SDK */ } });
+  dispatchEvent(new CustomEvent('pt:consent', { detail: c }));
+}
 function settle() {
+  notify();
   const m = mode();
   if (m === 'full' && !adopted) adopt();
   if (m === 'wait') return;
@@ -380,7 +392,13 @@ const after = (f: () => void) => (cfg ? f() : void ready.then(f));
 export const optIn = (cats?: ConsentCategory[]) => after(() => apply(Object.fromEntries((cats ?? CATS).map((k) => [k, true])), 'api'));
 export const optOut = () => { wipe(); after(() => apply({}, 'withdraw')); };
 
-export const consent = { open: () => ready.then(() => showBanner(true)) };
+export const consent = {
+  open: () => ready.then(() => showBanner(true)),
+  /** The visitor's choice per category, or null while there is none (or it expired, or the policy version changed). */
+  get: (): ConsentChoices | null => (valid(ck) ? { ...ck.c } : null),
+  /** Called with consent.get() each time it changes; returns the unsubscribe function. */
+  onChange: (cb: (c: ConsentChoices | null) => void) => { consentSubs.add(cb); return () => { consentSubs.delete(cb); }; },
+};
 export const replay = {
   pause() { rpPaused = true; rp?.pause(); },
   resume() { rpPaused = false; rp ? rp.resume() : maybeReplay(); },

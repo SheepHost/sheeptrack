@@ -45,7 +45,7 @@ Optional attributes: \`data-env="dev"\` (default: the project's "Default environ
 ### npm (all bundlers)
 
 \`\`\`bash
-npm install @sheeptrack/web   # or pnpm add / yarn add, matching the project's lockfile
+npm install @sheeptrack/web@^0.2.0   # or pnpm add / yarn add, matching the project's lockfile
 \`\`\`
 
 \`\`\`ts
@@ -104,6 +104,7 @@ track(event: string, properties?: Record<string, unknown>): void
 identify(userId: string, traits?: Record<string, unknown>): void // after login; needs the "personalization" consent
 reset(): void                          // on logout
 optIn(categories?: string[]): void; optOut(): void; consent.open(): void   // "Manage cookies" link
+consent.get(): Record<string, boolean> | null; consent.onChange(callback): () => void // >= 0.2.0, null = no choice yet
 flags.isEnabled(key): boolean; flags.getVariant(key); flags.getPayload(key); flags.reload(); flags.onChange(callback): () => void
 replay.pause(); replay.resume()        // around sensitive screens
 \`\`\`
@@ -112,7 +113,8 @@ Page views, clicks, errors, failed requests, web vitals, rage/dead clicks are ca
 calls for them. HTML attributes: \`data-pt-event="name"\` (track a click without code), \`data-pt-mask\` (mask text in replay),
 \`data-pt-block\` (hide an element from replay). Mask or block every element showing personal data.
 
-Consent banner (shown by the SDK when a banner is published in the dashboard):
+Consent banner (shown by the SDK when a banner is published in the dashboard). Everything below needs @sheeptrack/web >= 0.2.0;
+0.1.0 only has optIn, optOut, consent.open and data-pt-category. Check the installed version in package.json and upgrade if older.
 - Withdrawal must stay possible at any time. Once a choice exists the SDK shows a small floating "Manage my cookies" button;
   replace it with a link in the site footer carrying \`data-pt-consent-open\` (\`<a href="#" data-pt-consent-open>Gérer mes cookies</a>\`),
   which reopens the preferences without code and hides the floating button. Never pre-accept, auto-accept or hide the banner.
@@ -120,6 +122,9 @@ Consent banner (shown by the SDK when a banner is published in the dashboard):
   variables on \`:root\` (no other styling hook exists, the banner lives in a Shadow DOM): \`--pt-primary\`, \`--pt-primary-text\`,
   \`--pt-bg\`, \`--pt-text\`, \`--pt-border\`, \`--pt-font\`, \`--pt-radius\`. Colours set in the dashboard override them.
 - Third-party scripts that need consent: \`<script type="text/plain" data-pt-category="marketing" src="...">\`.
+- Tools loaded from npm or injected in JS (PostHog, gtag, Meta/TikTok pixels): gate them on \`consent.get()\` and
+  \`consent.onChange(c => ...)\` (or \`addEventListener('pt:consent', e => e.detail)\` before the SDK loads) instead of a second
+  banner. \`get()\` is null until the visitor chooses; \`onChange\` fires on each change, not on subscribe.
 
 Reserved event names (sent by the SDK, never use them): \`$pageview\`, \`$screen\`, \`$autocapture\`, \`$rageclick\`, \`$deadclick\`,
 \`$errorclick\`, \`$error\`, \`$console\`, \`$network\`, \`$web_vitals\`, \`$scroll_depth\`, \`$identify\`, \`$feature_flag_called\`, \`$session_end\`.

@@ -224,6 +224,27 @@ describe('withdraw at any time', () => {
     expect(boxes.find((b) => b.id === 'pt-analytics')!.checked).toBe(true);
   });
 
+  it('consent.get / onChange / pt:consent let the site gate its own tools', async () => {
+    mockFetch(baseCfg({ consent: consentCfg() }));
+    const sdk = await load();
+    const seen: unknown[] = [], events: unknown[] = [];
+    addEventListener('pt:consent', (e) => events.push((e as CustomEvent).detail));
+    sdk.consent.onChange((c) => seen.push(c));
+    sdk.init('pk', opts);
+    await tick(10);
+    expect(sdk.consent.get()).toBeNull(); // no choice yet
+    expect(seen).toEqual([]);
+    bannerButtons()[0].click(); // reject all
+    await tick(10);
+    expect(sdk.consent.get()).toMatchObject({ necessary: true });
+    expect(sdk.consent.get()!.analytics).toBeFalsy();
+    sdk.optIn(['analytics']);
+    await tick(10);
+    expect(sdk.consent.get()).toMatchObject({ necessary: true, analytics: true });
+    expect(seen).toHaveLength(2);
+    expect(events).toEqual(seen);
+  });
+
   it('a site link with data-pt-consent-open replaces the floating button and reopens the banner', async () => {
     mockFetch(baseCfg({ consent: consentCfg() }));
     localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: false } }));

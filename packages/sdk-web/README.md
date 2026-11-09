@@ -20,12 +20,14 @@ track('plan_selected', { plan: 'pro' });
 identify('user-42', { plan: 'pro' });          // needs the "personalization" consent
 flags.isEnabled('new-checkout'); flags.getVariant('pricing'); flags.onChange(() => render());
 consent.open();                                // "Manage my cookies" link
+consent.get();                                 // { analytics: true, ... } or null before any choice
+consent.onChange((c) => c?.marketing && loadPixel()); // also window event 'pt:consent'
 ```
 Mark clickable elements with `data-pt-event="name"`. Mask text with `data-pt-mask`, block an element from replay with `data-pt-block`. Third-party scripts: `<script type="text/plain" data-pt-category="marketing" src="...">` run only after the matching consent.
 
 Without consent nothing is written to storage (no cookie, localStorage or sessionStorage); the anonymous id lives in memory.
 
-Consent banner: once a choice exists, a floating "Manage my cookies" button lets visitors withdraw at any time. Put `data-pt-consent-open` on your own footer link to replace it (`<a href="#" data-pt-consent-open>Manage my cookies</a>`). The banner takes the page font and colours; set `--pt-primary`, `--pt-primary-text`, `--pt-bg`, `--pt-text`, `--pt-border`, `--pt-font`, `--pt-radius` on `:root` to match the brand exactly (dashboard colours win).
+Consent banner: once a choice exists, a floating "Manage my cookies" button lets visitors withdraw at any time. Put `data-pt-consent-open` on your own footer link to replace it (`<a href="#" data-pt-consent-open>Manage my cookies</a>`). The banner takes the page font and colours; set `--pt-primary`, `--pt-primary-text`, `--pt-bg`, `--pt-text`, `--pt-border`, `--pt-font`, `--pt-radius` on `:root` to match the brand exactly (dashboard colours win). The floating button, `data-pt-consent-open`, `--pt-*`, `consent.get` and `consent.onChange` need 0.2.0 or later.
 
 ## Astro
 
