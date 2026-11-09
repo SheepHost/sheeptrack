@@ -86,11 +86,12 @@ const NEW = '__new', MANAGE = '__manage';
     .foot { display: grid; gap: var(--sp-1); } .foot span { padding: 0 var(--sp-3); overflow: hidden; text-overflow: ellipsis; }
     .foot button { justify-content: flex-start; }
     .main { min-width: 0; }
-    main { view-transition-name: st-view; outline: none; }
+    main { outline: none; }
     .more { anchor-name: --st-filters; }
     /* Top layer, so the toolbar's sideways scroll cannot clip it. Under the button where anchor positioning exists, top right otherwise. */
     .pop { position: fixed; inset: auto var(--sp-3) auto auto; top: calc(var(--toolbar-h) + var(--sp-1)); width: min(18rem, calc(100vw - 2 * var(--sp-3))); margin: 0;
       padding: var(--sp-4); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--elev-2); }
+    .pop:not(:popover-open) { display: none; } /* .stack sets display and would keep a closed popover on screen */
     .pop { position-anchor: --st-filters; top: calc(anchor(bottom) + var(--sp-1)); left: anchor(left); position-try-fallbacks: flip-inline; }
     .ver { display: grid; gap: var(--sp-2); } .ver span { font-size: var(--fs-13); font-weight: 560; }
     .ver input { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }

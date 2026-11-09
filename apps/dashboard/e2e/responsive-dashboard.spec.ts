@@ -162,3 +162,25 @@ test('first run: welcome form turns typed addresses into origins and lands on th
   expect(created?.allowedOrigins).toEqual(['https://shop.example.com', 'http://localhost:5173']);
   await expect(page.locator('.chips code')).toHaveText(['https://shop.example.com', 'http://localhost:5173']);
 });
+
+test('filters popover: closes with Escape, an outside click or its button, even after a filter change', async ({ page }) => {
+  await openOverview(page, 1280);
+  const pop = page.locator('#st-filters');
+  const more = page.locator('button.more');
+  await more.click();
+  await pop.locator('select').selectOption('prod');
+  await expect(page).toHaveURL(/env=prod/);
+  await expect(pop).toBeVisible(); // a filter change keeps the panel open
+  await page.keyboard.press('Escape');
+  await expect(pop).toBeHidden();
+  await more.click();
+  await pop.locator('input').fill('1.2.0');
+  await pop.locator('input').press('Enter');
+  await expect(page).toHaveURL(/version=1\.2\.0/);
+  await page.mouse.click(600, 600);
+  await expect(pop).toBeHidden();
+  await more.click();
+  await expect(pop).toBeVisible();
+  await more.click();
+  await expect(pop).toBeHidden();
+});

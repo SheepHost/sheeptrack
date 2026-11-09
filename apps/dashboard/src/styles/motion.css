@@ -26,12 +26,9 @@
   --shift-sm: 0px; --shift-md: 0px; --shimmer: none; --sk-opacity: 0.5;
 }
 
-/* View Transitions: fade + 8px, 250ms. Sidebar and toolbar are excluded (named, so they stay put). */
-@keyframes st-vt-out { to { opacity: 0; transform: translateY(calc(var(--shift-sm) * -1)); } }
-@keyframes st-vt-in { from { opacity: 0; transform: translateY(var(--shift-sm)); } }
-::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
-::view-transition-old(st-view) { animation: st-vt-out var(--dur-standard) var(--ease) both; }
-::view-transition-new(st-view) { animation: st-vt-in var(--dur-standard) var(--ease) both; }
+/* Page change: the new page fades in + 8px, 250ms. Only a new route creates a page, so filters and period never animate.
+   No View Transitions: starting one closes every open popover (the filters panel). No fill mode, so no transform lingers on the page. */
+#main > :not(router-outlet) { animation: st-rise-in var(--dur-standard) var(--ease); }
 
 /* Shared entry keyframes used by components */
 @keyframes st-fade-in { from { opacity: 0; } }
