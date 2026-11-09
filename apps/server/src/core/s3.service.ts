@@ -22,6 +22,9 @@ export class S3Service {
     endpoint: config.s3.endpoint,
     region: config.s3.region,
     forcePathStyle: true, // RustFS / MinIO
+    // A proxy in front of the store (Caddy) may inflate objects stored with Content-Encoding: gzip; their stored CRC then never matches.
+    // Readers of such objects accept both forms (ReplayService.chunkGzip, HeatmapsService.hasFullSnapshot).
+    responseChecksumValidation: 'WHEN_REQUIRED',
     credentials: { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey },
   });
 
