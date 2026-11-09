@@ -48,13 +48,13 @@ openssl rand -hex 32   # ENCRYPTION_KEY (ne jamais la changer ensuite : elle chi
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | non | facturation en libre-service (les deux ou aucune), webhook `POST /api/v1/billing/webhook` |
 
 3. Vérifier que le réseau `dokploy-network` existe (créé par Dokploy).
-4. Associer le domaine `tracking.sheephost.fr` : les labels Traefik du compose gèrent TLS (Let's Encrypt).
+4. Onglet Domains du compose dans Dokploy : ajouter `tracking.sheephost.fr` (service `app`, port 3000, HTTPS désactivé car TLS est terminé en amont par Caddy). Aucun label Traefik dans le compose.
 
 ### Replay (SEC-07) : domaine du player
 
 Le player rejoue le DOM enregistré dans une iframe interne ; Chrome n'y donne accès que si le player n'est PAS en origine opaque. `allow-same-origin` + `allow-scripts` sur la même origine que le dashboard est interdit (le contenu enregistré lirait les cookies), donc :
 
-1. Créer un second domaine (ex. `player.tracking.sheephost.fr`) vers le même conteneur : ajouter `|| Host(`player.tracking.sheephost.fr`)` à la règle Traefik `sheeptrack.rule`.
+1. Créer un second domaine (ex. `player.tracking.sheephost.fr`) vers le même conteneur : même réglage dans l'onglet Domains de Dokploy, et le certificat côté Caddy.
 2. Poser `PLAYER_ORIGIN=https://player.tracking.sheephost.fr`. Le serveur refuse de démarrer si c'est la même origine que `PUBLIC_URL`.
 3. Ne jamais poser de cookie `Domain=` sur le domaine parent ; ne pas se connecter au dashboard via ce second domaine.
 

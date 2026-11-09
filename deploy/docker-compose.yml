@@ -55,14 +55,8 @@ services:
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
+    # Domaines : onglet Domains de Dokploy (service app, port 3000, HTTPS off : TLS terminé en amont par Caddy).
     networks: [internal, dokploy-network]
-    labels:
-      - traefik.enable=true
-      - traefik.docker.network=dokploy-network
-      - traefik.http.routers.sheeptrack.rule=Host(`tracking.sheephost.fr`)
-      # TLS terminé en amont par Caddy, qui transmet en HTTP à Traefik (entrypoint web).
-      - traefik.http.routers.sheeptrack.entrypoints=web
-      - traefik.http.services.sheeptrack.loadbalancer.server.port=3000
 
   db:
     image: postgres@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3 # postgres:17
