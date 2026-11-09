@@ -1,5 +1,5 @@
 import { DomSanitizer } from '@angular/platform-browser';
-import { Injectable, inject, resource } from '@angular/core';
+import { Injectable, computed, inject, resource } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { AuthApi } from '../../core/api';
 import { playerEmbed } from './player.logic';
@@ -10,10 +10,13 @@ export class PlayerFrame {
   private readonly api = inject(AuthApi);
   private readonly sanitizer = inject(DomSanitizer);
   private readonly cfg = resource({ loader: () => firstValueFrom(this.api.config()).catch(() => null) });
-  /** Undefined until the config is known: do not render the iframe before. */
-  embed() {
+  /**
+   * Undefined until the config is known: do not render the iframe before. A computed (not a method): callers keep a
+   * detached reference (`inject(PlayerFrame).embed`), and the same SafeResourceUrl must be returned or the iframe reloads.
+   */
+  readonly embed = computed(() => {
     if (this.cfg.isLoading()) return undefined;
     const e = playerEmbed(this.cfg.value()?.playerOrigin, location.origin);
     return { external: e.external, url: this.sanitizer.bypassSecurityTrustResourceUrl(e.src) }; // origin validated by playerEmbed (Angular forbids a bound iframe src otherwise)
-  }
+  });
 }
