@@ -54,12 +54,12 @@ Pour que cela marche, le SDK doit envoyer sa version : option \`release\` du SDK
 1. Générez les fichiers \`.map\` dans votre build.
 2. Dans [Paramètres > Clés](/settings/keys), créez une clé privée avec le droit « Téléverser des source maps ». Elle est liée à un projet. Copiez son secret : il n'est affiché qu'une fois.
 3. Initialisez le SDK avec la même version que celle que vous téléversez : \`init('pk_...', { host, release: '1.4.2' })\`.
-4. Depuis le dossier du build, lancez la CLI du dépôt (\`packages/cli\`, Node 20 ou plus) :
+4. Depuis la racine du projet, lancez la CLI (\`@sheeptrack/cli\` sur npm, Node 20 ou plus, rien à installer) :
 
 \`\`\`
 export SHEEPTRACK_URL=https://votre-serveur
 export SHEEPTRACK_API_KEY=sk_...
-node packages/cli/bin/sheeptrack.mjs sourcemaps upload --release 1.4.2 --dir dist
+npx @sheeptrack/cli sourcemaps upload --release 1.4.2 --dir dist
 \`\`\`
 
 \`--dir\` parcourt le dossier et ses sous-dossiers à la recherche des \`*.map\` (en ignorant \`node_modules\` et \`.git\`) ; les noms sont conservés relativement au dossier. \`--url\` et \`--key\` remplacent les variables d'environnement. La commande téléverse 4 fichiers en parallèle, affiche chaque fichier envoyé et retourne une erreur si l'un échoue.

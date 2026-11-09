@@ -54,12 +54,12 @@ For this to work, the SDK must send its version: the \`release\` option of the w
 1. Generate the \`.map\` files in your build.
 2. In [Settings > Keys](/settings/keys), create a private key with the "Upload source maps" scope. It is tied to one project. Copy its secret: it is shown only once.
 3. Initialise the SDK with the same version you upload: \`init('pk_...', { host, release: '1.4.2' })\`.
-4. From the build folder, run the repository's CLI (\`packages/cli\`, Node 20 or later):
+4. From the project root, run the CLI (\`@sheeptrack/cli\` on npm, Node 20 or later, nothing to install):
 
 \`\`\`
 export SHEEPTRACK_URL=https://your-server
 export SHEEPTRACK_API_KEY=sk_...
-node packages/cli/bin/sheeptrack.mjs sourcemaps upload --release 1.4.2 --dir dist
+npx @sheeptrack/cli sourcemaps upload --release 1.4.2 --dir dist
 \`\`\`
 
 \`--dir\` walks the folder and its subfolders looking for \`*.map\` (skipping \`node_modules\` and \`.git\`); names are kept relative to the folder. \`--url\` and \`--key\` override the environment variables. The command uploads 4 files in parallel, prints each uploaded file and returns an error if one fails.
