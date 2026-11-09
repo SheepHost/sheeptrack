@@ -22,13 +22,13 @@ export class DomEngine implements Engine {
   private size = { w: 0, h: 0 };
   private ro?: ResizeObserver;
 
-  constructor(private stage: HTMLElement) {}
+  constructor(private stage: HTMLElement, private base?: string) {}
 
   addChunk(seq: number, data: unknown): Marker[] {
     const c = data as DomChunk;
     const evs = (Array.isArray(c.events) ? c.events : []).filter((e): e is Ev => typeof (e as Ev)?.timestamp === 'number' && typeof (e as Ev).type === 'number');
     if (seq === 0) this.origin = c.first_ts;
-    sanitizeEvents(evs);
+    sanitizeEvents(evs, this.base);
     if (this.replayer) for (const e of evs) this.replayer.addEvent(e as never);
     else {
       this.events.push(...evs);

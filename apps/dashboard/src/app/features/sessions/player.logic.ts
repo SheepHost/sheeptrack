@@ -7,13 +7,18 @@ export interface TimelineItem { id: string; t: number; kind: ItemKind; label: st
 /** Replay origin: epoch ms of the first chunk (all player times are relative to it). Falls back to the session start. */
 export const replayOrigin = (chunks: ChunkInfo[], sessionStart: string): number => Date.parse(chunks[0]?.firstTs ?? sessionStart);
 
-export function loadMeta(chunks: ChunkInfo[], fallbackDuration: number): LoadMeta {
+/** Absolute URL of the recorded page (first page view): base for the relative URLs older SDKs recorded. */
+export const pageBase = (events: TimelineEvent[]): string | undefined =>
+  events.map((e) => e.props?.['url']).find((u): u is string => typeof u === 'string' && /^https?:\/\//i.test(u));
+
+export function loadMeta(chunks: ChunkInfo[], fallbackDuration: number, base?: string): LoadMeta {
   const last = chunks[chunks.length - 1];
   return {
     totalChunks: chunks.length,
     durationMs: last ? Math.max(0, Date.parse(last.lastTs) - Date.parse(chunks[0].firstTs)) : fallbackDuration,
     // seq = position: the player wants 0..N-1, stored seqs can have gaps (a lost upload).
     chunks: chunks.map((c, i) => ({ seq: i, first_ts: Date.parse(c.firstTs), last_ts: Date.parse(c.lastTs) })),
+    base,
   };
 }
 

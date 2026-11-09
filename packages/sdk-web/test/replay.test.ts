@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { baseCfg } from './helpers.js';
-import { start } from '../src/replay.js';
+import { cleanSrcset, start } from '../src/replay.js';
 
 beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
@@ -93,4 +93,10 @@ it('a refused beacon keeps the chunk; the chunk being POSTed is neither beaconed
   release();
   await vi.advanceTimersByTimeAsync(10);
   expect(posted).toEqual([0]); // nothing left to POST: 1 and 2 went by beacon, 0 by POST
+});
+
+it('srcset: each candidate made absolute and cleaned, descriptors kept', () => {
+  const o = location.origin;
+  expect(cleanSrcset('/a-640.webp 640w, https://cdn.example.com/b.webp?token=x&w=2 960w', ['token']))
+    .toBe(`${o}/a-640.webp 640w, https://cdn.example.com/b.webp?w=2 960w`);
 });

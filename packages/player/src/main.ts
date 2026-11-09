@@ -205,7 +205,7 @@ window.addEventListener('message', (e) => {
       for (const id of ['list-net', 'list-con']) $(id).replaceChildren();
       markers = []; seen.clear(); pending.clear(); requested.clear(); next = 0; pendingSeek = undefined; wantPlay = false;
       mode = m.mode; meta = m.meta;
-      engine = mode === 'dom' ? new DomEngine(stage) : new FramesEngine(stage);
+      engine = mode === 'dom' ? new DomEngine(stage, meta.base) : new FramesEngine(stage);
       engine.setSpeed(speed); engine.setSkipInactive(skip);
       labels();
       send({ type: 'progress', loaded: 0, total: meta.totalChunks });

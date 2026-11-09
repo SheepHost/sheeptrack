@@ -14,6 +14,7 @@ function scrub(n: any, drop: string[]) {
       const v = a[k];
       if (typeof v !== 'string') continue;
       if (SENSITIVE_ATTR.test(k) || ((n.tagName === 'input' || n.tagName === 'textarea') && k === 'value')) a[k] = '*'.repeat(Math.min(v.length, 8));
+      else if (k === 'srcset') a[k] = cleanSrcset(v, drop);
       else if (URL_ATTR.has(k) && !v.startsWith('data:')) a[k] = clean(v, drop);
     }
   }
@@ -25,9 +26,12 @@ function clean(u: string, drop: string[]) {
     x.username = x.password = '';
     for (const k of [...x.searchParams.keys()]) if (drop.includes(k.toLowerCase())) x.searchParams.delete(k);
     x.hash = '';
-    return x.origin === location.origin ? x.pathname + x.search : x.href;
+    return x.href; // absolute: the player replays on another origin, where a relative URL would not resolve
   } catch { return u; }
 }
+/** srcset is a list of "url descriptor" candidates: each URL is cleaned on its own. */
+export const cleanSrcset = (v: string, drop: string[]) =>
+  v.split(/,\s+/).map((c) => { const [u, ...d] = c.trim().split(/\s+/); return u && !u.startsWith('data:') ? [clean(u, drop), ...d].join(' ') : c.trim(); }).join(', ');
 function scrubEvent(e: any, drop: string[]) {
   const d = e.data;
   if (e.type === 4 && typeof d?.href === 'string') d.href = clean(d.href, drop);
