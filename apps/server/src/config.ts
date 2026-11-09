@@ -65,7 +65,8 @@ export const config = {
 /** Optional absolute URL of a second host serving /player (SEC-07): the dashboard then embeds the player with allow-same-origin, which is only safe on another origin. */
 function playerOrigin(): string | undefined {
   if (!e.PLAYER_ORIGIN) return undefined;
-  const o = new URL(e.PLAYER_ORIGIN).origin;
+  // A bare host ("player.example.com") gets the scheme of PUBLIC_URL instead of crash-looping the app.
+  const o = new URL(e.PLAYER_ORIGIN.includes('://') ? e.PLAYER_ORIGIN : `${new URL(config.publicUrl).protocol}//${e.PLAYER_ORIGIN}`).origin;
   if (o === new URL(config.publicUrl).origin) throw new Error('PLAYER_ORIGIN must differ from PUBLIC_URL (same origin + allow-same-origin would expose the dashboard cookies)');
   return o;
 }
