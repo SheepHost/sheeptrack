@@ -26,6 +26,7 @@ const chunk = { first_ts: ts, last_ts: ts + 2000, events: [
 
 const serve = (cors) => new Promise((ok) => { const s = createServer((q, r) => {
   const p = q.url.split('?')[0];
+  // nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format -- e2e test server bound to 127.0.0.1; interpolated values come from the test itself
   if (p === '/host') { r.setHeader('Set-Cookie', 'st_session=SECRET; Path=/'); r.setHeader('content-type', 'text/html'); return r.end(`<iframe id=f style="width:900px;height:500px" src="${new URL('/index.html', cors ?? `http://${q.headers.host}`)}" sandbox="${new URL(q.url, 'http://x').searchParams.get('sb')}"></iframe>
 <script>window.pwn=[];addEventListener('message',e=>{if(typeof e.data==='string')pwn.push(e.data)})</script>`); }
   try { r.setHeader('Content-Security-Policy', CSP); r.setHeader('content-type', types[extname(p)] ?? 'text/plain'); r.end(readFileSync(join(dist, p === '/' ? 'index.html' : p))); } catch { r.statusCode = 404; r.end(); }
@@ -37,8 +38,10 @@ async function run(name, hostUrl, expectRender) {
   await page.goto(hostUrl);
   const frame = await (await page.waitForSelector('#f')).contentFrame();
   await frame.waitForSelector('#stage');
+  // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- e2e only, opaque-origin iframe, no secret
   await page.evaluate(() => { const f = document.getElementById('f'); const send = (m) => f.contentWindow.postMessage(m, '*'); addEventListener('message', (e) => { if (e.data?.type === 'ready') { send({ type: 'load', mode: 'dom', meta: { totalChunks: 1 } }); } else if (e.data?.type === 'needChunk') send({ type: 'chunk', seq: 0, data: window.__chunk }); }); });
   await page.evaluate((c) => { window.__chunk = c; }, chunk);
+  // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- e2e only, opaque-origin iframe, no secret
   await page.evaluate(() => document.getElementById('f').contentWindow.postMessage({ type: 'load', mode: 'dom', meta: { totalChunks: 1 } }, '*'));
   await page.waitForTimeout(2500);
   const rendered = await frame.evaluate(() => document.querySelector('iframe')?.contentDocument?.body?.textContent ?? null).catch(() => null);

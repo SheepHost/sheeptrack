@@ -142,6 +142,7 @@ export class SessionReplay {
   private reset(): void { this.ready = false; this.sent = new Set(); this.pumping = false; this.chunkError.set(false); this.time.set(0); }
 
   private post(m: ParentMessage): void {
+    // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
     if (this.ready) this.frame()?.nativeElement.contentWindow?.postMessage(m, '*'); // opaque origin: '*' is the only target, payloads hold no secret
   }
 
