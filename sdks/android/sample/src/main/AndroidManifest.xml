@@ -1,7 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:name=".App" android:label="SheepTrack sample" android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.Light.DarkActionBar">
-        <activity android:name=".MainActivity" android:exported="true">
+        <!-- Launcher activity: must be exported to be started by the system. Sample app only. -->
+        <activity android:name=".MainActivity" android:exported="true"> <!-- nosemgrep: java.android.security.exported_activity.exported_activity -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
