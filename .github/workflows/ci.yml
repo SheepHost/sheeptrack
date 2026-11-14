@@ -17,7 +17,7 @@ concurrency:
 jobs:
   node:
     name: lint, build, tests, e2e, taille SDK
-    runs-on: ubuntu-latest
+    runs-on: pitlane
     permissions:
       contents: read
     services:
@@ -45,7 +45,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: lint et typecheck (scripts présents uniquement)
         run: pnpm -r --if-present run lint && pnpm -r --if-present run typecheck
@@ -86,7 +85,7 @@ jobs:
 
   semgrep:
     name: Semgrep (p/default, p/typescript)
-    runs-on: ubuntu-latest
+    runs-on: pitlane
     permissions:
       contents: read
     container: semgrep/semgrep@sha256:81474464c1f07483ba0682a44787fd93c91397419762a04abe2bafaae396304b
@@ -98,7 +97,7 @@ jobs:
 
   android:
     name: tests Android (JUnit)
-    runs-on: ubuntu-latest
+    runs-on: pitlane
     permissions:
       contents: read
     defaults:
@@ -115,6 +114,8 @@ jobs:
       - run: chmod +x gradlew
       - run: ./gradlew :sheeptrack:test --no-daemon
 
+  # Reste sur les runners GitHub : le build multi-arch (QEMU/binfmt) n'est pas
+  # disponible dans le LXC non privilégié de Pitlane.
   docker-build:
     name: build image multi-architecture (sans publication)
     needs: [node, semgrep]
@@ -135,6 +136,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: false
 
+  # Reste sur les runners GitHub : le build multi-arch (QEMU/binfmt) n'est pas
+  # disponible dans le LXC non privilégié de Pitlane.
   publish:
     name: publication GHCR (tag v*)
     needs: [node, semgrep]
@@ -175,7 +178,7 @@ jobs:
   deploy:
     name: déploiement Dokploy
     needs: publish
-    runs-on: ubuntu-latest
+    runs-on: pitlane
     permissions:
       contents: read
     steps:
