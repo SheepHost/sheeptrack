@@ -21,6 +21,7 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
       // Absolute URLs: full cleanUrl (userinfo, hash, decoded param names), keeping the :line:col suffix.
       const abs = (t: string) => t.replace(/https?:\/\/[^\s)'"]+/gi, (m) => { const [, u, pos = ''] = m.match(/^(.*?)(:\d+:\d+)?$/)!; return cleanUrl(u, o.drop()) + pos; });
       // Relative URLs and leftovers: redact any sensitive name=value pair.
+      // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- names are regex-escaped above (config-supplied parameter names)
       const redact = (t: string) => (names ? t.replace(new RegExp(`([?&;#]|%3[bf]|%26|%23)(${names})(=|%3d)(?:%(?!26|23|3b)[0-9a-f]{2}|(?!:\\d+:\\d+(?:$|[\\s)]))[^&\\s)'"#%])*`, 'gi'), '$1$2$3[redacted]') : t);
       // Redact before and after cleanUrl (re-serialization re-encodes); also matches %-encoded separators.
       const urls = (t: string) => redact(abs(redact(t)));

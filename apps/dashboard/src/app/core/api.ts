@@ -14,7 +14,7 @@ export const apiUrl = (path: string) => {
 };
 
 const readCookie = (name: string): string | null => {
-  const m = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+  const m = document.cookie.match(new RegExp(`(?:^|; )${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}=([^;]*)`));
   return m ? decodeURIComponent(m[1]) : null;
 };
 

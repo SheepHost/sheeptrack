@@ -32,6 +32,7 @@ function dashboardDir(): string | undefined {
 function ingestCors(req: Request, res: Response, next: NextFunction) {
   const origin = req.headers.origin;
   if (origin) {
+    // nosemgrep: javascript.express.security.cors-misconfiguration.cors-misconfiguration -- public ingest endpoint by design: no cookies/credentials (no Allow-Credentials), the origin is validated per project key in the ingest service
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
