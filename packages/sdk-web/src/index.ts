@@ -289,6 +289,7 @@ function trigger(name: string) {
   const t = cfg?.replay.triggers;
   if (!t || rp) return;
   const path = location.pathname + location.search;
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- all metacharacters escaped, only '*' becomes '.*'; pattern comes from the project config
   const glob = (p: string) => new RegExp('^' + p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$').test(path);
   if ((name === '$error' && t.on_error) || t.events?.includes(name) || (name === '$pageview' && t.url_patterns?.some(glob))) maybeReplay(true);
 }
