@@ -40,6 +40,7 @@ export function parseValue(op: string, text: string): { value?: unknown; error?:
   if (NUMERIC_OPS.has(op)) return Number.isFinite(Number(t)) ? { value: Number(t) } : { error: 'number' };
   if (op === 'regex') {
     if (t.length > 200) return { error: 'regexLong' };
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- syntax check only (never executed), length capped at 200 above
     try { new RegExp(t); } catch { return { error: 'regexSyntax' }; }
   }
   return { value: t };

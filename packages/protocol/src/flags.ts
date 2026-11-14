@@ -87,7 +87,8 @@ export function matchCondition(c: Condition, props: Record<string, unknown>): bo
     case 'contains': return s.toLowerCase().includes(String(c.value).toLowerCase());
     case 'ncontains': return !s.toLowerCase().includes(String(c.value).toLowerCase());
     // Fail closed on long inputs (anti-ReDoS, no truncation differential). Patterns MUST be validated (safe-regex) when a flag is saved.
-    case 'regex': if (s.length > 1024) return false; try { return new RegExp(String(c.value)).test(s); } catch { return false; }
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- pattern is admin-defined and vetted at save time by the server (regexProblem); input capped at 1024, pattern capped at 200 here
+    case 'regex': if (s.length > 1024 || String(c.value).length > 200) return false; try { return new RegExp(String(c.value)).test(s); } catch { return false; }
     case 'gt': return Number(v) > Number(c.value);
     case 'gte': return Number(v) >= Number(c.value);
     case 'lt': return Number(v) < Number(c.value);

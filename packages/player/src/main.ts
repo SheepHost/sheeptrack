@@ -13,6 +13,7 @@ const T = fr
 const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const stage = $('stage'), track = $('track'), thumb = $('thumb'), fill = $('fill'), buffered = $('buffered');
 const root = document.documentElement;
+// nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
 const send = (m: PlayerMessage) => parent.postMessage(m, '*'); // parent origin is unknown from an opaque origin; payloads carry no secret
 
 let engine: Engine | undefined;
@@ -193,6 +194,7 @@ function frame(now: number) {
 }
 
 // ---- inbound messages ----
+// nosemgrep: javascript.browser.security.insufficient-postmessage-origin-validation.insufficient-postmessage-origin-validation -- sandboxed iframe has an opaque origin (e.origin is "null"), so the sender is authenticated by window identity instead
 window.addEventListener('message', (e) => {
   if (e.source !== parent) return; // only the embedding dashboard may drive the player
   const m = parseParentMessage(e.data);

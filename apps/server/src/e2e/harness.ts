@@ -7,8 +7,10 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 process.env.TENANCY_MODE = 'multi';
 process.env.SIGNUP_ENABLED = 'true';
 process.env.LOG_LEVEL ??= 'warn';
-process.env.SIGNUP_RATE_PER_HOUR ??= '100000';
-process.env.REQUIRE_EMAIL_VERIFICATION ??= 'false'; // tests that exercise verification set it to 'true' before start()
+// Assigned, not defaulted: CI copies .env.example (SIGNUP_RATE_PER_HOUR=5), which would otherwise win. The sign-up limit test sets its own value.
+process.env.SIGNUP_RATE_PER_HOUR = '100000';
+// Assigned for the same reason as above (.env.example says true). Tests that exercise verification set it to 'true' before start().
+process.env.REQUIRE_EMAIL_VERIFICATION = 'false';
 
 export interface Harness { app: NestExpressApplication; base: string; owner: pg.Client; close(): Promise<void> }
 

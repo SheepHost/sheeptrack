@@ -38,6 +38,8 @@ export class HeatSnapshot {
     inject(DestroyRef).onDestroy(() => removeEventListener('message', onMsg));
   }
 
+  // Opaque-origin sandboxed iframe: '*' is the only possible target and the payload holds no secret.
+  // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
   private post(m: object) { this.frame()?.nativeElement.contentWindow?.postMessage(m, '*'); }
 
   private async feed(): Promise<void> {

@@ -14,6 +14,7 @@ export const MAX_REGEX_LENGTH = 200;
  */
 export function regexProblem(pattern: string): string | undefined {
   if (pattern.length > MAX_REGEX_LENGTH) return `longer than ${MAX_REGEX_LENGTH} characters`;
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- syntax check only (never executed), length capped just above; nested-quantifier scan follows
   try { new RegExp(pattern); } catch { return 'invalid syntax'; }
   if (/\\(?:[1-9]|k<)/.test(pattern.replace(/\\\\/g, ''))) return 'backreferences are not allowed';
   // Stack of groups: does the group contain a repeat? Each repeat marks all enclosing groups.

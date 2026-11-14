@@ -14,8 +14,9 @@ export const apiUrl = (path: string) => {
 };
 
 const readCookie = (name: string): string | null => {
-  const m = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
-  return m ? decodeURIComponent(m[1]) : null;
+  const prefix = `${name}=`;
+  const hit = document.cookie.split('; ').find((c) => c.startsWith(prefix));
+  return hit ? decodeURIComponent(hit.slice(prefix.length)) : null;
 };
 
 /** Network health, fed by the interceptor and shown by <st-offline-banner>. */

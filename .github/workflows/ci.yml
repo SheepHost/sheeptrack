@@ -71,13 +71,14 @@ jobs:
           done
           node -e '
             const fs = require("node:fs");
-            const allowed = new Set(["MIT","Apache-2.0","BSD-2-Clause","BSD-3-Clause","ISC","0BSD","BlueOak-1.0.0","CC0-1.0","Unlicense","Python-2.0"]);
+            const allowed = new Set(["MIT","Apache-2.0","BSD-2-Clause","BSD-3-Clause","ISC","0BSD","BlueOak-1.0.0","CC0-1.0","Unlicense","Python-2.0","PSF-2.0","MIT-0","OFL-1.1","MIT and ISC"]);
             let bad = [];
             for (const f of fs.readdirSync(".").filter((x) => /^licenses-.*\.json$/.test(x))) {
               const data = JSON.parse(fs.readFileSync(f, "utf8"));
               for (const [lic, pkgs] of Object.entries(data)) {
                 if (allowed.has(lic)) continue;
-                for (const p of pkgs) bad.push(`${f}: ${p.name}@${p.versions} (${lic})`);
+                // elkjs is EPL-2.0 (weak copyleft): accepted as an unmodified library dependency.
+                for (const p of pkgs) if (!(p.name === "elkjs" && lic === "EPL-2.0")) bad.push(`${f}: ${p.name}@${p.versions} (${lic})`);
               }
             }
             if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
@@ -117,26 +118,27 @@ jobs:
       - run: chmod +x gradlew
       - run: ./gradlew :sheeptrack:test --no-daemon
 
-  # Reste sur les runners GitHub : le build multi-arch (QEMU/binfmt) n'est pas
-  # disponible dans le LXC non privilégié de Pitlane.
+  # Sur Pitlane : QEMU/binfmt n'y est pas disponible (LXC non privilégié ;
+  # testé, arm64 échoue en « exec format error »). On valide donc le build natif
+  # linux/amd64. Le multi-arch (arm64 inclus) reste vérifié à la publication,
+  # sur les runners GitHub.
   docker-build:
-    name: build image multi-architecture (sans publication)
+    name: build image linux/amd64 (sans publication)
     needs: [node, semgrep]
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: pitlane
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: deploy/Dockerfile
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
           push: false
 
   # Reste sur les runners GitHub : le build multi-arch (QEMU/binfmt) n'est pas
