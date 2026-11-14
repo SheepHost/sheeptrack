@@ -77,7 +77,8 @@ jobs:
               const data = JSON.parse(fs.readFileSync(f, "utf8"));
               for (const [lic, pkgs] of Object.entries(data)) {
                 if (allowed.has(lic)) continue;
-                for (const p of pkgs) bad.push(`${f}: ${p.name}@${p.versions} (${lic})`);
+                // elkjs is EPL-2.0 (weak copyleft): accepted as an unmodified library dependency.
+                for (const p of pkgs) if (!(p.name === "elkjs" && lic === "EPL-2.0")) bad.push(`${f}: ${p.name}@${p.versions} (${lic})`);
               }
             }
             if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
