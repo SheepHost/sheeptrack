@@ -111,6 +111,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # Le SDK Android n'est pas préinstallé sur les runners Pitlane (il l'est sur
+      # ubuntu-latest) : installé ici, puis réutilisé depuis le cache local.
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - run: chmod +x gradlew
       - run: ./gradlew :sheeptrack:test --no-daemon
 
