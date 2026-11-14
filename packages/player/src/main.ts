@@ -194,8 +194,8 @@ function frame(now: number) {
 }
 
 // ---- inbound messages ----
+// nosemgrep: javascript.browser.security.insufficient-postmessage-origin-validation.insufficient-postmessage-origin-validation -- sandboxed iframe has an opaque origin (e.origin is "null"), so the sender is authenticated by window identity instead
 window.addEventListener('message', (e) => {
-  // nosemgrep: javascript.browser.security.insufficient-postmessage-origin-validation.insufficient-postmessage-origin-validation -- sandboxed iframe has an opaque origin (e.origin is "null"), so the sender is authenticated by window identity instead
   if (e.source !== parent) return; // only the embedding dashboard may drive the player
   const m = parseParentMessage(e.data);
   if (!m) return;
