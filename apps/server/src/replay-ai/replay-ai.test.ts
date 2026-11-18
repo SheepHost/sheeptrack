@@ -7,8 +7,9 @@ import { AgentSdkRunner, AiRunError, collect, type AiRunner, type QueryFn } from
 import { ReplayAiService, type RunnerFactory } from './replay-ai.service.js';
 import { checkAnthropicKey } from './org-ai.controller.js';
 import { encrypt } from '../core/crypto.js';
+import { positiveInt } from '../config.js';
 import { normalize, SUMMARY_JSON_SCHEMA, type SummaryOutput } from './summary.js';
-import { buildTimeline, cleanSelector, cleanUrl, scrub } from './timeline.js';
+import { buildTimeline, cleanSelector, cleanUrl, errorType, messageGist, scrub } from './timeline.js';
 
 const OUT: SummaryOutput = {
   summary: 'The user opened checkout and hit a payment error.', intent: 'Buy a product', outcome: 'failure',
@@ -28,14 +29,37 @@ test('scrub: e-mails, ids, tokens, numbers and IPs never leave', () => {
   assert.match(s, /\[email\]/);
 });
 
-test('cleanUrl: no query string, fragment, credentials or id segments', () => {
-  assert.equal(cleanUrl('https://user:pw@shop.test/orders/12345/items?email=a@b.c#x'), 'shop.test/orders/:id/items');
-  assert.equal(cleanUrl('/u/jane@example.com/settings'), '/u/:id/settings');
-  assert.equal(cleanUrl('/p/3f2b8c1e-1d2a-4c3b-9a8b-0123456789ab'), '/p/:id');
+test('cleanUrl: route template only, no query string, fragment, credentials or visitor segment', () => {
+  assert.equal(cleanUrl('https://user:pw@shop.test/orders/12345/items?email=a@b.c#x'), 'shop.test/orders/:param/items');
+  assert.equal(cleanUrl('/u/jane@example.com/settings'), '/u/:param/settings');
+  assert.equal(cleanUrl('/p/3f2b8c1e-1d2a-4c3b-9a8b-0123456789ab'), '/p/:param');
+  assert.equal(cleanUrl('/patients/alice'), '/patients/:param', 'a short name with no digit is still a parameter');
+  assert.equal(cleanUrl('/patients/alice/edit/'), '/patients/:param/edit/');
+  assert.equal(cleanUrl('/Alice/settings'), '/:param/settings', 'first segment kept only when it reads as a lowercase word');
+  assert.equal(cleanUrl('/42'), '/:param');
+  assert.equal(cleanUrl('https://shop.test/'), 'shop.test/');
+  assert.equal(cleanUrl('/api/v2/orders'), '/api/v2/orders');
 });
 
-test('cleanSelector: ids and attribute values that look like identifiers go away', () => {
-  assert.equal(cleanSelector('div#user-12345 > input[name="email"]'), 'div#[id] > input[name]');
+test('cleanSelector: tags and semantic attributes only, never ids, classes or other attributes', () => {
+  assert.equal(cleanSelector('div#user-12345 > input[name="email"]'), 'div > input');
+  assert.equal(cleanSelector('button#alice'), 'button');
+  assert.equal(cleanSelector('li.jane-doe > a.profile-link'), 'li > a');
+  assert.equal(cleanSelector('div[role=dialog] button[type="submit"][data-pt-event="pay"]'), 'div[role=dialog] button[type=submit][data-pt-event=pay]');
+  assert.equal(cleanSelector('a[data-pt-event="Jane Doe"][title="alice"]'), 'a[data-pt-event]', 'a value that is not a plain word is dropped');
+  assert.equal(cleanSelector('.alice'), '*');
+});
+
+test('errorType and messageGist: error type and first plain words, nothing the visitor typed', () => {
+  assert.equal(errorType('TypeError'), 'TypeError');
+  assert.equal(errorType('alice'), 'Error');
+  assert.equal(errorType(undefined), 'Error');
+  assert.equal(messageGist("Cannot read properties of undefined (reading 'alice')"), 'Cannot read properties of undefined');
+  assert.equal(messageGist('Welcome back Alice Martin'), 'Welcome back');
+  assert.equal(messageGist('User "bob" not found'), 'User not found');
+  assert.equal(messageGist('Invalid token: abc'), 'Invalid token');
+  assert.equal(messageGist('jane@example.com failed'), '');
+  assert.equal(messageGist('a b c d e f g h'), 'a b c d e f');
 });
 
 test('timeline: compact lines, masked fields, failures only, idle gaps, no distinct id or typed value', () => {
@@ -52,23 +76,31 @@ test('timeline: compact lines, masked fields, failures only, idle gaps, no disti
       { ts: at(6), name: '$network', props: { method: 'post', url: 'https://shop.test/api/pay?user=42', status: 500 } },
       { ts: at(6.2), name: '$error', props: { type: 'TypeError', message: 'Cannot read card of user jane@example.com' } },
       { ts: at(6.4), name: '$console', props: { level: 'log', message: 'debug noise' } },
+      { ts: at(6.6), name: '$console', props: { level: 'warn', message: 'Hello Alice, your cart expired' } },
+      { ts: at(6.8), name: '$autocapture', props: { selector: 'a#alice-profile', tag: 'a' } },
+      { ts: at(6.9), name: '$pageview', props: { url: 'https://shop.test/patients/alice' } },
       { ts: at(7), name: '$rageclick', props: { selector: 'button.pay', count: 4 } },
       { ts: at(60), name: 'purchase_attempt', props: { email: 'jane@example.com', amount: 99 } },
     ],
   });
   assert.match(tl.text, /^duration 02:00\.0 \(120000 ms\)\nplatform web\n00:00\.0 page shop\.test\/checkout\n/);
-  assert.match(tl.text, /00:02\.0 input field input#email \(value masked\)/);
-  assert.match(tl.text, /00:05\.0 click button\.pay \(x2\)/);
+  assert.match(tl.text, /00:02\.0 input field input \(value masked\)/);
+  assert.match(tl.text, /00:05\.0 click button \(x2\)/);
   assert.match(tl.text, /00:06\.0 REQUEST FAILED POST shop\.test\/api\/pay -> 500/);
-  assert.match(tl.text, /RAGE CLICK button\.pay x4/);
+  assert.match(tl.text, /ERROR TypeError: Cannot read card of user\n/);
+  assert.match(tl.text, /RAGE CLICK button x4/);
   assert.match(tl.text, /idle 53s/);
   assert.match(tl.text, /event "purchase_attempt"/);
   assert.match(tl.text, /idle 60s until the end/);
-  for (const leak of ['jane', 'SECRET', 'coupon', 'user=42', 'debug noise', '/api/cart', '99']) assert.ok(!tl.text.includes(leak), `${leak} leaked`);
+  assert.match(tl.text, /console\.warn Hello\n/);
+  assert.match(tl.text, /page shop\.test\/patients\/:param/);
+  for (const leak of ['jane', 'SECRET', 'coupon', 'user=42', 'debug noise', '/api/cart', '99', 'alice', 'Alice', 'pay']) {
+    assert.ok(!tl.text.replace('/api/pay', '').includes(leak), `${leak} leaked`);
+  }
 });
 
 test('timeline: long sessions are trimmed in the middle', () => {
-  const events = Array.from({ length: 900 }, (_, i) => ({ ts: new Date(i * 1000), name: '$autocapture', props: { selector: `a.l${i}`, tag: 'a' } }));
+  const events = Array.from({ length: 900 }, (_, i) => ({ ts: new Date(i * 1000), name: `step_${i}`, props: {} }));
   const tl = buildTimeline({ origin: 0, durationMs: 900_000, events });
   assert.equal(tl.lines, 401);
   assert.match(tl.text, /\.\.\. 500 lines omitted \.\.\./);
@@ -82,6 +114,17 @@ test('normalize: segments clamped to the session, ordered, without overlap; text
   ], summary: 'x'.repeat(5000) }, 30_000);
   assert.deepEqual(n.segments, [{ startMs: 0, endMs: 16_000, tone: 'good', label: 'a' }, { startMs: 16_000, endMs: 30_000, tone: 'bad', label: 'b' }]);
   assert.equal(n.summary.length, 1200);
+  const nested = normalize({ ...OUT, segments: [
+    { startMs: 0, endMs: 100, tone: 'good', label: 'a' }, { startMs: 10, endMs: 20, tone: 'bad', label: 'inside' }, { startMs: 30, endMs: 140, tone: 'neutral', label: 'c' },
+  ] }, 1000);
+  assert.deepEqual(nested.segments.map((x) => [x.startMs, x.endMs]), [[0, 100], [100, 140]], 'compared with the last segment kept');
+});
+
+test('normalize: identifier shapes written back by the model are redacted before storage', () => {
+  const n = normalize({ ...OUT, summary: 'jane.doe@example.com paid with 4111 1111 1111 1111', reproSteps: ['Open /u/3f2b8c1e-1d2a-4c3b-9a8b-0123456789ab'],
+    frictions: [{ t: 1, text: 'from 10.0.0.12' }], segments: [{ startMs: 0, endMs: 10, tone: 'good', label: 'jane@example.com' }] }, 1000);
+  const all = JSON.stringify(n);
+  for (const leak of ['jane', '4111', '3f2b8c1e', '10.0.0.12']) assert.ok(!all.includes(leak), `${leak} leaked: ${all}`);
 });
 
 test('the JSON schema handed to the SDK is draft-07 with every field required', () => {
@@ -136,6 +179,29 @@ test('collect: falls back to the StructuredOutput call when the turn limit ends 
   assert.deepEqual(r.output, OUT);
 });
 
+test('collect: a candidate followed by a stream failure, or by a non-terminal end, is rejected', async () => {
+  const candidate = { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'StructuredOutput', input: OUT }] } };
+  async function* thenThrow(): AsyncGenerator<SDKMessage> { yield candidate as unknown as SDKMessage; throw new Error('connection reset'); }
+  await assert.rejects(collect(thenThrow()), AiRunError);
+  await assert.rejects(collect(stream(candidate)), AiRunError, 'no terminal result');
+  await assert.rejects(collect(stream(candidate, { type: 'result', subtype: 'error_during_execution' })), AiRunError);
+  await assert.rejects(collect(stream({ ...success(OUT), is_error: true })), AiRunError);
+  async function* maxTurnsThenThrow(): AsyncGenerator<SDKMessage> {
+    yield candidate as unknown as SDKMessage;
+    yield { type: 'result', subtype: 'error_max_turns', usage: {} } as unknown as SDKMessage;
+    throw new Error('exited 1');
+  }
+  assert.deepEqual((await collect(maxTurnsThenThrow())).output, OUT, 'the turn-limit fallback survives the throw after it');
+});
+
+test('runner: an already aborted signal never starts the query', async () => {
+  let started = false;
+  const ac = new AbortController(); ac.abort();
+  const r = new AgentSdkRunner({ model: 'm', effort: 'low', maxTurns: 1, timeoutMs: 5000, apiKey: 'k' }, () => { started = true; return stream(success(OUT)); });
+  await assert.rejects(r.run('x', ac.signal), AiRunError);
+  assert.equal(started, false);
+});
+
 test('collect: invalid output, error results and thrown runs are AiRunError', async () => {
   await assert.rejects(collect(stream(success({ summary: 'only this' }))), AiRunError);
   await assert.rejects(collect(stream({ type: 'result', subtype: 'error_max_structured_output_retries' })), AiRunError);
@@ -182,6 +248,21 @@ test('service: not configured without a runner, none before generation, ready af
   assert.equal(got.status === 'ready' && got.summary.outcome, 'failure');
 });
 
+test('service: an unknown session is a 404 even without a credential', async () => {
+  await assert.rejects(fakeService(null).svc.get('o', 'p', 'unknown'), /Session not found/);
+  await assert.rejects(fakeService(null).svc.generate('o', 'p', 'unknown'), /Session not found/);
+});
+
+test('service: a run in another language is not shared, it waits and then runs', async () => {
+  const prompts: string[] = [];
+  const runner: AiRunner = { run: async (p) => { prompts.push(p); await new Promise((r) => setTimeout(r, 10)); return { output: OUT, inputTokens: 1, outputTokens: 1, costUsd: 0 }; } };
+  const { svc } = fakeService(runner);
+  await Promise.all([svc.generate('o', 'p', 's1', 'en'), svc.generate('o', 'p', 's1', 'fr'), svc.generate('o', 'p', 's1', 'en')]);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[0], /English/);
+  assert.match(prompts[1], /French/);
+});
+
 test('service: a failing run is a 503, not a stored summary', async () => {
   const { svc, store } = fakeService({ run: async () => { throw new AiRunError('no output'); } });
   await assert.rejects(svc.generate('o', 'p', 's1'), (e: any) => e.getStatus() === 503);
@@ -206,4 +287,12 @@ test('checkAnthropicKey: 401 refused, 200 ok, network error or 5xx unreachable (
   assert.equal(await checkAnthropicKey('k', answer(401)), 'invalid');
   assert.equal(await checkAnthropicKey('k', answer(529)), 'unreachable');
   assert.equal(await checkAnthropicKey('k', (async () => { throw new Error('offline'); }) as unknown as typeof fetch), 'unreachable');
+});
+
+test('config: AI rate and timeout are integers, blank gives the default, anything else stops startup', () => {
+  assert.equal(positiveInt('X', undefined, 90_000, 1000), 90_000);
+  assert.equal(positiveInt('X', '  ', 90_000, 1000), 90_000);
+  assert.equal(positiveInt('X', '120000', 90_000, 1000), 120_000);
+  for (const bad of ['90s', 'twenty', '0', '-5', '1.5', 'NaN']) assert.throws(() => positiveInt('REPLAY_AI_RATE_PER_HOUR', bad, 20), /REPLAY_AI_RATE_PER_HOUR must be/);
+  assert.throws(() => positiveInt('REPLAY_AI_TIMEOUT_MS', '90', 90_000, 1000), /REPLAY_AI_TIMEOUT_MS/);
 });

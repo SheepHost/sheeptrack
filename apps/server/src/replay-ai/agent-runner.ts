@@ -58,9 +58,11 @@ export function agentOptions(cfg: RunnerConfig, abortController: AbortController
   };
 }
 
-/** Reads the result of one query(): structured_output of the success result, else the last StructuredOutput call (maxTurns reached after it). */
+/** Reads the result of one query(): structured_output of the success result, else the last StructuredOutput call when the
+ *  run ended on error_max_turns right after it. A run that throws or ends on any other error is rejected, even if it had
+ *  emitted a candidate (the SDK can retract one). */
 export async function collect(messages: AsyncIterable<SDKMessage>): Promise<RunResult> {
-  let fromTool: unknown, result: unknown, usage = { input: 0, output: 0 }, cost = 0, failure: string | undefined;
+  let fromTool: unknown, result: unknown, usage = { input: 0, output: 0 }, cost = 0, failure: string | undefined, ended = false;
   try {
     for await (const m of messages) {
       if (m.type === 'assistant') {
@@ -74,15 +76,20 @@ export async function collect(messages: AsyncIterable<SDKMessage>): Promise<RunR
           input: (r.usage?.input_tokens ?? 0) + (r.usage?.cache_read_input_tokens ?? 0) + (r.usage?.cache_creation_input_tokens ?? 0),
           output: r.usage?.output_tokens ?? 0,
         };
-        if (r.subtype === 'success' && r.structured_output !== undefined) result = r.structured_output;
+        const isError = (r as { is_error?: boolean }).is_error === true;
+        if (r.subtype === 'success' && !isError && r.structured_output !== undefined) result = r.structured_output;
         else failure = r.subtype;
+        ended = true;
       }
     }
   } catch (e) {
-    // A single-shot query() throws after an error result; keep what was produced before.
-    if (result === undefined && fromTool === undefined) throw new AiRunError(`Agent run failed: ${(e as Error).message}`);
+    // A single-shot query() throws after an error result. Only the turn-limit case keeps the StructuredOutput call it
+    // ended on; a stream that fails before (or instead of) its terminal result is a failed run.
+    if (result === undefined && !(failure === 'error_max_turns' && fromTool !== undefined)) throw new AiRunError(`Agent run failed: ${(e as Error).message}`);
   }
-  const parsed = SummarySchema.safeParse(result ?? fromTool);
+  if (!ended) throw new AiRunError('Agent run ended without a result');
+  const candidate = result !== undefined ? result : failure === 'error_max_turns' ? fromTool : undefined;
+  const parsed = SummarySchema.safeParse(candidate);
   if (!parsed.success) throw new AiRunError(`No valid structured output (${failure ?? 'invalid'})`);
   return { output: parsed.data, inputTokens: usage.input, outputTokens: usage.output, costUsd: cost };
 }
@@ -93,6 +100,8 @@ export class AgentSdkRunner implements AiRunner {
 
   async run(prompt: string, signal?: AbortSignal): Promise<RunResult> {
     const q: QueryFn = this.queryFn ?? (await import('@anthropic-ai/claude-agent-sdk')).query;
+    // Aborted before (or while the SDK was loading): the listener below would never fire, so do not start the query.
+    if (signal?.aborted) throw new AiRunError('Agent run aborted');
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), this.cfg.timeoutMs);
     const onAbort = () => ac.abort();

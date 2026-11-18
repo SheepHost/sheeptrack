@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Logger, Param, Put } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Header, HttpCode, Logger, Param, Put } from '@nestjs/common';
 import { ApiProperty, ApiTags } from '@nestjs/swagger';
 import { IsString, Length } from 'class-validator';
 import { config } from '../config.js';
@@ -37,6 +37,7 @@ export class OrgAiController {
 
   @MinRole('admin')
   @Get()
+  @Header('Cache-Control', 'no-store') // key hint: not kept in the browser history for the next user of the profile
   async status(@Param('orgId') orgId: string) {
     const o = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { aiApiKeyHint: true, aiApiKeySetAt: true } });
     const own = o.aiApiKeySetAt !== null;
@@ -55,10 +56,12 @@ export class OrgAiController {
     const check = await checkAnthropicKey(apiKey);
     if (check === 'invalid') throw new BadRequestException({ statusCode: 400, message: 'Anthropic refused this key', reason: 'refused' });
     if (check === 'unreachable') this.log.warn(`Anthropic unreachable while checking the AI key of organization ${orgId}: saved unchecked`);
-    await this.prisma.organization.update({
-      where: { id: orgId }, data: { aiApiKey: encrypt(apiKey), aiApiKeyHint: apiKey.slice(-4), aiApiKeySetAt: new Date() }, select: { id: true },
+    await this.prisma.withOrg(orgId, async (tx) => {
+      await tx.organization.update({
+        where: { id: orgId }, data: { aiApiKey: encrypt(apiKey), aiApiKeyHint: apiKey.slice(-4), aiApiKeySetAt: new Date() }, select: { id: true },
+      });
+      await this.audit.log(orgId, t.principal, 'organization.ai_key.set', orgId, { checked: check === 'ok' }, tx);
     });
-    await this.audit.log(orgId, t.principal, 'organization.ai_key.set', orgId, { checked: check === 'ok' });
     return { ...(await this.status(orgId)), checked: check === 'ok' };
   }
 
@@ -66,8 +69,10 @@ export class OrgAiController {
   @Delete('key')
   @HttpCode(200)
   async removeKey(@Tenant() t: TenantStore, @Param('orgId') orgId: string) {
-    await this.prisma.organization.update({ where: { id: orgId }, data: { aiApiKey: null, aiApiKeyHint: null, aiApiKeySetAt: null }, select: { id: true } });
-    await this.audit.log(orgId, t.principal, 'organization.ai_key.remove', orgId);
+    await this.prisma.withOrg(orgId, async (tx) => {
+      await tx.organization.update({ where: { id: orgId }, data: { aiApiKey: null, aiApiKeyHint: null, aiApiKeySetAt: null }, select: { id: true } });
+      await this.audit.log(orgId, t.principal, 'organization.ai_key.remove', orgId, {}, tx);
+    });
     return this.status(orgId);
   }
 }
