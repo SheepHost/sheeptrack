@@ -80,7 +80,8 @@ test('generate, read back, regenerate; no personal data in the prompt; tenant is
   const prompt = prompts.at(-1)!;
   assert.match(prompt, /French/);
   assert.match(prompt, /REQUEST FAILED POST shop\.test\/api\/pay -> 500/);
-  assert.match(prompt, /ERROR TypeError: card of\n/, 'error message cut before the first non-word');
+  assert.match(prompt, /ERROR TypeError\n/, 'no word of the error message, only its type');
+  assert.ok(!prompt.includes('card of'), 'message words never reach the model');
   assert.ok(!prompt.includes('jane'), 'distinct id / e-mail sent to the model');
   assert.ok(!prompt.includes('?email'), 'query string sent to the model');
 
