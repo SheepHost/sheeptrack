@@ -7,7 +7,7 @@ import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { AuthService, normalizeEmail } from './auth.service.js';
 import { NoTenant, Public, Tenant } from './decorators.js';
-import { EmailDto, LoginDto, SignupDto, SwitchOrgDto, TotpCodeDto, VerifyEmailDto } from './dto.js';
+import { EmailDto, LoginDto, ResetPasswordDto, SignupDto, SwitchOrgDto, TotpCodeDto, VerifyEmailDto } from './dto.js';
 import { OIDC_COOKIE, OIDC_TOTP_COOKIE, OidcService, canAutoLink, implicitLinkAllowed, ssoRedirectUri, type OidcChecks, type OidcClientConfig } from './oidc.service.js';
 import { SsoService } from './sso.service.js';
 import type { User } from '../generated/prisma/client.js';
@@ -63,6 +63,21 @@ export class AuthController {
   @HttpCode(204)
   async resend(@Body() dto: EmailDto, @Req() req: Request) {
     await this.auth.resendVerification(dto.email, req.ip ?? '');
+  }
+
+  @Public()
+  @Post('auth/forgot-password')
+  @HttpCode(204)
+  async forgotPassword(@Body() dto: EmailDto, @Req() req: Request) {
+    await this.auth.requestPasswordReset(dto.email, req.ip ?? '');
+  }
+
+  /** No session is opened: the user logs in with the new password (and TOTP when enabled). */
+  @Public()
+  @Post('auth/reset-password')
+  @HttpCode(204)
+  async resetPassword(@Body() dto: ResetPasswordDto, @Req() req: Request) {
+    await this.auth.resetPassword(dto.token, dto.password, req.ip ?? '');
   }
 
   @Public()

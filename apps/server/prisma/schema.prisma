@@ -88,6 +88,7 @@ model User {
   oidcSubject    String?         @map("oidc_subject")
   emailVerifiedAt DateTime?      @map("email_verified_at") @db.Timestamptz
   emailVerifications EmailVerification[]
+  passwordResets PasswordReset[]
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
   lastLoginAt    DateTime?       @map("last_login_at") @db.Timestamptz
   memberships    Membership[]
@@ -645,6 +646,20 @@ model EmailVerification {
 
   @@index([userId])
   @@map("email_verifications")
+}
+
+/// "Forgot password" links: single use, stored hashed, short-lived. No RLS (read before any tenant is known), like email_verifications.
+model PasswordReset {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz
+  usedAt    DateTime? @map("used_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_resets")
 }
 
 /// FR-ORG-13: an owner lets the operator act as a member until expires_at. No RLS: read by the operator before a tenant is known.

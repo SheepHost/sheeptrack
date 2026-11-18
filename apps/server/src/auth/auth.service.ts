@@ -22,6 +22,7 @@ const LOGIN_WINDOW_S = 900;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VERIFY_HOURS = 48;
+const RESET_MINUTES = 60;
 /** The JWT secret signs several kinds of tokens: `typ` keeps them from being replayed as one another. */
 export type TokenType = 'session' | 'oidc-state' | 'oidc-totp';
 
@@ -108,6 +109,49 @@ export class AuthService {
     const { count } = await this.prisma.emailVerification.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: new Date() } }); // atomic single use
     if (!count) throw new NotFoundException('Verification link invalid or expired');
     return this.prisma.user.update({ where: { id: row.userId }, data: { emailVerifiedAt: new Date() } });
+  }
+
+  /**
+   * "Forgot password": generic answer whatever the address (no account oracle). Single-use token stored hashed, older pending
+   * links of the user invalidated. Addresses under enforced SSO get nothing: a password could not be used to log in anyway.
+   */
+  async requestPasswordReset(emailRaw: string, ip: string) {
+    const email = normalizeEmail(emailRaw);
+    const wait = Math.max(this.signups.take(`reset-ip:${ip}`, 5 / 3600, 5), this.signups.take(`reset:${email}`, 3 / 3600, 3));
+    if (wait) throw new TooManyRequestsException(wait, 'Too many requests');
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    if (!user || (await this.ssoEnforcedFor(email))) return;
+    const token = randomToken();
+    await this.prisma.$transaction([
+      this.prisma.passwordReset.deleteMany({ where: { userId: user.id, usedAt: null } }),
+      this.prisma.passwordReset.create({ data: { userId: user.id, tokenHash: sha256(token), expiresAt: new Date(Date.now() + RESET_MINUTES * 60_000) } }),
+    ]);
+    await this.mailer.send(email, 'Reset your SheepTrack password',
+      `Someone asked to reset the password of your SheepTrack account. Choose a new one within ${RESET_MINUTES} minutes: ${config.publicUrl}/login/reset-password?token=${token}\n`
+      + `If it was not you, ignore this e-mail: your password stays the same.\n`);
+  }
+
+  /**
+   * Sets the new password, revokes every session and pending link. Opens no session: an account with TOTP must still pass its
+   * second factor at login. Clicking the link proves the address, so it also counts as e-mail verification.
+   */
+  async resetPassword(token: string, password: string, ip: string) {
+    this.throttle(`reset-use:${ip}`, 10 / 3600, 10);
+    const row = await this.prisma.passwordReset.findUnique({ where: { tokenHash: sha256(token) } });
+    if (!row || row.usedAt || row.expiresAt < new Date()) throw new NotFoundException('Reset link invalid or expired');
+    const passwordHash = await this.hashPassword(password);
+    const user = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.passwordReset.updateMany({ where: { id: row.id, usedAt: null, expiresAt: { gt: new Date() } }, data: { usedAt: new Date() } }); // atomic single use
+      if (!count) throw new NotFoundException('Reset link invalid or expired');
+      await tx.passwordReset.deleteMany({ where: { userId: row.userId, usedAt: null } });
+      const u = await tx.user.findUniqueOrThrow({ where: { id: row.userId }, select: { emailVerifiedAt: true } });
+      return tx.user.update({
+        where: { id: row.userId },
+        data: { passwordHash, sessionVersion: { increment: 1 }, emailVerifiedAt: u.emailVerifiedAt ?? new Date() },
+        include: { memberships: { select: { organizationId: true } } },
+      });
+    });
+    for (const m of user.memberships) await this.audit.log(m.organizationId, `user:${user.id}`, 'user.password_reset', user.id);
   }
 
   /** Login with per-IP and per-email throttling (SEC-09); constant work for unknown e-mails. */

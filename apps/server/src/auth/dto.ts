@@ -29,3 +29,8 @@ export class VerifyEmailDto {
 export class EmailDto {
   @ApiProperty() @IsEmail() @MaxLength(254) email: string;
 }
+
+export class ResetPasswordDto {
+  @ApiProperty() @IsString() @Length(20, 200) token: string;
+  @ApiProperty({ minLength: 10 }) @IsString() @Length(10, 256) password: string;
+}
