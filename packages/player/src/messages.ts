@@ -37,14 +37,18 @@ export type ParentMessage =
   | { type: 'reducedMotion'; value: boolean }
   | { type: 'markers'; items: Marker[] }
   | { type: 'network'; items: NetworkEntry[] }
-  | { type: 'console'; items: ConsoleEntry[] };
+  | { type: 'console'; items: ConsoleEntry[] }
+  /** 'page' (heatmaps): the whole recorded document scaled to the frame width, no controls; the player then reports `pageSize`. */
+  | { type: 'view'; value: 'player' | 'page' };
 
 export type PlayerMessage =
   | { type: 'ready'; version: 1 }
   | { type: 'progress'; loaded: number; total: number }
   | { type: 'time'; current: number; total: number; playing: boolean }
   | { type: 'markerClick'; marker: Marker }
-  | { type: 'needChunk'; seq: number };
+  | { type: 'needChunk'; seq: number }
+  /** 'page' view: size of the recorded document in CSS px (height = full scroll height when the player can read it). */
+  | { type: 'pageSize'; width: number; height: number };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -75,6 +79,7 @@ export function parseParentMessage(data: unknown): ParentMessage | null {
     case 'speed': return (SPEEDS as readonly unknown[]).includes(data.value) ? { type: 'speed', value: data.value as Speed } : null;
     case 'skipInactive': case 'reducedMotion': return typeof data.value === 'boolean' ? { type: data.type, value: data.value } : null;
     case 'theme': return data.value === 'light' || data.value === 'dark' ? { type: 'theme', value: data.value } : null;
+    case 'view': return data.value === 'player' || data.value === 'page' ? { type: 'view', value: data.value } : null;
     case 'markers': return { type: 'markers', items: list(data.items, parseMarker) };
     case 'network': return { type: 'network', items: list(data.items, (n) => (num(n.t) ? { t: n.t, method: str(n.method, 16), url: str(n.url), status: num(n.status) ? n.status : 0, durationMs: num(n.durationMs) ? n.durationMs : undefined } : null)) };
     case 'console': return { type: 'console', items: list(data.items, (c) => (num(c.t) ? { t: c.t, level: (LOG_LEVELS as readonly unknown[]).includes(c.level) ? (c.level as ConsoleEntry['level']) : 'log', text: str(c.text, 5000) } : null)) };

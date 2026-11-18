@@ -61,6 +61,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .rows li button:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
 .rows .t { flex: none; color: var(--muted); } .rows .x { overflow-wrap: anywhere; } .rows .bad { color: var(--accent); } .rows .warn { color: var(--warn); }
 
+/* Page view (heatmaps): only the recorded page, scaled to the frame width; no controls, no replay cursor. */
+:root[data-page-view] .stage { inset: 0; }
+:root[data-page-view] .controls, :root[data-page-view] .panel, :root[data-page-view] .replayer-mouse, :root[data-page-view] .replayer-mouse-tail { display: none; }
+:root[data-page-view] .stage > .replayer-wrapper { box-shadow: none; }
+
 :root[data-reduced-motion] *, :root[data-reduced-motion] *::before { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 @media (prefers-reduced-transparency: reduce) { .controls, .panel { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; } }

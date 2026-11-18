@@ -23,7 +23,7 @@ let next = 0; // next seq to deliver to the engine
 const pending = new Map<number, unknown>();
 const requested = new Set<number>();
 let pendingSeek: number | undefined;
-let speed = 1, skip = false, wantPlay = false;
+let speed = 1, skip = false, wantPlay = false, pageView = false;
 let markers: Marker[] = [];
 let lastSent = 0;
 let dragging = false, dragMs = 0;
@@ -193,6 +193,8 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 
+const reportPage = (width: number, height: number) => send({ type: 'pageSize', width, height });
+
 // ---- inbound messages ----
 // nosemgrep: javascript.browser.security.insufficient-postmessage-origin-validation.insufficient-postmessage-origin-validation -- sandboxed iframe has an opaque origin (e.origin is "null"), so the sender is authenticated by window identity instead
 window.addEventListener('message', (e) => {
@@ -209,6 +211,7 @@ window.addEventListener('message', (e) => {
       mode = m.mode; meta = m.meta;
       engine = mode === 'dom' ? new DomEngine(stage, meta.base) : new FramesEngine(stage);
       engine.setSpeed(speed); engine.setSkipInactive(skip);
+      if (pageView) engine.setPageView?.(true, reportPage);
       labels();
       send({ type: 'progress', loaded: 0, total: meta.totalChunks });
       request(0);
@@ -221,6 +224,11 @@ window.addEventListener('message', (e) => {
     case 'skipInactive': setSkip(m.value); break;
     case 'theme': root.dataset.theme = m.value; break;
     case 'reducedMotion': root.toggleAttribute('data-reduced-motion', m.value); break;
+    case 'view':
+      pageView = m.value === 'page';
+      root.toggleAttribute('data-page-view', pageView);
+      engine?.setPageView?.(pageView, reportPage);
+      break;
     case 'markers': addMarkers(m.items); break;
     case 'network': rows('list-net', m.items.map(netRow)); addMarkers(m.items.filter((n) => n.status >= 400 || n.status === 0).map((n) => ({ t: n.t, kind: 'network' as const, label: `${n.method} ${n.url}` }))); break;
     case 'console': rows('list-con', m.items.map(conRow)); break;
