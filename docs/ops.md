@@ -22,7 +22,7 @@ L'image doit contenir le client `pg_dump` (même version majeure que PostgreSQL)
 
 ## Résumés IA des sessions (Claude Agent SDK)
 
-Désactivés tant que ni `ANTHROPIC_API_KEY` ni `CLAUDE_CODE_OAUTH_TOKEN` n'est défini : `GET`/`POST /api/v1/projects/:id/sessions/:sid/ai-summary`
+Une organisation peut enregistrer sa propre clé API Anthropic dans *Organisation > IA* (admins ; vérifiée auprès d'Anthropic avant l'enregistrement, chiffrée avec `ENCRYPTION_KEY`, jamais renvoyée par l'API, actions `organization.ai_key.set`/`remove` dans l'audit) : elle passe avant la clé de l'instance. Sans clé d'organisation, désactivés tant que ni `ANTHROPIC_API_KEY` ni `CLAUDE_CODE_OAUTH_TOKEN` n'est défini : `GET`/`POST /api/v1/projects/:id/sessions/:sid/ai-summary`
 répondent `{ "status": "not_configured" }` et aucun processus n'est lancé. La clé API l'emporte si les deux sont renseignées.
 
 - **Ce qui part vers le modèle** : une chronologie texte de quelques ko construite à partir des événements de la session (pages, clics avec

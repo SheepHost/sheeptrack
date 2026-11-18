@@ -159,7 +159,7 @@ export const TOOLS: Tool[] = [
     run: async (ctx, a) => {
       const cur = await ctx.replayAi.get(ctx.t.orgId, ctx.t.projectId, a.sessionId);
       const state = cur.status === 'ready' && !a.regenerate ? cur : await ctx.replayAi.generate(ctx.t.orgId, ctx.t.projectId, a.sessionId, a.lang ?? 'en');
-      if (state.status !== 'ready') return { status: 'not_configured', message: 'AI summaries are disabled on this instance (no ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN)' };
+      if (state.status !== 'ready') return { status: 'not_configured', message: 'AI summaries are not configured: add an Anthropic API key in Organization > AI (or ANTHROPIC_API_KEY on the instance)' };
       return summaryView(state.summary);
     },
   },

@@ -4,7 +4,9 @@ import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { PrismaService } from '../core/prisma.service.js';
 import type { ReplayService } from '../replay/replay.service.js';
 import { AgentSdkRunner, AiRunError, collect, type AiRunner, type QueryFn } from './agent-runner.js';
-import { ReplayAiService } from './replay-ai.service.js';
+import { ReplayAiService, type RunnerFactory } from './replay-ai.service.js';
+import { checkAnthropicKey } from './org-ai.controller.js';
+import { encrypt } from '../core/crypto.js';
 import { normalize, SUMMARY_JSON_SCHEMA, type SummaryOutput } from './summary.js';
 import { buildTimeline, cleanSelector, cleanUrl, scrub } from './timeline.js';
 
@@ -142,7 +144,7 @@ test('collect: invalid output, error results and thrown runs are AiRunError', as
 
 // ---- service ----
 
-function fakeService(runner: AiRunner | null, store = new Map<string, any>()) {
+function fakeService(runner: AiRunner | null, store = new Map<string, any>(), org: { aiApiKey: string | null } = { aiApiKey: null }, makeRunner?: RunnerFactory) {
   const tx = {
     replayAiSummary: {
       findUnique: async ({ where }: any) => store.get(where.projectId_sessionId.sessionId) ?? null,
@@ -150,13 +152,13 @@ function fakeService(runner: AiRunner | null, store = new Map<string, any>()) {
     },
     session: { findUnique: async ({ where }: any) => (where.projectId_id.id === 's1' ? { id: 's1' } : null) },
   };
-  const prisma = { withOrg: (_o: string, fn: (t: unknown) => unknown) => fn(tx) } as unknown as PrismaService;
+  const prisma = { withOrg: (_o: string, fn: (t: unknown) => unknown) => fn(tx), organization: { findUnique: async () => org } } as unknown as PrismaService;
   const t0 = Date.parse('2026-11-18T10:00:00Z');
   const replay = {
     detail: async () => ({ session: { startedAt: new Date(t0), durationMs: 20_000, platform: 'web' }, events: [{ ts: new Date(t0 + 1000), name: '$pageview', props: { url: '/checkout' } }] }),
     chunks: async () => [{ firstTs: new Date(t0), lastTs: new Date(t0 + 20_000) }],
   } as unknown as ReplayService;
-  return { svc: new ReplayAiService(prisma, replay, runner), store };
+  return { svc: new ReplayAiService(prisma, replay, runner, makeRunner), store };
 }
 
 test('service: not configured without a runner, none before generation, ready after; one run for concurrent calls', async () => {
@@ -183,4 +185,24 @@ test('service: a failing run is a 503, not a stored summary', async () => {
   const { svc, store } = fakeService({ run: async () => { throw new AiRunError('no output'); } });
   await assert.rejects(svc.generate('o', 'p', 's1'), (e: any) => e.getStatus() === 503);
   assert.equal(store.size, 0);
+});
+
+test("service: the organization's own key wins over the instance credential, and alone is enough", async () => {
+  const ok = { output: OUT, inputTokens: 1, outputTokens: 1, costUsd: 0 };
+  const used: string[] = [];
+  const instance: AiRunner = { run: async () => { used.push('instance'); return ok; } };
+  const factory: RunnerFactory = (key) => ({ run: async () => { used.push(key); return ok; } });
+  await fakeService(instance, new Map(), { aiApiKey: encrypt('sk-ant-org-key') }, factory).svc.generate('o', 'p', 's1');
+  await fakeService(instance, new Map(), { aiApiKey: null }, factory).svc.generate('o', 'p', 's1');
+  await fakeService(null, new Map(), { aiApiKey: encrypt('sk-ant-only-org') }, factory).svc.generate('o', 'p', 's1');
+  assert.deepEqual(used, ['sk-ant-org-key', 'instance', 'sk-ant-only-org']);
+  assert.deepEqual(await fakeService(null, new Map(), { aiApiKey: null }, factory).svc.get('o', 'p', 's1'), { status: 'not_configured' });
+});
+
+test('checkAnthropicKey: 401 refused, 200 ok, network error or 5xx unreachable (saved unchecked)', async () => {
+  const answer = (status: number) => (async () => new Response('{}', { status })) as unknown as typeof fetch;
+  assert.equal(await checkAnthropicKey('k', answer(200)), 'ok');
+  assert.equal(await checkAnthropicKey('k', answer(401)), 'invalid');
+  assert.equal(await checkAnthropicKey('k', answer(529)), 'unreachable');
+  assert.equal(await checkAnthropicKey('k', (async () => { throw new Error('offline'); }) as unknown as typeof fetch), 'unreachable');
 });

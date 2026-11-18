@@ -18,6 +18,9 @@ export interface Billing {
   cancelAtPeriodEnd: boolean; hasCustomer: boolean; plans: BillingPlan[];
 }
 
+/** Organization > AI: where the replay AI summaries get their Anthropic key. The key itself is never sent back. */
+export interface AiSettings { source: 'organization' | 'instance' | null; keyHint: string | null; setAt: string | null; model: string; checked?: boolean }
+
 @Injectable({ providedIn: 'root' })
 export class OrganizationApi {
   private readonly http = inject(HttpClient);
@@ -36,5 +39,8 @@ export class OrganizationApi {
   billing(id: string) { return this.http.get<Billing>(this.u(id, '/billing')); }
   checkout(id: string, planId: string) { return this.http.post<{ url: string }>(this.u(id, '/billing/checkout'), { planId }); }
   billingPortal(id: string) { return this.http.post<{ url: string }>(this.u(id, '/billing/portal'), {}); }
+  ai(id: string) { return this.http.get<AiSettings>(this.u(id, '/ai')); }
+  setAiKey(id: string, apiKey: string) { return this.http.put<AiSettings>(this.u(id, '/ai/key'), { apiKey }); }
+  removeAiKey(id: string) { return this.http.delete<AiSettings>(this.u(id, '/ai/key')); }
   audit(id: string, limit = 200, before?: string) { return this.http.get<AuditEntry[]>(this.u(id, '/audit'), { params: { limit, ...(before ? { before } : {}) } }); }
 }

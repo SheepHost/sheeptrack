@@ -58,6 +58,11 @@ model Organization {
   billingStatus        String    @default("none") @map("billing_status")
   currentPeriodEnd     DateTime? @map("current_period_end") @db.Timestamptz
   cancelAtPeriodEnd    Boolean   @default(false) @map("cancel_at_period_end")
+  /// Anthropic API key for the replay AI summaries, AES-256-GCM with ENCRYPTION_KEY (never returned by the API); null = instance key
+  aiApiKey             String?   @map("ai_api_key")
+  /// Last 4 characters of that key, shown in the dashboard
+  aiApiKeyHint         String?   @map("ai_api_key_hint")
+  aiApiKeySetAt        DateTime? @map("ai_api_key_set_at") @db.Timestamptz
   supportGrants  SupportAccessGrant[]
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
   memberships    Membership[]

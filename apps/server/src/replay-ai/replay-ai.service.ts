@@ -1,5 +1,6 @@
-import { Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { config } from '../config.js';
+import { decrypt } from '../core/crypto.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { RateLimiter } from '../core/rate-limiter.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
@@ -9,6 +10,9 @@ import { normalize, userPrompt, type SummaryOutput } from './summary.js';
 import { buildTimeline } from './timeline.js';
 
 export const AI_RUNNER = Symbol('AI_RUNNER');
+/** Builds a runner for an organization's own Anthropic API key. */
+export const AI_RUNNER_FACTORY = Symbol('AI_RUNNER_FACTORY');
+export type RunnerFactory = (apiKey: string) => AiRunner;
 
 export type SummaryView = SummaryOutput & { sessionId: string; model: string; createdAt: Date };
 export type SummaryState =
@@ -27,14 +31,29 @@ export class ReplayAiService {
   /** One generation at a time per session: a double click or two viewers share the same run. */
   private readonly inflight = new Map<string, Promise<SummaryView>>();
 
-  constructor(private readonly prisma: PrismaService, private readonly replay: ReplayService, @Inject(AI_RUNNER) private readonly runner: AiRunner | null) {}
+  constructor(
+    private readonly prisma: PrismaService, private readonly replay: ReplayService,
+    /** Instance credential (ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN), null when unset. */
+    @Inject(AI_RUNNER) private readonly runner: AiRunner | null,
+    @Optional() @Inject(AI_RUNNER_FACTORY) private readonly makeRunner?: RunnerFactory,
+  ) {}
 
-  get configured(): boolean { return this.runner !== null; }
+  /** The organization's own key (set in the dashboard) wins over the instance credential. */
+  async runnerFor(orgId: string): Promise<AiRunner | null> {
+    if (this.makeRunner) {
+      const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { aiApiKey: true } });
+      if (org?.aiApiKey) return this.makeRunner(decrypt(org.aiApiKey));
+    }
+    return this.runner;
+  }
+
+  /** Whether this instance has a key of its own (the dashboard says where summaries are billed). */
+  get instanceConfigured(): boolean { return this.runner !== null; }
 
   async get(orgId: string, projectId: string, sessionId: string): Promise<SummaryState> {
     const row = await this.prisma.withOrg(orgId, (tx) => tx.replayAiSummary.findUnique({ where: { projectId_sessionId: { projectId, sessionId } } }));
     if (row) return { status: 'ready', summary: view(row) };
-    if (!this.configured) return { status: 'not_configured' };
+    if (!(await this.runnerFor(orgId))) return { status: 'not_configured' };
     await this.assertSession(orgId, projectId, sessionId);
     return { status: 'none' };
   }
@@ -47,7 +66,8 @@ export class ReplayAiService {
 
   /** Generates (or regenerates) the summary. Rate-limited per project; concurrent calls for one session share the run. */
   async generate(orgId: string, projectId: string, sessionId: string, lang: 'fr' | 'en' = 'en'): Promise<SummaryState> {
-    if (!this.runner) return { status: 'not_configured' };
+    const runner = await this.runnerFor(orgId);
+    if (!runner) return { status: 'not_configured' };
     // Access first (RLS-scoped lookup), so neither the shared run nor the project budget is reachable for a session the caller cannot see.
     await this.assertSession(orgId, projectId, sessionId);
     const key = `${orgId}:${projectId}:${sessionId}`;
@@ -56,7 +76,7 @@ export class ReplayAiService {
     const perHour = config.replayAi.ratePerHour;
     const wait = this.limiter.take(`ai:${projectId}`, perHour / 3600, perHour);
     if (wait) throw new TooManyRequestsException(wait, 'AI summary limit reached for this project, try again later');
-    const p = this.run(this.runner, orgId, projectId, sessionId, lang).finally(() => this.inflight.delete(key));
+    const p = this.run(runner, orgId, projectId, sessionId, lang).finally(() => this.inflight.delete(key));
     this.inflight.set(key, p);
     return { status: 'ready', summary: await p };
   }
