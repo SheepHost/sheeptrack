@@ -99,9 +99,18 @@ test('replay chunk: consent checked against consent_logs, idempotent on (session
   const head = await s3.client.send(new HeadObjectCommand({ Bucket: s3.bucket, Key: rows[0].s3_key }));
   assert.equal(head.ContentLength, chunk.length);
 
+  // Checkpoints: a later chunk holding an rrweb full snapshot is flagged, one without is not; both listed by the read API.
+  const at = (events: unknown[]) => gzipSync(Buffer.from(JSON.stringify({ distinct_id: 'anon_1', consent, first_ts: Date.now() - 1000, last_ts: Date.now(), events })));
+  for (const [seq, events] of [[1, [{ type: 3 }]], [2, [{ type: 4 }, { type: 2 }]]] as const) {
+    const r = await sdk().req('POST', `/i/v1/replay/${sid}/chunks?key=${project.publicKey}&seq=${seq}`, at([...events]), { 'content-type': 'text/plain' });
+    assert.equal(r.status, 202, r.text);
+  }
+  const flags = (await h.owner.query('SELECT seq, has_full_snapshot FROM replay_chunks WHERE project_id = $1 AND session_id = $2 ORDER BY seq', [project.id, sid])).rows;
+  assert.deepEqual(flags.map((f) => f.has_full_snapshot), [true, false, true]);
+
   // Withdrawal: the latest log wins.
   await sdk().req('POST', '/i/v1/consent', { api_key: project.publicKey, consent_id: consent.id, policy_version: 1, choices: { replay: false }, source: 'withdraw' });
-  const after = await sdk().req('POST', `/i/v1/replay/${sid}/chunks?key=${project.publicKey}`, chunk, { 'content-type': 'text/plain', 'x-seq': '1' });
+  const after = await sdk().req('POST', `/i/v1/replay/${sid}/chunks?key=${project.publicKey}`, chunk, { 'content-type': 'text/plain', 'x-seq': '3' });
   assert.equal(after.status, 403);
   const log = (await h.owner.query('SELECT count(*)::int n FROM consent_logs WHERE consent_id = $1', [consent.id])).rows[0];
   assert.equal(log.n, 2, 'consent log is append-only');

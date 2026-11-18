@@ -36,7 +36,7 @@ export class ReplayController {
     return this.replay.detail(t.orgId!, projectId, sessionId);
   }
 
-  @ApiOperation({ summary: 'Chunk index in playback order: [{ seq, kind, bytes, firstTs, lastTs }]' })
+  @ApiOperation({ summary: 'Chunk index in playback order: [{ seq, kind, bytes, firstTs, lastTs, hasFullSnapshot }] (hasFullSnapshot: playback can start from that chunk)' })
   @Get(':sessionId/replay')
   chunks(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('sessionId') sessionId: string) {
     return this.replay.chunks(t.orgId!, projectId, sessionId);

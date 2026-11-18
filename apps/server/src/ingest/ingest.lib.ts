@@ -23,6 +23,16 @@ export async function inflate(body: Buffer, maxBytes: number): Promise<Buffer> {
   }
 }
 
+/**
+ * Checkpoint chunk: playback can start from it without the chunks before. DOM: it holds an rrweb FullSnapshot (type 2), which the SDK
+ * takes at the start and on every checkout; frames: it holds a screenshot. The first chunk of a session is always one.
+ */
+export function isCheckpoint(kind: 'dom' | 'frames', seq: number, chunk: { events?: unknown; frames?: unknown }): boolean {
+  if (seq === 0) return true;
+  if (kind === 'frames') return Array.isArray(chunk.frames) && chunk.frames.length > 0;
+  return Array.isArray(chunk.events) && chunk.events.some((e) => isObject(e) && e.type === 2);
+}
+
 export function parseJson(buf: Buffer): unknown {
   try {
     return JSON.parse(buf.toString('utf8'));

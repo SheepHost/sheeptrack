@@ -19,7 +19,7 @@ import { UUID_RE } from '../auth/auth.guard.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import { effectiveActive, toFlagDefinition } from '../flags/flags.lib.js';
 import {
-  SESSION_ID_RE, TtlCache, cohortIds, consentAllows, errorFingerprint, flagProps, inflate, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
+  SESSION_ID_RE, TtlCache, cohortIds, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
   type CleanEvent, type ConsentLogLite, type ConsentPolicy, type parseBatch,
 } from './ingest.lib.js';
 
@@ -387,11 +387,12 @@ export class IngestService {
     const first = new Date(Math.min(Number(chunk.first_ts), now));
     const last = new Date(Math.max(first.getTime(), Math.min(Number(chunk.last_ts), now)));
     const did = String(chunk.distinct_id).slice(0, 200);
+    const checkpoint = isCheckpoint(kind, seq, chunk);
 
     const newSession = await this.prisma.withOrg(p.orgId, async (tx) => {
       const rows = await tx.$queryRaw<{ seq: number }[]>`
-        INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256)
-        VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${seq}, ${kind}, ${s3Key}, ${stored.length}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz, ${sha256(stored)})
+        INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256, has_full_snapshot)
+        VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${seq}, ${kind}, ${s3Key}, ${stored.length}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz, ${sha256(stored)}, ${checkpoint})
         ON CONFLICT DO NOTHING RETURNING seq`;
       if (!rows.length) return null;
       await tx.$executeRaw`

@@ -382,6 +382,8 @@ model ReplayChunk {
   firstTs        DateTime @map("first_ts") @db.Timestamptz
   lastTs         DateTime @map("last_ts") @db.Timestamptz
   sha256         String
+  /// Checkpoint: the chunk can start playback on its own (rrweb full snapshot, or a frame)
+  hasFullSnapshot Boolean @default(false) @map("has_full_snapshot")
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
   project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 

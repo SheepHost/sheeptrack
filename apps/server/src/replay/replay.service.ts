@@ -98,11 +98,11 @@ export class ReplayService {
     });
   }
 
-  /** [{ seq, kind, bytes, firstTs, lastTs }] in playback order. */
+  /** [{ seq, kind, bytes, firstTs, lastTs, hasFullSnapshot }] in playback order; hasFullSnapshot marks the chunks playback can start from. */
   async chunks(orgId: string, projectId: string, id: string) {
     return this.prisma.withOrg(orgId, async (tx) => {
       if (!(await tx.session.findUnique({ where: { projectId_id: { projectId, id } }, select: { id: true } }))) throw new NotFoundException('Session not found');
-      return tx.replayChunk.findMany({ where: { projectId, sessionId: id }, orderBy: { seq: 'asc' }, select: { seq: true, kind: true, bytes: true, firstTs: true, lastTs: true } });
+      return tx.replayChunk.findMany({ where: { projectId, sessionId: id }, orderBy: { seq: 'asc' }, select: { seq: true, kind: true, bytes: true, firstTs: true, lastTs: true, hasFullSnapshot: true } });
     });
   }
 
