@@ -5,21 +5,28 @@ import type { DomChunk, FramesChunk } from '@sheeptrack/protocol';
 export const SPEEDS = [0.5, 1, 2, 4, 8] as const;
 export type Speed = (typeof SPEEDS)[number];
 export type PlayerMode = 'dom' | 'frames';
-export type MarkerKind = 'click' | 'error' | 'network' | 'custom' | 'rage' | 'dead' | 'errorclick';
-export const MARKER_KINDS: readonly MarkerKind[] = ['click', 'error', 'network', 'custom', 'rage', 'dead', 'errorclick'];
+export type MarkerKind = 'click' | 'error' | 'network' | 'custom' | 'rage' | 'dead' | 'errorclick' | 'comment';
+export const MARKER_KINDS: readonly MarkerKind[] = ['click', 'error', 'network', 'custom', 'rage', 'dead', 'errorclick', 'comment'];
 export const LOG_LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const;
 
 /** `t` everywhere = ms since `first_ts` of chunk 0 (the replay origin). */
 export interface Marker { t: number; kind: MarkerKind; label?: string }
-export interface NetworkEntry { t: number; method: string; url: string; status: number; durationMs?: number }
+/** `t` = when the request completed; it started `durationMs` earlier. `size` = response size in bytes, when known. */
+export interface NetworkEntry { t: number; method: string; url: string; status: number; durationMs?: number; size?: number }
 export interface ConsoleEntry { t: number; level: (typeof LOG_LEVELS)[number]; text: string }
+export const SEGMENT_TONES = ['good', 'bad', 'neutral'] as const;
+/** A phase of the session drawn under the track (AI summary): good = progressing, bad = stuck or failing. */
+export interface Segment { startMs: number; endMs: number; tone: (typeof SEGMENT_TONES)[number]; label?: string }
 
 export interface LoadMeta {
   totalChunks: number;
   /** Session duration; if absent, derived from `chunks` or from what is loaded. */
   durationMs?: number;
-  /** Optional chunk index (seq, first_ts, last_ts) so the player can ask for the right chunk when seeking. */
-  chunks?: { seq: number; first_ts: number; last_ts: number }[];
+  /**
+   * Optional chunk index (seq, first_ts, last_ts) so the player can ask for the right chunk when seeking. `checkpoint`: playback can start
+   * from that chunk (rrweb full snapshot, or a frame), so a far seek loads from the last checkpoint before the target instead of from 0.
+   */
+  chunks?: { seq: number; first_ts: number; last_ts: number; checkpoint?: boolean }[];
   /** Page URL of the recorded site (http/https): relative URLs in the recording resolve against it, not against the player's origin. */
   base?: string;
 }
@@ -37,14 +44,22 @@ export type ParentMessage =
   | { type: 'reducedMotion'; value: boolean }
   | { type: 'markers'; items: Marker[] }
   | { type: 'network'; items: NetworkEntry[] }
-  | { type: 'console'; items: ConsoleEntry[] };
+  | { type: 'console'; items: ConsoleEntry[] }
+  /** 'page' (heatmaps): the whole recorded document scaled to the frame width, no controls; the player then reports `pageSize`. */
+  | { type: 'view'; value: 'player' | 'page' }
+  /** Replaces the segments drawn on the track; an empty list clears them. */
+  | { type: 'segments'; items: Segment[] };
 
 export type PlayerMessage =
   | { type: 'ready'; version: 1 }
   | { type: 'progress'; loaded: number; total: number }
   | { type: 'time'; current: number; total: number; playing: boolean }
   | { type: 'markerClick'; marker: Marker }
-  | { type: 'needChunk'; seq: number };
+  | { type: 'needChunk'; seq: number }
+  /** The viewer toggled inactivity skipping in the player (the dashboard remembers the preference). */
+  | { type: 'skipInactive'; value: boolean }
+  /** 'page' view: size of the recorded document in CSS px (height = full scroll height when the player can read it). */
+  | { type: 'pageSize'; width: number; height: number };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -62,8 +77,7 @@ export function parseParentMessage(data: unknown): ParentMessage | null {
     case 'load': {
       const m = data.meta;
       if ((data.mode !== 'dom' && data.mode !== 'frames') || !isObj(m) || !nat(m.totalChunks)) return null;
-      const chunks = list(m.chunks, (c) => (nat(c.seq) && num(c.first_ts) && num(c.last_ts) ? { seq: c.seq, first_ts: c.first_ts, last_ts: c.last_ts } : null));
-      return { type: 'load', mode: data.mode, meta: { totalChunks: m.totalChunks, durationMs: num(m.durationMs) ? m.durationMs : undefined, chunks: chunks.length ? chunks : undefined, base: typeof m.base === 'string' && /^https?:\/\//i.test(m.base) ? m.base : undefined } };
+      return { type: 'load', mode: data.mode, meta: { totalChunks: m.totalChunks, durationMs: num(m.durationMs) ? m.durationMs : undefined, chunks: chunkIndex(m.chunks, m.totalChunks), base: typeof m.base === 'string' && /^https?:\/\//i.test(m.base) ? m.base : undefined } };
     }
     case 'chunk': {
       const d = data.data;
@@ -75,11 +89,34 @@ export function parseParentMessage(data: unknown): ParentMessage | null {
     case 'speed': return (SPEEDS as readonly unknown[]).includes(data.value) ? { type: 'speed', value: data.value as Speed } : null;
     case 'skipInactive': case 'reducedMotion': return typeof data.value === 'boolean' ? { type: data.type, value: data.value } : null;
     case 'theme': return data.value === 'light' || data.value === 'dark' ? { type: 'theme', value: data.value } : null;
+    case 'view': return data.value === 'player' || data.value === 'page' ? { type: 'view', value: data.value } : null;
     case 'markers': return { type: 'markers', items: list(data.items, parseMarker) };
-    case 'network': return { type: 'network', items: list(data.items, (n) => (num(n.t) ? { t: n.t, method: str(n.method, 16), url: str(n.url), status: num(n.status) ? n.status : 0, durationMs: num(n.durationMs) ? n.durationMs : undefined } : null)) };
+    case 'network': return { type: 'network', items: list(data.items, (n) => (num(n.t) ? { t: n.t, method: str(n.method, 16), url: str(n.url), status: num(n.status) ? n.status : 0, durationMs: num(n.durationMs) && n.durationMs >= 0 ? n.durationMs : undefined, size: num(n.size) && n.size >= 0 ? n.size : undefined } : null)) };
     case 'console': return { type: 'console', items: list(data.items, (c) => (num(c.t) ? { t: c.t, level: (LOG_LEVELS as readonly unknown[]).includes(c.level) ? (c.level as ConsoleEntry['level']) : 'log', text: str(c.text, 5000) } : null)) };
+    case 'segments': return { type: 'segments', items: list(data.items, parseSegment).slice(0, 50) };
     default: return null;
   }
+}
+
+/**
+ * The chunk index, all or nothing: one entry per position 0..totalChunks-1, in stored seq order (gaps allowed).
+ * Dropping a single bad entry would shift the positions after it (a checkpoint would point at the wrong chunk), so an
+ * incomplete or invalid index is omitted and playback stays sequential.
+ */
+function chunkIndex(v: unknown, total: number): LoadMeta['chunks'] {
+  if (!Array.isArray(v) || !v.length || v.length !== total) return undefined;
+  const out: NonNullable<LoadMeta['chunks']> = [];
+  for (const c of v) {
+    if (!isObj(c) || !nat(c.seq) || !num(c.first_ts) || !num(c.last_ts)) return undefined;
+    if (out.length && c.seq <= out[out.length - 1].seq) return undefined;
+    out.push({ seq: c.seq, first_ts: c.first_ts, last_ts: c.last_ts, ...(c.checkpoint === true ? { checkpoint: true } : {}) });
+  }
+  return out;
+}
+
+export function parseSegment(s: Record<string, unknown>): Segment | null {
+  if (!num(s.startMs) || !num(s.endMs) || s.endMs <= s.startMs || s.startMs < 0 || !(SEGMENT_TONES as readonly unknown[]).includes(s.tone)) return null;
+  return { startMs: s.startMs, endMs: s.endMs, tone: s.tone as Segment['tone'], label: s.label === undefined ? undefined : str(s.label, 120) };
 }
 
 export function parseMarker(m: Record<string, unknown>): Marker | null {

@@ -3,10 +3,11 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { Cron } from '@nestjs/schedule';
 import { gunzipSync } from 'node:zlib';
 import { AnalyticsService, resolveFilters } from '../analytics/analytics.service.js';
-import { globToRegex, sql } from '../analytics/sql/common.js';
+import { sql } from '../analytics/sql/common.js';
 import { HEATMAP_GRID } from '../analytics/sql/events.js';
 import { runLocked } from '../core/lock.js';
 import { PrismaService } from '../core/prisma.service.js';
+import { heatPathRegex, showTarget, snapshotCandidates } from './heatmaps.lib.js';
 import { S3Service } from '../core/s3.service.js';
 
 const localDay = (tz: string, daysAgo: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(new Date(Date.now() - daysAgo * 86400_000));
@@ -56,7 +57,7 @@ export class HeatmapsService {
     const d = dayRange(q.dateFrom, q.dateTo);
     const points = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<{ x: number; y: number; n: number }[]>(sql`
       SELECT x, y, sum(count)::int AS n FROM heatmap_aggregates
-      WHERE project_id = ${projectId}::uuid AND kind = 'click' AND day BETWEEN ${d.from}::date AND ${d.to}::date AND url_pattern ~ ${globToRegex(pattern)}::text
+      WHERE project_id = ${projectId}::uuid AND kind = 'click' AND day BETWEEN ${d.from}::date AND ${d.to}::date AND url_pattern ~ ${heatPathRegex(pattern)}::text
       GROUP BY x, y ORDER BY n DESC, x, y LIMIT 5000`));
     return { urlPattern: pattern, grid: HEATMAP_GRID, total: points.reduce((a, p) => a + Number(p.n), 0), points: points.map((p) => ({ x: Number(p.x), y: Number(p.y), count: Number(p.n) })) };
   }
@@ -66,7 +67,7 @@ export class HeatmapsService {
     const d = dayRange(q.dateFrom, q.dateTo);
     const rows = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<{ y: number; n: number }[]>(sql`
       SELECT y, sum(count)::int AS n FROM heatmap_aggregates
-      WHERE project_id = ${projectId}::uuid AND kind = 'scroll' AND day BETWEEN ${d.from}::date AND ${d.to}::date AND url_pattern ~ ${globToRegex(pattern)}::text
+      WHERE project_id = ${projectId}::uuid AND kind = 'scroll' AND day BETWEEN ${d.from}::date AND ${d.to}::date AND url_pattern ~ ${heatPathRegex(pattern)}::text
       GROUP BY y`));
     const total = rows.reduce((a, r) => a + Number(r.n), 0);
     const depth = Array.from({ length: 21 }, (_, i) => {
@@ -92,34 +93,40 @@ export class HeatmapsService {
   }
 
   /**
-   * Latest DOM snapshot usable as the heatmap background: a replay of the page, and the chunk holding a rrweb
-   * FullSnapshot (type 2) at or before the page view. The player renders it; the heatmap overlays on top.
+   * Latest DOM snapshot usable as the heatmap background: a replay of the page, the chunk holding a rrweb FullSnapshot (type 2) taken
+   * before or during the page view, and the moment to show (`showSeq` = last chunk to load, `showAt` = time to seek to).
    */
   async snapshot(orgId: string, projectId: string, pattern: string) {
     const scope = await this.analytics.scope(projectId, orgId);
-    for (const c of await this.analytics.store.pageSessions(scope, pattern, 5)) {
+    for (const c of await this.analytics.store.pageSessions(scope, heatPathRegex(pattern), 5)) {
       const chunks = await this.prisma.withOrg(orgId, (tx) => tx.replayChunk.findMany({
         where: { projectId, sessionId: c.sessionId, kind: 'dom' }, orderBy: { seq: 'asc' }, select: { seq: true, s3Key: true, firstTs: true },
       }));
-      const at = Date.parse(c.ts);
-      let i = chunks.findLastIndex((k) => k.firstTs.getTime() <= at);
-      for (let tries = 0; i >= 0 && tries < 6; i--, tries++) {
-        if (await this.hasFullSnapshot(chunks[i].s3Key)) return { sessionId: c.sessionId, seq: chunks[i].seq, url: c.path, pageViewAt: c.ts };
+      const at = Date.parse(c.ts), until = c.until ? Date.parse(c.until) : null;
+      for (const i of snapshotCandidates(chunks, at, until)) {
+        const snapTs = await this.fullSnapshotTs(chunks[i].s3Key, until);
+        if (snapTs === null) continue;
+        const { showSeq, showAt } = showTarget(chunks, i, snapTs, at, until);
+        if (Number.isNaN(new Date(showAt).getTime())) continue; // timestamp outside the Date range in a stored body
+        return { sessionId: c.sessionId, seq: chunks[i].seq, showSeq, showAt: new Date(showAt).toISOString(), url: c.path, href: c.href, pageViewAt: c.ts };
       }
     }
     throw new NotFoundException('No replay snapshot available for this page');
   }
 
-  private async hasFullSnapshot(key: string): Promise<boolean> {
+  /** Timestamp of the last rrweb FullSnapshot in a chunk taken before `until` (the next page view, null = none), null when there
+   *  is none (or the chunk is unreadable). A later snapshot of the next page does not hide an earlier usable one. */
+  private async fullSnapshotTs(key: string, until: number | null): Promise<number | null> {
     try {
       const res = await this.s3.client.send(new GetObjectCommand({ Bucket: this.s3.bucket, Key: key }));
       let buf = Buffer.from(await res.Body!.transformToByteArray());
       if (buf[0] === 0x1f && buf[1] === 0x8b) buf = gunzipSync(buf);
-      const events = (JSON.parse(buf.toString('utf8')) as { events?: { type?: number }[] }).events ?? [];
-      return events.some((e) => e.type === 2);
+      const events = (JSON.parse(buf.toString('utf8')) as { events?: { type?: number; timestamp?: number }[] }).events ?? [];
+      const snap = events.findLast((e) => e.type === 2 && typeof e.timestamp === 'number' && Number.isFinite(e.timestamp) && (until === null || e.timestamp < until));
+      return snap ? snap.timestamp! : null;
     } catch (e) {
       this.log.warn(`snapshot chunk ${key}: ${(e as Error).message}`);
-      return false;
+      return null;
     }
   }
 }

@@ -27,7 +27,7 @@ export class ReplayController {
   @ApiOperation({ summary: 'Filterable, sortable session list with cursor pagination: { items, nextCursor }' })
   @Get()
   list(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Query() q: SessionsQuery) {
-    return this.replay.list(t.orgId!, projectId, q);
+    return this.replay.list(t.orgId!, projectId, q, t.principal?.kind === 'user' ? t.principal.id : undefined);
   }
 
   @ApiOperation({ summary: '{ session, events }: metadata and the events of the session (timeline: clicks, errors, network, console, custom)' })
@@ -36,7 +36,7 @@ export class ReplayController {
     return this.replay.detail(t.orgId!, projectId, sessionId);
   }
 
-  @ApiOperation({ summary: 'Chunk index in playback order: [{ seq, kind, bytes, firstTs, lastTs }]' })
+  @ApiOperation({ summary: 'Chunk index in playback order: [{ seq, kind, bytes, firstTs, lastTs, hasFullSnapshot }] (hasFullSnapshot: playback can start from that chunk)' })
   @Get(':sessionId/replay')
   chunks(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('sessionId') sessionId: string) {
     return this.replay.chunks(t.orgId!, projectId, sessionId);

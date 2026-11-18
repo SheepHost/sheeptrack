@@ -3,10 +3,11 @@
 // Embeds the built player in a host page exactly like the dashboard and checks, in real Chrome, that
 //  A) same origin + sandbox="allow-scripts" is safe but cannot render (rrweb's inner iframe is cross-origin),
 //  B) a distinct player origin + "allow-scripts allow-same-origin" renders, and the player still cannot read host cookies/DOM
-//     nor run recorded scripts (SEC-07).
+//     nor run recorded scripts (SEC-07), and canvas frames are painted while the inner iframe stays allow-same-origin only.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
+import { deflateSync, crc32 } from 'node:zlib';
 import { join, extname } from 'node:path';
 import assert from 'node:assert/strict';
 const { chromium } = createRequire(join(process.env.PLAYWRIGHT_DIR ?? '.', '/'))('playwright');
@@ -16,11 +17,23 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 
 const node = (id, tagName, attributes, childNodes = []) => ({ type: 2, id, tagName, attributes, childNodes });
 const text = (id, textContent) => ({ type: 3, id, textContent });
+// Solid-colour 40x20 PNG (canvas replay check: snapshot red, then a green frame drawn by CanvasPainter).
+function png([r, g, b]) {
+  const chunk = (type, data) => { const len = Buffer.alloc(4), crc = Buffer.alloc(4); len.writeUInt32BE(data.length); crc.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type), data]))); return Buffer.concat([len, Buffer.from(type), data, crc]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(40, 0); ihdr.writeUInt32BE(20, 4); ihdr.set([8, 2, 0, 0, 0], 8);
+  const raw = Buffer.concat(Array.from({ length: 20 }, () => Buffer.from([0, ...Array.from({ length: 40 }, () => [r, g, b]).flat()])));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
+}
+const canvasFrame = (id, base64) => ({ source: 9, id, type: 0, commands: [{ property: 'clearRect', args: [0, 0, 40, 20] },
+  { property: 'drawImage', args: [{ rr_type: 'ImageBitmap', args: [{ rr_type: 'Blob', type: 'image/png', data: [{ rr_type: 'ArrayBuffer', base64 }] }] }, 0, 0] }] });
 const ts = Date.now();
 const chunk = { first_ts: ts, last_ts: ts + 2000, events: [
   { type: 4, data: { href: 'http://x', width: 800, height: 600 }, timestamp: ts },
   { type: 2, timestamp: ts + 1, data: { initialOffset: { top: 0, left: 0 }, node: { type: 0, id: 1, childNodes: [node(2, 'html', {}, [node(3, 'head', {}, [node(4, 'script', {}, [text(5, 'parent.postMessage("PWNED-script","*")')])]),
-    node(6, 'body', { style: 'font:32px sans-serif' }, [node(7, 'h1', {}, [text(8, 'RECORDED PAGE')]), node(9, 'img', { src: 'x:x', onerror: 'parent.postMessage("PWNED-onerror","*")' })])])] } } },
+    node(6, 'body', { style: 'font:32px sans-serif' }, [node(7, 'h1', {}, [text(8, 'RECORDED PAGE')]), node(9, 'img', { src: 'x:x', onerror: 'parent.postMessage("PWNED-onerror","*")' }),
+    node(10, 'canvas', { id: 'c', width: '40', height: '20', rr_dataURL: `data:image/png;base64,${png([255, 0, 0])}` }),
+    node(11, 'canvas', { id: 'svg', width: '40', height: '20', rr_dataURL: `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="parent.postMessage(\'PWNED-svg\',\'*\')"/>').toString('base64')}` })])])] } } },
+  { type: 3, timestamp: ts + 1000, data: canvasFrame(10, png([0, 255, 0])) },
   { type: 3, timestamp: ts + 2000, data: { source: 5, id: 7, text: 'x' } },
 ] };
 
@@ -43,12 +56,21 @@ async function run(name, hostUrl, expectRender) {
   await page.evaluate((c) => { window.__chunk = c; }, chunk);
   // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- e2e only, opaque-origin iframe, no secret
   await page.evaluate(() => document.getElementById('f').contentWindow.postMessage({ type: 'load', mode: 'dom', meta: { totalChunks: 1 } }, '*'));
-  await page.waitForTimeout(2500);
+  await page.waitForTimeout(1500);
+  // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- e2e only, opaque-origin iframe, no secret
+  await page.evaluate(() => document.getElementById('f').contentWindow.postMessage({ type: 'seek', ms: 1500 }, '*')); // past the canvas frame
+  // Render expected: wait (bounded) for CanvasPainter to decode and draw the green frame instead of a fixed delay.
+  if (expectRender) await frame.waitForFunction(() => { const c = document.querySelector('iframe')?.contentDocument?.getElementById('c'); const p = c?.getContext('2d').getImageData(5, 5, 1, 1).data; return !!p && p[0] === 0 && p[1] === 255; }, null, { timeout: 10_000 }).catch(() => {});
+  else await page.waitForTimeout(1000);
   const rendered = await frame.evaluate(() => document.querySelector('iframe')?.contentDocument?.body?.textContent ?? null).catch(() => null);
+  // Canvas: CanvasPainter drew the latest validated frame (green) on the inner canvas, from the player realm.
+  const pixel = await frame.evaluate(() => { const c = document.querySelector('iframe')?.contentDocument?.getElementById('c'); return c ? [...c.getContext('2d').getImageData(5, 5, 1, 1).data] : null; }).catch(() => null);
+  const innerSandbox = await frame.evaluate(() => document.querySelector('iframe')?.getAttribute('sandbox')).catch(() => null);
   const leaks = await frame.evaluate(() => { let dom = 'blocked'; try { dom = parent.document.cookie; } catch {} return { dom, cookie: document.cookie }; }).catch(() => null);
   const pwn = await page.evaluate(() => window.pwn);
   if (out) await page.screenshot({ path: join(out, `${name}.png`) });
-  console.log(name, { rendered: rendered?.includes('RECORDED PAGE') ?? false, leaks, pwn });
+  console.log(name, { rendered: rendered?.includes('RECORDED PAGE') ?? false, leaks, pwn, pixel, innerSandbox });
+  if (expectRender) { assert.deepEqual(pixel, [0, 255, 0, 255], `${name}: canvas frame`); assert.equal(innerSandbox, 'allow-same-origin'); }
   assert.equal(rendered?.includes('RECORDED PAGE') ?? false, expectRender, `${name}: render`);
   if (leaks) { assert.equal(leaks.dom, 'blocked'); assert.ok(!leaks.cookie.includes('SECRET')); }
   assert.deepEqual(pwn, []);

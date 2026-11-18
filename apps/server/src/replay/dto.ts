@@ -1,8 +1,10 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsISO8601, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsISO8601, IsObject, IsOptional, IsString, IsUUID, Length, Matches, Max, Min } from 'class-validator';
+import { PLAYLIST_KINDS, type PlaylistKind } from './replay-workflow.lib.js';
 
 const bool = ['true', 'false'] as const;
+export const SORTS = ['startedAt', 'durationMs', 'errorCount', 'frustrationScore'] as const;
 const s = (max = 200) => [IsOptional(), IsString(), Length(1, max)];
 const apply = (...d: PropertyDecorator[]): PropertyDecorator => (t, k) => d.forEach((x) => x(t, k));
 
@@ -29,8 +31,36 @@ export class SessionsQuery {
   @ApiPropertyOptional({ enum: bool, description: 'Had a click followed by an error' }) @IsOptional() @IsIn(bool) errorClick?: 'true' | 'false';
   @ApiPropertyOptional({ enum: bool }) @IsOptional() @IsIn(bool) hasReplay?: 'true' | 'false';
   @ApiPropertyOptional({ enum: ['prod', 'dev'] }) @IsOptional() @IsIn(['prod', 'dev']) environment?: 'prod' | 'dev';
-  @ApiPropertyOptional({ enum: ['startedAt', 'durationMs', 'errorCount'], default: 'startedAt' }) @IsOptional() @IsIn(['startedAt', 'durationMs', 'errorCount']) sort?: 'startedAt' | 'durationMs' | 'errorCount';
+  @ApiPropertyOptional({ enum: bool, description: 'Frustration score at least FRUSTRATED_MIN_SCORE (true) or below it (false)' }) @IsOptional() @IsIn(bool) frustrated?: 'true' | 'false';
+  @ApiPropertyOptional({ enum: bool, description: 'Sessions the current user has (true) or has not (false) opened. Users only.' }) @IsOptional() @IsIn(bool) viewed?: 'true' | 'false';
+  @ApiPropertyOptional({ description: 'Only the sessions of this collection playlist' }) @IsOptional() @IsUUID() playlist?: string;
+  @ApiPropertyOptional({ enum: SORTS, default: 'startedAt' }) @IsOptional() @IsIn(SORTS) sort?: (typeof SORTS)[number];
   @ApiPropertyOptional({ enum: ['asc', 'desc'], default: 'desc' }) @IsOptional() @IsIn(['asc', 'desc']) order?: 'asc' | 'desc';
   @ApiPropertyOptional({ default: 50, maximum: 100 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
   @ApiPropertyOptional({ description: 'nextCursor of the previous page (valid for the same sort and order)' }) @IsOptional() @IsString() @Length(1, 500) cursor?: string;
+}
+
+export class CreatePlaylistDto {
+  @ApiProperty() @IsString() @Length(1, 100) name!: string;
+  @ApiProperty({ enum: PLAYLIST_KINDS }) @IsIn(PLAYLIST_KINDS) kind!: PlaylistKind;
+  @ApiPropertyOptional({ description: 'Session list query params (filters playlists)' }) @IsOptional() @IsObject() filters?: Record<string, unknown>;
+}
+
+export class UpdatePlaylistDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @Length(1, 100) name?: string;
+  @ApiPropertyOptional({ description: 'Replaces the saved filters (filters playlists only)' }) @IsOptional() @IsObject() filters?: Record<string, unknown>;
+}
+
+export class PlaylistItemDto {
+  @ApiProperty() @IsString() @Length(1, 200) sessionId!: string;
+}
+
+export class PlaylistsQuery {
+  @ApiPropertyOptional({ description: 'Adds `contains` (is this session in each collection)' }) @IsOptional() @IsString() @Length(1, 200) sessionId?: string;
+}
+
+export class CommentDto {
+  // No @Type(() => Number): a JSON body already carries a number, and coercion would turn `true` into 1.
+  @ApiProperty({ description: 'Offset from the replay origin, ms' }) @IsInt() @Min(0) @Max(2147483647) offsetMs!: number;
+  @ApiProperty() @IsString() @Length(1, 2000) text!: string;
 }

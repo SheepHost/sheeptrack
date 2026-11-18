@@ -374,9 +374,16 @@ test('heatmaps: daily aggregation of clicks and scroll, frustration, replay snap
   assert.equal((await A.client.req('GET', api('/heatmaps/snapshot?urlPattern=/pricing', pid))).status, 404);
   const { S3Service } = await import('../core/s3.service.js');
   const key = `o/${A.orgId}/p/${pid}/s/hs1/0.json.gz`;
-  await h.app.get(S3Service).put(key, gzipSync(JSON.stringify({ events: [{ type: 4 }, { type: 2, data: {} }] })), 'application/json', 'gzip');
-  await h.owner.query(`INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256) VALUES ($1, $2, 'hs1', 0, 'dom', $3, 10, $4, $4, 'x')`, [pid, A.orgId, key, new Date(noon.getTime() - 1000).toISOString()]);
-  const snap = await A.client.req('GET', api('/heatmaps/snapshot?urlPattern=/pricing', pid));
-  assert.deepEqual([snap.json.sessionId, snap.json.seq], ['hs1', 0]);
+  // The recorder is loaded lazily: on a landing page its first chunk starts after the $pageview (here 700 ms later).
+  const rec = noon.getTime() + 700;
+  await h.app.get(S3Service).put(key, gzipSync(JSON.stringify({ events: [{ type: 4, timestamp: rec }, { type: 2, timestamp: rec + 5, data: {} }] })), 'application/json', 'gzip');
+  await h.owner.query(`INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256) VALUES ($1, $2, 'hs1', 0, 'dom', $3, 10, $4, $5, 'x')`, [pid, A.orgId, key, new Date(rec).toISOString(), new Date(rec + 5).toISOString()]);
+  for (const pattern of ['/pricing', '/pricing/', 'https://example.com/pricing?a=1']) {
+    const snap = await A.client.req('GET', api(`/heatmaps/snapshot?urlPattern=${encodeURIComponent(pattern)}`, pid));
+    assert.equal(snap.status, 200, `${pattern}: ${snap.text}`);
+    assert.deepEqual([snap.json.sessionId, snap.json.seq, snap.json.showSeq, snap.json.showAt, snap.json.href], ['hs1', 0, 0, new Date(rec + 5 + 1000).toISOString(), 'https://example.com/pricing']);
+  }
+  const slash = (await A.client.req('GET', api(`/heatmaps/clicks?urlPattern=/pricing/&dateFrom=${yesterday}&dateTo=${yesterday}`, pid))).json;
+  assert.equal(slash.total, 5, 'a trailing slash in the pattern still matches /pricing');
 });
 

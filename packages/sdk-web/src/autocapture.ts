@@ -16,7 +16,9 @@ export function installClicks(capture: Capture, onNav: (cb: () => void) => void,
   addEventListener('click', (e) => {
     const t = e.target;
     if (!e.isTrusted || !(t instanceof Element) || n++ >= MAX_CLICKS || t.closest('[data-pt-block]')) return;
-    const sel = selector(t), x = Math.round(e.clientX + scrollX), y = Math.round(e.clientY + scrollY);
+    // Document coordinates, except inside an element fixed to the viewport: it does not move with the scroll and sits at its
+    // top-of-page place in the heatmap background, so its viewport coordinates are its document ones there.
+    const fixed = inFixed(t), sel = selector(t), x = Math.round(e.clientX + (fixed ? 0 : scrollX)), y = Math.round(e.clientY + (fixed ? 0 : scrollY));
     const d = document.documentElement;
     const marked = t.closest('[data-pt-event]')?.getAttribute('data-pt-event');
     const pos = { selector: sel, x, y, doc_w: d.scrollWidth, doc_h: d.scrollHeight };
@@ -42,22 +44,48 @@ export function installClicks(capture: Capture, onNav: (cb: () => void) => void,
   return (err) => { if (pending) { capture('$errorclick', { ...pending, ...err }); pending = undefined; } };
 }
 
-/** One $scroll_depth per page view (heatmaps, FR-RPW-15): max depth as % of document height. */
-export function installScroll(capture: Capture, onNav: (cb: () => void) => void) {
-  let max = 0, sent = false, raf = 0;
+/** Fixed to the viewport: a transform, filter, perspective, contain or will-change on an ancestor of the fixed element makes
+ *  that ancestor its containing block, and it then scrolls with the document. */
+function inFixed(el: Element | null): boolean {
+  let fixed = false;
+  for (; el && el !== document.documentElement; el = el.parentElement) {
+    const s = getComputedStyle(el);
+    if (fixed && ([s.transform, s.perspective, s.filter, (s as any).backdropFilter].some((v) => v && v !== 'none') || /paint|layout|strict|content/.test(s.contain) || /transform|perspective|filter/.test(s.willChange))) fixed = false;
+    if (s.position === 'fixed') fixed = true;
+  }
+  return fixed;
+}
+
+/**
+ * One $scroll_depth per page view (heatmaps, FR-RPW-15): max depth as % of document height.
+ * `pageUrl` = URL of the current page view: on popstate the browser has already moved to the next page when the hook runs, so the
+ * report of the page left uses it and the last measures, never the live location / document.
+ */
+export function installScroll(capture: Capture, onNav: (cb: (popped?: boolean) => void) => void, pageUrl: () => string | undefined) {
+  let max = 0, sent = false, raf = 0, seen = false; // seen: a sample of the current page exists
   const pct = () => {
     const d = document.documentElement, h = Math.max(d.scrollHeight, 1);
     return Math.min(100, Math.round(((scrollY + d.clientHeight) / h) * 100));
   };
-  const measure = () => { raf = 0; max = Math.max(max, pct()); };
-  const report = () => {
+  let h = 0, vh = 0; // last measured document / viewport heights of this page
+  const measure = () => { raf = 0; seen = true; const d = document.documentElement; max = Math.max(max, pct()); h = d.scrollHeight; vh = d.clientHeight; };
+  const report = (leaving = false) => {
     if (sent) return;
     sent = true;
-    const d = document.documentElement;
-    capture('$scroll_depth', { max_pct: Math.max(max, pct()), doc_h: d.scrollHeight, viewport_h: d.clientHeight });
+    if (!leaving) measure(); // still on the page (pagehide, hidden tab, before pushState); after popstate it may be the next page's
+    const url = pageUrl();
+    capture('$scroll_depth', { max_pct: max, doc_h: h, viewport_h: vh, ...(url ? { url } : {}) });
   };
   addEventListener('scroll', () => { raf ||= requestAnimationFrame(measure); }, { passive: true });
-  addEventListener('pagehide', report);
+  addEventListener('pagehide', () => report());
   addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && report());
-  onNav(() => { report(); sent = false; max = 0; });
+  measure();
+  // pushState / replaceState: the hook runs before the URL changes, so the page left is measured now (a scroll still waiting for
+  // its frame counts). popstate: the browser has already moved, so the last sample of the page left is used, if it has one.
+  onNav((popped) => {
+    cancelAnimationFrame(raf);
+    report(popped && seen);
+    sent = false; max = 0; seen = false;
+    raf = requestAnimationFrame(measure); // first screen of the next page
+  });
 }

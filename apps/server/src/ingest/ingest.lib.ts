@@ -23,6 +23,25 @@ export async function inflate(body: Buffer, maxBytes: number): Promise<Buffer> {
   }
 }
 
+/**
+ * Checkpoint chunk: playback can start from it without the chunks before. DOM: it holds an rrweb Meta (type 4, the viewport)
+ * followed by a FullSnapshot (type 2), which the SDK takes at the start and on every checkout; the player starts from the
+ * snapshot keeping only a Meta seen before it in the same chunk, so a snapshot without its Meta is not one. Frames: it holds a
+ * screenshot. The first chunk of a session is always one.
+ */
+export function isCheckpoint(kind: 'dom' | 'frames', seq: number, chunk: { events?: unknown; frames?: unknown }): boolean {
+  if (seq === 0) return true;
+  if (kind === 'frames') return Array.isArray(chunk.frames) && chunk.frames.length > 0;
+  if (!Array.isArray(chunk.events)) return false;
+  let meta = false;
+  for (const e of chunk.events) {
+    if (!isObject(e)) continue;
+    if (e.type === 4) meta = true;
+    else if (e.type === 2 && meta) return true;
+  }
+  return false;
+}
+
 export function parseJson(buf: Buffer): unknown {
   try {
     return JSON.parse(buf.toString('utf8'));
@@ -213,3 +232,9 @@ export function flagProps(client: Record<string, unknown> | undefined, traits: R
   for (const k of SPOOFABLE_PROPS) delete props[k];
   return { ...props, ...traits, ...(country ? { country } : {}), distinct_id: distinctId, $distinct_id: distinctId };
 }
+
+const LOG_LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const;
+type LogLevel = (typeof LOG_LEVELS)[number];
+/** Project setting for the console levels captured by the web SDK; anything malformed means "SDK default". */
+export const consoleLevels = (v: unknown): LogLevel[] | false | undefined =>
+  v === false ? false : Array.isArray(v) ? LOG_LEVELS.filter((l) => v.includes(l)) : undefined;

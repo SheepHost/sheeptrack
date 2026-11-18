@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { restoreHistory, useTimers, baseCfg, load, mockFetch, tick } from './helpers.js';
+import { restoreHistory, useTimers, baseCfg, load, mockFetch, tick, until } from './helpers.js';
 
 beforeEach(() => { restoreHistory(); useTimers(); localStorage.clear(); history.replaceState(null, '', '/'); });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -17,10 +17,12 @@ describe('batching', () => {
     expect(be.events()).toHaveLength(0);
     sdk.track('e19');
     await tick(10);
+    await until(() => be.events().length > 0); // the batch is gzipped first (real I/O)
     expect(be.events()).toHaveLength(1);
     expect(be.events()[0].body.batch).toHaveLength(20);
     sdk.track('late');
     await tick(5000);
+    await until(() => be.events().length > 1);
     expect(be.events()).toHaveLength(2);
     expect(be.events()[1].body.batch[0].event).toBe('late');
   });
@@ -32,6 +34,8 @@ describe('batching', () => {
     await tick(10);
     sdk.track('a');
     await tick(5000);
+    await until(() => be.events().length > 0); // the batch is gzipped first (real I/O)
+    expect(be.events()).toHaveLength(1);
     expect(be.events()[0].body.batch[0]).not.toHaveProperty('environment');
   });
 

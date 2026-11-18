@@ -1,7 +1,7 @@
-import { ChunkInfo, TimelineEvent } from '../../core/api-observe';
+import { ChunkInfo, SessionComment, TimelineEvent } from '../../core/api-observe';
 import { ConsoleEntry, LoadMeta, Marker, MarkerKind, NetworkEntry } from './player-protocol';
 
-export type ItemKind = MarkerKind | 'page';
+export type ItemKind = Exclude<MarkerKind, 'comment'> | 'page';
 export interface TimelineItem { id: string; t: number; kind: ItemKind; label: string }
 
 /** Replay origin: epoch ms of the first chunk (all player times are relative to it). Falls back to the session start. */
@@ -17,7 +17,7 @@ export function loadMeta(chunks: ChunkInfo[], fallbackDuration: number, base?: s
     totalChunks: chunks.length,
     durationMs: last ? Math.max(0, Date.parse(last.lastTs) - Date.parse(chunks[0].firstTs)) : fallbackDuration,
     // seq = position: the player wants 0..N-1, stored seqs can have gaps (a lost upload).
-    chunks: chunks.map((c, i) => ({ seq: i, first_ts: Date.parse(c.firstTs), last_ts: Date.parse(c.lastTs) })),
+    chunks: chunks.map((c, i) => ({ seq: i, first_ts: Date.parse(c.firstTs), last_ts: Date.parse(c.lastTs), ...(c.hasFullSnapshot ? { checkpoint: true } : {}) })),
     base,
   };
 }
@@ -48,10 +48,19 @@ export function buildTimeline(events: TimelineEvent[], origin: number): Timeline
 /** Markers sent to the player: everything but page views. */
 export const toMarkers = (items: TimelineItem[]): Marker[] => items.filter((i): i is TimelineItem & { kind: MarkerKind } => i.kind !== 'page').map((i) => ({ t: i.t, kind: i.kind, label: i.label || undefined }));
 
+/** Comments shown on the progress bar (kind 'comment'), labelled "author: text". */
+export const commentMarkers = (comments: SessionComment[]): Marker[] =>
+  comments.map((c) => ({ t: c.offsetMs, kind: 'comment' as const, label: `${c.author ? c.author.name + ': ' : ''}${c.text}`.slice(0, 200) }));
+
+/** The player reports the end of the replay: it was playing and stopped within half a second of the end. */
+export const reachedEnd = (wasPlaying: boolean, m: { current: number; total: number; playing: boolean }): boolean =>
+  wasPlaying && !m.playing && m.total > 0 && m.current >= m.total - 500;
+
 export function buildNetwork(events: TimelineEvent[], origin: number): NetworkEntry[] {
   return events.filter((e) => e.name === '$network').map((e) => ({
     t: Math.max(0, Date.parse(e.ts) - origin), method: str(e.props['method'], 16) || 'GET', url: str(e.props['url'], 2000),
     status: typeof e.props['status'] === 'number' ? e.props['status'] : 0, durationMs: typeof e.props['duration_ms'] === 'number' ? e.props['duration_ms'] : undefined,
+    size: typeof e.props['size'] === 'number' && e.props['size'] >= 0 ? e.props['size'] : undefined,
   }));
 }
 
@@ -61,6 +70,11 @@ export function buildConsole(events: TimelineEvent[], origin: number): ConsoleEn
     t: Math.max(0, Date.parse(e.ts) - origin), level: (LEVELS.includes(str(e.props['level'])) ? str(e.props['level']) : 'log') as ConsoleEntry['level'], text: str(e.props['message'], 5000),
   }));
 }
+
+const SKIP_KEY = 'st.replay.skipInactive';
+/** Viewer preference: skip inactivity during replay. On unless the viewer turned it off (like PostHog). */
+export const skipInactivePref = (get: (k: string) => string | null): boolean => get(SKIP_KEY) !== 'false';
+export const saveSkipInactivePref = (set: (k: string, v: string) => void, on: boolean): void => set(SKIP_KEY, String(on));
 
 /** Jump target (`?at=`): a plain number is a ms offset, anything else an ISO timestamp of an event. */
 export function jumpTarget(at: string | null | undefined, origin: number): number | null {

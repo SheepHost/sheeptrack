@@ -38,18 +38,40 @@ export interface EventRow { id: string; ts: string; name: string; distinctId: st
 export interface SessionRow {
   id: string; distinctId: string; environment: string; startedAt: string; endedAt: string; durationMs: number; entryUrl: string | null;
   platform: string | null; os: string | null; appVersion: string | null; country: string | null; errorCount: number; hasReplay: boolean; bytes: number;
+  /** Frustration signals (absent on older servers); `viewed` only for a signed-in user. */
+  rageClicks?: number; deadClicks?: number; errorClicks?: number; frustrationScore?: number; viewed?: boolean;
 }
+export type PlaylistKind = 'filters' | 'collection';
+export interface Playlist {
+  id: string; name: string; kind: PlaylistKind; filters: Record<string, string>; createdBy: string | null; createdAt: string; updatedAt: string;
+  sessionCount: number | null; contains?: boolean;
+}
+export interface SessionComment { id: string; sessionId: string; offsetMs: number; text: string; createdAt: string; author: { id: string; name: string } | null }
 export interface TimelineEvent { id: string; ts: string; name: string; distinctId: string; props: Record<string, unknown> }
 export interface SessionDetail { session: SessionRow; events: TimelineEvent[] }
-export interface ChunkInfo { seq: number; kind: 'dom' | 'frames'; bytes: number; firstTs: string; lastTs: string }
+/** hasFullSnapshot: a checkpoint, playback can start from this chunk (absent from older servers). */
+export interface ChunkInfo { seq: number; kind: 'dom' | 'frames'; bytes: number; firstTs: string; lastTs: string; hasFullSnapshot?: boolean }
 export type IssueStatus = 'open' | 'resolved' | 'ignored' | 'regressed';
 export interface Issue {
   id: string; fingerprint: string; title: string; status: IssueStatus; firstSeen: string; lastSeen: string; count: number;
   lastVersion: string | null; versions: string[]; resolvedVersion: string | null;
+  /** Latest occurrence inside a session with a replay (list only): open the replay at `ts`. */
+  replay?: { sessionId: string; ts: string } | null;
 }
 export interface Occurrence { id: string; ts: string; distinctId: string; sessionId: string | null; release: string | null; message: string | null; stack: string | null; stackResolved: string | null; url: string | null }
-export interface IssueSession { id: string; distinctId: string; startedAt: string; durationMs: number; errorCount: number; hasReplay: boolean; platform: string | null; appVersion: string | null; country: string | null }
+export interface IssueSession {
+  id: string; distinctId: string; startedAt: string; durationMs: number; errorCount: number; hasReplay: boolean; platform: string | null; appVersion: string | null; country: string | null;
+  /** First occurrence of the issue in this session, and how many times it happened there. */
+  errorAt?: string; occurrences?: number;
+}
 export interface IssueDetail { issue: Issue; occurrences: Occurrence[]; sessions: IssueSession[] }
+export type SegmentTone = 'good' | 'bad' | 'neutral';
+export interface AiSummary {
+  sessionId: string; summary: string; intent: string; outcome: 'success' | 'failure' | 'unclear';
+  frictions: { t: number; text: string }[]; reproSteps: string[]; segments: { startMs: number; endMs: number; tone: SegmentTone; label: string }[];
+  model: string; createdAt: string;
+}
+export type AiSummaryState = { status: 'not_configured' } | { status: 'none' } | { status: 'ready'; summary: AiSummary };
 export interface Page<T> { items: T[]; nextCursor: string | null }
 export interface ShareInfo { kind: 'replay' | 'project'; projectId: string; expiresAt: string | null; session?: SessionRow; events?: TimelineEvent[] }
 export interface ShareLink { id: string; token: string; url: string; expiresAt: string | null }
@@ -88,7 +110,25 @@ export class ObserveApi {
   session(project: string, id: string) { return this.get<SessionDetail>(`${this.p(project)}/sessions/${encodeURIComponent(id)}`); }
   chunks(project: string, id: string) { return this.get<ChunkInfo[]>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/replay`); }
   chunk(project: string, id: string, seq: number) { return this.get<unknown>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/replay/${seq}`); }
+  aiSummary(project: string, id: string) { return this.get<AiSummaryState>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/ai-summary`); }
+  generateAiSummary(project: string, id: string, lang: 'fr' | 'en') { return this.post<AiSummaryState>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/ai-summary`, { lang }); }
   deleteSession(project: string, id: string) { return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/sessions/${encodeURIComponent(id)}`))); }
+  markViewed(project: string, id: string) { return this.post<void>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/view`, {}); }
+  comments(project: string, id: string) { return this.get<SessionComment[]>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/comments`); }
+  addComment(project: string, id: string, offsetMs: number, text: string) {
+    return this.post<SessionComment>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/comments`, { offsetMs: Math.max(0, Math.round(offsetMs)), text });
+  }
+  deleteComment(project: string, id: string, commentId: string) {
+    return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/sessions/${encodeURIComponent(id)}/comments/${commentId}`)));
+  }
+  playlists(project: string, sessionId?: string) { return this.get<Playlist[]>(`${this.p(project)}/session-playlists`, { sessionId }); }
+  createPlaylist(project: string, body: { name: string; kind: PlaylistKind; filters?: Record<string, string> }) { return this.post<Playlist>(`${this.p(project)}/session-playlists`, body); }
+  renamePlaylist(project: string, id: string, name: string) { return firstValueFrom(this.http.patch<Playlist>(apiUrl(`${this.p(project)}/session-playlists/${id}`), { name })); }
+  deletePlaylist(project: string, id: string) { return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/session-playlists/${id}`))); }
+  addToPlaylist(project: string, id: string, sessionId: string) { return this.post<void>(`${this.p(project)}/session-playlists/${id}/items`, { sessionId }); }
+  removeFromPlaylist(project: string, id: string, sessionId: string) {
+    return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/session-playlists/${id}/items/${encodeURIComponent(sessionId)}`)));
+  }
   createShare(project: string, sessionId: string, expiresInDays: number) { return this.post<ShareLink>(`${this.p(project)}/share-links`, { targetKind: 'replay', targetId: sessionId, expiresInDays }); }
 
   issues(project: string, q: Q) { return this.get<Page<Issue>>(`${this.p(project)}/issues`, q); }

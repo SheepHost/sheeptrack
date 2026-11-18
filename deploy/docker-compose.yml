@@ -53,6 +53,14 @@ services:
       DEFAULT_PLAN: ${DEFAULT_PLAN:-}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      # Résumés IA des sessions (Claude Agent SDK) : identifiant de repli de l'instance ; sans lui, seules les organisations qui ont
+      # enregistré leur propre clé en ont. CLAUDE_CODE_OAUTH_TOKEN : réservé à une instance utilisée par le titulaire de l'abonnement.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      REPLAY_AI_MODEL: ${REPLAY_AI_MODEL:-claude-sonnet-5-5}
+      REPLAY_AI_EFFORT: ${REPLAY_AI_EFFORT:-low}
+      REPLAY_AI_RATE_PER_HOUR: ${REPLAY_AI_RATE_PER_HOUR:-20}
+      REPLAY_AI_TIMEOUT_MS: ${REPLAY_AI_TIMEOUT_MS:-90000}
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
     # Domaines : onglet Domains de Dokploy (service app, port 3000, HTTPS off : TLS terminé en amont par Caddy).

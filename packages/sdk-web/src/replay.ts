@@ -1,7 +1,21 @@
 import { record } from 'rrweb';
 import type { ReplayCtx, ReplayHandle } from './ctx.js';
+import { pack } from './util.js';
 
-const FLUSH_MS = 5000, MAX_BYTES = 1_000_000, MAX_PENDING = 20; // raw bytes: a safe proxy for 512 KB gzipped
+const FLUSH_MS = 5000, MAX_PENDING = 20;
+/**
+ * A full snapshot at most every 2 min: the player seeks from the last one instead of replaying the session from its start.
+ * rrweb checks the delay on each incremental event, so an idle page gets its checkpoint with its next event, not on a clock
+ * (nothing happened in between: the seek has nothing to replay there).
+ */
+export const CHECKOUT_MS = 120_000;
+/**
+ * Chunk cut: when its estimated size on the wire (raw size × last gzip ratio) reaches WIRE_BYTES, or its raw size reaches RAW_BYTES
+ * (the server inflates at most 8 MiB and accepts at most 2 MiB on the wire). Without CompressionStream the ratio stays 1: 1 MB raw.
+ */
+const WIRE_BYTES = 1_000_000, RAW_BYTES = 2_000_000;
+type Chunk = { sid: string; seq: number; body: string | Blob; ready: Promise<unknown> };
+const CANVAS_FPS = 2, CANVAS_QUALITY = 0.4; // canvas frames: low rate, WebP ~0.4 (~20-60 KB per full-screen frame)
 const SENSITIVE_ATTR = /token|secret|password|passwd|email|auth|csrf|nonce|card/i;
 const URL_ATTR = new Set(['href', 'src', 'action', 'poster', 'srcset']);
 
@@ -43,6 +57,18 @@ export function cleanSrcset(v: string, drop: string[]): string {
   }
   return out.join(', ');
 }
+/**
+ * Top window: merge the iframes that send their events. Framed page: rrweb would post every event to window.parent
+ * with targetOrigin '*', so only do it when the parent's origin is verified and explicitly allowed; otherwise record on its own.
+ * Only location.ancestorOrigins names the actual parent; document.referrer is the page that started the navigation, which
+ * can differ from the embedding one, so where ancestorOrigins is missing (Firefox) the frame records separately.
+ */
+export function crossOriginIframes(cfg: ReplayCtx['cfg'], w: Window = window): boolean {
+  if (cfg.cross_origin_iframes !== true) return false;
+  if (w.parent === w) return true;
+  const parent = w.location.ancestorOrigins?.[0]; // Chrome, Safari
+  return !!parent && (cfg.iframe_parent_origins ?? []).includes(parent);
+}
 function scrubEvent(e: any, drop: string[]) {
   const d = e.data;
   if (e.type === 4 && typeof d?.href === 'string') d.href = clean(d.href, drop);
@@ -54,74 +80,114 @@ function scrubEvent(e: any, drop: string[]) {
   return e;
 }
 
+/** Splits off a trailing rrweb Meta (type 4) so it travels with the FullSnapshot that follows it; a lone Meta is sent as is. */
+export function holdTrailingMeta<E extends { type: number }>(events: E[]): [E[], E | undefined] {
+  return events.length > 1 && events[events.length - 1].type === 4 ? [events.slice(0, -1), events[events.length - 1]] : [events, undefined];
+}
+
 export function start(ctx: ReplayCtx): ReplayHandle {
   const { cfg } = ctx;
   const drop = ctx.dropParams;
-  let buf: any[] = [], size = 0, first = 0, timer = 0, stopFn: (() => void) | undefined, cur = '';
-  const pending: { sid: string; seq: number; json: string }[] = [];
-  let sending = false, dead = false;
+  let buf: any[] = [], size = 0, first = 0, timer = 0, stopFn: (() => void) | undefined, cur = '', ratio = 1;
+  const pending: Chunk[] = [];
+  let sending = false, dead = false, posting: Chunk | undefined;
+  // Bumped on every stop / pause: rrweb never removes its iframe 'message' listener, which keeps calling the emit of the
+  // recorder it was created for. Each emit only accepts events while its recorder is the current one.
+  let gen = 0;
 
   async function pump() {
     if (sending) return;
     sending = true;
-    while (pending.length && !dead) {
-      const c = pending[0];
-      const st = await ctx.post(c.sid, c.seq, c.json); // retried with backoff by the core; 0 = gave up
-      if (st === 403) { stop(); break; } // consent refused server-side (FR-CMP-08)
-      if (dead) break;
-      const i = pending.indexOf(c); // by identity: beacon() or the MAX_PENDING cap may have removed others meanwhile
-      if (i >= 0) pending.splice(i, 1);
-    }
-    sending = false;
+    try {
+      while (pending.length && !dead) {
+        const c = pending[0];
+        await c.ready; // gzip done (or failed: the JSON goes out as a plain-text Blob)
+        if (dead) break;
+        if (!pending.includes(c)) continue; // sent by beacon() meanwhile
+        posting = c;
+        const st = await ctx.post(c.sid, c.seq, c.body); // retried with backoff by the core; 0 = gave up
+        posting = undefined;
+        if (st === 403) { stop(); break; } // consent refused server-side (FR-CMP-08)
+        if (dead) break;
+        const i = pending.indexOf(c); // by identity: beacon() or the MAX_PENDING cap may have removed others meanwhile
+        if (i >= 0) pending.splice(i, 1);
+      }
+    } catch { /* unexpected post failure: the chunk stays queued for the next flush */ } finally { sending = false; posting = undefined; }
   }
-  function cut(): { sid: string; seq: number; json: string } | null {
+  function cut(): Chunk | null {
     if (!buf.length) return null;
     const sid = ctx.sessionId();
-    const events = buf;
-    buf = []; size = 0;
-    const json = JSON.stringify({ distinct_id: ctx.distinctId(), consent: ctx.consent(), first_ts: first, last_ts: events[events.length - 1].timestamp, events });
+    // rrweb emits Meta right before a FullSnapshot: a cut between them would leave the next chunk without the Meta, and the server only
+    // marks a chunk as a seek checkpoint when its snapshot has one. A trailing Meta waits for the next chunk.
+    const [events, hold] = holdTrailingMeta(buf);
+    const firstTs = first;
+    buf = hold ? [hold] : []; size = hold ? JSON.stringify(hold).length : 0;
+    if (hold) first = hold.timestamp;
+    const json = JSON.stringify({ distinct_id: ctx.distinctId(), consent: ctx.consent(), first_ts: firstTs, last_ts: events[events.length - 1].timestamp, events });
     if (cur && sid !== cur) setTimeout(() => record.takeFullSnapshot(), 0); // new session needs its own base snapshot
     cur = sid;
-    return { sid, seq: ctx.nextSeq(), json };
+    const c: Chunk = { sid, seq: ctx.nextSeq(), body: json, ready: Promise.resolve() };
+    // Compressed off the hot path; until then (e.g. a beacon at pagehide) the chunk goes out as plain JSON. If gzip fails, a
+    // plain-text Blob: post() sends a Blob as is instead of trying to compress the string again.
+    c.ready = pack(json).then((b) => { c.body = b; ratio = Math.min(1, Math.max(0.02, b.size / json.length)); }, () => { c.body = new Blob([json], { type: 'text/plain' }); });
+    return c;
   }
   function flush() {
     clearTimeout(timer); timer = 0;
     const c = cut();
     if (c) { pending.push(c); if (pending.length > MAX_PENDING) pending.shift(); void pump(); }
   }
-  function begin() {
+  function begin(withCanvas = true) {
     const mask = cfg.mask;
-    stopFn = record({
-      emit(e) {
-        if (!buf.length) first = e.timestamp;
-        scrubEvent(e, drop);
-        buf.push(e);
-        size += JSON.stringify(e).length;
-        if (size >= MAX_BYTES) flush(); else timer ||= setTimeout(flush, FLUSH_MS) as unknown as number;
-      },
-      maskAllInputs: mask.all_inputs !== false,
-      maskInputOptions: { password: true, email: true, tel: true, text: true, search: true, url: true, number: true, textarea: true, select: true },
-      maskTextSelector: ['[data-pt-mask]', 'option', '[contenteditable]:not([contenteditable=false])', mask.text_selector].filter(Boolean).join(','),
-      blockSelector: ['[data-pt-block]', mask.block_selector].filter(Boolean).join(','),
-      recordCanvas: false, // the player cannot replay canvas (needs allow-scripts)
-      sampling: { mousemove: 50, scroll: 150 },
-      slimDOMOptions: 'all',
-      inlineStylesheet: true,
-    });
+    const canvas = cfg.canvas === true && withCanvas;
+    const id = ++gen;
+    try {
+      stopFn = record({
+        emit(e) {
+          if (id !== gen) return; // a stopped (or failed) recorder: rrweb's leftover iframe listener
+          if (!buf.length) first = e.timestamp;
+          buf.push(e);
+          size += JSON.stringify(e).length;
+          if (size >= RAW_BYTES || size * ratio >= WIRE_BYTES) flush(); else timer ||= setTimeout(flush, FLUSH_MS) as unknown as number;
+        },
+        maskAllInputs: mask.all_inputs !== false,
+        maskInputOptions: { password: true, email: true, tel: true, text: true, search: true, url: true, number: true, textarea: true, select: true },
+        maskTextSelector: ['[data-pt-mask]', 'option', '[contenteditable]:not([contenteditable=false])', mask.text_selector].filter(Boolean).join(','),
+        blockSelector: ['[data-pt-block]', mask.block_selector].filter(Boolean).join(','),
+        checkoutEveryNms: CHECKOUT_MS,
+        // Canvas as WebP frames, opt-in per project (docs/replay-canvas.md). Blocked canvases ([data-pt-block]) are skipped.
+        recordCanvas: canvas,
+        sampling: { mousemove: 50, scroll: 150, ...(canvas && { canvas: CANVAS_FPS }) },
+        dataURLOptions: canvas ? { type: 'image/webp', quality: CANVAS_QUALITY } : {},
+        // The SDK must run in the child too; it then posts its events to the parent instead of uploading them.
+        recordCrossOriginIframes: crossOriginIframes(cfg),
+        slimDOMOptions: 'all',
+        inlineStylesheet: true,
+        // Through rrweb's event processor, so a framed page scrubs its events before rrweb posts them to the parent too.
+        plugins: [{ name: 'pt/scrub', options: {}, eventProcessor: (e) => scrubEvent(e, drop) }],
+      });
+    } catch (err) {
+      if (!canvas) throw err;
+    }
+    // Canvas setup failed (e.g. the worker refused by the site's CSP): rrweb either swallows it and returns undefined, or
+    // throws, since it builds the canvas worker outside its own try. Retry once without canvas; begin() bumps gen, so
+    // whatever the failed setup left registered no longer feeds the buffer.
+    if (!stopFn && canvas) begin(false);
   }
   /** Consent withdrawn or refused: discard everything, send nothing. */
-  function stop() { stopFn?.(); stopFn = undefined; dead = true; clearTimeout(timer); timer = 0; buf = []; size = 0; pending.length = 0; }
+  function stop() { gen++; stopFn?.(); stopFn = undefined; dead = true; clearTimeout(timer); timer = 0; buf = []; size = 0; pending.length = 0; }
   begin();
   return {
     stop,
-    pause() { stopFn?.(); stopFn = undefined; flush(); }, // user pause keeps what was recorded
+    pause() { gen++; stopFn?.(); stopFn = undefined; flush(); }, // user pause keeps what was recorded
     resume() { if (!stopFn && !dead) begin(); },
     beacon() { // hidden/pagehide: ship the current buffer and anything still unacknowledged
       if (dead) return;
       const c = cut();
       if (c) pending.push(c);
-      // A refused beacon (> ~64 KB, e.g. a full snapshot) stays queued; the chunk being POSTed is left to pump().
-      for (const p of pending.slice(sending ? 1 : 0)) if (ctx.beacon(p.sid, p.seq, p.json)) pending.splice(pending.indexOf(p), 1);
+      // A refused beacon (> ~64 KB, e.g. a full snapshot) stays queued; only a chunk whose POST has started is left to pump()
+      // (one still waiting for gzip goes by beacon: pump() skips it afterwards).
+      for (const p of pending.slice()) if (p !== posting && ctx.beacon(p.sid, p.seq, p.body)) pending.splice(pending.indexOf(p), 1);
     },
   };
 }

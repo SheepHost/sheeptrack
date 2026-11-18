@@ -29,21 +29,40 @@ export function absolutize(attrs: Record<string, unknown> | undefined, base: str
   }
 }
 
-type SNode = { attributes?: Record<string, unknown>; childNodes?: SNode[] };
-function cleanNode(n: SNode | undefined, base?: string): void {
+type SNode = { id?: number; tagName?: string; attributes?: Record<string, unknown>; childNodes?: SNode[] };
+/** A canvas snapshot found in recorded data (`rr_dataURL`), removed from the node so rrweb never loads it itself. */
+export type CanvasSnapshot = (event: object, id: number, dataUrl: unknown) => void;
+
+/** Attribute map of recorded data: only a plain object is inspected (recorded data is untrusted, whatever its type says). */
+const attrMap = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
+
+function cleanNode(n: SNode | undefined, base?: string, canvas?: (id: number, url: unknown) => void): void {
   if (!n || typeof n !== 'object') return;
-  cleanAttributes(n.attributes);
-  absolutize(n.attributes, base);
-  if (Array.isArray(n.childNodes)) n.childNodes.forEach((c) => cleanNode(c, base));
+  const attrs = attrMap(n.attributes);
+  cleanAttributes(attrs);
+  absolutize(attrs, base);
+  if (attrs && 'rr_dataURL' in attrs) {
+    // Canvas content is painted by CanvasPainter after strict validation; rrweb would load any URL through an <img>.
+    if (typeof n.tagName === 'string' && n.tagName.toLowerCase() === 'canvas' && typeof n.id === 'number') canvas?.(n.id, attrs.rr_dataURL);
+    delete attrs.rr_dataURL;
+  }
+  if (Array.isArray(n.childNodes)) n.childNodes.forEach((c) => cleanNode(c, base, canvas));
 }
 
-/** In-place cleanup of rrweb events: full snapshots (type 2), mutation adds and attribute changes (type 3, source 0). */
-export function sanitizeEvents(events: unknown[], base?: string): void {
+/**
+ * In-place cleanup of rrweb events: full snapshots (type 2), mutation adds and attribute changes (type 3, source 0).
+ * `onCanvas` receives the canvas snapshots taken out of them, keyed by their event.
+ */
+export function sanitizeEvents(events: unknown[], base?: string, onCanvas?: CanvasSnapshot): void {
   for (const e of events as { type?: number; data?: any }[]) {
-    if (e?.type === 2) cleanNode(e.data?.node, base);
+    const canvas = onCanvas && ((id: number, url: unknown) => onCanvas(e, id, url));
+    if (e?.type === 2) cleanNode(e.data?.node, base, canvas);
     else if (e?.type === 3 && e.data?.source === 0) {
-      for (const a of e.data.adds ?? []) cleanNode(a?.node, base);
-      for (const a of e.data.attributes ?? []) { cleanAttributes(a?.attributes); absolutize(a?.attributes, base); }
+      for (const a of Array.isArray(e.data.adds) ? e.data.adds : []) cleanNode(a?.node, base, canvas);
+      for (const a of Array.isArray(e.data.attributes) ? e.data.attributes : []) {
+        const attrs = attrMap(a?.attributes);
+        cleanAttributes(attrs); absolutize(attrs, base); if (attrs) delete attrs.rr_dataURL;
+      }
     }
   }
 }

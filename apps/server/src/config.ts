@@ -12,6 +12,13 @@ export function checkSecret(name: string, value: string, production: boolean): s
   if (production && (value.length < 32 || value.includes('change-me'))) throw new Error(`${name} must be a random string of at least 32 characters (openssl rand -hex 32), not a default value`);
   return value;
 }
+/** Positive integer setting: blank or unset gives the default, anything else that is not an integer >= min stops startup. */
+export function positiveInt(name: string, raw: string | undefined, def: number, min = 1): number {
+  if (raw === undefined || raw.trim() === '') return def;
+  const n = Number(raw.trim());
+  if (!Number.isInteger(n) || n < min) throw new Error(`${name} must be an integer >= ${min} (got "${raw}")`);
+  return n;
+}
 const production = (e.PUBLIC_URL ?? '').startsWith('https://');
 
 export const config = {
@@ -60,6 +67,17 @@ export const config = {
   playerDir: e.PLAYER_DIR || undefined,
   playerOrigin: undefined as string | undefined, // set below
   sdkDir: e.SDK_DIR || undefined,
+  /** AI session summaries through the Claude Agent SDK: on when a credential is set (API key preferred over the Claude subscription token). */
+  replayAi: {
+    apiKey: e.ANTHROPIC_API_KEY || undefined,
+    oauthToken: e.CLAUDE_CODE_OAUTH_TOKEN || undefined,
+    model: e.REPLAY_AI_MODEL || 'claude-sonnet-5-5',
+    effort: (['low', 'medium', 'high'].includes(e.REPLAY_AI_EFFORT ?? '') ? e.REPLAY_AI_EFFORT : 'low') as 'low' | 'medium' | 'high',
+    /** Summaries generated per project and per hour (regenerations included). */
+    ratePerHour: positiveInt('REPLAY_AI_RATE_PER_HOUR', e.REPLAY_AI_RATE_PER_HOUR, 20),
+    /** Milliseconds; a bare "90s" or NaN would make setTimeout fire after 1 ms and abort every run. */
+    timeoutMs: positiveInt('REPLAY_AI_TIMEOUT_MS', e.REPLAY_AI_TIMEOUT_MS, 90_000, 1000),
+  },
 };
 
 /** Optional absolute URL of a second host serving /player (SEC-07): the dashboard then embeds the player with allow-same-origin, which is only safe on another origin. */

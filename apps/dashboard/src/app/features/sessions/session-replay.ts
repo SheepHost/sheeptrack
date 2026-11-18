@@ -1,13 +1,15 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, ElementRef, inject, input, output, resource, signal, untracked, viewChild } from '@angular/core';
-import { ChunkInfo, SessionDetail } from '../../core/api-observe';
+import { ChunkInfo, SessionComment, SessionDetail } from '../../core/api-observe';
 import { I18n } from '../../core/i18n';
 import { PlayerFrame } from './player-frame';
 import { Settings } from '../../core/settings';
 import { Badge, EmptyState, Select, Skeleton } from '../../ui';
 import { fmtDuration, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
-import { ParentMessage, parsePlayerMessage } from './player-protocol';
-import { ItemKind, TimelineItem, buildConsole, buildNetwork, buildTimeline, jumpTarget, loadMeta, pageBase, replayOrigin, toMarkers } from './player.logic';
+import { ChunkLoader } from './chunk-loader';
+import { ParentMessage, Segment, parsePlayerMessage } from './player-protocol';
+import { ItemKind, TimelineItem, buildConsole, buildNetwork, buildTimeline, commentMarkers, jumpTarget, loadMeta, pageBase, reachedEnd, replayOrigin, saveSkipInactivePref, skipInactivePref, toMarkers } from './player.logic';
+import { store } from '../../core/storage';
 
 /** Where a replay comes from: the admin API or a public share link. */
 export interface ReplaySource {
@@ -21,8 +23,8 @@ const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'p
 
 /**
  * Sandboxed replay (SEC-07): the player runs in an iframe with `sandbox="allow-scripts"` (opaque origin, no cookies).
- * This component is its only link to the data: it fetches chunks with the user's credentials and forwards them by postMessage,
- * progressively, so playback starts before the whole session is downloaded.
+ * This component is its only link to the data: it fetches the chunks the player asks for with the user's credentials (several at a time)
+ * and forwards them by postMessage, so playback starts before the whole session is downloaded.
  */
 @Component({
   selector: 'st-session-replay',
@@ -66,6 +68,7 @@ const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'p
               } @else {
                 <p class="muted small">{{ t('sessions.noEvents') }}</p>
               }
+              <ng-content select="[replay-side]" />
             </aside>
           </div>
         }
@@ -76,7 +79,7 @@ const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'p
     :host { display: block; container-type: inline-size; }
     .layout { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
     .player { width: 100%; height: min(70vh, 640px); min-height: 320px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); display: block; }
-    .side { display: grid; gap: var(--sp-3); max-height: min(70vh, 640px); grid-template-rows: auto minmax(0, 1fr); }
+    .side { display: grid; gap: var(--sp-3); max-height: min(70vh, 640px); grid-template-rows: auto minmax(0, 1fr) auto; }
     .items { list-style: none; margin: 0; padding: 0; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); }
     .item { display: grid; grid-template-columns: 3.5rem auto minmax(0, 1fr); gap: var(--sp-2); align-items: center; width: 100%; text-align: left; border: 0; background: none; padding: var(--sp-2) var(--sp-3); min-height: var(--hit); cursor: pointer; border-bottom: 1px solid var(--border); }
     .item:hover:not(:disabled), .item:focus-visible { background: var(--surface-2); } .item.now { background: var(--primary-tint); }
@@ -93,21 +96,43 @@ export class SessionReplay {
   /** Event timestamp (ISO) or offset in ms to jump to once loaded. */
   readonly at = input<string | null>(null);
   readonly loaded = output<SessionDetail>();
+  /** Comments of the session, drawn as 'comment' markers on the progress bar. */
+  readonly comments = input<SessionComment[]>([]);
+  /** Start playing as soon as the player is ready (autoplay chain). */
+  readonly autoplay = input(false);
+  /** The replay played to its end. */
+  readonly ended = output<void>();
+  /** Phases drawn under the player track (AI summary); [] clears them. */
+  readonly segments = input<Segment[]>([]);
 
   private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
   protected readonly filter = signal<string>('all');
   protected readonly chunkError = signal(false);
-  private readonly time = signal(0);
+  /** Current position, ms from the replay origin (as reported by the player). */
+  readonly time = signal(0);
+  private playing = false;
   private ready = false;
-  private sent = new Set<number>();
-  private pumping = false;
+  /** Seek asked before the player was ready, sent once it is. */
+  private pendingSeek: number | null = null;
   private alive = true;
+  /** Chunks by position (the player counts 0..N-1; stored seqs can have gaps), downloaded in parallel as the player asks for them. */
+  private readonly loader = new ChunkLoader(
+    // async: a synchronous throw of chunk() becomes a rejected download, handled by the retry path.
+    async (i) => {
+      const src = this.source(), d = valueOf(this.data);
+      // The loaded data must belong to the current source (it still holds the previous session while the next one loads).
+      if (!src || !d || d.source !== src || i >= d.chunks.length) throw new Error('no chunk');
+      return src.chunk(d.chunks[i].seq);
+    },
+    (i, data) => { if (this.alive) this.post({ type: 'chunk', seq: i, data }); },
+    () => this.chunkError.set(true),
+  );
 
   protected readonly data = resource({
     params: () => this.source() ?? undefined,
     loader: async ({ params: src }) => {
       const [detail, chunks] = await Promise.all([src.detail(), src.chunks().catch(() => [] as ChunkInfo[])]);
-      return { detail, chunks, origin: replayOrigin(chunks, detail.session.startedAt) };
+      return { source: src, detail, chunks, origin: replayOrigin(chunks, detail.session.startedAt) };
     },
   });
   protected readonly items = computed<TimelineItem[]>(() => { const d = valueOf(this.data); return d ? buildTimeline(d.detail.events, d.origin) : []; });
@@ -124,13 +149,20 @@ export class SessionReplay {
       const m = parsePlayerMessage(e.data);
       if (!m) return;
       if (m.type === 'ready') this.onReady();
-      else if (m.type === 'needChunk') void this.pump(m.seq);
-      else if (m.type === 'time') this.time.set(m.current);
+      else if (m.type === 'needChunk') this.loader.want(m.seq);
+      else if (m.type === 'time') {
+        this.time.set(m.current);
+        if (reachedEnd(this.playing, m)) this.ended.emit();
+        this.playing = m.playing;
+      }
+      else if (m.type === 'skipInactive') saveSkipInactivePref((k, v) => store.set(k, v), m.value);
     };
     addEventListener('message', onMessage);
     inject(DestroyRef).onDestroy(() => { this.alive = false; removeEventListener('message', onMessage); });
 
     effect(() => { const d = valueOf(this.data); if (d) untracked(() => { this.loaded.emit(d.detail); this.reset(); }); });
+    effect(() => { const c = this.comments(); untracked(() => { if (valueOf(this.data)) this.post({ type: 'markers', items: this.markers(c) }); }); });
+    effect(() => { const items = this.segments(); untracked(() => this.post({ type: 'segments', items })); });
     effect(() => { const th = this.theme(); const rm = this.settings.reducedMotion(); untracked(() => { this.post({ type: 'theme', value: th }); this.post({ type: 'reducedMotion', value: rm }); }); });
   }
 
@@ -139,46 +171,42 @@ export class SessionReplay {
     return t === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
   }
 
-  private reset(): void { this.ready = false; this.sent = new Set(); this.pumping = false; this.chunkError.set(false); this.time.set(0); }
+  private markers(c = this.comments()) { return [...toMarkers(this.items()), ...commentMarkers(c)]; }
+
+  private reset(): void { this.playing = false; this.ready = false; this.pendingSeek = null; this.loader.reset(); this.chunkError.set(false); this.time.set(0); }
 
   private post(m: ParentMessage): void {
+    const target = this.embed()?.target; // the external player's origin; '*' only for the internal one (opaque origin)
     // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
-    if (this.ready) this.frame()?.nativeElement.contentWindow?.postMessage(m, '*'); // opaque origin: '*' is the only target, payloads hold no secret
+    if (this.ready && target) this.frame()?.nativeElement.contentWindow?.postMessage(m, target);
   }
 
   private onReady(): void {
     const d = valueOf(this.data);
     if (!d || !d.chunks.length) return;
     this.ready = true;
-    this.sent = new Set();
     this.post({ type: 'theme', value: this.theme() });
     this.post({ type: 'reducedMotion', value: this.settings.reducedMotion() });
+    this.post({ type: 'skipInactive', value: skipInactivePref((k) => store.get(k)) });
     this.post({ type: 'load', mode: d.chunks[0].kind, meta: loadMeta(d.chunks, d.detail.session.durationMs, pageBase(d.detail.events)) });
-    this.post({ type: 'markers', items: toMarkers(this.items()) });
+    this.post({ type: 'markers', items: this.markers() });
     this.post({ type: 'network', items: buildNetwork(d.detail.events, d.origin) });
     this.post({ type: 'console', items: buildConsole(d.detail.events, d.origin) });
+    this.post({ type: 'segments', items: this.segments() });
     const to = jumpTarget(this.at(), d.origin);
     if (to !== null) this.post({ type: 'seek', ms: Math.max(0, to - LEAD_MS) });
+    if (this.pendingSeek !== null) { this.post({ type: 'seek', ms: this.pendingSeek }); this.pendingSeek = null; }
+    if (this.autoplay()) this.post({ type: 'play' });
   }
 
-  /** Sequential download from position `from` on: one chunk in flight, each forwarded as soon as it arrives. */
-  private async pump(from: number): Promise<void> {
-    const src = this.source(), d = valueOf(this.data);
-    if (!src || !d || this.pumping) return;
-    this.pumping = true; this.chunkError.set(false);
-    try {
-      // The player counts chunks by position (0..N-1); stored seqs can have gaps.
-      for (let i = from; i < d.chunks.length; i++) {
-        if (this.sent.has(i)) continue;
-        const data = await src.chunk(d.chunks[i].seq);
-        if (!this.alive) return;
-        this.sent.add(i);
-        this.post({ type: 'chunk', seq: i, data });
-      }
-    } catch { this.chunkError.set(true); } finally { this.pumping = false; }
+  protected resume(): void { this.chunkError.set(false); this.loader.retry(); }
+  /** Seeks to an exact offset (comments) and gives the focus back to the player. */
+  seek(ms: number): void {
+    if (!this.ready) { this.pendingSeek = Math.max(0, ms); return; } // still loading: applied once the player is ready
+    this.post({ type: 'seek', ms: Math.max(0, ms) }); this.frame()?.nativeElement.focus();
   }
-
-  protected resume(): void { void this.pump(0); }
+  /** Seeks the player to `ms` (player time), with the usual lead-in. */
+  seekTo(ms: number): void { this.post({ type: 'seek', ms: Math.max(0, ms - LEAD_MS) }); this.frame()?.nativeElement.focus(); }
   protected jump(i: TimelineItem): void { this.post({ type: 'seek', ms: Math.max(0, i.t - LEAD_MS) }); this.frame()?.nativeElement.focus(); }
   protected clock(ms: number): string { return fmtDuration(ms); }
   protected tone(k: ItemKind) { return k === 'error' || k === 'rage' || k === 'errorclick' ? 'danger' : k === 'network' || k === 'dead' ? 'warning' : k === 'custom' ? 'primary' : 'neutral'; }

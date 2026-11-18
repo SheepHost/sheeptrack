@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, resource, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -5,10 +6,13 @@ import { map } from 'rxjs';
 import { ObserveApi, SessionRow, rangeBounds } from '../../core/api-observe';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
-import { Badge, Button, Column, Input, Select, Table } from '../../ui';
+import { Workspace } from '../../core/workspace';
+import { Badge, Button, Column, Input, Select, Sheet, Table, Toasts } from '../../ui';
 import { countryName, fmtDuration, shortUrl, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
-import { SessionFilters, TEXT_KEYS, TRI_KEYS, TextKey, TriKey, activeCount, parseSessionFilters, serializeSessionFilters, toSessionQuery } from './sessions.logic';
+import { SORTS, SessionFilters, TEXT_KEYS, TRI_KEYS, TextKey, TriKey, activeCount, frustrationTone, parseSessionFilters, savedFilterParams, serializeSessionFilters, toSessionQuery } from './sessions.logic';
+import { QUEUE_NAV_STATE, ReplayQueue } from './replay-queue';
+import { SessionsTabs } from './sessions-tabs';
 import { ProjectGate } from '../observe/project-gate';
 import { WIDE_FILTERS, everReceived } from '../observe/ever-received';
 import { HelpLink } from '../help/help-link';
@@ -18,17 +22,28 @@ const TEXT_FIELDS: TextKey[] = ['url', 'event', 'distinctId', 'errorText', 'coun
 /** Session list (FR-RPW-07): filters and sort live in the URL, cursor pagination with Previous / Next. */
 @Component({
   selector: 'st-sessions-page',
-  imports: [HelpLink, ProjectGate, Badge, Button, Input, LoadError, RouterLink, Select, Table],
+  imports: [HelpLink, ProjectGate, Badge, Button, Input, LoadError, RouterLink, Select, SessionsTabs, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
       <div class="page-head">
         <h1>{{ t('nav.sessions') }}</h1><st-help-link view="sessions" />
+        <st-sessions-tabs active="list" />
         <div class="row">
+          <button st-button size="sm" type="button" [attr.aria-pressed]="f().frustrated === 'true'" (click)="patch({ frustrated: f().frustrated === 'true' ? null : 'true' })">{{ t('sessions.onlyFrustrated') }}</button>
+          <button st-button size="sm" type="button" [attr.aria-pressed]="f().viewed === 'false'" (click)="patch({ viewed: f().viewed === 'false' ? null : 'false' })">{{ t('sessions.onlyUnviewed') }}</button>
+          @if (ws.canWrite() && count()) { <button st-button size="sm" type="button" (click)="saveOpen.set(true)">{{ t('playlists.saveFilters') }}</button> }
           <st-select [options]="sortOptions()" [value]="f().sort" (valueChange)="patch({ sort: $any($event) })" [label]="t('sessions.sort')" [hideLabel]="true" />
           <st-select [options]="orderOptions()" [value]="f().order" (valueChange)="patch({ order: $any($event) })" [label]="t('sessions.order')" [hideLabel]="true" />
         </div>
       </div>
+
+      @if (f().playlist) {
+        <div class="card scope row">
+          <span>{{ t('playlists.collection') }} : <strong>{{ playlistName() }}</strong></span>
+          <button st-button size="sm" variant="ghost" type="button" (click)="patch({ playlist: null })">{{ t('playlists.leave') }}</button>
+        </div>
+      }
 
       <details class="card filters" [open]="count() > 0">
         <summary>{{ t('sessions.filters') }}@if (count()) { <st-badge tone="primary">{{ count() }}</st-badge> }</summary>
@@ -56,7 +71,16 @@ const TEXT_FIELDS: TextKey[] = ['url', 'event', 'distinctId', 'errorText', 'coun
           [emptyText]="count() ? '' : received() ? t('sessions.emptyCause') : t('events.emptyText')" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
-              @case ('user') { <code class="user" [title]="row.distinctId">{{ row.distinctId }}</code> }
+              @case ('user') {
+                @if (row.viewed === false) { <span class="unseen" [title]="t('sessions.unviewed')"><span class="sr-only">{{ t('sessions.unviewed') }}</span></span> }
+                <code class="user" [title]="row.distinctId">{{ row.distinctId }}</code>
+              }
+              @case ('frustration') {
+                @if (row.tone) { <st-badge [tone]="row.tone" [attr.title]="row.frustrationTitle">{{ row.frustrationScore }}</st-badge> } @else { <span class="muted">{{ row.frustrationScore ?? 0 }}</span> }
+              }
+              @case ('actions') {
+                <button st-button size="sm" variant="ghost" type="button" (click)="$event.stopPropagation(); removeFromCollection(row.id)" (keydown)="$event.stopPropagation()">{{ t('playlists.remove') }}</button>
+              }
               @case ('errorCount') { @if (row.errorCount) { <st-badge tone="danger">{{ row.errorCount }}</st-badge> } @else { 0 } }
               @case ('replay') { @if (row.hasReplay) { <st-badge tone="primary">{{ t('sessions.replay') }}</st-badge> } }
               @case ('page') { <span class="page-cell" [title]="row.entryUrl">{{ row.page }}</span> }
@@ -76,6 +100,16 @@ const TEXT_FIELDS: TextKey[] = ['url', 'event', 'distinctId', 'errorText', 'coun
         </nav>
       }
     </div></st-project-gate>
+
+    <st-sheet [(open)]="saveOpen" [title]="t('playlists.saveFilters')">
+      <form class="stack" (submit)="saveFilters($event)">
+        <p class="small muted">{{ t('playlists.saveHint') }}</p>
+        <st-input [label]="t('playlists.name')" [(value)]="saveName" [required]="true" />
+      </form>
+      <ng-container sheet-actions>
+        <button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!saveName().trim()" (click)="saveFilters()">{{ t('playlists.save') }}</button>
+      </ng-container>
+    </st-sheet>
   `,
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
@@ -85,6 +119,10 @@ const TEXT_FIELDS: TextKey[] = ['url', 'event', 'distinctId', 'errorText', 'coun
     .page-cell { display: inline-block; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
     .nw { white-space: nowrap; }
     .pager { justify-content: flex-end; }
+    .scope { justify-content: space-between; padding: var(--sp-2) var(--sp-4); }
+    button[aria-pressed='true'] { background: var(--primary-tint); border-color: var(--primary); }
+    .unseen { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); margin-right: var(--sp-2); vertical-align: middle; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   `,
 })
 export class SessionsPage {
@@ -95,6 +133,9 @@ export class SessionsPage {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   protected readonly global = inject(GlobalFilters);
+  protected readonly ws = inject(Workspace);
+  private readonly toasts = inject(Toasts);
+  private readonly queue = inject(ReplayQueue);
 
   protected readonly textFields = TEXT_FIELDS;
   protected readonly triFields: TriKey[] = [...TRI_KEYS];
@@ -111,7 +152,8 @@ export class SessionsPage {
       const g = this.global.value();
       return g.project ? { project: g.project, q: toSessionQuery(this.f(), g, rangeBounds(g), this.pages()[this.index()]) } : undefined;
     },
-    loader: ({ params }) => this.api.sessions(params.project, params.q),
+    // The query is kept with its page: the replay queue pages on with the same bounds as the cursor it got.
+    loader: async ({ params }) => ({ ...(await this.api.sessions(params.project, params.q)), query: params.q }),
   });
   protected readonly received = everReceived(() => !this.count() && valueOf(this.list)?.items.length === 0);
   protected readonly wide = WIDE_FILTERS;
@@ -125,19 +167,56 @@ export class SessionsPage {
     });
   }
 
-  protected readonly sortOptions = computed(() => ['startedAt', 'durationMs', 'errorCount'].map((v) => ({ value: v, label: this.t('sessions.sort.' + v) })));
+  protected readonly sortOptions = computed(() => SORTS.map((v) => ({ value: v, label: this.t('sessions.sort.' + v) })));
   protected readonly orderOptions = computed(() => ['desc', 'asc'].map((v) => ({ value: v, label: this.t('sessions.order.' + v) })));
   protected readonly triOptions = computed(() => [{ value: '', label: this.t('sessions.any') }, { value: 'true', label: this.t('sessions.yes') }, { value: 'false', label: this.t('sessions.no') }]);
 
   protected readonly columns = computed<Column[]>(() => [
     { key: 'startedAt', label: this.t('sessions.col.started') }, { key: 'user', label: this.t('sessions.col.user') }, { key: 'duration', label: this.t('sessions.col.duration'), num: true },
     { key: 'country', label: this.t('sessions.col.country') }, { key: 'device', label: this.t('sessions.col.device') }, { key: 'page', label: this.t('sessions.col.page') },
-    { key: 'errorCount', label: this.t('sessions.col.errors'), num: true }, { key: 'replay', label: '' },
+    { key: 'errorCount', label: this.t('sessions.col.errors'), num: true }, { key: 'frustration', label: this.t('sessions.col.frustration'), num: true }, { key: 'replay', label: '' },
+    ...(this.f().playlist && this.ws.canWrite() ? [{ key: 'actions', label: '' }] : []),
   ]);
   protected readonly rows = computed(() => (valueOf(this.list)?.items ?? []).map((s: SessionRow) => ({
     ...s, startedAt: this.i18n.date(s.startedAt), duration: fmtDuration(s.durationMs), country: countryName(s.country, this.i18n.lang()),
-    device: [s.platform, s.os].filter(Boolean).join(' / ') || '-', page: shortUrl(s.entryUrl),
+    device: [s.platform, s.os].filter(Boolean).join(' / ') || '-', page: shortUrl(s.entryUrl), tone: frustrationTone(s.frustrationScore),
+    frustrationTitle: this.t('sessions.frustrationDetail', { rage: s.rageClicks ?? 0, dead: s.deadClicks ?? 0, ec: s.errorClicks ?? 0, errors: s.errorCount }),
   })));
+
+  /** Collections, to name the one scoping the list. */
+  private readonly playlists = resource({
+    params: () => { const p = this.global.value().project; return p && this.f().playlist ? { p } : undefined; },
+    loader: ({ params }) => this.api.playlists(params.p),
+  });
+  /** Ellipsis only while loading: a failed load (or an unknown id) says the name is unavailable, the exit link stays. */
+  protected readonly playlistName = computed(() => {
+    if (this.playlists.isLoading()) return '…';
+    return valueOf(this.playlists)?.find((x) => x.id === this.f().playlist)?.name ?? this.t('playlists.nameUnavailable');
+  });
+
+  protected readonly saveOpen = signal(false);
+  protected readonly saveName = signal('');
+  protected readonly busy = signal(false);
+
+  protected async saveFilters(e?: Event): Promise<void> {
+    e?.preventDefault();
+    const p = this.global.value().project, name = this.saveName().trim();
+    if (!p || !name || this.busy()) return;
+    this.busy.set(true);
+    try {
+      await this.api.createPlaylist(p, { name, kind: 'filters', filters: savedFilterParams(this.f()) });
+      this.toasts.show(this.t('playlists.saved'), 'success');
+      this.saveOpen.set(false); this.saveName.set('');
+    } catch (err) { this.fail(err); } finally { this.busy.set(false); }
+  }
+
+  protected async removeFromCollection(id: string): Promise<void> {
+    const p = this.global.value().project, pl = this.f().playlist;
+    if (!p || !pl) return;
+    try { await this.api.removeFromPlaylist(p, pl, id); this.list.reload(); } catch (err) { this.fail(err); }
+  }
+
+  private fail(e: unknown): void { this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.error'), 'error'); }
 
   protected setDraft(k: TextKey | TriKey, v: string): void { this.draft.update((d) => ({ ...d, [k]: v.trim() || null })); }
   private go(q: Record<string, unknown>): void { void this.router.navigate([], { queryParams: q, queryParamsHandling: 'merge' }); }
@@ -147,5 +226,12 @@ export class SessionsPage {
 
   protected next(): void { const c = valueOf(this.list)?.nextCursor; if (c) { this.pages.update((p) => [...p.slice(0, this.index() + 1), c]); this.index.update((i) => i + 1); } }
   protected prev(): void { this.index.update((i) => Math.max(0, i - 1)); }
-  protected open(row: { id: string }): void { void this.router.navigate(['/sessions', row.id], { queryParams: this.global.params() }); }
+  protected open(row: { id: string }): void {
+    const g = this.global.value(), page = valueOf(this.list);
+    if (g.project && page) {
+      // The player chains to the next session of this list (or collection) when autoplay is on.
+      this.queue.set({ project: g.project, ids: page.items.map((i) => i.id), query: { ...page.query, cursor: undefined }, nextCursor: page.nextCursor, playlist: this.f().playlist });
+    }
+    void this.router.navigate(['/sessions', row.id], { queryParams: this.global.params(), state: QUEUE_NAV_STATE });
+  }
 }

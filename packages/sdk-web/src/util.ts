@@ -35,8 +35,9 @@ export function selector(el: Element): string {
   return parts.join(' > ').slice(0, 120);
 }
 
-/** gzip when CompressionStream exists; text/plain avoids the CORS preflight. */
-export async function pack(s: string): Promise<Blob> {
+/** gzip when CompressionStream exists (the server detects it by its magic bytes); text/plain avoids the CORS preflight. A Blob is already packed. */
+export async function pack(s: string | Blob): Promise<Blob> {
+  if (typeof s !== 'string') return s;
   if (typeof CompressionStream === 'undefined') return new Blob([s], { type: 'text/plain' });
   const z = await new Response(new Blob([s]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
   return new Blob([z], { type: 'text/plain' });

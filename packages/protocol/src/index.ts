@@ -86,6 +86,14 @@ export interface RemoteConfig {
     triggers?: { on_error?: boolean; events?: string[]; url_patterns?: string[] };
     mask: { all_inputs: boolean; text_selector?: string; block_selector: string; ignore_url_params: string[] };
     wifi_only?: boolean;
+    /** Console levels the web SDK captures as $console (project setting); absent = SDK default (warn, error). */
+    console?: ('log' | 'info' | 'warn' | 'error' | 'debug')[] | false;
+    /** Canvas content as WebP images at a low frame rate (off by default: heavier chunks). */
+    canvas?: boolean;
+    /** Merge cross-origin iframes that also load the SDK (rrweb recordCrossOriginIframes). */
+    cross_origin_iframes?: boolean;
+    /** Origins allowed to receive a framed child's events (rrweb posts them with targetOrigin '*'). Empty: a framed page records itself. */
+    iframe_parent_origins?: string[];
   };
   consent: {
     enabled: boolean;

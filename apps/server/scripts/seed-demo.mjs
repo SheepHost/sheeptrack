@@ -57,7 +57,9 @@ for (let u = 0; u < USERS; u++) {
     for (let v = 0; v < views; v++) {
       const path = v === 0 ? pick(['/', '/', '/produits', '/blog/tonte-printemps']) : pick(PAGES);
       ev('$pageview', { url: SITE + path, referrer: v === 0 ? referrer : '', ...(v === 0 ? utm : {}) });
-      if (rnd() < 0.7) ev('$autocapture', { url: SITE + path, tag: pick(['button', 'a', 'a', 'button']), selector: pick(['#add-to-cart', 'nav a.produits', '.card a', '#newsletter button', 'footer a']), x: Math.floor(rnd() * 1200), y: Math.floor(rnd() * 800) });
+      // Heatmaps need the document size (x / doc_w, y / doc_h); clicks thin out down the page, like real ones.
+      if (rnd() < 0.7) ev('$autocapture', { url: SITE + path, tag: pick(['button', 'a', 'a', 'button']), selector: pick(['#add-to-cart', 'nav a.produits', '.card a', '#newsletter button', 'footer a']), x: Math.floor(rnd() * 1280), y: Math.floor(rnd() ** 2 * 2400), doc_w: 1280, doc_h: 2400 });
+      if (rnd() < 0.8) ev('$scroll_depth', { url: SITE + path, max_pct: Math.min(100, 30 + Math.floor(rnd() * 80)), doc_h: 2400, viewport_h: 800 });
       if (rnd() < 0.05) ev('$rageclick', { url: SITE + path, selector: '#add-to-cart', x: 640, y: 420, count: 4 });
       if (rnd() < 0.04) ev('$deadclick', { url: SITE + path, selector: '.badge-promo', x: 120, y: 300 });
       if (rnd() < 0.06) { const e = pick(ERRORS); ev('$error', { url: SITE + path, ...e, stack: `${e.type}: ${e.message}\n    at render (${SITE}/assets/app.js:1:4242)` }); if (rnd() < 0.5) ev('$errorclick', { url: SITE + path, selector: '#add-to-cart', ...e }); }

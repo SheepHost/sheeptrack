@@ -15,7 +15,7 @@ Known limit: in an opaque-origin frame, Chrome makes rrweb's inner iframe cross-
 - **No `allow-same-origin` on the dashboard origin**: opaque origin, no access to the dashboard cookies. The parent fetches chunks (with its auth cookie) and forwards them by `postMessage`.
 - The server serves `/player/` with `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src * data:; frame-src 'self'` (same policy also in a `<meta>`).
 - The script is a classic `defer` script, not a module: module scripts in an opaque origin would need CORS headers.
-- rrweb rebuilds the DOM in an inner iframe with `sandbox="allow-same-origin"` (never `allow-scripts`). Recorded data is also stripped of `on*` attributes, `javascript:` URLs and `srcdoc` before replay (`src/sanitize.ts`). Canvas replay (`UNSAFE_replayCanvas`) is disabled on purpose: it needs `allow-scripts`. FR-RPW-09 canvas is therefore not supported.
+- rrweb rebuilds the DOM in an inner iframe with `sandbox="allow-same-origin"` (never `allow-scripts`). Recorded data is also stripped of `on*` attributes, `javascript:` URLs and `srcdoc` before replay (`src/sanitize.ts`). rrweb's canvas replay (`UNSAFE_replayCanvas`) stays disabled: it needs `allow-scripts`. Canvas frames are painted by `src/canvas.ts` instead (validated WebP/PNG/JPEG only, drawn from the player realm), see `docs/replay-canvas.md`.
 - Only messages whose `source` is the parent window are accepted, and each is validated (`parseParentMessage`).
 - Pinned: `@rrweb/replay` and `rrweb` `2.0.0-alpha.20` (must match the recorder in `@sheeptrack/web`).
 
@@ -38,6 +38,7 @@ Parent to player:
 | `markers` | `items: {t, kind, label?}[]` | `kind`: `click, error, network, custom, rage, dead, errorclick`. Added to the markers derived from chunks (clicks, `$rageclick`/`$deadclick`/`$errorclick`/`$error`/failed `$network` custom events, touches, errors) |
 | `network` | `items: {t, method, url, status, durationMs?}[]` | network panel; status >= 400 or 0 also adds a marker |
 | `console` | `items: {t, level, text}[]` | console panel, text only |
+| `view` | `value: 'player'\|'page'` | `page` (heatmaps): the whole recorded document (full scroll height and width, read from rrweb's iframe) scaled to the frame width, top-left aligned, no controls or replay cursor; the player answers with `pageSize`. Send it before `load`. Fixed elements show at their top-of-page place. In an opaque-origin frame the document cannot be read and the recorded viewport size is used. |
 
 Player to parent (`targetOrigin` is `*`: an opaque origin cannot know the parent origin; payloads hold no secret):
 
@@ -48,6 +49,7 @@ Player to parent (`targetOrigin` is `*`: an opaque origin cannot know the parent
 | `time` | `current`, `total`, `playing` (about every 250 ms) |
 | `markerClick` | `marker` |
 | `needChunk` | `seq`: first undelivered chunk; sent after `load` (0), when playback stalls, or on a seek past the loaded data. Answer with `chunk`. |
+| `pageSize` | `width`, `height`: recorded document size in CSS px (`page` view). The player measures again every 250 ms for about 5 s after the first chunk, a seek or a switch to `page` view, and sends `pageSize` again when the size changes within that window (images, fonts); a change after it is not reported. The parent gives the frame these proportions. |
 
 Frames mode (Android/Flutter): `touch` events need `data.x`, `data.y` in the frame pixel space (`w` x `h`), optional `data.action` (`down`/`tap` add a click marker). Frame `mime` must be `image/webp` or `image/jpeg` and `data` strict base64, otherwise the frame is dropped.
 

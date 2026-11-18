@@ -9,17 +9,32 @@ describe('parseParentMessage', () => {
       { type: 'chunk', seq: 1, data: { frames: [], events: [] } },
       { type: 'seek', ms: 1000 }, { type: 'play' }, { type: 'pause' },
       { type: 'speed', value: 0.5 }, { type: 'skipInactive', value: true },
-      { type: 'theme', value: 'dark' }, { type: 'reducedMotion', value: false },
-      { type: 'markers', items: [{ t: 1, kind: 'rage' }, { t: 2, kind: 'errorclick' }] },
+      { type: 'theme', value: 'dark' }, { type: 'reducedMotion', value: false }, { type: 'view', value: 'page' }, { type: 'view', value: 'player' },
+      { type: 'markers', items: [{ t: 1, kind: 'rage' }, { t: 2, kind: 'errorclick' }, { t: 3, kind: 'comment', label: 'note' }] },
     ];
     for (const m of ok) expect(parseParentMessage(m)?.type).toBe(m.type);
+    expect(parseParentMessage({ type: 'view', value: 'page' })).toEqual({ type: 'view', value: 'page' });
+    expect(parseParentMessage({ type: 'view', value: 'player' })).toEqual({ type: 'view', value: 'player' });
+    const markers = parseParentMessage({ type: 'markers', items: [{ t: 3, kind: 'comment', label: 'note' }] });
+    expect(markers).toEqual({ type: 'markers', items: [{ t: 3, kind: 'comment', label: 'note' }] });
+  });
+
+  it('keeps the chunk index only when it is complete and in order', () => {
+    const idx = (n: number) => Array.from({ length: n }, (_, i) => ({ seq: i * 2, first_ts: i * 10, last_ts: i * 10 + 9, ...(i === 3 ? { checkpoint: true } : {}) }));
+    const chunksOf = (meta: unknown) => { const m = parseParentMessage({ type: 'load', mode: 'dom', meta }); return m?.type === 'load' ? m.meta.chunks : null; };
+    expect(chunksOf({ totalChunks: 4, chunks: idx(4) })).toEqual(idx(4)); // gaps in stored seq are fine
+    const broken = idx(4); broken[1] = { ...broken[1], first_ts: NaN };
+    expect(chunksOf({ totalChunks: 4, chunks: broken })).toBeUndefined(); // not filtered: checkpoint 3 would move to position 2
+    expect(chunksOf({ totalChunks: 4, chunks: idx(3) })).toBeUndefined(); // does not cover every position
+    expect(chunksOf({ totalChunks: 4, chunks: [...idx(4)].reverse() })).toBeUndefined(); // out of order
+    expect(chunksOf({ totalChunks: 4, chunks: [...idx(3), 'x'] })).toBeUndefined();
   });
 
   it('rejects malformed input', () => {
     const bad = [null, 'play', [], {}, { type: 'nope' }, { type: 'load', mode: 'video', meta: { totalChunks: 1 } },
       { type: 'load', mode: 'dom', meta: { totalChunks: -1 } }, { type: 'chunk', seq: 1.5, data: { events: [] } },
       { type: 'chunk', seq: 0, data: 'x' }, { type: 'seek', ms: NaN }, { type: 'speed', value: 3 },
-      { type: 'theme', value: 'pink' }, { type: 'skipInactive', value: 'yes' }];
+      { type: 'theme', value: 'pink' }, { type: 'skipInactive', value: 'yes' }, { type: 'view', value: 'full' }];
     for (const m of bad) expect(parseParentMessage(m)).toBeNull();
   });
 

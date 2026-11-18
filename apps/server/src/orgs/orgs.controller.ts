@@ -43,7 +43,7 @@ export class OrgsController {
     const p = t.principal!;
     if (config.tenancyMode !== 'multi') throw new ForbiddenException('Single-organization instance');
     if (p.kind !== 'user') throw new ForbiddenException('Sessions only');
-    const org = await this.prisma.organization.create({ data: { name: dto.name, planId: await defaultPlanId(this.prisma), memberships: { create: { userId: p.id, role: 'owner' } } } });
+    const org = await this.prisma.organization.create({ data: { name: dto.name, planId: await defaultPlanId(this.prisma), memberships: { create: { userId: p.id, role: 'owner' } } }, omit: { aiApiKey: true } });
     await this.audit.log(org.id, p, 'organization.create', org.id);
     return org;
   }
@@ -60,7 +60,7 @@ export class OrgsController {
   @MinRole('admin')
   @Patch('organizations/:orgId')
   async update(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: UpdateOrgDto) {
-    const org = await this.prisma.organization.update({ where: { id: orgId }, data: { name: dto.name, settings: dto.settings as object | undefined } });
+    const org = await this.prisma.organization.update({ where: { id: orgId }, data: { name: dto.name, settings: dto.settings as object | undefined }, omit: { aiApiKey: true } }); // the encrypted AI key never leaves the server
     await this.audit.log(orgId, t.principal, 'organization.update', orgId, { fields: Object.keys(dto) });
     return org;
   }

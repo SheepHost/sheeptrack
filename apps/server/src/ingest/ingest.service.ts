@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, PayloadTooLargeException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, PayloadTooLargeException, UnauthorizedException } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import type { Request } from 'express';
 import { gzipSync } from 'node:zlib';
@@ -6,7 +6,8 @@ import {
   CONSENT_CATEGORIES, LIMITS, evaluateFlag,
   type ConsentCategory, type ConsentRecord, type ConsentState, type FlagDefinition, type FlagsResponse, type RemoteConfig,
 } from '@sheeptrack/protocol';
-import type { ConsentConfig } from '../generated/prisma/client.js';
+import { Prisma, type ConsentConfig } from '../generated/prisma/client.js';
+import { FRUSTRATION_SQL } from '../replay/replay-workflow.lib.js';
 import { sha256 } from '../core/crypto.js';
 import { GeoService } from '../core/geo.service.js';
 import { MetricsService } from '../core/metrics.service.js';
@@ -19,7 +20,7 @@ import { UUID_RE } from '../auth/auth.guard.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import { effectiveActive, toFlagDefinition } from '../flags/flags.lib.js';
 import {
-  SESSION_ID_RE, TtlCache, cohortIds, consentAllows, errorFingerprint, flagProps, inflate, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
+  SESSION_ID_RE, TtlCache, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
   type CleanEvent, type ConsentLogLite, type ConsentPolicy, type parseBatch,
 } from './ingest.lib.js';
 
@@ -53,6 +54,7 @@ const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 @Injectable()
 export class IngestService {
+  private readonly log = new Logger('Ingest');
   private readonly limiter = new RateLimiter();
   private readonly flagsLimiter = new RateLimiter();
   private readonly projects = new TtlCache<ProjectCtx | null>(CACHE_MS); // null cached too: random keys cost one query per 30 s
@@ -257,30 +259,36 @@ export class IngestService {
   }
 
   private async upsertSessions(tx: Tx, p: ProjectCtx, events: CleanEvent[], country?: string) {
-    type Agg = { id: string; did: string; env: string; st: Date; en: Date; url: string | null; urlAt: number; platform?: string; os?: string; appv?: string; errors: number };
+    type Agg = { id: string; did: string; env: string; st: Date; en: Date; url: string | null; urlAt: number; platform?: string; os?: string; appv?: string; errors: number; rage: number; dead: number; ec: number };
     const by = new Map<string, Agg>();
     const s = (v: unknown) => (typeof v === 'string' ? v.slice(0, 2000) : undefined);
     for (const e of events) {
       if (!e.session_id) continue;
-      const a = by.get(e.session_id) ?? { id: e.session_id, did: e.distinct_id, env: e.environment ?? p.environmentDefault, st: e.at, en: e.at, url: null, urlAt: Infinity, errors: 0 };
+      const a = by.get(e.session_id) ?? { id: e.session_id, did: e.distinct_id, env: e.environment ?? p.environmentDefault, st: e.at, en: e.at, url: null, urlAt: Infinity, errors: 0, rage: 0, dead: 0, ec: 0 };
       if (e.at < a.st) a.st = e.at;
       if (e.at >= a.en) { a.en = e.at; a.did = e.distinct_id; }
       const entry = s(e.props!.url) ?? s(e.props!.screen);
       if ((e.event === '$pageview' || e.event === '$screen') && entry && e.at.getTime() < a.urlAt) { a.url = entry; a.urlAt = e.at.getTime(); }
       a.platform ??= s(e.props!.platform); a.os ??= s(e.props!.os); a.appv ??= s(e.props!.app_version);
       if (e.event === '$error') a.errors++;
+      else if (e.event === '$rageclick') a.rage++;
+      else if (e.event === '$deadclick') a.dead++;
+      else if (e.event === '$errorclick') a.ec++;
       by.set(e.session_id, a);
     }
     if (!by.size) return;
     const xs = [...by.values()].sort((a, b) => byKey(a.id, b.id));
     await tx.$executeRaw`
-      INSERT INTO sessions (project_id, organization_id, id, distinct_id, environment, started_at, ended_at, duration_ms, entry_url, platform, os, app_version, country, error_count)
+      INSERT INTO sessions (project_id, organization_id, id, distinct_id, environment, started_at, ended_at, duration_ms, entry_url, platform, os, app_version, country, error_count,
+                            rage_clicks, dead_clicks, error_clicks, frustration_score)
       SELECT ${p.id}::uuid, ${p.orgId}::uuid, s.id, s.did, s.env, s.st, s.en, LEAST(extract(epoch FROM s.en - s.st) * 1000, 2147483647)::int,
-             s.url, s.platform, s.os, s.appv, ${country ?? null}::text, s.errors
+             s.url, s.platform, s.os, s.appv, ${country ?? null}::text, s.errors, s.rage, s.dead, s.ec,
+             ${FRUSTRATION_SQL(Prisma.sql`s.rage`, Prisma.sql`s.dead`, Prisma.sql`s.ec`, Prisma.sql`s.errors`)}
       FROM unnest(${xs.map((x) => x.id)}::text[], ${xs.map((x) => x.did)}::text[], ${xs.map((x) => x.env)}::text[],
                   ${xs.map((x) => iso(x.st))}::timestamptz[], ${xs.map((x) => iso(x.en))}::timestamptz[], ${xs.map((x) => x.url)}::text[],
                   ${xs.map((x) => x.platform ?? null)}::text[], ${xs.map((x) => x.os ?? null)}::text[], ${xs.map((x) => x.appv ?? null)}::text[],
-                  ${xs.map((x) => x.errors)}::int[]) AS s(id, did, env, st, en, url, platform, os, appv, errors)
+                  ${xs.map((x) => x.errors)}::int[], ${xs.map((x) => x.rage)}::int[], ${xs.map((x) => x.dead)}::int[], ${xs.map((x) => x.ec)}::int[])
+             AS s(id, did, env, st, en, url, platform, os, appv, errors, rage, dead, ec)
       ON CONFLICT (project_id, id) DO UPDATE SET
         distinct_id = CASE WHEN EXCLUDED.ended_at >= sessions.ended_at THEN EXCLUDED.distinct_id ELSE sessions.distinct_id END,
         entry_url = CASE WHEN EXCLUDED.started_at < sessions.started_at THEN COALESCE(EXCLUDED.entry_url, sessions.entry_url)
@@ -292,7 +300,13 @@ export class IngestService {
         os = COALESCE(sessions.os, EXCLUDED.os),
         app_version = COALESCE(sessions.app_version, EXCLUDED.app_version),
         country = COALESCE(sessions.country, EXCLUDED.country),
-        error_count = sessions.error_count + EXCLUDED.error_count`;
+        error_count = sessions.error_count + EXCLUDED.error_count,
+        rage_clicks = sessions.rage_clicks + EXCLUDED.rage_clicks,
+        dead_clicks = sessions.dead_clicks + EXCLUDED.dead_clicks,
+        error_clicks = sessions.error_clicks + EXCLUDED.error_clicks,
+        frustration_score = ${FRUSTRATION_SQL(
+          Prisma.sql`sessions.rage_clicks + EXCLUDED.rage_clicks`, Prisma.sql`sessions.dead_clicks + EXCLUDED.dead_clicks`,
+          Prisma.sql`sessions.error_clicks + EXCLUDED.error_clicks`, Prisma.sql`sessions.error_count + EXCLUDED.error_count`)}`;
   }
 
   private async upsertPersons(tx: Tx, p: ProjectCtx, events: CleanEvent[]) {
@@ -381,17 +395,21 @@ export class IngestService {
     if (!anyChunk) await this.checkReplayQuotas(p);
 
     const stored = isGzip(body) ? body : gzipSync(body);
-    const s3Key = objectKey(p.orgId, p.id, `s/${sessionId}/${seq}.json.gz`);
-    await this.s3.put(s3Key, stored, 'application/json', 'gzip'); // same key on retry: overwriting is idempotent
+    const digest = sha256(stored);
+    // The key carries the content hash: an identical retry rewrites the same bytes, while a concurrent upload of other
+    // bytes for the same seq writes its own object and can never replace the one the winning row points to.
+    const s3Key = objectKey(p.orgId, p.id, `s/${sessionId}/${seq}-${digest.slice(0, 16)}.json.gz`);
+    await this.s3.put(s3Key, stored, 'application/json', 'gzip');
     const now = Date.now();
     const first = new Date(Math.min(Number(chunk.first_ts), now));
     const last = new Date(Math.max(first.getTime(), Math.min(Number(chunk.last_ts), now)));
     const did = String(chunk.distinct_id).slice(0, 200);
+    const checkpoint = isCheckpoint(kind, seq, chunk);
 
     const newSession = await this.prisma.withOrg(p.orgId, async (tx) => {
       const rows = await tx.$queryRaw<{ seq: number }[]>`
-        INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256)
-        VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${seq}, ${kind}, ${s3Key}, ${stored.length}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz, ${sha256(stored)})
+        INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256, has_full_snapshot)
+        VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${seq}, ${kind}, ${s3Key}, ${stored.length}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz, ${digest}, ${checkpoint})
         ON CONFLICT DO NOTHING RETURNING seq`;
       if (!rows.length) return null;
       await tx.$executeRaw`
@@ -406,11 +424,25 @@ export class IngestService {
           duration_ms = LEAST(extract(epoch FROM GREATEST(sessions.ended_at, EXCLUDED.ended_at) - LEAST(sessions.started_at, EXCLUDED.started_at)) * 1000, 2147483647)::int`;
       return (await tx.replayChunk.count({ where: { projectId: p.id, sessionId } })) === 1;
     });
-    if (newSession === null) return { duplicate: true };
+    if (newSession === null) {
+      await this.dropLosingObject(p, where, s3Key);
+      return { duplicate: true };
+    }
     this.usage.add(p.orgId, 'replay_bytes', stored.length);
     if (newSession) this.usage.add(p.orgId, 'replay_sessions', 1);
     this.metrics.replayBytes.inc(stored.length);
     return { stored: true };
+  }
+
+  /** A concurrent upload won this seq: our object is unreferenced unless it is the same content (same key). Best effort,
+   *  the bucket reconciliation removes it later if this delete fails. */
+  private async dropLosingObject(p: ProjectCtx, where: { projectId_sessionId_seq: { projectId: string; sessionId: string; seq: number } }, s3Key: string) {
+    try {
+      const winner = await this.prisma.withOrg(p.orgId, (tx) => tx.replayChunk.findUnique({ where, select: { s3Key: true } }));
+      if (winner && winner.s3Key !== s3Key) await this.s3.deleteKeys([s3Key]);
+    } catch (e) {
+      this.log.warn(`Unreferenced replay object ${s3Key} left for reconciliation: ${(e as Error).message}`);
+    }
   }
 
   /** Session counts, checked once per session on its first chunk: org plan (FR-ORG-06) and project monthly quota (FR-PRJ-09). */
@@ -437,6 +469,10 @@ export class IngestService {
         triggers: replay.triggers,
         mask: { all_inputs: true, block_selector: '[data-pt-block]', ignore_url_params: [], ...replay.mask },
         wifi_only: replay.wifi_only,
+        console: consoleLevels(replay.console),
+        canvas: replay.canvas === true,
+        cross_origin_iframes: replay.cross_origin_iframes === true,
+        iframe_parent_origins: Array.isArray(replay.iframe_parent_origins) ? replay.iframe_parent_origins.filter((o): o is string => typeof o === 'string') : [],
       },
       consent: cfg && {
         enabled: true,

@@ -15,12 +15,16 @@ RUN apk add --no-cache python3 make g++ openssl \
  && pnpm install --frozen-lockfile \
  && pnpm -r build \
  && pnpm --filter @sheeptrack/server deploy --prod /out/server \
+ && (ls /out/server/node_modules/.pnpm | grep -q '^@anthropic-ai+claude-agent-sdk-linux-.*-musl@' \
+     || (echo 'Claude Agent SDK native musl binary missing (AI session summaries)' >&2; exit 1)) \
  && mkdir -p /out/dashboard /out/player /out/sdk \
  && cp -r apps/dashboard/dist/. /out/dashboard/ \
  && cp -r packages/player/dist/. /out/player/ \
  && cp -r packages/sdk-web/dist/. /out/sdk/
 
 FROM ${NODE_IMAGE} AS runtime
+# Résumés IA : l'Agent SDK lance le binaire natif Claude Code (musl, ~330 Mo, dans node_modules) ; il tourne sur cette image
+# sans paquet système supplémentaire (libstdc++/libgcc déjà présents pour Node). HOME et fichiers temporaires : $TMPDIR/sheeptrack-claude.
 # postgresql17-client : pg_dump de même version majeure que le serveur PostgreSQL 17 (sauvegardes).
 RUN apk add --no-cache postgresql17-client openssl tini \
  && addgroup -S -g 10001 sheeptrack \

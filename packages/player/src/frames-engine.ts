@@ -1,6 +1,7 @@
 import type { FramesChunk } from '@sheeptrack/protocol';
 import { fit, type Engine } from './engine.js';
 import { framesMarkers } from './markers.js';
+import { framesActivity, framesContext, type Context } from './activity.js';
 import type { Marker } from './messages.js';
 
 type Frame = FramesChunk['frames'][number];
@@ -9,7 +10,6 @@ type Ev = FramesChunk['events'][number];
 const MIMES = new Set(['image/webp', 'image/jpeg']);
 const B64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const TOUCH_MS = 450; // ripple lifetime in media time
-const GAP_MS = 3000; // inactivity threshold when skipping (no frame nor event)
 
 /** Strict check: a frame becomes `data:<mime>;base64,<data>`, so nothing else may get through. */
 export function validFrame(f: Omit<Frame, 'mime'> & { mime: string }): boolean {
@@ -20,11 +20,14 @@ export class FramesEngine implements Engine {
   private frames: Frame[] = [];
   private events: Ev[] = [];
   private origin = 0;
+  private hasOrigin = false;
   private end = 0;
   private pos = 0;
   private isPlaying = false;
   private speed = 1;
-  private skip = false;
+  private acts: number[] = [];
+  private ctx: Context[] = [];
+  private size?: Context;
   private complete = false;
   private last = 0;
   private shown = -1;
@@ -34,7 +37,10 @@ export class FramesEngine implements Engine {
   private overlay = document.createElement('div');
   private ro: ResizeObserver | undefined;
 
-  constructor(private stage: HTMLElement) {
+  /** origin: first_ts of chunk 0, required when the first chunk fed is not chunk 0 (start from a checkpoint). */
+  constructor(private stage: HTMLElement, origin?: number) {
+    this.origin = origin ?? 0;
+    this.hasOrigin = origin !== undefined;
     this.box.className = 'frames-box';
     this.img.alt = '';
     this.img.draggable = false;
@@ -47,12 +53,17 @@ export class FramesEngine implements Engine {
 
   addChunk(seq: number, data: unknown): Marker[] {
     const c = data as FramesChunk;
-    if (seq === 0) this.origin = c.first_ts;
+    if (seq === 0 && !this.hasOrigin) this.origin = c.first_ts;
     const frames = (Array.isArray(c.frames) ? c.frames : []).filter(validFrame);
     const events = (Array.isArray(c.events) ? c.events : []).filter((e) => Number.isFinite(e?.ts) && typeof e.data === 'object' && e.data !== null);
     this.frames.push(...frames); // chunks arrive in order, so the arrays stay sorted
     this.events.push(...events);
     this.end = Math.max(this.end, (Number.isFinite(c.last_ts) ? c.last_ts : 0) - this.origin);
+    this.acts.push(...framesActivity(events, this.origin));
+    // Frame size changes give the viewport (rotation, split screen).
+    for (const f of frames) if (!this.size || this.size.w !== f.w || this.size.h !== f.h) { this.size = { t: f.ts - this.origin, w: f.w, h: f.h }; this.ctx.push(this.size); }
+    this.ctx.push(...framesContext(events, this.origin));
+    this.ctx.sort((a, b) => a.t - b.t);
     if (this.shown < 0) this.render();
     return framesMarkers(events, this.origin);
   }
@@ -62,7 +73,8 @@ export class FramesEngine implements Engine {
   pause() { this.isPlaying = false; }
   seek(ms: number) { this.pos = Math.min(Math.max(0, ms), this.end); this.render(); }
   setSpeed(s: number) { this.speed = s; }
-  setSkipInactive(s: boolean) { this.skip = s; }
+  activity() { return this.acts; }
+  context() { return this.ctx; }
   current() { return this.pos; }
   loadedEnd() { return this.end; }
   playing() { return this.isPlaying; }
@@ -73,21 +85,11 @@ export class FramesEngine implements Engine {
     const dt = (now - this.last) * this.speed;
     this.last = now;
     this.pos += dt;
-    if (this.skip) this.skipGap();
     if (this.pos >= this.end) {
       this.pos = this.end;
       if (this.complete) this.isPlaying = false;
     }
     this.render();
-  }
-
-  /** Jump over a long stretch with neither frame nor event, keeping 500 ms of lead-in. */
-  private skipGap() {
-    const t = this.origin + this.pos;
-    const nf = this.frames[bisect(this.frames, t) + 1]?.ts ?? Infinity;
-    const ne = this.events.find((e) => e.ts > t)?.ts ?? Infinity;
-    const next = Math.min(nf, ne);
-    if (next !== Infinity && next - t > GAP_MS) this.pos = next - this.origin - 500;
   }
 
   /** Index of the displayed frame (exposed for tests). */

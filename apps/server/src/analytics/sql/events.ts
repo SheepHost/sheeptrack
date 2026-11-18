@@ -1,4 +1,4 @@
-import { FROM_EVENTS, QueryError, UID, globToRegex, num, pathSql, sql, whereSql, type Filters, type Run, type Scope } from './common.js';
+import { FROM_EVENTS, QueryError, UID, num, pathSql, sql, whereSql, type Filters, type Run, type Scope } from './common.js';
 
 export interface EventRow { id: string; ts: string; name: string; distinctId: string; personId: string; sessionId: string | null; environment: string; props: Record<string, unknown> }
 export interface ListSpec { filters: Filters; name?: string; distinctId?: string; sessionId?: string; cursor?: string; limit: number }
@@ -144,14 +144,24 @@ export async function heatmapDay(run: Run, s: Scope, day: string): Promise<Heatm
   return rows.map((r) => ({ urlPattern: r.url_pattern, kind: r.kind, x: num(r.x), y: num(r.y), count: num(r.n) }));
 }
 
-/** Newest sessions that viewed a page matching the glob and have replay chunks. */
-export async function pageSessions(run: Run, s: Scope, urlGlob: string, limit: number): Promise<{ sessionId: string; ts: string; path: string }[]> {
-  const path = pathSql(sql`COALESCE(e.props ->> 'url', e.props ->> 'screen', '')`);
-  const rows = await run<{ session_id: string; ts: Date; path: string }>(sql`
-    SELECT e.session_id, e.ts, ${path} AS path
-    FROM events e WHERE e.project_id = ${s.projectId}::uuid AND e.name IN ('$pageview', '$screen') AND e.session_id IS NOT NULL
-      AND e.ts > now() - interval '30 days' AND ${path} ~ ${globToRegex(urlGlob)}::text
-      AND EXISTS (SELECT 1 FROM replay_chunks c WHERE c.project_id = e.project_id AND c.session_id = e.session_id)
-    ORDER BY e.ts DESC LIMIT ${limit}::int`);
-  return rows.map((r) => ({ sessionId: r.session_id, ts: new Date(r.ts).toISOString(), path: r.path }));
+export interface PageSession { sessionId: string; ts: string; path: string; href: string; until: string | null }
+
+/**
+ * Newest page views whose path matches `pathRegex`, in sessions that have replay chunks; `until` = next page / screen view of the
+ * same session (null = last one), `href` = the recorded URL (base for the relative URLs of the replay).
+ */
+export async function pageSessions(run: Run, s: Scope, pathRegex: string, limit: number): Promise<PageSession[]> {
+  const url = sql`COALESCE(e.props ->> 'url', e.props ->> 'screen', '')`;
+  const path = pathSql(url);
+  const rows = await run<{ session_id: string; ts: Date; path: string; href: string; until: Date | null }>(sql`
+    SELECT v.session_id, v.ts, v.path, v.href,
+      (SELECT min(n.ts) FROM events n WHERE n.project_id = ${s.projectId}::uuid AND n.session_id = v.session_id AND n.name IN ('$pageview', '$screen') AND n.ts > v.ts AND n.ts < v.ts + interval '1 day') AS until
+    FROM (
+      SELECT e.session_id, e.ts, ${path} AS path, ${url} AS href
+      FROM events e WHERE e.project_id = ${s.projectId}::uuid AND e.name IN ('$pageview', '$screen') AND e.session_id IS NOT NULL
+        AND e.ts > now() - interval '30 days' AND ${path} ~ ${pathRegex}::text
+        AND EXISTS (SELECT 1 FROM replay_chunks c WHERE c.project_id = e.project_id AND c.session_id = e.session_id AND c.kind = 'dom')
+      ORDER BY e.ts DESC LIMIT ${limit}::int) v
+    ORDER BY v.ts DESC`);
+  return rows.map((r) => ({ sessionId: r.session_id, ts: new Date(r.ts).toISOString(), path: r.path, href: r.href, until: r.until ? new Date(r.until).toISOString() : null }));
 }

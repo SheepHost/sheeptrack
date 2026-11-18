@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parsePlayerMessage } from './player-protocol';
-import { buildConsole, playerEmbed, buildNetwork, buildTimeline, jumpTarget, loadMeta, toMarkers } from './player.logic';
+import { buildConsole, commentMarkers, playerEmbed, buildNetwork, buildTimeline, jumpTarget, loadMeta, reachedEnd, saveSkipInactivePref, skipInactivePref, toMarkers } from './player.logic';
 
 const ev = (name: string, ts: string, props: Record<string, unknown> = {}) => ({ id: name + ts, ts, name, distinctId: 'u', props });
 const origin = Date.parse('2026-10-25T10:00:00.000Z');
@@ -41,6 +41,20 @@ describe('replay data mapping', () => {
     ]);
     expect(buildConsole(events, origin)).toEqual([{ t: 5000, level: 'warn', text: 'careful' }]);
   });
+  it('passes the response size to the waterfall when the SDK recorded it', () => {
+    const n = buildNetwork([ev('$network', '2026-10-25T10:00:01.000Z', { url: '/a', status: 200, size: 2048 }), ev('$network', '2026-10-25T10:00:02.000Z', { url: '/b', status: 200, size: -1 })], origin);
+    expect(n.map((x) => x.size)).toEqual([2048, undefined]);
+  });
+  it('remembers the skip-inactivity preference, on by default', () => {
+    const mem = new Map<string, string>();
+    expect(skipInactivePref((k) => mem.get(k) ?? null)).toBe(true);
+    saveSkipInactivePref((k, v) => mem.set(k, v), false);
+    expect(skipInactivePref((k) => mem.get(k) ?? null)).toBe(false);
+    saveSkipInactivePref((k, v) => mem.set(k, v), true);
+    expect(skipInactivePref((k) => mem.get(k) ?? null)).toBe(true);
+    expect(parsePlayerMessage({ type: 'skipInactive', value: false })).toEqual({ type: 'skipInactive', value: false });
+    expect(parsePlayerMessage({ type: 'skipInactive', value: 'no' })).toBeNull();
+  });
   it('derives the load metadata from the chunk index', () => {
     const m = loadMeta([{ seq: 0, kind: 'dom', bytes: 1, firstTs: '2026-10-25T10:00:00.000Z', lastTs: '2026-10-25T10:00:30.000Z' }, { seq: 1, kind: 'dom', bytes: 1, firstTs: '2026-10-25T10:00:30.000Z', lastTs: '2026-10-25T10:01:00.000Z' }], 0);
     expect(m).toMatchObject({ totalChunks: 2, durationMs: 60000 });
@@ -51,6 +65,10 @@ describe('replay data mapping', () => {
     const m = loadMeta([c(1), c(2), c(4)], 0);
     expect(m.totalChunks).toBe(3);
     expect(m.chunks?.map((x) => x.seq)).toEqual([0, 1, 2]);
+  });
+  it('passes checkpoint chunks on to the player', () => {
+    const c = (seq: number, hasFullSnapshot?: boolean) => ({ seq, kind: 'dom' as const, bytes: 1, firstTs: '2026-10-25T10:00:00.000Z', lastTs: '2026-10-25T10:00:30.000Z', hasFullSnapshot });
+    expect(loadMeta([c(0, true), c(1, false), c(2, true), c(3)], 0).chunks?.map((x) => x.checkpoint)).toEqual([true, undefined, true, undefined]);
   });
   it('resolves jump targets from offsets and timestamps', () => {
     expect(jumpTarget('1500', origin)).toBe(1500);
@@ -67,5 +85,25 @@ describe('playerEmbed (SEC-07)', () => {
     expect(playerEmbed('https://t.example', 'https://t.example').external).toBe(false);
     expect(playerEmbed('nope', 'https://t.example').external).toBe(false);
     expect(playerEmbed('https://p.t.example', 'https://t.example')).toEqual({ src: 'https://p.t.example/player/index.html', external: true });
+  });
+});
+
+describe('replay workflow helpers', () => {
+  it('turns comments into comment markers', () => {
+    const m = commentMarkers([
+      { id: '1', sessionId: 's', offsetMs: 1500, text: 'Bouton cassé', createdAt: '', author: { id: 'u', name: 'Ana' } },
+      { id: '2', sessionId: 's', offsetMs: 0, text: 'x'.repeat(300), createdAt: '', author: null },
+    ]);
+    expect(m[0]).toEqual({ t: 1500, kind: 'comment', label: 'Ana: Bouton cassé' });
+    expect(m[1].label?.length).toBe(200);
+  });
+  it('accepts comment markers clicked in the player', () => {
+    expect(parsePlayerMessage({ type: 'markerClick', marker: { t: 3, kind: 'comment' } })).toMatchObject({ marker: { t: 3, kind: 'comment' } });
+  });
+  it('detects the end of playback only after playing', () => {
+    expect(reachedEnd(true, { current: 9800, total: 10000, playing: false })).toBe(true);
+    expect(reachedEnd(false, { current: 10000, total: 10000, playing: false })).toBe(false);
+    expect(reachedEnd(true, { current: 4000, total: 10000, playing: false })).toBe(false);
+    expect(reachedEnd(true, { current: 10000, total: 10000, playing: true })).toBe(false);
   });
 });

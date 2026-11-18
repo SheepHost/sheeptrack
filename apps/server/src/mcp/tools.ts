@@ -7,6 +7,8 @@ import type { ExperimentsService } from '../experiments/experiments.service.js';
 import type { FlagsService } from '../flags/flags.service.js';
 import type { IngestService } from '../ingest/ingest.service.js';
 import type { IssuesService } from '../issues/issues.service.js';
+import type { ReplayAiService } from '../replay-ai/replay-ai.service.js';
+import { redact } from '../replay-ai/timeline.js';
 
 /** What a tool may touch: the existing services, scoped to the key's tenant. */
 export interface ToolCtx {
@@ -18,11 +20,17 @@ export interface ToolCtx {
   experiments: ExperimentsService;
   issues: IssuesService;
   ingest: IngestService;
+  replayAi: ReplayAiService;
 }
 
 export interface Tool {
   name: string;
   write: boolean;
+  /** Off in the default allow-list (cost, or data closer to a person): an admin ticks it in Settings > AI agents. */
+  optIn?: boolean;
+  /** Not a write (no write scope needed, gated by optIn) but not read-only either: it can store data and spend budget.
+   *  Advertised to clients with readOnlyHint false. */
+  sideEffects?: boolean;
   description: string;
   input: z.ZodRawShape;
   run(ctx: ToolCtx, args: any): Promise<unknown>;
@@ -41,6 +49,19 @@ export const flagView = (f: { id: string; key: string; name: string; environment
 /** Issue groups carry counts and versions; occurrences (distinct ids, sessions, stacks) are left out. */
 export const issueView = (i: { id: string; title: string; status: string; count: bigint | number; firstSeen: Date; lastSeen: Date; lastVersion: string | null }) => ({
   id: i.id, title: i.title, status: i.status, count: Number(i.count), firstSeen: i.firstSeen, lastSeen: i.lastSeen, lastVersion: i.lastVersion,
+});
+
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const text = (v: unknown) => (typeof v === 'string' ? redact(v) : '');
+
+/** Session summary for agents: texts, outcome and segments only (no distinct id, no URL with parameters: the summary is
+ *  built from anonymised events). Model text is redacted again on the way out, for rows stored before the guard existed. */
+export const summaryView = (s: { summary: string; intent: string; outcome: string; frictions: unknown; reproSteps: unknown; segments: unknown; createdAt: Date }) => ({
+  summary: text(s.summary), intent: text(s.intent), outcome: s.outcome,
+  frictions: list(s.frictions).map((f) => ({ t: (f as { t?: unknown }).t, text: text((f as { text?: unknown }).text) })),
+  reproSteps: list(s.reproSteps).map(text),
+  segments: list(s.segments).map((g) => { const x = g as Record<string, unknown>; return { startMs: x.startMs, endMs: x.endMs, tone: x.tone, label: text(x.label) }; }),
+  generatedAt: s.createdAt,
 });
 
 // ---- input schemas (the DTOs stay authoritative: validateParams runs on every analysis) ----
@@ -138,6 +159,21 @@ export const TOOLS: Tool[] = [
     description: 'Checks the SDK installation: public key, allowed origin, consent banner, first event received; each failing check carries its fix.',
     input: { origin: z.url().max(200).optional().describe('Site origin to test, e.g. https://www.example.com') },
     run: (ctx, a) => ctx.ingest.doctor(ctx.req, ctx.publicKey, a.origin),
+  },
+  {
+    name: 'summarize_session', write: false, optIn: true, sideEffects: true,
+    description: 'AI summary of one session replay, built from its events (not the video): summary, user intent, outcome (success/failure/unclear), friction points, steps to reproduce when a bug was seen, and timeline segments (ms, good/bad/neutral). Returns the stored summary unless regenerate is true. No user identifier is returned or sent to the model.',
+    input: {
+      sessionId: z.string().min(1).max(200).describe('Session id, as in the dashboard URL /sessions/<id>'),
+      regenerate: z.boolean().optional().describe('Generate again even if a summary exists (counts against the per-project AI limit)'),
+      lang: z.enum(['fr', 'en']).optional().describe('Language of a newly generated summary (default en)'),
+    },
+    run: async (ctx, a) => {
+      const cur = await ctx.replayAi.get(ctx.t.orgId, ctx.t.projectId, a.sessionId);
+      const state = cur.status === 'ready' && !a.regenerate ? cur : await ctx.replayAi.generate(ctx.t.orgId, ctx.t.projectId, a.sessionId, a.lang ?? 'en');
+      if (state.status !== 'ready') return { status: 'not_configured', message: 'AI summaries are not configured: add an Anthropic API key in Organization > AI (or ANTHROPIC_API_KEY on the instance)' };
+      return summaryView(state.summary);
+    },
   },
   {
     name: 'toggle_flag', write: true,

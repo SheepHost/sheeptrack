@@ -58,6 +58,11 @@ model Organization {
   billingStatus        String    @default("none") @map("billing_status")
   currentPeriodEnd     DateTime? @map("current_period_end") @db.Timestamptz
   cancelAtPeriodEnd    Boolean   @default(false) @map("cancel_at_period_end")
+  /// Anthropic API key for the replay AI summaries, AES-256-GCM with ENCRYPTION_KEY (never returned by the API); null = instance key
+  aiApiKey             String?   @map("ai_api_key")
+  /// Last 4 characters of that key, shown in the dashboard
+  aiApiKeyHint         String?   @map("ai_api_key_hint")
+  aiApiKeySetAt        DateTime? @map("ai_api_key_set_at") @db.Timestamptz
   supportGrants  SupportAccessGrant[]
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
   memberships    Membership[]
@@ -93,6 +98,8 @@ model User {
   lastLoginAt    DateTime?       @map("last_login_at") @db.Timestamptz
   memberships    Membership[]
   projectMembers ProjectMember[]
+  sessionComments SessionComment[]
+  sessionViews   SessionView[]
 
   @@unique([oidcIssuer, oidcSubject])
   @@map("users")
@@ -161,7 +168,7 @@ model Project {
   retentionReplayDays Int                @default(30) @map("retention_replay_days")
   /// Max replay sessions per calendar month (null = unlimited)
   replayQuotaMonth    Int?               @map("replay_quota_month")
-  /// RemoteConfig.replay overrides: { enabled, triggers, mask, wifi_only }
+  /// RemoteConfig.replay overrides: { enabled, triggers, mask, wifi_only, canvas, cross_origin_iframes }
   settings            Json               @default("{}")
   /// Hosted MCP server (/mcp): off by default; allow-list of tool names; write tools also need mcp_write and a write-scoped key
   mcpEnabled          Boolean            @default(false) @map("mcp_enabled")
@@ -186,6 +193,7 @@ model Project {
   consentConfigs      ConsentConfig[]
   consentLogs         ConsentLog[]
   shareLinks          ShareLink[]
+  sessionPlaylists    SessionPlaylist[]
 
   @@index([organizationId])
   @@map("projects")
@@ -363,12 +371,48 @@ model Session {
   errorCount     Int      @default(0) @map("error_count")
   hasReplay      Boolean  @default(false) @map("has_replay")
   bytes          BigInt   @default(0)
+  rageClicks     Int      @default(0) @map("rage_clicks")
+  deadClicks     Int      @default(0) @map("dead_clicks")
+  errorClicks    Int      @default(0) @map("error_clicks")
+  /// Weighted frustration signals, maintained at ingestion (see FRUSTRATION_WEIGHTS in replay-workflow.lib.ts)
+  frustrationScore Int    @default(0) @map("frustration_score")
   project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  comments       SessionComment[]
+  views          SessionView[]
+  playlistItems  SessionPlaylistItem[]
+  aiSummary      ReplayAiSummary?
 
   @@id([projectId, id])
   @@index([projectId, startedAt(sort: Desc)])
   @@index([projectId, distinctId])
+  @@index([projectId, frustrationScore(sort: Desc), id(sort: Desc)])
   @@map("sessions")
+}
+
+/// AI summary of a session, built from its timestamped events (no video, no personal data). Regenerable: one row per session.
+model ReplayAiSummary {
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  sessionId      String   @map("session_id")
+  summary        String
+  intent         String
+  /// success | failure | unclear
+  outcome        String
+  /// [{ t, text }]
+  frictions      Json     @default("[]")
+  /// string[] (empty when no bug was seen)
+  reproSteps     Json     @default("[]") @map("repro_steps")
+  /// [{ startMs, endMs, tone: good | bad | neutral, label }]
+  segments       Json     @default("[]")
+  model          String
+  inputTokens    Int      @default(0) @map("input_tokens")
+  outputTokens   Int      @default(0) @map("output_tokens")
+  costUsd        Float    @default(0) @map("cost_usd")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  session        Session  @relation(fields: [projectId, sessionId], references: [projectId, id], onDelete: Cascade)
+
+  @@id([projectId, sessionId])
+  @@map("replay_ai_summaries")
 }
 
 model ReplayChunk {
@@ -383,6 +427,8 @@ model ReplayChunk {
   firstTs        DateTime @map("first_ts") @db.Timestamptz
   lastTs         DateTime @map("last_ts") @db.Timestamptz
   sha256         String
+  /// Checkpoint: the chunk can start playback on its own (rrweb full snapshot, or a frame)
+  hasFullSnapshot Boolean @default(false) @map("has_full_snapshot")
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
   project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
@@ -660,4 +706,71 @@ model SupportAccessGrant {
 
   @@index([organizationId])
   @@map("support_access_grants")
+}
+
+/// Replay playlists (saved filters or manual collections of sessions), per project.
+model SessionPlaylist {
+  id             String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId      String                @map("project_id") @db.Uuid
+  organizationId String                @map("organization_id") @db.Uuid
+  name           String
+  /// filters | collection
+  kind           String
+  /// Session list query params (filters playlists only)
+  filters        Json                  @default("{}")
+  createdBy      String?               @map("created_by") @db.Uuid
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  project        Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  items          SessionPlaylistItem[]
+
+  @@index([projectId, createdAt(sort: Desc)])
+  @@map("session_playlists")
+}
+
+model SessionPlaylistItem {
+  playlistId     String          @map("playlist_id") @db.Uuid
+  projectId      String          @map("project_id") @db.Uuid
+  organizationId String          @map("organization_id") @db.Uuid
+  sessionId      String          @map("session_id")
+  addedBy        String?         @map("added_by") @db.Uuid
+  addedAt        DateTime        @default(now()) @map("added_at") @db.Timestamptz
+  playlist       SessionPlaylist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  session        Session         @relation(fields: [projectId, sessionId], references: [projectId, id], onDelete: Cascade)
+
+  @@id([playlistId, sessionId])
+  @@index([projectId, sessionId])
+  @@map("session_playlist_items")
+}
+
+/// Timestamped comment on a replay (offset in ms from the replay origin).
+model SessionComment {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  sessionId      String   @map("session_id")
+  authorId       String?  @map("author_id") @db.Uuid
+  offsetMs       Int      @map("offset_ms")
+  text           String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  session        Session  @relation(fields: [projectId, sessionId], references: [projectId, id], onDelete: Cascade)
+  author         User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, sessionId, offsetMs])
+  @@map("session_comments")
+}
+
+/// A user opened the replay (one row per user and session, viewed_at = last time).
+model SessionView {
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  sessionId      String   @map("session_id")
+  userId         String   @map("user_id") @db.Uuid
+  viewedAt       DateTime @default(now()) @map("viewed_at") @db.Timestamptz
+  session        Session  @relation(fields: [projectId, sessionId], references: [projectId, id], onDelete: Cascade)
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId, sessionId])
+  @@index([projectId, sessionId])
+  @@map("session_views")
 }

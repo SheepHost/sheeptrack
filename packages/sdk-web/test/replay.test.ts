@@ -23,7 +23,7 @@ it('SEC-02: no sensitive value appears in recorded chunks', async () => {
   const chunks: string[] = [];
   const h = start({
     cfg: baseCfg().replay, dropParams: ['token', 'email'], sessionId: () => 's1', distinctId: () => 'anon_1', consent: () => ({ categories: { replay: true } }),
-    nextSeq: (() => { let n = 0; return () => n++; })(), post: async (_s, _n, json) => { chunks.push(json); return 202; }, beacon: (_s, _n, j) => { chunks.push(j); return true; },
+    nextSeq: (() => { let n = 0; return () => n++; })(), post: async (_s, _n, b) => { chunks.push(typeof b === 'string' ? b : await b.text()); return 202; }, beacon: (_s, _n, j) => { chunks.push(j as string); return true; }, // no stream() here: gzip fails, bodies go as plain-text Blobs
   });
   // typing after the snapshot goes through the incremental input event
   const pw = document.querySelector<HTMLInputElement>('input[type=password]')!;
@@ -41,7 +41,7 @@ it('SEC-02: no sensitive value appears in recorded chunks', async () => {
 
 const ctxFor = (chunks: string[], beacons: string[] = []) => ({
   cfg: baseCfg().replay, dropParams: ['token'], sessionId: () => 's1', distinctId: () => 'anon_1', consent: () => ({ categories: { replay: true } }),
-  nextSeq: (() => { let n = 0; return () => n++; })(), post: async (_s: string, _n: number, json: string) => { chunks.push(json); return 202; }, beacon: (_s: string, _n: number, j: string) => { beacons.push(j); return true; },
+  nextSeq: (() => { let n = 0; return () => n++; })(), post: async (_s: string, _n: number, b: string | Blob) => { chunks.push(typeof b === 'string' ? b : await b.text()); return 202; } /* no gzip here: a plain-text Blob */, beacon: (_s: string, _n: number, j: string) => { beacons.push(j); return true; },
 });
 
 it('cleans the page href of Meta events', async () => {

@@ -38,7 +38,7 @@ export class HeatmapsController {
   /** Rage / dead / error clicks per page: [{path, rageClicks, deadClicks, errorClicks, sessions, selectors}]. */
   @Get('frustration') frustration(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: FrustrationDto) { return this.svc.frustration(t.orgId!, pid, q, q.limit ?? 50); }
 
-  /** Latest replay snapshot of a page: { sessionId, seq, url, pageViewAt } (full snapshot chunk to render under the heatmap). */
+  /** Latest replay snapshot of a page: { sessionId, seq, showSeq, showAt, url, href, pageViewAt } (chunks 0..showSeq, paused at showAt). */
   @Get('snapshot') snapshot(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: SnapshotDto) { return this.svc.snapshot(t.orgId!, pid, q.urlPattern); }
 
   /** Rebuilds one day now (the daily job does it every night). */

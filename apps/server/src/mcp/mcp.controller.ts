@@ -15,6 +15,7 @@ import { ExperimentsService } from '../experiments/experiments.service.js';
 import { FlagsService } from '../flags/flags.service.js';
 import { IngestService } from '../ingest/ingest.service.js';
 import { IssuesService } from '../issues/issues.service.js';
+import { ReplayAiService } from '../replay-ai/replay-ai.service.js';
 import { UpdateMcpSettingsDto } from './dto.js';
 import { allowedTools, TOOLS, type ToolCtx } from './tools.js';
 
@@ -35,6 +36,7 @@ export class McpController {
   constructor(
     private readonly prisma: PrismaService, private readonly analytics: AnalyticsService, private readonly flags: FlagsService,
     private readonly experiments: ExperimentsService, private readonly issues: IssuesService, private readonly ingest: IngestService,
+    private readonly replayAi: ReplayAiService,
   ) {}
 
   @Post()
@@ -50,11 +52,11 @@ export class McpController {
 
     const ctx: ToolCtx = {
       t: { ...t, orgId: t.orgId!, projectId: t.projectId }, publicKey: project.publicKey, req,
-      analytics: this.analytics, flags: this.flags, experiments: this.experiments, issues: this.issues, ingest: this.ingest,
+      analytics: this.analytics, flags: this.flags, experiments: this.experiments, issues: this.issues, ingest: this.ingest, replayAi: this.replayAi,
     };
     const server = new McpServer({ name: 'sheeptrack', version: '1.0.0' });
     for (const tool of allowedTools(project, p.scopes)) {
-      server.registerTool(tool.name, { description: tool.description, inputSchema: tool.input, annotations: { readOnlyHint: !tool.write } }, async (args: unknown) => {
+      server.registerTool(tool.name, { description: tool.description, inputSchema: tool.input, annotations: { readOnlyHint: !tool.write && !tool.sideEffects } }, async (args: unknown) => {
         try {
           const out = await tool.run(ctx, args); // runs inside the request's TenantContext (set by AuthGuard)
           return { content: [{ type: 'text' as const, text: JSON.stringify(out) }] };
@@ -102,6 +104,6 @@ export class McpSettingsController {
   }
 
   private view(p: { mcpEnabled: boolean; mcpTools: string[]; mcpWrite: boolean }) {
-    return { ...p, url: `${config.publicUrl}/mcp`, catalog: TOOLS.map((x) => ({ name: x.name, write: x.write })) };
+    return { ...p, url: `${config.publicUrl}/mcp`, catalog: TOOLS.map((x) => ({ name: x.name, write: x.write, optIn: !!x.optIn })) };
   }
 }

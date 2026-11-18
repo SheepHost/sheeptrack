@@ -6,19 +6,23 @@ import { PrismaService } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
 import { isGzip } from '../ingest/ingest.lib.js';
 import type { SessionsQuery } from './dto.js';
+import { FRUSTRATED_MIN_SCORE } from './replay-workflow.lib.js';
 
-const SORT_COLUMNS = { startedAt: 'started_at', durationMs: 'duration_ms', errorCount: 'error_count' } as const;
-const CAST = { startedAt: 'timestamptz', durationMs: 'int', errorCount: 'int' } as const;
+const SORT_COLUMNS = { startedAt: 'started_at', durationMs: 'duration_ms', errorCount: 'error_count', frustrationScore: 'frustration_score' } as const;
+const CAST = { startedAt: 'timestamptz', durationMs: 'int', errorCount: 'int', frustrationScore: 'int' } as const;
 const MAX_TIMELINE_EVENTS = 5000;
 const likeOf = (v: string) => `%${v.replace(/[\\%_]/g, '\\$&')}%`;
 
 interface Row {
   id: string; distinct_id: string; environment: string; started_at: Date; ended_at: Date; duration_ms: number; entry_url: string | null;
   platform: string | null; os: string | null; app_version: string | null; country: string | null; error_count: number; has_replay: boolean; bytes: bigint;
+  rage_clicks: number; dead_clicks: number; error_clicks: number; frustration_score: number; viewed?: boolean | null;
 }
 const toSession = (r: Row) => ({
   id: r.id, distinctId: r.distinct_id, environment: r.environment, startedAt: r.started_at, endedAt: r.ended_at, durationMs: r.duration_ms, entryUrl: r.entry_url,
   platform: r.platform, os: r.os, appVersion: r.app_version, country: r.country, errorCount: r.error_count, hasReplay: r.has_replay, bytes: r.bytes,
+  rageClicks: r.rage_clicks, deadClicks: r.dead_clicks, errorClicks: r.error_clicks, frustrationScore: r.frustration_score,
+  ...(r.viewed === undefined ? {} : { viewed: r.viewed }),
 });
 
 /** Read side of replay (FR-RPW-07/08/16). Every method takes the organization explicitly: the share-link module calls them without a session. */
@@ -28,7 +32,8 @@ export class ReplayService {
 
   constructor(private readonly prisma: PrismaService, private readonly s3: S3Service) {}
 
-  async list(orgId: string, projectId: string, q: SessionsQuery) {
+  /** `userId` (dashboard users only) adds `viewed` to each row and enables the `viewed` filter; share links and API keys pass none. */
+  async list(orgId: string, projectId: string, q: SessionsQuery, userId?: string) {
     const sort = q.sort ?? 'startedAt';
     const dir = q.order === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
     const col = Prisma.raw(`s.${SORT_COLUMNS[sort]}`); // whitelisted above, never user text
@@ -50,6 +55,14 @@ export class ReplayService {
     if (q.environment) add(Prisma.sql`s.environment = ${q.environment}`);
     if (q.hasReplay) add(Prisma.sql`s.has_replay = ${q.hasReplay === 'true'}`);
     if (q.hasError) add(q.hasError === 'true' ? Prisma.sql`s.error_count > 0` : Prisma.sql`s.error_count = 0`);
+    if (q.frustrated) add(q.frustrated === 'true' ? Prisma.sql`s.frustration_score >= ${FRUSTRATED_MIN_SCORE}` : Prisma.sql`s.frustration_score < ${FRUSTRATED_MIN_SCORE}`);
+    const seen = userId ? Prisma.sql`EXISTS (SELECT 1 FROM session_views v WHERE v.project_id = s.project_id AND v.user_id = ${userId}::uuid AND v.session_id = s.id)` : null;
+    if (q.viewed) {
+      if (!seen) throw new BadRequestException('The viewed filter needs a signed-in user');
+      add(q.viewed === 'true' ? seen : Prisma.sql`NOT ${seen}`);
+    }
+    if (q.playlist) add(Prisma.sql`EXISTS (SELECT 1 FROM session_playlist_items i JOIN session_playlists pl ON pl.id = i.playlist_id
+      WHERE i.playlist_id = ${q.playlist}::uuid AND pl.project_id = s.project_id AND i.project_id = s.project_id AND i.session_id = s.id)`);
     if (q.device) add(has(Prisma.sql`e.name IN ('$pageview', '$screen') AND e.props->>'device_model' ILIKE ${likeOf(q.device)}`));
     if (q.browser) add(has(Prisma.sql`e.name IN ('$pageview', '$screen') AND e.props->>'browser' ILIKE ${likeOf(q.browser)}`));
     if (q.url) add(has(Prisma.sql`e.name IN ('$pageview', '$screen') AND COALESCE(e.props->>'url', e.props->>'screen') ILIKE ${likeOf(q.url)}`));
@@ -70,19 +83,21 @@ export class ReplayService {
     }
     if (q.cursor) {
       const c = decodeCursor(q.cursor);
-      if (sort === 'startedAt' ? Number.isNaN(Date.parse(c.v)) : !/^\d{1,10}$/.test(c.v)) throw new BadRequestException('Invalid cursor');
+      // Numeric sorts are int columns: a ten-digit value above 2^31-1 would fail the cast in PostgreSQL instead of here.
+      if (sort === 'startedAt' ? Number.isNaN(Date.parse(c.v)) : !/^\d{1,10}$/.test(c.v) || Number(c.v) > 2147483647) throw new BadRequestException('Invalid cursor');
       const cmp = q.order === 'asc' ? Prisma.sql`>` : Prisma.sql`<`;
       where.push(Prisma.sql`(${col}, s.id) ${cmp} (${c.v}::${Prisma.raw(CAST[sort])}, ${c.id})`);
     }
     const rows = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<Row[]>`
       SELECT s.id, s.distinct_id, s.environment, s.started_at, s.ended_at, s.duration_ms, s.entry_url, s.platform, s.os, s.app_version,
-             s.country, s.error_count, s.has_replay, s.bytes
+             s.country, s.error_count, s.has_replay, s.bytes, s.rage_clicks, s.dead_clicks, s.error_clicks, s.frustration_score,
+             ${seen ?? Prisma.sql`NULL::boolean`} AS viewed
       FROM sessions s WHERE ${Prisma.join(where, ' AND ')}
       ORDER BY ${col} ${dir}, s.id ${dir} LIMIT ${limit + 1}`);
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
-    const value = last && (sort === 'startedAt' ? last.started_at.toISOString() : String(sort === 'durationMs' ? last.duration_ms : last.error_count));
-    return { items: page.map(toSession), nextCursor: rows.length > limit && last ? encodeCursor(value, last.id) : null };
+    const value = last && (sort === 'startedAt' ? last.started_at.toISOString() : String(last[SORT_COLUMNS[sort] as 'duration_ms' | 'error_count' | 'frustration_score']));
+    return { items: page.map((r) => toSession(userId ? r : { ...r, viewed: undefined })), nextCursor: rows.length > limit && last ? encodeCursor(value, last.id) : null };
   }
 
   /** Session metadata + the events of the session for the player timeline (clicks, errors, network, console, custom). */
@@ -98,11 +113,11 @@ export class ReplayService {
     });
   }
 
-  /** [{ seq, kind, bytes, firstTs, lastTs }] in playback order. */
+  /** [{ seq, kind, bytes, firstTs, lastTs, hasFullSnapshot }] in playback order; hasFullSnapshot marks the chunks playback can start from. */
   async chunks(orgId: string, projectId: string, id: string) {
     return this.prisma.withOrg(orgId, async (tx) => {
       if (!(await tx.session.findUnique({ where: { projectId_id: { projectId, id } }, select: { id: true } }))) throw new NotFoundException('Session not found');
-      return tx.replayChunk.findMany({ where: { projectId, sessionId: id }, orderBy: { seq: 'asc' }, select: { seq: true, kind: true, bytes: true, firstTs: true, lastTs: true } });
+      return tx.replayChunk.findMany({ where: { projectId, sessionId: id }, orderBy: { seq: 'asc' }, select: { seq: true, kind: true, bytes: true, firstTs: true, lastTs: true, hasFullSnapshot: true } });
     });
   }
 

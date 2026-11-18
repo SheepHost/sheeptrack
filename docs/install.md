@@ -46,6 +46,8 @@ openssl rand -hex 32   # ENCRYPTION_KEY (ne jamais la changer ensuite : elle chi
 | `METRICS_TOKEN` | non | jeton Bearer pour `/metrics` ; vide = réseau interne seulement |
 | `REQUIRE_EMAIL_VERIFICATION`, `SIGNUP_RATE_PER_HOUR`, `ORG_DELETION_GRACE_DAYS`, `DEFAULT_PLAN` | non | mode `multi` : défauts `true`, 5, 14, aucun plan |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | non | facturation en libre-service (les deux ou aucune), webhook `POST /api/v1/billing/webhook` |
+| `ANTHROPIC_API_KEY` ou `CLAUDE_CODE_OAUTH_TOKEN` | non | résumés IA des sessions (Claude Agent SDK). Clé de la Console Claude, ou jeton d'abonnement obtenu par `claude setup-token`. Facultatif : chaque organisation peut aussi saisir sa propre clé API Anthropic dans *Organisation > IA* (chiffrée avec `ENCRYPTION_KEY`, prioritaire sur celle de l'instance). Sans aucune clé, la fonction est désactivée (le dashboard l'indique) |
+| `REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR` | non | défauts `claude-sonnet-5-5`, `low`, 20 résumés par projet et par heure |
 
 3. Vérifier que le réseau `dokploy-network` existe (créé par Dokploy).
 4. Onglet Domains du compose dans Dokploy : ajouter `tracking.sheephost.fr` (service `app`, port 3000, HTTPS désactivé car TLS est terminé en amont par Caddy). Aucun label Traefik dans le compose.
@@ -59,6 +61,14 @@ Le player rejoue le DOM enregistré dans une iframe interne ; Chrome n'y donne a
 3. Ne jamais poser de cookie `Domain=` sur le domaine parent ; ne pas se connecter au dashboard via ce second domaine.
 
 Sans `PLAYER_ORIGIN` : iframe `sandbox="allow-scripts"` seule, sûre mais replay vide. En dev, utiliser `http://127.0.0.1:3000` quand le dashboard est ouvert sur `http://localhost:3000` (cookies distincts).
+
+### Replay : canvas et iframes (réglages du projet, désactivés par défaut)
+
+Ces options n'élargissent aucun sandbox : l'iframe interne du player reste `allow-same-origin` sans `allow-scripts` (détails et analyse dans [replay-canvas.md](replay-canvas.md)).
+
+- **Enregistrer les canvas** (`settings.replay.canvas`) : images WebP, 2 par seconde, qualité 0,4. Compter 40 à 120 Ko/s pour un canvas animé plein écran. Le player n'accepte que des images WebP/PNG/JPEG validées (pas de SVG). rrweb crée un worker depuis une URL `blob:` : si la CSP du site l'interdit (`worker-src`), le replay continue sans canvas.
+- **Enregistrer les iframes d'autres origines** (`settings.replay.cross_origin_iframes` + `iframe_parent_origins`) : autre domaine, mais aussi autre port ou autre protocole du même hôte. Le SDK doit aussi être chargé dans la page de l'iframe, avec la même clé, et l'origine de l'iframe doit figurer dans les Origines autorisées du projet (la liste des pages parentes ne règle que la transmission des événements). rrweb y envoie les événements à la page parente avec `postMessage(…, '*')` ; le SDK de l'iframe ne le fait que si l'origine du parent, lue dans `location.ancestorOrigins`, figure dans `iframe_parent_origins`. Sans `ancestorOrigins` (Firefox) ou hors liste, l'iframe enregistre sa propre session. Limite : après un saut loin dans le replay, le player repart du dernier snapshot complet de la page parente ; l'iframe reste vide jusqu'à son propre snapshot suivant (2 minutes au plus). Ajouter aussi un `frame-ancestors` restrictif sur la page de l'iframe.
+- Les iframes de même origine sont toujours enregistrées, sans option.
 
 ## 4. Premier démarrage
 

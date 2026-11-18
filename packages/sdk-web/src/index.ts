@@ -19,7 +19,7 @@ export interface InitOptions {
   /** App version, sent as `app_version` and with every `$error`. */
   release?: string;
   autocapture?: boolean; pageviews?: boolean; errors?: boolean; network?: boolean; vitals?: boolean; frustration?: boolean;
-  /** Console levels captured. Default warn+error: console.log often carries personal data. */
+  /** Console levels captured. When omitted, the project setting applies (remote config), else warn+error: console.log often carries personal data. */
   console?: ('log' | 'info' | 'warn' | 'error' | 'debug')[] | false;
   /** Extra query params stripped from every URL we record. */
   sensitiveParams?: string[];
@@ -48,8 +48,9 @@ let lastHref: string | undefined, ref = '', utm: Record<string, string> = {};
 let confirmed = false; // true once the fresh remote config has been loaded (a cached one is only a hint)
 let rp: ReplayHandle | null = null, rpLoading = false, rpPaused = false, bannerOpen = false, managing = false;
 let unManage: (() => void) | undefined;
+let syncConsole: (() => void) | undefined;
 let fl: ReturnType<typeof createFlags> | undefined;
-const navHooks: (() => void)[] = [];
+const navHooks: ((popped?: boolean) => void)[] = []; // popped: popstate, the URL has already changed
 const consentSubs = new Set<(c: ConsentChoices | null) => void>();
 let lastC = 'null';
 let onReady: () => void;
@@ -95,12 +96,22 @@ async function req(url: string, init: RequestInit, tries = Infinity): Promise<Re
     await sleep(Math.max((Number(r?.headers.get('retry-after')) || 0) * 1000, Math.min(3e5, 1000 * 2 ** i) * (0.5 + Math.random() / 2)));
   }
 }
-const post = async (path: string, json: string, tries?: number, keepalive?: boolean) => (await req(host + path, { method: 'POST', body: await pack(json), keepalive }, tries))?.status ?? 0;
+const post = async (path: string, json: string | Blob, tries?: number, keepalive?: boolean) => (await req(host + path, { method: 'POST', body: await pack(json), keepalive }, tries))?.status ?? 0;
 const getJson = async (path: string, body?: unknown) => {
   const r = await req(host + path, body ? { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'text/plain' } } : {}, 1).catch(() => null);
   return r?.ok ? r.json().catch(() => null) : null;
 };
 // ---- events ----
+const LEVELS = ['log', 'info', 'warn', 'error', 'debug'];
+/**
+ * Console levels: the init option wins, then the project's remote setting, then warn+error. Without the init option nothing is
+ * captured until the fresh config gives the project's policy (a project that turned console capture off sends nothing).
+ */
+const consoleLevels = (): string[] | false => {
+  if (o?.console === undefined && !confirmed) return false;
+  const c = o?.console !== undefined ? o.console : cfg?.replay.console;
+  return c === false ? false : Array.isArray(c) ? c.filter((l) => LEVELS.includes(l)) : ['warn', 'error'];
+};
 const drop = () => [...SENSITIVE_PARAMS, ...(o?.sensitiveParams ?? []), ...(cfg?.replay.mask.ignore_url_params ?? [])].map((s) => s.toLowerCase());
 function props(): Record<string, unknown> {
   const d = document.documentElement;
@@ -261,6 +272,7 @@ async function manageButton() {
 }
 function onConfig() {
   if (ck?.p && ck !== proofOf && valid(ck)) sendProof(ck); // never acknowledged (offline, tab closed): before any event
+  syncConsole?.();
   settle();
   const k = cfg?.consent;
   if (k?.enabled && !valid(ck) && !gpc() && (k.regions === 'always' || likelyEU())) void showBanner(false);
@@ -281,7 +293,7 @@ function maybeReplay(triggered = false) {
       cfg: r, dropParams: drop(), sessionId: sid, distinctId: () => userId ?? anonId, consent: cs,
       nextSeq: () => { sid(); return sess!.n++; },
       post: async (s, n, json) => { await proof; const st = await post(path(s, n), json, 6); if (st === 403) { rp?.stop(); rp = null; rpPaused = true; } return st; },
-      beacon: (s, n, json) => !!navigator.sendBeacon?.(host + path(s, n), new Blob([json], { type: 'text/plain' })),
+      beacon: (s, n, body) => !!navigator.sendBeacon?.(host + path(s, n), typeof body === 'string' ? new Blob([body], { type: 'text/plain' }) : body),
     });
   }).catch(() => {}).finally(() => { rpLoading = false; });
 }
@@ -314,7 +326,7 @@ function watchNavigation() {
       return r;
     };
   }
-  addEventListener('popstate', () => { navHooks.forEach((f) => f()); pageview(); });
+  addEventListener('popstate', () => { navHooks.forEach((f) => f(true)); pageview(); });
 }
 
 // ---- public API ----
@@ -344,8 +356,8 @@ export function init(publicKey: string, options: InitOptions) {
     }
   })();
 
-  const nav = (cb: () => void) => { navHooks.push(cb); };
-  if (o.autocapture !== false) installScroll(capture, nav);
+  const nav = (cb: (popped?: boolean) => void) => { navHooks.push(cb); };
+  if (o.autocapture !== false) installScroll(capture, nav, () => lastHref ?? undefined);
   addEventListener('online', () => wake?.());
   // Any element with data-pt-consent-open (a footer "Manage my cookies" link) reopens the banner, no code needed.
   document.addEventListener('click', (e) => {
@@ -361,9 +373,9 @@ export function init(publicKey: string, options: InitOptions) {
   addEventListener('pagehide', onHide);
   if (o.pageviews !== false) { watchNavigation(); pageview(); }
   const onError = o.autocapture !== false ? installClicks(capture, nav, { frustration: o.frustration !== false }) : undefined;
-  installDebug(capture, {
+  syncConsole = installDebug(capture, {
     errors: o.errors !== false, network: o.network !== false, vitals: o.vitals !== false,
-    console: o.console === undefined ? ['warn', 'error'] : o.console, drop, host, release: o.release, onError,
+    console: consoleLevels, drop, host, release: o.release, onError,
   }, nav);
   document.addEventListener('DOMContentLoaded', activateScripts);
 }

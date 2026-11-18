@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRender, effect, inject, input, viewChild } from '@angular/core';
 import { Settings } from '../../core/settings';
-import { Blob } from './heatmaps.logic';
+import { Blob, canvasDpr } from './heatmaps.logic';
 
 /** Click-density overlay: soft single-hue blobs (accent colour, alpha = log density) drawn on a canvas over the page. */
 @Component({
@@ -29,7 +29,7 @@ export class HeatCanvas {
   private draw(): void {
     const c = this.cv().nativeElement, r = this.host.nativeElement.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    const dpr = devicePixelRatio || 1;
+    const dpr = canvasDpr(r.width, r.height, devicePixelRatio); // a long page must stay under the browser canvas limits (side and area)
     c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr);
     const g = c.getContext('2d')!;
     g.scale(dpr, dpr);

@@ -17,6 +17,7 @@
     "db:diff": "prisma migrate diff --from-migrations prisma/migrations --to-schema prisma/schema.prisma --script"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.322",
     "@aws-sdk/client-s3": "^3.1152.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@nestjs/common": "^11.2.7",
