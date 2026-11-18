@@ -1,7 +1,16 @@
 import { record } from 'rrweb';
 import type { ReplayCtx, ReplayHandle } from './ctx.js';
+import { pack } from './util.js';
 
-const FLUSH_MS = 5000, MAX_BYTES = 1_000_000, MAX_PENDING = 20; // raw bytes: a safe proxy for 512 KB gzipped
+const FLUSH_MS = 5000, MAX_PENDING = 20;
+/** A full snapshot every 2 min: the player seeks from the last one instead of replaying the session from its start. */
+export const CHECKOUT_MS = 120_000;
+/**
+ * Chunk cut: when its estimated size on the wire (raw size × last gzip ratio) reaches WIRE_BYTES, or its raw size reaches RAW_BYTES
+ * (the server inflates at most 8 MiB and accepts at most 2 MiB on the wire). Without CompressionStream the ratio stays 1: 1 MB raw.
+ */
+const WIRE_BYTES = 1_000_000, RAW_BYTES = 2_000_000;
+type Chunk = { sid: string; seq: number; body: string | Blob; ready: Promise<unknown> };
 const SENSITIVE_ATTR = /token|secret|password|passwd|email|auth|csrf|nonce|card/i;
 const URL_ATTR = new Set(['href', 'src', 'action', 'poster', 'srcset']);
 
@@ -57,8 +66,8 @@ function scrubEvent(e: any, drop: string[]) {
 export function start(ctx: ReplayCtx): ReplayHandle {
   const { cfg } = ctx;
   const drop = ctx.dropParams;
-  let buf: any[] = [], size = 0, first = 0, timer = 0, stopFn: (() => void) | undefined, cur = '';
-  const pending: { sid: string; seq: number; json: string }[] = [];
+  let buf: any[] = [], size = 0, first = 0, timer = 0, stopFn: (() => void) | undefined, cur = '', ratio = 1;
+  const pending: Chunk[] = [];
   let sending = false, dead = false;
 
   async function pump() {
@@ -66,7 +75,10 @@ export function start(ctx: ReplayCtx): ReplayHandle {
     sending = true;
     while (pending.length && !dead) {
       const c = pending[0];
-      const st = await ctx.post(c.sid, c.seq, c.json); // retried with backoff by the core; 0 = gave up
+      await c.ready; // gzip done (or failed: the JSON is sent as is)
+      if (dead) break;
+      if (!pending.includes(c)) continue; // sent by beacon() meanwhile
+      const st = await ctx.post(c.sid, c.seq, c.body); // retried with backoff by the core; 0 = gave up
       if (st === 403) { stop(); break; } // consent refused server-side (FR-CMP-08)
       if (dead) break;
       const i = pending.indexOf(c); // by identity: beacon() or the MAX_PENDING cap may have removed others meanwhile
@@ -74,7 +86,7 @@ export function start(ctx: ReplayCtx): ReplayHandle {
     }
     sending = false;
   }
-  function cut(): { sid: string; seq: number; json: string } | null {
+  function cut(): Chunk | null {
     if (!buf.length) return null;
     const sid = ctx.sessionId();
     const events = buf;
@@ -82,7 +94,10 @@ export function start(ctx: ReplayCtx): ReplayHandle {
     const json = JSON.stringify({ distinct_id: ctx.distinctId(), consent: ctx.consent(), first_ts: first, last_ts: events[events.length - 1].timestamp, events });
     if (cur && sid !== cur) setTimeout(() => record.takeFullSnapshot(), 0); // new session needs its own base snapshot
     cur = sid;
-    return { sid, seq: ctx.nextSeq(), json };
+    const c: Chunk = { sid, seq: ctx.nextSeq(), body: json, ready: Promise.resolve() };
+    // Compressed off the hot path; until then (e.g. a beacon at pagehide) the chunk goes out as plain JSON.
+    c.ready = pack(json).then((b) => { c.body = b; ratio = Math.min(1, Math.max(0.02, b.size / json.length)); }, () => {});
+    return c;
   }
   function flush() {
     clearTimeout(timer); timer = 0;
@@ -97,7 +112,7 @@ export function start(ctx: ReplayCtx): ReplayHandle {
         scrubEvent(e, drop);
         buf.push(e);
         size += JSON.stringify(e).length;
-        if (size >= MAX_BYTES) flush(); else timer ||= setTimeout(flush, FLUSH_MS) as unknown as number;
+        if (size >= RAW_BYTES || size * ratio >= WIRE_BYTES) flush(); else timer ||= setTimeout(flush, FLUSH_MS) as unknown as number;
       },
       maskAllInputs: mask.all_inputs !== false,
       maskInputOptions: { password: true, email: true, tel: true, text: true, search: true, url: true, number: true, textarea: true, select: true },
@@ -105,6 +120,7 @@ export function start(ctx: ReplayCtx): ReplayHandle {
       blockSelector: ['[data-pt-block]', mask.block_selector].filter(Boolean).join(','),
       recordCanvas: false, // the player cannot replay canvas (needs allow-scripts)
       sampling: { mousemove: 50, scroll: 150 },
+      checkoutEveryNms: CHECKOUT_MS,
       slimDOMOptions: 'all',
       inlineStylesheet: true,
     });
@@ -121,7 +137,7 @@ export function start(ctx: ReplayCtx): ReplayHandle {
       const c = cut();
       if (c) pending.push(c);
       // A refused beacon (> ~64 KB, e.g. a full snapshot) stays queued; the chunk being POSTed is left to pump().
-      for (const p of pending.slice(sending ? 1 : 0)) if (ctx.beacon(p.sid, p.seq, p.json)) pending.splice(pending.indexOf(p), 1);
+      for (const p of pending.slice(sending ? 1 : 0)) if (ctx.beacon(p.sid, p.seq, p.body)) pending.splice(pending.indexOf(p), 1);
     },
   };
 }

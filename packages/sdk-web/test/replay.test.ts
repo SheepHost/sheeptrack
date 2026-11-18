@@ -23,7 +23,7 @@ it('SEC-02: no sensitive value appears in recorded chunks', async () => {
   const chunks: string[] = [];
   const h = start({
     cfg: baseCfg().replay, dropParams: ['token', 'email'], sessionId: () => 's1', distinctId: () => 'anon_1', consent: () => ({ categories: { replay: true } }),
-    nextSeq: (() => { let n = 0; return () => n++; })(), post: async (_s, _n, json) => { chunks.push(json); return 202; }, beacon: (_s, _n, j) => { chunks.push(j); return true; },
+    nextSeq: (() => { let n = 0; return () => n++; })(), post: async (_s, _n, json) => { chunks.push(json as string); return 202; }, beacon: (_s, _n, j) => { chunks.push(j as string); return true; }, // jsdom Blob has no stream(): gzip fails, bodies stay JSON
   });
   // typing after the snapshot goes through the incremental input event
   const pw = document.querySelector<HTMLInputElement>('input[type=password]')!;

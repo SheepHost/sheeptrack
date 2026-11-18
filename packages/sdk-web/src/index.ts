@@ -95,7 +95,7 @@ async function req(url: string, init: RequestInit, tries = Infinity): Promise<Re
     await sleep(Math.max((Number(r?.headers.get('retry-after')) || 0) * 1000, Math.min(3e5, 1000 * 2 ** i) * (0.5 + Math.random() / 2)));
   }
 }
-const post = async (path: string, json: string, tries?: number, keepalive?: boolean) => (await req(host + path, { method: 'POST', body: await pack(json), keepalive }, tries))?.status ?? 0;
+const post = async (path: string, json: string | Blob, tries?: number, keepalive?: boolean) => (await req(host + path, { method: 'POST', body: await pack(json), keepalive }, tries))?.status ?? 0;
 const getJson = async (path: string, body?: unknown) => {
   const r = await req(host + path, body ? { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'text/plain' } } : {}, 1).catch(() => null);
   return r?.ok ? r.json().catch(() => null) : null;
@@ -281,7 +281,7 @@ function maybeReplay(triggered = false) {
       cfg: r, dropParams: drop(), sessionId: sid, distinctId: () => userId ?? anonId, consent: cs,
       nextSeq: () => { sid(); return sess!.n++; },
       post: async (s, n, json) => { await proof; const st = await post(path(s, n), json, 6); if (st === 403) { rp?.stop(); rp = null; rpPaused = true; } return st; },
-      beacon: (s, n, json) => !!navigator.sendBeacon?.(host + path(s, n), new Blob([json], { type: 'text/plain' })),
+      beacon: (s, n, body) => !!navigator.sendBeacon?.(host + path(s, n), typeof body === 'string' ? new Blob([body], { type: 'text/plain' }) : body),
     });
   }).catch(() => {}).finally(() => { rpLoading = false; });
 }

@@ -11,10 +11,10 @@ export interface ReplayCtx {
   consent(): ConsentState;
   nextSeq(): number;
   dropParams: string[];
-  /** Resolves with the final HTTP status (0 = gave up). */
-  post(sid: string, seq: number, json: string): Promise<number>;
+  /** Resolves with the final HTTP status (0 = gave up). body: JSON, or a Blob already packed (gzip). */
+  post(sid: string, seq: number, body: string | Blob): Promise<number>;
   /** false when the browser refused it (size limit): the chunk is kept for a later POST. */
-  beacon(sid: string, seq: number, json: string): boolean;
+  beacon(sid: string, seq: number, body: string | Blob): boolean;
 }
 export interface ReplayHandle { stop(): void; pause(): void; resume(): void; beacon(): void }
 

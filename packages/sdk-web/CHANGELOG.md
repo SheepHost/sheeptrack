@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Replay: a full snapshot every 2 minutes, so the player can seek from the nearest one instead of replaying the session from its start.
+- Replay: chunks are gzipped once when cut, so the page-hide beacon also sends the compressed body; the chunk cut follows the measured size on the wire (1 MB) instead of a fixed raw size.
+
 ## 0.2.1
 
 - Replay: URLs are recorded absolute (same-origin images were stored as paths and did not load in the player) and each `srcset` candidate is cleaned on its own instead of the whole list being mangled.
