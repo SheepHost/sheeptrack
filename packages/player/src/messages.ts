@@ -11,7 +11,8 @@ export const LOG_LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const;
 
 /** `t` everywhere = ms since `first_ts` of chunk 0 (the replay origin). */
 export interface Marker { t: number; kind: MarkerKind; label?: string }
-export interface NetworkEntry { t: number; method: string; url: string; status: number; durationMs?: number }
+/** `t` = when the request completed; it started `durationMs` earlier. `size` = response size in bytes, when known. */
+export interface NetworkEntry { t: number; method: string; url: string; status: number; durationMs?: number; size?: number }
 export interface ConsoleEntry { t: number; level: (typeof LOG_LEVELS)[number]; text: string }
 
 export interface LoadMeta {
@@ -44,7 +45,9 @@ export type PlayerMessage =
   | { type: 'progress'; loaded: number; total: number }
   | { type: 'time'; current: number; total: number; playing: boolean }
   | { type: 'markerClick'; marker: Marker }
-  | { type: 'needChunk'; seq: number };
+  | { type: 'needChunk'; seq: number }
+  /** The viewer toggled inactivity skipping in the player (the dashboard remembers the preference). */
+  | { type: 'skipInactive'; value: boolean };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -76,7 +79,7 @@ export function parseParentMessage(data: unknown): ParentMessage | null {
     case 'skipInactive': case 'reducedMotion': return typeof data.value === 'boolean' ? { type: data.type, value: data.value } : null;
     case 'theme': return data.value === 'light' || data.value === 'dark' ? { type: 'theme', value: data.value } : null;
     case 'markers': return { type: 'markers', items: list(data.items, parseMarker) };
-    case 'network': return { type: 'network', items: list(data.items, (n) => (num(n.t) ? { t: n.t, method: str(n.method, 16), url: str(n.url), status: num(n.status) ? n.status : 0, durationMs: num(n.durationMs) ? n.durationMs : undefined } : null)) };
+    case 'network': return { type: 'network', items: list(data.items, (n) => (num(n.t) ? { t: n.t, method: str(n.method, 16), url: str(n.url), status: num(n.status) ? n.status : 0, durationMs: num(n.durationMs) && n.durationMs >= 0 ? n.durationMs : undefined, size: num(n.size) && n.size >= 0 ? n.size : undefined } : null)) };
     case 'console': return { type: 'console', items: list(data.items, (c) => (num(c.t) ? { t: c.t, level: (LOG_LEVELS as readonly unknown[]).includes(c.level) ? (c.level as ConsoleEntry['level']) : 'log', text: str(c.text, 5000) } : null)) };
     default: return null;
   }
