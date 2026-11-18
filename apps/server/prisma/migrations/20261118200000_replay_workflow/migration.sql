@@ -3,10 +3,11 @@
 
 -- Frustration signals per session. Counters are bumped by the ingestion upsert; the score uses the same weights as
 -- FRUSTRATION_WEIGHTS (src/replay/replay-workflow.lib.ts): rage 3, dead 1, error click 4, error 2.
-ALTER TABLE "sessions" ADD COLUMN "rage_clicks" INTEGER NOT NULL DEFAULT 0,
-ADD COLUMN "dead_clicks" INTEGER NOT NULL DEFAULT 0,
-ADD COLUMN "error_clicks" INTEGER NOT NULL DEFAULT 0,
-ADD COLUMN "frustration_score" INTEGER NOT NULL DEFAULT 0;
+-- IF NOT EXISTS here and on the index below: on a large base the operator adds them beforehand (docs/ops.md).
+ALTER TABLE "sessions" ADD COLUMN IF NOT EXISTS "rage_clicks" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN IF NOT EXISTS "dead_clicks" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN IF NOT EXISTS "error_clicks" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN IF NOT EXISTS "frustration_score" INTEGER NOT NULL DEFAULT 0;
 
 -- Backfill from the events already stored (runs as owner: RLS does not apply).
 UPDATE "sessions" s SET rage_clicks = f.rage, dead_clicks = f.dead, error_clicks = f.ec
@@ -22,7 +23,8 @@ WHERE s.project_id = f.project_id AND s.id = f.session_id;
 UPDATE "sessions" SET frustration_score = LEAST(3::bigint * rage_clicks + dead_clicks + 4::bigint * error_clicks + 2::bigint * error_count, 2147483647)::int
 WHERE rage_clicks > 0 OR dead_clicks > 0 OR error_clicks > 0 OR error_count > 0;
 
-CREATE INDEX "sessions_project_id_frustration_score_id_idx" ON "sessions"("project_id", "frustration_score" DESC, "id" DESC);
+-- Not CONCURRENTLY: prisma migrate deploy runs this file as one transaction, where it is refused.
+CREATE INDEX IF NOT EXISTS "sessions_project_id_frustration_score_id_idx" ON "sessions"("project_id", "frustration_score" DESC, "id" DESC);
 
 -- Playlists
 CREATE TABLE "session_playlists" (
