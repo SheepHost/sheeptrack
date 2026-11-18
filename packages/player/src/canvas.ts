@@ -63,12 +63,14 @@ const isCanvas = (n: unknown): n is Canvas2D => obj(n) && (n as { nodeName?: unk
 export const decodeBitmap = (img: CanvasImage): Promise<Bitmap> => createImageBitmap(new Blob([img.bytes as BlobPart], { type: img.type }));
 
 /**
- * Paints the latest image of each canvas. Seeking re-casts many frames synchronously: they are coalesced, only the
- * last one per canvas is decoded, and a decode that finishes after a newer frame (or a reset) is dropped.
+ * Paints the latest image of each canvas. Seeking re-casts many frames synchronously: they are coalesced and only the
+ * last one per canvas is kept. One decode at most is in flight per canvas: frames arriving meanwhile replace the queued
+ * one, and the decoded frame is painted before the next decode starts, so playback advances even when decoding is
+ * slower than the frame rate. A decode begun before a reset (seek, rebuilt DOM) is dropped.
  */
 export class CanvasPainter {
   private pending = new Map<number, CanvasImage>();
-  private gen = new Map<number, number>();
+  private busy = new Set<number>();
   private epoch = 0;
   private scheduled = false;
   private dead = false;
@@ -82,27 +84,35 @@ export class CanvasPainter {
   push(id: number, image: CanvasImage) {
     if (this.dead) return;
     this.pending.set(id, image);
-    if (!this.scheduled) { this.scheduled = true; this.schedule(() => void this.flush()); }
+    if (!this.scheduled && !this.busy.has(id)) { this.scheduled = true; this.schedule(() => void this.flush()); }
   }
 
   /** The DOM was rebuilt (full snapshot / seek): forget queued and in-flight frames. */
   reset() { this.pending.clear(); this.epoch++; }
   destroy() { this.dead = true; this.reset(); }
 
+  /** Starts decoding the queued frame of every idle canvas; resolves when their queues are drained. */
   async flush(): Promise<void> {
     this.scheduled = false;
-    const batch = [...this.pending];
-    this.pending.clear();
-    await Promise.all(batch.map(([id, image]) => this.paint(id, image)));
+    await Promise.all([...this.pending.keys()].filter((id) => !this.busy.has(id)).map((id) => this.drain(id)));
+  }
+
+  private async drain(id: number) {
+    this.busy.add(id);
+    try {
+      for (let image = this.pending.get(id); image && !this.dead; image = this.pending.get(id)) {
+        this.pending.delete(id);
+        await this.paint(id, image);
+      }
+    } finally { this.busy.delete(id); }
   }
 
   private async paint(id: number, image: CanvasImage) {
-    const g = (this.gen.get(id) ?? 0) + 1, epoch = this.epoch;
-    this.gen.set(id, g);
+    const epoch = this.epoch;
     let bmp: Bitmap;
     try { bmp = await this.decode(image); } catch { return; } // corrupt image: skipped
     try {
-      if (this.dead || epoch !== this.epoch || this.gen.get(id) !== g) return;
+      if (this.dead || epoch !== this.epoch) return;
       const c = this.resolve(id);
       if (!isCanvas(c)) return;
       const ctx = c.getContext('2d');

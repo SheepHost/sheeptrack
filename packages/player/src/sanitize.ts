@@ -33,14 +33,18 @@ type SNode = { id?: number; tagName?: string; attributes?: Record<string, unknow
 /** A canvas snapshot found in recorded data (`rr_dataURL`), removed from the node so rrweb never loads it itself. */
 export type CanvasSnapshot = (event: object, id: number, dataUrl: unknown) => void;
 
+/** Attribute map of recorded data: only a plain object is inspected (recorded data is untrusted, whatever its type says). */
+const attrMap = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
+
 function cleanNode(n: SNode | undefined, base?: string, canvas?: (id: number, url: unknown) => void): void {
   if (!n || typeof n !== 'object') return;
-  cleanAttributes(n.attributes);
-  absolutize(n.attributes, base);
-  if (n.attributes && 'rr_dataURL' in n.attributes) {
+  const attrs = attrMap(n.attributes);
+  cleanAttributes(attrs);
+  absolutize(attrs, base);
+  if (attrs && 'rr_dataURL' in attrs) {
     // Canvas content is painted by CanvasPainter after strict validation; rrweb would load any URL through an <img>.
-    if (String(n.tagName).toLowerCase() === 'canvas' && typeof n.id === 'number') canvas?.(n.id, n.attributes.rr_dataURL);
-    delete n.attributes.rr_dataURL;
+    if (typeof n.tagName === 'string' && n.tagName.toLowerCase() === 'canvas' && typeof n.id === 'number') canvas?.(n.id, attrs.rr_dataURL);
+    delete attrs.rr_dataURL;
   }
   if (Array.isArray(n.childNodes)) n.childNodes.forEach((c) => cleanNode(c, base, canvas));
 }
@@ -54,8 +58,11 @@ export function sanitizeEvents(events: unknown[], base?: string, onCanvas?: Canv
     const canvas = onCanvas && ((id: number, url: unknown) => onCanvas(e, id, url));
     if (e?.type === 2) cleanNode(e.data?.node, base, canvas);
     else if (e?.type === 3 && e.data?.source === 0) {
-      for (const a of e.data.adds ?? []) cleanNode(a?.node, base, canvas);
-      for (const a of e.data.attributes ?? []) { cleanAttributes(a?.attributes); absolutize(a?.attributes, base); if (a?.attributes) delete a.attributes.rr_dataURL; }
+      for (const a of Array.isArray(e.data.adds) ? e.data.adds : []) cleanNode(a?.node, base, canvas);
+      for (const a of Array.isArray(e.data.attributes) ? e.data.attributes : []) {
+        const attrs = attrMap(a?.attributes);
+        cleanAttributes(attrs); absolutize(attrs, base); if (attrs) delete attrs.rr_dataURL;
+      }
     }
   }
 }
