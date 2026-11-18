@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contextAt, density, domActivity, domContext, IDLE_GAP_MS, inactiveRanges, rangeAt, SKIP_LEAD_MS, skipTarget } from './activity.js';
+import { addRange, contextAt, density, domActivity, domContext, IDLE_GAP_MS, inactiveRanges, loadedInactiveRanges, rangeAt, SKIP_LEAD_MS, skipTarget } from './activity.js';
 
 describe('inactiveRanges', () => {
   it('finds the gaps longer than the threshold, the lead-in and (once complete) the tail', () => {
@@ -16,6 +16,36 @@ describe('inactiveRanges', () => {
   it('treats a session without any interaction as one inactive stretch once complete', () => {
     expect(inactiveRanges([], 12000, false)).toEqual([]);
     expect(inactiveRanges([], 12000, true)).toEqual([{ start: 0, end: 12000 }]);
+  });
+});
+
+describe('loaded coverage', () => {
+  it('merges loaded spans', () => {
+    let c = addRange([], { start: 120_000, end: 130_000 });
+    c = addRange(c, { start: 0, end: 10_000 });
+    expect(c).toEqual([{ start: 0, end: 10_000 }, { start: 120_000, end: 130_000 }]);
+    c = addRange(c, { start: 10_000, end: 20_000 });
+    expect(c).toEqual([{ start: 0, end: 20_000 }, { start: 120_000, end: 130_000 }]);
+  });
+
+  it('never builds an inactive range across unloaded data', () => {
+    // Activity at 2 s (chunk 0) and 122 s (checkpoint chunk 12): chunks 1..11 are not loaded, activity there is unknown.
+    const covered = [{ start: 0, end: 10_000 }, { start: 120_000, end: 130_000 }];
+    const ranges = loadedInactiveRanges([2000, 122_000], covered);
+    expect(ranges).toEqual([]);
+    expect(skipTarget(ranges, 5000, 130_000)).toBeNull();
+    // Once chunks 1..11 arrive (no activity in them), the stretch is known and skippable.
+    const full = loadedInactiveRanges([2000, 122_000], addRange(covered, { start: 10_000, end: 120_000 }));
+    expect(full).toEqual([{ start: 2000, end: 122_000 }]);
+    expect(skipTarget(full, 5000, 130_000)).toBe(122_000 - SKIP_LEAD_MS);
+  });
+
+  it('keeps the lead-in of a span, and the tail only for the span reaching the end of the recording', () => {
+    const covered = [{ start: 0, end: 10_000 }, { start: 120_000, end: 150_000 }];
+    expect(loadedInactiveRanges([9000, 135_000], covered)).toEqual([{ start: 0, end: 9000 }, { start: 120_000, end: 135_000 }]);
+    expect(loadedInactiveRanges([9000, 135_000], covered, 150_000)).toEqual([{ start: 0, end: 9000 }, { start: 120_000, end: 135_000 }, { start: 135_000, end: 150_000 }]);
+    // Same result as inactiveRanges when everything is loaded.
+    expect(loadedInactiveRanges([8000, 9000, 10000, 30000, 31000], [{ start: 0, end: 60000 }], 60000)).toEqual(inactiveRanges([8000, 9000, 10000, 30000, 31000], 60000, true));
   });
 });
 
@@ -68,6 +98,8 @@ describe('rrweb activity and context', () => {
     expect(contextAt(ctx, 500)).toEqual({ url: 'https://shop.example/admin?x=1', w: 1280, h: 720 });
     expect(contextAt(ctx, 6500)).toEqual({ url: 'https://shop.example/admin?x=1', w: 800, h: 600 });
     expect(contextAt([], 0)).toEqual({ url: undefined, w: undefined, h: undefined });
+    expect(contextAt(ctx, 8500)).toEqual({ url: undefined, w: 800, h: 600 }); // navigation without a usable URL clears it
+    expect(contextAt(ctx, -1).url).toBe('https://shop.example/admin?x=1'); // before the first navigation: first known page
     expect(domContext([ev(0, 4, { href: '/a' })], 0)[0].url).toBe('/a'); // no base: keep the path
   });
 });

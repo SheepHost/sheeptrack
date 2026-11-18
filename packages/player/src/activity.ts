@@ -46,6 +46,41 @@ export function inactiveRanges(times: number[], end: number, complete: boolean, 
   return out;
 }
 
+/** Adds `r` to `list` (sorted, disjoint), merging the ranges it overlaps or touches. Returns a new list. */
+export function addRange(list: Range[], r: Range): Range[] {
+  if (!(r.end >= r.start)) return list;
+  const out: Range[] = [];
+  let cur = { ...r };
+  for (const x of list) {
+    if (x.end < cur.start || x.start > cur.end) out.push(x);
+    else cur = { start: Math.min(cur.start, x.start), end: Math.max(cur.end, x.end) };
+  }
+  out.push(cur);
+  return out.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * Inactive stretches restricted to the data actually loaded: `covered` lists the time spans whose chunks have been
+ * delivered (sorted, disjoint). Each span is examined on its own, so a range never crosses unloaded data (where user
+ * activity is unknown). The tail after the last interaction of a span counts only for the span that reaches the end
+ * of the recording (`finalEnd`, when the last chunk is loaded).
+ */
+export function loadedInactiveRanges(times: number[], covered: Range[], finalEnd?: number, gap = IDLE_GAP_MS): Range[] {
+  const ts = [...times].filter(Number.isFinite).sort((a, b) => a - b);
+  const out: Range[] = [];
+  let i = 0;
+  for (const c of covered) {
+    while (i < ts.length && ts[i] < c.start) i++;
+    let prev = c.start;
+    for (; i < ts.length && ts[i] <= c.end; i++) {
+      if (ts[i] - prev > gap) out.push({ start: prev, end: ts[i] });
+      prev = Math.max(prev, ts[i]);
+    }
+    if (finalEnd !== undefined && c.end >= finalEnd && c.end - prev > gap) out.push({ start: prev, end: c.end });
+  }
+  return out;
+}
+
 /** The inactive range containing `t` (start inclusive, end exclusive), or undefined. `ranges` are sorted. */
 export function rangeAt(ranges: Range[], t: number): Range | undefined {
   let lo = 0, hi = ranges.length;
@@ -110,14 +145,15 @@ export function framesContext(events: { ts: number; type: string; data: Record<s
 
 /** Latest URL and viewport known at `t` (each field from the most recent event that carried it). `list` is sorted. */
 export function contextAt(list: Context[], t: number): { url?: string; w?: number; h?: number } {
-  let url: string | undefined, w: number | undefined, h: number | undefined;
+  let url: string | undefined, w: number | undefined, h: number | undefined, navigated = false;
   for (const c of list) {
     if (c.t > t) break;
-    if (c.url !== undefined) url = c.url;
+    // A navigation carries `url` even when it has no usable value (it clears the shown URL); a resize has no `url` key.
+    if ('url' in c) { url = c.url; navigated = true; }
     if (c.w !== undefined && c.h !== undefined) { w = c.w; h = c.h; }
   }
-  // Before the first event, show the first known page rather than nothing.
-  if (url === undefined) url = list.find((c) => c.url !== undefined)?.url;
+  // Before the first navigation, show the first known page rather than nothing.
+  if (!navigated) url = list.find((c) => c.url !== undefined)?.url;
   if (w === undefined) { const f = list.find((c) => c.w !== undefined && c.h !== undefined); w = f?.w; h = f?.h; }
   return { url, w, h };
 }

@@ -77,8 +77,7 @@ export function parseParentMessage(data: unknown): ParentMessage | null {
     case 'load': {
       const m = data.meta;
       if ((data.mode !== 'dom' && data.mode !== 'frames') || !isObj(m) || !nat(m.totalChunks)) return null;
-      const chunks = list(m.chunks, (c) => (nat(c.seq) && num(c.first_ts) && num(c.last_ts) ? { seq: c.seq, first_ts: c.first_ts, last_ts: c.last_ts, ...(c.checkpoint === true ? { checkpoint: true } : {}) } : null));
-      return { type: 'load', mode: data.mode, meta: { totalChunks: m.totalChunks, durationMs: num(m.durationMs) ? m.durationMs : undefined, chunks: chunks.length ? chunks : undefined, base: typeof m.base === 'string' && /^https?:\/\//i.test(m.base) ? m.base : undefined } };
+      return { type: 'load', mode: data.mode, meta: { totalChunks: m.totalChunks, durationMs: num(m.durationMs) ? m.durationMs : undefined, chunks: chunkIndex(m.chunks, m.totalChunks), base: typeof m.base === 'string' && /^https?:\/\//i.test(m.base) ? m.base : undefined } };
     }
     case 'chunk': {
       const d = data.data;
@@ -97,6 +96,22 @@ export function parseParentMessage(data: unknown): ParentMessage | null {
     case 'segments': return { type: 'segments', items: list(data.items, parseSegment).slice(0, 50) };
     default: return null;
   }
+}
+
+/**
+ * The chunk index, all or nothing: one entry per position 0..totalChunks-1, in stored seq order (gaps allowed).
+ * Dropping a single bad entry would shift the positions after it (a checkpoint would point at the wrong chunk), so an
+ * incomplete or invalid index is omitted and playback stays sequential.
+ */
+function chunkIndex(v: unknown, total: number): LoadMeta['chunks'] {
+  if (!Array.isArray(v) || !v.length || v.length !== total) return undefined;
+  const out: NonNullable<LoadMeta['chunks']> = [];
+  for (const c of v) {
+    if (!isObj(c) || !nat(c.seq) || !num(c.first_ts) || !num(c.last_ts)) return undefined;
+    if (out.length && c.seq <= out[out.length - 1].seq) return undefined;
+    out.push({ seq: c.seq, first_ts: c.first_ts, last_ts: c.last_ts, ...(c.checkpoint === true ? { checkpoint: true } : {}) });
+  }
+  return out;
 }
 
 export function parseSegment(s: Record<string, unknown>): Segment | null {
