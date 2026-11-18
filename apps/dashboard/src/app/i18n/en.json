@@ -1195,7 +1195,7 @@
   "reset.request.title": "Forgot password",
   "reset.request.hint": "Enter your account’s e-mail address. We’ll send you a link to choose a new password.",
   "reset.request.submit": "Send the link",
-  "reset.request.sent": "If an account exists for this address, a link valid for 1 hour is on its way. Check your spam folder too.",
+  "reset.request.sent": "If this address belongs to an account that can reset its password, a link valid for 1 hour is on its way. Check your spam folder too.",
   "reset.title": "New password",
   "reset.password": "New password",
   "reset.confirm": "Confirm the password",

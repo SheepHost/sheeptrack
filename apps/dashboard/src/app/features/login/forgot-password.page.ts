@@ -38,7 +38,7 @@ export class ForgotPasswordPage {
   protected readonly busy = signal(false);
   protected readonly sent = signal(false);
 
-  ngOnInit(): void { this.mail.set(this.email() ?? ''); }
+  ngOnInit(): void { const v: unknown = this.email(); this.mail.set(typeof v === 'string' ? v : ''); } // a repeated ?email= arrives as an array
 
   protected async submit(ev: Event): Promise<void> {
     ev.preventDefault();
@@ -49,6 +49,7 @@ export class ForgotPasswordPage {
     catch (e) {
       if (e instanceof HttpErrorResponse && e.status === 429) this.error.set(this.t('auth.tooMany'));
       else if (!(e instanceof HttpErrorResponse) || e.status === 0 || e.status >= 500) this.error.set(this.t('auth.network'));
+      else if (e.status === 400) this.error.set(this.t('auth.required'));
       else this.sent.set(true);
     } finally { this.busy.set(false); }
   }

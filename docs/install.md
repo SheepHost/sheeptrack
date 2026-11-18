@@ -39,7 +39,7 @@ openssl rand -hex 32   # ENCRYPTION_KEY (ne jamais la changer ensuite : elle chi
 | `PLAYER_ORIGIN` | non | URL absolue d'un **second domaine** servant la même app (ex. `https://player.tracking.sheephost.fr`). Sans elle le replay reste blanc (voir ci-dessous). |
 | `TENANCY_MODE` | non | `single` (défaut) ou `multi` |
 | `SIGNUP_ENABLED` | non | inscription libre, `multi` seulement |
-| `SMTP_URL`, `SMTP_FROM` | non (**oui** en `multi`) | e-mails d’invitation, de vérification et de réinitialisation du mot de passe (« Mot de passe oublié ? »). En `multi`, la vérification d'e-mail est active par défaut : sans SMTP les nouveaux comptes ne reçoivent jamais leur lien (en `single`, vide = liens écrits dans les logs) |
+| `SMTP_URL`, `SMTP_FROM` | non (**oui** en `multi`) | e-mails d’invitation, de vérification et de réinitialisation du mot de passe (« Mot de passe oublié ? »). En `multi`, la vérification d'e-mail est active par défaut : sans SMTP les nouveaux comptes ne reçoivent jamais leur lien (sans SMTP, les logs ne contiennent que le destinataire et le sujet ; le lien n’y est écrit que hors production, `NODE_ENV` ≠ `production`) |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | non | SSO |
 | `CONSENT_LOG_RETENTION_DAYS`, `LOG_LEVEL` | non | défauts 395 et `info` |
 | `OPERATOR_EMAILS` | non | opérateurs de l'instance (plans, organisations, support), e-mail vérifié requis |

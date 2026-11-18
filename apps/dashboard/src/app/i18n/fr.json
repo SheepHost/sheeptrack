@@ -1195,7 +1195,7 @@
   "reset.request.title": "Mot de passe oublié",
   "reset.request.hint": "Saisissez l’adresse de votre compte. Nous vous enverrons un lien pour choisir un nouveau mot de passe.",
   "reset.request.submit": "Envoyer le lien",
-  "reset.request.sent": "Si un compte existe pour cette adresse, un lien valable 1 heure vient d’y être envoyé. Pensez à regarder dans les indésirables.",
+  "reset.request.sent": "Si cette adresse correspond à un compte qui peut réinitialiser son mot de passe, un lien valable 1 heure vient d’y être envoyé. Pensez à regarder dans les indésirables.",
   "reset.title": "Nouveau mot de passe",
   "reset.password": "Nouveau mot de passe",
   "reset.confirm": "Confirmez le mot de passe",

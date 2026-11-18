@@ -1,4 +1,4 @@
-import { ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import argon2 from 'argon2';
 import type { Request, Response } from 'express';
@@ -34,6 +34,7 @@ export class AuthService {
   private readonly signups = new RateLimiter();
   private dummyHash?: Promise<string>;
   private readonly keyUsed = new Map<string, number>();
+  private readonly log = new Logger('Auth');
 
   constructor(private readonly prisma: PrismaService, private readonly jwt: JwtService, private readonly audit: AuditService, private readonly mailer: MailerService) {}
 
@@ -122,13 +123,19 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user || (await this.ssoEnforcedFor(email))) return;
     const token = randomToken();
-    await this.prisma.$transaction([
-      this.prisma.passwordReset.deleteMany({ where: { userId: user.id, usedAt: null } }),
-      this.prisma.passwordReset.create({ data: { userId: user.id, tokenHash: sha256(token), expiresAt: new Date(Date.now() + RESET_MINUTES * 60_000) } }),
-    ]);
-    await this.mailer.send(email, 'Reset your SheepTrack password',
-      `Someone asked to reset the password of your SheepTrack account. Choose a new one within ${RESET_MINUTES} minutes: ${config.publicUrl}/login/reset-password?token=${token}\n`
-      + `If it was not you, ignore this e-mail: your password stays the same.\n`);
+    const row = await this.prisma.passwordReset.create({ data: { userId: user.id, tokenHash: sha256(token), expiresAt: new Date(Date.now() + RESET_MINUTES * 60_000) } });
+    try {
+      await this.mailer.send(email, 'Reset your SheepTrack password',
+        `Someone asked to reset the password of your SheepTrack account. Choose a new one within ${RESET_MINUTES} minutes: ${config.publicUrl}/login/reset-password?token=${token}\n`
+        + `If it was not you, ignore this e-mail: your password stays the same.\n`);
+    } catch (e) {
+      // Same 204 as for an unknown address (a 500 would tell accounts apart during a mail outage); an older link stays valid.
+      await this.prisma.passwordReset.delete({ where: { id: row.id } }).catch(() => undefined);
+      this.log.error(`password reset mail not sent: ${(e as Error).message}`);
+      return;
+    }
+    // Only once the new link is on its way: older pending links stop working.
+    await this.prisma.passwordReset.deleteMany({ where: { userId: user.id, usedAt: null, id: { not: row.id } } });
   }
 
   /**
@@ -151,7 +158,10 @@ export class AuthService {
         include: { memberships: { select: { organizationId: true } } },
       });
     });
-    for (const m of user.memberships) await this.audit.log(m.organizationId, `user:${user.id}`, 'user.password_reset', user.id);
+    // The reset is committed: a failed audit write is logged, never reported as a failed reset (the link is already spent).
+    for (const m of user.memberships) {
+      await this.audit.log(m.organizationId, `user:${user.id}`, 'user.password_reset', user.id).catch((e: Error) => this.log.error(`audit user.password_reset for ${user.id}: ${e.message}`));
+    }
   }
 
   /** Login with per-IP and per-email throttling (SEC-09); constant work for unknown e-mails. */
@@ -175,7 +185,7 @@ export class AuthService {
 
   /** FR-ORG-09: a verified domain with SSO enforced (and a live connection) forbids password login for its addresses. */
   async ssoEnforcedFor(email: string): Promise<boolean> {
-    const domain = email.split('@')[1];
+    const domain = email.slice(email.lastIndexOf('@') + 1); // the domain follows the last @ (a quoted local part may hold one)
     return !!domain && !!(await this.prisma.orgDomain.findFirst({
       where: { domain, verifiedAt: { not: null }, ssoEnforced: true, organization: { ssoConnections: { some: { enabled: true } } } },
     }));
