@@ -46,10 +46,23 @@ export type IssueStatus = 'open' | 'resolved' | 'ignored' | 'regressed';
 export interface Issue {
   id: string; fingerprint: string; title: string; status: IssueStatus; firstSeen: string; lastSeen: string; count: number;
   lastVersion: string | null; versions: string[]; resolvedVersion: string | null;
+  /** Latest occurrence inside a session with a replay (list only): open the replay at `ts`. */
+  replay?: { sessionId: string; ts: string } | null;
 }
 export interface Occurrence { id: string; ts: string; distinctId: string; sessionId: string | null; release: string | null; message: string | null; stack: string | null; stackResolved: string | null; url: string | null }
-export interface IssueSession { id: string; distinctId: string; startedAt: string; durationMs: number; errorCount: number; hasReplay: boolean; platform: string | null; appVersion: string | null; country: string | null }
+export interface IssueSession {
+  id: string; distinctId: string; startedAt: string; durationMs: number; errorCount: number; hasReplay: boolean; platform: string | null; appVersion: string | null; country: string | null;
+  /** First occurrence of the issue in this session, and how many times it happened there. */
+  errorAt?: string; occurrences?: number;
+}
 export interface IssueDetail { issue: Issue; occurrences: Occurrence[]; sessions: IssueSession[] }
+export type SegmentTone = 'good' | 'bad' | 'neutral';
+export interface AiSummary {
+  sessionId: string; summary: string; intent: string; outcome: 'success' | 'failure' | 'unclear';
+  frictions: { t: number; text: string }[]; reproSteps: string[]; segments: { startMs: number; endMs: number; tone: SegmentTone; label: string }[];
+  model: string; createdAt: string;
+}
+export type AiSummaryState = { status: 'not_configured' } | { status: 'none' } | { status: 'ready'; summary: AiSummary };
 export interface Page<T> { items: T[]; nextCursor: string | null }
 export interface ShareInfo { kind: 'replay' | 'project'; projectId: string; expiresAt: string | null; session?: SessionRow; events?: TimelineEvent[] }
 export interface ShareLink { id: string; token: string; url: string; expiresAt: string | null }
@@ -88,6 +101,8 @@ export class ObserveApi {
   session(project: string, id: string) { return this.get<SessionDetail>(`${this.p(project)}/sessions/${encodeURIComponent(id)}`); }
   chunks(project: string, id: string) { return this.get<ChunkInfo[]>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/replay`); }
   chunk(project: string, id: string, seq: number) { return this.get<unknown>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/replay/${seq}`); }
+  aiSummary(project: string, id: string) { return this.get<AiSummaryState>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/ai-summary`); }
+  generateAiSummary(project: string, id: string, lang: 'fr' | 'en') { return this.post<AiSummaryState>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/ai-summary`, { lang }); }
   deleteSession(project: string, id: string) { return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/sessions/${encodeURIComponent(id)}`))); }
   createShare(project: string, sessionId: string, expiresInDays: number) { return this.post<ShareLink>(`${this.p(project)}/share-links`, { targetKind: 'replay', targetId: sessionId, expiresInDays }); }
 

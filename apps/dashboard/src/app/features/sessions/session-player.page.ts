@@ -8,12 +8,14 @@ import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, Input, Select, Sheet, Toasts } from '../../ui';
 import { countryName, fmtDuration } from '../observe/format';
 import { ReplaySource, SessionReplay } from './session-replay';
+import { SessionAiSummary } from './session-ai-summary';
+import { Segment } from './player-protocol';
 import { ProjectGate } from '../observe/project-gate';
 
 /** Session page: header, sandboxed player with timeline, share link and deletion. */
 @Component({
   selector: 'st-session-player-page',
-  imports: [ProjectGate, Badge, Button, ConfirmSheet, Input, RouterLink, Select, SessionReplay, Sheet],
+  imports: [ProjectGate, Badge, Button, ConfirmSheet, Input, RouterLink, Select, SessionAiSummary, SessionReplay, Sheet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -38,7 +40,8 @@ import { ProjectGate } from '../observe/project-gate';
           @if (ws.isAdmin()) { <button st-button variant="danger" type="button" (click)="deleteOpen.set(true)" [disabled]="!detail()">{{ t('sessions.delete') }}</button> }
         </div>
       </div>
-      <st-session-replay [source]="source()" [at]="at() ?? null" (loaded)="detail.set($event)" />
+      <st-session-replay #replay [source]="source()" [at]="at() ?? null" [segments]="segments()" (loaded)="detail.set($event)" />
+      <st-session-ai-summary [project]="filters.value().project" [sessionId]="id()" [canGenerate]="ws.canWrite()" (seek)="replay.seekTo($event)" (segments)="segments.set($event)" />
     </div></st-project-gate>
 
     <st-sheet [(open)]="shareOpen" [title]="t('sessions.share')">
@@ -80,6 +83,8 @@ export class SessionPlayerPage {
   readonly at = input<string>();
 
   protected readonly detail = signal<SessionDetail | null>(null);
+  /** Phases of the AI summary, drawn on the player track. */
+  protected readonly segments = signal<Segment[]>([]);
   protected readonly source = computed<ReplaySource | null>(() => {
     const p = this.filters.value().project, id = this.id();
     return p ? { detail: () => this.api.session(p, id), chunks: () => this.api.chunks(p, id), chunk: (seq) => this.api.chunk(p, id, seq) } : null;

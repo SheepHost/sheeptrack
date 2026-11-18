@@ -6,7 +6,7 @@ import { Settings } from '../../core/settings';
 import { Badge, EmptyState, Select, Skeleton } from '../../ui';
 import { fmtDuration, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
-import { ParentMessage, parsePlayerMessage } from './player-protocol';
+import { ParentMessage, Segment, parsePlayerMessage } from './player-protocol';
 import { ItemKind, TimelineItem, buildConsole, buildNetwork, buildTimeline, jumpTarget, loadMeta, pageBase, replayOrigin, toMarkers } from './player.logic';
 
 /** Where a replay comes from: the admin API or a public share link. */
@@ -93,6 +93,8 @@ export class SessionReplay {
   /** Event timestamp (ISO) or offset in ms to jump to once loaded. */
   readonly at = input<string | null>(null);
   readonly loaded = output<SessionDetail>();
+  /** Phases drawn under the player track (AI summary); [] clears them. */
+  readonly segments = input<Segment[]>([]);
 
   private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
   protected readonly filter = signal<string>('all');
@@ -131,6 +133,7 @@ export class SessionReplay {
     inject(DestroyRef).onDestroy(() => { this.alive = false; removeEventListener('message', onMessage); });
 
     effect(() => { const d = valueOf(this.data); if (d) untracked(() => { this.loaded.emit(d.detail); this.reset(); }); });
+    effect(() => { const items = this.segments(); untracked(() => this.post({ type: 'segments', items })); });
     effect(() => { const th = this.theme(); const rm = this.settings.reducedMotion(); untracked(() => { this.post({ type: 'theme', value: th }); this.post({ type: 'reducedMotion', value: rm }); }); });
   }
 
@@ -157,6 +160,7 @@ export class SessionReplay {
     this.post({ type: 'markers', items: toMarkers(this.items()) });
     this.post({ type: 'network', items: buildNetwork(d.detail.events, d.origin) });
     this.post({ type: 'console', items: buildConsole(d.detail.events, d.origin) });
+    this.post({ type: 'segments', items: this.segments() });
     const to = jumpTarget(this.at(), d.origin);
     if (to !== null) this.post({ type: 'seek', ms: Math.max(0, to - LEAD_MS) });
   }
@@ -179,6 +183,8 @@ export class SessionReplay {
   }
 
   protected resume(): void { void this.pump(0); }
+  /** Seeks the player to `ms` (player time), with the usual lead-in. */
+  seekTo(ms: number): void { this.post({ type: 'seek', ms: Math.max(0, ms - LEAD_MS) }); this.frame()?.nativeElement.focus(); }
   protected jump(i: TimelineItem): void { this.post({ type: 'seek', ms: Math.max(0, i.t - LEAD_MS) }); this.frame()?.nativeElement.focus(); }
   protected clock(ms: number): string { return fmtDuration(ms); }
   protected tone(k: ItemKind) { return k === 'error' || k === 'rage' || k === 'errorclick' ? 'danger' : k === 'network' || k === 'dead' ? 'warning' : k === 'custom' ? 'primary' : 'neutral'; }

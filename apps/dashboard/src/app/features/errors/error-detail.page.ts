@@ -69,10 +69,12 @@ import { ProjectGate } from '../observe/project-gate';
 
             <section class="stack">
               <h2>{{ t('errors.sessions') }}</h2>
+              <p class="muted small">{{ t('errors.sessionsHint') }}</p>
               @for (s of valueOf(detail)!.sessions; track s.id) {
-                <a class="card sess" routerLink="/sessions/{{ s.id }}" [queryParams]="global.params()">
+                <a class="card sess" routerLink="/sessions/{{ s.id }}" [queryParams]="s.hasReplay && s.errorAt ? replayParams(s.errorAt) : global.params()">
                   <code>{{ s.distinctId }}</code><span class="small muted">{{ i18n.date(s.startedAt) }}</span><span class="num small">{{ dur(s.durationMs) }}</span>
-                  @if (s.hasReplay) { <st-badge tone="primary">{{ t('sessions.replay') }}</st-badge> }
+                  @if (s.occurrences) { <span class="small muted">{{ t('errors.occurrences', { n: num(s.occurrences) }) }}</span> }
+                  @if (s.hasReplay) { <st-badge tone="primary">{{ t(s.errorAt ? 'errors.watchAtError' : 'sessions.replay') }}</st-badge> }
                 </a>
               } @empty { <p class="muted small">{{ t('errors.noSessions') }}</p> }
             </section>
