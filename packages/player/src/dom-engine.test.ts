@@ -1,0 +1,50 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DomEngine } from './dom-engine.js';
+
+const node = (id: number, tagName: string, childNodes: unknown[] = []) => ({ type: 2, id, tagName, attributes: {}, childNodes });
+
+function chunk(ts: number) {
+  const doc = { type: 0, id: 1, childNodes: [node(2, 'html', [node(3, 'head'), node(4, 'body', [{ type: 3, id: 5, textContent: 'page' }])])] };
+  return {
+    first_ts: ts, last_ts: ts + 2000,
+    events: [
+      { type: 4, data: { href: 'http://x', width: 800, height: 600 }, timestamp: ts },
+      { type: 2, data: { node: doc, initialOffset: { top: 0, left: 0 } }, timestamp: ts + 1 },
+      { type: 3, data: { source: 2, type: 2, id: 4, x: 1, y: 1 }, timestamp: ts + 2000 },
+    ],
+  };
+}
+
+let engine: DomEngine | undefined;
+afterEach(() => { engine?.destroy(); engine = undefined; vi.useRealTimers(); });
+
+describe('DomEngine', () => {
+  it('page view: measures at the recorded viewport, so the reported height shrinks for a shorter page', async () => {
+    const stage = document.body.appendChild(document.createElement('div'));
+    engine = new DomEngine(stage);
+    engine.addChunk(0, chunk(Date.now()));
+    const frame = stage.querySelector('iframe')!;
+    // Like a browser: the root scroll height is never below the iframe's own (viewport) height.
+    let content = 2000;
+    const win = frame.contentWindow as unknown as typeof globalThis;
+    Object.defineProperty(win.HTMLElement.prototype, 'scrollHeight', { configurable: true, get: () => Math.max(content, parseFloat(frame.style.height) || 0) });
+    await new Promise((r) => setTimeout(r, 50));
+    const report = vi.fn();
+    engine.setPageView(true, report);
+    expect(report).toHaveBeenLastCalledWith(800, 2000);
+    content = 800; // a seek shows a shorter document in the same (expanded) iframe
+    engine.seek(1000);
+    expect(report).toHaveBeenLastCalledWith(800, 800);
+    expect(frame.style.height).toBe('800px');
+  });
+
+  it('starts playing when play was requested before the first chunk built the replayer', () => {
+    const stage = document.body.appendChild(document.createElement('div'));
+    engine = new DomEngine(stage);
+    engine.play();
+    engine.addChunk(0, chunk(Date.now()));
+    const r = (engine as unknown as { replayer: { service: { state: { value: string } } } }).replayer;
+    expect(r.service.state.value).toBe('playing');
+    expect(engine.playing()).toBe(true);
+  });
+});

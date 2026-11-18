@@ -93,6 +93,7 @@ export class DomEngine implements Engine {
     this.ro = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => this.layout());
     this.ro?.observe(this.stage);
     r.pause(0); // draw the preview frame
+    if (this.isPlaying) r.play(0); // play was requested before the replayer existed
     this.remeasure();
   }
 
@@ -103,8 +104,10 @@ export class DomEngine implements Engine {
     // Page view: the iframe gets the full document height (no inner scroll, fixed elements at their top-of-page place),
     // scaled to the stage width. The parent sizes the frame from the reported size and scrolls it with the heatmap.
     // Clicks are recorded relative to the document size (doc_w x doc_h), which can exceed the viewport (horizontal overflow).
-    const doc = this.docSize(), cw = Math.max(this.size.w, doc.w), h = Math.max(this.size.h, doc.h);
+    // Measure at the recorded viewport size: once expanded, the iframe viewport itself would keep the scroll size from shrinking.
     const f = this.replayer?.iframe;
+    if (f) { f.style.width = `${this.size.w}px`; f.style.height = `${this.size.h}px`; }
+    const doc = this.docSize(), cw = Math.max(this.size.w, doc.w), h = Math.max(this.size.h, doc.h);
     if (f) { f.style.width = `${cw}px`; f.style.height = `${h}px`; }
     fitWidth(this.stage, w, cw, h);
     const key = `${cw}x${h}`;
