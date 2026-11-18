@@ -143,8 +143,8 @@ function writeRoutes(): { method: string; path: string }[] {
   });
 }
 
-/** Read-only queries sent as POST (analytics bodies), open to viewers by design. */
-const VIEWER_WRITES = /^\/api\/v1\/projects\/:projectId\/(insights|analytics|funnels|retention|paths|trends|lifecycle|stickiness|web|query|heatmaps|cohorts\/preview|aggregate)/;
+/** Read-only queries sent as POST (analytics bodies) and the replay seen state, open to viewers by design. */
+const VIEWER_WRITES = /^\/api\/v1\/projects\/:projectId\/(insights|analytics|funnels|retention|paths|trends|lifecycle|stickiness|web|query|heatmaps|cohorts\/preview|aggregate|sessions\/:sessionId\/view$)/;
 
 // Last in the file on purpose: a failing guard would mutate organization A.
 test('every tenant-bound write refuses a foreign organization (403/404) and a viewer (403), CSRF included', async () => {
