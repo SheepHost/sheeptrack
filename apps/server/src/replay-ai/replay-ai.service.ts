@@ -35,16 +35,22 @@ export class ReplayAiService {
     const row = await this.prisma.withOrg(orgId, (tx) => tx.replayAiSummary.findUnique({ where: { projectId_sessionId: { projectId, sessionId } } }));
     if (row) return { status: 'ready', summary: view(row) };
     if (!this.configured) return { status: 'not_configured' };
-    // 404 for an unknown session, like the other session routes.
+    await this.assertSession(orgId, projectId, sessionId);
+    return { status: 'none' };
+  }
+
+  /** 404 for a session that does not exist or belongs to another organization, like the other session routes. */
+  private async assertSession(orgId: string, projectId: string, sessionId: string): Promise<void> {
     const exists = await this.prisma.withOrg(orgId, (tx) => tx.session.findUnique({ where: { projectId_id: { projectId, id: sessionId } }, select: { id: true } }));
     if (!exists) throw new NotFoundException('Session not found');
-    return { status: 'none' };
   }
 
   /** Generates (or regenerates) the summary. Rate-limited per project; concurrent calls for one session share the run. */
   async generate(orgId: string, projectId: string, sessionId: string, lang: 'fr' | 'en' = 'en'): Promise<SummaryState> {
     if (!this.runner) return { status: 'not_configured' };
-    const key = `${projectId}:${sessionId}`;
+    // Access first (RLS-scoped lookup), so neither the shared run nor the project budget is reachable for a session the caller cannot see.
+    await this.assertSession(orgId, projectId, sessionId);
+    const key = `${orgId}:${projectId}:${sessionId}`;
     const running = this.inflight.get(key);
     if (running) return { status: 'ready', summary: await running };
     const perHour = config.replayAi.ratePerHour;
