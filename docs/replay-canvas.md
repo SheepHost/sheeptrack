@@ -84,7 +84,7 @@ When on, `record()` gets `recordCanvas: true`, `sampling.canvas = 2` (fps) and
 canvases (rrweb applies `blockSelector` to the canvas observer).
 
 Throughput: a full-screen animated canvas at 2 fps and WebP q=0.4 is roughly 20-60 KB per frame, i.e. 40-120 KB/s
-of raw JSON (base64). Measured bundle impact: `replay.js` +0.2 KB gzip (the worker was already bundled), core unchanged. Static canvases cost nothing after the first frame (deduplicated in the worker). The existing
+of raw JSON (base64). Measured bundle impact: `replay.js` +0.3 KB gzip (56.65 to 56.96 KB) (the worker was already bundled), core unchanged. Static canvases cost nothing after the first frame (deduplicated in the worker). The existing
 1 MB raw chunk cap applies, so a busy canvas produces more, smaller chunks; replay quota is unchanged. This is why the
 option stays off by default and should only be enabled on projects whose canvases matter (charts, maps, editors).
 
