@@ -2,6 +2,7 @@ import { Replayer } from '@rrweb/replay';
 import type { DomChunk } from '@sheeptrack/protocol';
 import { fit, type Engine } from './engine.js';
 import { sanitizeEvents } from './sanitize.js';
+import { CanvasPainter, parseCanvasFrame, parseImageDataUrl } from './canvas.js';
 import { domMarkers } from './markers.js';
 import type { Marker } from './messages.js';
 
@@ -21,6 +22,9 @@ export class DomEngine implements Engine {
   private skip = false;
   private size = { w: 0, h: 0 };
   private ro?: ResizeObserver;
+  private painter?: CanvasPainter;
+  /** Canvas snapshots (`rr_dataURL`) stripped from each event, painted once rrweb has built the nodes. */
+  private canvasShots = new WeakMap<object, { id: number; url: unknown }[]>();
 
   constructor(private stage: HTMLElement, private base?: string) {}
 
@@ -28,7 +32,10 @@ export class DomEngine implements Engine {
     const c = data as DomChunk;
     const evs = (Array.isArray(c.events) ? c.events : []).filter((e): e is Ev => typeof (e as Ev)?.timestamp === 'number' && typeof (e as Ev).type === 'number');
     if (seq === 0) this.origin = c.first_ts;
-    sanitizeEvents(evs, this.base);
+    sanitizeEvents(evs, this.base, (e, id, url) => {
+      const l = this.canvasShots.get(e);
+      if (l) l.push({ id, url }); else this.canvasShots.set(e, [{ id, url }]);
+    });
     if (this.replayer) for (const e of evs) this.replayer.addEvent(e as never);
     else {
       this.events.push(...evs);
@@ -46,10 +53,22 @@ export class DomEngine implements Engine {
       skipInactive: this.skip,
       showWarning: false,
       triggerFocus: false,
-      // Canvas replay would add allow-scripts to the inner iframe sandbox: excluded on purpose (SEC-07).
+      // rrweb's canvas replay adds allow-scripts to the inner iframe sandbox: never (SEC-07). CanvasPainter does it instead.
       UNSAFE_replayCanvas: false,
     });
     this.replayer = r;
+    const painter = (this.painter = new CanvasPainter((id) => r.getMirror().getNode(id)));
+    const paintShots = (e: object) => {
+      for (const s of this.canvasShots.get(e) ?? []) { const img = parseImageDataUrl(s.url); if (img) painter.push(s.id, img); }
+    };
+    r.on('fullsnapshot-rebuilded', (e: unknown) => { painter.reset(); paintShots(e as object); });
+    r.on('event-cast', (e: unknown) => {
+      const ev = e as Ev;
+      if (ev.type !== 3) return;
+      paintShots(ev);
+      const f = parseCanvasFrame(ev.data);
+      if (f) painter.push(f.id, f.image);
+    });
     r.on('resize', (d: unknown) => {
       const { width, height } = d as { width: number; height: number };
       this.size = { w: width, h: height };
@@ -88,5 +107,5 @@ export class DomEngine implements Engine {
   playing() { return this.isPlaying; }
   waiting() { return this.stalled; }
   tick() {}
-  destroy() { this.ro?.disconnect(); this.replayer?.destroy(); }
+  destroy() { this.ro?.disconnect(); this.painter?.destroy(); this.replayer?.destroy(); }
 }
