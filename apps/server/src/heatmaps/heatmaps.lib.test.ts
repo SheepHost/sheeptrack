@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { heatPathRegex, showTarget, snapshotCandidates } from './heatmaps.lib.js';
 
+// nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- test helper; heatPathRegex escapes everything but * through globToRegex
 const m = (pattern: string, path: string) => new RegExp(heatPathRegex(pattern)).test(path);
 
 test('heatmap pattern: full URL, query, hash and trailing slash all match the stored path', () => {

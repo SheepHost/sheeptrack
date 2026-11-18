@@ -22,6 +22,7 @@ const success = (out: unknown) => ({ type: 'result', subtype: 'success', structu
 // ---- anonymisation ----
 
 test('scrub: e-mails, ids, tokens, numbers and IPs never leave', () => {
+  // nosemgrep: generic.secrets.security.detected-stripe-api-key.detected-stripe-api-key -- fake key: the test checks that scrub() removes tokens
   const s = scrub('Login failed for jane.doe+x@example.com id 3f2b8c1e-1d2a-4c3b-9a8b-0123456789ab card 4111 1111 1111 1111 ip 10.0.0.12 token sk_live_ABCDEFGHIJKLMNOPQRSTUVWX123');
   for (const leak of ['jane', 'example.com', '3f2b8c1e', '4111', '10.0.0.12', 'ABCDEFGH']) assert.ok(!s.includes(leak), `${leak} leaked: ${s}`);
   assert.match(s, /\[email\]/);

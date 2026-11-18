@@ -27,11 +27,13 @@ describe('decodeImage / parseImageDataUrl', () => {
   it.each([
     ['javascript: URL', 'javascript:alert(1)'],
     ['text/html data URL', `data:text/html;base64,${btoa('<script>alert(1)</script>')}`],
+    // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- hostile SVG on purpose: the test checks it is refused
     ['svg+xml data URL', `data:image/svg+xml;base64,${b64(SVG)}`],
     ['svg+xml, not base64', 'data:image/svg+xml,<svg onload=alert(1)>'],
     ['non base64 png', `data:image/png,${String.fromCharCode(...PNG)}`],
     ['mime parameters', `data:image/png;charset=utf-8;base64,${b64(PNG)}`],
     ['upper-case / spaced scheme', ` DATA:image/png;base64,${b64(PNG)}`],
+    // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- hostile SVG on purpose: the test checks it is refused
     ['svg labelled as png', `data:image/png;base64,${b64(SVG)}`],
     ['jpeg bytes labelled webp', `data:image/webp;base64,${b64(JPEG)}`],
     ['bad base64 alphabet', 'data:image/png;base64,iVBORw0KGgo-_AAA'],
@@ -53,8 +55,10 @@ describe('parseCanvasFrame', () => {
   });
 
   it.each([
+    // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- hostile SVG on purpose: the test checks it is refused
     ['svg+xml blob', frame('image/svg+xml', b64(SVG))],
     ['html blob', frame('text/html', btoa('<script>alert(1)</script>'))],
+    // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- hostile SVG on purpose: the test checks it is refused
     ['svg labelled png', frame('image/png', b64(SVG))],
     ['webgl context', frame('image/png', b64(PNG), { type: 1 })],
     ['other source', frame('image/png', b64(PNG), { source: 0 })],

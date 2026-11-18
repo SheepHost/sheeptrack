@@ -77,6 +77,7 @@ describe('player XSS: canvas (SEC-07)', () => {
     const chunk = { first_ts: ts, last_ts: ts + 100, events: [
       { type: 4, data: { href: 'http://x', width: 800, height: 600 }, timestamp: ts },
       { type: 2, timestamp: ts + 1, data: { initialOffset: { top: 0, left: 0 }, node: { type: 0, id: 1, childNodes: [node(2, 'html', {}, [node(3, 'head', {}), node(4, 'body', {}, [
+        // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- XSS payloads on purpose: the test checks none of them runs
         canvas(5, `data:image/svg+xml;base64,${SVG}`), canvas(6, 'javascript:top.document.title+="PWNED-js"'), canvas(7, `data:text/html;base64,${btoa('<script>top.document.title+="PWNED-html"</script>')}`), canvas(8, `data:image/png;base64,${PNG}`)])])] } } },
       { type: 3, timestamp: ts + 10, data: frame(5, 'image/svg+xml', SVG) },
       { type: 3, timestamp: ts + 11, data: frame(6, 'image/png', SVG) },
