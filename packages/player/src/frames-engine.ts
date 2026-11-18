@@ -20,6 +20,7 @@ export class FramesEngine implements Engine {
   private frames: Frame[] = [];
   private events: Ev[] = [];
   private origin = 0;
+  private hasOrigin = false;
   private end = 0;
   private pos = 0;
   private isPlaying = false;
@@ -34,7 +35,10 @@ export class FramesEngine implements Engine {
   private overlay = document.createElement('div');
   private ro: ResizeObserver | undefined;
 
-  constructor(private stage: HTMLElement) {
+  /** origin: first_ts of chunk 0, required when the first chunk fed is not chunk 0 (start from a checkpoint). */
+  constructor(private stage: HTMLElement, origin?: number) {
+    this.origin = origin ?? 0;
+    this.hasOrigin = origin !== undefined;
     this.box.className = 'frames-box';
     this.img.alt = '';
     this.img.draggable = false;
@@ -47,7 +51,7 @@ export class FramesEngine implements Engine {
 
   addChunk(seq: number, data: unknown): Marker[] {
     const c = data as FramesChunk;
-    if (seq === 0) this.origin = c.first_ts;
+    if (seq === 0 && !this.hasOrigin) this.origin = c.first_ts;
     const frames = (Array.isArray(c.frames) ? c.frames : []).filter(validFrame);
     const events = (Array.isArray(c.events) ? c.events : []).filter((e) => Number.isFinite(e?.ts) && typeof e.data === 'object' && e.data !== null);
     this.frames.push(...frames); // chunks arrive in order, so the arrays stay sorted

@@ -18,8 +18,11 @@ export interface LoadMeta {
   totalChunks: number;
   /** Session duration; if absent, derived from `chunks` or from what is loaded. */
   durationMs?: number;
-  /** Optional chunk index (seq, first_ts, last_ts) so the player can ask for the right chunk when seeking. */
-  chunks?: { seq: number; first_ts: number; last_ts: number }[];
+  /**
+   * Optional chunk index (seq, first_ts, last_ts) so the player can ask for the right chunk when seeking. `checkpoint`: playback can start
+   * from that chunk (rrweb full snapshot, or a frame), so a far seek loads from the last checkpoint before the target instead of from 0.
+   */
+  chunks?: { seq: number; first_ts: number; last_ts: number; checkpoint?: boolean }[];
   /** Page URL of the recorded site (http/https): relative URLs in the recording resolve against it, not against the player's origin. */
   base?: string;
 }
@@ -62,7 +65,7 @@ export function parseParentMessage(data: unknown): ParentMessage | null {
     case 'load': {
       const m = data.meta;
       if ((data.mode !== 'dom' && data.mode !== 'frames') || !isObj(m) || !nat(m.totalChunks)) return null;
-      const chunks = list(m.chunks, (c) => (nat(c.seq) && num(c.first_ts) && num(c.last_ts) ? { seq: c.seq, first_ts: c.first_ts, last_ts: c.last_ts } : null));
+      const chunks = list(m.chunks, (c) => (nat(c.seq) && num(c.first_ts) && num(c.last_ts) ? { seq: c.seq, first_ts: c.first_ts, last_ts: c.last_ts, ...(c.checkpoint === true ? { checkpoint: true } : {}) } : null));
       return { type: 'load', mode: data.mode, meta: { totalChunks: m.totalChunks, durationMs: num(m.durationMs) ? m.durationMs : undefined, chunks: chunks.length ? chunks : undefined, base: typeof m.base === 'string' && /^https?:\/\//i.test(m.base) ? m.base : undefined } };
     }
     case 'chunk': {

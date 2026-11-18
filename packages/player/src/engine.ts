@@ -1,6 +1,9 @@
 import type { Marker } from './messages.js';
 
-/** A playback engine; times are ms since the replay origin (first_ts of chunk 0). Chunks arrive in seq order. */
+/**
+ * A playback engine; times are ms since the replay origin (first_ts of chunk 0, passed to the constructor when the chunk index is known).
+ * Chunks arrive in seq order, starting at 0 or at a checkpoint chunk (one that holds a full snapshot / a frame).
+ */
 export interface Engine {
   /** Feeds the next chunk; returns the timeline markers it contains. */
   addChunk(seq: number, data: unknown): Marker[];

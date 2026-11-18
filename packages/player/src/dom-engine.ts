@@ -12,6 +12,7 @@ export class DomEngine implements Engine {
   private events: Ev[] = [];
   private replayer?: Replayer;
   private origin = 0; // chunk 0 first_ts
+  private hasOrigin = false;
   private skew = 0; // first rrweb event - origin
   private end = 0;
   private isPlaying = false;
@@ -22,16 +23,20 @@ export class DomEngine implements Engine {
   private size = { w: 0, h: 0 };
   private ro?: ResizeObserver;
 
-  constructor(private stage: HTMLElement, private base?: string) {}
+  /** origin: first_ts of chunk 0, required when the first chunk fed is not chunk 0 (start from a checkpoint). */
+  constructor(private stage: HTMLElement, private base?: string, origin?: number) {
+    this.origin = origin ?? 0;
+    this.hasOrigin = origin !== undefined;
+  }
 
   addChunk(seq: number, data: unknown): Marker[] {
     const c = data as DomChunk;
     const evs = (Array.isArray(c.events) ? c.events : []).filter((e): e is Ev => typeof (e as Ev)?.timestamp === 'number' && typeof (e as Ev).type === 'number');
-    if (seq === 0) this.origin = c.first_ts;
+    if (seq === 0 && !this.hasOrigin) this.origin = c.first_ts;
     sanitizeEvents(evs, this.base);
     if (this.replayer) for (const e of evs) this.replayer.addEvent(e as never);
     else {
-      this.events.push(...evs);
+      this.events.push(...(this.events.length ? evs : fromSnapshot(evs)));
       if (this.events.length >= 2) this.start();
     }
     if (evs.length) this.end = Math.max(this.end, evs[evs.length - 1].timestamp - this.origin);
@@ -89,4 +94,16 @@ export class DomEngine implements Engine {
   waiting() { return this.stalled; }
   tick() {}
   destroy() { this.ro?.disconnect(); this.replayer?.destroy(); }
+}
+
+/**
+ * Events from the first full snapshot on (with the Meta just before it, which carries the viewport): a replay started from a checkpoint
+ * chunk can't apply the incremental events recorded before it. Unchanged when there is no full snapshot (rrweb then waits for one).
+ */
+export function fromSnapshot<E extends { type: number }>(evs: E[]): E[] {
+  const i = evs.findIndex((e) => e.type === 2);
+  if (i <= 0) return evs;
+  let m = i - 1;
+  while (m >= 0 && evs[m].type !== 4) m--;
+  return m < 0 ? evs.slice(i) : [evs[m], ...evs.slice(i)];
 }

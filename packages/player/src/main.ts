@@ -3,6 +3,7 @@ import './player.css';
 import type { Engine } from './engine.js';
 import { DomEngine } from './dom-engine.js';
 import { FramesEngine } from './frames-engine.js';
+import { restartAt } from './checkpoints.js';
 import { parseParentMessage, SPEEDS, type ConsoleEntry, type LoadMeta, type Marker, type NetworkEntry, type PlayerMessage, type PlayerMode } from './messages.js';
 
 const fr = navigator.language.startsWith('fr');
@@ -42,17 +43,37 @@ function labels() {
   $('skip').setAttribute('aria-pressed', String(skip));
 }
 
-// ---- chunk delivery (strictly in seq order) ----
+// ---- chunk delivery (strictly in seq order, from chunk 0 or from a checkpoint) ----
+const AHEAD = 4; // chunks requested in parallel ahead of the delivery point
+let base = 0; // position the current engine started from (0 or a checkpoint chunk)
+
+/** (Re)creates the engine fed from position `from`; chunks already received from there on are kept. */
+function startEngine(from: number) {
+  engine?.destroy();
+  stage.replaceChildren();
+  const origin = meta.chunks?.[0]?.first_ts; // times stay relative to chunk 0 whatever the starting chunk
+  engine = mode === 'dom' ? new DomEngine(stage, meta.base, origin) : new FramesEngine(stage, origin);
+  engine.setSpeed(speed); engine.setSkipInactive(skip);
+  base = next = from;
+  for (const k of [...pending.keys()]) if (k < from) pending.delete(k);
+}
+/** Asks for the chunks from `seq` on, AHEAD at a time (answers can come back in any order). */
 function request(seq: number) {
-  if (seq >= meta.totalChunks || requested.has(seq)) return;
-  requested.add(seq);
-  send({ type: 'needChunk', seq });
+  for (let s = seq; s < Math.min(meta.totalChunks, seq + AHEAD); s++) {
+    if (pending.has(s) || requested.has(s)) continue;
+    requested.add(s);
+    send({ type: 'needChunk', seq: s });
+  }
 }
 function loaded() { return next; }
 function onChunk(seq: number, data: unknown) {
+  requested.delete(seq);
   if (!engine || seq < next || seq >= meta.totalChunks) return;
   pending.set(seq, data);
-  requested.delete(seq);
+  deliver();
+}
+function deliver() {
+  if (!engine) return;
   while (pending.has(next)) {
     addMarkers(engine.addChunk(next, pending.get(next)));
     pending.delete(next++);
@@ -61,12 +82,22 @@ function onChunk(seq: number, data: unknown) {
   send({ type: 'progress', loaded: loaded(), total: meta.totalChunks });
   if (pendingSeek !== undefined && pendingSeek <= engine.loadedEnd()) { engine.seek(pendingSeek); pendingSeek = undefined; }
   if (wantPlay && engine.waiting()) engine.play();
-  if (next < meta.totalChunks && (pendingSeek !== undefined || engine.waiting())) request(next);
+  request(next); // keeps buffering the rest of the session in the background
 }
 
 function seek(ms: number) {
   if (!engine) return;
   const to = Math.max(0, Math.min(ms, total() || ms));
+  const from = restartAt(meta.chunks, to, base, next);
+  if (from !== null) {
+    // Far seek: replay from the nearest checkpoint instead of every chunk since the start.
+    const play = engine.playing();
+    startEngine(from);
+    pendingSeek = to;
+    deliver();
+    if (play) engine?.play();
+    return;
+  }
   if (to > engine.loadedEnd() && next < meta.totalChunks) { pendingSeek = to; engine.seek(engine.loadedEnd()); request(next); } else { pendingSeek = undefined; engine.seek(to); }
 }
 
@@ -201,14 +232,11 @@ window.addEventListener('message', (e) => {
   if (!m) return;
   switch (m.type) {
     case 'load':
-      engine?.destroy();
-      stage.replaceChildren();
       $('markers').replaceChildren();
       for (const id of ['list-net', 'list-con']) $(id).replaceChildren();
-      markers = []; seen.clear(); pending.clear(); requested.clear(); next = 0; pendingSeek = undefined; wantPlay = false;
+      markers = []; seen.clear(); pending.clear(); requested.clear(); pendingSeek = undefined; wantPlay = false;
       mode = m.mode; meta = m.meta;
-      engine = mode === 'dom' ? new DomEngine(stage, meta.base) : new FramesEngine(stage);
-      engine.setSpeed(speed); engine.setSkipInactive(skip);
+      startEngine(0);
       labels();
       send({ type: 'progress', loaded: 0, total: meta.totalChunks });
       request(0);
