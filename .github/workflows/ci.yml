@@ -78,7 +78,10 @@ jobs:
               for (const [lic, pkgs] of Object.entries(data)) {
                 if (allowed.has(lic)) continue;
                 // elkjs is EPL-2.0 (weak copyleft): accepted as an unmodified library dependency.
-                for (const p of pkgs) if (!(p.name === "elkjs" && lic === "EPL-2.0")) bad.push(`${f}: ${p.name}@${p.versions} (${lic})`);
+                // @anthropic-ai/claude-agent-sdk (and its per-platform Claude Code binaries) ships under Anthropic's commercial
+                // terms, reported as "Unknown": accepted by the maintainer for the replay AI summaries (apps/server/src/replay-ai).
+                const exempt = (n, l) => (n === "elkjs" && l === "EPL-2.0") || (l === "Unknown" && /^@anthropic-ai\/claude-(agent-sdk|code)/.test(n));
+                for (const p of pkgs) if (!exempt(p.name, lic)) bad.push(`${f}: ${p.name}@${p.versions} (${lic})`);
               }
             }
             if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
