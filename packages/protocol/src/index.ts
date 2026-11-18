@@ -86,6 +86,10 @@ export interface RemoteConfig {
     triggers?: { on_error?: boolean; events?: string[]; url_patterns?: string[] };
     mask: { all_inputs: boolean; text_selector?: string; block_selector: string; ignore_url_params: string[] };
     wifi_only?: boolean;
+    /** Canvas content as WebP images at a low frame rate (off by default: heavier chunks). */
+    canvas?: boolean;
+    /** Merge cross-origin iframes that also load the SDK (rrweb recordCrossOriginIframes). */
+    cross_origin_iframes?: boolean;
   };
   consent: {
     enabled: boolean;

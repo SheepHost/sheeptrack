@@ -437,6 +437,8 @@ export class IngestService {
         triggers: replay.triggers,
         mask: { all_inputs: true, block_selector: '[data-pt-block]', ignore_url_params: [], ...replay.mask },
         wifi_only: replay.wifi_only,
+        canvas: replay.canvas === true,
+        cross_origin_iframes: replay.cross_origin_iframes === true,
       },
       consent: cfg && {
         enabled: true,

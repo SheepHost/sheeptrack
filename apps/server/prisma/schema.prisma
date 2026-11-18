@@ -160,7 +160,7 @@ model Project {
   retentionReplayDays Int                @default(30) @map("retention_replay_days")
   /// Max replay sessions per calendar month (null = unlimited)
   replayQuotaMonth    Int?               @map("replay_quota_month")
-  /// RemoteConfig.replay overrides: { enabled, triggers, mask, wifi_only }
+  /// RemoteConfig.replay overrides: { enabled, triggers, mask, wifi_only, canvas, cross_origin_iframes }
   settings            Json               @default("{}")
   /// Hosted MCP server (/mcp): off by default; allow-list of tool names; write tools also need mcp_write and a write-scoped key
   mcpEnabled          Boolean            @default(false) @map("mcp_enabled")
