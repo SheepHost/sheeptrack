@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
 import {
-  TtlCache, cleanEvent, cohortIds, consentAllows, errorFingerprint, flagProps, inflate, isServerOnly, originAllowed, parseBatch, parseUA, resolveCohorts,
+  TtlCache, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isServerOnly, originAllowed, parseBatch, parseUA, resolveCohorts,
 } from './ingest.lib.js';
 
 const ev = (over: Record<string, unknown> = {}) => ({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b11', event: '$pageview', ts: '2026-10-20T10:12:03.120Z', distinct_id: 'anon_1', ...over });
@@ -119,4 +119,12 @@ test('TtlCache: loads once per ttl, caches null, sweeps expired entries', async 
   c.sweep(5000);
   await c.get('x', load, 5000);
   assert.equal(loads, 3);
+});
+
+test('consoleLevels keeps known levels, false, or nothing (SDK default)', () => {
+  assert.deepEqual(consoleLevels(['error', 'bogus', 'log', 'error']), ['log', 'error']);
+  assert.equal(consoleLevels(false), false);
+  assert.equal(consoleLevels(undefined), undefined);
+  assert.equal(consoleLevels('warn'), undefined);
+  assert.deepEqual(consoleLevels([]), []);
 });

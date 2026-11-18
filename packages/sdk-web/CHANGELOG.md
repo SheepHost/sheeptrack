@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Console: when `console` is not passed to `init`, the levels come from the project settings (remote config), still warn+error by default.
+- Network: `$network` events carry the response `size` (Content-Length) when the server exposes it.
+
 ## 0.2.1
 
 - Replay: URLs are recorded absolute (same-origin images were stored as paths and did not load in the player) and each `srcset` candidate is cleaned on its own instead of the whole list being mangled.

@@ -86,6 +86,8 @@ export interface RemoteConfig {
     triggers?: { on_error?: boolean; events?: string[]; url_patterns?: string[] };
     mask: { all_inputs: boolean; text_selector?: string; block_selector: string; ignore_url_params: string[] };
     wifi_only?: boolean;
+    /** Console levels the web SDK captures as $console (project setting); absent = SDK default (warn, error). */
+    console?: ('log' | 'info' | 'warn' | 'error' | 'debug')[] | false;
   };
   consent: {
     enabled: boolean;
