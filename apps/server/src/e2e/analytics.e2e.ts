@@ -377,7 +377,7 @@ test('heatmaps: daily aggregation of clicks and scroll, frustration, replay snap
   // The recorder is loaded lazily: on a landing page its first chunk starts after the $pageview (here 700 ms later).
   const rec = noon.getTime() + 700;
   await h.app.get(S3Service).put(key, gzipSync(JSON.stringify({ events: [{ type: 4, timestamp: rec }, { type: 2, timestamp: rec + 5, data: {} }] })), 'application/json', 'gzip');
-  await h.owner.query(`INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256) VALUES ($1, $2, 'hs1', 0, 'dom', $3, 10, $4, $4, 'x')`, [pid, A.orgId, key, new Date(rec).toISOString()]);
+  await h.owner.query(`INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256) VALUES ($1, $2, 'hs1', 0, 'dom', $3, 10, $4, $5, 'x')`, [pid, A.orgId, key, new Date(rec).toISOString(), new Date(rec + 5).toISOString()]);
   for (const pattern of ['/pricing', '/pricing/', 'https://example.com/pricing?a=1']) {
     const snap = await A.client.req('GET', api(`/heatmaps/snapshot?urlPattern=${encodeURIComponent(pattern)}`, pid));
     assert.equal(snap.status, 200, `${pattern}: ${snap.text}`);
