@@ -53,6 +53,12 @@ services:
       DEFAULT_PLAN: ${DEFAULT_PLAN:-}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      # Résumés IA des sessions (Claude Agent SDK) : désactivés sans l'une des deux premières.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      REPLAY_AI_MODEL: ${REPLAY_AI_MODEL:-claude-sonnet-5-5}
+      REPLAY_AI_EFFORT: ${REPLAY_AI_EFFORT:-low}
+      REPLAY_AI_RATE_PER_HOUR: ${REPLAY_AI_RATE_PER_HOUR:-20}
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
     # Domaines : onglet Domains de Dokploy (service app, port 3000, HTTPS off : TLS terminé en amont par Caddy).
