@@ -114,5 +114,7 @@ export class ProductAuthApi {
   me() { return this.http.get<MeWithSupport>(apiUrl('/me')); }
   verifyEmail(token: string) { return this.http.post<Me>(apiUrl('/auth/verify-email'), { token }); }
   resendVerification(email: string) { return this.http.post<void>(apiUrl('/auth/resend-verification'), { email }); }
+  forgotPassword(email: string) { return this.http.post<void>(apiUrl('/auth/forgot-password'), { email }); }
+  resetPassword(token: string, password: string) { return this.http.post<void>(apiUrl('/auth/reset-password'), { token, password }); }
   oidcTotp(code: string) { return this.http.post<Me>(apiUrl('/auth/oidc/totp'), { code }); }
 }

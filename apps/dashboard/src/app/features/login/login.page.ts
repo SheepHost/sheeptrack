@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthApi, PendingLogin } from '../../core/api';
 import { ProductAuthApi } from '../../core/api-product';
@@ -22,7 +22,7 @@ export const authErrorKey = (err: unknown): string =>
 
 @Component({
   selector: 'st-login-page',
-  imports: [AuthCard, Input, Button],
+  imports: [AuthCard, Input, Button, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-auth-card [title]="verify() ? t('verify.pending.title') : signup() ? t('auth.signup.title') : t('auth.login.title')">
@@ -43,6 +43,7 @@ export const authErrorKey = (err: unknown): string =>
         <st-input [label]="t('auth.email')" type="email" autocomplete="username" [required]="true" [(value)]="email" />
         <st-input [label]="t('auth.password')" type="password" [autocomplete]="signup() ? 'new-password' : 'current-password'" [required]="true" [(value)]="password" [error]="error()" />
         @if (signup()) { <p class="muted small">{{ t('auth.passwordHint') }}</p> }
+        @else { <a class="forgot small" routerLink="/login/forgot-password" [queryParams]="email() ? { email: email() } : {}">{{ t('auth.forgot') }}</a> }
         <button st-button variant="primary" type="submit" [loading]="busy()">{{ signup() ? t('auth.signup.submit') : t('auth.login.submit') }}</button>
       </form>
       @if (!signup() && oidcEnabled()) { <a st-button [href]="oidc" class="wide">{{ t('auth.oidc') }}</a> }
@@ -52,7 +53,7 @@ export const authErrorKey = (err: unknown): string =>
       }
     </st-auth-card>
   `,
-  styles: `.wide { width: 100%; } .err { color: var(--danger-text); }`,
+  styles: `.wide { width: 100%; } .err { color: var(--danger-text); } .forgot { justify-self: end; }`,
 })
 export class LoginPage {
   /** `?redirect=` query param, bound by withComponentInputBinding. */
