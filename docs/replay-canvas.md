@@ -9,8 +9,10 @@ Versions studied: `rrweb` and `@rrweb/replay` `2.0.0-alpha.20` (pinned in `packa
 
 `record({ recordCanvas: true, sampling: { canvas: N }, dataURLOptions: { type: 'image/webp', quality } })`
 
-- **Full snapshot / added nodes**: every non-blank `<canvas>` gets an `rr_dataURL` attribute,
+- **Full snapshot / added nodes**: every non-blank **2D** `<canvas>` gets an `rr_dataURL` attribute,
   `canvas.toDataURL(type, quality)`, i.e. `data:image/webp;base64,...` (or PNG when the browser cannot encode WebP).
+  The pinned serializer does not do it for a canvas with a known WebGL context: such a canvas has no image in a full
+  snapshot (see the limitation in section 3).
 - **Frames** (`CanvasManager.initCanvasFPSObserver`): at most `N` times per second, for every canvas not matched by
   `blockClass` / `blockSelector`, rrweb takes `createImageBitmap(canvas)`, sends it to an inline Web Worker which
   re-encodes it with `OffscreenCanvas.convertToBlob(dataURLOptions)` and returns base64. Identical consecutive frames
@@ -69,8 +71,15 @@ attached to its nodes, the sandbox stays `allow-same-origin` only and `UNSAFE_re
 3. **Decoding** in the player realm: `createImageBitmap(new Blob([bytes], { type }))`. Raster decoders only: no SVG,
    no document, nothing that can run script.
 4. **Drawing**: `clearRect` + `drawImage(bitmap, 0, 0)` on the canvas resolved by id at draw time (after rrweb has
-   flushed its virtual DOM). Only the most recent frame per canvas is decoded: seeking re-casts hundreds of frames
-   synchronously, the painter coalesces them and drops stale decodes (generation counter).
+   flushed its virtual DOM). Seeking re-casts hundreds of frames synchronously: the painter coalesces them and keeps
+   only the most recent one per canvas. At most one decode is in flight per canvas; frames arriving meanwhile replace
+   the queued one, and each decoded frame is painted before the next decode starts, so a canvas keeps updating even
+   when decoding is slower than the frame rate. A decode begun before a reset (rebuilt DOM after a seek) is dropped.
+
+**Limitation (WebGL)**: checkpoint restoration is guaranteed for 2D canvases only. A WebGL canvas has no `rr_dataURL`
+in full snapshots, and the worker drops identical consecutive frames: when its last change happened before the
+checkpoint a seek starts from, a static WebGL canvas stays blank until its next change. Playing from the start is
+not affected (the frames are applied in order).
 
 Result: canvas replay works in the DOM engine with the same sandbox as before. The `xss.test.ts` and `canvas.test.ts`
 suites check the refusals (non-image data URLs, `javascript:`, `image/svg+xml`, wrong magic bytes, unknown commands)
