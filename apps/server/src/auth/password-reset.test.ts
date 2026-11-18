@@ -12,10 +12,12 @@ type Row = { id: string; userId: string; tokenHash: string; expiresAt: Date; use
 function setup() {
   const user = { id: 'u1', email: 'owner@example.com', passwordHash: 'old', sessionVersion: 3, emailVerifiedAt: null as Date | null, memberships: [{ organizationId: 'o1' }] };
   let rows: Row[] = [];
+  let n = 0;
+  let mailFails = false;
   const mails: { to: string; text: string }[] = [];
   const audits: string[] = [];
   const match = (r: Row, w: Record<string, unknown>) =>
-    (w.id === undefined || r.id === w.id) && (w.userId === undefined || r.userId === w.userId) && (!('usedAt' in w) || r.usedAt === w.usedAt)
+    (w.id === undefined || (typeof w.id === 'object' ? r.id !== (w.id as { not: string }).not : r.id === w.id)) && (w.userId === undefined || r.userId === w.userId) && (!('usedAt' in w) || r.usedAt === w.usedAt)
     && (!w.expiresAt || r.expiresAt > (w.expiresAt as { gt: Date }).gt);
   const prisma: Record<string, any> = {
     user: {
@@ -29,7 +31,8 @@ function setup() {
     orgDomain: { findFirst: async () => null },
     passwordReset: {
       deleteMany: async ({ where }: { where: Record<string, unknown> }) => { rows = rows.filter((r) => !match(r, where)); },
-      create: async ({ data }: { data: Omit<Row, 'id' | 'usedAt'> }) => { rows.push({ ...data, id: `r${rows.length}`, usedAt: null }); },
+      create: async ({ data }: { data: Omit<Row, 'id' | 'usedAt'> }) => { const r = { ...data, id: `r${n++}`, usedAt: null }; rows.push(r); return r; },
+      delete: async ({ where }: { where: { id: string } }) => { rows = rows.filter((r) => r.id !== where.id); },
       findUnique: async ({ where }: { where: { tokenHash: string } }) => rows.find((r) => r.tokenHash === where.tokenHash) ?? null,
       updateMany: async ({ where, data }: { where: Record<string, unknown>; data: { usedAt: Date } }) => {
         const hit = rows.filter((r) => match(r, where));
@@ -39,12 +42,12 @@ function setup() {
     },
   };
   prisma.$transaction = async (x: unknown) => (typeof x === 'function' ? x(prisma) : Promise.all(x as Promise<unknown>[]));
-  const mailer = { send: async (to: string, _s: string, text: string) => { mails.push({ to, text }); } };
+  const mailer = { send: async (to: string, _s: string, text: string) => { if (mailFails) throw new Error('smtp down'); mails.push({ to, text }); } };
   const audit = { log: async (_o: string, _a: string, action: string) => { audits.push(action); } };
   const jwt = new JwtService({ secret: config.jwtSecret });
   const auth = new AuthService(prisma as never, jwt, audit as never, mailer as never);
   const tokenOf = (i: number) => new URL(/https?:\S+/.exec(mails[i].text)![0]).searchParams.get('token')!;
-  return { auth, user, rows: () => rows, mails, audits, tokenOf };
+  return { auth, user, rows: () => rows, mails, audits, tokenOf, failMail: (v: boolean) => { mailFails = v; } };
 }
 
 test('password reset: link mailed, new password set, sessions revoked, single use', async () => {
@@ -86,4 +89,15 @@ test('password reset: expired link refused, requests throttled per address', asy
   await s.auth.requestPasswordReset('owner@example.com', '4.4.4.4');
   await s.auth.requestPasswordReset('owner@example.com', '5.5.5.5');
   await assert.rejects(s.auth.requestPasswordReset('owner@example.com', '6.6.6.6'), /Too many/);
+});
+
+test('password reset: a mail outage answers like an unknown address and keeps the previous link working', async () => {
+  const s = setup();
+  await s.auth.requestPasswordReset('owner@example.com', '7.7.7.7');
+  s.failMail(true);
+  await s.auth.requestPasswordReset('owner@example.com', '7.7.7.7'); // no throw: same 204 as for an unknown address
+  assert.equal(s.rows().length, 1, 'the unsent link is removed, the older one kept');
+  s.failMail(false);
+  await s.auth.resetPassword(s.tokenOf(0), 'a-brand-new-password', '7.7.7.7');
+  assert.ok(await argon2.verify(s.user.passwordHash, 'a-brand-new-password'));
 });

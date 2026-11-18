@@ -53,12 +53,13 @@ export class ResetPasswordPage {
   protected async submit(ev: Event): Promise<void> {
     ev.preventDefault();
     if (this.busy()) return;
-    if (this.password().length < 10) { this.error.set(this.t('auth.passwordHint')); return; }
+    if (this.password().length < 10 || this.password().length > 256) { this.error.set(this.t('auth.passwordHint')); return; }
     if (this.password() !== this.confirm()) { this.error.set(this.t('reset.mismatch')); return; }
     this.error.set(''); this.busy.set(true);
     try { await firstValueFrom(this.api.resetPassword(this.token()!, this.password())); this.state.set('done'); }
     catch (e) {
-      if (e instanceof HttpErrorResponse && (e.status === 404 || e.status === 400)) this.state.set('invalid');
+      if (e instanceof HttpErrorResponse && e.status === 404) this.state.set('invalid');
+      else if (e instanceof HttpErrorResponse && e.status === 400) this.error.set(this.t('auth.passwordHint'));
       else this.error.set(this.t(e instanceof HttpErrorResponse && e.status === 429 ? 'auth.tooMany' : 'auth.network'));
     } finally { this.busy.set(false); }
   }
