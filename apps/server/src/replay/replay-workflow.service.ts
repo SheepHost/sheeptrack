@@ -42,6 +42,8 @@ export class ReplayWorkflowService {
       await this.session(tx, projectId, sessionId);
       const text = d.text.trim();
       if (!text) throw new BadRequestException('Empty comment');
+      // Count and insert under a per-session lock: two requests at MAX_COMMENTS - 1 cannot both pass.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.comments:${projectId}:${sessionId}`}))`;
       if ((await tx.sessionComment.count({ where: { projectId, sessionId } })) >= MAX_COMMENTS) throw new BadRequestException('Too many comments on this session');
       return toComment(await tx.sessionComment.create({ data: { projectId, organizationId: orgId, sessionId, authorId, offsetMs: d.offsetMs, text }, include: { author: AUTHOR } }));
     });
@@ -69,10 +71,14 @@ export class ReplayWorkflowService {
   }
 
   createPlaylist(orgId: string, projectId: string, createdBy: string | undefined, d: CreatePlaylistDto) {
+    const name = d.name.trim();
+    if (!name) throw new BadRequestException('Empty playlist name');
     return this.prisma.withOrg(orgId, async (tx) => {
+      // Count and insert under a per-project lock: two requests at MAX_PLAYLISTS - 1 cannot both pass.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.playlists:${projectId}`}))`;
       if ((await tx.sessionPlaylist.count({ where: { projectId } })) >= MAX_PLAYLISTS) throw new BadRequestException(`At most ${MAX_PLAYLISTS} playlists per project`);
       const filters = d.kind === 'filters' ? sanitizeFilters(d.filters) : {};
-      const p = await tx.sessionPlaylist.create({ data: { projectId, organizationId: orgId, name: d.name.trim(), kind: d.kind, filters, createdBy }, include: { _count: { select: { items: true } } } });
+      const p = await tx.sessionPlaylist.create({ data: { projectId, organizationId: orgId, name, kind: d.kind, filters, createdBy }, include: { _count: { select: { items: true } } } });
       return toPlaylist(p);
     });
   }
@@ -99,10 +105,8 @@ export class ReplayWorkflowService {
     return this.prisma.withOrg(orgId, async (tx) => {
       await this.collection(tx, projectId, playlistId);
       await this.session(tx, projectId, sessionId);
-      await tx.sessionPlaylistItem.upsert({
-        where: { playlistId_sessionId: { playlistId, sessionId } },
-        create: { playlistId, projectId, organizationId: orgId, sessionId, addedBy }, update: {},
-      });
+      // ON CONFLICT DO NOTHING: an empty-update upsert is a read then an insert in Prisma, which a concurrent first add can break.
+      await tx.sessionPlaylistItem.createMany({ data: [{ playlistId, projectId, organizationId: orgId, sessionId, addedBy }], skipDuplicates: true });
       await tx.sessionPlaylist.update({ where: { id: playlistId }, data: { updatedAt: new Date() } });
     });
   }

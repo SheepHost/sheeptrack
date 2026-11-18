@@ -60,6 +60,7 @@ export class PlaylistsQuery {
 }
 
 export class CommentDto {
-  @ApiProperty({ description: 'Offset from the replay origin, ms' }) @Type(() => Number) @IsInt() @Min(0) @Max(2147483647) offsetMs!: number;
+  // No @Type(() => Number): a JSON body already carries a number, and coercion would turn `true` into 1.
+  @ApiProperty({ description: 'Offset from the replay origin, ms' }) @IsInt() @Min(0) @Max(2147483647) offsetMs!: number;
   @ApiProperty() @IsString() @Length(1, 2000) text!: string;
 }
