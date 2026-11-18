@@ -15,7 +15,7 @@ Known limit: in an opaque-origin frame, Chrome makes rrweb's inner iframe cross-
 - **No `allow-same-origin` on the dashboard origin**: opaque origin, no access to the dashboard cookies. The parent fetches chunks (with its auth cookie) and forwards them by `postMessage`.
 - The server serves `/player/` with `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src * data:; frame-src 'self'` (same policy also in a `<meta>`).
 - The script is a classic `defer` script, not a module: module scripts in an opaque origin would need CORS headers.
-- rrweb rebuilds the DOM in an inner iframe with `sandbox="allow-same-origin"` (never `allow-scripts`). Recorded data is also stripped of `on*` attributes, `javascript:` URLs and `srcdoc` before replay (`src/sanitize.ts`). Canvas replay (`UNSAFE_replayCanvas`) is disabled on purpose: it needs `allow-scripts`. FR-RPW-09 canvas is therefore not supported.
+- rrweb rebuilds the DOM in an inner iframe with `sandbox="allow-same-origin"` (never `allow-scripts`). Recorded data is also stripped of `on*` attributes, `javascript:` URLs and `srcdoc` before replay (`src/sanitize.ts`). rrweb's canvas replay (`UNSAFE_replayCanvas`) stays disabled: it needs `allow-scripts`. Canvas frames are painted by `src/canvas.ts` instead (validated WebP/PNG/JPEG only, drawn from the player realm), see `docs/replay-canvas.md`.
 - Only messages whose `source` is the parent window are accepted, and each is validated (`parseParentMessage`).
 - Pinned: `@rrweb/replay` and `rrweb` `2.0.0-alpha.20` (must match the recorder in `@sheeptrack/web`).
 
