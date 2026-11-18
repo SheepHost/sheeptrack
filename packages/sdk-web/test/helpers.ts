@@ -49,4 +49,11 @@ export async function load() {
 const realTimeout = setTimeout;
 /** Advance fake time, then let real I/O (gzip streams) settle. */
 export const tick = async (ms = 0) => { await vi.advanceTimersByTimeAsync(ms); await new Promise((r) => realTimeout(r, 50)); await vi.advanceTimersByTimeAsync(0); };
+/**
+ * Waits in real time (fake timers untouched) until `ok()` holds, at most `ms`. For what loads through real I/O, such as the
+ * lazily imported consent banner, whose delay depends on the machine: a fixed tick made those tests flaky on a busy runner.
+ */
+export async function until(ok: () => boolean, ms = 5000) {
+  for (const end = performance.now() + ms; !ok() && performance.now() < end;) { await new Promise((r) => realTimeout(r, 20)); await vi.advanceTimersByTimeAsync(0); }
+}
 export const useTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
