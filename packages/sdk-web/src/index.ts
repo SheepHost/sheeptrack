@@ -50,7 +50,7 @@ let rp: ReplayHandle | null = null, rpLoading = false, rpPaused = false, bannerO
 let unManage: (() => void) | undefined;
 let syncConsole: (() => void) | undefined;
 let fl: ReturnType<typeof createFlags> | undefined;
-const navHooks: (() => void)[] = [];
+const navHooks: ((popped?: boolean) => void)[] = []; // popped: popstate, the URL has already changed
 const consentSubs = new Set<(c: ConsentChoices | null) => void>();
 let lastC = 'null';
 let onReady: () => void;
@@ -103,8 +103,12 @@ const getJson = async (path: string, body?: unknown) => {
 };
 // ---- events ----
 const LEVELS = ['log', 'info', 'warn', 'error', 'debug'];
-/** Console levels: the init option wins, then the project's remote setting, then warn+error. */
+/**
+ * Console levels: the init option wins, then the project's remote setting, then warn+error. Without the init option nothing is
+ * captured until the fresh config gives the project's policy (a project that turned console capture off sends nothing).
+ */
 const consoleLevels = (): string[] | false => {
+  if (o?.console === undefined && !confirmed) return false;
   const c = o?.console !== undefined ? o.console : cfg?.replay.console;
   return c === false ? false : Array.isArray(c) ? c.filter((l) => LEVELS.includes(l)) : ['warn', 'error'];
 };
@@ -322,7 +326,7 @@ function watchNavigation() {
       return r;
     };
   }
-  addEventListener('popstate', () => { navHooks.forEach((f) => f()); pageview(); });
+  addEventListener('popstate', () => { navHooks.forEach((f) => f(true)); pageview(); });
 }
 
 // ---- public API ----
@@ -352,7 +356,7 @@ export function init(publicKey: string, options: InitOptions) {
     }
   })();
 
-  const nav = (cb: () => void) => { navHooks.push(cb); };
+  const nav = (cb: (popped?: boolean) => void) => { navHooks.push(cb); };
   if (o.autocapture !== false) installScroll(capture, nav, () => lastHref ?? undefined);
   addEventListener('online', () => wake?.());
   // Any element with data-pt-consent-open (a footer "Manage my cookies" link) reopens the banner, no code needed.

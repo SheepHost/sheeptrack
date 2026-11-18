@@ -57,7 +57,8 @@ it('clicks: document coordinates, except on fixed elements (viewport coordinates
   Object.defineProperty(d, 'scrollHeight', { value: 3000, configurable: true });
   Object.defineProperty(d, 'scrollWidth', { value: 1280, configurable: true });
   vi.spyOn(navigator, 'sendBeacon').mockReturnValue(false);
-  document.body.innerHTML = '<header style="position:fixed;top:0"><button id="cart">cart</button></header><main><button id="buy">buy</button></main>';
+  document.body.innerHTML = '<header style="position:fixed;top:0"><button id="cart">cart</button></header><main><button id="buy">buy</button></main>'
+    + '<div style="transform:translateX(0)"><aside style="position:fixed;top:0"><button id="chat">chat</button></aside></div>';
   const sdk = await load();
   sdk.init('pk', { host: 'https://st.test', vitals: false, errors: false, network: false, console: false, frustration: false });
   await tick(10);
@@ -69,10 +70,41 @@ it('clicks: document coordinates, except on fixed elements (viewport coordinates
   };
   click('buy', 300, 400);
   click('cart', 160, 30);
+  click('chat', 20, 50); // fixed, but inside a transformed container: it scrolls with the document
+  sdk.track('mark');
   await tick(6000);
-  const c = be.calls.flatMap((x) => x.body?.batch ?? []).filter((e: any) => e.event === '$autocapture');
-  // SDK instances loaded by earlier tests still listen: keep one copy of each click
-  expect([...new Set(c.map((e: any) => JSON.stringify([e.props.selector, e.props.x, e.props.y])))].map((j) => JSON.parse(j))).toEqual([['button#buy', 300, 1600], ['button#cart', 160, 30]]);
+  const all = be.calls.flatMap((x) => x.body?.batch ?? []);
+  const me = all.find((e: any) => e.event === 'mark').distinct_id; // SDK instances loaded by earlier tests still listen
+  const c = all.filter((e: any) => e.event === '$autocapture' && e.distinct_id === me);
+  expect(c.map((e: any) => [e.props.selector, e.props.x, e.props.y])).toEqual([['button#buy', 300, 1600], ['button#cart', 160, 30], ['button#chat', 20, 1250]]);
   Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
   document.body.innerHTML = '';
+});
+
+it('pushState right after a scroll: the page left is measured before the route changes (no stale sample)', async () => {
+  const be = mockFetch(baseCfg());
+  const d = document.documentElement;
+  Object.defineProperty(d, 'scrollHeight', { value: 2000, configurable: true });
+  Object.defineProperty(d, 'clientHeight', { value: 500, configurable: true });
+  vi.spyOn(navigator, 'sendBeacon').mockReturnValue(false);
+  history.replaceState(null, '', '/long');
+  const sdk = await load();
+  sdk.init('pk', { host: 'https://st.test', vitals: false, errors: false, network: false, console: false });
+  await tick(10);
+  Object.defineProperty(window, 'scrollY', { value: 1500, configurable: true });
+  dispatchEvent(new Event('scroll')); // its measure waits for the next frame
+  history.pushState(null, '', '/short'); // before that frame
+  Object.defineProperty(d, 'scrollHeight', { value: 800, configurable: true });
+  Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
+  history.pushState(null, '', '/third'); // again before the next page's first frame
+  sdk.track('mark');
+  await tick(6000);
+  const all = be.calls.flatMap((c) => c.body?.batch ?? []);
+  const me = all.find((e: any) => e.event === 'mark').distinct_id;
+  const s = all.filter((e: any) => e.event === '$scroll_depth' && e.distinct_id === me);
+  expect(s[0].props).toMatchObject({ max_pct: 100, doc_h: 2000 });
+  expect(s[0].props.url).toContain('/long');
+  expect(s[1].props).toMatchObject({ doc_h: 800 });
+  expect(s[1].props.url).toContain('/short');
+  Object.defineProperty(d, 'scrollHeight', { value: 2000, configurable: true });
 });

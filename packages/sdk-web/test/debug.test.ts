@@ -111,7 +111,7 @@ it('takes the console levels from the project config when init does not set them
   sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, errors: false });
   await tick(10);
   console.info('remote-info');
-  console.warn('default-warn'); // wrapped at init (SDK default), dropped once the project says info only
+  console.warn('default-warn'); // the project says info only
   await fetch('https://app.test/sized');
   await tick(6000);
   const evs = be.events().flatMap((c) => c.body.batch);
@@ -119,4 +119,42 @@ it('takes the console levels from the project config when init does not set them
   expect(msgs).toContain('remote-info');
   expect(msgs).not.toContain('default-warn');
   expect(evs.find((e: any) => e.event === '$network' && e.props.url.includes('/sized')).props.size).toBe(4);
+});
+
+it('without the init option, captures no console message before the project policy is known (project turned it off)', async () => {
+  const cfg = baseCfg();
+  cfg.replay.console = false;
+  const be = mockFetch(cfg);
+  const sdk = await load();
+  sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, errors: false, network: false });
+  console.warn('early-warn'); // the config request is still pending
+  console.error('early-error');
+  await tick(10);
+  console.error('late-error'); // policy known: off
+  sdk.track('mark');
+  await tick(6000);
+  const evs = be.events().flatMap((c) => c.body.batch);
+  const me = evs.find((e: any) => e.event === 'mark').distinct_id; // instances of earlier tests still wrap the console
+  expect(evs.filter((e: any) => e.event === '$console' && e.distinct_id === me)).toEqual([]);
+});
+
+it('XHR: a reused request reports each response once, for its own URL; Content-Length 0 is a known size', async () => {
+  class FakeXHR extends EventTarget {
+    status = 0;
+    open(_m: string, _u: string) {}
+    send() { setTimeout(() => { this.status = 200; this.dispatchEvent(new Event('loadend')); }, 1); }
+    getResponseHeader(h: string) { return h === 'content-length' ? '0' : null; }
+  }
+  vi.stubGlobal('XMLHttpRequest', FakeXHR);
+  const be = mockFetch(baseCfg());
+  const sdk = await load();
+  sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, errors: false, console: false, autocapture: false });
+  await tick(10);
+  const x = new XMLHttpRequest();
+  x.open('GET', 'https://app.test/a'); x.send();
+  await tick(5);
+  x.open('GET', 'https://app.test/b'); x.send();
+  await tick(6000);
+  const net = be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$network').map((e: any) => [e.props.url, e.props.size]);
+  expect(net).toEqual([['https://app.test/a', 0], ['https://app.test/b', 0]]);
 });

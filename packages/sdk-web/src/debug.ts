@@ -44,7 +44,8 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
       if (n >= 200 || raw.startsWith(o.host)) return;
       n++;
       const url = cleanUrl(raw, o.drop()).replace(ID_SEG, '/:id');
-      capture('$network', { method, url, status, duration_ms: Math.round(performance.now() - t0), size: len ? Number(len) || undefined : undefined });
+      const size = len ? Number(len) : NaN; // Content-Length: 0 is a known size; missing or invalid is not
+      capture('$network', { method, url, status, duration_ms: Math.round(performance.now() - t0), size: size >= 0 ? size : undefined });
     };
     const f = window.fetch;
     if (f) window.fetch = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
@@ -54,9 +55,14 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
       return f.call(this, input, init).then((r) => { rec(m, u, r.status, t0, r.headers?.get('content-length')); return r; }, (e) => { rec(m, u, 0, t0); throw e; });
     };
     const open = XMLHttpRequest.prototype.open;
+    const ends = new WeakMap<XMLHttpRequest, () => void>(); // one listener per request: an app may reuse an XHR
     XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: any[]) {
       const t0 = performance.now();
-      this.addEventListener('loadend', () => rec(method.toUpperCase(), String(url), this.status, t0, this.status ? this.getResponseHeader('content-length') : null));
+      const end = () => { this.removeEventListener('loadend', end); rec(method.toUpperCase(), String(url), this.status, t0, this.status ? this.getResponseHeader('content-length') : null); };
+      const prev = ends.get(this);
+      if (prev) this.removeEventListener('loadend', prev);
+      ends.set(this, end);
+      this.addEventListener('loadend', end);
       return (open as any).call(this, method, url, ...rest);
     } as typeof open;
   }
