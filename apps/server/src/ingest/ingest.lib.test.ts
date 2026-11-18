@@ -125,6 +125,8 @@ test('isCheckpoint: first chunk, DOM chunk with an rrweb full snapshot, frames c
   assert.equal(isCheckpoint('dom', 0, { events: [] }), true);
   assert.equal(isCheckpoint('dom', 3, { events: [{ type: 3 }, { type: 4 }, { type: 2 }] }), true);
   assert.equal(isCheckpoint('dom', 3, { events: [{ type: 3 }, { type: 4 }] }), false);
+  assert.equal(isCheckpoint('dom', 3, { events: [{ type: 2 }, { type: 3 }] }), false, 'snapshot whose Meta ended the previous chunk');
+  assert.equal(isCheckpoint('dom', 3, { events: [{ type: 2 }, { type: 4 }] }), false, 'Meta after the snapshot');
   assert.equal(isCheckpoint('dom', 3, { events: 'x' }), false);
   assert.equal(isCheckpoint('frames', 2, { events: [], frames: [{}] }), true);
   assert.equal(isCheckpoint('frames', 2, { events: [{ type: 2 }], frames: [] }), false);
