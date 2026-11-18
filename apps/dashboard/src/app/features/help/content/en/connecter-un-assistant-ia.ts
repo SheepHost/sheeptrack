@@ -27,6 +27,8 @@ Once on, an assistant can answer questions such as "how many sign-ups this week 
 - **list_flags** and **get_experiment_results**: feature flag states and experiment results;
 - **install_check**: the installation check, with the fix for each problem.
 
+The **summarize_session** tool is not checked by default: it asks for an AI summary of a session (intent, outcome, friction points, steps to reproduce and phases of the session), and each new summary costs one model call. It is only available when the instance has a Claude key (\`ANTHROPIC_API_KEY\` or \`CLAUDE_CODE_OAUTH_TOKEN\`). The summary is built from the events of the session, never from the video: no user identifier, e-mail, typed value or URL parameter is sent to the model or returned to the assistant. A summary already generated is returned as is, unless the assistant asks for \`regenerate\`.
+
 Write tools (**toggle_flag**, **set_flag_rollout**) also need the **Allow writes** switch and a key with the \`write\` scope. They only change development flags: production flags stay reserved to admins, in the dashboard. Every write is recorded in the audit log, under the key.`,
     },
     {

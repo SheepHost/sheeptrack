@@ -4,7 +4,8 @@ import { ExperimentsModule } from '../experiments/experiments.module.js';
 import { FlagsModule } from '../flags/flags.module.js';
 import { IngestModule } from '../ingest/ingest.module.js';
 import { IssuesModule } from '../issues/issues.module.js';
+import { ReplayAiModule } from '../replay-ai/replay-ai.module.js';
 import { McpController, McpSettingsController } from './mcp.controller.js';
 
-@Module({ imports: [AnalyticsModule, ExperimentsModule, FlagsModule, IngestModule, IssuesModule], controllers: [McpController, McpSettingsController] })
+@Module({ imports: [AnalyticsModule, ExperimentsModule, FlagsModule, IngestModule, IssuesModule, ReplayAiModule], controllers: [McpController, McpSettingsController] })
 export class McpModule {}

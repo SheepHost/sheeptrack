@@ -870,6 +870,8 @@
   "mcp.tool.list_flags": "Feature flags : état, déploiement, variantes (sans les règles de ciblage)",
   "mcp.tool.get_experiment_results": "Expériences et leurs résultats par variante",
   "mcp.tool.install_check": "Vérification de l'installation du SDK, avec la correction de chaque problème",
+  "mcp.tool.summarize_session": "Résumé IA d'une session (intention, issue, frictions, étapes de reproduction), sans identifiant d'utilisateur",
+  "mcp.optIn": "IA, à activer",
   "mcp.tool.toggle_flag": "Activer ou désactiver un feature flag",
   "mcp.tool.set_flag_rollout": "Changer le pourcentage de déploiement d'un feature flag",
   "mcp.connect": "Connecter un client",

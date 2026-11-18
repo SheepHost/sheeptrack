@@ -870,6 +870,8 @@
   "mcp.tool.list_flags": "Feature flags: state, rollout, variants (no targeting rules)",
   "mcp.tool.get_experiment_results": "Experiments and their per-variant results",
   "mcp.tool.install_check": "SDK installation check, with the fix for each problem",
+  "mcp.tool.summarize_session": "AI summary of a session (intent, outcome, friction, steps to reproduce), without user identifiers",
+  "mcp.optIn": "AI, opt-in",
   "mcp.tool.toggle_flag": "Turn a feature flag on or off",
   "mcp.tool.set_flag_rollout": "Change the rollout percentage of a feature flag",
   "mcp.connect": "Connect a client",
