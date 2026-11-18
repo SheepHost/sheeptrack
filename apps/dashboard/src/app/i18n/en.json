@@ -1190,5 +1190,19 @@
   "install.first.time": "Received",
   "install.first.device": "Device",
   "install.gaveUp": "Still nothing after 15 minutes: checking stopped. Go through the common causes below, then check again.",
-  "install.recheck": "Check again"
+  "install.recheck": "Check again",
+  "auth.forgot": "Forgot your password?",
+  "reset.request.title": "Forgot password",
+  "reset.request.hint": "Enter your account’s e-mail address. We’ll send you a link to choose a new password.",
+  "reset.request.submit": "Send the link",
+  "reset.request.sent": "If this address belongs to an account that can reset its password, a link valid for 1 hour is on its way. Check your spam folder too.",
+  "reset.title": "New password",
+  "reset.password": "New password",
+  "reset.confirm": "Confirm the password",
+  "reset.mismatch": "The two passwords don’t match.",
+  "reset.submit": "Save the password",
+  "reset.ok": "Your password has been changed and your other sessions were signed out. You can log in now.",
+  "reset.invalid": "This link is invalid, expired or already used. Ask for a new one.",
+  "reset.again": "Ask for a new link",
+  "reset.login": "Log in"
 }

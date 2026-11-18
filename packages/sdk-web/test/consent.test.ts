@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useTimers, baseCfg, consentCfg, load, mockFetch, tick } from './helpers.js';
+import { useTimers, baseCfg, consentCfg, load, mockFetch, tick, until } from './helpers.js';
 
 const opts = { host: 'https://st.test', autocapture: false, errors: false, network: false, vitals: false, console: false as const, pageviews: false };
 let writes: string[];
@@ -12,6 +12,8 @@ beforeEach(() => {
 afterEach(() => { delete (navigator as any).globalPrivacyControl; vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const bannerButtons = () => [...(document.querySelector('[data-pt-consent]')?.shadowRoot?.querySelectorAll('button') ?? [])];
+/** The banner once it is on screen (its module is imported lazily). */
+const shown = async () => { await until(() => bannerButtons().length > 0); return bannerButtons(); };
 
 describe('consent', () => {
   it('writes nothing and sends nothing before the choice; shows 3 equal buttons', async () => {
@@ -24,7 +26,7 @@ describe('consent', () => {
     expect(writes).toEqual([]);
     expect(be.calls.filter((c) => !c.url.includes('config'))).toHaveLength(0);
     expect(document.cookie).toBe('');
-    const b = bannerButtons();
+    const b = await shown();
     expect(b.map((x) => x.textContent)).toEqual(['Reject all', 'Customize', 'Accept all']);
     expect(document.querySelector('[data-pt-consent]')!.shadowRoot!.querySelector('[role=dialog]')).not.toBeNull();
   });
@@ -35,7 +37,7 @@ describe('consent', () => {
     sdk.init('pk', opts);
     await tick(10);
     sdk.track('before'); sdk.identify('u1', { plan: 'pro' });
-    bannerButtons()[2].click();
+    (await shown())[2].click();
     await tick(6000);
     const urls = be.calls.filter((c) => !c.url.includes('config')).map((c) => c.url.replace('https://st.test', ''));
     expect(urls[0]).toBe('/i/v1/consent');
@@ -55,7 +57,7 @@ describe('consent', () => {
     const sdk = await load();
     sdk.init('pk', opts);
     await tick(10);
-    bannerButtons()[2].click();
+    (await shown())[2].click();
     await tick(120_000); // 6 tries, all failed
     expect(JSON.parse(localStorage.getItem('pt_consent')!).p).toBe('banner');
     expect(be.calls.some((c) => c.url.includes('/replay/'))).toBe(false); // the first chunk waits for the proof
@@ -86,7 +88,7 @@ describe('consent', () => {
     sdk.init('pk', opts);
     await tick(10);
     sdk.track('x');
-    bannerButtons()[0].click();
+    (await shown())[0].click();
     sdk.track('y');
     await tick(6000);
     expect(be.events()).toHaveLength(0);
@@ -120,7 +122,7 @@ describe('consent', () => {
     const sdk = await load();
     sdk.init('pk', opts);
     await tick(10);
-    expect(bannerButtons()).toHaveLength(3);
+    expect(await shown()).toHaveLength(3);
   });
 
   it('exempt mode keeps measuring without any persistent write', async () => {
@@ -213,7 +215,7 @@ describe('withdraw at any time', () => {
     sdk.init('pk', opts);
     await tick(10);
     expect(manageBtn()).toBeNull(); // no choice yet: the banner itself is shown
-    bannerButtons()[2].click(); // accept all
+    (await shown())[2].click(); // accept all
     await tick(1500);
     const m = manageBtn()!;
     expect(m.getAttribute('aria-label')).toBe('Manage');
@@ -234,7 +236,7 @@ describe('withdraw at any time', () => {
     await tick(10);
     expect(sdk.consent.get()).toBeNull(); // no choice yet
     expect(seen).toEqual([]);
-    bannerButtons()[0].click(); // reject all
+    (await shown())[0].click(); // reject all
     await tick(10);
     expect(sdk.consent.get()).toMatchObject({ necessary: true });
     expect(sdk.consent.get()!.analytics).toBeFalsy();
@@ -256,7 +258,7 @@ describe('withdraw at any time', () => {
     expect(bannerButtons()).toHaveLength(0);
     document.querySelector<HTMLAnchorElement>('[data-pt-consent-open]')!.click();
     await tick(10);
-    expect(bannerButtons()).toHaveLength(3);
+    expect(await shown()).toHaveLength(3);
   });
 
   it('takes its look from the page: font, colours and the first button', async () => {

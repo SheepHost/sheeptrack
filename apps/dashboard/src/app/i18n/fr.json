@@ -1190,5 +1190,19 @@
   "install.first.time": "Reçu le",
   "install.first.device": "Appareil",
   "install.gaveUp": "Toujours rien après 15 minutes : la vérification s'est arrêtée. Parcourez les causes fréquentes ci-dessous, puis relancez-la.",
-  "install.recheck": "Relancer la vérification"
+  "install.recheck": "Relancer la vérification",
+  "auth.forgot": "Mot de passe oublié ?",
+  "reset.request.title": "Mot de passe oublié",
+  "reset.request.hint": "Saisissez l’adresse de votre compte. Nous vous enverrons un lien pour choisir un nouveau mot de passe.",
+  "reset.request.submit": "Envoyer le lien",
+  "reset.request.sent": "Si cette adresse correspond à un compte qui peut réinitialiser son mot de passe, un lien valable 1 heure vient d’y être envoyé. Pensez à regarder dans les indésirables.",
+  "reset.title": "Nouveau mot de passe",
+  "reset.password": "Nouveau mot de passe",
+  "reset.confirm": "Confirmez le mot de passe",
+  "reset.mismatch": "Les deux mots de passe ne correspondent pas.",
+  "reset.submit": "Enregistrer le mot de passe",
+  "reset.ok": "Votre mot de passe a été changé et vos autres sessions ont été fermées. Vous pouvez vous connecter.",
+  "reset.invalid": "Ce lien est invalide, expiré ou déjà utilisé. Demandez-en un nouveau.",
+  "reset.again": "Demander un nouveau lien",
+  "reset.login": "Se connecter"
 }

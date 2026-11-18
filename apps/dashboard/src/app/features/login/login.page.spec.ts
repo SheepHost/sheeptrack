@@ -53,7 +53,16 @@ describe('LoginPage sign-up', () => {
 
   it('hides the SSO button unless the server enables OIDC', () => {
     const { f } = setup();
-    expect(f.nativeElement.querySelector('a')).toBeNull();
+    expect(f.nativeElement.querySelector('a.wide')).toBeNull();
+  });
+
+  it('offers a "forgot password" link on login only, carrying the typed address', () => {
+    const { f, c } = setup();
+    c.signup.set(false); f.detectChanges();
+    const a = f.nativeElement.querySelector('a.forgot') as HTMLAnchorElement;
+    expect(a.getAttribute('href')).toBe('/login/forgot-password?email=a@b.c');
+    c.signup.set(true); f.detectChanges();
+    expect(f.nativeElement.querySelector('a.forgot')).toBeNull();
   });
 });
 
