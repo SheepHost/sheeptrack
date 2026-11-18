@@ -22,6 +22,10 @@ describe('segments message', () => {
     const bars = [...track.querySelectorAll<HTMLElement>('.segments > .segment')];
     expect(bars.map((b) => [b.dataset.tone, b.style.left, b.style.width])).toEqual([['good', '0%', '25%'], ['bad', '25%', '75%']]);
     expect(bars[0].title).toBe('<img src=x onerror=alert(1)>');
+    // Labelled bars: hoverable and named for assistive technology; unlabelled ones stay out of the way.
+    expect([bars[0].getAttribute('aria-label'), bars[0].style.pointerEvents, bars[0].getAttribute('aria-hidden')]).toEqual(['<img src=x onerror=alert(1)>', 'auto', null]);
+    expect([bars[1].getAttribute('aria-label'), bars[1].style.pointerEvents, bars[1].getAttribute('aria-hidden')]).toEqual([null, '', 'true']);
+    expect(track.querySelector('.segments')!.getAttribute('aria-hidden')).toBeNull();
     expect(track.querySelector('img')).toBeNull();
     drawSegments(track, [], 10_000);
     expect(track.querySelectorAll('.segments').length).toBe(1);

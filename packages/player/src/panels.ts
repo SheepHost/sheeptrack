@@ -33,7 +33,10 @@ export interface Waterfall { from: number; to: number; rows: WaterfallRow[] }
 export function waterfall(items: NetworkEntry[], minWidth = 0.004): Waterfall {
   const spans = items.map((entry) => ({ entry, start: reqStart(entry), end: Math.max(reqStart(entry), entry.t) })).sort((a, b) => a.start - b.start);
   if (!spans.length) return { from: 0, to: 0, rows: [] };
-  const from = Math.min(...spans.map((s) => s.start)), to = Math.max(...spans.map((s) => s.end));
+  // Loops, not spreads: the network list comes from the parent and can exceed the engine's argument limit.
+  const from = spans[0].start; // sorted by start
+  let to = spans[0].end;
+  for (const s of spans) if (s.end > to) to = s.end;
   const span = to - from || 1;
   return {
     from, to,
