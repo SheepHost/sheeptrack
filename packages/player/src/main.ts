@@ -5,8 +5,8 @@ import { DomEngine } from './dom-engine.js';
 import { FramesEngine } from './frames-engine.js';
 import { drawSegments } from './segments.js';
 import { restartAt } from './checkpoints.js';
-import { parseParentMessage, LOG_LEVELS, SPEEDS, type ConsoleEntry, type LoadMeta, type Marker, type NetworkEntry, type PlayerMessage, type PlayerMode } from './messages.js';
-import { contextAt, density, inactiveRanges, skipTarget, type Range } from './activity.js';
+import { parseParentMessage, LOG_LEVELS, SPEEDS, type ConsoleEntry, type LoadMeta, type Marker, type NetworkEntry, type PlayerMessage, type PlayerMode, type Segment } from './messages.js';
+import { addRange, contextAt, density, loadedInactiveRanges, skipTarget, type Range } from './activity.js';
 import { filterConsole, filterNetwork, fmtMs, fmtSize, isFailed, reqStart, waterfall, type Level } from './panels.js';
 
 const fr = navigator.language.startsWith('fr');
@@ -29,6 +29,7 @@ let next = 0; // next seq to deliver to the engine
 const pending = new Map<number, unknown>();
 const requested = new Set<number>();
 let pendingSeek: number | undefined;
+let resumeAfterSeek = false; // a far seek during playback: play again once the target is applied
 let speed = 1, skip = true, wantPlay = false, pageView = false; // inactivity skipping is on by default, like PostHog (the dashboard sends the saved preference)
 let markers: Marker[] = [];
 let lastSent = 0;
@@ -85,11 +86,16 @@ function deliver() {
   if (!engine) return;
   while (pending.has(next)) {
     addMarkers(engine.addChunk(next, pending.get(next)));
+    cover(next);
     pending.delete(next++);
   }
   engine.setComplete(next >= meta.totalChunks);
   send({ type: 'progress', loaded: loaded(), total: meta.totalChunks });
-  if (pendingSeek !== undefined && pendingSeek <= engine.loadedEnd()) { engine.seek(pendingSeek); pendingSeek = undefined; }
+  if (pendingSeek !== undefined && pendingSeek <= engine.loadedEnd()) {
+    engine.seek(pendingSeek);
+    pendingSeek = undefined;
+    if (resumeAfterSeek) { resumeAfterSeek = false; engine.play(); }
+  }
   if (wantPlay && engine.waiting()) engine.play();
   request(next); // keeps buffering the rest of the session in the background
 }
@@ -100,14 +106,17 @@ function seek(ms: number) {
   const from = restartAt(meta.chunks, to, base, next);
   if (from !== null) {
     // Far seek: replay from the nearest checkpoint instead of every chunk since the start.
-    const play = engine.playing();
+    // Stay paused until the target is applied: the new engine would otherwise play from the checkpoint start.
+    resumeAfterSeek = engine.playing() || resumeAfterSeek;
     startEngine(from);
     pendingSeek = to;
     deliver();
-    if (play) engine?.play();
     return;
   }
-  if (to > engine.loadedEnd() && next < meta.totalChunks) { pendingSeek = to; engine.seek(engine.loadedEnd()); request(next); } else { pendingSeek = undefined; engine.seek(to); }
+  if (to > engine.loadedEnd() && next < meta.totalChunks) { pendingSeek = to; engine.seek(engine.loadedEnd()); request(next); return; }
+  pendingSeek = undefined;
+  engine.seek(to);
+  if (resumeAfterSeek) { resumeAfterSeek = false; engine.play(); }
 }
 
 // ---- timeline markers ----
@@ -133,6 +142,15 @@ function addMarkers(items: Marker[]) {
 function placeMarkers() {
   const t = total() || 1;
   for (const b of $('markers').children as HTMLCollectionOf<HTMLElement>) b.style.left = `${Math.min(100, (Number(b.dataset.t) / t) * 100)}%`;
+}
+
+// ---- AI summary segments: drawn again whenever the duration changes, so they line up with the track ----
+let segItems: Segment[] = [], segTotal = NaN;
+function placeSegments() {
+  const t = total();
+  if (t === segTotal) return;
+  segTotal = t;
+  drawSegments(track, segItems, t);
 }
 
 // ---- network / console panel (text only, via textContent) ----
@@ -169,15 +187,18 @@ function renderCon() {
 function renderPanel() {
   shownRows = [];
   const items = netTab ? renderNet() : renderCon();
-  $(netTab ? 'list-net' : 'list-con').replaceChildren(...items);
+  const frag = document.createDocumentFragment(); // no spread: a long session can exceed the argument limit
+  for (const li of items) frag.append(li);
+  $(netTab ? 'list-net' : 'list-con').replaceChildren(frag);
   $('empty').toggleAttribute('hidden', items.length > 0);
-  lastCur = -1; // re-apply the past/future styling
+  lastCur = UNSET; // re-apply the past/future styling on the next tick, whatever the position
 }
 function renderLevels() {
   $('levels').replaceChildren(...LOG_LEVELS.map((l) => {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'chip'; b.textContent = l; b.setAttribute('aria-pressed', String(levels.has(l)));
-    b.addEventListener('click', () => { if (levels.has(l)) levels.delete(l); else levels.add(l); renderLevels(); renderPanel(); });
+    // Updated in place: replacing the button would drop keyboard focus.
+    b.addEventListener('click', () => { if (levels.has(l)) levels.delete(l); else levels.add(l); b.setAttribute('aria-pressed', String(levels.has(l))); renderPanel(); });
     return b;
   }));
 }
@@ -196,7 +217,8 @@ const togglePanel = () => { const open = $('panel').toggleAttribute('hidden'); $
 $('panel-btn').addEventListener('click', togglePanel);
 
 /** Dims the rows that happen after the playback position. */
-let lastCur = -1;
+const UNSET = -Infinity; // no styling applied yet: the throttle below never holds it back
+let lastCur = UNSET;
 function markRows(cur: number) {
   if (Math.abs(cur - lastCur) < 200 || $('panel').hidden) return;
   lastCur = cur;
@@ -208,14 +230,33 @@ let ranges: Range[] = [];
 const actTimes = new Set<number>();
 let actKey = '';
 const BUCKETS = 120;
-function refreshActivity(tot: number, complete: boolean) {
+/** Time spans of the chunks delivered so far, across engine restarts (sorted, disjoint). Only meaningful with a chunk index. */
+let covered: Range[] = [];
+let finalCovered = false; // the last chunk was delivered at least once
+function cover(seq: number) {
+  const c = meta.chunks;
+  if (seq === meta.totalChunks - 1) finalCovered = true;
+  if (!c?.[seq]) return;
+  const o = c[0].first_ts, last = seq === c.length - 1;
+  // A chunk covers up to the next one's start: nothing was recorded in between. Chunk 0 starts the timeline.
+  covered = addRange(covered, { start: seq === 0 ? 0 : c[seq].first_ts - o, end: last ? Math.max(c[seq].last_ts - o, total()) : c[seq + 1].first_ts - o });
+}
+/** Loaded spans for the inactivity ranges: without a chunk index the engine never restarts, so what it holds is contiguous. */
+function coverage(tot: number): { spans: Range[]; finalEnd?: number } {
+  if (meta.chunks?.length) return { spans: covered, finalEnd: finalCovered ? Math.max(tot, covered[covered.length - 1]?.end ?? 0) : undefined };
+  const end = engine?.loadedEnd() ?? 0, complete = meta.totalChunks > 0 && loaded() >= meta.totalChunks;
+  return complete ? { spans: [{ start: 0, end: Math.max(end, tot) }], finalEnd: Math.max(end, tot) } : { spans: [{ start: 0, end }] };
+}
+function refreshActivity(tot: number) {
   if (!engine) return;
   for (const t of engine.activity()) actTimes.add(t); // survives restarts from a checkpoint
   const times = [...actTimes];
-  const key = `${times.length}|${Math.round(tot)}|${complete}`;
+  const cov = coverage(tot);
+  const key = `${times.length}|${Math.round(tot)}|${cov.finalEnd}|${cov.spans.map((r) => `${r.start}-${r.end}`).join(',')}`;
   if (key === actKey) return;
   actKey = key;
-  ranges = inactiveRanges(times, tot, complete);
+  // Recomputed before maybeSkip in the same frame: a range only spans data actually loaded (never a missing chunk).
+  ranges = loadedInactiveRanges(times, cov.spans, cov.finalEnd);
   $('density').replaceChildren(...density(times, tot, BUCKETS).map((v) => { const i = document.createElement('i'); i.style.height = `${Math.round(v * 100)}%`; return i; }));
   const t = tot || 1;
   $('idle').replaceChildren(...ranges.map((r) => {
@@ -253,8 +294,14 @@ function refreshInfo(cur: number) {
 }
 
 // ---- transport ----
-function play() { wantPlay = true; engine?.play(); if (engine?.waiting()) request(next); labels(); }
-function pause() { wantPlay = false; engine?.pause(); labels(); }
+function play() {
+  wantPlay = true;
+  if (pendingSeek !== undefined) resumeAfterSeek = true; // starts once the seek target is loaded and applied
+  else engine?.play();
+  if (engine?.waiting()) request(next);
+  labels();
+}
+function pause() { wantPlay = false; resumeAfterSeek = false; engine?.pause(); labels(); }
 const toggle = () => (wantPlay ? pause() : play());
 const setSpeed = (i: number) => { speed = SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, i))]; engine?.setSpeed(speed); labels(); };
 const stepSpeed = (d: number) => setSpeed(SPEEDS.indexOf(speed as never) + d);
@@ -310,7 +357,7 @@ function frame(now: number) {
   engine?.tick(now);
   if (engine?.waiting()) request(next);
   const tot = total();
-  refreshActivity(tot, meta.totalChunks > 0 && loaded() >= meta.totalChunks);
+  refreshActivity(tot);
   maybeSkip(engine?.current() ?? 0, tot);
   const cur = dragging ? dragMs : engine?.current() ?? 0;
   const r = tot ? Math.min(1, cur / tot) : 0;
@@ -349,8 +396,9 @@ window.addEventListener('message', (e) => {
     case 'load':
       $('markers').replaceChildren();
       for (const id of ['list-net', 'list-con', 'density', 'idle', 'url', 'vp']) $(id).replaceChildren();
-      markers = []; seen.clear(); pending.clear(); requested.clear(); pendingSeek = undefined; wantPlay = false;
-      netItems = []; conItems = []; ranges = []; actKey = ''; infoText = ''; shownRows = []; actTimes.clear();
+      markers = []; seen.clear(); pending.clear(); requested.clear(); pendingSeek = undefined; wantPlay = false; resumeAfterSeek = false;
+      netItems = []; conItems = []; ranges = []; actKey = ''; infoText = ''; shownRows = []; actTimes.clear(); covered = []; finalCovered = false;
+      segItems = []; segTotal = NaN; // placeSegments() below clears the previous recording's bars
       mode = m.mode; meta = m.meta;
       startEngine(0);
       labels();
@@ -373,9 +421,9 @@ window.addEventListener('message', (e) => {
     case 'markers': addMarkers(m.items); break;
     case 'network': netItems = m.items; renderPanel(); addMarkers(m.items.filter(isFailed).map((n) => ({ t: n.t, kind: 'network' as const, label: `${n.method} ${n.url}` }))); break;
     case 'console': conItems = m.items; renderPanel(); break;
-    case 'segments': drawSegments(track, m.items, total()); break;
+    case 'segments': segItems = m.items; segTotal = NaN; placeSegments(); break;
   }
-  if (m.type === 'load' || m.type === 'chunk') placeMarkers();
+  if (m.type === 'load' || m.type === 'chunk') { placeMarkers(); placeSegments(); }
 });
 
 labels();

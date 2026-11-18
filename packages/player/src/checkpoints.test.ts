@@ -62,7 +62,7 @@ describe('DomEngine started from a checkpoint', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(engine.current()).toBeGreaterThanOrEqual(120_000);
     const frame = stage.querySelector('iframe') as HTMLIFrameElement;
-    expect(frame.getAttribute('sandbox') ?? '').not.toContain('allow-scripts'); // SEC-07
+    expect(frame.getAttribute('sandbox')).toBe('allow-same-origin'); // SEC-07: present, and never allow-scripts
     expect(frame.contentDocument!.body.textContent).toContain('after checkout');
     engine.destroy();
   });

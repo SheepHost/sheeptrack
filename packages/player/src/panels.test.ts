@@ -26,6 +26,12 @@ describe('waterfall', () => {
     expect(one.rows[0].width).toBeGreaterThan(0);
     expect(reqStart(req(100, 500))).toBe(0); // never before the replay origin
   });
+
+  it('handles a list longer than the engine argument limit', () => {
+    const many = Array.from({ length: 300_000 }, (_, i) => req(i * 10 + 5, 5));
+    const wf = waterfall(many);
+    expect([wf.from, wf.to, wf.rows.length]).toEqual([0, 2_999_995, 300_000]);
+  });
 });
 
 describe('filters', () => {

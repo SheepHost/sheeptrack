@@ -104,6 +104,36 @@ describe('CanvasPainter', () => {
     expect(ctx.drawImage).not.toHaveBeenCalled();
   });
 
+  it('keeps one decode in flight per canvas and paints each completed frame when decoding is slower than frames', async () => {
+    const { canvas, ctx } = fakeCanvas();
+    const releases: (() => void)[] = [];
+    let inFlight = 0, maxInFlight = 0;
+    const decode = vi.fn(async (i: CanvasImage) => {
+      inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise<void>((r) => releases.push(r));
+      inFlight--;
+      return { n: i.bytes[0] } as unknown as ImageBitmap;
+    });
+    const p = new CanvasPainter(() => canvas, decode, () => {});
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    p.push(1, img(0));
+    const done = p.flush();
+    await tick();
+    for (let i = 1; i <= 5; i++) p.push(1, img(i)); // frames keep arriving while frame 0 decodes
+    releases.shift()!();
+    await tick();
+    expect(ctx.drawImage).toHaveBeenCalledTimes(1); // frame 0 painted, not dropped for being stale
+    expect((ctx.drawImage.mock.calls[0][0] as unknown as { n: number }).n).toBe(0);
+    p.push(1, img(6));
+    releases.shift()!(); // the newest queued frame (5) was decoding; 6 replaces nothing in flight
+    await tick();
+    releases.shift()!();
+    await done;
+    expect(decode.mock.calls.map(([i]) => i.bytes[0])).toEqual([0, 5, 6]);
+    expect(ctx.drawImage.mock.calls.map(([b]) => (b as unknown as { n: number }).n)).toEqual([0, 5, 6]);
+    expect(maxInFlight).toBe(1);
+  });
+
   it('ignores ids that are not canvases and decode failures', async () => {
     const div = { nodeName: 'DIV', getContext: vi.fn() };
     const p = new CanvasPainter(() => div, async () => ({}) as ImageBitmap, () => {});
@@ -119,6 +149,20 @@ describe('CanvasPainter', () => {
 });
 
 describe('sanitizeEvents canvas snapshots', () => {
+  it('tolerates malformed nodes (non-object attributes, non-string tag) and keeps cleaning the rest', () => {
+    const url = `data:image/png;base64,${b64(PNG)}`;
+    const ev = { type: 2, data: { node: { type: 2, id: 1, tagName: 5, attributes: 1, childNodes: [
+      { type: 2, id: 2, tagName: { toString: null }, attributes: { rr_dataURL: url }, childNodes: [] },
+      { type: 2, id: 3, tagName: 'canvas', attributes: { rr_dataURL: url, onclick: 'x()' }, childNodes: [] },
+    ] } } };
+    const mut = { type: 3, data: { source: 0, adds: 7, attributes: [{ id: 3, attributes: 'x' }] } };
+    const seen: number[] = [];
+    expect(() => sanitizeEvents([ev, mut], undefined, (_e, id) => seen.push(id))).not.toThrow();
+    expect(seen).toEqual([3]);
+    expect(ev.data.node.childNodes[0].attributes).toEqual({});
+    expect(ev.data.node.childNodes[1].attributes).toEqual({});
+  });
+
   it('moves rr_dataURL out of canvas nodes and drops it elsewhere', () => {
     const url = `data:image/webp;base64,${b64(WEBP)}`;
     const ev = { type: 2, data: { node: { type: 2, id: 1, tagName: 'div', attributes: {}, childNodes: [

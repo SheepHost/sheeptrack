@@ -59,7 +59,9 @@ async function run(name, hostUrl, expectRender) {
   await page.waitForTimeout(1500);
   // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- e2e only, opaque-origin iframe, no secret
   await page.evaluate(() => document.getElementById('f').contentWindow.postMessage({ type: 'seek', ms: 1500 }, '*')); // past the canvas frame
-  await page.waitForTimeout(1000);
+  // Render expected: wait (bounded) for CanvasPainter to decode and draw the green frame instead of a fixed delay.
+  if (expectRender) await frame.waitForFunction(() => { const c = document.querySelector('iframe')?.contentDocument?.getElementById('c'); const p = c?.getContext('2d').getImageData(5, 5, 1, 1).data; return !!p && p[0] === 0 && p[1] === 255; }, null, { timeout: 10_000 }).catch(() => {});
+  else await page.waitForTimeout(1000);
   const rendered = await frame.evaluate(() => document.querySelector('iframe')?.contentDocument?.body?.textContent ?? null).catch(() => null);
   // Canvas: CanvasPainter drew the latest validated frame (green) on the inner canvas, from the player realm.
   const pixel = await frame.evaluate(() => { const c = document.querySelector('iframe')?.contentDocument?.getElementById('c'); return c ? [...c.getContext('2d').getImageData(5, 5, 1, 1).data] : null; }).catch(() => null);
