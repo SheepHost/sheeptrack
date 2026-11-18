@@ -9,7 +9,7 @@ describe('parseParentMessage', () => {
       { type: 'chunk', seq: 1, data: { frames: [], events: [] } },
       { type: 'seek', ms: 1000 }, { type: 'play' }, { type: 'pause' },
       { type: 'speed', value: 0.5 }, { type: 'skipInactive', value: true },
-      { type: 'theme', value: 'dark' }, { type: 'reducedMotion', value: false },
+      { type: 'theme', value: 'dark' }, { type: 'reducedMotion', value: false }, { type: 'view', value: 'page' }, { type: 'view', value: 'player' },
       { type: 'markers', items: [{ t: 1, kind: 'rage' }, { t: 2, kind: 'errorclick' }, { t: 3, kind: 'comment', label: 'note' }] },
     ];
     for (const m of ok) expect(parseParentMessage(m)?.type).toBe(m.type);
@@ -19,7 +19,7 @@ describe('parseParentMessage', () => {
     const bad = [null, 'play', [], {}, { type: 'nope' }, { type: 'load', mode: 'video', meta: { totalChunks: 1 } },
       { type: 'load', mode: 'dom', meta: { totalChunks: -1 } }, { type: 'chunk', seq: 1.5, data: { events: [] } },
       { type: 'chunk', seq: 0, data: 'x' }, { type: 'seek', ms: NaN }, { type: 'speed', value: 3 },
-      { type: 'theme', value: 'pink' }, { type: 'skipInactive', value: 'yes' }];
+      { type: 'theme', value: 'pink' }, { type: 'skipInactive', value: 'yes' }, { type: 'view', value: 'full' }];
     for (const m of bad) expect(parseParentMessage(m)).toBeNull();
   });
 

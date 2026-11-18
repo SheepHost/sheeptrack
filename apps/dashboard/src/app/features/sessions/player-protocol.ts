@@ -21,7 +21,8 @@ export type ParentMessage =
   | { type: 'reducedMotion'; value: boolean }
   | { type: 'markers'; items: Marker[] }
   | { type: 'network'; items: NetworkEntry[] }
-  | { type: 'console'; items: ConsoleEntry[] };
+  | { type: 'console'; items: ConsoleEntry[] }
+  | { type: 'view'; value: 'player' | 'page' }; // 'page' = whole recorded document at the frame width, no controls (heatmaps)
 
 export type PlayerMessage =
   | { type: 'ready'; version: 1 }
@@ -29,7 +30,8 @@ export type PlayerMessage =
   | { type: 'time'; current: number; total: number; playing: boolean }
   | { type: 'markerClick'; marker: Marker }
   | { type: 'needChunk'; seq: number }
-  | { type: 'skipInactive'; value: boolean };
+  | { type: 'skipInactive'; value: boolean }
+  | { type: 'pageSize'; width: number; height: number }; // 'page' view: recorded document size in CSS px
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -41,6 +43,7 @@ export function parsePlayerMessage(data: unknown): PlayerMessage | null {
     case 'ready': return data['version'] === 1 ? { type: 'ready', version: 1 } : null;
     case 'progress': return num(data['loaded']) && num(data['total']) ? { type: 'progress', loaded: data['loaded'], total: data['total'] } : null;
     case 'time': return num(data['current']) && num(data['total']) && typeof data['playing'] === 'boolean' ? { type: 'time', current: data['current'], total: data['total'], playing: data['playing'] } : null;
+    case 'pageSize': return num(data['width']) && num(data['height']) && data['width'] > 0 && data['height'] > 0 ? { type: 'pageSize', width: data['width'], height: data['height'] } : null;
     case 'needChunk': return Number.isInteger(data['seq']) && (data['seq'] as number) >= 0 ? { type: 'needChunk', seq: data['seq'] as number } : null;
     case 'skipInactive': return typeof data['value'] === 'boolean' ? { type: 'skipInactive', value: data['value'] } : null;
     case 'markerClick': {

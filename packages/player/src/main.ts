@@ -28,7 +28,7 @@ let next = 0; // next seq to deliver to the engine
 const pending = new Map<number, unknown>();
 const requested = new Set<number>();
 let pendingSeek: number | undefined;
-let speed = 1, skip = true, wantPlay = false; // inactivity skipping is on by default, like PostHog (the dashboard sends the saved preference)
+let speed = 1, skip = true, wantPlay = false, pageView = false; // inactivity skipping is on by default, like PostHog (the dashboard sends the saved preference)
 let markers: Marker[] = [];
 let lastSent = 0;
 let dragging = false, dragMs = 0;
@@ -61,6 +61,7 @@ function startEngine(from: number) {
   const origin = meta.chunks?.[0]?.first_ts; // times stay relative to chunk 0 whatever the starting chunk
   engine = mode === 'dom' ? new DomEngine(stage, meta.base, origin) : new FramesEngine(stage, origin);
   engine.setSpeed(speed);
+  if (pageView) engine.setPageView?.(true, reportPage);
   base = next = from;
   for (const k of [...pending.keys()]) if (k < from) pending.delete(k);
 }
@@ -335,6 +336,8 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 
+const reportPage = (width: number, height: number) => send({ type: 'pageSize', width, height });
+
 // ---- inbound messages ----
 // nosemgrep: javascript.browser.security.insufficient-postmessage-origin-validation.insufficient-postmessage-origin-validation -- sandboxed iframe has an opaque origin (e.origin is "null"), so the sender is authenticated by window identity instead
 window.addEventListener('message', (e) => {
@@ -361,6 +364,11 @@ window.addEventListener('message', (e) => {
     case 'skipInactive': setSkip(m.value); break; // the dashboard's saved preference
     case 'theme': root.dataset.theme = m.value; break;
     case 'reducedMotion': root.toggleAttribute('data-reduced-motion', m.value); break;
+    case 'view':
+      pageView = m.value === 'page';
+      root.toggleAttribute('data-page-view', pageView);
+      engine?.setPageView?.(pageView, reportPage);
+      break;
     case 'markers': addMarkers(m.items); break;
     case 'network': netItems = m.items; renderPanel(); addMarkers(m.items.filter(isFailed).map((n) => ({ t: n.t, kind: 'network' as const, label: `${n.method} ${n.url}` }))); break;
     case 'console': conItems = m.items; renderPanel(); break;

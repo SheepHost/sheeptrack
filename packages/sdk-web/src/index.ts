@@ -353,7 +353,7 @@ export function init(publicKey: string, options: InitOptions) {
   })();
 
   const nav = (cb: () => void) => { navHooks.push(cb); };
-  if (o.autocapture !== false) installScroll(capture, nav);
+  if (o.autocapture !== false) installScroll(capture, nav, () => lastHref ?? undefined);
   addEventListener('online', () => wake?.());
   // Any element with data-pt-consent-open (a footer "Manage my cookies" link) reopens the banner, no code needed.
   document.addEventListener('click', (e) => {

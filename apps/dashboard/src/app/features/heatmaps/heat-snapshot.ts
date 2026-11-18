@@ -1,55 +1,90 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, inject, input, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, effect, inject, input, output, untracked, viewChild } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { AnalyticsApi } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
+import { Settings } from '../../core/settings';
 import { PlayerFrame } from '../sessions/player-frame';
-import { snapshotMeta } from './heatmaps.logic';
+import { parsePlayerMessage, ParentMessage } from '../sessions/player-protocol';
+import { snapshotKey, snapshotMeta } from './heatmaps.logic';
 
 /**
- * The page behind the heatmap: the replay player (sandboxed iframe, opaque origin) loaded up to the chunk that holds the
- * rrweb FullSnapshot, then paused. Same postMessage contract as the session replay (packages/player/README.md).
+ * The page behind the heatmap: the replay player (sandboxed iframe) in its 'page' view, i.e. the whole recorded document scaled to
+ * the frame width with no controls, loaded up to the chunk to show and paused there. Same postMessage contract as the session replay
+ * (packages/player/README.md). The player reports the recorded document size (`pageSize`): the parent sizes the sheet from it, so
+ * the frame and the click overlay share one coordinate space and scroll together.
  */
 @Component({
   selector: 'st-heat-snapshot',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `@if (embed(); as e) {
-    @if (e.external) { <iframe #frame [src]="e.url" sandbox="allow-scripts allow-same-origin" [title]="t('heatmaps.snapshotTitle')"></iframe> }
-    @else { <iframe #frame src="/player/index.html" sandbox="allow-scripts" [title]="t('heatmaps.snapshotTitle')"></iframe> }
+    @if (e.external) { <iframe #frame [src]="e.url" sandbox="allow-scripts allow-same-origin" [title]="t('heatmaps.snapshotTitle')" tabindex="-1"></iframe> }
+    @else { <iframe #frame src="/player/index.html" sandbox="allow-scripts" [title]="t('heatmaps.snapshotTitle')" tabindex="-1"></iframe> }
   }`,
-  styles: `:host { position: absolute; inset: 0; } iframe { width: 100%; height: 100%; border: 0; background: var(--surface); }`,
+  styles: `:host { position: absolute; inset: 0; } iframe { width: 100%; height: 100%; border: 0; background: var(--surface); display: block; }`,
 })
 export class HeatSnapshot {
   readonly project = input.required<string>();
   readonly sessionId = input.required<string>();
-  readonly seq = input.required<number>();
-  readonly pageViewAt = input('');
-  readonly failed = signal(false);
+  readonly showSeq = input.required<number>();
+  readonly showAt = input.required<string>();
+  readonly href = input('');
+  /** Recorded document size (CSS px), from the player; `key` = the snapshot it belongs to (snapshotKey). */
+  readonly pageSize = output<{ key: string; width: number; height: number }>();
+  /** The snapshot `key` could not be loaded. */
+  readonly failed = output<string>();
   protected readonly t = inject(I18n).t;
   private readonly api = inject(AnalyticsApi);
+  private readonly settings = inject(Settings);
   protected readonly embed = inject(PlayerFrame).embed;
   private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
+  private ready = false;
+  private run = 0;
+  private loaded = ''; // key of the snapshot the player holds
 
   constructor() {
     const onMsg = (e: MessageEvent) => {
-      if (e.source !== this.frame()?.nativeElement.contentWindow || (e.data as { type?: string })?.type !== 'ready') return;
-      void this.feed().catch(() => this.failed.set(true));
+      if (e.source !== this.frame()?.nativeElement.contentWindow) return;
+      const m = parsePlayerMessage(e.data);
+      if (m?.type === 'ready') { this.ready = true; void this.feed(); }
+      else if (m?.type === 'pageSize' && this.loaded) this.pageSize.emit({ key: this.loaded, width: m.width, height: m.height });
     };
     addEventListener('message', onMsg);
     inject(DestroyRef).onDestroy(() => removeEventListener('message', onMsg));
+    // Another page / period picked: the same iframe is kept, the player is reloaded with the new snapshot.
+    effect(() => { this.project(); this.sessionId(); this.showSeq(); this.showAt(); this.href(); untracked(() => { if (this.ready) void this.feed(); }); });
+    effect(() => { const th = this.theme(); untracked(() => this.post({ type: 'theme', value: th })); });
   }
 
-  // Opaque-origin sandboxed iframe: '*' is the only possible target and the payload holds no secret.
+  private theme(): 'light' | 'dark' {
+    const t = this.settings.value().theme;
+    return t === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
+  }
+
+  // Sandboxed iframe (opaque or distinct origin): '*' is the only possible target and the payload holds no secret.
   // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
-  private post(m: object) { this.frame()?.nativeElement.contentWindow?.postMessage(m, '*'); }
+  private post(m: ParentMessage) { if (this.ready) this.frame()?.nativeElement.contentWindow?.postMessage(m, '*'); }
 
   private async feed(): Promise<void> {
-    const p = this.project(), s = this.sessionId(), seq = this.seq();
-    const { seqs, meta, seekMs } = snapshotMeta(await firstValueFrom(this.api.replayChunks(p, s)), seq);
-    if (!seqs.includes(seq)) throw new Error('snapshot chunk missing');
-    this.post({ type: 'load', mode: 'dom', meta });
-    this.post({ type: 'theme', value: document.documentElement.style.colorScheme === 'dark' || matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light' });
-    for (const n of seqs) this.post({ type: 'chunk', seq: n, data: await firstValueFrom(this.api.replayChunk(p, s, n)) });
-    this.post({ type: 'seek', ms: seekMs });
-    this.post({ type: 'pause' });
+    const run = ++this.run;
+    const p = this.project(), s = this.sessionId(), showSeq = this.showSeq(), key = snapshotKey({ sessionId: s, showSeq, showAt: this.showAt() });
+    try {
+      const chunks = (await firstValueFrom(this.api.replayChunks(p, s))).filter((c) => c.kind === 'dom');
+      const { seqs, meta, seekMs } = snapshotMeta(chunks, showSeq, this.showAt(), this.href());
+      if (run !== this.run) return;
+      if (!seqs.includes(showSeq)) throw new Error('snapshot chunk missing');
+      this.post({ type: 'theme', value: this.theme() });
+      this.post({ type: 'view', value: 'page' });
+      this.loaded = key;
+      this.post({ type: 'load', mode: 'dom', meta });
+      for (const [i, n] of seqs.entries()) {
+        const data = await firstValueFrom(this.api.replayChunk(p, s, n));
+        if (run !== this.run) return; // superseded by a newer snapshot
+        this.post({ type: 'chunk', seq: i, data });
+      }
+      this.post({ type: 'seek', ms: seekMs });
+      this.post({ type: 'pause' });
+    } catch {
+      if (run === this.run) this.failed.emit(key);
+    }
   }
 }

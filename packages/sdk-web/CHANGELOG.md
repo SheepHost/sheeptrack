@@ -6,6 +6,8 @@
 - Replay: chunks are gzipped once when cut, so the page-hide beacon also sends the compressed body; the chunk cut follows the measured size on the wire (1 MB) instead of a fixed raw size.
 - Console: when `console` is not passed to `init`, the levels come from the project settings (remote config), still warn+error by default.
 - Network: `$network` events carry the response `size` (Content-Length) when the server exposes it.
+- Heatmaps: clicks inside a `position: fixed` element (sticky header, chat button) are recorded with viewport coordinates, so they land on the element at the top of the page instead of wherever the visitor had scrolled.
+- Heatmaps: on back / forward navigation (`popstate`), the scroll depth of the page left is no longer attributed to the page shown next.
 
 ## 0.2.1
 
