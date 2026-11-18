@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parsePlayerMessage } from './player-protocol';
-import { buildConsole, playerEmbed, buildNetwork, buildTimeline, jumpTarget, loadMeta, toMarkers } from './player.logic';
+import { buildConsole, playerEmbed, buildNetwork, buildTimeline, jumpTarget, loadMeta, saveSkipInactivePref, skipInactivePref, toMarkers } from './player.logic';
 
 const ev = (name: string, ts: string, props: Record<string, unknown> = {}) => ({ id: name + ts, ts, name, distinctId: 'u', props });
 const origin = Date.parse('2026-10-25T10:00:00.000Z');
@@ -40,6 +40,20 @@ describe('replay data mapping', () => {
       { t: 3000, method: 'GET', url: '/ok', status: 200, durationMs: 12 }, { t: 4000, method: 'POST', url: '/api', status: 500, durationMs: undefined },
     ]);
     expect(buildConsole(events, origin)).toEqual([{ t: 5000, level: 'warn', text: 'careful' }]);
+  });
+  it('passes the response size to the waterfall when the SDK recorded it', () => {
+    const n = buildNetwork([ev('$network', '2026-10-25T10:00:01.000Z', { url: '/a', status: 200, size: 2048 }), ev('$network', '2026-10-25T10:00:02.000Z', { url: '/b', status: 200, size: -1 })], origin);
+    expect(n.map((x) => x.size)).toEqual([2048, undefined]);
+  });
+  it('remembers the skip-inactivity preference, on by default', () => {
+    const mem = new Map<string, string>();
+    expect(skipInactivePref((k) => mem.get(k) ?? null)).toBe(true);
+    saveSkipInactivePref((k, v) => mem.set(k, v), false);
+    expect(skipInactivePref((k) => mem.get(k) ?? null)).toBe(false);
+    saveSkipInactivePref((k, v) => mem.set(k, v), true);
+    expect(skipInactivePref((k) => mem.get(k) ?? null)).toBe(true);
+    expect(parsePlayerMessage({ type: 'skipInactive', value: false })).toEqual({ type: 'skipInactive', value: false });
+    expect(parsePlayerMessage({ type: 'skipInactive', value: 'no' })).toBeNull();
   });
   it('derives the load metadata from the chunk index', () => {
     const m = loadMeta([{ seq: 0, kind: 'dom', bytes: 1, firstTs: '2026-10-25T10:00:00.000Z', lastTs: '2026-10-25T10:00:30.000Z' }, { seq: 1, kind: 'dom', bytes: 1, firstTs: '2026-10-25T10:00:30.000Z', lastTs: '2026-10-25T10:01:00.000Z' }], 0);

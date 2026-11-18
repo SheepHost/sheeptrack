@@ -4,7 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { ProjectsApi } from '../../core/api';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
-import { Project, ProjectPatch } from '../../core/models';
+import { LOG_LEVELS, LogLevel, Project, ProjectPatch } from '../../core/models';
 import { Workspace } from '../../core/workspace';
 import { Button, ConfirmSheet, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
 import { Select } from '../../ui/select';
@@ -13,6 +13,13 @@ import { diffPatch, fromPercent, parseLines, parseOrigins, toPercent } from './s
 import { Textarea } from './textarea';
 import { SettingsNoProject } from './no-project';
 import { SettingsRetention } from './settings-retention';
+
+const DEFAULT_LEVELS: LogLevel[] = ['warn', 'error'];
+/** Stored value for the console levels: left absent while it matches the SDK default, so an untouched project stays untouched. */
+function consoleSetting(saved: LogLevel[] | false | undefined, on: LogLevel[]): LogLevel[] | false | undefined {
+  if (saved === undefined && on.join() === DEFAULT_LEVELS.join()) return undefined;
+  return on.length ? on : false;
+}
 
 const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? ['UTC', 'Europe/Paris'];
 
@@ -55,6 +62,13 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
                 <label class="row"><st-toggle [label]="t('settings.maskInputs')" [(checked)]="maskInputs" /> {{ t('settings.maskInputs') }}</label>
                 <st-input [label]="t('settings.blockSelector')" [(value)]="blockSelector" />
                 <p class="muted small">{{ t('settings.maskHint') }}</p>
+                <fieldset class="levels">
+                  <legend class="lbl">{{ t('settings.consoleLevels') }}</legend>
+                  @for (l of levels; track l) {
+                    <label class="row"><st-toggle [label]="l" [checked]="consoleOn().includes(l)" (checkedChange)="setLevel(l, $event)" /> <code>console.{{ l }}</code></label>
+                  }
+                  <p class="muted small">{{ t('settings.consoleHint') }}</p>
+                </fieldset>
               </div>
             </section>
 
@@ -85,6 +99,7 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
     .lbl { font-size: var(--fs-13); font-weight: 560; }
     .off { opacity: .5; pointer-events: none; transition: opacity var(--dur-fast) var(--ease); }
     .bar { justify-content: flex-end; }
+    .levels { border: 0; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
     .danger { border-color: var(--danger); margin-top: var(--sp-5); } /* sibling of the form inside the skeleton, outside the page grid gap */
   `,
 })
@@ -112,6 +127,9 @@ export class SettingsProjectPage {
   protected readonly replayRate = signal('100');
   protected readonly maskInputs = signal(true);
   protected readonly blockSelector = signal('');
+  protected readonly levels = LOG_LEVELS;
+  /** Console levels captured by the web SDK (project setting, FR: replay debugging). */
+  protected readonly consoleOn = signal<LogLevel[]>(DEFAULT_LEVELS);
   protected readonly busy = signal(false);
   protected readonly deleting = signal(false);
 
@@ -128,7 +146,7 @@ export class SettingsProjectPage {
     if (!p || this.nameError() || this.originsError()) return null;
     const rates = [fromPercent(this.eventRate()), fromPercent(this.sessionRate()), fromPercent(this.replayRate())];
     if (rates.some((r) => r === null)) return null;
-    const replay = { ...p.settings.replay, enabled: this.replayOn(), mask: { ...p.settings.replay?.mask, all_inputs: this.maskInputs(), block_selector: this.blockSelector().trim() || undefined } };
+    const replay = { ...p.settings.replay, enabled: this.replayOn(), mask: { ...p.settings.replay?.mask, all_inputs: this.maskInputs(), block_selector: this.blockSelector().trim() || undefined }, console: consoleSetting(p.settings.replay?.console, this.consoleOn()) };
     return {
       name: this.name().trim(), allowedOrigins: parseOrigins(this.origins()).origins, allowedAppIds: parseLines(this.appIds()), timezone: this.timezone(),
       environmentDefault: this.env() as 'prod' | 'dev', eventSampleRate: rates[0]!, sessionSampleRate: rates[1]!, replaySampleRate: rates[2]!,
@@ -150,6 +168,12 @@ export class SettingsProjectPage {
     this.eventRate.set(toPercent(p.eventSampleRate)); this.sessionRate.set(toPercent(p.sessionSampleRate)); this.replayRate.set(toPercent(p.replaySampleRate));
     this.replayOn.set(p.settings.replay?.enabled !== false); this.maskInputs.set(p.settings.replay?.mask?.all_inputs !== false);
     this.blockSelector.set(p.settings.replay?.mask?.block_selector ?? '');
+    const c = p.settings.replay?.console;
+    this.consoleOn.set(c === false ? [] : c ?? DEFAULT_LEVELS);
+  }
+
+  protected setLevel(l: LogLevel, on: boolean): void {
+    this.consoleOn.update((v) => LOG_LEVELS.filter((x) => (x === l ? on : v.includes(x))));
   }
 
   protected reset(): void { const p = this.project(); if (p) this.load(p); }

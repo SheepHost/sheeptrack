@@ -902,6 +902,8 @@
   "settings.maskInputs": "Mask all form inputs",
   "settings.blockSelector": "Blocked elements (CSS selector)",
   "settings.maskHint": "Blocked elements are never recorded. Add data-pt-block to any element, or set your own selector.",
+  "settings.consoleLevels": "Console levels captured",
+  "settings.consoleHint": "Applies to the web SDK when the site does not set the console option itself. console.log often carries personal data.",
   "settings.readOnly": "Only owners and admins can edit.",
   "settings.reset": "Discard changes",
   "settings.save": "Save",

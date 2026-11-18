@@ -902,6 +902,8 @@
   "settings.maskInputs": "Masquer tous les champs de formulaire",
   "settings.blockSelector": "Éléments bloqués (sélecteur CSS)",
   "settings.maskHint": "Les éléments bloqués ne sont jamais enregistrés. Ajoutez data-pt-block à un élément, ou définissez votre sélecteur.",
+  "settings.consoleLevels": "Niveaux de console capturés",
+  "settings.consoleHint": "S'applique au SDK web quand le site ne fixe pas lui-même l'option console. console.log contient souvent des données personnelles.",
   "settings.readOnly": "Seuls les propriétaires et administrateurs peuvent modifier.",
   "settings.reset": "Annuler les modifications",
   "settings.save": "Enregistrer",
