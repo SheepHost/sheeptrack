@@ -8,7 +8,7 @@ const gate = vi.hoisted(() => ({ p: null as Promise<void> | null }));
 vi.mock('../src/util.js', async (orig) => ({ ...(await orig<typeof import('../src/util.js')>()), pack: async (s: string | Blob) => { if (gate.p) await gate.p; return typeof s === 'string' ? new Blob(['GZ' + s]) : s; } }));
 // rrweb captures Date.now when it loads: the fake clock must be in place before the import, and stays for the whole file.
 vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-const { CHECKOUT_MS, start } = await import('../src/replay.js');
+const { CHECKOUT_MS, holdTrailingMeta, start } = await import('../src/replay.js');
 
 afterEach(() => { vi.clearAllTimers(); });
 
@@ -84,4 +84,11 @@ it('a chunk still waiting for gzip at page hide goes by beacon (its POST has not
   await vi.advanceTimersByTimeAsync(10);
   h.stop();
   expect(seqs.post).toEqual([]);
+});
+
+it('a trailing Meta waits for the next chunk, so it stays with the FullSnapshot that follows it', () => {
+  const e = (type: number) => ({ type, timestamp: type });
+  expect(holdTrailingMeta([e(3), e(3), e(4)])).toEqual([[e(3), e(3)], e(4)]);
+  expect(holdTrailingMeta([e(4), e(2), e(3)])).toEqual([[e(4), e(2), e(3)], undefined]);
+  expect(holdTrailingMeta([e(4)])).toEqual([[e(4)], undefined]); // alone: sent, nothing to pair it with in this chunk
 });

@@ -80,6 +80,11 @@ function scrubEvent(e: any, drop: string[]) {
   return e;
 }
 
+/** Splits off a trailing rrweb Meta (type 4) so it travels with the FullSnapshot that follows it; a lone Meta is sent as is. */
+export function holdTrailingMeta<E extends { type: number }>(events: E[]): [E[], E | undefined] {
+  return events.length > 1 && events[events.length - 1].type === 4 ? [events.slice(0, -1), events[events.length - 1]] : [events, undefined];
+}
+
 export function start(ctx: ReplayCtx): ReplayHandle {
   const { cfg } = ctx;
   const drop = ctx.dropParams;
@@ -112,9 +117,13 @@ export function start(ctx: ReplayCtx): ReplayHandle {
   function cut(): Chunk | null {
     if (!buf.length) return null;
     const sid = ctx.sessionId();
-    const events = buf;
-    buf = []; size = 0;
-    const json = JSON.stringify({ distinct_id: ctx.distinctId(), consent: ctx.consent(), first_ts: first, last_ts: events[events.length - 1].timestamp, events });
+    // rrweb emits Meta right before a FullSnapshot: a cut between them would leave the next chunk without the Meta, and the server only
+    // marks a chunk as a seek checkpoint when its snapshot has one. A trailing Meta waits for the next chunk.
+    const [events, hold] = holdTrailingMeta(buf);
+    const firstTs = first;
+    buf = hold ? [hold] : []; size = hold ? JSON.stringify(hold).length : 0;
+    if (hold) first = hold.timestamp;
+    const json = JSON.stringify({ distinct_id: ctx.distinctId(), consent: ctx.consent(), first_ts: firstTs, last_ts: events[events.length - 1].timestamp, events });
     if (cur && sid !== cur) setTimeout(() => record.takeFullSnapshot(), 0); // new session needs its own base snapshot
     cur = sid;
     const c: Chunk = { sid, seq: ctx.nextSeq(), body: json, ready: Promise.resolve() };
