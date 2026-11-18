@@ -58,7 +58,11 @@ Dans [Paramètres](/settings/project), section « Replay de session » :
 
 Dans votre code, \`data-pt-mask\` remplace le texte d'un élément par des astérisques sans le retirer de la mise en page. \`data-pt-block\` empêche d'enregistrer l'élément (un cadre vide le remplace) et de capturer ses clics.
 
-Le SDK retire aussi des instantanés : les valeurs des champs, les attributs dont le nom évoque un mot de passe, jeton, e-mail ou carte, les identifiants et ancres dans les adresses et les paramètres d'URL sensibles. Les \`canvas\` ne sont pas enregistrés.
+Le SDK retire aussi des instantanés : les valeurs des champs, les attributs dont le nom évoque un mot de passe, jeton, e-mail ou carte, les identifiants et ancres dans les adresses et les paramètres d'URL sensibles.
+
+**Canvas** (graphiques, cartes, éditeurs) : non enregistrés par défaut. L'option **Enregistrer les canvas** les capture en images WebP, 2 par seconde, qualité 0,4. Un canvas animé plein écran ajoute de 40 à 120 Ko par seconde au replay ; un canvas immobile ne coûte qu'une image. Un canvas sous \`data-pt-block\` ou sous votre sélecteur bloqué n'est pas capturé. Si la politique CSP de votre site interdit les workers \`blob:\`, le replay continue sans les canvas.
+
+**Iframes** : celles du même domaine que la page sont enregistrées. Pour celles d'un autre domaine, activez **Enregistrer les iframes d'autres domaines**, chargez le SDK dans la page de l'iframe avec la même clé de projet (le visiteur doit y avoir accepté le replay), et listez l'origine de la page parente, par exemple \`https://www.example.com\`. Le SDK de l'iframe envoie alors ses événements à la page parente, qui les ajoute à sa session. Sans origine listée, une page affichée dans une iframe enregistre sa propre session.
 
 Le replay n'est enregistré que si le visiteur a accepté la catégorie « Relecture de sessions » de la [bannière de consentement](/settings/consent) ; le serveur refuse les données sinon. Sur Android, les \`EditText\` sont toujours masqués ; \`SheepTrack.mask(view)\` masque une vue, \`SheepTrack.noCapture(activity)\` un écran entier.`,
     },

@@ -12,7 +12,7 @@ export interface AuthConfig { signupAllowed: boolean; oidcEnabled: boolean; emai
 export type LogLevel = 'log' | 'info' | 'warn' | 'error' | 'debug';
 export const LOG_LEVELS: LogLevel[] = ['log', 'info', 'warn', 'error', 'debug'];
 /** console: levels the web SDK captures (absent = SDK default warn+error, false = none). */
-export interface ReplaySettings { enabled?: boolean; mask?: { all_inputs?: boolean; block_selector?: string; text_selector?: string }; wifi_only?: boolean; console?: LogLevel[] | false }
+export interface ReplaySettings { enabled?: boolean; mask?: { all_inputs?: boolean; block_selector?: string; text_selector?: string }; wifi_only?: boolean; console?: LogLevel[] | false; canvas?: boolean; cross_origin_iframes?: boolean; iframe_parent_origins?: string[] }
 export interface Project {
   id: string; organizationId: string; name: string; publicKey: string;
   allowedOrigins: string[]; allowedAppIds: string[]; timezone: string; environmentDefault: 'prod' | 'dev';

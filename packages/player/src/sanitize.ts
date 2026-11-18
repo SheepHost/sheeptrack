@@ -29,21 +29,33 @@ export function absolutize(attrs: Record<string, unknown> | undefined, base: str
   }
 }
 
-type SNode = { attributes?: Record<string, unknown>; childNodes?: SNode[] };
-function cleanNode(n: SNode | undefined, base?: string): void {
+type SNode = { id?: number; tagName?: string; attributes?: Record<string, unknown>; childNodes?: SNode[] };
+/** A canvas snapshot found in recorded data (`rr_dataURL`), removed from the node so rrweb never loads it itself. */
+export type CanvasSnapshot = (event: object, id: number, dataUrl: unknown) => void;
+
+function cleanNode(n: SNode | undefined, base?: string, canvas?: (id: number, url: unknown) => void): void {
   if (!n || typeof n !== 'object') return;
   cleanAttributes(n.attributes);
   absolutize(n.attributes, base);
-  if (Array.isArray(n.childNodes)) n.childNodes.forEach((c) => cleanNode(c, base));
+  if (n.attributes && 'rr_dataURL' in n.attributes) {
+    // Canvas content is painted by CanvasPainter after strict validation; rrweb would load any URL through an <img>.
+    if (String(n.tagName).toLowerCase() === 'canvas' && typeof n.id === 'number') canvas?.(n.id, n.attributes.rr_dataURL);
+    delete n.attributes.rr_dataURL;
+  }
+  if (Array.isArray(n.childNodes)) n.childNodes.forEach((c) => cleanNode(c, base, canvas));
 }
 
-/** In-place cleanup of rrweb events: full snapshots (type 2), mutation adds and attribute changes (type 3, source 0). */
-export function sanitizeEvents(events: unknown[], base?: string): void {
+/**
+ * In-place cleanup of rrweb events: full snapshots (type 2), mutation adds and attribute changes (type 3, source 0).
+ * `onCanvas` receives the canvas snapshots taken out of them, keyed by their event.
+ */
+export function sanitizeEvents(events: unknown[], base?: string, onCanvas?: CanvasSnapshot): void {
   for (const e of events as { type?: number; data?: any }[]) {
-    if (e?.type === 2) cleanNode(e.data?.node, base);
+    const canvas = onCanvas && ((id: number, url: unknown) => onCanvas(e, id, url));
+    if (e?.type === 2) cleanNode(e.data?.node, base, canvas);
     else if (e?.type === 3 && e.data?.source === 0) {
-      for (const a of e.data.adds ?? []) cleanNode(a?.node, base);
-      for (const a of e.data.attributes ?? []) { cleanAttributes(a?.attributes); absolutize(a?.attributes, base); }
+      for (const a of e.data.adds ?? []) cleanNode(a?.node, base, canvas);
+      for (const a of e.data.attributes ?? []) { cleanAttributes(a?.attributes); absolutize(a?.attributes, base); if (a?.attributes) delete a.attributes.rr_dataURL; }
     }
   }
 }

@@ -58,7 +58,11 @@ In [Settings](/settings/project), "Session replay" section:
 
 In your code, \`data-pt-mask\` replaces an element's text with asterisks while keeping it in the layout. \`data-pt-block\` keeps the element from being recorded (an empty frame replaces it) and its clicks from being captured.
 
-The SDK also strips from snapshots: field values, attributes whose name suggests a password, token, email or card, credentials and anchors in addresses, and sensitive URL parameters. \`canvas\` elements are not recorded.
+The SDK also strips from snapshots: field values, attributes whose name suggests a password, token, email or card, credentials and anchors in addresses, and sensitive URL parameters.
+
+**Canvas** (charts, maps, editors): not recorded by default. The **Record canvases** option captures them as WebP images, 2 per second, quality 0.4. A full-screen animated canvas adds 40 to 120 KB per second to the replay; a still canvas costs one image. A canvas under \`data-pt-block\` or your blocked selector is not captured. If your site's CSP forbids \`blob:\` workers, replay goes on without canvases.
+
+**Iframes**: same-origin iframes are recorded. For iframes on another domain, turn on **Record cross-origin iframes**, load the SDK in the iframe's page with the same project key (the visitor must have accepted replay there), and list the parent page's origin, for example \`https://www.example.com\`. The iframe's SDK then sends its events to the parent page, which adds them to its session. With no origin listed, a page shown in an iframe records its own session.
 
 Replay is recorded only if the visitor accepted the "Session replay" category of the [consent banner](/settings/consent); the server rejects the data otherwise. On Android, \`EditText\` fields are always masked; \`SheepTrack.mask(view)\` masks a view, \`SheepTrack.noCapture(activity)\` a whole screen.`,
     },

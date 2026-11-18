@@ -22,7 +22,7 @@ export class ProjectFieldsDto {
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) @Max(3650) retentionEventsDays?: number;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) @Max(3650) retentionReplayDays?: number;
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsInt() @Min(0) replayQuotaMonth?: number | null;
-  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'RemoteConfig.replay overrides { replay: { enabled, triggers, mask, wifi_only } }' })
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'RemoteConfig.replay overrides { replay: { enabled, triggers, mask, wifi_only, canvas, cross_origin_iframes } }' })
   @IsOptional() @IsObject() settings?: Record<string, unknown>;
 }
 

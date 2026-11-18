@@ -452,6 +452,9 @@ export class IngestService {
         mask: { all_inputs: true, block_selector: '[data-pt-block]', ignore_url_params: [], ...replay.mask },
         wifi_only: replay.wifi_only,
         console: consoleLevels(replay.console),
+        canvas: replay.canvas === true,
+        cross_origin_iframes: replay.cross_origin_iframes === true,
+        iframe_parent_origins: Array.isArray(replay.iframe_parent_origins) ? replay.iframe_parent_origins.filter((o): o is string => typeof o === 'string') : [],
       },
       consent: cfg && {
         enabled: true,

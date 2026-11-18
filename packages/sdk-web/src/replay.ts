@@ -11,6 +11,7 @@ export const CHECKOUT_MS = 120_000;
  */
 const WIRE_BYTES = 1_000_000, RAW_BYTES = 2_000_000;
 type Chunk = { sid: string; seq: number; body: string | Blob; ready: Promise<unknown> };
+const CANVAS_FPS = 2, CANVAS_QUALITY = 0.4; // canvas frames: low rate, WebP ~0.4 (~20-60 KB per full-screen frame)
 const SENSITIVE_ATTR = /token|secret|password|passwd|email|auth|csrf|nonce|card/i;
 const URL_ATTR = new Set(['href', 'src', 'action', 'poster', 'srcset']);
 
@@ -51,6 +52,18 @@ export function cleanSrcset(v: string, drop: string[]): string {
     out.push([url.startsWith('data:') ? url : clean(url, drop), desc].filter(Boolean).join(' '));
   }
   return out.join(', ');
+}
+/**
+ * Top window: merge the iframes that send their events. Framed page: rrweb would post every event to window.parent
+ * with targetOrigin '*', so only do it when the parent's origin is explicitly allowed; otherwise record on its own.
+ */
+export function crossOriginIframes(cfg: ReplayCtx['cfg'], w: Window = window): boolean {
+  if (cfg.cross_origin_iframes !== true) return false;
+  if (w.parent === w) return true;
+  const anc = w.location.ancestorOrigins; // authoritative where supported (Chrome, Safari)
+  let parent = anc?.length ? anc[0] : '';
+  if (!parent) try { parent = new URL(w.document.referrer).origin; } catch { return false; }
+  return (cfg.iframe_parent_origins ?? []).includes(parent);
 }
 function scrubEvent(e: any, drop: string[]) {
   const d = e.data;
@@ -104,8 +117,9 @@ export function start(ctx: ReplayCtx): ReplayHandle {
     const c = cut();
     if (c) { pending.push(c); if (pending.length > MAX_PENDING) pending.shift(); void pump(); }
   }
-  function begin() {
+  function begin(withCanvas = true) {
     const mask = cfg.mask;
+    const canvas = cfg.canvas === true && withCanvas;
     stopFn = record({
       emit(e) {
         if (!buf.length) first = e.timestamp;
@@ -118,12 +132,18 @@ export function start(ctx: ReplayCtx): ReplayHandle {
       maskInputOptions: { password: true, email: true, tel: true, text: true, search: true, url: true, number: true, textarea: true, select: true },
       maskTextSelector: ['[data-pt-mask]', 'option', '[contenteditable]:not([contenteditable=false])', mask.text_selector].filter(Boolean).join(','),
       blockSelector: ['[data-pt-block]', mask.block_selector].filter(Boolean).join(','),
-      recordCanvas: false, // the player cannot replay canvas (needs allow-scripts)
-      sampling: { mousemove: 50, scroll: 150 },
       checkoutEveryNms: CHECKOUT_MS,
+      // Canvas as WebP frames, opt-in per project (docs/replay-canvas.md). Blocked canvases ([data-pt-block]) are skipped.
+      recordCanvas: canvas,
+      sampling: { mousemove: 50, scroll: 150, ...(canvas && { canvas: CANVAS_FPS }) },
+      dataURLOptions: canvas ? { type: 'image/webp', quality: CANVAS_QUALITY } : {},
+      // The SDK must run in the child too; it then posts its events to the parent instead of uploading them.
+      recordCrossOriginIframes: crossOriginIframes(cfg),
       slimDOMOptions: 'all',
       inlineStylesheet: true,
     });
+    // record() swallows setup errors and returns undefined (e.g. the canvas worker refused by the site's CSP): retry without canvas.
+    if (!stopFn && canvas) begin(false);
   }
   /** Consent withdrawn or refused: discard everything, send nothing. */
   function stop() { stopFn?.(); stopFn = undefined; dead = true; clearTimeout(timer); timer = 0; buf = []; size = 0; pending.length = 0; }
