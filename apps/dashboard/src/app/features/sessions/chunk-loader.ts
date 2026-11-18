@@ -43,19 +43,24 @@ export class ChunkLoader {
     while (this.inflight.size < ChunkLoader.PARALLEL && this.queue.length) {
       const i = this.queue.shift()!, gen = this.gen;
       this.inflight.add(i);
-      this.fetch(i).then(
+      let p: Promise<unknown>;
+      try { p = this.fetch(i); } catch (e) { p = Promise.reject(e); } // a synchronous throw is a failed download too
+      // The slot is released before delivering or reporting, so an immediate retry() from onError can request i again.
+      p.then(
         (data) => {
           if (gen !== this.gen) return;
+          this.inflight.delete(i);
           this.cache.set(i, data);
           if (this.cache.size > ChunkLoader.CACHE) this.cache.delete(this.cache.keys().next().value!);
-          this.deliver(i, data);
+          try { this.deliver(i, data); } finally { this.drain(); }
         },
-        () => { if (gen !== this.gen) return; this.failed.add(i); this.onError(); },
-      ).finally(() => {
-        if (gen !== this.gen) return;
-        this.inflight.delete(i);
-        this.drain();
-      });
+        () => {
+          if (gen !== this.gen) return;
+          this.inflight.delete(i);
+          this.failed.add(i);
+          try { this.onError(); } finally { this.drain(); }
+        },
+      );
     }
   }
 }

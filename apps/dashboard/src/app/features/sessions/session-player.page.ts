@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, resource, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, resource, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { ObserveApi, Playlist, SessionComment, SessionDetail, ShareLink } from '../../core/api-observe';
 import { Auth } from '../../core/auth';
@@ -8,7 +8,7 @@ import { Workspace } from '../../core/workspace';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, Input, Select, Sheet, Toasts, Toggle } from '../../ui';
 import { countryName, fmtDuration, valueOf } from '../observe/format';
-import { ReplayQueue } from './replay-queue';
+import { QUEUE_NAV_STATE, ReplayQueue, isQueueNavigation } from './replay-queue';
 import { SessionComments } from './session-comments';
 import { frustrationTone } from './sessions.logic';
 import { ReplaySource, SessionReplay } from './session-replay';
@@ -80,7 +80,7 @@ import { ProjectGate } from '../observe/project-gate';
       <div class="stack">
         @if (collections.hasValue()) {
           @for (c of collectionList(); track c.id) {
-            <st-toggle [checked]="!!c.contains" (checkedChange)="toggleCollection(c, $event)" [label]="c.name" [busy]="pending() === c.id" />
+            <st-toggle [checked]="!!c.contains" (checkedChange)="toggleCollection(c, $event)" [label]="c.name" [busy]="pending().has(c.id)" [disabled]="pending().has(c.id)" />
           } @empty {
             <p class="small muted">{{ t('playlists.noCollection') }}</p>
           }
@@ -116,8 +116,11 @@ export class SessionPlayerPage {
   readonly at = input<string>();
 
   protected readonly detail = signal<SessionDetail | null>(null);
-  /** Opened by the autoplay chain: start playing once loaded. */
-  protected readonly chained = signal(false);
+  /** Replay the autoplay chain is navigating to: it starts playing once loaded, and only that one. */
+  private readonly chainTarget = signal<{ project: string; id: string } | null>(null);
+  protected readonly chained = computed(() => { const c = this.chainTarget(); return !!c && c.project === this.filters.value().project && c.id === this.id(); });
+  /** Bumped when the replay or the project changes (or the page goes away): a pending "next" lookup is then dropped. */
+  private advance = 0;
   /** Phases of the AI summary, drawn on the player track. */
   protected readonly segments = signal<Segment[]>([]);
   protected readonly source = computed<ReplaySource | null>(() => {
@@ -156,8 +159,22 @@ export class SessionPlayerPage {
 
   constructor() {
     // A new session (the route reuses this component when chaining): reset the per-session state.
-    effect(() => { this.id(); untracked(() => { this.detail.set(null); this.link.set(null); }); });
+    effect(() => {
+      const id = this.id();
+      untracked(() => {
+        this.detail.set(null); this.link.set(null);
+        const c = this.chainTarget();
+        if (c && c.id !== id) this.chainTarget.set(null);
+        // Only the list and the chain itself open a replay with its queue; any other entry (error link, direct URL) drops it.
+        const nav = this.router.currentNavigation() ?? this.router.lastSuccessfulNavigation();
+        if (!isQueueNavigation(nav?.extras.state)) this.queue.clear();
+      });
+    });
+    effect(() => { this.id(); this.filters.value().project; untracked(() => this.advance++); });
+    inject(DestroyRef).onDestroy(() => this.advance++);
   }
+
+  private isCurrent(project: string, id: string): boolean { return this.filters.value().project === project && this.id() === id; }
 
   /** Seen state: recorded once the replay data loaded (the server ignores API keys and support sessions). */
   protected onLoaded(d: SessionDetail): void {
@@ -172,12 +189,15 @@ export class SessionPlayerPage {
   protected async playNext(auto: boolean): Promise<void> {
     const p = this.filters.value().project;
     if (!p) return;
+    const token = ++this.advance;
     try {
       const next = await this.queue.next(p, this.id());
+      if (token !== this.advance) return; // the user left this replay meanwhile
       if (!next) { if (auto) this.toasts.show(this.t('sessions.queueEnd'), 'info'); return; }
-      this.chained.set(true);
-      void this.router.navigate(['/sessions', next], { queryParams: this.filters.params() });
-    } catch (e) { this.fail(e); }
+      this.chainTarget.set({ project: p, id: next });
+      const ok = await this.router.navigate(['/sessions', next], { queryParams: this.filters.params(), state: QUEUE_NAV_STATE }).catch(() => false);
+      if (!ok && this.chainTarget()?.id === next) this.chainTarget.set(null);
+    } catch (e) { if (token === this.advance) this.fail(e); }
   }
 
   // ---- comments ----
@@ -189,21 +209,21 @@ export class SessionPlayerPage {
   protected readonly commentBusy = signal(false);
 
   protected async addComment(c: { offsetMs: number; text: string }): Promise<void> {
-    const p = this.filters.value().project;
+    const p = this.filters.value().project, id = this.id();
     if (!p) return;
     this.commentBusy.set(true);
     try {
-      const created = await this.api.addComment(p, this.id(), c.offsetMs, c.text);
-      this.commentsRes.update((xs) => [...(xs ?? []), created].sort((a, b) => a.offsetMs - b.offsetMs));
+      const created = await this.api.addComment(p, id, c.offsetMs, c.text);
+      if (this.isCurrent(p, id)) this.commentsRes.update((xs) => [...(xs ?? []), created].sort((a, b) => a.offsetMs - b.offsetMs));
     } catch (e) { this.fail(e); } finally { this.commentBusy.set(false); }
   }
 
   protected async removeComment(c: SessionComment): Promise<void> {
-    const p = this.filters.value().project;
+    const p = this.filters.value().project, id = this.id();
     if (!p) return;
     try {
-      await this.api.deleteComment(p, this.id(), c.id);
-      this.commentsRes.update((xs) => (xs ?? []).filter((x) => x.id !== c.id));
+      await this.api.deleteComment(p, id, c.id);
+      if (this.isCurrent(p, id)) this.commentsRes.update((xs) => (xs ?? []).filter((x) => x.id !== c.id));
     } catch (e) { this.fail(e); }
   }
 
@@ -214,33 +234,41 @@ export class SessionPlayerPage {
     loader: ({ params }) => this.api.playlists(params.p, params.id),
   });
   protected readonly collectionList = computed(() => (valueOf(this.collections) ?? []).filter((c) => c.kind === 'collection'));
-  protected readonly pending = signal<string | null>(null);
+  /** Collections whose membership change is still being saved. */
+  protected readonly pending = signal<ReadonlySet<string>>(new Set());
   protected readonly newName = signal('');
 
   protected openCollections(): void { this.collectionsOpen.set(true); this.collections.reload(); }
 
   protected async toggleCollection(c: Playlist, on: boolean): Promise<void> {
-    const p = this.filters.value().project;
-    if (!p) return;
-    this.pending.set(c.id);
+    const p = this.filters.value().project, id = this.id();
+    if (!p || this.pending().has(c.id)) return;
+    this.pending.update((s) => new Set(s).add(c.id));
     try {
-      if (on) await this.api.addToPlaylist(p, c.id, this.id()); else await this.api.removeFromPlaylist(p, c.id, this.id());
-      this.collections.update((xs) => (xs ?? []).map((x) => (x.id === c.id ? { ...x, contains: on } : x)));
-    } catch (e) { this.fail(e); this.collections.reload(); } finally { this.pending.set(null); }
+      if (on) await this.api.addToPlaylist(p, c.id, id); else await this.api.removeFromPlaylist(p, c.id, id);
+      // The sheet may show another replay by now: the change only concerns the one it was made for.
+      if (this.isCurrent(p, id)) this.collections.update((xs) => (xs ?? []).map((x) => (x.id === c.id ? { ...x, contains: on } : x)));
+    } catch (e) { this.fail(e); if (this.isCurrent(p, id)) this.collections.reload(); } finally {
+      this.pending.update((s) => { const n = new Set(s); n.delete(c.id); return n; });
+    }
   }
 
   protected async createCollection(e: Event): Promise<void> {
     e.preventDefault();
-    const p = this.filters.value().project, name = this.newName().trim();
+    const p = this.filters.value().project, id = this.id(), name = this.newName().trim();
     if (!p || !name || this.busy()) return;
     this.busy.set(true);
+    let created = false;
     try {
       const c = await this.api.createPlaylist(p, { name, kind: 'collection' });
-      await this.api.addToPlaylist(p, c.id, this.id());
-      this.newName.set('');
-      this.collections.reload();
+      created = true;
+      await this.api.addToPlaylist(p, c.id, id);
       this.toasts.show(this.t('playlists.added', { name }), 'success');
-    } catch (err) { this.fail(err); } finally { this.busy.set(false); }
+    } catch (err) { this.fail(err); } finally {
+      this.busy.set(false);
+      // Once the collection exists, a failed add is retried with its toggle, not by creating it again.
+      if (created) { this.newName.set(''); if (this.isCurrent(p, id)) this.collections.reload(); }
+    }
   }
 
   private fail(e: unknown): void { this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.error'), 'error'); }

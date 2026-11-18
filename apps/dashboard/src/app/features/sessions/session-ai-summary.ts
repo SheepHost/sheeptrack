@@ -128,7 +128,8 @@ export class SessionAiSummary {
 
   async load(): Promise<void> {
     const p = this.project(), id = this.sessionId(), gen = ++this.gen;
-    this.state.set(undefined); this.failed.set(false); this.genError.set(null);
+    // Another session: a generation still running belongs to the previous one (its request is ignored on return).
+    this.state.set(undefined); this.failed.set(false); this.genError.set(null); this.generating.set(false);
     if (!p) return;
     try {
       const s = await this.api.aiSummary(p, id);
@@ -145,6 +146,6 @@ export class SessionAiSummary {
       if (gen === this.gen) this.state.set(s);
     } catch (e) {
       if (gen === this.gen) this.genError.set(generateErrorKey(e instanceof HttpErrorResponse ? e.status : undefined));
-    } finally { this.generating.set(false); }
+    } finally { if (gen === this.gen) this.generating.set(false); } // a stale request must not clear a newer one's state
   }
 }

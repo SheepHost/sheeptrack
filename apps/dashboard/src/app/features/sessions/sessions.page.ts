@@ -11,7 +11,7 @@ import { Badge, Button, Column, Input, Select, Sheet, Table, Toasts } from '../.
 import { countryName, fmtDuration, shortUrl, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { SORTS, SessionFilters, TEXT_KEYS, TRI_KEYS, TextKey, TriKey, activeCount, frustrationTone, parseSessionFilters, savedFilterParams, serializeSessionFilters, toSessionQuery } from './sessions.logic';
-import { ReplayQueue } from './replay-queue';
+import { QUEUE_NAV_STATE, ReplayQueue } from './replay-queue';
 import { SessionsTabs } from './sessions-tabs';
 import { ProjectGate } from '../observe/project-gate';
 import { WIDE_FILTERS, everReceived } from '../observe/ever-received';
@@ -152,7 +152,8 @@ export class SessionsPage {
       const g = this.global.value();
       return g.project ? { project: g.project, q: toSessionQuery(this.f(), g, rangeBounds(g), this.pages()[this.index()]) } : undefined;
     },
-    loader: ({ params }) => this.api.sessions(params.project, params.q),
+    // The query is kept with its page: the replay queue pages on with the same bounds as the cursor it got.
+    loader: async ({ params }) => ({ ...(await this.api.sessions(params.project, params.q)), query: params.q }),
   });
   protected readonly received = everReceived(() => !this.count() && valueOf(this.list)?.items.length === 0);
   protected readonly wide = WIDE_FILTERS;
@@ -187,7 +188,11 @@ export class SessionsPage {
     params: () => { const p = this.global.value().project; return p && this.f().playlist ? { p } : undefined; },
     loader: ({ params }) => this.api.playlists(params.p),
   });
-  protected readonly playlistName = computed(() => valueOf(this.playlists)?.find((x) => x.id === this.f().playlist)?.name ?? '…');
+  /** Ellipsis only while loading: a failed load (or an unknown id) says the name is unavailable, the exit link stays. */
+  protected readonly playlistName = computed(() => {
+    if (this.playlists.isLoading()) return '…';
+    return valueOf(this.playlists)?.find((x) => x.id === this.f().playlist)?.name ?? this.t('playlists.nameUnavailable');
+  });
 
   protected readonly saveOpen = signal(false);
   protected readonly saveName = signal('');
@@ -225,8 +230,8 @@ export class SessionsPage {
     const g = this.global.value(), page = valueOf(this.list);
     if (g.project && page) {
       // The player chains to the next session of this list (or collection) when autoplay is on.
-      this.queue.set({ project: g.project, ids: page.items.map((i) => i.id), query: toSessionQuery(this.f(), g, rangeBounds(g)), nextCursor: page.nextCursor, playlist: this.f().playlist });
+      this.queue.set({ project: g.project, ids: page.items.map((i) => i.id), query: { ...page.query, cursor: undefined }, nextCursor: page.nextCursor, playlist: this.f().playlist });
     }
-    void this.router.navigate(['/sessions', row.id], { queryParams: this.global.params() });
+    void this.router.navigate(['/sessions', row.id], { queryParams: this.global.params(), state: QUEUE_NAV_STATE });
   }
 }

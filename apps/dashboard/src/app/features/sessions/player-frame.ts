@@ -17,6 +17,8 @@ export class PlayerFrame {
   readonly embed = computed(() => {
     if (this.cfg.isLoading()) return undefined;
     const e = playerEmbed(this.cfg.value()?.playerOrigin, location.origin);
-    return { external: e.external, url: this.sanitizer.bypassSecurityTrustResourceUrl(e.src) }; // origin validated by playerEmbed (Angular forbids a bound iframe src otherwise)
+    // origin validated by playerEmbed (Angular forbids a bound iframe src otherwise). target: postMessage target origin; the internal
+    // player is sandboxed without allow-same-origin (opaque origin), so '*' is the only possible target there.
+    return { external: e.external, url: this.sanitizer.bypassSecurityTrustResourceUrl(e.src), target: e.external ? new URL(e.src).origin : '*' };
   });
 }

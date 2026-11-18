@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Project } from '../../core/models';
-import { agentPrompt, agentPrompts, siteOrigin, diffPatch, firstEvent, fromPercent, hasEvents, mcpSnippet, parseNumber, parseOrigins, snippetFor, toPercent } from './settings.logic';
+import { agentPrompt, agentPrompts, siteOrigin, diffPatch, firstEvent, fromPercent, hasEvents, mcpSnippet, parseNumber, parseOrigins, parseParentOrigins, snippetFor, toPercent } from './settings.logic';
 
 describe('parseOrigins', () => {
   it('accepts hosts, wildcards and ports, drops trailing slashes and duplicates', () => {
@@ -9,6 +9,16 @@ describe('parseOrigins', () => {
   });
   it('reports invalid entries', () => {
     expect(parseOrigins('example.com\nhttps://ok.io\nhttps://a.com/path').invalid).toEqual(['example.com', 'https://a.com/path']);
+  });
+});
+
+describe('parseParentOrigins', () => {
+  it('keeps the origin of full URLs and reports the entries without a scheme', () => {
+    expect(parseParentOrigins('https://a.example.com/page, b.example.com\nhttp://localhost:3000 https://a.example.com')).toEqual({
+      origins: ['https://a.example.com', 'http://localhost:3000'], invalid: ['b.example.com'],
+    });
+    expect(parseParentOrigins('  ')).toEqual({ origins: [], invalid: [] });
+    expect(parseParentOrigins('javascript:alert(1)').invalid).toEqual(['javascript:alert(1)']);
   });
 });
 

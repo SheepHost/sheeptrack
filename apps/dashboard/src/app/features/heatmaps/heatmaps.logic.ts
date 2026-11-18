@@ -33,3 +33,12 @@ export const snapshotKey = (s: { sessionId: string; showSeq: number; showAt: str
 
 /** Share of views that reached `pct` % of the page (linear lookup on the 5 % steps). */
 export const reachedAt = (depth: { pct: number; share: number }[], pct: number): number => depth.find((d) => d.pct >= pct)?.share ?? 0;
+
+/** Browser canvas limits: a side (Chrome, Firefox) and the total area (older iOS WebKit), in device pixels. */
+export const MAX_CANVAS_SIDE = 16384;
+export const MAX_CANVAS_AREA = 16_777_216;
+
+/** Device pixel ratio to draw a w x h (CSS px) canvas with: the native one when it fits, reduced to stay under both limits otherwise. */
+export function canvasDpr(w: number, h: number, native: number): number {
+  return Math.min(native || 1, MAX_CANVAS_SIDE / w, MAX_CANVAS_SIDE / h, Math.sqrt(MAX_CANVAS_AREA / (w * h)));
+}
