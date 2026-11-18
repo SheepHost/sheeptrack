@@ -60,9 +60,12 @@ export class HeatSnapshot {
     return t === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
   }
 
-  // Sandboxed iframe (opaque or distinct origin): '*' is the only possible target and the payload holds no secret.
-  // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
-  private post(m: ParentMessage) { if (this.ready) this.frame()?.nativeElement.contentWindow?.postMessage(m, '*'); }
+  // External player: pinned to its origin. Internal one: opaque origin, '*' is the only possible target (see PlayerFrame).
+  private post(m: ParentMessage) {
+    const target = this.embed()?.target;
+    // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
+    if (this.ready && target) this.frame()?.nativeElement.contentWindow?.postMessage(m, target);
+  }
 
   private async feed(): Promise<void> {
     const run = ++this.run;

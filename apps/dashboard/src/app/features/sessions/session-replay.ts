@@ -112,12 +112,17 @@ export class SessionReplay {
   readonly time = signal(0);
   private playing = false;
   private ready = false;
+  /** Seek asked before the player was ready, sent once it is. */
+  private pendingSeek: number | null = null;
   private alive = true;
   /** Chunks by position (the player counts 0..N-1; stored seqs can have gaps), downloaded in parallel as the player asks for them. */
   private readonly loader = new ChunkLoader(
-    (i) => {
+    // async: a synchronous throw of chunk() becomes a rejected download, handled by the retry path.
+    async (i) => {
       const src = this.source(), d = valueOf(this.data);
-      return src && d && i < d.chunks.length ? src.chunk(d.chunks[i].seq) : Promise.reject(new Error('no chunk'));
+      // The loaded data must belong to the current source (it still holds the previous session while the next one loads).
+      if (!src || !d || d.source !== src || i >= d.chunks.length) throw new Error('no chunk');
+      return src.chunk(d.chunks[i].seq);
     },
     (i, data) => { if (this.alive) this.post({ type: 'chunk', seq: i, data }); },
     () => this.chunkError.set(true),
@@ -127,7 +132,7 @@ export class SessionReplay {
     params: () => this.source() ?? undefined,
     loader: async ({ params: src }) => {
       const [detail, chunks] = await Promise.all([src.detail(), src.chunks().catch(() => [] as ChunkInfo[])]);
-      return { detail, chunks, origin: replayOrigin(chunks, detail.session.startedAt) };
+      return { source: src, detail, chunks, origin: replayOrigin(chunks, detail.session.startedAt) };
     },
   });
   protected readonly items = computed<TimelineItem[]>(() => { const d = valueOf(this.data); return d ? buildTimeline(d.detail.events, d.origin) : []; });
@@ -168,11 +173,12 @@ export class SessionReplay {
 
   private markers(c = this.comments()) { return [...toMarkers(this.items()), ...commentMarkers(c)]; }
 
-  private reset(): void { this.playing = false; this.ready = false; this.loader.reset(); this.chunkError.set(false); this.time.set(0); }
+  private reset(): void { this.playing = false; this.ready = false; this.pendingSeek = null; this.loader.reset(); this.chunkError.set(false); this.time.set(0); }
 
   private post(m: ParentMessage): void {
+    const target = this.embed()?.target; // the external player's origin; '*' only for the internal one (opaque origin)
     // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
-    if (this.ready) this.frame()?.nativeElement.contentWindow?.postMessage(m, '*'); // opaque origin: '*' is the only target, payloads hold no secret
+    if (this.ready && target) this.frame()?.nativeElement.contentWindow?.postMessage(m, target);
   }
 
   private onReady(): void {
@@ -189,12 +195,16 @@ export class SessionReplay {
     this.post({ type: 'segments', items: this.segments() });
     const to = jumpTarget(this.at(), d.origin);
     if (to !== null) this.post({ type: 'seek', ms: Math.max(0, to - LEAD_MS) });
+    if (this.pendingSeek !== null) { this.post({ type: 'seek', ms: this.pendingSeek }); this.pendingSeek = null; }
     if (this.autoplay()) this.post({ type: 'play' });
   }
 
   protected resume(): void { this.chunkError.set(false); this.loader.retry(); }
   /** Seeks to an exact offset (comments) and gives the focus back to the player. */
-  seek(ms: number): void { this.post({ type: 'seek', ms: Math.max(0, ms) }); this.frame()?.nativeElement.focus(); }
+  seek(ms: number): void {
+    if (!this.ready) { this.pendingSeek = Math.max(0, ms); return; } // still loading: applied once the player is ready
+    this.post({ type: 'seek', ms: Math.max(0, ms) }); this.frame()?.nativeElement.focus();
+  }
   /** Seeks the player to `ms` (player time), with the usual lead-in. */
   seekTo(ms: number): void { this.post({ type: 'seek', ms: Math.max(0, ms - LEAD_MS) }); this.frame()?.nativeElement.focus(); }
   protected jump(i: TimelineItem): void { this.post({ type: 'seek', ms: Math.max(0, i.t - LEAD_MS) }); this.frame()?.nativeElement.focus(); }

@@ -54,4 +54,31 @@ describe('ChunkLoader', () => {
     await s.finish(0);
     expect(s.delivered).toEqual([]);
   });
+
+  it('treats a synchronous throw of the fetch as a failed download', async () => {
+    let errors = 0, throws = true;
+    const delivered: number[] = [];
+    const l = new ChunkLoader((i) => { if (throws) throw new Error('sync'); return Promise.resolve({ i }); }, (i) => delivered.push(i), () => errors++);
+    l.want(0);
+    await tick();
+    expect(errors).toBe(1);
+    throws = false;
+    l.retry();
+    await tick();
+    expect(delivered).toEqual([0]);
+  });
+
+  it('honours a retry() made from inside onError', async () => {
+    let fail = true, calls = 0;
+    const delivered: number[] = [];
+    const l: ChunkLoader = new ChunkLoader(
+      () => { calls++; return fail ? Promise.reject(new Error('x')) : Promise.resolve('ok'); },
+      (i) => delivered.push(i),
+      () => { fail = false; l.retry(); },
+    );
+    l.want(3);
+    await tick(); await tick();
+    expect(calls).toBe(2);
+    expect(delivered).toEqual([3]);
+  });
 });
