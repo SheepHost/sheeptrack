@@ -1,6 +1,7 @@
 import type { FramesChunk } from '@sheeptrack/protocol';
 import { fit, type Engine } from './engine.js';
 import { framesMarkers } from './markers.js';
+import { framesActivity, framesContext, type Context } from './activity.js';
 import type { Marker } from './messages.js';
 
 type Frame = FramesChunk['frames'][number];
@@ -9,7 +10,6 @@ type Ev = FramesChunk['events'][number];
 const MIMES = new Set(['image/webp', 'image/jpeg']);
 const B64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const TOUCH_MS = 450; // ripple lifetime in media time
-const GAP_MS = 3000; // inactivity threshold when skipping (no frame nor event)
 
 /** Strict check: a frame becomes `data:<mime>;base64,<data>`, so nothing else may get through. */
 export function validFrame(f: Omit<Frame, 'mime'> & { mime: string }): boolean {
@@ -25,7 +25,9 @@ export class FramesEngine implements Engine {
   private pos = 0;
   private isPlaying = false;
   private speed = 1;
-  private skip = false;
+  private acts: number[] = [];
+  private ctx: Context[] = [];
+  private size?: Context;
   private complete = false;
   private last = 0;
   private shown = -1;
@@ -57,6 +59,11 @@ export class FramesEngine implements Engine {
     this.frames.push(...frames); // chunks arrive in order, so the arrays stay sorted
     this.events.push(...events);
     this.end = Math.max(this.end, (Number.isFinite(c.last_ts) ? c.last_ts : 0) - this.origin);
+    this.acts.push(...framesActivity(events, this.origin));
+    // Frame size changes give the viewport (rotation, split screen).
+    for (const f of frames) if (!this.size || this.size.w !== f.w || this.size.h !== f.h) { this.size = { t: f.ts - this.origin, w: f.w, h: f.h }; this.ctx.push(this.size); }
+    this.ctx.push(...framesContext(events, this.origin));
+    this.ctx.sort((a, b) => a.t - b.t);
     if (this.shown < 0) this.render();
     return framesMarkers(events, this.origin);
   }
@@ -66,7 +73,8 @@ export class FramesEngine implements Engine {
   pause() { this.isPlaying = false; }
   seek(ms: number) { this.pos = Math.min(Math.max(0, ms), this.end); this.render(); }
   setSpeed(s: number) { this.speed = s; }
-  setSkipInactive(s: boolean) { this.skip = s; }
+  activity() { return this.acts; }
+  context() { return this.ctx; }
   current() { return this.pos; }
   loadedEnd() { return this.end; }
   playing() { return this.isPlaying; }
@@ -77,21 +85,11 @@ export class FramesEngine implements Engine {
     const dt = (now - this.last) * this.speed;
     this.last = now;
     this.pos += dt;
-    if (this.skip) this.skipGap();
     if (this.pos >= this.end) {
       this.pos = this.end;
       if (this.complete) this.isPlaying = false;
     }
     this.render();
-  }
-
-  /** Jump over a long stretch with neither frame nor event, keeping 500 ms of lead-in. */
-  private skipGap() {
-    const t = this.origin + this.pos;
-    const nf = this.frames[bisect(this.frames, t) + 1]?.ts ?? Infinity;
-    const ne = this.events.find((e) => e.ts > t)?.ts ?? Infinity;
-    const next = Math.min(nf, ne);
-    if (next !== Infinity && next - t > GAP_MS) this.pos = next - this.origin - 500;
   }
 
   /** Index of the displayed frame (exposed for tests). */

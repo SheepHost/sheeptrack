@@ -8,7 +8,8 @@ import { fmtDuration, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { ChunkLoader } from './chunk-loader';
 import { ParentMessage, parsePlayerMessage } from './player-protocol';
-import { ItemKind, TimelineItem, buildConsole, buildNetwork, buildTimeline, jumpTarget, loadMeta, pageBase, replayOrigin, toMarkers } from './player.logic';
+import { ItemKind, TimelineItem, buildConsole, buildNetwork, buildTimeline, jumpTarget, loadMeta, pageBase, replayOrigin, saveSkipInactivePref, skipInactivePref, toMarkers } from './player.logic';
+import { store } from '../../core/storage';
 
 /** Where a replay comes from: the admin API or a public share link. */
 export interface ReplaySource {
@@ -134,6 +135,7 @@ export class SessionReplay {
       if (m.type === 'ready') this.onReady();
       else if (m.type === 'needChunk') this.loader.want(m.seq);
       else if (m.type === 'time') this.time.set(m.current);
+      else if (m.type === 'skipInactive') saveSkipInactivePref((k, v) => store.set(k, v), m.value);
     };
     addEventListener('message', onMessage);
     inject(DestroyRef).onDestroy(() => { this.alive = false; removeEventListener('message', onMessage); });
@@ -160,6 +162,7 @@ export class SessionReplay {
     this.ready = true;
     this.post({ type: 'theme', value: this.theme() });
     this.post({ type: 'reducedMotion', value: this.settings.reducedMotion() });
+    this.post({ type: 'skipInactive', value: skipInactivePref((k) => store.get(k)) });
     this.post({ type: 'load', mode: d.chunks[0].kind, meta: loadMeta(d.chunks, d.detail.session.durationMs, pageBase(d.detail.events)) });
     this.post({ type: 'markers', items: toMarkers(this.items()) });
     this.post({ type: 'network', items: buildNetwork(d.detail.events, d.origin) });

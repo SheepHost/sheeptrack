@@ -4,7 +4,7 @@ export const SPEEDS = [0.5, 1, 2, 4, 8] as const;
 export type MarkerKind = 'click' | 'error' | 'network' | 'custom' | 'rage' | 'dead' | 'errorclick';
 export const MARKER_KINDS: readonly MarkerKind[] = ['click', 'error', 'network', 'custom', 'rage', 'dead', 'errorclick'];
 export interface Marker { t: number; kind: MarkerKind; label?: string }
-export interface NetworkEntry { t: number; method: string; url: string; status: number; durationMs?: number }
+export interface NetworkEntry { t: number; method: string; url: string; status: number; durationMs?: number; size?: number }
 export interface ConsoleEntry { t: number; level: 'log' | 'info' | 'warn' | 'error' | 'debug'; text: string }
 /** chunks[].checkpoint: playback can start from that chunk (the player seeks from the last one before the target). */
 export interface LoadMeta { totalChunks: number; durationMs?: number; chunks?: { seq: number; first_ts: number; last_ts: number; checkpoint?: boolean }[]; base?: string }
@@ -28,7 +28,8 @@ export type PlayerMessage =
   | { type: 'progress'; loaded: number; total: number }
   | { type: 'time'; current: number; total: number; playing: boolean }
   | { type: 'markerClick'; marker: Marker }
-  | { type: 'needChunk'; seq: number };
+  | { type: 'needChunk'; seq: number }
+  | { type: 'skipInactive'; value: boolean };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -41,6 +42,7 @@ export function parsePlayerMessage(data: unknown): PlayerMessage | null {
     case 'progress': return num(data['loaded']) && num(data['total']) ? { type: 'progress', loaded: data['loaded'], total: data['total'] } : null;
     case 'time': return num(data['current']) && num(data['total']) && typeof data['playing'] === 'boolean' ? { type: 'time', current: data['current'], total: data['total'], playing: data['playing'] } : null;
     case 'needChunk': return Number.isInteger(data['seq']) && (data['seq'] as number) >= 0 ? { type: 'needChunk', seq: data['seq'] as number } : null;
+    case 'skipInactive': return typeof data['value'] === 'boolean' ? { type: 'skipInactive', value: data['value'] } : null;
     case 'markerClick': {
       const m = data['marker'];
       return isObj(m) && num(m['t']) && MARKER_KINDS.includes(m['kind'] as MarkerKind) ? { type: 'markerClick', marker: { t: m['t'], kind: m['kind'] as MarkerKind, label: typeof m['label'] === 'string' ? m['label'] : undefined } } : null;

@@ -223,3 +223,9 @@ export function flagProps(client: Record<string, unknown> | undefined, traits: R
   for (const k of SPOOFABLE_PROPS) delete props[k];
   return { ...props, ...traits, ...(country ? { country } : {}), distinct_id: distinctId, $distinct_id: distinctId };
 }
+
+const LOG_LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const;
+type LogLevel = (typeof LOG_LEVELS)[number];
+/** Project setting for the console levels captured by the web SDK; anything malformed means "SDK default". */
+export const consoleLevels = (v: unknown): LogLevel[] | false | undefined =>
+  v === false ? false : Array.isArray(v) ? LOG_LEVELS.filter((l) => v.includes(l)) : undefined;

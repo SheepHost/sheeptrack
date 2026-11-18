@@ -19,7 +19,7 @@ import { UUID_RE } from '../auth/auth.guard.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import { effectiveActive, toFlagDefinition } from '../flags/flags.lib.js';
 import {
-  SESSION_ID_RE, TtlCache, cohortIds, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
+  SESSION_ID_RE, TtlCache, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
   type CleanEvent, type ConsentLogLite, type ConsentPolicy, type parseBatch,
 } from './ingest.lib.js';
 
@@ -438,6 +438,7 @@ export class IngestService {
         triggers: replay.triggers,
         mask: { all_inputs: true, block_selector: '[data-pt-block]', ignore_url_params: [], ...replay.mask },
         wifi_only: replay.wifi_only,
+        console: consoleLevels(replay.console),
       },
       consent: cfg && {
         enabled: true,

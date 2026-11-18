@@ -50,15 +50,14 @@ describe('FramesEngine', () => {
     expect(stage.querySelectorAll('.ripple')).toHaveLength(0);
   });
 
-  it('skips long gaps when asked', () => {
+  it('reports user activity and screen / viewport context for the host', () => {
     const e = new FramesEngine(stage);
-    e.addChunk(0, chunk(0, 20000, [frame(0), frame(10000)]));
-    e.setSkipInactive(true);
-    const t0 = 1000;
-    vi.spyOn(performance, 'now').mockReturnValue(t0);
-    e.play();
-    e.tick(t0 + 100);
-    expect(e.current()).toBeGreaterThan(9000);
+    e.addChunk(0, chunk(1000, 20000, [frame(1000), frame(5000)], [
+      { ts: 2000, type: 'touch', data: { x: 1, y: 2 } }, { ts: 3000, type: 'log', data: { message: 'x' } },
+      { ts: 9000, type: 'screen', data: { name: 'Checkout' } },
+    ]));
+    expect(e.activity()).toEqual([1000, 8000]); // logs are not user activity
+    expect(e.context()).toEqual([{ t: 0, w: 100, h: 200 }, { t: 8000, url: 'Checkout' }]);
   });
 
   it('refuses frames that could smuggle anything into the data URI', () => {

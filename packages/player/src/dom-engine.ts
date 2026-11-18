@@ -3,6 +3,7 @@ import type { DomChunk } from '@sheeptrack/protocol';
 import { fit, type Engine } from './engine.js';
 import { sanitizeEvents } from './sanitize.js';
 import { domMarkers } from './markers.js';
+import { domActivity, domContext, type Context } from './activity.js';
 import type { Marker } from './messages.js';
 
 type Ev = { timestamp: number; type: number; data?: unknown };
@@ -19,7 +20,8 @@ export class DomEngine implements Engine {
   private stalled = false;
   private complete = false;
   private speed = 1;
-  private skip = false;
+  private acts: number[] = [];
+  private ctx: Context[] = [];
   private size = { w: 0, h: 0 };
   private ro?: ResizeObserver;
 
@@ -40,6 +42,8 @@ export class DomEngine implements Engine {
       if (this.events.length >= 2) this.start();
     }
     if (evs.length) this.end = Math.max(this.end, evs[evs.length - 1].timestamp - this.origin);
+    this.acts.push(...domActivity(evs, this.origin));
+    this.ctx.push(...domContext(evs, this.origin, this.base));
     return domMarkers(evs, this.origin);
   }
 
@@ -48,7 +52,7 @@ export class DomEngine implements Engine {
     const r = new Replayer(this.events as never, {
       root: this.stage,
       speed: this.speed,
-      skipInactive: this.skip,
+      skipInactive: false, // inactivity is skipped by the host from our own activity ranges (activity.ts)
       showWarning: false,
       triggerFocus: false,
       // Canvas replay would add allow-scripts to the inner iframe sandbox: excluded on purpose (SEC-07).
@@ -87,7 +91,8 @@ export class DomEngine implements Engine {
     else this.replayer?.pause(Math.max(0, t));
   }
   setSpeed(s: number) { this.speed = s; this.replayer?.setConfig({ speed: s }); }
-  setSkipInactive(s: boolean) { this.skip = s; this.replayer?.setConfig({ skipInactive: s }); }
+  activity() { return this.acts; }
+  context() { return this.ctx; }
   current() { return (this.replayer?.getCurrentTime() ?? 0) + this.skew; }
   loadedEnd() { return this.end; }
   playing() { return this.isPlaying; }

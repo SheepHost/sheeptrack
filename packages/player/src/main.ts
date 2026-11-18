@@ -4,12 +4,16 @@ import type { Engine } from './engine.js';
 import { DomEngine } from './dom-engine.js';
 import { FramesEngine } from './frames-engine.js';
 import { restartAt } from './checkpoints.js';
-import { parseParentMessage, SPEEDS, type ConsoleEntry, type LoadMeta, type Marker, type NetworkEntry, type PlayerMessage, type PlayerMode } from './messages.js';
+import { parseParentMessage, LOG_LEVELS, SPEEDS, type ConsoleEntry, type LoadMeta, type Marker, type NetworkEntry, type PlayerMessage, type PlayerMode } from './messages.js';
+import { contextAt, density, inactiveRanges, skipTarget, type Range } from './activity.js';
+import { filterConsole, filterNetwork, fmtMs, fmtSize, isFailed, reqStart, waterfall, type Level } from './panels.js';
 
 const fr = navigator.language.startsWith('fr');
 const T = fr
-  ? { play: 'Lecture', pause: 'Pause', speed: 'Vitesse de lecture', skip: 'Sauter les inactivités', panel: 'Réseau et console', fs: 'Plein écran', net: 'Réseau', con: 'Console', seek: 'Position de lecture', loading: 'Chargement' }
-  : { play: 'Play', pause: 'Pause', speed: 'Playback speed', skip: 'Skip inactivity', panel: 'Network and console', fs: 'Fullscreen', net: 'Network', con: 'Console', seek: 'Playback position', loading: 'Loading' };
+  ? { play: 'Lecture', pause: 'Pause', speed: 'Vitesse de lecture', skip: 'Sauter les inactivités (S)', panel: 'Réseau et console', fs: 'Plein écran', net: 'Réseau', con: 'Console', seek: 'Position de lecture', loading: 'Chargement',
+      skipped: 'Inactivité ignorée', filter: 'Filtrer', errors: 'Erreurs', empty: 'Aucune entrée', url: 'Page courante', viewport: 'Taille du viewport', inactive: 'inactif' }
+  : { play: 'Play', pause: 'Pause', speed: 'Playback speed', skip: 'Skip inactivity (S)', panel: 'Network and console', fs: 'Fullscreen', net: 'Network', con: 'Console', seek: 'Playback position', loading: 'Loading',
+      skipped: 'Inactivity skipped', filter: 'Filter', errors: 'Errors', empty: 'No entries', url: 'Current page', viewport: 'Viewport size', inactive: 'inactive' };
 
 const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const stage = $('stage'), track = $('track'), thumb = $('thumb'), fill = $('fill'), buffered = $('buffered');
@@ -24,7 +28,7 @@ let next = 0; // next seq to deliver to the engine
 const pending = new Map<number, unknown>();
 const requested = new Set<number>();
 let pendingSeek: number | undefined;
-let speed = 1, skip = false, wantPlay = false;
+let speed = 1, skip = true, wantPlay = false; // inactivity skipping is on by default, like PostHog (the dashboard sends the saved preference)
 let markers: Marker[] = [];
 let lastSent = 0;
 let dragging = false, dragMs = 0;
@@ -41,6 +45,9 @@ function labels() {
   $('ic-play').toggleAttribute('hidden', wantPlay); $('ic-pause').toggleAttribute('hidden', !wantPlay);
   $('speed').textContent = `${speed}×`;
   $('skip').setAttribute('aria-pressed', String(skip));
+  $<HTMLInputElement>('q').placeholder = T.filter; $('q').setAttribute('aria-label', T.filter);
+  $('f-err').textContent = T.errors; $('empty').textContent = T.empty;
+  $('url').title = T.url; $('vp').title = T.viewport;
 }
 
 // ---- chunk delivery (strictly in seq order, from chunk 0 or from a checkpoint) ----
@@ -53,7 +60,7 @@ function startEngine(from: number) {
   stage.replaceChildren();
   const origin = meta.chunks?.[0]?.first_ts; // times stay relative to chunk 0 whatever the starting chunk
   engine = mode === 'dom' ? new DomEngine(stage, meta.base, origin) : new FramesEngine(stage, origin);
-  engine.setSpeed(speed); engine.setSkipInactive(skip);
+  engine.setSpeed(speed);
   base = next = from;
   for (const k of [...pending.keys()]) if (k < from) pending.delete(k);
 }
@@ -127,26 +134,121 @@ function placeMarkers() {
 }
 
 // ---- network / console panel (text only, via textContent) ----
-function rows(listId: string, items: { t: number; text: string; cls?: string }[]) {
-  const ul = $(listId);
-  ul.replaceChildren(...items.map((i) => {
-    const li = document.createElement('li'), b = document.createElement('button'), t = document.createElement('span'), x = document.createElement('span');
-    b.type = 'button'; t.className = 't'; t.textContent = fmt(i.t); x.className = `x ${i.cls ?? ''}`; x.textContent = i.text;
-    b.append(t, x); b.addEventListener('click', () => seek(i.t)); li.append(b);
-    return li;
+let netItems: NetworkEntry[] = [], conItems: ConsoleEntry[] = [];
+let netTab = true, errorsOnly = false, query = '';
+const levels = new Set<Level>(LOG_LEVELS);
+let shownRows: { li: HTMLElement; t: number }[] = [];
+
+const span = (cls: string, text: string) => { const e = document.createElement('span'); e.className = cls; e.textContent = text; return e; };
+function row(t: number, seekTo: number, cells: HTMLElement[], cls = '') {
+  const li = document.createElement('li'), b = document.createElement('button');
+  b.type = 'button'; if (cls) b.className = cls;
+  b.append(...cells); b.addEventListener('click', () => seek(seekTo)); li.append(b);
+  shownRows.push({ li, t });
+  return li;
+}
+
+function renderNet() {
+  const wf = waterfall(filterNetwork(netItems, { text: query, errorsOnly }));
+  return wf.rows.map(({ entry: n, left, width }) => {
+    const bar = document.createElement('div'), lane = document.createElement('div');
+    lane.className = 'wf'; bar.className = 'bar';
+    bar.style.left = `${left * 100}%`; bar.style.width = `${width * 100}%`;
+    lane.append(bar);
+    const url = span('u', n.url); url.title = n.url;
+    const start = reqStart(n);
+    return row(start, start, [span('t', fmt(start)), span('m', n.method), span('s', n.status ? String(n.status) : 'ERR'), url, span('n', fmtSize(n.size)), span('n', fmtMs(n.durationMs)), lane], isFailed(n) ? 'bad' : '');
+  });
+}
+function renderCon() {
+  return filterConsole(conItems, { text: query, levels }).map((c) =>
+    row(c.t, c.t, [span('t', fmt(c.t)), span('lv', c.level), span('x', c.text)], c.level === 'error' ? 'bad' : c.level === 'warn' ? 'warn' : ''));
+}
+function renderPanel() {
+  shownRows = [];
+  const items = netTab ? renderNet() : renderCon();
+  $(netTab ? 'list-net' : 'list-con').replaceChildren(...items);
+  $('empty').toggleAttribute('hidden', items.length > 0);
+  lastCur = -1; // re-apply the past/future styling
+}
+function renderLevels() {
+  $('levels').replaceChildren(...LOG_LEVELS.map((l) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = l; b.setAttribute('aria-pressed', String(levels.has(l)));
+    b.addEventListener('click', () => { if (levels.has(l)) levels.delete(l); else levels.add(l); renderLevels(); renderPanel(); });
+    return b;
   }));
 }
 const showTab = (net: boolean) => {
+  netTab = net;
   $('tab-net').setAttribute('aria-selected', String(net)); $('tab-con').setAttribute('aria-selected', String(!net));
   $('list-net').toggleAttribute('hidden', !net); $('list-con').toggleAttribute('hidden', net);
+  $('f-err').toggleAttribute('hidden', !net); $('levels').toggleAttribute('hidden', net);
+  renderPanel();
 };
 $('tab-net').addEventListener('click', () => showTab(true));
 $('tab-con').addEventListener('click', () => showTab(false));
+$('q').addEventListener('input', (e) => { query = (e.target as HTMLInputElement).value; renderPanel(); });
+$('f-err').addEventListener('click', () => { errorsOnly = !errorsOnly; $('f-err').setAttribute('aria-pressed', String(errorsOnly)); renderPanel(); });
 const togglePanel = () => { const open = $('panel').toggleAttribute('hidden'); $('panel-btn').setAttribute('aria-pressed', String(!open)); };
 $('panel-btn').addEventListener('click', togglePanel);
 
-const netRow = (n: NetworkEntry) => ({ t: n.t, text: `${n.method} ${n.url} ${n.status}${n.durationMs !== undefined ? ` ${Math.round(n.durationMs)}ms` : ''}`, cls: n.status >= 400 || n.status === 0 ? 'bad' : '' });
-const conRow = (c: ConsoleEntry) => ({ t: c.t, text: `[${c.level}] ${c.text}`, cls: c.level === 'error' ? 'bad' : c.level === 'warn' ? 'warn' : '' });
+/** Dims the rows that happen after the playback position. */
+let lastCur = -1;
+function markRows(cur: number) {
+  if (Math.abs(cur - lastCur) < 200 || $('panel').hidden) return;
+  lastCur = cur;
+  for (const r of shownRows) r.li.classList.toggle('future', r.t > cur);
+}
+
+// ---- activity: density graph, inactive stretches, automatic skipping ----
+let ranges: Range[] = [];
+const actTimes = new Set<number>();
+let actKey = '';
+const BUCKETS = 120;
+function refreshActivity(tot: number, complete: boolean) {
+  if (!engine) return;
+  for (const t of engine.activity()) actTimes.add(t); // survives restarts from a checkpoint
+  const times = [...actTimes];
+  const key = `${times.length}|${Math.round(tot)}|${complete}`;
+  if (key === actKey) return;
+  actKey = key;
+  ranges = inactiveRanges(times, tot, complete);
+  $('density').replaceChildren(...density(times, tot, BUCKETS).map((v) => { const i = document.createElement('i'); i.style.height = `${Math.round(v * 100)}%`; return i; }));
+  const t = tot || 1;
+  $('idle').replaceChildren(...ranges.map((r) => {
+    const i = document.createElement('i');
+    i.style.left = `${(r.start / t) * 100}%`; i.style.width = `${((r.end - r.start) / t) * 100}%`;
+    i.title = `${fmt(r.start)}–${fmt(r.end)} ${T.inactive}`;
+    return i;
+  }));
+}
+
+let skippedTimer = 0;
+function maybeSkip(cur: number, tot: number) {
+  if (!skip || !wantPlay || dragging || !engine?.playing()) return;
+  const to = skipTarget(ranges, cur, tot);
+  if (to === null) return;
+  seek(to);
+  const el = $('skipped');
+  el.textContent = `${T.skipped} (${fmt(to - cur)})`;
+  el.classList.add('on');
+  clearTimeout(skippedTimer);
+  skippedTimer = window.setTimeout(() => el.classList.remove('on'), 2000);
+}
+
+// ---- current page and viewport ----
+let infoText = '';
+function refreshInfo(cur: number) {
+  if (!engine) return;
+  const c = contextAt(engine.context(), cur);
+  const vp = c.w && c.h ? `${c.w} × ${c.h}` : '';
+  const key = `${c.url ?? ''}|${vp}`;
+  if (key === infoText) return;
+  infoText = key;
+  $('url').textContent = c.url ?? '';
+  $('vp').textContent = vp;
+}
 
 // ---- transport ----
 function play() { wantPlay = true; engine?.play(); if (engine?.waiting()) request(next); labels(); }
@@ -154,10 +256,10 @@ function pause() { wantPlay = false; engine?.pause(); labels(); }
 const toggle = () => (wantPlay ? pause() : play());
 const setSpeed = (i: number) => { speed = SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, i))]; engine?.setSpeed(speed); labels(); };
 const stepSpeed = (d: number) => setSpeed(SPEEDS.indexOf(speed as never) + d);
-const setSkip = (v: boolean) => { skip = v; engine?.setSkipInactive(v); labels(); };
+const setSkip = (v: boolean, fromUser = false) => { skip = v; labels(); if (fromUser) send({ type: 'skipInactive', value: v }); };
 $('play').addEventListener('click', toggle);
 $('speed').addEventListener('click', () => setSpeed((SPEEDS.indexOf(speed as never) + 1) % SPEEDS.length));
-$('skip').addEventListener('click', () => setSkip(!skip));
+$('skip').addEventListener('click', () => setSkip(!skip, true));
 $('fs').addEventListener('click', () => (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen?.())?.catch(() => {}));
 
 // ---- scrubber: 1:1 tracking with pointer capture; the thumb follows the pointer, not the engine ----
@@ -182,13 +284,18 @@ track.addEventListener('pointercancel', endDrag);
 
 document.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  const onButton = (e.target as HTMLElement).tagName === 'BUTTON';
+  const tag = (e.target as HTMLElement).tagName;
+  if (tag === 'INPUT') return; // typing in the panel filter
+  const onButton = tag === 'BUTTON';
   const now = dragging ? dragMs : engine?.current() ?? 0;
   if (e.key === ' ' && !onButton) toggle();
   else if (e.key === 'ArrowLeft') seek(now - 5000);
   else if (e.key === 'ArrowRight') seek(now + 5000);
   else if (e.key === '[') stepSpeed(-1);
   else if (e.key === ']') stepSpeed(1);
+  else if (e.key === ',') seek(now - 1000);
+  else if (e.key === '.') seek(now + 1000);
+  else if (e.key === 's') setSkip(!skip, true);
   else if (e.key === 'f') $('fs').click();
   else return;
   e.preventDefault();
@@ -201,6 +308,8 @@ function frame(now: number) {
   engine?.tick(now);
   if (engine?.waiting()) request(next);
   const tot = total();
+  refreshActivity(tot, meta.totalChunks > 0 && loaded() >= meta.totalChunks);
+  maybeSkip(engine?.current() ?? 0, tot);
   const cur = dragging ? dragMs : engine?.current() ?? 0;
   const r = tot ? Math.min(1, cur / tot) : 0;
   thumb.style.transform = `translateX(${r * trackW}px)`;
@@ -220,6 +329,8 @@ function frame(now: number) {
   if (engine && now - lastSent > 250) {
     lastSent = now;
     send({ type: 'time', current: cur, total: tot, playing: engine.playing() });
+    refreshInfo(cur);
+    markRows(cur);
   }
   requestAnimationFrame(frame);
 }
@@ -233,8 +344,9 @@ window.addEventListener('message', (e) => {
   switch (m.type) {
     case 'load':
       $('markers').replaceChildren();
-      for (const id of ['list-net', 'list-con']) $(id).replaceChildren();
+      for (const id of ['list-net', 'list-con', 'density', 'idle', 'url', 'vp']) $(id).replaceChildren();
       markers = []; seen.clear(); pending.clear(); requested.clear(); pendingSeek = undefined; wantPlay = false;
+      netItems = []; conItems = []; ranges = []; actKey = ''; infoText = ''; shownRows = []; actTimes.clear();
       mode = m.mode; meta = m.meta;
       startEngine(0);
       labels();
@@ -246,16 +358,18 @@ window.addEventListener('message', (e) => {
     case 'play': play(); break;
     case 'pause': pause(); break;
     case 'speed': setSpeed(SPEEDS.indexOf(m.value)); break;
-    case 'skipInactive': setSkip(m.value); break;
+    case 'skipInactive': setSkip(m.value); break; // the dashboard's saved preference
     case 'theme': root.dataset.theme = m.value; break;
     case 'reducedMotion': root.toggleAttribute('data-reduced-motion', m.value); break;
     case 'markers': addMarkers(m.items); break;
-    case 'network': rows('list-net', m.items.map(netRow)); addMarkers(m.items.filter((n) => n.status >= 400 || n.status === 0).map((n) => ({ t: n.t, kind: 'network' as const, label: `${n.method} ${n.url}` }))); break;
-    case 'console': rows('list-con', m.items.map(conRow)); break;
+    case 'network': netItems = m.items; renderPanel(); addMarkers(m.items.filter(isFailed).map((n) => ({ t: n.t, kind: 'network' as const, label: `${n.method} ${n.url}` }))); break;
+    case 'console': conItems = m.items; renderPanel(); break;
   }
   if (m.type === 'load' || m.type === 'chunk') placeMarkers();
 });
 
 labels();
+renderLevels();
+showTab(true);
 requestAnimationFrame(frame);
 send({ type: 'ready', version: 1 });

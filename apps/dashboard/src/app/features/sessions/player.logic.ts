@@ -52,6 +52,7 @@ export function buildNetwork(events: TimelineEvent[], origin: number): NetworkEn
   return events.filter((e) => e.name === '$network').map((e) => ({
     t: Math.max(0, Date.parse(e.ts) - origin), method: str(e.props['method'], 16) || 'GET', url: str(e.props['url'], 2000),
     status: typeof e.props['status'] === 'number' ? e.props['status'] : 0, durationMs: typeof e.props['duration_ms'] === 'number' ? e.props['duration_ms'] : undefined,
+    size: typeof e.props['size'] === 'number' && e.props['size'] >= 0 ? e.props['size'] : undefined,
   }));
 }
 
@@ -61,6 +62,11 @@ export function buildConsole(events: TimelineEvent[], origin: number): ConsoleEn
     t: Math.max(0, Date.parse(e.ts) - origin), level: (LEVELS.includes(str(e.props['level'])) ? str(e.props['level']) : 'log') as ConsoleEntry['level'], text: str(e.props['message'], 5000),
   }));
 }
+
+const SKIP_KEY = 'st.replay.skipInactive';
+/** Viewer preference: skip inactivity during replay. On unless the viewer turned it off (like PostHog). */
+export const skipInactivePref = (get: (k: string) => string | null): boolean => get(SKIP_KEY) !== 'false';
+export const saveSkipInactivePref = (set: (k: string, v: string) => void, on: boolean): void => set(SKIP_KEY, String(on));
 
 /** Jump target (`?at=`): a plain number is a ms offset, anything else an ISO timestamp of an event. */
 export function jumpTarget(at: string | null | undefined, origin: number): number | null {

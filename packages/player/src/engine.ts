@@ -1,3 +1,4 @@
+import type { Context } from './activity.js';
 import type { Marker } from './messages.js';
 
 /**
@@ -13,7 +14,10 @@ export interface Engine {
   pause(): void;
   seek(ms: number): void;
   setSpeed(speed: number): void;
-  setSkipInactive(skip: boolean): void;
+  /** Times of user interactions loaded so far (unsorted); the host derives inactive stretches from them and skips them. */
+  activity(): number[];
+  /** URL / screen and viewport changes loaded so far, sorted by time. */
+  context(): Context[];
   current(): number;
   /** End of the data loaded so far. */
   loadedEnd(): number;

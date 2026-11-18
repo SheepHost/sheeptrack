@@ -101,3 +101,22 @@ it('strips sensitive params from error filename/message/stack and applies remote
   expect(err.message).toContain('https://x.test/p?k=1:3:4');
   expect(evs.find((e: any) => e.event === '$network').props.url).toBe('https://app.test/api?q=1');
 });
+
+it('takes the console levels from the project config when init does not set them, and records response sizes', async () => {
+  const cfg = baseCfg();
+  cfg.replay.console = ['info'];
+  const be = mockFetch(cfg);
+  const sdk = await load();
+  (globalThis as any).fetch = new Proxy((globalThis as any).fetch, { apply: (t, th, a: any[]) => (String(a[0]).includes('/sized') ? Promise.resolve(new Response('abcd', { headers: { 'content-length': '4' } })) : Reflect.apply(t, th, a)) });
+  sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, errors: false });
+  await tick(10);
+  console.info('remote-info');
+  console.warn('default-warn'); // wrapped at init (SDK default), dropped once the project says info only
+  await fetch('https://app.test/sized');
+  await tick(6000);
+  const evs = be.events().flatMap((c) => c.body.batch);
+  const msgs = evs.filter((e: any) => e.event === '$console').map((e: any) => e.props.message);
+  expect(msgs).toContain('remote-info');
+  expect(msgs).not.toContain('default-warn');
+  expect(evs.find((e: any) => e.event === '$network' && e.props.url.includes('/sized')).props.size).toBe(4);
+});

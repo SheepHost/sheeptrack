@@ -4,6 +4,8 @@
 
 - Replay: a full snapshot every 2 minutes, so the player can seek from the nearest one instead of replaying the session from its start.
 - Replay: chunks are gzipped once when cut, so the page-hide beacon also sends the compressed body; the chunk cut follows the measured size on the wire (1 MB) instead of a fixed raw size.
+- Console: when `console` is not passed to `init`, the levels come from the project settings (remote config), still warn+error by default.
+- Network: `$network` events carry the response `size` (Content-Length) when the server exposes it.
 
 ## 0.2.1
 

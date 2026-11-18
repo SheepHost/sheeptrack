@@ -19,7 +19,7 @@ export interface InitOptions {
   /** App version, sent as `app_version` and with every `$error`. */
   release?: string;
   autocapture?: boolean; pageviews?: boolean; errors?: boolean; network?: boolean; vitals?: boolean; frustration?: boolean;
-  /** Console levels captured. Default warn+error: console.log often carries personal data. */
+  /** Console levels captured. When omitted, the project setting applies (remote config), else warn+error: console.log often carries personal data. */
   console?: ('log' | 'info' | 'warn' | 'error' | 'debug')[] | false;
   /** Extra query params stripped from every URL we record. */
   sensitiveParams?: string[];
@@ -48,6 +48,7 @@ let lastHref: string | undefined, ref = '', utm: Record<string, string> = {};
 let confirmed = false; // true once the fresh remote config has been loaded (a cached one is only a hint)
 let rp: ReplayHandle | null = null, rpLoading = false, rpPaused = false, bannerOpen = false, managing = false;
 let unManage: (() => void) | undefined;
+let syncConsole: (() => void) | undefined;
 let fl: ReturnType<typeof createFlags> | undefined;
 const navHooks: (() => void)[] = [];
 const consentSubs = new Set<(c: ConsentChoices | null) => void>();
@@ -101,6 +102,12 @@ const getJson = async (path: string, body?: unknown) => {
   return r?.ok ? r.json().catch(() => null) : null;
 };
 // ---- events ----
+const LEVELS = ['log', 'info', 'warn', 'error', 'debug'];
+/** Console levels: the init option wins, then the project's remote setting, then warn+error. */
+const consoleLevels = (): string[] | false => {
+  const c = o?.console !== undefined ? o.console : cfg?.replay.console;
+  return c === false ? false : Array.isArray(c) ? c.filter((l) => LEVELS.includes(l)) : ['warn', 'error'];
+};
 const drop = () => [...SENSITIVE_PARAMS, ...(o?.sensitiveParams ?? []), ...(cfg?.replay.mask.ignore_url_params ?? [])].map((s) => s.toLowerCase());
 function props(): Record<string, unknown> {
   const d = document.documentElement;
@@ -261,6 +268,7 @@ async function manageButton() {
 }
 function onConfig() {
   if (ck?.p && ck !== proofOf && valid(ck)) sendProof(ck); // never acknowledged (offline, tab closed): before any event
+  syncConsole?.();
   settle();
   const k = cfg?.consent;
   if (k?.enabled && !valid(ck) && !gpc() && (k.regions === 'always' || likelyEU())) void showBanner(false);
@@ -361,9 +369,9 @@ export function init(publicKey: string, options: InitOptions) {
   addEventListener('pagehide', onHide);
   if (o.pageviews !== false) { watchNavigation(); pageview(); }
   const onError = o.autocapture !== false ? installClicks(capture, nav, { frustration: o.frustration !== false }) : undefined;
-  installDebug(capture, {
+  syncConsole = installDebug(capture, {
     errors: o.errors !== false, network: o.network !== false, vitals: o.vitals !== false,
-    console: o.console === undefined ? ['warn', 'error'] : o.console, drop, host, release: o.release, onError,
+    console: consoleLevels, drop, host, release: o.release, onError,
   }, nav);
   document.addEventListener('DOMContentLoaded', activateScripts);
 }
