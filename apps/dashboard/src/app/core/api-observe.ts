@@ -38,7 +38,15 @@ export interface EventRow { id: string; ts: string; name: string; distinctId: st
 export interface SessionRow {
   id: string; distinctId: string; environment: string; startedAt: string; endedAt: string; durationMs: number; entryUrl: string | null;
   platform: string | null; os: string | null; appVersion: string | null; country: string | null; errorCount: number; hasReplay: boolean; bytes: number;
+  /** Frustration signals (absent on older servers); `viewed` only for a signed-in user. */
+  rageClicks?: number; deadClicks?: number; errorClicks?: number; frustrationScore?: number; viewed?: boolean;
 }
+export type PlaylistKind = 'filters' | 'collection';
+export interface Playlist {
+  id: string; name: string; kind: PlaylistKind; filters: Record<string, string>; createdBy: string | null; createdAt: string; updatedAt: string;
+  sessionCount: number | null; contains?: boolean;
+}
+export interface SessionComment { id: string; sessionId: string; offsetMs: number; text: string; createdAt: string; author: { id: string; name: string } | null }
 export interface TimelineEvent { id: string; ts: string; name: string; distinctId: string; props: Record<string, unknown> }
 export interface SessionDetail { session: SessionRow; events: TimelineEvent[] }
 export interface ChunkInfo { seq: number; kind: 'dom' | 'frames'; bytes: number; firstTs: string; lastTs: string }
@@ -89,6 +97,22 @@ export class ObserveApi {
   chunks(project: string, id: string) { return this.get<ChunkInfo[]>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/replay`); }
   chunk(project: string, id: string, seq: number) { return this.get<unknown>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/replay/${seq}`); }
   deleteSession(project: string, id: string) { return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/sessions/${encodeURIComponent(id)}`))); }
+  markViewed(project: string, id: string) { return this.post<void>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/view`, {}); }
+  comments(project: string, id: string) { return this.get<SessionComment[]>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/comments`); }
+  addComment(project: string, id: string, offsetMs: number, text: string) {
+    return this.post<SessionComment>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/comments`, { offsetMs: Math.max(0, Math.round(offsetMs)), text });
+  }
+  deleteComment(project: string, id: string, commentId: string) {
+    return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/sessions/${encodeURIComponent(id)}/comments/${commentId}`)));
+  }
+  playlists(project: string, sessionId?: string) { return this.get<Playlist[]>(`${this.p(project)}/session-playlists`, { sessionId }); }
+  createPlaylist(project: string, body: { name: string; kind: PlaylistKind; filters?: Record<string, string> }) { return this.post<Playlist>(`${this.p(project)}/session-playlists`, body); }
+  renamePlaylist(project: string, id: string, name: string) { return firstValueFrom(this.http.patch<Playlist>(apiUrl(`${this.p(project)}/session-playlists/${id}`), { name })); }
+  deletePlaylist(project: string, id: string) { return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/session-playlists/${id}`))); }
+  addToPlaylist(project: string, id: string, sessionId: string) { return this.post<void>(`${this.p(project)}/session-playlists/${id}/items`, { sessionId }); }
+  removeFromPlaylist(project: string, id: string, sessionId: string) {
+    return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/session-playlists/${id}/items/${encodeURIComponent(sessionId)}`)));
+  }
   createShare(project: string, sessionId: string, expiresInDays: number) { return this.post<ShareLink>(`${this.p(project)}/share-links`, { targetKind: 'replay', targetId: sessionId, expiresInDays }); }
 
   issues(project: string, q: Q) { return this.get<Page<Issue>>(`${this.p(project)}/issues`, q); }

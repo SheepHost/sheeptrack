@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parsePlayerMessage } from './player-protocol';
-import { buildConsole, playerEmbed, buildNetwork, buildTimeline, jumpTarget, loadMeta, toMarkers } from './player.logic';
+import { buildConsole, commentMarkers, playerEmbed, buildNetwork, buildTimeline, jumpTarget, loadMeta, reachedEnd, toMarkers } from './player.logic';
 
 const ev = (name: string, ts: string, props: Record<string, unknown> = {}) => ({ id: name + ts, ts, name, distinctId: 'u', props });
 const origin = Date.parse('2026-10-25T10:00:00.000Z');
@@ -67,5 +67,25 @@ describe('playerEmbed (SEC-07)', () => {
     expect(playerEmbed('https://t.example', 'https://t.example').external).toBe(false);
     expect(playerEmbed('nope', 'https://t.example').external).toBe(false);
     expect(playerEmbed('https://p.t.example', 'https://t.example')).toEqual({ src: 'https://p.t.example/player/index.html', external: true });
+  });
+});
+
+describe('replay workflow helpers', () => {
+  it('turns comments into comment markers', () => {
+    const m = commentMarkers([
+      { id: '1', sessionId: 's', offsetMs: 1500, text: 'Bouton cassé', createdAt: '', author: { id: 'u', name: 'Ana' } },
+      { id: '2', sessionId: 's', offsetMs: 0, text: 'x'.repeat(300), createdAt: '', author: null },
+    ]);
+    expect(m[0]).toEqual({ t: 1500, kind: 'comment', label: 'Ana: Bouton cassé' });
+    expect(m[1].label?.length).toBe(200);
+  });
+  it('accepts comment markers clicked in the player', () => {
+    expect(parsePlayerMessage({ type: 'markerClick', marker: { t: 3, kind: 'comment' } })).toMatchObject({ marker: { t: 3, kind: 'comment' } });
+  });
+  it('detects the end of playback only after playing', () => {
+    expect(reachedEnd(true, { current: 9800, total: 10000, playing: false })).toBe(true);
+    expect(reachedEnd(false, { current: 10000, total: 10000, playing: false })).toBe(false);
+    expect(reachedEnd(true, { current: 4000, total: 10000, playing: false })).toBe(false);
+    expect(reachedEnd(true, { current: 10000, total: 10000, playing: true })).toBe(false);
   });
 });
