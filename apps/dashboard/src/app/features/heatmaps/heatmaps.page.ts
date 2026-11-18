@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
+import { map } from 'rxjs';
 import { rangeDates, AnalyticsApi, Frustration, HeatmapClicks, HeatmapPage, HeatmapScroll, HeatmapSnapshot } from '../../core/api-analytics';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
@@ -62,11 +63,12 @@ import { everReceived } from '../observe/ever-received';
               <div class="stage" [class.blank]="!onPage()">
                 <div class="sheet" [class.page]="onPage() && !!page()" [style.aspect-ratio]="onPage() && page() ? page()!.width + ' / ' + page()!.height : null">
                   @if (showSnapshot() && snapshot(); as s) {
-                    <st-heat-snapshot [project]="project()!" [sessionId]="s.sessionId" [showSeq]="s.showSeq" [showAt]="s.showAt" [href]="s.href" (pageSize)="pageSize.set($event)" (failed)="failedKey.set($event)" />
+                    <st-heat-snapshot [project]="s.project" [sessionId]="s.sessionId" [showSeq]="s.showSeq" [showAt]="s.showAt" [href]="s.href" (pageSize)="pageSize.set($event)" (failed)="failedKey.set($event)" />
                   }
                   <st-heat-canvas [blobs]="heatBlobs()" [label]="t('heatmaps.clicksLabel')" />
                 </div>
               </div>
+              @if (snapshotFailed()) { <button st-button type="button" (click)="failedKey.set('')">{{ t('heatmaps.retrySnapshot') }}</button> }
               @if (snapshot()) { <label class="chk"><input type="checkbox" [checked]="showSnapshot()" (change)="showSnapshot.set($any($event.target).checked)" />{{ t('heatmaps.showPage') }}</label> }
             </section>
           </st-analysis-state>
@@ -119,10 +121,16 @@ export class HeatmapsPage {
   protected readonly scroll = analysis<{ p: string; u: string; r: { dateFrom: string; dateTo?: string } }, HeatmapScroll>(() => (this.tab() === 'scroll' ? this.withPattern() : null), (q) => this.api.heatScroll(q.p, q.u, q.r));
   protected readonly frus = analysis<{ p: string; r: { dateFrom: string; dateTo?: string } }, Frustration[]>(() => (this.tab() === 'frustration' ? this.base() : null), (q) => this.api.heatFrustration(q.p, q.r), 0);
   /** 404 = no replay holds a snapshot of this page: we fall back to the blank density grid. */
-  protected readonly snap = analysis<{ p: string; u: string }, HeatmapSnapshot>(() => { const w = this.tab() === 'clicks' ? this.withPattern() : null; return w ? { p: w.p, u: w.u } : null; }, (q) => this.api.heatSnapshot(q.p, q.u));
+  protected readonly snap = analysis<{ p: string; u: string }, HeatmapSnapshot & { project: string; pattern: string }>(
+    () => { const w = this.tab() === 'clicks' ? this.withPattern() : null; return w ? { p: w.p, u: w.u } : null; },
+    (q) => this.api.heatSnapshot(q.p, q.u).pipe(map((s) => ({ ...s, project: q.p, pattern: q.u }))));
 
+  /** Snapshot answered for the project and page on screen (the previous one stays in `snap` until the next answer). */
+  private readonly snapCurrent = computed(() => { const s = this.snap.data(); return s && s.project === this.project() && s.pattern === this.pattern().trim() ? s : undefined; });
   /** Replay background in use: none when the server has no snapshot or the player could not load it. */
-  protected readonly snapshot = computed(() => { const s = this.snap.data(); return s && snapshotKey(s) !== this.failedKey() ? s : undefined; });
+  protected readonly snapshot = computed(() => { const s = this.snapCurrent(); return s && snapshotKey(s) !== this.failedKey() ? s : undefined; });
+  /** The player could not load the snapshot: the blank grid stays, with a retry (clears the failure and remounts the frame). */
+  protected readonly snapshotFailed = computed(() => { const s = this.snapCurrent(); return !!s && snapshotKey(s) === this.failedKey(); });
   /** Size of the page shown; null until the player reports it for the current snapshot (the sheet keeps its default height). */
   protected readonly page = computed(() => { const p = this.pageSize(), s = this.snapshot(); return p && s && p.key === snapshotKey(s) ? p : null; });
   protected readonly onPage = computed(() => this.showSnapshot() && !!this.snapshot());

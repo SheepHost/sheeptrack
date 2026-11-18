@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blobs, reachedAt, snapshotKey, snapshotMeta } from './heatmaps.logic';
+import { MAX_CANVAS_AREA, MAX_CANVAS_SIDE, blobs, canvasDpr, reachedAt, snapshotKey, snapshotMeta } from './heatmaps.logic';
 
 describe('heatmaps.logic', () => {
   it('normalises blobs to the unit square with log weights', () => {
@@ -26,5 +26,13 @@ describe('heatmaps.logic', () => {
   });
   it('reads scroll depth', () => {
     expect(reachedAt([{ pct: 0, share: 1 }, { pct: 50, share: 0.4 }, { pct: 100, share: 0.1 }], 50)).toBe(0.4);
+  });
+
+  it('keeps the native pixel ratio when the canvas fits, and caps both its side and its area otherwise', () => {
+    expect(canvasDpr(800, 600, 2)).toBe(2);
+    const dpr = canvasDpr(400, 6000, 3); // 1200 x 18000 at DPR 3: over the side and the area limits
+    expect(400 * 6000 * dpr * dpr).toBeLessThanOrEqual(MAX_CANVAS_AREA + 1);
+    expect(6000 * dpr).toBeLessThanOrEqual(MAX_CANVAS_SIDE);
+    expect(canvasDpr(10, 10, 0)).toBe(1);
   });
 });
