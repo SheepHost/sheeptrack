@@ -55,7 +55,8 @@ export interface HeatmapPage { urlPattern: string; clicks: number; pageViewsWith
 export interface HeatmapClicks { urlPattern: string; grid: number; total: number; points: { x: number; y: number; count: number }[] }
 export interface HeatmapScroll { urlPattern: string; total: number; depth: { pct: number; reached: number; share: number }[] }
 export interface Frustration { path: string; rageClicks: number; deadClicks: number; errorClicks: number; sessions: number; selectors: { selector: string; rageClicks: number; deadClicks: number; errorClicks: number }[] }
-export interface HeatmapSnapshot { sessionId: string; seq: number; url: string; pageViewAt: string }
+/** Replay background of a heatmap: chunks 0..showSeq to load, paused at showAt; seq = chunk holding the FullSnapshot; href = recorded URL. */
+export interface HeatmapSnapshot { sessionId: string; seq: number; showSeq: number; showAt: string; url: string; href: string; pageViewAt: string }
 
 /** Global filters -> server FiltersDto. 1h is the only sub-day range, so it needs absolute bounds. */
 export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' | 'version'>, now = new Date()): QueryFilters {

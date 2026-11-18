@@ -2,6 +2,8 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRe
 import { Settings } from '../../core/settings';
 import { Blob } from './heatmaps.logic';
 
+const MAX_CANVAS_PX = 16384;
+
 /** Click-density overlay: soft single-hue blobs (accent colour, alpha = log density) drawn on a canvas over the page. */
 @Component({
   selector: 'st-heat-canvas',
@@ -29,7 +31,7 @@ export class HeatCanvas {
   private draw(): void {
     const c = this.cv().nativeElement, r = this.host.nativeElement.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    const dpr = devicePixelRatio || 1;
+    const dpr = Math.min(devicePixelRatio || 1, MAX_CANVAS_PX / r.height); // a long page must stay under the browser canvas size limit
     c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr);
     const g = c.getContext('2d')!;
     g.scale(dpr, dpr);

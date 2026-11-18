@@ -10,15 +10,17 @@ import { AnalysisState } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { HeatCanvas } from './heat-canvas';
 import { HeatSnapshot } from './heat-snapshot';
-import { blobs, reachedAt } from './heatmaps.logic';
+import { blobs, reachedAt, snapshotKey } from './heatmaps.logic';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
 import { everReceived } from '../observe/ever-received';
 
 /**
  * Heatmaps (FR-ADV): clicks on the page, scroll depth, rage / dead clicks.
- * Background choice: the DOM snapshot of a replay (rrweb FullSnapshot, shown by the sandboxed player paused on it) when the
- * server finds one; otherwise a blank page with the 500x500 density grid scaled to the stage (documented in the UI).
+ * Background choice: the DOM snapshot of a replay (rrweb FullSnapshot, shown by the sandboxed player in its 'page' view, paused on
+ * the rendered page) when the server finds one: the sheet then has the recorded document's proportions and scrolls, so a click at
+ * x / doc_w, y / doc_h lands on the same spot of the page. Otherwise a blank page with the 500x500 density grid scaled to the stage
+ * (documented in the UI).
  */
 @Component({
   selector: 'st-heatmaps-page',
@@ -55,12 +57,17 @@ import { everReceived } from '../observe/ever-received';
         @default {
           <st-analysis-state [loading]="clicks.loading()" [error]="clicks.error()" [hasData]="!!clicks.data() || !pattern().trim()" [empty]="!pattern().trim() || clicks.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="pattern().trim() ? t('heatmaps.emptyText') : t('heatmaps.pickText')" (retry)="clicks.reload()">
             <section class="card">
-              <p class="small muted">{{ t('heatmaps.totalClicks', { n: i18n.number(clicks.data()?.total ?? 0) }) }} · {{ snap.data() ? t('heatmaps.fromReplay') : t('heatmaps.blank') }}</p>
-              <div class="stage" [class.blank]="!showSnapshot()">
-                @if (showSnapshot() && snap.data(); as s) { <st-heat-snapshot [project]="project()!" [sessionId]="s.sessionId" [seq]="s.seq" [pageViewAt]="s.pageViewAt" /> }
-                <st-heat-canvas [blobs]="heatBlobs()" [label]="t('heatmaps.clicksLabel')" />
+              <p class="small muted">{{ t('heatmaps.totalClicks', { n: i18n.number(clicks.data()?.total ?? 0) }) }} · {{ snapshot() ? t('heatmaps.fromReplay') : t('heatmaps.blank') }}</p>
+              <!-- The sheet has the recorded page's proportions: the replay frame and the click overlay share it and scroll together. -->
+              <div class="stage" [class.blank]="!onPage()">
+                <div class="sheet" [class.page]="onPage() && !!page()" [style.aspect-ratio]="onPage() && page() ? page()!.width + ' / ' + page()!.height : null">
+                  @if (showSnapshot() && snapshot(); as s) {
+                    <st-heat-snapshot [project]="project()!" [sessionId]="s.sessionId" [showSeq]="s.showSeq" [showAt]="s.showAt" [href]="s.href" (pageSize)="pageSize.set($event)" (failed)="failedKey.set($event)" />
+                  }
+                  <st-heat-canvas [blobs]="heatBlobs()" [label]="t('heatmaps.clicksLabel')" />
+                </div>
               </div>
-              @if (snap.data()) { <label class="chk"><input type="checkbox" [checked]="showSnapshot()" (change)="showSnapshot.set($any($event.target).checked)" />{{ t('heatmaps.showPage') }}</label> }
+              @if (snapshot()) { <label class="chk"><input type="checkbox" [checked]="showSnapshot()" (change)="showSnapshot.set($any($event.target).checked)" />{{ t('heatmaps.showPage') }}</label> }
             </section>
           </st-analysis-state>
         }
@@ -76,10 +83,13 @@ import { everReceived } from '../observe/ever-received';
       </section>
     </div></st-project-gate>
   `,
-  styles: [`.editor { display: grid; gap: var(--sp-3); } .grow { flex: 1 1 260px; }
+  styles: [`.editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); } .grow { flex: 1 1 260px; }
+    .editor .field { min-width: 0; max-width: 100%; } .editor .f { width: 100%; } .editor st-segmented { max-width: 100%; overflow-x: auto; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--sp-4); } .stats > * { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); }
-    .stage { position: relative; width: 100%; height: min(70vh, 640px); margin-block: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); overflow: hidden; background: var(--surface); }
-    .stage.blank { background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px); background-size: 10% 10%; background-color: var(--surface-2); }
+    .stage { width: 100%; max-height: min(75vh, 900px); margin-block: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); overflow: hidden auto; overscroll-behavior: contain; background: var(--surface); }
+    .sheet { position: relative; width: 100%; height: min(70vh, 640px); }
+    .sheet.page { height: auto; }
+    .stage.blank .sheet { background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px); background-size: 10% 10%; background-color: var(--surface-2); }
    `],
 })
 export class HeatmapsPage {
@@ -92,6 +102,9 @@ export class HeatmapsPage {
   protected readonly pattern = persisted<string>('p', '');
   protected readonly tab = persisted<string>('tab', 'clicks');
   protected readonly showSnapshot = signal(true);
+  /** Recorded document size reported by the player ('page' view), for the snapshot `key`. */
+  protected readonly pageSize = signal<{ key: string; width: number; height: number } | null>(null);
+  protected readonly failedKey = signal('');
   protected readonly pctFmt = (v: number) => `${Math.round(v)}%`;
   protected readonly round = (n: number) => Math.round(n * 10) / 10;
   protected readonly tabs = computed(() => ['clicks', 'scroll', 'frustration'].map((v) => ({ value: v, label: this.t('heatmaps.tab.' + v) })));
@@ -108,6 +121,11 @@ export class HeatmapsPage {
   /** 404 = no replay holds a snapshot of this page: we fall back to the blank density grid. */
   protected readonly snap = analysis<{ p: string; u: string }, HeatmapSnapshot>(() => { const w = this.tab() === 'clicks' ? this.withPattern() : null; return w ? { p: w.p, u: w.u } : null; }, (q) => this.api.heatSnapshot(q.p, q.u));
 
+  /** Replay background in use: none when the server has no snapshot or the player could not load it. */
+  protected readonly snapshot = computed(() => { const s = this.snap.data(); return s && snapshotKey(s) !== this.failedKey() ? s : undefined; });
+  /** Size of the page shown; null until the player reports it for the current snapshot (the sheet keeps its default height). */
+  protected readonly page = computed(() => { const p = this.pageSize(), s = this.snapshot(); return p && s && p.key === snapshotKey(s) ? p : null; });
+  protected readonly onPage = computed(() => this.showSnapshot() && !!this.snapshot());
   protected readonly received = everReceived(() => this.pages.data()?.length === 0);
   protected readonly heatBlobs = computed(() => { const c = this.clicks.data(); return c ? blobs(c.points, c.grid) : []; });
   protected readonly depthLabels = computed(() => (this.scroll.data()?.depth ?? []).map((d) => `${d.pct}%`));
