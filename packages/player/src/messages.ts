@@ -13,6 +13,9 @@ export const LOG_LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const;
 export interface Marker { t: number; kind: MarkerKind; label?: string }
 export interface NetworkEntry { t: number; method: string; url: string; status: number; durationMs?: number }
 export interface ConsoleEntry { t: number; level: (typeof LOG_LEVELS)[number]; text: string }
+export const SEGMENT_TONES = ['good', 'bad', 'neutral'] as const;
+/** A phase of the session drawn under the track (AI summary): good = progressing, bad = stuck or failing. */
+export interface Segment { startMs: number; endMs: number; tone: (typeof SEGMENT_TONES)[number]; label?: string }
 
 export interface LoadMeta {
   totalChunks: number;
@@ -37,7 +40,9 @@ export type ParentMessage =
   | { type: 'reducedMotion'; value: boolean }
   | { type: 'markers'; items: Marker[] }
   | { type: 'network'; items: NetworkEntry[] }
-  | { type: 'console'; items: ConsoleEntry[] };
+  | { type: 'console'; items: ConsoleEntry[] }
+  /** Replaces the segments drawn on the track; an empty list clears them. */
+  | { type: 'segments'; items: Segment[] };
 
 export type PlayerMessage =
   | { type: 'ready'; version: 1 }
@@ -78,8 +83,14 @@ export function parseParentMessage(data: unknown): ParentMessage | null {
     case 'markers': return { type: 'markers', items: list(data.items, parseMarker) };
     case 'network': return { type: 'network', items: list(data.items, (n) => (num(n.t) ? { t: n.t, method: str(n.method, 16), url: str(n.url), status: num(n.status) ? n.status : 0, durationMs: num(n.durationMs) ? n.durationMs : undefined } : null)) };
     case 'console': return { type: 'console', items: list(data.items, (c) => (num(c.t) ? { t: c.t, level: (LOG_LEVELS as readonly unknown[]).includes(c.level) ? (c.level as ConsoleEntry['level']) : 'log', text: str(c.text, 5000) } : null)) };
+    case 'segments': return { type: 'segments', items: list(data.items, parseSegment).slice(0, 50) };
     default: return null;
   }
+}
+
+export function parseSegment(s: Record<string, unknown>): Segment | null {
+  if (!num(s.startMs) || !num(s.endMs) || s.endMs <= s.startMs || s.startMs < 0 || !(SEGMENT_TONES as readonly unknown[]).includes(s.tone)) return null;
+  return { startMs: s.startMs, endMs: s.endMs, tone: s.tone as Segment['tone'], label: s.label === undefined ? undefined : str(s.label, 120) };
 }
 
 export function parseMarker(m: Record<string, unknown>): Marker | null {

@@ -3,6 +3,7 @@ import './player.css';
 import type { Engine } from './engine.js';
 import { DomEngine } from './dom-engine.js';
 import { FramesEngine } from './frames-engine.js';
+import { drawSegments } from './segments.js';
 import { parseParentMessage, SPEEDS, type ConsoleEntry, type LoadMeta, type Marker, type NetworkEntry, type PlayerMessage, type PlayerMode } from './messages.js';
 
 const fr = navigator.language.startsWith('fr');
@@ -224,6 +225,7 @@ window.addEventListener('message', (e) => {
     case 'markers': addMarkers(m.items); break;
     case 'network': rows('list-net', m.items.map(netRow)); addMarkers(m.items.filter((n) => n.status >= 400 || n.status === 0).map((n) => ({ t: n.t, kind: 'network' as const, label: `${n.method} ${n.url}` }))); break;
     case 'console': rows('list-con', m.items.map(conRow)); break;
+    case 'segments': drawSegments(track, m.items, total()); break;
   }
   if (m.type === 'load' || m.type === 'chunk') placeMarkers();
 });
