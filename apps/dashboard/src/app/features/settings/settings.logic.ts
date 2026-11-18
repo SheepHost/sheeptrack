@@ -9,6 +9,17 @@ export function parseOrigins(text: string): { origins: string[]; invalid: string
   return { origins: items.filter((o) => ORIGIN.test(o)), invalid: items.filter((o) => !ORIGIN.test(o)) };
 }
 
+/** Iframe parent origins (whitespace or comma separated): full http(s) URLs reduced to their origin, the rest reported as invalid. */
+export function parseParentOrigins(text: string): { origins: string[]; invalid: string[] } {
+  const origins: string[] = [], invalid: string[] = [];
+  for (const item of new Set(text.split(/[\s,]+/).filter(Boolean))) {
+    let o: string | null = null;
+    try { const u = new URL(item); if (u.protocol === 'https:' || u.protocol === 'http:') o = u.origin; } catch { /* reported below */ }
+    if (o) { if (!origins.includes(o)) origins.push(o); } else invalid.push(item);
+  }
+  return { origins, invalid };
+}
+
 /**
  * What people type as "my site" -> the origin the server checks. Accepts a bare domain (https assumed), a full URL with
  * path/query, or a local dev address. Null when it cannot be a web origin.

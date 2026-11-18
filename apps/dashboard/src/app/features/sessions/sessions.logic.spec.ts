@@ -33,6 +33,7 @@ describe('session filters in the URL', () => {
     expect(f).toMatchObject({ frustrated: 'true', viewed: 'false', sort: 'frustrationScore', playlist: '0b0e5f0a-1c2d-4e5f-8a9b-0c1d2e3f4a5b' });
     expect(toSessionQuery(f, { env: null, version: null }, b)).toMatchObject({ frustrated: 'true', viewed: 'false', sort: 'frustrationScore', playlist: f.playlist });
     expect(parseSessionFilters({ playlist: 'not-a-uuid' }).playlist).toBeNull();
+    expect(parseSessionFilters({ playlist: '0b0e5f0a-1c2d-4e5f-0a9b-0c1d2e3f4a5b' }).playlist).toBeNull(); // invalid variant: the API refuses it
     expect(activeCount(f)).toBe(2);
   });
 });

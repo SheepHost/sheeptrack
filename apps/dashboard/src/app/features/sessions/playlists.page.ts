@@ -38,8 +38,8 @@ import { SessionsTabs } from './sessions-tabs';
               @case ('kind') { <st-badge [tone]="row.kind === 'collection' ? 'primary' : 'info'">{{ t('playlists.kind.' + row.kind) }}</st-badge> }
               @case ('actions') {
                 <span class="row nw">
-                  <button st-button size="sm" variant="ghost" type="button" (click)="$event.stopPropagation(); startRename(row)" (keydown)="$event.stopPropagation()">{{ t('playlists.rename') }}</button>
-                  <button st-button size="sm" variant="ghost" type="button" (click)="$event.stopPropagation(); toDelete.set(row)" (keydown)="$event.stopPropagation()">{{ t('playlists.delete') }}</button>
+                  <button st-button size="sm" variant="ghost" type="button" [disabled]="busy()" (click)="$event.stopPropagation(); startRename(row)" (keydown)="$event.stopPropagation()">{{ t('playlists.rename') }}</button>
+                  <button st-button size="sm" variant="ghost" type="button" [disabled]="busy()" (click)="$event.stopPropagation(); toDelete.set(row)" (keydown)="$event.stopPropagation()">{{ t('playlists.delete') }}</button>
                 </span>
               }
               @default { {{ row[col.key] }} }
@@ -52,17 +52,17 @@ import { SessionsTabs } from './sessions-tabs';
     <st-sheet [(open)]="createOpen" [title]="t('playlists.newCollection')">
       <form class="stack" (submit)="create($event)">
         <p class="small muted">{{ t('playlists.collectionHint') }}</p>
-        <st-input [label]="t('playlists.name')" [(value)]="name" [required]="true" />
+        <st-input [label]="t('playlists.name')" [(value)]="newName" [required]="true" />
       </form>
       <ng-container sheet-actions>
-        <button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!name().trim()" (click)="create()">{{ t('playlists.create') }}</button>
+        <button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!newName().trim()" (click)="create()">{{ t('playlists.create') }}</button>
       </ng-container>
     </st-sheet>
 
     <st-sheet [open]="!!renaming()" (openChange)="!$event && renaming.set(null)" [title]="t('playlists.rename')">
-      <form class="stack" (submit)="rename($event)"><st-input [label]="t('playlists.name')" [(value)]="name" [required]="true" /></form>
+      <form class="stack" (submit)="rename($event)"><st-input [label]="t('playlists.name')" [(value)]="renameName" [required]="true" /></form>
       <ng-container sheet-actions>
-        <button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!name().trim()" (click)="rename()">{{ t('playlists.save') }}</button>
+        <button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!renameName().trim()" (click)="rename()">{{ t('playlists.save') }}</button>
       </ng-container>
     </st-sheet>
 
@@ -94,7 +94,10 @@ export class PlaylistsPage {
   })));
 
   protected readonly createOpen = signal(false);
-  protected readonly name = signal('');
+  /** Separate drafts: a cancelled rename must not name the next new collection. */
+  protected readonly newName = signal('');
+  protected readonly renameName = signal('');
+  /** One playlist mutation at a time (create, rename, delete): the busy state then always matches the pending request. */
   protected readonly busy = signal(false);
   protected readonly renaming = signal<Playlist | null>(null);
   protected readonly toDelete = signal<Playlist | null>(null);
@@ -106,27 +109,27 @@ export class PlaylistsPage {
 
   protected async create(e?: Event): Promise<void> {
     e?.preventDefault();
-    const p = this.global.value().project, name = this.name().trim();
+    const p = this.global.value().project, name = this.newName().trim();
     if (!p || !name || this.busy()) return;
     await this.run(async () => {
       // Saved filters are created from the session list ("Save filters"); here only collections, filled from the player.
       await this.api.createPlaylist(p, { name, kind: 'collection' });
-      this.createOpen.set(false); this.name.set('');
+      this.createOpen.set(false); this.newName.set('');
     });
   }
 
-  protected startRename(p: Playlist): void { this.name.set(p.name); this.renaming.set(p); }
+  protected startRename(p: Playlist): void { this.renameName.set(p.name); this.renaming.set(p); }
 
   protected async rename(e?: Event): Promise<void> {
     e?.preventDefault();
-    const p = this.global.value().project, r = this.renaming(), name = this.name().trim();
+    const p = this.global.value().project, r = this.renaming(), name = this.renameName().trim();
     if (!p || !r || !name || this.busy()) return;
-    await this.run(async () => { await this.api.renamePlaylist(p, r.id, name); this.renaming.set(null); this.name.set(''); });
+    await this.run(async () => { await this.api.renamePlaylist(p, r.id, name); this.renaming.set(null); this.renameName.set(''); });
   }
 
   protected async remove(): Promise<void> {
     const p = this.global.value().project, d = this.toDelete();
-    if (!p || !d) return;
+    if (!p || !d || this.busy()) return;
     await this.run(async () => { await this.api.deletePlaylist(p, d.id); this.toDelete.set(null); });
   }
 

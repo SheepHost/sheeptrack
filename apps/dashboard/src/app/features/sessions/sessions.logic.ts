@@ -15,7 +15,8 @@ export type TriKey = (typeof TRI_KEYS)[number];
 export type SessionFilters = Record<TextKey, string | null> & Record<TriKey, 'true' | 'false' | null>
   & { sort: (typeof SORTS)[number]; order: 'asc' | 'desc'; playlist: string | null };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Same rule as the API's @IsUUID() (validator.js 'all'): versions 1 to 8 with the RFC variant, or the nil / max UUID. */
+const UUID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i;
 
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 const secs = (v: unknown) => (typeof v === 'string' && /^\d{1,7}$/.test(v) ? v : null);

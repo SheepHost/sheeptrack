@@ -64,6 +64,8 @@ export class SessionComments {
   readonly add = output<{ offsetMs: number; text: string }>();
   readonly remove = output<SessionComment>();
   protected readonly draft = signal('');
+  /** Last draft sent: its raw text and the comments listed at that time, to recognise its saved comment. */
+  private submitted: { raw: string; text: string; known: Set<string> } | null = null;
 
   protected canDelete(c: SessionComment): boolean { return this.isAdmin() || (this.canWrite() && !!c.author && c.author.id === this.userId()); }
   protected clock(ms: number): string { return fmtDuration(ms); }
@@ -72,11 +74,21 @@ export class SessionComments {
     e.preventDefault();
     const text = this.draft().trim();
     if (!text || this.busy()) return;
+    this.submitted = { raw: this.draft(), text, known: new Set(this.comments().map((c) => c.id)) };
     this.add.emit({ offsetMs: this.time(), text });
   }
 
   constructor() {
-    // The draft is kept until the new comment shows up in the list (a failed save keeps the text).
-    effect(() => { this.comments(); untracked(() => this.draft.set('')); });
+    // The draft is cleared once its own comment shows up in the list, and only if it was not edited since: a failed save,
+    // a deletion or another list change keeps the text.
+    effect(() => {
+      const list = this.comments();
+      untracked(() => {
+        const s = this.submitted;
+        if (!s || !list.some((c) => !s.known.has(c.id) && c.text === s.text)) return;
+        this.submitted = null;
+        if (this.draft() === s.raw) this.draft.set('');
+      });
+    });
   }
 }
