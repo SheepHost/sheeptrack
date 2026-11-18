@@ -44,6 +44,18 @@ export function cleanSrcset(v: string, drop: string[]): string {
   }
   return out.join(', ');
 }
+/**
+ * Top window: merge the iframes that send their events. Framed page: rrweb would post every event to window.parent
+ * with targetOrigin '*', so only do it when the parent's origin is explicitly allowed; otherwise record on its own.
+ */
+export function crossOriginIframes(cfg: ReplayCtx['cfg'], w: Window = window): boolean {
+  if (cfg.cross_origin_iframes !== true) return false;
+  if (w.parent === w) return true;
+  const anc = w.location.ancestorOrigins; // authoritative where supported (Chrome, Safari)
+  let parent = anc?.length ? anc[0] : '';
+  if (!parent) try { parent = new URL(w.document.referrer).origin; } catch { return false; }
+  return (cfg.iframe_parent_origins ?? []).includes(parent);
+}
 function scrubEvent(e: any, drop: string[]) {
   const d = e.data;
   if (e.type === 4 && typeof d?.href === 'string') d.href = clean(d.href, drop);
@@ -109,8 +121,8 @@ export function start(ctx: ReplayCtx): ReplayHandle {
       recordCanvas: canvas,
       sampling: { mousemove: 50, scroll: 150, ...(canvas && { canvas: CANVAS_FPS }) },
       dataURLOptions: canvas ? { type: 'image/webp', quality: CANVAS_QUALITY } : {},
-      // The SDK must run in the child too; it then posts its events to this frame instead of uploading them.
-      recordCrossOriginIframes: cfg.cross_origin_iframes === true,
+      // The SDK must run in the child too; it then posts its events to the parent instead of uploading them.
+      recordCrossOriginIframes: crossOriginIframes(cfg),
       slimDOMOptions: 'all',
       inlineStylesheet: true,
     });

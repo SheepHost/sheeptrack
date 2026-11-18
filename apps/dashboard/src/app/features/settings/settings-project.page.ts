@@ -55,6 +55,11 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
                 <label class="row"><st-toggle [label]="t('settings.maskInputs')" [(checked)]="maskInputs" /> {{ t('settings.maskInputs') }}</label>
                 <st-input [label]="t('settings.blockSelector')" [(value)]="blockSelector" />
                 <p class="muted small">{{ t('settings.maskHint') }}</p>
+                <label class="row"><st-toggle [label]="t('settings.replayCanvas')" [(checked)]="replayCanvas" /> {{ t('settings.replayCanvas') }}</label>
+                <p class="muted small">{{ t('settings.replayCanvasHint') }}</p>
+                <label class="row"><st-toggle [label]="t('settings.replayIframes')" [(checked)]="replayIframes" /> {{ t('settings.replayIframes') }}</label>
+                <p class="muted small">{{ t('settings.replayIframesHint') }}</p>
+                @if (replayIframes()) { <st-input [label]="t('settings.iframeParents')" placeholder="https://www.example.com" [(value)]="iframeParents" /> }
               </div>
             </section>
 
@@ -112,6 +117,9 @@ export class SettingsProjectPage {
   protected readonly replayRate = signal('100');
   protected readonly maskInputs = signal(true);
   protected readonly blockSelector = signal('');
+  protected readonly replayCanvas = signal(false);
+  protected readonly replayIframes = signal(false);
+  protected readonly iframeParents = signal('');
   protected readonly busy = signal(false);
   protected readonly deleting = signal(false);
 
@@ -128,7 +136,7 @@ export class SettingsProjectPage {
     if (!p || this.nameError() || this.originsError()) return null;
     const rates = [fromPercent(this.eventRate()), fromPercent(this.sessionRate()), fromPercent(this.replayRate())];
     if (rates.some((r) => r === null)) return null;
-    const replay = { ...p.settings.replay, enabled: this.replayOn(), mask: { ...p.settings.replay?.mask, all_inputs: this.maskInputs(), block_selector: this.blockSelector().trim() || undefined } };
+    const replay = { ...p.settings.replay, enabled: this.replayOn(), canvas: this.replayCanvas(), cross_origin_iframes: this.replayIframes(), iframe_parent_origins: this.iframeParents().split(/[\s,]+/).map((o) => { try { return new URL(o).origin; } catch { return ''; } }).filter((o) => o && o !== 'null'), mask: { ...p.settings.replay?.mask, all_inputs: this.maskInputs(), block_selector: this.blockSelector().trim() || undefined } };
     return {
       name: this.name().trim(), allowedOrigins: parseOrigins(this.origins()).origins, allowedAppIds: parseLines(this.appIds()), timezone: this.timezone(),
       environmentDefault: this.env() as 'prod' | 'dev', eventSampleRate: rates[0]!, sessionSampleRate: rates[1]!, replaySampleRate: rates[2]!,
@@ -150,6 +158,8 @@ export class SettingsProjectPage {
     this.eventRate.set(toPercent(p.eventSampleRate)); this.sessionRate.set(toPercent(p.sessionSampleRate)); this.replayRate.set(toPercent(p.replaySampleRate));
     this.replayOn.set(p.settings.replay?.enabled !== false); this.maskInputs.set(p.settings.replay?.mask?.all_inputs !== false);
     this.blockSelector.set(p.settings.replay?.mask?.block_selector ?? '');
+    this.replayCanvas.set(p.settings.replay?.canvas === true); this.replayIframes.set(p.settings.replay?.cross_origin_iframes === true);
+    this.iframeParents.set((p.settings.replay?.iframe_parent_origins ?? []).join(', '));
   }
 
   protected reset(): void { const p = this.project(); if (p) this.load(p); }

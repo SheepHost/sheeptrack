@@ -439,6 +439,7 @@ export class IngestService {
         wifi_only: replay.wifi_only,
         canvas: replay.canvas === true,
         cross_origin_iframes: replay.cross_origin_iframes === true,
+        iframe_parent_origins: Array.isArray(replay.iframe_parent_origins) ? replay.iframe_parent_origins.filter((o): o is string => typeof o === 'string') : [],
       },
       consent: cfg && {
         enabled: true,

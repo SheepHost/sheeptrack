@@ -84,7 +84,7 @@ When on, `record()` gets `recordCanvas: true`, `sampling.canvas = 2` (fps) and
 canvases (rrweb applies `blockSelector` to the canvas observer).
 
 Throughput: a full-screen animated canvas at 2 fps and WebP q=0.4 is roughly 20-60 KB per frame, i.e. 40-120 KB/s
-of raw JSON (base64). Static canvases cost nothing after the first frame (deduplicated in the worker). The existing
+of raw JSON (base64). Measured bundle impact: `replay.js` +0.2 KB gzip (the worker was already bundled), core unchanged. Static canvases cost nothing after the first frame (deduplicated in the worker). The existing
 1 MB raw chunk cap applies, so a busy canvas produces more, smaller chunks; replay quota is unchanged. This is why the
 option stays off by default and should only be enabled on projects whose canvases matter (charts, maps, editors).
 
@@ -93,11 +93,14 @@ option stays off by default and should only be enabled on projects whose canvase
 - **Same-origin iframes** are already recorded by rrweb (no option) and replayed as nested iframes inside the inner
   replay iframe. Sandbox flags are inherited by nested browsing contexts, so they are scriptless too.
   `sanitizeEvents` strips `srcdoc`, `on*` and `javascript:` URLs from them like from any node.
-- **Cross-origin iframes**: project setting `replay.cross_origin_iframes = true` sets `recordCrossOriginIframes: true`.
+- **Cross-origin iframes**: project settings `replay.cross_origin_iframes = true` and `replay.iframe_parent_origins`
+  set `recordCrossOriginIframes: true`.
   The SDK **must also be loaded in the child page** (same project key, replay enabled and consented there): rrweb in
   the child then sends its events to `window.parent` and the parent's recorder merges them. In the player they are
   ordinary mutations under the iframe node: no change, no extra sandbox flag.
-  - Caveat: rrweb posts the child's events to the parent with `targetOrigin '*'`. Any page framing the child receives
-  its (masked) replay events. Enable it only for children framed by your own sites.
+  - rrweb posts the child's events to the parent with `targetOrigin '*'`: any page framing the child would receive its
+  (masked) replay events. The SDK therefore only hands events to the parent when the parent's origin
+  (`location.ancestorOrigins[0]`, else the `document.referrer` origin) is listed in `replay.iframe_parent_origins`;
+  otherwise the framed page records its own session. The child page should also send a restrictive `frame-ancestors`.
   - The parent only accepts rrweb messages coming from an iframe element it has registered, whose origin matches the
   claimed origin (rrweb's `handleMessage`).

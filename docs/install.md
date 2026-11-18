@@ -60,6 +60,14 @@ Le player rejoue le DOM enregistré dans une iframe interne ; Chrome n'y donne a
 
 Sans `PLAYER_ORIGIN` : iframe `sandbox="allow-scripts"` seule, sûre mais replay vide. En dev, utiliser `http://127.0.0.1:3000` quand le dashboard est ouvert sur `http://localhost:3000` (cookies distincts).
 
+### Replay : canvas et iframes (réglages du projet, désactivés par défaut)
+
+Ces options n'élargissent aucun sandbox : l'iframe interne du player reste `allow-same-origin` sans `allow-scripts` (détails et analyse dans [replay-canvas.md](replay-canvas.md)).
+
+- **Enregistrer les canvas** (`settings.replay.canvas`) : images WebP, 2 par seconde, qualité 0,4. Compter 40 à 120 Ko/s pour un canvas animé plein écran. Le player n'accepte que des images WebP/PNG/JPEG validées (pas de SVG). rrweb crée un worker depuis une URL `blob:` : si la CSP du site l'interdit (`worker-src`), le replay continue sans canvas.
+- **Enregistrer les iframes d'autres domaines** (`settings.replay.cross_origin_iframes` + `iframe_parent_origins`) : le SDK doit aussi être chargé dans la page de l'iframe, avec la même clé. rrweb y envoie les événements à la page parente avec `postMessage(…, '*')` ; le SDK de l'iframe ne le fait que si l'origine du parent (`location.ancestorOrigins`, sinon `document.referrer`) figure dans `iframe_parent_origins`. Sinon l'iframe enregistre sa propre session. Ajouter aussi un `frame-ancestors` restrictif sur la page de l'iframe.
+- Les iframes du même domaine sont toujours enregistrées, sans option.
+
 ## 4. Premier démarrage
 
 1. Déployer. Le conteneur `app` lance les migrations (verrou PostgreSQL) puis le serveur.

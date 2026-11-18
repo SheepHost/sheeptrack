@@ -90,6 +90,8 @@ export interface RemoteConfig {
     canvas?: boolean;
     /** Merge cross-origin iframes that also load the SDK (rrweb recordCrossOriginIframes). */
     cross_origin_iframes?: boolean;
+    /** Origins allowed to receive a framed child's events (rrweb posts them with targetOrigin '*'). Empty: a framed page records itself. */
+    iframe_parent_origins?: string[];
   };
   consent: {
     enabled: boolean;

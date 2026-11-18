@@ -38,3 +38,17 @@ it('replay.cross_origin_iframes enables rrweb recordCrossOriginIframes', () => {
   start(ctx({ cross_origin_iframes: true }));
   expect(opts().recordCrossOriginIframes).toBe(true);
 });
+
+it('a framed page only hands its events to an allowed parent origin (rrweb posts them with targetOrigin "*")', async () => {
+  const { crossOriginIframes } = await import('../src/replay.js');
+  const cfg = (o: Record<string, unknown>) => ({ ...baseCfg().replay, cross_origin_iframes: true, ...o });
+  const framed = (ancestor: string | null, referrer = '') => ({ parent: {}, location: { ancestorOrigins: ancestor === null ? undefined : Object.assign([ancestor].filter(Boolean), {}) }, document: { referrer } }) as unknown as Window;
+  const top = { location: {}, document: {} } as { parent?: unknown }; top.parent = top;
+  expect(crossOriginIframes(cfg({}), top as unknown as Window)).toBe(true);
+  expect(crossOriginIframes(cfg({ cross_origin_iframes: false }), top as unknown as Window)).toBe(false);
+  expect(crossOriginIframes(cfg({}), framed('https://shop.example'))).toBe(false); // no allow-list: records itself
+  expect(crossOriginIframes(cfg({ iframe_parent_origins: ['https://shop.example'] }), framed('https://shop.example'))).toBe(true);
+  expect(crossOriginIframes(cfg({ iframe_parent_origins: ['https://shop.example'] }), framed('https://evil.example', 'https://shop.example/'))).toBe(false);
+  expect(crossOriginIframes(cfg({ iframe_parent_origins: ['https://shop.example'] }), framed(null, 'https://shop.example/cart'))).toBe(true); // Firefox: referrer
+  expect(crossOriginIframes(cfg({ iframe_parent_origins: ['https://shop.example'] }), framed(null, ''))).toBe(false); // no-referrer
+});
