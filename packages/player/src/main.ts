@@ -107,7 +107,8 @@ function seek(ms: number) {
   if (from !== null) {
     // Far seek: replay from the nearest checkpoint instead of every chunk since the start.
     // Stay paused until the target is applied: the new engine would otherwise play from the checkpoint start.
-    resumeAfterSeek = engine.playing() || resumeAfterSeek;
+    // The viewer's intent, not engine.playing(): an engine waiting for chunks reports false while Pause still shows. A drag resumes on release.
+    resumeAfterSeek = (wantPlay && !dragging) || engine.playing() || resumeAfterSeek;
     startEngine(from);
     pendingSeek = to;
     deliver();

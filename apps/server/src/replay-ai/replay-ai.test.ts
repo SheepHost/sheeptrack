@@ -29,37 +29,45 @@ test('scrub: e-mails, ids, tokens, numbers and IPs never leave', () => {
   assert.match(s, /\[email\]/);
 });
 
-test('cleanUrl: route template only, no query string, fragment, credentials or visitor segment', () => {
+test('cleanUrl: route template only, every unknown segment a parameter, http(s) and relative URLs only', () => {
   assert.equal(cleanUrl('https://user:pw@shop.test/orders/12345/items?email=a@b.c#x'), 'shop.test/orders/:param/items');
-  assert.equal(cleanUrl('/u/jane@example.com/settings'), '/u/:param/settings');
-  assert.equal(cleanUrl('/p/3f2b8c1e-1d2a-4c3b-9a8b-0123456789ab'), '/p/:param');
-  assert.equal(cleanUrl('/patients/alice'), '/patients/:param', 'a short name with no digit is still a parameter');
-  assert.equal(cleanUrl('/patients/alice/edit/'), '/patients/:param/edit/');
-  assert.equal(cleanUrl('/Alice/settings'), '/:param/settings', 'first segment kept only when it reads as a lowercase word');
+  assert.equal(cleanUrl('/u/jane@example.com/settings'), '/:param/:param/settings');
+  assert.equal(cleanUrl('/p/3f2b8c1e-1d2a-4c3b-9a8b-0123456789ab'), '/:param/:param');
+  assert.equal(cleanUrl('/patients/alice'), '/:param/:param', 'a short name with no digit is still a parameter');
+  assert.equal(cleanUrl('/alice/settings'), '/:param/settings', 'the first segment too: a lowercase name is not a route');
+  assert.equal(cleanUrl('/orders/alice/edit/'), '/orders/:param/edit/');
+  assert.equal(cleanUrl('/checkout'), '/checkout');
   assert.equal(cleanUrl('/42'), '/:param');
   assert.equal(cleanUrl('https://shop.test/'), 'shop.test/');
   assert.equal(cleanUrl('/api/v2/orders'), '/api/v2/orders');
+  assert.equal(cleanUrl('mailto:alice@example.test'), '(url)', 'opaque URLs are never sent');
+  assert.equal(cleanUrl('tel:+33600000000'), '(url)');
+  assert.equal(cleanUrl('data:text/plain,alice'), '(url)');
 });
 
-test('cleanSelector: tags and semantic attributes only, never ids, classes or other attributes', () => {
+test('cleanSelector: tags and semantic attributes only, values only when they are known', () => {
   assert.equal(cleanSelector('div#user-12345 > input[name="email"]'), 'div > input');
   assert.equal(cleanSelector('button#alice'), 'button');
   assert.equal(cleanSelector('li.jane-doe > a.profile-link'), 'li > a');
-  assert.equal(cleanSelector('div[role=dialog] button[type="submit"][data-pt-event="pay"]'), 'div[role=dialog] button[type=submit][data-pt-event=pay]');
-  assert.equal(cleanSelector('a[data-pt-event="Jane Doe"][title="alice"]'), 'a[data-pt-event]', 'a value that is not a plain word is dropped');
+  assert.equal(cleanSelector('div[role=dialog] button[type="submit"][data-pt-event="pay"]'), 'div[role=dialog] button[type=submit][data-pt-event]');
+  assert.equal(cleanSelector('button[data-pt-member="alice"]'), 'button[data-pt-member]', 'data-pt-* values are project-defined: never sent');
+  assert.equal(cleanSelector('input[type="alice"][role=bob]'), 'input[type][role]', 'unknown type or role values are dropped');
+  assert.equal(cleanSelector('a[data-pt-event="Jane Doe"][title="alice"]'), 'a[data-pt-event]');
   assert.equal(cleanSelector('.alice'), '*');
 });
 
-test('errorType and messageGist: error type and first plain words, nothing the visitor typed', () => {
+test('errorType and messageGist: error type and a fixed category, never the words of the message', () => {
   assert.equal(errorType('TypeError'), 'TypeError');
   assert.equal(errorType('alice'), 'Error');
   assert.equal(errorType(undefined), 'Error');
-  assert.equal(messageGist("Cannot read properties of undefined (reading 'alice')"), 'Cannot read properties of undefined');
-  assert.equal(messageGist('Welcome back Alice Martin'), 'Welcome back');
-  assert.equal(messageGist('User "bob" not found'), 'User not found');
-  assert.equal(messageGist('Invalid token: abc'), 'Invalid token');
+  assert.equal(messageGist("Cannot read properties of undefined (reading 'alice')"), 'property of undefined or null');
+  assert.equal(messageGist('alice.save is not a function'), 'not a function');
+  assert.equal(messageGist('Failed to fetch'), 'network failure');
+  assert.equal(messageGist('Unknown user alice'), '', 'unknown shape: nothing goes out');
+  assert.equal(messageGist('welcome back alice'), '');
+  assert.equal(messageGist('Alice logged in'), '');
   assert.equal(messageGist('jane@example.com failed'), '');
-  assert.equal(messageGist('a b c d e f g h'), 'a b c d e f');
+  assert.equal(messageGist(42), '');
 });
 
 test('timeline: compact lines, masked fields, failures only, idle gaps, no distinct id or typed value', () => {
@@ -87,13 +95,13 @@ test('timeline: compact lines, masked fields, failures only, idle gaps, no disti
   assert.match(tl.text, /00:02\.0 input field input \(value masked\)/);
   assert.match(tl.text, /00:05\.0 click button \(x2\)/);
   assert.match(tl.text, /00:06\.0 REQUEST FAILED POST shop\.test\/api\/pay -> 500/);
-  assert.match(tl.text, /ERROR TypeError: Cannot read card of user\n/);
+  assert.match(tl.text, /ERROR TypeError\n/, 'no category matches: the error type only');
   assert.match(tl.text, /RAGE CLICK button x4/);
   assert.match(tl.text, /idle 53s/);
   assert.match(tl.text, /event "purchase_attempt"/);
   assert.match(tl.text, /idle 60s until the end/);
-  assert.match(tl.text, /console\.warn Hello\n/);
-  assert.match(tl.text, /page shop\.test\/patients\/:param/);
+  assert.match(tl.text, /console\.warn\n/, 'no message text');
+  assert.match(tl.text, /page shop\.test\/:param\/:param/);
   for (const leak of ['jane', 'SECRET', 'coupon', 'user=42', 'debug noise', '/api/cart', '99', 'alice', 'Alice', 'pay']) {
     assert.ok(!tl.text.replace('/api/pay', '').includes(leak), `${leak} leaked`);
   }
@@ -122,9 +130,10 @@ test('normalize: segments clamped to the session, ordered, without overlap; text
 
 test('normalize: identifier shapes written back by the model are redacted before storage', () => {
   const n = normalize({ ...OUT, summary: 'jane.doe@example.com paid with 4111 1111 1111 1111', reproSteps: ['Open /u/3f2b8c1e-1d2a-4c3b-9a8b-0123456789ab'],
-    frictions: [{ t: 1, text: 'from 10.0.0.12' }], segments: [{ startMs: 0, endMs: 10, tone: 'good', label: 'jane@example.com' }] }, 1000);
+    frictions: [{ t: 1, text: 'from 10.0.0.12' }, { t: 2, text: 'then 2001:db8::abcd and fe80::1%eth0, at 12:30' }], segments: [{ startMs: 0, endMs: 10, tone: 'good', label: 'jane@example.com' }] }, 1000);
   const all = JSON.stringify(n);
-  for (const leak of ['jane', '4111', '3f2b8c1e', '10.0.0.12']) assert.ok(!all.includes(leak), `${leak} leaked: ${all}`);
+  for (const leak of ['jane', '4111', '3f2b8c1e', '10.0.0.12', '2001:db8', 'fe80']) assert.ok(!all.includes(leak), `${leak} leaked: ${all}`);
+  assert.ok(all.includes('12:30'), 'a clock time is not an IPv6 address');
 });
 
 test('the JSON schema handed to the SDK is draft-07 with every field required', () => {

@@ -30,9 +30,11 @@ utilisateurs sont le titulaire de l'abonnement, les conditions d'Anthropic inter
 - **Ce qui part vers le modèle** : une chronologie texte de quelques ko construite à partir des événements de la session (pages, clics avec
   sélecteur, champs touchés sans leur valeur, erreurs, requêtes en échec, clics de rage/morts/en erreur, `console.warn`/`error`, inactivités).
   Jamais la vidéo, ni `distinct_id`, ni e-mail, ni valeur saisie, ni paramètre d'URL, ni propriété d'événement personnalisé
-  (`apps/server/src/replay-ai/timeline.ts`). Les chemins sont réduits à un gabarit (premier segment s'il s'agit d'un mot simple, puis seuls
-  les mots de route courants ; tout le reste devient `:param`), les sélecteurs à leurs balises et attributs sémantiques (`role`, `type`,
-  `data-pt-*`), les messages d'erreur et de console au type d'erreur et à leurs premiers mots simples. Le texte rendu par le modèle repasse
+  (`apps/server/src/replay-ai/timeline.ts`). Tout passe par des listes blanches : un segment de chemin n'est gardé que s'il
+  figure dans une liste de mots de route courants (`/alice/settings` devient `/:param/settings`), et seules les URL http(s) ou relatives
+  passent (`mailto:`, `tel:`, `data:` deviennent `(url)`) ; un sélecteur est réduit à ses balises et aux attributs `role`, `type` et
+  `data-pt-*`, avec une valeur seulement pour les `type`/`role` connus ; une erreur ou un message de console ne transmet que son type
+  (`TypeError`), son niveau et une catégorie fixe (« network failure », « not a function »…), jamais ses mots. Le texte rendu par le modèle repasse
   par le même filtre de formes identifiantes (e-mails, identifiants, jetons, IP, longs nombres) avant d'être stocké et renvoyé par MCP. C'est ce qui rend un résumé bon marché (environ 1 à 3 k jetons en entrée).
 - **Exécution** : le serveur lance Claude Code via l'Agent SDK (binaire natif embarqué dans l'image, paquet `…-linux-x64-musl` ou
   `…-linux-arm64-musl`, bibliothèques `libgcc`/`libstdc++`). Aucun outil (`tools: []`, `allowedTools: []`, demandes d'outil refusées), un tour,
@@ -129,27 +131,30 @@ modifier les réglages de serveur). Avec 2 à 4 cœurs, garder `max_parallel_wor
   `CREATE INDEX CONCURRENTLY events_202610_cover ON events_202610 (project_id, name, ts) INCLUDE (organization_id, distinct_id, session_id, environment);`
   puis `CREATE INDEX ... ON ONLY events (...)` et `ALTER INDEX ... ATTACH PARTITION` ; la migration retrouve alors des index équivalents. La migration remplit aussi
   `pageview_facts` depuis les événements existants (une passe, verrou d'écriture sur `events` pendant la transaction).
-- **Migration `20261118200000_replay_workflow` (score de frustration)** : `prisma migrate deploy` exécute le fichier en une seule transaction ;
-  l'`ALTER TABLE sessions` y garde son verrou exclusif jusqu'à la fin du remplissage des compteurs et de la création de l'index, ce qui bloque
-  lectures et écritures sur `sessions` (ingestion des replays comprise). `CREATE INDEX CONCURRENTLY` est refusé dans une transaction, la migration
-  ne l'utilise donc pas. Sur une base volumineuse, préparer colonnes et index avant de déployer, sans verrou long (la migration les retrouve grâce
-  à `IF NOT EXISTS` et ne fait plus que le remplissage) :
+- **Migration `20261118200000_replay_workflow` (score de frustration)** : `prisma migrate deploy` exécute le fichier en une seule transaction.
+  Son `ALTER TABLE sessions` prend un verrou exclusif (même quand `IF NOT EXISTS` saute les colonnes) et le garde jusqu'à la fin du
+  remplissage des compteurs : lectures et écritures sur `sessions` (ingestion des replays comprise) attendent pendant ce temps. Sur une
+  petite base, c'est l'affaire de secondes. Sur une base volumineuse, préparer l'index à l'avance pour sortir sa construction de la
+  transaction, puis déployer dans une fenêtre de maintenance, ingestion arrêtée, car le remplissage reste sous le verrou :
   ```sql
   ALTER TABLE sessions ADD COLUMN IF NOT EXISTS rage_clicks integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS dead_clicks integer NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS error_clicks integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS frustration_score integer NOT NULL DEFAULT 0;
   CREATE INDEX CONCURRENTLY IF NOT EXISTS sessions_project_id_frustration_score_id_idx ON sessions (project_id, frustration_score DESC, id DESC);
   ```
-  Une instance de l'ancienne version qui ingère encore pendant le déploiement peut enregistrer des `$rageclick`/`$deadclick`/`$errorclick` après
-  le remplissage, que la nouvelle ingestion ne compte pas. Une fois toutes les anciennes instances arrêtées, relancer le recalcul en rôle
-  propriétaire (`DATABASE_MIGRATE_URL`) ; il procède par affectation, le relancer ne compte rien deux fois :
+  Une instance de l'ancienne version qui ingère encore pendant le déploiement peut enregistrer des `$rageclick`/`$deadclick`/`$errorclick`
+  que la nouvelle ingestion ne compte pas. Le recalcul ci-dessous procède par affectation depuis les événements : le relancer ne compte rien
+  deux fois, mais il écraserait les incréments faits par l'ingestion pendant qu'il tourne. Le lancer en rôle propriétaire
+  (`DATABASE_MIGRATE_URL`), **ingestion arrêtée** (toutes les instances, anciennes et nouvelles). Il repart de toutes les sessions, y compris
+  celles qui ont des erreurs sans aucun clic :
   ```sql
-  UPDATE sessions s SET rage_clicks = f.rage, dead_clicks = f.dead, error_clicks = f.ec,
-         frustration_score = LEAST(3::bigint * f.rage + f.dead + 4::bigint * f.ec + 2::bigint * s.error_count, 2147483647)::int
-  FROM (SELECT project_id, session_id, count(*) FILTER (WHERE name = '$rageclick')::int rage, count(*) FILTER (WHERE name = '$deadclick')::int dead,
-               count(*) FILTER (WHERE name = '$errorclick')::int ec
-        FROM events WHERE session_id IS NOT NULL AND name IN ('$rageclick', '$deadclick', '$errorclick')
-        GROUP BY project_id, session_id) f
-  WHERE s.project_id = f.project_id AND s.id = f.session_id;
+  UPDATE sessions s SET rage_clicks = COALESCE(f.rage, 0), dead_clicks = COALESCE(f.dead, 0), error_clicks = COALESCE(f.ec, 0),
+         frustration_score = LEAST(3::bigint * COALESCE(f.rage, 0) + COALESCE(f.dead, 0) + 4::bigint * COALESCE(f.ec, 0) + 2::bigint * s.error_count, 2147483647)::int
+  FROM sessions s2
+  LEFT JOIN (SELECT project_id, session_id, count(*) FILTER (WHERE name = '$rageclick')::int rage, count(*) FILTER (WHERE name = '$deadclick')::int dead,
+                    count(*) FILTER (WHERE name = '$errorclick')::int ec
+             FROM events WHERE session_id IS NOT NULL AND name IN ('$rageclick', '$deadclick', '$errorclick')
+             GROUP BY project_id, session_id) f ON f.project_id = s2.project_id AND f.session_id = s2.id
+  WHERE s.project_id = s2.project_id AND s.id = s2.id;
   ```
 - **`pageview_facts`** : table dérivée, ~200 octets par page vue, supprimée avec les événements (effacement RGPD, rétention, purge d'organisation). Réparation :
   `SELECT rebuild_pageview_facts('<project_id>');` en rôle propriétaire (`DATABASE_MIGRATE_URL`). Sans argument : tous les projets.

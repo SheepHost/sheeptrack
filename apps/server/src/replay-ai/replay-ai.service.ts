@@ -69,12 +69,19 @@ export class ReplayAiService {
     // Access first (RLS-scoped lookup), so neither the shared run nor the project budget is reachable for a session the
     // caller cannot see, and an unknown session is a 404 even without a credential.
     await this.assertSession(orgId, projectId, sessionId);
-    const runner = await this.runnerFor(orgId);
-    if (!runner) return { status: 'not_configured' };
     const key = `${orgId}:${projectId}:${sessionId}`;
-    for (let running = this.inflight.get(key); running; running = this.inflight.get(key)) {
-      if (running.lang === lang) return { status: 'ready', summary: await running.p };
-      await running.p.catch(() => undefined);
+    let runner: AiRunner | null;
+    for (;;) {
+      const running = this.inflight.get(key);
+      if (running) {
+        if (running.lang === lang) return { status: 'ready', summary: await running.p };
+        await running.p.catch(() => undefined);
+        continue;
+      }
+      // Credential resolved after any wait: a key removed or rotated meanwhile is not used.
+      runner = await this.runnerFor(orgId);
+      if (!runner) return { status: 'not_configured' };
+      if (!this.inflight.get(key)) break; // another waiter started a run during the lookup: go round again
     }
     const perHour = config.replayAi.ratePerHour;
     const wait = this.limiter.take(`ai:${projectId}`, perHour / 3600, perHour);

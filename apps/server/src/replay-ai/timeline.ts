@@ -27,12 +27,14 @@ const LONG_HEX = /\b[0-9a-f]{16,}\b/gi;
 const TOKEN = /\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}\b/g;
 const DIGITS = /\d[\d .-]{5,}\d/g;
 const IPV4 = /\b\d{1,3}(\.\d{1,3}){3}\b/g;
+/** IPv6, full (8 groups) or compressed with :: (2001:db8::abcd, ::1, fe80::1%eth0); a clock time like 12:30 is not one. */
+const IPV6 = /(?<![\w:.])(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){7}|(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?)(?:%\w+)?(?![\w:])/gi;
 
 /** Identifier shapes (e-mails, ids, tokens, IPs, long numbers) replaced by placeholders; the rest of the text is unchanged. */
 export function redact(text: string): string {
   return text
     .replace(EMAIL, '[email]').replace(UUID, '[id]').replace(LONG_HEX, '[id]').replace(TOKEN, '[token]')
-    .replace(IPV4, '[ip]').replace(DIGITS, '[number]');
+    .replace(IPV6, '[ip]').replace(IPV4, '[ip]').replace(DIGITS, '[number]');
 }
 
 /** Short free text (screen and event names, labels): personal data replaced by placeholders, length bounded. */
@@ -41,10 +43,8 @@ export function scrub(text: unknown, max = 160): string {
   return redact(text).replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
-// Path segments: the first one is kept when it reads as a plain lowercase word (section name: /checkout, /docs), the
-// next ones only when they are in this list of common route words. Anything else (a username, a slug, a record id)
-// becomes :param. Segments are never sent raw: /patients/alice gives /patients/:param.
-const FIRST_SEGMENT = /^[a-z][a-z-]{0,23}$/;
+// Path segments are kept only when they are in this list of common route words; anything else (a username, a slug, a record
+// id), first segment included, becomes :param: /patients/alice gives /patients/:param, /alice/settings gives /:param/settings.
 const ROUTE_WORDS = new Set([
   'about', 'account', 'accounts', 'activity', 'add', 'address', 'admin', 'analytics', 'api', 'app', 'apply', 'auth', 'basket', 'billing',
   'blog', 'book', 'booking', 'callback', 'cancel', 'cart', 'categories', 'category', 'checkout', 'comments', 'confirm', 'confirmation',
@@ -57,33 +57,32 @@ const ROUTE_WORDS = new Set([
   'v1', 'v2', 'v3',
 ]);
 
-/** URL reduced to host + route template: no query string, fragment or credentials, unknown segments replaced by :param. */
+/** URL reduced to host + route template: no query string, fragment or credentials, unknown segments replaced by :param.
+ *  Only http(s) and relative URLs: an opaque one (mailto:alice@…, data:, tel:) is never sent. */
 export function cleanUrl(raw: unknown): string {
   if (typeof raw !== 'string' || !raw) return '';
-  let host = '', path = raw;
-  try {
-    const u = new URL(raw, 'http://relative.invalid');
-    host = u.host === 'relative.invalid' ? '' : u.host;
-    path = u.pathname;
-  } catch {
-    path = raw.split(/[?#]/)[0];
-  }
-  const segs = path.split('/').map((s, i) => {
+  let u: URL;
+  try { u = new URL(raw, 'http://relative.invalid'); } catch { return '(url)'; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return '(url)';
+  const host = u.host === 'relative.invalid' ? '' : u.host;
+  const segs = u.pathname.split('/').map((s, i) => {
     if (i === 0 || s === '') return s;
     let d = s;
     try { d = decodeURIComponent(s); } catch { /* keep raw */ }
-    if (ROUTE_WORDS.has(d.toLowerCase())) return d.toLowerCase();
-    return i === 1 && FIRST_SEGMENT.test(d) ? d : ':param';
+    return ROUTE_WORDS.has(d.toLowerCase()) ? d.toLowerCase() : ':param';
   });
   return `${host}${segs.join('/') || '/'}`.slice(0, 160);
 }
 
-// Attributes whose name says what the element is (not who it is about); their value is kept only when it is a plain word.
+// Attributes whose name says what the element is (not who it is about). A value is kept only for known [type] and [role]
+// values; data-pt-* values are project-defined and may name a person, so only the attribute name goes out.
 const SEMANTIC_ATTR = /^(role|type|data-pt-[a-z-]+)$/;
-const PLAIN_VALUE = /^[a-z][a-z-]{0,23}$/;
-
+const KNOWN_VALUES: Record<string, Set<string>> = {
+  type: new Set(['button', 'checkbox', 'date', 'email', 'file', 'number', 'password', 'radio', 'range', 'reset', 'search', 'submit', 'tel', 'text', 'url']),
+  role: new Set(['alert', 'button', 'checkbox', 'combobox', 'dialog', 'link', 'listbox', 'menu', 'menuitem', 'navigation', 'option', 'radio', 'search', 'slider', 'switch', 'tab', 'tabpanel', 'textbox']),
+};
 /** CSS selector reduced to tags and semantic attributes ([role], [type], [data-pt-*]): ids, classes and other attributes
- *  are dropped, since any of them can carry a name or an account handle (button#alice). */
+ *  are dropped, since any of them can carry a name or an account handle (button#alice, [data-pt-member=alice]). */
 export function cleanSelector(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   // Attribute blocks set aside first: their quoted values may hold spaces or combinator characters.
@@ -98,37 +97,42 @@ export function cleanSelector(raw: unknown): string {
       const name = m[1].toLowerCase();
       if (!SEMANTIC_ATTR.test(name)) continue;
       const v = (m[2] ?? '').trim().toLowerCase();
-      attrs.push(v && PLAIN_VALUE.test(v) ? `[${name}=${v}]` : `[${name}]`);
+      attrs.push(v && KNOWN_VALUES[name]?.has(v) ? `[${name}=${v}]` : `[${name}]`);
     }
     return (tag || (attrs.length ? '' : '*')) + attrs.join('');
   });
   return out.join(' ').slice(0, 120);
 }
 
-// Error and console messages can repeat what the visitor typed (a display name, an address). Only the error type and the
-// first plain words up to the first one that is not a lowercase word (or a capitalised first word) are kept, quoted
-// parts removed: "Cannot read properties of undefined (reading 'x')" gives "Cannot read properties of undefined".
+// Error and console messages can repeat what the visitor typed (a display name, an address), in any position and any case.
+// No message text goes out: only a fixed category when the message matches a known shape, else nothing (the line still says
+// that an error or a warning happened, and when).
 const ERROR_TYPE = /^[A-Z][A-Za-z]{0,30}(Error|Exception)$/;
-const GIST_WORDS = 6;
+const CATEGORIES: [RegExp, string][] = [
+  [/cannot read propert|undefined is not an object|null is not an object|of undefined|of null/i, 'property of undefined or null'],
+  [/is not a function/i, 'not a function'],
+  [/is not defined/i, 'undefined variable'],
+  [/failed to fetch|networkerror|network error|load failed/i, 'network failure'],
+  [/timeout|timed out/i, 'timeout'],
+  [/abort/i, 'aborted'],
+  [/cors|cross-origin|blocked by/i, 'blocked by the browser'],
+  [/chunk|dynamically imported module|loading css/i, 'asset loading failure'],
+  [/quota/i, 'storage quota'],
+  [/permission|not allowed|denied|unauthori[sz]ed|forbidden/i, 'permission denied'],
+  [/json|unexpected token|syntax/i, 'parse error'],
+  [/invalid|validation/i, 'invalid value'],
+  [/deprecat/i, 'deprecation'],
+];
 
 /** Type of a recorded error (TypeError, NetworkError...), or "Error" when it does not look like one. */
 export function errorType(v: unknown): string {
   return typeof v === 'string' && ERROR_TYPE.test(v.trim()) ? v.trim() : 'Error';
 }
 
-/** First plain words of a message, without quoted parts, identifiers, numbers or anything after them. */
+/** Fixed category of a message ("network failure", "not a function"...), or '' for anything else: never its words. */
 export function messageGist(text: unknown): string {
   if (typeof text !== 'string') return '';
-  const unquoted = text.replace(/(["'`]).*?\1/g, ' ').replace(/[([{].*$/, ' ');
-  const words: string[] = [];
-  for (const w of unquoted.split(/\s+/).filter(Boolean)) {
-    const bare = w.replace(/[.,;:!?]+$/, '');
-    const ok = words.length === 0 ? /^[A-Za-z][a-z]{0,19}$/.test(bare) : /^[a-z]{1,20}$/.test(bare);
-    if (!ok || words.length >= GIST_WORDS) break;
-    words.push(bare);
-    if (bare !== w) break; // punctuation ends the first clause
-  }
-  return words.join(' ');
+  return CATEGORIES.find(([re]) => re.test(text))?.[1] ?? '';
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');

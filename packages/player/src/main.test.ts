@@ -85,6 +85,20 @@ describe('player: inactivity skipping', () => {
 });
 
 describe('player: far seek', () => {
+  it('a far seek while playback waits for chunks resumes at the target (guard; the DOM engine case is covered by using wantPlay)', () => {
+    load({ ...busy(0, N - 1) });
+    for (const m of sent.splice(0)) if (m.type === 'needChunk' && m.seq === 0) post({ type: 'chunk', seq: 0, data: framesChunk(0, busy(0, 0)[0]) });
+    post({ type: 'play' });
+    step(16, 800); // ~12.8 s: chunk 0 played out, the engine waits for chunk 1 (not answered)
+    sent.length = 0;
+    post({ type: 'seek', ms: 125_000 });
+    const answerAll = () => { for (const m of sent.splice(0)) if (m.type === 'needChunk') post({ type: 'chunk', seq: m.seq, data: framesChunk(m.seq as number, busy(0, N - 1)[m.seq as number]) }); };
+    answerAll(); step(16); answerAll(); step(16, 20);
+    const t = lastTime()!;
+    expect(t.playing).toBe(true);
+    expect(t.current).toBeGreaterThanOrEqual(125_000);
+  });
+
   it('holds playback until the far target is loaded, then resumes from the target', () => {
     const { answer } = load({ ...busy(0, N - 1) });
     answer(); step(16);
