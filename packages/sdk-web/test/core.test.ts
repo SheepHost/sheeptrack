@@ -34,6 +34,8 @@ describe('batching', () => {
     await tick(10);
     sdk.track('a');
     await tick(5000);
+    await until(() => be.events().length > 0); // the batch is gzipped first (real I/O)
+    expect(be.events()).toHaveLength(1);
     expect(be.events()[0].body.batch[0]).not.toHaveProperty('environment');
   });
 
