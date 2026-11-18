@@ -65,42 +65,49 @@ describe('player XSS', () => {
 
 describe('player XSS: canvas (SEC-07)', () => {
   it('only decodes strictly validated raster images and never gives the inner iframe allow-scripts', async () => {
-    const PNG = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13));
+    // Distinct PNG fixtures: the snapshot of canvas 8 and the frame of canvas 7 must each reach the decoder exactly once.
+    const pngBytes = (tag: number) => [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, tag];
+    const SNAP = btoa(String.fromCharCode(...pngBytes(1))), FRAME = btoa(String.fromCharCode(...pngBytes(2)));
     const SVG = btoa('<svg xmlns="http://www.w3.org/2000/svg" onload="top.document.title+=\'PWNED-svg\'"/>');
     const frame = (id: number, type: string, base64: string) => ({ source: 9, id, type: 0, commands: [
       { property: 'clearRect', args: [0, 0, 10, 10] },
       { property: 'drawImage', args: [{ rr_type: 'ImageBitmap', args: [{ rr_type: 'Blob', type, data: [{ rr_type: 'ArrayBuffer', base64 }] }] }, 0, 0] }] });
-    const decoded: string[] = [];
-    vi.stubGlobal('createImageBitmap', vi.fn(async (b: Blob) => { decoded.push(b.type); return { close() {} }; }));
+    const blobs: Blob[] = [];
+    vi.stubGlobal('createImageBitmap', vi.fn(async (b: Blob) => { blobs.push(b); return { close() {} }; }));
     const ts = Date.now();
     const canvas = (id: number, rr_dataURL: string) => node(id, 'canvas', { width: '10', height: '10', rr_dataURL });
     const chunk = { first_ts: ts, last_ts: ts + 100, events: [
       { type: 4, data: { href: 'http://x', width: 800, height: 600 }, timestamp: ts },
       { type: 2, timestamp: ts + 1, data: { initialOffset: { top: 0, left: 0 }, node: { type: 0, id: 1, childNodes: [node(2, 'html', {}, [node(3, 'head', {}), node(4, 'body', {}, [
         // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- XSS payloads on purpose: the test checks none of them runs
-        canvas(5, `data:image/svg+xml;base64,${SVG}`), canvas(6, 'javascript:top.document.title+="PWNED-js"'), canvas(7, `data:text/html;base64,${btoa('<script>top.document.title+="PWNED-html"</script>')}`), canvas(8, `data:image/png;base64,${PNG}`)])])] } } },
+        canvas(5, `data:image/svg+xml;base64,${SVG}`), canvas(6, 'javascript:top.document.title+="PWNED-js"'), canvas(7, `data:text/html;base64,${btoa('<script>top.document.title+="PWNED-html"</script>')}`), canvas(8, `data:image/png;base64,${SNAP}`)])])] } } },
       { type: 3, timestamp: ts + 10, data: frame(5, 'image/svg+xml', SVG) },
       { type: 3, timestamp: ts + 11, data: frame(6, 'image/png', SVG) },
       { type: 3, timestamp: ts + 12, data: { source: 9, id: 7, type: 0, commands: [{ property: 'constructor', args: [] }, { property: 'drawImage', args: [{ rr_type: 'Worker', args: ['data:text/javascript,1'] }] }] } },
-      { type: 3, timestamp: ts + 13, data: frame(7, 'image/png', PNG) },
+      { type: 3, timestamp: ts + 13, data: frame(7, 'image/png', FRAME) },
       { type: 3, timestamp: ts + 50, data: { source: 1, positions: [{ x: 1, y: 1, id: 4, timeOffset: 0 }] } },
     ] };
     document.title = 'ctrl';
     const stage = document.body.appendChild(document.createElement('div'));
     const engine = new DomEngine(stage);
-    engine.addChunk(0, chunk);
-    engine.seek(100);
-    await new Promise((r) => setTimeout(r, 100));
-    const frameEl = stage.querySelector('iframe') as HTMLIFrameElement;
-    expect(frameEl.getAttribute('sandbox')).toBe('allow-same-origin');
-    // Only the PNG snapshot of canvas 8 and the PNG frame of canvas 7 were decoded.
-    expect(decoded).toEqual(['image/png', 'image/png']);
-    // rrweb never saw rr_dataURL (it would load it through an <img> of the inner document).
-    for (const c of frameEl.contentDocument!.querySelectorAll('canvas')) expect(c.hasAttribute('rr_dataURL')).toBe(false);
-    expect(frameEl.contentDocument!.querySelectorAll('img')).toHaveLength(0);
-    expect(document.title).toBe('ctrl');
-    engine.destroy();
-    vi.unstubAllGlobals();
+    try {
+      engine.addChunk(0, chunk);
+      engine.seek(100);
+      await new Promise((r) => setTimeout(r, 100));
+      const frameEl = stage.querySelector('iframe') as HTMLIFrameElement;
+      expect(frameEl.getAttribute('sandbox')).toBe('allow-same-origin');
+      // Only the PNG snapshot of canvas 8 and the PNG frame of canvas 7 were decoded, each once; the SVG labelled
+      // image/png (canvas 6) never was.
+      const decoded = await Promise.all(blobs.map(async (b) => [b.type, btoa(String.fromCharCode(...new Uint8Array(await b.arrayBuffer())))]));
+      expect(decoded.sort()).toEqual([['image/png', SNAP], ['image/png', FRAME]].sort());
+      // rrweb never saw rr_dataURL (it would load it through an <img> of the inner document).
+      for (const c of frameEl.contentDocument!.querySelectorAll('canvas')) expect(c.hasAttribute('rr_dataURL')).toBe(false);
+      expect(frameEl.contentDocument!.querySelectorAll('img')).toHaveLength(0);
+      expect(document.title).toBe('ctrl');
+    } finally {
+      engine.destroy();
+      vi.unstubAllGlobals();
+    }
   });
 });
 
