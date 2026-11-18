@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - Replay: a full snapshot every 2 minutes, so the player can seek from the nearest one instead of replaying the session from its start.
 - Replay: chunks are gzipped once when cut, so the page-hide beacon also sends the compressed body; the chunk cut follows the measured size on the wire (1 MB) instead of a fixed raw size.
+- Replay: canvas content recorded as WebP frames (2 per second) when the project setting `replay.canvas` is on; if the site's CSP blocks rrweb's worker, recording restarts without canvas instead of stopping.
+- Replay: cross-origin iframes that also load the SDK are merged into the parent's replay when `replay.cross_origin_iframes` is on; a framed page only hands its events to the origins listed in `replay.iframe_parent_origins`.
 - Console: when `console` is not passed to `init`, the levels come from the project settings (remote config), still warn+error by default.
 - Network: `$network` events carry the response `size` (Content-Length) when the server exposes it.
 - Heatmaps: clicks inside a `position: fixed` element (sticky header, chat button) are recorded with viewport coordinates, so they land on the element at the top of the page instead of wherever the visitor had scrolled.
