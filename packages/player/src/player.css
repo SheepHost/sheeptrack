@@ -61,6 +61,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .marker[data-kind="rage"] { background: var(--accent); width: 4px; height: 12px; margin-left: -2px; top: 2px; border-radius: 2px; }
 .marker[data-kind="errorclick"] { background: var(--accent); width: 4px; height: 12px; margin-left: -2px; top: 2px; border-radius: 0; transform: rotate(45deg); }
 .marker[data-kind="dead"] { background: var(--muted); width: 4px; height: 12px; margin-left: -2px; top: 2px; border-radius: 2px; }
+.marker[data-kind="comment"] { background: var(--info); width: 8px; height: 8px; margin-left: -4px; top: 4px; border-radius: 50% 50% 50% 0; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 
 .panel { position: absolute; right: 8px; bottom: 64px; width: min(640px, calc(100% - 16px)); max-height: 55%; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }

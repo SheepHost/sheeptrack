@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, ElementRef, inject, input, output, resource, signal, untracked, viewChild } from '@angular/core';
-import { ChunkInfo, SessionDetail } from '../../core/api-observe';
+import { ChunkInfo, SessionComment, SessionDetail } from '../../core/api-observe';
 import { I18n } from '../../core/i18n';
 import { PlayerFrame } from './player-frame';
 import { Settings } from '../../core/settings';
@@ -8,7 +8,7 @@ import { fmtDuration, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { ChunkLoader } from './chunk-loader';
 import { ParentMessage, parsePlayerMessage } from './player-protocol';
-import { ItemKind, TimelineItem, buildConsole, buildNetwork, buildTimeline, jumpTarget, loadMeta, pageBase, replayOrigin, saveSkipInactivePref, skipInactivePref, toMarkers } from './player.logic';
+import { ItemKind, TimelineItem, buildConsole, buildNetwork, buildTimeline, commentMarkers, jumpTarget, loadMeta, pageBase, reachedEnd, replayOrigin, saveSkipInactivePref, skipInactivePref, toMarkers } from './player.logic';
 import { store } from '../../core/storage';
 
 /** Where a replay comes from: the admin API or a public share link. */
@@ -68,6 +68,7 @@ const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'p
               } @else {
                 <p class="muted small">{{ t('sessions.noEvents') }}</p>
               }
+              <ng-content select="[replay-side]" />
             </aside>
           </div>
         }
@@ -78,7 +79,7 @@ const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'p
     :host { display: block; container-type: inline-size; }
     .layout { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
     .player { width: 100%; height: min(70vh, 640px); min-height: 320px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); display: block; }
-    .side { display: grid; gap: var(--sp-3); max-height: min(70vh, 640px); grid-template-rows: auto minmax(0, 1fr); }
+    .side { display: grid; gap: var(--sp-3); max-height: min(70vh, 640px); grid-template-rows: auto minmax(0, 1fr) auto; }
     .items { list-style: none; margin: 0; padding: 0; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); }
     .item { display: grid; grid-template-columns: 3.5rem auto minmax(0, 1fr); gap: var(--sp-2); align-items: center; width: 100%; text-align: left; border: 0; background: none; padding: var(--sp-2) var(--sp-3); min-height: var(--hit); cursor: pointer; border-bottom: 1px solid var(--border); }
     .item:hover:not(:disabled), .item:focus-visible { background: var(--surface-2); } .item.now { background: var(--primary-tint); }
@@ -95,11 +96,19 @@ export class SessionReplay {
   /** Event timestamp (ISO) or offset in ms to jump to once loaded. */
   readonly at = input<string | null>(null);
   readonly loaded = output<SessionDetail>();
+  /** Comments of the session, drawn as 'comment' markers on the progress bar. */
+  readonly comments = input<SessionComment[]>([]);
+  /** Start playing as soon as the player is ready (autoplay chain). */
+  readonly autoplay = input(false);
+  /** The replay played to its end. */
+  readonly ended = output<void>();
 
   private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
   protected readonly filter = signal<string>('all');
   protected readonly chunkError = signal(false);
-  private readonly time = signal(0);
+  /** Current position, ms from the replay origin (as reported by the player). */
+  readonly time = signal(0);
+  private playing = false;
   private ready = false;
   private alive = true;
   /** Chunks by position (the player counts 0..N-1; stored seqs can have gaps), downloaded in parallel as the player asks for them. */
@@ -134,13 +143,18 @@ export class SessionReplay {
       if (!m) return;
       if (m.type === 'ready') this.onReady();
       else if (m.type === 'needChunk') this.loader.want(m.seq);
-      else if (m.type === 'time') this.time.set(m.current);
+      else if (m.type === 'time') {
+        this.time.set(m.current);
+        if (reachedEnd(this.playing, m)) this.ended.emit();
+        this.playing = m.playing;
+      }
       else if (m.type === 'skipInactive') saveSkipInactivePref((k, v) => store.set(k, v), m.value);
     };
     addEventListener('message', onMessage);
     inject(DestroyRef).onDestroy(() => { this.alive = false; removeEventListener('message', onMessage); });
 
     effect(() => { const d = valueOf(this.data); if (d) untracked(() => { this.loaded.emit(d.detail); this.reset(); }); });
+    effect(() => { const c = this.comments(); untracked(() => { if (valueOf(this.data)) this.post({ type: 'markers', items: this.markers(c) }); }); });
     effect(() => { const th = this.theme(); const rm = this.settings.reducedMotion(); untracked(() => { this.post({ type: 'theme', value: th }); this.post({ type: 'reducedMotion', value: rm }); }); });
   }
 
@@ -149,7 +163,9 @@ export class SessionReplay {
     return t === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
   }
 
-  private reset(): void { this.ready = false; this.loader.reset(); this.chunkError.set(false); this.time.set(0); }
+  private markers(c = this.comments()) { return [...toMarkers(this.items()), ...commentMarkers(c)]; }
+
+  private reset(): void { this.playing = false; this.ready = false; this.loader.reset(); this.chunkError.set(false); this.time.set(0); }
 
   private post(m: ParentMessage): void {
     // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
@@ -164,14 +180,17 @@ export class SessionReplay {
     this.post({ type: 'reducedMotion', value: this.settings.reducedMotion() });
     this.post({ type: 'skipInactive', value: skipInactivePref((k) => store.get(k)) });
     this.post({ type: 'load', mode: d.chunks[0].kind, meta: loadMeta(d.chunks, d.detail.session.durationMs, pageBase(d.detail.events)) });
-    this.post({ type: 'markers', items: toMarkers(this.items()) });
+    this.post({ type: 'markers', items: this.markers() });
     this.post({ type: 'network', items: buildNetwork(d.detail.events, d.origin) });
     this.post({ type: 'console', items: buildConsole(d.detail.events, d.origin) });
     const to = jumpTarget(this.at(), d.origin);
     if (to !== null) this.post({ type: 'seek', ms: Math.max(0, to - LEAD_MS) });
+    if (this.autoplay()) this.post({ type: 'play' });
   }
 
   protected resume(): void { this.chunkError.set(false); this.loader.retry(); }
+  /** Seeks to an exact offset (comments) and gives the focus back to the player. */
+  seek(ms: number): void { this.post({ type: 'seek', ms: Math.max(0, ms) }); this.frame()?.nativeElement.focus(); }
   protected jump(i: TimelineItem): void { this.post({ type: 'seek', ms: Math.max(0, i.t - LEAD_MS) }); this.frame()?.nativeElement.focus(); }
   protected clock(ms: number): string { return fmtDuration(ms); }
   protected tone(k: ItemKind) { return k === 'error' || k === 'rage' || k === 'errorclick' ? 'danger' : k === 'network' || k === 'dead' ? 'warning' : k === 'custom' ? 'primary' : 'neutral'; }

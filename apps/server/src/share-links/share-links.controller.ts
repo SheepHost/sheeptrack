@@ -67,7 +67,8 @@ export class PublicShareController {
   async sessions(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Param('token') token: string, @Query() q: SessionsQuery) {
     const l = await this.open(req, res, token);
     if (l.targetKind !== 'project') throw new NotFoundException();
-    return this.replay.list(l.organizationId, l.projectId, q);
+    // Playlists and the seen state belong to the members of the project, not to link holders.
+    return this.replay.list(l.organizationId, l.projectId, { ...q, playlist: undefined, viewed: undefined });
   }
 
   @Get('sessions/:sessionId')

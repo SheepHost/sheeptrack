@@ -1,7 +1,7 @@
-import { ChunkInfo, TimelineEvent } from '../../core/api-observe';
+import { ChunkInfo, SessionComment, TimelineEvent } from '../../core/api-observe';
 import { ConsoleEntry, LoadMeta, Marker, MarkerKind, NetworkEntry } from './player-protocol';
 
-export type ItemKind = MarkerKind | 'page';
+export type ItemKind = Exclude<MarkerKind, 'comment'> | 'page';
 export interface TimelineItem { id: string; t: number; kind: ItemKind; label: string }
 
 /** Replay origin: epoch ms of the first chunk (all player times are relative to it). Falls back to the session start. */
@@ -47,6 +47,14 @@ export function buildTimeline(events: TimelineEvent[], origin: number): Timeline
 
 /** Markers sent to the player: everything but page views. */
 export const toMarkers = (items: TimelineItem[]): Marker[] => items.filter((i): i is TimelineItem & { kind: MarkerKind } => i.kind !== 'page').map((i) => ({ t: i.t, kind: i.kind, label: i.label || undefined }));
+
+/** Comments shown on the progress bar (kind 'comment'), labelled "author: text". */
+export const commentMarkers = (comments: SessionComment[]): Marker[] =>
+  comments.map((c) => ({ t: c.offsetMs, kind: 'comment' as const, label: `${c.author ? c.author.name + ': ' : ''}${c.text}`.slice(0, 200) }));
+
+/** The player reports the end of the replay: it was playing and stopped within half a second of the end. */
+export const reachedEnd = (wasPlaying: boolean, m: { current: number; total: number; playing: boolean }): boolean =>
+  wasPlaying && !m.playing && m.total > 0 && m.current >= m.total - 500;
 
 export function buildNetwork(events: TimelineEvent[], origin: number): NetworkEntry[] {
   return events.filter((e) => e.name === '$network').map((e) => ({

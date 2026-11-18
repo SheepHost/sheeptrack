@@ -1,19 +1,23 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, resource, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { ObserveApi, SessionDetail, ShareLink } from '../../core/api-observe';
+import { ObserveApi, Playlist, SessionComment, SessionDetail, ShareLink } from '../../core/api-observe';
+import { Auth } from '../../core/auth';
 import { GlobalFilters } from '../../core/filters';
 import { Workspace } from '../../core/workspace';
 import { I18n } from '../../core/i18n';
-import { Badge, Button, ConfirmSheet, Input, Select, Sheet, Toasts } from '../../ui';
-import { countryName, fmtDuration } from '../observe/format';
+import { Badge, Button, ConfirmSheet, Input, Select, Sheet, Toasts, Toggle } from '../../ui';
+import { countryName, fmtDuration, valueOf } from '../observe/format';
+import { ReplayQueue } from './replay-queue';
+import { SessionComments } from './session-comments';
+import { frustrationTone } from './sessions.logic';
 import { ReplaySource, SessionReplay } from './session-replay';
 import { ProjectGate } from '../observe/project-gate';
 
 /** Session page: header, sandboxed player with timeline, share link and deletion. */
 @Component({
   selector: 'st-session-player-page',
-  imports: [ProjectGate, Badge, Button, ConfirmSheet, Input, RouterLink, Select, SessionReplay, Sheet],
+  imports: [ProjectGate, Badge, Button, ConfirmSheet, Input, RouterLink, Select, SessionComments, SessionReplay, Sheet, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -30,15 +34,25 @@ import { ProjectGate } from '../observe/project-gate';
               @if (d.session.platform) { <st-badge>{{ d.session.platform }}{{ d.session.os ? ' / ' + d.session.os : '' }}</st-badge> }
               @if (d.session.appVersion) { <st-badge>{{ d.session.appVersion }}</st-badge> }
               @if (d.session.errorCount) { <st-badge tone="danger">{{ t('sessions.nErrors', { n: d.session.errorCount }) }}</st-badge> }
+              @if (frustration(d); as tone) {
+                <st-badge [tone]="tone" [attr.title]="t('sessions.frustrationDetail', { rage: d.session.rageClicks ?? 0, dead: d.session.deadClicks ?? 0, ec: d.session.errorClicks ?? 0, errors: d.session.errorCount })">
+                  {{ t('sessions.frustrationN', { n: d.session.frustrationScore ?? 0 }) }}</st-badge>
+              }
             </p>
           }
         </div>
         <div class="row">
+          <st-toggle [checked]="queue.autoplay()" (checkedChange)="queue.setAutoplay($event)" [label]="t('sessions.autoplay')" />
+          @if (hasNext()) { <button st-button type="button" (click)="playNext(false)">{{ t('sessions.nextSession') }} &rarr;</button> }
+          @if (ws.canWrite()) { <button st-button type="button" (click)="openCollections()" [disabled]="!detail()">{{ t('playlists.addTo') }}</button> }
           @if (ws.canWrite()) { <button st-button type="button" (click)="shareOpen.set(true)" [disabled]="!detail()">{{ t('sessions.share') }}</button> }
           @if (ws.isAdmin()) { <button st-button variant="danger" type="button" (click)="deleteOpen.set(true)" [disabled]="!detail()">{{ t('sessions.delete') }}</button> }
         </div>
       </div>
-      <st-session-replay [source]="source()" [at]="at() ?? null" (loaded)="detail.set($event)" />
+      <st-session-replay #replay [source]="source()" [at]="at() ?? null" [comments]="comments()" [autoplay]="chained()" (loaded)="onLoaded($event)" (ended)="onEnded()">
+        <st-session-comments replay-side [comments]="comments()" [time]="replay.time()" [canWrite]="ws.canWrite()" [isAdmin]="ws.isAdmin()" [userId]="auth.user()?.id ?? null"
+          [busy]="commentBusy()" (seek)="replay.seek($event)" (add)="addComment($event)" (remove)="removeComment($event)" />
+      </st-session-replay>
     </div></st-project-gate>
 
     <st-sheet [(open)]="shareOpen" [title]="t('sessions.share')">
@@ -59,10 +73,27 @@ import { ProjectGate } from '../observe/project-gate';
       </ng-container>
     </st-sheet>
 
+    <st-sheet [(open)]="collectionsOpen" [title]="t('playlists.addTo')">
+      <div class="stack">
+        @if (collections.hasValue()) {
+          @for (c of collectionList(); track c.id) {
+            <st-toggle [checked]="!!c.contains" (checkedChange)="toggleCollection(c, $event)" [label]="c.name" [busy]="pending() === c.id" />
+          } @empty {
+            <p class="small muted">{{ t('playlists.noCollection') }}</p>
+          }
+        }
+        <form class="row new" (submit)="createCollection($event)">
+          <st-input [label]="t('playlists.newCollection')" [(value)]="newName" />
+          <button st-button type="submit" [disabled]="!newName().trim()" [loading]="busy()">{{ t('playlists.create') }}</button>
+        </form>
+      </div>
+    </st-sheet>
+
     <st-confirm-sheet [(open)]="deleteOpen" [title]="t('sessions.delete')" [message]="t('sessions.deleteConfirm')" [confirmLabel]="t('sessions.delete')" [danger]="true" (confirmed)="remove()" />
   `,
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
+    .new { align-items: end; } .new st-input { flex: 1; }
     .back { text-decoration: none; justify-self: start; } .meta { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
   `,
 })
@@ -74,12 +105,16 @@ export class SessionPlayerPage {
   protected readonly ws = inject(Workspace);
   private readonly router = inject(Router);
   protected readonly toasts = inject(Toasts);
+  protected readonly auth = inject(Auth);
+  protected readonly queue = inject(ReplayQueue);
 
   /** Route param `:id` and optional `?at=` (event timestamp or ms offset), bound by withComponentInputBinding. */
   readonly id = input.required<string>();
   readonly at = input<string>();
 
   protected readonly detail = signal<SessionDetail | null>(null);
+  /** Opened by the autoplay chain: start playing once loaded. */
+  protected readonly chained = signal(false);
   protected readonly source = computed<ReplaySource | null>(() => {
     const p = this.filters.value().project, id = this.id();
     return p ? { detail: () => this.api.session(p, id), chunks: () => this.api.chunks(p, id), chunk: (seq) => this.api.chunk(p, id, seq) } : null;
@@ -110,6 +145,97 @@ export class SessionPlayerPage {
       this.toasts.show(this.t('sessions.deleted'), 'success');
       void this.router.navigate(['/sessions'], { queryParams: this.filters.params() });
     } catch (e) { this.fail(e); }
+  }
+
+  protected frustration = (d: SessionDetail) => frustrationTone(d.session.frustrationScore);
+
+  constructor() {
+    // A new session (the route reuses this component when chaining): reset the per-session state.
+    effect(() => { this.id(); untracked(() => { this.detail.set(null); this.link.set(null); }); });
+  }
+
+  /** Seen state: recorded once the replay data loaded (the server ignores API keys and support sessions). */
+  protected onLoaded(d: SessionDetail): void {
+    this.detail.set(d);
+    const p = this.filters.value().project;
+    if (p) this.api.markViewed(p, d.session.id).catch(() => { /* best effort: the list just keeps the "unseen" dot */ });
+  }
+
+  // ---- autoplay / next ----
+  protected readonly hasNext = computed(() => { this.queue.state(); const p = this.filters.value().project; return !!p && this.queue.hasNext(p, this.id()); });
+  protected onEnded(): void { if (this.queue.autoplay()) void this.playNext(true); }
+  protected async playNext(auto: boolean): Promise<void> {
+    const p = this.filters.value().project;
+    if (!p) return;
+    try {
+      const next = await this.queue.next(p, this.id());
+      if (!next) { if (auto) this.toasts.show(this.t('sessions.queueEnd'), 'info'); return; }
+      this.chained.set(true);
+      void this.router.navigate(['/sessions', next], { queryParams: this.filters.params() });
+    } catch (e) { this.fail(e); }
+  }
+
+  // ---- comments ----
+  protected readonly commentsRes = resource({
+    params: () => { const p = this.filters.value().project; return p ? { p, id: this.id() } : undefined; },
+    loader: ({ params }) => this.api.comments(params.p, params.id),
+  });
+  protected readonly comments = computed<SessionComment[]>(() => valueOf(this.commentsRes) ?? []);
+  protected readonly commentBusy = signal(false);
+
+  protected async addComment(c: { offsetMs: number; text: string }): Promise<void> {
+    const p = this.filters.value().project;
+    if (!p) return;
+    this.commentBusy.set(true);
+    try {
+      const created = await this.api.addComment(p, this.id(), c.offsetMs, c.text);
+      this.commentsRes.update((xs) => [...(xs ?? []), created].sort((a, b) => a.offsetMs - b.offsetMs));
+    } catch (e) { this.fail(e); } finally { this.commentBusy.set(false); }
+  }
+
+  protected async removeComment(c: SessionComment): Promise<void> {
+    const p = this.filters.value().project;
+    if (!p) return;
+    try {
+      await this.api.deleteComment(p, this.id(), c.id);
+      this.commentsRes.update((xs) => (xs ?? []).filter((x) => x.id !== c.id));
+    } catch (e) { this.fail(e); }
+  }
+
+  // ---- collections ----
+  protected readonly collectionsOpen = signal(false);
+  protected readonly collections = resource({
+    params: () => { const p = this.filters.value().project; return p && this.collectionsOpen() ? { p, id: this.id() } : undefined; },
+    loader: ({ params }) => this.api.playlists(params.p, params.id),
+  });
+  protected readonly collectionList = computed(() => (valueOf(this.collections) ?? []).filter((c) => c.kind === 'collection'));
+  protected readonly pending = signal<string | null>(null);
+  protected readonly newName = signal('');
+
+  protected openCollections(): void { this.collectionsOpen.set(true); this.collections.reload(); }
+
+  protected async toggleCollection(c: Playlist, on: boolean): Promise<void> {
+    const p = this.filters.value().project;
+    if (!p) return;
+    this.pending.set(c.id);
+    try {
+      if (on) await this.api.addToPlaylist(p, c.id, this.id()); else await this.api.removeFromPlaylist(p, c.id, this.id());
+      this.collections.update((xs) => (xs ?? []).map((x) => (x.id === c.id ? { ...x, contains: on } : x)));
+    } catch (e) { this.fail(e); this.collections.reload(); } finally { this.pending.set(null); }
+  }
+
+  protected async createCollection(e: Event): Promise<void> {
+    e.preventDefault();
+    const p = this.filters.value().project, name = this.newName().trim();
+    if (!p || !name || this.busy()) return;
+    this.busy.set(true);
+    try {
+      const c = await this.api.createPlaylist(p, { name, kind: 'collection' });
+      await this.api.addToPlaylist(p, c.id, this.id());
+      this.newName.set('');
+      this.collections.reload();
+      this.toasts.show(this.t('playlists.added', { name }), 'success');
+    } catch (err) { this.fail(err); } finally { this.busy.set(false); }
   }
 
   private fail(e: unknown): void { this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.error'), 'error'); }

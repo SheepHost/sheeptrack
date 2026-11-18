@@ -6,7 +6,8 @@ import {
   CONSENT_CATEGORIES, LIMITS, evaluateFlag,
   type ConsentCategory, type ConsentRecord, type ConsentState, type FlagDefinition, type FlagsResponse, type RemoteConfig,
 } from '@sheeptrack/protocol';
-import type { ConsentConfig } from '../generated/prisma/client.js';
+import { Prisma, type ConsentConfig } from '../generated/prisma/client.js';
+import { FRUSTRATION_SQL } from '../replay/replay-workflow.lib.js';
 import { sha256 } from '../core/crypto.js';
 import { GeoService } from '../core/geo.service.js';
 import { MetricsService } from '../core/metrics.service.js';
@@ -257,30 +258,36 @@ export class IngestService {
   }
 
   private async upsertSessions(tx: Tx, p: ProjectCtx, events: CleanEvent[], country?: string) {
-    type Agg = { id: string; did: string; env: string; st: Date; en: Date; url: string | null; urlAt: number; platform?: string; os?: string; appv?: string; errors: number };
+    type Agg = { id: string; did: string; env: string; st: Date; en: Date; url: string | null; urlAt: number; platform?: string; os?: string; appv?: string; errors: number; rage: number; dead: number; ec: number };
     const by = new Map<string, Agg>();
     const s = (v: unknown) => (typeof v === 'string' ? v.slice(0, 2000) : undefined);
     for (const e of events) {
       if (!e.session_id) continue;
-      const a = by.get(e.session_id) ?? { id: e.session_id, did: e.distinct_id, env: e.environment ?? p.environmentDefault, st: e.at, en: e.at, url: null, urlAt: Infinity, errors: 0 };
+      const a = by.get(e.session_id) ?? { id: e.session_id, did: e.distinct_id, env: e.environment ?? p.environmentDefault, st: e.at, en: e.at, url: null, urlAt: Infinity, errors: 0, rage: 0, dead: 0, ec: 0 };
       if (e.at < a.st) a.st = e.at;
       if (e.at >= a.en) { a.en = e.at; a.did = e.distinct_id; }
       const entry = s(e.props!.url) ?? s(e.props!.screen);
       if ((e.event === '$pageview' || e.event === '$screen') && entry && e.at.getTime() < a.urlAt) { a.url = entry; a.urlAt = e.at.getTime(); }
       a.platform ??= s(e.props!.platform); a.os ??= s(e.props!.os); a.appv ??= s(e.props!.app_version);
       if (e.event === '$error') a.errors++;
+      else if (e.event === '$rageclick') a.rage++;
+      else if (e.event === '$deadclick') a.dead++;
+      else if (e.event === '$errorclick') a.ec++;
       by.set(e.session_id, a);
     }
     if (!by.size) return;
     const xs = [...by.values()].sort((a, b) => byKey(a.id, b.id));
     await tx.$executeRaw`
-      INSERT INTO sessions (project_id, organization_id, id, distinct_id, environment, started_at, ended_at, duration_ms, entry_url, platform, os, app_version, country, error_count)
+      INSERT INTO sessions (project_id, organization_id, id, distinct_id, environment, started_at, ended_at, duration_ms, entry_url, platform, os, app_version, country, error_count,
+                            rage_clicks, dead_clicks, error_clicks, frustration_score)
       SELECT ${p.id}::uuid, ${p.orgId}::uuid, s.id, s.did, s.env, s.st, s.en, LEAST(extract(epoch FROM s.en - s.st) * 1000, 2147483647)::int,
-             s.url, s.platform, s.os, s.appv, ${country ?? null}::text, s.errors
+             s.url, s.platform, s.os, s.appv, ${country ?? null}::text, s.errors, s.rage, s.dead, s.ec,
+             ${FRUSTRATION_SQL(Prisma.sql`s.rage`, Prisma.sql`s.dead`, Prisma.sql`s.ec`, Prisma.sql`s.errors`)}
       FROM unnest(${xs.map((x) => x.id)}::text[], ${xs.map((x) => x.did)}::text[], ${xs.map((x) => x.env)}::text[],
                   ${xs.map((x) => iso(x.st))}::timestamptz[], ${xs.map((x) => iso(x.en))}::timestamptz[], ${xs.map((x) => x.url)}::text[],
                   ${xs.map((x) => x.platform ?? null)}::text[], ${xs.map((x) => x.os ?? null)}::text[], ${xs.map((x) => x.appv ?? null)}::text[],
-                  ${xs.map((x) => x.errors)}::int[]) AS s(id, did, env, st, en, url, platform, os, appv, errors)
+                  ${xs.map((x) => x.errors)}::int[], ${xs.map((x) => x.rage)}::int[], ${xs.map((x) => x.dead)}::int[], ${xs.map((x) => x.ec)}::int[])
+             AS s(id, did, env, st, en, url, platform, os, appv, errors, rage, dead, ec)
       ON CONFLICT (project_id, id) DO UPDATE SET
         distinct_id = CASE WHEN EXCLUDED.ended_at >= sessions.ended_at THEN EXCLUDED.distinct_id ELSE sessions.distinct_id END,
         entry_url = CASE WHEN EXCLUDED.started_at < sessions.started_at THEN COALESCE(EXCLUDED.entry_url, sessions.entry_url)
@@ -292,7 +299,13 @@ export class IngestService {
         os = COALESCE(sessions.os, EXCLUDED.os),
         app_version = COALESCE(sessions.app_version, EXCLUDED.app_version),
         country = COALESCE(sessions.country, EXCLUDED.country),
-        error_count = sessions.error_count + EXCLUDED.error_count`;
+        error_count = sessions.error_count + EXCLUDED.error_count,
+        rage_clicks = sessions.rage_clicks + EXCLUDED.rage_clicks,
+        dead_clicks = sessions.dead_clicks + EXCLUDED.dead_clicks,
+        error_clicks = sessions.error_clicks + EXCLUDED.error_clicks,
+        frustration_score = ${FRUSTRATION_SQL(
+          Prisma.sql`sessions.rage_clicks + EXCLUDED.rage_clicks`, Prisma.sql`sessions.dead_clicks + EXCLUDED.dead_clicks`,
+          Prisma.sql`sessions.error_clicks + EXCLUDED.error_clicks`, Prisma.sql`sessions.error_count + EXCLUDED.error_count`)}`;
   }
 
   private async upsertPersons(tx: Tx, p: ProjectCtx, events: CleanEvent[]) {
