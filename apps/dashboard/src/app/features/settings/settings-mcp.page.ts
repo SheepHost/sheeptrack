@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, u
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
-import { Button, EmptyState, SegmentedControl, Sheet, Skeleton, Toasts, Toggle } from '../../ui';
+import { Badge, Button, EmptyState, SegmentedControl, Sheet, Skeleton, Toasts, Toggle } from '../../ui';
 import { HelpLink } from '../help/help-link';
 import { SettingsNoProject } from './no-project';
 import { McpPatch, McpSettings, NewApiKey, SettingsApi } from './settings.api';
@@ -11,7 +11,7 @@ import { MCP_CLIENTS, McpClient, mcpSnippet } from './settings.logic';
 /** Hosted MCP server of the project: switch, tool allow-list, a dedicated private key and client configs. */
 @Component({
   selector: 'st-settings-mcp-page',
-  imports: [HelpLink, SettingsNoProject, Button, EmptyState, SegmentedControl, Sheet, Skeleton, Toggle],
+  imports: [HelpLink, SettingsNoProject, Badge, Button, EmptyState, SegmentedControl, Sheet, Skeleton, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -46,7 +46,8 @@ import { MCP_CLIENTS, McpClient, mcpSnippet } from './settings.logic';
                   <legend class="small">{{ t('mcp.readTools') }}</legend>
                   @for (tool of readTools(); track tool) {
                     <label class="row tool"><input type="checkbox" [checked]="s.mcpTools.includes(tool)" [disabled]="!canEdit() || busy()" (change)="toggleTool(tool)" />
-                      <code>{{ tool }}</code> <span class="muted small">{{ t('mcp.tool.' + tool) }}</span></label>
+                      <code>{{ tool }}</code> <span class="muted small">{{ t('mcp.tool.' + tool) }}</span>
+                      @if (optIn().has(tool)) { <st-badge tone="primary">{{ t('mcp.optIn') }}</st-badge> }</label>
                   }
                 </fieldset>
                 <div class="writes stack">
@@ -116,6 +117,8 @@ export class SettingsMcpPage {
   protected readonly client = signal<string>('claude-code');
   protected readonly clients = computed(() => MCP_CLIENTS.map((c) => ({ value: c, label: this.t('mcp.client.' + c) })));
   protected readonly readTools = computed(() => this.s()?.catalog.filter((x) => !x.write).map((x) => x.name) ?? []);
+  /** Tools off by default (AI summaries: one model call per new summary). */
+  protected readonly optIn = computed(() => new Set(this.s()?.catalog.filter((x) => x.optIn).map((x) => x.name) ?? []));
   protected readonly writeTools = computed(() => this.s()?.catalog.filter((x) => x.write).map((x) => x.name) ?? []);
   protected readonly snippet = computed(() => mcpSnippet(this.client() as McpClient, this.s()?.url ?? '', this.secret()?.secret ?? 'sk_…'));
 

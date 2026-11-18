@@ -3,6 +3,7 @@ import './player.css';
 import type { Engine } from './engine.js';
 import { DomEngine } from './dom-engine.js';
 import { FramesEngine } from './frames-engine.js';
+import { drawSegments } from './segments.js';
 import { restartAt } from './checkpoints.js';
 import { parseParentMessage, LOG_LEVELS, SPEEDS, type ConsoleEntry, type LoadMeta, type Marker, type NetworkEntry, type PlayerMessage, type PlayerMode } from './messages.js';
 import { contextAt, density, inactiveRanges, skipTarget, type Range } from './activity.js';
@@ -372,6 +373,7 @@ window.addEventListener('message', (e) => {
     case 'markers': addMarkers(m.items); break;
     case 'network': netItems = m.items; renderPanel(); addMarkers(m.items.filter(isFailed).map((n) => ({ t: n.t, kind: 'network' as const, label: `${n.method} ${n.url}` }))); break;
     case 'console': conItems = m.items; renderPanel(); break;
+    case 'segments': drawSegments(track, m.items, total()); break;
   }
   if (m.type === 'load' || m.type === 'chunk') placeMarkers();
 });

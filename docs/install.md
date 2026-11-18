@@ -46,6 +46,8 @@ openssl rand -hex 32   # ENCRYPTION_KEY (ne jamais la changer ensuite : elle chi
 | `METRICS_TOKEN` | non | jeton Bearer pour `/metrics` ; vide = réseau interne seulement |
 | `REQUIRE_EMAIL_VERIFICATION`, `SIGNUP_RATE_PER_HOUR`, `ORG_DELETION_GRACE_DAYS`, `DEFAULT_PLAN` | non | mode `multi` : défauts `true`, 5, 14, aucun plan |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | non | facturation en libre-service (les deux ou aucune), webhook `POST /api/v1/billing/webhook` |
+| `ANTHROPIC_API_KEY` ou `CLAUDE_CODE_OAUTH_TOKEN` | non | résumés IA des sessions (Claude Agent SDK). Clé de la Console Claude, ou jeton d'abonnement obtenu par `claude setup-token`. Vide = fonction désactivée (le dashboard l'indique) |
+| `REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR` | non | défauts `claude-sonnet-5-5`, `low`, 20 résumés par projet et par heure |
 
 3. Vérifier que le réseau `dokploy-network` existe (créé par Dokploy).
 4. Onglet Domains du compose dans Dokploy : ajouter `tracking.sheephost.fr` (service `app`, port 3000, HTTPS désactivé car TLS est terminé en amont par Caddy). Aucun label Traefik dans le compose.

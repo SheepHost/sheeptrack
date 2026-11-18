@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 import { Issue, ObserveApi, rangeBounds } from '../../core/api-observe';
 import { GlobalFilters } from '../../core/filters';
@@ -16,7 +16,7 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
 /** Issues: errors grouped by fingerprint (FR-DBG-02). The version filter is the global one. */
 @Component({
   selector: 'st-errors-page',
-  imports: [HelpLink, ProjectGate, Badge, Button, Input, LoadError, Select, Table],
+  imports: [HelpLink, ProjectGate, Badge, Button, Input, LoadError, RouterLink, Select, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -36,6 +36,11 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
             @case ('versions') { <span class="vers">@for (v of row.versionList; track v) { <st-badge>{{ v }}</st-badge> }</span> }
             @case ('firstSeen') { <span class="nw">{{ row.firstSeen }}</span> }
             @case ('lastSeen') { <span class="nw">{{ row.lastSeen }}</span> }
+            @case ('replay') {
+              @if (row.replay; as r) {
+                <a st-button size="sm" variant="ghost" class="nw" routerLink="/sessions/{{ r.sessionId }}" [queryParams]="replayParams(r.ts)" (click)="$event.stopPropagation()" (keydown.enter)="$event.stopPropagation()">{{ t('errors.watch') }}</a>
+              }
+            }
             @default { {{ row[col.key] }} }
           }
         </ng-template>
@@ -93,10 +98,14 @@ export class ErrorsPage {
   protected readonly columns = computed<Column[]>(() => [
     { key: 'title', label: this.t('errors.col.issue') }, { key: 'status', label: this.t('errors.status') }, { key: 'count', label: this.t('errors.col.count'), num: true },
     { key: 'firstSeen', label: this.t('errors.col.first') }, { key: 'lastSeen', label: this.t('errors.col.last') }, { key: 'versions', label: this.t('errors.col.versions') },
+    { key: 'replay', label: this.t('errors.col.replay') },
   ]);
   protected readonly rows = computed(() => this.data().map((i) => ({
     id: i.id, title: i.title, status: i.status, count: this.i18n.number(Number(i.count)), firstSeen: this.i18n.date(i.firstSeen), lastSeen: this.i18n.date(i.lastSeen), versionList: i.versions.slice(-3),
+    replay: i.replay ?? null,
   })));
+  /** Opens the replay at the moment of the error (`at` = event timestamp, the player starts a little before). */
+  protected replayParams = (ts: string) => ({ ...this.global.params(), at: ts });
 
   protected set(p: Record<string, string | null>): void { void this.router.navigate([], { queryParams: p, queryParamsHandling: 'merge' }); }
   protected search(e: Event): void { e.preventDefault(); this.set({ q: this.draft().trim() || null }); }

@@ -1,0 +1,186 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { PrismaService } from '../core/prisma.service.js';
+import type { ReplayService } from '../replay/replay.service.js';
+import { AgentSdkRunner, AiRunError, collect, type AiRunner, type QueryFn } from './agent-runner.js';
+import { ReplayAiService } from './replay-ai.service.js';
+import { normalize, SUMMARY_JSON_SCHEMA, type SummaryOutput } from './summary.js';
+import { buildTimeline, cleanSelector, cleanUrl, scrub } from './timeline.js';
+
+const OUT: SummaryOutput = {
+  summary: 'The user opened checkout and hit a payment error.', intent: 'Buy a product', outcome: 'failure',
+  frictions: [{ t: 12_000, text: 'POST /api/pay failed' }], reproSteps: ['Open /checkout', 'Click Pay'],
+  segments: [{ startMs: 0, endMs: 10_000, tone: 'good', label: 'Browsing' }, { startMs: 10_000, endMs: 20_000, tone: 'bad', label: 'Payment fails' }],
+};
+
+async function* stream(...msgs: unknown[]): AsyncGenerator<SDKMessage> { for (const m of msgs) yield m as SDKMessage; }
+const success = (out: unknown) => ({ type: 'result', subtype: 'success', structured_output: out, total_cost_usd: 0.0021, usage: { input_tokens: 900, output_tokens: 200, cache_read_input_tokens: 100 } });
+
+// ---- anonymisation ----
+
+test('scrub: e-mails, ids, tokens, numbers and IPs never leave', () => {
+  const s = scrub('Login failed for jane.doe+x@example.com id 3f2b8c1e-1d2a-4c3b-9a8b-0123456789ab card 4111 1111 1111 1111 ip 10.0.0.12 token sk_live_ABCDEFGHIJKLMNOPQRSTUVWX123');
+  for (const leak of ['jane', 'example.com', '3f2b8c1e', '4111', '10.0.0.12', 'ABCDEFGH']) assert.ok(!s.includes(leak), `${leak} leaked: ${s}`);
+  assert.match(s, /\[email\]/);
+});
+
+test('cleanUrl: no query string, fragment, credentials or id segments', () => {
+  assert.equal(cleanUrl('https://user:pw@shop.test/orders/12345/items?email=a@b.c#x'), 'shop.test/orders/:id/items');
+  assert.equal(cleanUrl('/u/jane@example.com/settings'), '/u/:id/settings');
+  assert.equal(cleanUrl('/p/3f2b8c1e-1d2a-4c3b-9a8b-0123456789ab'), '/p/:id');
+});
+
+test('cleanSelector: ids and attribute values that look like identifiers go away', () => {
+  assert.equal(cleanSelector('div#user-12345 > input[name="email"]'), 'div#[id] > input[name]');
+});
+
+test('timeline: compact lines, masked fields, failures only, idle gaps, no distinct id or typed value', () => {
+  const t0 = Date.parse('2026-11-18T10:00:00Z');
+  const at = (s: number) => new Date(t0 + s * 1000);
+  const tl = buildTimeline({
+    origin: t0, durationMs: 120_000, platform: 'web',
+    events: [
+      { ts: at(0), name: '$pageview', props: { url: 'https://shop.test/checkout?coupon=SECRET', email: 'jane@example.com' } },
+      { ts: at(2), name: '$autocapture', props: { selector: 'input#email', tag: 'input', value: 'jane@example.com' } },
+      { ts: at(3), name: '$network', props: { method: 'GET', url: 'https://shop.test/api/cart', status: 200 } },
+      { ts: at(5), name: '$autocapture', props: { selector: 'button.pay', tag: 'button' } },
+      { ts: at(5.5), name: '$autocapture', props: { selector: 'button.pay', tag: 'button' } },
+      { ts: at(6), name: '$network', props: { method: 'post', url: 'https://shop.test/api/pay?user=42', status: 500 } },
+      { ts: at(6.2), name: '$error', props: { type: 'TypeError', message: 'Cannot read card of user jane@example.com' } },
+      { ts: at(6.4), name: '$console', props: { level: 'log', message: 'debug noise' } },
+      { ts: at(7), name: '$rageclick', props: { selector: 'button.pay', count: 4 } },
+      { ts: at(60), name: 'purchase_attempt', props: { email: 'jane@example.com', amount: 99 } },
+    ],
+  });
+  assert.match(tl.text, /^duration 02:00\.0 \(120000 ms\)\nplatform web\n00:00\.0 page shop\.test\/checkout\n/);
+  assert.match(tl.text, /00:02\.0 input field input#email \(value masked\)/);
+  assert.match(tl.text, /00:05\.0 click button\.pay \(x2\)/);
+  assert.match(tl.text, /00:06\.0 REQUEST FAILED POST shop\.test\/api\/pay -> 500/);
+  assert.match(tl.text, /RAGE CLICK button\.pay x4/);
+  assert.match(tl.text, /idle 53s/);
+  assert.match(tl.text, /event "purchase_attempt"/);
+  assert.match(tl.text, /idle 60s until the end/);
+  for (const leak of ['jane', 'SECRET', 'coupon', 'user=42', 'debug noise', '/api/cart', '99']) assert.ok(!tl.text.includes(leak), `${leak} leaked`);
+});
+
+test('timeline: long sessions are trimmed in the middle', () => {
+  const events = Array.from({ length: 900 }, (_, i) => ({ ts: new Date(i * 1000), name: '$autocapture', props: { selector: `a.l${i}`, tag: 'a' } }));
+  const tl = buildTimeline({ origin: 0, durationMs: 900_000, events });
+  assert.equal(tl.lines, 401);
+  assert.match(tl.text, /\.\.\. 500 lines omitted \.\.\./);
+});
+
+// ---- output ----
+
+test('normalize: segments clamped to the session, ordered, without overlap; texts capped', () => {
+  const n = normalize({ ...OUT, segments: [
+    { startMs: 15_000, endMs: 50_000, tone: 'bad', label: 'b' }, { startMs: -5, endMs: 16_000, tone: 'good', label: 'a' }, { startMs: 3, endMs: 3, tone: 'neutral', label: 'empty' },
+  ], summary: 'x'.repeat(5000) }, 30_000);
+  assert.deepEqual(n.segments, [{ startMs: 0, endMs: 16_000, tone: 'good', label: 'a' }, { startMs: 16_000, endMs: 30_000, tone: 'bad', label: 'b' }]);
+  assert.equal(n.summary.length, 1200);
+});
+
+test('the JSON schema handed to the SDK is draft-07 with every field required', () => {
+  assert.equal(SUMMARY_JSON_SCHEMA.$schema, 'http://json-schema.org/draft-07/schema#');
+  assert.deepEqual((SUMMARY_JSON_SCHEMA.required as string[]).sort(), ['frictions', 'intent', 'outcome', 'reproSteps', 'segments', 'summary']);
+});
+
+// ---- Agent SDK (mocked query) ----
+
+test('runner: locked-down options (no tools, nothing pre-approved, 1 turn, no settings, env reduced to the credential)', async () => {
+  process.env.DATABASE_URL_SENTINEL = 'postgres://secret';
+  let seen: Options | undefined, prompt = '';
+  const q: QueryFn = (a) => { seen = a.options; prompt = a.prompt; return stream(success(OUT)); };
+  const r = await new AgentSdkRunner({ model: 'claude-sonnet-5-5', effort: 'low', maxTurns: 1, timeoutMs: 5000, apiKey: 'sk-ant-test' }, q).run('timeline');
+  assert.deepEqual(r.output, OUT);
+  assert.equal(r.inputTokens, 1000);
+  assert.equal(r.costUsd, 0.0021);
+  assert.equal(prompt, 'timeline');
+  const o = seen!;
+  assert.equal(o.model, 'claude-sonnet-5-5');
+  assert.deepEqual(o.tools, []);
+  assert.deepEqual(o.allowedTools, []);
+  assert.equal(o.maxTurns, 1);
+  assert.deepEqual(o.settingSources, []);
+  assert.deepEqual(o.mcpServers, {});
+  assert.equal(o.persistSession, false);
+  assert.equal(o.outputFormat?.type, 'json_schema');
+  assert.equal(o.env?.ANTHROPIC_API_KEY, 'sk-ant-test');
+  assert.equal(o.env?.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+  assert.ok(!Object.values(o.env ?? {}).includes('postgres://secret'), 'server environment leaked to the subprocess');
+  assert.ok(!('DATABASE_URL' in (o.env ?? {})));
+  const sig = { signal: new AbortController().signal, toolUseID: 'x' } as never;
+  const can = async (name: string, input: Record<string, unknown> = {}) => (await o.canUseTool!(name, input, sig))?.behavior;
+  assert.equal(await can('Bash', { command: 'ls' }), 'deny');
+  assert.equal(await can('WebFetch'), 'deny');
+  assert.equal(await can('StructuredOutput'), 'allow');
+  delete process.env.DATABASE_URL_SENTINEL;
+});
+
+test('runner: OAuth token used when no API key is set', async () => {
+  let env: Options['env'];
+  await new AgentSdkRunner({ model: 'm', effort: 'low', maxTurns: 1, timeoutMs: 5000, oauthToken: 'oat' }, (a) => { env = a.options?.env; return stream(success(OUT)); }).run('x');
+  assert.equal(env?.CLAUDE_CODE_OAUTH_TOKEN, 'oat');
+  assert.equal(env?.ANTHROPIC_API_KEY, undefined);
+});
+
+test('collect: falls back to the StructuredOutput call when the turn limit ends the run', async () => {
+  const r = await collect(stream(
+    { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'StructuredOutput', input: OUT }] } },
+    { type: 'result', subtype: 'error_max_turns', total_cost_usd: 0.001, usage: { input_tokens: 10, output_tokens: 5 } },
+  ));
+  assert.deepEqual(r.output, OUT);
+});
+
+test('collect: invalid output, error results and thrown runs are AiRunError', async () => {
+  await assert.rejects(collect(stream(success({ summary: 'only this' }))), AiRunError);
+  await assert.rejects(collect(stream({ type: 'result', subtype: 'error_max_structured_output_retries' })), AiRunError);
+  async function* boom(): AsyncGenerator<SDKMessage> { throw new Error('spawn failed'); }
+  await assert.rejects(collect(boom()), /spawn failed/);
+});
+
+// ---- service ----
+
+function fakeService(runner: AiRunner | null, store = new Map<string, any>()) {
+  const tx = {
+    replayAiSummary: {
+      findUnique: async ({ where }: any) => store.get(where.projectId_sessionId.sessionId) ?? null,
+      upsert: async ({ create, update, where }: any) => { const row = { ...(store.get(where.projectId_sessionId.sessionId) ?? create), ...update }; store.set(row.sessionId, row); return row; },
+    },
+    session: { findUnique: async ({ where }: any) => (where.projectId_id.id === 's1' ? { id: 's1' } : null) },
+  };
+  const prisma = { withOrg: (_o: string, fn: (t: unknown) => unknown) => fn(tx) } as unknown as PrismaService;
+  const t0 = Date.parse('2026-11-18T10:00:00Z');
+  const replay = {
+    detail: async () => ({ session: { startedAt: new Date(t0), durationMs: 20_000, platform: 'web' }, events: [{ ts: new Date(t0 + 1000), name: '$pageview', props: { url: '/checkout' } }] }),
+    chunks: async () => [{ firstTs: new Date(t0), lastTs: new Date(t0 + 20_000) }],
+  } as unknown as ReplayService;
+  return { svc: new ReplayAiService(prisma, replay, runner), store };
+}
+
+test('service: not configured without a runner, none before generation, ready after; one run for concurrent calls', async () => {
+  assert.deepEqual(await fakeService(null).svc.get('o', 'p', 's1'), { status: 'not_configured' });
+  assert.deepEqual(await fakeService(null).svc.generate('o', 'p', 's1'), { status: 'not_configured' });
+
+  let calls = 0, prompt = '';
+  const runner: AiRunner = { run: async (p) => { calls++; prompt = p; await new Promise((r) => setTimeout(r, 10)); return { output: OUT, inputTokens: 1, outputTokens: 1, costUsd: 0 }; } };
+  const { svc, store } = fakeService(runner);
+  assert.deepEqual(await svc.get('o', 'p', 's1'), { status: 'none' });
+  await assert.rejects(svc.get('o', 'p', 'unknown'), /Session not found/);
+  const [a, b] = await Promise.all([svc.generate('o', 'p', 's1', 'fr'), svc.generate('o', 'p', 's1', 'fr')]);
+  assert.equal(calls, 1);
+  assert.match(prompt, /French/);
+  assert.match(prompt, /00:01\.0 page \/checkout/);
+  assert.equal(a.status, 'ready');
+  assert.deepEqual(b, a);
+  assert.equal(store.get('s1').organizationId, 'o');
+  const got = await svc.get('o', 'p', 's1');
+  assert.equal(got.status === 'ready' && got.summary.outcome, 'failure');
+});
+
+test('service: a failing run is a 503, not a stored summary', async () => {
+  const { svc, store } = fakeService({ run: async () => { throw new AiRunError('no output'); } });
+  await assert.rejects(svc.generate('o', 'p', 's1'), (e: any) => e.getStatus() === 503);
+  assert.equal(store.size, 0);
+});

@@ -1,0 +1,61 @@
+import * as z from 'zod';
+
+/** What the model must return (validated by the Agent SDK against the JSON Schema, then again here). */
+export const SummarySchema = z.object({
+  summary: z.string().describe('2 to 4 sentences: what the user did and how it went'),
+  intent: z.string().describe('What the user was most likely trying to achieve, one sentence'),
+  outcome: z.enum(['success', 'failure', 'unclear']).describe('Did the user reach that goal?'),
+  frictions: z.array(z.object({
+    t: z.number().describe('Offset in ms of the moment (from the timeline clock)'),
+    text: z.string().describe('What went wrong or slowed the user down'),
+  })).describe('Friction points, empty when none'),
+  reproSteps: z.array(z.string()).describe('Steps to reproduce, only when a bug (error, failed request, broken click) was seen; else empty'),
+  segments: z.array(z.object({
+    startMs: z.number(), endMs: z.number(),
+    tone: z.enum(['good', 'bad', 'neutral']).describe('good = progressing, bad = stuck/error/frustration, neutral = browsing or idle'),
+    label: z.string().describe('2 to 5 words'),
+  })).describe('Consecutive phases covering the session, in order'),
+});
+export type SummaryOutput = z.infer<typeof SummarySchema>;
+
+/** JSON Schema draft-07, the dialect the Agent SDK validates against. */
+export const SUMMARY_JSON_SCHEMA = z.toJSONSchema(SummarySchema, { target: 'draft-7' }) as Record<string, unknown>;
+
+const MAX_SEGMENTS = 24;
+const MAX_FRICTIONS = 12;
+const MAX_STEPS = 12;
+const cut = (s: string, n: number) => s.replace(/\s+/g, ' ').trim().slice(0, n);
+
+/** Bounds and orders what the model returned: segments clamped to the session and non-overlapping, texts capped. */
+export function normalize(o: SummaryOutput, durationMs: number): SummaryOutput {
+  const end = Math.max(0, durationMs);
+  const clamp = (v: number) => Math.round(Math.min(end, Math.max(0, v)));
+  const segments = o.segments
+    .map((s) => ({ startMs: clamp(Math.min(s.startMs, s.endMs)), endMs: clamp(Math.max(s.startMs, s.endMs)), tone: s.tone, label: cut(s.label, 60) }))
+    .filter((s) => s.endMs > s.startMs)
+    .sort((a, b) => a.startMs - b.startMs)
+    .slice(0, MAX_SEGMENTS);
+  for (let i = 1; i < segments.length; i++) if (segments[i].startMs < segments[i - 1].endMs) segments[i].startMs = segments[i - 1].endMs;
+  return {
+    summary: cut(o.summary, 1200),
+    intent: cut(o.intent, 300),
+    outcome: o.outcome,
+    frictions: o.frictions.slice(0, MAX_FRICTIONS).map((f) => ({ t: clamp(f.t), text: cut(f.text, 300) })).sort((a, b) => a.t - b.t),
+    reproSteps: o.reproSteps.slice(0, MAX_STEPS).map((s) => cut(s, 300)).filter(Boolean),
+    segments: segments.filter((s) => s.endMs > s.startMs),
+  };
+}
+
+export const SYSTEM_PROMPT = `You analyse one recorded user session of a website or app, given as a chronology of events.
+Each line starts with a clock (mm:ss.s from the start of the replay). Values typed by the user are never included, and placeholders such as [email], [id], [number] or :id stand for removed personal data: never guess them.
+Describe the behaviour, not the person. Do not invent events that are not in the chronology.
+Return the structured output only:
+- summary: 2 to 4 plain sentences.
+- intent: the most likely goal.
+- outcome: success when the goal looks reached, failure when the user hit an error or gave up, unclear otherwise.
+- frictions: errors, failed requests, rage/dead clicks, error clicks, long hesitations; t is the offset in milliseconds (convert the clock: 01:02.5 = 62500).
+- reproSteps: only when a bug was seen, the minimal steps to reproduce it, else an empty array.
+- segments: consecutive phases in milliseconds covering the session from 0 to its duration, tone good (progressing), bad (errors, frustration, stuck) or neutral (browsing, idle).`;
+
+export const userPrompt = (timeline: string, lang: 'fr' | 'en') =>
+  `Write every text field in ${lang === 'fr' ? 'French (with correct accents)' : 'English'}.\n\n<chronology>\n${timeline}\n</chronology>`;

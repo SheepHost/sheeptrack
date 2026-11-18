@@ -60,6 +60,16 @@ export const config = {
   playerDir: e.PLAYER_DIR || undefined,
   playerOrigin: undefined as string | undefined, // set below
   sdkDir: e.SDK_DIR || undefined,
+  /** AI session summaries through the Claude Agent SDK: on when a credential is set (API key preferred over the Claude subscription token). */
+  replayAi: {
+    apiKey: e.ANTHROPIC_API_KEY || undefined,
+    oauthToken: e.CLAUDE_CODE_OAUTH_TOKEN || undefined,
+    model: e.REPLAY_AI_MODEL || 'claude-sonnet-5-5',
+    effort: (['low', 'medium', 'high'].includes(e.REPLAY_AI_EFFORT ?? '') ? e.REPLAY_AI_EFFORT : 'low') as 'low' | 'medium' | 'high',
+    /** Summaries generated per project and per hour (regenerations included). */
+    ratePerHour: Math.max(1, Number(e.REPLAY_AI_RATE_PER_HOUR ?? 20)),
+    timeoutMs: Number(e.REPLAY_AI_TIMEOUT_MS ?? 90_000),
+  },
 };
 
 /** Optional absolute URL of a second host serving /player (SEC-07): the dashboard then embeds the player with allow-same-origin, which is only safe on another origin. */

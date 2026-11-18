@@ -375,12 +375,39 @@ model Session {
   comments       SessionComment[]
   views          SessionView[]
   playlistItems  SessionPlaylistItem[]
+  aiSummary      ReplayAiSummary?
 
   @@id([projectId, id])
   @@index([projectId, startedAt(sort: Desc)])
   @@index([projectId, distinctId])
   @@index([projectId, frustrationScore(sort: Desc), id(sort: Desc)])
   @@map("sessions")
+}
+
+/// AI summary of a session, built from its timestamped events (no video, no personal data). Regenerable: one row per session.
+model ReplayAiSummary {
+  projectId      String   @map("project_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  sessionId      String   @map("session_id")
+  summary        String
+  intent         String
+  /// success | failure | unclear
+  outcome        String
+  /// [{ t, text }]
+  frictions      Json     @default("[]")
+  /// string[] (empty when no bug was seen)
+  reproSteps     Json     @default("[]") @map("repro_steps")
+  /// [{ startMs, endMs, tone: good | bad | neutral, label }]
+  segments       Json     @default("[]")
+  model          String
+  inputTokens    Int      @default(0) @map("input_tokens")
+  outputTokens   Int      @default(0) @map("output_tokens")
+  costUsd        Float    @default(0) @map("cost_usd")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  session        Session  @relation(fields: [projectId, sessionId], references: [projectId, id], onDelete: Cascade)
+
+  @@id([projectId, sessionId])
+  @@map("replay_ai_summaries")
 }
 
 model ReplayChunk {

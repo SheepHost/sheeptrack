@@ -16,8 +16,32 @@ Plusieurs réplicas : un seul exécute chaque tâche (verrou session PostgreSQL)
 `DATABASE_MIGRATE_URL` (aussi utilisée par la sauvegarde : le rôle applicatif est soumis à la RLS et ne verrait rien), `METRICS_TOKEN`,
 `OPERATOR_EMAILS` (liste séparée par des virgules, e-mail vérifié exigé), `REQUIRE_EMAIL_VERIFICATION` (défaut `true` en mode multi ;
 ne pas passer à `false` en production multi), `SIGNUP_RATE_PER_HOUR` (défaut 5 par IP), `ORG_DELETION_GRACE_DAYS` (défaut 14),
-`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (voir Facturation).
+`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (voir Facturation), `ANTHROPIC_API_KEY` ou `CLAUDE_CODE_OAUTH_TOKEN`,
+`REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR`, `REPLAY_AI_TIMEOUT_MS` (voir Résumés IA des sessions).
 L'image doit contenir le client `pg_dump` (même version majeure que PostgreSQL).
+
+## Résumés IA des sessions (Claude Agent SDK)
+
+Désactivés tant que ni `ANTHROPIC_API_KEY` ni `CLAUDE_CODE_OAUTH_TOKEN` n'est défini : `GET`/`POST /api/v1/projects/:id/sessions/:sid/ai-summary`
+répondent `{ "status": "not_configured" }` et aucun processus n'est lancé. La clé API l'emporte si les deux sont renseignées.
+
+- **Ce qui part vers le modèle** : une chronologie texte de quelques ko construite à partir des événements de la session (pages, clics avec
+  sélecteur, champs touchés sans leur valeur, erreurs, requêtes en échec, clics de rage/morts/en erreur, `console.warn`/`error`, inactivités).
+  Jamais la vidéo, ni `distinct_id`, ni e-mail, ni valeur saisie, ni paramètre d'URL, ni propriété d'événement personnalisé
+  (`apps/server/src/replay-ai/timeline.ts`). C'est ce qui rend un résumé bon marché (environ 1 à 3 k jetons en entrée).
+- **Exécution** : le serveur lance Claude Code via l'Agent SDK (binaire natif embarqué dans l'image, paquet `…-linux-x64-musl` ou
+  `…-linux-arm64-musl`, bibliothèques `libgcc`/`libstdc++`). Aucun outil (`tools: []`, `allowedTools: []`, demandes d'outil refusées), un tour,
+  aucun réglage, MCP ni `CLAUDE.md` lu sur le disque, pas de session conservée, environnement du sous-processus réduit à la clé : la base, S3
+  et les secrets du serveur n'y sont pas transmis. Fichiers temporaires dans `$TMPDIR/sheeptrack-claude`.
+- **Coût et débit** : `REPLAY_AI_RATE_PER_HOUR` résumés par projet et par heure (défaut 20, 429 avec `Retry-After` au-delà), effort
+  `REPLAY_AI_EFFORT` (défaut `low`), délai maximal `REPLAY_AI_TIMEOUT_MS` (défaut 90 s, 503 ensuite). Chaque résumé journalise ses jetons et son
+  coût ; ils sont aussi stockés dans `replay_ai_summaries` (`input_tokens`, `output_tokens`, `cost_usd`).
+- **Stockage** : table `replay_ai_summaries` (RLS par organisation), une ligne par session, remplacée à la régénération et supprimée avec la
+  session (clé étrangère en cascade : suppression, effacement RGPD, rétention).
+- **MCP** : outil `summarize_session`, absent de la liste par défaut ; un admin le coche dans Paramètres > Agents IA (MCP).
+- **Licence** : `@anthropic-ai/claude-agent-sdk` n'est pas sous licence libre (conditions commerciales d'Anthropic, `pnpm licenses`
+  le rapporte « Unknown ») : il ne passe pas le contrôle de licences de la CI (NFR-14). Décision à prendre : l'exempter nommément comme
+  elkjs, ou garder les résumés IA hors de l'image publiée.
 
 ## Facturation (Stripe, mode multi)
 

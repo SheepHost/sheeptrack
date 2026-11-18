@@ -1,0 +1,98 @@
+import { Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { config } from '../config.js';
+import { PrismaService } from '../core/prisma.service.js';
+import { RateLimiter } from '../core/rate-limiter.js';
+import { TooManyRequestsException } from '../core/too-many-requests.js';
+import { ReplayService } from '../replay/replay.service.js';
+import { AiRunError, type AiRunner } from './agent-runner.js';
+import { normalize, userPrompt, type SummaryOutput } from './summary.js';
+import { buildTimeline } from './timeline.js';
+
+export const AI_RUNNER = Symbol('AI_RUNNER');
+
+export type SummaryView = SummaryOutput & { sessionId: string; model: string; createdAt: Date };
+export type SummaryState =
+  | { status: 'not_configured' }
+  | { status: 'none' }
+  | { status: 'ready'; summary: SummaryView };
+
+/** A session without any meaningful event is not worth a model call. */
+const MIN_LINES = 1;
+
+/** AI summaries of sessions from their timestamped events (cheap: a few kB of text, no video). */
+@Injectable()
+export class ReplayAiService {
+  private readonly log = new Logger('ReplayAi');
+  private readonly limiter = new RateLimiter();
+  /** One generation at a time per session: a double click or two viewers share the same run. */
+  private readonly inflight = new Map<string, Promise<SummaryView>>();
+
+  constructor(private readonly prisma: PrismaService, private readonly replay: ReplayService, @Inject(AI_RUNNER) private readonly runner: AiRunner | null) {}
+
+  get configured(): boolean { return this.runner !== null; }
+
+  async get(orgId: string, projectId: string, sessionId: string): Promise<SummaryState> {
+    const row = await this.prisma.withOrg(orgId, (tx) => tx.replayAiSummary.findUnique({ where: { projectId_sessionId: { projectId, sessionId } } }));
+    if (row) return { status: 'ready', summary: view(row) };
+    if (!this.configured) return { status: 'not_configured' };
+    await this.assertSession(orgId, projectId, sessionId);
+    return { status: 'none' };
+  }
+
+  /** 404 for a session that does not exist or belongs to another organization, like the other session routes. */
+  private async assertSession(orgId: string, projectId: string, sessionId: string): Promise<void> {
+    const exists = await this.prisma.withOrg(orgId, (tx) => tx.session.findUnique({ where: { projectId_id: { projectId, id: sessionId } }, select: { id: true } }));
+    if (!exists) throw new NotFoundException('Session not found');
+  }
+
+  /** Generates (or regenerates) the summary. Rate-limited per project; concurrent calls for one session share the run. */
+  async generate(orgId: string, projectId: string, sessionId: string, lang: 'fr' | 'en' = 'en'): Promise<SummaryState> {
+    if (!this.runner) return { status: 'not_configured' };
+    // Access first (RLS-scoped lookup), so neither the shared run nor the project budget is reachable for a session the caller cannot see.
+    await this.assertSession(orgId, projectId, sessionId);
+    const key = `${orgId}:${projectId}:${sessionId}`;
+    const running = this.inflight.get(key);
+    if (running) return { status: 'ready', summary: await running };
+    const perHour = config.replayAi.ratePerHour;
+    const wait = this.limiter.take(`ai:${projectId}`, perHour / 3600, perHour);
+    if (wait) throw new TooManyRequestsException(wait, 'AI summary limit reached for this project, try again later');
+    const p = this.run(this.runner, orgId, projectId, sessionId, lang).finally(() => this.inflight.delete(key));
+    this.inflight.set(key, p);
+    return { status: 'ready', summary: await p };
+  }
+
+  private async run(runner: AiRunner, orgId: string, projectId: string, sessionId: string, lang: 'fr' | 'en'): Promise<SummaryView> {
+    const [{ session, events }, chunks] = await Promise.all([this.replay.detail(orgId, projectId, sessionId), this.replay.chunks(orgId, projectId, sessionId)]);
+    const origin = chunks.length ? chunks[0].firstTs.getTime() : new Date(session.startedAt).getTime();
+    const durationMs = chunks.length ? Math.max(0, chunks[chunks.length - 1].lastTs.getTime() - origin) : session.durationMs;
+    const timeline = buildTimeline({ origin, durationMs, platform: session.platform, events });
+    if (timeline.lines < MIN_LINES) throw new NotFoundException('This session has no event to summarize');
+    let res;
+    try {
+      res = await runner.run(userPrompt(timeline.text, lang));
+    } catch (e) {
+      this.log.error(`Summary of session ${sessionId} failed: ${(e as Error).message}`);
+      throw new ServiceUnavailableException(e instanceof AiRunError ? 'The AI summary could not be generated, try again' : 'AI service unavailable');
+    }
+    const out = normalize(res.output, durationMs);
+    const data = {
+      summary: out.summary, intent: out.intent, outcome: out.outcome, frictions: out.frictions, reproSteps: out.reproSteps, segments: out.segments,
+      model: config.replayAi.model, inputTokens: res.inputTokens, outputTokens: res.outputTokens, costUsd: res.costUsd, createdAt: new Date(),
+    };
+    const row = await this.prisma.withOrg(orgId, (tx) => tx.replayAiSummary.upsert({
+      where: { projectId_sessionId: { projectId, sessionId } },
+      create: { projectId, organizationId: orgId, sessionId, ...data },
+      update: data,
+    }));
+    this.log.log(`Summary of session ${sessionId}: ${res.inputTokens} in / ${res.outputTokens} out tokens, $${res.costUsd.toFixed(4)}`);
+    return view(row);
+  }
+}
+
+function view(r: { sessionId: string; summary: string; intent: string; outcome: string; frictions: unknown; reproSteps: unknown; segments: unknown; model: string; createdAt: Date }): SummaryView {
+  return {
+    sessionId: r.sessionId, summary: r.summary, intent: r.intent, outcome: r.outcome as SummaryView['outcome'],
+    frictions: (r.frictions ?? []) as SummaryView['frictions'], reproSteps: (r.reproSteps ?? []) as string[], segments: (r.segments ?? []) as SummaryView['segments'],
+    model: r.model, createdAt: r.createdAt,
+  };
+}

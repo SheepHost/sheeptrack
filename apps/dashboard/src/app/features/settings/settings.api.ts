@@ -7,7 +7,7 @@ export type Scope = 'read' | 'write' | 'export' | 'sourcemaps';
 export const SCOPES: Scope[] = ['read', 'write', 'export', 'sourcemaps'];
 export interface ApiKey { id: string; name: string; prefix: string; scopes: Scope[]; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }
 export type NewApiKey = ApiKey & { secret: string };
-export interface McpSettings { mcpEnabled: boolean; mcpTools: string[]; mcpWrite: boolean; url: string; catalog: { name: string; write: boolean }[] }
+export interface McpSettings { mcpEnabled: boolean; mcpTools: string[]; mcpWrite: boolean; url: string; catalog: { name: string; write: boolean; optIn?: boolean }[] }
 export type McpPatch = Partial<Pick<McpSettings, 'mcpEnabled' | 'mcpTools' | 'mcpWrite'>>;
 export interface ProjectMember { userId: string; email: string; name: string | null; role: Exclude<Role, 'owner'> }
 

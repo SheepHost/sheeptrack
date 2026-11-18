@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { allowedTools, flagView, issueView, TOOLS } from './tools.js';
+import { allowedTools, flagView, issueView, summaryView, TOOLS } from './tools.js';
 
 const READ = TOOLS.filter((t) => !t.write).map((t) => t.name);
+/** The column default: read tools minus the opt-in ones (AI summaries cost a model call). */
+const DEFAULT_READ = TOOLS.filter((t) => !t.write && !t.optIn).map((t) => t.name);
 const ALL = TOOLS.map((t) => t.name);
 const names = (s: Parameters<typeof allowedTools>[0], scopes?: string[]) => allowedTools(s, scopes).map((t) => t.name);
 
@@ -16,11 +18,12 @@ test('gating: disabled serves nothing, the allow-list filters, writes need the s
   assert.deepEqual(names({ mcpEnabled: true, mcpTools: READ, mcpWrite: true }, ['read', 'write']), READ, 'write tools still need the allow-list');
 });
 
-test('the column default (schema + migration) allows exactly the read tools', () => {
+test('the column default (schema + migration) allows exactly the read tools that are not opt-in', () => {
   const schema = readFileSync(new URL('../../prisma/schema.prisma', import.meta.url), 'utf8');
   const migration = readFileSync(new URL('../../prisma/migrations/20261108000000_mcp_settings/migration.sql', import.meta.url), 'utf8');
-  assert.equal(schema.match(/mcpTools .*@default\(\[(.*?)\]\)/)![1], READ.map((n) => `"${n}"`).join(', '));
-  assert.equal(migration.match(/ARRAY\[(.*?)\]/)![1], READ.map((n) => `'${n}'`).join(', '));
+  assert.equal(schema.match(/mcpTools .*@default\(\[(.*?)\]\)/)![1], DEFAULT_READ.map((n) => `"${n}"`).join(', '));
+  assert.equal(migration.match(/ARRAY\[(.*?)\]/)![1], DEFAULT_READ.map((n) => `'${n}'`).join(', '));
+  assert.ok(!DEFAULT_READ.includes('summarize_session'), 'AI summaries stay off until an admin enables them');
 });
 
 test('shaping: flags lose targeting rules and payloads, issues keep counts only', () => {
@@ -38,4 +41,14 @@ test('shaping: flags lose targeting rules and payloads, issues keep counts only'
   const i = issueView(issue);
   assert.equal(i.count, 12);
   assert.deepEqual(Object.keys(i).sort(), ['count', 'firstSeen', 'id', 'lastSeen', 'lastVersion', 'status', 'title']);
+});
+
+test('shaping: a session summary carries texts, outcome and segments only', () => {
+  const row = {
+    sessionId: 's1', projectId: 'p', organizationId: 'o', distinctId: 'jane@example.com', summary: 'Paid', intent: 'Buy', outcome: 'success',
+    frictions: [], reproSteps: [], segments: [{ startMs: 0, endMs: 10, tone: 'good', label: 'Checkout' }], model: 'm', costUsd: 0.01, createdAt: new Date(0),
+  };
+  const v = summaryView(row);
+  assert.deepEqual(Object.keys(v).sort(), ['frictions', 'generatedAt', 'intent', 'outcome', 'reproSteps', 'segments', 'summary']);
+  assert.ok(!JSON.stringify(v).includes('jane@'));
 });

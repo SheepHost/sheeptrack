@@ -11,13 +11,13 @@ import { IssuesService } from './issues.service.js';
 export class IssuesController {
   constructor(private readonly issues: IssuesService) {}
 
-  @ApiOperation({ summary: 'Filterable list (status, version, period): { items, nextCursor }' })
+  @ApiOperation({ summary: 'Filterable list (status, version, period): { items (with replay: latest occurrence in a recorded session, or null), nextCursor }' })
   @Get()
   list(@Param('projectId') projectId: string, @Query() q: IssuesQuery) {
     return this.issues.list(projectId, q);
   }
 
-  @ApiOperation({ summary: '{ issue, occurrences (stack + stackResolved), sessions }' })
+  @ApiOperation({ summary: '{ issue, occurrences (stack + stackResolved), sessions (touched by the issue, with errorAt and occurrences) }' })
   @Get(':issueId')
   detail(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('issueId') issueId: string, @Query() q: IssueDetailQuery) {
     return this.issues.detail(t.orgId!, projectId, issueId, q);
