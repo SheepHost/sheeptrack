@@ -28,8 +28,9 @@ const MIN_LINES = 1;
 export class ReplayAiService {
   private readonly log = new Logger('ReplayAi');
   private readonly limiter = new RateLimiter();
-  /** One generation at a time per session: a double click or two viewers share the same run. */
-  private readonly inflight = new Map<string, Promise<SummaryView>>();
+  /** One generation at a time per session: a double click or two viewers asking for the same language share the run;
+   *  another language waits for it, since both write the same summary row. */
+  private readonly inflight = new Map<string, { lang: 'fr' | 'en'; p: Promise<SummaryView> }>();
 
   constructor(
     private readonly prisma: PrismaService, private readonly replay: ReplayService,
@@ -53,9 +54,8 @@ export class ReplayAiService {
   async get(orgId: string, projectId: string, sessionId: string): Promise<SummaryState> {
     const row = await this.prisma.withOrg(orgId, (tx) => tx.replayAiSummary.findUnique({ where: { projectId_sessionId: { projectId, sessionId } } }));
     if (row) return { status: 'ready', summary: view(row) };
-    if (!(await this.runnerFor(orgId))) return { status: 'not_configured' };
     await this.assertSession(orgId, projectId, sessionId);
-    return { status: 'none' };
+    return (await this.runnerFor(orgId)) ? { status: 'none' } : { status: 'not_configured' };
   }
 
   /** 404 for a session that does not exist or belongs to another organization, like the other session routes. */
@@ -66,18 +66,21 @@ export class ReplayAiService {
 
   /** Generates (or regenerates) the summary. Rate-limited per project; concurrent calls for one session share the run. */
   async generate(orgId: string, projectId: string, sessionId: string, lang: 'fr' | 'en' = 'en'): Promise<SummaryState> {
+    // Access first (RLS-scoped lookup), so neither the shared run nor the project budget is reachable for a session the
+    // caller cannot see, and an unknown session is a 404 even without a credential.
+    await this.assertSession(orgId, projectId, sessionId);
     const runner = await this.runnerFor(orgId);
     if (!runner) return { status: 'not_configured' };
-    // Access first (RLS-scoped lookup), so neither the shared run nor the project budget is reachable for a session the caller cannot see.
-    await this.assertSession(orgId, projectId, sessionId);
     const key = `${orgId}:${projectId}:${sessionId}`;
-    const running = this.inflight.get(key);
-    if (running) return { status: 'ready', summary: await running };
+    for (let running = this.inflight.get(key); running; running = this.inflight.get(key)) {
+      if (running.lang === lang) return { status: 'ready', summary: await running.p };
+      await running.p.catch(() => undefined);
+    }
     const perHour = config.replayAi.ratePerHour;
     const wait = this.limiter.take(`ai:${projectId}`, perHour / 3600, perHour);
     if (wait) throw new TooManyRequestsException(wait, 'AI summary limit reached for this project, try again later');
     const p = this.run(runner, orgId, projectId, sessionId, lang).finally(() => this.inflight.delete(key));
-    this.inflight.set(key, p);
+    this.inflight.set(key, { lang, p });
     return { status: 'ready', summary: await p };
   }
 

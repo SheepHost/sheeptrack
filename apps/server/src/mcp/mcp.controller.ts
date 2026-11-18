@@ -56,7 +56,7 @@ export class McpController {
     };
     const server = new McpServer({ name: 'sheeptrack', version: '1.0.0' });
     for (const tool of allowedTools(project, p.scopes)) {
-      server.registerTool(tool.name, { description: tool.description, inputSchema: tool.input, annotations: { readOnlyHint: !tool.write } }, async (args: unknown) => {
+      server.registerTool(tool.name, { description: tool.description, inputSchema: tool.input, annotations: { readOnlyHint: !tool.write && !tool.sideEffects } }, async (args: unknown) => {
         try {
           const out = await tool.run(ctx, args); // runs inside the request's TenantContext (set by AuthGuard)
           return { content: [{ type: 'text' as const, text: JSON.stringify(out) }] };

@@ -60,6 +60,8 @@ test('not configured without a credential: GET and POST say so, nothing is spawn
   const r = await A.client.req('POST', `${base()}/sessions/${sid}/ai-summary`, {});
   assert.equal(r.status, 200);
   assert.deepEqual(r.json, { status: 'not_configured' });
+  assert.equal((await A.client.req('GET', `${base()}/sessions/nope/ai-summary`)).status, 404, 'unknown session: 404 before not_configured');
+  assert.equal((await A.client.req('POST', `${base()}/sessions/nope/ai-summary`, {})).status, 404);
 });
 
 test('generate, read back, regenerate; no personal data in the prompt; tenant isolation; deleted with the session', async () => {
@@ -78,7 +80,7 @@ test('generate, read back, regenerate; no personal data in the prompt; tenant is
   const prompt = prompts.at(-1)!;
   assert.match(prompt, /French/);
   assert.match(prompt, /REQUEST FAILED POST shop\.test\/api\/pay -> 500/);
-  assert.match(prompt, /ERROR TypeError: card of \[email\] is undefined/);
+  assert.match(prompt, /ERROR TypeError: card of\n/, 'error message cut before the first non-word');
   assert.ok(!prompt.includes('jane'), 'distinct id / e-mail sent to the model');
   assert.ok(!prompt.includes('?email'), 'query string sent to the model');
 
@@ -86,7 +88,10 @@ test('generate, read back, regenerate; no personal data in the prompt; tenant is
   const row = (await h.owner.query('SELECT organization_id, input_tokens, cost_usd FROM replay_ai_summaries WHERE session_id = $1', [sid])).rows[0];
   assert.equal(row.organization_id, A.orgId);
   assert.equal(row.input_tokens, 1200);
+  const before = prompts.length;
   assert.equal((await A.client.req('POST', url, { lang: 'en' })).json.status, 'ready', 'regenerated');
+  assert.equal(prompts.length, before + 1, 'regeneration calls the runner again');
+  assert.match(prompts.at(-1)!, /English/);
   assert.equal((await h.owner.query('SELECT count(*)::int AS n FROM replay_ai_summaries WHERE session_id = $1', [sid])).rows[0].n, 1);
 
   // another organization cannot read nor spend this project's budget

@@ -146,8 +146,13 @@ test('share links never expose the seen state nor collections', async () => {
 });
 
 test('deleting a session cascades to its comments, views and playlist items', async () => {
+  // Every dependent row is created here, so the test does not rely on the ones left by the tests above.
   const col = (await A.client.req('POST', `${base()}/session-playlists`, { name: 'tmp', kind: 'collection' })).json;
-  await A.client.req('POST', `${base()}/session-playlists/${col.id}/items`, { sessionId: angry });
+  assert.equal((await A.client.req('POST', `${base()}/session-playlists/${col.id}/items`, { sessionId: angry })).status, 204);
+  assert.equal((await A.client.req('POST', `${base()}/sessions/${angry}/comments`, { offsetMs: 10, text: 'avant suppression' })).status, 201);
+  assert.equal((await A.client.req('POST', `${base()}/sessions/${angry}/view`)).status, 204);
+  const count = async (t: string) => (await h.owner.query(`SELECT count(*)::int AS n FROM ${t} WHERE project_id = $1 AND session_id = $2`, [project.id, angry])).rows[0].n;
+  for (const t of ['session_comments', 'session_views', 'session_playlist_items']) assert.ok((await count(t)) > 0, `${t} seeded`);
   assert.equal((await A.client.req('DELETE', `${base()}/sessions/${angry}`)).status, 204);
   for (const t of ['session_comments', 'session_views', 'session_playlist_items']) {
     const n = (await h.owner.query(`SELECT count(*)::int AS n FROM ${t} WHERE project_id = $1 AND session_id = $2`, [project.id, angry])).rows[0].n;

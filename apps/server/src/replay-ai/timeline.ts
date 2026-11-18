@@ -28,18 +28,36 @@ const TOKEN = /\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,
 const DIGITS = /\d[\d .-]{5,}\d/g;
 const IPV4 = /\b\d{1,3}(\.\d{1,3}){3}\b/g;
 
-/** Free text (error and console messages, labels): personal data replaced by placeholders, length bounded. */
-export function scrub(text: unknown, max = 160): string {
-  if (typeof text !== 'string') return '';
+/** Identifier shapes (e-mails, ids, tokens, IPs, long numbers) replaced by placeholders; the rest of the text is unchanged. */
+export function redact(text: string): string {
   return text
     .replace(EMAIL, '[email]').replace(UUID, '[id]').replace(LONG_HEX, '[id]').replace(TOKEN, '[token]')
-    .replace(IPV4, '[ip]').replace(DIGITS, '[number]')
-    .replace(/\s+/g, ' ').trim().slice(0, max);
+    .replace(IPV4, '[ip]').replace(DIGITS, '[number]');
 }
 
-const ID_SEGMENT = /^(\d+|[0-9a-f]{8,}|[0-9a-f-]{36}|[A-Za-z0-9_-]{20,}|.*@.*)$/i;
+/** Short free text (screen and event names, labels): personal data replaced by placeholders, length bounded. */
+export function scrub(text: unknown, max = 160): string {
+  if (typeof text !== 'string') return '';
+  return redact(text).replace(/\s+/g, ' ').trim().slice(0, max);
+}
 
-/** URL reduced to host + path: no query string, no fragment, no credentials, id-like segments replaced by :id. */
+// Path segments: the first one is kept when it reads as a plain lowercase word (section name: /checkout, /docs), the
+// next ones only when they are in this list of common route words. Anything else (a username, a slug, a record id)
+// becomes :param. Segments are never sent raw: /patients/alice gives /patients/:param.
+const FIRST_SEGMENT = /^[a-z][a-z-]{0,23}$/;
+const ROUTE_WORDS = new Set([
+  'about', 'account', 'accounts', 'activity', 'add', 'address', 'admin', 'analytics', 'api', 'app', 'apply', 'auth', 'basket', 'billing',
+  'blog', 'book', 'booking', 'callback', 'cancel', 'cart', 'categories', 'category', 'checkout', 'comments', 'confirm', 'confirmation',
+  'contact', 'create', 'dashboard', 'delete', 'details', 'docs', 'download', 'edit', 'error', 'events', 'export', 'faq', 'feed', 'files',
+  'graphql', 'help', 'history', 'home', 'import', 'inbox', 'index', 'invite', 'invoices', 'items', 'list', 'login', 'logout', 'members',
+  'messages', 'new', 'notifications', 'order', 'orders', 'overview', 'page', 'pages', 'password', 'pay', 'payment', 'payments', 'plans',
+  'posts', 'preferences', 'pricing', 'privacy', 'product', 'products', 'profile', 'projects', 'register', 'reports', 'reset', 'review',
+  'search', 'security', 'session', 'sessions', 'settings', 'shipping', 'shop', 'signin', 'signup', 'status', 'step', 'subscribe',
+  'subscription', 'success', 'summary', 'support', 'team', 'teams', 'terms', 'update', 'upload', 'users', 'verify', 'view',
+  'v1', 'v2', 'v3',
+]);
+
+/** URL reduced to host + route template: no query string, fragment or credentials, unknown segments replaced by :param. */
 export function cleanUrl(raw: unknown): string {
   if (typeof raw !== 'string' || !raw) return '';
   let host = '', path = raw;
@@ -50,18 +68,67 @@ export function cleanUrl(raw: unknown): string {
   } catch {
     path = raw.split(/[?#]/)[0];
   }
-  const segs = path.split('/').map((s) => {
+  const segs = path.split('/').map((s, i) => {
+    if (i === 0 || s === '') return s;
     let d = s;
     try { d = decodeURIComponent(s); } catch { /* keep raw */ }
-    return ID_SEGMENT.test(d) ? ':id' : scrub(d, 60);
+    if (ROUTE_WORDS.has(d.toLowerCase())) return d.toLowerCase();
+    return i === 1 && FIRST_SEGMENT.test(d) ? d : ':param';
   });
   return `${host}${segs.join('/') || '/'}`.slice(0, 160);
 }
 
-/** CSS selector: ids and attribute values that look like identifiers are replaced, length bounded. */
+// Attributes whose name says what the element is (not who it is about); their value is kept only when it is a plain word.
+const SEMANTIC_ATTR = /^(role|type|data-pt-[a-z-]+)$/;
+const PLAIN_VALUE = /^[a-z][a-z-]{0,23}$/;
+
+/** CSS selector reduced to tags and semantic attributes ([role], [type], [data-pt-*]): ids, classes and other attributes
+ *  are dropped, since any of them can carry a name or an account handle (button#alice). */
 export function cleanSelector(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  return scrub(raw.replace(/#[\w-]*\d{3,}[\w-]*/g, '#[id]').replace(/\[([\w-]+)=["']?[^\]"']*["']?\]/g, '[$1]'), 120);
+  // Attribute blocks set aside first: their quoted values may hold spaces or combinator characters.
+  const blocks: string[] = [];
+  const flat = raw.replace(/\[[^\]]*\]/g, (b) => `\u0000${blocks.push(b) - 1}\u0000`);
+  const out = flat.split(/\s*([>+~])\s*|\s+/).filter((p) => p !== undefined && p !== '').map((token) => {
+    const part = token.replace(/\u0000(\d+)\u0000/g, (_, n: string) => blocks[Number(n)]);
+    if (part === '>' || part === '+' || part === '~') return part;
+    const tag = /^[a-zA-Z][a-zA-Z0-9-]*/.exec(part)?.[0]?.toLowerCase() ?? '';
+    const attrs: string[] = [];
+    for (const m of part.matchAll(/\[\s*([\w-]+)\s*(?:[~|^$*]?=\s*["']?([^\]"']*)["']?)?\s*\]/g)) {
+      const name = m[1].toLowerCase();
+      if (!SEMANTIC_ATTR.test(name)) continue;
+      const v = (m[2] ?? '').trim().toLowerCase();
+      attrs.push(v && PLAIN_VALUE.test(v) ? `[${name}=${v}]` : `[${name}]`);
+    }
+    return (tag || (attrs.length ? '' : '*')) + attrs.join('');
+  });
+  return out.join(' ').slice(0, 120);
+}
+
+// Error and console messages can repeat what the visitor typed (a display name, an address). Only the error type and the
+// first plain words up to the first one that is not a lowercase word (or a capitalised first word) are kept, quoted
+// parts removed: "Cannot read properties of undefined (reading 'x')" gives "Cannot read properties of undefined".
+const ERROR_TYPE = /^[A-Z][A-Za-z]{0,30}(Error|Exception)$/;
+const GIST_WORDS = 6;
+
+/** Type of a recorded error (TypeError, NetworkError...), or "Error" when it does not look like one. */
+export function errorType(v: unknown): string {
+  return typeof v === 'string' && ERROR_TYPE.test(v.trim()) ? v.trim() : 'Error';
+}
+
+/** First plain words of a message, without quoted parts, identifiers, numbers or anything after them. */
+export function messageGist(text: unknown): string {
+  if (typeof text !== 'string') return '';
+  const unquoted = text.replace(/(["'`]).*?\1/g, ' ').replace(/[([{].*$/, ' ');
+  const words: string[] = [];
+  for (const w of unquoted.split(/\s+/).filter(Boolean)) {
+    const bare = w.replace(/[.,;:!?]+$/, '');
+    const ok = words.length === 0 ? /^[A-Za-z][a-z]{0,19}$/.test(bare) : /^[a-z]{1,20}$/.test(bare);
+    if (!ok || words.length >= GIST_WORDS) break;
+    words.push(bare);
+    if (bare !== w) break; // punctuation ends the first clause
+  }
+  return words.join(' ');
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -87,7 +154,7 @@ function describe(name: string, p: Record<string, unknown>): string | null {
     case '$rageclick': return `RAGE CLICK ${cleanSelector(p.selector)}${num(p.count) ? ` x${p.count}` : ''}`.trim();
     case '$deadclick': return `DEAD CLICK (nothing happened) ${cleanSelector(p.selector)}`.trim();
     case '$errorclick': return `ERROR AFTER CLICK ${cleanSelector(p.selector)}`.trim();
-    case '$error': return `ERROR ${scrub(p.type ?? p.name, 40)}: ${scrub(p.message)}`.trim();
+    case '$error': { const g = messageGist(p.message); return `ERROR ${errorType(p.type ?? p.name)}${g ? `: ${g}` : ''}`; }
     case '$network': {
       const status = num(p.status) ?? 0;
       if (status > 0 && status < 400) return null; // successful requests are noise
@@ -95,7 +162,7 @@ function describe(name: string, p: Record<string, unknown>): string | null {
     }
     case '$console': {
       const level = str(p.level);
-      return level === 'error' || level === 'warn' ? `console.${level} ${scrub(p.message)}` : null;
+      return level === 'error' || level === 'warn' ? `console.${level} ${messageGist(p.message)}`.trim() : null;
     }
     case '$identify': case '$web_vitals': case '$scroll_depth': case '$feature_flag_called': return null;
     default:

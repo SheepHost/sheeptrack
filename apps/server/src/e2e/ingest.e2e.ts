@@ -1,9 +1,9 @@
 // Ingestion against the real stack: idempotent events and replay chunks, server-side consent, origin, config/flags.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { HeadObjectCommand } from '@aws-sdk/client-s3';
+import { HeadObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { Client, signup, start, uuid7, type Harness } from './harness.js';
 
 let h: Harness;
@@ -90,7 +90,8 @@ test('replay chunk: consent checked against consent_logs, idempotent on (session
 
   const rows = (await h.owner.query('SELECT s3_key, bytes FROM replay_chunks WHERE project_id = $1 AND session_id = $2', [project.id, sid])).rows;
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].s3_key, `o/${A.orgId}/p/${project.id}/s/${sid}/0.json.gz`);
+  // Content-addressed key: an identical retry rewrites the same object, a concurrent upload of other bytes cannot replace it.
+  assert.equal(rows[0].s3_key, `o/${A.orgId}/p/${project.id}/s/${sid}/0-${createHash('sha256').update(chunk).digest('hex').slice(0, 16)}.json.gz`);
   const s = (await h.owner.query('SELECT has_replay, bytes FROM sessions WHERE project_id = $1 AND id = $2', [project.id, sid])).rows[0];
   assert.equal(s.has_replay, true);
   assert.equal(Number(s.bytes), chunk.length);
@@ -107,6 +108,17 @@ test('replay chunk: consent checked against consent_logs, idempotent on (session
   }
   const flags = (await h.owner.query('SELECT seq, has_full_snapshot FROM replay_chunks WHERE project_id = $1 AND session_id = $2 ORDER BY seq', [project.id, sid])).rows;
   assert.deepEqual(flags.map((f) => f.has_full_snapshot), [true, false, true]);
+  const index = await A.client.req('GET', `/api/v1/projects/${project.id}/sessions/${sid}/replay`);
+  assert.equal(index.status, 200, index.text);
+  assert.deepEqual(index.json.map((c: { seq: number; hasFullSnapshot: boolean }) => [c.seq, c.hasFullSnapshot]), [[0, true], [1, false], [2, true]]);
+
+  // A losing concurrent upload for an existing seq (other bytes): duplicate, and the winner's object is untouched.
+  const loser = at([{ type: 3 }, { type: 3 }]);
+  const dup = await sdk().req('POST', `/i/v1/replay/${sid}/chunks?key=${project.publicKey}&seq=2`, loser, { 'content-type': 'text/plain' });
+  assert.deepEqual(dup.json, { duplicate: true });
+  const objects = await s3.client.send(new ListObjectsV2Command({ Bucket: s3.bucket, Prefix: `o/${A.orgId}/p/${project.id}/s/${sid}/2-` }));
+  assert.deepEqual(objects.Contents?.map((o) => o.Key), [(await h.owner.query('SELECT s3_key FROM replay_chunks WHERE project_id = $1 AND session_id = $2 AND seq = 2', [project.id, sid])).rows[0].s3_key],
+    'the losing object is removed, the winning one kept');
 
   // Withdrawal: the latest log wins.
   await sdk().req('POST', '/i/v1/consent', { api_key: project.publicKey, consent_id: consent.id, policy_version: 1, choices: { replay: false }, source: 'withdraw' });

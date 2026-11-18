@@ -12,6 +12,8 @@ export function heatPathRegex(pattern: string): string {
   if (!p.startsWith('/')) p = '/' + p;
   if (p.length > 1 && !p.endsWith('**')) p = p.replace(/\/+$/, '') || '/';
   if (p === '/') return '^/$';
+  // "/docs/**" is the subtree: /docs and /docs/ themselves too, not /docs-old.
+  if (p.endsWith('/**') && p.length > 3) return `${globToRegex(p.slice(0, -3)).slice(0, -1)}(/.*)?$`;
   return p.endsWith('**') ? globToRegex(p) : `${globToRegex(p).slice(0, -1)}/?$`;
 }
 

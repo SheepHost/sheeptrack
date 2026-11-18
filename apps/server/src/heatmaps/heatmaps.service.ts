@@ -104,23 +104,25 @@ export class HeatmapsService {
       }));
       const at = Date.parse(c.ts), until = c.until ? Date.parse(c.until) : null;
       for (const i of snapshotCandidates(chunks, at, until)) {
-        const snapTs = await this.fullSnapshotTs(chunks[i].s3Key);
-        if (snapTs === null || (until !== null && snapTs >= until)) continue;
+        const snapTs = await this.fullSnapshotTs(chunks[i].s3Key, until);
+        if (snapTs === null) continue;
         const { showSeq, showAt } = showTarget(chunks, i, snapTs, at, until);
+        if (Number.isNaN(new Date(showAt).getTime())) continue; // timestamp outside the Date range in a stored body
         return { sessionId: c.sessionId, seq: chunks[i].seq, showSeq, showAt: new Date(showAt).toISOString(), url: c.path, href: c.href, pageViewAt: c.ts };
       }
     }
     throw new NotFoundException('No replay snapshot available for this page');
   }
 
-  /** Timestamp of the last rrweb FullSnapshot in a chunk, null when there is none (or the chunk is unreadable). */
-  private async fullSnapshotTs(key: string): Promise<number | null> {
+  /** Timestamp of the last rrweb FullSnapshot in a chunk taken before `until` (the next page view, null = none), null when there
+   *  is none (or the chunk is unreadable). A later snapshot of the next page does not hide an earlier usable one. */
+  private async fullSnapshotTs(key: string, until: number | null): Promise<number | null> {
     try {
       const res = await this.s3.client.send(new GetObjectCommand({ Bucket: this.s3.bucket, Key: key }));
       let buf = Buffer.from(await res.Body!.transformToByteArray());
       if (buf[0] === 0x1f && buf[1] === 0x8b) buf = gunzipSync(buf);
       const events = (JSON.parse(buf.toString('utf8')) as { events?: { type?: number; timestamp?: number }[] }).events ?? [];
-      const snap = events.findLast((e) => e.type === 2 && typeof e.timestamp === 'number');
+      const snap = events.findLast((e) => e.type === 2 && typeof e.timestamp === 'number' && Number.isFinite(e.timestamp) && (until === null || e.timestamp < until));
       return snap ? snap.timestamp! : null;
     } catch (e) {
       this.log.warn(`snapshot chunk ${key}: ${(e as Error).message}`);

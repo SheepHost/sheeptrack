@@ -160,7 +160,7 @@ export async function pageSessions(run: Run, s: Scope, pathRegex: string, limit:
       SELECT e.session_id, e.ts, ${path} AS path, ${url} AS href
       FROM events e WHERE e.project_id = ${s.projectId}::uuid AND e.name IN ('$pageview', '$screen') AND e.session_id IS NOT NULL
         AND e.ts > now() - interval '30 days' AND ${path} ~ ${pathRegex}::text
-        AND EXISTS (SELECT 1 FROM replay_chunks c WHERE c.project_id = e.project_id AND c.session_id = e.session_id)
+        AND EXISTS (SELECT 1 FROM replay_chunks c WHERE c.project_id = e.project_id AND c.session_id = e.session_id AND c.kind = 'dom')
       ORDER BY e.ts DESC LIMIT ${limit}::int) v
     ORDER BY v.ts DESC`);
   return rows.map((r) => ({ sessionId: r.session_id, ts: new Date(r.ts).toISOString(), path: r.path, href: r.href, until: r.until ? new Date(r.until).toISOString() : null }));

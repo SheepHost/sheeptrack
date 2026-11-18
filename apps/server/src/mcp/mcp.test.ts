@@ -51,4 +51,11 @@ test('shaping: a session summary carries texts, outcome and segments only', () =
   const v = summaryView(row);
   assert.deepEqual(Object.keys(v).sort(), ['frictions', 'generatedAt', 'intent', 'outcome', 'reproSteps', 'segments', 'summary']);
   assert.ok(!JSON.stringify(v).includes('jane@'));
+  const leaky = summaryView({ ...row, summary: 'Paid as jane@example.com', reproSteps: ['Open /u/3f2b8c1e-1d2a-4c3b-9a8b-0123456789ab'], frictions: [{ t: 1, text: 'ip 10.0.0.12' }] });
+  for (const leak of ['jane@', '3f2b8c1e', '10.0.0.12']) assert.ok(!JSON.stringify(leaky).includes(leak), `${leak} returned`);
+});
+
+test('summarize_session is not advertised as read-only: it can spend budget and store a summary', () => {
+  const t = TOOLS.find((x) => x.name === 'summarize_session')!;
+  assert.equal(!t.write && !t.sideEffects, false);
 });

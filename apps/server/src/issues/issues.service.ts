@@ -34,22 +34,25 @@ export class IssuesService {
   }
 
   /**
-   * Per issue, its latest occurrence inside a session that has a replay ("watch the replay" at the moment of the error).
-   * One query for the page, each lookup bounded to the 30 days before the issue's last occurrence.
+   * Per issue, its latest retained occurrence inside a session whose stored chunks cover that moment ("watch the replay"
+   * at the time of the error). One query for the page: a single scan of the $error events between the page's earliest
+   * first occurrence and latest last occurrence, each issue keeping its own bounds.
    */
-  private async latestReplays(projectId: string, issues: { fingerprint: string; lastSeen: Date }[]) {
+  private async latestReplays(projectId: string, issues: { fingerprint: string; firstSeen: Date; lastSeen: Date }[]) {
     const out = new Map<string, { sessionId: string; ts: Date }>();
     if (!issues.length) return out;
+    const from = new Date(Math.min(...issues.map((i) => i.firstSeen.getTime()))).toISOString();
+    const to = new Date(Math.max(...issues.map((i) => i.lastSeen.getTime()))).toISOString();
     const rows = await this.prisma.tenant((tx) => tx.$queryRaw<{ fp: string; session_id: string; ts: Date }[]>`
-      SELECT f.fp, r.session_id, r.ts
-      FROM unnest(${issues.map((i) => i.fingerprint)}::text[], ${issues.map((i) => i.lastSeen.toISOString())}::timestamptz[]) AS f(fp, ls)
-      CROSS JOIN LATERAL (
-        SELECT e.session_id, e.ts FROM events e
-        JOIN sessions s ON s.project_id = e.project_id AND s.id = e.session_id AND s.has_replay
-        WHERE e.project_id = ${projectId}::uuid AND e.name = '$error' AND e.props->>'fingerprint' = f.fp
-          AND e.ts BETWEEN f.ls - interval '30 days' AND f.ls + interval '1 minute'
-        ORDER BY e.ts DESC LIMIT 1
-      ) r`);
+      SELECT DISTINCT ON (f.fp) f.fp, e.session_id, e.ts
+      FROM unnest(${issues.map((i) => i.fingerprint)}::text[], ${issues.map((i) => i.firstSeen.toISOString())}::timestamptz[],
+                  ${issues.map((i) => i.lastSeen.toISOString())}::timestamptz[]) AS f(fp, fs, ls)
+      JOIN events e ON e.props->>'fingerprint' = f.fp AND e.ts BETWEEN f.fs - interval '1 minute' AND f.ls + interval '1 minute'
+      JOIN sessions s ON s.project_id = e.project_id AND s.id = e.session_id AND s.has_replay
+      WHERE e.project_id = ${projectId}::uuid AND e.name = '$error'
+        AND e.ts BETWEEN ${from}::timestamptz - interval '1 minute' AND ${to}::timestamptz + interval '1 minute'
+        AND (SELECT min(c.first_ts) <= e.ts AND max(c.last_ts) >= e.ts FROM replay_chunks c WHERE c.project_id = e.project_id AND c.session_id = e.session_id)
+      ORDER BY f.fp, e.ts DESC`);
     for (const r of rows) out.set(r.fp, { sessionId: r.session_id, ts: r.ts });
     return out;
   }
@@ -59,9 +62,13 @@ export class IssuesService {
     const limit = q.limit ?? 20;
     const issue = await this.prisma.withOrg(orgId, (tx) => tx.issue.findFirst({ where: { id, projectId } }));
     if (!issue) throw new NotFoundException('Issue not found');
+    // Explicit UTC instants (a Date parameter is sent without offset and read in the session TimeZone). Occurrences share the
+    // upper bound of the session query below, so an error that lands after the issue was read shows in neither.
+    const firstSeen = issue.firstSeen.toISOString(), lastSeen = issue.lastSeen.toISOString();
     const rows = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<Occurrence[]>`
       SELECT id, ts, distinct_id, session_id, props FROM events
       WHERE project_id = ${projectId}::uuid AND name = '$error' AND props->>'fingerprint' = ${issue.fingerprint}
+        AND ts <= ${lastSeen}::timestamptz + interval '1 minute'
       ORDER BY ts DESC LIMIT ${limit}`);
     const resolved = new Map<string, Promise<string | null>>();
     const occurrences = await Promise.all(rows.map(async (r) => {
@@ -75,10 +82,12 @@ export class IssuesService {
     }));
     // Sessions touched by the issue (not only those of the latest occurrences): first occurrence in each, to open the replay at that moment.
     const touched = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<{ session_id: string; first_ts: Date; n: number }[]>`
-      SELECT session_id, min(ts) AS first_ts, count(*)::int AS n FROM events
-      WHERE project_id = ${projectId}::uuid AND name = '$error' AND props->>'fingerprint' = ${issue.fingerprint} AND session_id IS NOT NULL
-        AND ts BETWEEN ${issue.firstSeen}::timestamptz - interval '1 minute' AND ${issue.lastSeen}::timestamptz + interval '1 minute'
-      GROUP BY session_id ORDER BY max(ts) DESC LIMIT ${MAX_SESSIONS}`);
+      SELECT e.session_id, min(e.ts) AS first_ts, count(*)::int AS n FROM events e
+      WHERE e.project_id = ${projectId}::uuid AND e.name = '$error' AND e.props->>'fingerprint' = ${issue.fingerprint} AND e.session_id IS NOT NULL
+        AND e.ts BETWEEN ${firstSeen}::timestamptz - interval '1 minute' AND ${lastSeen}::timestamptz + interval '1 minute'
+        -- events outlive deleted or purged sessions: only sessions that still exist take one of the MAX_SESSIONS slots
+        AND EXISTS (SELECT 1 FROM sessions s WHERE s.project_id = e.project_id AND s.id = e.session_id)
+      GROUP BY e.session_id ORDER BY max(e.ts) DESC LIMIT ${MAX_SESSIONS}`);
     const rowsById = new Map(touched.length
       ? (await this.prisma.withOrg(orgId, (tx) => tx.session.findMany({
         where: { projectId, id: { in: touched.map((t) => t.session_id) } },

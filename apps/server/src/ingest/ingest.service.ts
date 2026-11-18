@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, PayloadTooLargeException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, PayloadTooLargeException, UnauthorizedException } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import type { Request } from 'express';
 import { gzipSync } from 'node:zlib';
@@ -54,6 +54,7 @@ const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 @Injectable()
 export class IngestService {
+  private readonly log = new Logger('Ingest');
   private readonly limiter = new RateLimiter();
   private readonly flagsLimiter = new RateLimiter();
   private readonly projects = new TtlCache<ProjectCtx | null>(CACHE_MS); // null cached too: random keys cost one query per 30 s
@@ -394,8 +395,11 @@ export class IngestService {
     if (!anyChunk) await this.checkReplayQuotas(p);
 
     const stored = isGzip(body) ? body : gzipSync(body);
-    const s3Key = objectKey(p.orgId, p.id, `s/${sessionId}/${seq}.json.gz`);
-    await this.s3.put(s3Key, stored, 'application/json', 'gzip'); // same key on retry: overwriting is idempotent
+    const digest = sha256(stored);
+    // The key carries the content hash: an identical retry rewrites the same bytes, while a concurrent upload of other
+    // bytes for the same seq writes its own object and can never replace the one the winning row points to.
+    const s3Key = objectKey(p.orgId, p.id, `s/${sessionId}/${seq}-${digest.slice(0, 16)}.json.gz`);
+    await this.s3.put(s3Key, stored, 'application/json', 'gzip');
     const now = Date.now();
     const first = new Date(Math.min(Number(chunk.first_ts), now));
     const last = new Date(Math.max(first.getTime(), Math.min(Number(chunk.last_ts), now)));
@@ -405,7 +409,7 @@ export class IngestService {
     const newSession = await this.prisma.withOrg(p.orgId, async (tx) => {
       const rows = await tx.$queryRaw<{ seq: number }[]>`
         INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256, has_full_snapshot)
-        VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${seq}, ${kind}, ${s3Key}, ${stored.length}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz, ${sha256(stored)}, ${checkpoint})
+        VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${seq}, ${kind}, ${s3Key}, ${stored.length}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz, ${digest}, ${checkpoint})
         ON CONFLICT DO NOTHING RETURNING seq`;
       if (!rows.length) return null;
       await tx.$executeRaw`
@@ -420,11 +424,25 @@ export class IngestService {
           duration_ms = LEAST(extract(epoch FROM GREATEST(sessions.ended_at, EXCLUDED.ended_at) - LEAST(sessions.started_at, EXCLUDED.started_at)) * 1000, 2147483647)::int`;
       return (await tx.replayChunk.count({ where: { projectId: p.id, sessionId } })) === 1;
     });
-    if (newSession === null) return { duplicate: true };
+    if (newSession === null) {
+      await this.dropLosingObject(p, where, s3Key);
+      return { duplicate: true };
+    }
     this.usage.add(p.orgId, 'replay_bytes', stored.length);
     if (newSession) this.usage.add(p.orgId, 'replay_sessions', 1);
     this.metrics.replayBytes.inc(stored.length);
     return { stored: true };
+  }
+
+  /** A concurrent upload won this seq: our object is unreferenced unless it is the same content (same key). Best effort,
+   *  the bucket reconciliation removes it later if this delete fails. */
+  private async dropLosingObject(p: ProjectCtx, where: { projectId_sessionId_seq: { projectId: string; sessionId: string; seq: number } }, s3Key: string) {
+    try {
+      const winner = await this.prisma.withOrg(p.orgId, (tx) => tx.replayChunk.findUnique({ where, select: { s3Key: true } }));
+      if (winner && winner.s3Key !== s3Key) await this.s3.deleteKeys([s3Key]);
+    } catch (e) {
+      this.log.warn(`Unreferenced replay object ${s3Key} left for reconciliation: ${(e as Error).message}`);
+    }
   }
 
   /** Session counts, checked once per session on its first chunk: org plan (FR-ORG-06) and project monthly quota (FR-PRJ-09). */

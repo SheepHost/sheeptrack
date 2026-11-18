@@ -83,7 +83,8 @@ export class ReplayService {
     }
     if (q.cursor) {
       const c = decodeCursor(q.cursor);
-      if (sort === 'startedAt' ? Number.isNaN(Date.parse(c.v)) : !/^\d{1,10}$/.test(c.v)) throw new BadRequestException('Invalid cursor');
+      // Numeric sorts are int columns: a ten-digit value above 2^31-1 would fail the cast in PostgreSQL instead of here.
+      if (sort === 'startedAt' ? Number.isNaN(Date.parse(c.v)) : !/^\d{1,10}$/.test(c.v) || Number(c.v) > 2147483647) throw new BadRequestException('Invalid cursor');
       const cmp = q.order === 'asc' ? Prisma.sql`>` : Prisma.sql`<`;
       where.push(Prisma.sql`(${col}, s.id) ${cmp} (${c.v}::${Prisma.raw(CAST[sort])}, ${c.id})`);
     }

@@ -17,3 +17,13 @@ test('chunkGzip returns valid gzip whether the store hands back the gzip blob or
     assert.deepEqual(gunzipSync(gz), json);
   }
 });
+
+test('list: a numeric cursor above the int range is an Invalid cursor, not a database error', async () => {
+  let queried = false;
+  const svc = new ReplayService({ withOrg: async () => { queried = true; return []; } } as unknown as PrismaService, {} as S3Service);
+  const cursor = (v: string) => Buffer.from(JSON.stringify([v, 's1'])).toString('base64url');
+  await assert.rejects(svc.list('o', 'p', { sort: 'frustrationScore', cursor: cursor('9999999999') }), /Invalid cursor/);
+  assert.equal(queried, false);
+  await svc.list('o', 'p', { sort: 'frustrationScore', cursor: cursor('2147483647') });
+  assert.equal(queried, true);
+});

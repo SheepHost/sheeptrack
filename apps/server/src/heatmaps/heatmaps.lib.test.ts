@@ -15,6 +15,8 @@ test('heatmap pattern: full URL, query, hash and trailing slash all match the st
   assert.ok(m('https://shop.example.com', '/') && m('/', '/') && !m('/', '/a'));
   assert.ok(m('/products/*', '/products/wool/') && !m('/products/*', '/products/wool/x'));
   assert.ok(m('/docs/**', '/docs/a/b'));
+  assert.ok(m('/docs/**', '/docs') && m('/docs/**', '/docs/'), 'the base of a subtree glob, with or without slash');
+  assert.ok(!m('/docs/**', '/docs-old') && !m('/docs/**', '/docs-old/a'));
   assert.ok(m('Checkout', 'Checkout') && !m('Checkout', '/Checkout'), 'mobile screen names stay as they are');
 });
 
