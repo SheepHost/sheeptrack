@@ -6,6 +6,7 @@ import { Settings } from '../../core/settings';
 import { Badge, EmptyState, Select, Skeleton } from '../../ui';
 import { fmtDuration, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
+import { ChunkLoader } from './chunk-loader';
 import { ParentMessage, parsePlayerMessage } from './player-protocol';
 import { ItemKind, TimelineItem, buildConsole, buildNetwork, buildTimeline, jumpTarget, loadMeta, pageBase, replayOrigin, toMarkers } from './player.logic';
 
@@ -21,8 +22,8 @@ const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'p
 
 /**
  * Sandboxed replay (SEC-07): the player runs in an iframe with `sandbox="allow-scripts"` (opaque origin, no cookies).
- * This component is its only link to the data: it fetches chunks with the user's credentials and forwards them by postMessage,
- * progressively, so playback starts before the whole session is downloaded.
+ * This component is its only link to the data: it fetches the chunks the player asks for with the user's credentials (several at a time)
+ * and forwards them by postMessage, so playback starts before the whole session is downloaded.
  */
 @Component({
   selector: 'st-session-replay',
@@ -99,9 +100,16 @@ export class SessionReplay {
   protected readonly chunkError = signal(false);
   private readonly time = signal(0);
   private ready = false;
-  private sent = new Set<number>();
-  private pumping = false;
   private alive = true;
+  /** Chunks by position (the player counts 0..N-1; stored seqs can have gaps), downloaded in parallel as the player asks for them. */
+  private readonly loader = new ChunkLoader(
+    (i) => {
+      const src = this.source(), d = valueOf(this.data);
+      return src && d && i < d.chunks.length ? src.chunk(d.chunks[i].seq) : Promise.reject(new Error('no chunk'));
+    },
+    (i, data) => { if (this.alive) this.post({ type: 'chunk', seq: i, data }); },
+    () => this.chunkError.set(true),
+  );
 
   protected readonly data = resource({
     params: () => this.source() ?? undefined,
@@ -124,7 +132,7 @@ export class SessionReplay {
       const m = parsePlayerMessage(e.data);
       if (!m) return;
       if (m.type === 'ready') this.onReady();
-      else if (m.type === 'needChunk') void this.pump(m.seq);
+      else if (m.type === 'needChunk') this.loader.want(m.seq);
       else if (m.type === 'time') this.time.set(m.current);
     };
     addEventListener('message', onMessage);
@@ -139,7 +147,7 @@ export class SessionReplay {
     return t === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
   }
 
-  private reset(): void { this.ready = false; this.sent = new Set(); this.pumping = false; this.chunkError.set(false); this.time.set(0); }
+  private reset(): void { this.ready = false; this.loader.reset(); this.chunkError.set(false); this.time.set(0); }
 
   private post(m: ParentMessage): void {
     // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
@@ -150,7 +158,6 @@ export class SessionReplay {
     const d = valueOf(this.data);
     if (!d || !d.chunks.length) return;
     this.ready = true;
-    this.sent = new Set();
     this.post({ type: 'theme', value: this.theme() });
     this.post({ type: 'reducedMotion', value: this.settings.reducedMotion() });
     this.post({ type: 'load', mode: d.chunks[0].kind, meta: loadMeta(d.chunks, d.detail.session.durationMs, pageBase(d.detail.events)) });
@@ -161,24 +168,7 @@ export class SessionReplay {
     if (to !== null) this.post({ type: 'seek', ms: Math.max(0, to - LEAD_MS) });
   }
 
-  /** Sequential download from position `from` on: one chunk in flight, each forwarded as soon as it arrives. */
-  private async pump(from: number): Promise<void> {
-    const src = this.source(), d = valueOf(this.data);
-    if (!src || !d || this.pumping) return;
-    this.pumping = true; this.chunkError.set(false);
-    try {
-      // The player counts chunks by position (0..N-1); stored seqs can have gaps.
-      for (let i = from; i < d.chunks.length; i++) {
-        if (this.sent.has(i)) continue;
-        const data = await src.chunk(d.chunks[i].seq);
-        if (!this.alive) return;
-        this.sent.add(i);
-        this.post({ type: 'chunk', seq: i, data });
-      }
-    } catch { this.chunkError.set(true); } finally { this.pumping = false; }
-  }
-
-  protected resume(): void { void this.pump(0); }
+  protected resume(): void { this.chunkError.set(false); this.loader.retry(); }
   protected jump(i: TimelineItem): void { this.post({ type: 'seek', ms: Math.max(0, i.t - LEAD_MS) }); this.frame()?.nativeElement.focus(); }
   protected clock(ms: number): string { return fmtDuration(ms); }
   protected tone(k: ItemKind) { return k === 'error' || k === 'rage' || k === 'errorclick' ? 'danger' : k === 'network' || k === 'dead' ? 'warning' : k === 'custom' ? 'primary' : 'neutral'; }

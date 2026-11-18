@@ -41,7 +41,8 @@ export interface SessionRow {
 }
 export interface TimelineEvent { id: string; ts: string; name: string; distinctId: string; props: Record<string, unknown> }
 export interface SessionDetail { session: SessionRow; events: TimelineEvent[] }
-export interface ChunkInfo { seq: number; kind: 'dom' | 'frames'; bytes: number; firstTs: string; lastTs: string }
+/** hasFullSnapshot: a checkpoint, playback can start from this chunk (absent from older servers). */
+export interface ChunkInfo { seq: number; kind: 'dom' | 'frames'; bytes: number; firstTs: string; lastTs: string; hasFullSnapshot?: boolean }
 export type IssueStatus = 'open' | 'resolved' | 'ignored' | 'regressed';
 export interface Issue {
   id: string; fingerprint: string; title: string; status: IssueStatus; firstSeen: string; lastSeen: string; count: number;

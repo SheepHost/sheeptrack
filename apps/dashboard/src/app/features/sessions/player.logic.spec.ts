@@ -52,6 +52,10 @@ describe('replay data mapping', () => {
     expect(m.totalChunks).toBe(3);
     expect(m.chunks?.map((x) => x.seq)).toEqual([0, 1, 2]);
   });
+  it('passes checkpoint chunks on to the player', () => {
+    const c = (seq: number, hasFullSnapshot?: boolean) => ({ seq, kind: 'dom' as const, bytes: 1, firstTs: '2026-10-25T10:00:00.000Z', lastTs: '2026-10-25T10:00:30.000Z', hasFullSnapshot });
+    expect(loadMeta([c(0, true), c(1, false), c(2, true), c(3)], 0).chunks?.map((x) => x.checkpoint)).toEqual([true, undefined, true, undefined]);
+  });
   it('resolves jump targets from offsets and timestamps', () => {
     expect(jumpTarget('1500', origin)).toBe(1500);
     expect(jumpTarget('2026-10-25T10:00:09.000Z', origin)).toBe(9000);

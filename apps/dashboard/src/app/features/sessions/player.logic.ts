@@ -17,7 +17,7 @@ export function loadMeta(chunks: ChunkInfo[], fallbackDuration: number, base?: s
     totalChunks: chunks.length,
     durationMs: last ? Math.max(0, Date.parse(last.lastTs) - Date.parse(chunks[0].firstTs)) : fallbackDuration,
     // seq = position: the player wants 0..N-1, stored seqs can have gaps (a lost upload).
-    chunks: chunks.map((c, i) => ({ seq: i, first_ts: Date.parse(c.firstTs), last_ts: Date.parse(c.lastTs) })),
+    chunks: chunks.map((c, i) => ({ seq: i, first_ts: Date.parse(c.firstTs), last_ts: Date.parse(c.lastTs), ...(c.hasFullSnapshot ? { checkpoint: true } : {}) })),
     base,
   };
 }
