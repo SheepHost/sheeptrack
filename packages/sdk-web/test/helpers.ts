@@ -18,6 +18,7 @@ export interface Call { url: string; body: any; raw: Blob | string | undefined; 
 export function mockFetch(cfg: RemoteConfig, opts: { flags?: unknown[]; status?: () => number; consentStatus?: () => number } = {}) {
   const calls: Call[] = [];
   const f = vi.fn(async (url: string, init?: RequestInit) => {
+    activity++;
     const u = String(url);
     if (u.includes('/i/v1/config')) return new Response(JSON.stringify(cfg));
     if (u.includes('/flags/definitions')) return new Response(JSON.stringify({ flags: opts.flags ?? [], etag: 'x' }));
@@ -31,6 +32,7 @@ export function mockFetch(cfg: RemoteConfig, opts: { flags?: unknown[]; status?:
       try { body = JSON.parse(text); } catch { /* not json */ }
     }
     calls.push({ url: u, body, raw, keepalive: init?.keepalive });
+    activity++;
     if (u.includes('/events') && opts.status) return new Response('', { status: opts.status() });
     if (u.includes('/consent') && opts.consentStatus) return new Response('', { status: opts.consentStatus() });
     return new Response('{"flags":{}}', { status: 202 });
@@ -47,8 +49,21 @@ export async function load() {
   return import('../src/index.js');
 }
 const realTimeout = setTimeout;
-/** Advance fake time, then let real I/O (gzip streams) settle. */
-export const tick = async (ms = 0) => { await vi.advanceTimersByTimeAsync(ms); await new Promise((r) => realTimeout(r, 50)); await vi.advanceTimersByTimeAsync(0); };
+/** Bumped on every call to the fake backend and when it has decoded a body: `tick` waits until it stops moving. */
+let activity = 0;
+/**
+ * Advance fake time, then let real I/O (gzip of the batch, decoding in the fake backend) settle: wait until the fake backend saw
+ * nothing new for 60 ms, at most 2 s. A fixed 50 ms wait was too short on a busy CI runner.
+ */
+export const tick = async (ms = 0) => {
+  await vi.advanceTimersByTimeAsync(ms);
+  for (let quiet = 0, end = performance.now() + 2000; quiet < 3 && performance.now() < end;) {
+    const seen = activity;
+    await new Promise((r) => realTimeout(r, 20));
+    await vi.advanceTimersByTimeAsync(0);
+    quiet = activity === seen ? quiet + 1 : 0;
+  }
+};
 /**
  * Waits in real time (fake timers untouched) until `ok()` holds, at most `ms`. For what loads through real I/O, such as the
  * lazily imported consent banner, whose delay depends on the machine: a fixed tick made those tests flaky on a busy runner.
