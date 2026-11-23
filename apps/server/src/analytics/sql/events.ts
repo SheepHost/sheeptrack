@@ -1,4 +1,4 @@
-import { FROM_EVENTS, QueryError, UID, num, pathSql, sql, whereSql, type Filters, type Run, type Scope } from './common.js';
+import { FROM_EVENTS, QueryError, UID, empty, num, numericProp, pathSql, sql, whereSql, type Filters, type Run, type Scope } from './common.js';
 
 export interface EventRow { id: string; ts: string; name: string; distinctId: string; personId: string; sessionId: string | null; environment: string; props: Record<string, unknown> }
 export interface ListSpec { filters: Filters; name?: string; distinctId?: string; sessionId?: string; cursor?: string; limit: number }
@@ -123,34 +123,47 @@ export async function frustration(run: Run, s: Scope, f: Filters, limit: number)
 }
 
 export const HEATMAP_GRID = 500;
-export interface HeatmapRow { urlPattern: string; kind: 'click' | 'scroll'; x: number; y: number; count: number }
+/** Widest viewport (CSS px) still counted as a phone: tablets and up read the desktop layout. */
+export const MOBILE_MAX_WIDTH = 768;
+export const HEATMAP_DEVICES = ['desktop', 'mobile'] as const;
+export type HeatmapDevice = (typeof HEATMAP_DEVICES)[number];
+export interface HeatmapRow { urlPattern: string; kind: 'click' | 'scroll'; device: HeatmapDevice; x: number; y: number; count: number }
 
-/** One local day of $autocapture clicks (document coordinates normalized to a 500x500 grid) and $scroll_depth (1 % bins). */
+/**
+ * Device class of an event: a native mobile app, else the viewport width the SDK sent with it (the document width of a click
+ * when an older SDK did not send one). An event with neither is a desktop one, like before the split.
+ */
+const deviceSql = () => sql`(CASE WHEN e.props ->> 'platform' IN ('android', 'ios') OR COALESCE(${numericProp('viewport_w')}, ${numericProp('doc_w')}) < ${MOBILE_MAX_WIDTH}::int THEN 'mobile' ELSE 'desktop' END)`;
+
+/**
+ * One local day of $autocapture clicks (document coordinates normalized to a 500x500 grid) and $scroll_depth (1 % bins), kept
+ * apart per device: a phone and a desktop lay the same URL out differently, so their clicks do not share a grid.
+ */
 export async function heatmapDay(run: Run, s: Scope, day: string): Promise<HeatmapRow[]> {
   const win = sql`e.project_id = ${s.projectId}::uuid
     AND e.ts >= (${day}::date)::timestamp AT TIME ZONE ${s.tz}::text AND e.ts < ((${day}::date + 1)::timestamp AT TIME ZONE ${s.tz}::text)`;
   const url = pathSql(sql`COALESCE(e.props ->> 'url', e.props ->> 'screen', '')`);
-  const n = (k: string) => sql`(CASE WHEN jsonb_typeof(e.props -> ${k}::text) = 'number' THEN (e.props ->> ${k}::text)::numeric END)`;
-  const rows = await run<{ url_pattern: string; kind: 'click' | 'scroll'; x: number; y: number; n: number }>(sql`
-    SELECT url AS url_pattern, 'click'::text AS kind, gx AS x, gy AS y, count(*)::int AS n FROM (
-      SELECT ${url} AS url,
-             LEAST(GREATEST(floor(${n('x')} / ${n('doc_w')} * ${HEATMAP_GRID}::int), 0), ${HEATMAP_GRID - 1}::int)::int AS gx,
-             LEAST(GREATEST(floor(${n('y')} / ${n('doc_h')} * ${HEATMAP_GRID}::int), 0), ${HEATMAP_GRID - 1}::int)::int AS gy
-      FROM events e WHERE ${win} AND e.name = '$autocapture' AND ${n('x')} IS NOT NULL AND ${n('y')} IS NOT NULL AND ${n('doc_w')} > 0 AND ${n('doc_h')} > 0) c
-    GROUP BY 1, 3, 4
+  const rows = await run<{ url_pattern: string; kind: 'click' | 'scroll'; device: HeatmapDevice; x: number; y: number; n: number }>(sql`
+    SELECT url AS url_pattern, 'click'::text AS kind, device, gx AS x, gy AS y, count(*)::int AS n FROM (
+      SELECT ${url} AS url, ${deviceSql()} AS device,
+             LEAST(GREATEST(floor(${numericProp('x')} / ${numericProp('doc_w')} * ${HEATMAP_GRID}::int), 0), ${HEATMAP_GRID - 1}::int)::int AS gx,
+             LEAST(GREATEST(floor(${numericProp('y')} / ${numericProp('doc_h')} * ${HEATMAP_GRID}::int), 0), ${HEATMAP_GRID - 1}::int)::int AS gy
+      FROM events e WHERE ${win} AND e.name = '$autocapture' AND ${numericProp('x')} IS NOT NULL AND ${numericProp('y')} IS NOT NULL AND ${numericProp('doc_w')} > 0 AND ${numericProp('doc_h')} > 0) c
+    GROUP BY 1, 3, 4, 5
     UNION ALL
-    SELECT ${url}, 'scroll', 0, LEAST(GREATEST(floor(${n('max_pct')}), 0), 100)::int, count(*)::int
-    FROM events e WHERE ${win} AND e.name = '$scroll_depth' AND ${n('max_pct')} IS NOT NULL GROUP BY 1, 4`);
-  return rows.map((r) => ({ urlPattern: r.url_pattern, kind: r.kind, x: num(r.x), y: num(r.y), count: num(r.n) }));
+    SELECT ${url}, 'scroll', ${deviceSql()}, 0, LEAST(GREATEST(floor(${numericProp('max_pct')}), 0), 100)::int, count(*)::int
+    FROM events e WHERE ${win} AND e.name = '$scroll_depth' AND ${numericProp('max_pct')} IS NOT NULL GROUP BY 1, 3, 5`);
+  return rows.map((r) => ({ urlPattern: r.url_pattern, kind: r.kind, device: r.device, x: num(r.x), y: num(r.y), count: num(r.n) }));
 }
 
 export interface PageSession { sessionId: string; ts: string; path: string; href: string; until: string | null }
 
 /**
  * Newest page views whose path matches `pathRegex`, in sessions that have replay chunks; `until` = next page / screen view of the
- * same session (null = last one), `href` = the recorded URL (base for the relative URLs of the replay).
+ * same session (null = last one), `href` = the recorded URL (base for the relative URLs of the replay). `device` keeps the page
+ * views made on that kind of device (the layout the clicks of that device were recorded on).
  */
-export async function pageSessions(run: Run, s: Scope, pathRegex: string, limit: number): Promise<PageSession[]> {
+export async function pageSessions(run: Run, s: Scope, pathRegex: string, limit: number, device?: HeatmapDevice): Promise<PageSession[]> {
   const url = sql`COALESCE(e.props ->> 'url', e.props ->> 'screen', '')`;
   const path = pathSql(url);
   const rows = await run<{ session_id: string; ts: Date; path: string; href: string; until: Date | null }>(sql`
@@ -159,7 +172,7 @@ export async function pageSessions(run: Run, s: Scope, pathRegex: string, limit:
     FROM (
       SELECT e.session_id, e.ts, ${path} AS path, ${url} AS href
       FROM events e WHERE e.project_id = ${s.projectId}::uuid AND e.name IN ('$pageview', '$screen') AND e.session_id IS NOT NULL
-        AND e.ts > now() - interval '30 days' AND ${path} ~ ${pathRegex}::text
+        AND e.ts > now() - interval '30 days' AND ${path} ~ ${pathRegex}::text${device ? sql` AND ${deviceSql()} = ${device}::text` : empty}
         AND EXISTS (SELECT 1 FROM replay_chunks c WHERE c.project_id = e.project_id AND c.session_id = e.session_id AND c.kind = 'dom')
       ORDER BY e.ts DESC LIMIT ${limit}::int) v
     ORDER BY v.ts DESC`);

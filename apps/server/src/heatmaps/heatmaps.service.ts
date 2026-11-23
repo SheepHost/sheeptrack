@@ -3,8 +3,8 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { Cron } from '@nestjs/schedule';
 import { gunzipSync } from 'node:zlib';
 import { AnalyticsService, resolveFilters } from '../analytics/analytics.service.js';
-import { sql } from '../analytics/sql/common.js';
-import { HEATMAP_GRID } from '../analytics/sql/events.js';
+import { empty, sql } from '../analytics/sql/common.js';
+import { HEATMAP_GRID, type HeatmapDevice } from '../analytics/sql/events.js';
 import { runLocked } from '../core/lock.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { heatPathRegex, showTarget, snapshotCandidates } from './heatmaps.lib.js';
@@ -33,10 +33,10 @@ export class HeatmapsService {
       await tx.$executeRaw`DELETE FROM heatmap_aggregates WHERE project_id = ${projectId}::uuid AND day = ${day}::date`;
       if (!rows.length) return;
       await tx.$executeRaw`
-        INSERT INTO heatmap_aggregates (project_id, organization_id, url_pattern, day, kind, x, y, count)
-        SELECT ${projectId}::uuid, ${orgId}::uuid, r.u, ${day}::date, r.k, r.x, r.y, r.n
-        FROM unnest(${rows.map((r) => r.urlPattern)}::text[], ${rows.map((r) => r.kind)}::text[], ${rows.map((r) => r.x)}::int[], ${rows.map((r) => r.y)}::int[], ${rows.map((r) => r.count)}::bigint[])
-             AS r(u, k, x, y, n)`;
+        INSERT INTO heatmap_aggregates (project_id, organization_id, url_pattern, day, kind, device, x, y, count)
+        SELECT ${projectId}::uuid, ${orgId}::uuid, r.u, ${day}::date, r.k, r.d, r.x, r.y, r.n
+        FROM unnest(${rows.map((r) => r.urlPattern)}::text[], ${rows.map((r) => r.kind)}::text[], ${rows.map((r) => r.device)}::text[], ${rows.map((r) => r.x)}::int[], ${rows.map((r) => r.y)}::int[], ${rows.map((r) => r.count)}::bigint[])
+             AS r(u, k, d, x, y, n)`;
     });
     return rows.length;
   }
@@ -53,21 +53,37 @@ export class HeatmapsService {
     });
   }
 
-  async clicks(orgId: string, projectId: string, pattern: string, q: { dateFrom?: string; dateTo?: string }) {
+  /**
+   * Click bins of a page. `device` keeps one layout (desktop | mobile); without it the bins of every device are summed, which only
+   * makes sense for a page that looks the same everywhere. `devices` = clicks per device in the period, to tell the viewer where
+   * the data is.
+   */
+  async clicks(orgId: string, projectId: string, pattern: string, q: { dateFrom?: string; dateTo?: string; device?: HeatmapDevice }) {
     const d = dayRange(q.dateFrom, q.dateTo);
-    const points = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<{ x: number; y: number; n: number }[]>(sql`
-      SELECT x, y, sum(count)::int AS n FROM heatmap_aggregates
-      WHERE project_id = ${projectId}::uuid AND kind = 'click' AND day BETWEEN ${d.from}::date AND ${d.to}::date AND url_pattern ~ ${heatPathRegex(pattern)}::text
-      GROUP BY x, y ORDER BY n DESC, x, y LIMIT 5000`));
-    return { urlPattern: pattern, grid: HEATMAP_GRID, total: points.reduce((a, p) => a + Number(p.n), 0), points: points.map((p) => ({ x: Number(p.x), y: Number(p.y), count: Number(p.n) })) };
+    const re = heatPathRegex(pattern);
+    const dev = q.device ? sql`AND device = ${q.device}::text` : empty;
+    const [points, perDevice] = await this.prisma.withOrg(orgId, async (tx) => [
+      await tx.$queryRaw<{ x: number; y: number; n: number }[]>(sql`
+        SELECT x, y, sum(count)::int AS n FROM heatmap_aggregates
+        WHERE project_id = ${projectId}::uuid AND kind = 'click' AND day BETWEEN ${d.from}::date AND ${d.to}::date AND url_pattern ~ ${re}::text ${dev}
+        GROUP BY x, y ORDER BY n DESC, x, y LIMIT 5000`),
+      await tx.$queryRaw<{ device: HeatmapDevice; n: number }[]>(sql`
+        SELECT device, sum(count)::int AS n FROM heatmap_aggregates
+        WHERE project_id = ${projectId}::uuid AND kind = 'click' AND day BETWEEN ${d.from}::date AND ${d.to}::date AND url_pattern ~ ${re}::text
+        GROUP BY device`),
+    ] as const);
+    const devices = { desktop: 0, mobile: 0 };
+    for (const r of perDevice) if (r.device in devices) devices[r.device] = Number(r.n);
+    return { urlPattern: pattern, device: q.device ?? null, grid: HEATMAP_GRID, total: points.reduce((a, p) => a + Number(p.n), 0), devices, points: points.map((p) => ({ x: Number(p.x), y: Number(p.y), count: Number(p.n) })) };
   }
 
   /** Share of page views that scrolled at least pct % of the page. */
-  async scroll(orgId: string, projectId: string, pattern: string, q: { dateFrom?: string; dateTo?: string }) {
+  async scroll(orgId: string, projectId: string, pattern: string, q: { dateFrom?: string; dateTo?: string; device?: HeatmapDevice }) {
     const d = dayRange(q.dateFrom, q.dateTo);
+    const dev = q.device ? sql`AND device = ${q.device}::text` : empty;
     const rows = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<{ y: number; n: number }[]>(sql`
       SELECT y, sum(count)::int AS n FROM heatmap_aggregates
-      WHERE project_id = ${projectId}::uuid AND kind = 'scroll' AND day BETWEEN ${d.from}::date AND ${d.to}::date AND url_pattern ~ ${heatPathRegex(pattern)}::text
+      WHERE project_id = ${projectId}::uuid AND kind = 'scroll' AND day BETWEEN ${d.from}::date AND ${d.to}::date AND url_pattern ~ ${heatPathRegex(pattern)}::text ${dev}
       GROUP BY y`));
     const total = rows.reduce((a, r) => a + Number(r.n), 0);
     const depth = Array.from({ length: 21 }, (_, i) => {
@@ -75,7 +91,7 @@ export class HeatmapsService {
       const reached = rows.filter((r) => Number(r.y) >= pct).reduce((a, r) => a + Number(r.n), 0);
       return { pct, reached, share: total ? reached / total : 0 };
     });
-    return { urlPattern: pattern, total, depth };
+    return { urlPattern: pattern, device: q.device ?? null, total, depth };
   }
 
   async pages(orgId: string, projectId: string, q: { dateFrom?: string; dateTo?: string }) {
@@ -94,11 +110,12 @@ export class HeatmapsService {
 
   /**
    * Latest DOM snapshot usable as the heatmap background: a replay of the page, the chunk holding a rrweb FullSnapshot (type 2) taken
-   * before or during the page view, and the moment to show (`showSeq` = last chunk to load, `showAt` = time to seek to).
+   * before or during the page view, and the moment to show (`showSeq` = last chunk to load, `showAt` = time to seek to). With
+   * `device`, a page view made on that kind of device, so the page is laid out like the clicks drawn on it.
    */
-  async snapshot(orgId: string, projectId: string, pattern: string) {
+  async snapshot(orgId: string, projectId: string, pattern: string, device?: HeatmapDevice) {
     const scope = await this.analytics.scope(projectId, orgId);
-    for (const c of await this.analytics.store.pageSessions(scope, heatPathRegex(pattern), 5)) {
+    for (const c of await this.analytics.store.pageSessions(scope, heatPathRegex(pattern), 5, device)) {
       const chunks = await this.prisma.withOrg(orgId, (tx) => tx.replayChunk.findMany({
         where: { projectId, sessionId: c.sessionId, kind: 'dom' }, orderBy: { seq: 'asc' }, select: { seq: true, s3Key: true, firstTs: true },
       }));

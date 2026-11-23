@@ -42,3 +42,6 @@ export const MAX_CANVAS_AREA = 16_777_216;
 export function canvasDpr(w: number, h: number, native: number): number {
   return Math.min(native || 1, MAX_CANVAS_SIDE / w, MAX_CANVAS_SIDE / h, Math.sqrt(MAX_CANVAS_AREA / (w * h)));
 }
+
+/** Width (CSS px) of the blank sheet of a mobile heatmap: a phone-sized page, not one stretched to the stage. */
+export const MOBILE_SHEET_WIDTH = 390;
