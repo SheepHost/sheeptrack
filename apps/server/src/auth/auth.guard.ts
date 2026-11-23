@@ -1,16 +1,20 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import type { Role } from '../generated/prisma/enums.js';
+import { config } from '../config.js';
 import { PrismaService } from '../core/prisma.service.js';
+import { RateLimiter } from '../core/rate-limiter.js';
+import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { TenantContext, type Principal } from '../core/tenant-context.js';
 import { AuthService } from './auth.service.js';
-import { IS_PUBLIC, MIN_ROLE, NO_TENANT, ROLE_RANK, SCOPE } from './decorators.js';
+import { IS_PUBLIC, MIN_ROLE, NO_TENANT, OWN_RATE_LIMIT, RESOURCE, ROLE_RANK, SCOPE } from './decorators.js';
+import { canWrite, hasScope, missingScope } from './scopes.js';
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** API keys act at most as a member (write scope) and never reach admin routes. */
-const apiKeyRole = (p: Principal): Role => (p.scopes?.includes('write') ? 'member' : 'viewer');
+const apiKeyRole = (p: Principal): Role => (canWrite(p.scopes) ? 'member' : 'viewer');
 
 /**
  * Global guard for every controller (opt out with @Public()).
@@ -23,6 +27,9 @@ const apiKeyRole = (p: Principal): Role => (p.scopes?.includes('write') ? 'membe
  */
 @Injectable()
 export class AuthGuard implements CanActivate {
+  // Keyed by API key id, which only exists for authenticated keys: bounded, self-cleaning.
+  private readonly limiter = new RateLimiter();
+
   constructor(private readonly reflector: Reflector, private readonly auth: AuthService, private readonly prisma: PrismaService) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
@@ -39,17 +46,30 @@ export class AuthGuard implements CanActivate {
     // Allow-list: POST queries declared as reads with @Scope('read') (analytics).
     if (principal.support && !read && meta<string>(SCOPE) !== 'read') throw new ForbiddenException('Not available during a support session');
     TenantContext.set({ principal });
+    if (principal.kind === 'api_key' && !meta<boolean>(OWN_RATE_LIMIT)) this.rateLimit(ctx, principal);
     if (meta<boolean>(NO_TENANT)) return true;
 
     const tenant = await this.resolve(principal, (req.params ?? {}) as Record<string, string>);
     if (principal.kind === 'api_key') {
       const scope = meta<string>(SCOPE) ?? (read ? 'read' : 'write');
-      if (!principal.scopes?.includes(scope)) throw new ForbiddenException(`API key lacks scope "${scope}"`);
+      const resource = meta<string>(RESOURCE);
+      if (!hasScope(principal.scopes, scope, resource)) throw new ForbiddenException(`API key lacks scope ${missingScope(scope, resource)}`);
     }
     const min = meta<Role>(MIN_ROLE) ?? (read ? 'viewer' : 'member');
     if (ROLE_RANK[tenant.role] < ROLE_RANK[min]) throw new ForbiddenException('Insufficient role');
     TenantContext.set(tenant);
     return true;
+  }
+
+  /** Per-key token bucket for the REST API; RateLimit-* headers on every answer, Retry-After on the 429. */
+  private rateLimit(ctx: ExecutionContext, p: Principal): void {
+    const { perSecond, burst } = config.apiRate;
+    const r = this.limiter.check(`api:${p.id}`, perSecond, burst);
+    const res = ctx.switchToHttp().getResponse<Response>();
+    res.setHeader('RateLimit-Limit', String(burst));
+    res.setHeader('RateLimit-Remaining', String(r.remaining));
+    res.setHeader('RateLimit-Reset', String(r.resetSeconds));
+    if (r.wait) throw new TooManyRequestsException(r.wait, `API rate limit exceeded (${perSecond} requests per second, burst ${burst}): retry after ${r.wait} s`);
   }
 
   private async resolve(p: Principal, params: Record<string, string>): Promise<{ orgId: string; projectId?: string; role: Role }> {

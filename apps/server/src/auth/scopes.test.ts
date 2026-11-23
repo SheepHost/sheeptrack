@@ -1,0 +1,51 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { API_KEY_SCOPES, canWrite, hasScope, missingScope, RESOURCES } from './scopes.js';
+
+test('wildcards keep their old meaning, resource scopes narrow to one area', () => {
+  assert.equal(hasScope(['read'], 'read', 'flags'), true);
+  assert.equal(hasScope(['read'], 'read'), true);
+  assert.equal(hasScope(['write'], 'write', 'analytics'), true);
+  assert.equal(hasScope(['flags:write'], 'write', 'flags'), true);
+  assert.equal(hasScope(['flags:write'], 'write', 'analytics'), false, 'other area');
+  assert.equal(hasScope(['flags:write'], 'read', 'flags'), false, 'write does not imply read');
+  assert.equal(hasScope(['flags:read'], 'write', 'flags'), false);
+  assert.equal(hasScope(['analytics:read'], 'read'), false, 'routes without a resource only accept the wildcard');
+  assert.equal(hasScope(undefined, 'read', 'flags'), false);
+  assert.equal(hasScope([], 'read', 'flags'), false);
+});
+
+test('standalone scopes are exact, a resource never turns them into something else', () => {
+  assert.equal(hasScope(['sourcemaps'], 'sourcemaps'), true);
+  assert.equal(hasScope(['sourcemaps'], 'read'), false);
+  assert.equal(hasScope(['flags:sourcemaps'], 'sourcemaps', 'flags'), false);
+  assert.equal(hasScope(['errors:read'], 'sourcemaps', 'errors'), false);
+});
+
+test('any-resource routes accept a key holding the scope for at least one area', () => {
+  assert.equal(hasScope(['flags:read'], 'read', '*'), true);
+  assert.equal(hasScope(['read'], 'read', '*'), true);
+  assert.equal(hasScope(['flags:write'], 'read', '*'), false);
+  assert.equal(hasScope(['export'], 'read', '*'), false);
+  assert.equal(hasScope(['write'], 'read', '*'), false, 'unchanged: write alone never read');
+});
+
+test('a key that can write anywhere acts as a member', () => {
+  assert.equal(canWrite(['read']), false);
+  assert.equal(canWrite(['flags:read', 'export']), false);
+  assert.equal(canWrite(['write']), true);
+  assert.equal(canWrite(['flags:write']), true);
+  assert.equal(canWrite(undefined), false);
+});
+
+test('scope catalog: wildcards, standalone scopes, then read and write per resource, without duplicates', () => {
+  assert.deepEqual(API_KEY_SCOPES.slice(0, 4), ['read', 'write', 'export', 'sourcemaps']);
+  assert.equal(API_KEY_SCOPES.length, 4 + RESOURCES.length * 2);
+  assert.equal(new Set(API_KEY_SCOPES).size, API_KEY_SCOPES.length);
+});
+
+test('missing scope message names the narrow scope and the wildcard', () => {
+  assert.equal(missingScope('write', 'flags'), '"flags:write" (or "write")');
+  assert.equal(missingScope('sourcemaps'), '"sourcemaps"');
+  assert.equal(missingScope('read', '*'), '"read"');
+});

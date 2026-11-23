@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ArrayMaxSize, IsArray, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
+import { API_KEY_SCOPES } from '../auth/scopes.js';
 import { ROLES, type RoleName } from '../orgs/dto.js';
 
 export class RotatePublicKeyDto {
@@ -7,7 +8,6 @@ export class RotatePublicKeyDto {
   @IsOptional() @IsInt() @Min(0) @Max(30) overlapDays?: number;
 }
 
-export const API_KEY_SCOPES =['read', 'write', 'export', 'sourcemaps'] as const;
 
 export class ProjectFieldsDto {
   @ApiPropertyOptional({ type: [String], description: 'Web origins, e.g. https://www.example.com or https://*.example.com' })
@@ -36,7 +36,8 @@ export class UpdateProjectDto extends ProjectFieldsDto {
 
 export class CreateApiKeyDto {
   @ApiProperty() @IsString() @Length(1, 100) name: string;
-  @ApiProperty({ enum: API_KEY_SCOPES, isArray: true }) @IsArray() @IsIn(API_KEY_SCOPES, { each: true }) scopes: string[];
+  @ApiProperty({ enum: API_KEY_SCOPES, isArray: true, description: 'read / write: every resource. <resource>:read / <resource>:write: one area only. export, sourcemaps: standalone.' })
+  @IsArray() @ArrayMinSize(1) @ArrayUnique() @IsIn(API_KEY_SCOPES, { each: true }) scopes: string[];
 }
 
 export class ProjectRoleDto {

@@ -3,7 +3,7 @@ import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Badge, Button, Column, ConfirmSheet, Input, Sheet, Table, Toasts } from '../../ui';
-import { ApiKey, NewApiKey, SCOPES, Scope, SettingsApi } from './settings.api';
+import { ApiKey, NewApiKey, SCOPES, SCOPE_AREAS, Scope, SettingsApi } from './settings.api';
 import { HelpLink } from '../help/help-link';
 import { SettingsNoProject } from './no-project';
 
@@ -54,6 +54,16 @@ import { SettingsNoProject } from './no-project';
             <label class="row"><input type="checkbox" [checked]="picked().includes(s)" (change)="toggle(s)" /> <strong>{{ s }}</strong> <span class="muted small">{{ t('keys.scope.' + s) }}</span></label>
           }
         </fieldset>
+        <details class="stack" [open]="hasAreaScope()">
+          <summary class="small">{{ t('keys.areas') }}</summary>
+          <p class="muted small">{{ t('keys.areasHint') }}</p>
+          @for (a of areas; track a) {
+            <div class="row area"><strong class="small">{{ t('keys.area.' + a) }}</strong>
+              <label class="row tight"><input type="checkbox" [checked]="picked().includes(scopeOf(a, 'read'))" (change)="toggle(scopeOf(a, 'read'))" /> <span class="small">{{ t('keys.areaRead') }}</span></label>
+              <label class="row tight"><input type="checkbox" [checked]="picked().includes(scopeOf(a, 'write'))" (change)="toggle(scopeOf(a, 'write'))" /> <span class="small">{{ t('keys.areaWrite') }}</span></label>
+            </div>
+          }
+        </details>
         <div class="row"><button st-button variant="primary" type="submit" [loading]="busy()">{{ t('keys.create') }}</button></div>
       </form>
     </st-sheet>
@@ -72,6 +82,7 @@ import { SettingsNoProject } from './no-project';
       [danger]="true" [confirmLabel]="t('keys.revoke')" (confirmed)="revoke()" />
   `,
   styles: `
+    .area { justify-content: space-between; gap: var(--sp-3); } .area strong { flex: 1; }
     .tight { gap: var(--sp-1); flex-wrap: nowrap; } .err { color: var(--danger-text); }
     fieldset { border: 0; padding: 0; margin: 0; } .code { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow-x: auto; user-select: all; }
   `,
@@ -83,6 +94,7 @@ export class SettingsKeysPage {
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly scopes = SCOPES;
+  protected readonly areas = SCOPE_AREAS;
   protected readonly keys = signal<ApiKey[]>([]);
   protected readonly loading = signal(false);
   protected readonly error = signal('');
@@ -119,6 +131,8 @@ export class SettingsKeysPage {
   }
 
   protected openCreate(): void { this.name.set(''); this.nameError.set(''); this.picked.set(['read']); this.creating.set(true); }
+  protected scopeOf(area: (typeof SCOPE_AREAS)[number], mode: 'read' | 'write'): Scope { return `${area}:${mode}`; }
+  protected hasAreaScope(): boolean { return this.picked().some((s) => s.includes(':')); }
   protected toggle(s: Scope): void { this.picked.update((a) => (a.includes(s) ? a.filter((x) => x !== s) : [...a, s])); }
 
   protected async create(e: Event): Promise<void> {

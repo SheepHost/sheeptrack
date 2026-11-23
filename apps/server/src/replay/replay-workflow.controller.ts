@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { MinRole, ROLE_RANK, Scope, Tenant } from '../auth/decorators.js';
+import { MinRole, Resource, ROLE_RANK, Scope, Tenant } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { CommentDto, CreatePlaylistDto, PlaylistItemDto, PlaylistsQuery, UpdatePlaylistDto } from './dto.js';
 import { ReplayWorkflowService } from './replay-workflow.service.js';
@@ -9,6 +9,7 @@ const userId = (t: TenantStore) => (t.principal?.kind === 'user' ? t.principal.i
 
 /** Per-session workflow: seen state and timestamped comments. Reads for every member, writes from the member role. */
 @ApiTags('replay')
+@Resource('sessions')
 @Controller('api/v1/projects/:projectId/sessions/:sessionId')
 export class SessionWorkflowController {
   constructor(private readonly svc: ReplayWorkflowService) {}
@@ -44,6 +45,7 @@ export class SessionWorkflowController {
 
 /** Playlists of a project: saved filters, or manual collections of sessions. */
 @ApiTags('replay')
+@Resource('sessions')
 @Controller('api/v1/projects/:projectId/session-playlists')
 export class PlaylistsController {
   constructor(private readonly svc: ReplayWorkflowService) {}

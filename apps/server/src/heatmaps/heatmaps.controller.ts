@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/com
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
-import { MinRole, Tenant } from '../auth/decorators.js';
+import { MinRole, Resource, Tenant } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { DateRangeQueryDto } from '../analytics/dto.js';
 import { HeatmapsService } from './heatmaps.service.js';
@@ -22,6 +22,7 @@ class AggregateDto {
 }
 
 @ApiTags('heatmaps')
+@Resource('analytics')
 @Controller('api/v1/projects/:projectId/heatmaps')
 export class HeatmapsController {
   constructor(private readonly svc: HeatmapsService) {}

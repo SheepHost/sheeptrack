@@ -20,6 +20,19 @@ test('RateLimiter: burst, refill, Retry-After, isolation per key', () => {
   assert.equal(r.size, 0);
 });
 
+test('RateLimiter.check: remaining tokens and time to refill, exactly at the burst', () => {
+  const r = new RateLimiter();
+  const t0 = 1_000_000;
+  const seen = [];
+  for (let i = 0; i < 5; i++) seen.push(r.check('k', 2, 4, t0));
+  assert.deepEqual(seen.slice(0, 4).map((x) => x.remaining), [3, 2, 1, 0]);
+  assert.deepEqual(seen.slice(0, 4).map((x) => x.wait), [0, 0, 0, 0], 'the burst is allowed');
+  assert.equal(seen[4].wait, 1, 'burst + 1 is refused');
+  assert.equal(seen[4].remaining, 0);
+  assert.equal(seen[3].resetSeconds, 2, '4 tokens at 2/s');
+  assert.equal(r.check('k', 2, 4, t0 + 1000).wait, 0, 'one second refills two tokens');
+});
+
 test('RateLimiter: sweeps refilled buckets by itself, keeps the ones still draining', () => {
   const r = new RateLimiter();
   const t0 = 1_000_000;

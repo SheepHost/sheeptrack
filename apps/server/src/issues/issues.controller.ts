@@ -1,12 +1,13 @@
 import { Body, Controller, Get, Param, Patch, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Tenant } from '../auth/decorators.js';
+import { Resource, Tenant } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { IssueDetailQuery, IssuesQuery, UpdateIssueDto } from './dto.js';
 import { IssuesService } from './issues.service.js';
 
 /** Errors grouped by fingerprint (FR-DBG-02). */
 @ApiTags('issues')
+@Resource('errors')
 @Controller('api/v1/projects/:projectId/issues')
 export class IssuesController {
   constructor(private readonly issues: IssuesService) {}

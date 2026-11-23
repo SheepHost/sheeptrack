@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { Tenant } from '../auth/decorators.js';
+import { Resource, Tenant } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { DashboardsService } from './dashboards.service.js';
 import { AnnotationDto, AnnotationsQueryDto, CreateDashboardDto, UpdateAnnotationDto, UpdateDashboardDto } from './dto.js';
@@ -8,6 +8,7 @@ import { AnnotationDto, AnnotationsQueryDto, CreateDashboardDto, UpdateAnnotatio
 const userId = (t: TenantStore) => (t.principal?.kind === 'user' ? t.principal.id : undefined);
 
 @ApiTags('dashboards')
+@Resource('dashboards')
 @Controller('api/v1/projects/:projectId/dashboards')
 export class DashboardsController {
   constructor(private readonly svc: DashboardsService) {}
@@ -26,6 +27,7 @@ export class DashboardsController {
 
 /** Chart annotations: deployments, campaigns (FR-ADV-10). */
 @ApiTags('dashboards')
+@Resource('dashboards')
 @Controller('api/v1/projects/:projectId/annotations')
 export class AnnotationsController {
   constructor(private readonly svc: DashboardsService) {}

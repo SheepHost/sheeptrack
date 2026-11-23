@@ -18,6 +18,16 @@ test('gating: disabled serves nothing, the allow-list filters, writes need the s
   assert.deepEqual(names({ mcpEnabled: true, mcpTools: READ, mcpWrite: true }, ['read', 'write']), READ, 'write tools still need the allow-list');
 });
 
+test('resource scopes: a key sees the tools of its areas only, wildcards unchanged', () => {
+  const on = { mcpEnabled: true, mcpTools: ALL, mcpWrite: true };
+  assert.deepEqual(names(on, ['flags:read']), ['list_flags']);
+  assert.deepEqual(names(on, ['flags:read', 'flags:write']), ['list_flags', 'toggle_flag', 'set_flag_rollout']);
+  assert.deepEqual(names(on, ['flags:write']), ['toggle_flag', 'set_flag_rollout'], 'write alone lists only the write tools, as read/write do');
+  assert.deepEqual(names(on, ['errors:read']), ['list_errors']);
+  assert.deepEqual(names(on, ['export', 'sourcemaps']), [], 'no read scope, no tool');
+  assert.ok(!names({ ...on, mcpWrite: false }, ['flags:write']).includes('toggle_flag'), 'the project switch still wins');
+});
+
 test('the column default (schema + migration) allows exactly the read tools that are not opt-in', () => {
   const schema = readFileSync(new URL('../../prisma/schema.prisma', import.meta.url), 'utf8');
   const migration = readFileSync(new URL('../../prisma/migrations/20261108000000_mcp_settings/migration.sql', import.meta.url), 'utf8');

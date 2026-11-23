@@ -4,7 +4,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { Request, Response } from 'express';
 import { AnalyticsService } from '../analytics/analytics.service.js';
-import { MinRole, Public, Scope, Tenant } from '../auth/decorators.js';
+import { MinRole, OwnRateLimit, Public, Resource, Scope, Tenant } from '../auth/decorators.js';
+import { ANY_RESOURCE } from '../auth/scopes.js';
 import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
@@ -41,7 +42,7 @@ export class McpController {
 
   @Post()
   @MinRole('viewer')
-  @Scope('read') // write tools check the write scope themselves
+  @Scope('read') @Resource(ANY_RESOURCE) @OwnRateLimit() // any read scope gets in; each tool then checks its own resource scope
   async handle(@Tenant() t: TenantStore, @Req() req: Request, @Res() res: Response) {
     const p = t.principal!;
     if (p.kind !== 'api_key' || !t.projectId) throw new ForbiddenException('The MCP endpoint accepts private project API keys only (Authorization: Bearer sk_…)');

@@ -6,6 +6,8 @@ export const IS_PUBLIC = 'st:public';
 export const NO_TENANT = 'st:no-tenant';
 export const MIN_ROLE = 'st:min-role';
 export const SCOPE = 'st:scope';
+export const RESOURCE = 'st:resource';
+export const OWN_RATE_LIMIT = 'st:own-rate-limit';
 
 /** No authentication at all (ingestion, health, login). */
 export const Public = () => SetMetadata(IS_PUBLIC, true);
@@ -15,6 +17,10 @@ export const NoTenant = () => SetMetadata(NO_TENANT, true);
 export const MinRole = (role: Role) => SetMetadata(MIN_ROLE, role);
 /** API key scope required. Default: read for GET/HEAD, write otherwise. */
 export const Scope = (scope: string) => SetMetadata(SCOPE, scope);
+/** Area of the API the route belongs to: a key holding `<resource>:read|write` (not only the `read`/`write` wildcards) may use it. */
+export const Resource = (resource: string) => SetMetadata(RESOURCE, resource);
+/** The route enforces its own per-key limit (MCP): skip the REST one so the traffic is not throttled twice. */
+export const OwnRateLimit = () => SetMetadata(OWN_RATE_LIMIT, true);
 
 export const ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
 
