@@ -1,30 +1,60 @@
 import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
+import type { Request } from 'express';
 import { from, lastValueFrom, Observable } from 'rxjs';
 import { config } from '../config.js';
 import { limiter } from '../core/limit.js';
+import { TenantContext } from '../core/tenant-context.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 
-/** Uploads waiting for a slot beyond this are refused (the slots stay busy, the waiting ones hold a connection but no buffer). */
+/** Uploads waiting for a slot beyond this are refused (the waiting ones hold a connection but no buffer). */
 export const MAX_WAITING = 256;
 
+export interface GateLimits {
+  /** Uploads handled at once on the instance. */
+  concurrency: number;
+  /** Of which at most this many for one API key: a single tenant cannot hold the whole pool. */
+  perKey: number;
+  /** A slot is freed after this long: the request is cut, so a client sending the body byte by byte cannot keep it. */
+  timeoutMs: number;
+}
+
 /**
- * Bounds the source map uploads in flight on the instance: the file is buffered in memory (up to the 50 MB cap) before the
- * handler runs, so the token bucket alone (admissions per second) does not bound memory. Must run before FileInterceptor.
- * The others wait their turn, which suits a CLI that uploads a few files at a time and does not retry on 429.
+ * Bounds the source map uploads in flight: the file is buffered in memory (up to the 50 MB cap) before the handler runs, so the
+ * token bucket alone (admissions per second) does not bound memory. Must run before FileInterceptor. Others wait their turn,
+ * which suits a CLI that uploads a few files at a time and does not retry on 429.
  */
 @Injectable()
 export class UploadGate implements NestInterceptor {
-  private readonly slot = limiter(config.sourcemapUploadConcurrency);
+  private limits!: GateLimits;
+  private slot!: ReturnType<typeof limiter>;
+  private readonly perKey = new Map<string, { run: ReturnType<typeof limiter>; users: number }>();
   private waiting = 0;
   private active = 0;
 
-  intercept(_ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
-    if (this.active >= config.sourcemapUploadConcurrency && this.waiting >= MAX_WAITING) throw new TooManyRequestsException(5, 'Too many source map uploads in progress: retry shortly');
+  constructor() {
+    this.configure({ concurrency: config.sourcemapUpload.concurrency, perKey: config.sourcemapUpload.perKey, timeoutMs: config.sourcemapUpload.timeoutMs });
+  }
+
+  configure(limits: GateLimits) {
+    this.limits = limits;
+    this.slot = limiter(limits.concurrency);
+  }
+
+  intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
+    if (this.active >= this.limits.concurrency && this.waiting >= MAX_WAITING) throw new TooManyRequestsException(5, 'Too many source map uploads in progress: retry shortly');
+    const req = ctx.switchToHttp().getRequest<Request>();
+    const id = TenantContext.get().principal?.id ?? 'anonymous';
+    let entry = this.perKey.get(id);
+    if (!entry) this.perKey.set(id, (entry = { run: limiter(this.limits.perKey), users: 0 }));
+    const mine = entry;
+    mine.users++;
     this.waiting++;
-    return from(this.slot(async () => {
+    const run = mine.run(() => this.slot(async () => {
       this.waiting--;
       this.active++;
-      try { return await lastValueFrom(next.handle(), { defaultValue: undefined }); } finally { this.active--; }
+      const timer = setTimeout(() => req.destroy?.(), this.limits.timeoutMs); // aborts the body read: multer fails, the slot is freed below
+      try { return await lastValueFrom(next.handle(), { defaultValue: undefined }); } finally { clearTimeout(timer); this.active--; }
     }));
+    return from(run.finally(() => { if (--mine.users === 0) this.perKey.delete(id); }));
   }
 }
