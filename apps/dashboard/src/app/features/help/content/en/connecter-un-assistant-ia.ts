@@ -66,7 +66,7 @@ For Cursor and clients that accept an HTTP address, the \`mcpServers\` JSON bloc
       body: `Besides tools, the server offers two resources and three prompts, which MCP clients show in their menus:
 
 - the **sheeptrack://guide** resource tells the assistant what the data holds, what is never returned and which tools its key can call;
-- the **sheeptrack://events** resource lists the event names of the last 7 days (it needs the \`read\` or \`analytics:read\` scope);
+- the **sheeptrack://events** resource lists the event names of the last 7 days (same data as \`list_events\`: it needs that tool ticked and the \`read\` or \`analytics:read\` scope);
 - the **weekly_digest** (week summary), **investigate_errors** (rank the open errors) and **review_funnel** (analyse a funnel) prompts are only offered when the tools they use are ticked.`,
     },
     {

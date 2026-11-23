@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCod
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBody, ApiConsumes, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { IsOptional, IsString, Length } from 'class-validator';
-import { MinRole, Scope, SkipRateLimit, Tenant } from '../auth/decorators.js';
+import { MinRole, Scope, RateTier, Tenant } from '../auth/decorators.js';
 import { AuditService } from '../core/audit.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { SourcemapsService } from './sourcemaps.service.js';
@@ -25,7 +25,7 @@ export class SourcemapsController {
   @ApiOperation({ summary: 'Uploads one source map (*.map) or Android mapping.txt for a release: { id, release, file, createdAt }' })
   @ApiConsumes('multipart/form-data')
   @ApiBody({ schema: { type: 'object', required: ['release', 'file'], properties: { release: { type: 'string' }, name: { type: 'string' }, file: { type: 'string', format: 'binary' } } } })
-  @Scope('sourcemaps') @SkipRateLimit() // a CI uploads hundreds of files at once; the size cap and the audit log stay
+  @Scope('sourcemaps') @RateTier('uploads') // a CI uploads hundreds of files at once: its own, larger bucket (API_UPLOAD_RATE_*); the 50 MB cap and the audit log stay
   @MinRole('viewer') // the key's scope is the permission; keys without "write" resolve to viewer
   @Post()
   @HttpCode(201)

@@ -43,7 +43,7 @@ With a write scope the key acts as a member: production flags stay reserved to a
 - \`RateLimit-Remaining\`: requests left;
 - \`RateLimit-Reset\`: seconds until the reserve is full again.
 
-Beyond it the answer is 429 with \`Retry-After\` (seconds). Wait that long before retrying. A call refused for a missing scope counts too. The MCP server has its own, separate limit, and source map uploads are not limited by this bucket.`,
+Beyond it the answer is 429 with \`Retry-After\` (seconds). Wait that long before retrying. A call refused for a missing scope counts too. The MCP server has its own, separate limit, and source map uploads have a larger bucket of their own.`,
     },
     {
       id: 'pagination',

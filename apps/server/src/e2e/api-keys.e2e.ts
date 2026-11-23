@@ -12,6 +12,8 @@ import { Client, signup, start, type Harness } from './harness.js';
 // Read when the app boots (harness imports it lazily). 1 token/s, burst 10: eleven concurrent requests leave exactly one refused.
 process.env.API_RATE_PER_SECOND = '1';
 process.env.API_RATE_BURST = '10';
+process.env.API_UPLOAD_RATE_PER_SECOND = '1';
+process.env.API_UPLOAD_RATE_BURST = '20';
 
 let h: Harness;
 let A: Awaited<ReturnType<typeof signup>>;
@@ -116,14 +118,22 @@ test('MCP with resource scopes: a flags:read key lists the flag tool only; a key
   assert.equal((await rpc((await mint(['export'])).secret, 'tools/list')).status, 403);
 });
 
-test('source map uploads are outside the REST bucket: the CLI sends 30 files with a burst of 10', async () => {
+test('source map uploads have a larger bucket of their own: 15 files pass (burst 10 elsewhere), 40 files hit the limit', async () => {
   const key = (await mint(['sourcemaps'])).secret;
-  const dir = await mkdtemp(join(tmpdir(), 'st-maps-'));
-  try {
-    await mkdir(join(dir, 'assets'));
-    for (let i = 0; i < 30; i++) await writeFile(join(dir, 'assets', `chunk-${i}.js.map`), JSON.stringify({ version: 3, sources: [`s${i}.ts`], names: [], mappings: 'AAAA' }));
-    const cli = fileURLToPath(new URL('../../../../packages/cli/bin/sheeptrack.mjs', import.meta.url));
-    const out = await promisify(execFile)(process.execPath, [cli, 'sourcemaps', 'upload', '--release', '9.9.9', '--dir', dir, '--url', h.base, '--key', key]);
-    assert.match(out.stdout, /30\/30 files uploaded/);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  const cli = fileURLToPath(new URL('../../../../packages/cli/bin/sheeptrack.mjs', import.meta.url));
+  const run = async (count: number) => {
+    const dir = await mkdtemp(join(tmpdir(), 'st-maps-'));
+    try {
+      await mkdir(join(dir, 'assets'));
+      for (let i = 0; i < count; i++) await writeFile(join(dir, 'assets', `chunk-${count}-${i}.js.map`), JSON.stringify({ version: 3, sources: [`s${i}.ts`], names: [], mappings: 'AAAA' }));
+      return await promisify(execFile)(process.execPath, [cli, 'sourcemaps', 'upload', '--release', '9.9.9', '--dir', dir, '--url', h.base, '--key', key]).then((r) => ({ code: 0, out: r.stdout + r.stderr }), (e) => ({ code: e.code as number, out: `${e.stdout}${e.stderr}` }));
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  };
+  const ok = await run(15);
+  assert.equal(ok.code, 0, ok.out);
+  assert.match(ok.out, /15\/15 files uploaded/);
+  // 20 tokens, 1/s: the 15 above left about 5, so 40 more cannot all pass. The route is not unlimited.
+  const over = await run(40);
+  assert.equal(over.code, 1);
+  assert.match(over.out, /HTTP 429/);
 });

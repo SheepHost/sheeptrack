@@ -52,7 +52,9 @@ export const config = {
   /** Open sign-ups per hour and per IP (FR-ORG-11). */
   signupRatePerHour: Number(e.SIGNUP_RATE_PER_HOUR ?? 5),
   /** REST API keys (sk_…): requests per second and burst, per key. The MCP endpoint has its own limit. */
-  apiRate: { perSecond: positiveInt('API_RATE_PER_SECOND', e.API_RATE_PER_SECOND, 10), burst: positiveInt('API_RATE_BURST', e.API_RATE_BURST, 50) },
+  apiRate: { perSecond: positiveInt('API_RATE_PER_SECOND', e.API_RATE_PER_SECOND, 10), burst: positiveInt('API_RATE_BURST', e.API_RATE_BURST, 50),
+    /** Source map uploads (CI bursts of hundreds of files, not retried on 429 by the CLI): a bucket of their own, per key. */
+    uploads: { perSecond: positiveInt('API_UPLOAD_RATE_PER_SECOND', e.API_UPLOAD_RATE_PER_SECOND, 50), burst: positiveInt('API_UPLOAD_RATE_BURST', e.API_UPLOAD_RATE_BURST, 500) } },
   consentLogRetentionDays: Number(e.CONSENT_LOG_RETENTION_DAYS ?? 395),
   s3: {
     endpoint: e.S3_ENDPOINT || undefined,

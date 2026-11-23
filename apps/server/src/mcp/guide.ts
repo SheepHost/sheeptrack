@@ -54,7 +54,8 @@ export function registerGuide(server: McpServer, ctx: ToolCtx, scopes: string[],
   server.registerResource('guide', 'sheeptrack://guide', { title: 'SheepTrack guide', description: 'What the data is, what never leaves, and the tools this key can use.', mimeType: 'text/markdown' },
     async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: guideText(tools) }] }));
 
-  if (hasScope(scopes, 'read', 'analytics')) {
+  // Same data as list_events: it follows the admin's allow-list as well as the key's scopes.
+  if (hasScope(scopes, 'read', 'analytics') && tools.some((t) => t.name === 'list_events')) {
     server.registerResource('events', 'sheeptrack://events', { title: 'Event names', description: 'Event names received in the last 7 days with their counts.', mimeType: 'application/json' },
       async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(await ctx.analytics.store.names(await ctx.analytics.scope(ctx.t.projectId, ctx.t.orgId), resolveFilters({ lastDays: 7 }), undefined, 200)) }] }));
   }

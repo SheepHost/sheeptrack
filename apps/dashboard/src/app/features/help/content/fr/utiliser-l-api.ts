@@ -43,7 +43,7 @@ Avec une portée d'écriture, la clé agit comme un membre : les flags de produc
 - \`RateLimit-Remaining\` : requêtes restantes ;
 - \`RateLimit-Reset\` : secondes avant que la réserve soit pleine.
 
-Au-delà, la réponse est 429 avec \`Retry-After\` (secondes). Attendez ce délai avant de réessayer. Un appel refusé pour portée manquante compte aussi. Le serveur MCP a sa propre limite, distincte, et l'envoi de source maps n'est pas limité par ce seau.`,
+Au-delà, la réponse est 429 avec \`Retry-After\` (secondes). Attendez ce délai avant de réessayer. Un appel refusé pour portée manquante compte aussi. Le serveur MCP a sa propre limite, distincte, et l'envoi de source maps a un seau plus large, à part.`,
     },
     {
       id: 'pagination',

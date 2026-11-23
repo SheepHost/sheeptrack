@@ -39,7 +39,7 @@ Seau de jetons par clé (en mémoire, un seul processus) : `API_RATE_PER_SECOND`
 
 Chaque réponse porte `RateLimit-Limit`, `RateLimit-Remaining` et `RateLimit-Reset` (secondes avant réserve pleine). Au-delà : 429, `Retry-After` en secondes, même corps d'erreur que les autres. Un appel refusé pour portée manquante consomme un jeton.
 
-Deux routes sont hors de ce seau (`@SkipRateLimit()`) : `/mcp`, qui a sa propre limite (5 requêtes par seconde, réserve de 20, par clé), et `POST /api/v1/sourcemaps`, parce qu'une CI envoie des centaines de fichiers d'un coup avec le CLI, qui ne sait pas réessayer sur 429. La taille maximale (50 Mo) et l'audit restent.
+`/mcp` est hors de ce seau : il a sa propre limite (5 requêtes par seconde, réserve de 20, par clé). `POST /api/v1/sourcemaps` a un seau à part, plus large (`API_UPLOAD_RATE_PER_SECOND` 50, `API_UPLOAD_RATE_BURST` 500, `@RateTier('uploads')`), parce qu'une CI envoie des centaines de fichiers d'un coup avec le CLI, qui ne réessaie pas sur 429. La taille maximale (50 Mo par fichier) et l'audit restent ; il n'y a pas encore de quota d'octets par release.
 
 ## Pagination
 
@@ -127,7 +127,7 @@ Un outil de lecture est proposé si la clé a `read` ou `<domaine>:read`, un out
 
 Les trois nouveaux outils de lecture sont dans le défaut des projets créés après la migration `20261123000000_mcp_more_tools`. **Les projets existants gardent leur liste** : un administrateur coche les nouveaux outils.
 
-**Ressources** : `sheeptrack://guide` (ce que contiennent les données, ce qui n'est jamais renvoyé, les outils de la clé) et `sheeptrack://events` (noms d'événements des 7 derniers jours, avec `analytics:read` ou `read`).
+**Ressources** : `sheeptrack://guide` (ce que contiennent les données, ce qui n'est jamais renvoyé, les outils de la clé) et `sheeptrack://events` (noms d'événements des 7 derniers jours : mêmes données que `list_events`, donc proposée seulement si cet outil est coché et que la clé a `analytics:read` ou `read`).
 
 **Prompts** : `weekly_digest`, `investigate_errors`, `review_funnel`, proposés seulement si les outils qu'ils utilisent sont autorisés.
 

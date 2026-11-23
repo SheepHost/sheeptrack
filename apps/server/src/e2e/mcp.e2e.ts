@@ -132,6 +132,10 @@ test('resources: the guide lists this key\'s tools only, the event catalog needs
   assert.deepEqual(JSON.parse(events).map((e: { name: string }) => e.name), ['signup_completed']);
   assert.ok(!events.includes('person_1'));
 
+  assert.equal((await settings({ mcpTools: ['list_flags'] })).status, 200);
+  assert.deepEqual((await rpc(readKey, 'resources/list')).json.result.resources.map((r: { uri: string }) => r.uri), ['sheeptrack://guide'], 'list_events not ticked: the event catalog is not offered either');
+  assert.ok((await resource(readKey, 'sheeptrack://events')).error);
+  assert.equal((await settings({ mcpTools: ['list_events', 'list_flags'] })).status, 200);
   const flagsOnly = (await A.client.req('POST', `/api/v1/projects/${project.id}/api-keys`, { name: 'flags', scopes: ['flags:read'] })).json.secret;
   assert.deepEqual((await rpc(flagsOnly, 'resources/list')).json.result.resources.map((r: { uri: string }) => r.uri), ['sheeptrack://guide']);
   assert.ok((await resource(flagsOnly, 'sheeptrack://events')).error, 'events resource refused without analytics scope');

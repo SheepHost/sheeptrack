@@ -66,7 +66,7 @@ Pour Cursor et les clients qui acceptent une adresse HTTP, le bloc JSON \`mcpSer
       body: `Au-delà des outils, le serveur propose deux ressources et trois prompts, que les clients MCP affichent dans leurs menus :
 
 - la ressource **sheeptrack://guide** explique à l'assistant ce que contiennent les données, ce qui n'est jamais renvoyé et quels outils sa clé peut appeler ;
-- la ressource **sheeptrack://events** donne les noms des événements des 7 derniers jours (elle demande la portée \`read\` ou \`analytics:read\`) ;
+- la ressource **sheeptrack://events** donne les noms des événements des 7 derniers jours (mêmes données que \`list_events\` : elle demande que cet outil soit coché et la portée \`read\` ou \`analytics:read\`) ;
 - les prompts **weekly_digest** (bilan de la semaine), **investigate_errors** (classer les erreurs ouvertes) et **review_funnel** (analyser un entonnoir) ne sont proposés que si les outils dont ils se servent sont cochés.`,
     },
     {

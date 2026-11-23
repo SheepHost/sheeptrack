@@ -14,6 +14,8 @@ process.env.REQUIRE_EMAIL_VERIFICATION = 'false';
 // Sweeps send hundreds of requests with one API key: out of the way here, api-keys.e2e.ts sets its own low limit.
 process.env.API_RATE_PER_SECOND = '100000';
 process.env.API_RATE_BURST = '100000';
+process.env.API_UPLOAD_RATE_PER_SECOND = '100000';
+process.env.API_UPLOAD_RATE_BURST = '100000';
 
 export interface Harness { app: NestExpressApplication; base: string; owner: pg.Client; close(): Promise<void> }
 

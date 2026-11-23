@@ -63,6 +63,8 @@ services:
       REPLAY_AI_TIMEOUT_MS: ${REPLAY_AI_TIMEOUT_MS:-90000}
       API_RATE_PER_SECOND: ${API_RATE_PER_SECOND:-10}
       API_RATE_BURST: ${API_RATE_BURST:-50}
+      API_UPLOAD_RATE_PER_SECOND: ${API_UPLOAD_RATE_PER_SECOND:-50}
+      API_UPLOAD_RATE_BURST: ${API_UPLOAD_RATE_BURST:-500}
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
     # Domaines : onglet Domains de Dokploy (service app, port 3000, HTTPS off : TLS terminé en amont par Caddy).
