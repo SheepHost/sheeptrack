@@ -39,7 +39,7 @@ Seau de jetons par clé (en mémoire, un seul processus) : `API_RATE_PER_SECOND`
 
 Chaque réponse porte `RateLimit-Limit`, `RateLimit-Remaining` et `RateLimit-Reset` (secondes avant réserve pleine). Au-delà : 429, `Retry-After` en secondes, même corps d'erreur que les autres. Un appel refusé pour portée manquante consomme un jeton.
 
-`/mcp` est hors de ce seau : il a sa propre limite (5 requêtes par seconde, réserve de 20, par clé). `POST /api/v1/sourcemaps` a un seau à part, plus large (`API_UPLOAD_RATE_PER_SECOND` 50, `API_UPLOAD_RATE_BURST` 500, `@RateTier('uploads')`), parce qu'une CI envoie des centaines de fichiers d'un coup avec le CLI, qui ne réessaie pas sur 429. La taille maximale (50 Mo par fichier) et l'audit restent. Comme chaque fichier est gardé en mémoire avant traitement, un plafond d'envois simultanés par instance (`SOURCEMAP_UPLOAD_CONCURRENCY`, 8 par défaut, soit au plus 400 Mo de tampons) dont 4 au plus par clé (`SOURCEMAP_UPLOAD_PER_KEY`, pour qu'un locataire ne prenne pas tout le lot) les fait attendre leur tour ; un envoi qui dépasse `SOURCEMAP_UPLOAD_TIMEOUT_MS` (120 s) est coupé, ce qui libère sa place (un client qui envoie le corps octet par octet ne la garde pas) ; au-delà de 256 en attente sur l'instance, ou de 32 en attente pour une même clé, 429 avec `Retry-After` ; un envoi dont le client est parti pendant l'attente est abandonné sans être lu. Un locataire peut encore occuper 4 des 8 places pendant le délai : la limite par clé réduit le risque, elle ne l'annule pas. Pas encore de quota d'octets par release.
+`/mcp` est hors de ce seau : il a sa propre limite (5 requêtes par seconde, réserve de 20, par clé). `POST /api/v1/sourcemaps` a un seau à part, plus large (`API_UPLOAD_RATE_PER_SECOND` 50, `API_UPLOAD_RATE_BURST` 500, `@RateTier('uploads')`), parce qu'une CI envoie des centaines de fichiers d'un coup avec le CLI, qui ne réessaie pas sur 429. La taille maximale (50 Mo par fichier) et l'audit restent. Comme chaque fichier est gardé en mémoire avant traitement, un plafond d'envois simultanés par instance (`SOURCEMAP_UPLOAD_CONCURRENCY`, 8 par défaut, soit au plus 400 Mo de tampons) dont 4 au plus par clé (`SOURCEMAP_UPLOAD_PER_KEY`, pour qu'un locataire ne prenne pas tout le lot) les fait attendre leur tour ; la lecture du corps d'un envoi est coupée au-delà de `SOURCEMAP_UPLOAD_TIMEOUT_MS` (120 s), ce qui libère sa place (un client qui envoie le corps octet par octet ne la garde pas) ; une fois le fichier reçu, l'écriture S3 et les appels à la base vont à leur terme et la place reste prise jusque-là, sans délai propre ; au-delà de 256 en attente sur l'instance, ou de 32 en attente pour une même clé, 429 avec `Retry-After` ; un envoi dont le client est parti pendant l'attente est abandonné sans être lu. Un locataire peut encore occuper 4 des 8 places pendant le délai : la limite par clé réduit le risque, elle ne l'annule pas. Pas encore de quota d'octets par release.
 
 ## Pagination
 
@@ -85,13 +85,13 @@ Ce fichier est l'instantané du contrat : renommer une méthode de contrôleur c
 UPDATE_OPENAPI=1 pnpm --filter @sheeptrack/server test:e2e
 ```
 
-### Générer un client
+### Types TypeScript
 
 ```bash
 npx openapi-typescript https://votre-instance/api/v1/openapi.json -o sheeptrack.d.ts
 ```
 
-Aucun client n'est publié (le paquet npm n'est pas prévu : la spécification suffit pour en générer un).
+Cette commande ne produit que des déclarations de types, pas un client : les appels se font avec `fetch` ou un client d'exécution de votre choix (par exemple `openapi-fetch`, qui lit ces types). Aucun client SheepTrack n'est publié.
 
 ## Compatibilité
 
@@ -133,11 +133,11 @@ Les trois nouveaux outils de lecture sont dans le défaut des projets créés ap
 
 ### Règle données personnelles
 
-Rien de ce qui sort par MCP n'identifie une personne : agrégats et configuration seulement.
+Rien de ce que SheepTrack mesure ne sort par MCP à l'échelle d'une personne : agrégats et configuration seulement. Les textes libres que l'équipe a elle-même saisis (noms de cohortes, de tableaux de bord et de flags, titres de widgets, annotations) sont renvoyés tels qu'écrits, après retrait des formes d'identifiants (e-mails, UUID, jetons, IP, longs nombres). Un nom de personne dans un de ces textes n'est pas détecté : ne l'y mettez pas.
 
 - cohortes : nom, type, taille (ni règles, qui contiennent des valeurs de propriétés, ni membres) ;
 - tableaux de bord : titre et type de chaque widget, jamais les paramètres (filtres sur des valeurs de propriétés) ;
-- annotations : texte passé par le filtre d'anonymisation de `replay-ai/timeline.ts` ;
+- annotations : texte libre, passé par le filtre de formes d'identifiants de `replay-ai/timeline.ts` ;
 - pas de liste de sessions ni de personnes, pas de replays, pas de règles de ciblage des flags, pas d'occurrences d'erreurs.
 
 Toute nouvelle sortie MCP passe par une fonction de mise en forme de `apps/server/src/mcp/tools.ts` (`*View`) et reçoit un test dans `mcp.test.ts`. Les écritures passent par les services de l'API, sont journalisées dans l'audit au nom de la clé (`api_key:<id>`) et respectent les mêmes règles de rôle.

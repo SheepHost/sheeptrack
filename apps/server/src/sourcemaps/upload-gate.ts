@@ -16,7 +16,7 @@ export interface GateLimits {
   concurrency: number;
   /** Of which at most this many for one API key: a single tenant cannot hold the whole pool. */
   perKey: number;
-  /** A slot is freed after this long: the request is cut, so a client sending the body byte by byte cannot keep it. */
+  /** The body read is cut after this long, so a client sending it byte by byte cannot keep a slot. Covers the read only: once the file is parsed, the S3 write and the database calls run to their end (the slot is held until then, never released early). */
   timeoutMs: number;
 }
 

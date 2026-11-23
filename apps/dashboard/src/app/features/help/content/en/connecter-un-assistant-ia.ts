@@ -79,6 +79,8 @@ For Cursor and clients that accept an HTTP address, the \`mcpServers\` JSON bloc
 - no flag targeting rules (they can hold e-mails or id lists);
 - errors are listed without their occurrences, so without users or sessions.
 
+Free text your team typed (names of cohorts, dashboards and flags, annotations) is returned as written, after removing e-mails, ids, tokens and IP addresses. A person's name is not recognised: avoid putting any in those texts.
+
 Isolation between organizations is the same as for the API: a key only sees its project. Requests are rate-limited per key.`,
     },
   ],

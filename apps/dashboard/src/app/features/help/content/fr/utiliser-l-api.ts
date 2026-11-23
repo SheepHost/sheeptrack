@@ -82,7 +82,7 @@ ${fence}
 
 Elle ne décrit que ce qu'une clé peut appeler. Chaque opération a un identifiant stable (\`flagsList\`, \`analyticsTrends\`…), un résumé, les portées acceptées (\`x-required-scopes\`, l'une d'elles suffit) et les réponses d'erreur communes. Les corps de requête viennent des DTO du serveur ; les corps de réponse ne sont pas encore typés, ils sont décrits dans \`docs/api.md\` du dépôt.
 
-Pour générer un client : \`npx openapi-typescript https://votre-instance/api/v1/openapi.json -o sheeptrack.d.ts\`.`,
+Pour générer les types TypeScript : \`npx openapi-typescript https://votre-instance/api/v1/openapi.json -o sheeptrack.d.ts\`. Cela ne produit que des types : les appels se font avec \`fetch\` ou un client d'exécution de votre choix.`,
     },
     {
       id: 'compatibilite',

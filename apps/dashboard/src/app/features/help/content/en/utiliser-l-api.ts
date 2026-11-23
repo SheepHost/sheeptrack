@@ -82,7 +82,7 @@ ${fence}
 
 It only describes what a key can call. Each operation has a stable id (\`flagsList\`, \`analyticsTrends\`…), a summary, the accepted scopes (\`x-required-scopes\`, any one is enough) and the shared error responses. Request bodies come from the server DTOs; response bodies are not typed yet, they are described in \`docs/api.md\` in the repository.
 
-To generate a client: \`npx openapi-typescript https://your-instance/api/v1/openapi.json -o sheeptrack.d.ts\`.`,
+To generate TypeScript types: \`npx openapi-typescript https://your-instance/api/v1/openapi.json -o sheeptrack.d.ts\`. This only produces types: make the calls with \`fetch\` or a runtime client of your choice.`,
     },
     {
       id: 'compatibilite',
