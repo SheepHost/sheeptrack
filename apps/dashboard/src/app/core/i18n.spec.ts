@@ -28,4 +28,42 @@ describe('I18n', () => {
     expect(pct(0.1234)).toMatch(/^12[.,]3%$/);
     expect(pct(null)).toBe('-');
   });
+
+  describe('recent()', () => {
+    const at = (y: number, m: number, d: number, h = 10, min = 9) => new Date(y, m - 1, d, h, min);
+    const fmt = () => { TestBed.configureTestingModule({}); return TestBed.inject(I18n); };
+
+    it('says today and yesterday with the time, by calendar day', async () => {
+      const i18n = fmt(); await i18n.ready;
+      const now = at(2026, 11, 23, 14, 0);
+      expect(i18n.recent(at(2026, 11, 23, 10, 9), now)).toMatch(/^(Aujourd’hui|Aujourd'hui|Today), \d/);
+      expect(i18n.recent(at(2026, 11, 22, 10, 9), now)).toMatch(/^(Hier|Yesterday), \d/);
+    });
+
+    it('treats the minute either side of midnight as different days', async () => {
+      const i18n = fmt(); await i18n.ready;
+      const now = at(2026, 11, 23, 0, 5);
+      expect(i18n.recent(at(2026, 11, 23, 0, 1), now)).toMatch(/^(Aujourd|Today)/);
+      expect(i18n.recent(at(2026, 11, 22, 23, 59), now)).toMatch(/^(Hier|Yesterday)/);
+    });
+
+    it('keeps the full date from two days back, for the future, and shows "-" for garbage', async () => {
+      const i18n = fmt(); await i18n.ready;
+      const now = at(2026, 11, 23, 14, 0);
+      expect(i18n.recent(at(2026, 11, 21, 10, 9), now)).toBe(i18n.date(at(2026, 11, 21, 10, 9)));
+      expect(i18n.recent(at(2026, 11, 24, 10, 9), now)).toBe(i18n.date(at(2026, 11, 24, 10, 9)));
+      expect(i18n.recent('not a date', now)).toBe('-');
+    });
+
+    it('survives the daylight-saving changes (23 h and 25 h calendar days) in every time zone', async () => {
+      const i18n = fmt(); await i18n.ready;
+      // EU and US, spring forward and fall back. Whatever zone the machine is in, at least one pair is a real DST day there.
+      const pairs: [Date, Date][] = [
+        [new Date(2026, 2, 29, 8, 0), new Date(2026, 2, 30, 8, 0)], [new Date(2026, 9, 25, 8, 0), new Date(2026, 9, 26, 8, 0)],
+        [new Date(2026, 2, 8, 8, 0), new Date(2026, 2, 9, 8, 0)], [new Date(2026, 10, 1, 8, 0), new Date(2026, 10, 2, 8, 0)],
+        [new Date(2026, 2, 29, 23, 30), new Date(2026, 2, 30, 0, 30)], [new Date(2026, 10, 1, 23, 30), new Date(2026, 10, 2, 0, 30)],
+      ];
+      for (const [before, now] of pairs) expect(i18n.recent(before, now), `${before.toString()} -> ${now.toString()}`).toMatch(/^(Hier|Yesterday)/);
+    });
+  });
 });

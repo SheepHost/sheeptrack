@@ -14,17 +14,20 @@
  *   chart series 1..6 on surface: >= 4.0 (light, 1:1 min 4.04) / >= 4.3 (dark)  (needs 3:1)
  *   control border (--border-strong) on surface: 3.6 / 3.4  (needs 3:1, WCAG 1.4.11)
  *   focus ring on bg      9.5 / 7.5
+ *   primary-text on primary-tint (active nav, pressed chips/tiles) 8.6 / 5.2; text-2 on primary-tint (pressed tile label) 5.3 / 4.8
+ *   tonal canvas (hsl 165, tinted green): text-2 on surface-2 (chips, search field) 5.1 / 5.8
+ *   delta pills: success on success-tint 6.6 / 5.4, danger-text on danger-tint 6.2 / 5.8
  */
 :root {
   color-scheme: light dark;
 
   /* Colour - surfaces and text */
-  --bg: light-dark(hsl(210 20% 98%), hsl(200 18% 16%));          /* Brume d'Iraty / Ardoise Roche */
-  --surface: light-dark(hsl(0 0% 100%), hsl(200 18% 20%));       /* raised: cards, sheets, popovers */
-  --surface-2: light-dark(hsl(210 20% 95%), hsl(200 18% 24%));   /* hover, inset, skeleton base */
+  --bg: light-dark(hsl(165 20% 95.5%), hsl(170 12% 10.5%));       /* canvas, tinted toward the brand green (tonal surfaces) */
+  --surface: light-dark(hsl(165 25% 99.5%), hsl(170 10% 15%));    /* raised: cards, sheets, popovers */
+  --surface-2: light-dark(hsl(165 16% 91%), hsl(170 9% 20%));     /* chips, hover, inset, skeleton base */
   --text: light-dark(hsl(200 18% 20%), hsl(200 15% 93%));
   --text-2: light-dark(hsl(200 12% 38%), hsl(200 10% 70%));
-  --border: light-dark(hsl(200 15% 90%), hsl(200 14% 28%));      /* hairlines, decorative */
+  --border: light-dark(hsl(165 12% 86%), hsl(170 8% 27%));        /* hairlines, decorative */
   --border-strong: hsl(200 10% 52%);                             /* control edges */
   --scrim: light-dark(hsl(200 30% 10% / 0.32), hsl(200 40% 4% / 0.56));
 
@@ -32,10 +35,12 @@
   --primary: light-dark(#004d40, hsl(162 65% 42%));              /* Vert Sommet */
   --primary-text: light-dark(#004d40, hsl(162 60% 55%));
   --on-primary: light-dark(hsl(0 0% 100%), hsl(200 30% 8%));
-  --primary-tint: light-dark(hsl(162 40% 92%), hsl(162 30% 25%));
+  --primary-tint: light-dark(hsl(162 40% 92%), hsl(162 30% 22%));
   --danger: light-dark(#fc4f47, hsl(3 92% 64%));                 /* Rouge Piment */
   --danger-text: light-dark(hsl(3 72% 38%), hsl(3 100% 74%));
   --on-danger: light-dark(hsl(200 18% 12%), hsl(200 30% 8%));
+  --success-tint: light-dark(hsl(150 45% 91%), hsl(150 30% 20%));
+  --danger-tint: light-dark(hsl(3 90% 95%), hsl(3 40% 22%));
   --success: light-dark(hsl(150 70% 22%), hsl(150 55% 55%));
   --warning: light-dark(hsl(32 95% 28%), hsl(38 95% 62%));
   --info: light-dark(hsl(212 75% 38%), hsl(212 90% 72%));
@@ -50,8 +55,8 @@
   --series-6: light-dark(hsl(340 65% 46%), hsl(340 80% 68%));
 
   /* Material (sidebar, toolbar, sheets only - never behind data text) */
-  --glass-bg: light-dark(hsl(210 20% 98% / 0.72), hsl(200 18% 16% / 0.7));
-  --glass-bg-solid: light-dark(hsl(210 20% 97%), hsl(200 18% 14%));  /* fallback when blur is off */
+  --glass-bg: light-dark(hsl(165 20% 95.5% / 0.78), hsl(170 12% 10.5% / 0.74));
+  --glass-bg-solid: light-dark(hsl(165 20% 96%), hsl(170 12% 9%));  /* fallback when blur is off */
   --glass-blur: blur(20px) saturate(160%);
   --sheet-bg: light-dark(hsl(0 0% 100% / 0.88), hsl(200 18% 20% / 0.88)); /* text sits on it: kept dense */
   --glass-edge: light-dark(hsl(0 0% 100% / 0.6), hsl(0 0% 100% / 0.06));
@@ -88,11 +93,14 @@
   --sp-5: 1.5rem; --sp-6: 2rem; --sp-7: 3rem; --sp-8: 4rem;
 
   /* Shape: concentric radii (control inside card inside sheet differ by padding) */
-  --r-control: 8px; --r-card: 12px; --r-sheet: 20px;
+  --r-control: 8px; --r-card: 16px; --r-sheet: 28px; --r-pill: 999px;
   --hit: 32px;                       /* pointer target minimum */
-  --sidebar-w: 248px;
-  --toolbar-h: 56px;
+  --sidebar-w: 256px;
+  --appbar-h: 64px;
+  --bottom-bar: 0px;                 /* space taken by the phone bottom bar (set below), for anything pinned to the bottom edge */
+  --toolbar-h: var(--appbar-h); /* sticky offsets (guides, consent preview) clear the app bar */
 }
+@media (max-width: 900px) { :root:has(st-shell) { --bottom-bar: 68px; } }
 @media (pointer: coarse) { :root { --hit: 44px; } }   /* touch target minimum */
 
 :root[data-theme='light'] { color-scheme: light; }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeCount, applySavedFilters, frustrationTone, nextInQueue, parseSessionFilters, savedFilterParams, serializeSessionFilters, toSessionQuery } from './sessions.logic';
+import { activeCount, applySavedFilters, countryOptions, durationKey, durationPatch, flagFilterOptions, frustrationTone, nextInQueue, nextTri, withCurrent, parseSessionFilters, savedFilterParams, serializeSessionFilters, toSessionQuery } from './sessions.logic';
 
 const b = { from: new Date('2026-10-01T00:00:00Z'), to: new Date('2026-10-02T00:00:00Z') };
 
@@ -64,5 +64,55 @@ describe('frustration badge and queue', () => {
     expect(nextInQueue(['a', 'b', 'c'], 'b')).toBe('c');
     expect(nextInQueue(['a', 'b', 'c'], 'c')).toBeNull();
     expect(nextInQueue(['a'], 'z')).toBeNull();
+  });
+});
+
+describe('filter panel helpers', () => {
+  it('keeps a value that is not in the list instead of dropping it', () => {
+    const o = [{ value: 'FR', label: 'France' }];
+    expect(withCurrent(o, 'FR')).toBe(o);
+    expect(withCurrent(o, null)).toBe(o);
+    expect(withCurrent(o, '')).toBe(o);
+    expect(withCurrent(o, 'FR,DE', 'FR, DE')).toEqual([...o, { value: 'FR,DE', label: 'FR, DE' }]);
+  });
+
+  it('maps durations to presets and back, and keeps unknown combinations as custom', () => {
+    const f = (durMin: string | null, durMax: string | null) => ({ durMin, durMax });
+    expect(durationKey(f(null, null))).toBe('');
+    expect(durationKey(f(null, '30'))).toBe('lt30');
+    expect(durationKey(f('30', '300'))).toBe('30to300');
+    expect(durationKey(f('300', null))).toBe('gt300');
+    expect(durationKey(f('12', null))).toBe('custom');
+    expect(durationKey(f('30', '29'))).toBe('custom');
+    expect(durationPatch('30to300')).toEqual({ durMin: '30', durMax: '300' });
+    expect(durationPatch('gt900')).toEqual({ durMin: '900', durMax: null });
+    expect(durationPatch('')).toEqual({ durMin: null, durMax: null });
+    expect(durationPatch('custom')).toEqual({});
+    for (const k of ['lt30', '30to300', 'gt300', 'gt900']) expect(durationKey(durationPatch(k) as { durMin: string | null; durMax: string | null })).toBe(k);
+  });
+
+  it('cycles a yes/no chip: off, first state, second state, off (viewed starts on "not viewed")', () => {
+    expect(nextTri('hasError', null)).toBe('true');
+    expect(nextTri('hasError', 'true')).toBe('false');
+    expect(nextTri('hasError', 'false')).toBeNull();
+    expect(nextTri('viewed', null)).toBe('false');
+    expect(nextTri('viewed', 'false')).toBe('true');
+    expect(nextTri('viewed', 'true')).toBeNull();
+  });
+
+  it('lists countries by name, with codes the API takes, and no placeholder codes', () => {
+    const fr = countryOptions('fr'), en = countryOptions('en');
+    expect(fr.find((c) => c.value === 'FR')?.label).toBe('France');
+    expect(en.find((c) => c.value === 'DE')?.label).toBe('Germany');
+    expect(fr.length).toBeGreaterThan(200);
+    expect(fr.every((c) => /^[A-Z]{2}$/.test(c.value) && c.label !== c.value)).toBe(true);
+    expect(fr.map((c) => c.label)).toEqual([...fr.map((c) => c.label)].sort((a, b) => a.localeCompare(b, 'fr')));
+    expect(countryOptions('not-a-lang-$$')).toEqual([]);
+  });
+
+  it('builds flag choices: on/off for a boolean flag, one per variant otherwise, sorted by key', () => {
+    const o = flagFilterOptions([{ key: 'b', variants: [{ key: 'x' }, { key: 'y' }] }, { key: 'a', variants: null }, { key: 'c', variants: [] }], 'on', 'off');
+    expect(o.map((x) => x.value)).toEqual(['a=true', 'a=false', 'b=x', 'b=y', 'c=true', 'c=false']);
+    expect(flagFilterOptions([], 'on', 'off')).toEqual([]);
   });
 });

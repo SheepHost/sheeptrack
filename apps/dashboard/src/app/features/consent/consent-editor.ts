@@ -114,7 +114,7 @@ const FALLBACK = { primary: '#004d40', background: '#f9fafb', text: '#2a3a40' };
   styles: `
     .layout { display: grid; gap: var(--sp-5); grid-template-columns: minmax(0, 1fr); align-items: start; }
     @media (min-width: 1100px) { .layout { grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); } .preview { position: sticky; top: calc(var(--toolbar-h) + var(--sp-4)); } }
-    .bar { position: sticky; top: var(--sp-2); z-index: 5; } .grow { flex: 1; }
+    .bar { position: sticky; top: calc(var(--toolbar-h) + var(--sp-2)); z-index: 5; } .grow { flex: 1; }
     .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); } .warn { color: var(--warning); }
     .color { display: flex; gap: var(--sp-2); align-items: end; } .color st-input { flex: 1; min-width: 0; }
     .color input[type=color] { width: var(--hit); height: var(--hit); padding: 2px; border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--surface); cursor: pointer; }

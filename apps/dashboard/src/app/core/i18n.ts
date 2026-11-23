@@ -20,6 +20,8 @@ export class I18n {
   readonly lang = this.active.asReadonly();
   private readonly nf = computed(() => new Intl.NumberFormat(this.lang()));
   private readonly df = computed(() => new Intl.DateTimeFormat(this.lang(), { dateStyle: 'medium', timeStyle: 'short' }));
+  private readonly rtf = computed(() => new Intl.RelativeTimeFormat(this.lang(), { numeric: 'auto' }));
+  private readonly tf = computed(() => new Intl.DateTimeFormat(this.lang(), { timeStyle: 'short' }));
   /** Resolves once the current language is usable. */
   readonly ready: Promise<void>;
 
@@ -35,6 +37,19 @@ export class I18n {
   readonly number = (n: number, digits?: number): string =>
     digits === undefined ? this.nf().format(n) : n.toLocaleString(this.lang(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
   readonly date = (d: Date | string | number): string => this.df().format(new Date(d));
+  /**
+   * Lists read faster with "Today, 10:09" / "Yesterday, 10:09" (calendar days of the viewer); anything older, or in the
+   * future, keeps the full date. Invalid input gives "-". Put the exact `date()` in a tooltip next to it.
+   */
+  readonly recent = (d: Date | string | number, now: Date = new Date()): string => {
+    const at = new Date(d);
+    if (Number.isNaN(at.getTime())) return '-';
+    const day = (x: Date) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+    const back = Math.round((day(now) - day(at)) / 86_400_000);
+    if (back !== 0 && back !== 1) return this.date(at);
+    const word = this.rtf().format(-back, 'day');
+    return `${word.charAt(0).toLocaleUpperCase(this.lang())}${word.slice(1)}, ${this.tf().format(at)}`;
+  };
   /** 0.123 -> "12.3%"; null -> "-". */
   readonly pct = (v: number | null | undefined, digits = 1): string => (v == null ? '-' : `${this.number(v * 100, digits)}%`);
   /** Seconds: 90 -> "1.5 min", 7200 -> "2 h", 400000 -> "4.6 d"; null -> "-". */

@@ -82,3 +82,63 @@ export function nextInQueue(ids: readonly string[], current: string): string | n
   const i = ids.indexOf(current);
   return i >= 0 && i + 1 < ids.length ? ids[i + 1] : null;
 }
+
+// ---------- dropdown / chip helpers of the filter panel ----------
+
+export interface Opt { value: string; label: string }
+
+/** `options` plus the current value when it is not among them (a link, a saved filter or a rarer value stays visible and selectable). */
+export function withCurrent(options: Opt[], current: string | null, label = current ?? ''): Opt[] {
+  return current && !options.some((o) => o.value === current) ? [...options, { value: current, label }] : options;
+}
+
+/** Duration presets, in seconds: `min` inclusive, `max` exclusive on the user's reading ("under 30 s"), both inclusive for the API. */
+export const DURATIONS = [
+  { key: 'lt30', min: null, max: 30 }, { key: '30to300', min: 30, max: 300 }, { key: 'gt300', min: 300, max: null }, { key: 'gt900', min: 900, max: null },
+] as const;
+export type DurationKey = (typeof DURATIONS)[number]['key'];
+/** Key of the preset matching (durMin, durMax), '' for none set, `custom` for any other combination (kept, never silently dropped). */
+export function durationKey(f: Pick<SessionFilters, 'durMin' | 'durMax'>): string {
+  if (f.durMin === null && f.durMax === null) return '';
+  const hit = DURATIONS.find((d) => String(d.min ?? '') === (f.durMin ?? '') && String(d.max ?? '') === (f.durMax ?? ''));
+  return hit ? hit.key : 'custom';
+}
+/** URL patch for a preset key ('' clears both ends). `custom` leaves the filters as they are. */
+export function durationPatch(key: string): Partial<SessionFilters> {
+  if (key === 'custom') return {};
+  const d = DURATIONS.find((x) => x.key === key);
+  return { durMin: d?.min != null ? String(d.min) : null, durMax: d?.max != null ? String(d.max) : null };
+}
+
+/** Yes/no filters as tri-state chips: off -> first state -> second state -> off. `viewed` starts on "not viewed", the others on "yes". */
+const TRI_ORDER: Record<TriKey, ['true' | 'false', 'true' | 'false']> = {
+  frustrated: ['true', 'false'], viewed: ['false', 'true'], hasError: ['true', 'false'], rageClick: ['true', 'false'], errorClick: ['true', 'false'], hasReplay: ['true', 'false'],
+};
+export function nextTri(key: TriKey, current: 'true' | 'false' | null): 'true' | 'false' | null {
+  const [a, b] = TRI_ORDER[key];
+  return current === null ? a : current === a ? b : null;
+}
+
+/** Every region name the browser knows, sorted by name: a closed list for the country filter (codes are what the API takes). */
+export function countryOptions(lang: string): Opt[] {
+  let names: Intl.DisplayNames;
+  try { names = new Intl.DisplayNames([lang], { type: 'region' }); } catch { return []; }
+  const out: Opt[] = [];
+  for (let i = 65; i <= 90; i++) for (let j = 65; j <= 90; j++) {
+    const code = String.fromCharCode(i, j);
+    let name: string | undefined;
+    try { name = names.of(code); } catch { name = undefined; }
+    if (name && name !== code) out.push({ value: code, label: name });
+  }
+  return out.sort((x, y) => x.label.localeCompare(y.label, lang));
+}
+
+/** "key=value" choices of the flag filter, from the project's flags: on / off, plus one per variant of a multivariate flag. */
+export function flagFilterOptions(flags: { key: string; variants: { key: string }[] | null }[], on: string, off: string): Opt[] {
+  const out: Opt[] = [];
+  for (const fl of [...flags].sort((a, b) => a.key.localeCompare(b.key))) {
+    if (fl.variants?.length) for (const v of fl.variants) out.push({ value: `${fl.key}=${v.key}`, label: `${fl.key} · ${v.key}` });
+    else { out.push({ value: `${fl.key}=true`, label: `${fl.key} · ${on}` }, { value: `${fl.key}=false`, label: `${fl.key} · ${off}` }); }
+  }
+  return out;
+}

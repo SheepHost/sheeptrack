@@ -12,10 +12,10 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
   template: `<ng-content />`,
   styles: `
     :host { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); min-height: var(--hit); padding: 0 var(--sp-4);
-      border: 1px solid transparent; border-radius: var(--r-control); font-weight: 560; font-size: var(--fs-15); cursor: pointer; text-decoration: none; white-space: nowrap;
+      border: 1px solid transparent; border-radius: var(--r-pill); font-weight: 560; font-size: var(--fs-15); cursor: pointer; text-decoration: none; white-space: nowrap;
       transition: transform var(--dur-instant) var(--ease), background-color var(--dur-instant) var(--ease), opacity var(--dur-fast) var(--ease); }
     :host(:active) { transform: scale(0.98); }
-    :host(.sm) { font-size: var(--fs-13); padding: 0 var(--sp-3); }
+    :host(.sm) { font-size: var(--fs-13); padding: 0 var(--sp-3); min-height: calc(var(--hit) - 2px); }
     :host(.icon) { padding: 0; min-width: var(--hit); }
     :host(.primary) { background: var(--primary); color: var(--on-primary); }
     :host(.primary:hover) { background: color-mix(in srgb, var(--primary) 88%, var(--text)); }

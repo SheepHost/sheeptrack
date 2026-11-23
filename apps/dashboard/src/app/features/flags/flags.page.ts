@@ -56,7 +56,7 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
                   @if (row.scheduleOn || row.scheduleOff) { <st-badge>{{ t('flags.scheduled') }}</st-badge> }
                 }
                 @case ('rolloutPercent') { <span class="num">{{ row.rolloutPercent }} %</span> }
-                @case ('updatedAt') { <span class="small muted">{{ i18n.date(row.updatedAt) }}</span> }
+                @case ('updatedAt') { <span class="small muted" [title]="i18n.date(row.updatedAt)">{{ i18n.recent(row.updatedAt) }}</span> }
               }
             </span>
           </ng-template>

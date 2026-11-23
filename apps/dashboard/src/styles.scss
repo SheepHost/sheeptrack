@@ -35,7 +35,7 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
   grid-template-columns: minmax(0, 1fr); } /* the column never grows to a child's min-content: wide tables scroll inside, nothing is clipped */
 .page-head { display: flex; align-items: end; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; }
 .grid-cards { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
-.card { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); min-width: 0; } /* as a grid/flex item, never wider than its track */
+.card { background: var(--surface); border-radius: var(--r-card); padding: var(--sp-4) var(--sp-5); min-width: 0; } /* tonal elevation: the surface is the depth, no shadow */ /* as a grid/flex item, never wider than its track */
 @media (prefers-contrast: more) { .card { border: 1px solid var(--border); } }
 /* One card header: title left, actions / tabs right, same height and gap everywhere. Title text is the only title (table captions are sr-only). */
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; min-height: var(--hit); }
@@ -68,3 +68,11 @@ label.row:has(> st-toggle) { flex-wrap: nowrap; }
 @supports (corner-shape: squircle) { .card { corner-shape: squircle; border-radius: calc(var(--r-card) * 1.4); } }
 .page-head > h1 + st-help-link, .page-head > div > h2 + st-help-link { margin-left: calc(var(--sp-2) * -1); }
 .page-head > h1 + st-help-link { margin-right: auto; }
+/* Filter chip: a toggle (aria-pressed) or a disclosure (aria-expanded) in a row of filters. Selects use <st-select [chip]>. */
+.chips { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 36px; padding: 0 var(--sp-4); background: var(--surface-2); color: var(--text); border: 0; border-radius: var(--r-pill);
+  font-weight: 560; font-size: var(--fs-13); cursor: pointer; white-space: nowrap; transition: background-color var(--dur-instant) var(--ease), transform var(--dur-instant) var(--ease); }
+.chip:hover { background: color-mix(in srgb, var(--surface-2) 85%, var(--text)); }
+.chip:active { transform: scale(0.98); }
+.chip[aria-pressed='true'], .chip[aria-expanded='true'] { background: var(--primary-tint); color: var(--primary-text); }
+@media (pointer: coarse) { .chip { min-height: var(--hit); } }

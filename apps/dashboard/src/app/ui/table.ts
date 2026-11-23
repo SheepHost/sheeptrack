@@ -9,7 +9,8 @@ import { Icon } from './icon';
 import { Skeleton } from './skeleton';
 
 /** `hideLabel`: header text stays for screen readers only (the card title already names the column, e.g. Pays / Pays). */
-export interface Column<T = any> { key: string; label: string; num?: boolean; hideLabel?: boolean; value?: (row: T) => string | number }
+/** `actions`: row shortcuts, shown on hover and keyboard focus (always visible on touch screens, which cannot hover). */
+export interface Column<T = any> { key: string; label: string; num?: boolean; hideLabel?: boolean; actions?: boolean; value?: (row: T) => string | number }
 export const CASCADE_ROWS = 8, CASCADE_STEP_MS = 20;
 
 export function toCsv(cols: Column[], rows: any[]): string {
@@ -43,7 +44,7 @@ export function toCsv(cols: Column[], rows: any[]): string {
                 <tr [style.--i]="i < max ? i : null" [attr.tabindex]="clickable() ? 0 : null" [attr.role]="clickable() ? 'button' : null" [class.click]="clickable()"
                   (click)="clickable() && rowClick.emit(r)" (keydown.enter)="key($event, r)" (keydown.space)="key($event, r)">
                   @for (c of columns(); track c.key) {
-                    <td [class.num]="c.num">
+                    <td [class.num]="c.num" [class.act]="c.actions">
                       @if (cell(); as tpl) { <ng-container [ngTemplateOutlet]="tpl" [ngTemplateOutletContext]="{ $implicit: r, col: c }" /> } @else { {{ val(c, r) }} }
                     </td>
                   }
@@ -81,6 +82,11 @@ export function toCsv(cols: Column[], rows: any[]): string {
     :host-context(.card) :is(th, td):first-child { padding-left: 0; }
     :host-context(.card) :is(th, td):last-child { padding-right: 0; }
     .num { text-align: right; font-variant-numeric: tabular-nums; }
+    td.act { text-align: right; white-space: nowrap; }
+    /* the cell's content comes from the page's template, so its elements do not carry this component's scope: ::ng-deep */
+    td.act ::ng-deep > * { opacity: 0; transition: opacity var(--dur-fast) var(--ease); }
+    tr:hover td.act ::ng-deep > *, tr:focus-within td.act ::ng-deep > *, tr:focus-visible td.act ::ng-deep > * { opacity: 1; }
+    @media (hover: none) { td.act ::ng-deep > * { opacity: 1; } }
     tr.click { cursor: pointer; } tr.click:hover td, tr.click:focus-visible td { background: var(--surface-2); }
     tr.click:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
     .cascade tr[style*='--i'] { animation: st-rise-in var(--dur-standard) var(--ease) backwards; animation-delay: calc(var(--i) * 20ms); }

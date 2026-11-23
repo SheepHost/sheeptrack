@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, Injector, computed, effect, inject,
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
-import { Activity, BookOpen, Bug, Building2, CircleUser, Flag, FlaskConical, Flame, Funnel, House, LayoutDashboard, ListFilter, LogOut, Menu, Play, Repeat, Route, Search, Settings as SettingsIcon, SlidersHorizontal, TrendingUp, Users } from 'lucide-angular';
+import { Activity, BookOpen, Bug, Building2, ChartLine, CircleUser, Ellipsis, Flag, FlaskConical, Flame, Funnel, House, LayoutDashboard, ListFilter, LogOut, Play, Repeat, Route, Search, Settings as SettingsIcon, SlidersHorizontal, TrendingUp, Users } from 'lucide-angular';
 import { Auth } from '../core/auth';
 import { GlobalFilters, RangeKey } from '../core/filters';
 import { I18n } from '../core/i18n';
@@ -14,8 +14,9 @@ import { DateRange, DateRangePicker } from '../ui/date-range';
 import { Icon } from '../ui/icon';
 import { Logo } from '../ui/logo';
 import { Option, Select } from '../ui/select';
-import { NavItem, Sidebar } from '../ui/sidebar';
+import { NavItem, Sidebar, isUnder } from '../ui/sidebar';
 import { Toolbar } from '../ui/toolbar';
+import { ViewTab, ViewTabs } from '../ui/view-tabs';
 import { guideForUrl } from '../features/help/help.links';
 import { PATHS_TABS } from '../features/paths/paths.logic';
 import { SupportBanner } from '../features/support-banner/support-banner';
@@ -26,68 +27,107 @@ const NEW = '__new', MANAGE = '__manage';
 /** Fixed chrome: translucent sidebar + toolbar around the routed view. Only the view (st-view) animates on navigation. */
 @Component({
   selector: 'st-shell',
-  imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, Select, DateRangePicker, Badge, Button, Icon, Logo, CommandPalette, PreferencesSheet, SupportBanner],
+  imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, ViewTabs, Select, DateRangePicker, Badge, Button, Icon, Logo, CommandPalette, PreferencesSheet, SupportBanner],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'helpKey($event)' },
   template: `
     <st-support-banner />
     <a class="skip" href="#main">{{ t('shell.skip') }}</a>
-    <st-sidebar [items]="nav()" [queryParams]="filters.params()" [label]="t('shell.nav')" [(open)]="navOpen">
-      <a brand class="brand" routerLink="/overview" [queryParams]="filters.params()"><st-logo [size]="28" /> <strong>SheepTrack</strong></a>
-      <div footer class="foot">
-        <span class="small muted" [title]="auth.user()?.email ?? ''">{{ auth.user()?.name || auth.user()?.email }}</span>
-        <a st-button variant="ghost" size="sm" routerLink="/account" [queryParams]="filters.params()" (click)="navOpen.set(false)"><st-icon [icon]="icons.account" [size]="16" /> {{ t('account.title') }}</a>
-        <button st-button variant="ghost" size="sm" type="button" (click)="prefs.set(true)"><st-icon [icon]="icons.prefs" [size]="16" /> {{ t('prefs.title') }}</button>
-        <button st-button variant="ghost" size="sm" type="button" (click)="auth.logout()"><st-icon [icon]="icons.logout" [size]="16" /> {{ t('auth.logout') }}</button>
+    <header class="appbar">
+      <a class="brand" routerLink="/overview" [queryParams]="filters.params()"><st-logo [size]="28" /> <strong>SheepTrack</strong></a>
+      <button class="search" type="button" (click)="cmds.open.set(true)" [attr.aria-label]="t('palette.open')">
+        <st-icon [icon]="icons.search" [size]="18" /> <span class="ph">{{ t('palette.placeholder') }}</span> <kbd>Ctrl K</kbd>
+      </button>
+      <a st-button variant="ghost" size="icon" class="help" routerLink="/help" [queryParams]="filters.params()" [attr.aria-label]="t('nav.help')" [title]="t('nav.help')"><st-icon [icon]="icons.help" [size]="20" /></a>
+      <button class="avatar" type="button" popovertarget="st-account" [attr.aria-label]="t('shell.account')" [title]="auth.user()?.email ?? ''">{{ initial() }}</button>
+      <div id="st-account" class="menu-pop" popover role="group" [attr.aria-label]="t('shell.account')">
+        <p class="who"><span class="small muted">{{ t('shell.accountEmail') }}</span><strong>{{ auth.user()?.name || auth.user()?.email }}</strong>@if (auth.user()?.name) { <span class="small muted">{{ auth.user()?.email }}</span> }</p>
+        <a routerLink="/account" [queryParams]="filters.params()" (click)="closeMenu()" autofocus><st-icon [icon]="icons.account" [size]="18" /> {{ t('account.title') }}</a>
+        <button type="button" (click)="closeMenu(); prefs.set(true)"><st-icon [icon]="icons.prefs" [size]="18" /> {{ t('prefs.title') }}</button>
+        <button type="button" (click)="closeMenu(); auth.logout()"><st-icon [icon]="icons.logout" [size]="18" /> {{ t('auth.logout') }}</button>
       </div>
-    </st-sidebar>
-    @if (navOpen()) { <div class="scrim" (click)="navOpen.set(false)"></div> }
-    <div class="main">
-      <st-toolbar>
-        <ng-container start>
-          <button st-button class="menu" variant="ghost" type="button" [attr.aria-label]="t('shell.menu')" (click)="navOpen.set(true)"><st-icon [icon]="icons.menu" /></button>
-          @if (ws.orgs().length > 1) {
-            <st-select [options]="orgOptions()" [value]="filters.value().org ?? ''" (valueChange)="ws.selectOrg($event)" [label]="t('filters.org')" [hideLabel]="true" />
-          }
-          @if (ws.failed()) {
-            <span class="err small" role="alert">{{ t('workspace.switchFailed') }}</span>
-            <button st-button variant="secondary" size="sm" type="button" (click)="ws.retry()">{{ t('ana.retry') }}</button>
-          }
-          <st-select #proj [options]="projectOptions()" [value]="filters.value().project ?? ''" (valueChange)="pickProject($event, proj)" [label]="t('filters.project')" [hideLabel]="true" />
-          @if (analysisView()) {
-            <st-date-range [value]="range()" (valueChange)="setRange($event)" />
-            <button st-button class="more" variant="secondary" type="button" popovertarget="st-filters" [attr.aria-label]="t('filters.moreLabel', { n: moreCount() })">
-              <st-icon [icon]="icons.filter" [size]="16" /> <span class="lbl">{{ t('filters.more') }}</span>
-              @if (moreCount()) { <st-badge tone="primary">{{ moreCount() }}</st-badge> }
-            </button>
-            <div id="st-filters" class="pop stack" popover role="group" [attr.aria-label]="t('filters.more')">
-              <st-select [options]="envOptions()" [value]="filters.value().env ?? ''" (valueChange)="filters.set({ env: $event || null })" [label]="t('filters.env')" />
-              <label class="ver"><span>{{ t('filters.version') }}</span>
-                <input type="text" placeholder="1.4.0" [value]="filters.value().version ?? ''" (change)="filters.set({ version: $any($event.target).value.trim() || null })" />
-              </label>
-            </div>
-          }
-        </ng-container>
-        <ng-container end>
-          <button st-button variant="secondary" type="button" (click)="cmds.open.set(true)"><st-icon [icon]="icons.search" [size]="16" /> <span class="lbl">{{ t('palette.open') }}</span> <kbd>Ctrl K</kbd></button>
-        </ng-container>
-      </st-toolbar>
-      <main id="main" tabindex="-1"><router-outlet /></main>
+    </header>
+    <div class="body">
+      <st-sidebar [items]="nav()" [queryParams]="filters.params()" [label]="t('shell.nav')" [(open)]="navOpen">
+        <a brand class="brand" routerLink="/overview" [queryParams]="filters.params()"><st-logo [size]="28" /> <strong>SheepTrack</strong></a>
+      </st-sidebar>
+      @if (navOpen()) { <div class="scrim" (click)="navOpen.set(false)"></div> }
+      <div class="main">
+        <st-toolbar>
+          <ng-container start>
+            @if (ws.orgs().length > 1) {
+              <st-select [chip]="true" [options]="orgOptions()" [value]="filters.value().org ?? ''" (valueChange)="ws.selectOrg($event)" [label]="t('filters.org')" [hideLabel]="true" />
+            }
+            @if (ws.failed()) {
+              <span class="err small" role="alert">{{ t('workspace.switchFailed') }}</span>
+              <button st-button variant="secondary" size="sm" type="button" (click)="ws.retry()">{{ t('ana.retry') }}</button>
+            }
+            <st-select #proj [chip]="true" [options]="projectOptions()" [value]="filters.value().project ?? ''" (valueChange)="pickProject($event, proj)" [label]="t('filters.project')" [hideLabel]="true" />
+            @if (analysisView()) {
+              <st-date-range [chip]="true" [value]="range()" (valueChange)="setRange($event)" />
+              <button class="chipbtn more" type="button" popovertarget="st-filters" [attr.aria-label]="t('filters.moreLabel', { n: moreCount() })">
+                <st-icon [icon]="icons.filter" [size]="16" /> <span class="lbl">{{ t('filters.more') }}</span>
+                @if (moreCount()) { <st-badge tone="primary">{{ moreCount() }}</st-badge> }
+              </button>
+              <div id="st-filters" class="pop stack" popover role="group" [attr.aria-label]="t('filters.more')">
+                <st-select [options]="envOptions()" [value]="filters.value().env ?? ''" (valueChange)="filters.set({ env: $event || null })" [label]="t('filters.env')" />
+                <label class="ver"><span>{{ t('filters.version') }}</span>
+                  <input type="text" placeholder="1.4.0" [value]="filters.value().version ?? ''" (change)="filters.set({ version: $any($event.target).value.trim() || null })" />
+                </label>
+              </div>
+            }
+          </ng-container>
+        </st-toolbar>
+        @if (tabs(); as tb) {
+          <div class="tabs"><st-view-tabs [tabs]="tb" [queryParams]="filters.params()" [label]="t('shell.tabs')" /></div>
+        }
+        <main id="main" tabindex="-1"><router-outlet /></main>
+      </div>
     </div>
+    <nav class="quick" [attr.aria-label]="t('shell.quick')">
+      @for (q of quick(); track q.path) {
+        <a [routerLink]="q.path" [queryParams]="filters.params()" [class.on]="isOn(q)" [attr.aria-current]="isOn(q) ? 'page' : null"><span class="pi"><st-icon [icon]="q.icon" [size]="20" /></span>{{ q.label }}</a>
+      }
+      <button class="menu" type="button" [attr.aria-expanded]="navOpen()" (click)="navOpen.set(true)"><span class="pi"><st-icon [icon]="icons.more" [size]="20" /></span>{{ t('shell.more') }}</button>
+    </nav>
     <st-command-palette />
     <st-preferences-sheet [(open)]="prefs" />
   `,
   styles: `
-    :host { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); align-content: start; min-width: 0; min-height: 100dvh; overflow-x: clip; } /* start: a short page must not stretch the empty support-banner row */
+    :host { display: flex; flex-direction: column; min-width: 0; min-height: 100dvh; overflow-x: clip; }
     .skip { position: fixed; left: var(--sp-2); top: -100px; z-index: 3000; padding: var(--sp-2) var(--sp-3); background: var(--surface); border-radius: var(--r-control); }
     .skip:focus { top: var(--sp-2); }
+    /* App bar: brand, one big search field, help and the account menu. Material is only the chrome, never behind data. */
+    .appbar { position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: var(--sp-3); height: var(--appbar-h); padding: 0 var(--sp-4) 0 var(--sp-5);
+      background: var(--glass-bg); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); }
+    .appbar .brand { width: calc(var(--sidebar-w) - var(--sp-5) - var(--sp-3)); flex: none; }
     .brand { display: flex; align-items: center; gap: var(--sp-2); text-decoration: none; color: var(--text); font-size: var(--fs-17); }
+    .brand:hover { text-decoration: none; }
     .brand strong { font-weight: 600; letter-spacing: -0.01em; } /* wordmark: Inter 600, docs/brand/BRAND.md */
-    .foot { display: grid; gap: var(--sp-1); } .foot span { padding: 0 var(--sp-3); overflow: hidden; text-overflow: ellipsis; }
-    .foot button { justify-content: flex-start; }
+    .search { flex: 1 1 auto; max-width: 600px; display: flex; align-items: center; gap: var(--sp-3); height: 44px; padding: 0 var(--sp-4) 0 var(--sp-4); margin-right: auto;
+      background: var(--surface-2); border: 0; border-radius: var(--r-pill); color: var(--text-2); cursor: pointer; text-align: start; transition: background-color var(--dur-instant) var(--ease); }
+    .search:hover { background: color-mix(in srgb, var(--surface-2) 85%, var(--text)); }
+    .search .ph { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    kbd { font-size: var(--fs-12); color: var(--text-2); border: 1px solid var(--border-strong); border-radius: 6px; padding: 0 6px; }
+    .help { border-radius: var(--r-pill); color: var(--text-2); }
+    .avatar { flex: none; width: 36px; height: 36px; border: 0; border-radius: var(--r-pill); background: var(--primary); color: var(--on-primary); font-weight: 600; font-size: var(--fs-15); cursor: pointer; anchor-name: --st-account; }
+    .menu-pop { position: fixed; inset: auto var(--sp-3) auto auto; top: calc(var(--appbar-h) - var(--sp-2)); margin: 0; width: min(18rem, calc(100vw - 2 * var(--sp-3))); padding: var(--sp-2);
+      background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--elev-2); }
+    .menu-pop:not(:popover-open) { display: none; }
+    .menu-pop { position-anchor: --st-account; top: calc(anchor(bottom) + var(--sp-1)); right: anchor(right); left: auto; position-try-fallbacks: flip-inline; }
+    .who { display: grid; padding: var(--sp-2) var(--sp-3) var(--sp-3); margin-bottom: var(--sp-1); border-bottom: 1px solid var(--border); overflow: hidden; }
+    .who strong, .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .menu-pop a, .menu-pop button { display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--hit); padding: 0 var(--sp-3); background: none; border: 0; border-radius: var(--r-control); color: var(--text);
+      font-weight: 520; cursor: pointer; text-decoration: none; text-align: start; }
+    .menu-pop a:hover, .menu-pop button:hover { background: var(--surface-2); text-decoration: none; }
+    .body { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); align-content: start; flex: 1; min-width: 0; }
     .main { min-width: 0; }
     main { outline: none; }
+    .tabs { max-width: 1120px; margin-inline: auto; padding-inline: var(--sp-5); }
     .more { anchor-name: --st-filters; }
+    .chipbtn { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 36px; padding: 0 var(--sp-4); background: var(--surface-2); border: 0; border-radius: var(--r-pill); font-weight: 560; font-size: var(--fs-13); cursor: pointer; transition: background-color var(--dur-instant) var(--ease); }
+    .chipbtn:hover { background: color-mix(in srgb, var(--surface-2) 85%, var(--text)); }
+    @media (pointer: coarse) { .chipbtn { min-height: var(--hit); } }
     /* Top layer, so the toolbar's sideways scroll cannot clip it. Under the button where anchor positioning exists, top right otherwise. */
     .pop { position: fixed; inset: auto var(--sp-3) auto auto; top: calc(var(--toolbar-h) + var(--sp-1)); width: min(18rem, calc(100vw - 2 * var(--sp-3))); margin: 0;
       padding: var(--sp-4); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--elev-2); }
@@ -95,14 +135,24 @@ const NEW = '__new', MANAGE = '__manage';
     .pop { position-anchor: --st-filters; top: calc(anchor(bottom) + var(--sp-1)); left: anchor(left); position-try-fallbacks: flip-inline; }
     .ver { display: grid; gap: var(--sp-2); } .ver span { font-size: var(--fs-13); font-weight: 560; }
     .ver input { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
-    kbd { font-size: var(--fs-12); color: var(--text-2); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
     .err { color: var(--danger-text); }
-    .menu { display: none; } .scrim { display: none; }
+    .scrim { display: none; }
+    .quick { display: none; }
     @media (max-width: 900px) {
-      :host { grid-template-columns: minmax(0, 1fr); }
-      .menu { display: inline-flex; padding: 0 var(--sp-2); }
-      .scrim { display: block; position: fixed; inset: 0; z-index: 25; background: var(--scrim); animation: st-fade-in var(--dur-fast) linear; }
-      .lbl, kbd { display: none; }
+      .body { grid-template-columns: minmax(0, 1fr); }
+      .appbar { padding-inline: var(--sp-4); gap: var(--sp-2); }
+      .appbar .brand { width: auto; } .appbar .brand strong { display: none; }
+      .search { max-width: none; } .search .ph, .search kbd { display: none; } .search { flex: none; width: 44px; padding: 0; justify-content: center; margin-right: 0; } .appbar .brand { margin-right: auto; }
+      .scrim { display: block; position: fixed; inset: 0; z-index: 45; background: var(--scrim); animation: st-fade-in var(--dur-fast) linear; }
+      .lbl { display: none; }
+      .tabs { padding-inline: var(--sp-4); }
+      /* Bottom navigation: the five places people go to most, plus "More" for the full drawer. */
+      .quick { display: flex; position: fixed; inset: auto 0 0 0; z-index: 35; justify-content: space-around; padding: var(--sp-2) var(--sp-2) calc(var(--sp-2) + env(safe-area-inset-bottom));
+        background: var(--glass-bg-solid); border-top: 1px solid var(--border); }
+      .quick a, .quick button { display: grid; justify-items: center; gap: 2px; min-width: 64px; padding: 0; background: none; border: 0; color: var(--text-2); font-size: var(--fs-12); font-weight: 560; text-decoration: none; cursor: pointer; }
+      .quick .pi { display: grid; place-items: center; width: 56px; height: 30px; border-radius: var(--r-pill); transition: background-color var(--dur-instant) var(--ease); }
+      .quick .on { color: var(--primary-text); } .quick .on .pi { background: var(--primary-tint); }
+      main { padding-bottom: 80px; }
     }
   `,
 })
@@ -119,19 +169,48 @@ export class Shell {
   protected readonly prefs = signal(false);
   private readonly paletteUsed = signal(false);
   private readonly guideCmds = signal<Command[]>([]);
-  protected readonly icons = { menu: Menu, search: Search, logout: LogOut, prefs: SlidersHorizontal, account: CircleUser, filter: ListFilter };
+  protected readonly icons = { more: Ellipsis, search: Search, logout: LogOut, prefs: SlidersHorizontal, account: CircleUser, filter: ListFilter, help: BookOpen };
 
-  protected readonly nav = computed<NavItem[]>(() => {
+  /** Every view, one entry each: command palette and quick navigation. The sidebar groups some of them (`nav`). */
+  private readonly views = computed<NavItem[]>(() => {
     const n = (path: string, icon: NavItem['icon'], group: string): NavItem => ({ path: `/${path}`, icon, group, label: this.t(`nav.${path}`) });
-    const analyze = this.t('help.cat.analytics'), behavior = this.t('nav.group.behavior'), product = this.t('nav.group.product');
     return [
-      n('overview', House, analyze), n('dashboards', LayoutDashboard, analyze), n('trends', TrendingUp, analyze), n('funnels', Funnel, analyze),
-      n('retention', Repeat, analyze), n('paths', Route, analyze), n('events', Activity, analyze),
-      n('sessions', Play, behavior), n('heatmaps', Flame, behavior), n('errors', Bug, behavior),
-      n('flags', Flag, product), n('experiments', FlaskConical, product), n('cohorts', Users, product),
-      n('settings', SettingsIcon, ''), n('organization', Building2, ''), n('help', BookOpen, ''),
+      n('overview', House, 'a'), n('dashboards', LayoutDashboard, 'a'), n('trends', TrendingUp, 'b'), n('funnels', Funnel, 'b'),
+      n('retention', Repeat, 'b'), n('paths', Route, 'b'), n('events', Activity, 'b'),
+      n('sessions', Play, 'c'), n('heatmaps', Flame, 'c'), n('errors', Bug, 'c'),
+      n('flags', Flag, 'd'), n('experiments', FlaskConical, 'd'), n('cohorts', Users, 'd'),
+      n('settings', SettingsIcon, 'e'), n('organization', Building2, 'e'), n('help', BookOpen, 'e'),
     ];
   });
+  /** Entries that group several views: the tabs shown above the page, the sidebar entry and where it leads. */
+  private readonly tabGroups = computed(() => {
+    const v = (path: string): ViewTab => ({ path: `/${path}`, label: this.t(`nav.${path}`) });
+    return [
+      { entry: { path: '/trends', label: this.t('nav.analyses'), icon: ChartLine, group: 'b' } as NavItem, tabs: ['trends', 'funnels', 'retention', 'paths', 'events'].map(v) },
+      { entry: { path: '/flags', label: this.t('nav.flagsExperiments'), icon: Flag, group: 'd' } as NavItem, tabs: ['flags', 'experiments'].map(v) },
+    ];
+  });
+  protected readonly nav = computed<NavItem[]>(() => {
+    const out: NavItem[] = [];
+    const done = new Set<string>();
+    for (const item of this.views()) {
+      if (item.path === '/help') continue; // the app bar carries it
+      const g = this.tabGroups().find((x) => x.tabs.some((t) => t.path === item.path));
+      if (!g) { out.push(item); continue; }
+      if (done.has(g.entry.path)) continue;
+      done.add(g.entry.path);
+      out.push({ ...g.entry, also: g.tabs.map((t) => t.path) });
+    }
+    return out;
+  });
+  private readonly url = toSignal(this.router.events.pipe(filter((e) => e instanceof NavigationEnd), map(() => this.router.url)), { initialValue: this.router.url });
+  /** Tabs of the entry the current view belongs to (a flag's own page counts: it is under /flags). */
+  protected readonly tabs = computed<ViewTab[] | null>(() => this.tabGroups().find((g) => g.tabs.some((t) => isUnder(this.url(), t.path)))?.tabs ?? null);
+  /** Bottom bar on phones. */
+  protected readonly quick = computed(() => ['/overview', '/trends', '/sessions', '/errors'].map((p) => this.nav().find((i) => i.path === p)!).filter(Boolean));
+  protected isOn(i: NavItem): boolean { return [i.path, ...(i.also ?? [])].some((p) => isUnder(this.url(), p)); }
+  protected readonly initial = computed(() => (Array.from((this.auth.user()?.name || this.auth.user()?.email || '?').trim())[0] ?? '?').toLocaleUpperCase()); // Array.from: an emoji is one letter, not half a surrogate pair
+  protected closeMenu(): void { (document.getElementById('st-account') as HTMLElement & { hidePopover?: () => void } | null)?.hidePopover?.(); }
   /** Period, environment and version only mean something on views flagged `data.filters` (app.routes.ts). */
   protected readonly analysisView = toSignal(this.router.events.pipe(filter((e) => e instanceof NavigationEnd), map(() => this.flagged(this.router.routerState.snapshot.root))),
     { initialValue: this.flagged(this.router.routerState.snapshot.root) });
@@ -148,7 +227,7 @@ export class Shell {
   constructor() {
     effect(() => {
       const items: Command[] = [
-        ...this.nav().map((i) => ({ id: i.path, label: i.label, group: this.t('palette.views'), icon: i.icon, run: () => void this.router.navigate([i.path], { queryParams: this.filters.params() }) })),
+        ...this.views().map((i) => ({ id: i.path, label: i.label, group: this.t('palette.views'), icon: i.icon, run: () => void this.router.navigate([i.path], { queryParams: this.filters.params() }) })),
         ...this.extraCmds(),
         ...this.ws.projects().map((p) => ({ id: `p-${p.id}`, label: p.name, group: this.t('filters.project'), run: () => void this.filters.set({ org: p.organizationId, project: p.id }) })),
         ...this.guideCmds(),

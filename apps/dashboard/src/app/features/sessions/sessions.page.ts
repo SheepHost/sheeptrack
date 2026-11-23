@@ -2,40 +2,52 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, resource, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { map } from 'rxjs';
+import { firstValueFrom, map } from 'rxjs';
 import { ObserveApi, SessionRow, rangeBounds } from '../../core/api-observe';
+import { FlagsApi } from '../../core/api-product';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
-import { Badge, Button, Column, Input, Select, Sheet, Table, Toasts } from '../../ui';
+import { ListFilter } from 'lucide-angular';
+import { Badge, Button, Column, Icon, Input, Option, Select, Sheet, Table, Toasts } from '../../ui';
+import { Autocomplete } from '../observe/autocomplete';
 import { countryName, fmtDuration, shortUrl, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
-import { SORTS, SessionFilters, TEXT_KEYS, TRI_KEYS, TextKey, TriKey, activeCount, frustrationTone, parseSessionFilters, savedFilterParams, serializeSessionFilters, toSessionQuery } from './sessions.logic';
+import { SORTS, SessionFilters, TEXT_KEYS, TRI_KEYS, TextKey, TriKey, activeCount, countryOptions, durationKey, durationPatch, flagFilterOptions, frustrationTone, nextTri, parseSessionFilters, savedFilterParams, serializeSessionFilters, toSessionQuery, withCurrent } from './sessions.logic';
 import { QUEUE_NAV_STATE, ReplayQueue } from './replay-queue';
 import { SessionsTabs } from './sessions-tabs';
 import { ProjectGate } from '../observe/project-gate';
 import { WIDE_FILTERS, everReceived } from '../observe/ever-received';
 import { HelpLink } from '../help/help-link';
 
-const TEXT_FIELDS: TextKey[] = ['url', 'event', 'distinctId', 'errorText', 'country', 'browser', 'device', 'os', 'platform', 'flag', 'clickedSelector', 'durMin', 'durMax'];
+/** Open-ended criteria, behind "More criteria": typed freely, with suggestions taken from the project's own data. Closed sets are dropdowns or chips. */
+const TEXT_FIELDS: TextKey[] = ['url', 'distinctId', 'errorText', 'clickedSelector', 'device'];
+const DURATION_KEYS = ['lt30', '30to300', 'gt300', 'gt900'] as const;
+const PANEL_TRI: TriKey[] = ['hasError', 'rageClick', 'errorClick', 'hasReplay'];
 
 /** Session list (FR-RPW-07): filters and sort live in the URL, cursor pagination with Previous / Next. */
 @Component({
   selector: 'st-sessions-page',
-  imports: [HelpLink, ProjectGate, Badge, Button, Input, LoadError, RouterLink, Select, SessionsTabs, Sheet, Table],
+  imports: [HelpLink, ProjectGate, Autocomplete, Badge, Button, Icon, Input, LoadError, RouterLink, Select, SessionsTabs, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
       <div class="page-head">
         <h1>{{ t('nav.sessions') }}</h1><st-help-link view="sessions" />
         <st-sessions-tabs active="list" />
-        <div class="row">
-          <button st-button size="sm" type="button" [attr.aria-pressed]="f().frustrated === 'true'" (click)="patch({ frustrated: f().frustrated === 'true' ? null : 'true' })">{{ t('sessions.onlyFrustrated') }}</button>
-          <button st-button size="sm" type="button" [attr.aria-pressed]="f().viewed === 'false'" (click)="patch({ viewed: f().viewed === 'false' ? null : 'false' })">{{ t('sessions.onlyUnviewed') }}</button>
-          @if (ws.canWrite() && count()) { <button st-button size="sm" type="button" (click)="saveOpen.set(true)">{{ t('playlists.saveFilters') }}</button> }
-          <st-select [options]="sortOptions()" [value]="f().sort" (valueChange)="patch({ sort: $any($event) })" [label]="t('sessions.sort')" [hideLabel]="true" />
-          <st-select [options]="orderOptions()" [value]="f().order" (valueChange)="patch({ order: $any($event) })" [label]="t('sessions.order')" [hideLabel]="true" />
-        </div>
+      </div>
+
+      <div class="chips" role="group" [attr.aria-label]="t('sessions.filters')">
+        @for (k of topTri; track k) {
+          <button class="chip" type="button" [attr.aria-pressed]="f()[k] !== null" (click)="cycle(k)">{{ triLabel(k) }}</button>
+        }
+        <button class="chip" type="button" [attr.aria-expanded]="panelOpen()" aria-controls="s-filters" (click)="panel.set(!panelOpen())">
+          <st-icon [icon]="filterIcon" [size]="16" /> {{ t('sessions.filters') }}@if (count()) { <st-badge tone="primary">{{ count() }}</st-badge> }
+        </button>
+        <span class="grow"></span>
+        @if (ws.canWrite() && count()) { <button st-button size="sm" variant="ghost" type="button" (click)="saveOpen.set(true)">{{ t('playlists.saveFilters') }}</button> }
+        <st-select [chip]="true" [options]="sortOptions()" [value]="f().sort" (valueChange)="patch({ sort: $any($event) })" [label]="t('sessions.sort')" [hideLabel]="true" />
+        <st-select [chip]="true" [options]="orderOptions()" [value]="f().order" (valueChange)="patch({ order: $any($event) })" [label]="t('sessions.order')" [hideLabel]="true" />
       </div>
 
       @if (f().playlist) {
@@ -45,23 +57,33 @@ const TEXT_FIELDS: TextKey[] = ['url', 'event', 'distinctId', 'errorText', 'coun
         </div>
       }
 
-      <details class="card filters" [open]="count() > 0">
-        <summary>{{ t('sessions.filters') }}@if (count()) { <st-badge tone="primary">{{ count() }}</st-badge> }</summary>
-        <form class="stack" (submit)="apply($event)">
+      @if (panelOpen()) {
+        <section id="s-filters" class="card stack" [attr.aria-label]="t('sessions.filters')">
           <div class="fields">
-            @for (k of textFields; track k) {
-              <st-input [label]="t('sessions.f.' + k)" [value]="draft()[k] ?? ''" (valueChange)="setDraft(k, $event)" [inputmode]="k.startsWith('dur') ? 'numeric' : ''" />
-            }
-            @for (k of triFields; track k) {
-              <st-select [options]="triOptions()" [value]="draft()[k] ?? ''" (valueChange)="setDraft(k, $event)" [label]="t('sessions.f.' + k)" />
+            <st-select [options]="countryChoices()" [value]="f().country ?? ''" (valueChange)="patch({ country: $event || null })" [label]="t('sessions.f.country')" />
+            <st-select [options]="facetChoices('browsers', 'browser')" [value]="f().browser ?? ''" (valueChange)="patch({ browser: $event || null })" [label]="t('sessions.f.browser')" />
+            <st-select [options]="facetChoices('systems', 'os')" [value]="f().os ?? ''" (valueChange)="patch({ os: $event || null })" [label]="t('sessions.f.os')" />
+            <st-select [options]="facetChoices('platforms', 'platform')" [value]="f().platform ?? ''" (valueChange)="patch({ platform: $event || null })" [label]="t('sessions.f.platform')" />
+            <st-select [options]="eventChoices()" [value]="f().event ?? ''" (valueChange)="patch({ event: $event || null })" [label]="t('sessions.f.event')" />
+            <st-select [options]="flagChoices()" [value]="f().flag ?? ''" (valueChange)="patch({ flag: $event || null })" [label]="t('sessions.f.flag')" />
+            <st-select [options]="durationChoices()" [value]="durationValue()" (valueChange)="patch(durationPatch($event))" [label]="t('sessions.f.duration')" />
+          </div>
+          <div class="chips" role="group" [attr.aria-label]="t('sessions.signals')">
+            @for (k of panelTri; track k) {
+              <button class="chip" type="button" [attr.aria-pressed]="f()[k] !== null" (click)="cycle(k)">{{ triLabel(k) }}</button>
             }
           </div>
-          <div class="row">
-            <button st-button variant="primary" type="submit">{{ t('sessions.apply') }}</button>
-            <button st-button variant="ghost" type="button" (click)="reset()">{{ t('sessions.reset') }}</button>
-          </div>
-        </form>
-      </details>
+          <details class="more" [open]="textActive()">
+            <summary>{{ t('sessions.moreCriteria') }}@if (textActive()) { <st-badge tone="primary">{{ textActive() }}</st-badge> }</summary>
+            <div class="fields">
+              @for (k of textFields; track k) {
+                <st-autocomplete [label]="t('sessions.f.' + k)" [value]="f()[k] ?? ''" [options]="suggestions()[k]" (change)="commit(k, $event)" />
+              }
+            </div>
+          </details>
+          <div class="row"><button st-button variant="ghost" size="sm" type="button" [disabled]="!count()" (click)="reset()">{{ t('sessions.reset') }}</button></div>
+        </section>
+      }
 
       @if (list.error()) {
         <st-load-error (retry)="list.reload()" />
@@ -84,7 +106,7 @@ const TEXT_FIELDS: TextKey[] = ['url', 'event', 'distinctId', 'errorText', 'coun
               @case ('errorCount') { @if (row.errorCount) { <st-badge tone="danger">{{ row.errorCount }}</st-badge> } @else { 0 } }
               @case ('replay') { @if (row.hasReplay) { <st-badge tone="primary">{{ t('sessions.replay') }}</st-badge> } }
               @case ('page') { <span class="page-cell" [title]="row.entryUrl">{{ row.page }}</span> }
-              @case ('startedAt') { <span class="nw">{{ row.startedAt }}</span> }
+              @case ('startedAt') { <span class="nw" [title]="row.startedExact">{{ row.startedAt }}</span> }
               @default { {{ row[col.key] }} }
             }
           </ng-template>
@@ -113,14 +135,16 @@ const TEXT_FIELDS: TextKey[] = ['url', 'event', 'distinctId', 'errorText', 'coun
   `,
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
-    .filters summary { cursor: pointer; display: flex; align-items: center; gap: var(--sp-2); font-weight: 560; min-height: var(--hit); }
-    .fields { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); margin-top: var(--sp-3); }
+    .grow { flex: 1; }
+    .fields { display: grid; gap: var(--sp-3) var(--sp-4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); }
+    @media (max-width: 480px) { .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .more summary { cursor: pointer; display: flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); font-weight: 560; color: var(--text-2); }
+    .more[open] summary { margin-bottom: var(--sp-2); }
     .user { display: inline-block; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
     .page-cell { display: inline-block; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
     .nw { white-space: nowrap; }
     .pager { justify-content: flex-end; }
     .scope { justify-content: space-between; padding: var(--sp-2) var(--sp-4); }
-    button[aria-pressed='true'] { background: var(--primary-tint); border-color: var(--primary); }
     .unseen { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); margin-right: var(--sp-2); vertical-align: middle; }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   `,
@@ -138,10 +162,15 @@ export class SessionsPage {
   private readonly queue = inject(ReplayQueue);
 
   protected readonly textFields = TEXT_FIELDS;
-  protected readonly triFields: TriKey[] = [...TRI_KEYS];
+  protected readonly topTri: TriKey[] = ['frustrated', 'viewed'];
+  protected readonly panelTri = PANEL_TRI;
+  protected readonly durationPatch = durationPatch;
   protected readonly f = toSignal(this.route.queryParams.pipe(map(parseSessionFilters)), { initialValue: parseSessionFilters({}) });
   protected readonly count = computed(() => activeCount(this.f()));
-  protected readonly draft = signal<SessionFilters>(this.f());
+  protected readonly filterIcon = ListFilter;
+  /** Advanced-filters panel: open on its own while filters apply, until the user toggles it. */
+  protected readonly panel = signal<boolean | null>(null);
+  protected readonly panelOpen = computed(() => this.panel() ?? this.count() > 0);
 
   /** Cursor stack: pages[index] is the cursor of the page on screen. Reset whenever a filter changes. */
   private readonly pages = signal<(string | null)[]>([null]);
@@ -159,17 +188,66 @@ export class SessionsPage {
   protected readonly wide = WIDE_FILTERS;
 
   constructor() {
-    // New filters / period / project: back to page one, and the form mirrors the URL.
+    // New filters / period / project: back to page one.
     effect(() => {
-      const f = this.f(); const g = this.global.value();
-      untracked(() => { this.draft.set(f); this.pages.set([null]); this.index.set(0); });
-      void g;
+      void this.f(); void this.global.value();
+      untracked(() => { this.pages.set([null]); this.index.set(0); });
     });
   }
 
   protected readonly sortOptions = computed(() => SORTS.map((v) => ({ value: v, label: this.t('sessions.sort.' + v) })));
   protected readonly orderOptions = computed(() => ['desc', 'asc'].map((v) => ({ value: v, label: this.t('sessions.order.' + v) })));
-  protected readonly triOptions = computed(() => [{ value: '', label: this.t('sessions.any') }, { value: 'true', label: this.t('sessions.yes') }, { value: 'false', label: this.t('sessions.no') }]);
+
+  // ---- filter panel: choices come from the data (loaded when the panel opens), the current value is always kept ----
+  private readonly flagsApi = inject(FlagsApi);
+  private readonly facets = resource({
+    params: () => {
+      const g = this.global.value();
+      return this.panelOpen() && g.project ? { project: g.project, bounds: rangeBounds(g), env: g.env, version: g.version } : undefined;
+    },
+    loader: async ({ params: { project, bounds, env, version } }) => {
+      const values = (key: string, event: string) => this.api.propValues(project, key, event).then((r) => r.map((x) => x.value)).catch(() => [] as string[]);
+      const [web, events, flags, screens, devices, errors, selectors] = await Promise.all([
+        this.api.web(project, ObserveApi.filters(bounds, env, version), 'day').catch(() => null),
+        this.api.eventNames(project).catch(() => []),
+        firstValueFrom(this.flagsApi.list(project, {})).catch(() => []),
+        values('screen', '$screen'), values('device_model', '$pageview'), values('message', '$error'), values('selector', '$autocapture'),
+      ]);
+      return { web, events, flags, screens, devices, errors, selectors };
+    },
+  });
+  private readonly all = computed<Option>(() => ({ value: '', label: this.t('sessions.all') }));
+  protected readonly countryChoices = computed(() => {
+    const cur = this.f().country;
+    return [this.all(), ...withCurrent(countryOptions(this.i18n.lang()), cur, cur?.split(',').map((c) => countryName(c, this.i18n.lang())).join(', '))];
+  });
+  protected facetChoices(dim: 'browsers' | 'systems' | 'platforms', key: 'browser' | 'os' | 'platform'): Option[] {
+    const seen = valueOf(this.facets)?.web?.[dim] ?? [];
+    return [this.all(), ...withCurrent(seen.map((r) => ({ value: r.value, label: r.value })), this.f()[key])];
+  }
+  protected readonly eventChoices = computed(() => [this.all(), ...withCurrent((valueOf(this.facets)?.events ?? []).map((e) => ({ value: e.name, label: e.name })), this.f().event)]);
+  protected readonly flagChoices = computed(() => [this.all(), ...withCurrent(flagFilterOptions(valueOf(this.facets)?.flags ?? [], this.t('sessions.flagOn'), this.t('sessions.flagOff')), this.f().flag)]);
+  /** Suggestions of the open-ended fields: the project's own values (top ones). Typing anything else still works. */
+  protected readonly suggestions = computed<Record<TextKey, string[]>>(() => {
+    const d = valueOf(this.facets), users = [...new Set((valueOf(this.list)?.items ?? []).map((s) => s.distinctId))];
+    const out = Object.fromEntries(TEXT_KEYS.map((k) => [k, [] as string[]])) as Record<TextKey, string[]>;
+    out.url = [...new Set([...(d?.web?.pages.map((p) => p.value) ?? []), ...(d?.screens ?? [])])];
+    out.distinctId = users; out.device = d?.devices ?? []; out.errorText = d?.errors ?? []; out.clickedSelector = d?.selectors ?? [];
+    return out;
+  });
+  protected readonly durationValue = computed(() => durationKey(this.f()));
+  protected readonly durationChoices = computed(() => {
+    const f = this.f(), k = this.durationValue();
+    return [this.all(), ...DURATION_KEYS.map((d) => ({ value: d, label: this.t('sessions.dur.' + d) })),
+      ...(k === 'custom' ? [{ value: 'custom', label: this.t('sessions.dur.custom', { min: f.durMin ?? '0', max: f.durMax ?? '∞' }) }] : [])];
+  });
+  protected readonly textActive = computed(() => TEXT_FIELDS.filter((k) => this.f()[k] !== null).length);
+
+  /** Yes/no chip: the label shows the state it is in (the first click on "Viewed" means "Not viewed"). */
+  protected triLabel(k: TriKey): string { const v = this.f()[k]; return this.t(`sessions.tri.${k}.${v ?? (k === 'viewed' ? 'false' : 'true')}`); }
+  protected cycle(k: TriKey): void { this.patch({ [k]: nextTri(k, this.f()[k]) } as Partial<SessionFilters>); }
+  /** A text criterion is applied when the field is left or Enter is pressed (the native change event). */
+  protected commit(k: TextKey, e: Event): void { this.patch({ [k]: ((e.target as HTMLInputElement).value ?? '').trim() || null } as Partial<SessionFilters>); }
 
   protected readonly columns = computed<Column[]>(() => [
     { key: 'startedAt', label: this.t('sessions.col.started') }, { key: 'user', label: this.t('sessions.col.user') }, { key: 'duration', label: this.t('sessions.col.duration'), num: true },
@@ -178,7 +256,7 @@ export class SessionsPage {
     ...(this.f().playlist && this.ws.canWrite() ? [{ key: 'actions', label: '' }] : []),
   ]);
   protected readonly rows = computed(() => (valueOf(this.list)?.items ?? []).map((s: SessionRow) => ({
-    ...s, startedAt: this.i18n.date(s.startedAt), duration: fmtDuration(s.durationMs), country: countryName(s.country, this.i18n.lang()),
+    ...s, startedAt: this.i18n.recent(s.startedAt), startedExact: this.i18n.date(s.startedAt), duration: fmtDuration(s.durationMs), country: countryName(s.country, this.i18n.lang()),
     device: [s.platform, s.os].filter(Boolean).join(' / ') || '-', page: shortUrl(s.entryUrl), tone: frustrationTone(s.frustrationScore),
     frustrationTitle: this.t('sessions.frustrationDetail', { rage: s.rageClicks ?? 0, dead: s.deadClicks ?? 0, ec: s.errorClicks ?? 0, errors: s.errorCount }),
   })));
@@ -218,10 +296,8 @@ export class SessionsPage {
 
   private fail(e: unknown): void { this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.error'), 'error'); }
 
-  protected setDraft(k: TextKey | TriKey, v: string): void { this.draft.update((d) => ({ ...d, [k]: v.trim() || null })); }
   private go(q: Record<string, unknown>): void { void this.router.navigate([], { queryParams: q, queryParamsHandling: 'merge' }); }
   protected patch(p: Partial<SessionFilters>): void { this.go(serializeSessionFilters(p)); }
-  protected apply(e: Event): void { e.preventDefault(); this.go(serializeSessionFilters(this.draft())); }
   protected reset(): void { this.go(serializeSessionFilters(Object.fromEntries([...TEXT_KEYS, ...TRI_KEYS].map((k) => [k, null])))); }
 
   protected next(): void { const c = valueOf(this.list)?.nextCursor; if (c) { this.pages.update((p) => [...p.slice(0, this.index() + 1), c]); this.index.update((i) => i + 1); } }
