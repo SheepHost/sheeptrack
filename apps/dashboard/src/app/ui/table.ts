@@ -85,9 +85,11 @@ export function toCsv(cols: Column[], rows: any[]): string {
     td.act { text-align: right; white-space: nowrap; }
     /* the cell's content comes from the page's template, so its elements do not carry this component's scope: ::ng-deep */
     td.act ::ng-deep > * { opacity: 0; transition: opacity var(--dur-fast) var(--ease); }
-    tr:hover td.act ::ng-deep > *, tr:focus-within td.act ::ng-deep > *, tr:focus-visible td.act ::ng-deep > * { opacity: 1; }
+    tr:hover td.act ::ng-deep > *, tr:focus-within td.act ::ng-deep > *, tr:focus-visible td.act ::ng-deep > * { opacity: var(--act-on, 1); }
+    /* a disabled or loading kit button keeps its reduced look once revealed (st-button: .5 and .7) */
+    td.act ::ng-deep > :is([disabled], [aria-disabled='true']) { --act-on: 0.5; } td.act ::ng-deep > .loading { --act-on: 0.7; }
     /* any-pointer: a touchscreen laptop has a hovering mouse as primary pointer but can still be touched */
-    @media (hover: none), (any-pointer: coarse) { td.act ::ng-deep > * { opacity: 1; } }
+    @media (hover: none), (any-pointer: coarse) { td.act ::ng-deep > * { opacity: var(--act-on, 1); } }
     tr.click { cursor: pointer; } tr.click:hover td, tr.click:focus-visible td { background: var(--surface-2); }
     tr.click:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
     .cascade tr[style*='--i'] { animation: st-rise-in var(--dur-standard) var(--ease) backwards; animation-delay: calc(var(--i) * 20ms); }

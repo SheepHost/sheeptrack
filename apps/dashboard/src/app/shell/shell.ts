@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, Injector, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
@@ -29,11 +29,11 @@ const NEW = '__new', MANAGE = '__manage';
   selector: 'st-shell',
   imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, ViewTabs, Select, DateRangePicker, Badge, Button, Icon, Logo, CommandPalette, PreferencesSheet, SupportBanner],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '(document:keydown)': 'helpKey($event)' },
+  host: { '(document:keydown)': 'helpKey($event)', '(document:keydown.escape)': 'closeDrawer()' },
   template: `
     <st-support-banner />
     <a class="skip" href="#main">{{ t('shell.skip') }}</a>
-    <header class="appbar">
+    <header class="appbar" [attr.inert]="modal() ? '' : null">
       <a class="brand" routerLink="/overview" [queryParams]="filters.params()" aria-label="SheepTrack"><st-logo [size]="28" /> <strong>SheepTrack</strong></a>
       <button class="search" type="button" (click)="cmds.open.set(true)" [attr.aria-label]="t('palette.open')">
         <st-icon [icon]="icons.search" [size]="18" /> <span class="ph">{{ t('palette.placeholder') }}</span> <kbd>Ctrl K</kbd>
@@ -52,7 +52,7 @@ const NEW = '__new', MANAGE = '__manage';
         <a brand class="brand" routerLink="/overview" [queryParams]="filters.params()"><st-logo [size]="28" /> <strong>SheepTrack</strong></a>
       </st-sidebar>
       @if (navOpen()) { <div class="scrim" (click)="navOpen.set(false)"></div> }
-      <div class="main">
+      <div class="main" [attr.inert]="modal() ? '' : null">
         <st-toolbar>
           <ng-container start>
             @if (ws.orgs().length > 1) {
@@ -84,11 +84,11 @@ const NEW = '__new', MANAGE = '__manage';
         <main id="main" tabindex="-1"><router-outlet /></main>
       </div>
     </div>
-    <nav class="quick" [attr.aria-label]="t('shell.quick')">
+    <nav class="quick" [attr.aria-label]="t('shell.quick')" [attr.inert]="modal() ? '' : null">
       @for (q of quick(); track q.path) {
         <a [routerLink]="q.path" [queryParams]="filters.params()" [class.on]="isOn(q)" [attr.aria-current]="isOn(q) ? 'page' : null"><span class="pi"><st-icon [icon]="q.icon" [size]="20" /></span>{{ q.label }}</a>
       }
-      <button class="menu" type="button" [attr.aria-expanded]="navOpen()" (click)="navOpen.set(true)"><span class="pi"><st-icon [icon]="icons.more" [size]="20" /></span>{{ t('shell.more') }}</button>
+      <button #menuBtn class="menu" type="button" [attr.aria-expanded]="navOpen()" (click)="navOpen.set(true)"><span class="pi"><st-icon [icon]="icons.more" [size]="20" /></span>{{ t('shell.more') }}</button>
     </nav>
     <st-command-palette />
     <st-preferences-sheet [(open)]="prefs" />
@@ -167,6 +167,11 @@ export class Shell {
   private readonly injector = inject(Injector);
   protected readonly t = this.i18n.t;
   protected readonly navOpen = signal(false);
+  private readonly menuBtn = viewChild<ElementRef<HTMLButtonElement>>('menuBtn');
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly narrow = signal(typeof matchMedia === 'function' && matchMedia('(max-width: 900px)').matches);
+  /** The drawer is a modal only on phones and tablets: there the page behind it is inert, focus moves in and Escape closes it. */
+  protected readonly modal = computed(() => this.navOpen() && this.narrow());
   protected readonly prefs = signal(false);
   private readonly paletteUsed = signal(false);
   private readonly guideCmds = signal<Command[]>([]);
@@ -226,6 +231,22 @@ export class Shell {
   protected readonly range = computed<DateRange>(() => { const f = this.filters.value(); return { range: f.range, from: f.from, to: f.to }; });
 
   constructor() {
+    if (typeof matchMedia === 'function') {
+      const mq = matchMedia('(max-width: 900px)');
+      const on = () => this.narrow.set(mq.matches);
+      mq.addEventListener('change', on);
+      inject(DestroyRef).onDestroy(() => mq.removeEventListener('change', on));
+    }
+    // Opening moves focus to the first link; closing gives it back to the "More" button (if focus was in the drawer or lost).
+    let wasModal = false;
+    effect(() => {
+      const open = this.modal();
+      untracked(() => {
+        if (open) afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>('st-sidebar a')?.focus(), { injector: this.injector });
+        else if (wasModal) afterNextRender(() => { const a = document.activeElement; if (!a || a === document.body || this.host.nativeElement.querySelector('st-sidebar')?.contains(a)) this.menuBtn()?.nativeElement.focus(); }, { injector: this.injector });
+        wasModal = open;
+      });
+    });
     effect(() => {
       const items: Command[] = [
         ...this.views().map((i) => ({ id: i.path, label: i.label, group: this.t('palette.views'), icon: i.icon, run: () => void this.router.navigate([i.path], { queryParams: this.filters.params() }) })),
@@ -248,6 +269,8 @@ export class Shell {
         .catch(() => undefined);
     });
   }
+
+  protected closeDrawer(): void { if (this.modal()) this.navOpen.set(false); }
 
   /** `?` opens the guide of the current view (or the help home). Ignored while typing or when a dialog is open. */
   protected helpKey(e: KeyboardEvent): void {

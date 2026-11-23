@@ -50,7 +50,7 @@ export class I18n {
     if (Number.isNaN(at.getTime())) return '-';
     const day = (x: Date) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
     const back = Math.round((day(now) - day(at)) / 86_400_000);
-    if (back !== 0 && back !== 1) return this.date(at);
+    if (at.getTime() > now.getTime() || (back !== 0 && back !== 1)) return this.date(at); // later today is still the future
     const word = this.rtf().format(-back, 'day');
     return `${word.charAt(0).toLocaleUpperCase(this.lang())}${word.slice(1)}, ${this.tf().format(at)}`;
   };

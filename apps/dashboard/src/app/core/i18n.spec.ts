@@ -53,6 +53,10 @@ describe('I18n', () => {
       const now = at(2026, 11, 23, 14, 0);
       expect(i18n.recent(at(2026, 11, 21, 10, 9), now)).toBe(i18n.date(at(2026, 11, 21, 10, 9)));
       expect(i18n.recent(at(2026, 11, 24, 10, 9), now)).toBe(i18n.date(at(2026, 11, 24, 10, 9)));
+      // Later today is the future too: no "Today" for 15:00 when it is 14:00; one minute earlier is still relative.
+      expect(i18n.recent(at(2026, 11, 23, 15, 0), now)).toBe(i18n.date(at(2026, 11, 23, 15, 0)));
+      expect(i18n.recent(at(2026, 11, 23, 14, 0), now)).toMatch(/^(Aujourd|Today)/);
+      expect(i18n.recent(at(2026, 11, 23, 13, 59), now)).toMatch(/^(Aujourd|Today)/);
       expect(i18n.recent('not a date', now)).toBe('-');
     });
 

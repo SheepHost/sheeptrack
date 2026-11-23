@@ -295,3 +295,29 @@ test('replay filters: a filter that no dropdown lists (old link, saved filter) s
   await panel.getByRole('button', { name: /réinitialiser|reset/i }).click();
   await expect(page).not.toHaveURL(/country|durMin|browser/);
 });
+
+test('phone drawer is a real modal: focus moves in, the page behind is inert, Escape closes it and gives focus back', async ({ page }) => {
+  await openOverview(page, 390);
+  const more = page.locator('nav.quick button.menu');
+  await more.click();
+  const side = page.locator('st-sidebar');
+  await expect(side).toHaveClass(/open/);
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('st-sidebar'))).toBe(true);
+  await expect(page.locator('.main')).toHaveAttribute('inert', '');
+  await expect(page.locator('header.appbar')).toHaveAttribute('inert', '');
+  // Tab never reaches the page behind the drawer.
+  for (let i = 0; i < 14; i++) await page.keyboard.press('Tab');
+  await expect.poll(() => page.evaluate(() => { const a = document.activeElement; return !a || a === document.body || !!a.closest('st-sidebar'); })).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(side).not.toHaveClass(/open/);
+  await expect(page.locator('.main')).not.toHaveAttribute('inert', '');
+  await expect(more).toBeFocused();
+});
+
+test('the drawer is not modal on desktop: nothing is inert there', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await mockDashboardApi(page);
+  await page.goto('/overview');
+  await expect(page.locator('.main')).not.toHaveAttribute('inert', '');
+  await expect(page.locator('header.appbar')).not.toHaveAttribute('inert', '');
+});
