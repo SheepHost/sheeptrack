@@ -57,11 +57,12 @@ import { SettingsNoProject } from './no-project';
         <details class="stack" [open]="hasAreaScope()">
           <summary class="small">{{ t('keys.areas') }}</summary>
           <p class="muted small">{{ t('keys.areasHint') }}</p>
+          @if (areaOverridden()) { <p class="warn small" role="status">{{ t('keys.areaOverridden') }}</p> }
           @for (a of areas; track a) {
-            <div class="row area"><strong class="small">{{ t('keys.area.' + a) }}</strong>
+            <fieldset class="row area"><legend class="small"><strong>{{ t('keys.area.' + a) }}</strong></legend>
               <label class="row tight"><input type="checkbox" [checked]="picked().includes(scopeOf(a, 'read'))" (change)="toggle(scopeOf(a, 'read'))" /> <span class="small">{{ t('keys.areaRead') }}</span></label>
               <label class="row tight"><input type="checkbox" [checked]="picked().includes(scopeOf(a, 'write'))" (change)="toggle(scopeOf(a, 'write'))" /> <span class="small">{{ t('keys.areaWrite') }}</span></label>
-            </div>
+            </fieldset>
           }
         </details>
         <div class="row"><button st-button variant="primary" type="submit" [loading]="busy()">{{ t('keys.create') }}</button></div>
@@ -82,7 +83,7 @@ import { SettingsNoProject } from './no-project';
       [danger]="true" [confirmLabel]="t('keys.revoke')" (confirmed)="revoke()" />
   `,
   styles: `
-    .area { justify-content: space-between; gap: var(--sp-3); } .area strong { flex: 1; }
+    .area { gap: var(--sp-3); } .area legend { float: left; flex: 1; } .warn { color: var(--warning-text, var(--danger-text)); margin: 0; }
     .tight { gap: var(--sp-1); flex-wrap: nowrap; } .err { color: var(--danger-text); }
     fieldset { border: 0; padding: 0; margin: 0; } .code { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow-x: auto; user-select: all; }
   `,
@@ -133,6 +134,8 @@ export class SettingsKeysPage {
   protected openCreate(): void { this.name.set(''); this.nameError.set(''); this.picked.set(['read']); this.creating.set(true); }
   protected scopeOf(area: (typeof SCOPE_AREAS)[number], mode: 'read' | 'write'): Scope { return `${area}:${mode}`; }
   protected hasAreaScope(): boolean { return this.picked().some((s) => s.includes(':')); }
+  /** `read` or `write` ticked next to an area scope: the wildcard still opens every area. Kept (it may be intended), but said. */
+  protected areaOverridden(): boolean { const p = this.picked(); return this.hasAreaScope() && (p.includes('read') || p.includes('write')); }
   protected toggle(s: Scope): void { this.picked.update((a) => (a.includes(s) ? a.filter((x) => x !== s) : [...a, s])); }
 
   protected async create(e: Event): Promise<void> {

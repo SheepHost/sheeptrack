@@ -39,7 +39,7 @@ Seau de jetons par clé (en mémoire, un seul processus) : `API_RATE_PER_SECOND`
 
 Chaque réponse porte `RateLimit-Limit`, `RateLimit-Remaining` et `RateLimit-Reset` (secondes avant réserve pleine). Au-delà : 429, `Retry-After` en secondes, même corps d'erreur que les autres. Un appel refusé pour portée manquante consomme un jeton.
 
-`/mcp` est hors de ce seau : il a sa propre limite (5 requêtes par seconde, réserve de 20, par clé). `POST /api/v1/sourcemaps` a un seau à part, plus large (`API_UPLOAD_RATE_PER_SECOND` 50, `API_UPLOAD_RATE_BURST` 500, `@RateTier('uploads')`), parce qu'une CI envoie des centaines de fichiers d'un coup avec le CLI, qui ne réessaie pas sur 429. La taille maximale (50 Mo par fichier) et l'audit restent ; il n'y a pas encore de quota d'octets par release.
+`/mcp` est hors de ce seau : il a sa propre limite (5 requêtes par seconde, réserve de 20, par clé). `POST /api/v1/sourcemaps` a un seau à part, plus large (`API_UPLOAD_RATE_PER_SECOND` 50, `API_UPLOAD_RATE_BURST` 500, `@RateTier('uploads')`), parce qu'une CI envoie des centaines de fichiers d'un coup avec le CLI, qui ne réessaie pas sur 429. La taille maximale (50 Mo par fichier) et l'audit restent. Comme chaque fichier est gardé en mémoire avant traitement, un plafond d'envois simultanés par instance (`SOURCEMAP_UPLOAD_CONCURRENCY`, 8 par défaut, soit au plus 400 Mo de tampons) les fait attendre leur tour ; au-delà de 256 en attente, 429 avec `Retry-After`. Pas encore de quota d'octets par release.
 
 ## Pagination
 
@@ -100,7 +100,7 @@ Aucun client n'est publié (le paquet npm n'est pas prévu : la spécification s
 - permis : nouvelles routes, nouveaux champs optionnels en entrée, nouveaux champs en sortie, nouvelles valeurs d'énumération documentées comme ouvertes, nouvelles portées ;
 - interdit dans `/api/v1` : retirer ou renommer une route, un champ ou une portée, rendre un champ obligatoire, changer un type ou le sens d'un champ, resserrer une validation.
 
-Un changement incompatible sort en `/api/v2`. L'ancienne route annonce sa fin avec `Deprecation: true` et `Sunset: <date HTTP>` au moins six mois à l'avance, et l'opération passe `deprecated: true` dans la spécification. Les routes hors spécification (celles du dashboard) ne sont pas garanties.
+Un changement incompatible sort en `/api/v2`. L'ancienne route annonce sa fin avec `Deprecation: @<horodatage Unix>` (RFC 9745, la date à partir de laquelle elle est dépréciée) et `Sunset: <date HTTP>` au moins six mois à l'avance, et l'opération passe `deprecated: true` dans la spécification. Les routes hors spécification (celles du dashboard) ne sont pas garanties.
 
 Les clients doivent ignorer les champs inconnus.
 
@@ -123,7 +123,7 @@ Ce qu'une clé voit dépend de trois choses : la liste d'outils cochée du proje
 | `set_issue_status` | errors | oui | non |
 | `create_annotation` | dashboards | oui | non |
 
-Un outil de lecture est proposé si la clé a `read` ou `<domaine>:read`, un outil d'écriture si l'interrupteur du projet est actif et que la clé a `write` ou `<domaine>:write`. Un point d'entrée `/mcp` demande au moins une portée de lecture, n'importe quel domaine.
+Un outil de lecture est proposé si la clé a `read` ou `<domaine>:read`, un outil d'écriture si l'interrupteur du projet est actif et que la clé a `write` ou `<domaine>:write`. Le point d'entrée `/mcp` accepte une clé qui a une portée de lecture ou d'écriture sur n'importe quel domaine (`flags:write` seule suffit : elle reçoit les outils d'écriture de ce domaine si le projet les autorise) ; `export` ou `sourcemaps` seules sont refusées.
 
 Les trois nouveaux outils de lecture sont dans le défaut des projets créés après la migration `20261123000000_mcp_more_tools`. **Les projets existants gardent leur liste** : un administrateur coche les nouveaux outils.
 

@@ -40,7 +40,7 @@ export class McpController {
   constructor(
     private readonly prisma: PrismaService, private readonly analytics: AnalyticsService, private readonly flags: FlagsService,
     private readonly experiments: ExperimentsService, private readonly issues: IssuesService, private readonly ingest: IngestService,
-    private readonly replayAi: ReplayAiService, private readonly cohorts: CohortsService, private readonly dashboards: DashboardsService, private readonly audit: AuditService,
+    private readonly replayAi: ReplayAiService, private readonly cohorts: CohortsService, private readonly dashboards: DashboardsService,
   ) {}
 
   @Post()
@@ -57,7 +57,7 @@ export class McpController {
     const ctx: ToolCtx = {
       t: { ...t, orgId: t.orgId!, projectId: t.projectId }, publicKey: project.publicKey, req,
       analytics: this.analytics, flags: this.flags, experiments: this.experiments, issues: this.issues, ingest: this.ingest, replayAi: this.replayAi,
-      cohorts: this.cohorts, dashboards: this.dashboards, audit: this.audit,
+      cohorts: this.cohorts, dashboards: this.dashboards,
     };
     const server = new McpServer({ name: 'sheeptrack', version: '1.0.0' });
     const tools = allowedTools(project, p.scopes);

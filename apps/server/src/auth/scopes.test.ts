@@ -22,12 +22,14 @@ test('standalone scopes are exact, a resource never turns them into something el
   assert.equal(hasScope(['errors:read'], 'sourcemaps', 'errors'), false);
 });
 
-test('any-resource routes accept a key holding the scope for at least one area', () => {
+test('any-resource routes accept a key holding a read or write scope for at least one area', () => {
   assert.equal(hasScope(['flags:read'], 'read', '*'), true);
   assert.equal(hasScope(['read'], 'read', '*'), true);
-  assert.equal(hasScope(['flags:write'], 'read', '*'), false);
+  assert.equal(hasScope(['flags:write'], 'read', '*'), true, 'a write-only key may open /mcp: it gets the write tools it is allowed');
+  assert.equal(hasScope(['write'], 'read', '*'), true);
   assert.equal(hasScope(['export'], 'read', '*'), false);
-  assert.equal(hasScope(['write'], 'read', '*'), false, 'unchanged: write alone never read');
+  assert.equal(hasScope(['sourcemaps'], 'read', '*'), false);
+  assert.equal(hasScope([], 'read', '*'), false);
 });
 
 test('a key that can write anywhere acts as a member', () => {

@@ -1054,6 +1054,7 @@
   "keys.area.sessions": "Sessions, replays, résumés IA",
   "keys.area.cohorts": "Cohortes",
   "keys.area.dashboards": "Tableaux de bord et annotations",
+  "keys.areaOverridden": "« Lire » ou « Écrire » en haut reste coché : il ouvre tous les domaines, la limite ci-dessous n'a alors pas d'effet pour cette portée. Décochez-le pour limiter la clé.",
   "keys.scopeRequired": "Choisissez au moins un périmètre.",
   "keys.failed": "L'action a échoué. Réessayez.",
   "keys.revokedToast": "Clé révoquée",

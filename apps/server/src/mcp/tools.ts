@@ -4,7 +4,6 @@ import * as z from 'zod/v4';
 import { hasScope, type Resource } from '../auth/scopes.js';
 import { AnalyticsService, resolveFilters, type QueryType } from '../analytics/analytics.service.js';
 import type { CohortsService } from '../cohorts/cohorts.service.js';
-import type { AuditService } from '../core/audit.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import type { DashboardsService } from '../dashboards/dashboards.service.js';
 import type { ExperimentsService } from '../experiments/experiments.service.js';
@@ -27,7 +26,6 @@ export interface ToolCtx {
   replayAi: ReplayAiService;
   cohorts: CohortsService;
   dashboards: DashboardsService;
-  audit: AuditService;
 }
 
 export interface Tool {
@@ -239,9 +237,7 @@ export const TOOLS: Tool[] = [
     description: 'Pins a dated note on the charts, e.g. a release or a campaign start. Not a place for personal data: the text is shown to the whole team.',
     input: { text: z.string().min(1).max(500), ts: z.iso.datetime().optional().describe('When it happened (default now)') },
     run: async (ctx, a) => {
-      const row = await ctx.dashboards.addAnnotation(ctx.t.orgId, ctx.t.projectId, undefined, { ts: a.ts ?? new Date().toISOString(), text: a.text });
-      await ctx.audit.log(ctx.t.orgId, ctx.t.principal, 'annotation.create', row.id, { via: 'mcp' });
-      return annotationView(row);
+      return annotationView(await ctx.dashboards.addAnnotationAudited(ctx.t.orgId, ctx.t.projectId, ctx.t.principal, { ts: a.ts ?? new Date().toISOString(), text: a.text }, 'mcp'));
     },
   },
 ];

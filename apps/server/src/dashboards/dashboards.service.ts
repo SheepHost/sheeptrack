@@ -1,13 +1,15 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { AnalyticsService, type QueryType } from '../analytics/analytics.service.js';
+import { AuditService } from '../core/audit.service.js';
 import { limiter } from '../core/limit.js';
 import { PrismaService } from '../core/prisma.service.js';
+import type { Principal } from '../core/tenant-context.js';
 import type { WidgetDto } from './dto.js';
 
 @Injectable()
 export class DashboardsService {
-  constructor(private readonly prisma: PrismaService, private readonly analytics: AnalyticsService) {}
+  constructor(private readonly prisma: PrismaService, private readonly analytics: AnalyticsService, private readonly audit: AuditService) {}
 
   /** Widgets are saved queries: reject parameters their analysis would refuse, and give each an id. */
   private async widgets(ws: WidgetDto[] = []): Promise<object[]> {
@@ -66,6 +68,15 @@ export class DashboardsService {
 
   addAnnotation(orgId: string, projectId: string, createdBy: string | undefined, d: { ts: string; text: string }) {
     return this.prisma.withOrg(orgId, (tx) => tx.annotation.create({ data: { projectId, organizationId: orgId, ts: new Date(d.ts), text: d.text, createdBy } }));
+  }
+
+  /** Annotation and its audit record commit together: a failing audit write leaves no annotation to duplicate on retry. */
+  addAnnotationAudited(orgId: string, projectId: string, actor: Principal | undefined, d: { ts: string; text: string }, via: string) {
+    return this.prisma.withOrg(orgId, async (tx) => {
+      const row = await tx.annotation.create({ data: { projectId, organizationId: orgId, ts: new Date(d.ts), text: d.text } });
+      await this.audit.log(orgId, actor, 'annotation.create', row.id, { via }, tx);
+      return row;
+    });
   }
 
   async updateAnnotation(orgId: string, projectId: string, id: string, d: { ts?: string; text?: string }) {

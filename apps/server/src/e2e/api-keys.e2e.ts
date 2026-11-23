@@ -110,12 +110,18 @@ test('MCP keeps its own limit: more calls than the REST burst still pass', async
   assert.equal(rs[0].headers.get('ratelimit-limit'), null, 'no REST headers on /mcp');
 });
 
-test('MCP with resource scopes: a flags:read key lists the flag tool only; a key without any read scope is refused', async () => {
+test('MCP with resource scopes: flags:read lists the flag read tool, a write-only key the write tools, a key without read or write is refused', async () => {
   const rpc = (key: string, method: string) => new Client(h.base, { authorization: `Bearer ${key}`, accept: 'application/json, text/event-stream' }).req('POST', '/mcp', { jsonrpc: '2.0', id: 1, method });
-  const r = await rpc((await mint(['flags:read'])).secret, 'tools/list');
-  assert.deepEqual(r.json.result.tools.map((t: { name: string }) => t.name), ['list_flags']);
-  assert.equal((await rpc((await mint(['flags:write'])).secret, 'tools/list')).status, 403);
+  const names = (r: Awaited<ReturnType<typeof rpc>>) => r.json.result.tools.map((t: { name: string }) => t.name);
+  assert.deepEqual(names(await rpc((await mint(['flags:read'])).secret, 'tools/list')), ['list_flags']);
+  const writeOnly = (await mint(['flags:write'])).secret;
+  const none = await rpc(writeOnly, 'tools/list');
+  assert.equal(none.status, 200, 'the key is let in');
+  assert.equal(none.json.error?.code, -32601, 'project write switch off: no tool registered, so the server offers none at all');
+  assert.equal((await A.client.req('PUT', p('/mcp'), { mcpWrite: true, mcpTools: ['list_flags', 'toggle_flag', 'set_flag_rollout', 'set_issue_status'] })).status, 200);
+  assert.deepEqual(names(await rpc(writeOnly, 'tools/list')), ['toggle_flag', 'set_flag_rollout'], 'only its own area, writes only');
   assert.equal((await rpc((await mint(['export'])).secret, 'tools/list')).status, 403);
+  assert.equal((await rpc((await mint(['sourcemaps'])).secret, 'tools/list')).status, 403);
 });
 
 test('source map uploads have a larger bucket of their own: 15 files pass (burst 10 elsewhere), 40 files hit the limit', async () => {

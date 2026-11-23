@@ -12,7 +12,7 @@ export const BASE_SCOPES = ['read', 'write', 'export', 'sourcemaps'] as const;
 export const RESOURCE_SCOPES = RESOURCES.flatMap((r) => [`${r}:read`, `${r}:write`]);
 export const API_KEY_SCOPES: readonly string[] = [...BASE_SCOPES, ...RESOURCE_SCOPES];
 
-/** '*' as resource: the route accepts a key holding the scope for any resource (the MCP endpoint, which filters tools itself). */
+/** '*' as resource: the route accepts a key holding a read or write scope for any area (the MCP endpoint, which filters tools itself). */
 export const ANY_RESOURCE = '*';
 
 /** Does a key with `scopes` hold `need` ('read', 'write', 'sourcemaps'…), for `resource` when the route has one? */
@@ -20,7 +20,7 @@ export function hasScope(scopes: readonly string[] | undefined, need: string, re
   if (!scopes) return false;
   if (scopes.includes(need)) return true;
   if (!resource || (need !== 'read' && need !== 'write')) return false;
-  if (resource === ANY_RESOURCE) return scopes.some((s) => s.endsWith(`:${need}`));
+  if (resource === ANY_RESOURCE) return scopes.some((s) => s.endsWith(':read') || s.endsWith(':write') || s === 'write');
   return scopes.includes(`${resource}:${need}`);
 }
 

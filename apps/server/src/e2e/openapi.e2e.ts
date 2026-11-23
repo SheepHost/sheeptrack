@@ -49,11 +49,12 @@ test('no admin, auth, organization or MCP route leaks into the public document',
   assert.ok(!ops.some((o) => /\/(consent|persons|billing|operator|sso|auth|support)/.test(o.path)), 'admin areas');
 });
 
-test('referenced schemas exist and unreferenced ones are dropped', () => {
-  const text = JSON.stringify(spec.paths);
-  const refs = new Set([...text.matchAll(/#\/components\/schemas\/(\w+)/g)].map((m) => m[1]));
-  for (const r of refs) assert.ok(spec.components.schemas[r], `schema ${r}`);
-  for (const name of Object.keys(spec.components.schemas)) assert.ok(refs.has(name) || name === 'ApiError' || JSON.stringify(spec.components.schemas).includes(`schemas/${name}`), `orphan schema ${name}`);
+test('referenced schemas exist (also from inside other schemas) and unreferenced ones are dropped', () => {
+  const refsIn = (node: unknown) => new Set([...JSON.stringify(node).matchAll(/#\/components\/schemas\/(\w+)/g)].map((m) => m[1]));
+  const fromPaths = refsIn(spec.paths);
+  const fromSchemas = refsIn(spec.components.schemas);
+  for (const r of new Set([...fromPaths, ...fromSchemas])) assert.ok(spec.components.schemas[r], `schema ${r} is referenced but missing`);
+  for (const name of Object.keys(spec.components.schemas)) assert.ok(fromPaths.has(name) || fromSchemas.has(name), `orphan schema ${name}`);
 });
 
 test('what the document promises is what the guard allows: a read key is never refused on a listed GET', async () => {

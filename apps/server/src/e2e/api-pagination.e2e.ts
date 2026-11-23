@@ -62,12 +62,12 @@ test('a garbage cursor is a 400, never a 500', async () => {
 });
 
 test('a cursor from another project does not leak its rows', async () => {
-  await h.owner.query(`INSERT INTO events (id, project_id, organization_id, name, ts, distinct_id) VALUES ($1, $2, $3, 'foreign', now(), 'q')`, [uuid7(), projectB, B.orgId]);
-  const own = await c.req('GET', url('events', 'limit=1'));
+  for (let i = 0; i < 3; i++) await h.owner.query(`INSERT INTO events (id, project_id, organization_id, name, ts, distinct_id) VALUES ($1, $2, $3, 'foreign', now() - ($4 || ' seconds')::interval, 'q')`, [uuid7(), projectB, B.orgId, String(i)]);
   const foreignKey = (await B.client.req('POST', `/api/v1/projects/${projectB}/api-keys`, { name: 'r', scopes: ['read'] })).json.secret;
   const theirs = await new Client(h.base, { authorization: `Bearer ${foreignKey}` }).req('GET', `/api/v1/projects/${projectB}/events?limit=1`);
-  const r = await c.req('GET', url('events', `limit=50&cursor=${theirs.json.nextCursor ?? own.json.nextCursor}`));
-  assert.equal(r.status, 200);
-  assert.ok(r.json.events.every((e: { name: string }) => e.name !== 'foreign'));
+  assert.ok(theirs.json.nextCursor, 'project B has three events: its first page has a next cursor');
+  const r = await c.req('GET', url('events', `limit=50&cursor=${theirs.json.nextCursor}`));
+  assert.ok([200, 400].includes(r.status), r.text);
+  if (r.status === 200) assert.ok(r.json.events.every((e: { name: string }) => e.name !== 'foreign'), 'no row of project B, whatever the cursor points at');
   assert.equal((await c.req('GET', `/api/v1/projects/${projectB}/events`)).status, 404, 'the other project is invisible, not forbidden');
 });

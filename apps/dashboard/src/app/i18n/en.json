@@ -1054,6 +1054,7 @@
   "keys.area.sessions": "Sessions, replays, AI summaries",
   "keys.area.cohorts": "Cohorts",
   "keys.area.dashboards": "Dashboards and annotations",
+  "keys.areaOverridden": "\"Read\" or \"Write\" above is still ticked: it opens every area, so the limit below does not apply to that scope. Untick it to restrict the key.",
   "keys.scopeRequired": "Pick at least one scope.",
   "keys.failed": "The action failed. Try again.",
   "keys.revokedToast": "Key revoked",

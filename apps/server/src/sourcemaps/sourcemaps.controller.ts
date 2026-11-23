@@ -6,6 +6,7 @@ import { MinRole, Scope, RateTier, Tenant } from '../auth/decorators.js';
 import { AuditService } from '../core/audit.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { SourcemapsService } from './sourcemaps.service.js';
+import { UploadGate } from './upload-gate.js';
 
 export class UploadSourcemapDto {
   @ApiProperty({ description: 'Release / app version the file belongs to (matches the SDK `release` option or app_version)' })
@@ -29,7 +30,7 @@ export class SourcemapsController {
   @MinRole('viewer') // the key's scope is the permission; keys without "write" resolve to viewer
   @Post()
   @HttpCode(201)
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_BYTES, files: 1 } }))
+  @UseInterceptors(UploadGate, FileInterceptor('file', { limits: { fileSize: MAX_BYTES, files: 1 } }))
   async upload(@Tenant() t: TenantStore, @UploadedFile() file: Express.Multer.File | undefined, @Body() dto: UploadSourcemapDto) {
     if (!t.projectId) throw new ForbiddenException('Use a project API key with the "sourcemaps" scope');
     if (!file) throw new BadRequestException('Multipart field "file" is required');
