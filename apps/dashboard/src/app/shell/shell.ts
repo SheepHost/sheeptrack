@@ -29,7 +29,7 @@ const NEW = '__new', MANAGE = '__manage';
   selector: 'st-shell',
   imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, ViewTabs, Select, DateRangePicker, Badge, Button, Icon, Logo, CommandPalette, PreferencesSheet, SupportBanner],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '(document:keydown)': 'helpKey($event)', '(document:keydown.escape)': 'closeDrawer()' },
+  host: { '(document:keydown)': 'helpKey($event)', '(document:keydown.escape)': 'closeDrawer()', '(document:keydown.tab)': 'trapTab($event)', '(document:keydown.shift.tab)': 'trapTab($event)' },
   template: `
     <st-support-banner />
     <a class="skip" href="#main">{{ t('shell.skip') }}</a>
@@ -271,6 +271,18 @@ export class Shell {
   }
 
   protected closeDrawer(): void { if (this.modal()) this.navOpen.set(false); }
+
+  /** Focus trap of the phone drawer: Tab wraps from its last link to its first (Shift+Tab the other way), and focus that got out comes back. */
+  protected trapTab(e: Event): void {
+    if (!this.modal()) return;
+    const items = [...this.host.nativeElement.querySelectorAll<HTMLElement>('st-sidebar a[href], st-sidebar button:not([disabled])')];
+    if (!items.length) return;
+    const k = e as KeyboardEvent, at = document.activeElement as HTMLElement | null, i = at ? items.indexOf(at) : -1;
+    const wrap = i === -1 || (k.shiftKey ? i === 0 : i === items.length - 1);
+    if (!wrap) return;
+    k.preventDefault();
+    (k.shiftKey && i !== -1 ? items[items.length - 1] : items[0]).focus();
+  }
 
   /** `?` opens the guide of the current view (or the help home). Ignored while typing or when a dialog is open. */
   protected helpKey(e: KeyboardEvent): void {

@@ -305,9 +305,11 @@ test('phone drawer is a real modal: focus moves in, the page behind is inert, Es
   await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('st-sidebar'))).toBe(true);
   await expect(page.locator('.main')).toHaveAttribute('inert', '');
   await expect(page.locator('header.appbar')).toHaveAttribute('inert', '');
-  // Tab never reaches the page behind the drawer.
-  for (let i = 0; i < 14; i++) await page.keyboard.press('Tab');
-  await expect.poll(() => page.evaluate(() => { const a = document.activeElement; return !a || a === document.body || !!a.closest('st-sidebar'); })).toBe(true);
+  // Focus never leaves the drawer, in either direction, and wraps around: checked after every key press.
+  const inDrawer = () => page.evaluate(() => !!document.activeElement?.closest('st-sidebar'));
+  const links = await side.locator('a[href]').count();
+  for (let i = 0; i < links + 3; i++) { await page.keyboard.press('Tab'); expect(await inDrawer(), `Tab ${i + 1}`).toBe(true); }
+  for (let i = 0; i < links + 3; i++) { await page.keyboard.press('Shift+Tab'); expect(await inDrawer(), `Shift+Tab ${i + 1}`).toBe(true); }
   await page.keyboard.press('Escape');
   await expect(side).not.toHaveClass(/open/);
   await expect(page.locator('.main')).not.toHaveAttribute('inert', '');
