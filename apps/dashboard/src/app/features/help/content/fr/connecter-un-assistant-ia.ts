@@ -79,7 +79,7 @@ Pour Cursor et les clients qui acceptent une adresse HTTP, le bloc JSON \`mcpSer
 - pas de règles de ciblage des flags (elles peuvent contenir des e-mails ou des listes d'identifiants) ;
 - les erreurs sont listées sans les occurrences, donc sans utilisateur ni session.
 
-Les textes libres que votre équipe a saisis (noms de cohortes, de tableaux de bord et de flags, annotations) sont renvoyés tels qu'écrits, après retrait des e-mails, UUID, longues chaînes hexadécimales, jetons, longs nombres et adresses IP. Les autres identifiants (comme CUST-48217 ou user_123456) ne sont pas retirés. Ni les identifiants ni les noms de personnes ne sont reconnus : évitez d'en mettre dans ces textes.
+Les textes libres que votre équipe a saisis (noms de cohortes, de tableaux de bord et de flags, annotations) sont renvoyés tels qu'écrits, après retrait des e-mails, UUID, longues chaînes hexadécimales, jetons, longs nombres et adresses IP. Les autres identifiants (comme CUST-48217 ou user_123456) ne sont pas retirés. Ni les identifiants ni les noms de personnes ne sont reconnus : évitez d'en mettre dans ces textes. Les noms d'événements sont renvoyés tels que l'application les a envoyés, sans filtre, car les autres outils s'en servent comme clés : ils décrivent une action (\`signup_completed\`), jamais une personne.
 
 L'isolation entre organisations est la même que pour l'API : une clé ne voit que son projet. Le débit est limité par clé.`,
     },
