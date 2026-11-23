@@ -2,7 +2,7 @@ import type { AttributionResult, AttributionSpec } from './sql/acquisition.js';
 import type { CohortDefinition, ExposureSpec, VariantOutcome } from './sql/cohort.js';
 import type { Filters, Scope } from './sql/common.js';
 import type { CorrelationResult, CorrelationSpec } from './sql/correlation.js';
-import type { EventRow, FrustrationRow, HeatmapRow, ListSpec, PageSession, LiveCursor } from './sql/events.js';
+import type { EventRow, FrustrationRow, HeatmapDevice, HeatmapRow, ListSpec, PageSession, LiveCursor } from './sql/events.js';
 import type { DroppedUser, FunnelResult, FunnelSpec } from './sql/funnel.js';
 import type { LifecycleResult, LifecycleSpec, StickinessResult, StickinessSpec } from './sql/lifecycle.js';
 import type { PathsResult, PathsSpec } from './sql/paths.js';
@@ -43,5 +43,5 @@ export abstract class EventStore {
   /** One local day (YYYY-MM-DD) of click / scroll heatmap bins. */
   abstract heatmapDay(s: Scope, day: string): Promise<HeatmapRow[]>;
   /** `pathRegex` applies to the stored path (st_url_path). */
-  abstract pageSessions(s: Scope, pathRegex: string, limit: number): Promise<PageSession[]>;
+  abstract pageSessions(s: Scope, pathRegex: string, limit: number, device?: HeatmapDevice): Promise<PageSession[]>;
 }

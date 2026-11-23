@@ -47,6 +47,8 @@ const now = Date.now(), DAY = 86_400_000;
 for (let u = 0; u < USERS; u++) {
   const did = `anon_demo_${u}`, ua = pick(UAS), firstDay = Math.floor(rnd() * DAYS);
   const loyal = rnd() < 0.35; // returning visitors feed retention
+  // A third of the visitors are on a phone: another layout (390 px wide, taller page), so its own heatmap.
+  const phone = u % 3 === 0, vw = phone ? 390 : 1280, dh = phone ? 4200 : 2400;
   let converted = false;
   for (let d = firstDay; d < DAYS; d += loyal ? 1 + Math.floor(rnd() * 3) : DAYS) {
     let t = now - (DAYS - d) * DAY + Math.floor(rnd() * DAY * 0.9);
@@ -56,10 +58,10 @@ for (let u = 0; u < USERS; u++) {
     const views = 1 + Math.floor(rnd() * 6);
     for (let v = 0; v < views; v++) {
       const path = v === 0 ? pick(['/', '/', '/produits', '/blog/tonte-printemps']) : pick(PAGES);
-      ev('$pageview', { url: SITE + path, referrer: v === 0 ? referrer : '', ...(v === 0 ? utm : {}) });
+      ev('$pageview', { url: SITE + path, viewport_w: vw, referrer: v === 0 ? referrer : '', ...(v === 0 ? utm : {}) });
       // Heatmaps need the document size (x / doc_w, y / doc_h); clicks thin out down the page, like real ones.
-      if (rnd() < 0.7) ev('$autocapture', { url: SITE + path, tag: pick(['button', 'a', 'a', 'button']), selector: pick(['#add-to-cart', 'nav a.produits', '.card a', '#newsletter button', 'footer a']), x: Math.floor(rnd() * 1280), y: Math.floor(rnd() ** 2 * 2400), doc_w: 1280, doc_h: 2400 });
-      if (rnd() < 0.8) ev('$scroll_depth', { url: SITE + path, max_pct: Math.min(100, 30 + Math.floor(rnd() * 80)), doc_h: 2400, viewport_h: 800 });
+      if (rnd() < 0.7) ev('$autocapture', { url: SITE + path, tag: pick(['button', 'a', 'a', 'button']), selector: pick(['#add-to-cart', 'nav a.produits', '.card a', '#newsletter button', 'footer a']), x: Math.floor(rnd() * vw), y: Math.floor(rnd() ** 2 * dh), doc_w: vw, doc_h: dh, viewport_w: vw });
+      if (rnd() < 0.8) ev('$scroll_depth', { url: SITE + path, max_pct: Math.min(100, 30 + Math.floor(rnd() * 80)), doc_h: dh, viewport_h: phone ? 780 : 800, viewport_w: vw });
       if (rnd() < 0.05) ev('$rageclick', { url: SITE + path, selector: '#add-to-cart', x: 640, y: 420, count: 4 });
       if (rnd() < 0.04) ev('$deadclick', { url: SITE + path, selector: '.badge-promo', x: 120, y: 300 });
       if (rnd() < 0.06) { const e = pick(ERRORS); ev('$error', { url: SITE + path, ...e, stack: `${e.type}: ${e.message}\n    at render (${SITE}/assets/app.js:1:4242)` }); if (rnd() < 0.5) ev('$errorclick', { url: SITE + path, selector: '#add-to-cart', ...e }); }

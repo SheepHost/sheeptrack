@@ -605,12 +605,14 @@ model HeatmapAggregate {
   day            DateTime @db.Date
   /// click | scroll
   kind           String
+  /// desktop | mobile (viewport under 768 px, or a native app): each lays the same URL out differently
+  device         String   @default("desktop")
   x              Int
   y              Int
   count          BigInt   @default(0)
   project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
-  @@id([projectId, urlPattern, day, kind, x, y])
+  @@id([projectId, urlPattern, day, kind, device, x, y])
   @@map("heatmap_aggregates")
 }
 
