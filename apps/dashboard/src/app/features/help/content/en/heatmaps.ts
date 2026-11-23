@@ -23,7 +23,7 @@ The screen is [Heatmaps](/heatmaps). It has three views: **Clicks**, **Scroll de
       body: `1. Set the period at the top of the page. Heatmaps only use the period, not the environment or the version.
 2. Type a **page or screen** in the "Page or screen (URL pattern)" field, or click a row of the "Pages" table at the bottom of the screen. Examples: \`/pricing\`, \`/products/*\`. The pattern applies to the path, without domain or parameters. \`*\` stands for one segment, \`**\` for anything.
 3. Pick the view.
-4. For clicks and scroll, pick the **device**: Desktop or Mobile. A phone and a computer lay the same page out differently, so their clicks are never mixed on one map. The labels show the number of clicks per device for the period.
+4. For clicks and scroll, pick the **device**: Desktop or Mobile. A phone and a computer lay the same page out differently, so their clicks are not mixed on one map (except for days computed before the split, which are all filed under Desktop until they are rebuilt). The labels show the number of clicks per device for the period.
 
 **Clicks**: a density map of clicks. If a replay of this page exists, it is drawn over the page snapshot ("Show the page snapshot" checkbox). The snapshot comes from a replay made on the same kind of device and is shown at the width it was recorded at (a phone page stays phone-sized). Otherwise you see a density grid on a blank page.
 

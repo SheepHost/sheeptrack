@@ -32,7 +32,7 @@ une URL de la même façon, leurs clics ne partagent pas la même grille. Est `m
 - Les lignes existantes, qui mélangent les deux types d'appareil, sont rangées sous `desktop`. La tâche de 02:30 recalcule la veille et l'avant-veille
   avec la séparation ; pour les jours plus anciens (dans la limite de la rétention des événements du projet), recalculer jour par jour :
   `POST /api/v1/projects/:id/heatmaps/aggregate` avec `{"day": "YYYY-MM-DD"}` (rôle admin ; idempotent : le jour est supprimé puis reconstruit
-  dans une seule transaction). Les jours dont les événements ont été purgés gardent leurs anciennes lignes `desktop` mélangées.
+  dans une seule transaction). Ne pas recalculer un jour dont les événements ont été purgés (au-delà de la rétention) : le recalcul supprime les lignes du jour puis n'en réinsère aucune, et l'ancienne heatmap de ce jour est perdue. Ces jours gardent leurs lignes `desktop` mélangées.
 - `GET .../heatmaps/clicks|scroll|snapshot` acceptent `device=desktop|mobile`. Sans ce paramètre, les appareils sont additionnés (comportement
   d'avant) ; la réponse de `clicks` donne aussi `devices` (clics par appareil).
 

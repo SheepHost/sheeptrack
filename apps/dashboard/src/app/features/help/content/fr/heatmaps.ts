@@ -23,7 +23,7 @@ L'écran est [Heatmaps](/heatmaps). Il a trois vues : **Clics**, **Profondeur de
       body: `1. Réglez la période en haut de page. Les heatmaps ne tiennent compte que de la période, pas de l'environnement ni de la version.
 2. Saisissez une **page ou un écran** dans le champ « Page ou écran (motif d'URL) », ou cliquez sur une ligne du tableau « Pages » en bas de l'écran. Exemples : \`/pricing\`, \`/produits/*\`. Le motif porte sur le chemin, sans domaine ni paramètres. \`*\` remplace un segment, \`**\` n'importe quoi.
 3. Choisissez la vue.
-4. Pour les clics et le scroll, choisissez l'**appareil** : Ordinateur ou Mobile. Un téléphone et un ordinateur n'affichent pas la même page de la même façon : leurs clics ne sont jamais mélangés sur une carte. Les libellés indiquent le nombre de clics par appareil sur la période.
+4. Pour les clics et le scroll, choisissez l'**appareil** : Ordinateur ou Mobile. Un téléphone et un ordinateur n'affichent pas la même page de la même façon : leurs clics ne sont pas mélangés sur une carte (sauf pour les jours calculés avant la séparation, tous rangés sous Ordinateur tant qu'ils ne sont pas recalculés). Les libellés indiquent le nombre de clics par appareil sur la période.
 
 **Clics** : une carte de densité des clics. Si un replay de cette page existe, elle est dessinée sur l'instantané de la page (case « Afficher l'instantané de la page »). L'instantané vient d'un replay fait sur le même type d'appareil et garde la largeur à laquelle il a été enregistré (une page de téléphone reste à la taille d'un téléphone). Sinon, vous voyez une grille de densité sur une page vide.
 
