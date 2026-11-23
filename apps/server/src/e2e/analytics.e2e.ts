@@ -355,16 +355,36 @@ test('heatmaps: daily aggregation of clicks and scroll, frustration, replay snap
     click(500, 100), click(500, 100), click(500, 100), click(0, 0), click(5000, 100),
     click(10, 10, '$rageclick'), click(10, 10, '$rageclick'), click(20, 20, '$deadclick'), click(30, 30, '$errorclick'),
     { ...sess, name: '$scroll_depth', props: { url: '/pricing', max_pct: 50 } }, { ...sess, name: '$scroll_depth', props: { url: '/pricing', max_pct: 100 } }, { ...sess, name: '$scroll_depth', props: { url: '/pricing', max_pct: 100 } },
-    { ...sess, name: '$pageview', props: { url: 'https://example.com/pricing' } },
+    { ...sess, name: '$pageview', props: { url: 'https://example.com/pricing', viewport_w: 1280 } },
+    // A phone: 390 px wide, so its clicks sit on another grid and its page views on another layout.
+    ...[[195, 200], [195, 200], [10, 400]].map(([x, y]) => ({ name: '$autocapture', did: 'h2', at: noon, session: 'hs2', props: { url: 'https://example.com/pricing', selector: 'button.buy', x, y, doc_w: 390, doc_h: 800, viewport_w: 390 } })),
+    // No viewport_w (older SDK): the document width decides; a native app is a phone whatever its sizes.
+    { name: '$autocapture', did: 'h3', at: noon, session: 'hs3', props: { url: 'https://example.com/pricing', x: 100, y: 100, doc_w: 400, doc_h: 800 } },
+    { name: '$autocapture', did: 'h4', at: noon, session: 'hs4', props: { url: 'https://example.com/pricing', x: 100, y: 100, doc_w: 1080, doc_h: 2000, platform: 'android' } },
+    { name: '$scroll_depth', did: 'h2', at: noon, session: 'hs2', props: { url: '/pricing', max_pct: 25, viewport_w: 390 } },
+    { name: '$pageview', did: 'h2', at: new Date(noon.getTime() + 3_600_000), session: 'hs2', props: { url: 'https://example.com/pricing', viewport_w: 390 } },
   ]);
   const agg = await A.client.req('POST', api('/heatmaps/aggregate', pid), { day: yesterday });
   assert.equal(agg.status, 200, agg.text);
-  const c = (await A.client.req('GET', api(`/heatmaps/clicks?urlPattern=/pricing&dateFrom=${yesterday}&dateTo=${yesterday}`, pid))).json;
+  const range = `dateFrom=${yesterday}&dateTo=${yesterday}`;
+  const c = (await A.client.req('GET', api(`/heatmaps/clicks?urlPattern=/pricing&${range}&device=desktop`, pid))).json;
   assert.equal(c.grid, 500);
+  assert.equal(c.device, 'desktop');
   assert.deepEqual(c.points.map((p: any) => [p.x, p.y, p.count]), [[250, 25, 3], [0, 0, 1], [499, 25, 1]]);
-  const s = (await A.client.req('GET', api(`/heatmaps/scroll?urlPattern=/pricing&dateFrom=${yesterday}&dateTo=${yesterday}`, pid))).json;
+  assert.deepEqual(c.devices, { desktop: 5, mobile: 5 }, 'clicks per device, whichever one is shown');
+  const m = (await A.client.req('GET', api(`/heatmaps/clicks?urlPattern=/pricing&${range}&device=mobile`, pid))).json;
+  assert.equal(m.total, 5);
+  // 195 / 390 and 200 / 800 -> the middle column, a quarter down; the 400 px document and the android click land on their own grids
+  assert.deepEqual(m.points.map((p: any) => [p.x, p.y, p.count]), [[250, 125, 2], [12, 250, 1], [46, 25, 1], [125, 62, 1]]);
+  const all = (await A.client.req('GET', api(`/heatmaps/clicks?urlPattern=/pricing&${range}`, pid))).json;
+  assert.equal(all.total, 10, 'without a device every layout is summed (API compatibility)');
+  assert.equal(all.device, null);
+  assert.equal((await A.client.req('GET', api(`/heatmaps/clicks?urlPattern=/pricing&${range}&device=tablet`, pid))).status, 400);
+  const s = (await A.client.req('GET', api(`/heatmaps/scroll?urlPattern=/pricing&${range}&device=desktop`, pid))).json;
   assert.equal(s.total, 3);
   assert.deepEqual([s.depth[10].share, s.depth[15].share], [1, 2 / 3]); // 50 % and 75 %
+  const sm = (await A.client.req('GET', api(`/heatmaps/scroll?urlPattern=/pricing&${range}&device=mobile`, pid))).json;
+  assert.deepEqual([sm.total, sm.depth[5].share, sm.depth[6].share], [1, 1, 0]);
   const fr = (await A.client.req('GET', api(`/heatmaps/frustration?dateFrom=${at(0).toISOString()}`, pid))).json;
   assert.deepEqual([fr[0].path, fr[0].rageClicks, fr[0].deadClicks, fr[0].errorClicks, fr[0].sessions, fr[0].selectors[0].selector], ['/pricing', 2, 1, 1, 1, 'button.buy']);
   assert.deepEqual(fr[0].selectors[0], { selector: 'button.buy', rageClicks: 2, deadClicks: 1, errorClicks: 1 });
@@ -383,7 +403,10 @@ test('heatmaps: daily aggregation of clicks and scroll, frustration, replay snap
     assert.equal(snap.status, 200, `${pattern}: ${snap.text}`);
     assert.deepEqual([snap.json.sessionId, snap.json.seq, snap.json.showSeq, snap.json.showAt, snap.json.href], ['hs1', 0, 0, new Date(rec + 5 + 1000).toISOString(), 'https://example.com/pricing']);
   }
-  const slash = (await A.client.req('GET', api(`/heatmaps/clicks?urlPattern=/pricing/&dateFrom=${yesterday}&dateTo=${yesterday}`, pid))).json;
+  const slash = (await A.client.req('GET', api(`/heatmaps/clicks?urlPattern=/pricing/&${range}&device=desktop`, pid))).json;
   assert.equal(slash.total, 5, 'a trailing slash in the pattern still matches /pricing');
+  // The replayed session viewed the page on a desktop (1280 px): a mobile heatmap must not be drawn on its layout.
+  assert.equal((await A.client.req('GET', api('/heatmaps/snapshot?urlPattern=/pricing&device=mobile', pid))).status, 404);
+  assert.equal((await A.client.req('GET', api('/heatmaps/snapshot?urlPattern=/pricing&device=desktop', pid))).json.sessionId, 'hs1');
 });
 

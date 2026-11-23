@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { map } from 'rxjs';
-import { rangeDates, AnalyticsApi, Frustration, HeatmapClicks, HeatmapPage, HeatmapScroll, HeatmapSnapshot } from '../../core/api-analytics';
+import { rangeDates, AnalyticsApi, Frustration, HeatmapClicks, HeatmapDevice, HeatmapPage, HeatmapScroll, HeatmapSnapshot } from '../../core/api-analytics';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { RouterLink } from '@angular/router';
@@ -11,7 +11,7 @@ import { AnalysisState } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { HeatCanvas } from './heat-canvas';
 import { HeatSnapshot } from './heat-snapshot';
-import { blobs, reachedAt, snapshotKey } from './heatmaps.logic';
+import { MOBILE_SHEET_WIDTH, blobs, reachedAt, snapshotKey } from './heatmaps.logic';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
 import { everReceived } from '../observe/ever-received';
@@ -21,7 +21,7 @@ import { everReceived } from '../observe/ever-received';
  * Background choice: the DOM snapshot of a replay (rrweb FullSnapshot, shown by the sandboxed player in its 'page' view, paused on
  * the rendered page) when the server finds one: the sheet then has the recorded document's proportions and scrolls, so a click at
  * x / doc_w, y / doc_h lands on the same spot of the page. Otherwise a blank page with the 500x500 density grid scaled to the stage
- * (documented in the UI).
+ * (documented in the UI). The sheet is capped at the recorded document's width: a page recorded on a phone is shown at its own size, not stretched.
  */
 @Component({
   selector: 'st-heatmaps-page',
@@ -35,6 +35,9 @@ import { everReceived } from '../observe/ever-received';
           <label class="field grow"><span>{{ t('heatmaps.pattern') }}</span>
             <input class="f" list="hm-pages" [value]="pattern()" placeholder="/pricing, /products/*" (input)="pattern.set($any($event.target).value)" /></label>
           <div class="field"><span>{{ t('heatmaps.view') }}</span><st-segmented [options]="tabs()" [value]="tab()" [label]="t('heatmaps.view')" (valueChange)="tab.set($event)" /></div>
+          @if (tab() !== 'frustration') {
+            <div class="field"><span>{{ t('heatmaps.device') }}</span><st-segmented [options]="deviceOptions()" [value]="dev()" [label]="t('heatmaps.device')" (valueChange)="device.set($event)" /></div>
+          }
         </div>
         <datalist id="hm-pages">@for (p of pages.data() ?? []; track p.urlPattern) { <option [value]="p.urlPattern"></option> }</datalist>
       </section>
@@ -56,12 +59,12 @@ import { everReceived } from '../observe/ever-received';
           </st-analysis-state>
         }
         @default {
-          <st-analysis-state [loading]="clicks.loading()" [error]="clicks.error()" [hasData]="!!clicks.data() || !pattern().trim()" [empty]="!pattern().trim() || clicks.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="pattern().trim() ? t('heatmaps.emptyText') : t('heatmaps.pickText')" (retry)="clicks.reload()">
+          <st-analysis-state [loading]="clicks.loading()" [error]="clicks.error()" [hasData]="!!clicks.data() || !pattern().trim()" [empty]="!pattern().trim() || clicks.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="clicksEmptyText()" (retry)="clicks.reload()">
             <section class="card">
               <p class="small muted">{{ t('heatmaps.totalClicks', { n: i18n.number(clicks.data()?.total ?? 0) }) }} · {{ snapshot() ? t('heatmaps.fromReplay') : t('heatmaps.blank') }}</p>
               <!-- The sheet has the recorded page's proportions: the replay frame and the click overlay share it and scroll together. -->
               <div class="stage" [class.blank]="!onPage()">
-                <div class="sheet" [class.page]="onPage() && !!page()" [style.aspect-ratio]="onPage() && page() ? page()!.width + ' / ' + page()!.height : null">
+                <div class="sheet" [class.on-page]="onPage() && !!page()" [style.aspect-ratio]="onPage() && page() ? page()!.width + ' / ' + page()!.height : null" [style.max-width.px]="onPage() && page() ? page()!.width : blankWidth()">
                   @if (showSnapshot() && snapshot(); as s) {
                     <st-heat-snapshot [project]="s.project" [sessionId]="s.sessionId" [showSeq]="s.showSeq" [showAt]="s.showAt" [href]="s.href" (pageSize)="pageSize.set($event)" (failed)="failedKey.set($event)" />
                   }
@@ -89,8 +92,10 @@ import { everReceived } from '../observe/ever-received';
     .editor .field { min-width: 0; max-width: 100%; } .editor .f { width: 100%; } .editor st-segmented { max-width: 100%; overflow-x: auto; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--sp-4); } .stats > * { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); }
     .stage { width: 100%; max-height: min(75vh, 900px); margin-block: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); overflow: hidden auto; overscroll-behavior: contain; background: var(--surface); }
-    .sheet { position: relative; width: 100%; height: min(70vh, 640px); }
-    .sheet.page { height: auto; }
+    .sheet { position: relative; width: 100%; height: min(70vh, 640px); margin-inline: auto; }
+    /* Never wider than the recorded page (scale <= 1): a phone recording stays phone-sized and centred instead of blown up to the stage width. */
+    .sheet.on-page { height: auto; box-shadow: 0 0 0 1px var(--border); }
+    .stage:not(.blank) { background: var(--surface-2); }
     .stage.blank .sheet { background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px); background-size: 10% 10%; background-color: var(--surface-2); }
    `],
 })
@@ -103,6 +108,10 @@ export class HeatmapsPage {
   protected readonly project = computed(() => this.ws.project()?.id ?? null);
   protected readonly pattern = persisted<string>('p', '');
   protected readonly tab = persisted<string>('tab', 'clicks');
+  /** Layout the clicks and the page behind them are for: a phone and a desktop lay the same URL out differently. */
+  protected readonly device = persisted<string>('device', 'desktop');
+  /** `device` comes from the URL: anything but 'mobile' reads as desktop. */
+  protected readonly dev = computed<HeatmapDevice>(() => (this.device() === 'mobile' ? 'mobile' : 'desktop'));
   protected readonly showSnapshot = signal(true);
   /** Recorded document size reported by the player ('page' view), for the snapshot `key`. */
   protected readonly pageSize = signal<{ key: string; width: number; height: number } | null>(null);
@@ -110,23 +119,36 @@ export class HeatmapsPage {
   protected readonly pctFmt = (v: number) => `${Math.round(v)}%`;
   protected readonly round = (n: number) => Math.round(n * 10) / 10;
   protected readonly tabs = computed(() => ['clicks', 'scroll', 'frustration'].map((v) => ({ value: v, label: this.t('heatmaps.tab.' + v) })));
+  /** Without a page behind it, a phone's heatmap is drawn on a phone-wide sheet rather than stretched to the stage. */
+  protected readonly blankWidth = computed(() => (this.dev() === 'mobile' ? MOBILE_SHEET_WIDTH : null));
+  /** Nothing for this device but clicks on the other one: say so rather than the generic "check the pattern and period". */
+  protected readonly clicksEmptyText = computed(() => {
+    if (!this.pattern().trim()) return this.t('heatmaps.pickText');
+    const c = this.clicks.data(), other = this.dev() === 'mobile' ? 'desktop' : 'mobile';
+    return c && c.device === this.dev() && c.total === 0 && c.devices[other] > 0 ? this.t('heatmaps.otherDevice', { device: this.t('heatmaps.device.' + other), n: this.i18n.number(c.devices[other]) }) : this.t('heatmaps.emptyText');
+  });
   protected readonly emptyTitle = computed(() => (this.pattern().trim() ? this.t('heatmaps.noData') : this.t('heatmaps.pick')));
+
+  protected readonly deviceOptions = computed(() => {
+    const n = this.clicks.data()?.devices; // clicks per device, for the page and period on screen
+    return (['desktop', 'mobile'] as const).map((v) => ({ value: v, label: n && this.tab() === 'clicks' ? `${this.t('heatmaps.device.' + v)} (${this.i18n.number(n[v])})` : this.t('heatmaps.device.' + v) }));
+  });
 
   private readonly range = computed(() => rangeDates(this.filters.value()));
   private readonly base = computed(() => { const p = this.project(); return p ? { p, r: this.range() } : null; });
-  private readonly withPattern = computed(() => { const b = this.base(), u = this.pattern().trim(); return b && u ? { ...b, u } : null; });
+  private readonly withPattern = computed(() => { const b = this.base(), u = this.pattern().trim(); return b && u ? { ...b, u, d: this.dev() } : null; });
 
   protected readonly pages = analysis<{ p: string; r: { dateFrom: string; dateTo?: string } }, HeatmapPage[]>(this.base, (q) => this.api.heatPages(q.p, q.r), 0);
-  protected readonly clicks = analysis<{ p: string; u: string; r: { dateFrom: string; dateTo?: string } }, HeatmapClicks>(() => (this.tab() === 'clicks' ? this.withPattern() : null), (q) => this.api.heatClicks(q.p, q.u, q.r));
-  protected readonly scroll = analysis<{ p: string; u: string; r: { dateFrom: string; dateTo?: string } }, HeatmapScroll>(() => (this.tab() === 'scroll' ? this.withPattern() : null), (q) => this.api.heatScroll(q.p, q.u, q.r));
+  protected readonly clicks = analysis<{ p: string; u: string; d: HeatmapDevice; r: { dateFrom: string; dateTo?: string } }, HeatmapClicks>(() => (this.tab() === 'clicks' ? this.withPattern() : null), (q) => this.api.heatClicks(q.p, q.u, q.d, q.r));
+  protected readonly scroll = analysis<{ p: string; u: string; d: HeatmapDevice; r: { dateFrom: string; dateTo?: string } }, HeatmapScroll>(() => (this.tab() === 'scroll' ? this.withPattern() : null), (q) => this.api.heatScroll(q.p, q.u, q.d, q.r));
   protected readonly frus = analysis<{ p: string; r: { dateFrom: string; dateTo?: string } }, Frustration[]>(() => (this.tab() === 'frustration' ? this.base() : null), (q) => this.api.heatFrustration(q.p, q.r), 0);
   /** 404 = no replay holds a snapshot of this page: we fall back to the blank density grid. */
-  protected readonly snap = analysis<{ p: string; u: string }, HeatmapSnapshot & { project: string; pattern: string }>(
-    () => { const w = this.tab() === 'clicks' ? this.withPattern() : null; return w ? { p: w.p, u: w.u } : null; },
-    (q) => this.api.heatSnapshot(q.p, q.u).pipe(map((s) => ({ ...s, project: q.p, pattern: q.u }))));
+  protected readonly snap = analysis<{ p: string; u: string; d: HeatmapDevice }, HeatmapSnapshot & { project: string; pattern: string; device: HeatmapDevice }>(
+    () => { const w = this.tab() === 'clicks' ? this.withPattern() : null; return w ? { p: w.p, u: w.u, d: w.d } : null; },
+    (q) => this.api.heatSnapshot(q.p, q.u, q.d).pipe(map((s) => ({ ...s, project: q.p, pattern: q.u, device: q.d }))));
 
-  /** Snapshot answered for the project and page on screen (the previous one stays in `snap` until the next answer). */
-  private readonly snapCurrent = computed(() => { const s = this.snap.data(); return s && s.project === this.project() && s.pattern === this.pattern().trim() ? s : undefined; });
+  /** Snapshot answered for the project, page and device on screen (the previous one stays in `snap` until the next answer). */
+  private readonly snapCurrent = computed(() => { const s = this.snap.data(); return s && s.project === this.project() && s.pattern === this.pattern().trim() && s.device === this.dev() ? s : undefined; });
   /** Replay background in use: none when the server has no snapshot or the player could not load it. */
   protected readonly snapshot = computed(() => { const s = this.snapCurrent(); return s && snapshotKey(s) !== this.failedKey() ? s : undefined; });
   /** The player could not load the snapshot: the blank grid stays, with a retry (clears the failure and remounts the frame). */
@@ -135,7 +157,8 @@ export class HeatmapsPage {
   protected readonly page = computed(() => { const p = this.pageSize(), s = this.snapshot(); return p && s && p.key === snapshotKey(s) ? p : null; });
   protected readonly onPage = computed(() => this.showSnapshot() && !!this.snapshot());
   protected readonly received = everReceived(() => this.pages.data()?.length === 0);
-  protected readonly heatBlobs = computed(() => { const c = this.clicks.data(); return c ? blobs(c.points, c.grid) : []; });
+  /** Bins of the device on screen only: the previous device's stay in `clicks` until the next answer, on another grid. */
+  protected readonly heatBlobs = computed(() => { const c = this.clicks.data(); return c && c.device === this.dev() ? blobs(c.points, c.grid) : []; });
   protected readonly depthLabels = computed(() => (this.scroll.data()?.depth ?? []).map((d) => `${d.pct}%`));
   protected readonly depthSeries = computed(() => [{ name: this.t('heatmaps.reachedShare'), values: (this.scroll.data()?.depth ?? []).map((d) => d.share * 100) }]);
   protected reach = (k: number) => reachedAt(this.scroll.data()?.depth ?? [], k);
