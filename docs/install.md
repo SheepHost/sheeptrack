@@ -48,6 +48,7 @@ openssl rand -hex 32   # ENCRYPTION_KEY (ne jamais la changer ensuite : elle chi
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | non | facturation en libre-service (les deux ou aucune), webhook `POST /api/v1/billing/webhook` |
 | `ANTHROPIC_API_KEY` ou `CLAUDE_CODE_OAUTH_TOKEN` | non | résumés IA des sessions (Claude Agent SDK). Clé de la Console Claude, ou jeton d'abonnement obtenu par `claude setup-token`. Facultatif : chaque organisation peut aussi saisir sa propre clé API Anthropic dans *Organisation > IA* (chiffrée avec `ENCRYPTION_KEY`, prioritaire sur celle de l'instance). Sans aucune clé, la fonction est désactivée (le dashboard l'indique) |
 | `REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR` | non | défauts `claude-sonnet-5-5`, `low`, 20 résumés par projet et par heure |
+| `API_RATE_PER_SECOND`, `API_RATE_BURST` | non | limite de l'API REST par clé privée `sk_…` (défauts 10 requêtes par seconde, réserve de 50) ; le MCP a sa propre limite |
 
 3. Vérifier que le réseau `dokploy-network` existe (créé par Dokploy).
 4. Onglet Domains du compose dans Dokploy : ajouter `tracking.sheephost.fr` (service `app`, port 3000, HTTPS désactivé car TLS est terminé en amont par Caddy). Aucun label Traefik dans le compose.

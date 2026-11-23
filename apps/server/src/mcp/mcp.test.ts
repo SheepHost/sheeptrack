@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { allowedTools, flagView, issueView, summaryView, TOOLS } from './tools.js';
+import { readdirSync, readFileSync } from 'node:fs';
+import { guideText } from './guide.js';
+import { allowedTools, annotationView, cohortView, dashboardView, flagView, issueView, summaryView, TOOLS } from './tools.js';
 
 const READ = TOOLS.filter((t) => !t.write).map((t) => t.name);
 /** The column default: read tools minus the opt-in ones (AI summaries cost a model call). */
@@ -30,7 +31,10 @@ test('resource scopes: a key sees the tools of its areas only, wildcards unchang
 
 test('the column default (schema + migration) allows exactly the read tools that are not opt-in', () => {
   const schema = readFileSync(new URL('../../prisma/schema.prisma', import.meta.url), 'utf8');
-  const migration = readFileSync(new URL('../../prisma/migrations/20261108000000_mcp_settings/migration.sql', import.meta.url), 'utf8');
+  // The newest migration that sets the default wins: each change of the catalog adds one that redefines it.
+  const dir = new URL('../../prisma/migrations/', import.meta.url);
+  const migration = readdirSync(dir).filter((d) => /^\d+_/.test(d)).sort().reverse().map((d) => readFileSync(new URL(`${d}/migration.sql`, dir), 'utf8')).find((sql) => /mcp_tools/.test(sql) && /ARRAY\[/.test(sql))!;
+
   assert.equal(schema.match(/mcpTools .*@default\(\[(.*?)\]\)/)![1], DEFAULT_READ.map((n) => `"${n}"`).join(', '));
   assert.equal(migration.match(/ARRAY\[(.*?)\]/)![1], DEFAULT_READ.map((n) => `'${n}'`).join(', '));
   assert.ok(!DEFAULT_READ.includes('summarize_session'), 'AI summaries stay off until an admin enables them');
@@ -68,4 +72,28 @@ test('shaping: a session summary carries texts, outcome and segments only', () =
 test('summarize_session is not advertised as read-only: it can spend budget and store a summary', () => {
   const t = TOOLS.find((x) => x.name === 'summarize_session')!;
   assert.equal(!t.write && !t.sideEffects, false);
+});
+
+test('shaping: cohorts lose rules and members, dashboards lose widget queries, annotation text is redacted', () => {
+  const at = new Date('2026-11-01T00:00:00Z');
+  const c = cohortView({ id: 'c', name: 'Beta', kind: 'dynamic', memberCount: 4, lastComputedAt: at, createdAt: at, definition: { rules: [{ value: 'jane@example.com' }] } } as never);
+  assert.deepEqual(Object.keys(c).sort(), ['createdAt', 'id', 'kind', 'lastComputedAt', 'memberCount', 'name']);
+  const d = dashboardView({ id: 'd', name: 'Growth', createdAt: at, widgets: [{ id: 'w', title: 'Signups', type: 'trends', params: { filters: { properties: [{ value: 'jane@example.com' }] } }, layout: {} }] });
+  assert.deepEqual(d.widgets, [{ id: 'w', title: 'Signups', type: 'trends' }]);
+  assert.deepEqual(dashboardView({ id: 'd', name: 'Empty', createdAt: at, widgets: null }).widgets, [], 'a dashboard without widgets');
+  assert.ok(!annotationView({ id: 'a', ts: at, text: 'Ask jane@example.com' }).text.includes('jane@example.com'));
+});
+
+test('guide: lists the tools of the key and nothing else, habits follow the tools', () => {
+  const only = (...n: string[]) => guideText(TOOLS.filter((t) => n.includes(t.name)));
+  const g = only('list_flags');
+  assert.match(g, /`list_flags`/);
+  assert.ok(!g.includes('list_events') && !g.includes('toggle_flag') && !g.includes('A write tool'));
+  assert.match(only('list_events', 'toggle_flag'), /Start with `list_events`[\s\S]*A write tool/);
+  assert.match(guideText([]), /none: ask an admin/);
+});
+
+test('every tool has a resource, a description and a name the dashboard catalog can show', () => {
+  assert.equal(new Set(TOOLS.map((t) => t.name)).size, TOOLS.length);
+  for (const t of TOOLS) assert.ok(t.resource && t.description.length > 20 && /^[a-z_]+$/.test(t.name), t.name);
 });

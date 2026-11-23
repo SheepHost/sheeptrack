@@ -73,3 +73,81 @@ test('writes: project switch + write-scoped key, audited with the key as actor',
   const { rows } = await h.owner.query(`SELECT actor FROM audit_log WHERE organization_id = $1 AND action = 'flag.toggle' AND target = $2`, [A.orgId, flag.id]);
   assert.deepEqual(rows.map((x) => x.actor), [`api_key:${writeKey.id}`]);
 });
+
+// ---- cohorts, dashboards, annotations, issue status, resources and prompts ----
+
+const MAIL = 'jane.doe@example.com';
+const resource = async (key: string, uri: string) => (await rpc(key, 'resources/read', { uri })).json;
+
+test('cohorts, dashboards and annotations: names, sizes and titles only, no person data nor query parameters', async () => {
+  assert.equal((await settings({ mcpTools: ['list_cohorts', 'list_dashboards', 'list_annotations', 'create_annotation', 'set_issue_status', 'list_events'] })).status, 200);
+  const api = (method: string, path: string, body?: unknown) => A.client.req(method, `/api/v1/projects/${project.id}${path}`, body);
+  const cohort = await api('POST', '/cohorts', { name: 'Beta testers', kind: 'static', distinctIds: [MAIL, 'person_2'] });
+  assert.equal(cohort.status, 201, cohort.text);
+  const dash = await api('POST', '/dashboards', { name: 'Growth', widgets: [{ title: 'Signups', type: 'trends', params: { interval: 'day', series: [{ id: 'A', event: 'signup_completed' }], filters: { properties: [{ key: 'email', op: 'eq', value: MAIL }] } } }] });
+  assert.equal(dash.status, 201, dash.text);
+  assert.equal((await api('POST', '/annotations', { ts: new Date().toISOString(), text: `Launch, ask ${MAIL}` })).status, 201);
+
+  const c = JSON.parse((await call(readKey, 'list_cohorts')).content[0].text);
+  assert.deepEqual(c.map((x: { name: string; kind: string; memberCount: number }) => [x.name, x.kind, x.memberCount]), [['Beta testers', 'static', 2]]);
+  assert.ok(!('definition' in c[0]));
+  const d = JSON.parse((await call(readKey, 'list_dashboards')).content[0].text);
+  assert.deepEqual(d[0].widgets.map((w: { title: string; type: string }) => [w.title, w.type]), [['Signups', 'trends']]);
+  assert.ok(!('params' in d[0].widgets[0]));
+  const a = (await call(readKey, 'list_annotations')).content[0].text;
+  assert.match(a, /Launch/);
+  for (const out of [JSON.stringify(c), JSON.stringify(d), a]) assert.ok(!out.includes(MAIL) && !out.includes('person_2'), out);
+});
+
+test('write tools: an annotation and an issue status change go through the services and are audited under the key', async () => {
+  const issue = (await h.owner.query(`INSERT INTO issues (project_id, organization_id, fingerprint, title, first_seen, last_seen, count, last_version) VALUES ($1, $2, 'fp-mcp', 'TypeError in checkout', now(), now(), 3, '1.2.0') RETURNING id`, [project.id, A.orgId])).rows[0].id;
+  assert.equal((await settings({ mcpWrite: true })).status, 200);
+  assert.ok(!(await tools(readKey)).includes('set_issue_status'), 'read key');
+
+  const s = await call(writeKey.secret, 'set_issue_status', { issueId: issue, status: 'resolved' });
+  assert.ok(!s.isError, s.content[0].text);
+  assert.equal(JSON.parse(s.content[0].text).status, 'resolved');
+  const { rows: st } = await h.owner.query(`SELECT status, resolved_version FROM issues WHERE id = $1`, [issue]);
+  assert.deepEqual(st[0], { status: 'resolved', resolved_version: '1.2.0' });
+  assert.equal((await call(writeKey.secret, 'set_issue_status', { issueId: '00000000-0000-4000-8000-000000000000', status: 'ignored' })).isError, true, 'unknown issue');
+  assert.equal((await call(writeKey.secret, 'set_issue_status', { issueId: issue, status: 'deleted' })).isError, true, 'invalid status');
+
+  const n = await call(writeKey.secret, 'create_annotation', { text: 'Release 1.3.0' });
+  assert.ok(!n.isError, n.content[0].text);
+  const { rows } = await h.owner.query(`SELECT action, actor FROM audit_log WHERE organization_id = $1 AND action IN ('issue.status', 'annotation.create') ORDER BY action`, [A.orgId]);
+  assert.deepEqual(rows, [{ action: 'annotation.create', actor: `api_key:${writeKey.id}` }, { action: 'issue.status', actor: `api_key:${writeKey.id}` }]);
+  assert.equal((await call(writeKey.secret, 'create_annotation', { text: '' })).isError, true, 'empty text');
+  assert.equal((await call(writeKey.secret, 'create_annotation', { text: 'x'.repeat(501) })).isError, true, 'text one over the limit');
+  assert.equal((await call(writeKey.secret, 'create_annotation', { text: 'x'.repeat(500) })).isError ?? false, false, 'text at the limit');
+});
+
+test('resources: the guide lists this key\'s tools only, the event catalog needs the analytics scope, and nothing personal is in it', async () => {
+  assert.equal((await settings({ mcpTools: ['list_events', 'list_flags'] })).status, 200);
+  const list = (await rpc(readKey, 'resources/list')).json.result.resources.map((r: { uri: string }) => r.uri);
+  assert.deepEqual(list, ['sheeptrack://guide', 'sheeptrack://events']);
+  const guide = (await resource(readKey, 'sheeptrack://guide')).result.contents[0].text as string;
+  assert.match(guide, /`list_events`/);
+  assert.ok(!guide.includes('toggle_flag') && !guide.includes('query_funnel'), 'tools this key lacks are not advertised');
+  const events = (await resource(readKey, 'sheeptrack://events')).result.contents[0].text as string;
+  assert.deepEqual(JSON.parse(events).map((e: { name: string }) => e.name), ['signup_completed']);
+  assert.ok(!events.includes('person_1'));
+
+  const flagsOnly = (await A.client.req('POST', `/api/v1/projects/${project.id}/api-keys`, { name: 'flags', scopes: ['flags:read'] })).json.secret;
+  assert.deepEqual((await rpc(flagsOnly, 'resources/list')).json.result.resources.map((r: { uri: string }) => r.uri), ['sheeptrack://guide']);
+  assert.ok((await resource(flagsOnly, 'sheeptrack://events')).error, 'events resource refused without analytics scope');
+  const flagsGuide = (await resource(flagsOnly, 'sheeptrack://guide')).result.contents[0].text as string;
+  assert.ok(flagsGuide.includes('list_flags') && !flagsGuide.includes('list_events'));
+});
+
+test('prompts: offered only when the tools they use are allowed, arguments reach the text', async () => {
+  assert.equal((await settings({ mcpTools: ['list_events', 'query_funnel', 'list_errors', 'get_project_overview'] })).status, 200);
+  const names = (await rpc(readKey, 'prompts/list')).json.result.prompts.map((p: { name: string }) => p.name).sort();
+  assert.deepEqual(names, ['investigate_errors', 'review_funnel', 'weekly_digest']);
+  const f = (await rpc(readKey, 'prompts/get', { name: 'review_funnel', arguments: { steps: 'visit,signup', lastDays: '14' } })).json.result.messages[0].content.text as string;
+  assert.match(f, /steps: visit,signup/);
+  assert.match(f, /last 14 days/);
+  const w = (await rpc(readKey, 'prompts/get', { name: 'weekly_digest' })).json.result.messages[0].content.text as string;
+  assert.match(w, /weekly digest/);
+  assert.equal((await settings({ mcpTools: ['list_events'] })).status, 200);
+  assert.equal((await rpc(readKey, 'prompts/list')).json.error?.code, -32601, 'no prompt registered: the server does not offer prompts at all');
+});

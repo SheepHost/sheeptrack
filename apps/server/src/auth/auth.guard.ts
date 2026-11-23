@@ -8,7 +8,7 @@ import { RateLimiter } from '../core/rate-limiter.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { TenantContext, type Principal } from '../core/tenant-context.js';
 import { AuthService } from './auth.service.js';
-import { IS_PUBLIC, MIN_ROLE, NO_TENANT, OWN_RATE_LIMIT, RESOURCE, ROLE_RANK, SCOPE } from './decorators.js';
+import { IS_PUBLIC, MIN_ROLE, NO_TENANT, SKIP_RATE_LIMIT, RESOURCE, ROLE_RANK, SCOPE } from './decorators.js';
 import { canWrite, hasScope, missingScope } from './scopes.js';
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -46,7 +46,7 @@ export class AuthGuard implements CanActivate {
     // Allow-list: POST queries declared as reads with @Scope('read') (analytics).
     if (principal.support && !read && meta<string>(SCOPE) !== 'read') throw new ForbiddenException('Not available during a support session');
     TenantContext.set({ principal });
-    if (principal.kind === 'api_key' && !meta<boolean>(OWN_RATE_LIMIT)) this.rateLimit(ctx, principal);
+    if (principal.kind === 'api_key' && !meta<boolean>(SKIP_RATE_LIMIT)) this.rateLimit(ctx, principal);
     if (meta<boolean>(NO_TENANT)) return true;
 
     const tenant = await this.resolve(principal, (req.params ?? {}) as Record<string, string>);

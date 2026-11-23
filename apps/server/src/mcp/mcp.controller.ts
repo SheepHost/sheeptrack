@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { Request, Response } from 'express';
 import { AnalyticsService } from '../analytics/analytics.service.js';
-import { MinRole, OwnRateLimit, Public, Resource, Scope, Tenant } from '../auth/decorators.js';
+import { MinRole, SkipRateLimit, Public, Resource, Scope, Tenant } from '../auth/decorators.js';
 import { ANY_RESOURCE } from '../auth/scopes.js';
 import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
@@ -12,12 +12,15 @@ import { PrismaService } from '../core/prisma.service.js';
 import { RateLimiter } from '../core/rate-limiter.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
+import { CohortsService } from '../cohorts/cohorts.service.js';
+import { DashboardsService } from '../dashboards/dashboards.service.js';
 import { ExperimentsService } from '../experiments/experiments.service.js';
 import { FlagsService } from '../flags/flags.service.js';
 import { IngestService } from '../ingest/ingest.service.js';
 import { IssuesService } from '../issues/issues.service.js';
 import { ReplayAiService } from '../replay-ai/replay-ai.service.js';
 import { UpdateMcpSettingsDto } from './dto.js';
+import { registerGuide } from './guide.js';
 import { allowedTools, TOOLS, type ToolCtx } from './tools.js';
 
 const MCP_RPS = 5; // per key, burst 20: an agent loop, not a crawler
@@ -37,12 +40,12 @@ export class McpController {
   constructor(
     private readonly prisma: PrismaService, private readonly analytics: AnalyticsService, private readonly flags: FlagsService,
     private readonly experiments: ExperimentsService, private readonly issues: IssuesService, private readonly ingest: IngestService,
-    private readonly replayAi: ReplayAiService,
+    private readonly replayAi: ReplayAiService, private readonly cohorts: CohortsService, private readonly dashboards: DashboardsService, private readonly audit: AuditService,
   ) {}
 
   @Post()
   @MinRole('viewer')
-  @Scope('read') @Resource(ANY_RESOURCE) @OwnRateLimit() // any read scope gets in; each tool then checks its own resource scope
+  @Scope('read') @Resource(ANY_RESOURCE) @SkipRateLimit() // any read scope gets in; each tool then checks its own resource scope
   async handle(@Tenant() t: TenantStore, @Req() req: Request, @Res() res: Response) {
     const p = t.principal!;
     if (p.kind !== 'api_key' || !t.projectId) throw new ForbiddenException('The MCP endpoint accepts private project API keys only (Authorization: Bearer sk_…)');
@@ -54,9 +57,12 @@ export class McpController {
     const ctx: ToolCtx = {
       t: { ...t, orgId: t.orgId!, projectId: t.projectId }, publicKey: project.publicKey, req,
       analytics: this.analytics, flags: this.flags, experiments: this.experiments, issues: this.issues, ingest: this.ingest, replayAi: this.replayAi,
+      cohorts: this.cohorts, dashboards: this.dashboards, audit: this.audit,
     };
     const server = new McpServer({ name: 'sheeptrack', version: '1.0.0' });
-    for (const tool of allowedTools(project, p.scopes)) {
+    const tools = allowedTools(project, p.scopes);
+    registerGuide(server, ctx, p.scopes ?? [], tools);
+    for (const tool of tools) {
       server.registerTool(tool.name, { description: tool.description, inputSchema: tool.input, annotations: { readOnlyHint: !tool.write && !tool.sideEffects } }, async (args: unknown) => {
         try {
           const out = await tool.run(ctx, args); // runs inside the request's TenantContext (set by AuthGuard)

@@ -53,7 +53,8 @@ Dans [Paramètres, Clés](/settings/keys) (administrateur ou propriétaire) : **
 - \`read\` : lire les analytics et les sessions ;
 - \`write\` : gérer les flags et la configuration ;
 - \`export\` : exporter les données ;
-- \`sourcemaps\` : téléverser des source maps.
+- \`sourcemaps\` : téléverser des source maps ;
+- ou, dans **Limiter à un domaine**, \`flags:read\`, \`flags:write\`, \`analytics:read\`… : la clé ne touche que ce domaine (voir le guide [Utiliser l'API](/help/utiliser-l-api)).
 
 Le secret n'est affiché qu'**une fois**, à la création. Copiez-le tout de suite : en cas de perte, renouvelez la clé. Seule son empreinte est conservée ; le tableau montre le préfixe, la date de dernière utilisation et le statut.
 

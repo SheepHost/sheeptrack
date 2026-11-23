@@ -25,16 +25,27 @@ Une fois activé, un assistant peut par exemple répondre à « combien d'inscri
 - **query_trends**, **query_funnel**, **query_retention**, **query_paths** : les mêmes analyses que dans le dashboard ;
 - **list_errors** : erreurs groupées avec leur nombre et leurs versions ;
 - **list_flags** et **get_experiment_results** : état des feature flags et résultats des expériences ;
+- **list_cohorts**, **list_dashboards**, **list_annotations** : nom et taille des cohortes (ni règles ni membres), titres des widgets des tableaux de bord (sans leurs requêtes) et notes datées posées sur les graphiques ;
 - **install_check** : le diagnostic d'installation, avec la correction de chaque problème.
+
+Les projets qui avaient déjà réglé cette liste ne reçoivent pas les trois nouveaux outils d'office : un administrateur les coche dans [Paramètres > Agents IA (MCP)](/settings/mcp).
 
 L'outil **summarize_session** n'est pas coché par défaut : il demande un résumé IA d'une session (intention, issue, points de friction, étapes de reproduction et phases de la session) et chaque nouveau résumé coûte un appel au modèle. Générer un résumé demande une clé Claude : la clé propre à l'organisation, configurée dans **Organisation > IA**, est utilisée en priorité ; sinon, les identifiants de l'instance (\`ANTHROPIC_API_KEY\` ou \`CLAUDE_CODE_OAUTH_TOKEN\`), s'ils sont configurés. Le résumé est construit à partir des événements de la session, jamais de la vidéo : ni identifiant d'utilisateur, ni e-mail, ni valeur saisie, ni paramètre d'URL n'est envoyé au modèle ni renvoyé à l'assistant. Un résumé déjà généré est renvoyé tel quel, sauf si l'assistant demande \`regenerate\`.
 
-Les outils d'écriture (**toggle_flag**, **set_flag_rollout**) demandent en plus l'interrupteur **Autoriser les écritures** et une clé de portée \`write\`. Ils ne touchent que les flags de développement : les flags de production restent réservés aux administrateurs, dans le dashboard. Chaque écriture est inscrite au journal d'audit, au nom de la clé.`,
+Les outils d'écriture demandent en plus l'interrupteur **Autoriser les écritures** et une clé de portée \`write\` (ou la portée d'écriture du domaine, par exemple \`flags:write\`) :
+
+- **toggle_flag** et **set_flag_rollout** ne touchent que les flags de développement : les flags de production restent réservés aux administrateurs, dans le dashboard ;
+- **set_issue_status** résout, ignore ou rouvre une erreur ;
+- **create_annotation** pose une note datée sur les graphiques, visible de toute l'équipe.
+
+Chaque écriture est inscrite au journal d'audit, au nom de la clé.`,
     },
     {
       id: 'cle',
       title: 'Créer une clé dédiée',
       body: `L'assistant s'authentifie avec une clé privée du projet (\`sk_…\`), envoyée dans l'en-tête \`Authorization: Bearer\`. Cliquez sur **Créer une clé pour l'agent** : la clé est en lecture seule, ou en lecture et écriture si les écritures sont autorisées. Le secret ne s'affiche qu'une fois.
+
+Une clé peut être limitée à un domaine : avec \`flags:read\`, l'assistant ne voit que les outils des flags. Voir le guide [Utiliser l'API](/help/utiliser-l-api) pour la liste des portées.
 
 Utilisez une clé par assistant : pour couper l'accès, révoquez-la dans [Paramètres > Clés](/settings/keys). Les autres intégrations continuent de fonctionner.`,
     },
@@ -48,6 +59,15 @@ claude mcp add --transport http sheeptrack https://VOTRE-HOTE/mcp --header "Auth
 ${fence}
 
 Pour Cursor et les clients qui acceptent une adresse HTTP, le bloc JSON \`mcpServers\` contient \`url\` et \`headers\`. Claude Desktop passe par la passerelle \`mcp-remote\` (lancée avec \`npx\`) : copiez le bloc **Claude Desktop** dans son fichier de configuration.`,
+    },
+    {
+      id: 'ressources',
+      title: 'Ressources et prompts',
+      body: `Au-delà des outils, le serveur propose deux ressources et trois prompts, que les clients MCP affichent dans leurs menus :
+
+- la ressource **sheeptrack://guide** explique à l'assistant ce que contiennent les données, ce qui n'est jamais renvoyé et quels outils sa clé peut appeler ;
+- la ressource **sheeptrack://events** donne les noms des événements des 7 derniers jours (elle demande la portée \`read\` ou \`analytics:read\`) ;
+- les prompts **weekly_digest** (bilan de la semaine), **investigate_errors** (classer les erreurs ouvertes) et **review_funnel** (analyser un entonnoir) ne sont proposés que si les outils dont ils se servent sont cochés.`,
     },
     {
       id: 'confidentialite',

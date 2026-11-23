@@ -53,7 +53,8 @@ In [Settings, Keys](/settings/keys) (admin or owner): **New key**, a name, then 
 - \`read\`: read analytics and sessions;
 - \`write\`: manage flags and configuration;
 - \`export\`: export data;
-- \`sourcemaps\`: upload source maps.
+- \`sourcemaps\`: upload source maps;
+- or, under **Limit to one area**, \`flags:read\`, \`flags:write\`, \`analytics:read\`…: the key only touches that area (see the [Use the API](/help/utiliser-l-api) guide).
 
 The secret is shown **once**, when the key is created. Copy it right away: if you lose it, rotate the key. Only its fingerprint is kept; the table shows the prefix, the last use date and the status.
 

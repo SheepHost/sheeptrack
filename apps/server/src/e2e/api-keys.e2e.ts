@@ -1,6 +1,12 @@
 // Private API keys: resource scopes, per-key rate limit with RateLimit-* headers, MCP not throttled twice.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { Client, signup, start, type Harness } from './harness.js';
 
 // Read when the app boots (harness imports it lazily). 1 token/s, burst 10: eleven concurrent requests leave exactly one refused.
@@ -108,4 +114,16 @@ test('MCP with resource scopes: a flags:read key lists the flag tool only; a key
   assert.deepEqual(r.json.result.tools.map((t: { name: string }) => t.name), ['list_flags']);
   assert.equal((await rpc((await mint(['flags:write'])).secret, 'tools/list')).status, 403);
   assert.equal((await rpc((await mint(['export'])).secret, 'tools/list')).status, 403);
+});
+
+test('source map uploads are outside the REST bucket: the CLI sends 30 files with a burst of 10', async () => {
+  const key = (await mint(['sourcemaps'])).secret;
+  const dir = await mkdtemp(join(tmpdir(), 'st-maps-'));
+  try {
+    await mkdir(join(dir, 'assets'));
+    for (let i = 0; i < 30; i++) await writeFile(join(dir, 'assets', `chunk-${i}.js.map`), JSON.stringify({ version: 3, sources: [`s${i}.ts`], names: [], mappings: 'AAAA' }));
+    const cli = fileURLToPath(new URL('../../../../packages/cli/bin/sheeptrack.mjs', import.meta.url));
+    const out = await promisify(execFile)(process.execPath, [cli, 'sourcemaps', 'upload', '--release', '9.9.9', '--dir', dir, '--url', h.base, '--key', key]);
+    assert.match(out.stdout, /30\/30 files uploaded/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

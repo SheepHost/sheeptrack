@@ -3,7 +3,10 @@ import type { Request } from 'express';
 import * as z from 'zod/v4';
 import { hasScope, type Resource } from '../auth/scopes.js';
 import { AnalyticsService, resolveFilters, type QueryType } from '../analytics/analytics.service.js';
+import type { CohortsService } from '../cohorts/cohorts.service.js';
+import type { AuditService } from '../core/audit.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
+import type { DashboardsService } from '../dashboards/dashboards.service.js';
 import type { ExperimentsService } from '../experiments/experiments.service.js';
 import type { FlagsService } from '../flags/flags.service.js';
 import type { IngestService } from '../ingest/ingest.service.js';
@@ -22,6 +25,9 @@ export interface ToolCtx {
   issues: IssuesService;
   ingest: IngestService;
   replayAi: ReplayAiService;
+  cohorts: CohortsService;
+  dashboards: DashboardsService;
+  audit: AuditService;
 }
 
 export interface Tool {
@@ -53,6 +59,20 @@ export const flagView = (f: { id: string; key: string; name: string; environment
 export const issueView = (i: { id: string; title: string; status: string; count: bigint | number; firstSeen: Date; lastSeen: Date; lastVersion: string | null }) => ({
   id: i.id, title: i.title, status: i.status, count: Number(i.count), firstSeen: i.firstSeen, lastSeen: i.lastSeen, lastVersion: i.lastVersion,
 });
+
+/** Cohort rules hold person-property values (an e-mail, an id list) and members are people: name, kind and size only. */
+export const cohortView = (c: { id: string; name: string; kind: string; memberCount: number; lastComputedAt: Date | null; createdAt: Date }) => ({
+  id: c.id, name: text(c.name), kind: c.kind, memberCount: c.memberCount, lastComputedAt: c.lastComputedAt, createdAt: c.createdAt,
+});
+
+/** Widget queries can filter on property values (an e-mail, an id): title and analysis type only, never the parameters. */
+export const dashboardView = (d: { id: string; name: string; widgets: unknown; createdAt: Date; updatedAt?: Date }) => ({
+  id: d.id, name: text(d.name),
+  widgets: list(d.widgets).map((w) => { const x = w as Record<string, unknown>; return { id: x.id, title: text(x.title), type: x.type }; }),
+  createdAt: d.createdAt,
+});
+
+export const annotationView = (a: { id: string; ts: Date; text: string }) => ({ id: a.id, ts: a.ts, text: text(a.text) });
 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const text = (v: unknown) => (typeof v === 'string' ? redact(v) : '');
@@ -164,6 +184,24 @@ export const TOOLS: Tool[] = [
     run: (ctx, a) => ctx.ingest.doctor(ctx.req, ctx.publicKey, a.origin),
   },
   {
+    name: 'list_cohorts', write: false, resource: 'cohorts',
+    description: 'Cohorts (groups of visitors defined by rules or a fixed list) with their kind and size. Rules and members are not returned.',
+    input: {},
+    run: async (ctx) => (await ctx.cohorts.list(ctx.t.orgId, ctx.t.projectId)).map(cohortView),
+  },
+  {
+    name: 'list_dashboards', write: false, resource: 'dashboards',
+    description: 'Dashboards of the project with the title and analysis type of each widget (the queries behind them are not returned).',
+    input: {},
+    run: async (ctx) => (await ctx.dashboards.list(ctx.t.orgId, ctx.t.projectId)).map(dashboardView),
+  },
+  {
+    name: 'list_annotations', write: false, resource: 'dashboards',
+    description: 'Dated notes the team pinned on the charts (releases, campaigns, incidents), oldest first. Default: last 90 days.',
+    input: { dateFrom: z.iso.datetime().optional(), dateTo: z.iso.datetime().optional().describe('Exclusive upper bound (default: no bound)') },
+    run: async (ctx, a) => (await ctx.dashboards.annotations(ctx.t.orgId, ctx.t.projectId, a.dateFrom ?? new Date(Date.now() - 90 * 86_400_000).toISOString(), a.dateTo)).map(annotationView),
+  },
+  {
     name: 'summarize_session', write: false, resource: 'sessions', optIn: true, sideEffects: true,
     description: 'AI summary of one session replay, built from its events (not the video): summary, user intent, outcome (success/failure/unclear), friction points, steps to reproduce when a bug was seen, and timeline segments (ms, good/bad/neutral). Returns the stored summary unless regenerate is true. No user identifier is returned or sent to the model.',
     input: {
@@ -189,6 +227,22 @@ export const TOOLS: Tool[] = [
     description: 'Sets the rollout percentage (0..100) of a feature flag. Production flags stay reserved to admins in the dashboard.',
     input: { flagId: z.uuid(), rolloutPercent: z.number().min(0).max(100) },
     run: async (ctx, a) => flagView(await ctx.flags.update(ctx.t, ctx.t.projectId, a.flagId, { rolloutPercent: a.rolloutPercent }, 'flag.rollout')),
+  },
+  {
+    name: 'set_issue_status', write: true, resource: 'errors',
+    description: 'Resolves, ignores or reopens an error group. Resolving pins the version (default: latest seen): only a newer version reopens it.',
+    input: { issueId: z.uuid(), status: z.enum(['open', 'resolved', 'ignored']), resolvedVersion: z.string().min(1).max(100).optional().describe('With "resolved": the version the fix ships in') },
+    run: async (ctx, a) => issueView(await ctx.issues.setStatus(ctx.t, ctx.t.projectId, a.issueId, { status: a.status, resolvedVersion: a.resolvedVersion })),
+  },
+  {
+    name: 'create_annotation', write: true, resource: 'dashboards',
+    description: 'Pins a dated note on the charts, e.g. a release or a campaign start. Not a place for personal data: the text is shown to the whole team.',
+    input: { text: z.string().min(1).max(500), ts: z.iso.datetime().optional().describe('When it happened (default now)') },
+    run: async (ctx, a) => {
+      const row = await ctx.dashboards.addAnnotation(ctx.t.orgId, ctx.t.projectId, undefined, { ts: a.ts ?? new Date().toISOString(), text: a.text });
+      await ctx.audit.log(ctx.t.orgId, ctx.t.principal, 'annotation.create', row.id, { via: 'mcp' });
+      return annotationView(row);
+    },
   },
 ];
 

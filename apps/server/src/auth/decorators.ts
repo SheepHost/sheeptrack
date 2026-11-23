@@ -7,7 +7,7 @@ export const NO_TENANT = 'st:no-tenant';
 export const MIN_ROLE = 'st:min-role';
 export const SCOPE = 'st:scope';
 export const RESOURCE = 'st:resource';
-export const OWN_RATE_LIMIT = 'st:own-rate-limit';
+export const SKIP_RATE_LIMIT = 'st:skip-rate-limit';
 
 /** No authentication at all (ingestion, health, login). */
 export const Public = () => SetMetadata(IS_PUBLIC, true);
@@ -19,8 +19,8 @@ export const MinRole = (role: Role) => SetMetadata(MIN_ROLE, role);
 export const Scope = (scope: string) => SetMetadata(SCOPE, scope);
 /** Area of the API the route belongs to: a key holding `<resource>:read|write` (not only the `read`/`write` wildcards) may use it. */
 export const Resource = (resource: string) => SetMetadata(RESOURCE, resource);
-/** The route enforces its own per-key limit (MCP): skip the REST one so the traffic is not throttled twice. */
-export const OwnRateLimit = () => SetMetadata(OWN_RATE_LIMIT, true);
+/** Outside the REST per-key bucket: MCP has its own limit (no double throttling), source map uploads arrive in CI bursts of hundreds of files. */
+export const SkipRateLimit = () => SetMetadata(SKIP_RATE_LIMIT, true);
 
 export const ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
 
