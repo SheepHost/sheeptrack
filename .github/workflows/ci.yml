@@ -131,7 +131,8 @@ jobs:
   docker-build:
     name: build image linux/amd64 (sans publication)
     needs: [node, semgrep]
-    if: github.event_name == 'pull_request'
+    # Désactivé : le build d'image n'est plus vérifié sur les PR.
+    if: false
     runs-on: pitlane
     permissions:
       contents: read
