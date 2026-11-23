@@ -8,7 +8,7 @@ import { TooManyRequestsException } from '../core/too-many-requests.js';
 
 /** Uploads waiting for a slot beyond this are refused (the waiting ones hold a connection but no buffer). */
 export const MAX_WAITING = 256;
-/** Of which one key may fill at most this many (on top of its running ones), so it cannot take the whole queue. */
+/** Of which one key may fill at most this many (not counting its running uploads), so it cannot take the whole queue. */
 export const MAX_WAITING_PER_KEY = 32;
 
 export interface GateLimits {
@@ -29,7 +29,7 @@ export interface GateLimits {
 export class UploadGate implements NestInterceptor {
   private limits!: GateLimits;
   private slot!: ReturnType<typeof limiter>;
-  private readonly perKey = new Map<string, { run: ReturnType<typeof limiter>; users: number }>();
+  private readonly perKey = new Map<string, { run: ReturnType<typeof limiter>; users: number; running: number }>();
   private waiting = 0;
   private active = 0;
 
@@ -48,8 +48,9 @@ export class UploadGate implements NestInterceptor {
     const req = ctx.switchToHttp().getRequest<Request>();
     const id = TenantContext.get().principal?.id ?? 'anonymous';
     let entry = this.perKey.get(id);
-    if (entry && entry.users >= this.limits.perKey + MAX_WAITING_PER_KEY) throw refuse();
-    if (!entry) this.perKey.set(id, (entry = { run: limiter(this.limits.perKey), users: 0 }));
+    // Waiting = admitted and not running yet, whether held back by the key's own cap or by a saturated global pool.
+    if (entry && entry.users - entry.running >= MAX_WAITING_PER_KEY) throw refuse();
+    if (!entry) this.perKey.set(id, (entry = { run: limiter(this.limits.perKey), users: 0, running: 0 }));
     const mine = entry;
     mine.users++;
     this.waiting++;
@@ -57,8 +58,9 @@ export class UploadGate implements NestInterceptor {
       this.waiting--;
       if (req.destroyed) return undefined; // the client gave up while it waited: do not read a dead body
       this.active++;
+      mine.running++;
       const timer = setTimeout(() => req.destroy?.(), this.limits.timeoutMs); // aborts the body read: multer fails, the slot is freed below
-      try { return await lastValueFrom(next.handle(), { defaultValue: undefined }); } finally { clearTimeout(timer); this.active--; }
+      try { return await lastValueFrom(next.handle(), { defaultValue: undefined }); } finally { clearTimeout(timer); this.active--; mine.running--; }
     }));
     return from(run.finally(() => { if (--mine.users === 0) this.perKey.delete(id); }));
   }

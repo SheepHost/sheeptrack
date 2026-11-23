@@ -124,3 +124,18 @@ test('upload gate: an upload whose client left while it waited is dropped withou
   assert.equal(await waiting.result, undefined, 'dropped');
   assert.equal(stats.started, 1, 'its handler never ran');
 });
+
+test('upload gate: with the global pool saturated by others, a new key still queues at most MAX_WAITING_PER_KEY uploads', async () => {
+  const gate = new UploadGate();
+  gate.configure({ concurrency: 2, perKey: 2, timeoutMs: 60_000 });
+  const busy = [harness(gate, 'x'), harness(gate, 'y')].map((h) => h.start());
+  await tick();
+  const k = harness(gate, 'k');
+  const ups = Array.from({ length: MAX_WAITING_PER_KEY }, () => k.start());
+  await tick();
+  assert.equal(k.stats.started, 0, 'all of them wait: no global slot is free');
+  assert.throws(() => k.start(), TooManyRequestsException, 'the 33rd waiting upload of the key is refused, not the 35th');
+  for (const u of busy) { await tick(); await finish(u); }
+  for (const u of ups) { await tick(); await finish(u); }
+  assert.equal(k.stats.started, MAX_WAITING_PER_KEY);
+});

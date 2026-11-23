@@ -133,7 +133,9 @@ Les trois nouveaux outils de lecture sont dans le défaut des projets créés ap
 
 ### Règle données personnelles
 
-Rien de ce que SheepTrack mesure ne sort par MCP à l'échelle d'une personne : agrégats et configuration seulement. Les textes libres que l'équipe a elle-même saisis (noms de cohortes, de tableaux de bord et de flags, titres de widgets, annotations) sont renvoyés tels qu'écrits, après retrait des formes d'identifiants (e-mails, UUID, jetons, IP, longs nombres). Un nom de personne dans un de ces textes n'est pas détecté : ne l'y mettez pas.
+Rien de ce que SheepTrack mesure ne sort par MCP à l'échelle d'une personne : agrégats et configuration seulement. Les textes libres que l'équipe a elle-même saisis (noms de cohortes, de tableaux de bord et de flags, titres de widgets, annotations) sont renvoyés tels qu'écrits, après retrait des formes d'identifiants (e-mails, UUID, jetons, IP, longs nombres). Les autres identifiants (`CUST-48217`, `user_123456`) et les noms de personnes ne sont pas détectés : ne les mettez pas dans ces textes.
+
+Exception : `summarize_session` (désactivé par défaut, à cocher) renvoie un contenu qui décrit une session précise (intention, issue, points de friction, étapes de reproduction). Il est construit à partir d'événements déjà anonymisés et passe par le même filtre de formes d'identifiants, mais il reste propre à une session.
 
 - cohortes : nom, type, taille (ni règles, qui contiennent des valeurs de propriétés, ni membres) ;
 - tableaux de bord : titre et type de chaque widget, jamais les paramètres (filtres sur des valeurs de propriétés) ;
