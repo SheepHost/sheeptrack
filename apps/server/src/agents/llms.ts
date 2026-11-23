@@ -148,7 +148,7 @@ names, phone numbers, addresses, free text typed by the user, tokens or ids from
 
 ## Reference
 
-- REST API (private keys \`sk_…\`, OpenAPI): ${host}/api/docs (JSON: ${host}/api/docs-json)
-- MCP server (Streamable HTTP, private key in \`Authorization: Bearer sk_…\`, enable it in ${host}/settings/mcp): ${host}/mcp
+- REST API (private keys \`sk_…\` in \`Authorization: Bearer\`, scopes \`read\`/\`write\` or per area such as \`flags:write\`, rate limit per key with RateLimit-* headers): ${host}/api/docs, OpenAPI JSON ${host}/api/v1/openapi.json
+- MCP server (Streamable HTTP, same private keys, enable it in ${host}/settings/mcp; tools, resources and prompts follow the key's scopes): ${host}/mcp
 - Guides: ${host}/help
 `;

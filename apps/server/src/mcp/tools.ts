@@ -1,8 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Request } from 'express';
 import * as z from 'zod/v4';
+import { hasScope, type Resource } from '../auth/scopes.js';
 import { AnalyticsService, resolveFilters, type QueryType } from '../analytics/analytics.service.js';
+import type { CohortsService } from '../cohorts/cohorts.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
+import type { DashboardsService } from '../dashboards/dashboards.service.js';
 import type { ExperimentsService } from '../experiments/experiments.service.js';
 import type { FlagsService } from '../flags/flags.service.js';
 import type { IngestService } from '../ingest/ingest.service.js';
@@ -21,11 +24,15 @@ export interface ToolCtx {
   issues: IssuesService;
   ingest: IngestService;
   replayAi: ReplayAiService;
+  cohorts: CohortsService;
+  dashboards: DashboardsService;
 }
 
 export interface Tool {
   name: string;
   write: boolean;
+  /** Area of the API the tool belongs to: a key needs `<resource>:read|write` or the `read`/`write` wildcard. */
+  resource: Resource;
   /** Off in the default allow-list (cost, or data closer to a person): an admin ticks it in Settings > AI agents. */
   optIn?: boolean;
   /** Not a write (no write scope needed, gated by optIn) but not read-only either: it can store data and spend budget.
@@ -50,6 +57,20 @@ export const flagView = (f: { id: string; key: string; name: string; environment
 export const issueView = (i: { id: string; title: string; status: string; count: bigint | number; firstSeen: Date; lastSeen: Date; lastVersion: string | null }) => ({
   id: i.id, title: i.title, status: i.status, count: Number(i.count), firstSeen: i.firstSeen, lastSeen: i.lastSeen, lastVersion: i.lastVersion,
 });
+
+/** Cohort rules hold person-property values (an e-mail, an id list) and members are people: name, kind and size only. */
+export const cohortView = (c: { id: string; name: string; kind: string; memberCount: number; lastComputedAt: Date | null; createdAt: Date }) => ({
+  id: c.id, name: text(c.name), kind: c.kind, memberCount: c.memberCount, lastComputedAt: c.lastComputedAt, createdAt: c.createdAt,
+});
+
+/** Widget queries can filter on property values (an e-mail, an id): title and analysis type only, never the parameters. */
+export const dashboardView = (d: { id: string; name: string; widgets: unknown; createdAt: Date; updatedAt?: Date }) => ({
+  id: d.id, name: text(d.name),
+  widgets: list(d.widgets).map((w) => { const x = w as Record<string, unknown>; return { id: x.id, title: text(x.title), type: x.type }; }),
+  createdAt: d.createdAt,
+});
+
+export const annotationView = (a: { id: string; ts: Date; text: string }) => ({ id: a.id, ts: a.ts, text: text(a.text) });
 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const text = (v: unknown) => (typeof v === 'string' ? redact(v) : '');
@@ -83,19 +104,19 @@ async function analysis(ctx: ToolCtx, type: QueryType, q: Record<string, unknown
 // shortcut: no breakdowns or property filters (breakdown values can be personal data), add them with a value allow-list if asked.
 export const TOOLS: Tool[] = [
   {
-    name: 'get_project_overview', write: false,
+    name: 'get_project_overview', write: false, resource: 'analytics',
     description: 'Key figures of the project for a period: page views, visitors, sessions, average session duration, bounce rate, daily series and top pages, sources, countries, browsers.',
     input: { filters },
     run: (ctx, a) => analysis(ctx, 'web', { filters: a.filters }),
   },
   {
-    name: 'list_events', write: false,
+    name: 'list_events', write: false, resource: 'analytics',
     description: 'Event names received in the period with their counts (default: last 7 days). Use these names in the other tools.',
     input: { lastDays: z.number().int().min(1).max(400).optional(), search: z.string().max(200).optional() },
     run: async (ctx, a) => ctx.analytics.store.names(await ctx.analytics.scope(ctx.t.projectId, ctx.t.orgId), resolveFilters({ lastDays: a.lastDays ?? 7 }), a.search, 200),
   },
   {
-    name: 'query_trends', write: false,
+    name: 'query_trends', write: false, resource: 'analytics',
     description: 'Event counts over time. math: total (events), unique (users), or sum/avg/min/max/p50/p90/p99 of a numeric property. Optional formula between series letters (A, B…), e.g. "A/B".',
     input: {
       interval: z.enum(['hour', 'day', 'week']),
@@ -107,7 +128,7 @@ export const TOOLS: Tool[] = [
     run: (ctx, a) => analysis(ctx, 'trends', { ...a, series: a.series.map((s: object, i: number) => ({ id: String.fromCharCode(65 + i), ...s })) }),
   },
   {
-    name: 'query_funnel', write: false,
+    name: 'query_funnel', write: false, resource: 'analytics',
     description: 'Conversion between 2 to 10 ordered events (users reaching each step).',
     input: {
       steps: z.array(z.object({ event })).min(2).max(10),
@@ -117,13 +138,13 @@ export const TOOLS: Tool[] = [
     run: (ctx, a) => analysis(ctx, 'funnel', a),
   },
   {
-    name: 'query_retention', write: false,
+    name: 'query_retention', write: false, resource: 'analytics',
     description: 'Cohorts of users by their first startEvent, and the share doing returnEvent in each following day or week.',
     input: { startEvent: event, returnEvent: event, period: z.enum(['day', 'week']), periods: z.number().int().min(1).max(52).optional(), filters },
     run: (ctx, a) => analysis(ctx, 'retention', a),
   },
   {
-    name: 'query_paths', write: false,
+    name: 'query_paths', write: false, resource: 'analytics',
     description: 'Most common page sequences in sessions (entries, exits, transitions). Paths accept globs such as /products/*.',
     input: {
       startPath: z.string().max(300).optional(), endPath: z.string().max(300).optional(),
@@ -132,7 +153,7 @@ export const TOOLS: Tool[] = [
     run: (ctx, a) => analysis(ctx, 'paths', a),
   },
   {
-    name: 'list_errors', write: false,
+    name: 'list_errors', write: false, resource: 'errors',
     description: 'JavaScript / app errors grouped by fingerprint, with occurrence counts and versions (no user identifiers).',
     input: {
       status: z.enum(['open', 'resolved', 'ignored', 'regressed']).optional(),
@@ -141,13 +162,13 @@ export const TOOLS: Tool[] = [
     run: async (ctx, a) => (await ctx.issues.list(ctx.t.projectId, { status: a.status, sort: a.sort, limit: a.limit ?? 25 })).items.map(issueView),
   },
   {
-    name: 'list_flags', write: false,
+    name: 'list_flags', write: false, resource: 'flags',
     description: 'Feature flags with their state, rollout percentage and variants (targeting rules are not returned).',
     input: { environment: z.enum(['prod', 'dev']).optional(), search: z.string().min(1).max(100).optional() },
     run: async (ctx, a) => (await ctx.flags.list(ctx.t.projectId, { environment: a.environment, q: a.search })).map(flagView),
   },
   {
-    name: 'get_experiment_results', write: false,
+    name: 'get_experiment_results', write: false, resource: 'experiments',
     description: 'Without experimentId: the experiments of the project. With it: per-variant exposures, conversions, significance and probability of being best.',
     input: { experimentId: z.uuid().optional() },
     run: async (ctx, a) => a.experimentId
@@ -155,13 +176,31 @@ export const TOOLS: Tool[] = [
       : (await ctx.experiments.list(ctx.t.orgId, ctx.t.projectId)).map((e) => ({ id: e.id, name: e.name, status: e.status, flagKey: e.flag?.key ?? null, startedAt: e.startedAt, endedAt: e.endedAt })),
   },
   {
-    name: 'install_check', write: false,
+    name: 'install_check', write: false, resource: 'analytics',
     description: 'Checks the SDK installation: public key, allowed origin, consent banner, first event received; each failing check carries its fix.',
     input: { origin: z.url().max(200).optional().describe('Site origin to test, e.g. https://www.example.com') },
     run: (ctx, a) => ctx.ingest.doctor(ctx.req, ctx.publicKey, a.origin),
   },
   {
-    name: 'summarize_session', write: false, optIn: true, sideEffects: true,
+    name: 'list_cohorts', write: false, resource: 'cohorts',
+    description: 'Cohorts (groups of visitors defined by rules or a fixed list) with their kind and size. Rules and members are not returned.',
+    input: {},
+    run: async (ctx) => (await ctx.cohorts.list(ctx.t.orgId, ctx.t.projectId)).map(cohortView),
+  },
+  {
+    name: 'list_dashboards', write: false, resource: 'dashboards',
+    description: 'Dashboards of the project with the title and analysis type of each widget (the queries behind them are not returned).',
+    input: {},
+    run: async (ctx) => (await ctx.dashboards.list(ctx.t.orgId, ctx.t.projectId)).map(dashboardView),
+  },
+  {
+    name: 'list_annotations', write: false, resource: 'dashboards',
+    description: 'Dated notes the team pinned on the charts (releases, campaigns, incidents), oldest first. Default: last 90 days.',
+    input: { dateFrom: z.iso.datetime().optional(), dateTo: z.iso.datetime().optional().describe('Exclusive upper bound (default: no bound)') },
+    run: async (ctx, a) => (await ctx.dashboards.annotations(ctx.t.orgId, ctx.t.projectId, a.dateFrom ?? new Date(Date.now() - 90 * 86_400_000).toISOString(), a.dateTo)).map(annotationView),
+  },
+  {
+    name: 'summarize_session', write: false, resource: 'sessions', optIn: true, sideEffects: true,
     description: 'AI summary of one session replay, built from its events (not the video): summary, user intent, outcome (success/failure/unclear), friction points, steps to reproduce when a bug was seen, and timeline segments (ms, good/bad/neutral). Returns the stored summary unless regenerate is true. No user identifier is returned or sent to the model.',
     input: {
       sessionId: z.string().min(1).max(200).describe('Session id, as in the dashboard URL /sessions/<id>'),
@@ -176,16 +215,30 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    name: 'toggle_flag', write: true,
+    name: 'toggle_flag', write: true, resource: 'flags',
     description: 'Switches a feature flag on or off (inverts it when "active" is omitted). Production flags stay reserved to admins in the dashboard.',
     input: { flagId: z.uuid(), active: z.boolean().optional() },
     run: async (ctx, a) => flagView(await ctx.flags.toggle(ctx.t, ctx.t.projectId, a.flagId, a.active)),
   },
   {
-    name: 'set_flag_rollout', write: true,
+    name: 'set_flag_rollout', write: true, resource: 'flags',
     description: 'Sets the rollout percentage (0..100) of a feature flag. Production flags stay reserved to admins in the dashboard.',
     input: { flagId: z.uuid(), rolloutPercent: z.number().min(0).max(100) },
     run: async (ctx, a) => flagView(await ctx.flags.update(ctx.t, ctx.t.projectId, a.flagId, { rolloutPercent: a.rolloutPercent }, 'flag.rollout')),
+  },
+  {
+    name: 'set_issue_status', write: true, resource: 'errors',
+    description: 'Resolves, ignores or reopens an error group. Resolving pins the version (default: latest seen): only a newer version reopens it.',
+    input: { issueId: z.uuid(), status: z.enum(['open', 'resolved', 'ignored']), resolvedVersion: z.string().min(1).max(100).optional().describe('With "resolved": the version the fix ships in') },
+    run: async (ctx, a) => issueView(await ctx.issues.setStatus(ctx.t, ctx.t.projectId, a.issueId, { status: a.status, resolvedVersion: a.resolvedVersion })),
+  },
+  {
+    name: 'create_annotation', write: true, resource: 'dashboards',
+    description: 'Pins a dated note on the charts, e.g. a release or a campaign start. Not a place for personal data: the text is shown to the whole team.',
+    input: { text: z.string().min(1).max(500), ts: z.iso.datetime().optional().describe('When it happened (default now)') },
+    run: async (ctx, a) => {
+      return annotationView(await ctx.dashboards.addAnnotationAudited(ctx.t.orgId, ctx.t.projectId, ctx.t.principal, { ts: a.ts ?? new Date().toISOString(), text: a.text }, 'mcp'));
+    },
   },
 ];
 
@@ -193,6 +246,8 @@ export const TOOL_NAMES = TOOLS.map((t) => t.name);
 
 export interface McpSettings { mcpEnabled: boolean; mcpTools: string[]; mcpWrite: boolean }
 
-/** Tools a key may list and call: MCP on, tool in the allow-list, and for writes the project switch plus a write-scoped key. */
+/** Tools a key may list and call: MCP on, tool in the allow-list, a scope for the tool's resource, and for writes the project switch too. */
 export const allowedTools = (p: McpSettings, scopes: string[] = []) =>
-  p.mcpEnabled ? TOOLS.filter((t) => p.mcpTools.includes(t.name) && (!t.write || (p.mcpWrite && scopes.includes('write')))) : [];
+  p.mcpEnabled
+    ? TOOLS.filter((t) => p.mcpTools.includes(t.name) && (t.write ? p.mcpWrite && hasScope(scopes, 'write', t.resource) : hasScope(scopes, 'read', t.resource)))
+    : [];

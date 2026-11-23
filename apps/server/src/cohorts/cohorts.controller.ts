@@ -1,11 +1,12 @@
 import { Body, Controller, Delete, Get, HttpCode, Header, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { Tenant } from '../auth/decorators.js';
+import { Resource, Tenant } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { CohortsService } from './cohorts.service.js';
 import { CreateCohortDto, MembersQueryDto, SetMembersDto, UpdateCohortDto } from './dto.js';
 
 @ApiTags('cohorts')
+@Resource('cohorts')
 @Controller('api/v1/projects/:projectId/cohorts')
 export class CohortsController {
   constructor(private readonly svc: CohortsService) {}

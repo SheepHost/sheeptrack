@@ -1,7 +1,7 @@
 import { BadRequestException, Controller, Delete, Get, HttpCode, Param, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { MinRole, Tenant } from '../auth/decorators.js';
+import { MinRole, Resource, Tenant } from '../auth/decorators.js';
 import { AuditService } from '../core/audit.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { SessionsQuery } from './dto.js';
@@ -20,6 +20,7 @@ export async function sendChunk(replay: ReplayService, res: Response, orgId: str
 
 /** Session list, detail and replay chunks (FR-RPW-07/08/16). */
 @ApiTags('replay')
+@Resource('sessions')
 @Controller('api/v1/projects/:projectId/sessions')
 export class ReplayController {
   constructor(private readonly replay: ReplayService, private readonly audit: AuditService) {}

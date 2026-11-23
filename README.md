@@ -40,7 +40,8 @@ Données de démo (facultatif) : ajoutez `http://localhost:3000` aux origines au
 3. **Explorer** : les suggestions « Et maintenant ? » mènent à l'aperçu, aux événements métier, aux entonnoirs, à l'équipe et au consentement. Chaque vue a son lien « ? » et ses états vides renvoient au guide correspondant (`/help`, 27 guides fr/en).
 
 Pour un agent de code : `GET /llms.txt` (guide d'intégration) et `GET /i/v1/doctor?key=pk_…&origin=…` (diagnostic avec la correction de chaque problème).
-Pour un assistant IA (Claude, Cursor…) : serveur MCP `POST /mcp` avec une clé privée, à activer dans Paramètres > Agents IA (MCP).
+Pour un script ou un serveur : API REST `/api/v1` avec une clé privée `sk_…` (portées par domaine, limite de débit par clé), spécification OpenAPI sur `/api/v1/openapi.json`, interface sur `/api/docs`.
+Pour un assistant IA (Claude, Cursor…) : serveur MCP `POST /mcp` avec la même clé, à activer dans Paramètres > Agents IA (MCP).
 
 ## Tests
 
@@ -52,6 +53,7 @@ Pour un assistant IA (Claude, Cursor…) : serveur MCP `POST /mcp` avec une clé
 ## Documentation
 
 - [Installation sur Dokploy](docs/install.md) : mise en production en moins de 15 minutes.
+- [API et MCP](docs/api.md) : authentification, portées, débit, pagination, OpenAPI, politique de compatibilité, outils MCP.
 - [Exploitation](docs/ops.md) : tâches planifiées, sauvegardes, métriques, facturation Stripe (mode SaaS).
 - Guides utilisateur : dans l'application, `/help` (sources dans `apps/dashboard/src/app/features/help/content/`).
 - [Cahier des charges](docs/cdc.txt) et [architecture](docs/ARCHITECTURE.md).

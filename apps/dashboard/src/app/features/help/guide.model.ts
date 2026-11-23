@@ -25,7 +25,7 @@ export const GUIDE_SLUGS = [
   // start
   'prise-en-main', 'concepts',
   // install
-  'installer-sdk-web', 'installer-avec-un-agent', 'connecter-un-assistant-ia', 'installer-android', 'identifier-utilisateurs', 'evenements-personnalises',
+  'installer-sdk-web', 'installer-avec-un-agent', 'connecter-un-assistant-ia', 'utiliser-l-api', 'installer-android', 'identifier-utilisateurs', 'evenements-personnalises',
   // analytics
   'tendances-et-evenements', 'entonnoirs', 'retention', 'parcours', 'cohortes', 'tableaux-de-bord', 'heatmaps',
   // replay

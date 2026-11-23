@@ -51,6 +51,18 @@ export const config = {
   backupRetentionDays: 14,
   /** Open sign-ups per hour and per IP (FR-ORG-11). */
   signupRatePerHour: Number(e.SIGNUP_RATE_PER_HOUR ?? 5),
+  /** REST API keys (sk_…): requests per second and burst, per key. The MCP endpoint has its own limit. */
+  apiRate: { perSecond: positiveInt('API_RATE_PER_SECOND', e.API_RATE_PER_SECOND, 10), burst: positiveInt('API_RATE_BURST', e.API_RATE_BURST, 50),
+    /** Source map uploads (CI bursts of hundreds of files, not retried on 429 by the CLI): a bucket of their own, per key. */
+    uploads: { perSecond: positiveInt('API_UPLOAD_RATE_PER_SECOND', e.API_UPLOAD_RATE_PER_SECOND, 50), burst: positiveInt('API_UPLOAD_RATE_BURST', e.API_UPLOAD_RATE_BURST, 500) } },
+  /** Source map uploads handled at once on the instance (each is buffered in memory, up to 50 MB). */
+  sourcemapUpload: {
+    concurrency: positiveInt('SOURCEMAP_UPLOAD_CONCURRENCY', e.SOURCEMAP_UPLOAD_CONCURRENCY, 8),
+    /** Per API key, so one tenant cannot hold the whole pool (the CLI sends 4 files at a time). */
+    perKey: positiveInt('SOURCEMAP_UPLOAD_PER_KEY', e.SOURCEMAP_UPLOAD_PER_KEY, 4),
+    /** Milliseconds a slot can be held; the request is cut after that. */
+    timeoutMs: positiveInt('SOURCEMAP_UPLOAD_TIMEOUT_MS', e.SOURCEMAP_UPLOAD_TIMEOUT_MS, 120_000, 1000),
+  },
   consentLogRetentionDays: Number(e.CONSENT_LOG_RETENTION_DAYS ?? 395),
   s3: {
     endpoint: e.S3_ENDPOINT || undefined,

@@ -12,6 +12,7 @@ import { LIMITS } from '@sheeptrack/protocol';
 import { AppModule } from './app.module.js';
 import { config } from './config.js';
 import { TenantContext } from './core/tenant-context.js';
+import { buildPublicSpec, operationId } from './openapi/public-spec.js';
 
 // BigInt columns (bytes, counts) serialize as numbers in JSON responses.
 (BigInt.prototype as unknown as { toJSON(): number }).toJSON = function (this: bigint) { return Number(this); };
@@ -79,10 +80,10 @@ export async function createApp(): Promise<NestExpressApplication> {
     });
   }
 
-  const doc = SwaggerModule.createDocument(app, new DocumentBuilder()
-    .setTitle('SheepTrack API').setVersion('1')
-    .addCookieAuth('st_session').addBearerAuth({ type: 'http', description: 'Private API key sk_…' })
-    .build());
+  const full = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('SheepTrack API').setVersion('1').build(), { operationIdFactory: operationId });
+  // Only what a private key can reach is published (docs/api.md): the rest of /api/v1 serves the dashboard and may change.
+  const doc = buildPublicSpec(app, full);
+  app.use('/api/v1/openapi.json', (req: Request, res: Response, next: NextFunction) => (req.method === 'GET' ? res.json(doc) : next()));
   SwaggerModule.setup('api/docs', app, doc, { jsonDocumentUrl: 'api/docs-json' });
 
   app.enableShutdownHooks();

@@ -6,7 +6,7 @@ import { AnalyticsService } from '../analytics/analytics.service.js';
 import { LiveQueryDto } from '../analytics/dto.js';
 import type { LiveCursor } from '../analytics/sql/events.js';
 import { AuthService } from '../auth/auth.service.js';
-import { Tenant } from '../auth/decorators.js';
+import { Resource, Tenant } from '../auth/decorators.js';
 import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { credentialsExpiry } from './live.lib.js';
@@ -16,6 +16,7 @@ const RECHECK_MS = 60_000;
 
 /** Live feed (FR-ANA-02): Server-Sent Events, one "event" message per new event, in arrival order. */
 @ApiTags('live')
+@Resource('analytics')
 @Controller('api/v1/projects/:projectId/live')
 export class LiveController {
   constructor(private readonly analytics: AnalyticsService, private readonly auth: AuthService, private readonly prisma: PrismaService) {}

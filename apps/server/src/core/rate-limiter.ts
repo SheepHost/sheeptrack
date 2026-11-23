@@ -8,6 +8,11 @@ export class RateLimiter {
    * Returns 0 when allowed, otherwise the seconds to wait (for Retry-After).
    */
   take(key: string, rate: number, burst = rate * 2, now = Date.now()): number {
+    return this.check(key, rate, burst, now).wait;
+  }
+
+  /** Same as take(), plus what a client needs to pace itself: tokens left and seconds until the bucket is full again. */
+  check(key: string, rate: number, burst = rate * 2, now = Date.now()): { wait: number; remaining: number; resetSeconds: number } {
     // Self-cleaning: keys per e-mail/IP would otherwise grow forever.
     if (++this.takes % 1000 === 0) for (const [k, x] of this.buckets) if (x.fullAt <= now) this.buckets.delete(k);
     const b = this.buckets.get(key) ?? { tokens: burst, ts: now, fullAt: now };
@@ -17,7 +22,11 @@ export class RateLimiter {
     const allowed = b.tokens >= 1;
     if (allowed) b.tokens -= 1;
     b.fullAt = now + ((burst - b.tokens) / rate) * 1000; // a full bucket is the same as no bucket
-    return allowed ? 0 : Math.max(1, Math.ceil((1 - b.tokens) / rate));
+    return {
+      wait: allowed ? 0 : Math.max(1, Math.ceil((1 - b.tokens) / rate)),
+      remaining: Math.floor(b.tokens),
+      resetSeconds: Math.ceil((burst - b.tokens) / rate),
+    };
   }
 
   /** Drops buckets idle for `idleMs` (they would be full again anyway). */

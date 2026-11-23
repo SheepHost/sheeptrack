@@ -6,6 +6,9 @@ export const IS_PUBLIC = 'st:public';
 export const NO_TENANT = 'st:no-tenant';
 export const MIN_ROLE = 'st:min-role';
 export const SCOPE = 'st:scope';
+export const RESOURCE = 'st:resource';
+export const SKIP_RATE_LIMIT = 'st:skip-rate-limit';
+export const RATE_TIER = 'st:rate-tier';
 
 /** No authentication at all (ingestion, health, login). */
 export const Public = () => SetMetadata(IS_PUBLIC, true);
@@ -15,6 +18,13 @@ export const NoTenant = () => SetMetadata(NO_TENANT, true);
 export const MinRole = (role: Role) => SetMetadata(MIN_ROLE, role);
 /** API key scope required. Default: read for GET/HEAD, write otherwise. */
 export const Scope = (scope: string) => SetMetadata(SCOPE, scope);
+/** Area of the API the route belongs to: a key holding `<resource>:read|write` (not only the `read`/`write` wildcards) may use it. */
+export const Resource = (resource: string) => SetMetadata(RESOURCE, resource);
+/** Outside the REST per-key bucket because the route enforces its own limit (MCP): no double throttling. */
+export const SkipRateLimit = () => SetMetadata(SKIP_RATE_LIMIT, true);
+
+/** Own, larger bucket instead of the default one: uploads arrive in CI bursts of hundreds of files. */
+export const RateTier = (tier: 'uploads') => SetMetadata(RATE_TIER, tier);
 
 export const ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
 
