@@ -20,6 +20,22 @@ ne pas passer à `false` en production multi), `SIGNUP_RATE_PER_HOUR` (défaut 5
 `REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR`, `REPLAY_AI_TIMEOUT_MS` (voir Résumés IA des sessions).
 L'image doit contenir le client `pg_dump` (même version majeure que PostgreSQL).
 
+## Heatmaps par appareil (migration `heatmap_device`)
+
+Les agrégats de heatmap (`heatmap_aggregates`) ont une colonne `device` (`desktop` ou `mobile`) : un téléphone et un ordinateur n'affichent pas
+une URL de la même façon, leurs clics ne partagent pas la même grille. Est `mobile` tout événement d'une application native
+(`platform` = `android` ou `ios`) ou dont la largeur de fenêtre (`viewport_w`, à défaut `doc_w` pour un ancien SDK) est inférieure à 768 px.
+
+- La migration ajoute la colonne (valeur par défaut constante, sans réécriture) puis reconstruit la clé primaire : verrou exclusif sur
+  `heatmap_aggregates` seule, le temps de la reconstruction (table d'agrégats, au plus 5 000 cases par page et par jour). `events`, `sessions` et
+  l'ingestion ne sont pas touchés.
+- Les lignes existantes, qui mélangent les deux types d'appareil, sont rangées sous `desktop`. La tâche de 02:30 recalcule la veille et l'avant-veille
+  avec la séparation ; pour les jours plus anciens (dans la limite de la rétention des événements du projet), recalculer jour par jour :
+  `POST /api/v1/projects/:id/heatmaps/aggregate` avec `{"day": "YYYY-MM-DD"}` (rôle admin ; idempotent : le jour est supprimé puis reconstruit
+  dans une seule transaction). Les jours dont les événements ont été purgés gardent leurs anciennes lignes `desktop` mélangées.
+- `GET .../heatmaps/clicks|scroll|snapshot` acceptent `device=desktop|mobile`. Sans ce paramètre, les appareils sont additionnés (comportement
+  d'avant) ; la réponse de `clicks` donne aussi `devices` (clics par appareil).
+
 ## Résumés IA des sessions (Claude Agent SDK)
 
 Une organisation peut enregistrer sa propre clé API Anthropic dans *Organisation > IA* (admins ; vérifiée auprès d'Anthropic avant l'enregistrement, chiffrée avec `ENCRYPTION_KEY`, jamais renvoyée par l'API, actions `organization.ai_key.set`/`remove` dans l'audit) : elle passe avant la clé de l'instance. Sans clé d'organisation, désactivés tant que ni `ANTHROPIC_API_KEY` ni `CLAUDE_CODE_OAUTH_TOKEN` n'est défini : `GET`/`POST /api/v1/projects/:id/sessions/:sid/ai-summary`

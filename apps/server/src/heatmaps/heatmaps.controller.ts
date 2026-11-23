@@ -1,18 +1,22 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import { MinRole, Tenant } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { DateRangeQueryDto } from '../analytics/dto.js';
+import { HEATMAP_DEVICES, type HeatmapDevice } from '../analytics/sql/events.js';
 import { HeatmapsService } from './heatmaps.service.js';
 
 // Heatmap periods default to the last 30 days (heatmaps.service).
+const DEVICE = { enum: HEATMAP_DEVICES, description: 'Keep one layout: mobile = viewport under 768 px or a native app. Omitted: every device summed.' };
 class PatternDto extends DateRangeQueryDto {
   @ApiProperty({ description: 'Path or screen glob: /pricing, /products/*' }) @IsString() @MaxLength(300) urlPattern: string;
+  @ApiPropertyOptional(DEVICE) @IsOptional() @IsIn(HEATMAP_DEVICES) device?: HeatmapDevice;
 }
 class SnapshotDto {
   @ApiProperty({ description: 'Path or screen glob' }) @IsString() @MaxLength(300) urlPattern: string;
+  @ApiPropertyOptional(DEVICE) @IsOptional() @IsIn(HEATMAP_DEVICES) device?: HeatmapDevice;
 }
 class FrustrationDto extends DateRangeQueryDto {
   @ApiPropertyOptional({ default: 50 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
@@ -29,7 +33,7 @@ export class HeatmapsController {
   /** Pages with aggregated data. */
   @Get('pages') pages(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: DateRangeQueryDto) { return this.svc.pages(t.orgId!, pid, q); }
 
-  /** Click bins on a 500 x 500 grid normalized to the document size: { grid, total, points: [{x, y, count}] }. */
+  /** Click bins on a 500 x 500 grid normalized to the document size: { grid, total, devices: {desktop, mobile}, points: [{x, y, count}] }. */
   @Get('clicks') clicks(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: PatternDto) { return this.svc.clicks(t.orgId!, pid, q.urlPattern, q); }
 
   /** Scroll depth: { total, depth: [{pct, reached, share}] }. */
@@ -39,7 +43,7 @@ export class HeatmapsController {
   @Get('frustration') frustration(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: FrustrationDto) { return this.svc.frustration(t.orgId!, pid, q, q.limit ?? 50); }
 
   /** Latest replay snapshot of a page: { sessionId, seq, showSeq, showAt, url, href, pageViewAt } (chunks 0..showSeq, paused at showAt). */
-  @Get('snapshot') snapshot(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: SnapshotDto) { return this.svc.snapshot(t.orgId!, pid, q.urlPattern); }
+  @Get('snapshot') snapshot(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: SnapshotDto) { return this.svc.snapshot(t.orgId!, pid, q.urlPattern, q.device); }
 
   /** Rebuilds one day now (the daily job does it every night). */
   @MinRole('admin') @Post('aggregate') @HttpCode(200)

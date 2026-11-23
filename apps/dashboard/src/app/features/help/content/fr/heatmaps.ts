@@ -23,8 +23,9 @@ L'écran est [Heatmaps](/heatmaps). Il a trois vues : **Clics**, **Profondeur de
       body: `1. Réglez la période en haut de page. Les heatmaps ne tiennent compte que de la période, pas de l'environnement ni de la version.
 2. Saisissez une **page ou un écran** dans le champ « Page ou écran (motif d'URL) », ou cliquez sur une ligne du tableau « Pages » en bas de l'écran. Exemples : \`/pricing\`, \`/produits/*\`. Le motif porte sur le chemin, sans domaine ni paramètres. \`*\` remplace un segment, \`**\` n'importe quoi.
 3. Choisissez la vue.
+4. Pour les clics et le scroll, choisissez l'**appareil** : Ordinateur ou Mobile. Un téléphone et un ordinateur n'affichent pas la même page de la même façon : leurs clics ne sont jamais mélangés sur une carte. Les libellés indiquent le nombre de clics par appareil sur la période.
 
-**Clics** : une carte de densité des clics. Si un replay de cette page existe, elle est dessinée sur l'instantané de la page (case « Afficher l'instantané de la page »). Sinon, vous voyez une grille de densité sur une page vide.
+**Clics** : une carte de densité des clics. Si un replay de cette page existe, elle est dessinée sur l'instantané de la page (case « Afficher l'instantané de la page »). L'instantané vient d'un replay fait sur le même type d'appareil et garde la largeur à laquelle il a été enregistré (une page de téléphone reste à la taille d'un téléphone). Sinon, vous voyez une grille de densité sur une page vide.
 
 **Profondeur de scroll** : le nombre de pages vues mesurées, la part des vues qui ont atteint 25, 50, 75 et 100 % de la page, et une courbe par tranches de 5 %.
 
@@ -46,6 +47,7 @@ Un élément portant \`data-pt-block\` (ou un parent) n'est pas capturé. Désac
       title: 'Pièges et limites',
       body: `- **Délai d'un jour** : les cartes de clics et de scroll sont calculées chaque nuit (vers 2 h 30, heure du serveur) pour la veille et l'avant-veille, selon le fuseau horaire du projet. Les clics d'aujourd'hui n'apparaissent pas avant demain. Le tableau « Pages » reste vide tant qu'aucun calcul n'a eu lieu. La vue frustration, elle, est calculée à la demande.
 - Les clics sont rangés sur une grille de 500 × 500 cases proportionnelle à la taille du document. Pour une page dont la hauteur varie beaucoup (contenu dynamique, mise en page adaptative), la carte est approximative.
+- **Mobile** désigne une fenêtre de moins de 768 px de large (ou une application native) ; au-delà, c'est Ordinateur, tablettes comprises. Les données calculées avant la séparation par appareil sont toutes rangées sous Ordinateur tant que les jours ne sont pas recalculés.
 - Les heatmaps de clics viennent du SDK web (position et taille du document). Une application mobile n'en produit pas.
 - La carte de scroll ne compte que les vues où une profondeur a été reçue. Un visiteur qui ferme l'onglet brutalement peut ne pas être mesuré.
 - Le tableau « Pages » liste au plus 200 pages ; la vue frustration au plus 50.

@@ -52,8 +52,10 @@ export interface Dashboard { id: string; name: string; widgets: Widget[]; update
 export interface WidgetResult { id: string; type: WidgetType; result?: unknown; error?: string }
 export interface Annotation { id: string; ts: string; text: string }
 export interface HeatmapPage { urlPattern: string; clicks: number; pageViewsWithScroll: number }
-export interface HeatmapClicks { urlPattern: string; grid: number; total: number; points: { x: number; y: number; count: number }[] }
-export interface HeatmapScroll { urlPattern: string; total: number; depth: { pct: number; reached: number; share: number }[] }
+/** Layout a heatmap is drawn for: mobile = viewport under 768 px or a native app. */
+export type HeatmapDevice = 'desktop' | 'mobile';
+export interface HeatmapClicks { urlPattern: string; device: HeatmapDevice | null; grid: number; total: number; /** clicks per device in the period, whichever one is asked */ devices: Record<HeatmapDevice, number>; points: { x: number; y: number; count: number }[] }
+export interface HeatmapScroll { urlPattern: string; device: HeatmapDevice | null; total: number; depth: { pct: number; reached: number; share: number }[] }
 export interface Frustration { path: string; rageClicks: number; deadClicks: number; errorClicks: number; sessions: number; selectors: { selector: string; rageClicks: number; deadClicks: number; errorClicks: number }[] }
 /** Replay background of a heatmap: chunks 0..showSeq to load, paused at showAt; seq = chunk holding the FullSnapshot; href = recorded URL. */
 export interface HeatmapSnapshot { sessionId: string; seq: number; showSeq: number; showAt: string; url: string; href: string; pageViewAt: string }
@@ -110,10 +112,10 @@ export class AnalyticsApi {
   deleteAnnotation(p: string, id: string) { return this.http.delete<void>(this.p(p, `/annotations/${id}`)); }
 
   heatPages(p: string, r: { dateFrom?: string; dateTo?: string }) { return this.http.get<HeatmapPage[]>(this.p(p, '/heatmaps/pages'), { params: { ...r } }); }
-  heatClicks(p: string, urlPattern: string, r: { dateFrom?: string; dateTo?: string }) { return this.http.get<HeatmapClicks>(this.p(p, '/heatmaps/clicks'), { params: { urlPattern, ...r } }); }
-  heatScroll(p: string, urlPattern: string, r: { dateFrom?: string; dateTo?: string }) { return this.http.get<HeatmapScroll>(this.p(p, '/heatmaps/scroll'), { params: { urlPattern, ...r } }); }
+  heatClicks(p: string, urlPattern: string, device: HeatmapDevice, r: { dateFrom?: string; dateTo?: string }) { return this.http.get<HeatmapClicks>(this.p(p, '/heatmaps/clicks'), { params: { urlPattern, device, ...r } }); }
+  heatScroll(p: string, urlPattern: string, device: HeatmapDevice, r: { dateFrom?: string; dateTo?: string }) { return this.http.get<HeatmapScroll>(this.p(p, '/heatmaps/scroll'), { params: { urlPattern, device, ...r } }); }
   heatFrustration(p: string, r: { dateFrom?: string; dateTo?: string }) { return this.http.get<Frustration[]>(this.p(p, '/heatmaps/frustration'), { params: { ...r } }); }
-  heatSnapshot(p: string, urlPattern: string) { return this.http.get<HeatmapSnapshot>(this.p(p, '/heatmaps/snapshot'), { params: { urlPattern } }); }
+  heatSnapshot(p: string, urlPattern: string, device: HeatmapDevice) { return this.http.get<HeatmapSnapshot>(this.p(p, '/heatmaps/snapshot'), { params: { urlPattern, device } }); }
   replayChunks(p: string, sessionId: string) { return this.http.get<{ seq: number; kind: string; firstTs: string; lastTs: string }[]>(this.p(p, `/sessions/${sessionId}/replay`)); }
   replayChunk(p: string, sessionId: string, seq: number) { return this.http.get<unknown>(this.p(p, `/sessions/${sessionId}/replay/${seq}`)); }
 }
