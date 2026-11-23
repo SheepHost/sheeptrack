@@ -34,7 +34,7 @@ const NEW = '__new', MANAGE = '__manage';
     <st-support-banner />
     <a class="skip" href="#main">{{ t('shell.skip') }}</a>
     <header class="appbar">
-      <a class="brand" routerLink="/overview" [queryParams]="filters.params()"><st-logo [size]="28" /> <strong>SheepTrack</strong></a>
+      <a class="brand" routerLink="/overview" [queryParams]="filters.params()" aria-label="SheepTrack"><st-logo [size]="28" /> <strong>SheepTrack</strong></a>
       <button class="search" type="button" (click)="cmds.open.set(true)" [attr.aria-label]="t('palette.open')">
         <st-icon [icon]="icons.search" [size]="18" /> <span class="ph">{{ t('palette.placeholder') }}</span> <kbd>Ctrl K</kbd>
       </button>
@@ -106,7 +106,8 @@ const NEW = '__new', MANAGE = '__manage';
     .brand strong { font-weight: 600; letter-spacing: -0.01em; } /* wordmark: Inter 600, docs/brand/BRAND.md */
     .search { flex: 1 1 auto; max-width: 600px; display: flex; align-items: center; gap: var(--sp-3); height: 44px; padding: 0 var(--sp-4) 0 var(--sp-4); margin-right: auto;
       background: var(--surface-2); border: 0; border-radius: var(--r-pill); color: var(--text-2); cursor: pointer; text-align: start; transition: background-color var(--dur-instant) var(--ease); }
-    .search:hover { background: color-mix(in srgb, var(--surface-2) 85%, var(--text)); }
+    .search:hover { background: color-mix(in srgb, var(--surface-2) 85%, var(--text)); color: var(--text); } /* the label darkens with the fill: text-2 on the mixed fill would fall under 4.5:1 */
+    .search:hover kbd { color: var(--text); }
     .search .ph { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     kbd { font-size: var(--fs-12); color: var(--text-2); border: 1px solid var(--border-strong); border-radius: 6px; padding: 0 6px; }
     .help { border-radius: var(--r-pill); color: var(--text-2); }

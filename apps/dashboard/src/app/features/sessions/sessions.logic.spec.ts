@@ -110,9 +110,9 @@ describe('filter panel helpers', () => {
     expect(countryOptions('not-a-lang-$$')).toEqual([]);
   });
 
-  it('builds flag choices: on/off for a boolean flag, one per variant otherwise, sorted by key', () => {
+  it('builds flag choices: on/off for a boolean flag, one per variant plus off otherwise, sorted by key', () => {
     const o = flagFilterOptions([{ key: 'b', variants: [{ key: 'x' }, { key: 'y' }] }, { key: 'a', variants: null }, { key: 'c', variants: [] }], 'on', 'off');
-    expect(o.map((x) => x.value)).toEqual(['a=true', 'a=false', 'b=x', 'b=y', 'c=true', 'c=false']);
+    expect(o.map((x) => x.value)).toEqual(['a=true', 'a=false', 'b=x', 'b=y', 'b=false', 'c=true', 'c=false']);
     expect(flagFilterOptions([], 'on', 'off')).toEqual([]);
   });
 });

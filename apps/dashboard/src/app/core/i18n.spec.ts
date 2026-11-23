@@ -1,3 +1,4 @@
+import { computed } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
 import { I18n } from './i18n';
@@ -53,6 +54,23 @@ describe('I18n', () => {
       expect(i18n.recent(at(2026, 11, 21, 10, 9), now)).toBe(i18n.date(at(2026, 11, 21, 10, 9)));
       expect(i18n.recent(at(2026, 11, 24, 10, 9), now)).toBe(i18n.date(at(2026, 11, 24, 10, 9)));
       expect(i18n.recent('not a date', now)).toBe('-');
+    });
+
+    it('refreshes a cached label when the calendar day changes (midnight, and the tab waking up)', async () => {
+      const i18n = fmt(); await i18n.ready;
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 10, 23, 23, 59, 30));
+        const event = new Date(2026, 10, 23, 10, 0);
+        const label = computed(() => i18n.recent(event)); // cached, like a table's rows
+        expect(label()).toMatch(/^(Aujourd|Today)/);
+        vi.advanceTimersByTime(60_000); // past midnight
+        expect(label()).toMatch(/^(Hier|Yesterday)/);
+        // Timers freeze with a hidden tab: coming back bumps the clock without waiting for one.
+        vi.setSystemTime(new Date(2026, 10, 25, 9, 0));
+        document.dispatchEvent(new Event('visibilitychange'));
+        expect(label()).toBe(i18n.date(event));
+      } finally { vi.useRealTimers(); }
     });
 
     it('survives the daylight-saving changes (23 h and 25 h calendar days) in every time zone', async () => {

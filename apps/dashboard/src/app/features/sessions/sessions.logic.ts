@@ -92,7 +92,7 @@ export function withCurrent(options: Opt[], current: string | null, label = curr
   return current && !options.some((o) => o.value === current) ? [...options, { value: current, label }] : options;
 }
 
-/** Duration presets, in seconds: `min` inclusive, `max` exclusive on the user's reading ("under 30 s"), both inclusive for the API. */
+/** Duration presets, in seconds. The API compares inclusively on both ends, so the labels say "or less" / "or more" and a session of exactly 30 s is in both neighbouring presets. */
 export const DURATIONS = [
   { key: 'lt30', min: null, max: 30 }, { key: '30to300', min: 30, max: 300 }, { key: 'gt300', min: 300, max: null }, { key: 'gt900', min: 900, max: null },
 ] as const;
@@ -133,11 +133,14 @@ export function countryOptions(lang: string): Opt[] {
   return out.sort((x, y) => x.label.localeCompare(y.label, lang));
 }
 
-/** "key=value" choices of the flag filter, from the project's flags: on / off, plus one per variant of a multivariate flag. */
+/** "key=value" choices of the flag filter, from the project's flags: on / off, or one per variant plus off for a multivariate flag. */
 export function flagFilterOptions(flags: { key: string; variants: { key: string }[] | null }[], on: string, off: string): Opt[] {
   const out: Opt[] = [];
   for (const fl of [...flags].sort((a, b) => a.key.localeCompare(b.key))) {
-    if (fl.variants?.length) for (const v of fl.variants) out.push({ value: `${fl.key}=${v.key}`, label: `${fl.key} · ${v.key}` });
+    if (fl.variants?.length) {
+      for (const v of fl.variants) out.push({ value: `${fl.key}=${v.key}`, label: `${fl.key} · ${v.key}` });
+      out.push({ value: `${fl.key}=false`, label: `${fl.key} · ${off}` }); // disabled: the SDK reports enabled=false and no variant
+    }
     else { out.push({ value: `${fl.key}=true`, label: `${fl.key} · ${on}` }, { value: `${fl.key}=false`, label: `${fl.key} · ${off}` }); }
   }
   return out;
