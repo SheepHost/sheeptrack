@@ -64,7 +64,7 @@ import { removeAt } from '../../core/list';
         @if (!hasFilters() && received() === false) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="global.params()">{{ t('overview.install') }}</a> }
         <ng-template #stCell let-row let-col="col">
           @switch (col.key) {
-            @case ('time') { <span class="nw">{{ row.time }}</span> }
+            @case ('time') { <span class="nw" [title]="row.timeExact">{{ row.time }}</span> }
             @case ('name') { <st-badge [tone]="row.raw.name === '$error' ? 'danger' : row.raw.name.startsWith('$') ? 'neutral' : 'primary'">{{ row.name }}</st-badge> }
             @case ('user') { <code class="cut" [title]="row.user">{{ row.user }}</code> }
             @case ('props') {
@@ -167,7 +167,7 @@ export class EventsPage {
   protected readonly columns = computed<Column[]>(() => [
     { key: 'time', label: this.t('events.col.time') }, { key: 'name', label: this.t('events.col.name') }, { key: 'user', label: this.t('sessions.col.user') }, { key: 'props', label: this.t('events.col.props') },
   ]);
-  protected readonly rows = computed(() => this.rowsData().map((e) => ({ raw: e, time: this.i18n.date(e.ts), name: e.name, user: e.distinctId, props: propEntries(e.props, 2) })));
+  protected readonly rows = computed(() => this.rowsData().map((e) => ({ raw: e, time: this.i18n.recent(e.ts), timeExact: this.i18n.date(e.ts), name: e.name, user: e.distinctId, props: propEntries(e.props, 2) })));
 
   protected addProp(): void {
     const key = this.propKey().trim(); if (!key) return;

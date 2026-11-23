@@ -20,6 +20,11 @@ export class I18n {
   readonly lang = this.active.asReadonly();
   private readonly nf = computed(() => new Intl.NumberFormat(this.lang()));
   private readonly df = computed(() => new Intl.DateTimeFormat(this.lang(), { dateStyle: 'medium', timeStyle: 'short' }));
+  /** Bumped when the calendar day changes (midnight, or the tab waking up), so `recent()` labels computed earlier refresh. */
+  private readonly day = signal(0);
+  private clock = false;
+  private readonly rtf = computed(() => new Intl.RelativeTimeFormat(this.lang(), { numeric: 'auto' }));
+  private readonly tf = computed(() => new Intl.DateTimeFormat(this.lang(), { timeStyle: 'short' }));
   /** Resolves once the current language is usable. */
   readonly ready: Promise<void>;
 
@@ -35,6 +40,31 @@ export class I18n {
   readonly number = (n: number, digits?: number): string =>
     digits === undefined ? this.nf().format(n) : n.toLocaleString(this.lang(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
   readonly date = (d: Date | string | number): string => this.df().format(new Date(d));
+  /**
+   * Lists read faster with "Today, 10:09" / "Yesterday, 10:09" (calendar days of the viewer); anything older, or in the
+   * future, keeps the full date. Invalid input gives "-". Put the exact `date()` in a tooltip next to it.
+   */
+  readonly recent = (d: Date | string | number, now?: Date): string => {
+    if (!now) { this.startClock(); this.day(); now = new Date(); } // reading `day` is what refreshes a stale "Today"
+    const at = new Date(d);
+    if (Number.isNaN(at.getTime())) return '-';
+    const day = (x: Date) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+    const back = Math.round((day(now) - day(at)) / 86_400_000);
+    if (at.getTime() > now.getTime() || (back !== 0 && back !== 1)) return this.date(at); // later today is still the future
+    const word = this.rtf().format(-back, 'day');
+    return `${word.charAt(0).toLocaleUpperCase(this.lang())}${word.slice(1)}, ${this.tf().format(at)}`;
+  };
+  private startClock(): void {
+    if (this.clock || typeof document === 'undefined') return;
+    this.clock = true;
+    const bump = () => this.day.update((n) => n + 1);
+    const arm = () => {
+      const t = new Date(); const next = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1, 0, 0, 1);
+      setTimeout(() => { bump(); arm(); }, Math.max(1000, next.getTime() - t.getTime()));
+    };
+    arm();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) bump(); }); // timers sleep with the tab
+  }
   /** 0.123 -> "12.3%"; null -> "-". */
   readonly pct = (v: number | null | undefined, digits = 1): string => (v == null ? '-' : `${this.number(v * 100, digits)}%`);
   /** Seconds: 90 -> "1.5 min", 7200 -> "2 h", 400000 -> "4.6 d"; null -> "-". */

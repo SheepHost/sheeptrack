@@ -20,3 +20,4 @@ export * from './toast';
 export * from './toggle';
 export * from './toolbar';
 export * from './logo';
+export * from './view-tabs';

@@ -1,14 +1,14 @@
 ---
 name: SheepTrack Dashboard
-description: Neo-Basque Tech — sober, dense, and privacy-respecting product analytics
+description: Neo-Basque Tech, tonal Google/Apple-style surfaces — sober, dense, and privacy-respecting product analytics
 colors:
   primary: "#004d40"
   primary-dark: "hsl(162 65% 42%)"
   primary-tint: "hsl(162 40% 92%)"
-  neutral-bg: "hsl(210 20% 98%)"
-  neutral-bg-dark: "hsl(200 18% 16%)"
-  neutral-surface: "#ffffff"
-  neutral-surface-dark: "hsl(200 18% 20%)"
+  neutral-bg: "hsl(165 20% 95.5%)"
+  neutral-bg-dark: "hsl(170 12% 10.5%)"
+  neutral-surface: "hsl(165 25% 99.5%)"
+  neutral-surface-dark: "hsl(170 10% 15%)"
   neutral-text: "hsl(200 18% 20%)"
   neutral-text-muted: "hsl(200 12% 38%)"
   accent-danger: "#fc4f47"
@@ -45,8 +45,9 @@ typography:
     letterSpacing: "0.005em"
 rounded:
   control: "8px"
-  card: "12px"
-  sheet: "20px"
+  card: "16px"
+  sheet: "28px"
+  pill: "999px"
 spacing:
   xs: "0.25rem"
   sm: "0.5rem"
@@ -57,12 +58,12 @@ components:
   button-primary:
     backgroundColor: "{colors.primary}"
     textColor: "#ffffff"
-    rounded: "{rounded.control}"
+    rounded: "{rounded.pill}"
     padding: "0 1rem"
   button-secondary:
     backgroundColor: "{colors.neutral-surface}"
     textColor: "{colors.neutral-text}"
-    rounded: "{rounded.control}"
+    rounded: "{rounded.pill}"
     padding: "0 1rem"
 ---
 
@@ -99,10 +100,11 @@ The palette is engineered around strict mathematical sRGB contrast ratios (WCAG 
 - **Info** (`--info: light-dark(hsl(212 75% 38%), hsl(212 90% 72%))`): Non-critical notices and informational tooltips.
 
 ### Surfaces & Neutrals
-- **Canvas** (`--bg: light-dark(hsl(210 20% 98%), hsl(200 18% 16%))`): Brume d'Iraty (clean cool white-gray) in light mode; Ardoise Roche in dark mode.
-- **Surface** (`--surface: light-dark(hsl(0 0% 100%), hsl(200 18% 20%))`): Raised white cards and modals.
-- **Surface Hover** (`--surface-2: light-dark(hsl(210 20% 95%), hsl(200 18% 24%))`): Interactive hover states and table row highlights.
-- **Border** (`--border: light-dark(hsl(200 15% 90%), hsl(200 14% 28%))`): Subtle hairlines for card divisions and table rows.
+- **Canvas** (`--bg: light-dark(hsl(165 20% 95.5%), hsl(170 12% 10.5%))`): Brume d'Iraty tinted toward the brand green; a near-black green in dark mode. The page, the sidebar and the app bar all sit directly on it.
+- **Surface** (`--surface: light-dark(hsl(165 25% 99.5%), hsl(170 10% 15%))`): Raised cards, KPI tiles, popovers and modals.
+- **Surface 2** (`--surface-2: light-dark(hsl(165 16% 91%), hsl(170 9% 20%))`): Tonal fill of chips, the search field and segmented controls; hover states.
+- **Border** (`--border: light-dark(hsl(165 12% 86%), hsl(170 8% 27%))`): Subtle hairlines for card divisions and table rows.
+- **Success / Danger tint** (`--success-tint`, `--danger-tint`): backgrounds of the delta pills (text contrast 6.6:1 light, 5.4:1 dark).
 - **Border Strong** (`--border-strong: hsl(200 10% 52%)`): 3:1+ high-contrast control boundaries.
 
 **The Contrast Floor Rule.** Small text and essential UI controls must never fall below WCAG 2.1 AA contrast requirements. Chart series on cards maintain >= 4.0:1 contrast against surface backgrounds.
@@ -128,12 +130,13 @@ Typographic scale is set in **Inter Variable** for user interfaces and **JetBrai
 ## Layout
 
 - **Base Rhythm**: 4px grid base with 8px increments (`--sp-1` to `--sp-8`).
-- **Shell Structure**: Fixed 248px left sidebar (`--sidebar-w`) with 56px sticky top toolbar (`--toolbar-h`).
+- **Shell Structure**: A 64px sticky app bar (`--appbar-h`: brand, one wide search field, help, avatar menu) over a 256px navigation drawer (`--sidebar-w`) and the page. Project, period and filters are chips in a row under the app bar (`st-toolbar`), which scrolls away with the page.
+- **Navigation**: 10 entries. Entries that group several views carry tabs above the page (`st-view-tabs`): Analytics (trends, funnels, retention, paths, events) and Flags and experiments. Routes are unchanged; the sidebar entry stays highlighted on each tab. Account, preferences and sign-out live in the avatar menu; Help sits in the app bar.
 - **Page Container**: Max-width of 1120px centered with auto margins, adapting to 100% width on viewports < 720px.
 - **Container Queries**: Cards and KPI strips adapt according to their container width (`@container`), automatically scaling from 2 to 6 columns.
 - **Responsive Breakpoints**:
   - `> 900px`: Persistent translucent navigation rail and dual-column inspection layouts.
-  - `<= 900px`: Off-canvas slide-out navigation rail with backdrop scrim.
+  - `<= 900px`: Off-canvas navigation drawer (opened by "More") above a bottom bar with Overview, Analytics, Replays and Errors.
   - `<= 720px`: Bottom-docked sheets, single-column KPI stacks, full-width data toolbars.
 
 **The Off-Canvas Guard Rule.** Projected toolbar controls preserve their natural hit widths and scroll horizontally on narrow viewports rather than overlapping or truncating.
@@ -142,21 +145,22 @@ Typographic scale is set in **Inter Variable** for user interfaces and **JetBrai
 
 ## Elevation & Depth
 
-Layering relies primarily on tonal surfaces and translucent frosted glass rather than heavy dropped shadows.
+Layering is tonal first: a card is `--surface` on the `--bg` canvas and carries no shadow or border. Frosted glass is kept for the app bar only.
 
 - **Elev-0 (Flat)**: Base canvas page (`--bg`).
-- **Elev-1 (Card)**: Raised surface cards (`box-shadow: 0 1px 2px var(--sh-a), 0 1px 1px var(--sh-b)`).
+- **Elev-1 (Card)**: Raised surface cards: tonal (`--surface`), no shadow. `--elev-1` stays for small floating pieces such as the segmented-control thumb.
 - **Elev-2 (Floating)**: Modals, sheets, command palette, and popovers (`box-shadow: 0 12px 32px var(--sh-c), 0 2px 6px var(--sh-a)`).
-- **Material Translucency**: `backdrop-filter: blur(20px) saturate(160%)` on navigation bars, toolbars, and sheets, instantly falling back to solid opaque backgrounds when `prefers-reduced-transparency` or high-contrast mode is active.
+- **Material Translucency**: `backdrop-filter: blur(20px) saturate(160%)` on the app bar and sheets, instantly falling back to solid opaque backgrounds when `prefers-reduced-transparency` or high-contrast mode is active.
 
 ---
 
 ## Shapes
 
 - **Concentric Radii**:
-  - Controls & Buttons: `8px` (`--r-control`).
-  - Cards & Panels: `12px` (`--r-card`).
-  - Modals & Sheets: `20px` (`--r-sheet`).
+  - Form fields: `8px` (`--r-control`).
+  - Buttons, chips, search field, nav items, segmented controls: pill (`--r-pill`).
+  - Cards & Panels: `16px` (`--r-card`).
+  - Modals & Sheets: `28px` (`--r-sheet`).
 - **Target Sizes**:
   - Mouse / Pointer: minimum 32px (`--hit: 32px`).
   - Touch / Coarse Pointer: minimum 44px (`--hit: 44px`).
@@ -166,9 +170,12 @@ Layering relies primarily on tonal surfaces and translucent frosted glass rather
 
 ## Components
 
-- **Buttons (`st-button`)**: Primary, Secondary, Ghost, Danger. Instant 100ms active feedback (`scale(0.98)`).
+- **Buttons (`st-button`)**: Pill-shaped. Primary, Secondary, Ghost, Danger. Instant 100ms active feedback (`scale(0.98)`).
 - **Icon Buttons (`st-icon-button`)**: Mandatory `label` with tooltip and `aria-label`, guaranteed minimum touch footprint >= `--hit`.
-- **Data Tables (`st-table`)**: Frameless and airy, cascading entrance for first 8 rows (20ms apart), keyboard-accessible row navigation with `Enter` and `Space`, built-in CSV export.
+- **Chips**: `st-select [chip]`, `st-date-range [chip]` and the global `.chip` class: tonal pill (`--surface-2`, no outline). `aria-pressed` (toggle) or `aria-expanded` (disclosure) switches it to the primary tint. Form fields keep their outlined look.
+- **KPI tiles** (Overview): tiles with a curve are toggle buttons (`aria-pressed`); the pressed one is what the chart plots, next to the previous period. Deltas are pills (`+13%`), never colour alone.
+- **Data Tables (`st-table`)**: Frameless and airy, cascading entrance for first 8 rows (20ms apart), keyboard-accessible row navigation with `Enter` and `Space`, built-in CSV export. A column with `actions: true` holds row shortcuts shown on hover and keyboard focus (always visible on touch).
+- **Relative dates**: lists show `i18n.recent()` ("Today, 10:09", "Yesterday, 10:09", full date beyond) with the exact `i18n.date()` in the tooltip.
 - **Modal Sheets (`st-sheet`)**: Built upon native HTML5 `<dialog>` elements for bulletproof keyboard focus trapping and Esc dismissal.
 - **Spring Toggles (`st-toggle`)**: Interruptible physical spring knob powered by Web Animations API linear splines.
 - **Command Palette (`st-command-palette`)**: Global `Ctrl/Cmd + K` search dialog with fuzzy matching and ARIA combobox pattern.

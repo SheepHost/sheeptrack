@@ -58,7 +58,7 @@ export class Toasts {
     </div>
   `,
   styles: `
-    .region { position: fixed; z-index: 1000; right: var(--sp-4); bottom: var(--sp-4); display: grid; gap: var(--sp-2); justify-items: end; pointer-events: none; }
+    .region { position: fixed; z-index: 1000; right: var(--sp-4); bottom: calc(var(--sp-4) + var(--bottom-bar)); display: grid; gap: var(--sp-2); justify-items: end; pointer-events: none; }
     .toast { pointer-events: auto; display: flex; align-items: center; gap: var(--sp-3); max-width: min(420px, calc(100vw - 2 * var(--sp-4))); padding: var(--sp-3) var(--sp-4);
       background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--elev-2); animation: toast-in var(--dur-standard) var(--ease); }
     .toast.error { border-color: var(--danger); }

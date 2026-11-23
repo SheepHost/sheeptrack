@@ -3,7 +3,8 @@ import { RouterLink } from '@angular/router';
 import { ObserveApi, Ranked, bucketUnit, deltaPct, previousBounds, rangeBounds } from '../../core/api-observe';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
-import { Button, Column, EmptyState, SegmentedControl, Skeleton, Stat, Table } from '../../ui';
+import { Flame, Funnel, RefreshCw } from 'lucide-angular';
+import { Button, Column, EmptyState, Icon, SegmentedControl, Skeleton, Stat, Table } from '../../ui';
 import { countryName, valueOf } from '../observe/format';
 import { bucketLabel } from '../analytics-shared/analysis';
 import { LoadError } from '../observe/load-error';
@@ -16,13 +17,13 @@ import { SeriesChart } from '../analytics-shared/series-chart';
 /** Overview (FR-UI, FR-ANA-07): animated counters with comparison, trend, and cookie-less web analytics. */
 @Component({
   selector: 'st-overview-page',
-  imports: [HelpLink, ProjectGate, Button, EmptyState, SeriesChart, LoadError, RouterLink, SegmentedControl, Skeleton, Stat, Table],
+  imports: [HelpLink, ProjectGate, Button, EmptyState, Icon, SeriesChart, LoadError, RouterLink, SegmentedControl, Skeleton, Stat, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
       <div class="page-head">
         <h1>{{ t('nav.overview') }}</h1><st-help-link view="overview" />
-        <button st-button size="sm" variant="ghost" type="button" (click)="data.reload()" [loading]="data.isLoading()">{{ t('observe.refresh') }}</button>
+        <button st-button size="icon" variant="ghost" type="button" (click)="data.reload()" [loading]="data.isLoading()" [attr.aria-label]="t('observe.refresh')" [title]="t('observe.refresh')"><st-icon [icon]="refreshIcon" [size]="18" /></button>
       </div>
 
       @if (data.error()) {
@@ -37,15 +38,25 @@ import { SeriesChart } from '../analytics-shared/series-chart';
         </st-empty-state>
       } @else {
         <st-skeleton [loading]="!data.hasValue()" [lines]="3">
-          <div class="cq"><section class="card kpis" [attr.data-n]="stats().length" [attr.aria-label]="t('overview.counters')">
+          <div class="cq"><section class="kpis" [attr.aria-label]="t('overview.counters')">
             @for (s of stats(); track s.key) {
-              <st-stat [label]="s.label" [value]="s.value" [suffix]="s.suffix" [delta]="s.delta" [invert]="s.key === 'errors'" />
+              @if (s.metric) {
+                <button class="tile" type="button" [attr.aria-pressed]="metric() === s.key" (click)="pick(s.key)">
+                  <st-stat [label]="s.label" [value]="s.value" [suffix]="s.suffix" [delta]="s.delta" [invert]="s.key === 'errors'" />
+                </button>
+              } @else {
+                <div class="tile static">
+                  <st-stat [label]="s.label" [value]="s.value" [suffix]="s.suffix" [delta]="s.delta" [invert]="s.key === 'errors'" />
+                </div>
+              }
             }
-          </section></div>
+          </section>
+          @if (details()) { <p class="details small muted">{{ details() }}</p> }
+          </div>
         </st-skeleton>
 
-        <section class="card"><header class="card-head"><h3>{{ t('overview.trend') }}</h3></header>
-          <st-series-chart [label]="t('overview.trend')" [labels]="labels()" [series]="series()" [loading]="data.isLoading()" /></section>
+        <section class="card"><header class="card-head"><h3>{{ chartTitle() }}</h3></header>
+          <st-series-chart [label]="chartTitle()" [labels]="labels()" [series]="series()" [loading]="data.isLoading()" /></section>
 
         <div class="tops">
           @for (top of tops(); track top.key) {
@@ -61,8 +72,8 @@ import { SeriesChart } from '../analytics-shared/series-chart';
                   @if (col.key === 'value') { <span class="val" [title]="row.label">{{ row.label }}</span> }
                   @else if (col.key === 'go') {
                     <span class="go">
-                      <a routerLink="/heatmaps" [queryParams]="pageLink('p', row.label)" [attr.aria-label]="t('overview.toHeatmap', { page: row.label })">{{ t('nav.heatmaps') }}</a>
-                      <a routerLink="/funnels" [queryParams]="pageLink('q', funnelLink('$pageview', row.label === '/' ? '' : row.label))" [attr.aria-label]="t('overview.toFunnel', { page: row.label })">{{ t('overview.funnel') }}</a>
+                      <a routerLink="/heatmaps" [queryParams]="pageLink('p', row.label)" [attr.aria-label]="t('overview.toHeatmap', { page: row.label })" [title]="t('nav.heatmaps')"><st-icon [icon]="icons.heatmap" [size]="16" /></a>
+                      <a routerLink="/funnels" [queryParams]="pageLink('q', funnelLink('$pageview', row.label === '/' ? '' : row.label))" [attr.aria-label]="t('overview.toFunnel', { page: row.label })" [title]="t('overview.funnel')"><st-icon [icon]="icons.funnel" [size]="16" /></a>
                     </span>
                   } @else { {{ row[col.key] }} }
                 </ng-template>
@@ -75,23 +86,23 @@ import { SeriesChart } from '../analytics-shared/series-chart';
   `,
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
-    /* KPI strip: one card, no tile frames. Columns follow the tile count so the last row is never a lone tile. */
+    /* Four tiles. The ones with a curve are buttons: the pressed one is what the chart below plots. */
     .cq { container-type: inline-size; }
-    .kpis { display: grid; gap: var(--sp-5) var(--sp-4); grid-template-columns: repeat(2, minmax(0, 1fr)); padding: var(--sp-4) var(--sp-5); }
-    .kpis st-stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
-    @container (min-width: 560px) {
-      .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-      .kpis[data-n='4'] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-      .kpis[data-n='5'] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-      .kpis[data-n='5'] st-stat { grid-column: span 2; } .kpis[data-n='5'] st-stat:nth-child(n + 4) { grid-column: span 3; }
-      .kpis st-stat:last-child:nth-child(odd) { grid-column: auto; }
-    }
-    @container (min-width: 960px) {
-      .kpis[data-n='5'] { grid-template-columns: repeat(5, minmax(0, 1fr)); } .kpis[data-n='5'] st-stat, .kpis[data-n='5'] st-stat:nth-child(n + 4) { grid-column: auto; }
-      .kpis[data-n='6'] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-    }
+    .kpis { display: grid; gap: var(--sp-3); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @container (min-width: 640px) { .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+    .tile { display: grid; align-content: start; gap: var(--sp-2); min-width: 0; padding: var(--sp-4) var(--sp-5); text-align: start; color: inherit; background: var(--surface); border: 2px solid transparent; border-radius: var(--r-card);
+      transition: background-color var(--dur-instant) var(--ease), border-color var(--dur-instant) var(--ease), transform var(--dur-instant) var(--ease); }
+    button.tile { cursor: pointer; }
+    button.tile:hover { background: color-mix(in srgb, var(--surface) 90%, var(--primary)); }
+    button.tile:active { transform: scale(0.99); }
+    button.tile[aria-pressed='true'] { background: var(--primary-tint); border-color: var(--primary); }
+    .details { margin-top: var(--sp-2); padding-inline: var(--sp-2); }
+    /* a delta pill on the pressed tile would vanish into its tint: lift it onto the surface */
+    button.tile[aria-pressed='true'] { --success-tint: var(--surface); --danger-tint: var(--surface); }
     .tops { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
-    .go { display: inline-flex; gap: var(--sp-3); white-space: nowrap; font-size: var(--fs-13); }
+    .go { display: inline-flex; gap: var(--sp-2); white-space: nowrap; font-size: var(--fs-13); }
+    .go a { display: inline-grid; place-items: center; width: var(--hit); height: var(--hit); border-radius: var(--r-pill); color: var(--text-2); text-decoration: none; transition: background-color var(--dur-instant) var(--ease), color var(--dur-instant) var(--ease); }
+    .go a:hover { background: var(--primary-tint); color: var(--primary-text); text-decoration: none; }
     .val { display: inline-block; max-width: min(28ch, 40vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
   `,
 })
@@ -102,6 +113,13 @@ export class OverviewPage {
   protected readonly filters = inject(GlobalFilters);
   private readonly api = inject(ObserveApi);
 
+  protected readonly refreshIcon = RefreshCw;
+  protected readonly icons = { heatmap: Flame, funnel: Funnel };
+  /** Which counter the chart plots (the one pressed in the tiles). */
+  protected readonly metric = signal<'visitors' | 'pageviews' | 'errors'>('visitors');
+  private readonly metricIndex = { visitors: 0, pageviews: 1, errors: 2 } as const;
+  protected pick(key: string): void { if (key === 'visitors' || key === 'pageviews' || key === 'errors') this.metric.set(key); }
+  protected readonly chartTitle = computed(() => this.t('overview.' + this.metric()));
   protected readonly device = signal('browsers');
   protected readonly deviceOptions = computed(() => ['browsers', 'systems', 'platforms'].map((v) => ({ value: v, label: this.t('overview.' + v) })));
 
@@ -134,24 +152,33 @@ export class OverviewPage {
     const d = valueOf(this.data);
     if (!d) return [];
     const errors = d.trends.series[2]?.total ?? 0, errorsBefore = d.trends.previous?.series[2]?.total ?? 0;
-    const row = (key: string, value: number, before: number, suffix = '') => ({ key, label: this.t('overview.' + key), value, suffix, delta: deltaPct(value, before) });
+    const row = (key: string, value: number, before: number) =>
+      ({ key, label: this.t('overview.' + key), value, suffix: '', delta: deltaPct(value, before), metric: key in this.metricIndex });
     return [
       row('visitors', d.web.visitors, d.before.visitors), row('sessions', d.web.sessions, d.before.sessions),
       row('pageviews', d.web.pageviews, d.before.pageviews), row('errors', errors, errorsBefore),
-      ...(d.web.bounceRate === null ? [] : [{ key: 'bounce', label: this.t('overview.bounce'), value: Math.round(d.web.bounceRate * 100), suffix: ' %', delta: null }]),
-      ...(d.web.avgSessionSeconds === null ? [] : [{ key: 'avg', label: this.t('overview.avg'), value: Math.round(d.web.avgSessionSeconds), suffix: ' s', delta: null }]),
     ];
+  });
+
+  /** Bounce rate and average session length: details of the session count, not tiles of their own. */
+  protected readonly details = computed(() => {
+    const w = valueOf(this.data)?.web;
+    if (!w) return '';
+    return [
+      w.bounceRate === null ? '' : `${this.t('overview.bounce')} ${this.i18n.number(Math.round(w.bounceRate * 100))} %`,
+      w.avgSessionSeconds === null ? '' : `${this.t('overview.avg')} ${this.i18n.number(Math.round(w.avgSessionSeconds))} s`,
+    ].filter(Boolean).join(' · ');
   });
 
   protected readonly labels = computed(() => { const d = valueOf(this.data); return d ? d.trends.buckets.map((b) => bucketLabel(b, d.unit, this.i18n.lang())) : []; });
   protected readonly series = computed(() => {
     const d = valueOf(this.data);
     if (!d) return [];
+    const i = this.metricIndex[this.metric()];
     const v = (a?: (number | null)[]) => (a ?? []).map((x) => x ?? 0);
     return [
-      { name: this.t('overview.visitors'), values: v(d.trends.series[0].data) },
-      { name: this.t('overview.pageviews'), values: v(d.trends.series[1].data) },
-      ...(d.trends.previous ? [{ name: this.t('overview.previous'), values: v(d.trends.previous.series[0].data), dashed: true }] : []),
+      { name: this.t('overview.currentPeriod'), values: v(d.trends.series[i]?.data) },
+      ...(d.trends.previous ? [{ name: this.t('overview.previousPeriod'), values: v(d.trends.previous.series[i]?.data), dashed: true }] : []),
     ];
   });
 
@@ -164,7 +191,7 @@ export class OverviewPage {
   protected readonly tops = computed(() => {
     const w = valueOf(this.data)?.web, lang = this.i18n.lang();
     return [
-      { key: 'pages', title: this.t('overview.pages'), columns: [...this.cols(this.t('overview.page')), { key: 'go', label: this.t('overview.fromPage'), hideLabel: true }], rows: this.rows(w?.pages) },
+      { key: 'pages', title: this.t('overview.pages'), columns: [...this.cols(this.t('overview.page')), { key: 'go', label: this.t('overview.fromPage'), hideLabel: true, actions: true }], rows: this.rows(w?.pages) },
       { key: 'sources', title: this.t('overview.sources'), columns: this.cols(this.t('overview.source')), rows: this.rows(w?.sources) },
       { key: 'countries', title: this.t('overview.countries'), columns: this.cols(this.t('overview.country')), rows: this.rows(w?.countries, (c) => countryName(c, lang)) },
       { key: 'device', title: this.t('overview.devices'), columns: this.cols(this.t('overview.' + this.device())), rows: this.rows(w?.[this.device() as 'browsers' | 'systems' | 'platforms']) },

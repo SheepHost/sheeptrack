@@ -10,8 +10,9 @@ export interface DateRange { range: RangeKey; from: string | null; to: string | 
   selector: 'st-date-range',
   imports: [Select],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.chip]': 'chip()' },
   template: `
-    <st-select [options]="options()" [value]="value().range" (valueChange)="pick($event)" [label]="t('filters.period')" [hideLabel]="true" />
+    <st-select [options]="options()" [value]="value().range" (valueChange)="pick($event)" [label]="t('filters.period')" [hideLabel]="true" [chip]="chip()" />
     @if (value().range === 'custom') {
       <input type="date" [attr.aria-label]="t('filters.from')" [value]="value().from ?? ''" [max]="value().to ?? ''" (change)="patch({ from: $any($event.target).value || null })" />
       <input type="date" [attr.aria-label]="t('filters.to')" [value]="value().to ?? ''" [min]="value().from ?? ''" (change)="patch({ to: $any($event.target).value || null })" />
@@ -20,10 +21,12 @@ export interface DateRange { range: RangeKey; from: string | null; to: string | 
   styles: `
     :host { display: inline-flex; gap: var(--sp-2); align-items: center; }
     input { min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
+    :host(.chip) input { min-height: 36px; background: var(--surface-2); border-color: transparent; border-radius: var(--r-pill); padding-inline: var(--sp-3); font-size: var(--fs-13); }
   `,
 })
 export class DateRangePicker {
   readonly value = model.required<DateRange>();
+  readonly chip = input(false);
   readonly presets = input<RangeKey[]>(['1h', '24h', '7d', '30d', '90d', 'custom']);
   protected readonly t = inject(I18n).t;
   protected readonly options = computed(() => this.presets().map((r) => ({ value: r, label: this.t(`range.${r}`) })));

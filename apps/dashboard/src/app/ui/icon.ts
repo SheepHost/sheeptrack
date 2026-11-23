@@ -8,7 +8,7 @@ import { LucideAngularModule, LucideIconData } from 'lucide-angular';
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[attr.aria-hidden]': 'label() ? null : true', '[attr.role]': 'label() ? "img" : null', '[attr.aria-label]': 'label() || null' },
   template: `<lucide-icon [img]="icon()" [size]="size()" [strokeWidth]="1.5" />`,
-  styles: `:host { display: inline-flex; flex: none; }`,
+  styles: `:host { display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 0; } lucide-icon { display: inline-flex; line-height: 0; }`,
 })
 export class Icon {
   readonly icon = input.required<LucideIconData>();

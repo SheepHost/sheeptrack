@@ -18,7 +18,8 @@ import { Settings } from '../core/settings';
     :host { display: grid; gap: var(--sp-1); align-content: start; }
     .label { color: var(--text-2); }
     .value { font-size: var(--fs-28); line-height: var(--lh-28); letter-spacing: var(--track-28); font-weight: 650; font-variant-numeric: tabular-nums; }
-    .delta { color: var(--text-2); } .delta.up { color: var(--success); } .delta.down { color: var(--danger-text); }
+    .delta { justify-self: start; padding: 0 var(--sp-2); border-radius: var(--r-pill); background: var(--surface-2); color: var(--text-2); font-weight: 600; }
+    .delta.up { background: var(--success-tint); color: var(--success); } .delta.down { background: var(--danger-tint); color: var(--danger-text); }
   `,
 })
 export class Stat {

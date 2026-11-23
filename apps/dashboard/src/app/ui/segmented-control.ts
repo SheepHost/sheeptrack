@@ -15,10 +15,10 @@ import { Option } from './select';
   `,
   styles: `
     :host { position: relative; display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; background: var(--surface-2);
-      border: 1px solid var(--border); border-radius: var(--r-control); }
-    .ind { position: absolute; inset: 2px auto 2px 2px; width: calc((100% - 4px) / var(--n)); background: var(--surface); border-radius: 6px; box-shadow: var(--elev-1);
+      border-radius: var(--r-pill); }
+    .ind { position: absolute; inset: 2px auto 2px 2px; width: calc((100% - 4px) / var(--n)); background: var(--surface); border-radius: var(--r-pill); box-shadow: var(--elev-1);
       transform: translateX(calc(var(--i) * 100%)); transition: transform var(--dur-standard) var(--ease); }
-    button { position: relative; min-height: calc(var(--hit) - 6px); padding: 0 var(--sp-3); background: none; border: 0; border-radius: 6px; cursor: pointer;
+    button { position: relative; min-height: calc(var(--hit) - 6px); padding: 0 var(--sp-3); background: none; border: 0; border-radius: var(--r-pill); cursor: pointer;
       font-size: var(--fs-13); font-weight: 560; color: var(--text-2); white-space: nowrap; transition: color var(--dur-instant) var(--ease); }
     button[aria-checked='true'] { color: var(--text); }
   `,
