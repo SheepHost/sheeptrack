@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { lastValueFrom, type Observable, Subject } from 'rxjs';
 import { TenantContext } from '../core/tenant-context.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
-import { MAX_WAITING, UploadGate } from './upload-gate.js';
+import { MAX_WAITING, MAX_WAITING_PER_KEY, UploadGate } from './upload-gate.js';
 
 const tick = () => new Promise((r) => setImmediate(r));
 
@@ -74,16 +74,53 @@ test('upload gate: a slow client is cut after the deadline and its slot goes to 
 test('upload gate: a failing upload frees its slot, a full queue is refused with a 429, per-key entries are cleaned up', async () => {
   const gate = new UploadGate();
   gate.configure({ concurrency: 1, perKey: 1, timeoutMs: 60_000 });
-  const h = harness(gate);
-  const first = h.start();
-  const queued = Array.from({ length: MAX_WAITING }, () => h.start());
+  const started = { n: 0 };
+  // One key each: the global queue fills while no key reaches its own cap.
+  const hs = Array.from({ length: 1 + MAX_WAITING }, (_, i) => { const h = harness(gate, `key${i}`); return { h, u: h.start() }; });
   await tick();
-  assert.throws(() => h.start(), TooManyRequestsException, 'one more than the queue holds');
-  first.done.error(new Error('boom'));
-  assert.equal(((await first.result) as Error).message, 'boom');
+  assert.throws(() => harness(gate, 'one-more').start(), TooManyRequestsException, 'one more than the queue holds');
+  hs[0].u.done.error(new Error('boom'));
+  assert.equal(((await hs[0].u.result) as Error).message, 'boom');
   await tick();
-  assert.equal(h.stats.started, 2, 'the slot of the failed one went to the first waiting upload');
-  for (const u of queued) { await tick(); await finish(u); }
+  started.n = hs.reduce((n, x) => n + x.h.stats.started, 0);
+  assert.equal(started.n, 2, 'the slot of the failed one went to the first waiting upload');
+  for (const x of hs.slice(1)) { await tick(); await finish(x.u); }
   await tick();
   assert.equal((gate as unknown as { perKey: Map<string, unknown> }).perKey.size, 0, 'no entry left once every upload is done');
+});
+
+test('upload gate: one key fills only its own share of the queue, whatever the free slots; others are still admitted', async () => {
+  const gate = new UploadGate();
+  gate.configure({ concurrency: 8, perKey: 2, timeoutMs: 60_000 });
+  const a = harness(gate, 'a');
+  const ups = Array.from({ length: 2 + MAX_WAITING_PER_KEY }, () => a.start());
+  await tick();
+  assert.equal(a.stats.started, 2, 'held to its own 2 although 6 global slots are free');
+  assert.throws(() => a.start(), TooManyRequestsException, 'the per-key queue is full');
+  const b = harness(gate, 'b');
+  const bUp = b.start();
+  await tick();
+  assert.equal(b.stats.started, 1, 'another key is not affected');
+  for (const u of [...ups, bUp]) { await tick(); await finish(u); }
+});
+
+test('upload gate: an upload whose client left while it waited is dropped without reading it', async () => {
+  const gate = new UploadGate();
+  gate.configure({ concurrency: 1, perKey: 1, timeoutMs: 60_000 });
+  const stats = { started: 0 };
+  const run = (req: { destroyed?: boolean; destroy?: () => void }) => TenantContext.run(() => {
+    TenantContext.set({ principal: { kind: 'api_key', id: 'k' } });
+    const done = new Subject<string>();
+    const result = lastValueFrom(gate.intercept({ switchToHttp: () => ({ getRequest: () => req }) } as never, { handle: () => { stats.started++; return done; } } as never) as Observable<string>, { defaultValue: 'dropped' });
+    return { done, result };
+  });
+  const first = run({});
+  const gone = { destroyed: false };
+  const waiting = run(gone);
+  await tick();
+  gone.destroyed = true;
+  first.done.next('ok'); first.done.complete();
+  await first.result;
+  assert.equal(await waiting.result, undefined, 'dropped');
+  assert.equal(stats.started, 1, 'its handler never ran');
 });

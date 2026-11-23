@@ -8,6 +8,8 @@ import { TooManyRequestsException } from '../core/too-many-requests.js';
 
 /** Uploads waiting for a slot beyond this are refused (the waiting ones hold a connection but no buffer). */
 export const MAX_WAITING = 256;
+/** Of which one key may fill at most this many (on top of its running ones), so it cannot take the whole queue. */
+export const MAX_WAITING_PER_KEY = 32;
 
 export interface GateLimits {
   /** Uploads handled at once on the instance. */
@@ -41,16 +43,19 @@ export class UploadGate implements NestInterceptor {
   }
 
   intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
-    if (this.active >= this.limits.concurrency && this.waiting >= MAX_WAITING) throw new TooManyRequestsException(5, 'Too many source map uploads in progress: retry shortly');
+    const refuse = () => new TooManyRequestsException(5, 'Too many source map uploads in progress: retry shortly');
+    if (this.waiting >= MAX_WAITING) throw refuse();
     const req = ctx.switchToHttp().getRequest<Request>();
     const id = TenantContext.get().principal?.id ?? 'anonymous';
     let entry = this.perKey.get(id);
+    if (entry && entry.users >= this.limits.perKey + MAX_WAITING_PER_KEY) throw refuse();
     if (!entry) this.perKey.set(id, (entry = { run: limiter(this.limits.perKey), users: 0 }));
     const mine = entry;
     mine.users++;
     this.waiting++;
     const run = mine.run(() => this.slot(async () => {
       this.waiting--;
+      if (req.destroyed) return undefined; // the client gave up while it waited: do not read a dead body
       this.active++;
       const timer = setTimeout(() => req.destroy?.(), this.limits.timeoutMs); // aborts the body read: multer fails, the slot is freed below
       try { return await lastValueFrom(next.handle(), { defaultValue: undefined }); } finally { clearTimeout(timer); this.active--; }
