@@ -113,3 +113,39 @@ test('billing sync (control): without the lock the same syncs do interleave, so 
     assert.ok(s.stripe.maxInLock > 1);
   } finally { s.restore(); }
 });
+
+test('checkout: refused with a 409 while a subscription is paid or still `incomplete`, before any Stripe call', async () => {
+  const s = setup();
+  const prisma = (s.svc as unknown as { prisma: Record<string, any> }).prisma;
+  prisma.user = { findUniqueOrThrow: async () => ({ id: 'u1', email: 'a@example.com' }) };
+  prisma.plan.findUnique = async () => ({ id: 'paid', name: 'Paid', stripePriceId: 'price_paid' });
+  prisma.organization.findUniqueOrThrow = async () => ({ ...s.org });
+  try {
+    for (const status of ['active', 'trialing', 'past_due']) {
+      s.org.billingStatus = status;
+      await assert.rejects(s.svc.checkout('o1', 'paid', 'u1'), (e: any) => e.getStatus() === 409 && /already active.*billing portal/.test(e.message), status);
+    }
+    // 3-D Secure abandoned: the message says what is pending, points to the portal and says when a new checkout becomes possible.
+    s.org.billingStatus = 'incomplete';
+    await assert.rejects(s.svc.checkout('o1', 'paid', 'u1'), (e: any) => e.getStatus() === 409 && /pending/.test(e.message) && /billing portal/.test(e.message) && /24 hours/.test(e.message));
+    assert.equal(s.stripe.gets, 0, 'no Stripe request was made');
+    assert.deepEqual(s.audits, []);
+  } finally { s.restore(); }
+});
+
+test('checkout: an `incomplete` status without a subscription id does not block (nothing to double up)', async () => {
+  const s = setup();
+  const prisma = (s.svc as unknown as { prisma: Record<string, any> }).prisma;
+  prisma.user = { findUniqueOrThrow: async () => ({ id: 'u1', email: 'a@example.com' }) };
+  prisma.plan.findUnique = async () => ({ id: 'paid', name: 'Paid', stripePriceId: 'price_paid' });
+  s.org.billingStatus = 'incomplete';
+  s.org.stripeSubscriptionId = null;
+  prisma.organization.findUniqueOrThrow = async () => ({ ...s.org });
+  const calls: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string) => { calls.push(String(url)); return new Response(JSON.stringify({ url: 'https://checkout.stripe.test/s' }), { status: 200 }); }) as typeof fetch;
+  try {
+    assert.deepEqual(await s.svc.checkout('o1', 'paid', 'u1'), { url: 'https://checkout.stripe.test/s' });
+    assert.ok(calls.some((u) => u.endsWith('checkout/sessions')));
+  } finally { globalThis.fetch = realFetch; s.restore(); }
+});

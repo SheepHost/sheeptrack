@@ -92,16 +92,17 @@ export class OrgsController {
   async removeMember(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('userId') userId: string) {
     const m = await this.member(orgId, userId);
     if (m.role === 'owner' && t.role !== 'owner') throw new ForbiddenException('Only an owner can remove an owner');
-    await this.prisma.$transaction(async (tx) => {
+    const revokedApiKeys = await this.prisma.$transaction(async (tx) => {
       if (m.role === 'owner') await this.keepAnOwner(tx, orgId);
       await tx.projectMember.deleteMany({ where: { organizationId: orgId, userId } });
       await tx.membership.delete({ where: { userId_organizationId: { userId, organizationId: orgId } } });
       // A former member's share links stop working with their access.
       await tx.shareLink.updateMany({ where: { organizationId: orgId, createdBy: userId, revokedAt: null }, data: { revokedAt: new Date() } });
       // Same for the API keys they created: a key must not outlive the access of the person who issued it.
-      await tx.apiKey.updateMany({ where: { organizationId: orgId, createdBy: userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      const { count } = await tx.apiKey.updateMany({ where: { organizationId: orgId, createdBy: userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      return count;
     });
-    await this.audit.log(orgId, t.principal, 'member.remove', userId);
+    await this.audit.log(orgId, t.principal, 'member.remove', userId, { revokedApiKeys });
   }
 
   private async member(orgId: string, userId: string) {
@@ -232,14 +233,17 @@ export class OrgsController {
     type Row = { d: string; n: bigint | null };
     const [events, sessions, bytes, projects] = await this.prisma.withOrg(orgId, async (tx) => [
       await tx.$queryRaw<Row[]>`SELECT to_char(received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, count(*) AS n FROM events WHERE organization_id = ${orgId}::uuid AND received_at >= ${from} AND received_at < ${to} GROUP BY 1`,
-      // A replay session counts on the day of its first chunk. Scan only the month's chunks (index project_id, created_at), then keep the
-      // sessions with no earlier chunk (primary-key prefix lookup): the whole history of the organization is never aggregated.
+      // A replay session counts on the day of its first chunk. replay_chunks has no index starting with organization_id (primary key
+      // (project_id, session_id, seq), indexes (project_id, created_at) and (project_id, s3_key)), so the `project_id IN (the organization's
+      // projects)` predicate is what lets (project_id, created_at) serve the month range; organization_id stays for row-level security.
+      // Then keep the sessions with no earlier chunk (primary-key prefix lookup): the whole history is never aggregated. Not checked with EXPLAIN.
       await tx.$queryRaw<Row[]>`SELECT to_char(s.m AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, count(*) AS n FROM (
         SELECT project_id, session_id, min(created_at) AS m FROM replay_chunks
-        WHERE organization_id = ${orgId}::uuid AND created_at >= ${from} AND created_at < ${to} GROUP BY project_id, session_id) s
+        WHERE organization_id = ${orgId}::uuid AND project_id IN (SELECT id FROM projects WHERE organization_id = ${orgId}::uuid)
+          AND created_at >= ${from} AND created_at < ${to} GROUP BY project_id, session_id) s
         WHERE NOT EXISTS (SELECT 1 FROM replay_chunks o WHERE o.organization_id = ${orgId}::uuid AND o.project_id = s.project_id AND o.session_id = s.session_id AND o.created_at < ${from})
         GROUP BY 1`,
-      await tx.$queryRaw<Row[]>`SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, sum(bytes) AS n FROM replay_chunks WHERE organization_id = ${orgId}::uuid AND created_at >= ${from} AND created_at < ${to} GROUP BY 1`,
+      await tx.$queryRaw<Row[]>`SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, sum(bytes) AS n FROM replay_chunks WHERE organization_id = ${orgId}::uuid AND project_id IN (SELECT id FROM projects WHERE organization_id = ${orgId}::uuid) AND created_at >= ${from} AND created_at < ${to} GROUP BY 1`,
       await tx.$queryRaw<Row[]>`SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, count(*) AS n FROM projects WHERE organization_id = ${orgId}::uuid AND created_at >= ${from} AND created_at < ${to} GROUP BY 1`,
     ]);
     const at = (rows: Row[], day: string) => Number(rows.find((r) => r.d === day)?.n ?? 0);

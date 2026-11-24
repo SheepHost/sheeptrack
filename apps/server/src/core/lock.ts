@@ -17,11 +17,13 @@ export async function withAdvisoryLock(name: string, fn: () => Promise<void>): P
     try {
       await fn();
     } finally {
-      await client.query('SELECT pg_advisory_unlock(hashtext($1))', [`sheeptrack.${name}`]);
+      // A dropped connection (failover, idle timeout) makes the unlock throw: the lock went away with the session, and a failure here must
+      // not turn the success of fn (an export already written to S3, say) into an error.
+      await client.query('SELECT pg_advisory_unlock(hashtext($1))', [`sheeptrack.${name}`]).catch((err: Error) => Logger.warn(`advisory lock "${name}": unlock failed, released with the session (${err.message})`, 'withAdvisoryLock'));
     }
     return true;
   } finally {
-    await client.end();
+    await client.end().catch(() => undefined); // already broken connection: nothing left to close
   }
 }
 

@@ -165,3 +165,106 @@ test('resend verification: same detached behaviour, mail only for an unverified 
   assert.deepEqual(sent, ['owner@example.com'], 'verified and unknown addresses get nothing');
   await assert.rejects(s.auth.resendVerification('owner@example.com', '10.0.0.3').then(() => s.auth.resendVerification('owner@example.com', '10.0.0.3')).then(() => s.auth.resendVerification('owner@example.com', '10.0.0.3')).then(() => s.auth.resendVerification('owner@example.com', '10.0.0.3')), /Too many/);
 });
+
+/** Captures what the service logs, without printing it. */
+function captureLog(auth: AuthService) {
+  const errors: string[] = [];
+  (auth as unknown as { log: { error: (m: string) => void } }).log = { error: (m) => { errors.push(m); } };
+  return errors;
+}
+
+test('drain: gives up after its timeout on a stuck task and logs how many were lost', async () => {
+  const s = setup();
+  const errors = captureLog(s.auth);
+  s.holdMail(new Promise<void>(() => undefined)); // an SMTP server that never answers
+  await s.auth.requestPasswordReset('owner@example.com', '1.1.1.1');
+  const t0 = Date.now();
+  await s.auth.drain(60);
+  const took = Date.now() - t0;
+  assert.ok(took >= 50 && took < 1000, `returned after the timeout, took ${took} ms`);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /1 detached task\(s\).*still pending after 60 ms, lost/);
+});
+
+test('drain: returns at once when nothing is pending or when the work finishes in time, with no log and no leftover timer', async () => {
+  const s = setup();
+  const errors = captureLog(s.auth);
+  const t0 = Date.now();
+  await s.auth.drain(5000); // would block 5 s if the timer were awaited
+  await s.request('owner@example.com', '1.1.1.1');
+  assert.ok(Date.now() - t0 < 1000);
+  assert.equal(s.mails.length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('detach: beyond 1000 pending tasks the work is dropped and logged instead of piling up', async () => {
+  const s = setup();
+  const errors = captureLog(s.auth);
+  const detach = (s.auth as unknown as { detach: (what: string, work: () => Promise<void>) => void }).detach.bind(s.auth);
+  const detached = (s.auth as unknown as { detached: Set<Promise<void>> }).detached;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let started = 0;
+  for (let i = 0; i < 1000; i++) detach('mail', async () => { started++; await gate; });
+  assert.equal(detached.size, 1000, 'exactly at the limit: all kept');
+  assert.deepEqual(errors, []);
+  let overflowRan = false;
+  detach('overflow mail', async () => { overflowRan = true; });
+  assert.equal(detached.size, 1000, 'the 1001st is not queued');
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /overflow mail: dropped, 1000 detached tasks already pending/);
+  release();
+  await s.auth.drain();
+  assert.equal(started, 1000);
+  assert.equal(overflowRan, false);
+  assert.equal(detached.size, 0);
+  detach('after', async () => { overflowRan = true; }); // room again once the queue emptied
+  await s.auth.drain();
+  assert.equal(overflowRan, true);
+});
+
+test('SSO enforced: sign-up with a password is refused (403 ssoRequired) before any account is created', async () => {
+  const s = setup();
+  const prisma = (s.auth as unknown as { prisma: Record<string, any> }).prisma;
+  const asked: string[] = [];
+  prisma.orgDomain.findFirst = async ({ where }: { where: { domain: string } }) => { asked.push(where.domain); return where.domain === 'corp.example' ? { id: 'd1' } : null; };
+  let transactions = 0;
+  const realTx = prisma.$transaction;
+  prisma.$transaction = async (...a: unknown[]) => { transactions++; return realTx(...a); };
+  await assert.rejects(s.auth.signup({ email: ' New@Corp.example ', password: 'a-long-enough-password' }), (e: any) => e.getStatus() === 403 && e.getResponse().ssoRequired === true);
+  assert.deepEqual(asked, ['corp.example'], 'the e-mail is normalized and its domain looked up');
+  assert.equal(transactions, 0, 'nothing was written');
+});
+
+test('SSO enforced: verify-email refuses to open a session for such an address and leaves the link unused', async () => {
+  const s = setup();
+  const prisma = (s.auth as unknown as { prisma: Record<string, any> }).prisma;
+  const row = { id: 'v1', userId: 'u1', tokenHash: sha256('tok'), expiresAt: new Date(Date.now() + 60_000), usedAt: null as Date | null };
+  let updates = 0;
+  prisma.emailVerification = {
+    findUnique: async () => row,
+    updateMany: async () => { updates++; row.usedAt = new Date(); return { count: 1 }; },
+  };
+  prisma.orgDomain.findFirst = async () => ({ id: 'd1' });
+  await assert.rejects(s.auth.verifyEmail('tok'), (e: any) => e.getStatus() === 403 && e.getResponse().ssoRequired === true);
+  assert.equal(updates, 0);
+  assert.equal(row.usedAt, null);
+  assert.equal(s.user.emailVerifiedAt, null);
+
+  // Control: without enforcement the same link verifies the address.
+  prisma.orgDomain.findFirst = async () => null;
+  prisma.user.update = async ({ data }: { data: { emailVerifiedAt: Date } }) => { s.user.emailVerifiedAt = data.emailVerifiedAt; return s.user; };
+  await s.auth.verifyEmail('tok');
+  assert.equal(updates, 1);
+  assert.ok(s.user.emailVerifiedAt);
+});
+
+test('totpVerify: throttled like the login step (5 tries per window, then 429 with Retry-After), per user', async () => {
+  const s = setup();
+  const prisma = (s.auth as unknown as { prisma: Record<string, any> }).prisma;
+  prisma.user.findUniqueOrThrow = async () => ({ ...s.user, totpSecret: null }); // enrollment not started: each try is refused, but still counted
+  for (let i = 0; i < 5; i++) await assert.rejects(s.auth.totpVerify('u1', '000000'), (e: any) => e.getStatus() === 403);
+  await assert.rejects(s.auth.totpVerify('u1', '000000'), (e: any) => e.getStatus() === 429 && e.retryAfter > 0);
+  await assert.rejects(s.auth.totpVerify('u2', '000000'), (e: any) => e.getStatus() === 403, 'another user has a bucket of their own');
+  await assert.rejects(s.auth.totpDisable('u1', '000000'), (e: any) => e.getStatus() === 429, 'totpDisable shares the bucket');
+});

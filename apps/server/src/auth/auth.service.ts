@@ -24,6 +24,9 @@ const LOGIN_WINDOW_S = 900;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VERIFY_HOURS = 48;
 const RESET_MINUTES = 60;
+/** Detached tasks kept at once, and how long shutdown waits for them. */
+const MAX_DETACHED = 1000;
+const DRAIN_TIMEOUT_MS = 8000;
 /** The JWT secret signs several kinds of tokens: `typ` keeps them from being replayed as one another. */
 export type TokenType = 'session' | 'oidc-state' | 'oidc-totp';
 
@@ -102,16 +105,27 @@ export class AuthService implements BeforeApplicationShutdown {
 
   /**
    * Runs `work` after the response: the caller does not wait for it, so the answer time cannot tell an existing address (database
-   * writes + SMTP) from an unknown one. A failure is logged, never thrown.
+   * writes + SMTP) from an unknown one. A failure is logged, never thrown. At most {@link MAX_DETACHED} tasks wait at once (a hung SMTP
+   * server must not pile them up without bound): beyond that the task is dropped and logged.
    */
   private detach(what: string, work: () => Promise<void>) {
+    if (this.detached.size >= MAX_DETACHED) { this.log.error(`${what}: dropped, ${MAX_DETACHED} detached tasks already pending`); return; }
     const p: Promise<void> = Promise.resolve().then(work).catch((e: Error) => { this.log.error(`${what}: ${e.message}`); }).finally(() => { this.detached.delete(p); });
     this.detached.add(p);
   }
 
-  /** Resolves once every detached task has finished (shutdown, tests). */
-  async drain() {
-    while (this.detached.size) await Promise.allSettled([...this.detached]);
+  /** Resolves once every detached task has finished (tests), or after `timeoutMs` (shutdown must not hang on a stuck SMTP server): the tasks still pending then are logged as lost. */
+  async drain(timeoutMs = DRAIN_TIMEOUT_MS) {
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), timeoutMs); timer.unref?.(); });
+    try {
+      const done = (async () => { while (this.detached.size) await Promise.allSettled([...this.detached]); return 'done' as const; })();
+      if ((await Promise.race([done, timedOut])) === 'timeout' && this.detached.size) {
+        this.log.error(`${this.detached.size} detached task(s) (mails) still pending after ${timeoutMs} ms, lost`);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** A pending reset or verification mail is not lost on a restart. */

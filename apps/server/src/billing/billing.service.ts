@@ -63,8 +63,12 @@ export class BillingService {
     if (!plan?.stripePriceId) throw new NotFoundException('Plan not offered for self-serve subscription');
     const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId } });
     // A second Checkout would create a second, parallel subscription: plan changes go through the portal.
+    if (org.stripeSubscriptionId && PAID.has(org.billingStatus)) throw new ConflictException('A subscription is already active: change it from the billing portal');
     // `incomplete` = a Checkout still being paid (3-D Secure): a second session would end with two subscriptions billing the same customer.
-    if (org.stripeSubscriptionId && (PAID.has(org.billingStatus) || org.billingStatus === 'incomplete')) throw new ConflictException('A subscription is already active: change it from the billing portal');
+    // Someone who abandoned the 3-D Secure step cannot start over until Stripe expires it (`incomplete_expired`, within 24 hours): say so.
+    if (org.stripeSubscriptionId && org.billingStatus === 'incomplete') {
+      throw new ConflictException('A subscription payment is still pending (an unfinished card confirmation, for example): complete or cancel it from the billing portal. If you abandoned it, it expires on its own within 24 hours and you can then subscribe again');
+    }
     const customer = await this.customerFor(orgId, user.email);
     const back = `${config.publicUrl}/organization`;
     const s = await stripeRequest<{ url: string }>(cfg, 'POST', 'checkout/sessions', {

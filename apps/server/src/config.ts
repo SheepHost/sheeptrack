@@ -24,8 +24,11 @@ export function positiveInt(name: string, raw: string | undefined, def: number, 
   if (!Number.isInteger(n) || n < min) throw new Error(`${name} must be an integer >= ${min} (got "${raw}")`);
   return n;
 }
-/** Either signal switches on the strict checks: a PUBLIC_URL typo (http://) behind a TLS proxy must not accept the .env.example secrets. */
-const production = (e.PUBLIC_URL ?? '').startsWith('https://') || e.NODE_ENV === 'production';
+/**
+ * Production = an https PUBLIC_URL, and nothing else. NODE_ENV is deliberately not a trigger: deploy/Dockerfile sets NODE_ENV=production
+ * on every image, including the one the root docker-compose.yml (README quickstart) builds with an http PUBLIC_URL and dev secrets.
+ */
+const production = (e.PUBLIC_URL ?? '').startsWith('https://');
 
 export const config = {
   port: positiveInt('PORT', e.PORT, 3000),

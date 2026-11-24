@@ -75,7 +75,10 @@ const FONT = /^[\w ,'"-]{1,100}$/;
 /**
  * Applies a partial `settings` update onto the current ones, field by field (shallow): a field that is not sent keeps its current
  * value, so editing `enabled` cannot reset `validity_days`, `regions`, `style`… to their defaults. A sent `style` replaces the
- * whole style object. A `null` value counts as "not sent". A non-object patch (the DTO refuses those before) is returned as is.
+ * whole style object. A non-object patch (the DTO refuses those before) is returned as is.
+ *
+ * Behaviour change: a `null` field (or a `null` patch) used to mean "reset to the default"; it now counts as "not sent" and keeps the
+ * current value. There is no way to reset one setting to its default through this update: send the default value itself.
  */
 export function mergeSettings(current: unknown, patch: unknown): unknown {
   if (patch === undefined || patch === null) return current;
