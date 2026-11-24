@@ -32,6 +32,22 @@ test('any-resource routes accept a key holding a read or write scope for at leas
   assert.equal(hasScope([], 'read', '*'), false);
 });
 
+test('any-resource routes: a read-only scope never grants write, whatever the area', () => {
+  assert.equal(hasScope(['flags:read'], 'write', '*'), false);
+  assert.equal(hasScope(['read'], 'write', '*'), false);
+  assert.equal(hasScope(['flags:read', 'errors:read'], 'write', '*'), false);
+  assert.equal(hasScope(['export', 'sourcemaps'], 'write', '*'), false);
+  assert.equal(hasScope([], 'write', '*'), false);
+  assert.equal(hasScope(undefined, 'write', '*'), false);
+  assert.equal(hasScope(['flags:write'], 'write', '*'), true);
+  assert.equal(hasScope(['flags:read', 'errors:write'], 'write', '*'), true, 'one write scope among read ones');
+  assert.equal(hasScope(['write'], 'write', '*'), true);
+  // Other needs keep their exact meaning with '*'.
+  assert.equal(hasScope(['flags:read'], 'sourcemaps', '*'), false);
+  assert.equal(hasScope(['sourcemaps'], 'sourcemaps', '*'), true);
+  assert.equal(hasScope(['flags:write'], 'export', '*'), false);
+});
+
 test('a key that can write anywhere acts as a member', () => {
   assert.equal(canWrite(['read']), false);
   assert.equal(canWrite(['flags:read', 'export']), false);

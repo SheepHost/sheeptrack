@@ -204,7 +204,7 @@ export class FlagEditorPage {
     if (!p) return;
     this.loading.set(true); this.failed.set(false); this.errors.set({}); this.result.set(null);
     try {
-      const [siblings, cohorts] = await Promise.all([firstValueFrom(this.api.list(p, {})), firstValueFrom(this.api.cohorts(p)).catch(() => [] as CohortLite[])]);
+      const [siblings, cohorts] = await Promise.all([this.api.listAll(p, {}).then((r) => r.rows), firstValueFrom(this.api.cohorts(p)).catch(() => [] as CohortLite[])]);
       this.siblings.set(siblings); this.cohorts.set(cohorts);
       if (this.isNew()) this.reset(emptyForm(this.filters.value().env === 'prod' ? 'prod' : 'dev'), null);
       else { const r = await firstValueFrom(this.api.get(p, this.id())); this.reset(rowToForm(r), r); }
@@ -217,7 +217,15 @@ export class FlagEditorPage {
   protected set(p: Partial<FlagForm>): void { this.form.update((f) => ({ ...f, ...p })); }
   protected setVariant(i: number, p: Partial<{ key: string; weight: number }>) { this.form.update((f) => ({ ...f, variants: patchAt(f.variants, i, p) })); }
   protected addVariant() { this.form.update((f) => ({ ...f, variants: [...f.variants, { key: f.variants.length ? '' : 'control', weight: 0 }] })); }
-  protected removeVariant(i: number) { this.form.update((f) => ({ ...f, variants: removeAt(f.variants, i) })); }
+  protected removeVariant(i: number) {
+    // Groups forced onto the removed variant (and its payload) would be refused by the server with an error the form cannot show: clean them here.
+    this.form.update((f) => {
+      const gone = f.variants[i]?.key;
+      return { ...f, variants: removeAt(f.variants, i),
+        groups: gone ? f.groups.map((g) => (g.variant === gone ? { ...g, variant: '' } : g)) : f.groups,
+        payloads: gone ? f.payloads.filter((p) => p.key.trim() !== gone) : f.payloads };
+    });
+  }
   protected equalize() {
     this.form.update((f) => {
       const n = f.variants.length, base = Math.floor((100 / n) * 100) / 100;
@@ -267,6 +275,8 @@ export class FlagEditorPage {
       const raw = e.error?.message, msgs: string[] = Array.isArray(raw) ? raw : [String(raw ?? '')];
       const out: FormErrors = {};
       for (const m of msgs) { const { path, text } = serverErrorField(m); out[path] = text; }
+      // Whatever field the message maps to, the user must see that the save was refused (some paths have no input to show it).
+      out[''] ||= msgs.join(' · ');
       this.errors.set(out);
     } else if (e instanceof HttpErrorResponse && e.status === 409) { this.errors.set({ '': this.t('flags.conflict') }); }
     else this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'flags.forbidden' : 'flags.saveFailed'), 'error');
@@ -285,10 +295,17 @@ export class FlagEditorPage {
   protected async evaluate(): Promise<void> {
     const p = this.project();
     if (!p) return;
-    let properties: Record<string, unknown> = {};
-    try { properties = JSON.parse(this.props().trim() || '{}'); } catch { this.evalError.set(this.t('flags.err.json')); return; }
-    this.evalError.set(''); this.evaluating.set(true);
-    try { this.result.set(await firstValueFrom(this.api.evaluate(p, this.id(), this.distinctId(), properties))); }
-    catch { this.evalError.set(this.t('flags.saveFailed')); } finally { this.evaluating.set(false); }
+    let properties: unknown = {};
+    try { properties = JSON.parse(this.props().trim() || '{}'); } catch { properties = null; }
+    // The server wants an object: a number, a list or null would come back as a 400 about something the user did not type.
+    if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) { this.result.set(null); this.evalError.set(this.t('flags.err.json')); return; }
+    this.evalError.set(''); this.result.set(null); this.evaluating.set(true);
+    try { this.result.set(await firstValueFrom(this.api.evaluate(p, this.id(), this.distinctId(), properties as Record<string, unknown>))); }
+    catch (e) {
+      // A refused request says why (a 400, or a 429: the preview is throttled per user id, the message says when to retry); any other failure
+      // must not look like a result ("excluded"): nothing is shown but the error.
+      const msg = e instanceof HttpErrorResponse && (e.status === 400 || e.status === 429) ? [e.error?.message].flat().filter((m): m is string => typeof m === 'string').join(' ') : '';
+      this.evalError.set(msg || this.t('flags.evalFailed'));
+    } finally { this.evaluating.set(false); }
   }
 }

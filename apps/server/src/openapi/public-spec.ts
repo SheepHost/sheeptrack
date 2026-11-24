@@ -89,7 +89,7 @@ export function buildPublicSpec(app: INestApplication, full: OpenAPIObject): Ope
         security: [{ apiKey: [] }],
         'x-required-scopes': acceptedScopes(route),
         responses: {
-          ...Object.fromEntries(Object.entries(op.responses ?? {}).map(([code, r]) => [code, { ...r, description: (r as { description?: string }).description || (code === '204' ? 'No content' : 'Success'), headers: RATE_HEADERS }])),
+          ...Object.fromEntries(Object.entries(op.responses ?? {}).map(([code, r]) => [code, { ...r, description: (r as { description?: string }).description || (code === '204' ? 'No content' : 'Success'), headers: { ...RATE_HEADERS, ...(r as { headers?: object }).headers } }])),
           ...Object.fromEntries(Object.entries(ERRORS).map(([code, description]) => [code, { description, content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' } } } }])),
         },
       } as OperationObject;

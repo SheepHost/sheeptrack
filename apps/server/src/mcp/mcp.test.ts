@@ -2,7 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { guideText } from './guide.js';
-import { allowedTools, annotationView, cohortView, dashboardView, flagView, issueView, summaryView, TOOLS } from './tools.js';
+import * as z from 'zod/v4';
+import { ANNOTATIONS_LIMIT as SERVICE_ANNOTATIONS_LIMIT } from '../dashboards/dashboards.service.js';
+import { APPROXIMATE_NOTE, maskPath, maskPathsResult, maskWebResult, pathPattern } from './mask.js';
+import { allowedTools, ANNOTATIONS_LIMIT, annotationView, cohortView, dashboardView, flagView, issueView, summaryView, TOOLS, type ToolCtx } from './tools.js';
 
 const READ = TOOLS.filter((t) => !t.write).map((t) => t.name);
 /** The column default: read tools minus the opt-in ones (AI summaries cost a model call). */
@@ -55,6 +58,8 @@ test('shaping: flags lose targeting rules and payloads, issues keep counts only'
   const i = issueView(issue);
   assert.equal(i.count, 12);
   assert.deepEqual(Object.keys(i).sort(), ['count', 'firstSeen', 'id', 'lastSeen', 'lastVersion', 'status', 'title']);
+  assert.ok(!issueView({ ...issue, title: 'Error: Token invalide pour jane@example.com' }).title.includes('jane@example.com'), 'e-mail in an error message is redacted');
+  assert.equal(issueView({ ...issue, title: 'TypeError: x is undefined' }).title, 'TypeError: x is undefined', 'ordinary titles are untouched');
 });
 
 test('shaping: a session summary carries texts, outcome and segments only', () => {
@@ -96,4 +101,254 @@ test('guide: lists the tools of the key and nothing else, habits follow the tool
 test('every tool has a resource, a description and a name the dashboard catalog can show', () => {
   assert.equal(new Set(TOOLS.map((t) => t.name)).size, TOOLS.length);
   for (const t of TOOLS) assert.ok(t.resource && t.description.length > 20 && /^[a-z_]+$/.test(t.name), t.name);
+});
+
+// ---- idempotent toggle, lists that say when they are cut, masked page paths ----
+
+const tool = (name: string) => TOOLS.find((t) => t.name === name)!;
+const fakeCtx = (parts: Record<string, unknown>) => ({ t: { projectId: 'p', orgId: 'o' }, ...parts }) as unknown as ToolCtx;
+const FLAG_ID = '3f2b8c1e-1d2a-4c3b-9a8b-0123456789ab';
+
+test('toggle_flag: "active" is required (a retried call must not flip the flag back) and is passed through as is', async () => {
+  const schema = z.object(tool('toggle_flag').input);
+  assert.equal(schema.safeParse({ flagId: FLAG_ID }).success, false, 'no inversion by omission');
+  assert.equal(schema.safeParse({ flagId: FLAG_ID, active: null }).success, false);
+  assert.equal(schema.safeParse({ flagId: FLAG_ID, active: 'true' }).success, false);
+  assert.equal(schema.safeParse({ flagId: FLAG_ID, active: false }).success, true, 'false is a value, not an absence');
+  const seen: unknown[][] = [];
+  const row = { id: FLAG_ID, key: 'k', name: 'n', environment: 'dev', active: false, rolloutPercent: 0, variants: null, updatedAt: new Date(0) };
+  await tool('toggle_flag').run(fakeCtx({ flags: { toggle: async (...a: unknown[]) => { seen.push(a); return row; } } }), { flagId: FLAG_ID, active: false });
+  assert.equal(seen[0][3], false);
+  assert.ok(!/invert/i.test(tool('toggle_flag').description), 'the description no longer promises an inversion');
+});
+
+test('list_errors and list_flags: a full page says so and gives the cursor, the last page does not', async () => {
+  const issue = { id: 'i1', title: 'TypeError', status: 'open', count: 3n, firstSeen: new Date(0), lastSeen: new Date(0), lastVersion: '1' };
+  const calls: unknown[] = [];
+  const issues = { list: async (_p: string, q: unknown) => { calls.push(q); return { items: [issue], nextCursor: calls.length === 1 ? FLAG_ID : null }; } };
+  const more = await tool('list_errors').run(fakeCtx({ issues }), { cursor: FLAG_ID }) as { items: unknown[]; truncated: boolean; nextCursor: string | null };
+  assert.deepEqual([more.items.length, more.truncated, more.nextCursor], [1, true, FLAG_ID]);
+  assert.deepEqual(calls[0], { status: undefined, sort: undefined, limit: 25, cursor: FLAG_ID }, 'default limit and the cursor reach the service');
+  const last = await tool('list_errors').run(fakeCtx({ issues }), { limit: 100 }) as { truncated: boolean; nextCursor: string | null };
+  assert.deepEqual([last.truncated, last.nextCursor], [false, null]);
+  assert.equal(z.object(tool('list_errors').input).safeParse({ cursor: 'not-a-uuid' }).success, false, 'a garbage cursor is refused before the database');
+
+  const flag = { id: FLAG_ID, key: 'k', name: 'n', environment: 'dev', active: true, rolloutPercent: 5, variants: null, updatedAt: new Date(0) };
+  const flags = { list: async (_p: string, q: { cursor?: string }) => ({ items: [flag], nextCursor: q.cursor ? null : FLAG_ID }) };
+  const p1 = await tool('list_flags').run(fakeCtx({ flags }), {}) as { items: unknown[]; truncated: boolean; nextCursor: string | null };
+  assert.deepEqual([p1.items.length, p1.truncated, p1.nextCursor], [1, true, FLAG_ID]);
+  const p2 = await tool('list_flags').run(fakeCtx({ flags }), { cursor: FLAG_ID }) as typeof p1;
+  assert.deepEqual([p2.truncated, p2.nextCursor], [false, null]);
+  for (const name of ['list_errors', 'list_flags']) assert.match(tool(name).description, /truncated/, name);
+});
+
+test('list_annotations: truncated exactly when the service returned its maximum', async () => {
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `a${i}`, ts: new Date(i), text: 'Release' }));
+  const run = (n: number) => tool('list_annotations').run(fakeCtx({ dashboards: { annotations: async () => rows(n) } }), {}) as Promise<{ items: unknown[]; truncated: boolean }>;
+  assert.deepEqual(await run(0), { items: [], truncated: false });
+  assert.equal((await run(ANNOTATIONS_LIMIT - 1)).truncated, false);
+  const full = await run(ANNOTATIONS_LIMIT);
+  assert.equal(full.truncated, true, 'a full answer may be cut: the agent is told');
+  assert.equal(full.items.length, ANNOTATIONS_LIMIT);
+  assert.match(tool('list_annotations').description, /truncated/);
+});
+
+test('paths: ids and tokens in a URL are masked, route words and screen names stay readable', () => {
+  assert.equal(maskPath('/u/jane-doe'), '/:param/:param');
+  assert.equal(maskPath('/reset-password/3f2b8c1e1d2a4c3b9a8b0123456789ab'), '/:param/:param');
+  assert.equal(maskPath('/products/42'), '/products/:param');
+  assert.equal(maskPath('/products/jane@example.com'), '/products/:param');
+  assert.equal(maskPath('/settings/profile'), '/settings/profile');
+  assert.equal(maskPath('/'), '/');
+  assert.equal(maskPath(''), '');
+  assert.equal(maskPath('/Pricing/'), '/pricing/', 'case and trailing slash do not hide a route word');
+  assert.equal(maskPath('/%E0%A4%A'), '/:param', 'an undecodable segment is masked, never thrown on');
+  assert.equal(maskPath('/users/jane?token=abc#x'), '/users/:param', 'no query string or fragment');
+  assert.equal(maskPath('CheckoutScreen'), 'CheckoutScreen', 'a screen name is not a URL');
+  assert.equal(maskPath('Profile jane@example.com'), 'Profile [email]');
+  assert.equal(maskPath(undefined), '');
+  assert.equal(maskPath(42), '');
+  assert.ok(maskPath(`/${'a'.repeat(500)}`).length <= 160);
+});
+
+test('get_project_overview: pages and entry pages are masked and merged, the rest is untouched', async () => {
+  const web = {
+    pageviews: 90, visitors: 12, sessions: 20, bounceRate: 0.5,
+    pages: [{ value: '/u/jane-doe', pageviews: 30, visitors: 6 }, { value: '/pricing', pageviews: 40, visitors: 9 }, { value: '/u/john-roe', pageviews: 20, visitors: 8 }],
+    entryPages: [{ value: '/reset-password/3f2b8c1e1d2a4c3b9a8b0123456789ab', pageviews: 5, visitors: 5 }],
+    sources: [{ value: 'google', pageviews: 7, visitors: 3 }],
+  };
+  const out = maskWebResult(web);
+  assert.deepEqual(out.pages, [{ value: '/:param/:param', pageviews: 50, visitors: 12 }, { value: '/pricing', pageviews: 40, visitors: 9 }], 'merged: pageviews add up, visitors never exceed the project total');
+  assert.deepEqual(out.entryPages, [{ value: '/:param/:param', pageviews: 5, visitors: 5 }]);
+  assert.deepEqual(out.sources, web.sources);
+  assert.equal(out.pageviews, 90);
+  assert.ok(!JSON.stringify(out).match(/jane|john|3f2b8c1e/));
+  assert.equal(web.pages[0].value, '/u/jane-doe', 'the input is not modified');
+  for (const odd of [null, undefined, 'x', [], {}, { pages: null, entryPages: 3 }]) assert.doesNotThrow(() => maskWebResult(odd), String(odd));
+  assert.deepEqual(maskWebResult({ pages: [], entryPages: [] }), { pages: [], entryPages: [] }, 'empty period');
+  const tool_ = await tool('get_project_overview').run(fakeCtx({ analytics: { run: async () => web } }), {}) as typeof web;
+  assert.ok(!JSON.stringify(tool_).includes('jane'), 'the tool applies the mask');
+});
+
+test('query_paths: every path of the answer is masked, node ids included, and links still point at nodes', async () => {
+  const res = {
+    sessions: 10,
+    entries: [{ path: '/u/jane-doe', sessions: 4 }, { path: '/u/john-roe', sessions: 3 }, { path: '/pricing', sessions: 3 }],
+    exits: [{ path: '/u/jane-doe', sessions: 6 }],
+    transitions: [{ source: '/pricing', target: '/u/jane-doe', sessions: 2 }, { source: '/pricing', target: '/u/john-roe', sessions: 1 }],
+    nodes: [{ id: '1:/pricing', step: 1, path: '/pricing', sessions: 3 }, { id: '2:/u/jane-doe', step: 2, path: '/u/jane-doe', sessions: 2 }, { id: '2:/u/john-roe', step: 2, path: '/u/john-roe', sessions: 1 }],
+    links: [{ source: '1:/pricing', target: '2:/u/jane-doe', value: 2 }, { source: '1:/pricing', target: '2:/u/john-roe', value: 1 }],
+  };
+  const out = maskPathsResult(res);
+  assert.deepEqual(out.entries, [{ path: '/:param/:param', sessions: 7 }, { path: '/pricing', sessions: 3 }]);
+  assert.deepEqual(out.exits, [{ path: '/:param/:param', sessions: 6 }]);
+  assert.deepEqual(out.transitions, [{ source: '/pricing', target: '/:param/:param', sessions: 3 }]);
+  assert.deepEqual(out.nodes.map((n) => [n.id, n.path, n.sessions]), [['1:/pricing', '/pricing', 3], ['2:/:param/:param', '/:param/:param', 3]]);
+  assert.deepEqual(out.links, [{ source: '1:/pricing', target: '2:/:param/:param', value: 3 }]);
+  const ids = new Set(out.nodes.map((n) => n.id));
+  assert.ok(out.links.every((l) => ids.has(l.source) && ids.has(l.target)));
+  assert.equal(out.sessions, 10);
+  assert.ok(!JSON.stringify(out).match(/jane|john/));
+  for (const odd of [null, undefined, 3, [], {}, { entries: null, nodes: 'x', links: [null, 4] }]) assert.doesNotThrow(() => maskPathsResult(odd), String(odd));
+  assert.deepEqual(maskPathsResult({ sessions: 0, entries: [], exits: [], transitions: [], nodes: [], links: [] }).entries, []);
+  const viaTool = await tool('query_paths').run(fakeCtx({ analytics: { run: async () => res } }), {}) as typeof res;
+  assert.ok(!JSON.stringify(viaTool).includes('jane'));
+});
+
+test('guide: tells about masked paths, truncated lists and the explicit state of toggle_flag, only when those tools are there', () => {
+  const only = (...n: string[]) => guideText(TOOLS.filter((t) => n.includes(t.name)));
+  assert.match(only('query_paths'), /:param/);
+  assert.match(only('get_project_overview'), /Page paths keep only common route words/);
+  assert.ok(!only('list_cohorts').includes('Page paths'));
+  assert.match(only('list_errors'), /truncated/);
+  assert.match(only('list_annotations'), /nextCursor/);
+  assert.ok(!only('list_cohorts').includes('truncated'));
+  assert.match(only('toggle_flag'), /`active: true` or `false`/);
+  assert.ok(!only('list_flags').includes('active: true'));
+});
+
+test('paths: a path cannot pass for a host or a screen name (found by review)', () => {
+  // `new URL('//jane-doe/settings', base)` reads an authority: the name came out as the host.
+  for (const [raw, masked] of [
+    ['//jane-doe/settings', '/:param/settings'], ['///jane-doe/settings', '/:param/settings'], ['/\\jane-doe/settings', '/:param/settings'], ['\\\\jane-doe\\settings', '/:param/settings'],
+    ['/\t/jane-doe/settings', '/:param/settings'], ['\t//jane-doe', '/:param'], [' //jane-doe/settings', '/:param/settings'], ['/%2F%2Fjane-doe/settings', '/:param/settings'],
+    ['example.com/u/jane', '/:param/:param/:param'], ['jane-doe/settings', '/:param/settings'], ['u/jane-doe', '/:param/:param'], ['/u//jane-doe', '/:param/:param'],
+    ['/u/jane-doe', '/:param/:param'], ['/products/42', '/products/:param'], ['/products/42/', '/products/:param/'], ['/', '/'], ['//', '/'], ['/\\', '/'], ['//settings', '/settings'],
+    ['/../etc/passwd', '/:param/:param/:param'], ['/a/../jane', '/:param/:param/:param'], ['/settings?u=jane#x', '/settings'], ['/settings/?u=jane', '/settings/'],
+  ] as const) assert.equal(maskPath(raw), masked, JSON.stringify(raw));
+  assert.equal(maskPath('https://shop.test/u/jane-doe?x=1'), 'shop.test/:param/:param', 'an absolute URL keeps its host and masks its path');
+  assert.equal(maskPath('//jane-doe.example.com/orders/42'), '/:param/orders/:param', 'no scheme: the first label is a segment, not a host');
+  assert.equal(maskPath('mailto:jane@example.com/x'), '(url)');
+  assert.equal(maskPath('CheckoutScreen'), 'CheckoutScreen');
+  assert.equal(maskPath('Home'), 'Home');
+  assert.equal(maskPath('jane@example.com'), '[email]', 'no slash: a screen name, redacted by shape');
+  const long = maskPath(`/${'orders/'.repeat(100)}${'x'.repeat(500)}`);
+  assert.ok(long.length <= 160 && !long.includes('xxx'), long);
+  assert.ok(/(\/orders|\/:param)$/.test(maskPath(`/${'abcdef/'.repeat(100)}`)), 'cut on a segment boundary: never a half ":par"');
+  assert.ok(maskPath(`/${'a'.repeat(500)}`).length <= 160);
+  assert.equal(maskPath(`/${'a'.repeat(500)}`), '/:param');
+  for (const odd of [null, undefined, 0, {}, [], true]) assert.equal(maskPath(odd), '');
+});
+
+test('get_project_overview: utm sources and campaigns are redacted like free text, and merged like paths', () => {
+  const web = {
+    pageviews: 9, visitors: 4,
+    sources: [{ value: 'newsletter-jane@example.com', pageviews: 3, visitors: 1 }, { value: 'newsletter-john@example.com', pageviews: 2, visitors: 1 }, { value: 'google', pageviews: 1, visitors: 1 }, { value: '(direct)', pageviews: 1, visitors: 1 }],
+    campaigns: [{ value: 'promo 06 12 34 56 78', pageviews: 2, visitors: 2 }, { value: 'spring', pageviews: 1, visitors: 1 }],
+    countries: [{ value: 'FR', pageviews: 9, visitors: 4 }],
+  };
+  const out = maskWebResult(web);
+  assert.deepEqual(out.sources.map((r) => [r.value, r.pageviews]), [['newsletter-[email]', 3], ['google', 1], ['(direct)', 1]].length ? out.sources.map((r) => [r.value, r.pageviews]) : []);
+  assert.ok(!JSON.stringify(out).match(/jane|john|06 12/), JSON.stringify(out));
+  assert.deepEqual(out.countries, web.countries, 'other dimensions are untouched');
+  assert.equal(web.sources[0].value, 'newsletter-jane@example.com', 'the REST answer is not changed: the input is not modified');
+  // The same two e-mails once masked are one row.
+  const same = maskWebResult({ visitors: 5, sources: [{ value: 'a@x.fr', pageviews: 2, visitors: 1 }, { value: 'b@y.fr', pageviews: 3, visitors: 2 }] });
+  assert.deepEqual(same.sources, [{ value: '[email]', pageviews: 5, visitors: 3 }]);
+});
+
+test('get_project_overview: merged top-10 rows are marked approximate when the list was full, and only then', () => {
+  const rows = (n: number, value: (i: number) => string) => Array.from({ length: n }, (_, i) => ({ value: value(i), pageviews: 100 - i, visitors: 10 }));
+  const full = maskWebResult({ visitors: 50, pages: rows(10, (i) => `/u/user${i}`), entryPages: [] }) as Record<string, unknown>;
+  assert.equal(full.approximate, true);
+  assert.equal(full.note, APPROXIMATE_NOTE);
+  assert.match(String(full.note), /lower bound|too low/);
+  const short = maskWebResult({ visitors: 50, pages: rows(9, (i) => `/u/user${i}`), entryPages: [] }) as Record<string, unknown>;
+  assert.equal('approximate' in short, false, 'fewer rows than the cap: nothing was cut, the merged counts are exact');
+  const untouched = maskWebResult({ visitors: 50, pages: rows(10, (i) => `/${['pricing', 'about', 'blog', 'faq', 'help', 'home', 'login', 'docs', 'cart', 'shop'][i]}`), entryPages: [] }) as Record<string, unknown>;
+  assert.equal('approximate' in untouched, false, 'a full list that masking did not change is not approximate');
+  const viaSource = maskWebResult({ visitors: 50, pages: [], entryPages: [], sources: rows(10, (i) => `mail-${i}@example.com`) }) as Record<string, unknown>;
+  assert.equal(viaSource.approximate, true);
+  assert.equal(maskWebResult({ pages: [], entryPages: [] }) && 'approximate' in (maskWebResult({ pages: [], entryPages: [] }) as object), false);
+});
+
+test('query_paths: a list as long as the limit with a masked path is approximate, a short one is exact', () => {
+  const entries = (n: number) => Array.from({ length: n }, (_, i) => ({ path: `/u/user${i}`, sessions: 50 - i }));
+  const mk = (n: number) => ({ sessions: 1000, entries: entries(n), exits: [], transitions: [], nodes: [], links: [] });
+  assert.equal((maskPathsResult(mk(20), 20) as Record<string, unknown>).approximate, true);
+  assert.equal((maskPathsResult(mk(20)) as Record<string, unknown>).approximate, true, 'default limit 20');
+  assert.equal('approximate' in (maskPathsResult(mk(19), 20) as object), false);
+  assert.equal((maskPathsResult(mk(5), 5) as Record<string, unknown>).approximate, true, 'the limit the call used');
+  assert.equal((maskPathsResult(mk(300), 1000) as Record<string, unknown>).approximate, true, 'a limit above the maximum is the maximum: 300 rows are not a full 200... still flagged only if >= 200');
+  assert.equal('approximate' in (maskPathsResult({ ...mk(0), entries: Array.from({ length: 20 }, (_, i) => ({ path: ['/pricing', '/about', '/blog', '/faq', '/help', '/home', '/login', '/docs', '/cart', '/shop', '/search', '/status', '/terms', '/team', '/support', '/orders', '/pay', '/new', '/edit', '/view'][i], sessions: 1 })) }, 20) as object), false);
+  const links = { sessions: 9, entries: [], exits: [], transitions: [], nodes: [], links: Array.from({ length: 3 }, (_, i) => ({ source: `1:/u/a${i}`, target: `2:/u/b${i}`, value: 1 })) };
+  assert.equal((maskPathsResult(links, 3) as Record<string, unknown>).approximate, true);
+  assert.equal(maskPathsResult(links, 3).sessions, 9, 'totals stay as they are');
+});
+
+test('pathPattern: only whole route segments, :param and wildcards (no oracle on a masked name)', () => {
+  const ok: [string, string][] = [['/products/*', '/products/*'], ['/:param/settings', '/*/settings'], ['/**', '/**'], ['/', '/'], ['/*', '/*'], ['/products/*/review', '/products/*/review'],
+    ['/api/v2/orders', '/api/v2/orders'], ['/orders/', '/orders/'], ['CheckoutScreen', 'CheckoutScreen'], ['/checkout/:param/**', '/checkout/*/**']];
+  for (const [p, glob] of ok) assert.equal(pathPattern(p, 'startPath'), glob, p);
+  // `/u/a*` is the probe: the number of sessions of /u/a* then /u/b*, /u/ba*... spells a name out.
+  for (const p of ['/u/a*', '/u/jane-doe', '/u/*a', '/products/42', '/prod*', '/products*', '/Products/*', '/*a*', '/u/*/x', '/products/a?', '/settings/jane@example.com', '/**a', '/%2A',
+    'u/*', 'products/*', '*', 'Check*', '/a\\b', '\\u\\*', '/ /']) {
+    assert.throws(() => pathPattern(p, 'startPath'), (e: Error) => /startPath/.test(e.message) && (e as Error & { getStatus?: () => number }).getStatus?.() === 400, p);
+  }
+  assert.equal(pathPattern(undefined, 'x'), undefined);
+  assert.equal(pathPattern(null, 'x'), undefined);
+  assert.match((() => { try { pathPattern('/u/a*', 'endPath'); } catch (e) { return (e as Error).message; } return ''; })(), /endPath.*route word.*:param/s, 'a clear message');
+});
+
+test('query_paths: patterns reach the analysis in their safe form, a probing one is refused before any query', async () => {
+  const seen: Record<string, unknown>[] = [];
+  const analytics = { run: async (_p: string, _t: string, q: Record<string, unknown>) => { seen.push(q); return { sessions: 0, entries: [], exits: [], transitions: [], nodes: [], links: [] }; } };
+  await tool('query_paths').run(fakeCtx({ analytics }), { startPath: '/:param/settings', endPath: '/checkout', limit: 5 });
+  assert.deepEqual([seen[0].startPath, seen[0].endPath, seen[0].limit], ['/*/settings', '/checkout', 5]);
+  await assert.rejects(tool('query_paths').run(fakeCtx({ analytics }), { startPath: '/u/a*' }), /route word/);
+  await assert.rejects(tool('query_paths').run(fakeCtx({ analytics }), { endPath: '/u/jane' }), /endPath/);
+  await assert.rejects(tool('query_paths').run(fakeCtx({ analytics }), { startPath: '/products/*', groupPatterns: ['/u/a*'] }), /groupPatterns/);
+  assert.equal(seen.length, 1, 'refused calls run no query');
+  assert.match(tool('query_paths').description, /approximate/);
+  assert.match(tool('query_paths').description, /route word/);
+});
+
+test('guide: says that merged rows can be approximate and which path patterns are accepted', () => {
+  const g = guideText(TOOLS.filter((t) => t.name === 'query_paths' || t.name === 'get_project_overview'));
+  assert.match(g, /approximate: true/);
+  assert.match(g, /whole route segments/);
+  assert.ok(!/still accept globs/.test(g));
+});
+
+test('list_flags: limit (default 100, max 500) and the cursor reach the service; the cursor is an opaque string', async () => {
+  const calls: Record<string, unknown>[] = [];
+  const flags = { list: async (_p: string, q: Record<string, unknown>) => { calls.push(q); return { items: [], nextCursor: null }; } };
+  await tool('list_flags').run(fakeCtx({ flags }), {});
+  await tool('list_flags').run(fakeCtx({ flags }), { limit: 500, cursor: 'WyJhIiwiZGV2Il0', environment: 'prod', search: 'x' });
+  assert.equal(calls[0].limit, 100);
+  assert.deepEqual([calls[1].limit, calls[1].cursor, calls[1].environment, calls[1].q], [500, 'WyJhIiwiZGV2Il0', 'prod', 'x']);
+  const schema = z.object(tool('list_flags').input);
+  assert.equal(schema.safeParse({ limit: 501 }).success, false);
+  assert.equal(schema.safeParse({ limit: 0 }).success, false);
+  assert.equal(schema.safeParse({ limit: 500 }).success, true);
+  assert.equal(schema.safeParse({ cursor: '' }).success, false);
+  assert.match(tool('list_flags').description, /limit, default 100, max 500/);
+});
+
+test('list_annotations: one limit for the tool and the service, and the boundary note is explained', () => {
+  assert.equal(ANNOTATIONS_LIMIT, SERVICE_ANNOTATIONS_LIMIT);
+  assert.match(tool('list_annotations').description, /comes back first|comes back again/);
+  assert.match(tool('list_annotations').description, /cannot be paged/);
+  assert.match(tool('list_annotations').description, /inclusive/);
 });

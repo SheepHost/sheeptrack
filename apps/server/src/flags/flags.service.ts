@@ -6,9 +6,12 @@ import { ROLE_RANK } from '../auth/decorators.js';
 import { AuditService, actorOf } from '../core/audit.service.js';
 import { runLocked } from '../core/lock.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
+import { RateLimiter } from '../core/rate-limiter.js';
 import type { Principal, TenantStore } from '../core/tenant-context.js';
+import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { IngestService } from '../ingest/ingest.service.js';
-import { cohortIds, isServerOnly, resolveCohorts } from '../ingest/ingest.lib.js';
+import { UUID_RE } from '../auth/auth.guard.js';
+import { cohortIds, flagProps, isServerOnly, resolveCohorts } from '../ingest/ingest.lib.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import type { CreateFlagDto, EvaluateFlagDto, ListFlagsQuery, UpdateFlagDto } from './dto.js';
 import { effectiveActive, toFlagDefinition, validateRules } from './flags.lib.js';
@@ -34,6 +37,33 @@ export const snapshot = (f: FeatureFlag): FlagSnapshot => ({
   scheduleOn: f.scheduleOn?.toISOString() ?? null, scheduleOff: f.scheduleOff?.toISOString() ?? null, dependsOn: f.dependsOn,
 });
 
+/** Flags per page of the list (also its maximum `limit`). */
+export const FLAGS_PAGE = 500;
+
+/**
+ * Where a page of the list ended: (key, environment), the sort order of the list. Opaque to clients (base64url of a JSON pair) and
+ * keyset-based on purpose: it names a position, not a row, so it stays valid when the flag it came from is deleted between two pages.
+ */
+export const encodeFlagCursor = (f: { key: string; environment: string }): string => Buffer.from(JSON.stringify([f.key, f.environment])).toString('base64url');
+export function decodeFlagCursor(cursor: string): { key: string; environment: 'prod' | 'dev' } {
+  try {
+    const v: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    if (Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && v[0].length >= 1 && v[0].length <= 100 && (v[1] === 'prod' || v[1] === 'dev')) {
+      const out = { key: v[0], environment: v[1] as 'prod' | 'dev' };
+      if (encodeFlagCursor(out) === cursor) return out; // canonical form only: no padding, no stray characters that the decoder would skip
+    }
+  } catch { /* falls through */ }
+  throw new BadRequestException('Invalid cursor: pass the X-Next-Cursor value of the previous page as is');
+}
+
+/**
+ * The flags preview (POST .../evaluate) answers "is this person in this flag?" like the SDK endpoint does, so it gets the same
+ * per-distinct-id bucket as IngestService.flagsThrottle (1 per second, burst 10): without it an API key could probe the membership of a
+ * person in a cohort faster than the public endpoint allows. Its own bucket (IngestService keeps its limiter private), same numbers.
+ */
+const PREVIEW_DID_RPS = 1;
+const PREVIEW_DID_BURST = 10;
+
 const json = (v: unknown) => (v === null || v === undefined ? Prisma.DbNull : (v as Prisma.InputJsonValue));
 const iso = (v: string | null | undefined) => (v ? new Date(v) : null);
 const userId = (p?: Principal) => (p?.kind === 'user' ? p.id : null);
@@ -49,6 +79,7 @@ const withServerOnly = (s: Omit<FlagSnapshot, 'serverOnly'>): FlagSnapshot => ({
 @Injectable()
 export class FlagsService {
   private readonly log = new Logger('FlagsService');
+  private readonly previewLimiter = new RateLimiter();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -62,7 +93,14 @@ export class FlagsService {
     if (env === 'prod' && (!role || ROLE_RANK[role] < ROLE_RANK.admin)) throw new ForbiddenException('Only owners and administrators can modify production flags');
   }
 
+  /**
+   * Flags of the project by (key, environment), `limit` at a time (default and maximum: FLAGS_PAGE). A full page that is not
+   * the last one carries `nextCursor`: pass it back as `cursor` for the next page (null on the last page). The cursor is a position
+   * (see encodeFlagCursor), so deleting a flag between two pages loses nothing; a cursor that is not one is a 400.
+   */
   async list(projectId: string, q: ListFlagsQuery) {
+    const limit = Math.min(q.limit ?? FLAGS_PAGE, FLAGS_PAGE);
+    const after = q.cursor ? decodeFlagCursor(q.cursor) : null;
     const rows = await this.prisma.tenant((tx) => tx.featureFlag.findMany({
       where: {
         projectId,
@@ -70,11 +108,13 @@ export class FlagsService {
         ...(q.active ? { active: q.active === 'true' } : {}),
         ...(q.q ? { OR: [{ key: { contains: q.q, mode: 'insensitive' } }, { name: { contains: q.q, mode: 'insensitive' } }] } : {}),
         ...(q.updatedAfter || q.updatedBefore ? { updatedAt: { ...(q.updatedAfter ? { gte: new Date(q.updatedAfter) } : {}), ...(q.updatedBefore ? { lte: new Date(q.updatedBefore) } : {}) } } : {}),
+        ...(after ? { AND: [{ OR: [{ key: { gt: after.key } }, { key: after.key, environment: { gt: after.environment } }] }] } : {}),
       },
-      orderBy: [{ key: 'asc' }, { environment: 'asc' }], take: 500,
+      orderBy: [{ key: 'asc' }, { environment: 'asc' }], take: limit + 1,
     }));
+    const page = rows.slice(0, limit);
     const eff = await this.effectiveByEnv(projectId);
-    return rows.map((r) => this.withEffective(r, eff));
+    return { items: page.map((r) => this.withEffective(r, eff)), nextCursor: rows.length > limit ? encodeFlagCursor(page[limit - 1]) : null };
   }
 
   async get(projectId: string, flagId: string) {
@@ -193,14 +233,21 @@ export class FlagsService {
     return this.prisma.tenant((tx) => tx.featureFlagHistory.findMany({ where: { flagId }, orderBy: { version: 'desc' }, take: 200 }));
   }
 
-  /** Admin preview: what would this user get? Cohorts go through the CohortLookup (cohort_members or CohortsService). */
-  async evaluate(projectId: string, flagId: string, dto: EvaluateFlagDto) {
+  /**
+   * Admin preview: what would this user get? Same inputs as POST /i/v1/flags (IngestService.evaluateFlags), through the same
+   * functions: the person's stored traits and cohorts (one flagContext lookup), the typed properties without ids or e-mail
+   * (flagProps). The country comes from GeoIP for an SDK; here it is the one typed in the properties. A failing lookup is an
+   * error, not "not a member": the preview must not show a result the SDK would not get.
+   */
+  async evaluate(t: TenantStore, projectId: string, flagId: string, dto: EvaluateFlagDto) {
+    const wait = this.previewLimiter.take(`did:${projectId}:${dto.distinctId}`, PREVIEW_DID_RPS, PREVIEW_DID_BURST);
+    if (wait) throw new TooManyRequestsException(wait, `Too many previews for this distinct id: retry in ${wait} s`);
     const row = await this.find(projectId, flagId);
     const def: FlagDefinition = { ...toFlagDefinition(row), active: (await this.present(projectId, row)).effectiveActive };
-    const memberOf = new Set<string>();
-    for (const id of cohortIds([def])) if (await this.cohorts.isMember(projectId, id, dto.distinctId).catch(() => false)) memberOf.add(id);
+    const ids = cohortIds([def]).filter((id) => UUID_RE.test(id));
+    const { traits, memberOf } = await this.cohorts.flagContext(t.orgId!, projectId, dto.distinctId, ids);
     const r = resolveCohorts(def, memberOf);
-    return evaluateFlag(r.flag, dto.distinctId, { ...dto.properties, ...r.props });
+    return evaluateFlag(r.flag, dto.distinctId, { ...flagProps(dto.properties, traits, dto.distinctId), ...r.props });
   }
 
   // ---------- FR-FLG-13: scheduled activation, once a minute ----------

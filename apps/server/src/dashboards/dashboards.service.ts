@@ -7,6 +7,9 @@ import { PrismaService } from '../core/prisma.service.js';
 import type { Principal } from '../core/tenant-context.js';
 import type { WidgetDto } from './dto.js';
 
+/** Notes `annotations()` returns at most: a full answer may be cut. */
+export const ANNOTATIONS_LIMIT = 1000;
+
 @Injectable()
 export class DashboardsService {
   constructor(private readonly prisma: PrismaService, private readonly analytics: AnalyticsService, private readonly audit: AuditService) {}
@@ -60,9 +63,10 @@ export class DashboardsService {
   }
 
   // ---- annotations (FR-ADV-10) ----
+  /** At most ANNOTATIONS_LIMIT notes, oldest first, from `from` INCLUDED (gte) to `to` excluded. */
   annotations(orgId: string, projectId: string, from?: string, to?: string) {
     return this.prisma.withOrg(orgId, (tx) => tx.annotation.findMany({
-      where: { projectId, ts: { gte: from ? new Date(from) : undefined, lt: to ? new Date(to) : undefined } }, orderBy: { ts: 'asc' }, take: 1000,
+      where: { projectId, ts: { gte: from ? new Date(from) : undefined, lt: to ? new Date(to) : undefined } }, orderBy: { ts: 'asc' }, take: ANNOTATIONS_LIMIT,
     }));
   }
 

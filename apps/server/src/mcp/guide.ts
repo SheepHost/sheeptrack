@@ -13,11 +13,18 @@ export function guideText(tools: Tool[]): string {
     '',
     '## What you get',
     'Aggregates and configuration only. There are no visitor identifiers, e-mails, typed values, replays, targeting rules or stack traces in any answer, and none is needed to answer product questions.',
+    ...(tools.some((t) => t.name === 'get_project_overview' || t.name === 'query_paths')
+      ? ['Page paths keep only common route words (`/products/:param`, `/:param/settings`, `/pricing`): any other segment, the first included, is replaced by `:param`, so an identifier or a username in a URL never comes out. Rows that become the same path are added up (visitors may then be counted twice). Mobile screen names are kept, minus identifier shapes. The lists are cut at their size limit BEFORE masking, so when rows were merged and a list was full, the answer says `approximate: true` with a `note`: a merged row can then count too little (quote it as "at least"); totals stay exact. `utm` sources and campaigns are redacted the same way. Paths you pass in `startPath` / `endPath` are made of whole route segments, `:param` or `*` (`/products/*`, `/:param/settings`): any other segment is refused, since a count for `/u/a*` would spell out a masked name.']
+      : []),
     'Numbers you quote must come from a tool result of this conversation. Say so when a tool is missing or returns nothing instead of estimating.',
     '',
     '## Good habits',
     ...(tools.some((t) => t.name === 'list_events') ? ['- Start with `list_events`: event names are free-form and differ per project.'] : []),
     '- Use a period (`lastDays`, or `dateFrom` / `dateTo`) on every analysis; the default is the last 30 days.',
+    ...(tools.some((t) => ['list_errors', 'list_flags', 'list_annotations'].includes(t.name))
+      ? ['- A list answer is `{ items, truncated }`. When `truncated` is true there are more items than were returned: do not conclude from a partial list. Pass `nextCursor` back as `cursor` (errors, flags) or narrow the period (annotations), and say so if you stop early.']
+      : []),
+    ...(tools.some((t) => t.name === 'toggle_flag') ? ['- `toggle_flag` takes the state the flag must end in (`active: true` or `false`), never an inversion: repeating the call after a timeout changes nothing more.'] : []),
     ...(tools.some((t) => t.write) ? ['- A write tool changes the live product. Say what you are about to change and ask when the request was not explicit.'] : []),
     '',
     '## Tools available to this key',

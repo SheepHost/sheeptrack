@@ -61,14 +61,17 @@ export interface Comparison {
   rateControl: number; rateTest: number;
   diff: number; relativeLift: number | null;
   z: number; pValue: number;
-  /** 95 % (1 - alpha) interval of the absolute difference (unpooled standard error). */
+  /** (1 - alpha) interval of the absolute difference (unpooled standard error), alpha being the level this comparison was run at:
+   *  analyze() passes the Bonferroni-adjusted level, so with several compared variants it is wider than 95 % (97.5 % for 2 of them). */
   ci: [number, number];
   /** Same interval relative to the control rate. */
   relativeCi: [number, number] | null;
+  /** False when the normal approximation does not hold (an expected count under 5, or an arm with no exposure): the p-value is then not trusted and `significant` stays false. */
+  reliable: boolean;
   significant: boolean;
 }
 
-/** Two-sided two-proportion z-test (pooled variance for the test, unpooled for the interval). */
+/** Two-sided two-proportion z-test (pooled variance for the test, unpooled for the interval), at level `alpha` (interval: 1 - alpha). */
 export function twoProportion(control: Arm, test: Arm, alpha = 0.05): Comparison {
   const n1 = control.exposed, n2 = test.exposed;
   const p1 = n1 ? control.converted / n1 : 0, p2 = n2 ? test.converted / n2 : 0;
@@ -79,10 +82,12 @@ export function twoProportion(control: Arm, test: Arm, alpha = 0.05): Comparison
   const se = Math.sqrt((p1 * (1 - p1)) / (n1 || Infinity) + (p2 * (1 - p2)) / (n2 || Infinity));
   const k = normInv(1 - alpha / 2);
   const diff = p2 - p1;
+  // z-test validity (rule of thumb): every cell of the 2x2 table expects at least 5. 0/10 vs 4/10 gives p = 0.025 but Fisher's exact test says ~0.09.
+  const reliable = n1 > 0 && n2 > 0 && [n1, n2].every((n) => n * pooled >= 5 && n * (1 - pooled) >= 5);
   const ci: [number, number] = [diff - k * se, diff + k * se];
   return {
     rateControl: p1, rateTest: p2, diff, relativeLift: p1 ? diff / p1 : null, z, pValue, ci,
-    relativeCi: p1 ? [ci[0] / p1, ci[1] / p1] : null, significant: pValue < alpha,
+    relativeCi: p1 ? [ci[0] / p1, ci[1] / p1] : null, reliable, significant: reliable && pValue < alpha,
   };
 }
 
@@ -149,7 +154,7 @@ export interface Bayes {
   mean: number;
 }
 
-/** Beta-Binomial model with uniform priors, Monte-Carlo with a fixed seed. */
+/** Beta-Binomial model with uniform priors, Monte-Carlo with a fixed seed. `controlIdx` < 0: no control to compare with (probBeatControl is null). */
 export function bayesian(arms: Arm[], controlIdx = 0, seed = 1, draws = 20000): Bayes[] {
   const u = rng(seed);
   const samples = arms.map(() => new Float64Array(draws));
@@ -159,12 +164,12 @@ export function bayesian(arms: Arm[], controlIdx = 0, seed = 1, draws = 20000): 
     let mx = -1, arg = 0;
     arms.forEach((_, k) => { if (samples[k][i] > mx) { mx = samples[k][i]; arg = k; } });
     best[arg]++;
-    arms.forEach((_, k) => { loss[k] += mx - samples[k][i]; if (samples[k][i] > samples[controlIdx][i]) beat[k]++; });
+    arms.forEach((_, k) => { loss[k] += mx - samples[k][i]; if (controlIdx >= 0 && samples[k][i] > samples[controlIdx][i]) beat[k]++; });
   }
   return arms.map((a, k) => {
     const sorted = Float64Array.from(samples[k]).sort();
     return {
-      probBest: best[k] / draws, probBeatControl: k === controlIdx ? null : beat[k] / draws, expectedLoss: loss[k] / draws,
+      probBest: best[k] / draws, probBeatControl: controlIdx < 0 || k === controlIdx ? null : beat[k] / draws, expectedLoss: loss[k] / draws,
       credible95: [sorted[Math.floor(0.025 * draws)], sorted[Math.floor(0.975 * draws)]] as [number, number],
       mean: (1 + a.converted) / (2 + a.exposed),
     };
@@ -175,35 +180,58 @@ export function bayesian(arms: Arm[], controlIdx = 0, seed = 1, draws = 20000): 
 export interface VariantResult extends Arm { rate: number; frequentist: Comparison | null; bayesian: Bayes }
 export interface ExperimentAnalysis {
   control: string;
+  /** The level asked for (default 5 %), before the correction for several variants. */
   alpha: number;
+  /** The level each variant-vs-control test and its interval really use: alpha / (exposed variants - 1), at least 1 (Bonferroni). */
+  alphaPerComparison: number;
   variants: VariantResult[];
+  /** Over the variants that have exposures: a variant nobody was exposed to is not part of the test. */
   chiSquare: { chi2: number; df: number; pValue: number };
-  /** Per variant, to detect `mde` (relative) over the control rate with 80 % power. */
+  /** Per variant, to detect `mde` (relative) over the control rate with 80 % power, at `alphaPerComparison`. */
   minSampleSizePerVariant: number | null;
   mde: number;
+  /** Every exposed variant has at least minSampleSizePerVariant exposures (and there are two of them to compare). */
   sampleSizeReached: boolean;
   /** At least one variant differs significantly from the control. */
   significant: boolean;
-  /** Variant with the best rate among the significant (or Bayesian P(best) > 95 %); null while undecided. */
+  /**
+   * The comparisons can be trusted: the control and at least one other variant have exposures, and every exposed variant is compared on
+   * enough conversions for the normal approximation (Comparison.reliable). Variants with no exposure are ignored. When false, `leader`
+   * is null whatever the rates say: it is what "Stop & ship" must wait for.
+   */
+  reliable: boolean;
+  /** Variant with the best rate among the significant (or Bayesian P(best) > 95 %); null while undecided or not `reliable`. */
   leader: string | null;
 }
+
+/** What an arm with no exposure gets: the prior alone, no claim of being best. */
+const UNEXPOSED_BAYES: Bayes = { probBest: 0, probBeatControl: null, expectedLoss: 0, credible95: [0, 1], mean: 0.5 };
 
 export function analyze(arms: Arm[], o: { control?: string; alpha?: number; mde?: number; seed?: number } = {}): ExperimentAnalysis {
   const alpha = o.alpha ?? 0.05, mde = o.mde ?? 0.1;
   const sorted = [...arms].sort((a, b) => a.variant.localeCompare(b.variant));
   const ci = Math.max(0, sorted.findIndex((a) => a.variant === (o.control ?? 'control')));
-  const bay = bayesian(sorted, ci, o.seed ?? 1);
+  // A variant nobody was exposed to (weight 0, a variant added late) takes no part: it is no comparison to correct for, no sample to wait
+  // for, no reason to distrust the others, and no rival in the Bayesian "best".
+  const live = sorted.map((_, k) => k).filter((k) => sorted[k].exposed > 0);
+  const controlLive = live.includes(ci);
+  // Bonferroni: the exposed variants other than the control are each compared to it, so each test gets alpha / that count to keep the family-wise error at alpha.
+  const alphaAdj = alpha / Math.max(1, live.length - 1);
+  const liveArms = live.map((k) => sorted[k]);
+  const bayLive = liveArms.length ? bayesian(liveArms, controlLive ? live.indexOf(ci) : -1, o.seed ?? 1) : [];
   const variants: VariantResult[] = sorted.map((a, k) => ({
     ...a, rate: a.exposed ? a.converted / a.exposed : 0,
-    frequentist: k === ci ? null : twoProportion(sorted[ci], a, alpha), bayesian: bay[k],
+    frequentist: k === ci ? null : twoProportion(sorted[ci], a, alphaAdj), bayesian: live.includes(k) ? bayLive[live.indexOf(k)] : UNEXPOSED_BAYES,
   }));
-  const n = sorted[ci] ? minSampleSize(variants[ci].rate, mde, alpha) : null;
+  const n = sorted[ci] && controlLive ? minSampleSize(variants[ci].rate, mde, alphaAdj) : null;
   const sig = variants.some((v) => v.frequentist?.significant);
-  const best = variants.reduce((m, v) => (v.rate > m.rate ? v : m), variants[0]);
+  // No winner (frequentist or Bayesian) while a comparison rests on too few conversions: that is what "Stop & ship" acts on.
+  const reliable = controlLive && live.length >= 2 && live.every((k) => k === ci || variants[k].frequentist!.reliable);
+  const best = live.length ? variants[live.reduce((m, k) => (variants[k].rate > variants[m].rate ? k : m), live[0])] : undefined;
   return {
-    control: sorted[ci]?.variant ?? '', alpha, variants, chiSquare: chiSquare(sorted),
-    minSampleSizePerVariant: n, mde, sampleSizeReached: n !== null && sorted.every((a) => a.exposed >= n),
-    significant: sig,
-    leader: best && (best.frequentist?.significant || best.bayesian.probBest > 0.95) ? best.variant : null,
+    control: sorted[ci]?.variant ?? '', alpha, alphaPerComparison: alphaAdj, variants, chiSquare: chiSquare(liveArms),
+    minSampleSizePerVariant: n, mde, sampleSizeReached: n !== null && live.length >= 2 && liveArms.every((a) => a.exposed >= n),
+    significant: sig, reliable,
+    leader: best && reliable && (best.frequentist?.significant || best.bayesian.probBest > 0.95) ? best.variant : null,
   };
 }

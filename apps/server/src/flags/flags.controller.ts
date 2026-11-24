@@ -1,5 +1,6 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common';
+import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { Resource, Tenant } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { CreateFlagDto, EvaluateFlagDto, ListFlagsQuery, RollbackFlagDto, ToggleFlagDto, UpdateFlagDto } from './dto.js';
@@ -15,10 +16,13 @@ import { FlagsService } from './flags.service.js';
 export class FlagsController {
   constructor(private readonly flags: FlagsService) {}
 
-  @ApiOperation({ summary: 'List flags (filter by environment, state, text, last modification)' })
+  @ApiOperation({ summary: 'List flags (filter by environment, state, text, last modification), 500 per page: more pages are announced by the X-Next-Cursor header' })
+  @ApiResponse({ status: 200, headers: { 'X-Next-Cursor': { description: 'Present when more flags follow: pass it as `cursor` to get the next page. Absent on the last page.', schema: { type: 'string' } } } })
   @Get()
-  list(@Param('projectId') projectId: string, @Query() q: ListFlagsQuery) {
-    return this.flags.list(projectId, q);
+  async list(@Param('projectId') projectId: string, @Query() q: ListFlagsQuery, @Res({ passthrough: true }) res: Response) {
+    const { items, nextCursor } = await this.flags.list(projectId, q);
+    if (nextCursor) res.setHeader('X-Next-Cursor', nextCursor); // the body stays an array: existing clients keep working
+    return items;
   }
 
   @ApiOperation({ summary: 'Create a flag. server_only is computed from the rules.' })
@@ -58,11 +62,11 @@ export class FlagsController {
     return this.flags.history(projectId, flagId);
   }
 
-  @ApiOperation({ summary: 'Preview the result for a distinct id and properties: { enabled, variant?, payload? }' })
+  @ApiOperation({ summary: 'Preview the result for a distinct id (stored traits and cohorts included) and properties: { enabled, variant?, payload? }' })
   @Post(':flagId/evaluate')
   @HttpCode(200)
-  evaluate(@Param('projectId') projectId: string, @Param('flagId') flagId: string, @Body() dto: EvaluateFlagDto) {
-    return this.flags.evaluate(projectId, flagId, dto);
+  evaluate(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('flagId') flagId: string, @Body() dto: EvaluateFlagDto) {
+    return this.flags.evaluate(t, projectId, flagId, dto);
   }
 
   @Delete(':flagId')

@@ -55,7 +55,7 @@ curl -H "Authorization: Bearer sk_…" \\
   "https://your-instance/api/v1/projects/ID/events?limit=100&cursor=…"
 ${fence}
 
-An invalid cursor or an out-of-range \`limit\` answers 400. Events come in \`events\`, sessions and errors in \`items\`. Other lists (flags, cohorts, dashboards…) stay short and are returned whole.`,
+An invalid cursor or an out-of-range \`limit\` answers 400. Events come in \`events\`, sessions and errors in \`items\`. The flag list stays a plain array, 500 flags per page at most (\`limit\` from 1 to 500): when more follow, the next cursor is in the \`X-Next-Cursor\` response header (absent on the last page), to pass back as \`cursor\`. Other lists (cohorts, dashboards…) stay short and are returned whole.`,
     },
     {
       id: 'erreurs',

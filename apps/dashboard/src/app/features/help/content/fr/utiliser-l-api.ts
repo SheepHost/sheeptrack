@@ -55,7 +55,7 @@ curl -H "Authorization: Bearer sk_…" \\
   "https://votre-instance/api/v1/projects/ID/events?limit=100&cursor=…"
 ${fence}
 
-Un curseur invalide ou une \`limit\` hors bornes répond 400. Les événements sont rendus dans \`events\`, les sessions et les erreurs dans \`items\`. Les autres listes (flags, cohortes, tableaux de bord…) restent courtes et sont rendues en entier.`,
+Un curseur invalide ou une \`limit\` hors bornes répond 400. Les événements sont rendus dans \`events\`, les sessions et les erreurs dans \`items\`. La liste des flags reste un tableau simple, 500 flags par page au plus (\`limit\` de 1 à 500) : quand il en reste, le curseur suivant est dans l'en-tête de réponse \`X-Next-Cursor\` (absent sur la dernière page), à repasser en \`cursor\`. Les autres listes (cohortes, tableaux de bord…) restent courtes et sont rendues en entier.`,
     },
     {
       id: 'erreurs',

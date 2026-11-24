@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional, OmitType, PartialType } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsObject, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
 
 export class CreateFlagDto {
@@ -23,7 +24,7 @@ export class CreateFlagDto {
 export class UpdateFlagDto extends PartialType(OmitType(CreateFlagDto, ['key', 'environment'] as const)) {}
 
 export class ToggleFlagDto {
-  @ApiPropertyOptional({ description: 'Target state; the current state is inverted when absent' }) @IsOptional() @IsBoolean() active?: boolean;
+  @ApiPropertyOptional({ description: 'Target state; the current state is inverted when absent. Always send it from an automation: a retried call without it flips the flag back' }) @IsOptional() @IsBoolean() active?: boolean;
 }
 
 export class RollbackFlagDto {
@@ -31,8 +32,9 @@ export class RollbackFlagDto {
 }
 
 export class EvaluateFlagDto {
-  @ApiProperty() @IsString() @Length(1, 200) distinctId: string;
-  @ApiPropertyOptional({ type: 'object', additionalProperties: true }) @IsOptional() @IsObject() properties?: Record<string, unknown>;
+  @ApiProperty({ description: 'The person: their stored traits and cohorts are applied, as for the SDK' }) @IsString() @Length(1, 200) distinctId: string;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'Properties sent by the client (country included: the SDK gets it from GeoIP). Stored traits win over them; distinct_id and email are never taken from here' })
+  @IsOptional() @IsObject() properties?: Record<string, unknown>;
 }
 
 export class ListFlagsQuery {
@@ -41,4 +43,6 @@ export class ListFlagsQuery {
   @ApiPropertyOptional({ description: 'Substring of key or name' }) @IsOptional() @IsString() @Length(1, 100) q?: string;
   @ApiPropertyOptional() @IsOptional() @IsISO8601() updatedAfter?: string;
   @ApiPropertyOptional() @IsOptional() @IsISO8601() updatedBefore?: string;
+  @ApiPropertyOptional({ default: 500, maximum: 500, description: 'Flags per page' }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(500) limit?: number;
+  @ApiPropertyOptional({ description: 'Value of the X-Next-Cursor header of the previous page (opaque; 400 when it is not one). Same filters as that page' }) @IsOptional() @IsString() @Length(1, 300) cursor?: string;
 }

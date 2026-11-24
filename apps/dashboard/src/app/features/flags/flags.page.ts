@@ -30,6 +30,7 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
         <st-select [label]="t('flags.modified')" [options]="mods()" [(value)]="modified" />
       </div>
       }
+      @if (truncated()) { <p class="notice small" role="status">{{ t('flags.truncated', { n: allRows().length }) }}</p> }
       @if (lockedRows()) { <p class="notice small" role="status"><st-icon [icon]="lock" [size]="14" /> {{ t('flags.prodLocked') }}</p> }
 
       @if (failed()) {
@@ -94,6 +95,8 @@ export class FlagsPage {
   protected readonly allRows = signal<FlagRow[]>([]);
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
+  /** More flags than the page could read: the list is cut, say so. */
+  protected readonly truncated = signal(false);
   protected readonly pending = signal<ReadonlySet<string>>(new Set());
   protected readonly confirm = signal(false);
   protected readonly confirmRow = signal<FlagRow | null>(null);
@@ -106,7 +109,7 @@ export class FlagsPage {
     { key: 'key', label: this.t('flags.key') }, { key: 'environment', label: this.t('flags.env') }, { key: 'active', label: this.t('flags.state') },
     { key: 'rolloutPercent', label: this.t('flags.rollout'), num: true }, { key: 'updatedAt', label: this.t('flags.modified') },
   ]);
-  /** Filtering by key/name, state, environment and date is done here: the list is capped at 500 rows by the server. */
+  /** Filtering by key/name, state, environment and date is done here, on every page of the list the API returned. */
   protected readonly rows = computed(() => {
     const q = this.q().trim().toLowerCase(), s = this.state(), env = this.env(), since = SINCE[this.modified()];
     return this.allRows().filter((r) =>
@@ -130,7 +133,7 @@ export class FlagsPage {
     if (!p) return;
     this.loading.set(true); this.failed.set(false);
     const stale = () => this.filters.value().project !== p;
-    try { const rows = await firstValueFrom(this.api.list(p, {})); if (!stale()) this.allRows.set(rows); }
+    try { const r = await this.api.listAll(p, {}); if (!stale()) { this.allRows.set(r.rows); this.truncated.set(r.truncated); } }
     catch { if (!stale()) this.failed.set(true); } finally { if (!stale()) this.loading.set(false); }
   }
 
