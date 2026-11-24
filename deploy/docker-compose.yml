@@ -36,6 +36,8 @@ services:
       # Proxy de confiance pour X-Forwarded-For : IP du seul conteneur Traefik sur dokploy-network.
       TRUST_PROXY: ${TRUST_PROXY:?IP of the Traefik container only, see docs/install.md}
       PLAYER_ORIGIN: ${PLAYER_ORIGIN:-}
+      # GeoIP (country of visitors, used by flag rules): path of a MaxMind-format .mmdb file inside the container (mount it with a volume). Empty = off.
+      GEOIP_DB_PATH: ${GEOIP_DB_PATH:-}
       TENANCY_MODE: ${TENANCY_MODE:-single}
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
       SMTP_URL: ${SMTP_URL:-}

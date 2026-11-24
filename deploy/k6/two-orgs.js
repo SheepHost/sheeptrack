@@ -9,6 +9,8 @@ const BASE = __ENV.BASE_URL || 'http://localhost:3000';
 const KEY_A = __ENV.KEY_A;
 const KEY_B = __ENV.KEY_B;
 const ONLY_B = __ENV.ONLY_B === '1';
+// Without the keys every request is a 401 and the run looks like a red result instead of a configuration mistake.
+if (!KEY_B || (!ONLY_B && !KEY_A)) throw new Error('KEY_B (and KEY_A unless ONLY_B=1) are required: k6 run -e KEY_A=... -e KEY_B=... deploy/k6/two-orgs.js');
 const limited429 = new Rate('org_a_429_rate');
 
 const scenarios = {
