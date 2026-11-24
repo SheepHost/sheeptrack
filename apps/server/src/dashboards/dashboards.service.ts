@@ -70,11 +70,14 @@ export class DashboardsService {
     }));
   }
 
+  addAnnotation(orgId: string, projectId: string, createdBy: string | undefined, d: { ts: string; text: string }) {
+    return this.prisma.withOrg(orgId, (tx) => tx.annotation.create({ data: { projectId, organizationId: orgId, ts: new Date(d.ts), text: d.text, createdBy } }));
+  }
+
   /** Annotation and its audit record commit together: a failing audit write leaves no annotation to duplicate on retry. */
   addAnnotationAudited(orgId: string, projectId: string, actor: Principal | undefined, d: { ts: string; text: string }, via: string) {
-    const createdBy = actor?.kind === 'user' ? actor.id : undefined;
     return this.prisma.withOrg(orgId, async (tx) => {
-      const row = await tx.annotation.create({ data: { projectId, organizationId: orgId, ts: new Date(d.ts), text: d.text, createdBy } });
+      const row = await tx.annotation.create({ data: { projectId, organizationId: orgId, ts: new Date(d.ts), text: d.text } });
       await this.audit.log(orgId, actor, 'annotation.create', row.id, { via }, tx);
       return row;
     });
