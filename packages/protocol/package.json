@@ -11,5 +11,5 @@
     "test": "tsc -p . && node --test dist/flags.test.js",
     "vectors": "tsc -p . && node dist/gen-vectors.js > test-vectors/flags.json"
   },
-  "devDependencies": { "typescript": "^5.9.0", "@types/node": "^24.0.0" }
+  "devDependencies": { "typescript": "^7.0.2", "@types/node": "^24.0.0" }
 }
