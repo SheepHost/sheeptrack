@@ -1,6 +1,6 @@
 import { WritableSignal, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { Observable, Subject, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { Auth } from '../../core/auth';
@@ -99,5 +99,119 @@ describe('OrganizationPage.setRole', () => {
     await page.setRole(alice, 'admin');
     expect(page.members().map((m) => (m as { role: string }).role)).toEqual(['member', 'viewer']);
     expect(page.roleBusy().size).toBe(0);
+  });
+
+  it('keeps the optimistic role of another member whose change is still in flight when a failure reloads the list', async () => {
+    const gateBob = new Subject<unknown>();
+    const { page, api } = await setup(() => of(null), () => of([alice, bob])); // every load, the reload included, shows Bob's OLD role (viewer): his change is not applied yet
+    api.setRole.mockImplementation((_o: string, userId: string) => (userId === 'u2' ? gateBob : throwError(() => new Error('403'))));
+    const bobDone = page.setRole(bob, 'admin'); // in flight
+    expect(page.members().map((m) => (m as { role: string }).role)).toEqual(['member', 'admin']);
+    await page.setRole(alice, 'admin'); // fails, then reloads the members from the server
+    expect(page.members().map((m) => (m as { role: string }).role)).toEqual(['member', 'admin']); // Alice: server truth; Bob: still what he chose
+    expect(page.roleBusy().has('u2')).toBe(true);
+    gateBob.next({}); gateBob.complete(); await bobDone;
+    expect(page.members().map((m) => (m as { role: string }).role)).toEqual(['member', 'admin']);
+    expect(page.roleBusy().size).toBe(0);
+  });
+
+  it('a failure of the other member still reloads the server truth for his row', async () => {
+    const gateBob = new Subject<unknown>();
+    const { page, api } = await setup(() => of(null), () => of([alice, bob]));
+    api.setRole.mockImplementation((_o: string, userId: string) => (userId === 'u2' ? gateBob : throwError(() => new Error('403'))));
+    const bobDone = page.setRole(bob, 'admin');
+    await page.setRole(alice, 'admin');
+    gateBob.error(new Error('500')); await bobDone;
+    expect(page.members().map((m) => (m as { role: string }).role)).toEqual(['member', 'viewer']); // his own reload: no pending change left to reapply
+  });
+});
+
+describe('OrganizationPage role select (real template)', () => {
+  const alice = { userId: 'u1', email: 'a@x.io', name: 'Alice', role: 'member', createdAt: '' };
+
+  async function mount(setRole: () => Observable<unknown>) {
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: Workspace, useValue: { org: signal({ id: 'o1', role: 'owner' }), project: signal(null), orgs: signal([{ id: 'o1', name: 'Org', role: 'owner' }]) } },
+        { provide: Auth, useValue: { tenancy: () => 'single' } },
+        { provide: OrganizationApi, useValue: { get: () => of({}), members: () => of([alice]), invitations: () => of([]), setRole: vi.fn(setRole) } },
+        { provide: SettingsApi, useValue: {} },
+        { provide: Toasts, useValue: { show: vi.fn() } },
+        { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap({}) } } },
+        provideRouter([]),
+      ],
+    });
+    await TestBed.inject(I18n).ready;
+    const f = TestBed.createComponent(OrganizationPage);
+    f.detectChanges(); await f.whenStable(); f.detectChanges();
+    const select = () => (f.nativeElement as HTMLElement).querySelector<HTMLSelectElement>('select[aria-label]')!;
+    return { f, select };
+  }
+
+  it('keeps the focused select enabled (focus kept) but busy while the change is in flight, and puts the shown role back if changed again', async () => {
+    const gate = new Subject<unknown>();
+    const { f, select } = await mount(() => gate);
+    await vi.waitFor(() => { f.detectChanges(); expect(select()).not.toBeNull(); });
+    select().focus();
+    expect(document.activeElement).toBe(select());
+    select().value = 'admin'; select().dispatchEvent(new Event('change'));
+    f.detectChanges();
+    expect(select().disabled).toBe(false);
+    expect(select().getAttribute('aria-disabled')).toBe('true');
+    expect(select().getAttribute('aria-busy')).toBe('true');
+    expect(document.activeElement).toBe(select());
+    // A second choice while busy is refused and the select shows the current role again.
+    select().value = 'viewer'; select().dispatchEvent(new Event('change'));
+    f.detectChanges();
+    expect(select().value).toBe('admin');
+    expect((TestBed.inject(OrganizationApi) as unknown as { setRole: ReturnType<typeof vi.fn> }).setRole).toHaveBeenCalledTimes(1);
+    gate.next({}); gate.complete(); await f.whenStable(); f.detectChanges();
+    expect(select().hasAttribute('aria-disabled')).toBe(false);
+    expect(select().hasAttribute('aria-busy')).toBe(false);
+    expect(document.activeElement).toBe(select());
+  });
+});
+
+describe('OrganizationPage.createOrg', () => {
+  async function setup(refreshed: boolean) {
+    const orgs = signal<{ id: string }[]>([]);
+    const ws = { org: signal(null), project: signal(null), orgs, refresh: vi.fn(async () => { if (refreshed) orgs.set([{ id: 'new' }]); }), selectOrg: vi.fn() };
+    const toasts = { show: vi.fn() };
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: Workspace, useValue: ws },
+        { provide: Auth, useValue: { tenancy: () => 'multi' } },
+        { provide: OrganizationApi, useValue: { create: () => of({ id: 'new', name: 'Acme' }) } },
+        { provide: SettingsApi, useValue: {} },
+        { provide: Toasts, useValue: toasts },
+        { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap({}) } } },
+      ],
+    });
+    TestBed.overrideComponent(OrganizationPage, { set: { template: '', imports: [] } });
+    const i18n = TestBed.inject(I18n);
+    await i18n.ready;
+    const f = TestBed.createComponent(OrganizationPage);
+    f.detectChanges();
+    const page = f.componentInstance as unknown as { orgName: WritableSignal<string>; createOrg(e: Event): Promise<void> };
+    page.orgName.set('Acme');
+    return { page, ws, toasts, i18n };
+  }
+
+  it('selects the new organization once the reloaded list contains it', async () => {
+    const { page, ws, toasts, i18n } = await setup(true);
+    await page.createOrg(new Event('submit'));
+    expect(ws.selectOrg).toHaveBeenCalledWith('new');
+    expect(toasts.show).toHaveBeenCalledWith(i18n.t('org.created'), 'success');
+  });
+
+  it('does not select an organization the list does not know when the reload failed silently, and says so', async () => {
+    const { page, ws, toasts, i18n } = await setup(false);
+    await page.createOrg(new Event('submit'));
+    expect(ws.refresh).toHaveBeenCalledTimes(1);
+    expect(ws.selectOrg).not.toHaveBeenCalled();
+    expect(toasts.show).toHaveBeenCalledTimes(1);
+    expect(toasts.show).toHaveBeenCalledWith(i18n.t('org.created.stale'), 'error');
+    expect(i18n.t('org.created.stale')).not.toBe('org.created.stale'); // the key exists
+    expect(page.orgName()).toBe(''); // created: a second submit must not create a duplicate
   });
 });

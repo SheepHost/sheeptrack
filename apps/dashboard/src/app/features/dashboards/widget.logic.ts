@@ -40,10 +40,10 @@ export function widgetQuery(w: Widget): Record<string, string> {
   return out;
 }
 
-/** Moves item `i` by `by` positions (no-op at the ends). */
-export function moveItem<T>(a: T[], i: number, by: number): T[] {
+/** Moves item `i` by `by` positions; null when nothing would change (at the ends, out of range), so no save is made for it. */
+export function moveItem<T>(a: T[], i: number, by: number): T[] | null {
   const j = i + by;
-  if (j < 0 || j >= a.length) return a;
+  if (!Number.isInteger(i) || i < 0 || i >= a.length || j < 0 || j >= a.length || by === 0) return null;
   const c = [...a];
   [c[i], c[j]] = [c[j], c[i]];
   return c;

@@ -16,7 +16,12 @@ describe('widget.logic', () => {
   });
   it('moves items within bounds only', () => {
     expect(moveItem([1, 2, 3], 0, 1)).toEqual([2, 1, 3]);
-    expect(moveItem([1, 2, 3], 0, -1)).toEqual([1, 2, 3]);
+    expect(moveItem([1, 2, 3], 0, -1)).toBeNull();
+    expect(moveItem([1, 2, 3], 2, 1)).toBeNull();
+    expect(moveItem([1, 2, 3], 1, 0)).toBeNull();
+    expect(moveItem([1, 2, 3], 5, -1)).toBeNull();
+    expect(moveItem([], 0, 1)).toBeNull();
+    expect(moveItem([1, 2, 3], 2, -1)).toEqual([1, 3, 2]);
   });
 
   it('builds the starter dashboard: visitors, top pages, page view -> key event funnel, all on a rolling 30 days', () => {

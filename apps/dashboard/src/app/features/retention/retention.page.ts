@@ -47,6 +47,8 @@ import { ProjectGate } from '../observe/project-gate';
                 <caption class="sr-only">{{ t('nav.retention') }}</caption>
                 <thead><tr><th scope="col">{{ t('retention.cohort') }}</th><th scope="col" class="num">{{ t('retention.size') }}</th>@for (l of labels(); track $index) { <th scope="col" class="num">{{ l }}</th> }</tr></thead>
                 <tbody>
+                  <!-- No tabindex on the average row: its tooltip only repeats what the cell already says in text (period from the column header, same
+                       percentage), and unlike a cohort's, adds no count. Cohort cells are focusable because their tooltip carries the retained users. -->
                   <tr class="avg"><th scope="row">{{ t('retention.average') }}</th><td class="num"></td>@for (v of avg(); track $index) { <td [style]="cell(v)" class="num c" [attr.data-tip]="v === null ? null : tip(null, $index, v)">{{ v === null ? '' : pct(v, 0) }}</td> }</tr>
                   @for (c of r.cohorts; track c.date) {
                     <tr><th scope="row">{{ c.date }}</th><td class="num">{{ i18n.number(c.size) }}</td>
@@ -108,12 +110,13 @@ export class RetentionPage {
   private cache: { key: string; p: { accent: Rgb; surface: Rgb; text: Rgb; onPrimary: Rgb; picked: Map<number, string> } } | null = null;
   /**
    * The colours the cell text is chosen from, as painted in the current theme; null when they cannot be read (not attached yet, unknown colour
-   * syntax). Read from inside `.page`, where --accent is set. Not cached while null, so a read made too early is retried on the next pass.
+   * syntax). Read from inside `.page`, where --accent is set. Not cached while null, and nothing schedules a retry: until the template runs
+   * again (new data, a theme change, which is part of the key below) the cells use the fixed threshold of `textFor`.
    */
   private palette() {
     const key = `${this.scheme()}|${this.settings.value().theme}`; // also what makes the template re-run when the theme changes
     if (this.cache?.key === key) return this.cache.p;
-    if (this.unreadable) return null; // already failed during this pass: not one DOM probe per cell
+    if (this.unreadable) return null; // already failed during this pass: not one DOM probe per cell (reset by the microtask below, i.e. for the next pass)
     const root = this.host.nativeElement.querySelector('.page') ?? this.host.nativeElement;
     const read = (v: string): Rgb | null => {
       try {

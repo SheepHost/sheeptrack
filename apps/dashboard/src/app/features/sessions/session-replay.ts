@@ -49,7 +49,7 @@ const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'p
                   }
                 }
                 @if (playerStalled()) {
-                  <st-load-error (retry)="reloadPlayer()" />
+                  <st-load-error [message]="t('sessions.playerSilent')" (retry)="reloadPlayer()" />
                 }
                 @if (chunkError()) {
                   <st-load-error (retry)="resume()" />
@@ -188,7 +188,7 @@ export class SessionReplay {
 
   private markers(c = this.comments()) { return [...toMarkers(this.items()), ...commentMarkers(c)]; }
 
-  private reset(): void { this.playing = false; this.ready = false; this.pendingSeek = null; this.loader.reset(); this.chunkError.set(false); this.playerStalled.set(false); this.time.set(0); }
+  private reset(): void { this.watchdog.disarm(); this.playing = false; this.ready = false; this.pendingSeek = null; this.loader.reset(); this.chunkError.set(false); this.playerStalled.set(false); this.time.set(0); }
 
   private post(m: ParentMessage): void {
     const target = this.embed()?.target; // the external player's origin; '*' only for the internal one (opaque origin)

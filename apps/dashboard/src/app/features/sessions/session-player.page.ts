@@ -1,4 +1,3 @@
-import { listReturn } from './list-return';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, resource, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
@@ -9,6 +8,7 @@ import { Workspace } from '../../core/workspace';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, Input, Select, Sheet, Toasts, Toggle } from '../../ui';
 import { countryName, fmtDuration, valueOf } from '../observe/format';
+import { backQuery, listReturn } from './list-return';
 import { QUEUE_NAV_STATE, ReplayQueue, isQueueNavigation } from './replay-queue';
 import { SessionComments } from './session-comments';
 import { frustrationTone } from './sessions.logic';
@@ -105,10 +105,10 @@ export class SessionPlayerPage {
   protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly filters = inject(GlobalFilters);
-  /** Back to the list as it was left (filters, sort, collection), when it was opened from the same project. */
+  /** Back to the list as it was left (filters, sort, collection), when it was opened from the same project; the global filters (period...) are today's. */
   protected readonly backParams = computed(() => {
     const r = listReturn(), project = this.filters.value().project;
-    return r && r.project === project ? this.router.parseUrl(r.url).queryParams : this.filters.params();
+    return r && r.project === project ? backQuery(this.router.parseUrl(r.url).queryParams, this.filters.value()) : this.filters.params();
   });
   private readonly api = inject(ObserveApi);
   protected readonly ws = inject(Workspace);

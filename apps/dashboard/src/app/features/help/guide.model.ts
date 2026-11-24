@@ -41,7 +41,7 @@ export type GuideSlug = (typeof GUIDE_SLUGS)[number];
 
 /**
  * Category of every guide, language-independent, so a guide's siblings (previous / next) can be found without importing the content of the
- * others. Kept in step with the `category` field of each guide module by content.spec.ts.
+ * others. Kept in step with the `category` field of each guide module by guide.model.spec.ts.
  */
 export const GUIDE_CATEGORY: Record<GuideSlug, GuideCategory> = {
   'prise-en-main': 'start', 'concepts': 'start',

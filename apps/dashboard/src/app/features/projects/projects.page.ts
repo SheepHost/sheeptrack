@@ -137,10 +137,13 @@ export class ProjectsPage {
       const p = await firstValueFrom(this.api.create({ name: this.name().trim(), allowedOrigins }));
       // From here the project exists: nothing below may report a failure or leave the form filled in (a second submit would create a duplicate).
       this.creating.set(false); this.name.set(''); this.site.set(''); this.devSite.set('');
-      this.toasts.show(this.t('projects.created.toast'), 'success');
       // Starter dashboard: a bonus, never a reason to fail the creation.
       await firstValueFrom(this.analytics.createDashboard(p.id, starterDashboard(this.t))).catch(() => undefined);
-      await this.ws.refresh().catch(() => undefined);
+      // refresh() swallows its own errors: the only way to know it worked is to find the new project in the list. Without it, opening the
+      // project would send `project=<id>` of something the selection does not know, and the page would fall back on ANOTHER project's install page.
+      await this.ws.refresh();
+      if (!this.ws.projects().some((x) => x.id === p.id)) { this.toasts.show(this.t('projects.created.stale'), 'error'); return; }
+      this.toasts.show(this.t('projects.created.toast'), 'success');
       await this.open(p).catch(() => undefined); // UC1: straight to the snippet
     } catch { this.error.set(this.t('projects.failed')); } finally { this.busy.set(false); }
   }

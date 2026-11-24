@@ -6,6 +6,7 @@ import { I18n } from '../../core/i18n';
 import { Badge, Button, EmptyState, Icon, Skeleton } from '../../ui';
 import { GuideCategory } from './guide.model';
 import { HelpCatalog } from './help.catalog';
+import { HelpPartial } from './help-partial';
 import { Segment, searchGuides } from './search';
 
 export const CATEGORIES: GuideCategory[] = ['start', 'install', 'analytics', 'replay', 'flags', 'privacy', 'admin'];
@@ -22,7 +23,7 @@ class Hl { readonly s = input.required<Segment[]>(); }
 /** Help home: guides by category, or ranked full-text results while a query is typed. */
 @Component({
   selector: 'st-help-index-page',
-  imports: [RouterLink, Hl, Badge, Button, EmptyState, Icon, Skeleton],
+  imports: [RouterLink, Hl, HelpPartial, Badge, Button, EmptyState, Icon, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page" style="--accent: var(--series-2)">
@@ -38,7 +39,7 @@ class Hl { readonly s = input.required<Segment[]>(); }
       } @else {
         <st-skeleton [loading]="guides.isLoading()" [lines]="8">
           @if (failed().length) {
-            <div class="partial" role="alert"><span>{{ t('help.partial', { n: failed().length }) }}</span><button st-button size="sm" type="button" (click)="guides.reload()">{{ t('ana.retry') }}</button></div>
+            <st-help-partial [message]="t('help.partial', { n: failed().length })" [retryLabel]="t('ana.retry')" (retry)="guides.reload()" />
           }
           @if (hits(); as list) {
             <p class="muted small" role="status">{{ list.length === 1 ? t('help.result1') : t('help.results', { n: list.length }) }}</p>
@@ -74,7 +75,6 @@ class Hl { readonly s = input.required<Segment[]>(); }
   `,
   styles: `
     .lede { max-width: 68ch; }
-    .partial { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-3) var(--sp-4); border: 1px solid var(--warning); border-radius: var(--r-control); }
     .search { display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-3); max-width: 560px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
     .search:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
     .search input { flex: 1; min-width: 0; min-height: var(--hit); background: none; border: 0; outline: 0; }

@@ -50,7 +50,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
                     @switch (col.key) {
                       @case ('member') { <strong>{{ row.name || row.email }}</strong> @if (row.name) { <span class="muted small"> {{ row.email }}</span> } }
                       @case ('role') {
-                        <select class="sel" [attr.aria-label]="t('org.role')" [disabled]="!canChange(row) || roleBusy().has(row.userId)" [attr.aria-busy]="roleBusy().has(row.userId) || null" (change)="setRole(row, $any($event.target).value)">
+                        <select class="sel" [attr.aria-label]="t('org.role')" [disabled]="!canChange(row)" [attr.aria-disabled]="roleBusy().has(row.userId) || null" [attr.aria-busy]="roleBusy().has(row.userId) || null" (change)="onRole(row, $event)">
                           @for (r of roles; track r) { <option [value]="r" [selected]="row.role === r" [disabled]="r === 'owner' && myRole() !== 'owner'">{{ t('role.' + r) }}</option> }
                         </select>
                       }
@@ -131,7 +131,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     .scroll { overflow-x: auto; } .card { min-width: 0; }
     .err { color: var(--danger-text); } .tight { gap: var(--sp-1); flex-wrap: nowrap; }
     .sel { min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
-    .sel:disabled { opacity: .6; }
+    .sel:disabled, .sel[aria-busy=true] { opacity: .6; }
     .hint { flex: 1 1 16rem; margin: 0; }
     .limits { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-2) var(--sp-5); margin: 0; } dd { margin: 0; text-align: right; } dt { color: var(--text-2); }
   `,
@@ -152,8 +152,13 @@ export class OrganizationPage {
   // Back from Stripe Checkout (?billing=…): open the Plan tab, whose billing card confirms the outcome.
   protected readonly tab = signal(inject(ActivatedRoute).snapshot.queryParamMap.has('billing') ? 'plan' : 'members');
   protected readonly members = signal<Member[]>([]);
-  /** Members whose role change is in flight: their select is locked, so two quick changes cannot cross each other. */
+  /**
+   * Members whose role change is in flight: their select is marked busy (aria-disabled, not `disabled`: a focused select that gets `disabled`
+   * loses the keyboard focus) and further changes are ignored, so two quick changes cannot cross each other.
+   */
   protected readonly roleBusy = signal<ReadonlySet<string>>(new Set());
+  /** The role each in-flight change is heading to (shown optimistically), so a reload triggered by another failure does not wipe it. */
+  private readonly pendingRoles = new Map<string, Role>();
   protected readonly invitations = signal<Invitation[]>([]);
   protected readonly detail = signal<OrgDetail | null>(null);
   protected readonly loading = signal(false);
@@ -260,6 +265,13 @@ export class OrganizationPage {
     catch { this.toasts.show(this.t('settings.saveFailed'), 'error'); }
   }
 
+  /** Change event of a role select: while that member's change is in flight the choice is refused and the select shows the role again. */
+  protected onRole(m: Member, e: Event): void {
+    const sel = e.target as HTMLSelectElement;
+    if (this.roleBusy().has(m.userId)) { sel.value = m.role; return; }
+    void this.setRole(m, sel.value);
+  }
+
   protected async setRole(m: Member, role: string): Promise<void> {
     const o = this.ws.org();
     if (!o || this.roleBusy().has(m.userId)) return;
@@ -267,16 +279,22 @@ export class OrganizationPage {
     const setBusy = (on: boolean) => this.roleBusy.update((s) => { const n = new Set(s); if (on) n.add(m.userId); else n.delete(m.userId); return n; });
     const patch = (r: Role) => this.members.update((a) => a.map((x) => (x.userId === m.userId ? { ...x, role: r } : x)));
     setBusy(true);
+    this.pendingRoles.set(m.userId, role as Role);
     patch(role as Role); // optimistic
     try { await firstValueFrom(this.api.setRole(o.id, m.userId, role as Role)); this.toasts.show(this.t('settings.saved'), 'success'); }
     catch {
+      this.pendingRoles.delete(m.userId);
       this.toasts.show(this.t('org.roleFailed'), 'error');
       if (!stale()) {
-        // What the server holds is the truth: reload it rather than restore a snapshot. If even that fails, put this row's role back.
-        try { const list = await firstValueFrom(this.api.members(o.id)); if (!stale()) this.members.set(list); }
+        // What the server holds is the truth: reload it rather than restore a snapshot. Changes of other members still in flight are shown
+        // as they were chosen (their own outcome comes later). If even that fails, put this row's role back.
+        try {
+          const list = await firstValueFrom(this.api.members(o.id));
+          if (!stale()) this.members.set(list.map((x) => { const r = this.pendingRoles.get(x.userId); return r ? { ...x, role: r } : x; }));
+        }
         catch { if (!stale()) patch(m.role); }
       }
-    } finally { setBusy(false); }
+    } finally { this.pendingRoles.delete(m.userId); setBusy(false); }
   }
 
   protected async remove(): Promise<void> {
@@ -293,7 +311,10 @@ export class OrganizationPage {
     this.busy.set(true);
     try {
       const org = await firstValueFrom(this.api.create(this.orgName().trim()));
-      await this.ws.refresh(); this.newOrg.set(false); this.orgName.set(''); this.ws.selectOrg(org.id);
+      await this.ws.refresh(); this.newOrg.set(false); this.orgName.set('');
+      // refresh() swallows its own errors: selecting an organization the list does not know would leave the page on no organization at all.
+      if (!this.ws.orgs().some((o) => o.id === org.id)) { this.toasts.show(this.t('org.created.stale'), 'error'); return; }
+      this.ws.selectOrg(org.id);
       this.toasts.show(this.t('org.created'), 'success');
     } catch { this.nameError.set(this.t('org.createFailed')); } finally { this.busy.set(false); }
   }

@@ -56,6 +56,26 @@ describe('SessionReplay with a player that never says ready', () => {
     expect(el.querySelector('st-load-error')).not.toBeNull();
   });
 
+  it('says the player is silent, not the generic load error', async () => {
+    const f = await mount();
+    const el: HTMLElement = f.nativeElement;
+    await vi.advanceTimersByTimeAsync(PLAYER_READY_TIMEOUT_MS); f.detectChanges();
+    const i18n = TestBed.inject(I18n);
+    const text = el.querySelector('st-load-error')!.textContent ?? '';
+    expect(text).toContain(i18n.t('sessions.playerSilent'));
+    expect(i18n.t('sessions.playerSilent')).not.toBe('sessions.playerSilent');
+    expect(text).not.toContain(i18n.t('observe.error'));
+  });
+
+  it('a reset (new replay loaded) cancels the countdown of the previous one', async () => {
+    const f = await mount();
+    const el: HTMLElement = f.nativeElement;
+    await vi.advanceTimersByTimeAsync(PLAYER_READY_TIMEOUT_MS - 1000);
+    (f.componentInstance as unknown as { reset(): void }).reset();
+    await vi.advanceTimersByTimeAsync(PLAYER_READY_TIMEOUT_MS); f.detectChanges();
+    expect(el.querySelector('st-load-error')).toBeNull();
+  });
+
   it('shows no error when the player answers in time', async () => {
     const f = await mount();
     const el: HTMLElement = f.nativeElement;
