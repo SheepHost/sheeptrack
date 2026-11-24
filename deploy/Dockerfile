@@ -2,9 +2,10 @@
 # Image unique : API NestJS + dashboard, player et SDK web servis en statique (CDC SEC-12, NFR-13).
 # Build depuis la racine du dépôt : docker build -f deploy/Dockerfile .
 # Épinglée par digest (chaîne d'approvisionnement) : mettre à jour tag et digest ensemble.
-ARG NODE_IMAGE=node:24-alpine@sha256:a34ab6d7f6f4813f4d0c5469d74685604b962fbdbf5793a7bc7b4998ecb867c8
+# Un FROM littéral (et non un ARG) : Dependabot ne lit pas les ARG, le digest ne serait jamais renouvelé.
+FROM node:24-alpine@sha256:a34ab6d7f6f4813f4d0c5469d74685604b962fbdbf5793a7bc7b4998ecb867c8 AS base
 
-FROM ${NODE_IMAGE} AS build
+FROM base AS build
 # Angular 22 exige Node >= 24.15 : l'image node:24 courante satisfait cette contrainte.
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NG_CLI_ANALYTICS=false CI=true
 RUN corepack enable
@@ -22,7 +23,7 @@ RUN apk add --no-cache python3 make g++ openssl \
  && cp -r packages/player/dist/. /out/player/ \
  && cp -r packages/sdk-web/dist/. /out/sdk/
 
-FROM ${NODE_IMAGE} AS runtime
+FROM base AS runtime
 # Résumés IA : l'Agent SDK lance le binaire natif Claude Code (musl, ~330 Mo, dans node_modules) ; il tourne sur cette image
 # sans paquet système supplémentaire (libstdc++/libgcc déjà présents pour Node). HOME et fichiers temporaires : $TMPDIR/sheeptrack-claude.
 # postgresql17-client : pg_dump de même version majeure que le serveur PostgreSQL 17 (sauvegardes).
