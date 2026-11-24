@@ -1,14 +1,22 @@
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { gunzipSync } from 'node:zlib';
+import { gunzip } from 'node:zlib';
+import { promisify } from 'node:util';
 import { AnalyticsService, resolveFilters } from '../analytics/analytics.service.js';
 import { empty, sql } from '../analytics/sql/common.js';
 import { HEATMAP_GRID, type HeatmapDevice } from '../analytics/sql/events.js';
 import { runLocked } from '../core/lock.js';
+import { TtlCache } from '../ingest/ingest.lib.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { heatPathRegex, showTarget, snapshotCandidates } from './heatmaps.lib.js';
 import { S3Service } from '../core/s3.service.js';
+
+const gunzipAsync = promisify(gunzip);
+/** How long a found snapshot is reused: the same page is asked for again and again while its heatmap is on screen. */
+export const SNAPSHOT_TTL_MS = 60_000;
+
+export interface HeatmapSnapshot { sessionId: string; seq: number; showSeq: number; showAt: string; url: string; href: string; pageViewAt: string }
 
 const localDay = (tz: string, daysAgo: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(new Date(Date.now() - daysAgo * 86400_000));
 /** Inclusive day range, same rules as resolveFilters (default last 30 days, at most 400) except that from = to is one day. */
@@ -23,6 +31,8 @@ export function dayRange(from?: string, to?: string, now = new Date()) {
 @Injectable()
 export class HeatmapsService {
   private readonly log = new Logger('HeatmapsService');
+  /** Per (project, page regex, device); found snapshots only: a page nobody replayed yet is looked up again, the replay may have just arrived. */
+  private readonly snapshots = new TtlCache<HeatmapSnapshot | null>(SNAPSHOT_TTL_MS);
   constructor(private readonly prisma: PrismaService, private readonly analytics: AnalyticsService, private readonly s3: S3Service) {}
 
   /** (Re)builds one local day of aggregates; idempotent. */
@@ -112,23 +122,45 @@ export class HeatmapsService {
    * Latest DOM snapshot usable as the heatmap background: a replay of the page, the chunk holding a rrweb FullSnapshot (type 2) taken
    * before or during the page view, and the moment to show (`showSeq` = last chunk to load, `showAt` = time to seek to). With
    * `device`, a page view made on that kind of device, so the page is laid out like the clicks drawn on it.
+   * Result kept SNAPSHOT_TTL_MS: finding it reads (and parses) chunk blobs.
    */
-  async snapshot(orgId: string, projectId: string, pattern: string, device?: HeatmapDevice) {
+  async snapshot(orgId: string, projectId: string, pattern: string, device?: HeatmapDevice): Promise<HeatmapSnapshot> {
+    this.snapshots.sweep();
+    // The organization is part of the key: a hit skips analytics.scope(), which is what ties the project to the caller's organization.
+    const key = `${orgId}\u0000${projectId}\u0000${heatPathRegex(pattern)}\u0000${device ?? ''}`;
+    const found = await this.snapshots.get(key, () => this.findSnapshot(orgId, projectId, pattern, device));
+    if (!found) {
+      this.snapshots.delete(key); // TtlCache keeps null too
+      throw new NotFoundException('No replay snapshot available for this page');
+    }
+    return found;
+  }
+
+  private async findSnapshot(orgId: string, projectId: string, pattern: string, device: HeatmapDevice | undefined): Promise<HeatmapSnapshot | null> {
     const scope = await this.analytics.scope(projectId, orgId);
     for (const c of await this.analytics.store.pageSessions(scope, heatPathRegex(pattern), 5, device)) {
       const chunks = await this.prisma.withOrg(orgId, (tx) => tx.replayChunk.findMany({
-        where: { projectId, sessionId: c.sessionId, kind: 'dom' }, orderBy: { seq: 'asc' }, select: { seq: true, s3Key: true, firstTs: true },
+        where: { projectId, sessionId: c.sessionId, kind: 'dom' }, orderBy: { seq: 'asc' }, select: { seq: true, s3Key: true, firstTs: true, hasFullSnapshot: true },
       }));
       const at = Date.parse(c.ts), until = c.until ? Date.parse(c.until) : null;
-      for (const i of snapshotCandidates(chunks, at, until)) {
+      // Only the chunks flagged as checkpoints at ingestion can hold a FullSnapshot: the others are not downloaded. All chunks still serve to find `showSeq`.
+      // Two limits of that filter, both accepted:
+      // - snapshotCandidates() looks at its 6 chunks before and after on `checkpoints`, so the window covers 6 CHECKPOINTS on each side, not 6 chunks:
+      //   on a session with few checkpoints it reaches further back than 6 chunks (up to 6 snapshot downloads per side per session).
+      // - Chunks written before the migration of 2026-11-18 (20261118100000_replay_checkpoints) have only seq = 0 flagged (the backfill sets
+      //   `has_full_snapshot` on seq 0 alone; no backfill of the others, on purpose). For such a session the only candidate is chunk 0, even for a
+      //   page view made long after it: the snapshot found is the first one, and the reader (showSeq) then loads chunks 0..showSeq, which can be many.
+      const checkpoints = chunks.filter((k) => k.hasFullSnapshot);
+      for (const j of snapshotCandidates(checkpoints, at, until)) {
+        const i = chunks.indexOf(checkpoints[j]);
         const snapTs = await this.fullSnapshotTs(chunks[i].s3Key, until);
         if (snapTs === null) continue;
         const { showSeq, showAt } = showTarget(chunks, i, snapTs, at, until);
         if (Number.isNaN(new Date(showAt).getTime())) continue; // timestamp outside the Date range in a stored body
-        return { sessionId: c.sessionId, seq: chunks[i].seq, showSeq, showAt: new Date(showAt).toISOString(), url: c.path, href: c.href, pageViewAt: c.ts };
+        return { sessionId: c.sessionId, seq: chunks[i].seq, showSeq, showAt: new Date(showAt).toISOString(), url: c.path, href: withoutQuery(c.href), pageViewAt: c.ts };
       }
     }
-    throw new NotFoundException('No replay snapshot available for this page');
+    return null;
   }
 
   /** Timestamp of the last rrweb FullSnapshot in a chunk taken before `until` (the next page view, null = none), null when there
@@ -137,7 +169,7 @@ export class HeatmapsService {
     try {
       const res = await this.s3.client.send(new GetObjectCommand({ Bucket: this.s3.bucket, Key: key }));
       let buf = Buffer.from(await res.Body!.transformToByteArray());
-      if (buf[0] === 0x1f && buf[1] === 0x8b) buf = gunzipSync(buf);
+      if (buf[0] === 0x1f && buf[1] === 0x8b) buf = await gunzipAsync(buf); // not gunzipSync: a chunk can inflate to megabytes
       const events = (JSON.parse(buf.toString('utf8')) as { events?: { type?: number; timestamp?: number }[] }).events ?? [];
       const snap = events.findLast((e) => e.type === 2 && typeof e.timestamp === 'number' && Number.isFinite(e.timestamp) && (until === null || e.timestamp < until));
       return snap ? snap.timestamp! : null;
@@ -146,4 +178,9 @@ export class HeatmapsService {
       return null;
     }
   }
+}
+
+/** The recorded URL minus query string and fragment (tokens, e-mails): only the origin and path are needed as the base of the replay's relative URLs. */
+function withoutQuery(href: string): string {
+  try { const u = new URL(href); u.search = ''; u.hash = ''; return u.toString(); } catch { return href.split(/[?#]/)[0]; }
 }

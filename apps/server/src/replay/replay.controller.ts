@@ -31,7 +31,7 @@ export class ReplayController {
     return this.replay.list(t.orgId!, projectId, q, t.principal?.kind === 'user' ? t.principal.id : undefined);
   }
 
-  @ApiOperation({ summary: '{ session, events }: metadata and the events of the session (timeline: clicks, errors, network, console, custom)' })
+  @ApiOperation({ summary: '{ session, events, truncated, totalEvents, omitted }: metadata and the events of the session (timeline: clicks, errors, network, console, custom). Past 5000 events the first and last 2500 are returned: truncated is true and omitted = { count, afterIndex, from, to } locates the gap' })
   @Get(':sessionId')
   detail(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('sessionId') sessionId: string) {
     return this.replay.detail(t.orgId!, projectId, sessionId);

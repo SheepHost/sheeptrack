@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { DeleteObjectsCommand } from '@aws-sdk/client-s3';
 import { gzipSync } from 'node:zlib';
 import { Prisma } from '../generated/prisma/client.js';
@@ -10,7 +10,10 @@ import { FRUSTRATED_MIN_SCORE } from './replay-workflow.lib.js';
 
 const SORT_COLUMNS = { startedAt: 'started_at', durationMs: 'duration_ms', errorCount: 'error_count', frustrationScore: 'frustration_score' } as const;
 const CAST = { startedAt: 'timestamptz', durationMs: 'int', errorCount: 'int', frustrationScore: 'int' } as const;
-const MAX_TIMELINE_EVENTS = 5000;
+/** Events returned with a session: the first half and the last half when there are more (the end of a long session carries its outcome). */
+export const MAX_TIMELINE_EVENTS = 5000;
+const HEAD_EVENTS = Math.ceil(MAX_TIMELINE_EVENTS / 2);
+const TAIL_EVENTS = MAX_TIMELINE_EVENTS - HEAD_EVENTS;
 const likeOf = (v: string) => `%${v.replace(/[\\%_]/g, '\\$&')}%`;
 
 interface Row {
@@ -100,16 +103,51 @@ export class ReplayService {
     return { items: page.map((r) => toSession(userId ? r : { ...r, viewed: undefined })), nextCursor: rows.length > limit && last ? encodeCursor(value, last.id) : null };
   }
 
-  /** Session metadata + the events of the session for the player timeline (clicks, errors, network, console, custom). */
+  /**
+   * Session metadata + the events of the session for the player timeline (clicks, errors, network, console, custom), in time order.
+   * Past MAX_TIMELINE_EVENTS the first and the last halves are returned and the middle is left out: `truncated`, `totalEvents` and
+   * `omitted` (count, and the events at the cut: `events[afterIndex]` is the last one before the gap, `from`/`to` bound the missing period) say so.
+   *
+   * Three reads: the count, which says whether the session fits (one read of at most MAX_TIMELINE_EVENTS rows) or not (a head of HEAD_EVENTS
+   * rows and a tail of TAIL_EVENTS rows: the rows of the middle, props included, are never read). They run in separate snapshots (READ COMMITTED:
+   * `withOrg` has no isolation option), so concurrent writes can slip in between:
+   * - events INSERTED after the count land in the tail and cannot overlap the head (the two ranges are 2500 rows each, and past 5000 rows
+   *   there is a middle): no duplicate, but `totalEvents` and `omitted.count` are off by the number of events inserted meanwhile (the same
+   *   goes for a few deletions that leave the session above 5000 rows);
+   * - events DELETED after the count (session removal, retention purge) can shrink the session under 5000 rows: head and tail then overlap.
+   *   The tail is cleaned of the head's ids, and since both ends met nothing is left out: no `omitted`, `totalEvents` is what was read.
+   */
   async detail(orgId: string, projectId: string, id: string) {
     return this.prisma.withOrg(orgId, async (tx) => {
       const [s] = await tx.$queryRaw<Row[]>`SELECT * FROM sessions WHERE project_id = ${projectId}::uuid AND id = ${id}`;
       if (!s) throw new NotFoundException('Session not found');
-      const events = await tx.$queryRaw<{ id: string; ts: Date; name: string; distinct_id: string; props: unknown }[]>`
-        SELECT id, ts, name, distinct_id, props FROM events
-        WHERE project_id = ${projectId}::uuid AND session_id = ${id} AND ts BETWEEN ${s.started_at}::timestamptz - interval '10 minutes' AND ${s.ended_at}::timestamptz + interval '10 minutes'
-        ORDER BY ts, id LIMIT ${MAX_TIMELINE_EVENTS}`;
-      return { session: toSession(s), events: events.map((e) => ({ id: e.id, ts: e.ts, name: e.name, distinctId: e.distinct_id, props: e.props })) };
+      type Ev = { id: string; ts: Date; name: string; distinct_id: string; props: unknown };
+      const where = Prisma.sql`project_id = ${projectId}::uuid AND session_id = ${id} AND ts BETWEEN ${s.started_at}::timestamptz - interval '10 minutes' AND ${s.ended_at}::timestamptz + interval '10 minutes'`;
+      const [{ n }] = await tx.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM events WHERE ${where}`;
+      let events: Ev[], omitted: { count: number; afterIndex: number; from: Date; to: Date } | null = null, total: number;
+      if (n <= MAX_TIMELINE_EVENTS) {
+        // Events inserted since the count can push this past the limit by a few rows: capped, the next call reports the cut.
+        events = await tx.$queryRaw<Ev[]>`SELECT id, ts, name, distinct_id, props FROM events WHERE ${where} ORDER BY ts, id LIMIT ${MAX_TIMELINE_EVENTS}`;
+        total = events.length;
+      } else {
+        const head = await tx.$queryRaw<Ev[]>`SELECT id, ts, name, distinct_id, props FROM events WHERE ${where} ORDER BY ts, id LIMIT ${HEAD_EVENTS}`;
+        const tailDesc = await tx.$queryRaw<Ev[]>`SELECT id, ts, name, distinct_id, props FROM events WHERE ${where} ORDER BY ts DESC, id DESC LIMIT ${TAIL_EVENTS}`;
+        const seen = new Set(head.map((e) => e.id));
+        const tail = tailDesc.reverse().filter((e) => !seen.has(e.id));
+        events = [...head, ...tail];
+        if (!tail.length || tail.length < tailDesc.length) {
+          total = events.length; // the two ends met (events deleted since the count), or nothing is left: all there is is there
+        } else {
+          total = Math.max(n, events.length);
+          const count = total - events.length;
+          if (count > 0 && head.length && tail.length) omitted = { count, afterIndex: head.length - 1, from: head[head.length - 1].ts, to: tail[0].ts };
+        }
+      }
+      return {
+        session: toSession(s),
+        events: events.map((e) => ({ id: e.id, ts: e.ts, name: e.name, distinctId: e.distinct_id, props: e.props })),
+        truncated: omitted !== null, totalEvents: total, omitted,
+      };
     });
   }
 
@@ -131,8 +169,12 @@ export class ReplayService {
     let blob: Buffer;
     try {
       blob = await this.s3.get(chunk.s3Key);
-    } catch {
-      throw new NotFoundException('Chunk blob not found');
+    } catch (err) {
+      // Only a missing object is a 404; a storage outage must not look like a hole in the recording (the player would skip it silently).
+      const name = (err as { name?: string }).name;
+      if (name === 'NoSuchKey' || name === 'NotFound' || (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404) throw new NotFoundException('Chunk blob not found');
+      this.log.error(`replay chunk ${chunk.s3Key}: storage error: ${(err as Error).message}`);
+      throw new ServiceUnavailableException('Replay storage unavailable');
     }
     return isGzip(blob) ? blob : gzipSync(blob);
   }

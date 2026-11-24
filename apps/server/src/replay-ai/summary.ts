@@ -55,7 +55,7 @@ export function normalize(o: SummaryOutput, durationMs: number): SummaryOutput {
 
 export const SYSTEM_PROMPT = `You analyse one recorded user session of a website or app, given as a chronology of events.
 Each line starts with a clock (mm:ss.s from the start of the replay). Values typed by the user are never included, and placeholders such as [email], [id], [number] or :param stand for removed personal data: never guess them.
-Describe the behaviour, not the person. Do not invent events that are not in the chronology.
+Describe the behaviour, not the person. Do not invent events that are not in the chronology. A 'note:' line or a '... events omitted here ...' line means a part of a very long session is missing: say nothing about that period, never read it as inactivity, and do not conclude on the outcome from what happens before it only.
 Return the structured output only:
 - summary: 2 to 4 plain sentences.
 - intent: the most likely goal.

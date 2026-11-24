@@ -92,10 +92,10 @@ export class ReplayAiService {
   }
 
   private async run(runner: AiRunner, orgId: string, projectId: string, sessionId: string, lang: 'fr' | 'en'): Promise<SummaryView> {
-    const [{ session, events }, chunks] = await Promise.all([this.replay.detail(orgId, projectId, sessionId), this.replay.chunks(orgId, projectId, sessionId)]);
+    const [{ session, events, omitted }, chunks] = await Promise.all([this.replay.detail(orgId, projectId, sessionId), this.replay.chunks(orgId, projectId, sessionId)]);
     const origin = chunks.length ? chunks[0].firstTs.getTime() : new Date(session.startedAt).getTime();
     const durationMs = chunks.length ? Math.max(0, chunks[chunks.length - 1].lastTs.getTime() - origin) : session.durationMs;
-    const timeline = buildTimeline({ origin, durationMs, platform: session.platform, events });
+    const timeline = buildTimeline({ origin, durationMs, platform: session.platform, events, omitted });
     if (timeline.lines < MIN_LINES) throw new NotFoundException('This session has no event to summarize');
     let res;
     try {
