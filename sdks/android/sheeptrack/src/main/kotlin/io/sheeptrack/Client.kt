@@ -128,10 +128,10 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
             dir.mkdirs()
             File(dir, "consent.json").writeText(JSONObject().put("id", s.id).put("version", s.version).put("ts", s.ts).put("categories", JSONObject(s.categories)).toString())
             if (withdrawn) { // FR-CMP-07: withdrawal deletes persistent ids and empties the queues
-                if (!cats.getValue("analytics")) queue.purge { "/replay/" !in it }
+                if (!cats.getValue("analytics")) queue.purge { "/replay/" !in it && it != OfflineQueue.CONSENT_PATH } // the consent receipts are not analytics data
                 if (!cats.getValue("replay")) queue.purge { "/replay/" in it }
             }
-            queue.add("/i/v1/consent", gzip(ConsentRecord(key, s.id, s.version, cats, if (withdrawn) "withdraw" else source).toJson().toString().toByteArray()))
+            queue.add(OfflineQueue.CONSENT_PATH, gzip(ConsentRecord(key, s.id, s.version, cats, if (withdrawn) "withdraw" else source).toJson().toString().toByteArray()))
             flushNow()
         }
         synchronized(lock) {
@@ -264,12 +264,25 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     private fun installCrashHandler() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            // Never let our own failure (I/O, OOM, a lock) keep the previous handler from running.
+            runCatching { persistBufferOnCrash() }
             runCatching { if (persistent() && opt.captureCrashes) {
                 val ev = synchronized(lock) { build("\$error", errorProps(e), sid, System.currentTimeMillis()) }
                 File(dir, "crash").apply { mkdirs() }.let { File(it, "${ev.id}.json").writeText(ev.toJson().toString()) }
             } }
             previous?.uncaughtException(t, e)
         }
+    }
+
+    /**
+     * Buffered events (flushed at flushAt events or every flushIntervalMs) would die with the process: write them to the persistent queue,
+     * synchronously and without network, so they go out on the next launch. Only when events may be written to disk at all.
+     */
+    private fun persistBufferOnCrash() {
+        if (!persistent() || !allowed("analytics")) return
+        val events = synchronized(lock) { ArrayList(buffer).also { buffer.clear() } }
+        if (events.isEmpty()) return
+        queue.add(EVENTS, gzip(EventBatch(key, isoTs(), consentState(), events).toJson().toString().toByteArray()))
     }
 
     fun errorProps(e: Throwable): Map<String, Any?> {
@@ -342,7 +355,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         private val tick = object : Runnable { override fun run() { flush(); main.postDelayed(this, opt.flushIntervalMs) } }
 
         override fun onActivityStarted(a: Activity) {
-            if (started++ == 0) main.postDelayed(tick, opt.flushIntervalMs)
+            if (started++ == 0) { main.removeCallbacks(tick); main.postDelayed(tick, opt.flushIntervalMs) } // after a rotation the previous tick may still be queued: never stack two
         }
 
         override fun onActivityStopped(a: Activity) {

@@ -65,11 +65,47 @@ export function bucket(flagKey: string, distinctId: string, salt = ''): number {
   return murmur3(`${flagKey}.${distinctId}${salt}`) / 4294967296;
 }
 
-function semverCmp(a: string, b: string): number {
-  const pa = a.split(/[.+-]/).map((x) => parseInt(x, 10) || 0);
-  const pb = b.split(/[.+-]/).map((x) => parseInt(x, 10) || 0);
-  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
-  return 0;
+/** Compare two non-negative decimal digit strings of any length (no overflow): -1, 0 or 1. */
+function cmpDigits(a: string, b: string): number {
+  const x = a.replace(/^0+/, '');
+  const y = b.replace(/^0+/, '');
+  if (x.length !== y.length) return x.length < y.length ? -1 : 1;
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/**
+ * Semver precedence, forgiving about app version strings: a leading "v" is dropped, build metadata ("+...") is ignored,
+ * the core is major.minor.patch (missing or non-numeric parts count as 0, "2rc1" reads as 2) and a pre-release
+ * ("-rc1") sorts BELOW the same version without it. Pre-release identifiers follow the semver rules. Returns -1, 0 or 1.
+ * Every SDK ports this 1:1 (see test-vectors/flags.json "semver").
+ */
+export function semverCmp(a: string, b: string): number {
+  const parse = (raw: string): { core: string[]; pre: string[] } => {
+    let s = raw.trim().replace(/^[vV]/, '');
+    const plus = s.indexOf('+');
+    if (plus >= 0) s = s.slice(0, plus);
+    const dash = s.indexOf('-');
+    const pre = dash >= 0 ? s.slice(dash + 1) : '';
+    const core = (dash >= 0 ? s.slice(0, dash) : s).split('.');
+    return { core: [0, 1, 2].map((i) => /^\d+/.exec(core[i] ?? '')?.[0] ?? '0'), pre: pre === '' ? [] : pre.split('.') };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i++) {
+    const c = cmpDigits(pa.core[i], pb.core[i]);
+    if (c !== 0) return c;
+  }
+  if (pa.pre.length === 0 || pb.pre.length === 0) return pa.pre.length === pb.pre.length ? 0 : pa.pre.length === 0 ? 1 : -1;
+  for (let i = 0; i < Math.min(pa.pre.length, pb.pre.length); i++) {
+    const x = pa.pre[i];
+    const y = pb.pre[i];
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    if (nx && ny) { const c = cmpDigits(x, y); if (c !== 0) return c; }
+    else if (nx !== ny) return nx ? -1 : 1;
+    else if (x !== y) return x < y ? -1 : 1;
+  }
+  return pa.pre.length === pb.pre.length ? 0 : pa.pre.length < pb.pre.length ? -1 : 1;
 }
 
 export function matchCondition(c: Condition, props: Record<string, unknown>): boolean {

@@ -1,9 +1,11 @@
 package io.sheeptrack
 
 import android.app.Activity
+import android.app.Application
 import android.app.Dialog
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -23,7 +25,13 @@ internal object ConsentSheet {
     private val LABELS = mapOf("necessary" to "Strictly necessary", "analytics" to "Audience measurement", "replay" to "Session replay",
         "personalization" to "Personalization", "marketing" to "Marketing")
 
+    /** The sheet on screen, if any (main thread only). A second show() for the same activity is a no-op, one for another activity replaces it. */
+    private var current: Dialog? = null
+    private var currentActivity: Activity? = null
+
     fun show(activity: Activity, c: Client) {
+        if (activity.isFinishing || activity.isDestroyed) return // a Dialog on a dying window throws BadTokenException
+        if (current?.isShowing == true) { if (currentActivity === activity) return; current?.dismiss() }
         val cfg = c.config
         val texts = cfg?.texts
         val t: JSONObject? = texts?.optJSONObject(Locale.getDefault().language) ?: texts?.optJSONObject("en") ?: texts?.keys()?.asSequence()?.firstOrNull()?.let { texts.optJSONObject(it) }
@@ -78,6 +86,24 @@ internal object ConsentSheet {
             setBackgroundDrawable(null); setGravity(Gravity.BOTTOM)
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
+        // The Dialog is not cancelable, so nothing else would ever close it: dismiss it when its activity is destroyed
+        // (rotation, process-death restore, finish()), otherwise the window leaks with the dead activity.
+        val app: Application = activity.application
+        val lifecycle = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityDestroyed(a: Activity) { if (a === activity && dialog.isShowing) dialog.dismiss() }
+            override fun onActivityCreated(a: Activity, b: Bundle?) {}
+            override fun onActivityStarted(a: Activity) {}
+            override fun onActivityResumed(a: Activity) {}
+            override fun onActivityPaused(a: Activity) {}
+            override fun onActivityStopped(a: Activity) {}
+            override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+        }
+        dialog.setOnDismissListener {
+            app.unregisterActivityLifecycleCallbacks(lifecycle)
+            if (current === dialog) { current = null; currentActivity = null }
+        }
+        app.registerActivityLifecycleCallbacks(lifecycle)
+        current = dialog; currentActivity = activity
         dialog.show()
     }
 }

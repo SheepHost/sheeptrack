@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { murmur3, evaluateFlag, bucket } from './flags.js';
+import { murmur3, evaluateFlag, bucket, semverCmp } from './flags.js';
 
 test('murmur3 known values', () => {
   assert.equal(murmur3(''), 0);
@@ -19,4 +19,23 @@ test('rollout is stable and close to target on 100k ids', () => {
 test('vectors file matches reference implementation', () => {
   const v = JSON.parse(readFileSync(new URL('../test-vectors/flags.json', import.meta.url), 'utf8'));
   for (const c of v.cases) assert.deepEqual(evaluateFlag(v.flags.find((f: { key: string }) => f.key === c.flag), c.distinct_id, v.propsets[c.props]), c.result);
+});
+
+test('semver: leading v, pre-release below final, build metadata ignored', () => {
+  assert.equal(semverCmp('v2.1.0', '2.0.0'), 1);
+  assert.equal(semverCmp('1.4.0-rc1', '1.4.0'), -1);
+  assert.equal(semverCmp('1.4', '1.4.0'), 0);
+  assert.equal(semverCmp('1.10.0', '1.9.0'), 1);
+  assert.equal(semverCmp('1.4.0+b1', '1.4.0'), 0);
+  assert.equal(semverCmp('abc', '0.0.0'), 0);
+  const gte = (v: string, c: string) => evaluateFlag({ key: 'k', active: true, rollout_percent: 100, groups: [{ conditions: [{ property: 'app_version', operator: 'semver_gte', value: c }] }] }, 'u', { app_version: v }).enabled;
+  assert.equal(gte('v2.1.0', '2.0.0'), true);
+  assert.equal(gte('1.4.0-rc1', '1.4.0'), false);
+  assert.equal(gte('1.4.0', '1.4.0-rc1'), true);
+});
+
+test('semver vectors', () => {
+  const v = JSON.parse(readFileSync(new URL('../test-vectors/flags.json', import.meta.url), 'utf8'));
+  assert.ok(v.semver.length > 20);
+  for (const c of v.semver) assert.equal(semverCmp(c.a, c.b), c.cmp, `${c.a} vs ${c.b}`);
 });

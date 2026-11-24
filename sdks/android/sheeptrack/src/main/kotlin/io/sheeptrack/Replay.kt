@@ -20,6 +20,7 @@ import android.widget.TextView
 import android.widget.EditText
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Screenshot replay (FR-RPK-03/04). Main thread only requests the capture and walks the view tree for mask rectangles;
@@ -34,6 +35,7 @@ internal class ReplayRecorder(private val c: Client) {
     private var userPaused = false
     private var running = false
     private var inFlight = false
+    private val encodeGate = EncodeGate(MAX_PENDING_ENCODE) // frames handed to the encoder and not yet recycled
     private var lastInteraction = 0L
     private var lastMove = 0L
     private var lastOrientation: String? = null
@@ -101,7 +103,7 @@ internal class ReplayRecorder(private val c: Client) {
     // ---- capture -------------------------------------------------------------------------------------------------
 
     private fun capture(a: Activity, now: Long) {
-        if (inFlight) return
+        if (inFlight || !encodeGate.hasRoom()) return // slow device: drop the frame rather than pile bitmaps up until OutOfMemory
         val w = a.window; val decor = w.decorView
         if (decor.width == 0 || decor.height == 0) return
         val scale = c.opt.replay.scale
@@ -111,7 +113,15 @@ internal class ReplayRecorder(private val c: Client) {
         val bmp = try { Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888) } catch (e: OutOfMemoryError) { return }
         val before = sensitiveRects(decor)
         inFlight = true
-        val done = { rects: List<IntRect> -> enc.execute { finish(bmp, rects, decor.width, decor.height, scale, now) } }
+        val done = { rects: List<IntRect> ->
+            encodeGate.enter()
+            try {
+                enc.execute {
+                    // an encode failure (OOM included) must not reach the host app's crash handler
+                    try { finish(bmp, rects, decor.width, decor.height, scale, now) } catch (e: Exception) {} catch (e: OutOfMemoryError) {} finally { encodeGate.leave() }
+                }
+            } catch (e: Exception) { encodeGate.leave(); bmp.recycle() }
+        }
         if (Build.VERSION.SDK_INT >= 26) {
             try {
                 PixelCopy.request(w, bmp, { res ->
@@ -194,5 +204,15 @@ internal class ReplayRecorder(private val c: Client) {
         const val IDLE_STOP_MS = 5_000L
         const val FAST_MS = 1_500L
         const val MASK_TAG = "sheeptrack-mask"
+        /** Frames (~2.5 MB bitmaps each) allowed to wait for the encoder; beyond that capture skips the tick. */
+        const val MAX_PENDING_ENCODE = 2
     }
+}
+
+/** Counts frames waiting for the encoder so capture can back off when encoding is slower than the capture rate. */
+internal class EncodeGate(private val max: Int) {
+    private val pending = AtomicInteger()
+    fun hasRoom() = pending.get() < max
+    fun enter() { pending.incrementAndGet() }
+    fun leave() { pending.decrementAndGet() }
 }

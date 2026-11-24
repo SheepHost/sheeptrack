@@ -32,4 +32,21 @@ class FlagsTest {
             if (got.hasPayload) assertEquals(msg, exp.get("payload").toString(), got.payload.toString())
         }
     }
+
+    @Test fun semverMatchesVectors() {
+        val a = vectors.getJSONArray("semver")
+        assertTrue(a.length() > 20)
+        for (i in 0 until a.length()) a.getJSONObject(i).let { assertEquals("${it.getString("a")} vs ${it.getString("b")}", it.getInt("cmp"), semverCmp(it.getString("a"), it.getString("b"))) }
+    }
+
+    @Test fun semverRules() {
+        assertEquals(1, semverCmp("v2.1.0", "2.0.0"))
+        assertEquals(-1, semverCmp("1.4.0-rc1", "1.4.0"))
+        assertEquals(0, semverCmp("1.4", "1.4.0"))
+        assertEquals(1, semverCmp("1.10.0", "1.9.0"))
+        assertEquals(0, semverCmp("1.4.0+build", "1.4.0"))
+        assertEquals(0, semverCmp("abc", "0.0.0"))
+        assertTrue(matchCondition(Condition("app_version", "semver_gte", "2.0.0"), mapOf("app_version" to "v2.1.0")))
+        assertTrue(!matchCondition(Condition("app_version", "semver_gte", "1.4.0"), mapOf("app_version" to "1.4.0-rc1")))
+    }
 }
