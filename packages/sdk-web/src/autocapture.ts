@@ -57,12 +57,14 @@ function inFixed(el: Element | null): boolean {
 }
 
 /**
- * One $scroll_depth per page view (heatmaps, FR-RPW-15): max depth as % of document height.
+ * One $scroll_depth per page view (heatmaps, FR-RPW-15): max depth as % of document height. A tab that goes to the background is
+ * reported at once (it may never come back: mobile browsers kill it without pagehide); if the reader returns and goes deeper, the
+ * next report (`resumed: true`) carries the new max, and nothing is sent again while the max has not grown.
  * `pageUrl` = URL of the current page view: on popstate the browser has already moved to the next page when the hook runs, so the
  * report of the page left uses it and the last measures, never the live location / document.
  */
 export function installScroll(capture: Capture, onNav: (cb: (popped?: boolean) => void) => void, pageUrl: () => string | undefined) {
-  let max = 0, sent = false, raf = 0, seen = false; // seen: a sample of the current page exists
+  let max = 0, sent = -1, raf = 0, seen = false; // sent: max of the last report of this page view (-1: none); seen: a sample of the current page exists
   const pct = () => {
     const d = document.documentElement, h = Math.max(d.scrollHeight, 1);
     return Math.min(100, Math.round(((scrollY + d.clientHeight) / h) * 100));
@@ -70,11 +72,11 @@ export function installScroll(capture: Capture, onNav: (cb: (popped?: boolean) =
   let h = 0, vh = 0; // last measured document / viewport heights of this page
   const measure = () => { raf = 0; seen = true; const d = document.documentElement; max = Math.max(max, pct()); h = d.scrollHeight; vh = d.clientHeight; };
   const report = (leaving = false) => {
-    if (sent) return;
-    sent = true;
     if (!leaving) measure(); // still on the page (pagehide, hidden tab, before pushState); after popstate it may be the next page's
-    const url = pageUrl();
-    capture('$scroll_depth', { max_pct: max, doc_h: h, viewport_h: vh, ...(url ? { url } : {}) });
+    if (max <= sent) return;
+    const url = pageUrl(), resumed = sent >= 0;
+    sent = max;
+    capture('$scroll_depth', { max_pct: max, doc_h: h, viewport_h: vh, ...(url ? { url } : {}), ...(resumed ? { resumed } : {}) });
   };
   addEventListener('scroll', () => { raf ||= requestAnimationFrame(measure); }, { passive: true });
   addEventListener('pagehide', () => report());
@@ -85,7 +87,7 @@ export function installScroll(capture: Capture, onNav: (cb: (popped?: boolean) =
   onNav((popped) => {
     cancelAnimationFrame(raf);
     report(popped && seen);
-    sent = false; max = 0; seen = false;
+    sent = -1; max = 0; seen = false;
     raf = requestAnimationFrame(measure); // first screen of the next page
   });
 }

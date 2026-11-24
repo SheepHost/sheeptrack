@@ -284,5 +284,17 @@ describe('rgb', () => {
     expect(rgb('rgb(1, 2, 3)')).toEqual([1, 2, 3]);
     expect(rgb('rgba(0, 0, 0, 0)')).toBeNull();
     expect(rgb('transparent')).toBeNull();
+    expect(rgb('#fc0')).toEqual([255, 204, 0]);
+  });
+});
+
+describe('onColor', () => {
+  it('picks the better-contrast text colour (threshold ~0.179, not 0.4) and understands short hex', async () => {
+    const { onColor } = await import('../src/consent.js');
+    expect(onColor('#3b82f6')).toBe('#000'); // blue-500: white would be 3.7:1, black 5.7:1
+    expect(onColor('#fc0')).toBe('#000');
+    expect(onColor('#000')).toBe('#fff');
+    expect(onColor('#1e3a8a')).toBe('#fff');
+    expect(onColor('')).toBe('#fff');
   });
 });

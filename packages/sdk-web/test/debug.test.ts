@@ -158,3 +158,17 @@ it('XHR: a reused request reports each response once, for its own URL; Content-L
   const net = be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$network').map((e: any) => [e.props.url, e.props.size]);
   expect(net).toEqual([['https://app.test/a', 0], ['https://app.test/b', 0]]);
 });
+
+it('console messages and signed URLs: sensitive query parameters never leave', async () => {
+  const be = mockFetch(baseCfg());
+  const sdk = await load();
+  sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, console: ['error'] });
+  await tick(10);
+  console.error('upload failed', 'https://bucket.s3.test/a.png?X-Amz-Signature=SIG1&X-Amz-Security-Token=TOK1&X-Amz-Credential=CRED1&v=2', 'retry https://api.test/x?token=SECRET1');
+  await tick(1100);
+  await tick(5000);
+  const all = JSON.stringify(be.events().flatMap((c) => c.body.batch));
+  expect(all).toMatch(/upload failed/);
+  expect(all).not.toMatch(/SIG1|TOK1|CRED1|SECRET1/);
+  expect(all).toMatch(/v=2/);
+});

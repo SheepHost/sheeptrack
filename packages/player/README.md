@@ -27,7 +27,7 @@ Parent to player:
 
 | type | payload | notes |
 |---|---|---|
-| `load` | `mode: 'dom'\|'frames'`, `meta: {totalChunks, durationMs?, chunks?: {seq, first_ts, last_ts}[]}` | resets the player. `dom` = `DomChunk`, `frames` = `FramesChunk` (`@sheeptrack/protocol`) |
+| `load` | `v?` (version of this message contract the dashboard speaks, `1` today; a greater one than the player's gets an `error` back and a best-effort load), `mode: 'dom'\|'frames'`, `meta: {totalChunks, durationMs?, chunks?: {seq, first_ts, last_ts}[]}` | resets the player. `dom` = `DomChunk`, `frames` = `FramesChunk` (`@sheeptrack/protocol`) |
 | `chunk` | `seq`, `data` | any order; replayed in seq order, duplicates ignored |
 | `seek` | `ms` | past the loaded data: applied once the chunks arrive (`needChunk`) |
 | `play`, `pause` | | |
@@ -45,6 +45,7 @@ Player to parent (`targetOrigin` is `*`: an opaque origin cannot know the parent
 | type | payload |
 |---|---|
 | `ready` | `version: 1`; send `load` after it |
+| `error` | `code: 'unsupported_version'`, `message`: `load.v` is newer than the player's `PROTOCOL_VERSION` (also logged with `console.warn`; the load still goes ahead) |
 | `progress` | `loaded`, `total` (chunks delivered in order / `totalChunks`) |
 | `time` | `current`, `total`, `playing` (about every 250 ms) |
 | `markerClick` | `marker` |

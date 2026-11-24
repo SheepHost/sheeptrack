@@ -12,22 +12,88 @@ export interface DebugOpts {
 }
 const ID_SEG = /\/(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=[/?#]|$)/gi;
 
+/**
+ * Error fingerprint without build noise: a bundler renames its output `index-Dk9HfQzL.js` on every build and a minifier
+ * renames functions (`at Ut (…)` today, `at e (…)` tomorrow), which would open a new issue per deployment.
+ * The server trusts this fingerprint, so the normalisation lives here; mirrored in apps/server/src/ingest/ingest.lib.ts
+ * (used when an event carries no fingerprint): keep both in sync.
+ */
+const isHashToken = (t: string): boolean => {
+  if (/^[0-9a-f]{8,}$/.test(t)) return true; // lowercase hex digest (webpack contenthash, 8+)
+  if (/^\d{8,}$/.test(t)) return true; // timestamp / build number
+  if (t.length >= 6 && /^[A-Za-z0-9_]+$/.test(t) && /\d/.test(t) && /[A-Za-z]/.test(t)) return true; // webpack short hash, rollup/vite/esbuild base64url or base36 hash
+  // No digit at all (~1 rollup/vite hash in 4; those are exactly 8 chars): mixed case that is not a camelCase / PascalCase word.
+  return t.length === 8 && /^[A-Za-z_]+$/.test(t) && /[a-z]/.test(t) && /[A-Z]/.test(t) && !/^[A-Z]?[a-z]+(?:[A-Z][a-z]+)*$/.test(t);
+};
+
+/** A base64url hash (Vite/Rollup, 8 chars) can itself contain `-`, which would otherwise split it into two harmless-looking tokens. */
+const dashedHash = (t: string) => t.includes('-') && isHashToken(t.replace(/-/g, '_'));
+const stripHash = (p: string): string =>
+  p.length === 8 && dashedHash(p) ? '' : p.length > 9 && p[p.length - 9] === '-' && dashedHash(p.slice(-8)) ? p.slice(0, -9) : p;
+
+/** Normalises a URL or path: no origin, no query/hash, no `:line:col`, build hashes removed from the file name and hex/number-only directories. */
+function normalizeLocation(loc: string): string {
+  const path = loc.replace(/:\d+(?::\d+)?$/, '').replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '').replace(/[?#].*$/, '');
+  const segs = path.split('/');
+  const last = segs.length - 1;
+  return segs.map((seg, i) => {
+    if (i < last) return /^(?:[0-9a-f]{8,}|\d{8,})$/i.test(seg) ? 'H' : seg;
+    const parts = seg.split('.');
+    const ext = parts.length > 1 ? parts.pop()! : null;
+    const stem = parts.map((p) => stripHash(p).split('-').filter((t) => t && !isHashToken(t)).join('-')).filter(Boolean).join('.');
+    return ext === null ? stem : `${stem}.${ext}`;
+  }).join('/');
+}
+
+/** Minified identifiers are 1-3 characters long (`e`, `Ut`, `$e_`); such a name differs from one build to the next. */
+const MINIFIED_NAME = /^[A-Za-z_$][\w$]{0,2}$/;
+const normalizeFunctionName = (fn: string): string =>
+  fn.replace(/^(?:async|new)\s+/, '').split('.').map((p) => (MINIFIED_NAME.test(p) ? '?' : p)).join('.');
+
+/** One stack-trace line (V8 `at fn (url:1:2)`, Firefox/Safari `fn@url:1:2`, Dart `#0 fn (url:1:2)`) as `function|path`; '' if it is not a frame. */
+export function normalizeStackFrame(line: string): string {
+  const l = line.trim();
+  let m = /^(?:at\s+|#\d+\s+)(?:async\s+)?(?:(.+?)\s+\()?(.+?)\)?$/.exec(l);
+  if (!m) m = /^([^\s@]*)@(\S.*)$/.exec(l);
+  return m ? `${normalizeFunctionName(m[1] ?? '')}|${normalizeLocation(m[2])}` : '';
+}
+
+/** The first `max` frame lines of a stack (the `Type: message` header and anything not shaped like a frame are skipped). */
+export function stackFrames(stack: string, max: number): string[] {
+  const out: string[] = [];
+  for (const l of stack.split('\n')) {
+    const f = normalizeStackFrame(l);
+    if (f) { out.push(f); if (out.length >= max) break; }
+  }
+  return out;
+}
+
+/** Error message without what varies between occurrences or builds: numbers, hex addresses, URL origin/query and bundle hashes. */
+export function normalizeErrorMessage(message: string): string {
+  return message
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s)'"]*[^\s)'".,;:!?]/gi, (u) => normalizeLocation(u))
+    .replace(/\b0x[0-9a-f]+\b/gi, 'X')
+    .replace(/\d+/g, '0');
+}
+
 /** Returns `syncConsole`, to call when the console levels may have changed (remote config loaded). */
 export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => void) => void): () => void {
+  /** Free text (error messages, stacks, console output) with credentials and sensitive query parameters removed from the URLs it mentions. */
+  const urls = (t: string): string => {
+    const names = o.drop().map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    // Absolute URLs: full cleanUrl (userinfo, hash, decoded param names), keeping the :line:col suffix.
+    const abs = (x: string) => x.replace(/https?:\/\/[^\s)'"]+/gi, (m) => { const [, u, pos = ''] = m.match(/^(.*?)(:\d+:\d+)?$/)!; return cleanUrl(u, o.drop()) + pos; });
+    // Relative URLs and leftovers: redact any sensitive name=value pair.
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- names are regex-escaped above (config-supplied parameter names)
+    const redact = (x: string) => (names ? x.replace(new RegExp(`([?&;#]|%3[bf]|%26|%23)(${names})(=|%3d)(?:%(?!26|23|3b)[0-9a-f]{2}|(?!:\\d+:\\d+(?:$|[\\s)]))[^&\\s)'"#%])*`, 'gi'), '$1$2$3[redacted]') : x);
+    // Redact before and after cleanUrl (re-serialization re-encodes); also matches %-encoded separators.
+    return redact(abs(redact(t)));
+  };
   if (o.errors) {
     let seen = 0;
     const err = (type: string, message: string, stack = '', filename?: string) => {
       if (seen++ >= 20) return;
-      const frames = stack.split('\n').slice(1, 4).map((l) => l.replace(/[:\d]+\)?$/, '')).join('|');
-      const fingerprint = murmur3([type, message.replace(/\d+/g, 'N'), frames].join('|')).toString(16);
-      const names = o.drop().map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-      // Absolute URLs: full cleanUrl (userinfo, hash, decoded param names), keeping the :line:col suffix.
-      const abs = (t: string) => t.replace(/https?:\/\/[^\s)'"]+/gi, (m) => { const [, u, pos = ''] = m.match(/^(.*?)(:\d+:\d+)?$/)!; return cleanUrl(u, o.drop()) + pos; });
-      // Relative URLs and leftovers: redact any sensitive name=value pair.
-      // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- names are regex-escaped above (config-supplied parameter names)
-      const redact = (t: string) => (names ? t.replace(new RegExp(`([?&;#]|%3[bf]|%26|%23)(${names})(=|%3d)(?:%(?!26|23|3b)[0-9a-f]{2}|(?!:\\d+:\\d+(?:$|[\\s)]))[^&\\s)'"#%])*`, 'gi'), '$1$2$3[redacted]') : t);
-      // Redact before and after cleanUrl (re-serialization re-encodes); also matches %-encoded separators.
-      const urls = (t: string) => redact(abs(redact(t)));
+      const fingerprint = murmur3([type, normalizeErrorMessage(message), ...stackFrames(stack, 3)].join('|')).toString(16);
       o.onError?.({ fingerprint, type });
       capture('$error', { message: trunc(urls(message), 500), stack: trunc(urls(stack), 4000), type, fingerprint, release: o.release, filename: filename && cleanUrl(filename, o.drop()) });
     };
@@ -78,7 +144,7 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
       const orig = (console as any)[level] as (...a: unknown[]) => void;
       (console as any)[level] = (...a: unknown[]) => {
         orig.apply(console, a);
-        if ((o.console() || []).includes(level) && n++ < 100) capture('$console', { level, message: trunc(a.map((x) => (typeof x === 'string' ? x : x instanceof Error ? x.message : safe(x))).join(' '), 500) });
+        if ((o.console() || []).includes(level) && n++ < 100) capture('$console', { level, message: trunc(urls(a.map((x) => (typeof x === 'string' ? x : x instanceof Error ? x.message : safe(x))).join(' ')), 500) });
       };
     }
   };

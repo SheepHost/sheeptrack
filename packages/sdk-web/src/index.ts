@@ -118,10 +118,10 @@ function props(): Record<string, unknown> {
   return { url: cleanUrl(location.href, drop()), referrer: ref, lang: navigator.language, viewport_w: d.clientWidth, viewport_h: d.clientHeight, platform: 'web', app_version: o.release, ...utm };
 }
 function sid(): string {
-  const t = Date.now();
-  if (!sess || t - sess.t > SESSION_MS) sess = { id: uuid7(), t, u: Math.random(), v: Math.random(), n: 0 };
-  sess.t = t;
-  return sess.id;
+  const t = Date.now(), s = !sess || t - sess.t > SESSION_MS ? (mode() === 'full' ? rd('pt_s') : null) : sess; // an expired tab joins a session another tab kept alive
+  const c: Sess = s && t - s.t <= SESSION_MS ? s : { id: uuid7(), t, u: Math.random(), v: Math.random(), n: 0 };
+  c.t = t;
+  return (sess = c).id;
 }
 function capture(name: string, p: Record<string, unknown> = {}, extra: Partial<IngestEvent> = {}) {
   const e: IngestEvent = { id: uuid7(), event: name, ts: new Date().toISOString(), distinct_id: userId ?? anonId, session_id: sid(), environment: env, props: { ...props(), ...p }, ...extra };
@@ -236,7 +236,7 @@ function sendProof(c: Stored) {
   proof = proof.then(async () => {
     const st = await post('/i/v1/consent', JSON.stringify(rec), 6, true);
     if (st > 199 && st < 300) { delete c.p; if (ck === c) wr('pt_consent', c); }
-  });
+  }).catch(() => {}); // a rejected link would fail every later `await proof` (flush, replay chunks) for the rest of the page
 }
 function activateScripts() {
   if (!cfg || !confirmed) return;
@@ -291,7 +291,14 @@ function maybeReplay(triggered = false) {
     const path = (s: string, n: number) => `/i/v1/replay/${s}/chunks?key=${encodeURIComponent(key)}&seq=${n}`;
     rp = m.start({
       cfg: r, dropParams: drop(), sessionId: sid, distinctId: () => userId ?? anonId, consent: cs,
-      nextSeq: () => { sid(); return sess!.n++; },
+      // Persisted at once (a reload would reuse numbers the server already holds: answered as duplicates, so those chunks are lost), and re-read first: tabs of one session share the counter.
+      nextSeq: () => {
+        const full = mode() === 'full', id = sid(), s = full && rd('pt_s'); // another tab may have used numbers since
+        if (s?.id === id && s.n > sess!.n) sess!.n = s.n;
+        const n = sess!.n++;
+        if (full) wr('pt_s', sess);
+        return n;
+      },
       post: async (s, n, json) => { await proof; const st = await post(path(s, n), json, 6); if (st === 403) { rp?.stop(); rp = null; rpPaused = true; } return st; },
       beacon: (s, n, body) => !!navigator.sendBeacon?.(host + path(s, n), typeof body === 'string' ? new Blob([body], { type: 'text/plain' }) : body),
     });
@@ -310,7 +317,7 @@ function trigger(name: string) {
 function pageview() {
   const href = cleanUrl(location.href, drop());
   if (href === lastHref) return;
-  ref = lastHref ?? cleanUrl(document.referrer, drop());
+  ref = lastHref ?? (document.referrer ? cleanUrl(document.referrer, drop()) : ''); // cleanUrl('') resolves to the current page
   lastHref = href;
   const p = new URL(location.href).searchParams;
   for (const [k, v] of p) if (k.startsWith('utm_')) utm[k] = v.slice(0, 200);

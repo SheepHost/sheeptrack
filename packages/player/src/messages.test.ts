@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseParentMessage } from './messages.js';
+import { parseParentMessage, PROTOCOL_VERSION } from './messages.js';
 
 describe('parseParentMessage', () => {
   it('accepts every documented message', () => {
@@ -44,5 +44,13 @@ describe('parseParentMessage', () => {
     expect(m).toEqual({ type: 'markers', items: [{ t: 1, kind: 'click', label: undefined }] });
     const c = parseParentMessage({ type: 'console', items: [{ t: 1, level: 'weird', text: '<script>' }] });
     expect(c).toEqual({ type: 'console', items: [{ t: 1, level: 'log', text: '<script>' }] });
+  });
+
+  it('load carries the protocol version when it is a positive integer, otherwise none', () => {
+    const v = (x: unknown) => { const m = parseParentMessage({ type: 'load', v: x, mode: 'dom', meta: { totalChunks: 1 } }); return m?.type === 'load' ? m.v : 'rejected'; };
+    expect(v(1)).toBe(1);
+    expect(v(2)).toBe(2);
+    for (const bad of [undefined, 0, -1, 1.5, '2', null, NaN, Infinity]) expect(v(bad), String(bad)).toBeUndefined();
+    expect(PROTOCOL_VERSION).toBe(1);
   });
 });

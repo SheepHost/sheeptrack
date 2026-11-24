@@ -17,7 +17,7 @@ const WIRE_BYTES = 1_000_000, RAW_BYTES = 2_000_000;
 type Chunk = { sid: string; seq: number; body: string | Blob; ready: Promise<unknown> };
 const CANVAS_FPS = 2, CANVAS_QUALITY = 0.4; // canvas frames: low rate, WebP ~0.4 (~20-60 KB per full-screen frame)
 const SENSITIVE_ATTR = /token|secret|password|passwd|email|auth|csrf|nonce|card/i;
-const URL_ATTR = new Set(['href', 'src', 'action', 'poster', 'srcset']);
+const URL_ATTR = new Set(['href', 'src', 'action', 'poster', 'srcset', 'data-src', 'data-srcset']); // data-* = lazy-loaded media, often pre-signed
 
 /** Strips what rrweb leaves in snapshots: sensitive attributes, credentials/params in URLs, input values. */
 function scrub(n: any, drop: string[]) {
@@ -109,6 +109,9 @@ export function start(ctx: ReplayCtx): ReplayHandle {
         posting = undefined;
         if (st === 403) { stop(); break; } // consent refused server-side (FR-CMP-08)
         if (dead) break;
+        // Network down or server unavailable after the core's retries: keep the chunk (bounded by MAX_PENDING) and try again at the next flush,
+        // instead of leaving a hole in the sequence that stops the player there. Other refusals (400, 413...) will not change, so they are dropped.
+        if (st === 0 || st === 429 || st >= 500) break;
         const i = pending.indexOf(c); // by identity: beacon() or the MAX_PENDING cap may have removed others meanwhile
         if (i >= 0) pending.splice(i, 1);
       }

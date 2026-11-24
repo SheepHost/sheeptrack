@@ -47,4 +47,34 @@ describe('DomEngine', () => {
     expect(r.service.state.value).toBe('playing');
     expect(engine.playing()).toBe(true);
   });
+
+  it('resync: after frames stopped (hidden tab) the rrweb timer restarts at its position instead of flying through the absence', () => {
+    const stage = document.body.appendChild(document.createElement('div'));
+    engine = new DomEngine(stage);
+    engine.addChunk(0, chunk(Date.now()));
+    engine.play();
+    const replayer = (engine as unknown as { replayer: { play(t?: number): void; getCurrentTime(): number } }).replayer;
+    const play = vi.spyOn(replayer, 'play');
+    vi.spyOn(replayer, 'getCurrentTime').mockReturnValue(1234);
+    engine.tick(1000);
+    engine.resync(1100); // frames kept coming (a visibilitychange without any suspension): nothing to do
+    expect(play).not.toHaveBeenCalled();
+    engine.tick(1116);
+    engine.resync(61_000); // a minute without frame
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(play).toHaveBeenCalledWith(1234);
+    engine.resync(61_100); // the clock was re-armed: a second event right after does nothing
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it('resync: nothing while paused (no clock to restart)', () => {
+    const stage = document.body.appendChild(document.createElement('div'));
+    engine = new DomEngine(stage);
+    engine.addChunk(0, chunk(Date.now()));
+    const replayer = (engine as unknown as { replayer: { play(t?: number): void } }).replayer;
+    const play = vi.spyOn(replayer, 'play');
+    engine.tick(1000);
+    engine.resync(90_000);
+    expect(play).not.toHaveBeenCalled();
+  });
 });

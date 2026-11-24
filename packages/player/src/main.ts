@@ -5,7 +5,7 @@ import { DomEngine } from './dom-engine.js';
 import { FramesEngine } from './frames-engine.js';
 import { drawSegments } from './segments.js';
 import { restartAt } from './checkpoints.js';
-import { parseParentMessage, LOG_LEVELS, SPEEDS, type ConsoleEntry, type LoadMeta, type Marker, type NetworkEntry, type PlayerMessage, type PlayerMode, type Segment } from './messages.js';
+import { parseParentMessage, LOG_LEVELS, PROTOCOL_VERSION, SPEEDS, type ConsoleEntry, type LoadMeta, type Marker, type NetworkEntry, type PlayerMessage, type PlayerMode, type Segment } from './messages.js';
 import { addRange, contextAt, density, loadedInactiveRanges, skipTarget, type Range } from './activity.js';
 import { filterConsole, filterNetwork, fmtMs, fmtSize, isFailed, reqStart, waterfall, type Level } from './panels.js';
 
@@ -91,8 +91,9 @@ function deliver() {
   }
   engine.setComplete(next >= meta.totalChunks);
   send({ type: 'progress', loaded: loaded(), total: meta.totalChunks });
-  if (pendingSeek !== undefined && pendingSeek <= engine.loadedEnd()) {
-    engine.seek(pendingSeek);
+  // Everything is loaded and the target is still beyond it (the recorded duration can exceed the last frame): go to the end instead of waiting forever.
+  if (pendingSeek !== undefined && (pendingSeek <= engine.loadedEnd() || next >= meta.totalChunks)) {
+    engine.seek(Math.min(pendingSeek, engine.loadedEnd()));
     pendingSeek = undefined;
     if (resumeAfterSeek) { resumeAfterSeek = false; engine.play(); }
   }
@@ -248,10 +249,17 @@ function coverage(tot: number): { spans: Range[]; finalEnd?: number } {
   const end = engine?.loadedEnd() ?? 0, complete = meta.totalChunks > 0 && loaded() >= meta.totalChunks;
   return complete ? { spans: [{ start: 0, end: Math.max(end, tot) }], finalEnd: Math.max(end, tot) } : { spans: [{ start: 0, end }] };
 }
+let actEngine: Engine | undefined, actLen = -1, actList: number[] = [];
 function refreshActivity(tot: number) {
   if (!engine) return;
-  for (const t of engine.activity()) actTimes.add(t); // survives restarts from a checkpoint
-  const times = [...actTimes];
+  // Called every frame: only a new engine or new entries are worth the O(n) pass (a long session holds tens of thousands of mouse moves).
+  const fresh = engine.activity();
+  if (engine !== actEngine || fresh.length !== actLen) {
+    actEngine = engine; actLen = fresh.length;
+    for (const t of fresh) actTimes.add(t); // survives restarts from a checkpoint
+    actList = [...actTimes];
+  }
+  const times = actList;
   const cov = coverage(tot);
   const key = `${times.length}|${Math.round(tot)}|${cov.finalEnd}|${cov.spans.map((r) => `${r.start}-${r.end}`).join(',')}`;
   if (key === actKey) return;
@@ -297,6 +305,8 @@ function refreshInfo(cur: number) {
 // ---- transport ----
 function play() {
   wantPlay = true;
+  // Play pressed at the end of a fully loaded recording: start over (the engine would just stay at the end).
+  if (pendingSeek === undefined && engine && meta.totalChunks > 0 && loaded() >= meta.totalChunks && engine.loadedEnd() > 0 && engine.current() >= engine.loadedEnd()) seek(0);
   if (pendingSeek !== undefined) resumeAfterSeek = true; // starts once the seek target is loaded and applied
   else engine?.play();
   if (engine?.waiting()) request(next);
@@ -328,7 +338,14 @@ track.addEventListener('pointermove', (e) => {
   dragMs = ratioAt(e) * total();
   if (!seekRaf) seekRaf = requestAnimationFrame(() => { seekRaf = 0; seek(dragMs); });
 });
-const endDrag = () => { if (!dragging) return; dragging = false; seek(dragMs); if (wantPlay) engine?.play(); };
+const endDrag = () => {
+  if (!dragging) return;
+  dragging = false;
+  if (seekRaf) { cancelAnimationFrame(seekRaf); seekRaf = 0; } // a queued intermediate seek must not run after the final one
+  seek(dragMs);
+  // The target is not loaded yet (far seek, the drag already restarted the engine at its checkpoint): playing now would start at the checkpoint, so resume once the target is applied.
+  if (wantPlay) { if (pendingSeek === undefined) engine?.play(); else resumeAfterSeek = true; }
+};
 track.addEventListener('pointerup', endDrag);
 track.addEventListener('pointercancel', endDrag);
 
@@ -351,11 +368,16 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
 });
 
+// A hidden tab suspends requestAnimationFrame: the first frame back must not advance the media clock by the whole absence.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) engine?.resync?.(performance.now()); });
+
 // ---- render loop ----
 let trackW = 0;
 new ResizeObserver(() => { trackW = track.clientWidth; }).observe(track);
 function frame(now: number) {
   engine?.tick(now);
+  // The engine stopped on its own at the end of a fully loaded recording: the button must not keep saying "Pause".
+  if (wantPlay && engine && !dragging && pendingSeek === undefined && !resumeAfterSeek && !engine.playing() && meta.totalChunks > 0 && loaded() >= meta.totalChunks) { wantPlay = false; labels(); }
   if (engine?.waiting()) request(next);
   const tot = total();
   refreshActivity(tot);
@@ -388,17 +410,31 @@ function frame(now: number) {
 const reportPage = (width: number, height: number) => send({ type: 'pageSize', width, height });
 
 // ---- inbound messages ----
+/** A message that is not part of the contract (newer dashboard, typo) or malformed: said once per type instead of vanishing. */
+const warned = new Set<string>();
+function warnIgnored(data: unknown) {
+  const t = typeof data === 'object' && data !== null && typeof (data as { type?: unknown }).type === 'string' ? (data as { type: string }).type.slice(0, 40) : '?';
+  if (warned.has(t) || warned.size >= 20) return;
+  warned.add(t);
+  console.warn(`[sheeptrack player] ignored message "${t}": unknown type or invalid payload`);
+}
+
 // nosemgrep: javascript.browser.security.insufficient-postmessage-origin-validation.insufficient-postmessage-origin-validation -- sandboxed iframe has an opaque origin (e.origin is "null"), so the sender is authenticated by window identity instead
 window.addEventListener('message', (e) => {
   if (e.source !== parent) return; // only the embedding dashboard may drive the player
   const m = parseParentMessage(e.data);
-  if (!m) return;
+  if (!m) { warnIgnored(e.data); return; }
   switch (m.type) {
     case 'load':
+      if (m.v !== undefined && m.v > PROTOCOL_VERSION) {
+        const message = `The dashboard speaks message protocol v${m.v}, this player v${PROTOCOL_VERSION}: update the player; loading anyway, some messages may be ignored`;
+        console.warn(`[sheeptrack player] ${message}`);
+        send({ type: 'error', code: 'unsupported_version', message });
+      }
       $('markers').replaceChildren();
       for (const id of ['list-net', 'list-con', 'density', 'idle', 'url', 'vp']) $(id).replaceChildren();
       markers = []; seen.clear(); pending.clear(); requested.clear(); pendingSeek = undefined; wantPlay = false; resumeAfterSeek = false;
-      netItems = []; conItems = []; ranges = []; actKey = ''; infoText = ''; shownRows = []; actTimes.clear(); covered = []; finalCovered = false;
+      netItems = []; conItems = []; ranges = []; actKey = ''; infoText = ''; shownRows = []; actTimes.clear(); actList = []; actEngine = undefined; covered = []; finalCovered = false;
       segItems = []; segTotal = NaN; // placeSegments() below clears the previous recording's bars
       mode = m.mode; meta = m.meta;
       startEngine(0);
