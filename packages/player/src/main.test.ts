@@ -232,6 +232,28 @@ describe('player: scrubber drag', () => {
     expect(lastTime()!.playing).toBe(true);
   });
 
+  it('a far seek still pending when the pointer goes down cannot restart the playback in the middle of the drag; the release resumes it', () => {
+    const touches = busy(0, N - 1);
+    const { answer } = load(touches);
+    answer(); step(16);
+    post({ type: 'play' });
+    step(16, 20);
+    post({ type: 'seek', ms: 125_000 }); // far seek while playing: restarts from checkpoint 12, "play again once applied" is armed
+    // its chunks are not delivered yet (their requests stay unanswered in `sent`)
+    ptr('pointerdown', 100); // the user grabs the thumb (14 s) before they arrive
+    step(16, 3);
+    for (let i = 0; i < 6; i++) { answer(); step(16, 20); } // the chunks the drag needs arrive while the pointer is still down
+    expect(lastTime()!.playing, 'playing under the pointer').toBe(false);
+    ptr('pointermove', 300); // 42 s, still dragging
+    for (let i = 0; i < 6; i++) { answer(); step(16, 20); }
+    expect(lastTime()!.playing, 'playing under the pointer after a move').toBe(false);
+    ptr('pointerup', 300);
+    for (let i = 0; i < 6; i++) { answer(); step(16, 20); }
+    expect(lastTime()!.playing).toBe(true); // the viewer was playing: the release resumes at the dropped position
+    expect(lastTime()!.current).toBeGreaterThanOrEqual(42_000 - 1);
+    expect(lastTime()!.current).toBeLessThan(60_000);
+  });
+
   it('releasing while paused stays paused', () => {
     const answerAll = loadAll(busy(0, N - 1));
     post({ type: 'pause' });

@@ -69,19 +69,74 @@ test('refuses to send the key over plain http, except to loopback', async () => 
   assert.match(r.err, /FAILED a\.js\.map: /);
 });
 
-test('collect follows symbolic links to .map files and folders, skips broken links, survives loops', async () => {
+test('collect follows symbolic links only inside --dir; broken links and loops are skipped', async () => {
   const d = await mkdtemp(join(tmpdir(), 'st-cli-')), outside = await mkdtemp(join(tmpdir(), 'st-cli-out-'));
   await mkdir(join(d, 'assets'));
+  await mkdir(join(d, 'lib2'));
   await writeFile(join(outside, 'real.js.map'), '{}');
   await writeFile(join(outside, 'other.js.map'), '{}');
-  await symlink(join(outside, 'real.js.map'), join(d, 'linked.js.map')); // file link
-  await symlink(outside, join(d, 'linkdir')); // folder link
+  await writeFile(join(d, 'assets', 'app.js.map'), '{}');
+  await writeFile(join(d, 'lib2', 'b.js.map'), '{}');
+  await symlink(join(d, 'assets', 'app.js.map'), join(d, 'linked.js.map')); // file link inside: followed
   await symlink(join(d, 'nowhere.js.map'), join(d, 'broken.js.map')); // broken link
   await symlink(d, join(d, 'assets', 'loop')); // back to the root: would never end
   await symlink(join(d, 'assets'), join(d, 'assets', 'self')); // link to its own folder
-  await writeFile(join(d, 'assets', 'app.js.map'), '{}');
+  await symlink(outside, join(d, 'linkdir')); // outside --dir: not followed
+  await symlink(join(outside, 'real.js.map'), join(d, 'linked-out.js.map')); // file outside --dir: not followed either
   const names = (await collect({ dir: d })).map((f) => f.name).sort();
-  assert.deepEqual(names, ['assets/app.js.map', 'linkdir/other.js.map', 'linkdir/real.js.map', 'linked.js.map']);
+  assert.deepEqual(names, ['assets/app.js.map', 'lib2/b.js.map', 'linked.js.map']);
+});
+
+test('collect: a link into node_modules or .git is not followed (the name of the entry is not what is checked), whatever the link is called', async () => {
+  const d = await mkdtemp(join(tmpdir(), 'st-cli-'));
+  await mkdir(join(d, 'node_modules', 'dep'), { recursive: true });
+  await mkdir(join(d, '.git'));
+  await writeFile(join(d, 'node_modules', 'dep', 'x.js.map'), '{}');
+  await writeFile(join(d, '.git', 'y.js.map'), '{}');
+  await writeFile(join(d, 'app.js.map'), '{}');
+  await symlink(join(d, 'node_modules', 'dep'), join(d, 'deps')); // link to a folder under node_modules
+  await symlink(join(d, 'node_modules', 'dep', 'x.js.map'), join(d, 'x-link.js.map')); // link to a file under node_modules
+  await symlink(join(d, '.git'), join(d, 'history'));
+  assert.deepEqual((await collect({ dir: d })).map((f) => f.name), ['app.js.map']);
+});
+
+test('collect: two links to one folder do not upload it twice (a real folder is entered once)', async () => {
+  const d = await mkdtemp(join(tmpdir(), 'st-cli-'));
+  await mkdir(join(d, 'lib2'));
+  await writeFile(join(d, 'lib2', 'b.js.map'), '{}');
+  await symlink(join(d, 'lib2'), join(d, 'a-link'));
+  await symlink(join(d, 'lib2'), join(d, 'z-link'));
+  assert.deepEqual((await collect({ dir: d })).map((f) => f.name), ['lib2/b.js.map']); // by its real route, whatever the order of the names
+});
+
+test('collect: --dir pointing into a folder that is itself under node_modules still works (only what is below --dir counts)', async () => {
+  const d = await mkdtemp(join(tmpdir(), 'st-cli-'));
+  const dist = join(d, 'node_modules', 'pkg', 'dist');
+  await mkdir(dist, { recursive: true });
+  await writeFile(join(dist, 'a.js.map'), '{}');
+  await writeFile(join(dist, 'b.js.map'), '{}');
+  await symlink(join(dist, 'b.js.map'), join(dist, 'c.js.map'));
+  assert.deepEqual((await collect({ dir: dist })).map((f) => f.name), ['a.js.map', 'b.js.map', 'c.js.map']);
+});
+
+test('--file: more than one R8 file, or two --file .map with one name, is refused with exit code 2 (they would overwrite each other)', async () => {
+  const d = await mkdtemp(join(tmpdir(), 'st-cli-'));
+  await mkdir(join(d, 'a')); await mkdir(join(d, 'b'));
+  for (const f of ['mapping.txt', 'mapping-old.txt', 'a/app.js.map', 'b/app.js.map']) await writeFile(join(d, f), '{}');
+  const base = ['sourcemaps', 'upload', '--release', '1', '--url', 'http://127.0.0.1:1', '--key', 'sk_x'];
+  let r = await runMain([...base, '--file', join(d, 'mapping.txt'), '--file', join(d, 'mapping-old.txt')]);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /Only one R8 mapping file/);
+  r = await runMain([...base, '--file', join(d, 'a/app.js.map'), '--file', join(d, 'b/app.js.map')]);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /Two different --file entries would be uploaded as "app\.js\.map"/);
+  // two --dir folders with the same relative name: not refused (unchanged behaviour)
+  assert.equal((await collect({ dir: [join(d, 'a'), join(d, 'b')] })).length, 2);
+  // the same file twice, or once by --dir and once by --file, is one upload; one R8 file with maps is fine
+  assert.deepEqual((await collect({ file: [join(d, 'a/app.js.map'), join(d, 'a/app.js.map')] })).length, 1);
+  assert.deepEqual((await collect({ dir: join(d, 'a'), file: join(d, 'a/app.js.map') })).length, 1);
+  assert.deepEqual((await collect({ file: [join(d, 'mapping.txt'), join(d, 'b/app.js.map')] })).map((f) => f.name).sort(), ['app.js.map', 'mapping.txt']);
+  assert.equal((await collect({ file: [join(d, 'mapping.txt'), join(d, 'mapping.txt')] })).length, 1);
 });
 
 test('collect: --dir itself may be a symbolic link to a folder', async () => {
@@ -155,21 +210,48 @@ test('the backoff doubles, and Retry-After wins (capped at 10 s)', async () => {
   });
 });
 
-test('Retry-After: an absurd value is capped at 10 s, a garbage one is ignored', async () => {
-  // Checked on the unit level through the delay actually requested from setTimeout.
+/** Delays requested from setTimeout (shortened to 0) during one failing then succeeding upload. */
+async function delaysFor(header, env) {
   const delays = [];
   const orig = globalThis.setTimeout;
   globalThis.setTimeout = (fn, ms, ...a) => { delays.push(ms); return orig(fn, 0, ...a); };
   try {
-    for (const [header, expected] of [['3600', 10_000], ['not-a-date', 5], ['0', 0]]) {
-      delays.length = 0;
-      await withServer((n) => (n < 1 ? [503, { 'retry-after': header }] : [200]), async (url) => {
-        const r = await uploadOne(url);
-        assert.equal(r.code, 0, header);
-      });
-      assert.ok(delays.includes(expected), `${header}: ${JSON.stringify(delays)}`);
-    }
+    await withServer((n) => (n < 1 ? [503, header === undefined ? {} : { 'retry-after': header }] : [200]), async (url) => {
+      const r = await uploadOne(url, env);
+      assert.equal(r.code, 0, String(header));
+    });
   } finally { globalThis.setTimeout = orig; }
+  return delays;
+}
+
+test('Retry-After: an absurd value is capped at 10 s, a garbage one is ignored', async () => {
+  for (const [header, expected] of [['3600', 10_000], ['not-a-date', 5], ['0', 0]]) {
+    assert.ok((await delaysFor(header)).includes(expected), header);
+  }
+});
+
+test('Retry-After: only whole seconds or an HTTP date count; "1.5", "1e3", "-1", ISO dates are ignored (they used to parse as a date in the past: no wait)', async () => {
+  for (const header of ['1.5', '1e3', '-1', '+2', '0x10', '1 2', '2025-01-01T00:00:00Z', 'Wed, 99 Foo 2025 99:99:99 GMT', '  ']) {
+    const d = await delaysFor(header);
+    assert.ok(d.includes(5), `${JSON.stringify(header)} must fall back to the backoff (5 ms): ${JSON.stringify(d)}`);
+    assert.ok(!d.includes(0), `${JSON.stringify(header)} must not mean "no wait": ${JSON.stringify(d)}`);
+  }
+  const inThree = new Date(Date.now() + 3000).toUTCString(); // valid HTTP date: waits until then (to the second)
+  const d = await delaysFor(inThree);
+  assert.ok(d.some((x) => x > 1500 && x <= 3000), `${inThree}: ${JSON.stringify(d)}`);
+  assert.ok((await delaysFor(new Date(Date.now() - 60_000).toUTCString())).includes(0), 'a date in the past: retry at once');
+  assert.ok((await delaysFor(new Date(Date.now() + 3_600_000).toUTCString())).includes(10_000), 'a date far ahead is capped');
+});
+
+test('SHEEPTRACK_RETRY_BASE_MS: a number is used; anything else (text, empty, negative, NaN) falls back to 500 instead of NaN', async () => {
+  const first = async (v) => (await delaysFor(undefined, { SHEEPTRACK_RETRY_BASE_MS: v }));
+  assert.ok((await first('40')).includes(40));
+  assert.ok((await first('0')).includes(0));
+  for (const bad of ['abc', '', '  ', '-5', 'NaN', 'Infinity', '12ms']) {
+    const d = await first(bad);
+    assert.ok(d.includes(500), `${JSON.stringify(bad)}: ${JSON.stringify(d)}`);
+    assert.ok(!d.some((x) => Number.isNaN(x)), `${JSON.stringify(bad)} gave NaN`);
+  }
 });
 
 test('a network error is retried too (the server comes up between attempts)', async () => {

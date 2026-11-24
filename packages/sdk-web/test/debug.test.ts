@@ -172,3 +172,20 @@ it('console messages and signed URLs: sensitive query parameters never leave', a
   expect(all).not.toMatch(/SIG1|TOK1|CRED1|SECRET1/);
   expect(all).toMatch(/v=2/);
 });
+
+it('relative and scheme-less signed URLs (X-Amz-*, X-Goog-*) are masked in $console and $error too, other parameters kept', async () => {
+  const be = mockFetch(baseCfg());
+  const sdk = await load();
+  sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, console: ['error'] });
+  await tick(10);
+  console.error('put /upload?X-Amz-Signature=SIG2&X-Amz-Security-Token=TOK2&part=3 and //bucket/o?X-Goog-Signature=SIG3&v=7 and (/g?x-goog-credential=CRED4&k=1)');
+  dispatchEvent(new ErrorEvent('error', { message: 'fail /up?x-amz-algorithm=ALG5&ok=1', error: Object.assign(new Error('e'), { stack: 'Error: e\n at f (//cdn.test/o?X-Goog-Expires=EXP6:10:5)' }) }));
+  await tick(1100);
+  await tick(5000);
+  const evs = be.events().flatMap((c) => c.body.batch);
+  const all = JSON.stringify(evs);
+  expect(all).not.toMatch(/SIG2|TOK2|SIG3|CRED4|ALG5|EXP6/);
+  expect(evs.find((e: any) => e.event === '$console').props.message).toContain('/upload?X-Amz-Signature=[redacted]&X-Amz-Security-Token=[redacted]&part=3');
+  expect(all).toContain('v=7');
+  expect(evs.find((e: any) => e.event === '$error').props.message).toContain('/up?x-amz-algorithm=[redacted]&ok=1');
+});

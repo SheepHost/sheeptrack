@@ -77,4 +77,22 @@ describe('DomEngine', () => {
     engine.resync(90_000);
     expect(play).not.toHaveBeenCalled();
   });
+
+  it('Play at the end starts over: what the host does (seek(0) then play) leaves the replay at the start, playing', () => {
+    const stage = document.body.appendChild(document.createElement('div'));
+    engine = new DomEngine(stage);
+    engine.addChunk(0, chunk(Date.now()));
+    engine.setComplete(true);
+    const end = engine.loadedEnd();
+    expect(end).toBeGreaterThan(1500);
+    engine.seek(end); // paused at the end of the recording
+    expect(engine.current() >= engine.loadedEnd()).toBe(true); // the exact test main.ts's play() uses to start over
+    expect(engine.playing()).toBe(false);
+    engine.seek(0);
+    engine.play();
+    expect(engine.playing()).toBe(true);
+    expect(engine.current()).toBeLessThan(500); // from the beginning, not stuck at the end
+    engine.pause();
+    expect(engine.playing()).toBe(false);
+  });
 });

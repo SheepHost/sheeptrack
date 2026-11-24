@@ -1,6 +1,6 @@
 {
   "name": "@sheeptrack/cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "SheepTrack command line: upload source maps and Android R8 mappings",
   "type": "module",
   "license": "MIT",

@@ -15,58 +15,50 @@ const ID_SEG = /\/(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /**
  * Error fingerprint without build noise: a bundler renames its output `index-Dk9HfQzL.js` on every build and a minifier
  * renames functions (`at Ut (…)` today, `at e (…)` tomorrow), which would open a new issue per deployment.
- * The server trusts this fingerprint, so the normalisation lives here; mirrored in apps/server/src/ingest/ingest.lib.ts
- * (used when an event carries no fingerprint): keep both in sync.
+ * The server trusts this fingerprint, so the normalisation lives here. apps/server/src/ingest/ingest.lib.ts has its own version for events
+ * that carry none (other SDKs, old clients): it is NOT a copy. It keeps 1 stack frame (the SDK 3), hashes with sha256 (the SDK
+ * murmur3), scans in linear time with its own caps, and keeps readable names that the SDK, short of bytes, treats as hashes (an
+ * 8-letter PascalCase file name, `utils2024`). The two must agree on the common cases, or one error gets two issues:
+ * test/fingerprint.test.ts compiles the server's block and compares both on a corpus.
+ * Here the inputs are capped before normalising (message 500 and type 100, as on the server; stack 4000): the regexes below are
+ * quadratic on hostile text (`a.a.a.…`, a long run of spaces), so they must never see an unbounded string on the site's main thread.
  */
-const isHashToken = (t: string): boolean => {
-  if (/^[0-9a-f]{8,}$/.test(t)) return true; // lowercase hex digest (webpack contenthash, 8+)
-  if (/^\d{8,}$/.test(t)) return true; // timestamp / build number
-  if (t.length >= 6 && /^[A-Za-z0-9_]+$/.test(t) && /\d/.test(t) && /[A-Za-z]/.test(t)) return true; // webpack short hash, rollup/vite/esbuild base64url or base36 hash
-  // No digit at all (~1 rollup/vite hash in 4; those are exactly 8 chars): mixed case that is not a camelCase / PascalCase word.
-  return t.length === 8 && /^[A-Za-z_]+$/.test(t) && /[a-z]/.test(t) && /[A-Z]/.test(t) && !/^[A-Z]?[a-z]+(?:[A-Z][a-z]+)*$/.test(t);
-};
+/**
+ * One of four shapes (a regex alternative each): a lowercase hex digest of 8+ digits, which also covers a timestamp / build number
+ * (webpack contenthash); letters AND digits, 6+ word characters (webpack short hash, rollup/vite/esbuild base64url or base36 hash);
+ * no digit at all (~1 rollup/vite hash in 4; those are exactly 8 chars): mixed case, since an 8-letter PascalCase file name is stripped
+ * too (a random mixed-case hash looks just like one; that only merges paths, whereas keeping a hash splits every deploy);
+ * esbuild chunk hashes are 8 chars of [A-Z0-9]: without a digit (1 in 14) they are 8 capitals.
+ */
+const isHashToken = (t: string): boolean => /^[0-9a-f]{8,}$|^(?=.*\d)(?=.*[A-Za-z])\w{6,}$|^(?=.*[a-z])(?=.*[A-Z])[A-Za-z_]{8}$|^[A-Z]{8}$/.test(t);
 
-/** A base64url hash (Vite/Rollup, 8 chars) can itself contain `-`, which would otherwise split it into two harmless-looking tokens. */
-const dashedHash = (t: string) => t.includes('-') && isHashToken(t.replace(/-/g, '_'));
+/** A base64url hash (Vite/Rollup, 8 chars) can itself contain `-`, which would otherwise split it into two harmless-looking tokens: the last 8 characters are judged as a whole. */
 const stripHash = (p: string): string =>
-  p.length === 8 && dashedHash(p) ? '' : p.length > 9 && p[p.length - 9] === '-' && dashedHash(p.slice(-8)) ? p.slice(0, -9) : p;
+  p.replace(/(^|.-)([\w-]{8})$/, (m, a: string, h: string) => (/^[a-z]{2,}-\d+$/.test(h) || !isHashToken(h.replace(/-/g, '_')) ? m : a.slice(0, -1))); // `jquery-3` / `react-18` are a name and a version, not a hash
 
-/** Normalises a URL or path: no origin, no query/hash, no `:line:col`, build hashes removed from the file name and hex/number-only directories. */
+/** Normalises a URL or path: no origin, no query/hash, no `:line:col`, build hashes removed from the file name (directories are kept as they are). */
 function normalizeLocation(loc: string): string {
-  const path = loc.replace(/:\d+(?::\d+)?$/, '').replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '').replace(/[?#].*$/, '');
-  const segs = path.split('/');
-  const last = segs.length - 1;
-  return segs.map((seg, i) => {
-    if (i < last) return /^(?:[0-9a-f]{8,}|\d{8,})$/i.test(seg) ? 'H' : seg;
-    const parts = seg.split('.');
-    const ext = parts.length > 1 ? parts.pop()! : null;
-    const stem = parts.map((p) => stripHash(p).split('-').filter((t) => t && !isHashToken(t)).join('-')).filter(Boolean).join('.');
-    return ext === null ? stem : `${stem}.${ext}`;
-  }).join('/');
+  const path = loc.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*|[?#].*$|:\d+(?::\d+)?$/gi, ''); // origin, query / hash, :line:col
+  const dir = path.slice(0, path.lastIndexOf('/') + 1);
+  const parts = path.slice(dir.length).split('.');
+  const ext = parts.length > 1 ? '.' + parts.pop() : '';
+  const stem = parts.map((p) => stripHash(p).split('-').filter((t) => t && !isHashToken(t)).join('-')).filter(Boolean).join('.');
+  return dir + stem + ext;
 }
 
 /** Minified identifiers are 1-3 characters long (`e`, `Ut`, `$e_`); such a name differs from one build to the next. */
-const MINIFIED_NAME = /^[A-Za-z_$][\w$]{0,2}$/;
 const normalizeFunctionName = (fn: string): string =>
-  fn.replace(/^(?:async|new)\s+/, '').split('.').map((p) => (MINIFIED_NAME.test(p) ? '?' : p)).join('.');
+  fn.replace(/^(?:async|new)\s+/, '').split('.').map((p) => (/^(?:[A-Za-z_$][\w$]{0,2})?$/.test(p) ? '?' : p)).join('.'); // anonymous (empty) is as unstable as minified
 
 /** One stack-trace line (V8 `at fn (url:1:2)`, Firefox/Safari `fn@url:1:2`, Dart `#0 fn (url:1:2)`) as `function|path`; '' if it is not a frame. */
 export function normalizeStackFrame(line: string): string {
   const l = line.trim();
-  let m = /^(?:at\s+|#\d+\s+)(?:async\s+)?(?:(.+?)\s+\()?(.+?)\)?$/.exec(l);
-  if (!m) m = /^([^\s@]*)@(\S.*)$/.exec(l);
+  const m = /^(?:at\s+|#\d+\s+)(?:async\s+)?(?:(.+?)\s+\()?(.+?)\)?$/.exec(l) || /^([^\s@]*)@(\S.*)$/.exec(l);
   return m ? `${normalizeFunctionName(m[1] ?? '')}|${normalizeLocation(m[2])}` : '';
 }
 
 /** The first `max` frame lines of a stack (the `Type: message` header and anything not shaped like a frame are skipped). */
-export function stackFrames(stack: string, max: number): string[] {
-  const out: string[] = [];
-  for (const l of stack.split('\n')) {
-    const f = normalizeStackFrame(l);
-    if (f) { out.push(f); if (out.length >= max) break; }
-  }
-  return out;
-}
+export const stackFrames = (stack: string, max: number): string[] => stack.split('\n').map(normalizeStackFrame).filter(Boolean).slice(0, max);
 
 /** Error message without what varies between occurrences or builds: numbers, hex addresses, URL origin/query and bundle hashes. */
 export function normalizeErrorMessage(message: string): string {
@@ -80,22 +72,24 @@ export function normalizeErrorMessage(message: string): string {
 export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => void) => void): () => void {
   /** Free text (error messages, stacks, console output) with credentials and sensitive query parameters removed from the URLs it mentions. */
   const urls = (t: string): string => {
-    const names = o.drop().map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    // Config-supplied names plus the pre-signed URL families (X-Amz-*, X-Goog-*), which cleanUrl drops from absolute URLs only.
+    const names = [...o.drop().map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'x-(?:amz|goog)-[\\w-]+'].join('|');
     // Absolute URLs: full cleanUrl (userinfo, hash, decoded param names), keeping the :line:col suffix.
     const abs = (x: string) => x.replace(/https?:\/\/[^\s)'"]+/gi, (m) => { const [, u, pos = ''] = m.match(/^(.*?)(:\d+:\d+)?$/)!; return cleanUrl(u, o.drop()) + pos; });
     // Relative URLs and leftovers: redact any sensitive name=value pair.
     // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- names are regex-escaped above (config-supplied parameter names)
-    const redact = (x: string) => (names ? x.replace(new RegExp(`([?&;#]|%3[bf]|%26|%23)(${names})(=|%3d)(?:%(?!26|23|3b)[0-9a-f]{2}|(?!:\\d+:\\d+(?:$|[\\s)]))[^&\\s)'"#%])*`, 'gi'), '$1$2$3[redacted]') : x);
+    const redact = (x: string) => x.replace(new RegExp(`([?&;#]|%3[bf]|%26|%23)(${names})(=|%3d)(?:%(?!26|23|3b)[0-9a-f]{2}|(?!:\\d+:\\d+(?:$|[\\s)]))[^&\\s)'"#%])*`, 'gi'), '$1$2$3[redacted]');
     // Redact before and after cleanUrl (re-serialization re-encodes); also matches %-encoded separators.
     return redact(abs(redact(t)));
   };
   if (o.errors) {
     let seen = 0;
-    const err = (type: string, message: string, stack = '', filename?: string) => {
+    const err = (type_: unknown, message: unknown, stack: unknown = '', filename?: string) => {
       if (seen++ >= 20) return;
-      const fingerprint = murmur3([type, normalizeErrorMessage(message), ...stackFrames(stack, 3)].join('|')).toString(16);
+      const type = trunc(type_, 100), msg = trunc(message, 500), stk = trunc(stack, 4000); // same caps as the server: see the note on the fingerprint
+      const fingerprint = murmur3([type, normalizeErrorMessage(msg), ...stackFrames(stk, 3)].join('|')).toString(16);
       o.onError?.({ fingerprint, type });
-      capture('$error', { message: trunc(urls(message), 500), stack: trunc(urls(stack), 4000), type, fingerprint, release: o.release, filename: filename && cleanUrl(filename, o.drop()) });
+      capture('$error', { message: trunc(urls(msg), 500), stack: trunc(urls(stk), 4000), type, fingerprint, release: o.release, filename: filename && cleanUrl(filename, o.drop()) });
     };
     addEventListener('error', (e) => err(e.error?.name || 'Error', e.message, e.error?.stack, e.filename));
     addEventListener('unhandledrejection', (e) => {
@@ -144,7 +138,7 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
       const orig = (console as any)[level] as (...a: unknown[]) => void;
       (console as any)[level] = (...a: unknown[]) => {
         orig.apply(console, a);
-        if ((o.console() || []).includes(level) && n++ < 100) capture('$console', { level, message: trunc(urls(a.map((x) => (typeof x === 'string' ? x : x instanceof Error ? x.message : safe(x))).join(' ')), 500) });
+        if ((o.console() || []).includes(level) && n++ < 100) capture('$console', { level, message: trunc(urls(trunc(a.map((x) => (typeof x === 'string' ? x : x instanceof Error ? x.message : safe(x))).join(' '), 2000)), 500) });
       };
     }
   };

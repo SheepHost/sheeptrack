@@ -95,9 +95,9 @@ function deliver() {
   if (pendingSeek !== undefined && (pendingSeek <= engine.loadedEnd() || next >= meta.totalChunks)) {
     engine.seek(Math.min(pendingSeek, engine.loadedEnd()));
     pendingSeek = undefined;
-    if (resumeAfterSeek) { resumeAfterSeek = false; engine.play(); }
+    if (resumeAfterSeek && !dragging) { resumeAfterSeek = false; engine.play(); } // never mid-drag: the release decides (endDrag)
   }
-  if (wantPlay && engine.waiting()) engine.play();
+  if (wantPlay && engine.waiting() && !dragging) engine.play();
   request(next); // keeps buffering the rest of the session in the background
 }
 
@@ -118,7 +118,7 @@ function seek(ms: number) {
   if (to > engine.loadedEnd() && next < meta.totalChunks) { pendingSeek = to; engine.seek(engine.loadedEnd()); request(next); return; }
   pendingSeek = undefined;
   engine.seek(to);
-  if (resumeAfterSeek) { resumeAfterSeek = false; engine.play(); }
+  if (resumeAfterSeek && !dragging) { resumeAfterSeek = false; engine.play(); }
 }
 
 // ---- timeline markers ----
@@ -331,6 +331,7 @@ track.addEventListener('pointerdown', (e) => {
   dragging = true;
   dragMs = ratioAt(e) * total();
   engine.pause();
+  resumeAfterSeek = false; // a far seek still pending from before must not restart the playback under the pointer; the release resumes (endDrag)
   seek(dragMs);
 });
 track.addEventListener('pointermove', (e) => {

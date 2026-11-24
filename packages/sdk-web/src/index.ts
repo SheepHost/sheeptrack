@@ -146,7 +146,19 @@ function saveQ() {
   let keep = q.slice(-QUEUE_MAX);
   while (keep.length > 1 && JSON.stringify(keep).length > QUEUE_BYTES) keep = keep.slice(keep.length >> 1);
   wr('pt_q', keep.length ? keep : null);
-  wr('pt_s', sess);
+  saveSess();
+}
+/**
+ * The one place that writes `pt_s`, and the chunk counter's owner: another tab of the same session may have used numbers since, so the
+ * counter is re-read first and only ever goes up (numbers already used must never come back). `take` numbers are reserved at once,
+ * and the first is returned (a reload would reuse numbers the server already holds: it answers them as duplicates, and those chunks are lost).
+ */
+function saveSess(take = 0): number {
+  if (!sess) return 0;
+  const s = rd('pt_s'), n = Math.max(sess.n, s?.id === sess.id ? ~~s.n : 0); // ~~: a corrupted value counts as 0
+  sess.n = n + take;
+  w('pt_s', sess);
+  return n;
 }
 const batchBody = (batch: IngestEvent[]) => JSON.stringify({ api_key: key, sent_at: new Date().toISOString(), consent: cs(), batch });
 const canSend = () => mode() === 'mem' || mode() === 'full';
@@ -291,14 +303,7 @@ function maybeReplay(triggered = false) {
     const path = (s: string, n: number) => `/i/v1/replay/${s}/chunks?key=${encodeURIComponent(key)}&seq=${n}`;
     rp = m.start({
       cfg: r, dropParams: drop(), sessionId: sid, distinctId: () => userId ?? anonId, consent: cs,
-      // Persisted at once (a reload would reuse numbers the server already holds: answered as duplicates, so those chunks are lost), and re-read first: tabs of one session share the counter.
-      nextSeq: () => {
-        const full = mode() === 'full', id = sid(), s = full && rd('pt_s'); // another tab may have used numbers since
-        if (s?.id === id && s.n > sess!.n) sess!.n = s.n;
-        const n = sess!.n++;
-        if (full) wr('pt_s', sess);
-        return n;
-      },
+      nextSeq: () => { sid(); return saveSess(1); },
       post: async (s, n, json) => { await proof; const st = await post(path(s, n), json, 6); if (st === 403) { rp?.stop(); rp = null; rpPaused = true; } return st; },
       beacon: (s, n, body) => !!navigator.sendBeacon?.(host + path(s, n), typeof body === 'string' ? new Blob([body], { type: 'text/plain' }) : body),
     });

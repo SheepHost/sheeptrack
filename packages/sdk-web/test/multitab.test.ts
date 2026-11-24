@@ -48,6 +48,47 @@ it('a lower counter in storage (a stale write) never rewinds the numbers', async
   expect(Math.min(...after)).toBeGreaterThan(used);
 });
 
+it('saving the queue never rewinds the counter of the session: another tab stored n=50, this tab captures an event, the next chunk is not a duplicate', async () => {
+  vi.stubGlobal('CompressionStream', undefined);
+  const be = mockFetch(baseCfg());
+  const sdk = await load();
+  sdk.init('pk', opts);
+  sdk.optIn();
+  for (let i = 0; i < 40 && !seqs(be).length; i++) await tick(1000);
+  expect(seqs(be).length).toBeGreaterThan(0);
+  const stored = JSON.parse(localStorage.getItem('pt_s')!);
+  localStorage.setItem('pt_s', JSON.stringify({ ...stored, n: 50 })); // the other tab sent chunks up to 49
+  sdk.track('x'); // its 1 s save (saveQ) used to write this tab's own, lower counter back over the 50
+  await tick(1500);
+  expect(JSON.parse(localStorage.getItem('pt_s')!).n).toBeGreaterThanOrEqual(50);
+  const before = seqs(be).length;
+  document.body.insertAdjacentHTML('beforeend', '<p>new</p>');
+  await tick(6000);
+  const after = seqs(be).slice(before);
+  expect(after.length).toBeGreaterThan(0);
+  expect(Math.min(...after)).toBeGreaterThanOrEqual(50);
+});
+
+it('a corrupted counter in storage (not a number) is ignored, and another session in storage is never merged', async () => {
+  vi.stubGlobal('CompressionStream', undefined);
+  const be = mockFetch(baseCfg());
+  const sdk = await load();
+  sdk.init('pk', opts);
+  sdk.optIn();
+  for (let i = 0; i < 40 && !seqs(be).length; i++) await tick(1000);
+  const stored = JSON.parse(localStorage.getItem('pt_s')!);
+  localStorage.setItem('pt_s', JSON.stringify({ ...stored, n: 'abc' }));
+  sdk.track('x');
+  await tick(1500);
+  expect(typeof JSON.parse(localStorage.getItem('pt_s')!).n).toBe('number');
+  expect(Number.isInteger(JSON.parse(localStorage.getItem('pt_s')!).n)).toBe(true);
+  localStorage.setItem('pt_s', JSON.stringify({ ...stored, id: 'another-session', n: 70 }));
+  sdk.track('y');
+  await tick(1500);
+  expect(JSON.parse(localStorage.getItem('pt_s')!).id).toBe(stored.id); // this tab's session, with its own counter
+  expect(JSON.parse(localStorage.getItem('pt_s')!).n).toBeLessThan(70);
+});
+
 it('a tab idle past the session timeout joins the session another tab kept alive instead of starting its own', async () => {
   vi.stubGlobal('CompressionStream', undefined);
   const be = mockFetch(baseCfg());
