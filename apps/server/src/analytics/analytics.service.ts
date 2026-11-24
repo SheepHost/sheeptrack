@@ -32,20 +32,22 @@ export async function validationErrors(cls: new () => object, plain: unknown): P
 
 @Injectable()
 export class AnalyticsService {
-  private readonly tz = new Map<string, string>();
+  private readonly tz = new Map<string, { tz: string; orgId: string }>();
   constructor(readonly store: EventStore, private readonly prisma: PrismaService) {}
 
   /** Tenant of the current request + the project timezone (cached, rarely changes). */
   async scope(projectId: string, orgId = TenantContext.orgId()): Promise<Scope> {
-    let tz = this.tz.get(projectId);
-    if (!tz) {
+    let hit = this.tz.get(projectId);
+    if (!hit) {
       const p = await this.prisma.project.findUnique({ where: { id: projectId }, select: { timezone: true, organizationId: true } });
-      if (!p || p.organizationId !== orgId) throw new NotFoundException();
-      tz = p.timezone;
-      this.tz.set(projectId, tz);
+      if (!p) throw new NotFoundException();
+      hit = { tz: p.timezone, orgId: p.organizationId };
+      this.tz.set(projectId, hit);
       setTimeout(() => this.tz.delete(projectId), 60_000).unref();
     }
-    return { orgId, projectId, tz };
+    // Checked on every call, not only on a cache miss: another organization must get a 404 for a project in the cache too.
+    if (hit.orgId !== orgId) throw new NotFoundException();
+    return { orgId, projectId, tz: hit.tz };
   }
 
   /** Runs one analysis by type (dashboard widgets and the typed endpoints share it). */

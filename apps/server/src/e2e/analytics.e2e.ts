@@ -103,6 +103,45 @@ test('retention: day cohorts (hand-computed)', async () => {
   assert.equal(r.cohorts[0].rates[1], 2 / 3);
 });
 
+test('retention: average weighted by cohort size, running period unknown (not zero)', async () => {
+  const pid = await project('retention-avg');
+  const e = (name: string, did: string, d: number) => ({ name, did, at: at(d, 12) });
+  // cohort A: 1 user who comes back on day 1 (100 %); cohort B: 4 users, nobody comes back on day 2 (0 %)
+  await insert(pid, [e('a_start', 'a1', 0), e('a_back', 'a1', 1), ...['b1', 'b2', 'b3', 'b4'].map((u) => e('a_start', u, 1))]);
+  const r = await post(pid, 'retention', { filters: range(at(0), at(4)), startEvent: 'a_start', returnEvent: 'a_back', period: 'day', periods: 2 });
+  assert.deepEqual(r.cohorts.map((c: any) => [c.size, c.retained]), [[1, [0, 1, 0]], [4, [0, 0, 0]]]);
+  assert.equal(r.averageRates[1], 1 / 5, 'weighted: (1 + 0) / (1 + 4), not the mean of 100 % and 0 %');
+
+  // the running day is a partial count: unknown until it is over, and so is "day 1" of yesterday's cohort
+  const pid2 = await project('retention-running');
+  const t = new Date();
+  const today = Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate());
+  const yesterdayNoon = new Date(today - DAY + 12 * 3600_000);
+  await insert(pid2, [
+    { name: 'a_start', did: 'u1', at: yesterdayNoon }, { name: 'a_start', did: 'u2', at: yesterdayNoon }, { name: 'a_back', did: 'u1', at: yesterdayNoon },
+    { name: 'a_start', did: 'u3', at: new Date(t.getTime() - 1000) },
+  ]);
+  const r2 = await post(pid2, 'retention', { filters: range(new Date(today - 2 * DAY), new Date(today + DAY)), startEvent: 'a_start', returnEvent: 'a_back', period: 'day', periods: 2 });
+  const yesterday = r2.cohorts.find((c: any) => c.date === new Date(today - DAY).toISOString().slice(0, 10));
+  assert.deepEqual(yesterday.retained, [1, null, null], 'day 0 is over, day 1 (today) is still running');
+  assert.deepEqual(yesterday.rates, [0.5, null, null]);
+  const todays = r2.cohorts.find((c: any) => c.date === new Date(today).toISOString().slice(0, 10));
+  assert.deepEqual(todays.retained, [null, null, null]);
+  assert.equal(r2.averageRates[1], null, 'no cohort has a finished day 1');
+});
+
+test('funnel dropped: total survives an offset past the last page', async () => {
+  const pid = await project('dropped-total');
+  const rows: Row[] = [];
+  for (let i = 0; i < 5; i++) rows.push({ name: 'd_one', did: `d${i}`, at: at(1, 10, i) });
+  await insert(pid, rows);
+  const q = { filters: range(at(0), at(3)), windowSeconds: DAY / 1000, steps: [{ event: 'd_one' }, { event: 'd_two' }] };
+  const first = await post(pid, 'funnel/dropped', { ...q, step: 2, limit: 2, offset: 0 });
+  assert.equal(first.total, 5);
+  const past = await post(pid, 'funnel/dropped', { ...q, step: 2, limit: 2, offset: 10 });
+  assert.deepEqual([past.users.length, past.total], [0, 5]);
+});
+
 test('paths: entries, exits, transitions, Sankey, URL grouping, start path, web analytics (hand-computed)', async () => {
   const pid = await project('paths');
   const rows: Row[] = [];
@@ -397,7 +436,7 @@ test('heatmaps: daily aggregation of clicks and scroll, frustration, replay snap
   // The recorder is loaded lazily: on a landing page its first chunk starts after the $pageview (here 700 ms later).
   const rec = noon.getTime() + 700;
   await h.app.get(S3Service).put(key, gzipSync(JSON.stringify({ events: [{ type: 4, timestamp: rec }, { type: 2, timestamp: rec + 5, data: {} }] })), 'application/json', 'gzip');
-  await h.owner.query(`INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256) VALUES ($1, $2, 'hs1', 0, 'dom', $3, 10, $4, $5, 'x')`, [pid, A.orgId, key, new Date(rec).toISOString(), new Date(rec + 5).toISOString()]);
+  await h.owner.query(`INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256, has_full_snapshot) VALUES ($1, $2, 'hs1', 0, 'dom', $3, 10, $4, $5, 'x', true)`, [pid, A.orgId, key, new Date(rec).toISOString(), new Date(rec + 5).toISOString()]);
   for (const pattern of ['/pricing', '/pricing/', 'https://example.com/pricing?a=1']) {
     const snap = await A.client.req('GET', api(`/heatmaps/snapshot?urlPattern=${encodeURIComponent(pattern)}`, pid));
     assert.equal(snap.status, 200, `${pattern}: ${snap.text}`);

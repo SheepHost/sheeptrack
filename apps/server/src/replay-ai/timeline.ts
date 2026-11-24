@@ -7,6 +7,8 @@ export interface TimelineInput {
   durationMs: number;
   platform?: string | null;
   events: { ts: Date | string; name: string; props: unknown }[];
+  /** Events of a very long session left out between `events[afterIndex]` and `events[afterIndex + 1]` (the first and last events are kept). */
+  omitted?: { count: number; afterIndex: number } | null;
 }
 
 export interface Timeline {
@@ -40,12 +42,12 @@ export function redact(text: string): string {
 /** Short free text (screen and event names, labels): personal data replaced by placeholders, length bounded. */
 export function scrub(text: unknown, max = 160): string {
   if (typeof text !== 'string') return '';
-  return redact(text).replace(/\s+/g, ' ').trim().slice(0, max);
+  return redact(text).replace(/</g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
 // Path segments are kept only when they are in this list of common route words; anything else (a username, a slug, a record
 // id), first segment included, becomes :param: /patients/alice gives /patients/:param, /alice/settings gives /:param/settings.
-const ROUTE_WORDS = new Set([
+export const ROUTE_WORDS: ReadonlySet<string> = new Set([
   'about', 'account', 'accounts', 'activity', 'add', 'address', 'admin', 'analytics', 'api', 'app', 'apply', 'auth', 'basket', 'billing',
   'blog', 'book', 'booking', 'callback', 'cancel', 'cart', 'categories', 'category', 'checkout', 'comments', 'confirm', 'confirmation',
   'contact', 'create', 'dashboard', 'delete', 'details', 'docs', 'download', 'edit', 'error', 'events', 'export', 'faq', 'feed', 'files',
@@ -57,21 +59,41 @@ const ROUTE_WORDS = new Set([
   'v1', 'v2', 'v3',
 ]);
 
-/** URL reduced to host + route template: no query string, fragment or credentials, unknown segments replaced by :param.
- *  Only http(s) and relative URLs: an opaque one (mailto:alice@…, data:, tel:) is never sent. */
-export function cleanUrl(raw: unknown): string {
-  if (typeof raw !== 'string' || !raw) return '';
-  let u: URL;
-  try { u = new URL(raw, 'http://relative.invalid'); } catch { return '(url)'; }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') return '(url)';
-  const host = u.host === 'relative.invalid' ? '' : u.host;
-  const segs = u.pathname.split('/').map((s, i) => {
+const MAX_URL = 160;
+
+/** Route template of a path: segments that are not route words become :param. Empty segments (a trailing slash) are kept. */
+function template(path: string): string {
+  const segs = path.split('/').map((s, i) => {
     if (i === 0 || s === '') return s;
     let d = s;
     try { d = decodeURIComponent(s); } catch { /* keep raw */ }
     return ROUTE_WORDS.has(d.toLowerCase()) ? d.toLowerCase() : ':param';
   });
-  return `${host}${segs.join('/') || '/'}`.slice(0, 160);
+  return segs.join('/') || '/';
+}
+
+/** Cut at a segment boundary: a half-cut ":par" would look like a route word. */
+function capUrl(s: string): string {
+  if (s.length <= MAX_URL) return s;
+  const cut = s.lastIndexOf('/', MAX_URL);
+  return s.slice(0, cut > 0 ? cut : MAX_URL);
+}
+
+/** URL reduced to host + route template: no query string, fragment or credentials, unknown segments replaced by :param.
+ *  Only http(s) and relative URLs: an opaque one (mailto:alice@…, data:, tel:) is never sent.
+ *  Whatever has no scheme is a PATH, read as such and never as a URL: "//jane-doe/settings" or "/\jane-doe/settings" would otherwise
+ *  be taken for a host (a browser reads both that way), and "example.com/u/jane" has no host to speak of; each gives "/:param/…". */
+export function cleanUrl(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw) return '';
+  const s = raw.replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u0020]+/, ''); // what a URL parser ignores: "/<TAB>/x" is "//x" to a browser
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) {
+    let u: URL;
+    try { u = new URL(s); } catch { return '(url)'; }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '(url)';
+    return capUrl(`${u.host}${template(u.pathname)}`);
+  }
+  const path = s.replace(/[?#].*$/s, '').replace(/\\/g, '/').replace(/\/{2,}/g, '/');
+  return capUrl(template(path.startsWith('/') ? path : `/${path}`));
 }
 
 // Attributes whose name says what the element is (not who it is about). A value is kept only for known [type] and [role]
@@ -179,8 +201,18 @@ function describe(name: string, p: Record<string, unknown>): string | null {
 export function buildTimeline(input: TimelineInput): Timeline {
   const out: { t: number; text: string; n: number }[] = [];
   let prevT: number | undefined;
-  for (const e of input.events) {
-    const t = Math.max(0, Date.parse(String(e.ts instanceof Date ? e.ts.toISOString() : e.ts)) - input.origin);
+  const offset = (ts: Date | string | undefined) => (ts === undefined ? NaN : Math.max(0, Date.parse(String(ts instanceof Date ? ts.toISOString() : ts)) - input.origin));
+  const gap = input.omitted && input.omitted.count > 0 && input.omitted.afterIndex >= 0 && input.omitted.afterIndex + 1 < input.events.length ? input.omitted : null;
+  let gapNote: string | null = null;
+  for (const [i, e] of input.events.entries()) {
+    if (gap && i === gap.afterIndex + 1) {
+      // The silence around the cut is not user inactivity: no idle line across it, and the model is told the chronology is incomplete there.
+      const from = offset(input.events[gap.afterIndex].ts), to = offset(e.ts);
+      gapNote = `note: ${gap.count} events of this long session are not shown${Number.isFinite(from) && Number.isFinite(to) ? ` (between ${clock(from)} and ${clock(to)})` : ''}: what happened there is unknown, it is not inactivity`;
+      out.push({ t: Number.isFinite(to) ? to : prevT ?? 0, text: `... ${gap.count} events omitted here ...`, n: 1 });
+      prevT = undefined;
+    }
+    const t = offset(e.ts);
     if (!Number.isFinite(t)) continue;
     const p = (typeof e.props === 'object' && e.props !== null ? e.props : {}) as Record<string, unknown>;
     const text = describe(e.name, p);
@@ -196,6 +228,6 @@ export function buildTimeline(input: TimelineInput): Timeline {
 
   let rows = out.map((r) => `${clock(r.t)} ${r.text}${r.n > 1 ? ` (x${r.n})` : ''}`);
   if (rows.length > MAX_LINES) rows = [...rows.slice(0, HEAD_LINES), `... ${rows.length - MAX_LINES} lines omitted ...`, ...rows.slice(-(MAX_LINES - HEAD_LINES))];
-  const head = [`duration ${clock(end)} (${Math.round(end)} ms)`, `platform ${scrub(input.platform ?? 'unknown', 20) || 'unknown'}`];
+  const head = [`duration ${clock(end)} (${Math.round(end)} ms)`, `platform ${scrub(input.platform ?? 'unknown', 20) || 'unknown'}`, ...(gapNote ? [gapNote] : [])];
   return { text: [...head, ...rows].join('\n'), lines: rows.length, durationMs: end };
 }

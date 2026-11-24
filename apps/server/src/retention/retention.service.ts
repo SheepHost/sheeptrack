@@ -8,12 +8,15 @@ import { runLocked } from '../core/lock.js';
 import { PurgeService } from './purge.service.js';
 
 const DAY = 86_400_000;
-const BATCH = 500;
+/** Old chunk rows read per page of the replay purge, and sessions deleted together (each carries its chunks: tens to hundreds of rows). */
+const REPLAY_PAGE = 500;
+const REPLAY_SESSION_BATCH = 100;
+const HEATMAP_BATCH = 50_000;
 const DEFAULT_EVENTS_DAYS = 395;
 
 /**
  * Daily retention (SEC-06, FR-RPW-11, FR-PRJ-09), under an advisory lock so a second replica does nothing.
- * Order: partitions ahead, whole old partitions dropped, per-project DELETE for shorter retentions, replay blobs then rows,
+ * Order: partitions ahead, whole old partitions dropped, per-project DELETE for shorter retentions, replay blobs then rows, heatmap aggregates,
  * consent logs, organizations whose deletion grace period is over.
  */
 @Injectable()
@@ -33,6 +36,7 @@ export class RetentionService {
       ['drop partitions', () => this.dropOldPartitions(now)],
       ['events', () => this.purgeEvents(now)],
       ['replay', () => this.purgeReplay(now)],
+      ['heatmaps', () => this.purgeHeatmaps(now)],
       ['consent logs', () => this.purgeConsentLogs(now)],
       ['organization deletions', () => this.deleteDueOrganizations(now)],
     ];
@@ -69,27 +73,71 @@ export class RetentionService {
     }
   }
 
-  /** Replay chunks past `retention_replay_days`: S3 objects first, then their rows (a failed S3 call keeps the row for the next run). */
+  /**
+   * Replay past `retention_replay_days`, one whole session at a time: a session goes (every chunk row and blob, then `has_replay`) once its
+   * LAST chunk is older than the cutoff. Deleting chunk by chunk would cut the first ones of a session that straddles the cutoff, FullSnapshot
+   * included, and leave a replay that cannot start. S3 objects first, then rows (a failed S3 call keeps the rows for the next run).
+   * The old chunks are read page by page, oldest first, through the (project, created_at) index; a cursor moves past the sessions that
+   * are kept, so a project with millions of chunks costs one index range per page, never a scan of the whole table.
+   */
   async purgeReplay(now = new Date()): Promise<number> {
     let total = 0;
     for (const p of await this.prisma.project.findMany({ select: { id: true, organizationId: true, retentionReplayDays: true } })) {
       const cutoff = new Date(now.getTime() - p.retentionReplayDays * DAY);
+      let after: { at: string; sessionId: string; seq: number } | null = null; // `at` as text: a Date would cut the microseconds and re-read the same rows
       for (;;) {
-        const rows = await this.prisma.withOrg(p.organizationId, (tx) => tx.replayChunk.findMany({
-          where: { projectId: p.id, createdAt: { lt: cutoff } }, take: BATCH, select: { sessionId: true, seq: true, s3Key: true },
-        }));
-        if (!rows.length) break;
-        await this.s3.deleteKeys(rows.map((r) => r.s3Key));
-        const sessionIds = [...new Set(rows.map((r) => r.sessionId))];
-        await this.prisma.withOrg(p.organizationId, async (tx) => {
-          await tx.replayChunk.deleteMany({ where: { projectId: p.id, OR: rows.map((r) => ({ sessionId: r.sessionId, seq: r.seq })) } });
-          await tx.$executeRaw`UPDATE sessions SET has_replay = false WHERE project_id = ${p.id}::uuid AND id = ANY(${sessionIds}::text[])
-            AND NOT EXISTS (SELECT 1 FROM replay_chunks c WHERE c.project_id = sessions.project_id AND c.session_id = sessions.id)`;
-        });
-        total += rows.length;
+        const page: { session_id: string; seq: number; at: string }[] = await this.prisma.withOrg(p.organizationId, (tx) => tx.$queryRaw`
+          SELECT session_id, seq, created_at::text AS at FROM replay_chunks
+          WHERE project_id = ${p.id}::uuid AND created_at < ${cutoff}::timestamptz
+            ${after ? Prisma.sql`AND (created_at, session_id, seq) > (${after.at}::timestamptz, ${after.sessionId}::text, ${after.seq}::int)` : Prisma.empty}
+          ORDER BY created_at, session_id, seq LIMIT ${REPLAY_PAGE}::int`);
+        if (!page.length) break;
+        const last = page[page.length - 1];
+        after = { at: last.at, sessionId: last.session_id, seq: last.seq };
+        const candidates = [...new Set(page.map((r) => r.session_id))];
+        // Sessions that still have a chunk inside the retention (they straddle the cutoff) are kept whole.
+        const alive = new Set((await this.prisma.withOrg(p.organizationId, (tx) => tx.$queryRaw<{ session_id: string }[]>`
+          SELECT DISTINCT session_id FROM replay_chunks WHERE project_id = ${p.id}::uuid AND session_id = ANY(${candidates}::text[]) AND created_at >= ${cutoff}::timestamptz`)).map((r) => r.session_id));
+        const sessionIds = candidates.filter((id) => !alive.has(id));
+        for (let i = 0; i < sessionIds.length; i += REPLAY_SESSION_BATCH) total += await this.purgeSessions(p.id, p.organizationId, sessionIds.slice(i, i + REPLAY_SESSION_BATCH));
+        if (page.length < REPLAY_PAGE) break;
       }
     }
     if (total) this.log.log(`purged ${total} replay chunk(s)`);
+    return total;
+  }
+
+  /** Every chunk of these sessions: blobs first, then exactly the rows read, then `has_replay`. */
+  private async purgeSessions(projectId: string, orgId: string, sessionIds: string[]): Promise<number> {
+    const rows = await this.prisma.withOrg(orgId, (tx) => tx.replayChunk.findMany({ where: { projectId, sessionId: { in: sessionIds } }, select: { sessionId: true, seq: true, s3Key: true } }));
+    await this.s3.deleteKeys(rows.map((r) => r.s3Key));
+    await this.prisma.withOrg(orgId, async (tx) => {
+      // Only the rows whose blob is gone: a chunk that arrived since the read (a late upload) is left alone and keeps its session alive.
+      await tx.$executeRaw`DELETE FROM replay_chunks c USING unnest(${rows.map((r) => r.sessionId)}::text[], ${rows.map((r) => r.seq)}::int[]) AS d(session_id, seq)
+        WHERE c.project_id = ${projectId}::uuid AND c.session_id = d.session_id AND c.seq = d.seq`;
+      await tx.$executeRaw`UPDATE sessions SET has_replay = false WHERE project_id = ${projectId}::uuid AND id = ANY(${sessionIds}::text[])
+        AND NOT EXISTS (SELECT 1 FROM replay_chunks c WHERE c.project_id = sessions.project_id AND c.session_id = sessions.id)`;
+    });
+    return rows.length;
+  }
+
+  /**
+   * Heatmap aggregates past the project's event retention. Their `url_pattern` is the raw path of a page view, which can name a person
+   * (/patients/jean.dupont): kept no longer than the events it was computed from. `day` is a local date: the cutoff is a date too.
+   */
+  async purgeHeatmaps(now = new Date()): Promise<number> {
+    let total = 0;
+    for (const p of await this.prisma.project.findMany({ select: { id: true, organizationId: true, retentionEventsDays: true } })) {
+      const cutoff = new Date(now.getTime() - p.retentionEventsDays * DAY).toISOString().slice(0, 10);
+      for (;;) {
+        const n = await this.prisma.withOrg(p.organizationId, (tx) => tx.$executeRaw`
+          DELETE FROM heatmap_aggregates WHERE ctid IN (
+            SELECT ctid FROM heatmap_aggregates WHERE project_id = ${p.id}::uuid AND day < ${cutoff}::date LIMIT ${HEATMAP_BATCH}::int)`, { timeout: 300_000 });
+        total += n;
+        if (n < HEATMAP_BATCH) break;
+      }
+    }
+    if (total) this.log.log(`purged ${total} heatmap aggregate row(s)`);
     return total;
   }
 

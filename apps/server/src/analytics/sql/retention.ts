@@ -52,13 +52,16 @@ export async function retention(run: Run, s: Scope, q: RetentionSpec): Promise<R
   }
   const cohorts = [...by.values()].sort((a, b) => a.date.localeCompare(b.date));
   for (const c of cohorts) {
-    // Periods that have not happened yet are unknown, not zero.
-    c.retained = c.retained.map((n, p) => (Date.parse(c.date) + p * step * 86400_000 > Date.parse(today) ? null : n));
+    // Periods that are not over yet are unknown, not zero: `today` is the start of the running day/week, so period p
+    // [date + p*step, date + (p+1)*step) is complete only when its end is not after it (a partial count is no rate).
+    c.retained = c.retained.map((n, p) => (Date.parse(c.date) + (p + 1) * step * 86400_000 > Date.parse(today) ? null : n));
     c.rates = c.retained.map((n) => (n === null || !c.size ? null : n / c.size));
   }
+  // Weighted by cohort size (retained users over starting users), not a mean of the rates: a 1-user cohort at 100 % must not weigh like a 1000-user one.
   const averageRates = Array.from({ length: q.periods + 1 }, (_, p) => {
-    const xs = cohorts.filter((c) => c.rates[p] !== null);
-    return xs.length ? xs.reduce((a, c) => a + (c.rates[p] as number), 0) / xs.length : null;
+    const xs = cohorts.filter((c) => c.retained[p] !== null && c.size > 0);
+    const size = xs.reduce((a, c) => a + c.size, 0);
+    return size ? xs.reduce((a, c) => a + (c.retained[p] as number), 0) / size : null;
   });
   return { period: q.period, periods: q.periods, cohorts, averageRates };
 }
