@@ -52,10 +52,15 @@ export function parseJson(buf: Buffer): unknown {
 
 export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** In-memory TTL cache (one process): get() loads on a miss or once expired; null results are cached like any value. */
+/**
+ * In-memory TTL cache (one process): get() loads on a miss or once expired; null results are cached like any value.
+ * `maxSize` bounds the entries (a flood of distinct keys): at the limit, expired entries are dropped first, and a new key
+ * that still does not fit is simply not cached (its loader runs again next time).
+ */
 export class TtlCache<T> {
   private readonly m = new Map<string, { v: T; exp: number }>();
-  constructor(private readonly ttlMs: number) {}
+  private fullSweepAt = -Infinity;
+  constructor(private readonly ttlMs: number, private readonly maxSize = Infinity) {}
 
   async get(k: string, load: () => Promise<T>, now = Date.now()): Promise<T> {
     const c = this.m.get(k);
@@ -64,9 +69,18 @@ export class TtlCache<T> {
     this.set(k, v, now);
     return v;
   }
-  set(k: string, v: T, now = Date.now()) { this.m.set(k, { v, exp: now + this.ttlMs }); }
+  /** True when a live entry exists (a cached null counts): a get() would not call its loader. */
+  has(k: string, now = Date.now()): boolean { const c = this.m.get(k); return !!c && c.exp > now; }
+  set(k: string, v: T, now = Date.now()) {
+    if (this.m.size >= this.maxSize && !this.m.has(k)) {
+      if (now - this.fullSweepAt >= 1000) { this.fullSweepAt = now; this.sweep(now); } // at most once a second: a flood must not make every set() scan the map
+      if (this.m.size >= this.maxSize) return;
+    }
+    this.m.set(k, { v, exp: now + this.ttlMs });
+  }
   delete(k: string) { this.m.delete(k); }
   sweep(now = Date.now()) { for (const [k, c] of this.m) if (c.exp <= now) this.m.delete(k); }
+  get size() { return this.m.size; }
 }
 
 /**
@@ -88,6 +102,14 @@ export function originAllowed(p: { allowedOrigins: string[]; allowedAppIds: stri
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
 const MAX_FUTURE_MS = 3_600_000;
+/** Oldest plausible client timestamp: a device clock stuck at 1970 must not pin first_seen / session starts to 1970 for good. */
+export const MIN_TS_MS = Date.UTC(2000, 0, 1);
+/**
+ * A client timestamp (ms) usable in a column: in the future → now; implausibly old, in seconds instead of milliseconds
+ * (1.7e9 is 1970), NaN or infinite → now as well, like cleanEvent. Clamping the old ones to MIN_TS_MS instead would pin
+ * `sessions.started_at = LEAST(...)` to 2000-01-01 for good (and the duration to its 2^31 ms cap).
+ */
+export const clampTs = (ts: number, now: number): number => (Number.isFinite(ts) && ts >= MIN_TS_MS ? Math.min(ts, now) : now);
 
 export interface CleanEvent extends IngestEvent {
   /** Server-side timestamp (client ts, clamped). */
@@ -96,7 +118,7 @@ export interface CleanEvent extends IngestEvent {
   clamped?: true;
 }
 
-/** Validates one event; returns null to reject it. Future timestamps are clamped to now (keeps partitions sane). */
+/** Validates one event; returns null to reject it. Future and implausibly old timestamps are clamped to now (keeps partitions sane). */
 export function cleanEvent(e: unknown, now = Date.now()): CleanEvent | null {
   if (!isObject(e)) return null;
   if (!str(e.id, 36) || !UUID.test(e.id) || !str(e.event, 200) || !str(e.distinct_id, 200) || !str(e.ts, 40)) return null;
@@ -108,7 +130,7 @@ export function cleanEvent(e: unknown, now = Date.now()): CleanEvent | null {
   if (e.props !== undefined && !isObject(e.props)) return null;
   if (e.traits !== undefined && !isObject(e.traits)) return null;
   if (e.identified !== undefined && typeof e.identified !== 'boolean') return null;
-  const clamped = t > now + MAX_FUTURE_MS;
+  const clamped = t > now + MAX_FUTURE_MS || t < MIN_TS_MS;
   return { ...(e as unknown as IngestEvent), props: (e.props as Record<string, unknown>) ?? {}, at: new Date(clamped ? now : t), ...(clamped ? { clamped } : {}) };
 }
 
@@ -149,15 +171,173 @@ export function parseUA(ua: string): { browser?: string; browser_version?: strin
   return r;
 }
 
-/** Groups $error occurrences: explicit fingerprint, else type + normalized message + first stack frame. */
+/**
+ * Build-specific noise in a stack frame or message must not split one bug into one issue per deployment.
+ * A bundler names its output `index-Dk9HfQzL.js` (a content hash that changes with every build) and a minifier renames
+ * functions (`at Ut (…)` today, `at e (…)` tomorrow). The helpers below drop both, plus line:column positions and the
+ * URL origin/query, so the same bug keeps the same fingerprint across deployments.
+ * Over-normalising only coarsens grouping (two files may share a key), it never splits an issue, so heuristics lean that way,
+ * except for readable names: a word (`Checkout.js`) or a name+version (`es2015.js`) is not a hash and stays in the key.
+ *
+ * Linear time: this runs on the event loop for any caller holding a public key (a `$error` without `fingerprint` is
+ * fingerprinted here), so no pattern may backtrack on hostile text. The stack is read at most MAX_STACK_LINES lines of
+ * MAX_FRAME_LINE characters, frames are parsed by scanning (no lazy group followed by optional ones), and URLs in messages
+ * are found from their `://` instead of by a regex that rescans every run of scheme characters. ingest.lib.test.ts measures it.
+ *
+ * NOT a copy of packages/sdk-web/src/debug.ts. The web SDK computes its own fingerprint and the server only computes one when
+ * the event carries none (old SDKs, mobile, hand-written clients), so the two need not agree byte for byte, but they should agree
+ * on the common cases (else the same error gets two issues). What differs, on purpose or not yet aligned:
+ *   - frames and hash: the server keeps 1 frame and hashes with sha256 (32 hex); the SDK keeps 3 and hashes with murmur3;
+ *   - readable names: the server keeps a word (`Checkout.js`, `userForm.js`: isWordLike) and a name+number (`utils2024.js`,
+ *     `es2015.js`: NAME_VERSION) in the key; the SDK strips any 8-letter mixed-case token and any letters+digits token of 6+;
+ *   - caps: the server reads at most MAX_STACK_LINES lines of MAX_FRAME_LINE characters of a stack (the message at 500, the type
+ *     at 100); the SDK caps the whole stack at 4000 characters, the message at 500 and the type at 100;
+ *   - cost: the server parses frames by scanning (splitStackFrame), strips the query without a regex and finds message URLs
+ *     from their `://` (mapUrls); the SDK still uses lazy regexes there, quadratic on hostile text (bounded only by its caps);
+ *   - a line break inside a frame line (`\r`, U+2028): the server still parses the frame, the SDK regex ignores that line.
+ * Identical on purpose: function names (1-3 characters or empty become `?`), the `^[a-z]{2,}-\d+$` exception (`jquery-3`),
+ * directories (kept as they are), :line:col, origin, query and hash.
+ */
+const isHashToken = (t: string): boolean => {
+  if (/^[0-9a-f]{8,}$/.test(t)) return true; // lowercase hex digest (webpack contenthash, 8+)
+  if (/^\d{8,}$/.test(t)) return true; // timestamp / build number
+  // webpack short hash, rollup/vite/esbuild base64url or base36 hash: letters AND digits, unless the digits only end a name
+  if (t.length >= 6 && /^[A-Za-z0-9_]+$/.test(t) && /\d/.test(t) && /[A-Za-z]/.test(t)) return !NAME_VERSION.test(t);
+  // No digit at all (~1 rollup/vite hash in 5, always 8 chars): mixed case that does not read as a word
+  // (`Checkout`, `Settings`, `userForm` are file names, `DkxHfQzL` is a hash). A hash that happens to read as words
+  // (`sqiujZow`: well under 1 % of all hashes) stays in the key: that only splits issues per deploy for that one file.
+  // esbuild chunk hashes are 8 chars of [A-Z0-9]: without a digit (1 in 14) they are 8 capitals.
+  return t.length === 8 && /^[A-Za-z_]+$/.test(t) && (/^[A-Z]{8}$/.test(t) || (/[a-z]/.test(t) && /[A-Z]/.test(t) && !isWordLike(t)));
+};
+
+const WORDLIKE = /^(?:[a-z]{2,}|[A-Z][a-z]{2,})(?:[A-Z][a-z]{2,})*$/; // checkout, Checkout, userForm, getUsers: not DkxHfQzL nor GsCgzmqv
+const isWordLike = (t: string): boolean => WORDLIKE.test(t) && (t.match(/[A-Z]?[a-z]+/g) ?? []).every((w) => /[aeiouy]/.test(w)); // every word has a vowel: `XmPaCyQi`, `Cgzmqv` do not
+const NAME_VERSION = /^(?:[a-z]+|[A-Z][a-z]+|[A-Z]+)\d+$/; // utils2024, es2015, lodash4, React18, ES2015: one word and a number, not a digest (`ocXirtF0` is)
+
+/** A base64url hash (Vite/Rollup, 8 chars) can itself contain `-`, which would otherwise split it into two harmless-looking tokens. */
+const dashedHash = (t: string) => t.includes('-') && !/^[a-z]{2,}-\d+$/.test(t) && isHashToken(t.replace(/-/g, '_')); // `jquery-3` / `react-18` are a name and a version, not a hash
+const stripHash = (p: string): string =>
+  p.length === 8 && dashedHash(p) ? '' : p.length > 9 && p[p.length - 9] === '-' && dashedHash(p.slice(-8)) ? p.slice(0, -9) : p;
+
+/** Normalises a URL or path: no origin, no query/hash, no `:line:col`, build hashes removed from the file name (directories are kept as they are). */
+function normalizeLocation(loc: string): string {
+  const noOrigin = loc.replace(/:\d+(?::\d+)?$/, '').replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '');
+  const q = noOrigin.search(/[?#]/); // not `/[?#].*$/`: `.` stops at a line break, so every `?` of "????\r" would rescan to the end
+  const path = q < 0 ? noOrigin : noOrigin.slice(0, q);
+  const dir = path.slice(0, path.lastIndexOf('/') + 1);
+  const parts = path.slice(dir.length).split('.');
+  const ext = parts.length > 1 ? parts.pop()! : null;
+  const stem = parts.map((p) => stripHash(p).split('-').filter((t) => t && !isHashToken(t)).join('-')).filter(Boolean).join('.');
+  return dir + (ext === null ? stem : `${stem}.${ext}`);
+}
+
+/** Minified identifiers are 1-3 characters long (`e`, `Ut`, `$e_`); such a name differs from one build to the next. */
+const MINIFIED_NAME = /^[A-Za-z_$][\w$]{0,2}$/;
+const normalizeFunctionName = (fn: string): string =>
+  fn.replace(/^(?:async|new)\s+/, '').split('.').map((p) => (p === '' || MINIFIED_NAME.test(p) ? '?' : p)).join('.'); // anonymous is as unstable as minified
+
+/** What of a stack the fingerprint reads: a frame is a short line, and only the first few matter. */
+export const MAX_FRAME_LINE = 512;
+export const MAX_STACK_LINES = 100;
+const FRAME_PREFIX = /^(?:at|#\d+)\s+/;
+const ASYNC_PREFIX = /^async\s+/;
+const GECKO_FRAME = /^([^\s@]*)@(\S[\s\S]*)$/;
+const WHITESPACE = /\s/;
+
+/**
+ * Function name and location of one stack-trace line (V8 `at fn (url:1:2)`, Firefox/Safari `fn@url:1:2`, Dart `#0 fn (url:1:2)`); null if it is not a frame.
+ * V8 shape: `at ` | `#n `, optional `async `, then either `name (location)` or a bare location. The name ends at the FIRST
+ * `(` that follows whitespace (and is not the last character); the location loses one trailing `)`.
+ */
+export function splitStackFrame(line: string): { fn: string; loc: string } | null {
+  const l = line.trim().slice(0, MAX_FRAME_LINE).trimEnd();
+  const prefix = FRAME_PREFIX.exec(l);
+  if (prefix) {
+    let rest = l.slice(prefix[0].length);
+    rest = rest.slice(ASYNC_PREFIX.exec(rest)?.[0].length ?? 0);
+    if (rest) {
+      let fn = '';
+      for (let j = rest.indexOf('('); j >= 0 && j + 1 < rest.length; j = rest.indexOf('(', j + 1)) {
+        if (j < 2 || !WHITESPACE.test(rest[j - 1])) continue;
+        let end = j - 1; // the name stops before the whitespace that precedes `(` (rest never starts with whitespace)
+        while (end > 1 && WHITESPACE.test(rest[end - 1])) end--;
+        fn = rest.slice(0, end);
+        rest = rest.slice(j + 1);
+        break;
+      }
+      return { fn, loc: rest.length > 1 && rest.endsWith(')') ? rest.slice(0, -1) : rest };
+    }
+  }
+  const m = GECKO_FRAME.exec(l);
+  return m ? { fn: m[1], loc: m[2] } : null;
+}
+
+/** One stack-trace line as `function|path`; '' if it is not a frame. */
+export function normalizeStackFrame(line: string): string {
+  const f = splitStackFrame(line);
+  return f ? `${normalizeFunctionName(f.fn)}|${normalizeLocation(f.loc)}` : '';
+}
+
+/** The first `max` frame lines of a stack (the `Type: message` header and anything not shaped like a frame are skipped); at most MAX_STACK_LINES lines are read. */
+export function stackFrames(stack: string, max: number): string[] {
+  const out: string[] = [];
+  for (const l of stack.slice(0, MAX_STACK_LINES * (MAX_FRAME_LINE + 1)).split('\n', MAX_STACK_LINES)) {
+    const f = normalizeStackFrame(l);
+    if (f) { out.push(f); if (out.length >= max) break; }
+  }
+  return out;
+}
+
+/**
+ * `fn` applied to every `scheme://…` of `text` (what a regex `\b[a-z][a-z0-9+.-]*:\/\/[^\s)'"]*[^\s)'".,;:!?]` would match,
+ * found in one pass: that regex rescans the whole scheme run from every word boundary, quadratic on `a.a.a.…`).
+ */
+export function mapUrls(text: string, fn: (url: string) => string): string {
+  let out = '';
+  let done = 0; // text before `done` is in `out`
+  let from = 0;
+  for (;;) {
+    const i = text.indexOf('://', from);
+    if (i < 0) break;
+    from = i + 3;
+    let s = i; // the scheme is the run of scheme characters before `://`, never reaching back into a previous URL
+    while (s > done && /[a-z0-9+.-]/i.test(text[s - 1])) s--;
+    let start = -1; // its first letter that begins a word
+    for (let k = s; k < i; k++) {
+      if (/[a-z]/i.test(text[k]) && (k === 0 || !/\w/.test(text[k - 1]))) { start = k; break; }
+    }
+    if (start < 0) continue;
+    let end = i + 3; // the URL stops at a space, `)`, a quote and loses its trailing punctuation
+    while (end < text.length && !/[\s)'"]/.test(text[end])) end++;
+    while (end > i + 3 && /[.,;:!?]/.test(text[end - 1])) end--;
+    if (end === i + 3) continue;
+    out += text.slice(done, start) + fn(text.slice(start, end));
+    done = from = end;
+  }
+  return out + text.slice(done);
+}
+
+/** Error message without what varies between occurrences or builds: numbers, hex addresses, URL origin/query and bundle hashes. */
+export function normalizeErrorMessage(message: string): string {
+  return mapUrls(message, normalizeLocation)
+    .replace(/\b0x[0-9a-f]+\b/gi, 'X')
+    .replace(/\d+/g, '0');
+}
+
+/**
+ * Groups $error occurrences. An explicit client fingerprint wins (the web SDK always sends one, computed with a similar but
+ * not identical normalisation, see the note above); otherwise type + normalised message + first normalised stack frame.
+ * MIGRATION: this normalisation replaces the previous one (which hashed minified names and hashed file names), so the
+ * fingerprint of every existing issue that has a stack changes: each such error opens ONE new issue after the deploy and
+ * the old issue keeps its history but no longer receives occurrences. Existing rows are deliberately not rewritten.
+ */
 export function errorFingerprint(props: Record<string, unknown>): { fingerprint: string; title: string } {
   const type = String(props.type ?? 'Error').slice(0, 100);
   const message = String(props.message ?? '').slice(0, 500);
   const title = `${type}: ${message}`.slice(0, 200);
   if (typeof props.fingerprint === 'string' && props.fingerprint) return { fingerprint: props.fingerprint.slice(0, 128), title };
-  const frame = String(props.stack ?? '').split('\n').map((l) => l.trim()).find((l) => /^at |@|\.(js|kt|dart)/.test(l)) ?? '';
-  const norm = (s: string) => s.replace(/\b0x[0-9a-f]+\b/gi, 'X').replace(/\d+/g, '0').replace(/\?[^\s:)]*/g, '');
-  return { fingerprint: createHash('sha256').update(`${type}|${norm(message)}|${norm(frame)}`).digest('hex').slice(0, 32), title };
+  const frame = stackFrames(String(props.stack ?? ''), 1)[0] ?? '';
+  return { fingerprint: createHash('sha256').update(`${type}|${normalizeErrorMessage(message)}|${frame}`).digest('hex').slice(0, 32), title };
 }
 
 export interface ConsentPolicy {
@@ -220,7 +400,7 @@ const SERVER_ONLY_PROPS = new Set(['$cohort', 'distinct_id', '$distinct_id', 'em
 export const isServerOnly = (f: FlagDefinition) => !!f.server_only || f.groups.some((g) => g.conditions.some((c) => SERVER_ONLY_PROPS.has(c.property)));
 
 /** Client session ids end up in S3 keys: keep them to a safe charset. */
-export const SESSION_ID_RE = /^[A-Za-z0-9_.-]{1,200}$/;
+export const SESSION_ID_RE = /^(?!\.{1,2}$)[A-Za-z0-9_.-]{1,200}$/;
 
 const SPOOFABLE_PROPS = ['distinct_id', '$distinct_id', 'email', '$email'];
 /**

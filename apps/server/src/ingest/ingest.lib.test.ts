@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
 import {
-  TtlCache, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isServerOnly, originAllowed, parseBatch, parseUA, resolveCohorts,
+  MAX_FRAME_LINE, MAX_STACK_LINES, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls,
+  normalizeErrorMessage, normalizeStackFrame, originAllowed, parseBatch, parseUA, resolveCohorts, splitStackFrame, stackFrames,
 } from './ingest.lib.js';
 
 const ev = (over: Record<string, unknown> = {}) => ({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b11', event: '$pageview', ts: '2026-10-20T10:12:03.120Z', distinct_id: 'anon_1', ...over });
@@ -28,6 +29,10 @@ test('cleanEvent / parseBatch: invalid events dropped one by one, future ts clam
   assert.equal(cleanEvent(ev({ ts: '2030-01-01T00:00:00Z' }), now)!.at.getTime(), now);
   assert.equal(cleanEvent(ev({ ts: '2030-01-01T00:00:00Z' }), now)!.clamped, true);
   assert.equal(cleanEvent(ev(), now)!.clamped, undefined);
+  // Past: a device clock stuck at 1970 is clamped to now, the first plausible instant (2000-01-01) is kept as is.
+  assert.equal(cleanEvent(ev({ ts: '1970-01-01T00:00:00Z' }), now)!.at.getTime(), now);
+  assert.equal(cleanEvent(ev({ ts: '1999-12-31T23:59:59.999Z' }), now)!.clamped, true);
+  assert.equal(cleanEvent(ev({ ts: '2000-01-01T00:00:00Z' }), now)!.clamped, undefined);
   const b = parseBatch({ api_key: 'pk_x', batch: [ev(), { nope: true }, ev({ distinct_id: '' })] });
   assert.equal(b.events.length, 1);
   assert.equal(b.rejected, 2);
@@ -64,6 +69,114 @@ test('errorFingerprint: stable across numbers, explicit fingerprint wins', () =>
   assert.equal(a.title, 'TypeError: x is undefined at 12');
   assert.notEqual(a.fingerprint, errorFingerprint({ type: 'RangeError', message: 'x is undefined at 12' }).fingerprint);
   assert.equal(errorFingerprint({ fingerprint: 'abc' }).fingerprint, 'abc');
+});
+
+const fp = (props: Record<string, unknown>) => errorFingerprint({ type: 'TypeError', message: "Cannot read properties of undefined (reading 'id')", ...props }).fingerprint;
+const v8 = (fn: string, file: string, pos = '1:2345', origin = 'https://shop.example.com') => `TypeError: boom\n    at ${fn} (${origin}/assets/${file}:${pos})\n    at https://shop.example.com/assets/vendor-aaaa1111.js:2:9`;
+
+test('errorFingerprint: the same bug keeps one fingerprint across deployments (minified names, hashed files, positions)', () => {
+  const builds = [
+    v8('Ut', 'index-Dk9HfQzL.js'),
+    v8('e', 'index-BvX3Xq2P.js', '1:98765'),
+    v8('xy', 'index-a1b2c3d4.js', '7:3'),
+    v8('Ut', 'index-DkxHfQzL.js'), // base64url hash without any digit
+    v8('async $e_', 'index-Dk9-HfQz.js'), // base64url hash containing a dash
+    v8('t', 'index-Zz8_HfqA.js', '1:2', 'https://preview-42.example.com'), // underscore + other origin (preview deployment)
+    v8('Ut', 'index-Dk9HfQzL.js?v=2#frag'), // query / hash
+    v8('Ut', 'index.0a1b2c3d4e5f.js'), // webpack contenthash
+    v8('Ut', 'index.js'), // unhashed build
+  ];
+  const fps = builds.map((stack) => fp({ stack }));
+  assert.equal(new Set(fps).size, 1, `fingerprints differ: ${JSON.stringify(fps)}`);
+  // Minified receiver of a readable method name: `e.handleClick` / `t.handleClick`
+  assert.equal(fp({ stack: v8('e.handleClick', 'index-Dk9HfQzL.js') }), fp({ stack: v8('t.handleClick', 'index-BvX3Xq2P.js') }));
+  // Firefox / Safari frame shape
+  assert.equal(fp({ stack: 'Ut@https://x.test/assets/index-Dk9HfQzL.js:1:2345\nfoo@https://x.test/a.js:1:1' }), fps[0]);
+  assert.equal(fp({ stack: '@https://x.test/assets/index-BvX3Xq2P.js:1:99' }), fp({ stack: 'q@https://x.test/assets/index-Dk9HfQzL.js:5:5' }));
+});
+
+test('errorFingerprint: genuinely different bugs stay separate', () => {
+  const base = fp({ stack: v8('Ut', 'index-Dk9HfQzL.js') });
+  assert.notEqual(fp({ stack: v8('Ut', 'checkout-Dk9HfQzL.js') }), base, 'other file');
+  assert.notEqual(fp({ stack: v8('Ut', 'index-Dk9HfQzL.js').replace('/assets/', '/lib/') }), base, 'other directory');
+  assert.notEqual(fp({ stack: v8('addToCart', 'index-Dk9HfQzL.js') }), base, 'readable function names are kept');
+  assert.notEqual(fp({ stack: v8('Ut', 'index-Dk9HfQzL.js'), message: 'other message' }), base);
+  assert.notEqual(fp({ stack: v8('Ut', 'index-Dk9HfQzL.js'), type: 'RangeError' }), base);
+  // camelCase / PascalCase / dotted / versioned file names are not mistaken for hashes
+  const file = (f: string) => fp({ stack: `E\n at addToCart (https://x.test/src/${f}:1:1)` });
+  assert.equal(new Set(['userProfile.js', 'orderList.js', 'ProductCard.js', 'app.component.js', 'app.service.js', 'jquery-3.6.0.min.js', 'getUserById.js'].map(file)).size, 7);
+  assert.equal(normalizeStackFrame('at handler (https://x.test/src/app.component.ts:1:1)'), 'handler|/src/app.component.ts');
+  assert.equal(normalizeStackFrame('at handler (https://x.test/src/jquery-3.6.0.min.js:1:1)'), 'handler|/src/jquery-3.6.0.min.js');
+});
+
+test('errorFingerprint: a hashed URL in the message does not split issues either', () => {
+  const m = (file: string) => fp({ message: `Failed to fetch dynamically imported module: https://x.test/assets/${file}.` });
+  assert.equal(m('page-Dk9HfQzL.js'), m('page-BvX3Xq2P.js'));
+  assert.notEqual(m('page-Dk9HfQzL.js'), m('other-Dk9HfQzL.js'));
+  assert.equal(normalizeErrorMessage('Loading chunk 12 failed (0x1F) https://a.test/c/1700000000.js?x=1'), 'Loading chunk 0 failed (X) /c/.js');
+});
+
+test('errorFingerprint: edge inputs (no stack, header only, empty message, junk, truncation)', () => {
+  assert.match(fp({}), /^[0-9a-f]{32}$/);
+  assert.equal(fp({ stack: '' }), fp({}));
+  assert.equal(fp({ stack: 'TypeError: boom' }), fp({}), 'header-only stack has no frame');
+  assert.equal(fp({ stack: '\n\n   \n' }), fp({}));
+  assert.equal(errorFingerprint({}).title, 'Error: ');
+  assert.equal(errorFingerprint({ message: 'x'.repeat(1000) }).title.length, 200);
+  assert.deepEqual(stackFrames('', 3), []);
+  assert.deepEqual(stackFrames('E: x', 3), []);
+  assert.deepEqual(stackFrames('E: msg@home\n    at alpha (f.js:1:1)\n    at beta (g.js:2:2)\n    at gamma (h.js:3:3)', 2), ['alpha|f.js', 'beta|g.js'], 'header skipped even with an @, capped at max');
+  assert.deepEqual(stackFrames('a (f.js:1:1)', 3), [], 'not a frame');
+  assert.equal(normalizeStackFrame('at <anonymous>'), '?|<anonymous>');
+  assert.equal(normalizeStackFrame('at new CartService (https://x.test/a-Dk9HfQzL.js:1:1)'), 'CartService|/a.js');
+  assert.equal(normalizeStackFrame('#0      main (package:app/main.dart:12:3)'), 'main|package:app/main.dart');
+  assert.equal(fp({ stack: 'E\n at com.shop.Cart.add(Cart.kt:12)' }), fp({ stack: 'E\n at com.shop.Cart.add(Cart.kt:99)' }));
+  // an explicit fingerprint still wins, truncated to the column budget
+  assert.equal(errorFingerprint({ fingerprint: 'a'.repeat(200), stack: v8('Ut', 'x-Dk9HfQzL.js') }).fingerprint, 'a'.repeat(128));
+});
+
+test('errorFingerprint: hash stripping holds for random bundler hashes (seeded, deterministic)', () => {
+  let seed = 0x9e3779b9; // mulberry32: an LCG's low-quality output would skew the case/digit mix of the hashes
+  const rnd = () => {
+    let t = (seed = (seed + 0x6d2b79f5) >>> 0);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
+  const b64 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-';
+  const hash = (n: number, cs: string) => Array.from({ length: n }, () => cs[Math.floor(rnd() * cs.length)]).join('');
+  const reference = normalizeStackFrame('at f (https://x.test/assets/index.js:1:1)');
+  let missed = 0;
+  const N = 5000;
+  for (let i = 0; i < N; i++) {
+    if (normalizeStackFrame(`at f (https://x.test/assets/index-${hash(8, b64)}.js:1:1)`) !== reference) missed++;
+  }
+  // What survives: hashes of lowercase letters only (0.07 %), lowercase letters then digits (`jjfrdb40`) and the ~0.3 % of mixed-case
+  // ones that read as words (`sqiujZow`, kept on purpose so that `Checkout.js` is not stripped); a regression of the heuristic would show up here.
+  assert.ok(missed / N < 0.012, `${missed}/${N} vite-style hashes not stripped`);
+  for (let i = 0; i < 1000; i++) assert.equal(normalizeStackFrame(`at f (https://x.test/assets/index.${hash(8, '0123456789abcdef')}.js:1:1)`), reference);
+});
+
+test('errorFingerprint: readable file names are not hashes (PascalCase chunks, name+year), real hashes still are', () => {
+  const frame = (file: string) => normalizeStackFrame(`at f (https://x.test/assets/${file}:1:1)`);
+  // Vite names a chunk after its component: `Checkout.js`, `Checkout-Dk9HfQzL.js`. None of them may collapse into `/assets/.js`.
+  for (const [file, key] of [
+    ['Checkout.js', '/assets/Checkout.js'], ['Settings.js', '/assets/Settings.js'], ['Products.js', '/assets/Products.js'],
+    ['Checkout-Dk9HfQzL.js', '/assets/Checkout.js'], ['Settings-BvX3Xq2P.js', '/assets/Settings.js'],
+    ['utils2024.js', '/assets/utils2024.js'], ['es2015.js', '/assets/es2015.js'], ['utils2024-Dk9HfQzL.js', '/assets/utils2024.js'],
+    ['userForm.js', '/assets/userForm.js'], ['onSubmit.js', '/assets/onSubmit.js'], ['React18.js', '/assets/React18.js'], ['lodash4.js', '/assets/lodash4.js'],
+    // hashes: digits and letters mixed, long hex, mixed case that does not read as words, 8 capitals
+    ['index-DkxHfQzL.js', '/assets/index.js'], ['index-Dk9HfQzL.js', '/assets/index.js'], ['index-ocXirtF0.js', '/assets/index.js'],
+    ['index.0a1b2c3d4e5f.js', '/assets/index.js'], ['index-GsCgzmqv.js', '/assets/index.js'], ['chunk-ABCDEFGH.js', '/assets/chunk.js'],
+  ] as const) assert.equal(frame(file), `?|${key}`, file);
+  // Two bugs with the same message on two pages stay two issues, whatever the (minified, single-frame) function name
+  const page = (file: string) => fp({ stack: `TypeError: boom\n    at e (https://shop.test/assets/${file}:1:2345)` });
+  assert.notEqual(page('Checkout.js'), page('Settings.js'));
+  assert.notEqual(page('Checkout-Dk9HfQzL.js'), page('Products-BvX3Xq2P.js'));
+  assert.notEqual(page('utils2024.js'), page('es2015.js'));
+  assert.equal(page('Checkout-Dk9HfQzL.js'), page('Checkout-BvX3Xq2P.js'), 'but one page across two builds is one issue');
+  // the same in a message URL
+  assert.equal(normalizeErrorMessage('Failed to fetch https://x.test/assets/Checkout-Dk9HfQzL.js'), 'Failed to fetch /assets/Checkout.js');
 });
 
 test('consentAllows (FR-CMP-08)', () => {
@@ -138,4 +251,149 @@ test('consoleLevels keeps known levels, false, or nothing (SDK default)', () => 
   assert.equal(consoleLevels(undefined), undefined);
   assert.equal(consoleLevels('warn'), undefined);
   assert.deepEqual(consoleLevels([]), []);
+});
+
+test('SESSION_ID_RE: safe charset, never a dot segment (it ends up in S3 keys)', () => {
+  for (const ok of ['abc', 'a.b', 'a..b', '.hidden', '..x', 'x..', 'A_b-1']) assert.ok(SESSION_ID_RE.test(ok), ok);
+  for (const bad of ['.', '..', '', 'a/b', 'a b', 'x'.repeat(201)]) assert.ok(!SESSION_ID_RE.test(bad), JSON.stringify(bad));
+  assert.ok(SESSION_ID_RE.test('x'.repeat(200)));
+});
+
+test('clampTs: future, ancient, seconds instead of milliseconds, NaN and infinities all land on a usable instant', () => {
+  const now = Date.parse('2026-11-24T12:00:00Z');
+  assert.equal(clampTs(now - 60_000, now), now - 60_000, 'a normal past instant is kept');
+  assert.equal(clampTs(MIN_TS_MS, now), MIN_TS_MS, 'the first plausible instant is kept');
+  assert.equal(clampTs(MIN_TS_MS - 1, now), now, 'one ms before it: now (as cleanEvent), not 2000-01-01');
+  assert.equal(clampTs(0, now), now, 'clock at 1970');
+  assert.equal(clampTs(-1e20, now), now);
+  assert.equal(clampTs(Math.floor(now / 1000), now), now, 'seconds instead of milliseconds read as 1970');
+  assert.equal(clampTs(now, now), now);
+  assert.equal(clampTs(now + 3_600_000, now), now, 'one hour ahead');
+  assert.equal(clampTs(1e20, now), now);
+  assert.equal(clampTs(Number.NaN, now), now);
+  assert.equal(clampTs(Infinity, now), now);
+  assert.equal(clampTs(-Infinity, now), now);
+  for (const ts of [Number.NaN, 0, -1e20, 1e20, now, MIN_TS_MS - 1]) assert.ok(!Number.isNaN(new Date(clampTs(ts, now)).getTime()), `${ts} gives a valid Date`);
+  // same verdict as cleanEvent for an event timestamp
+  for (const ts of ['1970-01-01T00:00:00Z', '1999-12-31T23:59:59.999Z', '2000-01-01T00:00:00Z']) {
+    assert.equal(clampTs(Date.parse(ts), now), cleanEvent({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b11', event: 'e', ts, distinct_id: 'd' }, now)!.at.getTime(), ts);
+  }
+});
+
+test('TtlCache: has() sees live entries (null included), maxSize keeps the map bounded without evicting the live ones', async () => {
+  const c = new TtlCache<string | null>(1000, 3);
+  assert.equal(c.has('a', 0), false);
+  c.set('a', null, 0);
+  assert.equal(c.has('a', 999), true, 'cached null counts');
+  assert.equal(c.has('a', 1000), false, 'expired');
+  c.set('b', 'v', 0); c.set('c', 'v', 0);
+  c.set('d', 'v', 0); // full of live entries: not cached
+  assert.equal(c.size, 3);
+  assert.equal(c.has('d', 1), false);
+  assert.equal(await c.get('d', async () => 'loaded', 1), 'loaded', 'still loads, just not stored');
+  c.set('a', 'again', 1); // an existing key is always updated
+  assert.equal(await c.get('a', async () => 'x', 2), 'again');
+  c.set('e', 'v', 5000); // expired entries make room (at most one full sweep a second)
+  assert.equal(c.has('e', 5000), true);
+  assert.equal(c.size, 1);
+});
+
+// ---------- cost of the fingerprint on hostile input: linear, whatever the shape ----------
+// Bounds are 100x above the measured time (about 2 ms per 100 000 characters, 15 ms per batch of 1 000 errors) and far below the
+// quadratic ones this replaced (0.9 s for 16 000 characters, 8.5 s for 1 000 errors of 2 000): a slow CI does not trip them, a regression does.
+const hostileLines: Record<string, (n: number) => string> = {
+  spaces: (n) => `at a${' '.repeat(n)}b`,
+  tabs: (n) => `#0${'\t'.repeat(n)}b`,
+  'spaces then paren': (n) => `at a${' '.repeat(n)}(`,
+  'open parentheses': (n) => `at a ${'('.repeat(n)}`,
+  'nested parentheses': (n) => `at a ${'( '.repeat(n / 2)}`,
+  'name with parentheses': (n) => `at ${'a ('.repeat(n / 3)}`,
+  'repeated dashes': (n) => `at a (${'a-'.repeat(n / 2)}.js:1:1)`,
+  'repeated dots': (n) => `at a (${'a.'.repeat(n / 2)})`,
+  'long hexadecimal': (n) => `at a (https://x.test/${'a'.repeat(n)}.js:1:1)`,
+  'long digits': (n) => `at a (x:${'1'.repeat(n)}x`,
+  'repeated positions': (n) => `at a (${':1'.repeat(n / 2)}`,
+  'question marks and CR': (n) => `at a (x?${'?'.repeat(n)}\r)`,
+  'firefox, no at sign': (n) => `${'a'.repeat(n)}`,
+  'firefox, many at signs': (n) => `@${'@'.repeat(n)}`,
+  'url scheme runs': (n) => `${'a.'.repeat(n / 2)}://x`,
+  'many schemes': (n) => `at a (${'a://'.repeat(n / 4)})`,
+  'urls': (n) => `at a (http://${'a.'.repeat(n / 2)})`,
+};
+const ms = (f: () => void) => { const t0 = performance.now(); f(); return performance.now() - t0; };
+
+test('cost: one 100 000-character line of any hostile shape is analysed in well under 200 ms, as frame and as message', () => {
+  for (const [name, make] of Object.entries(hostileLines)) {
+    const line = make(100_000);
+    for (const [what, run] of [
+      ['normalizeStackFrame', () => normalizeStackFrame(line)],
+      ['splitStackFrame', () => splitStackFrame(line)],
+      ['stackFrames', () => stackFrames(`TypeError: x\n${line}`, 3)],
+      ['normalizeErrorMessage', () => normalizeErrorMessage(line)],
+      ['errorFingerprint(stack)', () => errorFingerprint({ message: 'x', stack: `TypeError: x\n${line}` })],
+      ['errorFingerprint(message)', () => errorFingerprint({ message: line, stack: `E\n at a (f.js:1:1)` })],
+    ] as const) {
+      const t = ms(run);
+      assert.ok(t < 200, `${what} on "${name}": ${t.toFixed(0)} ms`);
+    }
+  }
+});
+
+test('cost: a batch of 1 000 hostile $error without fingerprint (2 MB of stacks, under the body limit) costs well under a second', () => {
+  for (const [name, make] of Object.entries(hostileLines)) {
+    const stack = `TypeError: x\n    ${make(2000)}`;
+    const t = ms(() => { for (let i = 0; i < 1000; i++) errorFingerprint({ type: 'TypeError', message: 'x', stack }); });
+    assert.ok(t < 1000, `"${name}" x1000: ${t.toFixed(0)} ms`);
+  }
+  // lines at the cap (what 'cap the whole stack at 4 000 characters' does not bound): 100 lines of 512 characters, junk before the frame
+  const junk = `${'x'.repeat(MAX_FRAME_LINE - 1)}\n`.repeat(MAX_STACK_LINES) + `at a${' '.repeat(2000)}b`;
+  const t = ms(() => { for (let i = 0; i < 1000; i++) errorFingerprint({ message: 'x', stack: junk }); });
+  assert.ok(t < 1000, `junk lines x1000: ${t.toFixed(0)} ms`);
+});
+
+test('stackFrames caps what it reads: lines per stack and characters per line', () => {
+  const frame = (i: number) => `at handler${i} (a.js:1:1)`;
+  const stack = Array.from({ length: MAX_STACK_LINES + 20 }, (_, i) => frame(i)).join('\n');
+  assert.equal(stackFrames(stack, 1000).length, MAX_STACK_LINES, 'frames past the line cap are not read');
+  assert.deepEqual(stackFrames('junk\n'.repeat(MAX_STACK_LINES) + frame(7), 3), [], 'a frame after 100 junk lines is out of reach');
+  assert.deepEqual(stackFrames('junk\n'.repeat(MAX_STACK_LINES - 1) + frame(7), 3), ['handler7|a.js']);
+  const long = `at fn (https://x.test/${'d/'.repeat(1000)}app.js:1:1)`;
+  assert.ok(normalizeStackFrame(long).length <= MAX_FRAME_LINE, 'the analysed line is cut at the cap');
+  assert.equal(normalizeStackFrame(`${' '.repeat(5000)}at handler (f.js:1:1)`), 'handler|f.js', 'indentation does not count against the cap');
+  assert.equal(normalizeStackFrame(`at handler (f.js:1:1)${' '.repeat(5000)}`), 'handler|f.js');
+});
+
+test('splitStackFrame: V8, async, new, Dart, Firefox; a line break inside a line does not make a frame disappear', () => {
+  assert.deepEqual(splitStackFrame('    at addToCart (https://x.test/a.js:1:2)'), { fn: 'addToCart', loc: 'https://x.test/a.js:1:2' });
+  assert.deepEqual(splitStackFrame('at async  Promise.all   (index 0)'), { fn: 'Promise.all', loc: 'index 0' });
+  assert.deepEqual(splitStackFrame('at Object.eval (eval at <anonymous> (https://x/a.js:1:1), <anonymous>:1:1)'), { fn: 'Object.eval', loc: 'eval at <anonymous> (https://x/a.js:1:1), <anonymous>:1:1' }, 'the name ends at the FIRST " ("');
+  assert.deepEqual(splitStackFrame('at https://x.test/a.js:1:2'), { fn: '', loc: 'https://x.test/a.js:1:2' });
+  assert.deepEqual(splitStackFrame('at a(b) (c)'), { fn: 'a(b)', loc: 'c' }, 'a "(" without whitespace before it is part of the name');
+  assert.deepEqual(splitStackFrame('at a ('), { fn: '', loc: 'a (' }, 'nothing after the paren: no name');
+  assert.deepEqual(splitStackFrame('at async (x)'), { fn: '', loc: '(x' });
+  assert.deepEqual(splitStackFrame('at x)'), { fn: '', loc: 'x' });
+  assert.deepEqual(splitStackFrame('at ))'), { fn: '', loc: ')' });
+  assert.deepEqual(splitStackFrame('#12\tmain (package:app/main.dart:12:3)'), { fn: 'main', loc: 'package:app/main.dart:12:3' });
+  assert.deepEqual(splitStackFrame('onClick/<@https://x.test/a.js:1:2'), { fn: 'onClick/<', loc: 'https://x.test/a.js:1:2' });
+  for (const l of ['', ' ', 'at', 'at ', '#0', '#x y', 'a b', 'TypeError: x', 'Error: m@home', '@', 'x@']) assert.equal(splitStackFrame(l), null, JSON.stringify(l));
+  assert.deepEqual(splitStackFrame('at fn (a.js:1:1)\r'), { fn: 'fn', loc: 'a.js:1:1' }, 'CRLF stacks');
+  assert.deepEqual(splitStackFrame('at fn (a\rb.js:1:1)'), { fn: 'fn', loc: 'a\rb.js:1:1' });
+  assert.deepEqual(splitStackFrame('fn@a\u2028b.js:1:1'), { fn: 'fn', loc: 'a\u2028b.js:1:1' });
+});
+
+test('mapUrls / normalizeErrorMessage: same matches as the regex they replace (seeded differential test), and the edge cases', () => {
+  let seed = 20261124;
+  const rnd = () => { let t = (seed = (seed + 0x6d2b79f5) >>> 0); t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; };
+  const toks = ['http://', 'a', 'b1', '.', '-', ':', '/', ' ', ')', "'", '"', '?', ',', '_', '+', '://', 'X', '\n'];
+  const reference = /\b[a-z][a-z0-9+.-]*:\/\/[^\s)'"]*[^\s)'".,;:!?]/gi; // what normalizeErrorMessage used before
+  for (let i = 0; i < 20_000; i++) {
+    let text = '';
+    for (let k = 1 + Math.floor(rnd() * 14); k > 0; k--) text += toks[Math.floor(rnd() * toks.length)];
+    assert.equal(mapUrls(text, (u) => `<${u}>`), text.replace(reference, (u) => `<${u}>`), JSON.stringify(text));
+  }
+  assert.equal(mapUrls('see https://a.test/x?y=1, and (http://b.test/z).', (u) => `<${u}>`), 'see <https://a.test/x?y=1>, and (<http://b.test/z>).');
+  assert.equal(mapUrls('no url here: ://x, a://', (u) => `<${u}>`), 'no url here: ://x, a://');
+  assert.equal(mapUrls('', (u) => u), '');
+  assert.equal(normalizeErrorMessage('https://'), 'https://');
+  assert.equal(normalizeErrorMessage('Request to https://api.test/v1/users/42?token=S1 failed (HTTP 502) at 0xDEADBEEF'), 'Request to /v0/users/0 failed (HTTP 0) at X');
 });
