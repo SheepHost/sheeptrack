@@ -12,14 +12,27 @@ import { Skeleton } from './skeleton';
 /** `actions`: row shortcuts, shown on hover and keyboard focus (always visible on touch screens, which cannot hover). */
 export interface Column<T = any> { key: string; label: string; num?: boolean; hideLabel?: boolean; actions?: boolean; value?: (row: T) => string | number }
 export const CASCADE_ROWS = 8, CASCADE_STEP_MS = 20;
+let tableUid = 0;
 
 /** A cell starting with = + - @ (or a tab/CR) is run as a formula by spreadsheets: event names and properties come from visitors of the tracked site. */
 const FORMULA_START = /^[=+\-@\t\r]/;
-/** `sep`: ';' for the French Excel, which expects it; ',' elsewhere. */
+/**
+ * A number the page already formatted as text ("-5", "12 345,6", "42%", the "-" placeholder) in a `num` column: prefixing it with an
+ * apostrophe would show a literal ' in Excel, and digits, separators and % cannot form a formula, so it is left as is.
+ */
+const FORMATTED_NUMBER = /^(?:[+-]?[\d .,\u00a0\u202f]+%?|-)$/;
+/**
+ * `sep`: ';' for the French Excel, which expects it; ',' elsewhere. With ';' the decimal point of raw numbers becomes a comma (the same
+ * locale reads "1.5" as text or a date). Numbers the page pre-formatted as strings are exported exactly as displayed, so they follow the UI language already.
+ */
 export function toCsv(cols: Column[], rows: any[], sep = ','): string {
-  const esc = (v: unknown) => { const s = String(v ?? ''); return `"${(FORMULA_START.test(s) && typeof v !== 'number' ? `'${s}` : s).replaceAll('"', '""')}"`; };
+  const esc = (v: unknown, numeric = false) => {
+    const s = typeof v === 'number' && sep === ';' ? String(v).replace('.', ',') : String(v ?? '');
+    const formula = FORMULA_START.test(s) && typeof v !== 'number' && !(numeric && typeof v === 'string' && FORMATTED_NUMBER.test(s));
+    return `"${(formula ? `'${s}` : s).replaceAll('"', '""')}"`;
+  };
   const cell = (c: Column, r: any) => (c.value ? c.value(r) : r[c.key]);
-  return [cols.map((c) => esc(c.label)).join(sep), ...rows.map((r) => cols.map((c) => esc(cell(c, r))).join(sep))].join('\n');
+  return [cols.map((c) => esc(c.label)).join(sep), ...rows.map((r) => cols.map((c) => esc(cell(c, r), !!c.num)).join(sep))].join('\n');
 }
 
 /**
@@ -27,7 +40,8 @@ export function toCsv(cols: Column[], rows: any[], sep = ','): string {
  * rows are split by hairlines, the header is quiet. Inside a .card the outer cells align with the card title.
  * First 8 rows cascade in (20ms apart) the first time data arrives, then nothing animates (scroll stays calm).
  * A clickable row stays a `row` (no role override, which would drop the table semantics and nest controls inside a "button"):
- * it is focusable and opens on click, Enter or Space; controls inside it keep their own keys.
+ * it is focusable and opens on click, Enter or Space; controls inside it keep their own keys. Without a role the row no longer says it can be
+ * activated, so it points (aria-describedby) at a screen-reader-only hint.
  * Custom cells: `<ng-template stCell let-row let-col="col">`. `csvName` adds an "Export CSV" button (FR-UI-07).
  */
 @Component({
@@ -41,12 +55,13 @@ export function toCsv(cols: Column[], rows: any[], sep = ','): string {
     <st-skeleton [loading]="loading()" [lines]="6">
       @if (rows().length) {
         <div class="scroll" tabindex="0" [attr.aria-label]="caption()">
+          @if (clickable()) { <span class="sr-only" [id]="hintId">{{ t('table.rowHint') }}</span> }
           <table>
             <caption class="sr-only">{{ caption() }}</caption>
             <thead><tr>@for (c of columns(); track c.key) { <th scope="col" [class.num]="c.num">@if (c.hideLabel) { <span class="sr-only">{{ c.label }}</span> } @else { {{ c.label }} }</th> }</tr></thead>
             <tbody [class.cascade]="cascade()">
               @for (r of rows(); track $index; let i = $index) {
-                <tr [style.--i]="i < max ? i : null" [attr.tabindex]="clickable() ? 0 : null" [class.click]="clickable()"
+                <tr [style.--i]="i < max ? i : null" [attr.tabindex]="clickable() ? 0 : null" [attr.aria-describedby]="clickable() ? hintId : null" [class.click]="clickable()"
                   (click)="clickable() && rowClick.emit(r)" (keydown.enter)="key($event, r)" (keydown.space)="key($event, r)">
                   @for (c of columns(); track c.key) {
                     <td [class.num]="c.num" [class.act]="c.actions">
@@ -116,6 +131,7 @@ export class Table<T = any> {
   protected readonly t = this.i18n.t;
   protected readonly dl = Download;
   protected readonly max = CASCADE_ROWS;
+  protected readonly hintId = `st-table-hint-${tableUid++}`;
   protected readonly cascade = signal(false);
   private had = false;
 

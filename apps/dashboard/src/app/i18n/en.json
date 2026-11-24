@@ -823,6 +823,7 @@
   "offline.retry": "Retry",
   "table.empty": "Nothing to show",
   "table.export": "Export CSV",
+  "table.rowHint": "Press Enter to open",
   "chart.loading": "Computing",
   "auth.login.title": "Sign in",
   "auth.login.submit": "Sign in",

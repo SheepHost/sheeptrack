@@ -8,6 +8,8 @@ export type Pref = 'system' | 'reduce' | 'full';
 export interface UserSettings { theme: Theme; motion: Pref; transparency: Pref; lang: Lang }
 
 const KEY = 'st.settings';
+const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
+const PREFS: readonly Pref[] = ['system', 'reduce', 'full'];
 
 function load(): UserSettings {
   let saved: Partial<UserSettings> = {};
@@ -15,8 +17,9 @@ function load(): UserSettings {
     const parsed: unknown = JSON.parse(store.get(KEY) ?? '{}');
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) saved = parsed as Partial<UserSettings>;
   } catch { /* corrupted: use defaults */ }
-  const lang: Lang = (saved.lang === 'fr' || saved.lang === 'en' ? saved.lang : undefined) ?? (typeof navigator !== 'undefined' && navigator.language?.startsWith('fr') ? 'fr' : 'en');
-  return { theme: saved.theme ?? 'system', motion: saved.motion ?? 'system', transparency: saved.transparency ?? 'system', lang };
+  const pick = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T => (allowed.includes(v as T) ? (v as T) : fallback);
+  const lang = pick<Lang>(saved.lang, ['fr', 'en'], typeof navigator !== 'undefined' && navigator.language?.startsWith('fr') ? 'fr' : 'en');
+  return { theme: pick(saved.theme, THEMES, 'system'), motion: pick(saved.motion, PREFS, 'system'), transparency: pick(saved.transparency, PREFS, 'system'), lang };
 }
 
 /** User preferences. Explicit values are mirrored on <html> data-* attributes, which tokens.css/motion.css read. */

@@ -32,8 +32,10 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, inject, inp
     :host(.ghost) { background: transparent; color: var(--text); }
     :host(.danger) { background: var(--danger); color: var(--on-danger); }
     :host(.danger:hover) { background: color-mix(in srgb, var(--danger) 88%, white); } /* lighter, not darker: on-danger text stays at 5.6:1 (light) / 6.3:1 (dark); mixing with --text gave 4.2:1 */
-    :host([disabled]), :host([aria-disabled='true']) { opacity: 0.5; pointer-events: none; }
-    :host(.loading) { opacity: 0.7; pointer-events: none; }
+    :host([disabled]) { pointer-events: none; }
+    :host([disabled]), :host([aria-disabled='true']) { opacity: 0.5; }
+    /* No pointer-events: none while loading: the click would fall through to whatever is underneath (a clickable <tr> would open). The capture guard below blocks it. */
+    :host(.loading) { opacity: 0.7; cursor: default; }
   `,
 })
 export class Button {

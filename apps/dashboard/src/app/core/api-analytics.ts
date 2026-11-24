@@ -81,7 +81,7 @@ export class AnalyticsApi {
   private readonly names = new Map<string, Promise<string[]>>();
   private p = (project: string, path: string) => apiUrl(`/projects/${seg(project)}${path}`);
 
-  run<T>(project: string, type: string, body: object) { return this.http.post<T>(this.p(project, `/analytics/${type}`), body); }
+  run<T>(project: string, type: string, body: object) { return this.http.post<T>(this.p(project, `/analytics/${seg(type)}`), body); }
   dropped(project: string, body: object) { return this.http.post<DroppedResult>(this.p(project, '/analytics/funnel/dropped'), body); }
   /** Event names for autocompletion, cached per project (a failure just means no suggestions). */
   eventNames(project: string): Promise<string[]> {

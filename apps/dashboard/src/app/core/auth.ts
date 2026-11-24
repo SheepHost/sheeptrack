@@ -32,11 +32,18 @@ export class Auth {
   /** Resolves the session once (GET /me); later calls reuse the result. */
   ensure(): Promise<User | null> {
     // Only a 401 means "signed out". A 5xx / network error must not log a valid session out nor be cached as such.
-    this.pending ??= firstValueFrom(this.api.me())
-      .then((m) => { this.setMe(m); return m?.user ?? null; }, (e: unknown) => {
+    if (!this.pending) {
+      // A setMe() that lands while /me is slow (login, logout, 401) replaced `pending`: what it cached wins over this late answer.
+      const p: Promise<User | null> = firstValueFrom(this.api.me()).then((m) => {
+        if (this.pending !== p) return this.user() ?? null;
+        this.setMe(m); return m?.user ?? null;
+      }, (e: unknown) => {
+        if (this.pending !== p) return this.user() ?? null;
         if (e instanceof HttpErrorResponse && e.status !== 401) { this.pending = undefined; return null; }
         this.setMe(null); return null;
       });
+      this.pending = p;
+    }
     return this.pending;
   }
 
