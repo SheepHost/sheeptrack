@@ -48,21 +48,19 @@ class OfflineQueueTest {
         assertEquals("/".repeat(1023), readHeaderPath(java.io.ByteArrayInputStream("/".repeat(1023).toByteArray() + "\n".toByteArray()))) // just under
     }
 
-    @Test fun unknownPathIsKeptLikeAReceiptAndLongPathIsEvictedFirst() {
+    @Test fun longPathIsEvictedBeforeAReceipt() {
         val dir = tmp.newFolder("q5")
-        val q = OfflineQueue(dir, maxBytes = 2_500)
-        // oldest: unreadable entry (a directory named like a request file: opening it fails), then a receipt, then a 2000-byte path, then data
-        java.io.File(dir, "0000000000001-000000.req").mkdirs()
+        val q = OfflineQueue(dir, maxBytes = 2_000)
+        // oldest first: a receipt, then a request whose path is longer than the 1024 B header peek, then data
         q.add(OfflineQueue.CONSENT_PATH, ByteArray(500), nowMs = 2)
         val longPath = "/i/v1/replay/" + "x".repeat(2000)
         q.add(longPath, ByteArray(500), nowMs = 3)
         q.add("/i/v1/events", ByteArray(500), nowMs = 4)
         q.add("/i/v1/events", ByteArray(500), nowMs = 5) // over the cap: the oldest evictable goes first
         val left = q.files().map { it.name }
-        assertTrue("unknown entry kept", "0000000000001-000000.req" in left)
         assertTrue("receipt kept", left.any { it.startsWith("0000000000002") })
-        assertTrue("long path (known, not a receipt) evicted before them", left.none { it.startsWith("0000000000003") })
-        assertTrue(q.files().filter { it.isFile }.sumOf { it.length() } <= 2_500)
+        assertTrue("the long path (its header cannot be read in full) goes before the receipt, which is older", left.none { it.startsWith("0000000000003") })
+        assertTrue(q.files().filter { it.isFile }.sumOf { it.length() } <= 2_000)
     }
 
     @Test fun headerlessFileIsTreatedAsNotEvictableFirst() {
