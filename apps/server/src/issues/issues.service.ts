@@ -5,6 +5,13 @@ import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { SourcemapsService } from '../sourcemaps/sourcemaps.service.js';
 import type { IssueDetailQuery, IssuesQuery, UpdateIssueDto } from './dto.js';
+import { afterCursor, decodeCursor, encodeCursor } from './issues.cursor.js';
+
+/**
+ * Distinct stacks de-obfuscated for one issue detail (most recent occurrences first). De-obfuscation runs on the event loop, so a
+ * request asking for 100 occurrences must not pay for 100 stacks: the others come back unresolved (`stackResolved: null`).
+ */
+export const MAX_RESOLVED_STACKS = 20;
 
 /** Sessions listed in an issue detail, most recently affected first. */
 const MAX_SESSIONS = 50;
@@ -17,6 +24,8 @@ export class IssuesService {
 
   async list(projectId: string, q: IssuesQuery) {
     const limit = q.limit ?? 50;
+    const sort = q.sort ?? 'lastSeen';
+    const cursor = q.cursor ? decodeCursor(q.cursor, sort) : undefined; // 400 before any query
     const statuses = q.status?.split(',');
     const where: Prisma.IssueWhereInput = {
       projectId,
@@ -24,13 +33,14 @@ export class IssuesService {
       ...(q.version ? { versions: { has: q.version } } : {}),
       ...(q.q ? { title: { contains: q.q, mode: 'insensitive' } } : {}),
       ...(q.from || q.to ? { lastSeen: { ...(q.from ? { gte: new Date(q.from) } : {}), ...(q.to ? { lte: new Date(q.to) } : {}) } } : {}),
+      ...(cursor ? { AND: [afterCursor(sort, cursor)] } : {}),
     };
     const rows = await this.prisma.tenant((tx) => tx.issue.findMany({
-      where, orderBy: [{ [q.sort ?? 'lastSeen']: 'desc' } as Prisma.IssueOrderByWithRelationInput, { id: 'desc' }], take: limit + 1, ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
+      where, orderBy: [{ [sort]: 'desc' } as Prisma.IssueOrderByWithRelationInput, { id: 'desc' }], take: limit + 1,
     }));
     const page = rows.slice(0, limit);
     const replays = await this.latestReplays(projectId, page);
-    return { items: page.map((i) => ({ ...i, replay: replays.get(i.fingerprint) ?? null })), nextCursor: rows.length > limit ? rows[limit - 1].id : null };
+    return { items: page.map((i) => ({ ...i, replay: replays.get(i.fingerprint) ?? null })), nextCursor: rows.length > limit ? encodeCursor(sort, rows[limit - 1]) : null };
   }
 
   /**
@@ -74,7 +84,7 @@ export class IssuesService {
     const occurrences = await Promise.all(rows.map(async (r) => {
       const release = r.props.release ?? r.props.app_version;
       const key = `${release}\n${r.props.stack}`;
-      if (!resolved.has(key)) resolved.set(key, this.maps.deobfuscate(orgId, projectId, release, r.props.stack).catch(() => null));
+      if (!resolved.has(key)) resolved.set(key, resolved.size < MAX_RESOLVED_STACKS ? this.maps.deobfuscate(orgId, projectId, release, r.props.stack).catch(() => null) : Promise.resolve(null));
       return {
         id: r.id, ts: r.ts, distinctId: r.distinct_id, sessionId: r.session_id, release: release ?? null,
         message: r.props.message ?? null, stack: r.props.stack ?? null, stackResolved: await resolved.get(key)!, url: r.props.url ?? null,

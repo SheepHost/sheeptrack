@@ -31,7 +31,6 @@ export class UploadGate implements NestInterceptor {
   private slot!: ReturnType<typeof limiter>;
   private readonly perKey = new Map<string, { run: ReturnType<typeof limiter>; users: number; running: number }>();
   private waiting = 0;
-  private active = 0;
 
   constructor() {
     this.configure({ concurrency: config.sourcemapUpload.concurrency, perKey: config.sourcemapUpload.perKey, timeoutMs: config.sourcemapUpload.timeoutMs });
@@ -57,10 +56,13 @@ export class UploadGate implements NestInterceptor {
     const run = mine.run(() => this.slot(async () => {
       this.waiting--;
       if (req.destroyed) return undefined; // the client gave up while it waited: do not read a dead body
-      this.active++;
       mine.running++;
-      const timer = setTimeout(() => req.destroy?.(), this.limits.timeoutMs); // aborts the body read: multer fails, the slot is freed below
-      try { return await lastValueFrom(next.handle(), { defaultValue: undefined }); } finally { clearTimeout(timer); this.active--; mine.running--; }
+      // Armed for the body read only: the timer is disarmed as soon as the request stream has ended (multer consumed every byte),
+      // so the S3 write and the database calls that follow run to their end. Aborting the read makes multer fail; the slot is freed below.
+      const timer = setTimeout(() => req.destroy?.(), this.limits.timeoutMs);
+      const disarm = () => clearTimeout(timer);
+      if (req.readableEnded) disarm(); else req.once?.('end', disarm);
+      try { return await lastValueFrom(next.handle(), { defaultValue: undefined }); } finally { disarm(); req.off?.('end', disarm); mine.running--; }
     }));
     return from(run.finally(() => { if (--mine.users === 0) this.perKey.delete(id); }));
   }
