@@ -6,6 +6,7 @@ import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Input, Toasts } from '../../ui';
 import { HelpLink } from '../help/help-link';
+import { authErrorKey } from '../login/login.page';
 
 /** My account (/account, from the user menu): TOTP enrolment (FR-PRJ-05). Theme, motion, transparency and language live in the Preferences sheet of the shell. */
 @Component({
@@ -90,6 +91,7 @@ export class SettingsAccountPage {
 
   protected async verify(e: Event): Promise<void> {
     e.preventDefault();
+    if (this.busy()) return; // a second Enter would send the same one-time code again and answer "invalid"
     const code = this.code().replace(/\s/g, '');
     if (!/^\d{6}$/.test(code)) { this.error.set(this.t('auth.2fa.format')); return; }
     this.busy.set(true); this.error.set('');
@@ -98,11 +100,12 @@ export class SettingsAccountPage {
       const u = this.auth.user();
       if (u) this.auth.user.set({ ...u, totpEnabled: true });
       this.enrol.set(null); this.toasts.show(this.t('account.enabled'), 'success');
-    } catch (err) { this.error.set(this.t(err instanceof HttpErrorResponse && err.status === 401 ? 'auth.2fa.invalid' : 'auth.network')); } finally { this.busy.set(false); }
+    } catch (err) { this.error.set(this.t(err instanceof HttpErrorResponse && err.status === 401 ? 'auth.2fa.invalid' : authErrorKey(err))); } finally { this.busy.set(false); }
   }
 
   protected async disable(e: Event): Promise<void> {
     e.preventDefault();
+    if (this.busy()) return;
     const code = this.code().replace(/\s/g, '');
     if (!/^\d{6}$/.test(code)) { this.error.set(this.t('auth.2fa.format')); return; }
     this.busy.set(true); this.error.set('');
@@ -111,7 +114,7 @@ export class SettingsAccountPage {
       const u = this.auth.user();
       if (u) this.auth.user.set({ ...u, totpEnabled: false });
       this.disabling.set(false); this.toasts.show(this.t('account.disabled'), 'success');
-    } catch (err) { this.error.set(this.t(err instanceof HttpErrorResponse && (err.status === 401 || err.status === 403) ? 'auth.2fa.invalid' : 'auth.network')); } finally { this.busy.set(false); }
+    } catch (err) { this.error.set(this.t(err instanceof HttpErrorResponse && (err.status === 401 || err.status === 403) ? 'auth.2fa.invalid' : authErrorKey(err))); } finally { this.busy.set(false); }
   }
 
   /** The server returns the IdP URL; the callback links the identity to this session and redirects to `/`. */

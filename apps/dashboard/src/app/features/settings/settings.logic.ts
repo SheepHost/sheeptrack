@@ -45,7 +45,8 @@ export function parseNumber(text: string, min: number, max: number, int = false)
   return Number.isFinite(n) && n >= min && n <= max && (!int || Number.isInteger(n)) ? n : null;
 }
 
-export const toPercent = (rate: number): string => String(Math.round(rate * 1000) / 10);
+/** No fixed rounding: 0.05 % must read back as 0.05, or the field looks edited at load and Save would change the sampling rate behind the user's back. */
+export const toPercent = (rate: number): string => String(Math.round(rate * 100 * 1e6) / 1e6);
 export const fromPercent = (text: string): number | null => { const n = parseNumber(text, 0, 100); return n === null ? null : n / 100; };
 
 /** Only the fields that changed, so a PATCH never overwrites what another admin just edited. */

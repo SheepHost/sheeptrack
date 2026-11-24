@@ -11,7 +11,7 @@ const LABEL_W = 190, H = 360; // room for a 24-char label + its count on the las
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="wrap" #wrap>
-      <svg [attr.width]="w()" [attr.height]="h + 8" role="group" [attr.aria-label]="label()">
+      <svg [attr.width]="w()" [attr.height]="lay().height + 8" role="group" [attr.aria-label]="label()">
         @for (l of lay().links; track $index) {
           <path [attr.d]="l.d" [attr.stroke-width]="l.w" class="link" [class.on]="active() === l.source || active() === l.target" [class.dim]="active() !== null && active() !== l.source && active() !== l.target" />
         }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ExperimentAnalysis } from '../../core/api-product';
-import { buildExperiment, daysLeft, emptyExpForm, forest, rateBars, sampleProgress } from './exp.model';
+import { buildExperiment, clipLabel, daysLeft, emptyExpForm, forest, rateBars, sampleProgress } from './exp.model';
 
 const cmp = (diff: number, lo: number, hi: number, significant: boolean) => ({ rateControl: 0.1, rateTest: 0.1 + diff, diff, relativeLift: diff * 10, z: 0, pValue: 0.5, ci: [lo, hi] as [number, number], relativeCi: null, significant });
 const a: ExperimentAnalysis = {
@@ -32,5 +32,22 @@ describe('experiments model', () => {
     expect(daysLeft('2026-01-01T00:00:00Z', 14, now)).toBe(5);
     expect(daysLeft('2026-01-01T00:00:00Z', 3, now)).toBe(0);
     expect(daysLeft(null, 3, now)).toBeNull();
+  });
+});
+
+describe('clipLabel', () => {
+  it('leaves a label that fits, cuts a longer one with an ellipsis', () => {
+    expect(clipLabel('control')).toBe('control');
+    expect(clipLabel('x'.repeat(12))).toBe('x'.repeat(12)); // exactly at the limit
+    expect(clipLabel('x'.repeat(13))).toBe(`${'x'.repeat(11)}…`); // one above
+    expect(clipLabel('v'.repeat(100))).toHaveLength(12);
+    expect(clipLabel('')).toBe('');
+  });
+  it('never cuts inside a surrogate pair', () => {
+    const s = '😀'.repeat(20);
+    const out = clipLabel(s);
+    expect(Array.from(out)).toHaveLength(12);
+    expect(out.endsWith('…')).toBe(true);
+    expect(out).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
   });
 });

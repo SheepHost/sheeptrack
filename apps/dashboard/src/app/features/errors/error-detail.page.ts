@@ -46,10 +46,10 @@ import { ProjectGate } from '../observe/project-gate';
 
             <section class="stack">
               <h2>{{ t('errors.recent') }}</h2>
-              @for (o of valueOf(detail)!.occurrences; track o.id) {
+              @for (o of (valueOf(detail)?.occurrences ?? []); track o.id) {
                 <article class="card stack">
                   <header class="row between">
-                    <span class="small muted">{{ i18n.date(o.ts) }} @if (o.release) { <st-badge>{{ o.release }}</st-badge> } @if (o.url) { <code>{{ o.url }}</code> }</span>
+                    <span class="small muted">{{ i18n.date(o.ts) }} @if (o.release) { <st-badge>{{ o.release }}</st-badge> } @if (o.url) { <code class="url">{{ o.url }}</code> }</span>
                     @if (replayable(o.sessionId)) {
                       <a st-button size="sm" routerLink="/sessions/{{ o.sessionId }}" [queryParams]="replayParams(o.ts)">{{ t('errors.watch') }}</a>
                     }
@@ -70,7 +70,7 @@ import { ProjectGate } from '../observe/project-gate';
             <section class="stack">
               <h2>{{ t('errors.sessions') }}</h2>
               <p class="muted small">{{ t('errors.sessionsHint') }}</p>
-              @for (s of valueOf(detail)!.sessions; track s.id) {
+              @for (s of (valueOf(detail)?.sessions ?? []); track s.id) {
                 <a class="card sess" routerLink="/sessions/{{ s.id }}" [queryParams]="s.hasReplay && s.errorAt ? replayParams(s.errorAt) : global.params()">
                   <code>{{ s.distinctId }}</code><span class="small muted">{{ i18n.date(s.startedAt) }}</span><span class="num small">{{ dur(s.durationMs) }}</span>
                   @if (s.occurrences) { <span class="small muted">{{ t('errors.occurrences', { n: num(s.occurrences) }) }}</span> }
@@ -90,7 +90,8 @@ import { ProjectGate } from '../observe/project-gate';
     .back { text-decoration: none; justify-self: start; } .title { overflow-wrap: anywhere; }
     .meta { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; } .between { justify-content: space-between; }
     .actions { transition: opacity var(--dur-fast) var(--ease); } .actions.pending { opacity: 0.7; }
-    .stack-trace { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow-x: auto; white-space: pre; }
+    .stack-trace { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow: auto; white-space: pre; max-height: 24rem; }
+    .url { overflow-wrap: anywhere; word-break: break-all; }
     .sess { display: flex; gap: var(--sp-4); align-items: center; flex-wrap: wrap; text-decoration: none; color: inherit; } .sess:hover { background: var(--surface-2); }
   `,
 })
@@ -115,7 +116,8 @@ export class ErrorDetailPage {
   protected readonly showRaw = signal(false);
   private readonly replay = computed(() => new Set((valueOf(this.detail)?.sessions ?? []).filter((s) => s.hasReplay).map((s) => s.id)));
 
-  constructor() { effect(() => { const d = valueOf(this.detail); if (d) untracked(() => this.issue.set(d.issue)); }); }
+  // Also cleared while another issue (or project) loads: the old one must not stay on screen, nor be written over by a late status change.
+  constructor() { effect(() => { const d = valueOf(this.detail); untracked(() => this.issue.set(d ? d.issue : null)); }); }
 
   protected can = (to: 'open' | 'resolved' | 'ignored') => { const i = this.issue(); return !!i && this.ws.canWrite() && canTransition(i.status, to); };
   protected replayable = (id: string | null) => !!id && this.replay().has(id);
@@ -127,8 +129,8 @@ export class ErrorDetailPage {
     const prev = this.issue(), p = this.global.value().project;
     if (!prev || !p) return;
     this.issue.set(withStatus(prev, to)); this.busy.set(true);
-    try { this.issue.set(await this.api.setIssueStatus(p, prev.id, to)); } catch (e) {
-      this.issue.set(prev);
+    try { const next = await this.api.setIssueStatus(p, prev.id, to); if (this.issue()?.id === prev.id) this.issue.set(next); } catch (e) {
+      if (this.issue()?.id === prev.id) this.issue.set(prev);
       this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.error'), 'error');
     } finally { this.busy.set(false); }
   }

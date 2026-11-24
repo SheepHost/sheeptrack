@@ -21,7 +21,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
-      <div class="page-head"><h1>{{ t('nav.funnels') }}</h1><st-help-link view="funnels" /><button st-button variant="secondary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button></div>
+      <div class="page-head"><h1>{{ t('nav.funnels') }}</h1><st-help-link view="funnels" />@if (ws.canWrite()) { <button st-button variant="secondary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button> }</div>
 
       <section class="card editor" [attr.aria-label]="t('funnels.steps')">
         <ol class="steps">
@@ -92,7 +92,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
                       <span class="lbl"><span class="num idx">{{ r.index }}</span>{{ r.event }}@if (r.optional) { <em class="muted small"> {{ t('funnels.optional') }}</em> }</span>
                       <span class="track">
                         @if (r.index > 1) { <span class="lost" [style.width.%]="r.prevWidth * 100"></span> }
-                        <span class="fill" [style.width.%]="r.width * 100"></span>
+                        <span class="fill" [style.transform]="'scaleX(' + r.width + ')'"></span>
                         @if (r.ghost !== null) { <span class="pmark" [style.left.%]="r.ghost * 100" [title]="t('funnels.prevPeriod')"></span> }
                       </span>
                       <span class="val num"><b>{{ fmt(r.count) }}</b> <span class="muted">{{ pct(r.fromFirst) }}</span></span>
@@ -156,7 +156,9 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
     .bar:not(:disabled):hover { background: var(--surface-2); } .bar.sel { background: var(--surface-2); box-shadow: inset 2px 0 0 var(--accent); }
     .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .idx { color: var(--text-2); margin-right: var(--sp-2); }
     .track { position: relative; height: 24px; }
-    .fill, .lost { position: absolute; inset: 0 auto 0 0; border-radius: 0 4px 4px 0; transition: width var(--dur-standard) var(--ease); }
+    .fill, .lost { position: absolute; inset: 0 auto 0 0; border-radius: 0 4px 4px 0; }
+    /* Only transform and opacity are animated (motion.css): the bar scales, the hatched "lost" area is sized (scaling would squash its hatching and dashed border) and does not animate. */
+    .fill { width: 100%; transform-origin: left; transition: transform var(--dur-standard) var(--ease); }
     .fill { background: var(--accent); }
     .lost { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 35%, transparent) 0 3px, transparent 3px 7px); border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-left: 0; }
     .pmark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: .7; }
@@ -170,7 +172,7 @@ export class FunnelsPage {
   protected readonly filterIcon = ListFilter;
   protected readonly i18n = inject(I18n);
   protected readonly filters = inject(GlobalFilters);
-  private readonly ws = inject(Workspace);
+  protected readonly ws = inject(Workspace);
   private readonly api = inject(AnalyticsApi);
 
   protected readonly draft = persisted<FunnelDraft>('q', DEFAULT_DRAFT, 'funnels');
@@ -199,7 +201,7 @@ export class FunnelsPage {
   protected readonly a = runAnalysis<FunnelResult>('funnel', () => this.query());
   protected readonly res = this.a.data;
   protected readonly g = computed(() => this.res()?.groups[this.group()] ?? this.res()?.groups[0] ?? null);
-  private readonly prev = computed(() => { const r = this.res(), g = this.g(); return r?.previous?.groups.find((x) => x.breakdown === g?.breakdown) ?? r?.previous?.groups[0]; });
+  private readonly prev = computed(() => { const r = this.res(), g = this.g(); return r?.previous?.groups.find((x) => x.breakdown === g?.breakdown) ?? (g?.breakdown === undefined ? r?.previous?.groups[0] : undefined); });
   protected readonly rows = computed(() => { const g = this.g(); return g ? barRows(g, this.prev()) : []; });
   protected readonly delta = computed(() => { const g = this.g(), p = this.prev(); return g && p && p.conversionRate > 0 ? Math.round(((g.conversionRate - p.conversionRate) / p.conversionRate) * 100) : null; });
   protected readonly groupOptions = computed(() => (this.res()?.groups ?? []).map((x, i) => ({ value: '' + i, label: x.breakdown ?? '-' })));

@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { apiUrl } from '../../core/api';
+import { apiUrl, seg } from '../../core/api';
 import { Role } from '../../core/models';
 
 /** Mirrors apps/server/src/auth/scopes.ts: `read`/`write` cover every area, `<area>:read|write` one area only. */
@@ -16,16 +16,16 @@ export interface ProjectMember { userId: string; email: string; name: string | n
 @Injectable({ providedIn: 'root' })
 export class SettingsApi {
   private readonly http = inject(HttpClient);
-  private readonly p = (id: string, path: string) => apiUrl(`/projects/${id}${path}`);
+  private readonly p = (id: string, path: string) => apiUrl(`/projects/${seg(id)}${path}`);
   snippet(id: string) { return this.http.get<{ publicKey: string; host: string }>(this.p(id, '/snippet')); }
   events(id: string) { return this.http.get<unknown>(this.p(id, '/events'), { params: { limit: 1 } }); }
   keys(id: string) { return this.http.get<ApiKey[]>(this.p(id, '/api-keys')); }
   createKey(id: string, name: string, scopes: Scope[]) { return this.http.post<NewApiKey>(this.p(id, '/api-keys'), { name, scopes }); }
-  rotateKey(id: string, keyId: string) { return this.http.post<NewApiKey>(this.p(id, `/api-keys/${keyId}/rotate`), {}); }
-  revokeKey(id: string, keyId: string) { return this.http.delete<void>(this.p(id, `/api-keys/${keyId}`)); }
+  rotateKey(id: string, keyId: string) { return this.http.post<NewApiKey>(this.p(id, `/api-keys/${seg(keyId)}/rotate`), {}); }
+  revokeKey(id: string, keyId: string) { return this.http.delete<void>(this.p(id, `/api-keys/${seg(keyId)}`)); }
   members(id: string) { return this.http.get<ProjectMember[]>(this.p(id, '/members')); }
-  setMember(id: string, userId: string, role: ProjectMember['role']) { return this.http.put<void>(this.p(id, `/members/${userId}`), { role }); }
-  removeMember(id: string, userId: string) { return this.http.delete<void>(this.p(id, `/members/${userId}`)); }
+  setMember(id: string, userId: string, role: ProjectMember['role']) { return this.http.put<void>(this.p(id, `/members/${seg(userId)}`), { role }); }
+  removeMember(id: string, userId: string) { return this.http.delete<void>(this.p(id, `/members/${seg(userId)}`)); }
   mcp(id: string) { return this.http.get<McpSettings>(this.p(id, '/mcp')); }
   setMcp(id: string, patch: McpPatch) { return this.http.put<McpSettings>(this.p(id, '/mcp'), patch); }
   deleteProject(id: string) { return this.http.delete<void>(this.p(id, '')); }

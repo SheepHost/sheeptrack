@@ -21,9 +21,9 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } fro
       <div class="page-head">
         <div><a routerLink="/cohorts" [queryParams]="filters.params()" class="small">← {{ t('nav.cohorts') }}</a><h1>{{ cohort()?.name ?? '...' }}</h1></div>
         <div class="actions">
-          @if (cohort()?.kind === 'dynamic') { <button st-button variant="secondary" type="button" [loading]="busy()" (click)="recompute()">{{ t('cohorts.recompute') }}</button> }
+          @if (ws.canWrite() && cohort()?.kind === 'dynamic') { <button st-button variant="secondary" type="button" [loading]="busy()" (click)="recompute()">{{ t('cohorts.recompute') }}</button> }
           <a st-button variant="secondary" [href]="csvUrl()" download="cohort.csv">{{ t('cohorts.exportCsv') }}</a>
-          <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button>
+          @if (ws.canWrite()) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button> }
         </div>
       </div>
       <st-analysis-state [loading]="c.loading()" [error]="c.error()" [hasData]="!!cohort()" (retry)="c.reload()">
@@ -85,8 +85,19 @@ export class CohortDetailPage {
     return !!co && !!this.name().trim() && (this.name() !== co.name || (co.kind === 'dynamic' ? JSON.stringify(toDefinition(this.rules())) !== JSON.stringify(toDefinition(fromDefinition(co.definition))) : this.csvIds().length > 0));
   });
 
+  private synced = '';
+
   constructor() {
-    effect(() => { const co = this.cohort(); if (co) { this.name.set(co.name); this.rules.set(fromDefinition(co.definition)); this.csv.set(''); } });
+    // The draft follows what the server holds, but only when that changed (another cohort, a saved edit): a recompute reloads the cohort
+    // with the same name and rules, and must not throw away rules being edited.
+    effect(() => {
+      const co = this.cohort();
+      if (!co) return;
+      const key = `${co.id}\u0000${co.name}\u0000${JSON.stringify(co.definition)}`;
+      if (key === this.synced) return;
+      this.synced = key;
+      this.name.set(co.name); this.rules.set(fromDefinition(co.definition)); this.csv.set('');
+    });
   }
 
   protected async file(e: Event) { const f = (e.target as HTMLInputElement).files?.[0]; if (f) this.csv.set(await f.text()); }
@@ -104,7 +115,7 @@ export class CohortDetailPage {
     if (co.kind === 'dynamic' && !def) { this.err.set(this.t('cohorts.needRule')); return; }
     return this.run(async (p) => {
       if (this.name().trim() !== co.name || co.kind === 'dynamic') await firstValueFrom(this.api.updateCohort(p, co.id, { name: this.name().trim(), ...(def ? { definition: def } : {}) }));
-      if (co.kind === 'static' && this.csvIds().length) await firstValueFrom(this.api.setMembers(p, co.id, { distinctIds: this.csvIds() }));
+      if (co.kind === 'static' && this.csvIds().length) { await firstValueFrom(this.api.setMembers(p, co.id, { distinctIds: this.csvIds() })); this.csv.set(''); }
     }, this.t('cohorts.saved'));
   }
   protected recompute() { return this.run((p) => firstValueFrom(this.api.recompute(p, this.id())), this.t('cohorts.recomputed')); }

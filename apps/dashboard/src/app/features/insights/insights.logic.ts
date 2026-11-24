@@ -19,7 +19,8 @@ export function buildQuery(d: InsightDraft, filters: QueryFilters): TrendsQuery 
   const formula = d.formula.trim().toUpperCase();
   return {
     interval: d.interval, series, filters,
-    ...(d.breakdown.trim() ? { breakdown: { property: d.breakdown.trim(), limit: 5 } } : formula ? { formula } : {}),
+    // The formula field is only shown with 2+ series and no breakdown: it must not be sent (and fail on a series that is gone) when hidden.
+    ...(d.breakdown.trim() ? { breakdown: { property: d.breakdown.trim(), limit: 5 } } : formula && series.length > 1 ? { formula } : {}),
     ...(d.compare ? { compare: true } : {}),
   };
 }
@@ -29,13 +30,25 @@ export function toChartSeries(r: TrendsResult, prevLabel: string): Serie[] {
   const name = (s: { label: string; breakdown?: string }) => (s.breakdown !== undefined ? `${s.label} · ${s.breakdown}` : s.label);
   const cur = [...r.series, ...(r.formula ? [r.formula] : [])];
   const prev = r.previous ? [...r.previous.series, ...(r.previous.formula ? [r.previous.formula] : [])] : [];
-  return [...cur.map((s) => ({ name: name(s), values: s.data })), ...prev.map((s) => ({ name: `${name(s)} (${prevLabel})`, values: s.data, dashed: true }))];
+  return [...cur.map((s) => ({ name: name(s), values: s.data, total: s.total })), ...prev.map((s) => ({ name: `${name(s)} (${prevLabel})`, values: s.data, total: s.total, dashed: true }))];
 }
 
-/** Index of the last bucket starting at or before `ts` (null when the annotation precedes the first bucket). */
-export function annotationIndex(buckets: string[], ts: string): number | null {
+/** Wall-clock "YYYY-MM-DDTHH:mm:ss" of an instant in a time zone (the buckets are wall times of the project, not instants). */
+export function wallTime(ts: string, tz: string): string | null {
   const t = Date.parse(ts);
+  if (Number.isNaN(t)) return null;
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      .formatToParts(t).map((x) => [x.type, x.value]));
+    return `${p['year']}-${p['month']}-${p['day']}T${p['hour']}:${p['minute']}:${p['second']}`;
+  } catch { return new Date(t).toISOString().slice(0, 19); } // unknown zone: UTC
+}
+
+/** Index of the last bucket starting at or before `ts` (null when the annotation precedes the first bucket). Buckets are wall times of the project's zone `tz`. */
+export function annotationIndex(buckets: string[], ts: string, tz = 'UTC'): number | null {
+  const at = wallTime(ts, tz);
+  if (at === null) return null;
   let idx: number | null = null;
-  buckets.forEach((b, i) => { if (Date.parse(b.length === 10 ? b + 'T00:00:00' : b) <= t) idx = i; });
+  buckets.forEach((b, i) => { if ((b.length === 10 ? b + 'T00:00:00' : b) <= at) idx = i; });
   return idx;
 }

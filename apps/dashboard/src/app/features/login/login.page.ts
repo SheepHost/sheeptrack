@@ -113,6 +113,7 @@ export class LoginPage {
   }
 
   protected async resend(email: string): Promise<void> {
+    if (this.busy()) return; // a "loading" st-button still takes Enter: repeated presses would send several mails
     this.busy.set(true); this.error.set('');
     // Same answer whatever the account state (the server does not reveal which addresses exist).
     try { await firstValueFrom(this.productApi.resendVerification(email)); this.resent.set(true); }

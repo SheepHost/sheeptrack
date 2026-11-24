@@ -124,7 +124,7 @@ export class ExperimentsPage {
   protected async create(): Promise<void> {
     const p = this.filters.value().project, { body, errors } = buildExperiment(this.form());
     this.errors.set(errors);
-    if (!p || !body) return;
+    if (!p || !body || this.saving()) return; // Enter then click would create it twice
     this.saving.set(true); this.serverError.set('');
     try {
       const e = await firstValueFrom(this.api.create(p, body));

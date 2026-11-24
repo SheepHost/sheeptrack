@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { apiUrl } from '../../core/api';
+import { apiUrl, seg } from '../../core/api';
 import { Role } from '../../core/models';
 
 export interface Member { userId: string; email: string; name: string | null; role: Role; createdAt: string }
@@ -24,17 +24,17 @@ export interface AiSettings { source: 'organization' | 'instance' | null; keyHin
 @Injectable({ providedIn: 'root' })
 export class OrganizationApi {
   private readonly http = inject(HttpClient);
-  private readonly u = (id: string, path = '') => apiUrl(`/organizations/${id}${path}`);
+  private readonly u = (id: string, path = '') => apiUrl(`/organizations/${seg(id)}${path}`);
   get(id: string) { return this.http.get<OrgDetail>(this.u(id)); }
   create(name: string) { return this.http.post<{ id: string; name: string }>(apiUrl('/organizations'), { name }); }
   rename(id: string, name: string) { return this.http.patch(this.u(id), { name }); }
   members(id: string) { return this.http.get<Member[]>(this.u(id, '/members')); }
-  setRole(id: string, userId: string, role: Role) { return this.http.patch(this.u(id, `/members/${userId}`), { role }); }
-  removeMember(id: string, userId: string) { return this.http.delete<void>(this.u(id, `/members/${userId}`)); }
+  setRole(id: string, userId: string, role: Role) { return this.http.patch(this.u(id, `/members/${seg(userId)}`), { role }); }
+  removeMember(id: string, userId: string) { return this.http.delete<void>(this.u(id, `/members/${seg(userId)}`)); }
   invitations(id: string) { return this.http.get<Invitation[]>(this.u(id, '/invitations')); }
   invite(id: string, email: string, role: Role) { return this.http.post<Invitation>(this.u(id, '/invitations'), { email, role }); }
-  revokeInvitation(id: string, invId: string) { return this.http.delete<void>(this.u(id, `/invitations/${invId}`)); }
-  resendInvitation(id: string, invId: string) { return this.http.post<void>(this.u(id, `/invitations/${invId}/resend`), {}); }
+  revokeInvitation(id: string, invId: string) { return this.http.delete<void>(this.u(id, `/invitations/${seg(invId)}`)); }
+  resendInvitation(id: string, invId: string) { return this.http.post<void>(this.u(id, `/invitations/${seg(invId)}/resend`), {}); }
   usage(id: string) { return this.http.get<Usage>(this.u(id, '/usage')); }
   billing(id: string) { return this.http.get<Billing>(this.u(id, '/billing')); }
   checkout(id: string, planId: string) { return this.http.post<{ url: string }>(this.u(id, '/billing/checkout'), { planId }); }

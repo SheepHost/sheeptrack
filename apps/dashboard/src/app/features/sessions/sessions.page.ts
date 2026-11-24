@@ -14,6 +14,7 @@ import { Autocomplete } from '../observe/autocomplete';
 import { countryName, fmtDuration, shortUrl, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { SORTS, SessionFilters, TEXT_KEYS, TRI_KEYS, TextKey, TriKey, activeCount, countryOptions, durationKey, durationPatch, flagFilterOptions, frustrationTone, nextTri, parseSessionFilters, savedFilterParams, serializeSessionFilters, toSessionQuery, withCurrent } from './sessions.logic';
+import { listReturn } from './list-return';
 import { QUEUE_NAV_STATE, ReplayQueue } from './replay-queue';
 import { SessionsTabs } from './sessions-tabs';
 import { ProjectGate } from '../observe/project-gate';
@@ -172,14 +173,22 @@ export class SessionsPage {
   protected readonly panel = signal<boolean | null>(null);
   protected readonly panelOpen = computed(() => this.panel() ?? this.count() > 0);
 
-  /** Cursor stack: pages[index] is the cursor of the page on screen. Reset whenever a filter changes. */
-  private readonly pages = signal<(string | null)[]>([null]);
-  protected readonly index = signal(0);
+  /**
+   * Cursor stack: cursors[index] is the cursor of the page on screen. Tied to the filters (`scope`) it was built for: the moment they change
+   * the pager reads as page one, in the same pass, so the query never leaves with the old cursor and the new filters (the server answers
+   * 400 "Invalid cursor"). The effect below only forgets the stack, so that coming back to earlier filters does not revive an old page.
+   */
+  private readonly scope = computed(() => JSON.stringify([this.f(), this.global.value()]));
+  private readonly pager = signal<{ scope: string; cursors: (string | null)[]; index: number }>({ scope: '', cursors: [null], index: 0 });
+  private readonly page = computed(() => { const p = this.pager(), scope = this.scope(); return p.scope === scope ? p : { scope, cursors: [null], index: 0 }; });
+  protected readonly index = computed(() => this.page().index);
+  /** A string, compared by value: a pager that is reset to page one again does not restart the request. */
+  private readonly cursor = computed(() => this.page().cursors[this.page().index]);
 
   protected readonly list = resource({
     params: () => {
       const g = this.global.value();
-      return g.project ? { project: g.project, q: toSessionQuery(this.f(), g, rangeBounds(g), this.pages()[this.index()]) } : undefined;
+      return g.project ? { project: g.project, q: toSessionQuery(this.f(), g, rangeBounds(g), this.cursor()) } : undefined;
     },
     // The query is kept with its page: the replay queue pages on with the same bounds as the cursor it got.
     loader: async ({ params }) => ({ ...(await this.api.sessions(params.project, params.q)), query: params.q }),
@@ -188,11 +197,7 @@ export class SessionsPage {
   protected readonly wide = WIDE_FILTERS;
 
   constructor() {
-    // New filters / period / project: back to page one.
-    effect(() => {
-      void this.f(); void this.global.value();
-      untracked(() => { this.pages.set([null]); this.index.set(0); });
-    });
+    effect(() => { this.scope(); untracked(() => { if (this.pager().scope !== '') this.pager.set({ scope: '', cursors: [null], index: 0 }); }); });
   }
 
   protected readonly sortOptions = computed(() => SORTS.map((v) => ({ value: v, label: this.t('sessions.sort.' + v) })));
@@ -300,14 +305,18 @@ export class SessionsPage {
   protected patch(p: Partial<SessionFilters>): void { this.go(serializeSessionFilters(p)); }
   protected reset(): void { this.go(serializeSessionFilters(Object.fromEntries([...TEXT_KEYS, ...TRI_KEYS].map((k) => [k, null])))); }
 
-  protected next(): void { const c = valueOf(this.list)?.nextCursor; if (c) { this.pages.update((p) => [...p.slice(0, this.index() + 1), c]); this.index.update((i) => i + 1); } }
-  protected prev(): void { this.index.update((i) => Math.max(0, i - 1)); }
+  protected next(): void {
+    const c = valueOf(this.list)?.nextCursor, p = this.page();
+    if (c) this.pager.set({ scope: p.scope, cursors: [...p.cursors.slice(0, p.index + 1), c], index: p.index + 1 });
+  }
+  protected prev(): void { const p = this.page(); this.pager.set({ ...p, index: Math.max(0, p.index - 1) }); }
   protected open(row: { id: string }): void {
     const g = this.global.value(), page = valueOf(this.list);
     if (g.project && page) {
       // The player chains to the next session of this list (or collection) when autoplay is on.
       this.queue.set({ project: g.project, ids: page.items.map((i) => i.id), query: { ...page.query, cursor: undefined }, nextCursor: page.nextCursor, playlist: this.f().playlist });
     }
+    if (g.project) listReturn.set({ project: g.project, url: this.router.url });
     void this.router.navigate(['/sessions', row.id], { queryParams: this.global.params(), state: QUEUE_NAV_STATE });
   }
 }

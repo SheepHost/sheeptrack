@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input } from '@an
 import { ExperimentAnalysis } from '../../core/api-product';
 import { I18n } from '../../core/i18n';
 import { seriesColor } from '../analytics-shared/series-chart';
-import { forest, rateBars } from './exp.model';
+import { clipLabel, forest, rateBars } from './exp.model';
 
 const W = 360, LABEL = 88, RIGHT = 56, ROW = 34;
 const BAR_X = LABEL, BAR_W = W - LABEL - RIGHT;
@@ -16,7 +16,7 @@ const BAR_X = LABEL, BAR_W = W - LABEL - RIGHT;
       <figcaption>{{ t('exp.chart.rate') }}</figcaption>
       <svg [attr.viewBox]="'0 0 ' + W + ' ' + h(rates().length)" role="img" [attr.aria-label]="t('exp.chart.rate')">
         @for (r of rates(); track r.variant; let i = $index) {
-          <text class="lbl" [attr.x]="0" [attr.y]="i * ROW + 20">{{ r.variant }}</text>
+          <text class="lbl" [attr.x]="0" [attr.y]="i * ROW + 20">{{ clip(r.variant) }}<title>{{ r.variant }}</title></text>
           <rect class="bar" [attr.x]="BAR_X" [attr.y]="i * ROW + 8" [attr.width]="BAR_W" height="16" rx="4" [style.transform]="'scaleX(' + r.w + ')'" [style.fill]="color(i)" />
           <text class="val num" [attr.x]="W" [attr.y]="i * ROW + 20" text-anchor="end">{{ pct(r.rate) }}</text>
         }
@@ -29,7 +29,7 @@ const BAR_X = LABEL, BAR_W = W - LABEL - RIGHT;
         <svg [attr.viewBox]="'0 0 ' + W + ' ' + (h(f.rows.length) + 16)" role="img" [attr.aria-label]="t('exp.chart.ci', { c: control() })">
           <line class="zero" [attr.x1]="BAR_X + f.zero * BAR_W" [attr.x2]="BAR_X + f.zero * BAR_W" y1="0" [attr.y2]="h(f.rows.length)" />
           @for (r of f.rows; track r.variant; let i = $index) {
-            <text class="lbl" x="0" [attr.y]="i * ROW + 21">{{ r.variant }}</text>
+            <text class="lbl" x="0" [attr.y]="i * ROW + 21">{{ clip(r.variant) }}<title>{{ r.variant }}</title></text>
             <line class="ci" [class.sig]="r.significant" [attr.x1]="BAR_X + r.lo * BAR_W" [attr.x2]="BAR_X + r.hi * BAR_W" [attr.y1]="i * ROW + 17" [attr.y2]="i * ROW + 17" />
             <circle [attr.cx]="BAR_X + r.mid * BAR_W" [attr.cy]="i * ROW + 17" r="5" [style.fill]="r.significant ? 'var(--success)' : 'var(--text-2)'" />
           }
@@ -43,7 +43,7 @@ const BAR_X = LABEL, BAR_W = W - LABEL - RIGHT;
       <figcaption>{{ t('exp.chart.bayes') }}</figcaption>
       <svg [attr.viewBox]="'0 0 ' + W + ' ' + h(a().variants.length)" role="img" [attr.aria-label]="t('exp.chart.bayes')">
         @for (v of a().variants; track v.variant; let i = $index) {
-          <text class="lbl" x="0" [attr.y]="i * ROW + 20">{{ v.variant }}</text>
+          <text class="lbl" x="0" [attr.y]="i * ROW + 20">{{ clip(v.variant) }}<title>{{ v.variant }}</title></text>
           <rect class="track" [attr.x]="BAR_X" [attr.y]="i * ROW + 8" [attr.width]="BAR_W" height="16" rx="4" />
           <rect class="bar" [attr.x]="BAR_X" [attr.y]="i * ROW + 8" [attr.width]="BAR_W" height="16" rx="4" [style.transform]="'scaleX(' + v.bayesian.probBest + ')'" [style.fill]="color(i)" />
           <text class="val num" [attr.x]="W" [attr.y]="i * ROW + 20" text-anchor="end">{{ pct(v.bayesian.probBest, 0) }}</text>
@@ -72,6 +72,7 @@ export class ExpCharts {
   protected readonly rates = computed(() => rateBars(this.a()));
   protected readonly fo = computed(() => (this.a().variants.some((v) => v.frequentist) ? forest(this.a()) : null));
   protected readonly color = seriesColor;
+  protected readonly clip = clipLabel;
   protected h(n: number): number { return n * ROW; }
   protected pct(x: number, digits = 2): string { return `${this.i18n.number(x * 100, digits)} %`; }
 }

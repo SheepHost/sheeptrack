@@ -103,7 +103,7 @@ The SDK listens to the History API: route changes in a single-page app (includin
       body: `\`init(publicKey, options)\` accepts:
 
 - \`host\` (required): instance address.
-- \`environment\`: \`'prod'\` (default) or \`'dev'\`.
+- \`environment\`: \`'prod'\` or \`'dev'\`. When omitted, the project's default environment setting applies, which is not necessarily \`prod\`.
 - \`release\`: your app version. It is sent as \`app_version\` and with every \`$error\`.
 - \`pageviews\`, \`autocapture\`, \`errors\`, \`network\`, \`vitals\`, \`frustration\`: \`false\` turns off, respectively, page views, clicks and scroll, errors, network calls, Web Vitals, and rage, dead and error clicks. Everything is on by default.
 - \`console\`: console levels captured. Default: \`['warn', 'error']\`. \`false\` turns it off.

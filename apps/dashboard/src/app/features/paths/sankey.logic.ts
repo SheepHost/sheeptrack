@@ -2,17 +2,20 @@ import { PathLink, PathNode } from '../../core/api-analytics';
 
 export interface SNode extends PathNode { x: number; y: number; h: number }
 export interface SLink { source: string; target: string; value: number; d: string; w: number; sy: number; ty: number }
-export interface SankeyLayout { nodes: SNode[]; links: SLink[]; columns: number }
+/** `height`: the drawing height, taller than requested when the busiest column needs more room for its nodes. */
+export interface SankeyLayout { nodes: SNode[]; links: SLink[]; columns: number; height: number }
 
 /**
  * Light Sankey layout: one column per step, nodes stacked by size, one vertical scale shared by all columns
  * (so flows keep their thickness across steps). Links are cubic curves drawn as thick strokes.
  * shortcut: no crossing minimisation beyond ordering by size, fine up to ~40 nodes, upgrade to d3-sankey beyond.
  */
-export function sankeyLayout(nodes: PathNode[], links: PathLink[], width: number, height: number, nodeW = 10, gap = 8, labelW = 0): SankeyLayout {
+export function sankeyLayout(nodes: PathNode[], links: PathLink[], width: number, requested: number, nodeW = 10, gap = 8, labelW = 0): SankeyLayout {
   const steps = [...new Set(nodes.map((n) => n.step))].sort((a, b) => a - b);
-  if (!steps.length) return { nodes: [], links: [], columns: 0 };
+  if (!steps.length) return { nodes: [], links: [], columns: 0, height: requested };
   const cols = steps.map((s) => nodes.filter((n) => n.step === s).sort((a, b) => b.sessions - a.sessions || a.path.localeCompare(b.path)));
+  // Every node is at least 2px high: past ~37 nodes in a column the requested height cannot hold them, so grow instead of overflowing (and of a negative scale).
+  const height = Math.max(requested, ...cols.map((c) => c.length * 2 + gap * (c.length - 1)));
   const scale = Math.min(...cols.map((c) => (height - gap * (c.length - 1)) / Math.max(1, c.reduce((a, n) => a + n.sessions, 0))));
   const usable = width - nodeW - labelW;
   const out: SNode[] = cols.flatMap((c, ci) => {
@@ -31,7 +34,8 @@ export function sankeyLayout(nodes: PathNode[], links: PathLink[], width: number
     const x0 = s.x + nodeW, x1 = t.x, xm = (x0 + x1) / 2;
     return { source: l.source, target: l.target, value: l.value, w, sy, ty, d: `M${x0} ${sy.toFixed(1)}C${xm} ${sy.toFixed(1)} ${xm} ${ty.toFixed(1)} ${x1} ${ty.toFixed(1)}` };
   });
-  return { nodes: out, links: laid, columns: steps.length };
+  // Nodes below 2px are drawn at 2px, so a column can end lower than its proportional share: the drawing is as tall as its lowest node.
+  return { nodes: out, links: laid, columns: steps.length, height: Math.max(height, ...out.map((n) => n.y + n.h)) };
 }
 
 /** "/products/*" style patterns, one per line or comma separated -> clean list. */

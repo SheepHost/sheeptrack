@@ -21,9 +21,9 @@ import { patchAt, removeAt } from '../../core/list';
     <div class="page" style="--accent: var(--series-3)">
       <div class="page-head">
         <div class="titles"><a routerLink="/dashboards" [queryParams]="filters.params()" class="small">← {{ t('nav.dashboards') }}</a>
-          <input class="f title" [value]="name()" [attr.aria-label]="t('ana.name')" (input)="name.set($any($event.target).value)" (blur)="rename()" (keydown.enter)="$any($event.target).blur()" /></div>
+          <input class="f title" [value]="name()" [attr.aria-label]="t('ana.name')" [readOnly]="!ws.canWrite()" (input)="typeName($any($event.target).value)" (blur)="rename()" (keydown.enter)="$any($event.target).blur()" /></div>
         <div class="actions">
-          <a st-button variant="secondary" routerLink="/trends" [queryParams]="filters.params()">{{ t('dashboards.addWidget') }}</a>
+          @if (ws.canWrite()) { <a st-button variant="secondary" routerLink="/trends" [queryParams]="filters.params()">{{ t('dashboards.addWidget') }}</a> }
           <button st-button variant="secondary" type="button" [attr.aria-expanded]="notesOpen()" (click)="notesOpen.set(!notesOpen())">{{ t('dashboards.annotations') }} ({{ notes().length }})</button>
           @if (ws.canWrite()) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button> }
         </div>
@@ -46,13 +46,13 @@ import { patchAt, removeAt } from '../../core/list';
             <section class="card widget" [class.wide]="w.layout?.w === 2" [attr.aria-label]="w.title">
               <header>
                 <h2 [attr.title]="w.title">{{ w.title }}</h2>
-                <div class="actions">
+                @if (ws.canWrite()) { <div class="actions">
                   <st-icon-button icon="up" [label]="t('ana.moveUp')" [disabled]="i === 0" (pressed)="move(i, -1)" />
                   <st-icon-button icon="down" [label]="t('ana.moveDown')" [disabled]="i === widgets().length - 1" (pressed)="move(i, 1)" />
                   <st-icon-button icon="wide" [label]="t('dashboards.wide')" [toggled]="w.layout?.w === 2" (pressed)="toggleWide(i)" />
                   <st-icon-button icon="edit" [label]="t('ana.edit')" (pressed)="retitle(i)" />
                   <st-icon-button icon="delete" [label]="t('ana.delete')" (pressed)="remove(i)" />
-                </div>
+                </div> }
               </header>
               @if (result(w); as res) {
                 @if (res.error) { <p class="err" role="alert">{{ res.error }}</p> }
@@ -87,6 +87,9 @@ export class DashboardPage {
   protected readonly widgets = computed<Widget[]>(() => this.d.data()?.widgets ?? []);
   protected readonly byId = computed(() => new Map((this.r.data() ?? []).map((x) => [x.id, x])));
   protected readonly name = signal('');
+  /** The title field holds something the user typed that is not saved yet (until its rename is answered). */
+  private nameEdited = false;
+  private nameOf = '';
   protected readonly del = signal(false);
   protected readonly notesOpen = signal(false);
   protected readonly notes = signal<Annotation[]>([]);
@@ -94,7 +97,12 @@ export class DashboardPage {
   protected readonly noteText = signal('');
 
   constructor() {
-    effect(() => { const d = this.d.data(); if (d) this.name.set(d.name); });
+    // The title follows the server's answers, except while the user is typing one: a save answer must not wipe it.
+    effect(() => {
+      const d = this.d.data(), id = this.id();
+      if (id !== this.nameOf) { this.nameOf = id; this.nameEdited = false; } // another dashboard: what was typed belonged to the previous one
+      if (d && !this.nameEdited) this.name.set(d.name);
+    });
     effect(() => { const p = this.ws.project()?.id; if (p) void this.loadNotes(p); });
   }
 
@@ -105,26 +113,68 @@ export class DashboardPage {
 
   private async loadNotes(p: string) { this.notes.set(await firstValueFrom(this.api.annotations(p)).catch(() => [])); }
 
-  /** Each edit starts from widgets(): a click during a save would resend the old list and resurrect a deleted widget. */
-  private saving = false;
-  private async save(widgets: Widget[]): Promise<void> {
-    const p = this.ws.project()?.id;
-    if (!p || this.saving) return;
-    this.saving = true;
-    try { this.d.data.set(await firstValueFrom(this.api.updateDashboard(p, this.id(), { widgets }))); }
-    catch (e) { this.toasts.show(errorMessage(e), 'error'); this.d.reload(); } finally { this.saving = false; }
+  /**
+   * Saves (and the rename) run one after the other: each edit is computed from the list the previous save returned, so a second click during a
+   * save is neither lost nor resurrects what the first one removed, and an answer can never bring back an older name or list.
+   * Edits aim at a widget (its id), not at the index shown when clicking.
+   */
+  private queue: Promise<void> = Promise.resolve();
+  /** The chain never rejects: a job that throws must not make every later `.then` skip its job. */
+  private enqueue(job: () => Promise<void>): void { this.queue = this.queue.then(job).catch(() => undefined); }
+  private save(edit: (current: Widget[]) => Widget[] | null): void {
+    const p = this.ws.project()?.id, id = this.id();
+    if (!p) return;
+    this.enqueue(() => this.runSave(p, id, edit));
   }
+  /** Another project or dashboard is on screen since the click: the edit is dropped, and the user is told. */
+  private abandoned(p: string, id: string): boolean {
+    if (this.ws.project()?.id === p && this.id() === id) return false;
+    this.toasts.show(this.t('dashboards.editAbandoned'), 'error');
+    return true;
+  }
+  private async runSave(p: string, id: string, edit: (current: Widget[]) => Widget[] | null): Promise<void> {
+    const here = () => this.ws.project()?.id === p && this.id() === id;
+    if (this.abandoned(p, id)) return;
+    try {
+      const widgets = edit(this.widgets());
+      if (!widgets) return; // the target widget is already gone, or nothing would change
+      const x = await firstValueFrom(this.api.updateDashboard(p, id, { widgets }));
+      if (here()) this.d.data.set(x);
+    } catch (e) {
+      this.toasts.show(errorMessage(e), 'error');
+      // The next queued edit must start from what the server holds, not from the list that just failed to save.
+      try { const x = await firstValueFrom(this.api.dashboard(p, id)); if (here()) this.d.data.set(x); } catch { this.d.reload(); }
+    }
+  }
+  /** Edits widget `i` of the list on screen. A widget without an id cannot be told apart from another after a removal: never aimed at by position. */
+  private editWidget(i: number, fn: (current: Widget[], j: number) => Widget[] | null): void {
+    const w = this.widgets()[i];
+    if (!w) return;
+    if (!w.id) { console.warn('[dashboard] edit refused: the widget has no id', w.title); return; }
+    this.save((cur) => { const j = cur.findIndex((x) => x.id === w.id); return j < 0 ? null : fn(cur, j); });
+  }
+  protected typeName(v: string) { this.nameEdited = true; this.name.set(v); }
   protected rename() {
-    const n = this.name().trim(), p = this.ws.project()?.id;
-    if (!n || n === this.d.data()?.name || !p) { this.name.set(this.d.data()?.name ?? n); return; }
-    void firstValueFrom(this.api.updateDashboard(p, this.id(), { name: n })).then((x) => this.d.data.set(x)).catch((e) => this.toasts.show(errorMessage(e), 'error'));
+    const n = this.name().trim(), p = this.ws.project()?.id, id = this.id();
+    if (!n || n === this.d.data()?.name || !p) { this.nameEdited = false; this.name.set(this.d.data()?.name ?? n); return; }
+    // In the queue with the widget saves, so that none of their answers (which carry the name they started from) can put the old name back.
+    this.enqueue(async () => {
+      // The field is handed back to the server's name only if the user has not typed something else meanwhile.
+      const settle = (failed: boolean) => { if (this.name().trim() !== n) return; if (failed) this.name.set(this.d.data()?.name ?? n); this.nameEdited = false; };
+      if (this.abandoned(p, id)) return settle(true);
+      try {
+        const x = await firstValueFrom(this.api.updateDashboard(p, id, { name: n }));
+        if (this.ws.project()?.id === p && this.id() === id) this.d.data.set(x);
+        settle(false);
+      } catch (e) { this.toasts.show(errorMessage(e), 'error'); settle(true); }
+    });
   }
-  protected move(i: number, by: number) { void this.save(moveItem(this.widgets(), i, by)); }
-  protected toggleWide(i: number) { void this.save(this.widgets().map((w, j) => (j === i ? { ...w, layout: { ...w.layout, w: w.layout?.w === 2 ? 1 : 2 } } : w))); }
-  protected remove(i: number) { void this.save(removeAt(this.widgets(), i)); }
+  protected move(i: number, by: number) { this.editWidget(i, (cur, j) => moveItem(cur, j, by)); }
+  protected toggleWide(i: number) { this.editWidget(i, (cur, j) => cur.map((w, k) => (k === j ? { ...w, layout: { ...w.layout, w: w.layout?.w === 2 ? 1 : 2 } } : w))); }
+  protected remove(i: number) { this.editWidget(i, (cur, j) => removeAt(cur, j)); }
   protected retitle(i: number) {
-    const t = prompt(this.t('dashboards.widgetTitle'), this.widgets()[i].title)?.trim(); // native prompt: one-line rename, no extra sheet to maintain
-    if (t) void this.save(patchAt(this.widgets(), i, { title: t }));
+    const t = prompt(this.t('dashboards.widgetTitle'), this.widgets()[i]?.title)?.trim(); // native prompt: one-line rename, no extra sheet to maintain
+    if (t && t !== this.widgets()[i]?.title) this.editWidget(i, (cur, j) => patchAt(cur, j, { title: t }));
   }
   protected async removeDashboard() {
     const p = this.ws.project()?.id;

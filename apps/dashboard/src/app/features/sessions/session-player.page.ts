@@ -8,6 +8,7 @@ import { Workspace } from '../../core/workspace';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, Input, Select, Sheet, Toasts, Toggle } from '../../ui';
 import { countryName, fmtDuration, valueOf } from '../observe/format';
+import { backQuery, listReturn } from './list-return';
 import { QUEUE_NAV_STATE, ReplayQueue, isQueueNavigation } from './replay-queue';
 import { SessionComments } from './session-comments';
 import { frustrationTone } from './sessions.logic';
@@ -23,7 +24,7 @@ import { ProjectGate } from '../observe/project-gate';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
-      <a class="back small" routerLink="/sessions" [queryParams]="filters.params()">&larr; {{ t('nav.sessions') }}</a>
+      <a class="back small" routerLink="/sessions" [queryParams]="backParams()">&larr; {{ t('nav.sessions') }}</a>
       <div class="page-head">
         <div class="stack">
           <h1>{{ t('sessions.player') }}</h1>
@@ -104,6 +105,11 @@ export class SessionPlayerPage {
   protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly filters = inject(GlobalFilters);
+  /** Back to the list as it was left (filters, sort, collection), when it was opened from the same project; the global filters (period...) are today's. */
+  protected readonly backParams = computed(() => {
+    const r = listReturn(), project = this.filters.value().project;
+    return r && r.project === project ? backQuery(this.router.parseUrl(r.url).queryParams, this.filters.value()) : this.filters.params();
+  });
   private readonly api = inject(ObserveApi);
   protected readonly ws = inject(Workspace);
   private readonly router = inject(Router);

@@ -1,18 +1,20 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, resource, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, linkedSignal, resource, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Button, EmptyState, Skeleton } from '../../ui';
+import { Guide, GuideSlug, slugsOf } from './guide.model';
 import { HelpCatalog, isSlug } from './help.catalog';
+import { HelpPartial } from './help-partial';
 import { Markdown } from './markdown-view';
 import { pickActive } from './search';
 
 /** One guide: breadcrumb, sections with anchors, side table of contents that follows the reader, related guides, previous/next in the category. */
 @Component({
   selector: 'st-guide-page',
-  imports: [NgTemplateOutlet, RouterLink, Button, EmptyState, Markdown, Skeleton],
+  imports: [NgTemplateOutlet, RouterLink, Button, EmptyState, HelpPartial, Markdown, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page" style="--accent: var(--series-2)">
@@ -67,6 +69,10 @@ import { pickActive } from './search';
                       }
                     </ul>
                   </section>
+                }
+
+                @if (linksFailed()) {
+                  <st-help-partial [message]="t('help.linksFailed')" [retryLabel]="t('ana.retry')" (retry)="links.reload()" />
                 }
 
                 <nav class="pager" [attr.aria-label]="t('help.pager')">
@@ -136,17 +142,40 @@ export class GuidePage {
     params: () => { const slug = this.slug(); return isSlug(slug) ? { slug, lang: this.i18n.lang() } : undefined; },
     loader: ({ params }) => this.catalog.guide(params.slug, params.lang),
   });
-  private readonly all = resource({ params: () => this.i18n.lang(), loader: ({ params }) => this.catalog.all(params) });
-
   protected readonly g = computed(() => (this.cur.hasValue() ? this.cur.value().guide : null));
   protected readonly lang = computed(() => (this.cur.hasValue() ? this.cur.value().lang : this.i18n.lang()));
   protected readonly fellBack = computed(() => this.lang() !== this.i18n.lang());
-  private readonly guides = computed(() => (this.all.hasValue() ? this.all.value().map((l) => l.guide) : []));
-  protected readonly related = computed(() => (this.g()?.related ?? []).flatMap((s) => this.guides().filter((x) => x.slug === s)));
-  private readonly siblings = computed(() => this.guides().filter((x) => x.category === this.g()?.category));
-  private readonly at = computed(() => this.siblings().findIndex((x) => x.slug === this.g()?.slug));
-  protected readonly prev = computed(() => (this.at() > 0 ? this.siblings()[this.at() - 1] : null));
-  protected readonly next = computed(() => (this.at() >= 0 ? this.siblings()[this.at() + 1] ?? null : null));
+  /** Slugs of the guides this one links to: its neighbours in the category (from the static category table) and its related guides. */
+  private readonly prevSlug = computed(() => { const s = this.slug(), g = this.g(); if (!g || !isSlug(s)) return null; const sib = slugsOf(g.category), i = sib.indexOf(s); return i > 0 ? sib[i - 1] : null; });
+  private readonly nextSlug = computed(() => { const s = this.slug(), g = this.g(); if (!g || !isSlug(s)) return null; const sib = slugsOf(g.category), i = sib.indexOf(s); return i >= 0 ? sib[i + 1] ?? null : null; });
+  private readonly relatedSlugs = computed(() => (this.g()?.related ?? []).filter(isSlug));
+  /** Loaded on demand (previous, next, related: a handful of guides, not the whole catalogue). */
+  protected readonly links = resource({
+    params: () => {
+      if (!this.g()) return undefined;
+      const slugs = [...new Set([this.prevSlug(), this.nextSlug(), ...this.relatedSlugs()].filter((s): s is GuideSlug => !!s))];
+      return slugs.length ? { slugs, lang: this.i18n.lang() } : undefined;
+    },
+    loader: ({ params }) => this.catalog.load(params.slugs, params.lang),
+  });
+  /**
+   * Guides seen so far in this language (the current one and its loaded neighbours): while the neighbours of the next guide load, the pager and
+   * the related list keep showing those already known instead of disappearing and coming back.
+   */
+  private readonly seen = linkedSignal<{ lang: string; guides: Guide[] }, Map<string, Guide>>({
+    source: () => ({ lang: this.i18n.lang(), guides: [...(this.g() ? [this.g()!] : []), ...(this.links.hasValue() ? this.links.value().guides.map((l) => l.guide) : [])] }),
+    computation: (src, prev) => {
+      const m = prev && prev.source.lang === src.lang ? new Map(prev.value) : new Map<string, Guide>();
+      for (const g of src.guides) m.set(g.slug, g);
+      return m;
+    },
+  });
+  private readonly linked = computed(() => [...this.seen().values()]);
+  /** Linked guides that could not be loaded: said in a banner rather than silently missing. */
+  protected readonly linksFailed = computed(() => !!this.links.error() || (this.links.hasValue() && this.links.value().failed.length > 0));
+  protected readonly related = computed(() => this.relatedSlugs().flatMap((s) => this.linked().filter((x) => x.slug === s)));
+  protected readonly prev = computed(() => { const s = this.prevSlug(); return s ? this.linked().find((x) => x.slug === s) ?? null : null; });
+  protected readonly next = computed(() => { const s = this.nextSlug(); return s ? this.linked().find((x) => x.slug === s) ?? null : null; });
 
   protected readonly active = signal('');
   private observer?: IntersectionObserver;

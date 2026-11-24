@@ -87,7 +87,7 @@ import { statusTone } from './experiments.page';
               </section>
               <section class="card"><st-exp-charts [a]="a" /></section>
             } @else {
-              <st-empty-state [title]="t('exp.noResults')" [description]="r.note === 'Not started' ? t('exp.notStarted') : ''" />
+              <st-empty-state [title]="t('exp.noResults')" [description]="e.flag && !e.startedAt ? t('exp.notStarted') : ''" />
             }
           }
         }

@@ -68,7 +68,7 @@ export class DashboardsPage {
   protected openNew() { this.name.set(''); this.err.set(''); this.sheet.set(true); }
   protected async create(): Promise<void> {
     const p = this.ws.project()?.id;
-    if (!p || !this.canCreate()) return;
+    if (!p || !this.canCreate() || this.busy()) return; // Enter repeated would create two dashboards
     this.busy.set(true); this.err.set('');
     try {
       const d = await firstValueFrom(this.api.createDashboard(p, { name: this.name().trim() }));
