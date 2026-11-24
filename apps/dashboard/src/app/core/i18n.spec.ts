@@ -25,6 +25,8 @@ describe('I18n', () => {
     const { duration, pct } = TestBed.inject(I18n);
     expect(duration(null)).toBe('-');
     expect(duration(30)).toBe('30 s');
+    expect(duration(59.6)).toMatch(/^1[.,]0 min$/);
+    expect(duration(59.4)).toBe('59 s');
     expect(duration(7200)).toMatch(/^2[.,]0 h$/);
     expect(pct(0.1234)).toMatch(/^12[.,]3%$/);
     expect(pct(null)).toBe('-');

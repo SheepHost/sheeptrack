@@ -20,12 +20,19 @@ export interface Filters {
 
 const KEYS = ['org', 'project', 'range', 'from', 'to', 'env', 'version'] as const;
 const one = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
-const date = (v: unknown): string | null => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** A real calendar day (2026-02-31 has the right shape but is not one: `new Date()` would roll it over or give Invalid Date). */
+const date = (v: unknown): string | null => {
+  if (typeof v !== 'string' || !ISO_DAY.test(v)) return null;
+  const t = Date.parse(`${v}T00:00:00Z`);
+  return Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== v ? null : v;
+};
+/** Custom bounds given the wrong way round (hand-edited link) are put back in order rather than ignored. */
+export const orderedDates = (from: string | null, to: string | null): [string | null, string | null] => (from && to && ISO_DAY.test(from) && ISO_DAY.test(to) && from > to ? [to, from] : [from, to]);
 
 export function parseFilters(q: Params): Filters {
   const range = RANGES.includes(q['range']) ? (q['range'] as RangeKey) : DEFAULT_RANGE;
-  const from = range === 'custom' ? date(q['from']) : null;
-  const to = range === 'custom' ? date(q['to']) : null;
+  const [from, to] = range === 'custom' ? orderedDates(date(q['from']), date(q['to'])) : [null, null];
   return { org: one(q['org']), project: one(q['project']), range, from, to, env: one(q['env']), version: one(q['version']) };
 }
 

@@ -11,8 +11,11 @@ const KEY = 'st.settings';
 
 function load(): UserSettings {
   let saved: Partial<UserSettings> = {};
-  try { saved = JSON.parse(store.get(KEY) ?? '{}'); } catch { /* corrupted: use defaults */ }
-  const lang: Lang = saved.lang ?? (typeof navigator !== 'undefined' && navigator.language?.startsWith('fr') ? 'fr' : 'en');
+  try {
+    const parsed: unknown = JSON.parse(store.get(KEY) ?? '{}');
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) saved = parsed as Partial<UserSettings>;
+  } catch { /* corrupted: use defaults */ }
+  const lang: Lang = (saved.lang === 'fr' || saved.lang === 'en' ? saved.lang : undefined) ?? (typeof navigator !== 'undefined' && navigator.language?.startsWith('fr') ? 'fr' : 'en');
   return { theme: saved.theme ?? 'system', motion: saved.motion ?? 'system', transparency: saved.transparency ?? 'system', lang };
 }
 

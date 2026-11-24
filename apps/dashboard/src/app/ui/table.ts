@@ -13,16 +13,21 @@ import { Skeleton } from './skeleton';
 export interface Column<T = any> { key: string; label: string; num?: boolean; hideLabel?: boolean; actions?: boolean; value?: (row: T) => string | number }
 export const CASCADE_ROWS = 8, CASCADE_STEP_MS = 20;
 
-export function toCsv(cols: Column[], rows: any[]): string {
-  const esc = (v: unknown) => `"${String(v ?? '').replaceAll('"', '""')}"`;
+/** A cell starting with = + - @ (or a tab/CR) is run as a formula by spreadsheets: event names and properties come from visitors of the tracked site. */
+const FORMULA_START = /^[=+\-@\t\r]/;
+/** `sep`: ';' for the French Excel, which expects it; ',' elsewhere. */
+export function toCsv(cols: Column[], rows: any[], sep = ','): string {
+  const esc = (v: unknown) => { const s = String(v ?? ''); return `"${(FORMULA_START.test(s) && typeof v !== 'number' ? `'${s}` : s).replaceAll('"', '""')}"`; };
   const cell = (c: Column, r: any) => (c.value ? c.value(r) : r[c.key]);
-  return [cols.map((c) => esc(c.label)).join(','), ...rows.map((r) => cols.map((c) => esc(cell(c, r))).join(','))].join('\n');
+  return [cols.map((c) => esc(c.label)).join(sep), ...rows.map((r) => cols.map((c) => esc(cell(c, r))).join(sep))].join('\n');
 }
 
 /**
  * Airy data table, frameless: no border, fill or shadow of its own (the surrounding .card or the page provides the surface);
  * rows are split by hairlines, the header is quiet. Inside a .card the outer cells align with the card title.
  * First 8 rows cascade in (20ms apart) the first time data arrives, then nothing animates (scroll stays calm).
+ * A clickable row stays a `row` (no role override, which would drop the table semantics and nest controls inside a "button"):
+ * it is focusable and opens on click, Enter or Space; controls inside it keep their own keys.
  * Custom cells: `<ng-template stCell let-row let-col="col">`. `csvName` adds an "Export CSV" button (FR-UI-07).
  */
 @Component({
@@ -41,7 +46,7 @@ export function toCsv(cols: Column[], rows: any[]): string {
             <thead><tr>@for (c of columns(); track c.key) { <th scope="col" [class.num]="c.num">@if (c.hideLabel) { <span class="sr-only">{{ c.label }}</span> } @else { {{ c.label }} }</th> }</tr></thead>
             <tbody [class.cascade]="cascade()">
               @for (r of rows(); track $index; let i = $index) {
-                <tr [style.--i]="i < max ? i : null" [attr.tabindex]="clickable() ? 0 : null" [attr.role]="clickable() ? 'button' : null" [class.click]="clickable()"
+                <tr [style.--i]="i < max ? i : null" [attr.tabindex]="clickable() ? 0 : null" [class.click]="clickable()"
                   (click)="clickable() && rowClick.emit(r)" (keydown.enter)="key($event, r)" (keydown.space)="key($event, r)">
                   @for (c of columns(); track c.key) {
                     <td [class.num]="c.num" [class.act]="c.actions">
@@ -107,7 +112,8 @@ export class Table<T = any> {
   readonly csvName = input('');
   readonly rowClick = output<T>();
   protected readonly cell = contentChild<TemplateRef<unknown>>('stCell');
-  protected readonly t = inject(I18n).t;
+  private readonly i18n = inject(I18n);
+  protected readonly t = this.i18n.t;
   protected readonly dl = Download;
   protected readonly max = CASCADE_ROWS;
   protected readonly cascade = signal(false);
@@ -132,7 +138,9 @@ export class Table<T = any> {
   }
 
   protected exportCsv(): void {
-    const url = URL.createObjectURL(new Blob([toCsv(this.columns(), this.rows())], { type: 'text/csv' }));
+    // BOM: without it Excel reads the UTF-8 accents as Windows-1252 (é -> Ã©).
+    const csv = toCsv(this.columns(), this.rows(), this.i18n.lang() === 'fr' ? ';' : ',');
+    const url = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
     Object.assign(document.createElement('a'), { href: url, download: `${this.csvName()}.csv` }).click();
     URL.revokeObjectURL(url);
   }

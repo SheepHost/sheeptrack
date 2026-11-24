@@ -10,6 +10,14 @@ describe('global filters <-> URL', () => {
     expect(parseFilters({ range: '7d', from: '2026-01-01' }).from).toBeNull();
   });
 
+  it('puts reversed custom dates in order and drops days that do not exist', () => {
+    expect(parseFilters({ range: 'custom', from: '2026-03-10', to: '2026-03-01' })).toMatchObject({ from: '2026-03-01', to: '2026-03-10' });
+    expect(parseFilters({ range: 'custom', from: '2026-03-01', to: '2026-03-01' })).toMatchObject({ from: '2026-03-01', to: '2026-03-01' });
+    expect(parseFilters({ range: 'custom', from: '2026-02-31', to: '2026-13-01' })).toMatchObject({ from: null, to: null });
+    expect(parseFilters({ range: 'custom', from: '2028-02-29' }).from).toBe('2028-02-29');
+    expect(parseFilters({ range: 'custom', from: '2026-02-29' }).from).toBeNull();
+  });
+
   it('omits defaults and clears custom dates when leaving custom', () => {
     expect(serializeFilters({ range: '7d', env: 'prod' })).toEqual({ range: null, from: null, to: null, env: 'prod' });
     expect(activeParams(parseFilters({ project: 'p1', range: '30d', version: '1.2.0' }))).toEqual({ project: 'p1', range: '30d', version: '1.2.0' });

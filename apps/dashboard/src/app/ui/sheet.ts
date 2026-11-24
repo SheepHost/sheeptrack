@@ -7,7 +7,7 @@ import { Icon } from './icon';
 let uid = 0;
 
 /**
- * Modal sheet on a native <dialog> (focus trap, Esc, inert page). Slides up (250ms), scrim fades in 150ms; on narrow screens
+ * Modal sheet on a native <dialog> (focus trap, Esc, inert page). Slides up (250ms; a plain fade under reduced motion, see motion.css), scrim fades in 150ms; on narrow screens
  * it docks to the bottom. Frosted material with an opaque fallback (--sheet-bg).
  */
 @Component({
@@ -38,13 +38,13 @@ let uid = 0;
     dialog.closing::backdrop { animation: st-fade-out var(--dur-fast) linear forwards; }
     header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
     footer:not(:has(*)) { display: none; } footer { display: flex; justify-content: flex-end; gap: var(--sp-2); flex-wrap: wrap; }
-    @keyframes sheet-in { from { opacity: 0; transform: translateY(32px); } }
-    @keyframes sheet-out { to { opacity: 0; transform: translateY(16px); } }
+    @keyframes sheet-in { from { opacity: 0; transform: translateY(var(--shift-sheet)); } }
+    @keyframes sheet-out { to { opacity: 0; transform: translateY(var(--shift-md)); } }
     @keyframes st-fade-out { to { opacity: 0; } }
     @media (max-width: 720px) {
       dialog[open] { place-items: end center; }
       .panel { width: 100vw; border-radius: var(--r-sheet) var(--r-sheet) 0 0; }
-      @keyframes sheet-in { from { transform: translateY(100%); } }
+      @keyframes sheet-in { from { opacity: var(--dock-opacity); transform: translateY(var(--shift-dock)); } }
     }
   `,
 })

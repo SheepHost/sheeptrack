@@ -22,6 +22,13 @@ export class HeatCanvas {
       const ro = new ResizeObserver(() => this.draw());
       ro.observe(this.host.nativeElement);
       destroy.onDestroy(() => ro.disconnect());
+      // Theme "system": the OS flips light/dark without touching our settings, and the blob colour was read at draw time.
+      const mq = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
+      if (mq) {
+        const redraw = () => this.draw();
+        mq.addEventListener('change', redraw);
+        destroy.onDestroy(() => mq.removeEventListener('change', redraw));
+      }
     });
     effect(() => { this.blobs(); this.settings.value(); queueMicrotask(() => this.draw()); }); // theme change -> new accent rgb
   }

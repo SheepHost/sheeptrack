@@ -9,6 +9,14 @@ import { store } from './storage';
 
 const LAST = 'st.workspace';
 
+/** Last remembered selection; a corrupted or foreign localStorage value must not break the selection effect. */
+function readLast(): { org?: string; project?: string } {
+  try {
+    const v: unknown = JSON.parse(store.get(LAST) ?? '{}');
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as { org?: string; project?: string }) : {};
+  } catch { return {}; }
+}
+
 /** Organizations and projects of the signed-in user, plus the current selection (kept in the URL and remembered). */
 @Injectable({ providedIn: 'root' })
 export class Workspace {
@@ -42,7 +50,7 @@ export class Workspace {
       const f = this.filters.value(); const orgs = this.orgs(); const projects = this.projects();
       // Never fight an in-flight navigation (e.g. "create project -> open its install page"): re-run once it settles.
       if (!orgs.length || this.router.currentNavigation()) return;
-      const last = JSON.parse(store.get(LAST) ?? '{}') as { org?: string; project?: string };
+      const last = readLast();
       const org = orgs.find((o) => o.id === (f.org ?? last.org))?.id ?? orgs[0].id;
       const inOrg = projects.filter((p) => p.organizationId === org);
       const project = inOrg.find((p) => p.id === (f.project ?? last.project))?.id ?? inOrg[0]?.id ?? null;

@@ -22,6 +22,7 @@ export interface DateRange { range: RangeKey; from: string | null; to: string | 
     :host { display: inline-flex; gap: var(--sp-2); align-items: center; }
     input { min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
     :host(.chip) input { min-height: 36px; background: var(--surface-2); border-color: transparent; border-radius: var(--r-pill); padding-inline: var(--sp-3); font-size: var(--fs-13); }
+    @media (pointer: coarse) { :host(.chip) input { min-height: var(--hit); } } /* touch: 44px, not the 36px of the fine-pointer chip */
   `,
 })
 export class DateRangePicker {

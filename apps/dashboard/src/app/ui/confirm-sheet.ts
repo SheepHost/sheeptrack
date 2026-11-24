@@ -17,7 +17,7 @@ import { Sheet } from './sheet';
       }
       <ng-container sheet-actions>
         <button st-button type="button" (click)="open.set(false)">{{ t('common.cancel') }}</button>
-        <button st-button type="button" [variant]="danger() ? 'danger' : 'primary'" [disabled]="!ok()" (click)="confirmed.emit(); open.set(false)">{{ confirmLabel() || t('common.confirm') }}</button>
+        <button st-button type="button" [variant]="danger() ? 'danger' : 'primary'" [disabled]="!ok()" (click)="confirm()">{{ confirmLabel() || t('common.confirm') }}</button>
       </ng-container>
     </st-sheet>
   `,
@@ -34,4 +34,10 @@ export class ConfirmSheet {
   protected readonly typed = signal('');
   protected readonly ok = computed(() => !this.requireText() || this.typed() === this.requireText());
   constructor() { effect(() => { if (this.open()) this.typed.set(''); }); }
+  /** Once: the dialog stays in the DOM for its closing animation, so a double click would emit twice (two deletions, a toggle undone). */
+  protected confirm(): void {
+    if (!this.open()) return;
+    this.open.set(false);
+    this.confirmed.emit();
+  }
 }

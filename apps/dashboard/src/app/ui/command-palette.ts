@@ -29,11 +29,11 @@ export function score(label: string, q: string): number {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'global($event)' },
   template: `
-    <dialog #dlg aria-label="Command palette" (cancel)="$event.preventDefault(); close()" (pointerdown)="downOnBackdrop = $event.target === dlg" (click)="$event.target === dlg && downOnBackdrop && close()">
+    <dialog #dlg [attr.aria-label]="t('palette.open')" (cancel)="$event.preventDefault(); close()" (pointerdown)="downOnBackdrop = $event.target === dlg" (click)="$event.target === dlg && downOnBackdrop && close()">
       <div class="panel">
         <div class="search">
           <st-icon [icon]="searchIcon" />
-          <input #q role="combobox" aria-expanded="true" aria-controls="cmd-list" [attr.aria-activedescendant]="'cmd-' + cursor()" aria-autocomplete="list"
+          <input #q role="combobox" aria-expanded="true" aria-controls="cmd-list" [attr.aria-activedescendant]="results().length ? 'cmd-' + cursor() : null" aria-autocomplete="list"
             [attr.placeholder]="t('palette.placeholder')" [attr.aria-label]="t('palette.placeholder')" [value]="query()"
             (input)="query.set($any($event.target).value); cursor.set(0)" (keydown)="key($event)" />
         </div>

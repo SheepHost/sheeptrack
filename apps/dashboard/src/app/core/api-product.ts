@@ -1,7 +1,8 @@
 // Typed calls for flags, experiments, consent, support banner and the two post-auth screens. Hand-written from /api/docs-json (camelCase).
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { apiUrl } from './api';
+import { firstValueFrom } from 'rxjs';
+import { apiUrl, seg } from './api';
 import { Me } from './models';
 
 export type Env = 'prod' | 'dev';
@@ -24,6 +25,8 @@ export interface FlagWrite {
   name?: string; description?: string; active?: boolean; filters?: RuleGroup[]; rolloutPercent?: number; variants?: FlagVariant[] | null;
   payloads?: Record<string, unknown> | null; scheduleOn?: string | null; scheduleOff?: string | null; dependsOn?: string | null;
 }
+/** Pages of 500 flags listAll reads before giving up (10 000 flags). */
+export const FLAG_PAGES = 20;
 export interface FlagListQuery { environment?: Env; active?: boolean; q?: string; updatedAfter?: string }
 export interface FlagResult { enabled: boolean; variant?: string; payload?: unknown }
 export interface CohortLite { id: string; name: string; memberCount?: number }
@@ -31,21 +34,39 @@ export interface CohortLite { id: string; name: string; memberCount?: number }
 @Injectable({ providedIn: 'root' })
 export class FlagsApi {
   private readonly http = inject(HttpClient);
-  private url = (p: string, s = '') => apiUrl(`/projects/${p}/flags${s}`);
+  private url = (p: string, s = '') => apiUrl(`/projects/${seg(p)}/flags${s}`);
   list(p: string, q: FlagListQuery) {
     let params = new HttpParams();
     for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') params = params.set(k, String(v));
     return this.http.get<FlagRow[]>(this.url(p), { params });
   }
-  get(p: string, id: string) { return this.http.get<FlagRow>(this.url(p, `/${id}`)); }
+  /**
+   * Every flag of the project. The server answers 500 at most per request and gives the next cursor in X-Next-Cursor;
+   * pages are chained here. `truncated` only when FLAG_PAGES pages were not enough: the screen must say so.
+   */
+  async listAll(p: string, q: FlagListQuery): Promise<{ rows: FlagRow[]; truncated: boolean }> {
+    const rows: FlagRow[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < FLAG_PAGES; page++) {
+      let params = new HttpParams();
+      for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') params = params.set(k, String(v));
+      if (cursor) params = params.set('cursor', cursor);
+      const res = await firstValueFrom(this.http.get<FlagRow[]>(this.url(p), { params, observe: 'response' }));
+      rows.push(...(res.body ?? []));
+      cursor = res.headers.get('X-Next-Cursor');
+      if (!cursor) return { rows, truncated: false };
+    }
+    return { rows, truncated: true };
+  }
+  get(p: string, id: string) { return this.http.get<FlagRow>(this.url(p, `/${seg(id)}`)); }
   create(p: string, b: FlagWrite & { key: string; environment: Env }) { return this.http.post<FlagRow>(this.url(p), b); }
-  update(p: string, id: string, b: FlagWrite) { return this.http.patch<FlagRow>(this.url(p, `/${id}`), b); }
-  toggle(p: string, id: string, active: boolean) { return this.http.post<FlagRow>(this.url(p, `/${id}/toggle`), { active }); }
-  rollback(p: string, id: string, version: number) { return this.http.post<FlagRow>(this.url(p, `/${id}/rollback`), { version }); }
-  history(p: string, id: string) { return this.http.get<FlagHistoryRow[]>(this.url(p, `/${id}/history`)); }
-  evaluate(p: string, id: string, distinctId: string, properties: Record<string, unknown>) { return this.http.post<FlagResult>(this.url(p, `/${id}/evaluate`), { distinctId, properties }); }
-  remove(p: string, id: string) { return this.http.delete<void>(this.url(p, `/${id}`)); }
-  cohorts(p: string) { return this.http.get<CohortLite[]>(apiUrl(`/projects/${p}/cohorts`)); }
+  update(p: string, id: string, b: FlagWrite) { return this.http.patch<FlagRow>(this.url(p, `/${seg(id)}`), b); }
+  toggle(p: string, id: string, active: boolean) { return this.http.post<FlagRow>(this.url(p, `/${seg(id)}/toggle`), { active }); }
+  rollback(p: string, id: string, version: number) { return this.http.post<FlagRow>(this.url(p, `/${seg(id)}/rollback`), { version }); }
+  history(p: string, id: string) { return this.http.get<FlagHistoryRow[]>(this.url(p, `/${seg(id)}/history`)); }
+  evaluate(p: string, id: string, distinctId: string, properties: Record<string, unknown>) { return this.http.post<FlagResult>(this.url(p, `/${seg(id)}/evaluate`), { distinctId, properties }); }
+  remove(p: string, id: string) { return this.http.delete<void>(this.url(p, `/${seg(id)}`)); }
+  cohorts(p: string) { return this.http.get<CohortLite[]>(apiUrl(`/projects/${seg(p)}/cohorts`)); }
 }
 
 // ---------- experiments ----------
@@ -66,13 +87,13 @@ export interface NewExperiment { name: string; flagId: string; goal: { kind: 'ev
 @Injectable({ providedIn: 'root' })
 export class ExperimentsApi {
   private readonly http = inject(HttpClient);
-  private url = (p: string, s = '') => apiUrl(`/projects/${p}/experiments${s}`);
+  private url = (p: string, s = '') => apiUrl(`/projects/${seg(p)}/experiments${s}`);
   list(p: string) { return this.http.get<Experiment[]>(this.url(p)); }
   create(p: string, b: NewExperiment) { return this.http.post<Experiment>(this.url(p), b); }
-  start(p: string, id: string) { return this.http.post<Experiment>(this.url(p, `/${id}/start`), {}); }
-  stop(p: string, id: string, winner?: string) { return this.http.post<Experiment>(this.url(p, `/${id}/stop`), winner ? { winner, ship: true } : {}); }
-  results(p: string, id: string) { return this.http.get<ExperimentResults>(this.url(p, `/${id}/results`)); }
-  remove(p: string, id: string) { return this.http.delete<void>(this.url(p, `/${id}`)); }
+  start(p: string, id: string) { return this.http.post<Experiment>(this.url(p, `/${seg(id)}/start`), {}); }
+  stop(p: string, id: string, winner?: string) { return this.http.post<Experiment>(this.url(p, `/${seg(id)}/stop`), winner ? { winner, ship: true } : {}); }
+  results(p: string, id: string) { return this.http.get<ExperimentResults>(this.url(p, `/${seg(id)}/results`)); }
+  remove(p: string, id: string) { return this.http.delete<void>(this.url(p, `/${seg(id)}`)); }
 }
 
 // ---------- consent ----------
@@ -96,7 +117,7 @@ export interface ConsentLogQuery { from?: string; to?: string; consentId?: strin
 @Injectable({ providedIn: 'root' })
 export class ConsentApi {
   private readonly http = inject(HttpClient);
-  private url = (p: string, s = '') => apiUrl(`/projects/${p}/consent${s}`);
+  private url = (p: string, s = '') => apiUrl(`/projects/${seg(p)}/consent${s}`);
   get(p: string) { return this.http.get<ConsentState>(this.url(p)); }
   save(p: string, c: ConsentContent) { return this.http.put<unknown>(this.url(p), c); }
   publish(p: string) { return this.http.post<unknown>(this.url(p, '/publish'), {}); }

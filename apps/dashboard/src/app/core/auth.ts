@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, effect, inject, signal, untracked } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -30,9 +31,12 @@ export class Auth {
 
   /** Resolves the session once (GET /me); later calls reuse the result. */
   ensure(): Promise<User | null> {
+    // Only a 401 means "signed out". A 5xx / network error must not log a valid session out nor be cached as such.
     this.pending ??= firstValueFrom(this.api.me())
-      .catch(() => null)
-      .then((m) => { this.setMe(m); return m?.user ?? null; });
+      .then((m) => { this.setMe(m); return m?.user ?? null; }, (e: unknown) => {
+        if (e instanceof HttpErrorResponse && e.status !== 401) { this.pending = undefined; return null; }
+        this.setMe(null); return null;
+      });
     return this.pending;
   }
 

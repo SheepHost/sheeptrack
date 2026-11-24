@@ -5,9 +5,16 @@
   --dur-standard: 250ms;  /* view transitions, banner, toasts */
   --dur-slow: 400ms;      /* sheets, first chart draw (400ms max) */
   --dur-signature: 900ms; /* logo draw at launch (900ms max) */
+  --dur-flash: 1200ms;    /* a new row highlighted in the live feed, fading out */
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --shift-sm: 8px;        /* view change offset */
   --shift-md: 16px;       /* banner / toast entry offset */
+  --shift-sheet: 32px;    /* sheet entry offset (exit uses --shift-md) */
+  --shift-dock: 100%;     /* bottom-docked sheet entry (narrow screens) */
+  --dock-opacity: 1;      /* start opacity of the docked sheet: 0 under reduced motion, so it fades instead of sliding */
+  --shift-drawer: -100%;  /* off-canvas navigation drawer */
+  --drawer-opacity: 1;    /* closed drawer opacity: 0 under reduced motion (it fades instead of sliding) */
+  --dur-slide: var(--dur-standard); /* sliding selection indicator; 0 under reduced motion (it jumps) */
   --spring-stiffness: 300; /* read by ui/spring.ts */
   --spring-damping: 30;
   --shimmer: st-shimmer 1.6s var(--ease) infinite; /* skeleton highlight */
@@ -17,13 +24,13 @@
 /* Reduced motion: no displacement, every fade becomes 120ms. User setting [data-motion] wins over the system. */
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion='full']) {
-    --dur-fast: 120ms; --dur-standard: 120ms; --dur-slow: 120ms; --dur-signature: 120ms;
-    --shift-sm: 0px; --shift-md: 0px; --shimmer: none; --sk-opacity: 0.5;
+    --dur-fast: 120ms; --dur-standard: 120ms; --dur-slow: 120ms; --dur-signature: 120ms; --dur-flash: 120ms;
+    --shift-sm: 0px; --shift-md: 0px; --shift-sheet: 0px; --shift-dock: 0px; --dock-opacity: 0; --shift-drawer: 0px; --drawer-opacity: 0; --dur-slide: 0ms; --shimmer: none; --sk-opacity: 0.5;
   }
 }
 :root[data-motion='reduce'] {
-  --dur-fast: 120ms; --dur-standard: 120ms; --dur-slow: 120ms; --dur-signature: 120ms;
-  --shift-sm: 0px; --shift-md: 0px; --shimmer: none; --sk-opacity: 0.5;
+  --dur-fast: 120ms; --dur-standard: 120ms; --dur-slow: 120ms; --dur-signature: 120ms; --dur-flash: 120ms;
+  --shift-sm: 0px; --shift-md: 0px; --shift-sheet: 0px; --shift-dock: 0px; --dock-opacity: 0; --shift-drawer: 0px; --drawer-opacity: 0; --dur-slide: 0ms; --shimmer: none; --sk-opacity: 0.5;
 }
 
 /* Page change: the new page fades in + 8px, 250ms. Only a new route creates a page, so filters and period never animate.

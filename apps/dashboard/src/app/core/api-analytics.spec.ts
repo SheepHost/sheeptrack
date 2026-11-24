@@ -13,6 +13,11 @@ describe('toQueryFilters', () => {
     expect(toQueryFilters(f('1h'), NOW).dateFrom).toBe('2026-10-25T11:00:00.000Z');
     expect(toQueryFilters(f('custom', '2026-10-01', '2026-10-03'), NOW)).toEqual({ dateFrom: '2026-10-01T00:00:00Z', dateTo: '2026-10-04T00:00:00.000Z' });
   });
+  it('puts reversed custom bounds in order and never throws on an invalid date', () => {
+    expect(toQueryFilters(f('custom', '2026-10-03', '2026-10-01'), NOW)).toEqual({ dateFrom: '2026-10-01T00:00:00Z', dateTo: '2026-10-04T00:00:00.000Z' });
+    expect(toQueryFilters(f('custom', '2026-10-01', 'nope'), NOW)).toEqual({ dateFrom: '2026-10-01T00:00:00Z' });
+    expect(toQueryFilters(f('custom', 'nope', '2026-10-01'), NOW)).toEqual({ lastDays: 7 });
+  });
   it('gives heatmap endpoints a dateFrom for relative ranges', () => {
     expect(rangeDates(f('7d'), NOW)).toEqual({ dateFrom: '2026-10-18T12:00:00.000Z' });
   });
