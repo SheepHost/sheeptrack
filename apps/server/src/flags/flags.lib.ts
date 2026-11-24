@@ -9,7 +9,8 @@ export const MAX_REGEX_LENGTH = 200;
 /**
  * Anti-ReDoS check run when a flag is saved (matchCondition only truncates the input, it cannot make a bad pattern safe).
  * Refuses: length > 200, invalid syntax, backreferences, and a repeated group that itself contains an unbounded repeat
- * ("(a+)+", "(a*)*", "(a|b+){2,}", "(.*)*"). Not a full ReDoS prover: overlapping alternations like "(a|a)*" pass.
+ * ("(a+)+", "(a*)*", "(a|b+){2,}", "(.*)*") and a repeated group that contains an alternation ("(a|a)+", "(a|ab)*"): the
+ * branches may overlap and the match time then grows exponentially. Not a full ReDoS prover.
  * shortcut: heuristic scanner instead of a regex-AST analysis; upgrade if admins start writing exotic patterns.
  */
 export function regexProblem(pattern: string): string | undefined {
@@ -19,6 +20,7 @@ export function regexProblem(pattern: string): string | undefined {
   if (/\\(?:[1-9]|k<)/.test(pattern.replace(/\\\\/g, ''))) return 'backreferences are not allowed';
   // Stack of groups: does the group contain a repeat? Each repeat marks all enclosing groups.
   const stack: boolean[] = [];
+  const alts: boolean[] = []; // same stack: does the group contain a top-level "|"?
   let inClass = false;
   const repeatAt = (i: number): 'none' | 'optional' | 'repeat' => {
     const c = pattern[i];
@@ -32,9 +34,12 @@ export function regexProblem(pattern: string): string | undefined {
     if (c === '\\') { i++; continue; }
     if (inClass) { if (c === ']') inClass = false; continue; }
     if (c === '[') { inClass = true; continue; }
-    if (c === '(') { stack.push(false); continue; }
+    if (c === '(') { stack.push(false); alts.push(false); continue; }
+    if (c === '|' && alts.length) { alts[alts.length - 1] = true; continue; }
     if (c === ')') {
       const innerRepeat = stack.pop() ?? false;
+      const innerAlt = alts.pop() ?? false;
+      if (innerAlt && repeatAt(i + 1) === 'repeat') return 'repeated alternation groups are not allowed';
       if (innerRepeat && repeatAt(i + 1) === 'repeat') return 'nested quantifiers are not allowed';
       if (innerRepeat && stack.length) stack[stack.length - 1] = true;
       continue;

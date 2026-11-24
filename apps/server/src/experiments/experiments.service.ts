@@ -69,7 +69,12 @@ export class ExperimentsService {
     if (e.status !== 'draft') throw new ConflictException('Already started');
     if (!e.flagId) throw new BadRequestException('The experiment flag was deleted');
     await this.checkFlag(orgId, projectId, e.flagId);
-    const r = await this.prisma.withOrg(orgId, (tx) => tx.experiment.update({ where: { id }, data: { status: 'running', startedAt: new Date() } }));
+    // Conditional on the status: two quick clicks must not rewrite startedAt (exposures in between would drop out of the analysis).
+    const r = await this.prisma.withOrg(orgId, async (tx) => {
+      const { count } = await tx.experiment.updateMany({ where: { id, status: 'draft' }, data: { status: 'running', startedAt: new Date() } });
+      if (!count) throw new ConflictException('Already started');
+      return tx.experiment.findUniqueOrThrow({ where: { id } });
+    });
     await this.audit.log(orgId, actor, 'experiment.start', id);
     return r;
   }
@@ -110,20 +115,29 @@ export class ExperimentsService {
     const ship = !!d.winner && d.ship !== false && !!e.flag;
     const out = await this.prisma.withOrg(orgId, async (tx) => {
       if (ship) {
-        const flag = e.flag!;
+        // Re-read the flag here: the analysis above can take seconds, and a rule edited meanwhile must not be overwritten with a stale copy.
+        const flag = await tx.featureFlag.findUnique({ where: { id: e.flag!.id } });
+        if (!flag) throw new ConflictException('The experiment flag was deleted');
+        if (d.winner && !variantKeys(flag).includes(d.winner)) throw new BadRequestException(`winner must be one of: ${variantKeys(flag).join(', ')}`);
+        const keys = variantKeys(flag);
         const before = snapshot(flag);
         // Group-level rollout/variant overrides take precedence over the flag's: drop them, or a "50 %" group would stay at 50 %.
         const filters = before.filters.map((g) => { const { rollout_percent: _r, variant: _v, ...rest } = g as Record<string, unknown>; return rest; });
         const after: FlagSnapshot = { ...before, active: true, rolloutPercent: 100, filters, variants: keys.map((k) => ({ key: k, weight: k === d.winner ? 100 : 0 })) };
-        const upd = await tx.featureFlag.update({
-          where: { id: flag.id },
+        // Optimistic lock on the flag version, as FlagsService.mutate does.
+        const { count } = await tx.featureFlag.updateMany({
+          where: { id: flag.id, version: flag.version },
           data: { active: true, rolloutPercent: 100, filters: filters as object[], variants: after.variants as object[], version: { increment: 1 }, updatedBy: actor?.kind === 'user' ? actor.id : null },
         });
+        if (!count) throw new ConflictException('The flag changed while the experiment was stopping, retry');
         await tx.featureFlagHistory.create({
-          data: { flagId: flag.id, organizationId: orgId, version: upd.version, changedBy: actor?.kind === 'user' ? actor.id : null, before: before as object, after: after as object },
+          data: { flagId: flag.id, organizationId: orgId, version: flag.version + 1, changedBy: actor?.kind === 'user' ? actor.id : null, before: before as object, after: after as object },
         });
       }
-      return tx.experiment.update({ where: { id }, data: { status: 'stopped', endedAt, results: { ...frozen, winner: d.winner ?? null, shipped: ship } as unknown as object } });
+      // Conditional on the status: a second concurrent stop must not write the flag and its history twice (the throw rolls this transaction back).
+      const { count } = await tx.experiment.updateMany({ where: { id, status: 'running' }, data: { status: 'stopped', endedAt, results: { ...frozen, winner: d.winner ?? null, shipped: ship } as unknown as object } });
+      if (!count) throw new ConflictException('Not running');
+      return tx.experiment.findUniqueOrThrow({ where: { id } });
     });
     if (ship) this.ingest.invalidate(projectId); // SDKs get the shipped variant at once
     await this.audit.log(orgId, actor, 'experiment.stop', id, { winner: d.winner ?? null, shipped: ship });

@@ -54,3 +54,29 @@ test('analyze: three variants, leader and sample size', () => {
   assert.ok(a.significant && !a.sampleSizeReached && a.minSampleSizePerVariant === 14749);
   assert.ok(a.variants.find((v) => v.variant === 'b')!.frequentist!.pValue > 0.5);
 });
+
+test('twoProportion: tiny samples are never significant (normal approximation not valid)', () => {
+  const small = twoProportion({ variant: 'control', exposed: 10, converted: 0 }, { variant: 'test', exposed: 10, converted: 4 });
+  assert.ok(small.pValue < 0.05, 'the raw z-test would call it significant');
+  assert.equal(small.reliable, false);
+  assert.equal(small.significant, false);
+  const rare = twoProportion({ variant: 'control', exposed: 1000, converted: 0 }, { variant: 'test', exposed: 1000, converted: 5 });
+  assert.equal(rare.significant, false, '0/1000 vs 5/1000: expected conversions 2.5 < 5');
+  const ok = twoProportion({ variant: 'control', exposed: 1000, converted: 100 }, { variant: 'test', exposed: 1000, converted: 150 });
+  assert.equal(ok.reliable, true);
+  assert.equal(ok.significant, true);
+  assert.equal(twoProportion({ variant: 'control', exposed: 0, converted: 0 }, { variant: 'test', exposed: 0, converted: 0 }).significant, false);
+});
+
+test('analyze: no leader from a tiny sample, Bonferroni applied to several variants', () => {
+  const tiny = analyze([{ variant: 'control', exposed: 10, converted: 0 }, { variant: 'test', exposed: 10, converted: 4 }]);
+  assert.equal(tiny.significant, false);
+  assert.equal(tiny.leader, null, 'the Bayesian 98 % on 10 users per arm is not a winner either');
+  const arms = [{ variant: 'control', exposed: 2000, converted: 200 }, { variant: 'a', exposed: 2000, converted: 244 }, { variant: 'b', exposed: 2000, converted: 200 }];
+  const forA = (r: ReturnType<typeof analyze>) => r.variants.find((v) => v.variant === 'a')!.frequentist!;
+  const two = forA(analyze(arms.slice(0, 2)));
+  const three = forA(analyze(arms));
+  assert.ok(two.pValue > 0.025 && two.pValue < 0.05, `p = ${two.pValue}`);
+  assert.equal(two.significant, true);
+  assert.equal(three.significant, false, 'same p-value, but two comparisons share alpha: 0.05 / 2');
+});

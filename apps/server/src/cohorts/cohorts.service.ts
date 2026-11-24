@@ -19,9 +19,26 @@ export function toDefinition(d: CohortDefinitionDto): CohortDefinition {
   };
 }
 
-/** One id per line or comma, optional header, deduplicated. */
+/** Cells that spreadsheets run as formulas: the export prefixes them with an apostrophe, the import removes it again. */
+const FORMULA_START = /^[=+\-@\t\r]/;
+export const csvCell = (id: string): string => `"${(FORMULA_START.test(id) ? `'${id}` : id).replaceAll('"', '""')}"`;
+
+/** One id per line, comma or semicolon (quoted cells may contain separators and "" quotes), optional header, deduplicated. */
 export function parseIds(csv: string): string[] {
-  const ids = csv.split(/[\n\r,;]+/).map((s) => s.trim().replace(/^"|"$/g, '')).filter((s) => s && s.toLowerCase() !== 'distinct_id');
+  const cells: string[] = [];
+  let cur = '', quoted = false, wasQuoted = false;
+  const end = () => { cells.push(wasQuoted ? cur : cur.trim()); cur = ''; wasQuoted = false; };
+  for (let i = 0; i < csv.length; i++) {
+    const c = csv[i];
+    if (quoted) {
+      if (c !== '"') cur += c;
+      else if (csv[i + 1] === '"') { cur += '"'; i++; } else quoted = false;
+    } else if (c === '"' && cur.trim() === '') { quoted = true; wasQuoted = true; cur = ''; }
+    else if (c === ',' || c === ';' || c === '\n' || c === '\r') end();
+    else cur += c;
+  }
+  end();
+  const ids = cells.map((s) => (/^'[=+\-@\t\r]/.test(s) ? s.slice(1) : s)).filter((s) => s && s.toLowerCase() !== 'distinct_id');
   return [...new Set(ids)];
 }
 
@@ -50,8 +67,13 @@ export class CohortsService {
     const c = await this.prisma.withOrg(orgId, (tx) => tx.cohort.create({
       data: { projectId, organizationId: orgId, name: d.name, kind: d.kind, definition: d.definition ? (toDefinition(d.definition) as object) : {} },
     }));
-    if (d.kind === 'dynamic') await this.recompute(orgId, projectId, c.id);
-    else if (d.distinctIds?.length) await this.replaceMembers(orgId, c.id, d.distinctIds);
+    if (d.kind === 'dynamic') {
+      try { await this.recompute(orgId, projectId, c.id); } catch (err) {
+        // "Cohort too large" and friends: do not leave an empty cohort behind an error response (a retry would create a duplicate).
+        await this.prisma.withOrg(orgId, (tx) => tx.cohort.delete({ where: { id: c.id } })).catch(() => undefined);
+        throw err;
+      }
+    } else if (d.distinctIds?.length) await this.replaceMembers(orgId, c.id, d.distinctIds);
     return this.get(orgId, projectId, c.id);
   }
 
@@ -111,7 +133,7 @@ export class CohortsService {
   async csv(orgId: string, projectId: string, id: string) {
     await this.get(orgId, projectId, id);
     const rows = await this.prisma.withOrg(orgId, (tx) => tx.cohortMember.findMany({ where: { cohortId: id }, orderBy: { distinctId: 'asc' }, select: { distinctId: true } }));
-    return `distinct_id\n${rows.map((r) => `"${r.distinctId.replaceAll('"', '""')}"`).join('\n')}\n`;
+    return `distinct_id\n${rows.map((r) => csvCell(r.distinctId)).join('\n')}\n`;
   }
 
   /**

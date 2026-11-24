@@ -65,6 +65,8 @@ export interface Comparison {
   ci: [number, number];
   /** Same interval relative to the control rate. */
   relativeCi: [number, number] | null;
+  /** False when the normal approximation does not hold (an expected count under 5): the p-value is then not trusted. */
+  reliable: boolean;
   significant: boolean;
 }
 
@@ -79,10 +81,12 @@ export function twoProportion(control: Arm, test: Arm, alpha = 0.05): Comparison
   const se = Math.sqrt((p1 * (1 - p1)) / (n1 || Infinity) + (p2 * (1 - p2)) / (n2 || Infinity));
   const k = normInv(1 - alpha / 2);
   const diff = p2 - p1;
+  // z-test validity (rule of thumb): every cell of the 2x2 table expects at least 5. 0/10 vs 4/10 gives p = 0.025 but Fisher's exact test says ~0.09.
+  const reliable = n1 > 0 && n2 > 0 && [n1, n2].every((n) => n * pooled >= 5 && n * (1 - pooled) >= 5);
   const ci: [number, number] = [diff - k * se, diff + k * se];
   return {
     rateControl: p1, rateTest: p2, diff, relativeLift: p1 ? diff / p1 : null, z, pValue, ci,
-    relativeCi: p1 ? [ci[0] / p1, ci[1] / p1] : null, significant: pValue < alpha,
+    relativeCi: p1 ? [ci[0] / p1, ci[1] / p1] : null, reliable, significant: reliable && pValue < alpha,
   };
 }
 
@@ -195,15 +199,18 @@ export function analyze(arms: Arm[], o: { control?: string; alpha?: number; mde?
   const bay = bayesian(sorted, ci, o.seed ?? 1);
   const variants: VariantResult[] = sorted.map((a, k) => ({
     ...a, rate: a.exposed ? a.converted / a.exposed : 0,
-    frequentist: k === ci ? null : twoProportion(sorted[ci], a, alpha), bayesian: bay[k],
+    // Bonferroni: k-1 variants are each compared to the control, so each test gets alpha / (k-1) to keep the family-wise error at alpha.
+    frequentist: k === ci ? null : twoProportion(sorted[ci], a, alpha / Math.max(1, sorted.length - 1)), bayesian: bay[k],
   }));
   const n = sorted[ci] ? minSampleSize(variants[ci].rate, mde, alpha) : null;
   const sig = variants.some((v) => v.frequentist?.significant);
+  // No winner (frequentist or Bayesian) while a comparison rests on too few conversions: that is what "Stop & ship" acts on.
+  const trusted = variants.every((v) => v.frequentist === null || v.frequentist.reliable);
   const best = variants.reduce((m, v) => (v.rate > m.rate ? v : m), variants[0]);
   return {
     control: sorted[ci]?.variant ?? '', alpha, variants, chiSquare: chiSquare(sorted),
     minSampleSizePerVariant: n, mde, sampleSizeReached: n !== null && sorted.every((a) => a.exposed >= n),
     significant: sig,
-    leader: best && (best.frequentist?.significant || best.bayesian.probBest > 0.95) ? best.variant : null,
+    leader: best && trusted && (best.frequentist?.significant || best.bayesian.probBest > 0.95) ? best.variant : null,
   };
 }

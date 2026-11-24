@@ -8,7 +8,8 @@ import { runLocked } from '../core/lock.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
 import type { Principal, TenantStore } from '../core/tenant-context.js';
 import { IngestService } from '../ingest/ingest.service.js';
-import { cohortIds, isServerOnly, resolveCohorts } from '../ingest/ingest.lib.js';
+import { UUID_RE } from '../auth/auth.guard.js';
+import { cohortIds, flagProps, isServerOnly, resolveCohorts } from '../ingest/ingest.lib.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import type { CreateFlagDto, EvaluateFlagDto, ListFlagsQuery, UpdateFlagDto } from './dto.js';
 import { effectiveActive, toFlagDefinition, validateRules } from './flags.lib.js';
@@ -33,6 +34,9 @@ export const snapshot = (f: FeatureFlag): FlagSnapshot => ({
   variants: (f.variants as unknown[] | null) ?? null, payloads: (f.payloads as Record<string, unknown> | null) ?? null, serverOnly: f.serverOnly,
   scheduleOn: f.scheduleOn?.toISOString() ?? null, scheduleOff: f.scheduleOff?.toISOString() ?? null, dependsOn: f.dependsOn,
 });
+
+/** Flags per page of the list (also its maximum `limit`). */
+export const FLAGS_PAGE = 500;
 
 const json = (v: unknown) => (v === null || v === undefined ? Prisma.DbNull : (v as Prisma.InputJsonValue));
 const iso = (v: string | null | undefined) => (v ? new Date(v) : null);
@@ -62,7 +66,12 @@ export class FlagsService {
     if (env === 'prod' && (!role || ROLE_RANK[role] < ROLE_RANK.admin)) throw new ForbiddenException('Only owners and administrators can modify production flags');
   }
 
+  /**
+   * Flags of the project by (key, environment), `limit` at a time (default and maximum: FLAGS_PAGE). A full page that is not
+   * the last one carries `nextCursor`: pass it back as `cursor` for the next page (null on the last page).
+   */
   async list(projectId: string, q: ListFlagsQuery) {
+    const limit = Math.min(q.limit ?? FLAGS_PAGE, FLAGS_PAGE);
     const rows = await this.prisma.tenant((tx) => tx.featureFlag.findMany({
       where: {
         projectId,
@@ -71,10 +80,11 @@ export class FlagsService {
         ...(q.q ? { OR: [{ key: { contains: q.q, mode: 'insensitive' } }, { name: { contains: q.q, mode: 'insensitive' } }] } : {}),
         ...(q.updatedAfter || q.updatedBefore ? { updatedAt: { ...(q.updatedAfter ? { gte: new Date(q.updatedAfter) } : {}), ...(q.updatedBefore ? { lte: new Date(q.updatedBefore) } : {}) } } : {}),
       },
-      orderBy: [{ key: 'asc' }, { environment: 'asc' }], take: 500,
+      orderBy: [{ key: 'asc' }, { environment: 'asc' }], take: limit + 1, ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
     }));
+    const page = rows.slice(0, limit);
     const eff = await this.effectiveByEnv(projectId);
-    return rows.map((r) => this.withEffective(r, eff));
+    return { items: page.map((r) => this.withEffective(r, eff)), nextCursor: rows.length > limit ? page[limit - 1].id : null };
   }
 
   async get(projectId: string, flagId: string) {
@@ -193,14 +203,19 @@ export class FlagsService {
     return this.prisma.tenant((tx) => tx.featureFlagHistory.findMany({ where: { flagId }, orderBy: { version: 'desc' }, take: 200 }));
   }
 
-  /** Admin preview: what would this user get? Cohorts go through the CohortLookup (cohort_members or CohortsService). */
-  async evaluate(projectId: string, flagId: string, dto: EvaluateFlagDto) {
+  /**
+   * Admin preview: what would this user get? Same inputs as POST /i/v1/flags (IngestService.evaluateFlags), through the same
+   * functions: the person's stored traits and cohorts (one flagContext lookup), the typed properties without ids or e-mail
+   * (flagProps). The country comes from GeoIP for an SDK; here it is the one typed in the properties. A failing lookup is an
+   * error, not "not a member": the preview must not show a result the SDK would not get.
+   */
+  async evaluate(t: TenantStore, projectId: string, flagId: string, dto: EvaluateFlagDto) {
     const row = await this.find(projectId, flagId);
     const def: FlagDefinition = { ...toFlagDefinition(row), active: (await this.present(projectId, row)).effectiveActive };
-    const memberOf = new Set<string>();
-    for (const id of cohortIds([def])) if (await this.cohorts.isMember(projectId, id, dto.distinctId).catch(() => false)) memberOf.add(id);
+    const ids = cohortIds([def]).filter((id) => UUID_RE.test(id));
+    const { traits, memberOf } = await this.cohorts.flagContext(t.orgId!, projectId, dto.distinctId, ids);
     const r = resolveCohorts(def, memberOf);
-    return evaluateFlag(r.flag, dto.distinctId, { ...dto.properties, ...r.props });
+    return evaluateFlag(r.flag, dto.distinctId, { ...flagProps(dto.properties, traits, dto.distinctId), ...r.props });
   }
 
   // ---------- FR-FLG-13: scheduled activation, once a minute ----------

@@ -12,6 +12,7 @@ import type { IngestService } from '../ingest/ingest.service.js';
 import type { IssuesService } from '../issues/issues.service.js';
 import type { ReplayAiService } from '../replay-ai/replay-ai.service.js';
 import { redact } from '../replay-ai/timeline.js';
+import { maskPathsResult, maskWebResult } from './mask.js';
 
 /** What a tool may touch: the existing services, scoped to the key's tenant. */
 export interface ToolCtx {
@@ -55,7 +56,8 @@ export const flagView = (f: { id: string; key: string; name: string; environment
 
 /** Issue groups carry counts and versions; occurrences (distinct ids, sessions, stacks) are left out. */
 export const issueView = (i: { id: string; title: string; status: string; count: bigint | number; firstSeen: Date; lastSeen: Date; lastVersion: string | null }) => ({
-  id: i.id, title: i.title, status: i.status, count: Number(i.count), firstSeen: i.firstSeen, lastSeen: i.lastSeen, lastVersion: i.lastVersion,
+  // The title is built from the client's error message ('Token invalide pour jane@example.com'): redacted like every other free text.
+  id: i.id, title: text(i.title), status: i.status, count: Number(i.count), firstSeen: i.firstSeen, lastSeen: i.lastSeen, lastVersion: i.lastVersion,
 });
 
 /** Cohort rules hold person-property values (an e-mail, an id list) and members are people: name, kind and size only. */
@@ -71,6 +73,12 @@ export const dashboardView = (d: { id: string; name: string; widgets: unknown; c
 });
 
 export const annotationView = (a: { id: string; ts: Date; text: string }) => ({ id: a.id, ts: a.ts, text: text(a.text) });
+
+/** A list that may not be complete: the agent is told, and given the cursor of the next page when there is one. */
+const paged = <T>(items: T[], nextCursor: string | null) => ({ items, truncated: nextCursor !== null, nextCursor });
+
+/** Rows list_annotations returns at most (the service's `take`): a full answer may be cut. */
+export const ANNOTATIONS_LIMIT = 1000;
 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const text = (v: unknown) => (typeof v === 'string' ? redact(v) : '');
@@ -105,9 +113,9 @@ async function analysis(ctx: ToolCtx, type: QueryType, q: Record<string, unknown
 export const TOOLS: Tool[] = [
   {
     name: 'get_project_overview', write: false, resource: 'analytics',
-    description: 'Key figures of the project for a period: page views, visitors, sessions, average session duration, bounce rate, daily series and top pages, sources, countries, browsers.',
+    description: 'Key figures of the project for a period: page views, visitors, sessions, average session duration, bounce rate, daily series and top pages, sources, countries, browsers. Page paths are masked: only common route words are kept (/products/:param, /:param/settings), so an identifier in a URL never comes out.',
     input: { filters },
-    run: (ctx, a) => analysis(ctx, 'web', { filters: a.filters }),
+    run: async (ctx, a) => maskWebResult(await analysis(ctx, 'web', { filters: a.filters })),
   },
   {
     name: 'list_events', write: false, resource: 'analytics',
@@ -145,27 +153,34 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'query_paths', write: false, resource: 'analytics',
-    description: 'Most common page sequences in sessions (entries, exits, transitions). Paths accept globs such as /products/*.',
+    description: 'Most common page sequences in sessions (entries, exits, transitions). Paths accept globs such as /products/*. Paths in the answer are masked: only common route words are kept (/products/:param), any other segment becomes :param.',
     input: {
       startPath: z.string().max(300).optional(), endPath: z.string().max(300).optional(),
       steps: z.number().int().min(2).max(10).optional(), limit: z.number().int().min(1).max(200).optional(), filters,
     },
-    run: (ctx, a) => analysis(ctx, 'paths', a),
+    run: async (ctx, a) => maskPathsResult(await analysis(ctx, 'paths', a)),
   },
   {
     name: 'list_errors', write: false, resource: 'errors',
-    description: 'JavaScript / app errors grouped by fingerprint, with occurrence counts and versions (no user identifiers).',
+    description: 'JavaScript / app errors grouped by fingerprint, with occurrence counts and versions (no user identifiers). Returns { items, truncated, nextCursor }: when truncated is true (more groups than limit, default 25, max 100), call again with cursor = nextCursor to get the next ones, or narrow with status.',
     input: {
       status: z.enum(['open', 'resolved', 'ignored', 'regressed']).optional(),
       sort: z.enum(['lastSeen', 'firstSeen', 'count']).optional(), limit: z.number().int().min(1).max(100).optional(),
+      cursor: z.uuid().optional().describe('nextCursor of the previous answer (same status and sort)'),
     },
-    run: async (ctx, a) => (await ctx.issues.list(ctx.t.projectId, { status: a.status, sort: a.sort, limit: a.limit ?? 25 })).items.map(issueView),
+    run: async (ctx, a) => {
+      const page = await ctx.issues.list(ctx.t.projectId, { status: a.status, sort: a.sort, limit: a.limit ?? 25, cursor: a.cursor });
+      return paged(page.items.map(issueView), page.nextCursor);
+    },
   },
   {
     name: 'list_flags', write: false, resource: 'flags',
-    description: 'Feature flags with their state, rollout percentage and variants (targeting rules are not returned).',
-    input: { environment: z.enum(['prod', 'dev']).optional(), search: z.string().min(1).max(100).optional() },
-    run: async (ctx, a) => (await ctx.flags.list(ctx.t.projectId, { environment: a.environment, q: a.search })).map(flagView),
+    description: 'Feature flags with their state, rollout percentage and variants (targeting rules are not returned). Returns { items, truncated, nextCursor }: when truncated is true (more than 500 flags), call again with cursor = nextCursor, or narrow with environment and search.',
+    input: { environment: z.enum(['prod', 'dev']).optional(), search: z.string().min(1).max(100).optional(), cursor: z.uuid().optional().describe('nextCursor of the previous answer (same environment and search)') },
+    run: async (ctx, a) => {
+      const page = await ctx.flags.list(ctx.t.projectId, { environment: a.environment, q: a.search, cursor: a.cursor });
+      return paged(page.items.map(flagView), page.nextCursor);
+    },
   },
   {
     name: 'get_experiment_results', write: false, resource: 'experiments',
@@ -195,9 +210,12 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'list_annotations', write: false, resource: 'dashboards',
-    description: 'Dated notes the team pinned on the charts (releases, campaigns, incidents), oldest first. Default: last 90 days.',
+    description: `Dated notes the team pinned on the charts (releases, campaigns, incidents), oldest first. Default: last 90 days. Returns { items, truncated }: at most ${ANNOTATIONS_LIMIT} notes come back, and truncated is true when there may be more: call again with dateFrom set to the ts of the last note, or narrow the period.`,
     input: { dateFrom: z.iso.datetime().optional(), dateTo: z.iso.datetime().optional().describe('Exclusive upper bound (default: no bound)') },
-    run: async (ctx, a) => (await ctx.dashboards.annotations(ctx.t.orgId, ctx.t.projectId, a.dateFrom ?? new Date(Date.now() - 90 * 86_400_000).toISOString(), a.dateTo)).map(annotationView),
+    run: async (ctx, a) => {
+      const rows = await ctx.dashboards.annotations(ctx.t.orgId, ctx.t.projectId, a.dateFrom ?? new Date(Date.now() - 90 * 86_400_000).toISOString(), a.dateTo);
+      return { items: rows.map(annotationView), truncated: rows.length >= ANNOTATIONS_LIMIT };
+    },
   },
   {
     name: 'summarize_session', write: false, resource: 'sessions', optIn: true, sideEffects: true,
@@ -216,8 +234,8 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'toggle_flag', write: true, resource: 'flags',
-    description: 'Switches a feature flag on or off (inverts it when "active" is omitted). Production flags stay reserved to admins in the dashboard.',
-    input: { flagId: z.uuid(), active: z.boolean().optional() },
+    description: 'Sets a feature flag on (active: true) or off (active: false). "active" is required: the call is idempotent, so repeating it after a timeout cannot undo it. Production flags stay reserved to admins in the dashboard.',
+    input: { flagId: z.uuid(), active: z.boolean().describe('The state the flag must have afterwards') },
     run: async (ctx, a) => flagView(await ctx.flags.toggle(ctx.t, ctx.t.projectId, a.flagId, a.active)),
   },
   {

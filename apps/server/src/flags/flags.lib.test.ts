@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { effectiveActive, regexProblem, toFlagDefinition, validateRules } from './flags.lib.js';
 
 test('regexProblem refuses nested quantifiers, backreferences, long and invalid patterns', () => {
-  for (const p of ['(a+)+$', '(a*)*', '(.*)*x', '(a|b+){2,}', '((a+)b)+', '(?:a+)*', '(a{1,5}){1,5}', '(a+)(b)\\2', '(?<x>a)\\k<x>', 'a'.repeat(201), '(unclosed']) {
+  for (const p of ['(a+)+$', '(a*)*', '(.*)*x', '(a|b+){2,}', '((a+)b)+', '(?:a+)*', '(a{1,5}){1,5}', '(a+)(b)\\2', '^(a|a)+$', '(a|ab)*c', '(x|y){2,}', '(?<x>a)\\k<x>', 'a'.repeat(201), '(unclosed']) {
     assert.ok(regexProblem(p), p);
   }
 });
 
 test('regexProblem accepts ordinary patterns', () => {
-  for (const p of ['^1\\.[0-9]+\\.\\d+$', '^(fr|en|de)-[A-Z]{2}$', '(foo|bar)?baz', '^[a-z0-9._%+-]+@example\\.com$', '(ab){3}', '[(+*]+', '\\(a+\\)+']) {
+  for (const p of ['^1\\.[0-9]+\\.\\d+$', '^(fr|en|de)-[A-Z]{2}$', '(foo|bar)?baz', '^[a-z0-9._%+-]+@example\\.com$', '(ab){3}', '[(+*]+', '\\(a+\\)+', '^(a|b)$', '(a|b)?c', '(a|b){2}', '^(?:pro|team)-\\d+$']) {
     assert.equal(regexProblem(p), undefined, p);
   }
 });

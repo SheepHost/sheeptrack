@@ -20,7 +20,8 @@ export function hasScope(scopes: readonly string[] | undefined, need: string, re
   if (!scopes) return false;
   if (scopes.includes(need)) return true;
   if (!resource || (need !== 'read' && need !== 'write')) return false;
-  if (resource === ANY_RESOURCE) return scopes.some((s) => s.endsWith(':read') || s.endsWith(':write') || s === 'write');
+  // Any area: a `:write` scope (or the `write` wildcard) is enough for read (a write-only key may open /mcp), but `:read` never counts as write.
+  if (resource === ANY_RESOURCE) return scopes.some((s) => s.endsWith(':write') || s === 'write' || (need === 'read' && s.endsWith(':read')));
   return scopes.includes(`${resource}:${need}`);
 }
 

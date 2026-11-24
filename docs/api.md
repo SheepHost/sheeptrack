@@ -51,7 +51,7 @@ Les listes qui peuvent grossir se lisent par curseur : `limit` et `cursor`, la r
 | `GET /projects/{id}/sessions` | `items` | 50, 100 |
 | `GET /projects/{id}/issues` | `items` | 50, 200 |
 
-Un curseur invalide ou une `limit` hors bornes répond 400. Les curseurs de sessions sont liés au tri demandé. Les listes de flags, cohortes, expériences et tableaux de bord sont rendues en entier ; les membres d'une cohorte se lisent par `limit` et `offset`. Le dashboard consomme les mêmes formes, qui ne changent pas.
+Un curseur invalide ou une `limit` hors bornes répond 400. Les curseurs de sessions sont liés au tri demandé. La liste des flags garde son corps en tableau (compatibilité) : elle rend 500 flags au plus par page (`limit` de 1 à 500), et quand il en reste, le curseur de la page suivante est dans l'en-tête `X-Next-Cursor` (absent sur la dernière page ; à renvoyer en `cursor`). Les listes de cohortes, expériences et tableaux de bord sont rendues en entier ; les membres d'une cohorte se lisent par `limit` et `offset`. Le dashboard consomme les mêmes formes, qui ne changent pas.
 
 ## Erreurs
 
@@ -123,6 +123,10 @@ Ce qu'une clé voit dépend de trois choses : la liste d'outils cochée du proje
 | `set_issue_status` | errors | oui | non |
 | `create_annotation` | dashboards | oui | non |
 
+`toggle_flag` demande `active` (`true` ou `false`) : l'appel fixe l'état voulu au lieu de l'inverser, donc un agent qui le relance après un délai d'attente n'annule pas sa propre action. (La route REST `POST /flags/{id}/toggle` garde son comportement : sans `active`, elle inverse.)
+
+Les listes qui peuvent être coupées renvoient `{ items, truncated }` au lieu d'un tableau nu, pour que l'agent sache qu'il en manque : `list_errors` (25 par défaut, 100 au plus) et `list_flags` (500 par page) ajoutent `nextCursor`, à repasser en `cursor` ; `list_annotations` (1000 notes au plus) passe `truncated` à `true` dès que la réponse est pleine, et on la relit avec `dateFrom` réglé sur le `ts` de la dernière note.
+
 Un outil de lecture est proposé si la clé a `read` ou `<domaine>:read`, un outil d'écriture si l'interrupteur du projet est actif et que la clé a `write` ou `<domaine>:write`. Le point d'entrée `/mcp` accepte une clé qui a une portée de lecture ou d'écriture sur n'importe quel domaine (`flags:write` seule suffit : elle reçoit les outils d'écriture de ce domaine si le projet les autorise) ; `export` ou `sourcemaps` seules sont refusées.
 
 Les trois nouveaux outils de lecture sont dans le défaut des projets créés après la migration `20261123000000_mcp_more_tools`. **Les projets existants gardent leur liste** : un administrateur coche les nouveaux outils.
@@ -134,6 +138,8 @@ Les trois nouveaux outils de lecture sont dans le défaut des projets créés ap
 ### Règle données personnelles
 
 Rien de ce que SheepTrack mesure ne sort par MCP à l'échelle d'une personne : agrégats et configuration seulement. Les textes libres que l'équipe a elle-même saisis (noms de cohortes, de tableaux de bord et de flags, titres de widgets, annotations) sont renvoyés tels qu'écrits, après retrait des formes d'identifiants (e-mails, UUID, jetons, IP, longs nombres). Les autres identifiants (`CUST-48217`, `user_123456`) et les noms de personnes ne sont pas détectés : ne les mettez pas dans ces textes.
+
+Les chemins de pages (`get_project_overview` : `pages` et `entryPages` ; `query_paths` : entrées, sorties, transitions, nœuds et liens) sont masqués avant de sortir : seuls les mots de route courants sont gardés (`/pricing`, `/products/:param`), tout autre segment, le premier compris, devient `:param` (`/u/jane-doe` donne `/:param/:param`), sans paramètres de requête. Même règle que les résumés de session (`cleanUrl` de `replay-ai/timeline.ts`, appliquée par `mcp/mask.ts`). Les lignes qui deviennent identiques sont additionnées (les visiteurs d'une ligne fusionnée peuvent compter deux fois quelqu'un qui a vu plusieurs de ses pages, sans dépasser le total du projet). Les noms d'écran mobiles sont gardés, sans les formes d'identifiants. L'API REST renvoie toujours les chemins tels que mesurés.
 
 Les noms d'événements (`list_events`, `sheeptrack://events`) sont renvoyés tels qu'envoyés par l'application, sans filtre : ils servent de clés dans les autres outils, un nom filtré ne retrouverait plus rien. Un nom d'événement ne doit donc pas contenir de nom de personne ni d'identifiant (c'est aussi la règle du SDK : `event.name` décrit une action, les valeurs vont dans les propriétés).
 

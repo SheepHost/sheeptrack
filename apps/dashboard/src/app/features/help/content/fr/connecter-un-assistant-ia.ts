@@ -23,7 +23,7 @@ Une fois activé, un assistant peut par exemple répondre à « combien d'inscri
 - **get_project_overview** : pages vues, visiteurs, sessions, rebond, top pages et sources ;
 - **list_events** : noms des événements reçus ;
 - **query_trends**, **query_funnel**, **query_retention**, **query_paths** : les mêmes analyses que dans le dashboard ;
-- **list_errors** : erreurs groupées avec leur nombre et leurs versions ;
+- **list_errors** : erreurs groupées avec leur nombre et leurs versions (25 par défaut, 100 au plus) ;
 - **list_flags** et **get_experiment_results** : état des feature flags et résultats des expériences ;
 - **list_cohorts**, **list_dashboards**, **list_annotations** : nom et taille des cohortes (ni règles ni membres), titres des widgets des tableaux de bord (sans leurs requêtes) et notes datées posées sur les graphiques ;
 - **install_check** : le diagnostic d'installation, avec la correction de chaque problème.
@@ -34,7 +34,7 @@ L'outil **summarize_session** n'est pas coché par défaut : il demande un résu
 
 Les outils d'écriture demandent en plus l'interrupteur **Autoriser les écritures** et une clé de portée \`write\` (ou la portée d'écriture du domaine, par exemple \`flags:write\`) :
 
-- **toggle_flag** et **set_flag_rollout** ne touchent que les flags de développement : les flags de production restent réservés aux administrateurs, dans le dashboard ;
+- **toggle_flag** et **set_flag_rollout** ne touchent que les flags de développement : les flags de production restent réservés aux administrateurs, dans le dashboard. **toggle_flag** demande l'état à atteindre (\`active\` à vrai ou faux) au lieu d'inverser le flag : un assistant qui relance l'appel après un délai d'attente n'annule donc pas sa propre action ;
 - **set_issue_status** résout, ignore ou rouvre une erreur ;
 - **create_annotation** pose une note datée sur les graphiques, visible de toute l'équipe.
 
@@ -77,9 +77,12 @@ Pour Cursor et les clients qui acceptent une adresse HTTP, le bloc JSON \`mcpSer
 - jamais d'identifiant de personne, d'e-mail, de propriété de personne ni d'adresse IP ;
 - jamais de contenu de replay ;
 - pas de règles de ciblage des flags (elles peuvent contenir des e-mails ou des listes d'identifiants) ;
-- les erreurs sont listées sans les occurrences, donc sans utilisateur ni session.
+- les erreurs sont listées sans les occurrences, donc sans utilisateur ni session ;
+- les chemins de pages sont masqués : seuls les mots de route courants sont gardés (\`/pricing\`, \`/products/:param\`), et tout autre segment, comme un nom d'utilisateur ou un jeton dans une URL, devient \`:param\`. Cela ne vaut que pour l'assistant : le dashboard et l'API montrent les chemins tels que mesurés.
 
 Les textes libres que votre équipe a saisis (noms de cohortes, de tableaux de bord et de flags, annotations) sont renvoyés tels qu'écrits, après retrait des e-mails, UUID, longues chaînes hexadécimales, jetons, longs nombres et adresses IP. Les autres identifiants (comme CUST-48217 ou user_123456) ne sont pas retirés. Ni les identifiants ni les noms de personnes ne sont reconnus : évitez d'en mettre dans ces textes. Les noms d'événements sont renvoyés tels que l'application les a envoyés, sans filtre, car les autres outils s'en servent comme clés : ils décrivent une action (\`signup_completed\`), jamais une personne.
+
+Les listes qui peuvent être coupées (erreurs, flags, annotations) répondent avec \`items\` et un indicateur \`truncated\`, plus un \`nextCursor\` pour les erreurs et les flags : l'assistant sait quand il manque des éléments et peut demander la page suivante.
 
 L'isolation entre organisations est la même que pour l'API : une clé ne voit que son projet. Le débit est limité par clé.`,
     },

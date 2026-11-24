@@ -23,7 +23,7 @@ Once on, an assistant can answer questions such as "how many sign-ups this week 
 - **get_project_overview**: page views, visitors, sessions, bounce, top pages and sources;
 - **list_events**: names of the received events;
 - **query_trends**, **query_funnel**, **query_retention**, **query_paths**: the same analyses as in the dashboard;
-- **list_errors**: grouped errors with their count and versions;
+- **list_errors**: grouped errors with their count and versions (25 by default, 100 at most);
 - **list_flags** and **get_experiment_results**: feature flag states and experiment results;
 - **list_cohorts**, **list_dashboards**, **list_annotations**: cohort name and size (no rules, no members), dashboard widget titles (not their queries) and the dated notes pinned on the charts;
 - **install_check**: the installation check, with the fix for each problem.
@@ -34,7 +34,7 @@ The **summarize_session** tool is not checked by default: it asks for an AI summ
 
 Write tools also need the **Allow writes** switch and a key with the \`write\` scope (or the write scope of one area, such as \`flags:write\`):
 
-- **toggle_flag** and **set_flag_rollout** only change development flags: production flags stay reserved to admins, in the dashboard;
+- **toggle_flag** and **set_flag_rollout** only change development flags: production flags stay reserved to admins, in the dashboard. **toggle_flag** needs the state to reach (\`active\` true or false) rather than inverting the flag, so an assistant that retries a call after a timeout does not undo its own action;
 - **set_issue_status** resolves, ignores or reopens an error;
 - **create_annotation** pins a dated note on the charts, visible to the whole team.
 
@@ -77,9 +77,12 @@ For Cursor and clients that accept an HTTP address, the \`mcpServers\` JSON bloc
 - never a person id, e-mail, person property or IP address;
 - never replay content;
 - no flag targeting rules (they can hold e-mails or id lists);
-- errors are listed without their occurrences, so without users or sessions.
+- errors are listed without their occurrences, so without users or sessions;
+- page paths are masked: only common route words are kept (\`/pricing\`, \`/products/:param\`), and any other segment, such as a username or a token in a URL, becomes \`:param\`. This applies to the assistant only: the dashboard and the API show paths as measured.
 
 Free text your team typed (names of cohorts, dashboards and flags, annotations) is returned as written, after removing e-mails, UUIDs, long hexadecimal strings, tokens, long numbers and IP addresses. Other identifiers (such as CUST-48217 or user_123456) are not removed. Neither identifiers nor person names are recognised: avoid putting them in these texts. Event names are returned exactly as the application sent them, unfiltered, because the other tools use them as keys: they describe an action (\`signup_completed\`), never a person.
+
+Lists that can be cut (errors, flags, annotations) answer with \`items\` and a \`truncated\` flag, plus a \`nextCursor\` for errors and flags: the assistant knows when items are missing and can ask for the next page.
 
 Isolation between organizations is the same as for the API: a key only sees its project. Requests are rate-limited per key.`,
     },
