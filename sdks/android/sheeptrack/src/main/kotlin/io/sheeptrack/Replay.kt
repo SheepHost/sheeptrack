@@ -19,7 +19,10 @@ import android.text.method.PasswordTransformationMethod
 import android.widget.TextView
 import android.widget.EditText
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Screenshot replay (FR-RPK-03/04). Main thread only requests the capture and walks the view tree for mask rectangles;
@@ -34,6 +37,7 @@ internal class ReplayRecorder(private val c: Client) {
     private var userPaused = false
     private var running = false
     private var inFlight = false
+    private val encodeGate = EncodeGate(MAX_PENDING_ENCODE) // frames handed to the encoder and not yet recycled
     private var lastInteraction = 0L
     private var lastMove = 0L
     private var lastOrientation: String? = null
@@ -101,7 +105,7 @@ internal class ReplayRecorder(private val c: Client) {
     // ---- capture -------------------------------------------------------------------------------------------------
 
     private fun capture(a: Activity, now: Long) {
-        if (inFlight) return
+        if (inFlight || !encodeGate.hasRoom()) return // slow device: drop the frame rather than pile bitmaps up until OutOfMemory
         val w = a.window; val decor = w.decorView
         if (decor.width == 0 || decor.height == 0) return
         val scale = c.opt.replay.scale
@@ -111,7 +115,14 @@ internal class ReplayRecorder(private val c: Client) {
         val bmp = try { Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888) } catch (e: OutOfMemoryError) { return }
         val before = sensitiveRects(decor)
         inFlight = true
-        val done = { rects: List<IntRect> -> enc.execute { finish(bmp, rects, decor.width, decor.height, scale, now) } }
+        val done = { rects: List<IntRect> ->
+            // execute() can itself fail (RejectedExecutionException, OutOfMemoryError "pthread_create" when the thread cannot start):
+            // submit() then restores the counter and we recycle the bitmap, nothing reaches the host app.
+            encodeGate.submit(enc, onDropped = { android.util.Log.w("SheepTrack", "Replay frame dropped: encoder unavailable"); bmp.recycle() }) {
+                // an encode failure (OOM included) must not reach the host app's crash handler
+                try { finish(bmp, rects, decor.width, decor.height, scale, now) } catch (e: Throwable) { android.util.Log.w("SheepTrack", "Replay frame dropped: encoding failed", e) }
+            }
+        }
         if (Build.VERSION.SDK_INT >= 26) {
             try {
                 PixelCopy.request(w, bmp, { res ->
@@ -194,5 +205,35 @@ internal class ReplayRecorder(private val c: Client) {
         const val IDLE_STOP_MS = 5_000L
         const val FAST_MS = 1_500L
         const val MASK_TAG = "sheeptrack-mask"
+        /** Frames (~2.5 MB bitmaps each) allowed to wait for the encoder; beyond that capture skips the tick. */
+        const val MAX_PENDING_ENCODE = 2
+    }
+}
+
+/** Counts frames waiting for the encoder so capture can back off when encoding is slower than the capture rate. */
+internal class EncodeGate(private val max: Int) {
+    private val pending = AtomicInteger()
+    fun hasRoom() = pending.get() < max
+    fun enter() { pending.incrementAndGet() }
+    fun leave() { pending.decrementAndGet() }
+
+    /**
+     * Counts [job] as pending and hands it to [executor]; the counter is released when the job ends, however it ends.
+     * If execute() itself throws (any Throwable, an Error such as OutOfMemoryError included) the job never ran: the counter is
+     * restored, [onDropped] runs (to recycle the bitmap) and false is returned. A throwable coming from a job that already started
+     * (direct executor) is rethrown untouched, and the counter is released once.
+     */
+    fun submit(executor: Executor, onDropped: () -> Unit, job: () -> Unit): Boolean {
+        enter()
+        val started = AtomicBoolean(false)
+        try {
+            executor.execute { started.set(true); try { job() } finally { leave() } }
+            return true
+        } catch (t: Throwable) {
+            if (started.get()) throw t
+            leave()
+            try { onDropped() } catch (_: Throwable) {}
+            return false
+        }
     }
 }

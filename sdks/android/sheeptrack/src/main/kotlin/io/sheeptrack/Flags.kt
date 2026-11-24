@@ -48,14 +48,47 @@ private fun jsString(v: Any?): String = when {
     else -> v.toString()
 }
 
-private fun jsParseInt(s: String): Int = Regex("^\\s*[+-]?\\d+").find(s)?.value?.trim()?.toIntOrNull() ?: 0
+/** Compare two non-negative decimal digit strings of any length (no overflow): -1, 0 or 1. */
+private fun cmpDigits(a: String, b: String): Int {
+    val x = a.trimStart('0'); val y = b.trimStart('0')
+    if (x.length != y.length) return if (x.length < y.length) -1 else 1
+    return if (x < y) -1 else if (x > y) 1 else 0
+}
 
-private fun semverCmp(a: String, b: String): Int {
-    val sep = Regex("[.+-]")
-    val pa = a.split(sep).map(::jsParseInt)
-    val pb = b.split(sep).map(::jsParseInt)
-    for (i in 0 until 3) { val x = pa.getOrElse(i) { 0 }; val y = pb.getOrElse(i) { 0 }; if (x != y) return x - y }
-    return 0
+private fun isDigits(s: String) = s.isNotEmpty() && s.all { it in '0'..'9' }
+
+private class SemVer(val core: List<String>, val pre: List<String>)
+
+private fun parseSemver(raw: String): SemVer {
+    var s = raw.trim { it == ' ' || it == '\t' || it == '\r' || it == '\n' } // ASCII-only, like the TS port: String.trim() differs per runtime (U+FEFF vs U+001C..U+001F)
+    if (s.isNotEmpty() && (s[0] == 'v' || s[0] == 'V')) s = s.substring(1)
+    val plus = s.indexOf('+')
+    if (plus >= 0) s = s.substring(0, plus)
+    val dash = s.indexOf('-')
+    val pre = if (dash >= 0) s.substring(dash + 1) else ""
+    val core = (if (dash >= 0) s.substring(0, dash) else s).split('.')
+    return SemVer(List(3) { i -> core.getOrElse(i) { "" }.takeWhile { it in '0'..'9' }.ifEmpty { "0" } }, if (pre.isEmpty()) emptyList() else pre.split('.'))
+}
+
+/**
+ * Semver precedence, port 1:1 of semverCmp in packages/protocol/src/flags.ts (checked against test-vectors/flags.json "semver"):
+ * leading "v" dropped, build metadata ("+...") ignored, major.minor.patch with missing or non-numeric parts = 0,
+ * a pre-release ("-rc1") sorts BELOW the same version without it. Returns -1, 0 or 1.
+ * Only a dash starts a pre-release: "1.4.0rc1" (no dash) and "1.4.0.rc1" (4th dot part, ignored) both read as 1.4.0, NOT as pre-releases.
+ * Surrounding whitespace is trimmed ASCII-only (space, \t, \r, \n), same as the TS reference.
+ */
+internal fun semverCmp(a: String, b: String): Int {
+    val pa = parseSemver(a); val pb = parseSemver(b)
+    for (i in 0 until 3) { val c = cmpDigits(pa.core[i], pb.core[i]); if (c != 0) return c }
+    if (pa.pre.isEmpty() || pb.pre.isEmpty()) return if (pa.pre.size == pb.pre.size) 0 else if (pa.pre.isEmpty()) 1 else -1
+    for (i in 0 until minOf(pa.pre.size, pb.pre.size)) {
+        val x = pa.pre[i]; val y = pb.pre[i]
+        val nx = isDigits(x); val ny = isDigits(y)
+        if (nx && ny) { val c = cmpDigits(x, y); if (c != 0) return c }
+        else if (nx != ny) return if (nx) -1 else 1
+        else if (x != y) return if (x < y) -1 else 1
+    }
+    return if (pa.pre.size == pb.pre.size) 0 else if (pa.pre.size < pb.pre.size) -1 else 1
 }
 
 private fun num(v: Any?): Double? = when (v) { is Number -> v.toDouble(); is Boolean -> if (v) 1.0 else 0.0; else -> jsString(v).trim().toDoubleOrNull() }
