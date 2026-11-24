@@ -102,8 +102,11 @@ internal object ConsentSheet {
             app.unregisterActivityLifecycleCallbacks(lifecycle)
             if (current === dialog) { current = null; currentActivity = null }
         }
-        app.registerActivityLifecycleCallbacks(lifecycle)
         current = dialog; currentActivity = activity
-        dialog.show()
+        // Register the callback only AFTER a successful show(): if show() throws (BadTokenException, ...) a callback registered
+        // earlier would stay in the Application for good and keep the Activity in memory. Everything runs on the main thread,
+        // so the activity cannot be destroyed between show() and the registration.
+        try { dialog.show() } catch (t: Throwable) { current = null; currentActivity = null; throw t }
+        app.registerActivityLifecycleCallbacks(lifecycle)
     }
 }

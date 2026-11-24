@@ -264,12 +264,15 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     private fun installCrashHandler() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            // Never let our own failure (I/O, OOM, a lock) keep the previous handler from running.
-            runCatching { persistBufferOnCrash() }
+            // Our own failures (I/O, OOM, any exception) are swallowed so the previous handler always runs afterwards. Not a hard guarantee
+            // against blocking: both steps take monitors (Client.lock, and OfflineQueue's, which purge holds while it reads every queued file),
+            // so a crash can wait for another thread to release them. That is why the $error, the most useful write, goes FIRST: if the
+            // process is killed while we wait on the buffer, the crash itself is already on disk.
             runCatching { if (persistent() && opt.captureCrashes) {
                 val ev = synchronized(lock) { build("\$error", errorProps(e), sid, System.currentTimeMillis()) }
                 File(dir, "crash").apply { mkdirs() }.let { File(it, "${ev.id}.json").writeText(ev.toJson().toString()) }
             } }
+            runCatching { persistBufferOnCrash() }
             previous?.uncaughtException(t, e)
         }
     }

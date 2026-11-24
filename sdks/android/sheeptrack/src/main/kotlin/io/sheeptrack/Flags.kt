@@ -60,7 +60,7 @@ private fun isDigits(s: String) = s.isNotEmpty() && s.all { it in '0'..'9' }
 private class SemVer(val core: List<String>, val pre: List<String>)
 
 private fun parseSemver(raw: String): SemVer {
-    var s = raw.trim()
+    var s = raw.trim { it == ' ' || it == '\t' || it == '\r' || it == '\n' } // ASCII-only, like the TS port: String.trim() differs per runtime (U+FEFF vs U+001C..U+001F)
     if (s.isNotEmpty() && (s[0] == 'v' || s[0] == 'V')) s = s.substring(1)
     val plus = s.indexOf('+')
     if (plus >= 0) s = s.substring(0, plus)
@@ -74,6 +74,8 @@ private fun parseSemver(raw: String): SemVer {
  * Semver precedence, port 1:1 of semverCmp in packages/protocol/src/flags.ts (checked against test-vectors/flags.json "semver"):
  * leading "v" dropped, build metadata ("+...") ignored, major.minor.patch with missing or non-numeric parts = 0,
  * a pre-release ("-rc1") sorts BELOW the same version without it. Returns -1, 0 or 1.
+ * Only a dash starts a pre-release: "1.4.0rc1" (no dash) and "1.4.0.rc1" (4th dot part, ignored) both read as 1.4.0, NOT as pre-releases.
+ * Surrounding whitespace is trimmed ASCII-only (space, \t, \r, \n), same as the TS reference.
  */
 internal fun semverCmp(a: String, b: String): Int {
     val pa = parseSemver(a); val pb = parseSemver(b)

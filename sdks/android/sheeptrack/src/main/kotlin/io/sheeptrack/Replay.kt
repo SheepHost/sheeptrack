@@ -19,7 +19,9 @@ import android.text.method.PasswordTransformationMethod
 import android.widget.TextView
 import android.widget.EditText
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -114,13 +116,12 @@ internal class ReplayRecorder(private val c: Client) {
         val before = sensitiveRects(decor)
         inFlight = true
         val done = { rects: List<IntRect> ->
-            encodeGate.enter()
-            try {
-                enc.execute {
-                    // an encode failure (OOM included) must not reach the host app's crash handler
-                    try { finish(bmp, rects, decor.width, decor.height, scale, now) } catch (e: Exception) {} catch (e: OutOfMemoryError) {} finally { encodeGate.leave() }
-                }
-            } catch (e: Exception) { encodeGate.leave(); bmp.recycle() }
+            // execute() can itself fail (RejectedExecutionException, OutOfMemoryError "pthread_create" when the thread cannot start):
+            // submit() then restores the counter and we recycle the bitmap, nothing reaches the host app.
+            encodeGate.submit(enc, onDropped = { android.util.Log.w("SheepTrack", "Replay frame dropped: encoder unavailable"); bmp.recycle() }) {
+                // an encode failure (OOM included) must not reach the host app's crash handler
+                try { finish(bmp, rects, decor.width, decor.height, scale, now) } catch (e: Throwable) { android.util.Log.w("SheepTrack", "Replay frame dropped: encoding failed", e) }
+            }
         }
         if (Build.VERSION.SDK_INT >= 26) {
             try {
@@ -215,4 +216,24 @@ internal class EncodeGate(private val max: Int) {
     fun hasRoom() = pending.get() < max
     fun enter() { pending.incrementAndGet() }
     fun leave() { pending.decrementAndGet() }
+
+    /**
+     * Counts [job] as pending and hands it to [executor]; the counter is released when the job ends, however it ends.
+     * If execute() itself throws (any Throwable, an Error such as OutOfMemoryError included) the job never ran: the counter is
+     * restored, [onDropped] runs (to recycle the bitmap) and false is returned. A throwable coming from a job that already started
+     * (direct executor) is rethrown untouched, and the counter is released once.
+     */
+    fun submit(executor: Executor, onDropped: () -> Unit, job: () -> Unit): Boolean {
+        enter()
+        val started = AtomicBoolean(false)
+        try {
+            executor.execute { started.set(true); try { job() } finally { leave() } }
+            return true
+        } catch (t: Throwable) {
+            if (started.get()) throw t
+            leave()
+            try { onDropped() } catch (_: Throwable) {}
+            return false
+        }
+    }
 }

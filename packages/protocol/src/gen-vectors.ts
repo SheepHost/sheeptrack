@@ -25,13 +25,20 @@ const propsets: Record<string, unknown>[] = [
   { app_version: '1.10.0' },
   { app_version: 'beta' },
 ];
-// Pairs for the version comparison itself; only the sign of `cmp` is part of the contract.
+// Pairs for the version comparison itself; `cmp` is exactly -1, 0 or 1 and every SDK suite asserts that exact value.
 const semverPairs: [string, string][] = [
   ['v2.1.0', '2.0.0'], ['V2.0.0', '2.0.0'], ['1.4.0-rc1', '1.4.0'], ['1.4.0', '1.4.0-rc1'], ['1.4', '1.4.0'], ['1.4', '1.4.1'],
   ['1.10.0', '1.9.0'], ['1.9.0', '1.10.0'], ['2', '1.99.99'], ['1.4.0+build5', '1.4.0'], ['1.4.0-rc1+b', '1.4.0-rc1'], ['1.4.0-rc1', '1.4.0-rc2'],
   ['1.4.0-rc.2', '1.4.0-rc.10'], ['1.4.0-alpha', '1.4.0-1'], ['1.4.0-alpha', '1.4.0-alpha.1'], ['1.4.0-beta', '1.4.0-alpha'],
   ['1.4.0-', '1.4.0'], ['1.4.2-rc1', '1.4.1'], ['abc', '0.0.0'], ['abc', '1.0.0'], ['', '0.0.0'], ['1.x.3', '1.0.3'],
   ['2rc1', '2.0.0'], ['01.4.0', '1.4.0'], ['99999999999.0.0', '99999999998.9.9'], ['1.2.3.4', '1.2.3'], [' 1.0.0 ', '1.0.0'],
+  // Trim is ASCII-only (space, \t, \r, \n): U+FEFF and U+001C..U+001F are NOT stripped, in every runtime.
+  ['\uFEFF1.0.0', '1.0.0'], ['1.0.0\uFEFF', '1.0.0'], ['\u001C1.0.0', '1.0.0'], ['1.0.0\u001C', '1.0.0'], ['\u001F2.0.0', '1.0.0'],
+  // Trailing: a pre-release made only of such a character stays a (non-empty) pre-release, so it sorts below 1.0.0.
+  ['1.0.0-\uFEFF', '1.0.0'], ['1.0.0-\u001C', '1.0.0'],
+  ['\t\r\n 1.0.0 \n\r\t', '1.0.0'], ['\uFEFFv1.0.0', '1.0.0'], [' v1.0.0', '1.0.0'],
+  // No dash, no pre-release: "1.4.0rc1" and "1.4.0.rc1" both equal 1.4.0.
+  ['1.4.0rc1', '1.4.0'], ['1.4.0.rc1', '1.4.0'],
 ];
 const semver = semverPairs.map(([a, b]) => ({ a, b, cmp: semverCmp(a, b) }));
 const cases = [];

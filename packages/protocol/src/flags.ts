@@ -77,11 +77,13 @@ function cmpDigits(a: string, b: string): number {
  * Semver precedence, forgiving about app version strings: a leading "v" is dropped, build metadata ("+...") is ignored,
  * the core is major.minor.patch (missing or non-numeric parts count as 0, "2rc1" reads as 2) and a pre-release
  * ("-rc1") sorts BELOW the same version without it. Pre-release identifiers follow the semver rules. Returns -1, 0 or 1.
+ * Only a dash starts a pre-release: "1.4.0rc1" (no dash) and "1.4.0.rc1" (4th dot part, ignored) both read as 1.4.0, NOT as pre-releases.
+ * Surrounding whitespace is trimmed ASCII-only (space, \t, \r, \n): String.trim() differs between runtimes (JS strips U+FEFF, Kotlin strips U+001C..U+001F).
  * Every SDK ports this 1:1 (see test-vectors/flags.json "semver").
  */
 export function semverCmp(a: string, b: string): number {
   const parse = (raw: string): { core: string[]; pre: string[] } => {
-    let s = raw.trim().replace(/^[vV]/, '');
+    let s = raw.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '').replace(/^[vV]/, '');
     const plus = s.indexOf('+');
     if (plus >= 0) s = s.slice(0, plus);
     const dash = s.indexOf('-');

@@ -1,6 +1,8 @@
 package io.sheeptrack
 
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 
 /**
  * Persistent FIFO of ready-to-send requests (FR-COL-05, FR-RPM-04). One file per request:
@@ -27,27 +29,23 @@ internal class OfflineQueue(private val dir: File, private val maxBytes: Long = 
     /**
      * Keeps the directory under maxBytes, oldest first. The consent receipt (CONSENT_PATH) is the app's only proof that a choice
      * was recorded server-side: it is evicted last (only when nothing else is left to drop), never before newer replay or event data.
+     * A file whose path cannot be determined (unreadable, no header) is treated like a receipt: kept until the last resort, since
+     * it could be one.
      */
     private fun evict() {
         val all = files()
         var total = all.sumOf { it.length() }
         if (total <= maxBytes) return
-        val (receipts, others) = all.partition { peekPath(it) == CONSENT_PATH }
-        for (f in others + receipts) {
+        val (others, protectedFiles) = all.partition { f -> pathOf(f).let { it != null && it != CONSENT_PATH } }
+        for (f in others + protectedFiles) {
             if (total <= maxBytes) break
             total -= f.length(); f.delete()
         }
     }
 
-    /** First line of a request file (its path) without loading the body. */
-    private fun peekPath(f: File): String? = runCatching {
-        f.inputStream().use { ins ->
-            val buf = ByteArray(1024)
-            val n = ins.read(buf)
-            val nl = (0 until maxOf(n, 0)).firstOrNull { buf[it] == '\n'.code.toByte() } ?: return@use null
-            String(buf, 0, nl)
-        }
-    }.getOrNull()
+    /** Path of a request file: cheap header peek first, then a full read if the peek fails (long path, I/O hiccup); null if still unknown. Never deletes. */
+    private fun pathOf(f: File): String? = runCatching { f.inputStream().buffered().use { readHeaderPath(it) } }.getOrNull()
+        ?: runCatching { f.readBytes().let { b -> b.indexOf('\n'.code.toByte()).takeIf { it >= 0 }?.let { String(b, 0, it) } } }.getOrNull()
 
     @Synchronized
     fun files(): List<File> = (dir.listFiles { f -> f.name.endsWith(".req") } ?: emptyArray()).sortedBy { it.name }
@@ -64,6 +62,18 @@ internal class OfflineQueue(private val dir: File, private val maxBytes: Long = 
     fun purge(pathPredicate: (String) -> Boolean = { true }) {
         files().forEach { f -> if (read(f)?.path?.let(pathPredicate) == true) f.delete() }
     }
+}
+
+/** First line of a request stream (its path), reading until the newline however the stream chunks its reads; null if no newline within [max] bytes or the stream ends first. */
+internal fun readHeaderPath(ins: InputStream, max: Int = 1024): String? {
+    val out = ByteArrayOutputStream()
+    while (out.size() < max) {
+        val b = ins.read()
+        if (b < 0) return null
+        if (b == '\n'.code) return String(out.toByteArray())
+        out.write(b)
+    }
+    return null
 }
 
 /** Exponential backoff with a 5 min cap, honoring Retry-After (seconds) when larger. */
