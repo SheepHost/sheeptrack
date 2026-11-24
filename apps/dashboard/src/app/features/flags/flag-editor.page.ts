@@ -302,8 +302,9 @@ export class FlagEditorPage {
     this.evalError.set(''); this.result.set(null); this.evaluating.set(true);
     try { this.result.set(await firstValueFrom(this.api.evaluate(p, this.id(), this.distinctId(), properties as Record<string, unknown>))); }
     catch (e) {
-      // A refused request says why; any other failure must not look like a result ("excluded"): nothing is shown but the error.
-      const msg = e instanceof HttpErrorResponse && e.status === 400 ? [e.error?.message].flat().filter((m): m is string => typeof m === 'string').join(' ') : '';
+      // A refused request says why (a 400, or a 429: the preview is throttled per user id, the message says when to retry); any other failure
+      // must not look like a result ("excluded"): nothing is shown but the error.
+      const msg = e instanceof HttpErrorResponse && (e.status === 400 || e.status === 429) ? [e.error?.message].flat().filter((m): m is string => typeof m === 'string').join(' ') : '';
       this.evalError.set(msg || this.t('flags.evalFailed'));
     } finally { this.evaluating.set(false); }
   }

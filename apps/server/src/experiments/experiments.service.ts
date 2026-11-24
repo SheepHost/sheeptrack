@@ -114,16 +114,23 @@ export class ExperimentsService {
     const frozen = await this.compute(orgId, projectId, { ...e, endedAt });
     const ship = !!d.winner && d.ship !== false && !!e.flag;
     const out = await this.prisma.withOrg(orgId, async (tx) => {
+      // The experiment first, conditional on its status: a second concurrent stop waits here for the first to commit, then finds the
+      // experiment stopped and says "Not running" (before, it got as far as the flag's version lock and failed with "the flag changed",
+      // for an experiment that was in fact stopped). The throw rolls the transaction back, so the flag below is written once only.
+      const { count: stopped } = await tx.experiment.updateMany({ where: { id, status: 'running' }, data: { status: 'stopped', endedAt, results: { ...frozen, winner: d.winner ?? null, shipped: ship } as unknown as object } });
+      if (!stopped) throw new ConflictException('Not running');
       if (ship) {
         // Re-read the flag here: the analysis above can take seconds, and a rule edited meanwhile must not be overwritten with a stale copy.
         const flag = await tx.featureFlag.findUnique({ where: { id: e.flag!.id } });
         if (!flag) throw new ConflictException('The experiment flag was deleted');
-        if (d.winner && !variantKeys(flag).includes(d.winner)) throw new BadRequestException(`winner must be one of: ${variantKeys(flag).join(', ')}`);
-        const keys = variantKeys(flag);
+        // The frozen results were computed on the variants read at the start. Shipping a winner chosen on those onto a flag whose
+        // variants have changed since would publish something the results do not describe: refuse, nothing is stopped (rolled back).
+        const now = variantKeys(flag);
+        if ([...now].sort().join('\u0000') !== [...keys].sort().join('\u0000')) throw new ConflictException('The variants of the flag changed while the experiment was stopping, retry');
         const before = snapshot(flag);
         // Group-level rollout/variant overrides take precedence over the flag's: drop them, or a "50 %" group would stay at 50 %.
         const filters = before.filters.map((g) => { const { rollout_percent: _r, variant: _v, ...rest } = g as Record<string, unknown>; return rest; });
-        const after: FlagSnapshot = { ...before, active: true, rolloutPercent: 100, filters, variants: keys.map((k) => ({ key: k, weight: k === d.winner ? 100 : 0 })) };
+        const after: FlagSnapshot = { ...before, active: true, rolloutPercent: 100, filters, variants: now.map((k) => ({ key: k, weight: k === d.winner ? 100 : 0 })) };
         // Optimistic lock on the flag version, as FlagsService.mutate does.
         const { count } = await tx.featureFlag.updateMany({
           where: { id: flag.id, version: flag.version },
@@ -134,9 +141,6 @@ export class ExperimentsService {
           data: { flagId: flag.id, organizationId: orgId, version: flag.version + 1, changedBy: actor?.kind === 'user' ? actor.id : null, before: before as object, after: after as object },
         });
       }
-      // Conditional on the status: a second concurrent stop must not write the flag and its history twice (the throw rolls this transaction back).
-      const { count } = await tx.experiment.updateMany({ where: { id, status: 'running' }, data: { status: 'stopped', endedAt, results: { ...frozen, winner: d.winner ?? null, shipped: ship } as unknown as object } });
-      if (!count) throw new ConflictException('Not running');
       return tx.experiment.findUniqueOrThrow({ where: { id } });
     });
     if (ship) this.ingest.invalidate(projectId); // SDKs get the shipped variant at once

@@ -19,26 +19,34 @@ export function toDefinition(d: CohortDefinitionDto): CohortDefinition {
   };
 }
 
-/** Cells that spreadsheets run as formulas: the export prefixes them with an apostrophe, the import removes it again. */
-const FORMULA_START = /^[=+\-@\t\r]/;
+/**
+ * Cells that spreadsheets run as formulas: the export prefixes them with an apostrophe, the import removes it again. An id that already
+ * starts with apostrophes before such a character ("'=x") is prefixed too ("''=x"), and the import removes ONE apostrophe from whatever
+ * starts with apostrophes then a formula character: "=x" exports as "'=x", "'=x" as "''=x", and each comes back as it was. (Files exported
+ * before this rule read the same way, except that "'=x" and "=x" were then both written "'=x".)
+ */
+const FORMULA_START = /^'*[=+\-@\t\r]/;
+const ESCAPED_FORMULA = /^'+[=+\-@\t\r]/;
 export const csvCell = (id: string): string => `"${(FORMULA_START.test(id) ? `'${id}` : id).replaceAll('"', '""')}"`;
 
 /** One id per line, comma or semicolon (quoted cells may contain separators and "" quotes), optional header, deduplicated. */
 export function parseIds(csv: string): string[] {
   const cells: string[] = [];
-  let cur = '', quoted = false, wasQuoted = false;
-  const end = () => { cells.push(wasQuoted ? cur : cur.trim()); cur = ''; wasQuoted = false; };
+  // `tail`: what follows a closing quote up to the separator ('"a" ,b'): blanks there are not part of the id.
+  let cur = '', tail = '', quoted = false, wasQuoted = false;
+  const end = () => { cells.push(wasQuoted ? cur + tail.trimEnd() : cur.trim()); cur = ''; tail = ''; wasQuoted = false; };
   for (let i = 0; i < csv.length; i++) {
     const c = csv[i];
     if (quoted) {
       if (c !== '"') cur += c;
       else if (csv[i + 1] === '"') { cur += '"'; i++; } else quoted = false;
-    } else if (c === '"' && cur.trim() === '') { quoted = true; wasQuoted = true; cur = ''; }
+    } else if (c === '"' && !wasQuoted && cur.trim() === '') { quoted = true; wasQuoted = true; cur = ''; }
     else if (c === ',' || c === ';' || c === '\n' || c === '\r') end();
+    else if (wasQuoted) tail += c;
     else cur += c;
   }
   end();
-  const ids = cells.map((s) => (/^'[=+\-@\t\r]/.test(s) ? s.slice(1) : s)).filter((s) => s && s.toLowerCase() !== 'distinct_id');
+  const ids = cells.map((s) => (ESCAPED_FORMULA.test(s) ? s.slice(1) : s)).filter((s) => s && s.toLowerCase() !== 'distinct_id');
   return [...new Set(ids)];
 }
 
@@ -67,13 +75,14 @@ export class CohortsService {
     const c = await this.prisma.withOrg(orgId, (tx) => tx.cohort.create({
       data: { projectId, organizationId: orgId, name: d.name, kind: d.kind, definition: d.definition ? (toDefinition(d.definition) as object) : {} },
     }));
-    if (d.kind === 'dynamic') {
-      try { await this.recompute(orgId, projectId, c.id); } catch (err) {
-        // "Cohort too large" and friends: do not leave an empty cohort behind an error response (a retry would create a duplicate).
-        await this.prisma.withOrg(orgId, (tx) => tx.cohort.delete({ where: { id: c.id } })).catch(() => undefined);
-        throw err;
-      }
-    } else if (d.distinctIds?.length) await this.replaceMembers(orgId, c.id, d.distinctIds);
+    try {
+      if (d.kind === 'dynamic') await this.recompute(orgId, projectId, c.id);
+      else if (d.distinctIds?.length) await this.replaceMembers(orgId, c.id, d.distinctIds);
+    } catch (err) {
+      // "Cohort too large", a failing member insert, a database hiccup: do not leave an empty cohort behind an error response (a retry would create a duplicate).
+      await this.prisma.withOrg(orgId, (tx) => tx.cohort.delete({ where: { id: c.id } })).catch(() => undefined);
+      throw err;
+    }
     return this.get(orgId, projectId, c.id);
   }
 

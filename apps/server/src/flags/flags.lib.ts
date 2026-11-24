@@ -6,45 +6,109 @@ import { isObject as isObj } from '../ingest/ingest.lib.js';
 
 export const MAX_REGEX_LENGTH = 200;
 
+/** Budget of choices (log2 of the number of ways the alternations and optional parts of a pattern can be tried): 2^12 = 4096 paths at most. */
+const MAX_ALT_BITS = 12;
+
+/** `run`: the unbounded repeats that follow each other with nothing mandatory in between (".*a*\\d+"): what they match can overlap, which makes the time polynomial. */
+interface Frame { alt: boolean; unbounded: boolean; branches: number; bits: number; run: string[] }
+const frame = (): Frame => ({ alt: false, unbounded: false, branches: 1, bits: 0, run: [] });
+
+/** Polynomial blow-ups the scanner can see cheaply (it cannot tell whether two expressions overlap, so it only counts): see regexProblem. */
+const MAX_ADJACENT_REPEATS = 3;
+const MAX_DOT_REPEATS = 2;
+
+/** What follows an atom or a group: nothing, `?`, an unbounded repeat (`*`, `+`, `{n,}`, `{n,m}`), or an exact count `{n}`. */
+function quantifierAt(p: string, i: number): { kind: 'none' | 'optional' | 'repeat' | 'count'; count: number; len: number } {
+  const c = p[i];
+  const lazy = (len: number) => (p[i + len] === '?' ? len + 1 : len); // "*?", "+?", "{2,}?", "??": the trailing ? only changes the matching order
+  if (c === '*' || c === '+') return { kind: 'repeat', count: Infinity, len: lazy(1) };
+  if (c === '?') return { kind: 'optional', count: 1, len: lazy(1) };
+  if (c === '{') {
+    const m = /^\{(\d+)(,(\d*))?\}/.exec(p.slice(i, i + 24));
+    if (m) return m[2] === undefined ? { kind: 'count', count: Number(m[1]), len: lazy(m[0].length) } : { kind: 'repeat', count: m[3] ? Number(m[3]) : Infinity, len: lazy(m[0].length) };
+  }
+  return { kind: 'none', count: 1, len: 0 };
+}
+
 /**
- * Anti-ReDoS check run when a flag is saved (matchCondition only truncates the input, it cannot make a bad pattern safe).
- * Refuses: length > 200, invalid syntax, backreferences, and a repeated group that itself contains an unbounded repeat
- * ("(a+)+", "(a*)*", "(a|b+){2,}", "(.*)*") and a repeated group that contains an alternation ("(a|a)+", "(a|ab)*"): the
- * branches may overlap and the match time then grows exponentially. Not a full ReDoS prover.
- * shortcut: heuristic scanner instead of a regex-AST analysis; upgrade if admins start writing exotic patterns.
+ * Anti-ReDoS check run when a flag is saved (matchCondition only caps the input at 1024 characters, it cannot make a bad pattern safe).
+ * Refuses: length > 200, invalid syntax, backreferences, a repeated group (`*`, `+`, `{n,}`, `{n,m}`) that contains an unbounded repeat
+ * ("(a+)+", "(a*)*", "(a|b+){2,}", "(.*)*", "(a+){1,5}") or an alternation, however deeply nested ("(a|a)+", "((a|a))+", "(?:(a|ab))*"),
+ * a group with an exact count `{n}` (n >= 2) that contains an unbounded repeat ("(.*a){12}"), and too many alternations tried one after
+ * the other or under an exact count ("(a|a){26}", twenty "(a|a)" in a row), and as many optional parts ("(a?){25}a{25}", twenty-five "a?" in
+ * a row): the branches may overlap and the time then grows exponentially (each optional part counts as one binary choice). A group is judged on everything inside it, nested groups included.
+ * Polynomial blow-ups (".*.*.*x", "a*a*a*a*b": the input is capped at 1024 characters, which is still minutes) are only caught in their
+ * obvious forms: the same expression repeated twice in a row ("\\d+\\d+"), four unbounded repeats in a row, three or more ".*" / ".+".
+ * Overlapping but different expressions ("\\w+[0-9]*\\d+x") get through: bounding them takes a lower input cap in matchCondition.
+ * shortcut: heuristic scanner instead of a regex-AST analysis; upgrade if admins start writing exotic patterns. flags.lib.test.ts
+ * runs every accepted pattern of a list of known vicious ones on hostile input and fails when one is slow.
  */
 export function regexProblem(pattern: string): string | undefined {
   if (pattern.length > MAX_REGEX_LENGTH) return `longer than ${MAX_REGEX_LENGTH} characters`;
   // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- syntax check only (never executed), length capped just above; nested-quantifier scan follows
   try { new RegExp(pattern); } catch { return 'invalid syntax'; }
   if (/\\(?:[1-9]|k<)/.test(pattern.replace(/\\\\/g, ''))) return 'backreferences are not allowed';
-  // Stack of groups: does the group contain a repeat? Each repeat marks all enclosing groups.
-  const stack: boolean[] = [];
-  const alts: boolean[] = []; // same stack: does the group contain a top-level "|"?
+  const stack: Frame[] = [frame()]; // [0] is the whole pattern
+  const top = () => stack[stack.length - 1];
+  let dotRepeats = 0;
   let inClass = false;
-  const repeatAt = (i: number): 'none' | 'optional' | 'repeat' => {
-    const c = pattern[i];
-    if (c === '*' || c === '+') return 'repeat';
-    if (c === '{' && /^\{\d+(,\d*)?\}/.test(pattern.slice(i))) return /^\{\d+\}/.test(pattern.slice(i)) ? 'optional' : 'repeat';
-    if (c === '?') return 'optional';
-    return 'none';
+  /** An atom (text `src`) and what follows it. Returns the reason to refuse the pattern, if any. */
+  const atom = (src: string, q: ReturnType<typeof quantifierAt>): string | undefined => {
+    const f = top();
+    if (q.kind === 'repeat') {
+      f.unbounded = true;
+      if (f.run[f.run.length - 1] === src) return 'the same repeated expression twice in a row is not allowed';
+      f.run.push(src);
+      if (f.run.length >= MAX_ADJACENT_REPEATS + 1) return 'too many adjacent repeats';
+      if (src === '.' && ++dotRepeats > MAX_DOT_REPEATS) return 'too many ".*" repeats';
+    } else if (q.kind === 'optional') f.bits += 1; // "a?" is a choice too: twenty of them in a row, then twenty "a", is 2^20 paths
+    else f.run = [];
+    return f.bits > MAX_ALT_BITS ? 'too many alternations or optional parts that may overlap' : undefined;
   };
+  let classStart = 0;
   for (let i = 0; i < pattern.length; i++) {
     const c = pattern[i];
-    if (c === '\\') { i++; continue; }
-    if (inClass) { if (c === ']') inClass = false; continue; }
-    if (c === '[') { inClass = true; continue; }
-    if (c === '(') { stack.push(false); alts.push(false); continue; }
-    if (c === '|' && alts.length) { alts[alts.length - 1] = true; continue; }
-    if (c === ')') {
-      const innerRepeat = stack.pop() ?? false;
-      const innerAlt = alts.pop() ?? false;
-      if (innerAlt && repeatAt(i + 1) === 'repeat') return 'repeated alternation groups are not allowed';
-      if (innerRepeat && repeatAt(i + 1) === 'repeat') return 'nested quantifiers are not allowed';
-      if (innerRepeat && stack.length) stack[stack.length - 1] = true;
+    // An escape or a character class is an atom like any other: its own quantifier ("\d+", "[a-z]*") counts as an unbounded repeat.
+    if (c === '\\') {
+      const q = quantifierAt(pattern, i + 2);
+      if (!inClass) { const why = atom(pattern.slice(i, i + 2), q); if (why) return why; i += 1 + q.len; } else i++;
       continue;
     }
-    if (repeatAt(i) === 'repeat') for (let k = 0; k < stack.length; k++) stack[k] = true;
+    if (inClass) {
+      if (c === ']') { inClass = false; const q = quantifierAt(pattern, i + 1); const why = atom(pattern.slice(classStart, i + 1), q); if (why) return why; i += q.len; }
+      continue;
+    }
+    if (c === '[') { inClass = true; classStart = i; continue; }
+    if (c === '(') {
+      stack.push(frame());
+      if (pattern[i + 1] === '?') { // (?: (?= (?! (?<= (?<! (?<name>
+        const m = /^\?(?:[:=!]|<[=!]|<[^>]*>)/.exec(pattern.slice(i + 1, i + 130));
+        if (m) i += m[0].length;
+      }
+      continue;
+    }
+    if (c === '|') { if (stack.length > 1) { top().branches++; top().alt = true; top().run = []; } continue; }
+    if (c === ')' && stack.length > 1) {
+      const g = stack.pop()!;
+      const parent = top();
+      const q = quantifierAt(pattern, i + 1);
+      i += q.len;
+      const bits = g.bits + Math.log2(g.branches);
+      if (q.kind === 'repeat' && (g.alt || g.bits > 0)) return 'repeated groups with alternations or optional parts are not allowed';
+      if ((q.kind === 'repeat' || (q.kind === 'count' && q.count >= 2)) && g.unbounded) return 'nested quantifiers are not allowed';
+      parent.alt ||= g.alt;
+      parent.unbounded ||= g.unbounded || q.kind === 'repeat';
+      parent.bits += q.kind === 'count' ? bits * q.count : q.kind === 'optional' ? bits + 1 : bits;
+      if (parent.bits > MAX_ALT_BITS) return 'too many alternations or optional parts that may overlap';
+      const why = atom(`(group ${i})`, q); // a repeated group is an adjacent repeat too; it never equals another one
+      if (why) return why;
+      continue;
+    }
+    // A plain atom ("." included; "^", "$" and the like are atoms that repeat nothing).
+    const q = quantifierAt(pattern, i + 1);
+    const why = atom(c, q);
+    if (why) return why;
+    i += q.len;
   }
   return undefined;
 }

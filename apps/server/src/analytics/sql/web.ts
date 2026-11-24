@@ -17,7 +17,9 @@ export interface WebResult {
 
 const DIMS = ['pages', 'sources', 'campaigns', 'countries', 'browsers', 'systems', 'platforms'] as const;
 type Dim = (typeof DIMS)[number];
-const TOP = 10;
+/** Values kept per dimension (and entry pages): a list this long may have been cut. */
+export const WEB_TOP = 10;
+const TOP = WEB_TOP;
 
 type Col = Dim | 'did' | 'session_id' | 'ts' | 'id' | 'uid' | 'sid';
 const FACT_COL: Record<Dim, string> = { pages: 'path', sources: 'source', campaigns: 'campaign', countries: 'country', browsers: 'browser', systems: 'os', platforms: 'platform' };

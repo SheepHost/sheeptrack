@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional, OmitType, PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsObject, IsOptional, IsString, IsUUID, Length, Matches, Max, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsObject, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
 
 export class CreateFlagDto {
   @ApiProperty({ description: 'Unique per project and environment' })
@@ -44,5 +44,5 @@ export class ListFlagsQuery {
   @ApiPropertyOptional() @IsOptional() @IsISO8601() updatedAfter?: string;
   @ApiPropertyOptional() @IsOptional() @IsISO8601() updatedBefore?: string;
   @ApiPropertyOptional({ default: 500, maximum: 500, description: 'Flags per page' }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(500) limit?: number;
-  @ApiPropertyOptional({ description: 'Value of the X-Next-Cursor header of the previous page' }) @IsOptional() @IsUUID() cursor?: string;
+  @ApiPropertyOptional({ description: 'Value of the X-Next-Cursor header of the previous page (opaque; 400 when it is not one). Same filters as that page' }) @IsOptional() @IsString() @Length(1, 300) cursor?: string;
 }

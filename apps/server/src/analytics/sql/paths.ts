@@ -28,11 +28,16 @@ export interface PathsResult {
 type Row = { kind: 'node' | 'entry' | 'exit' | 'link'; pos: number; path: string; nxt: string | null; n: number };
 type Detail = { pos: number; path: string; nxt: string | null; n: number };
 
+/** Rows per list when `limit` is not given, and the most it can be. */
+export const PATHS_DEFAULT_LIMIT = 20;
+export const PATHS_MAX_LIMIT = 200;
+
 export async function paths(fork: Fork, s: Scope, q: PathsSpec): Promise<PathsResult> {
   const steps = Math.min(q.steps ?? 5, 10);
-  const limit = Math.min(q.limit ?? 20, 200);
+  const limit = Math.min(q.limit ?? PATHS_DEFAULT_LIMIT, PATHS_MAX_LIMIT);
   const names = q.events?.length ? q.events : ['$pageview', '$screen'];
-  const grouped = (q.groupPatterns ?? []).slice(0, 50).reduce(
+  // The first matching pattern wins: the CASEs nest outward, so fold from the last pattern to put the first one outermost (tested first).
+  const grouped = (q.groupPatterns ?? []).slice(0, 50).reverse().reduce(
     (acc, pat) => sql`CASE WHEN p0 ~ ${globToRegex(pat)}::text THEN ${pat}::text ELSE ${acc} END`, sql`p0`);
   const startRe = q.startPath ? globToRegex(q.startPath) : null;
   const endRe = q.endPath ? globToRegex(q.endPath) : null;

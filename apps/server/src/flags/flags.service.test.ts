@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FlagsService, FLAGS_PAGE } from './flags.service.js';
+import { decodeFlagCursor, encodeFlagCursor, FlagsService, FLAGS_PAGE } from './flags.service.js';
+import { TooManyRequestsException } from '../core/too-many-requests.js';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const COHORT = '22222222-2222-4222-8222-222222222222';
@@ -26,8 +27,11 @@ function service(f: Fakes = {}) {
       findMany: async (q: Record<string, unknown>) => {
         queries.push(q);
         if (q.select) return rows.map(({ key, active, dependsOn, environment }) => ({ key, active, dependsOn, environment }));
-        const start = q.cursor ? rows.findIndex((r) => r.id === (q.cursor as { id: string }).id) + (q.skip as number) : 0;
-        return rows.slice(start, start + (q.take as number));
+        // Keyset position: (key, environment) strictly after the cursor's, as the real query writes it.
+        const or = ((q.where as { AND?: { OR: { key: { gt?: string } | string; environment?: { gt: string } }[] }[] }).AND?.[0]?.OR) ?? null;
+        const after = or ? { key: (or[0].key as { gt: string }).gt, env: or[1].environment!.gt } : null;
+        const sorted = [...rows].sort((a, b) => a.key.localeCompare(b.key) || a.environment.localeCompare(b.environment));
+        return sorted.filter((r) => !after || r.key > after.key || (r.key === after.key && r.environment > after.env)).slice(0, q.take as number);
       },
     },
   };
@@ -103,4 +107,48 @@ test('list: the page size is capped, one extra row is read to know whether more 
   await svc.list(PROJECT, { limit: 100_000 });
   assert.deepEqual(queries.filter((q) => !q.select).map((q) => q.take), [FLAGS_PAGE + 1, FLAGS_PAGE + 1]);
   assert.equal(FLAGS_PAGE, 500);
+});
+
+test('list: the flag a cursor came from can be deleted between two pages without losing the next ones', async () => {
+  const rows = Array.from({ length: 5 }, (_, i) => flagRow({ id: `00000000-0000-4000-8000-00000000000${i}`, key: `f${i}` }));
+  const { svc } = service({ rows });
+  const first = await svc.list(PROJECT, { limit: 2 });
+  assert.deepEqual(first.items.map((x) => x.key), ['f0', 'f1']);
+  assert.ok(first.nextCursor);
+  rows.splice(1, 1); // f1, the last flag of page 1 and the one the cursor was taken from, is deleted
+  const second = await svc.list(PROJECT, { limit: 2, cursor: first.nextCursor! });
+  assert.deepEqual(second.items.map((x) => x.key), ['f2', 'f3'], 'the old id-based cursor answered [] here: no next cursor, truncated: false, flags missing');
+  assert.ok(second.nextCursor);
+  assert.deepEqual((await svc.list(PROJECT, { limit: 2, cursor: second.nextCursor! })).items.map((x) => x.key), ['f4']);
+});
+
+test('list: same key in two environments is one position each, nothing repeated or skipped between them', async () => {
+  const rows = [flagRow({ id: '00000000-0000-4000-8000-000000000001', key: 'a', environment: 'dev' }), flagRow({ id: '00000000-0000-4000-8000-000000000002', key: 'a', environment: 'prod' }), flagRow({ id: '00000000-0000-4000-8000-000000000003', key: 'b', environment: 'dev' })];
+  const { svc } = service({ rows });
+  const p1 = await svc.list(PROJECT, { limit: 1 });
+  const p2 = await svc.list(PROJECT, { limit: 1, cursor: p1.nextCursor! });
+  const p3 = await svc.list(PROJECT, { limit: 1, cursor: p2.nextCursor! });
+  assert.deepEqual([p1, p2, p3].map((p) => p.items.map((x) => `${x.key}/${x.environment}`)), [['a/dev'], ['a/prod'], ['b/dev']]);
+  assert.equal(p3.nextCursor, null);
+});
+
+test('list: a cursor that is not one is a 400, whatever it looks like', async () => {
+  const { svc, queries } = service();
+  const good = encodeFlagCursor({ key: 'f', environment: 'dev' });
+  assert.deepEqual(decodeFlagCursor(good), { key: 'f', environment: 'dev' });
+  const b64 = (v: unknown) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
+  for (const bad of ['x', 'not base64 !!', '33333333-3333-4333-8333-333333333333', b64('nope'), b64([]), b64(['k']), b64(['k', 'staging']), b64([1, 'dev']), b64(['', 'dev']), b64(['k'.repeat(101), 'dev']), b64({ key: 'k' }), b64(['k', 'dev', 'x']), `${good}=`, `${good}!`, 'A'.repeat(300)]) {
+    await assert.rejects(svc.list(PROJECT, { cursor: bad }), (e: Error & { getStatus?: () => number }) => e.getStatus?.() === 400, bad);
+  }
+  assert.equal(queries.length, 0, 'a refused cursor never reaches the database');
+});
+
+test('evaluate: the preview shares the SDK throttle per distinct id (1 per second, burst 10), per project', async () => {
+  const { svc } = service();
+  for (let i = 0; i < 10; i++) await svc.evaluate(tenant, PROJECT, FLAG_ID, { distinctId: 'victim' });
+  await assert.rejects(svc.evaluate(tenant, PROJECT, FLAG_ID, { distinctId: 'victim' }), (e: unknown) => e instanceof TooManyRequestsException && e.retryAfter >= 1, 'the 11th probe on one person is refused with a Retry-After');
+  assert.equal((await svc.evaluate(tenant, PROJECT, FLAG_ID, { distinctId: 'someone-else' })).enabled, false, 'another person is not affected');
+  const other = '99999999-9999-4999-8999-999999999999';
+  await svc.evaluate(tenant, other, FLAG_ID, { distinctId: 'victim' }); // the bucket is per project: no throw
+  await assert.rejects(svc.evaluate(tenant, PROJECT, FLAG_ID, { distinctId: 'victim' }), TooManyRequestsException, 'still refused');
 });

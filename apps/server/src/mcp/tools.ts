@@ -5,14 +5,15 @@ import { hasScope, type Resource } from '../auth/scopes.js';
 import { AnalyticsService, resolveFilters, type QueryType } from '../analytics/analytics.service.js';
 import type { CohortsService } from '../cohorts/cohorts.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
-import type { DashboardsService } from '../dashboards/dashboards.service.js';
+import { ANNOTATIONS_LIMIT, type DashboardsService } from '../dashboards/dashboards.service.js';
 import type { ExperimentsService } from '../experiments/experiments.service.js';
 import type { FlagsService } from '../flags/flags.service.js';
 import type { IngestService } from '../ingest/ingest.service.js';
 import type { IssuesService } from '../issues/issues.service.js';
 import type { ReplayAiService } from '../replay-ai/replay-ai.service.js';
 import { redact } from '../replay-ai/timeline.js';
-import { maskPathsResult, maskWebResult } from './mask.js';
+import { PATHS_DEFAULT_LIMIT, PATHS_MAX_LIMIT } from '../analytics/sql/paths.js';
+import { maskPathsResult, maskWebResult, pathPattern } from './mask.js';
 
 /** What a tool may touch: the existing services, scoped to the key's tenant. */
 export interface ToolCtx {
@@ -77,8 +78,7 @@ export const annotationView = (a: { id: string; ts: Date; text: string }) => ({ 
 /** A list that may not be complete: the agent is told, and given the cursor of the next page when there is one. */
 const paged = <T>(items: T[], nextCursor: string | null) => ({ items, truncated: nextCursor !== null, nextCursor });
 
-/** Rows list_annotations returns at most (the service's `take`): a full answer may be cut. */
-export const ANNOTATIONS_LIMIT = 1000;
+export { ANNOTATIONS_LIMIT };
 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const text = (v: unknown) => (typeof v === 'string' ? redact(v) : '');
@@ -153,12 +153,17 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'query_paths', write: false, resource: 'analytics',
-    description: 'Most common page sequences in sessions (entries, exits, transitions). Paths accept globs such as /products/*. Paths in the answer are masked: only common route words are kept (/products/:param), any other segment becomes :param.',
+    description: 'Most common page sequences in sessions (entries, exits, transitions). startPath / endPath are patterns made of whole route segments: a route word (/products, /settings, /checkout...), :param or * for any one segment, ** for any number, e.g. /products/*, /:param/settings. A segment that is a name or an id is refused (the counts would reveal what the answer masks). Paths in the answer are masked: only common route words are kept (/products/:param), any other segment becomes :param. Rows merged by the masking may count too little when a list was full: the answer then says approximate: true.',
     input: {
       startPath: z.string().max(300).optional(), endPath: z.string().max(300).optional(),
-      steps: z.number().int().min(2).max(10).optional(), limit: z.number().int().min(1).max(200).optional(), filters,
+      steps: z.number().int().min(2).max(10).optional(), limit: z.number().int().min(1).max(PATHS_MAX_LIMIT).optional(), filters,
     },
-    run: async (ctx, a) => maskPathsResult(await analysis(ctx, 'paths', a)),
+    run: async (ctx, a) => {
+      // Refused before any query: every pattern of the call must be made of route words (see pathPattern).
+      const q = { ...a, startPath: pathPattern(a.startPath, 'startPath'), endPath: pathPattern(a.endPath, 'endPath') };
+      if (a.groupPatterns !== undefined) q.groupPatterns = (Array.isArray(a.groupPatterns) ? a.groupPatterns : [a.groupPatterns]).map((g: unknown) => pathPattern(g, 'groupPatterns'));
+      return maskPathsResult(await analysis(ctx, 'paths', q), a.limit ?? PATHS_DEFAULT_LIMIT);
+    },
   },
   {
     name: 'list_errors', write: false, resource: 'errors',
@@ -175,10 +180,13 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'list_flags', write: false, resource: 'flags',
-    description: 'Feature flags with their state, rollout percentage and variants (targeting rules are not returned). Returns { items, truncated, nextCursor }: when truncated is true (more than 500 flags), call again with cursor = nextCursor, or narrow with environment and search.',
-    input: { environment: z.enum(['prod', 'dev']).optional(), search: z.string().min(1).max(100).optional(), cursor: z.uuid().optional().describe('nextCursor of the previous answer (same environment and search)') },
+    description: 'Feature flags with their state, rollout percentage and variants (targeting rules are not returned). Returns { items, truncated, nextCursor }: when truncated is true (more flags than limit, default 100, max 500), call again with cursor = nextCursor, or narrow with environment and search.',
+    input: {
+      environment: z.enum(['prod', 'dev']).optional(), search: z.string().min(1).max(100).optional(), limit: z.number().int().min(1).max(500).optional(),
+      cursor: z.string().min(1).max(300).optional().describe('nextCursor of the previous answer (same environment, search and limit)'),
+    },
     run: async (ctx, a) => {
-      const page = await ctx.flags.list(ctx.t.projectId, { environment: a.environment, q: a.search, cursor: a.cursor });
+      const page = await ctx.flags.list(ctx.t.projectId, { environment: a.environment, q: a.search, cursor: a.cursor, limit: a.limit ?? 100 });
       return paged(page.items.map(flagView), page.nextCursor);
     },
   },
@@ -210,7 +218,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'list_annotations', write: false, resource: 'dashboards',
-    description: `Dated notes the team pinned on the charts (releases, campaigns, incidents), oldest first. Default: last 90 days. Returns { items, truncated }: at most ${ANNOTATIONS_LIMIT} notes come back, and truncated is true when there may be more: call again with dateFrom set to the ts of the last note, or narrow the period.`,
+    description: `Dated notes the team pinned on the charts (releases, campaigns, incidents), oldest first. Default: last 90 days. Returns { items, truncated }: at most ${ANNOTATIONS_LIMIT} notes come back, and truncated is true when there may be more: call again with dateFrom set to the ts of the last note (dateFrom is inclusive: that note comes back first, skip it by id), or narrow the period. If a whole page of ${ANNOTATIONS_LIMIT} notes shares one ts, dateFrom cannot move past it and no window containing that ts returns less: this cannot be paged, so report the list as incomplete.`,
     input: { dateFrom: z.iso.datetime().optional(), dateTo: z.iso.datetime().optional().describe('Exclusive upper bound (default: no bound)') },
     run: async (ctx, a) => {
       const rows = await ctx.dashboards.annotations(ctx.t.orgId, ctx.t.projectId, a.dateFrom ?? new Date(Date.now() - 90 * 86_400_000).toISOString(), a.dateTo);

@@ -23,3 +23,23 @@ test('parseIds: plain lists, Excel-FR semicolons, header, CRLF, blanks, duplicat
   assert.deepEqual(parseIds('"unterminated,a\nb'), ['unterminated,a\nb']);
   assert.deepEqual(parseIds('""\n"x"'), ['x']);
 });
+
+test('parseIds: blanks between a closing quote and the separator are not part of the id', () => {
+  assert.deepEqual(parseIds('"a" ,b'), ['a', 'b']); // was ['a ', 'b']
+  assert.deepEqual(parseIds('"a"  ;"b"\t\n"c" '), ['a', 'b', 'c']);
+  assert.deepEqual(parseIds('  "a",b'), ['a', 'b'], 'blanks before the opening quote still skipped');
+  assert.deepEqual(parseIds('"a ",b'), ['a ', 'b'], 'blanks inside the quotes are the id');
+  assert.deepEqual(parseIds('"a" b,c'), ['a b', 'c'], 'text after the quote is kept, whatever odd the file is');
+  assert.deepEqual(parseIds('"a""b" ,c'), ['a"b', 'c']);
+});
+
+test('cohort CSV: an id that starts with an apostrophe before a formula character comes back as it was', () => {
+  // "'=x" and "=x" were both exported as "'=x" and both imported as "=x".
+  assert.equal(csvCell('=x'), `"'=x"`);
+  assert.equal(csvCell("'=x"), `"''=x"`);
+  assert.equal(csvCell("''=x"), `"'''=x"`);
+  assert.equal(csvCell("'abc"), `"'abc"`, 'no formula character after the apostrophes: nothing to protect');
+  const ids = ["'=x", '=x', "''=x", "'+1", "'-", "'@a", "'\tx", "'abc", "'", "''", "x'=", '=', "'="];
+  assert.deepEqual(parseIds(exportCsv(ids)), ids);
+  for (const id of ids) assert.deepEqual(parseIds(exportCsv([id])), [id], id);
+});

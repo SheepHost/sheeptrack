@@ -1,4 +1,4 @@
-// Flag admin: the evaluation preview uses what the SDK endpoint uses (stored traits), the list pages by cursor, and an MCP key cannot flip a flag by omission.
+// Flag admin: the evaluation preview uses what the SDK endpoint uses (stored traits) and its throttle, the list pages by cursor, and an MCP key cannot flip a flag by omission.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client, signup, start, type Harness } from './harness.js';
@@ -50,6 +50,37 @@ test('list: the body stays an array, X-Next-Cursor chains the pages, a bad limit
   for (const q of ['limit=0', 'limit=501', 'limit=abc', 'cursor=nope']) assert.equal((await A.client.req('GET', `${base()}/flags?${q}`)).status, 400, q);
 });
 
+test('list: deleting the flag a cursor came from between two pages loses nothing, and a forged cursor is a 400', async () => {
+  const ids: string[] = [];
+  for (let i = 0; i < 5; i++) ids.push((await A.client.req('POST', `${base()}/flags`, { key: `cursor-del-${i}`, environment: 'dev' })).json.id);
+  const page = (cursor?: string) => A.client.req('GET', `${base()}/flags?q=cursor-del-&limit=2${cursor ? `&cursor=${cursor}` : ''}`);
+  const p1 = await page();
+  assert.deepEqual(p1.json.map((f: { key: string }) => f.key), ['cursor-del-0', 'cursor-del-1']);
+  const c1 = p1.headers.get('x-next-cursor')!;
+  assert.ok(c1);
+  assert.equal((await A.client.req('DELETE', `${base()}/flags/${ids[1]}`)).status, 204);
+  const p2 = await page(c1);
+  assert.deepEqual(p2.json.map((f: { key: string }) => f.key), ['cursor-del-2', 'cursor-del-3'], 'the id-based cursor answered [] and no X-Next-Cursor here');
+  const c2 = p2.headers.get('x-next-cursor')!;
+  assert.ok(c2);
+  assert.deepEqual((await page(c2)).json.map((f: { key: string }) => f.key), ['cursor-del-4']);
+  // An id of an existing flag, or any value that is not a cursor the server issued, is refused.
+  for (const bad of [ids[0], Buffer.from(JSON.stringify(['k', 'staging'])).toString('base64url'), `${c1}=`]) assert.equal((await page(bad)).status, 400, bad);
+});
+
+test('preview: the SDK throttle applies per distinct id (burst 10), other ids and the list are unaffected', async () => {
+  const flag = (await A.client.req('POST', `${base()}/flags`, { key: 'throttled', environment: 'dev', active: true })).json;
+  const ev = (distinctId: string) => A.client.req('POST', `${base()}/flags/${flag.id}/evaluate`, { distinctId });
+  const statuses: number[] = [];
+  let limited: Awaited<ReturnType<Client['req']>> | undefined;
+  for (let i = 0; i < 14; i++) { const r = await ev('probed-person'); statuses.push(r.status); if (r.status === 429) limited ??= r; }
+  assert.ok(statuses.slice(0, 10).every((x) => x === 200), `the first ten pass: ${statuses}`);
+  assert.ok(statuses.slice(10).some((x) => x === 429), `then it stops: ${statuses}`);
+  assert.ok(Number(limited!.headers.get('retry-after')) >= 1, 'with a Retry-After');
+  assert.equal((await ev('another-person')).status, 200);
+  assert.equal((await A.client.req('GET', `${base()}/flags`)).status, 200);
+});
+
 test('mcp: toggle_flag without "active" is refused and the flag is left as it was', async () => {
   const key = (await A.client.req('POST', `${base()}/api-keys`, { name: 'agent', scopes: ['read', 'write'] })).json.secret;
   assert.equal((await A.client.req('PUT', `${base()}/mcp`, { mcpEnabled: true, mcpWrite: true, mcpTools: ['list_flags', 'toggle_flag'] })).status, 200);
@@ -62,4 +93,17 @@ test('mcp: toggle_flag without "active" is refused and the flag is left as it wa
   const list = JSON.parse((await call('list_flags', {})).content[0].text);
   assert.equal(list.truncated, false);
   assert.ok(Array.isArray(list.items) && list.items.some((f: { key: string }) => f.key === 'retry-safe'));
+  // limit and the opaque cursor: every flag comes once, whatever the page size.
+  const seen: string[] = [];
+  let cursor: string | undefined;
+  for (let pages = 0; pages < 50; pages++) {
+    const p = JSON.parse((await call('list_flags', { limit: 2, ...(cursor ? { cursor } : {}) })).content[0].text);
+    seen.push(...p.items.map((f: { id: string }) => f.id));
+    if (!p.truncated) { assert.equal(p.nextCursor, null); break; }
+    assert.ok(p.nextCursor);
+    cursor = p.nextCursor;
+  }
+  assert.equal(new Set(seen).size, seen.length, 'no repeat');
+  assert.equal(seen.length, (await A.client.req('GET', `${base()}/flags`)).json.length, 'none missing');
+  assert.equal((await call('list_flags', { cursor: 'nope' })).isError, true, 'a forged cursor is an error, not an empty list');
 });
