@@ -17,7 +17,9 @@ const WIRE_BYTES = 1_000_000, RAW_BYTES = 2_000_000;
 type Chunk = { sid: string; seq: number; body: string | Blob; ready: Promise<unknown> };
 const CANVAS_FPS = 2, CANVAS_QUALITY = 0.4; // canvas frames: low rate, WebP ~0.4 (~20-60 KB per full-screen frame)
 const SENSITIVE_ATTR = /token|secret|password|passwd|email|auth|csrf|nonce|card/i;
-const URL_ATTR = new Set(['href', 'src', 'action', 'poster', 'srcset']);
+/** Pre-signed URL parameters (AWS S3 / GCS): the signature and the temporary credentials travel in the query string, whatever the project's own list says. */
+const SIGNED_URL_PARAM = /^x-(amz|goog)-/i;
+const URL_ATTR = new Set(['href', 'src', 'action', 'poster', 'srcset', 'data-src', 'data-srcset']); // data-* = lazy-loaded media, often pre-signed
 
 /** Strips what rrweb leaves in snapshots: sensitive attributes, credentials/params in URLs, input values. */
 function scrub(n: any, drop: string[]) {
@@ -28,7 +30,7 @@ function scrub(n: any, drop: string[]) {
       const v = a[k];
       if (typeof v !== 'string') continue;
       if (SENSITIVE_ATTR.test(k) || ((n.tagName === 'input' || n.tagName === 'textarea') && k === 'value')) a[k] = '*'.repeat(Math.min(v.length, 8));
-      else if (k === 'srcset') a[k] = cleanSrcset(v, drop);
+      else if (k === 'srcset' || k === 'data-srcset') a[k] = cleanSrcset(v, drop); // candidate list: each URL carries its own query
       else if (URL_ATTR.has(k) && !v.startsWith('data:')) a[k] = clean(v, drop);
     }
   }
@@ -38,7 +40,7 @@ function clean(u: string, drop: string[]) {
   try {
     const x = new URL(u, location.href);
     x.username = x.password = '';
-    for (const k of [...x.searchParams.keys()]) if (drop.includes(k.toLowerCase())) x.searchParams.delete(k);
+    for (const k of [...x.searchParams.keys()]) if (drop.includes(k.toLowerCase()) || SIGNED_URL_PARAM.test(k)) x.searchParams.delete(k);
     x.hash = '';
     return x.href; // absolute: the player replays on another origin, where a relative URL would not resolve
   } catch { return u; }
@@ -109,7 +111,10 @@ export function start(ctx: ReplayCtx): ReplayHandle {
         posting = undefined;
         if (st === 403) { stop(); break; } // consent refused server-side (FR-CMP-08)
         if (dead) break;
-        const i = pending.indexOf(c); // by identity: beacon() or the MAX_PENDING cap may have removed others meanwhile
+        // Network down or server unavailable after the core's retries: keep the chunk (bounded by MAX_PENDING) and try again at the next flush,
+        // instead of leaving a hole in the sequence that stops the player there. Other refusals (400, 413...) will not change, so they are dropped.
+        if (st === 0 || st === 429 || st >= 500) break;
+        const i = pending.indexOf(c); // by identity: beacon() may have removed others meanwhile
         if (i >= 0) pending.splice(i, 1);
       }
     } catch { /* unexpected post failure: the chunk stays queued for the next flush */ } finally { sending = false; posting = undefined; }
@@ -132,10 +137,16 @@ export function start(ctx: ReplayCtx): ReplayHandle {
     c.ready = pack(json).then((b) => { c.body = b; ratio = Math.min(1, Math.max(0.02, b.size / json.length)); }, () => { c.body = new Blob([json], { type: 'text/plain' }); });
     return c;
   }
+  /**
+   * Queues a chunk. Full queue (long outage): the NEWEST chunk is dropped, never the head: the head is the one being retried, and the
+   * player stops at the first hole in the sequence, so keeping the oldest chunks keeps the longest playable prefix (dropping the head
+   * would reopen a hole at the start after MAX_PENDING flushes).
+   */
+  const enqueue = (c: Chunk) => { if (pending.length < MAX_PENDING) pending.push(c); };
   function flush() {
     clearTimeout(timer); timer = 0;
     const c = cut();
-    if (c) { pending.push(c); if (pending.length > MAX_PENDING) pending.shift(); void pump(); }
+    if (c) { enqueue(c); void pump(); }
   }
   function begin(withCanvas = true) {
     const mask = cfg.mask;
@@ -184,7 +195,7 @@ export function start(ctx: ReplayCtx): ReplayHandle {
     beacon() { // hidden/pagehide: ship the current buffer and anything still unacknowledged
       if (dead) return;
       const c = cut();
-      if (c) pending.push(c);
+      if (c) enqueue(c);
       // A refused beacon (> ~64 KB, e.g. a full snapshot) stays queued; only a chunk whose POST has started is left to pump()
       // (one still waiting for gzip goes by beacon: pump() skips it afterwards).
       for (const p of pending.slice()) if (p !== posting && ctx.beacon(p.sid, p.seq, p.body)) pending.splice(pending.indexOf(p), 1);

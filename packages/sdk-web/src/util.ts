@@ -11,12 +11,15 @@ export function uuid7(): string {
 
 export const trunc = (s: unknown, n: number) => String(s ?? '').slice(0, n);
 
+/** Pre-signed URL parameters (AWS S3 / GCS): the signature and the temporary credentials travel in the query string. */
+const SIGNED_URL_PARAM = /^x-(amz|goog)-/i;
+
 /** Absolute URL without credentials, sensitive query params, or a hash that is not a plain route. */
 export function cleanUrl(u: string, drop: string[]): string {
   try {
     const x = new URL(u, location.href);
     x.username = x.password = '';
-    for (const k of [...x.searchParams.keys()]) if (drop.includes(k.toLowerCase())) x.searchParams.delete(k);
+    for (const k of [...x.searchParams.keys()]) if (drop.includes(k.toLowerCase()) || SIGNED_URL_PARAM.test(k)) x.searchParams.delete(k);
     if (!/^#\/[^?=&]*$/.test(x.hash)) x.hash = '';
     return x.href;
   } catch { return ''; }

@@ -11,6 +11,8 @@ export interface Engine {
   /** True when every chunk has been delivered (end of data = end of replay). */
   setComplete(complete: boolean): void;
   play(): void;
+  /** Optional: the page became visible again after a suspension (hidden tab), restart the playback clock at `now` (performance.now()). */
+  resync?(now: number): void;
   pause(): void;
   seek(ms: number): void;
   setSpeed(speed: number): void;

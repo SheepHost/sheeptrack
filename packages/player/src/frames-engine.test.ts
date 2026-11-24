@@ -27,6 +27,38 @@ describe('FramesEngine', () => {
     expect(e.playing()).toBe(false);
   });
 
+  it('resync: after a hidden tab the clock restarts instead of jumping by the whole absence', () => {
+    const e = new FramesEngine(stage);
+    e.addChunk(0, chunk(0, 120_000, [frame(0), frame(60_000)]));
+    e.setComplete(true);
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
+    e.play();
+    e.tick(1016);
+    expect(e.current()).toBeCloseTo(16);
+    e.resync(61_000); // the tab was hidden for one minute
+    e.tick(61_016);
+    expect(e.current()).toBeCloseTo(32);
+    const paused = new FramesEngine(stage);
+    paused.resync(5); // no effect while paused
+    expect(paused.playing()).toBe(false);
+  });
+
+  it('touch ripples: none for a masked touch (no coordinates), one at the right place otherwise; seek before the first frame clears the picture', () => {
+    const e = new FramesEngine(stage);
+    e.addChunk(0, chunk(1000, 5000, [frame(1300)], [
+      { type: 'touch', ts: 2000, data: { action: 'down', masked: true } },
+      { type: 'touch', ts: 2000, data: { action: 'down', x: 30, y: 40 } },
+    ]));
+    e.seek(1100); // 1000 + 1100 = 2100 media time, inside the ripple window
+    const ripples = stage.querySelectorAll('.ripple');
+    expect(ripples).toHaveLength(1);
+    expect((ripples[0] as HTMLElement).style.left).toBe('30px');
+    expect(e.frameIndex()).toBe(0);
+    e.seek(0); // t = 1000, before the first frame (1300)
+    expect(e.frameIndex()).toBe(-1);
+    expect(stage.querySelector('img')?.hasAttribute('src') ?? false).toBe(false);
+  });
+
   it('seeks backwards and reports waiting at the end of loaded data', () => {
     const e = new FramesEngine(stage);
     e.addChunk(0, chunk(0, 1000, [frame(0), frame(500)]));

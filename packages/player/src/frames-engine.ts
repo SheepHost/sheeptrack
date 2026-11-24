@@ -80,6 +80,9 @@ export class FramesEngine implements Engine {
   playing() { return this.isPlaying; }
   waiting() { return this.isPlaying && !this.complete && this.pos >= this.end; }
 
+  /** A hidden tab suspends requestAnimationFrame: on return, restart the clock so the first tick does not jump by the time spent away. */
+  resync(now: number) { if (this.isPlaying) this.last = now; }
+
   tick(now: number) {
     if (!this.isPlaying) return;
     const dt = (now - this.last) * this.speed;
@@ -103,6 +106,10 @@ export class FramesEngine implements Engine {
       this.shown = i;
       this.img.src = `data:${f.mime};base64,${f.data}`;
       this.layout(f);
+    } else if (i < 0 && this.shown >= 0) {
+      // Seek to before the first frame: leave no picture of a later moment on screen.
+      this.shown = -1;
+      this.img.removeAttribute('src');
     }
     // Touch ripples: touch events inside the last TOUCH_MS of media time.
     const live = new Set<number>();
@@ -113,6 +120,7 @@ export class FramesEngine implements Engine {
     for (const k of live) {
       if (this.ripples.has(k)) continue;
       const d = this.events[k].data as { x?: number; y?: number };
+      if (!Number.isFinite(d.x) || !Number.isFinite(d.y)) { live.delete(k); continue; } // a touch in a masked area carries no coordinates: no ripple at (0, 0)
       const el = document.createElement('i');
       el.className = 'ripple';
       el.style.left = `${Number(d.x) || 0}px`;

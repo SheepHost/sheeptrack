@@ -91,3 +91,34 @@ describe('sampling', () => {
     expect(be.events()).toHaveLength(0);
   });
 });
+
+describe('referrer', () => {
+  const views = (be: ReturnType<typeof mockFetch>) => be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$pageview');
+  const withReferrer = (value: string) => Object.defineProperty(document, 'referrer', { value, configurable: true });
+  afterEach(() => { delete (document as any).referrer; });
+
+  it('an empty document.referrer (direct visit) gives an empty referrer, not the current page; the next page view takes the previous URL', async () => {
+    withReferrer('');
+    const be = mockFetch(baseCfg());
+    const sdk = await load();
+    sdk.init('pk', { ...opts, pageviews: true });
+    await tick(10);
+    history.pushState(null, '', '/second?token=SECRET&a=1');
+    await tick(6000);
+    const v = views(be);
+    expect(v).toHaveLength(2);
+    expect(v[0].props.referrer).toBe('');
+    expect(v[1].props.referrer).toBe(v[0].props.url);
+    expect(JSON.stringify(v)).not.toContain('SECRET');
+  });
+
+  it('a real document.referrer is kept on the first page view, cleaned of its credentials and sensitive parameters', async () => {
+    withReferrer('https://u:PW@search.test/?q=a&token=SECRET');
+    const be = mockFetch(baseCfg());
+    const sdk = await load();
+    sdk.init('pk', { ...opts, pageviews: true });
+    await tick(6000);
+    const v = views(be);
+    expect(v[0].props.referrer).toBe('https://search.test/?q=a');
+  });
+});

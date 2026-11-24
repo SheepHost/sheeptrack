@@ -32,12 +32,21 @@ button:focus-visible,input:focus-visible,.b:focus-visible{outline:3px solid var(
 export const rgb = (c?: string | null): number[] | null => {
   const h = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c || '');
   if (h) return h.slice(1).map((x) => parseInt(x, 16));
+  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(c || '');
+  if (short) return short.slice(1).map((x) => parseInt(x + x, 16));
   const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(c || '');
   if (!m || (m[4] !== undefined && parseFloat(m[4]) / (m[4].endsWith('%') ? 100 : 1) < 0.5)) return null;
   return m.slice(1, 4).map(Number);
 };
 const lum = (c: number[]) => c.map((x) => { const v = x / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
-const onColor = (c: string) => { const v = rgb(c); return v && lum(v) > 0.4 ? '#000' : '#fff'; };
+/** Text colour with the better contrast on `c`: black and white are equally good at a relative luminance of about 0.179, not 0.4. Names (yellow) are resolved by the browser. */
+export const onColor = (c: string) => {
+  let v = rgb(c);
+  if (!v && c && typeof document !== 'undefined') {
+    try { const s = document.createElement('span'); s.style.color = c; document.body.append(s); v = rgb(getComputedStyle(s).color); s.remove(); } catch { /* keep white */ }
+  }
+  return v && lum(v) > 0.179 ? '#000' : '#fff';
+};
 
 /** Look of the host page (font, text and background colours, its first button) so the banner fits the site without settings. */
 export function pageTheme(): Record<string, string> {

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0 - 2026-11-24
+
+Three changes affect more than the SDK itself.
+
+- Feature flags: `semver_gte` and `semver_lt` now ignore a leading `v` (`v2.1.0` = `2.1.0`) and build metadata (`+b1`), and a pre-release sorts below its final version (`1.4.0-rc1` < `1.4.0`). The server applies this rule already. Every SDK published before this one (this SDK up to 0.3.0, and the other platforms until they are updated) still reads `v2.1.0` as major version 0 and treats `1.4.0-rc1` as equal to `1.4.0`. Until all of them are updated, the same flag can give two different results for the same visitor, depending on where it is evaluated.
+- Heatmaps: `$scroll_depth` can be sent a second time for the same page view, with `resumed: true`, when a reader leaves the tab and then reads further down. The server counts each `$scroll_depth` event as a view, so heatmap totals are inflated until the server ignores events that carry `resumed`.
+- Error grouping: the `$error` fingerprint changed (see below). After the deployment that ships this version, each web error opens one new issue. The old issue keeps its history and stops receiving occurrences. Existing rows are not rewritten.
+
+Other changes:
+
+- Replay: the chunk number is saved in `localStorage` (`pt_s`) with every chunk and read again before the next one. A reload or a second tab of the same session no longer reuses numbers the server already holds (it answered them as duplicates and those chunks were lost). Each write of `pt_s` keeps the higher of the stored and the in-memory number, so a tab that only saves its event queue cannot move the counter back.
+- Replay: chunks that could not be sent (offline, network error, 429, 5xx) stay queued, up to 20, and are retried in order, oldest first, so the sequence has no hole that stops the player. A refusal that will not change (400, 413...) drops the chunk. When the queue is full, the newest chunk is dropped, never the one being retried. A 403 (consent refused by the server) still stops the recorder.
+- Signed URLs: the `X-Amz-*` and `X-Goog-*` parameters (S3, GCS) are removed from the URLs of events and from every URL in the replay (`src`, `href`, each `srcset` candidate, the page URL). In the text of `$error` and `$console`, relative and scheme-less signed URLs are masked too. The replay also cleans `data-src` and each candidate of `data-srcset`; the second candidate of a `data-srcset` used to keep its token.
+- `$console` messages go through the same cleaning as `$error` (credentials, sensitive parameters, signed URLs). The message, stack and error type are cut to 500, 4000 and 100 characters before any processing, so a 100 KB message can no longer freeze the page.
+- `$error` fingerprint: before hashing, minified function names, hashed file names (`index-Dk9HfQzL.js`), line and column numbers, other numbers and URL origins and queries are removed, and the first three stack frames count, for Chrome, Firefox and Safari alike. Known limits: a function name of three characters or fewer is treated as minified, and a Safari frame whose name contains a space (`global code@...`) is skipped.
+- Several tabs: a tab whose session expired joins the session another tab kept alive instead of opening its own, and the tabs of one session share the replay chunk counter.
+- A consent proof whose upload throws (for example when gzip fails) no longer blocks the events and replay chunks queued behind it. It stays pending for the next page load.
+- A direct visit (empty `document.referrer`) now gives an empty `referrer` instead of the current page. An unhandled rejection whose reason has no string message no longer throws inside the SDK.
+- Consent banner: the text colour (black or white) is picked on contrast with a threshold of about 0.18 instead of 0.4, and short hex colours (`#fc0`) and colour names (`yellow`) are understood.
+- `$scroll_depth` is sent as soon as the tab goes to the background, because a mobile browser can kill it without firing `pagehide`.
+
 ## 0.3.0
 
 - Replay: a full snapshot at most every 2 minutes, so the player can seek from the nearest one instead of replaying the session from its start. The delay is checked on each recorded change, so an idle page gets its checkpoint with its next change.

@@ -103,3 +103,82 @@ it('srcset: each candidate made absolute and cleaned, descriptors kept', () => {
   expect(cleanSrcset('/a.webp 1x,/b.webp?token=x 2x,/c.webp?token=y', ['token'])).toBe(`${o}/a.webp 1x, ${o}/b.webp 2x, ${o}/c.webp`);
   expect(cleanSrcset('data:image/png;base64,AAA 1x', ['token'])).toBe('data:image/png;base64,AAA 1x');
 });
+
+it('lazy-load attributes are cleaned like src / srcset: data-src, and every candidate of data-srcset (a second candidate with a token leaked)', async () => {
+  document.body.innerHTML = `<img data-src="/lazy.png?token=SECRET_A&w=1" data-srcset="a.jpg?v=1 1x, b.jpg?token=SECRET_B 2x,/c.jpg?token=SECRET_C 3x" srcset="d.jpg?token=SECRET_D 1x, e.jpg?token=SECRET_E 2x" src="data:image/gif;base64,R0lGOD">`;
+  const chunks: string[] = [];
+  const h = start(ctxFor(chunks));
+  await vi.advanceTimersByTimeAsync(5000);
+  h.stop();
+  await vi.advanceTimersByTimeAsync(10);
+  const all = chunks.join('');
+  expect(all).toContain('lazy.png?w=1');
+  expect(all).toContain('a.jpg?v=1 1x');
+  expect(all).toContain('b.jpg 2x');
+  expect(all).not.toMatch(/SECRET_[A-E]/);
+});
+
+/** A recorder whose POST answers `statuses` in turn (then 202), with one DOM change per flush so each flush cuts a new chunk. */
+async function pumpWith(statuses: number[]) {
+  document.body.innerHTML = '<p>hi</p>';
+  const posted: number[] = [], answers = [...statuses];
+  const h = start({ ...ctxFor([]), post: async (_s, n) => { posted.push(n); return answers.shift() ?? 202; } });
+  await vi.advanceTimersByTimeAsync(5000); // chunk 0: the full snapshot
+  document.body.insertAdjacentHTML('beforeend', '<p>a</p>');
+  await vi.advanceTimersByTimeAsync(5000); // chunk 1
+  document.body.insertAdjacentHTML('beforeend', '<p>b</p>');
+  await vi.advanceTimersByTimeAsync(5000); // chunk 2
+  h.stop();
+  return posted;
+}
+
+it.each([0, 429, 500, 503])('a chunk the server could not take (status %i) stays queued and is retried first, so the sequence has no hole', async (st) => {
+  expect(await pumpWith([st])).toEqual([0, 0, 1, 2]);
+});
+
+it.each([400, 413, 404])('a chunk the server refuses for good (status %i) is dropped: it would be refused again, and must not block the next ones', async (st) => {
+  expect(await pumpWith([st])).toEqual([0, 1, 2]);
+});
+
+it('403 (consent refused server-side) stops the recorder: nothing more is sent', async () => {
+  expect(await pumpWith([403])).toEqual([0]);
+});
+
+it('offline for a long time: the queue is bounded, and what is dropped is the newest chunk, never the head being retried (no hole at the start)', async () => {
+  document.body.innerHTML = '<p>hi</p>';
+  const attempts: number[] = [], delivered: number[] = [];
+  let offline = true;
+  const h = start({ ...ctxFor([]), post: async (_s, n) => { attempts.push(n); if (offline) return 0; delivered.push(n); return 202; }, beacon: () => false });
+  await vi.advanceTimersByTimeAsync(5000);
+  for (let i = 0; i < 25; i++) { // 26 chunks cut while offline: more than MAX_PENDING (20)
+    document.body.insertAdjacentHTML('beforeend', `<p>${i}</p>`);
+    await vi.advanceTimersByTimeAsync(10);
+    h.beacon();
+  }
+  expect(new Set(attempts)).toEqual(new Set([0])); // only ever the head is tried
+  offline = false;
+  document.body.insertAdjacentHTML('beforeend', '<p>back</p>');
+  await vi.advanceTimersByTimeAsync(5000);
+  h.stop();
+  expect(delivered[0]).toBe(0); // the head survived
+  expect(delivered).toEqual([...Array(delivered.length).keys()]); // contiguous from 0: the player can read it all
+  expect(delivered.length).toBe(20); // exactly MAX_PENDING chunks were kept
+});
+
+it('pre-signed URL parameters (X-Amz-*, X-Goog-*) never reach a recorded chunk: src, href, every srcset / data-srcset candidate, the page URL', async () => {
+  history.replaceState(null, '', '/p?X-Amz-Signature=SIG_PAGE&a=1');
+  document.body.innerHTML = `<img src="https://b.s3.test/a.png?X-Amz-Signature=SIG_SRC&X-Amz-Credential=CRED_SRC&v=2">
+    <a href="/file?x-goog-signature=SIG_HREF&ok=1">f</a>
+    <img data-srcset="a.jpg?v=1 1x, https://c.test/b.jpg?X-Goog-Signature=SIG_DS 2x" srcset="d.jpg?X-Amz-Security-Token=TOK_SS 1x, e.jpg?w=2 2x">`;
+  const chunks: string[] = [];
+  const h = start(ctxFor(chunks));
+  await vi.advanceTimersByTimeAsync(5000);
+  h.stop();
+  await vi.advanceTimersByTimeAsync(10);
+  const all = chunks.join('');
+  expect(all).toContain('a.png?v=2'); // other parameters are kept
+  expect(all).toContain('/file?ok=1');
+  expect(all).toContain('a.jpg?v=1 1x');
+  expect(all).not.toMatch(/SIG_|CRED_SRC|TOK_SS/);
+  history.replaceState(null, '', '/');
+});

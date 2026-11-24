@@ -284,5 +284,50 @@ describe('rgb', () => {
     expect(rgb('rgb(1, 2, 3)')).toEqual([1, 2, 3]);
     expect(rgb('rgba(0, 0, 0, 0)')).toBeNull();
     expect(rgb('transparent')).toBeNull();
+    expect(rgb('#fc0')).toEqual([255, 204, 0]);
+  });
+});
+
+describe('onColor', () => {
+  it('picks the better-contrast text colour (threshold ~0.179, not 0.4) and understands short hex', async () => {
+    const { onColor } = await import('../src/consent.js');
+    expect(onColor('#3b82f6')).toBe('#000'); // blue-500: white would be 3.7:1, black 5.7:1
+    expect(onColor('#fc0')).toBe('#000');
+    expect(onColor('#000')).toBe('#fff');
+    expect(onColor('#1e3a8a')).toBe('#fff');
+    expect(onColor('')).toBe('#fff');
+  });
+
+  it('resolves a colour name through the DOM (the browser knows yellow, not us); an unknown name or no document falls back to white', async () => {
+    const { onColor } = await import('../src/consent.js');
+    // happy-dom does not resolve colour names: stand in for the browser's computed style (rgb(), or '' for a name it does not know)
+    const known: Record<string, string> = { yellow: 'rgb(255, 255, 0)', navy: 'rgb(0, 0, 128)' };
+    vi.spyOn(window, 'getComputedStyle').mockImplementation(((el: HTMLElement) => ({ color: known[el.style.color] ?? '' })) as any);
+    expect(onColor('yellow')).toBe('#000');
+    expect(onColor('navy')).toBe('#fff');
+    expect(onColor('not-a-colour')).toBe('#fff');
+    expect(document.body.querySelectorAll('span').length).toBe(0); // the probe element is removed
+    const doc = globalThis.document;
+    vi.stubGlobal('document', undefined);
+    try { expect(onColor('yellow')).toBe('#fff'); } finally { vi.stubGlobal('document', doc); }
+  });
+});
+
+describe('consent proof failure', () => {
+  it('a proof whose upload throws (gzip failing) does not block the events queued behind it', async () => {
+    const be = mockFetch(baseCfg({ consent: consentCfg() }));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    const Real = CompressionStream;
+    let n = 0;
+    vi.stubGlobal('CompressionStream', function (this: unknown, f: CompressionFormat) { if (n++ === 0) throw new Error('gzip failed'); return new Real(f); }); // the first pack() is the proof's
+    sdk.optIn();
+    sdk.track('after-proof');
+    await tick(6000);
+    await until(() => be.events().some((c) => c.body.batch.some((e: any) => e.event === 'after-proof')));
+    expect(be.calls.filter((c) => c.url.includes('/i/v1/consent'))).toHaveLength(0); // the proof never left: it stays pending for the next load
+    expect(be.events().flatMap((c) => c.body.batch).map((e: any) => e.event)).toContain('after-proof');
+    expect(JSON.parse(localStorage.getItem('pt_consent')!).p).toBe('api');
   });
 });

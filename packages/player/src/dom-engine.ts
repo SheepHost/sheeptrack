@@ -31,6 +31,7 @@ export class DomEngine implements Engine {
   private page?: (width: number, height: number) => void;
   private reported = '';
   private settle?: ReturnType<typeof setInterval>;
+  private lastTick = 0;
 
   /** origin: first_ts of chunk 0, required when the first chunk fed is not chunk 0 (start from a checkpoint). */
   constructor(private stage: HTMLElement, private base?: string, origin?: number) {
@@ -160,7 +161,15 @@ export class DomEngine implements Engine {
   loadedEnd() { return this.end; }
   playing() { return this.isPlaying; }
   waiting() { return this.stalled; }
-  tick() {}
+  tick(now: number) { this.lastTick = now; }
+  /**
+   * A hidden tab suspends requestAnimationFrame, and rrweb's timer adds the whole absence to its clock on the first frame back (the replay
+   * would fly through everything recorded meanwhile). When frames stopped for a while, restart the timer at the position it had.
+   */
+  resync(now: number) {
+    if (this.isPlaying && this.replayer && now - this.lastTick > 250) this.replayer.play(this.replayer.getCurrentTime());
+    this.lastTick = now;
+  }
   destroy() { clearInterval(this.settle); this.ro?.disconnect(); this.painter?.destroy(); this.replayer?.destroy(); }
 }
 

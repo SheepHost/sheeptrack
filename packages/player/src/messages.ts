@@ -2,6 +2,11 @@
 // Importable by the dashboard: `import type { ParentMessage } from '@sheeptrack/player/messages'`.
 import type { DomChunk, FramesChunk } from '@sheeptrack/protocol';
 
+/**
+ * Version of this message contract (bumped when a message changes in a way an older player cannot follow). The dashboard may announce
+ * the one it speaks in `load.v`; the player warns and reports an `error` when it is newer than this.
+ */
+export const PROTOCOL_VERSION = 1;
 export const SPEEDS = [0.5, 1, 2, 4, 8] as const;
 export type Speed = (typeof SPEEDS)[number];
 export type PlayerMode = 'dom' | 'frames';
@@ -32,7 +37,8 @@ export interface LoadMeta {
 }
 
 export type ParentMessage =
-  | { type: 'load'; mode: PlayerMode; meta: LoadMeta }
+  /** `v`: version of this contract the dashboard speaks (absent = 1). A greater one than the player's gets an `error` back, and a best-effort load. */
+  | { type: 'load'; v?: number; mode: PlayerMode; meta: LoadMeta }
   /** seq: chunk position 0..totalChunks-1, not the stored seq (which can have gaps). */
   | { type: 'chunk'; seq: number; data: DomChunk | FramesChunk }
   | { type: 'seek'; ms: number }
@@ -52,6 +58,8 @@ export type ParentMessage =
 
 export type PlayerMessage =
   | { type: 'ready'; version: 1 }
+  /** The player could not honour a request as such (it still tries). `unsupported_version`: `load.v` is newer than `PROTOCOL_VERSION`. */
+  | { type: 'error'; code: 'unsupported_version'; message: string }
   | { type: 'progress'; loaded: number; total: number }
   | { type: 'time'; current: number; total: number; playing: boolean }
   | { type: 'markerClick'; marker: Marker }
@@ -77,7 +85,7 @@ export function parseParentMessage(data: unknown): ParentMessage | null {
     case 'load': {
       const m = data.meta;
       if ((data.mode !== 'dom' && data.mode !== 'frames') || !isObj(m) || !nat(m.totalChunks)) return null;
-      return { type: 'load', mode: data.mode, meta: { totalChunks: m.totalChunks, durationMs: num(m.durationMs) ? m.durationMs : undefined, chunks: chunkIndex(m.chunks, m.totalChunks), base: typeof m.base === 'string' && /^https?:\/\//i.test(m.base) ? m.base : undefined } };
+      return { type: 'load', ...(nat(data.v) && data.v > 0 ? { v: data.v } : {}), mode: data.mode, meta: { totalChunks: m.totalChunks, durationMs: num(m.durationMs) ? m.durationMs : undefined, chunks: chunkIndex(m.chunks, m.totalChunks), base: typeof m.base === 'string' && /^https?:\/\//i.test(m.base) ? m.base : undefined } };
     }
     case 'chunk': {
       const d = data.data;

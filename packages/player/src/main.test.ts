@@ -151,3 +151,158 @@ describe('player: panel and track', () => {
     expect(bars()).toHaveLength(0);
   });
 });
+
+const playBtn = () => document.getElementById('play')!;
+/** Delivers every chunk asked for until nothing is left to ask (each round may trigger the next window of requests). */
+function loadAll(touches: Record<number, number[]>, meta: Record<string, unknown> = {}) {
+  post({ type: 'load', mode: 'frames', meta: { totalChunks: N, chunks: index, ...meta } });
+  const answerAll = () => { for (let round = 0; round < 20; round++) { const asked = sent.splice(0).filter((m) => m.type === 'needChunk'); if (!asked.length) break; for (const m of asked) post({ type: 'chunk', seq: m.seq, data: framesChunk(m.seq as number, touches[m.seq as number] ?? []) }); step(16); } };
+  answerAll();
+  return answerAll;
+}
+
+describe('player: end of the recording', () => {
+  it('playing to the end puts the button back to "play" and stops the clock', () => {
+    loadAll(busy(0, N - 1));
+    post({ type: 'play' });
+    expect(playBtn().getAttribute('aria-label')).toBe('Pause');
+    step(16, 20);
+    step(2000, 100); // 200 s of playback > the 140 s recording
+    expect(playBtn().getAttribute('aria-label')).toBe('Play');
+    expect(lastTime()!.playing).toBe(false);
+    expect(document.getElementById('ic-play')!.hasAttribute('hidden')).toBe(false);
+    // Play at the end starts over
+    post({ type: 'play' });
+    step(16, 20);
+    expect(lastTime()!.current).toBeLessThan(10_000);
+    expect(lastTime()!.playing).toBe(true);
+  });
+
+  it('a seek past the last loaded frame (recorded duration longer than the data) ends at the end instead of waiting forever', () => {
+    const answerAll = loadAll(busy(0, N - 1), { durationMs: 200_000 });
+    post({ type: 'play' });
+    step(16, 10);
+    post({ type: 'seek', ms: 190_000 }); // far: restarts from checkpoint 12, whose data ends at 139.999 s
+    answerAll();
+    step(16, 20);
+    const t = lastTime()!;
+    expect(t.current).toBeGreaterThan(139_000); // went to the end of what exists, not stuck at the checkpoint start
+    expect(document.getElementById('ring')!.classList.contains('on')).toBe(false); // not "loading" forever
+    step(2000, 5);
+    expect(playBtn().getAttribute('aria-label')).toBe('Play'); // and the end of playback is noticed
+  });
+
+  it('same seek while paused: lands at the end, stays paused, nothing pending', () => {
+    const answerAll = loadAll(busy(0, N - 1), { durationMs: 200_000 });
+    post({ type: 'seek', ms: 190_000 });
+    answerAll();
+    step(16, 20);
+    expect(lastTime()!.current).toBeGreaterThan(139_000);
+    expect(lastTime()!.playing).toBe(false);
+    expect(document.getElementById('ring')!.classList.contains('on')).toBe(false);
+  });
+});
+
+describe('player: scrubber drag', () => {
+  const track = () => document.getElementById('track')!;
+  const ptr = (type: string, clientX: number) => track().dispatchEvent(new MouseEvent(type, { clientX, bubbles: true }));
+  beforeAll(() => {
+    track().getBoundingClientRect = () => ({ left: 0, width: 1000, top: 0, height: 10, right: 1000, bottom: 10, x: 0, y: 0, toJSON() {} });
+    (track() as unknown as { setPointerCapture: () => void }).setPointerCapture = () => {};
+  });
+
+  it('releasing on a far target while playing does not replay from the start of the checkpoint', () => {
+    const touches = busy(0, N - 1);
+    const { answer } = load(touches); // only the first chunks are loaded: the far target needs a restart from checkpoint 12
+    answer(); step(16);
+    post({ type: 'play' });
+    step(16, 20);
+    sent.length = 0;
+    ptr('pointerdown', 100); // 14 s
+    step(16, 3);
+    ptr('pointermove', 900); // 126 s: beyond checkpoint 12 (120 s)
+    step(16, 3);
+    ptr('pointerup', 900);
+    step(16, 20); // chunks not delivered yet: the fresh engine must stay paused
+    expect(lastTime()!.playing).toBe(false);
+    const seen: number[] = [];
+    for (let i = 0; i < 6; i++) { answer(); step(16, 20); const t = lastTime(); if (t) seen.push(t.current); }
+    expect(seen.length).toBeGreaterThan(0);
+    for (const c of seen) expect(c, `current ${c}`).toBeGreaterThanOrEqual(125_000); // never shows the checkpoint's own start (120 s) or 0
+    expect(lastTime()!.playing).toBe(true);
+  });
+
+  it('a far seek still pending when the pointer goes down cannot restart the playback in the middle of the drag; the release resumes it', () => {
+    const touches = busy(0, N - 1);
+    const { answer } = load(touches);
+    answer(); step(16);
+    post({ type: 'play' });
+    step(16, 20);
+    post({ type: 'seek', ms: 125_000 }); // far seek while playing: restarts from checkpoint 12, "play again once applied" is armed
+    // its chunks are not delivered yet (their requests stay unanswered in `sent`)
+    ptr('pointerdown', 100); // the user grabs the thumb (14 s) before they arrive
+    step(16, 3);
+    for (let i = 0; i < 6; i++) { answer(); step(16, 20); } // the chunks the drag needs arrive while the pointer is still down
+    expect(lastTime()!.playing, 'playing under the pointer').toBe(false);
+    ptr('pointermove', 300); // 42 s, still dragging
+    for (let i = 0; i < 6; i++) { answer(); step(16, 20); }
+    expect(lastTime()!.playing, 'playing under the pointer after a move').toBe(false);
+    ptr('pointerup', 300);
+    for (let i = 0; i < 6; i++) { answer(); step(16, 20); }
+    expect(lastTime()!.playing).toBe(true); // the viewer was playing: the release resumes at the dropped position
+    expect(lastTime()!.current).toBeGreaterThanOrEqual(42_000 - 1);
+    expect(lastTime()!.current).toBeLessThan(60_000);
+  });
+
+  it('releasing while paused stays paused', () => {
+    const answerAll = loadAll(busy(0, N - 1));
+    post({ type: 'pause' });
+    ptr('pointerdown', 100); ptr('pointermove', 900); ptr('pointerup', 900);
+    answerAll(); step(16, 20);
+    expect(lastTime()!.playing).toBe(false);
+    expect(lastTime()!.current).toBeGreaterThanOrEqual(125_000);
+  });
+});
+
+describe('player: protocol version and ignored messages', () => {
+  const errors = () => sent.filter((m) => m.type === 'error');
+  it('a load announcing a newer protocol warns, reports an error to the dashboard, and still loads', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    post({ type: 'load', v: 99, mode: 'frames', meta: { totalChunks: 1 } });
+    expect(errors()).toEqual([{ type: 'error', code: 'unsupported_version', message: expect.stringContaining('v99') }]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('v99'));
+    expect(sent.some((m) => m.type === 'needChunk' && m.seq === 0)).toBe(true); // best-effort load
+    warn.mockRestore();
+  });
+  it('the current version, an older one, or none: no error', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const v of [1, undefined, 0, '2']) post({ type: 'load', v, mode: 'frames', meta: { totalChunks: 1 } });
+    expect(errors()).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+  it('an unknown message type is reported once on the console instead of vanishing silently', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    post({ type: 'frobnicate-xyz' }); post({ type: 'frobnicate-xyz' }); post({ type: 'seek', ms: 'nope' }); post('not an object'); post(null);
+    const msgs = warn.mock.calls.map((c) => String(c[0]));
+    expect(msgs.filter((m) => m.includes('frobnicate-xyz'))).toHaveLength(1);
+    expect(msgs.some((m) => m.includes('"seek"'))).toBe(true); // known type, invalid payload
+    expect(msgs.some((m) => m.includes('"?"'))).toBe(true); // no usable type
+    warn.mockRestore();
+  });
+});
+
+describe('player: activity bookkeeping', () => {
+  it('does not rebuild the activity set on frames where nothing new was loaded, and still follows new chunks', () => {
+    const answerAll = loadAll(busy(0, N - 1));
+    step(16, 3);
+    const add = vi.spyOn(Set.prototype, 'add');
+    step(16, 40);
+    expect(add.mock.calls.filter(([v]) => typeof v === 'number')).toHaveLength(0); // jsdom adds strings to its own sets
+    add.mockRestore();
+    // a restart from a checkpoint gives a new engine: its activity is merged again, density still drawn
+    post({ type: 'seek', ms: 125_000 });
+    answerAll(); step(16, 5);
+    expect(document.querySelectorAll('#density i').length).toBeGreaterThan(0);
+  });
+});
