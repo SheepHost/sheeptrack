@@ -18,7 +18,11 @@ export class Lru<K, V> {
       this.onEvict?.(val);
     }
   }
-  delete(k: K) { this.m.delete(k); }
+  /** Explicit removal (e.g. a map was re-uploaded) releases the value like an eviction does. */
+  delete(k: K) {
+    const v = this.m.get(k);
+    if (this.m.delete(k) && v !== undefined) this.onEvict?.(v);
+  }
 }
 
 // ---------- JavaScript ----------
@@ -26,9 +30,41 @@ export interface PositionLookup {
   originalPositionFor(p: { line: number; column: number }): { source: string | null; line: number | null; column: number | null; name: string | null };
 }
 // "at fn (url:1:2)", "at url:1:2", "fn@url:1:2"
-// Bounded input keeps the frame regexes' backtracking cheap (stack text is client-controlled).
-const lines = (stack: string) => stack.slice(0, 20_000).split('\n', 200).map((l) => l.slice(0, 1_000));
-const FRAME = /^(.*?)((?:[a-z][a-z0-9+.-]*:\/\/)?[^\s()@]+?):(\d+):(\d+)(\)?)\s*$/i;
+// Stack text is client-controlled and de-obfuscated synchronously on the event loop (up to a page of stacks per request):
+// the input is bounded and every scan below is linear (no backtracking regex on a whole line).
+const MAX_STACK_CHARS = 20_000;
+const MAX_STACK_LINES = 200;
+const MAX_LINE_CHARS = 1_000;
+const clampLines = (stack: string) => stack.slice(0, MAX_STACK_CHARS).split('\n', MAX_STACK_LINES).map((l) => l.slice(0, MAX_LINE_CHARS));
+/** The stack as every helper below sees it (bounded size and line count); comparing a result with it tells whether anything was rewritten. */
+export const clampStack = (stack: string) => clampLines(stack).join('\n');
+const lines = clampLines;
+
+const SPACE = /\s/;
+const isDigit = (s: string, i: number) => { const c = s.charCodeAt(i); return c >= 48 && c <= 57; };
+const isUrlChar = (ch: string) => !SPACE.test(ch) && ch !== '(' && ch !== ')' && ch !== '@';
+
+export interface Frame { prefix: string; url: string; line: number; column: number }
+/**
+ * `<prefix><url>:<line>:<column>[)]<spaces>`, read from the end in one pass. The url is the longest run of characters
+ * without space, parenthesis or "@" before ":line:column"; what precedes it is the prefix ("at fn (", "fn@", ...).
+ */
+export function parseFrame(line: string): Frame | null {
+  let end = line.length;
+  while (end > 0 && SPACE.test(line[end - 1])) end--;
+  if (end > 0 && line[end - 1] === ')') end--;
+  const digitsBefore = (to: number) => { let i = to; while (i > 0 && isDigit(line, i - 1)) i--; return i; };
+  const colStart = digitsBefore(end);
+  if (colStart === end || colStart === 0 || line[colStart - 1] !== ':') return null;
+  const lineEnd = colStart - 1;
+  const lineStart = digitsBefore(lineEnd);
+  if (lineStart === lineEnd || lineStart === 0 || line[lineStart - 1] !== ':') return null;
+  const urlEnd = lineStart - 1;
+  let urlStart = urlEnd;
+  while (urlStart > 0 && isUrlChar(line[urlStart - 1])) urlStart--;
+  if (urlStart === urlEnd) return null;
+  return { prefix: line.slice(0, urlStart), url: line.slice(urlStart, urlEnd), line: Number(line.slice(lineStart, lineEnd)), column: Number(line.slice(colStart, end)) };
+}
 
 const pathOf = (url: string) => {
   try { return new URL(url).pathname; } catch { return url.split(/[?#]/)[0]; }
@@ -36,7 +72,7 @@ const pathOf = (url: string) => {
 
 /** Script URLs mentioned by the frames of a JS stack. */
 export function frameUrls(stack: string): string[] {
-  return [...new Set(lines(stack).map((l) => FRAME.exec(l)?.[2]).filter((u): u is string => !!u))];
+  return [...new Set(lines(stack).map((l) => parseFrame(l)?.url).filter((u): u is string => !!u))];
 }
 
 /** The uploaded map ("assets/app.js.map") that belongs to a script URL: longest matching path suffix, else same basename. */
@@ -52,24 +88,26 @@ export function pickMapFile(url: string, files: string[]): string | undefined {
 /** Rewrites every frame that has a map; others are left untouched. */
 export function mapStack(stack: string, lookup: (url: string) => PositionLookup | undefined): string {
   return lines(stack).map((line) => {
-    const m = FRAME.exec(line);
-    const consumer = m && lookup(m[2]);
+    const m = parseFrame(line);
+    const consumer = m && lookup(m.url);
     if (!m || !consumer) return line;
-    const pos = consumer.originalPositionFor({ line: Number(m[3]), column: Math.max(0, Number(m[4]) - 1) });
+    const pos = consumer.originalPositionFor({ line: m.line, column: Math.max(0, m.column - 1) });
     if (!pos.source || pos.line === null) return line;
-    const fn = pos.name ?? m[1].trim().replace(/^at\s+/, '').replace(/[@(]\s*$/, '').trim();
+    const fn = pos.name ?? m.prefix.trim().replace(/^at\s+/, '').replace(/[@(]\s*$/, '').trim();
     const where = `${pos.source}:${pos.line}:${(pos.column ?? 0) + 1}`;
     return `    at ${fn ? `${fn} (${where})` : where}`;
   }).join('\n');
 }
 
 // ---------- Android R8 / ProGuard mapping.txt ----------
-interface MethodEntry { from: number; to: number; name: string; cls: string }
+/** `from..to`: obfuscated line range (0 when the mapping has none); `origStart..origEnd`: the original lines it stands for (0 when unknown). */
+interface MethodEntry { from: number; to: number; origStart: number; origEnd: number; name: string; cls: string }
 interface ClassEntry { name: string; methods: Map<string, MethodEntry[]> }
 export interface R8Mapping { classes: Map<string, ClassEntry> }
 
 const CLASS_LINE = /^(\S+) -> (\S+):$/;
-const METHOD_LINE = /^\s+(?:(\d+):(\d+):)?\S+ (?:([\w.$]+)\.)?([\w$<>]+)\([^)]*\)(?::\d+(?::\d+)?)? -> ([\w$<>]+)\s*$/;
+// `[from:to:]type [declaringClass.]name(args)[:origStart[:origEnd]] -> obfuscatedName`
+const METHOD_LINE = /^\s+(?:(\d+):(\d+):)?\S+ (?:([\w.$]+)\.)?([\w$<>]+)\([^)]*\)(?::(\d+)(?::(\d+))?)? -> ([\w$<>]+)\s*$/;
 
 export function parseR8(text: string): R8Mapping {
   const classes: R8Mapping['classes'] = new Map();
@@ -84,9 +122,10 @@ export function parseR8(text: string): R8Mapping {
     }
     const m = cur && METHOD_LINE.exec(line);
     if (!cur || !m) continue;
-    const list = cur.methods.get(m[5]) ?? [];
-    list.push({ from: m[1] ? Number(m[1]) : 0, to: m[2] ? Number(m[2]) : 0, name: m[4], cls: m[3] ?? cur.name });
-    cur.methods.set(m[5], list);
+    const list = cur.methods.get(m[7]) ?? [];
+    const origStart = m[5] ? Number(m[5]) : 0;
+    list.push({ from: m[1] ? Number(m[1]) : 0, to: m[2] ? Number(m[2]) : 0, origStart, origEnd: m[6] ? Number(m[6]) : origStart, name: m[4], cls: m[3] ?? cur.name });
+    cur.methods.set(m[7], list);
   }
   return { classes };
 }
@@ -94,21 +133,47 @@ export function parseR8(text: string): R8Mapping {
 const R8_FRAME = /^(\s*at\s+)([\w.$]+)\.([\w$<>]+)\(([^:)]*)(?::(\d+))?\)(.*)$/;
 const R8_HEAD = /^((?:Caused by: |Suppressed: )?)([\w.$]+)(:.*)?$/;
 
-/** Restores class and method names of an Android stack trace (line numbers are kept as they are). */
+/** Original line of the obfuscated line `n` inside entry `e` (R8: `origStart + (n - from)`, never past `origEnd`); `n` itself when the mapping gives no original range. */
+function originalLine(e: MethodEntry, n: number): number {
+  if (e.from <= 0 || e.origStart <= 0) return n;
+  return Math.min(e.origStart + (n - e.from), Math.max(e.origEnd, e.origStart));
+}
+
+/** Frames one obfuscated frame is expanded to at most (a mapping file is uploaded by the project, not trusted to be small). */
+const MAX_INLINED_FRAMES = 20;
+/**
+ * Lines added by unfolding in one stack (beyond one line per input line). The stack is client-controlled and every frame can be aimed at the
+ * deepest inline group of the mapping: without this, a stack of MAX_STACK_LINES frames would come out MAX_INLINED_FRAMES times longer.
+ * Once spent, the remaining frames are still retraced, on one line each.
+ */
+export const MAX_UNFOLDED_LINES = 400;
+
+/**
+ * Restores class and method names of an Android stack trace; line numbers are mapped back to the source when the mapping carries the original range.
+ * R8 inlining: several entries share the same obfuscated range (the inlined callee first, then its callers, as in the file); the frame is then
+ * replaced by one line per entry, innermost first, like R8's own retrace.
+ */
 export function retrace(stack: string, map: R8Mapping): string {
-  return lines(stack).map((line) => {
+  let unfolded = 0;
+  return lines(stack).flatMap((line) => {
     const f = R8_FRAME.exec(line);
     if (f) {
       const cls = map.classes.get(f[2]);
-      if (!cls) return line;
+      if (!cls) return [line];
       const entries = cls.methods.get(f[3]) ?? [];
       const n = f[5] ? Number(f[5]) : undefined;
-      const e = (n !== undefined && entries.find((x) => x.to > 0 && x.from <= n && n <= x.to)) || entries.find((x) => x.to === 0) || entries[0];
-      return `${f[1]}${e ? e.cls : cls.name}.${e ? e.name : f[3]}(${f[4]}${f[5] ? `:${f[5]}` : ''})${f[6]}`;
+      const inRange = n !== undefined ? entries.filter((x) => x.to > 0 && x.from <= n && n <= x.to).slice(0, MAX_INLINED_FRAMES) : [];
+      const frame = (e: MethodEntry | undefined, shown: string) => `${f[1]}${e ? e.cls : cls.name}.${e ? e.name : f[3]}(${f[4]}${shown})${f[6]}`;
+      if (inRange.length && n !== undefined) {
+        const shown = inRange.slice(0, 1 + Math.min(inRange.length - 1, MAX_UNFOLDED_LINES - unfolded));
+        unfolded += shown.length - 1;
+        return shown.map((e) => frame(e, `:${originalLine(e, n)}`));
+      }
+      return [frame(entries.find((x) => x.to === 0) || entries[0], f[5] ? `:${f[5]}` : '')];
     }
     const h = R8_HEAD.exec(line);
     const cls = h && map.classes.get(h[2]);
-    return h && cls ? `${h[1]}${cls.name}${h[3] ?? ''}` : line;
+    return [h && cls ? `${h[1]}${cls.name}${h[3] ?? ''}` : line];
   }).join('\n');
 }
 

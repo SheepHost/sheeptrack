@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Length, Matches, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsISO8601, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
 
 const ISSUE_STATUSES = ['open', 'resolved', 'ignored', 'regressed'] as const;
 const STATUS = ISSUE_STATUSES.join('|');
@@ -14,7 +14,7 @@ export class IssuesQuery {
   @ApiPropertyOptional({ description: 'Substring of the title' }) @IsOptional() @IsString() @Length(1, 200) q?: string;
   @ApiPropertyOptional({ enum: ['lastSeen', 'firstSeen', 'count'], default: 'lastSeen' }) @IsOptional() @IsIn(['lastSeen', 'firstSeen', 'count']) sort?: 'lastSeen' | 'firstSeen' | 'count';
   @ApiPropertyOptional({ default: 50, maximum: 200 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
-  @ApiPropertyOptional() @IsOptional() @IsUUID() cursor?: string;
+  @ApiPropertyOptional({ description: 'Opaque `nextCursor` of the previous page (valid for the same `sort`); an invalid one is a 400' }) @IsOptional() @IsString() @Length(1, 200) cursor?: string;
 }
 
 export class IssueDetailQuery {
