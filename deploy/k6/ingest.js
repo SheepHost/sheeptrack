@@ -5,6 +5,7 @@ import { check } from 'k6';
 
 const BASE = __ENV.BASE_URL || 'http://localhost:3000';
 const KEY = __ENV.API_KEY;
+if (!KEY) throw new Error('API_KEY is required: k6 run -e API_KEY=<public key> deploy/k6/ingest.js');
 const BATCH = Number(__ENV.BATCH || 20);
 // 10 x 100 000 / 86 400 s ≈ 11,6 événements/s en moyenne ; RATE = lots par seconde.
 const EVENTS_PER_SEC = (10 * 100000) / 86400 * Number(__ENV.PEAK || 1);
