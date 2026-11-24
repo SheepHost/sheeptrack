@@ -18,6 +18,7 @@ process.env.OPERATOR_EMAILS = `${OPERATOR_EMAIL.toUpperCase()}, other-op@e2e.tes
 process.env.SIGNUP_RATE_PER_HOUR = '14';
 
 let h: Harness;
+let AuthService: typeof import('../auth/auth.service.js').AuthService;
 const mails: { to: string; text: string }[] = [];
 const PASSWORD = 'correct horse battery';
 
@@ -25,10 +26,13 @@ before(async () => {
   h = await start();
   const { MailerService } = await import('../core/mailer.service.js');
   h.app.get(MailerService, { strict: false }).send = async (to: string, _s: string, text: string) => void mails.push({ to, text });
+  ({ AuthService } = await import('../auth/auth.service.js'));
 });
 after(() => h?.close());
 
 const q = (sql: string, params: unknown[] = []) => h.owner.query(sql, params);
+/** resend-verification and forgot-password answer before sending: wait for the detached mail before reading it. */
+const mailsSent = () => h.app.get(AuthService, { strict: false }).drain();
 const tokenFor = (email: string) => {
   const m = [...mails].reverse().find((x) => x.to === email);
   return /token=([\w-]+)/.exec(m?.text ?? '')?.[1] ?? '';
@@ -84,6 +88,7 @@ test('e-mail verification: no session before the link, single-use token, expiry'
   const resend = new Client(h.base);
   assert.equal((await resend.req('POST', '/api/v1/auth/resend-verification', { email: e2 })).status, 204);
   assert.equal((await resend.req('POST', '/api/v1/auth/resend-verification', { email: `ghost-${randomUUID()}@e2e.test` })).status, 204, 'no account oracle');
+  await mailsSent();
   assert.equal((await new Client(h.base).req('POST', '/api/v1/auth/verify-email', { token: tokenFor(e2) })).status, 200);
 });
 

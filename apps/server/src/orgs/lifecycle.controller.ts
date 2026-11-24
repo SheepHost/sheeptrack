@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 import { MinRole, Tenant } from '../auth/decorators.js';
 import { config } from '../config.js';
+import { withAdvisoryLock } from '../core/lock.js';
 import { renewing } from '../billing/billing.service.js';
 import { AuditService } from '../core/audit.service.js';
 import { randomToken } from '../core/crypto.js';
@@ -13,14 +14,19 @@ import { PrismaService } from '../core/prisma.service.js';
 import { S3Service, exportKey, orgPrefix } from '../core/s3.service.js';
 import { archiveChunks, txExportSource, type ExportStats } from '../gdpr/org-export.js';
 import type { TenantStore } from '../core/tenant-context.js';
+import { ExportGate } from './export-gate.js';
 import { GrantSupportDto, RequestDeletionDto } from './lifecycle.dto.js';
 
+type ExportResult = { id: string; bytes: number; blobs: number; eventsTruncated: boolean; tables: ExportStats['tables'] };
 const EXPORT_ID_RE = /^[A-Za-z0-9_-]{8,60}$/;
 
 /** FR-ORG-12 (export, deletion with grace period) and FR-ORG-13 (support access grants). Owner only; refused in a support session. */
 @ApiTags('organizations')
 @Controller('api/v1/organizations/:orgId')
 export class OrgLifecycleController {
+  /** Exports hold a pooled connection for minutes: capped per instance (config.exportConcurrency) and one per organization. */
+  private readonly exports = new ExportGate(config.exportConcurrency);
+
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly s3: S3Service) {}
 
   private owner(t: TenantStore) {
@@ -33,11 +39,25 @@ export class OrgLifecycleController {
    * Full export: one gzipped JSON archive in S3 (all tenant tables, members, projects, key metadata, events) plus the
    * list of every blob the organization owns in the bucket. Streamed end to end (DB cursors -> gzip -> multipart upload):
    * memory is one batch plus one upload part whatever the volume. Events are capped at 1M rows (flagged in the archive).
+   * 409 while another export of the organization runs (on any replica), 429 + Retry-After when this instance is at its limit.
    */
   @MinRole('owner')
   @Post('export')
   async createExport(@Tenant() t: TenantStore, @Param('orgId') orgId: string) {
     this.owner(t);
+    const release = this.exports.acquire(orgId);
+    try {
+      let result: ExportResult | undefined;
+      // Cross-replica guard (the gate only knows this process): a second export of the same organization elsewhere is refused.
+      const ran = await withAdvisoryLock(`org-export.${orgId}`, async () => { result = await this.runExport(t, orgId); });
+      if (!ran || !result) throw new ConflictException('An export is already running for this organization: wait for it to finish');
+      return result;
+    } finally {
+      release();
+    }
+  }
+
+  private async runExport(t: TenantStore, orgId: string): Promise<ExportResult> {
     const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, include: { plan: true } });
     const [members, projects, apiKeys] = await Promise.all([
       this.prisma.membership.findMany({ where: { organizationId: orgId }, include: { user: { select: { email: true, name: true } } } }),

@@ -42,17 +42,20 @@ function setup() {
     },
   };
   prisma.$transaction = async (x: unknown) => (typeof x === 'function' ? x(prisma) : Promise.all(x as Promise<unknown>[]));
-  const mailer = { send: async (to: string, _s: string, text: string) => { if (mailFails) throw new Error('smtp down'); mails.push({ to, text }); } };
+  let mailGate: Promise<void> | null = null;
+  const mailer = { send: async (to: string, _s: string, text: string) => { if (mailGate) await mailGate; if (mailFails) throw new Error('smtp down'); mails.push({ to, text }); } };
   const audit = { log: async (_o: string, _a: string, action: string) => { audits.push(action); } };
   const jwt = new JwtService({ secret: config.jwtSecret });
   const auth = new AuthService(prisma as never, jwt, audit as never, mailer as never);
   const tokenOf = (i: number) => new URL(/https?:\S+/.exec(mails[i].text)![0]).searchParams.get('token')!;
-  return { auth, user, rows: () => rows, mails, audits, tokenOf, failMail: (v: boolean) => { mailFails = v; } };
+  /** The mail is sent after the answer: waits for the detached work. */
+  const request = async (email: string, ip: string) => { await auth.requestPasswordReset(email, ip); await auth.drain(); };
+  return { auth, request, user, rows: () => rows, mails, audits, tokenOf, failMail: (v: boolean) => { mailFails = v; }, holdMail: (g: Promise<void> | null) => { mailGate = g; } };
 }
 
 test('password reset: link mailed, new password set, sessions revoked, single use', async () => {
   const s = setup();
-  await s.auth.requestPasswordReset(' Owner@Example.com ', '1.1.1.1');
+  await s.request(' Owner@Example.com ', '1.1.1.1');
   assert.equal(s.mails.length, 1);
   assert.equal(s.mails[0].to, 'owner@example.com');
   const token = s.tokenOf(0);
@@ -70,34 +73,198 @@ test('password reset: link mailed, new password set, sessions revoked, single us
 
 test('password reset: unknown address answers the same and sends nothing; a new request kills the old link', async () => {
   const s = setup();
-  await s.auth.requestPasswordReset('nobody@example.com', '2.2.2.2');
+  await s.request('nobody@example.com', '2.2.2.2');
   assert.equal(s.mails.length, 0);
 
-  await s.auth.requestPasswordReset('owner@example.com', '2.2.2.2');
-  await s.auth.requestPasswordReset('owner@example.com', '2.2.2.2');
+  await s.request('owner@example.com', '2.2.2.2');
+  await s.request('owner@example.com', '2.2.2.2');
   await assert.rejects(s.auth.resetPassword(s.tokenOf(0), 'a-brand-new-password', '2.2.2.2'), /invalid or expired/);
   await s.auth.resetPassword(s.tokenOf(1), 'a-brand-new-password', '2.2.2.2');
 });
 
 test('password reset: expired link refused, requests throttled per address', async () => {
   const s = setup();
-  await s.auth.requestPasswordReset('owner@example.com', '3.3.3.3');
+  await s.request('owner@example.com', '3.3.3.3');
   s.rows()[0].expiresAt = new Date(Date.now() - 1000);
   await assert.rejects(s.auth.resetPassword(s.tokenOf(0), 'a-brand-new-password', '3.3.3.3'), /invalid or expired/);
   assert.equal(s.user.passwordHash, 'old');
 
-  await s.auth.requestPasswordReset('owner@example.com', '4.4.4.4');
-  await s.auth.requestPasswordReset('owner@example.com', '5.5.5.5');
+  await s.request('owner@example.com', '4.4.4.4');
+  await s.request('owner@example.com', '5.5.5.5');
   await assert.rejects(s.auth.requestPasswordReset('owner@example.com', '6.6.6.6'), /Too many/);
 });
 
 test('password reset: a mail outage answers like an unknown address and keeps the previous link working', async () => {
   const s = setup();
-  await s.auth.requestPasswordReset('owner@example.com', '7.7.7.7');
+  await s.request('owner@example.com', '7.7.7.7');
   s.failMail(true);
-  await s.auth.requestPasswordReset('owner@example.com', '7.7.7.7'); // no throw: same 204 as for an unknown address
+  await s.request('owner@example.com', '7.7.7.7'); // no throw: same 204 as for an unknown address
   assert.equal(s.rows().length, 1, 'the unsent link is removed, the older one kept');
   s.failMail(false);
   await s.auth.resetPassword(s.tokenOf(0), 'a-brand-new-password', '7.7.7.7');
   assert.ok(await argon2.verify(s.user.passwordHash, 'a-brand-new-password'));
+});
+
+test('forgot password: the answer does not wait for the database write or the mail (no timing oracle), the mail follows', async () => {
+  const s = setup();
+  let release!: () => void;
+  s.holdMail(new Promise<void>((r) => { release = r; }));
+  await s.auth.requestPasswordReset('owner@example.com', '8.8.8.8'); // resolves although the mail is still blocked
+  assert.equal(s.mails.length, 0, 'nothing sent yet');
+  release();
+  await s.auth.drain();
+  assert.equal(s.mails.length, 1, 'the mail goes out once the gate opens');
+  s.holdMail(null);
+  await s.auth.requestPasswordReset('nobody@example.com', '8.8.8.8'); // same path, nothing to send
+  await s.auth.drain();
+  assert.equal(s.mails.length, 1);
+});
+
+test('forgot password: a failing database or mail never rejects the answer nor leaves an unhandled rejection', async () => {
+  const s = setup();
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => unhandled.push(e);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    s.failMail(true);
+    await s.auth.requestPasswordReset('owner@example.com', '9.9.9.9');
+    await s.auth.drain();
+    (s.auth as unknown as { prisma: { user: { findUnique: () => Promise<never> } } }).prisma.user.findUnique = async () => { throw new Error('db down'); };
+    await s.auth.requestPasswordReset('owner@example.com', '9.9.9.8');
+    await s.auth.drain();
+    await new Promise((r) => setImmediate(r));
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+  assert.deepEqual(unhandled, []);
+  assert.equal(s.mails.length, 0);
+});
+
+test('resend verification: same detached behaviour, mail only for an unverified account', async () => {
+  const s = setup();
+  const sent: string[] = [];
+  const prisma = (s.auth as unknown as { prisma: Record<string, any> }).prisma;
+  prisma.emailVerification = { deleteMany: async () => ({}), create: async () => ({}) };
+  prisma.$transaction = async (x: unknown) => (typeof x === 'function' ? x(prisma) : Promise.all(x as Promise<unknown>[]));
+  const mailer = (s.auth as unknown as { mailer: { send: (to: string) => Promise<void> } }).mailer;
+  mailer.send = async (to: string) => { sent.push(to); };
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const real = prisma.user.findUnique;
+  prisma.user.findUnique = async (a: unknown) => { await gate; return real(a); };
+  await s.auth.resendVerification('Owner@example.com', '10.0.0.1'); // answers before the lookup finished
+  assert.deepEqual(sent, []);
+  release();
+  await s.auth.drain();
+  assert.deepEqual(sent, ['owner@example.com']);
+
+  s.user.emailVerifiedAt = new Date();
+  await s.auth.resendVerification('owner@example.com', '10.0.0.2');
+  await s.auth.resendVerification('nobody@example.com', '10.0.0.2');
+  await s.auth.drain();
+  assert.deepEqual(sent, ['owner@example.com'], 'verified and unknown addresses get nothing');
+  await assert.rejects(s.auth.resendVerification('owner@example.com', '10.0.0.3').then(() => s.auth.resendVerification('owner@example.com', '10.0.0.3')).then(() => s.auth.resendVerification('owner@example.com', '10.0.0.3')).then(() => s.auth.resendVerification('owner@example.com', '10.0.0.3')), /Too many/);
+});
+
+/** Captures what the service logs, without printing it. */
+function captureLog(auth: AuthService) {
+  const errors: string[] = [];
+  (auth as unknown as { log: { error: (m: string) => void } }).log = { error: (m) => { errors.push(m); } };
+  return errors;
+}
+
+test('drain: gives up after its timeout on a stuck task and logs how many were lost', async () => {
+  const s = setup();
+  const errors = captureLog(s.auth);
+  s.holdMail(new Promise<void>(() => undefined)); // an SMTP server that never answers
+  await s.auth.requestPasswordReset('owner@example.com', '1.1.1.1');
+  const t0 = Date.now();
+  await s.auth.drain(60);
+  const took = Date.now() - t0;
+  assert.ok(took >= 50 && took < 1000, `returned after the timeout, took ${took} ms`);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /1 detached task\(s\).*still pending after 60 ms, lost/);
+});
+
+test('drain: returns at once when nothing is pending or when the work finishes in time, with no log and no leftover timer', async () => {
+  const s = setup();
+  const errors = captureLog(s.auth);
+  const t0 = Date.now();
+  await s.auth.drain(5000); // would block 5 s if the timer were awaited
+  await s.request('owner@example.com', '1.1.1.1');
+  assert.ok(Date.now() - t0 < 1000);
+  assert.equal(s.mails.length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('detach: beyond 1000 pending tasks the work is dropped and logged instead of piling up', async () => {
+  const s = setup();
+  const errors = captureLog(s.auth);
+  const detach = (s.auth as unknown as { detach: (what: string, work: () => Promise<void>) => void }).detach.bind(s.auth);
+  const detached = (s.auth as unknown as { detached: Set<Promise<void>> }).detached;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let started = 0;
+  for (let i = 0; i < 1000; i++) detach('mail', async () => { started++; await gate; });
+  assert.equal(detached.size, 1000, 'exactly at the limit: all kept');
+  assert.deepEqual(errors, []);
+  let overflowRan = false;
+  detach('overflow mail', async () => { overflowRan = true; });
+  assert.equal(detached.size, 1000, 'the 1001st is not queued');
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /overflow mail: dropped, 1000 detached tasks already pending/);
+  release();
+  await s.auth.drain();
+  assert.equal(started, 1000);
+  assert.equal(overflowRan, false);
+  assert.equal(detached.size, 0);
+  detach('after', async () => { overflowRan = true; }); // room again once the queue emptied
+  await s.auth.drain();
+  assert.equal(overflowRan, true);
+});
+
+test('SSO enforced: sign-up with a password is refused (403 ssoRequired) before any account is created', async () => {
+  const s = setup();
+  const prisma = (s.auth as unknown as { prisma: Record<string, any> }).prisma;
+  const asked: string[] = [];
+  prisma.orgDomain.findFirst = async ({ where }: { where: { domain: string } }) => { asked.push(where.domain); return where.domain === 'corp.example' ? { id: 'd1' } : null; };
+  let transactions = 0;
+  const realTx = prisma.$transaction;
+  prisma.$transaction = async (...a: unknown[]) => { transactions++; return realTx(...a); };
+  await assert.rejects(s.auth.signup({ email: ' New@Corp.example ', password: 'a-long-enough-password' }), (e: any) => e.getStatus() === 403 && e.getResponse().ssoRequired === true);
+  assert.deepEqual(asked, ['corp.example'], 'the e-mail is normalized and its domain looked up');
+  assert.equal(transactions, 0, 'nothing was written');
+});
+
+test('SSO enforced: verify-email refuses to open a session for such an address and leaves the link unused', async () => {
+  const s = setup();
+  const prisma = (s.auth as unknown as { prisma: Record<string, any> }).prisma;
+  const row = { id: 'v1', userId: 'u1', tokenHash: sha256('tok'), expiresAt: new Date(Date.now() + 60_000), usedAt: null as Date | null };
+  let updates = 0;
+  prisma.emailVerification = {
+    findUnique: async () => row,
+    updateMany: async () => { updates++; row.usedAt = new Date(); return { count: 1 }; },
+  };
+  prisma.orgDomain.findFirst = async () => ({ id: 'd1' });
+  await assert.rejects(s.auth.verifyEmail('tok'), (e: any) => e.getStatus() === 403 && e.getResponse().ssoRequired === true);
+  assert.equal(updates, 0);
+  assert.equal(row.usedAt, null);
+  assert.equal(s.user.emailVerifiedAt, null);
+
+  // Control: without enforcement the same link verifies the address.
+  prisma.orgDomain.findFirst = async () => null;
+  prisma.user.update = async ({ data }: { data: { emailVerifiedAt: Date } }) => { s.user.emailVerifiedAt = data.emailVerifiedAt; return s.user; };
+  await s.auth.verifyEmail('tok');
+  assert.equal(updates, 1);
+  assert.ok(s.user.emailVerifiedAt);
+});
+
+test('totpVerify: throttled like the login step (5 tries per window, then 429 with Retry-After), per user', async () => {
+  const s = setup();
+  const prisma = (s.auth as unknown as { prisma: Record<string, any> }).prisma;
+  prisma.user.findUniqueOrThrow = async () => ({ ...s.user, totpSecret: null }); // enrollment not started: each try is refused, but still counted
+  for (let i = 0; i < 5; i++) await assert.rejects(s.auth.totpVerify('u1', '000000'), (e: any) => e.getStatus() === 403);
+  await assert.rejects(s.auth.totpVerify('u1', '000000'), (e: any) => e.getStatus() === 429 && e.retryAfter > 0);
+  await assert.rejects(s.auth.totpVerify('u2', '000000'), (e: any) => e.getStatus() === 403, 'another user has a bucket of their own');
+  await assert.rejects(s.auth.totpDisable('u1', '000000'), (e: any) => e.getStatus() === 429, 'totpDisable shares the bucket');
 });

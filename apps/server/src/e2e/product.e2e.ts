@@ -224,8 +224,15 @@ test('sessions: replay chunks relayed (gzip), share links (expiry, revocation, s
   await h.owner.query(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'member')`, [X.userId, A.orgId]);
   const xl = await X.client.req('POST', `${base()}/share-links`, { targetKind: 'replay', targetId: sid, expiresInDays: 1 });
   assert.equal(xl.status, 201, xl.text);
+  const keyOf = (name: string, by: string) => h.owner.query(
+    `INSERT INTO api_keys (project_id, organization_id, name, key_hash, prefix, scopes, created_by) VALUES ($1, $2, $3, $4, 'sk_test', ARRAY['read'], $5)`,
+    [p.id, A.orgId, name, `hash-${randomUUID()}`, by]);
+  await keyOf('by-x', X.userId);
+  await keyOf('by-owner', A.userId);
   assert.equal((await A.client.req('DELETE', `/api/v1/organizations/${A.orgId}/members/${X.userId}`)).status, 204);
   assert.equal((await sdk().req('GET', `/api/v1/share/${xl.json.token}`)).status, 404, 'revoked with the member');
+  const revoked = await h.owner.query(`SELECT name, revoked_at IS NOT NULL AS revoked FROM api_keys WHERE project_id = $1 AND name IN ('by-x', 'by-owner') ORDER BY name`, [p.id]);
+  assert.deepEqual(revoked.rows.map((r: { name: string; revoked: boolean }) => [r.name, r.revoked]), [['by-owner', false], ['by-x', true]], 'API keys die with their creator, the others stay');
 
   const proj = (await A.client.req('POST', `${base()}/share-links`, { targetKind: 'project' })).json;
   const pl = await sdk().req('GET', `/api/v1/share/${proj.token}/sessions?limit=1`);

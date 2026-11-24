@@ -12,6 +12,11 @@ export function checkSecret(name: string, value: string, production: boolean): s
   if (production && (value.length < 32 || value.includes('change-me'))) throw new Error(`${name} must be a random string of at least 32 characters (openssl rand -hex 32), not a default value`);
   return value;
 }
+/** Production refuses an empty value for a setting without which a feature fails later (a 500 after the request was accepted); dev/test stay permissive. */
+export function requireInProduction(name: string, value: string | undefined, production: boolean, why: string): string {
+  if (production && !value?.trim()) throw new Error(`${name} is required in production: ${why}`);
+  return value ?? '';
+}
 /** Positive integer setting: blank or unset gives the default, anything else that is not an integer >= min stops startup. */
 export function positiveInt(name: string, raw: string | undefined, def: number, min = 1): number {
   if (raw === undefined || raw.trim() === '') return def;
@@ -19,16 +24,20 @@ export function positiveInt(name: string, raw: string | undefined, def: number, 
   if (!Number.isInteger(n) || n < min) throw new Error(`${name} must be an integer >= ${min} (got "${raw}")`);
   return n;
 }
+/**
+ * Production = an https PUBLIC_URL, and nothing else. NODE_ENV is deliberately not a trigger: deploy/Dockerfile sets NODE_ENV=production
+ * on every image, including the one the root docker-compose.yml (README quickstart) builds with an http PUBLIC_URL and dev secrets.
+ */
 const production = (e.PUBLIC_URL ?? '').startsWith('https://');
 
 export const config = {
-  port: Number(e.PORT ?? 3000),
+  port: positiveInt('PORT', e.PORT, 3000),
   logLevel: e.LOG_LEVEL ?? 'info',
   databaseUrl: required('DATABASE_URL'),
   /** Connections in the PostgreSQL pool, per replica. */
-  databasePoolMax: Number(e.DATABASE_POOL_MAX ?? 20),
+  databasePoolMax: positiveInt('DATABASE_POOL_MAX', e.DATABASE_POOL_MAX, 20),
   /** Analytics queries running at once, per replica: their forks must leave pool connections for everything else. */
-  analyticsConcurrency: Number(e.ANALYTICS_CONCURRENCY ?? 5),
+  analyticsConcurrency: positiveInt('ANALYTICS_CONCURRENCY', e.ANALYTICS_CONCURRENCY, 5),
   publicUrl: (e.PUBLIC_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
   /** express "trust proxy" value: false or a list of addresses/subnets. */
   trustProxy: e.TRUST_PROXY ? e.TRUST_PROXY.split(',').map((s) => s.trim()) : false,
@@ -47,10 +56,10 @@ export const config = {
   requireEmailVerification: e.TENANCY_MODE === 'multi' && e.REQUIRE_EMAIL_VERIFICATION !== 'false',
   /** Bearer token for /metrics; unset = internal network only. */
   metricsToken: e.METRICS_TOKEN || undefined,
-  orgDeletionGraceDays: Number(e.ORG_DELETION_GRACE_DAYS ?? 14),
+  orgDeletionGraceDays: positiveInt('ORG_DELETION_GRACE_DAYS', e.ORG_DELETION_GRACE_DAYS, 14, 0),
   backupRetentionDays: 14,
   /** Open sign-ups per hour and per IP (FR-ORG-11). */
-  signupRatePerHour: Number(e.SIGNUP_RATE_PER_HOUR ?? 5),
+  signupRatePerHour: positiveInt('SIGNUP_RATE_PER_HOUR', e.SIGNUP_RATE_PER_HOUR, 5),
   /** REST API keys (sk_…): requests per second and burst, per key. The MCP endpoint has its own limit. */
   apiRate: { perSecond: positiveInt('API_RATE_PER_SECOND', e.API_RATE_PER_SECOND, 10), burst: positiveInt('API_RATE_BURST', e.API_RATE_BURST, 50),
     /** Source map uploads (CI bursts of hundreds of files, not retried on 429 by the CLI): a bucket of their own, per key. */
@@ -63,13 +72,15 @@ export const config = {
     /** Milliseconds a slot can be held; the request is cut after that. */
     timeoutMs: positiveInt('SOURCEMAP_UPLOAD_TIMEOUT_MS', e.SOURCEMAP_UPLOAD_TIMEOUT_MS, 120_000, 1000),
   },
-  consentLogRetentionDays: Number(e.CONSENT_LOG_RETENTION_DAYS ?? 395),
+  /** Organization exports running at once, per replica: each holds a database connection for up to ten minutes (one per organization at most). */
+  exportConcurrency: positiveInt('EXPORT_CONCURRENCY', e.EXPORT_CONCURRENCY, 2),
+  consentLogRetentionDays: positiveInt('CONSENT_LOG_RETENTION_DAYS', e.CONSENT_LOG_RETENTION_DAYS, 395),
   s3: {
     endpoint: e.S3_ENDPOINT || undefined,
     region: e.S3_REGION ?? 'us-east-1',
     bucket: e.S3_BUCKET ?? 'sheeptrack',
-    accessKeyId: e.S3_ACCESS_KEY ?? '',
-    secretAccessKey: e.S3_SECRET_KEY ?? '',
+    accessKeyId: requireInProduction('S3_ACCESS_KEY', e.S3_ACCESS_KEY, production, 'session replays, exports and blobs are written to the bucket with it (no default credential chain)'),
+    secretAccessKey: requireInProduction('S3_SECRET_KEY', e.S3_SECRET_KEY, production, 'session replays, exports and blobs are written to the bucket with it (no default credential chain)'),
   },
   /** Plan name given to new organizations and to those whose subscription ends (the free tier). Unset = no plan. */
   defaultPlan: e.DEFAULT_PLAN || undefined,

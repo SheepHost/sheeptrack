@@ -7,7 +7,7 @@ export class UpdateConsentDto {
   @IsOptional() @IsArray() categories?: unknown[];
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'By language (fr and en required): { title, body, accept_all, reject_all, customize, save, manage, categories }' })
   @IsOptional() @IsObject() texts?: Record<string, unknown>;
-  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: '{ enabled, exempt_analytics, respect_gpc, validity_days (<= 395), regions: eu|always, style }' })
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: '{ enabled, exempt_analytics, respect_gpc, validity_days (<= 395), regions: eu|always, style }. Merged field by field: a field that is absent or null keeps its current value (null no longer resets it to the default; send the default value to reset)' })
   @IsOptional() @IsObject() settings?: Record<string, unknown>;
 }
 

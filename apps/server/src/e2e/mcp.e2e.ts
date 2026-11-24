@@ -114,7 +114,7 @@ test('write tools: an annotation and an issue status change go through the servi
 
   const n = await call(writeKey.secret, 'create_annotation', { text: 'Release 1.3.0' });
   assert.ok(!n.isError, n.content[0].text);
-  const { rows } = await h.owner.query(`SELECT action, actor FROM audit_log WHERE organization_id = $1 AND action IN ('issue.status', 'annotation.create') ORDER BY action`, [A.orgId]);
+  const { rows } = await h.owner.query(`SELECT action, actor FROM audit_log WHERE organization_id = $1 AND action IN ('issue.status', 'annotation.create') AND actor LIKE 'api_key:%' ORDER BY action`, [A.orgId]);
   assert.deepEqual(rows, [{ action: 'annotation.create', actor: `api_key:${writeKey.id}` }, { action: 'issue.status', actor: `api_key:${writeKey.id}` }]);
   assert.equal((await call(writeKey.secret, 'create_annotation', { text: '' })).isError, true, 'empty text');
   assert.equal((await call(writeKey.secret, 'create_annotation', { text: 'x'.repeat(501) })).isError, true, 'text one over the limit');

@@ -8,6 +8,8 @@ import { config } from '../config.js';
  */
 export async function withAdvisoryLock(name: string, fn: () => Promise<void>): Promise<boolean> {
   const client = new pg.Client({ connectionString: config.databaseUrl });
+  // An idle dedicated connection can be dropped (DB failover, idle_session_timeout): without a listener, pg's 'error' event would crash the process.
+  client.on('error', (err) => Logger.error(`advisory lock "${name}": connection lost (${err.message})`, undefined, 'withAdvisoryLock'));
   await client.connect();
   try {
     const { rows } = await client.query<{ ok: boolean }>('SELECT pg_try_advisory_lock(hashtext($1)) AS ok', [`sheeptrack.${name}`]);
@@ -15,11 +17,13 @@ export async function withAdvisoryLock(name: string, fn: () => Promise<void>): P
     try {
       await fn();
     } finally {
-      await client.query('SELECT pg_advisory_unlock(hashtext($1))', [`sheeptrack.${name}`]);
+      // A dropped connection (failover, idle timeout) makes the unlock throw: the lock went away with the session, and a failure here must
+      // not turn the success of fn (an export already written to S3, say) into an error.
+      await client.query('SELECT pg_advisory_unlock(hashtext($1))', [`sheeptrack.${name}`]).catch((err: Error) => Logger.warn(`advisory lock "${name}": unlock failed, released with the session (${err.message})`, 'withAdvisoryLock'));
     }
     return true;
   } finally {
-    await client.end();
+    await client.end().catch(() => undefined); // already broken connection: nothing left to close
   }
 }
 

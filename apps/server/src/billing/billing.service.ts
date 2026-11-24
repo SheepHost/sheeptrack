@@ -64,6 +64,11 @@ export class BillingService {
     const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId } });
     // A second Checkout would create a second, parallel subscription: plan changes go through the portal.
     if (org.stripeSubscriptionId && PAID.has(org.billingStatus)) throw new ConflictException('A subscription is already active: change it from the billing portal');
+    // `incomplete` = a Checkout still being paid (3-D Secure): a second session would end with two subscriptions billing the same customer.
+    // Someone who abandoned the 3-D Secure step cannot start over until Stripe expires it (`incomplete_expired`, within 24 hours): say so.
+    if (org.stripeSubscriptionId && org.billingStatus === 'incomplete') {
+      throw new ConflictException('A subscription payment is still pending (an unfinished card confirmation, for example): complete or cancel it from the billing portal. If you abandoned it, it expires on its own within 24 hours and you can then subscribe again');
+    }
     const customer = await this.customerFor(orgId, user.email);
     const back = `${config.publicUrl}/organization`;
     const s = await stripeRequest<{ url: string }>(cfg, 'POST', 'checkout/sessions', {
@@ -101,24 +106,36 @@ export class BillingService {
     if (event.type.startsWith('customer.subscription.')) return this.sync(o.id);
   }
 
+  /**
+   * Mirrors the subscription on its organization. Serialized per organization and re-read from Stripe under the lock: two webhooks
+   * racing (`updated(active)` read before the cancellation, `deleted` written, then `updated` overwriting with `active`) would
+   * otherwise leave a cancelled organization on its paid plan. The lock is transaction-scoped, so it is released on any failure.
+   */
   async sync(subscriptionId: string) {
     const cfg = this.cfg();
-    const sub = await stripeRequest<StripeSubscription>(cfg, 'GET', `subscriptions/${encodeURIComponent(subscriptionId)}`);
-    const org = await this.prisma.organization.findUnique({ where: { stripeCustomerId: sub.customer } });
-    if (!org) return void this.log.warn(`subscription ${sub.id}: no organization for customer ${sub.customer}`);
-    // An older subscription of the same customer must not overwrite the current one.
-    if (org.stripeSubscriptionId && org.stripeSubscriptionId !== sub.id && PAID.has(org.billingStatus) && !PAID.has(sub.status)) return;
-    const item = sub.items.data[0];
-    const plan = item && (await this.prisma.plan.findUnique({ where: { stripePriceId: item.price.id } }));
-    if (PAID.has(sub.status) && !plan) this.log.error(`subscription ${sub.id}: price ${item?.price.id} matches no plan; default plan applied`);
-    // An unknown price must not keep the previous (possibly higher) plan.
-    const planId = PAID.has(sub.status) && plan ? plan.id : await defaultPlanId(this.prisma);
-    const periodEnd = item?.current_period_end ?? sub.current_period_end;
-    await this.prisma.organization.update({
-      where: { id: org.id },
-      data: { planId, stripeSubscriptionId: sub.id, billingStatus: sub.status, cancelAtPeriodEnd: sub.cancel_at_period_end, currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null },
-    });
-    if (planId !== org.planId || sub.status !== org.billingStatus)
-      await this.audit.log(org.id, 'system:stripe', 'billing.subscription.sync', sub.id, { status: sub.status, planId });
+    // Only to learn which organization this is: the state that gets written is read again under the lock.
+    const probe = await stripeRequest<StripeSubscription>(cfg, 'GET', `subscriptions/${encodeURIComponent(subscriptionId)}`);
+    const found = await this.prisma.organization.findUnique({ where: { stripeCustomerId: probe.customer }, select: { id: true } });
+    if (!found) return void this.log.warn(`subscription ${probe.id}: no organization for customer ${probe.customer}`);
+    const applied = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.billing.${found.id}`}))`;
+      const sub = await stripeRequest<StripeSubscription>(cfg, 'GET', `subscriptions/${encodeURIComponent(subscriptionId)}`);
+      const org = await tx.organization.findUnique({ where: { id: found.id } });
+      if (!org || sub.customer !== org.stripeCustomerId) return void this.log.warn(`subscription ${sub.id}: customer ${sub.customer} no longer matches organization ${found.id}`);
+      // An older subscription of the same customer must not overwrite the current one.
+      if (org.stripeSubscriptionId && org.stripeSubscriptionId !== sub.id && PAID.has(org.billingStatus) && !PAID.has(sub.status)) return;
+      const item = sub.items.data[0];
+      const plan = item && (await tx.plan.findUnique({ where: { stripePriceId: item.price.id } }));
+      if (PAID.has(sub.status) && !plan) this.log.error(`subscription ${sub.id}: price ${item?.price.id} matches no plan; default plan applied`);
+      // An unknown price must not keep the previous (possibly higher) plan.
+      const planId = PAID.has(sub.status) && plan ? plan.id : await defaultPlanId(tx);
+      const periodEnd = item?.current_period_end ?? sub.current_period_end;
+      await tx.organization.update({
+        where: { id: org.id },
+        data: { planId, stripeSubscriptionId: sub.id, billingStatus: sub.status, cancelAtPeriodEnd: sub.cancel_at_period_end, currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null },
+      });
+      return { orgId: org.id, subId: sub.id, status: sub.status, planId, changed: planId !== org.planId || sub.status !== org.billingStatus };
+    }, { maxWait: 10_000, timeout: 30_000 });
+    if (applied?.changed) await this.audit.log(applied.orgId, 'system:stripe', 'billing.subscription.sync', applied.subId, { status: applied.status, planId: applied.planId });
   }
 }
