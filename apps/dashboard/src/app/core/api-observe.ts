@@ -1,19 +1,24 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { apiUrl } from './api';
-import { Filters } from './filters';
+import { apiUrl, seg } from './api';
+import { Filters, orderedDates } from './filters';
 
 // ---- period helpers (shared by overview, events, sessions, errors) ----
 export interface Bounds { from: Date; to: Date }
 const H = 3600_000, D = 24 * H;
 const SPAN: Record<string, number> = { '1h': H, '24h': D, '7d': 7 * D, '30d': 30 * D, '90d': 90 * D };
 
-/** Global range filter -> [from, to). Custom ranges are whole local days, `to` inclusive in the UI. */
+/**
+ * Global range filter -> [from, to). Custom ranges are whole local days, `to` inclusive in the UI. Bounds given the wrong way
+ * round are swapped; a custom range with only `from` runs up to now (same as the server query, see toQueryFilters); without a
+ * usable `from` it shows the default 7 days.
+ */
 export function rangeBounds(f: Pick<Filters, 'range' | 'from' | 'to'>, now = new Date()): Bounds {
-  if (f.range === 'custom' && f.from && f.to) {
-    const from = new Date(`${f.from}T00:00:00`), to = new Date(`${f.to}T00:00:00`);
-    if (from <= to) return { from, to: new Date(to.getTime() + D) };
+  if (f.range === 'custom' && f.from) {
+    const [a, b] = orderedDates(f.from, f.to);
+    const from = new Date(`${a}T00:00:00`), to = b ? new Date(`${b}T00:00:00`) : null;
+    if (!Number.isNaN(from.getTime()) && (!to || !Number.isNaN(to.getTime()))) return { from, to: to ? new Date(to.getTime() + D) : new Date(Math.max(now.getTime(), from.getTime() + D)) }; // open-ended: up to now, but never before `from` (future date: that one day)
   }
   return { from: new Date(now.getTime() - (SPAN[f.range] ?? 7 * D)), to: now };
 }
@@ -91,7 +96,7 @@ export class ObserveApi {
   private readonly http = inject(HttpClient);
   private get = <T>(path: string, q: Q = {}) => firstValueFrom(this.http.get<T>(apiUrl(path), { params: toParams(q) }));
   private post = <T>(path: string, body: unknown) => firstValueFrom(this.http.post<T>(apiUrl(path), body));
-  private p = (id: string) => `/projects/${id}`;
+  private p = (id: string) => `/projects/${seg(id)}`;
 
   static filters(b: Bounds, env: string | null, version: string | null) {
     return { dateFrom: b.from.toISOString(), dateTo: b.to.toISOString(), ...(env ? { environment: env } : {}), ...(version ? { appVersion: version } : {}) };
@@ -107,39 +112,39 @@ export class ObserveApi {
   propValues(project: string, key: string, event?: string) { return this.get<{ value: string; count: number }[]>(`${this.p(project)}/events/property-values`, { key, event }); }
 
   sessions(project: string, q: Q) { return this.get<Page<SessionRow>>(`${this.p(project)}/sessions`, q); }
-  session(project: string, id: string) { return this.get<SessionDetail>(`${this.p(project)}/sessions/${encodeURIComponent(id)}`); }
-  chunks(project: string, id: string) { return this.get<ChunkInfo[]>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/replay`); }
-  chunk(project: string, id: string, seq: number) { return this.get<unknown>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/replay/${seq}`); }
-  aiSummary(project: string, id: string) { return this.get<AiSummaryState>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/ai-summary`); }
-  generateAiSummary(project: string, id: string, lang: 'fr' | 'en') { return this.post<AiSummaryState>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/ai-summary`, { lang }); }
-  deleteSession(project: string, id: string) { return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/sessions/${encodeURIComponent(id)}`))); }
-  markViewed(project: string, id: string) { return this.post<void>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/view`, {}); }
-  comments(project: string, id: string) { return this.get<SessionComment[]>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/comments`); }
+  session(project: string, id: string) { return this.get<SessionDetail>(`${this.p(project)}/sessions/${seg(id)}`); }
+  chunks(project: string, id: string) { return this.get<ChunkInfo[]>(`${this.p(project)}/sessions/${seg(id)}/replay`); }
+  chunk(project: string, id: string, seq: number) { return this.get<unknown>(`${this.p(project)}/sessions/${seg(id)}/replay/${seq}`); }
+  aiSummary(project: string, id: string) { return this.get<AiSummaryState>(`${this.p(project)}/sessions/${seg(id)}/ai-summary`); }
+  generateAiSummary(project: string, id: string, lang: 'fr' | 'en') { return this.post<AiSummaryState>(`${this.p(project)}/sessions/${seg(id)}/ai-summary`, { lang }); }
+  deleteSession(project: string, id: string) { return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/sessions/${seg(id)}`))); }
+  markViewed(project: string, id: string) { return this.post<void>(`${this.p(project)}/sessions/${seg(id)}/view`, {}); }
+  comments(project: string, id: string) { return this.get<SessionComment[]>(`${this.p(project)}/sessions/${seg(id)}/comments`); }
   addComment(project: string, id: string, offsetMs: number, text: string) {
-    return this.post<SessionComment>(`${this.p(project)}/sessions/${encodeURIComponent(id)}/comments`, { offsetMs: Math.max(0, Math.round(offsetMs)), text });
+    return this.post<SessionComment>(`${this.p(project)}/sessions/${seg(id)}/comments`, { offsetMs: Math.max(0, Math.round(offsetMs)), text });
   }
   deleteComment(project: string, id: string, commentId: string) {
-    return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/sessions/${encodeURIComponent(id)}/comments/${commentId}`)));
+    return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/sessions/${seg(id)}/comments/${seg(commentId)}`)));
   }
   playlists(project: string, sessionId?: string) { return this.get<Playlist[]>(`${this.p(project)}/session-playlists`, { sessionId }); }
   createPlaylist(project: string, body: { name: string; kind: PlaylistKind; filters?: Record<string, string> }) { return this.post<Playlist>(`${this.p(project)}/session-playlists`, body); }
-  renamePlaylist(project: string, id: string, name: string) { return firstValueFrom(this.http.patch<Playlist>(apiUrl(`${this.p(project)}/session-playlists/${id}`), { name })); }
-  deletePlaylist(project: string, id: string) { return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/session-playlists/${id}`))); }
-  addToPlaylist(project: string, id: string, sessionId: string) { return this.post<void>(`${this.p(project)}/session-playlists/${id}/items`, { sessionId }); }
+  renamePlaylist(project: string, id: string, name: string) { return firstValueFrom(this.http.patch<Playlist>(apiUrl(`${this.p(project)}/session-playlists/${seg(id)}`), { name })); }
+  deletePlaylist(project: string, id: string) { return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/session-playlists/${seg(id)}`))); }
+  addToPlaylist(project: string, id: string, sessionId: string) { return this.post<void>(`${this.p(project)}/session-playlists/${seg(id)}/items`, { sessionId }); }
   removeFromPlaylist(project: string, id: string, sessionId: string) {
-    return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/session-playlists/${id}/items/${encodeURIComponent(sessionId)}`)));
+    return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/session-playlists/${seg(id)}/items/${seg(sessionId)}`)));
   }
   createShare(project: string, sessionId: string, expiresInDays: number) { return this.post<ShareLink>(`${this.p(project)}/share-links`, { targetKind: 'replay', targetId: sessionId, expiresInDays }); }
 
   issues(project: string, q: Q) { return this.get<Page<Issue>>(`${this.p(project)}/issues`, q); }
-  issue(project: string, id: string) { return this.get<IssueDetail>(`${this.p(project)}/issues/${id}`, { limit: 30 }); }
+  issue(project: string, id: string) { return this.get<IssueDetail>(`${this.p(project)}/issues/${seg(id)}`, { limit: 30 }); }
   setIssueStatus(project: string, id: string, status: 'open' | 'resolved' | 'ignored') {
-    return firstValueFrom(this.http.patch<Issue>(apiUrl(`${this.p(project)}/issues/${id}`), { status }));
+    return firstValueFrom(this.http.patch<Issue>(apiUrl(`${this.p(project)}/issues/${seg(id)}`), { status }));
   }
 
-  shareInfo(token: string) { return this.get<ShareInfo>(`/share/${token}`); }
-  shareSessions(token: string, q: Q) { return this.get<Page<SessionRow>>(`/share/${token}/sessions`, q); }
-  shareSession(token: string, id: string) { return this.get<SessionDetail>(`/share/${token}/sessions/${encodeURIComponent(id)}`); }
-  shareChunks(token: string, id: string) { return this.get<ChunkInfo[]>(`/share/${token}/sessions/${encodeURIComponent(id)}/replay`); }
-  shareChunk(token: string, id: string, seq: number) { return this.get<unknown>(`/share/${token}/sessions/${encodeURIComponent(id)}/replay/${seq}`); }
+  shareInfo(token: string) { return this.get<ShareInfo>(`/share/${seg(token)}`); }
+  shareSessions(token: string, q: Q) { return this.get<Page<SessionRow>>(`/share/${seg(token)}/sessions`, q); }
+  shareSession(token: string, id: string) { return this.get<SessionDetail>(`/share/${seg(token)}/sessions/${seg(id)}`); }
+  shareChunks(token: string, id: string) { return this.get<ChunkInfo[]>(`/share/${seg(token)}/sessions/${seg(id)}/replay`); }
+  shareChunk(token: string, id: string, seq: number) { return this.get<unknown>(`/share/${seg(token)}/sessions/${seg(id)}/replay/${seq}`); }
 }

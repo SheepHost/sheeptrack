@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { apiUrl } from './api';
-import { Filters } from './filters';
+import { apiUrl, seg } from './api';
+import { Filters, orderedDates } from './filters';
 
 // ---------- query model (mirrors apps/server/src/analytics/dto.ts) ----------
 export const PROP_OPS = ['eq', 'neq', 'contains', 'gt', 'gte', 'lt', 'lte', 'in', 'set', 'not_set'] as const;
@@ -63,9 +63,11 @@ export interface HeatmapSnapshot { sessionId: string; seq: number; showSeq: numb
 /** Global filters -> server FiltersDto. 1h is the only sub-day range, so it needs absolute bounds. */
 export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' | 'version'>, now = new Date()): QueryFilters {
   const out: QueryFilters = {};
-  if (f.range === 'custom' && f.from) {
-    out.dateFrom = `${f.from}T00:00:00Z`;
-    if (f.to) out.dateTo = new Date(Date.parse(`${f.to}T00:00:00Z`) + 86400_000).toISOString(); // dateTo is exclusive
+  const [from, to] = orderedDates(f.from, f.to);
+  if (f.range === 'custom' && from && !Number.isNaN(Date.parse(`${from}T00:00:00Z`))) {
+    out.dateFrom = `${from}T00:00:00Z`;
+    const end = to ? Date.parse(`${to}T00:00:00Z`) : NaN;
+    if (!Number.isNaN(end)) out.dateTo = new Date(end + 86400_000).toISOString(); // dateTo is exclusive
   } else if (f.range === '1h') out.dateFrom = new Date(now.getTime() - 3600_000).toISOString();
   else out.lastDays = ({ '24h': 1, '7d': 7, '30d': 30, '90d': 90 } as Record<string, number>)[f.range] ?? 7;
   if (f.env) out.environment = f.env;
@@ -77,9 +79,9 @@ export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' 
 export class AnalyticsApi {
   private readonly http = inject(HttpClient);
   private readonly names = new Map<string, Promise<string[]>>();
-  private p = (project: string, path: string) => apiUrl(`/projects/${project}${path}`);
+  private p = (project: string, path: string) => apiUrl(`/projects/${seg(project)}${path}`);
 
-  run<T>(project: string, type: string, body: object) { return this.http.post<T>(this.p(project, `/analytics/${type}`), body); }
+  run<T>(project: string, type: string, body: object) { return this.http.post<T>(this.p(project, `/analytics/${seg(type)}`), body); }
   dropped(project: string, body: object) { return this.http.post<DroppedResult>(this.p(project, '/analytics/funnel/dropped'), body); }
   /** Event names for autocompletion, cached per project (a failure just means no suggestions). */
   eventNames(project: string): Promise<string[]> {
@@ -92,32 +94,32 @@ export class AnalyticsApi {
   }
 
   cohorts(p: string) { return this.http.get<Cohort[]>(this.p(p, '/cohorts')); }
-  cohort(p: string, id: string) { return this.http.get<Cohort>(this.p(p, `/cohorts/${id}`)); }
+  cohort(p: string, id: string) { return this.http.get<Cohort>(this.p(p, `/cohorts/${seg(id)}`)); }
   createCohort(p: string, b: { name: string; kind: 'dynamic' | 'static'; definition?: CohortDefinition; distinctIds?: string[] }) { return this.http.post<Cohort>(this.p(p, '/cohorts'), b); }
-  updateCohort(p: string, id: string, b: { name?: string; definition?: CohortDefinition }) { return this.http.patch<Cohort>(this.p(p, `/cohorts/${id}`), b); }
-  deleteCohort(p: string, id: string) { return this.http.delete<void>(this.p(p, `/cohorts/${id}`)); }
-  recompute(p: string, id: string) { return this.http.post<Cohort>(this.p(p, `/cohorts/${id}/recompute`), {}); }
-  members(p: string, id: string, limit: number, offset: number) { return this.http.get<{ total: number; members: string[] }>(this.p(p, `/cohorts/${id}/members`), { params: { limit, offset } }); }
-  setMembers(p: string, id: string, b: { csv?: string; distinctIds?: string[] }) { return this.http.put<Cohort>(this.p(p, `/cohorts/${id}/members`), b); }
-  membersCsvUrl(p: string, id: string) { return this.p(p, `/cohorts/${id}/members.csv`); }
+  updateCohort(p: string, id: string, b: { name?: string; definition?: CohortDefinition }) { return this.http.patch<Cohort>(this.p(p, `/cohorts/${seg(id)}`), b); }
+  deleteCohort(p: string, id: string) { return this.http.delete<void>(this.p(p, `/cohorts/${seg(id)}`)); }
+  recompute(p: string, id: string) { return this.http.post<Cohort>(this.p(p, `/cohorts/${seg(id)}/recompute`), {}); }
+  members(p: string, id: string, limit: number, offset: number) { return this.http.get<{ total: number; members: string[] }>(this.p(p, `/cohorts/${seg(id)}/members`), { params: { limit, offset } }); }
+  setMembers(p: string, id: string, b: { csv?: string; distinctIds?: string[] }) { return this.http.put<Cohort>(this.p(p, `/cohorts/${seg(id)}/members`), b); }
+  membersCsvUrl(p: string, id: string) { return this.p(p, `/cohorts/${seg(id)}/members.csv`); }
 
   dashboards(p: string) { return this.http.get<Dashboard[]>(this.p(p, '/dashboards')); }
-  dashboard(p: string, id: string) { return this.http.get<Dashboard>(this.p(p, `/dashboards/${id}`)); }
+  dashboard(p: string, id: string) { return this.http.get<Dashboard>(this.p(p, `/dashboards/${seg(id)}`)); }
   createDashboard(p: string, b: { name: string; widgets?: Widget[] }) { return this.http.post<Dashboard>(this.p(p, '/dashboards'), b); }
-  updateDashboard(p: string, id: string, b: { name?: string; widgets?: Widget[] }) { return this.http.patch<Dashboard>(this.p(p, `/dashboards/${id}`), b); }
-  deleteDashboard(p: string, id: string) { return this.http.delete<void>(this.p(p, `/dashboards/${id}`)); }
-  dashboardResults(p: string, id: string) { return this.http.get<WidgetResult[]>(this.p(p, `/dashboards/${id}/results`)); }
+  updateDashboard(p: string, id: string, b: { name?: string; widgets?: Widget[] }) { return this.http.patch<Dashboard>(this.p(p, `/dashboards/${seg(id)}`), b); }
+  deleteDashboard(p: string, id: string) { return this.http.delete<void>(this.p(p, `/dashboards/${seg(id)}`)); }
+  dashboardResults(p: string, id: string) { return this.http.get<WidgetResult[]>(this.p(p, `/dashboards/${seg(id)}/results`)); }
   annotations(p: string, dateFrom?: string, dateTo?: string) { return this.http.get<Annotation[]>(this.p(p, '/annotations'), { params: { ...(dateFrom ? { dateFrom } : {}), ...(dateTo ? { dateTo } : {}) } }); }
   addAnnotation(p: string, b: { ts: string; text: string }) { return this.http.post<Annotation>(this.p(p, '/annotations'), b); }
-  deleteAnnotation(p: string, id: string) { return this.http.delete<void>(this.p(p, `/annotations/${id}`)); }
+  deleteAnnotation(p: string, id: string) { return this.http.delete<void>(this.p(p, `/annotations/${seg(id)}`)); }
 
   heatPages(p: string, r: { dateFrom?: string; dateTo?: string }) { return this.http.get<HeatmapPage[]>(this.p(p, '/heatmaps/pages'), { params: { ...r } }); }
   heatClicks(p: string, urlPattern: string, device: HeatmapDevice, r: { dateFrom?: string; dateTo?: string }) { return this.http.get<HeatmapClicks>(this.p(p, '/heatmaps/clicks'), { params: { urlPattern, device, ...r } }); }
   heatScroll(p: string, urlPattern: string, device: HeatmapDevice, r: { dateFrom?: string; dateTo?: string }) { return this.http.get<HeatmapScroll>(this.p(p, '/heatmaps/scroll'), { params: { urlPattern, device, ...r } }); }
   heatFrustration(p: string, r: { dateFrom?: string; dateTo?: string }) { return this.http.get<Frustration[]>(this.p(p, '/heatmaps/frustration'), { params: { ...r } }); }
   heatSnapshot(p: string, urlPattern: string, device: HeatmapDevice) { return this.http.get<HeatmapSnapshot>(this.p(p, '/heatmaps/snapshot'), { params: { urlPattern, device } }); }
-  replayChunks(p: string, sessionId: string) { return this.http.get<{ seq: number; kind: string; firstTs: string; lastTs: string }[]>(this.p(p, `/sessions/${sessionId}/replay`)); }
-  replayChunk(p: string, sessionId: string, seq: number) { return this.http.get<unknown>(this.p(p, `/sessions/${sessionId}/replay/${seq}`)); }
+  replayChunks(p: string, sessionId: string) { return this.http.get<{ seq: number; kind: string; firstTs: string; lastTs: string }[]>(this.p(p, `/sessions/${seg(sessionId)}/replay`)); }
+  replayChunk(p: string, sessionId: string, seq: number) { return this.http.get<unknown>(this.p(p, `/sessions/${seg(sessionId)}/replay/${seq}`)); }
 }
 
 /** Absolute bounds for the endpoints that take dateFrom/dateTo only (heatmaps). */

@@ -12,8 +12,24 @@ describe('api-observe helpers', () => {
     const b = rangeBounds({ range: 'custom', from: '2026-10-01', to: '2026-10-03' }, now);
     expect(b.to.getTime() - b.from.getTime()).toBe(3 * 86400_000);
   });
-  it('falls back to 7d on an incomplete or reversed custom range', () => {
-    expect(rangeBounds({ range: 'custom', from: '2026-10-05', to: '2026-10-01' }, now).to).toEqual(now);
+  it('swaps a reversed custom range instead of dropping it', () => {
+    const b = rangeBounds({ range: 'custom', from: '2026-10-05', to: '2026-10-01' }, now);
+    expect(b).toEqual(rangeBounds({ range: 'custom', from: '2026-10-01', to: '2026-10-05' }, now));
+    expect(b.to.getTime() - b.from.getTime()).toBe(5 * 86400_000);
+  });
+  it('a single-day custom range (from = to) covers that one day', () => {
+    const b = rangeBounds({ range: 'custom', from: '2026-10-03', to: '2026-10-03' }, now);
+    expect(b.to.getTime() - b.from.getTime()).toBe(86400_000);
+  });
+  it('custom with only `from` runs up to now; without a usable from or with an invalid date it shows 7d', () => {
+    expect(rangeBounds({ range: 'custom', from: '2026-10-20', to: null }, now)).toEqual({ from: new Date('2026-10-20T00:00:00'), to: now });
+    const future = rangeBounds({ range: 'custom', from: '2026-10-30', to: null }, now);
+    expect(future.to.getTime() - future.from.getTime()).toBe(86400_000); // a future `from` never gives inverted bounds
+    for (const f of [{ from: null, to: '2026-10-01' }, { from: null, to: null }, { from: 'nope', to: null }, { from: '2026-10-01', to: 'nope' }]) {
+      const b = rangeBounds({ range: 'custom', ...f }, now);
+      expect(b.to).toEqual(now);
+      expect(b.to.getTime() - b.from.getTime()).toBe(7 * 86400_000);
+    }
   });
   it('previous period has the same length and ends where the current one starts', () => {
     const b = rangeBounds({ range: '7d', from: null, to: null }, now), p = previousBounds(b);

@@ -70,7 +70,7 @@ export class I18n {
   /** Seconds: 90 -> "1.5 min", 7200 -> "2 h", 400000 -> "4.6 d"; null -> "-". */
   readonly duration = (s: number | null | undefined): string => {
     if (s == null) return '-';
-    if (s < 60) return `${Math.round(s)} s`;
+    if (Math.round(s) < 60) return `${Math.round(s)} s`;
     return s < 3600 ? `${this.number(s / 60, 1)} min` : s < 86400 ? `${this.number(s / 3600, 1)} h` : `${this.number(s / 86400, 1)} d`;
   };
 

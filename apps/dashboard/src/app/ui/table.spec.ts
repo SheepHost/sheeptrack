@@ -1,6 +1,6 @@
 import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Table } from './table';
+import { Table, toCsv } from './table';
 
 @Component({
   imports: [Table],
@@ -16,6 +16,18 @@ describe('Table row keys', () => {
     const f = TestBed.createComponent(Host); f.detectChanges();
     return { f, tr: f.nativeElement.querySelector('tbody tr') as HTMLElement, btn: f.nativeElement.querySelector('tbody button') as HTMLElement };
   }
+
+  it('a clickable row keeps its table semantics: focusable, but no role override', () => {
+    const { f, tr } = setup();
+    expect(tr.hasAttribute('role')).toBe(false);
+    expect(tr.getAttribute('tabindex')).toBe('0');
+    expect(tr.closest('table')?.querySelectorAll('tbody td').length).toBe(1);
+    tr.click();
+    expect(f.componentInstance.clicked).toBe(1);
+    f.componentInstance.clickable.set(false); f.detectChanges();
+    expect(tr.hasAttribute('tabindex')).toBe(false);
+    expect(tr.hasAttribute('role')).toBe(false);
+  });
 
   it('Enter and Space on the row open it', () => {
     const { f, tr } = setup();
@@ -36,5 +48,21 @@ describe('Table row keys', () => {
     f.componentInstance.clickable.set(false); f.detectChanges();
     expect(key(tr, ' ').defaultPrevented).toBe(false);
     expect(f.componentInstance.clicked).toBe(0);
+  });
+});
+
+describe('toCsv', () => {
+  const cols = [{ key: 'n', label: 'Name' }, { key: 'v', label: 'Value', num: true }];
+  it('neutralises formulas from tracked-site data, keeps numbers and quotes', () => {
+    const csv = toCsv(cols, [{ n: '=HYPERLINK("https://evil/","x")', v: -5 }, { n: '+1', v: 2 }, { n: '@a', v: 0 }, { n: 'plain "q"', v: 1 }]);
+    const lines = csv.split('\n');
+    expect(lines[1]).toBe(`"'=HYPERLINK(""https://evil/"",""x"")","-5"`);
+    expect(lines[2]).toBe(`"'+1","2"`);
+    expect(lines[3]).toBe(`"'@a","0"`);
+    expect(lines[4]).toBe(`"plain ""q""","1"`);
+  });
+  it('uses the given separator and survives empty rows', () => {
+    expect(toCsv(cols, [{ n: 'a', v: 1 }], ';')).toBe('"Name";"Value"\n"a";"1"');
+    expect(toCsv(cols, [])).toBe('"Name","Value"');
   });
 });

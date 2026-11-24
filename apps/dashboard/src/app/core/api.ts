@@ -4,19 +4,26 @@ import { catchError, tap, throwError } from 'rxjs';
 import { AuthConfig, Me, NewProject, Organization, Project, ProjectPatch, VerificationRequired } from './models';
 
 export const API = '/api/v1';
-/** Single choke point for every API path: ids are interpolated raw by the callers, so refuse control characters, dot-segments and encoded separators (client-side path traversal). */
+/** Encodes an id (or token) before it is interpolated into a path: an id holding `?` or `#` must stay one path segment and never open a query string. */
+export const seg = (id: string): string => encodeURIComponent(id);
+
+/**
+ * Single choke point for every API path. Callers wrap each interpolated id in `seg()`; the path may carry one legitimate query string
+ * (`?a=1`), but a `#` never belongs in it, and control characters, dot-segments and encoded separators (client-side path traversal) are refused.
+ */
 export const apiUrl = (path: string) => {
   const raw = path.split(/[?#]/)[0];
   // Browsers drop tab/CR/LF inside URLs, so "/.\t./" would become "/../": reject controls, then compare with what the URL parser really resolves.
   const resolved = new URL(`${API}${path}`, 'http://x').pathname;
-  if (/[\x00-\x20\x7f\\]/.test(path) || /%2f|%5c|%00/i.test(raw) || resolved !== `${API}${raw}` || /(^|\/)(\.|%2e){1,2}(\/|$)/i.test(raw)) throw new Error('Invalid API path');
+  if (/[\x00-\x20\x7f\\#]/.test(path) || /%2f|%5c|%00/i.test(raw) || resolved !== `${API}${raw}` || /(^|\/)(\.|%2e){1,2}(\/|$)/i.test(raw)) throw new Error('Invalid API path');
   return `${API}${path}`;
 };
 
 const readCookie = (name: string): string | null => {
   const prefix = `${name}=`;
   const hit = document.cookie.split('; ').find((c) => c.startsWith(prefix));
-  return hit ? decodeURIComponent(hit.slice(prefix.length)) : null;
+  if (!hit) return null;
+  try { return decodeURIComponent(hit.slice(prefix.length)); } catch { return null; }
 };
 
 /** Network health, fed by the interceptor and shown by <st-offline-banner>. */
@@ -87,5 +94,5 @@ export class ProjectsApi {
   /** Lists the projects of the session's current organization. */
   list() { return this.http.get<Project[]>(apiUrl('/projects')); }
   create(p: NewProject) { return this.http.post<Project>(apiUrl('/projects'), p); }
-  update(id: string, p: ProjectPatch) { return this.http.patch<Project>(apiUrl(`/projects/${id}`), p); }
+  update(id: string, p: ProjectPatch) { return this.http.patch<Project>(apiUrl(`/projects/${seg(id)}`), p); }
 }

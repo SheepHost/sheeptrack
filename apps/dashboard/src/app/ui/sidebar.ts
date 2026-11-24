@@ -17,7 +17,7 @@ export function isUnder(url: string, path: string): boolean {
   return p === path || p.startsWith(path + '/');
 }
 
-/** Navigation drawer on the canvas (no surface of its own, pill indicator). Docks off-canvas under 900px: bind `open`. */
+/** Navigation drawer on the canvas (no surface of its own, pill indicator). Docks off-canvas under 900px: bind `open` (slides in; fades under reduced motion). */
 @Component({
   selector: 'st-sidebar',
   imports: [RouterLink, Icon],
@@ -51,9 +51,9 @@ export function isUnder(url: string, path: string): boolean {
     a:hover { background: var(--surface-2); color: var(--text); text-decoration: none; }
     a.active { background: var(--primary-tint); color: var(--primary-text); font-weight: 600; }
     @media (max-width: 900px) {
-      :host { position: fixed; inset-block: 0; inset-inline-start: 0; z-index: 50; height: 100dvh; width: min(var(--sidebar-w), 86vw); max-width: 100%; padding-top: var(--sp-3); background: var(--glass-bg-solid); transform: translateX(-100%); visibility: hidden;
-        transition: transform var(--dur-standard) var(--ease), visibility 0s linear var(--dur-standard); box-shadow: var(--elev-2); border-radius: 0 var(--r-sheet) var(--r-sheet) 0; }
-      :host(.open) { transform: none; visibility: visible; transition-delay: 0s; }
+      :host { position: fixed; inset-block: 0; inset-inline-start: 0; z-index: 50; height: 100dvh; width: min(var(--sidebar-w), 86vw); max-width: 100%; padding-top: var(--sp-3); background: var(--glass-bg-solid); transform: translateX(var(--shift-drawer)); opacity: var(--drawer-opacity); visibility: hidden;
+        transition: transform var(--dur-standard) var(--ease), opacity var(--dur-standard) var(--ease), visibility 0s linear var(--dur-standard); box-shadow: var(--elev-2); border-radius: 0 var(--r-sheet) var(--r-sheet) 0; }
+      :host(.open) { transform: none; opacity: 1; visibility: visible; transition-delay: 0s; }
       .brand { display: block; padding: var(--sp-2) var(--sp-3) var(--sp-3); }
     }
   `,

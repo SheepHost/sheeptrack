@@ -35,11 +35,14 @@ export class Stat {
   protected readonly shown = signal('0');
   protected readonly final = signal('0');
   private played = false;
+  /** Identifies the running count-up: a newer value cancels the older animation, which would otherwise finish on its stale number. */
+  private run = 0;
 
   constructor() {
     effect(() => {
       const v = this.value();
       untracked(() => {
+        const mine = ++this.run;
         const dg = Number.isInteger(v) ? 0 : 1;
         this.final.set(this.i18n.number(v, dg));
         if (this.played || this.settings.reducedMotion() || typeof requestAnimationFrame !== 'function' || document.hidden) { this.played = true; this.shown.set(this.final()); return; }
@@ -48,6 +51,7 @@ export class Stat {
         const tick = (now: number) => {
           // rAF timestamps can precede performance.now() on the first frame: clamp, or the value flashes negative
           const p = Math.min(1, Math.max(0, (now - t0) / D));
+          if (mine !== this.run) return;
           this.shown.set(this.i18n.number(v * (1 - (1 - p) ** 3), dg));
           if (p < 1 && this.host.nativeElement.isConnected) requestAnimationFrame(tick);
         };

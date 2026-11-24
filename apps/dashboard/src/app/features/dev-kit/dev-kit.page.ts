@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { Plus } from 'lucide-angular';
 import { Connectivity } from '../../core/api';
 import { I18n } from '../../core/i18n';
@@ -127,6 +127,9 @@ export class DevKitPage {
   protected readonly logo = signal(false);
 
   constructor() {
+    // The palette list is global: put it back when leaving, or Ctrl+K keeps offering these demo entries (which only show a toast) on every page.
+    const before = this.cmds.list();
+    inject(DestroyRef).onDestroy(() => this.cmds.list.set(before));
     this.cmds.list.set(['Overview', 'Sessions', 'Funnels', 'Feature flags'].map((label) => ({ id: label, label, group: 'Demo', run: () => this.toasts.show(label) })));
   }
 

@@ -1,5 +1,5 @@
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Connectivity } from './api';
@@ -30,5 +30,24 @@ describe('Auth', () => {
     net.unauthorized.update((n) => n + 1); TestBed.tick(); // 401 while signed out (e.g. the org switch fired after logout)
     auth.setMe(me); TestBed.tick();
     expect(auth.user()).toEqual(me.user);
+  });
+
+  it('a 503 on GET /me is not cached as "signed out": the next ensure() asks the server again', async () => {
+    const auth = TestBed.inject(Auth), http = TestBed.inject(HttpTestingController);
+    const first = auth.ensure();
+    http.expectOne((r) => r.url.endsWith('/me')).flush('down', { status: 503, statusText: 'Service Unavailable' });
+    expect(await first).toBeNull();
+    const second = auth.ensure();
+    http.expectOne((r) => r.url.endsWith('/me')).flush(me);
+    expect(await second).toEqual(me.user);
+  });
+
+  it('a 401 on GET /me is cached as signed out', async () => {
+    const auth = TestBed.inject(Auth), http = TestBed.inject(HttpTestingController);
+    const first = auth.ensure();
+    http.expectOne((r) => r.url.endsWith('/me')).flush('no', { status: 401, statusText: 'Unauthorized' });
+    expect(await first).toBeNull();
+    expect(await auth.ensure()).toBeNull();
+    http.expectNone((r) => r.url.endsWith('/me'));
   });
 });
