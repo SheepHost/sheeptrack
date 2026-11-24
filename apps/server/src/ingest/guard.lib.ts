@@ -5,6 +5,9 @@ import { isIPv4, isIPv6 } from 'node:net';
  * Rate-limit bucket of a client address. IPv4 stays as is. IPv6 is grouped by /64: one subscriber normally owns a whole /64
  * (the smallest block a host may be given), so keying on the full address would hand an attacker 2^64 fresh buckets.
  * IPv4-mapped addresses (::ffff:1.2.3.4, what Node reports on a dual-stack socket) fall back to their IPv4 bucket.
+ * The address is `req.ip`: behind a reverse proxy it is the client's only when TRUST_PROXY names that proxy (X-Forwarded-For
+ * is ignored otherwise). Without it every client shares the proxy's bucket, so the per-IP limits and the anonymous budget
+ * (ANON_RPS) throttle the whole site together instead of one caller.
  */
 export function ipBucket(ip: string | undefined): string {
   if (!ip) return 'unknown';
@@ -36,8 +39,11 @@ const API_KEY_IN_HEAD = /"api_key"\s*:\s*"(pk_[^"\\\s]{1,97})"/;
 
 /**
  * Best-effort read of the body's `api_key` without parsing the JSON (a 2 MiB parse is synchronous). It is only a hint that
- * lets the caller skip the anonymous budget for a known key: the authoritative key is always the parsed one, so a wrong
- * guess (a nested `api_key` property, a repeated key) cannot let a request in or turn a valid one away.
+ * lets the caller skip the anonymous budget for a known key: the authoritative key is always the parsed one, which is
+ * authenticated and charged by gate() whatever the hint said, so a wrong guess (a nested `api_key` property, a repeated
+ * key) cannot let a request in. It cannot turn a valid key away either: when the hinted key is refused (origin, suspension,
+ * budget) the caller parses on the anonymous budget and judges the real key (IngestService.admitBody). Its cost is that
+ * the hinted key's per-key budget is charged for a body that may carry another key.
  */
 export function sniffApiKey(body: Buffer): string | undefined {
   return API_KEY_IN_HEAD.exec(body.subarray(0, SNIFF_BYTES).toString('latin1'))?.[1];

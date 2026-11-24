@@ -110,8 +110,8 @@ export class UsageService implements OnModuleDestroy {
             update: { value: { increment: n } },
           }));
           if (keyPeriod === usagePeriod(this.now())) this.stored.set(k, Number(row.value));
+          this.settle(k, n); // in the same synchronous step as stored.set: current() never sees the batch in both `stored` and `inflight`
         });
-        this.settle(k, n);
       } catch (err) {
         this.settle(k, n);
         this.pending.set(k, (this.pending.get(k) ?? 0) + n); // retry next tick, never drop counts

@@ -11,9 +11,10 @@ const raw = (req: Request): Buffer => (Buffer.isBuffer(req.body) ? req.body : Bu
 const MAX_JSON = 2 * LIMITS.eventBatchBytes;
 
 /**
- * Reads a JSON body for the key-carrying POSTs. The key usually sits inside the body, so the body has to be inflated first
- * (bounded, off the event loop); what is held back until the caller is admitted is the synchronous JSON.parse. Oversized
- * bodies are refused before any inflation.
+ * Reads a JSON body for the key-carrying POSTs. The key usually sits inside the body (and the body's key wins over `?key=`),
+ * so the body is inflated before anyone is admitted: that part is bounded (compressed size checked first, inflated size capped
+ * at MAX_JSON) and runs off the event loop, under the per-IP limit of throttleIp. What is held back until
+ * the caller is admitted (proven key and its budget, or the anonymous budget) is the synchronous JSON.parse.
  */
 async function readJson(ingest: IngestService, req: Request, queryKey: unknown): Promise<{ body: unknown; adm: Admission }> {
   if (raw(req).length > LIMITS.eventBatchBytes) throw new PayloadTooLargeException();

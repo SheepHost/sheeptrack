@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, PayloadTooLargeException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, HttpException, Injectable, Logger, PayloadTooLargeException, UnauthorizedException } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import type { Request } from 'express';
 import { gzipSync } from 'node:zlib';
@@ -51,10 +51,8 @@ const FLAGS_KEY_RPS = 100;
 // they share a small budget per IP (IPv6: per /64), apart from the budget of valid keys.
 const ANON_RPS = 20; // sustained, burst 50
 const ANON_BURST = 50;
-// Wrong keys: a few typos are normal (a copied snippet), a stream of them is a scan. Past the burst, answers become 429.
-const AUTH_FAIL_RPS = 1;
-const AUTH_FAIL_BURST = 10;
 const MAX_PROVEN_KEYS = 10_000;
+const MAX_CACHED_PROJECTS = 50_000; // valid keys and cached "unknown key" answers: random keys must not grow the map without bound
 const MAX_INFLATED = 4 * LIMITS.replayChunkBytes; // 8 MiB: SDKs flush chunks at ~1 MB raw, and it bounds a gzip bomb
 
 const iso = (d: Date) => d.toISOString();
@@ -70,10 +68,9 @@ export class IngestService {
   private readonly limiter = new RateLimiter();
   private readonly flagsLimiter = new RateLimiter();
   private readonly anonLimiter = new RateLimiter();
-  private readonly authFailLimiter = new RateLimiter();
   /** Keys that passed a lookup recently (same lifetime as the project cache): they skip the anonymous budget. */
   private readonly proven = new Map<string, number>();
-  private readonly projects = new TtlCache<ProjectCtx | null>(CACHE_MS); // null cached too: random keys cost one query per 30 s
+  private readonly projects = new TtlCache<ProjectCtx | null>(CACHE_MS, MAX_CACHED_PROJECTS); // null cached too: an unknown key costs one query per 30 s
   private readonly consentConfigs = new TtlCache<ConsentConfig | null>(CACHE_MS);
   private readonly consentLogs = new TtlCache<ConsentLogLite | null>(CACHE_MS);
   private readonly flagSets = new TtlCache<{ all: FlagDefinition[]; pub: FlagDefinition[]; etag: string }>(FLAGS_CACHE_MS);
@@ -92,7 +89,6 @@ export class IngestService {
     this.limiter.sweep();
     this.flagsLimiter.sweep();
     this.anonLimiter.sweep();
-    this.authFailLimiter.sweep();
     const now = Date.now();
     for (const [k, exp] of this.proven) if (exp <= now) this.proven.delete(k);
     for (const c of [this.projects, this.consentConfigs, this.consentLogs, this.flagSets]) c.sweep();
@@ -116,14 +112,27 @@ export class IngestService {
    * Before a body is parsed: a key already seen valid (from the query, or read off the head of the body) only has to pass the
    * usual checks and its per-key budget; anything else draws on the small anonymous budget of the IP, so a client without a
    * valid key cannot make the server parse 2 MiB documents at the full per-IP rate.
+   * The hint is a guess (the parsed `api_key` wins, and may be another key): when the hint is refused (origin, suspension,
+   * budget) the body is still parsed on the anonymous budget and gate() judges the real key. Without anonymous budget left
+   * the caller gets the hint's own refusal, as before the guess could be wrong.
    */
   async admitBody(req: Request, queryKey: unknown, inflated: Buffer): Promise<Admission> {
     const hint = sniffApiKey(inflated) ?? (typeof queryKey === 'string' ? queryKey : undefined);
+    let refused: HttpException | undefined;
     if (hint && this.isProven(hint)) {
-      await this.gate(req, hint);
-      return { key: hint, anonPaid: false };
+      try {
+        await this.gate(req, hint);
+        return { key: hint, anonPaid: false };
+      } catch (e) {
+        if (!(e instanceof HttpException)) throw e;
+        refused = e;
+      }
     }
-    this.takeAnon(req);
+    try {
+      this.takeAnon(req);
+    } catch (e) {
+      throw refused ?? e;
+    }
     return { anonPaid: true };
   }
 
@@ -142,12 +151,18 @@ export class IngestService {
     return p;
   }
 
-  /** Key format, lookup, suspension and origin. Wrong keys are counted per IP; a key not seen valid recently is looked up on the anonymous budget. */
+  /**
+   * Key format, lookup, suspension and origin. A key that is neither proven nor cached (valid or not) costs a database lookup,
+   * paid on the anonymous budget: its 429 is the only "slow down" an unknown key can get, and the SDKs rightly retry it.
+   * An unknown key (revoked, mistyped) is answered 401 every time, from the cache, however many times it comes back: the
+   * SDKs read 401 as "this key is wrong, stop" and 429 as "try again later", so a 429 for a wrong key would make them
+   * retry for ever (shared IP, CGNAT, office). The cached answer is free, so it needs no budget at all.
+   */
   private async authenticate(req: Request, apiKey: unknown, anonPaid = false): Promise<ProjectCtx> {
-    if (typeof apiKey !== 'string' || !apiKey.startsWith('pk_') || apiKey.length > 100) return this.authFailed(req);
-    if (!anonPaid && !this.isProven(apiKey)) this.takeAnon(req);
+    if (typeof apiKey !== 'string' || !apiKey.startsWith('pk_') || apiKey.length > 100) return this.authFailed();
+    if (!anonPaid && !this.isProven(apiKey) && !this.projects.has(apiKey)) this.takeAnon(req);
     const p = await this.project(apiKey);
-    if (!p) return this.authFailed(req);
+    if (!p) return this.authFailed();
     if (this.proven.size < MAX_PROVEN_KEYS) this.proven.set(apiKey, Date.now() + CACHE_MS);
     if (p.suspended) throw new ForbiddenException('Organization suspended');
     const appId = typeof req.headers['x-app-id'] === 'string' ? req.headers['x-app-id'] : undefined;
@@ -164,9 +179,7 @@ export class IngestService {
     if (wait) throw new TooManyRequestsException(wait);
   }
 
-  private authFailed(req: Request): never {
-    const wait = this.authFailLimiter.take(`fail:${ipBucket(req.ip)}`, AUTH_FAIL_RPS, AUTH_FAIL_BURST);
-    if (wait) throw new TooManyRequestsException(wait);
+  private authFailed(): never {
     throw new UnauthorizedException('Invalid api key');
   }
 
@@ -211,7 +224,7 @@ export class IngestService {
     // Yes/no only: a timestamp would expose the site's live activity to anyone holding the (public) key.
     const [hit] = await this.prisma.withOrg(p.orgId, (tx) => tx.$queryRaw<unknown[]>`SELECT 1 FROM events WHERE project_id = ${p.id}::uuid LIMIT 1`);
     checks.push(hit ? { id: 'events', ok: true, message: 'Events received' }
-      : { id: 'events', ok: false, message: 'No event received yet', fix: 'Load a page of the site, then check the browser network panel for POST /i/v1/events: 202 = accepted, 401 = key, 403 = origin; ad blockers can block the request (serve the SDK from your own domain).' });
+      : { id: 'events', ok: false, message: 'No event received yet', fix: 'Load a page of the site, then check the browser network panel for POST /i/v1/events: 202 = accepted, 401 = unknown or revoked key (the SDK stops sending), 403 = origin, 429 = too many requests (the SDK retries later); ad blockers can block the request (serve the SDK from your own domain).' });
     return { ok: checks.every((c) => c.ok), checks };
   }
 

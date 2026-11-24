@@ -135,3 +135,21 @@ test('usage: the stored map does not grow with the months', async () => {
     assert.equal(u.storedKeys.length, 1);
   }
 });
+
+test('usage: during a flush a count is never seen twice (stored and inflight at once), sampled on every microtask', async () => {
+  const u = new Fixture();
+  u.db.set(`${ORG}|2026-11|events`, 10);
+  assert.equal(await u.current(ORG, 'events'), 10); // warm: `stored` is set
+  u.add(ORG, 'events', 5);
+  let done = false;
+  const flush = u.flush().then(() => { done = true; });
+  const seen: number[] = [];
+  for (let i = 0; i < 200 && !done; i++) {
+    seen.push(await u.current(ORG, 'events')); // each call reads the counters synchronously when it starts
+    await Promise.resolve();
+  }
+  await flush;
+  seen.push(await u.current(ORG, 'events'));
+  assert.ok(seen.length > 3, 'the flush was observed while it ran');
+  assert.deepEqual([...new Set(seen)], [15], `counts seen during the flush: ${[...new Set(seen)]}`);
+});
