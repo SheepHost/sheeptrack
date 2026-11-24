@@ -113,6 +113,51 @@ test('usage: totals unchanged, daily series covers the month up to today with ze
   assert.equal(daily.reduce((n, d) => n + Number(d.events), 0), 2);
 });
 
+test('usage: daily replay sessions count the first chunk of the month only, replay bytes the month\'s chunks', async () => {
+  const u = await signup(h.base, 'dailyreplay');
+  const p = (await u.client.req('POST', '/api/v1/projects', { name: 'dr' })).json;
+  const now = new Date();
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const lastMonth = new Date(monthStart.getTime() - 3_600_000); // before the window: an older session
+  const dayOne = new Date(monthStart.getTime() + 60_000);
+  const chunks = [
+    { sid: 'new-1', seq: 0, bytes: 10, at: dayOne }, { sid: 'new-1', seq: 1, bytes: 20, at: now }, // one session, counted once on day 1
+    { sid: 'old', seq: 0, bytes: 1000, at: lastMonth }, { sid: 'old', seq: 1, bytes: 30, at: now }, // started last month: bytes of this month only, no session
+    { sid: 'new-2', seq: 0, bytes: 40, at: now },
+  ];
+  for (const c of chunks) {
+    await h.owner.query(`INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256, created_at) VALUES ($1,$2,$3,$4,'dom',$5,$6,$7,$7,'x',$7)`,
+      [p.id, u.orgId, c.sid, c.seq, `o/${u.orgId}/p/${p.id}/s/${c.sid}/${c.seq}.json.gz`, c.bytes, c.at.toISOString()]);
+  }
+  const r = await u.client.req('GET', `/api/v1/organizations/${u.orgId}/usage`);
+  assert.equal(r.status, 200, r.text);
+  const daily = r.json.daily as Array<{ day: string; replay_sessions: number; replay_bytes: number }>;
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  const expSessions: Record<string, number> = {}, expBytes: Record<string, number> = {};
+  expSessions[iso(dayOne)] = (expSessions[iso(dayOne)] ?? 0) + 1; // new-1
+  expSessions[iso(now)] = (expSessions[iso(now)] ?? 0) + 1; // new-2
+  for (const c of chunks) if (c.at >= monthStart) expBytes[iso(c.at)] = (expBytes[iso(c.at)] ?? 0) + c.bytes;
+  for (const d of daily) {
+    assert.equal(d.replay_sessions, expSessions[d.day] ?? 0, `sessions ${d.day}`);
+    assert.equal(d.replay_bytes, expBytes[d.day] ?? 0, `bytes ${d.day}`);
+  }
+  assert.equal(daily.reduce((n, d) => n + d.replay_sessions, 0), 2);
+  assert.equal(daily.reduce((n, d) => n + d.replay_bytes, 0), 100);
+});
+
+test('annotation created over REST is audited with its author and via=api', async () => {
+  const u = await signup(h.base, 'annotaudit');
+  const p = (await u.client.req('POST', '/api/v1/projects', { name: 'aa' })).json;
+  const r = await u.client.req('POST', `/api/v1/projects/${p.id}/annotations`, { ts: new Date().toISOString(), text: 'deploy 9.9' });
+  assert.equal(r.status, 201, r.text);
+  assert.ok(r.json.createdBy, 'the author stays recorded');
+  const rows = (await h.owner.query(`SELECT actor, target, metadata FROM audit_log WHERE organization_id = $1 AND action = 'annotation.create'`, [u.orgId])).rows;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].target, r.json.id);
+  assert.deepEqual(rows[0].metadata, { via: 'api' });
+  assert.match(rows[0].actor, /^user:/);
+});
+
 test('login attempts are throttled per e-mail (429 + Retry-After)', async () => {
   const c = new Client(h.base);
   let last;

@@ -72,6 +72,17 @@ const TEXT_FIELDS = ['title', 'body', 'accept_all', 'reject_all', 'customize', '
 const COLOR = /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|[a-z]{3,20})$/i; // injected in CSS by the SDK: no url(), ;, } …
 const FONT = /^[\w ,'"-]{1,100}$/;
 
+/**
+ * Applies a partial `settings` update onto the current ones, field by field (shallow): a field that is not sent keeps its current
+ * value, so editing `enabled` cannot reset `validity_days`, `regions`, `style`… to their defaults. A sent `style` replaces the
+ * whole style object. A `null` value counts as "not sent". A non-object patch (the DTO refuses those before) is returned as is.
+ */
+export function mergeSettings(current: unknown, patch: unknown): unknown {
+  if (patch === undefined || patch === null) return current;
+  if (!isObj(patch)) return patch;
+  return { ...(isObj(current) ? current : {}), ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== null)) };
+}
+
 /** Validates a full banner configuration and returns the sanitized copy (unknown keys dropped). Throws 400. */
 export function normalizeContent(input: { categories?: unknown; texts?: unknown; settings?: unknown }): ConsentContent {
   const { categories, texts, settings } = input;

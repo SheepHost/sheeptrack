@@ -33,7 +33,7 @@ export class AnnotationsController {
   constructor(private readonly svc: DashboardsService) {}
 
   @Get() list(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: AnnotationsQueryDto) { return this.svc.annotations(t.orgId!, pid, q.dateFrom, q.dateTo); }
-  @Post() add(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Body() d: AnnotationDto) { return this.svc.addAnnotation(t.orgId!, pid, userId(t), d); }
+  @Post() add(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Body() d: AnnotationDto) { return this.svc.addAnnotationAudited(t.orgId!, pid, t.principal, d, 'api'); }
   @Patch(':id') update(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string, @Body() d: UpdateAnnotationDto) { return this.svc.updateAnnotation(t.orgId!, pid, id, d); }
 
   @Delete(':id') @HttpCode(204)

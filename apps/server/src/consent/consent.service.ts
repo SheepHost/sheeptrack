@@ -1,5 +1,5 @@
 import { ConflictException, Injectable } from '@nestjs/common';
-import { CATEGORY_KEYS, csvCell, defaultContent, normalizeContent, type ConsentContent } from './consent.lib.js';
+import { CATEGORY_KEYS, csvCell, defaultContent, mergeSettings, normalizeContent, type ConsentContent } from './consent.lib.js';
 import type { ConsentConfig, Prisma } from '../generated/prisma/client.js';
 import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
@@ -31,7 +31,7 @@ export class ConsentService {
 
   async saveDraft(t: TenantStore, projectId: string, dto: UpdateConsentDto) {
     const { working, draft } = await this.get(projectId);
-    const next = normalizeContent({ categories: dto.categories ?? working.categories, texts: dto.texts ?? working.texts, settings: dto.settings ?? working.settings });
+    const next = normalizeContent({ categories: dto.categories ?? working.categories, texts: dto.texts ?? working.texts, settings: mergeSettings(working.settings, dto.settings) });
     const data = { categories: next.categories as unknown as Prisma.InputJsonValue, texts: next.texts as unknown as Prisma.InputJsonValue, settings: next.settings as unknown as Prisma.InputJsonValue };
     const row = await this.prisma.tenant(async (tx) => {
       if (draft) {

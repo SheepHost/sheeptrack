@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import * as oidc from 'openid-client';
 import { config } from '../config.js';
 import { safeFetch } from '../core/ssrf.js';
@@ -33,7 +34,8 @@ export class OidcService {
 
   private configuration(o: OidcClientConfig | undefined = config.oidc): Promise<oidc.Configuration> {
     if (!o) throw new NotFoundException('OIDC is not configured');
-    const k = `${o.issuer}|${o.clientId}|${o.clientSecret.length}`;
+    // The secret itself (hashed) and the restricted flag are part of the key: rotating to a same-length secret must not keep serving the old one.
+    const k = `${o.issuer}|${o.clientId}|${createHash('sha256').update(o.clientSecret).digest('hex')}|${o.restricted ? 'r' : 'i'}`;
     let c = this.cfgs.get(k);
     if (!c) {
       const issuer = new URL(o.issuer);

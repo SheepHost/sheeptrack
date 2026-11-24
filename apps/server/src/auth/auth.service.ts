@@ -1,4 +1,5 @@
 import { ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import type { BeforeApplicationShutdown } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import argon2 from 'argon2';
 import type { Request, Response } from 'express';
@@ -29,12 +30,14 @@ export type TokenType = 'session' | 'oidc-state' | 'oidc-totp';
 export const normalizeEmail = (e: string) => e.trim().toLowerCase();
 
 @Injectable()
-export class AuthService {
+export class AuthService implements BeforeApplicationShutdown {
   private readonly attempts = new RateLimiter();
   private readonly signups = new RateLimiter();
   private dummyHash?: Promise<string>;
   private readonly keyUsed = new Map<string, number>();
   private readonly log = new Logger('Auth');
+  /** Detached work (mails of the "generic answer" endpoints) still running: see {@link detach} and {@link drain}. */
+  private readonly detached = new Set<Promise<void>>();
 
   constructor(private readonly prisma: PrismaService, private readonly jwt: JwtService, private readonly audit: AuditService, private readonly mailer: MailerService) {}
 
@@ -59,6 +62,7 @@ export class AuthService {
   /** null when the address already has an account: its owner gets an e-mail, the caller answers as for a fresh sign-up (no account oracle). */
   async signup(input: { email: string; password?: string; name?: string; organizationName?: string; oidc?: { issuer: string; subject: string } }) {
     const email = normalizeEmail(input.email);
+    if (!input.oidc) await this.assertNoSsoEnforced(email); // a password account under an enforced-SSO domain would sidestep the organization's IdP (the OIDC paths check it earlier)
     const passwordHash = input.password ? await this.hashPassword(input.password) : null;
     const created = await this.prisma.$transaction(async (tx) => {
       // Serializes concurrent sign-ups so "first user" in single mode is decided once.
@@ -96,17 +100,42 @@ export class AuthService {
       `Confirm your address within ${VERIFY_HOURS} hours: ${config.publicUrl}/verify-email?token=${token}\n`);
   }
 
-  /** Generic answer whatever the address: no account oracle. */
+  /**
+   * Runs `work` after the response: the caller does not wait for it, so the answer time cannot tell an existing address (database
+   * writes + SMTP) from an unknown one. A failure is logged, never thrown.
+   */
+  private detach(what: string, work: () => Promise<void>) {
+    const p: Promise<void> = Promise.resolve().then(work).catch((e: Error) => { this.log.error(`${what}: ${e.message}`); }).finally(() => { this.detached.delete(p); });
+    this.detached.add(p);
+  }
+
+  /** Resolves once every detached task has finished (shutdown, tests). */
+  async drain() {
+    while (this.detached.size) await Promise.allSettled([...this.detached]);
+  }
+
+  /** A pending reset or verification mail is not lost on a restart. */
+  async beforeApplicationShutdown() {
+    await this.drain();
+  }
+
+  /** Generic answer whatever the address: no account oracle, and no work before the answer (see {@link detach}). */
   async resendVerification(emailRaw: string, ip: string) {
-    const wait = Math.max(this.signups.take(`resend-ip:${ip}`, 5 / 3600, 5), this.signups.take(`resend:${normalizeEmail(emailRaw)}`, 3 / 3600, 3));
+    const email = normalizeEmail(emailRaw);
+    const wait = Math.max(this.signups.take(`resend-ip:${ip}`, 5 / 3600, 5), this.signups.take(`resend:${email}`, 3 / 3600, 3));
     if (wait) throw new TooManyRequestsException(wait, 'Too many requests');
-    const user = await this.prisma.user.findUnique({ where: { email: normalizeEmail(emailRaw) } });
-    if (user && !user.emailVerifiedAt) await this.sendVerification(user.id, user.email);
+    this.detach('verification mail not sent', async () => {
+      const user = await this.prisma.user.findUnique({ where: { email } });
+      if (user && !user.emailVerifiedAt) await this.sendVerification(user.id, user.email);
+    });
   }
 
   async verifyEmail(token: string) {
     const row = await this.prisma.emailVerification.findUnique({ where: { tokenHash: sha256(token) } });
     if (!row || row.usedAt || row.expiresAt < new Date()) throw new NotFoundException('Verification link invalid or expired');
+    // Verifying opens a session: not for an address whose domain was put under enforced SSO after the account was created.
+    const owner = await this.prisma.user.findUnique({ where: { id: row.userId }, select: { email: true } });
+    if (owner) await this.assertNoSsoEnforced(owner.email);
     const { count } = await this.prisma.emailVerification.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: new Date() } }); // atomic single use
     if (!count) throw new NotFoundException('Verification link invalid or expired');
     return this.prisma.user.update({ where: { id: row.userId }, data: { emailVerifiedAt: new Date() } });
@@ -120,6 +149,11 @@ export class AuthService {
     const email = normalizeEmail(emailRaw);
     const wait = Math.max(this.signups.take(`reset-ip:${ip}`, 5 / 3600, 5), this.signups.take(`reset:${email}`, 3 / 3600, 3));
     if (wait) throw new TooManyRequestsException(wait, 'Too many requests');
+    this.detach('password reset not sent', () => this.sendPasswordReset(email));
+  }
+
+  /** The work behind {@link requestPasswordReset}, run after the answer. */
+  private async sendPasswordReset(email: string) {
     const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user || (await this.ssoEnforcedFor(email))) return;
     const token = randomToken();
@@ -129,7 +163,7 @@ export class AuthService {
         `Someone asked to reset the password of your SheepTrack account. Choose a new one within ${RESET_MINUTES} minutes: ${config.publicUrl}/login/reset-password?token=${token}\n`
         + `If it was not you, ignore this e-mail: your password stays the same.\n`);
     } catch (e) {
-      // Same 204 as for an unknown address (a 500 would tell accounts apart during a mail outage); an older link stays valid.
+      // An older link stays valid (the answer was already sent: a mail outage must not show up as a difference between accounts).
       await this.prisma.passwordReset.delete({ where: { id: row.id } }).catch(() => undefined);
       this.log.error(`password reset mail not sent: ${(e as Error).message}`);
       return;
@@ -335,6 +369,7 @@ export class AuthService {
   }
 
   async totpVerify(userId: string, code: string) {
+    this.throttleTotp(userId); // like totpDisable and the login step: a stolen session must not guess codes without limit
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
     if (!user.totpSecret) throw new ForbiddenException('Call /auth/totp/enroll first');
     if (!(await this.useTotp(user, code))) throw new UnauthorizedException('Invalid TOTP code');

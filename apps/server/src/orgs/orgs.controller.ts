@@ -98,6 +98,8 @@ export class OrgsController {
       await tx.membership.delete({ where: { userId_organizationId: { userId, organizationId: orgId } } });
       // A former member's share links stop working with their access.
       await tx.shareLink.updateMany({ where: { organizationId: orgId, createdBy: userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      // Same for the API keys they created: a key must not outlive the access of the person who issued it.
+      await tx.apiKey.updateMany({ where: { organizationId: orgId, createdBy: userId, revokedAt: null }, data: { revokedAt: new Date() } });
     });
     await this.audit.log(orgId, t.principal, 'member.remove', userId);
   }
@@ -184,6 +186,8 @@ export class OrgsController {
     const session = await this.auth.authenticate(req);
     let userId: string;
     if (session?.kind === 'user') {
+      // A support ("log in as") session is read-only and bounded by its grant: accepting here would turn it into a normal session.
+      if (session.support) throw new ForbiddenException('Not available during a support session');
       if (!this.auth.csrfOk(req)) throw new ForbiddenException('CSRF token missing or invalid');
       const user = await this.prisma.user.findUniqueOrThrow({ where: { id: session.id } });
       if (user.email !== inv.email) throw new ForbiddenException('This invitation is for another e-mail address');
@@ -228,8 +232,13 @@ export class OrgsController {
     type Row = { d: string; n: bigint | null };
     const [events, sessions, bytes, projects] = await this.prisma.withOrg(orgId, async (tx) => [
       await tx.$queryRaw<Row[]>`SELECT to_char(received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, count(*) AS n FROM events WHERE organization_id = ${orgId}::uuid AND received_at >= ${from} AND received_at < ${to} GROUP BY 1`,
-      await tx.$queryRaw<Row[]>`SELECT to_char(m AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, count(*) AS n FROM (
-        SELECT min(created_at) AS m FROM replay_chunks WHERE organization_id = ${orgId}::uuid GROUP BY project_id, session_id) s WHERE m >= ${from} AND m < ${to} GROUP BY 1`,
+      // A replay session counts on the day of its first chunk. Scan only the month's chunks (index project_id, created_at), then keep the
+      // sessions with no earlier chunk (primary-key prefix lookup): the whole history of the organization is never aggregated.
+      await tx.$queryRaw<Row[]>`SELECT to_char(s.m AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, count(*) AS n FROM (
+        SELECT project_id, session_id, min(created_at) AS m FROM replay_chunks
+        WHERE organization_id = ${orgId}::uuid AND created_at >= ${from} AND created_at < ${to} GROUP BY project_id, session_id) s
+        WHERE NOT EXISTS (SELECT 1 FROM replay_chunks o WHERE o.organization_id = ${orgId}::uuid AND o.project_id = s.project_id AND o.session_id = s.session_id AND o.created_at < ${from})
+        GROUP BY 1`,
       await tx.$queryRaw<Row[]>`SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, sum(bytes) AS n FROM replay_chunks WHERE organization_id = ${orgId}::uuid AND created_at >= ${from} AND created_at < ${to} GROUP BY 1`,
       await tx.$queryRaw<Row[]>`SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, count(*) AS n FROM projects WHERE organization_id = ${orgId}::uuid AND created_at >= ${from} AND created_at < ${to} GROUP BY 1`,
     ]);

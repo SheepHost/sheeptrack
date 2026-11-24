@@ -8,6 +8,8 @@ import { config } from '../config.js';
  */
 export async function withAdvisoryLock(name: string, fn: () => Promise<void>): Promise<boolean> {
   const client = new pg.Client({ connectionString: config.databaseUrl });
+  // An idle dedicated connection can be dropped (DB failover, idle_session_timeout): without a listener, pg's 'error' event would crash the process.
+  client.on('error', (err) => Logger.error(`advisory lock "${name}": connection lost (${err.message})`, undefined, 'withAdvisoryLock'));
   await client.connect();
   try {
     const { rows } = await client.query<{ ok: boolean }>('SELECT pg_try_advisory_lock(hashtext($1)) AS ok', [`sheeptrack.${name}`]);
