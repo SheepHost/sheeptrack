@@ -15,16 +15,24 @@ import * as ret from './sql/retention.js';
 import * as trends from './sql/trends.js';
 import * as web from './sql/web.js';
 
+/** Live polls running at once per replica (each holds one pool connection for a few milliseconds). */
+export const LIVE_CONCURRENCY = 3;
+
 /** PostgreSQL implementation: raw parameterized SQL on the partitioned events table, under the tenant's RLS context. */
 @Injectable()
 export class PgEventStore extends EventStore {
   /** Forks (trend series, shards) each hold a connection: bounded, so analytics can never take the whole pool. */
   private readonly slot = limiter(config.analyticsConcurrency);
+  /**
+   * Live feeds poll every 2 s per open tab: sharing `slot` with the analyses would let a few dozen tabs queue every dashboard
+   * query behind them. Their own small semaphore keeps both sides from starving each other (a live poll is one indexed lookup).
+   */
+  private readonly liveSlot = limiter(LIVE_CONCURRENCY);
   constructor(private readonly prisma: PrismaService) { super(); }
 
   /** One transaction per query: RLS context + a statement timeout so a heavy query cannot pile up. */
-  private run<T>(s: Scope, fn: (run: Run) => Promise<T>): Promise<T> {
-    return this.slot(() => this.prisma.withOrg(s.orgId, async (tx) => {
+  private run<T>(s: Scope, fn: (run: Run) => Promise<T>, slot = this.slot): Promise<T> {
+    return slot(() => this.prisma.withOrg(s.orgId, async (tx) => {
       // JIT costs more than it saves on these short scans; a larger work_mem keeps hash aggregates in memory.
       // Month-sized scans parallelize well: allow up to 4 workers (needs max_parallel_workers >= 4, see docs).
       await tx.$executeRaw`SELECT set_config('statement_timeout', '30000', true), set_config('jit', 'off', true), set_config('work_mem', '64MB', true),
@@ -38,7 +46,7 @@ export class PgEventStore extends EventStore {
   names: EventStore['names'] = (s, f, search, limit) => this.run(s, (r) => ev.eventNames(r, s, f, search, limit));
   propertyKeys: EventStore['propertyKeys'] = (s, f, name) => this.run(s, (r) => ev.propertyKeys(r, s, f, name));
   propertyValues: EventStore['propertyValues'] = (s, f, key, name, limit) => this.run(s, (r) => ev.propertyValues(r, s, f, key, name, limit));
-  live: EventStore['live'] = (s, after, limit, env) => this.run(s, (r) => ev.liveEvents(r, s, after, limit, env));
+  live: EventStore['live'] = (s, after, limit, env) => this.run(s, (r) => ev.liveEvents(r, s, after, limit, env), this.liveSlot);
   trends: EventStore['trends'] = (s, q) => trends.trends((fn) => this.run(s, fn), s, q);
   funnel: EventStore['funnel'] = (s, q) => fun.funnel((fn) => this.run(s, fn), s, q);
   funnelDropped: EventStore['funnelDropped'] = (s, q, step, limit, offset) => this.run(s, (r) => fun.funnelDropped(r, s, q, step, limit, offset));

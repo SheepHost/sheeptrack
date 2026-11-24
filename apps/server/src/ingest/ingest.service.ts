@@ -17,10 +17,11 @@ import { S3Service, objectKey } from '../core/s3.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { UsageService, limitsOf, type OrgLimits } from '../core/usage.service.js';
 import { UUID_RE } from '../auth/auth.guard.js';
+import { ipBucket, sniffApiKey } from './guard.lib.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import { effectiveActive, toFlagDefinition } from '../flags/flags.lib.js';
 import {
-  SESSION_ID_RE, TtlCache, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
+  SESSION_ID_RE, TtlCache, clampTs, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
   type CleanEvent, type ConsentLogLite, type ConsentPolicy, type parseBatch,
 } from './ingest.lib.js';
 
@@ -46,9 +47,20 @@ const FLAGS_CACHE_MS = 10_000; // NFR-15: flag changes visible in < 30 s
 const IP_RPS = 200;
 const FLAGS_IP_RPS = 3; // sustained per IP, burst 30
 const FLAGS_KEY_RPS = 100;
+// Callers that have not shown a valid key cost the server a key lookup and, on body endpoints, a decompression + JSON parse:
+// they share a small budget per IP (IPv6: per /64), apart from the budget of valid keys.
+const ANON_RPS = 20; // sustained, burst 50
+const ANON_BURST = 50;
+// Wrong keys: a few typos are normal (a copied snippet), a stream of them is a scan. Past the burst, answers become 429.
+const AUTH_FAIL_RPS = 1;
+const AUTH_FAIL_BURST = 10;
+const MAX_PROVEN_KEYS = 10_000;
 const MAX_INFLATED = 4 * LIMITS.replayChunkBytes; // 8 MiB: SDKs flush chunks at ~1 MB raw, and it bounds a gzip bomb
 
 const iso = (d: Date) => d.toISOString();
+/** What the body endpoints decided before parsing: the key whose per-key budget was already charged, and whether the anonymous budget paid. */
+export interface Admission { key?: string; anonPaid: boolean }
+
 /** Upserts lock their rows in this order: concurrent batches touching the same keys cannot deadlock. */
 const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -57,6 +69,10 @@ export class IngestService {
   private readonly log = new Logger('Ingest');
   private readonly limiter = new RateLimiter();
   private readonly flagsLimiter = new RateLimiter();
+  private readonly anonLimiter = new RateLimiter();
+  private readonly authFailLimiter = new RateLimiter();
+  /** Keys that passed a lookup recently (same lifetime as the project cache): they skip the anonymous budget. */
+  private readonly proven = new Map<string, number>();
   private readonly projects = new TtlCache<ProjectCtx | null>(CACHE_MS); // null cached too: random keys cost one query per 30 s
   private readonly consentConfigs = new TtlCache<ConsentConfig | null>(CACHE_MS);
   private readonly consentLogs = new TtlCache<ConsentLogLite | null>(CACHE_MS);
@@ -75,6 +91,10 @@ export class IngestService {
   sweep() {
     this.limiter.sweep();
     this.flagsLimiter.sweep();
+    this.anonLimiter.sweep();
+    this.authFailLimiter.sweep();
+    const now = Date.now();
+    for (const [k, exp] of this.proven) if (exp <= now) this.proven.delete(k);
     for (const c of [this.projects, this.consentConfigs, this.consentLogs, this.flagSets]) c.sweep();
   }
 
@@ -88,28 +108,66 @@ export class IngestService {
   // ---------- key, origin, rate limits (SEC-08, FR-ORG-06) ----------
   /** First check of every /i/v1 call, before the body is decompressed or parsed. */
   throttleIp(req: Request) {
-    const wait = this.limiter.take(`ip:${req.ip}`, IP_RPS);
+    const wait = this.limiter.take(`ip:${ipBucket(req.ip)}`, IP_RPS);
     if (wait) throw new TooManyRequestsException(wait);
   }
 
   /**
-   * Key, origin and per-key limits; the caller ran throttleIp first. `perKeyLimit` false for the cached GETs (config,
-   * flag definitions): SDK polls must not eat the event budget of the key.
+   * Before a body is parsed: a key already seen valid (from the query, or read off the head of the body) only has to pass the
+   * usual checks and its per-key budget; anything else draws on the small anonymous budget of the IP, so a client without a
+   * valid key cannot make the server parse 2 MiB documents at the full per-IP rate.
    */
-  async gate(req: Request, apiKey: unknown, perKeyLimit = true): Promise<ProjectCtx> {
-    if (typeof apiKey !== 'string' || !apiKey.startsWith('pk_') || apiKey.length > 100) throw new UnauthorizedException('Invalid api key');
-    const p = await this.project(apiKey);
-    if (!p) throw new UnauthorizedException('Invalid api key');
-    if (p.suspended) throw new ForbiddenException('Organization suspended');
-    const appId = typeof req.headers['x-app-id'] === 'string' ? req.headers['x-app-id'] : undefined;
-    if (!originAllowed(p, req.headers.origin, appId)) throw new ForbiddenException('Origin not allowed');
-    if (!perKeyLimit) return p;
+  async admitBody(req: Request, queryKey: unknown, inflated: Buffer): Promise<Admission> {
+    const hint = sniffApiKey(inflated) ?? (typeof queryKey === 'string' ? queryKey : undefined);
+    if (hint && this.isProven(hint)) {
+      await this.gate(req, hint);
+      return { key: hint, anonPaid: false };
+    }
+    this.takeAnon(req);
+    return { anonPaid: true };
+  }
+
+  /**
+   * Key, origin and per-key limits; the caller ran throttleIp first. `perKeyLimit` false for the cached GETs (config,
+   * flag definitions): SDK polls must not eat the event budget of the key. `adm` comes from admitBody: what it already charged is not charged twice.
+   */
+  async gate(req: Request, apiKey: unknown, perKeyLimit = true, adm?: Admission): Promise<ProjectCtx> {
+    const p = await this.authenticate(req, apiKey, adm?.anonPaid);
+    if (!perKeyLimit || adm?.key === apiKey) return p;
     const wait = Math.max(
       this.limiter.take(`key:${apiKey}`, p.limits.ingest_rps || LIMITS.requestsPerSecondPerKey), // 0 = unset, as for the org bucket
       p.limits.ingest_rps ? this.limiter.take(`org:${p.orgId}`, p.limits.ingest_rps) : 0,
     );
     if (wait) throw new TooManyRequestsException(wait);
     return p;
+  }
+
+  /** Key format, lookup, suspension and origin. Wrong keys are counted per IP; a key not seen valid recently is looked up on the anonymous budget. */
+  private async authenticate(req: Request, apiKey: unknown, anonPaid = false): Promise<ProjectCtx> {
+    if (typeof apiKey !== 'string' || !apiKey.startsWith('pk_') || apiKey.length > 100) return this.authFailed(req);
+    if (!anonPaid && !this.isProven(apiKey)) this.takeAnon(req);
+    const p = await this.project(apiKey);
+    if (!p) return this.authFailed(req);
+    if (this.proven.size < MAX_PROVEN_KEYS) this.proven.set(apiKey, Date.now() + CACHE_MS);
+    if (p.suspended) throw new ForbiddenException('Organization suspended');
+    const appId = typeof req.headers['x-app-id'] === 'string' ? req.headers['x-app-id'] : undefined;
+    if (!originAllowed(p, req.headers.origin, appId)) throw new ForbiddenException('Origin not allowed');
+    return p;
+  }
+
+  private isProven(apiKey: string): boolean {
+    return (this.proven.get(apiKey) ?? 0) > Date.now();
+  }
+
+  private takeAnon(req: Request) {
+    const wait = this.anonLimiter.take(`anon:${ipBucket(req.ip)}`, ANON_RPS, ANON_BURST);
+    if (wait) throw new TooManyRequestsException(wait);
+  }
+
+  private authFailed(req: Request): never {
+    const wait = this.authFailLimiter.take(`fail:${ipBucket(req.ip)}`, AUTH_FAIL_RPS, AUTH_FAIL_BURST);
+    if (wait) throw new TooManyRequestsException(wait);
+    throw new UnauthorizedException('Invalid api key');
   }
 
   private project(publicKey: string): Promise<ProjectCtx | null> {
@@ -134,7 +192,7 @@ export class IngestService {
    * yes/no answers about the key's own project (never the origin list), none beyond what ingestion itself answers. Strict per-IP limit: it is a probe endpoint.
    */
   async doctor(req: Request, key: unknown, origin?: string): Promise<{ ok: boolean; checks: DoctorCheck[] }> {
-    const wait = this.flagsLimiter.take(`doctor:${req.ip}`, FLAGS_IP_RPS);
+    const wait = this.flagsLimiter.take(`doctor:${ipBucket(req.ip)}`, FLAGS_IP_RPS);
     if (wait) throw new TooManyRequestsException(wait);
     const p = typeof key === 'string' && key.startsWith('pk_') && key.length <= 100 ? await this.project(key) : null;
     if (!p) return { ok: false, checks: [{ id: 'key', ok: false, message: 'Unknown public key', fix: 'Copy the project public key (pk_…) from Settings > Installation.' }] };
@@ -197,6 +255,9 @@ export class IngestService {
     if (!isObject(r.choices) || Object.entries(r.choices).some(([k, v]) => !CONSENT_CATEGORIES.includes(k as ConsentCategory) || typeof v !== 'boolean')) {
       throw new BadRequestException('choices must map categories to booleans');
     }
+    // A receipt can only cite a published policy version: an inflated number would satisfy every future re-consent.
+    const policy = await this.policy(p);
+    if (policy && r.policy_version > policy.version) throw new BadRequestException('policy_version is newer than the published policy');
     const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.create({
       data: { projectId: p.id, organizationId: p.orgId, consentId: r.consent_id, policyVersion: r.policy_version, choices: r.choices, source: r.source, country: this.geo.country(ip) },
     }));
@@ -340,7 +401,7 @@ export class IngestService {
       ON CONFLICT DO NOTHING`;
   }
 
-  /** $error → issues grouped by fingerprint; a resolved issue that happens again on a newer version becomes "regressed". */
+  /** $error → issues grouped by fingerprint; a resolved issue that happens again on a newer version becomes "regressed" (never on an unversioned event). */
   private async upsertIssues(tx: Tx, p: ProjectCtx, events: (CleanEvent & { issue: string })[]) {
     const by = new Map<string, { t: string; f: Date; l: Date; c: number; v: string | null }>();
     for (const e of events) {
@@ -366,8 +427,13 @@ export class IngestService {
         last_version = CASE WHEN EXCLUDED.last_seen >= issues.last_seen AND EXCLUDED.last_version IS NOT NULL THEN EXCLUDED.last_version ELSE issues.last_version END,
         versions = CASE WHEN EXCLUDED.versions <@ issues.versions THEN issues.versions
                         ELSE (SELECT (array_agg(DISTINCT v))[1:50] FROM unnest(issues.versions || EXCLUDED.versions) v) END,
+        -- Regression only on a versioned occurrence: an event without release/app_version cannot be placed relative to the fix,
+        -- and a resolution without version has no timestamp to compare to (no resolved_at column), so an unversioned event
+        -- (often a late retry of an old client) would reopen the issue at once. A versioned event reopens an issue resolved
+        -- without version (the first known build is the best guess), otherwise only a strictly newer semver triplet does.
         status = CASE WHEN issues.status = 'resolved'
-                       AND (issues.resolved_version IS NULL OR EXCLUDED.last_version IS NULL OR st_version_gt(EXCLUDED.last_version, issues.resolved_version))
+                       AND EXCLUDED.last_version IS NOT NULL
+                       AND (issues.resolved_version IS NULL OR st_version_gt(EXCLUDED.last_version, issues.resolved_version))
                       THEN 'regressed' ELSE issues.status END`;
   }
 
@@ -401,8 +467,8 @@ export class IngestService {
     const s3Key = objectKey(p.orgId, p.id, `s/${sessionId}/${seq}-${digest.slice(0, 16)}.json.gz`);
     await this.s3.put(s3Key, stored, 'application/json', 'gzip');
     const now = Date.now();
-    const first = new Date(Math.min(Number(chunk.first_ts), now));
-    const last = new Date(Math.max(first.getTime(), Math.min(Number(chunk.last_ts), now)));
+    const first = new Date(clampTs(Number(chunk.first_ts), now));
+    const last = new Date(Math.max(first.getTime(), clampTs(Number(chunk.last_ts), now)));
     const did = String(chunk.distinct_id).slice(0, 200);
     const checkpoint = isCheckpoint(kind, seq, chunk);
 
@@ -415,7 +481,7 @@ export class IngestService {
       await tx.$executeRaw`
         INSERT INTO sessions (project_id, organization_id, id, distinct_id, environment, started_at, ended_at, duration_ms, has_replay, bytes)
         VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${did}, ${p.environmentDefault}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz,
-                ${last.getTime() - first.getTime()}, true, ${stored.length})
+                ${Math.min(last.getTime() - first.getTime(), 2147483647)}, true, ${stored.length})
         ON CONFLICT (project_id, id) DO UPDATE SET
           has_replay = true,
           bytes = sessions.bytes + EXCLUDED.bytes,

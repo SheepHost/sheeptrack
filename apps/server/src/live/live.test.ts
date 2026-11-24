@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { NotFoundException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { PgEventStore, LIVE_CONCURRENCY } from '../analytics/pg-event-store.js';
 import { nextLiveCursor } from '../analytics/sql/events.js';
+import { config } from '../config.js';
+import type { Principal } from '../core/tenant-context.js';
+import { LiveController } from './live.controller.js';
 import { credentialsExpiry } from './live.lib.js';
 
 test('nextLiveCursor: keeps the latest arrival and the ids sent inside the overlap window', () => {
@@ -23,4 +29,154 @@ test('credentialsExpiry: session JWT exp, support grant end, API keys never', ()
   assert.equal(credentialsExpiry({ cookies: { st_session: jwt({ exp: 2000 }) } }, { kind: 'user', id: 'u', support: { operatorId: 'o', expiresAt: 5 } }), 5);
   assert.equal(credentialsExpiry({ cookies: {} }, { kind: 'api_key', id: 'k' }), Infinity);
   assert.equal(credentialsExpiry({ cookies: { st_session: 'garbage' } }, { kind: 'user', id: 'u' }), Infinity);
+});
+
+// ---------- LiveController: stream lifecycle ----------
+
+const ORG = '00000000-0000-4000-8000-0000000000a1';
+const PID = '00000000-0000-4000-8000-0000000000b1';
+const USER = '00000000-0000-4000-8000-0000000000c1';
+const tick = () => new Promise<void>((r) => setImmediate(r));
+
+interface Harness { principal: Principal; membership: unknown; scopeFails: () => unknown; polls: number }
+
+function open(h: Harness) {
+  const analytics = {
+    scope: async () => { const e = h.scopeFails(); if (e) throw e; return { orgId: ORG, projectId: PID, tz: 'UTC' }; },
+    store: { live: async () => { h.polls++; return { events: [], cursor: null }; } },
+  };
+  const auth = { authenticate: async () => h.principal };
+  const prisma = {
+    project: { findUnique: async () => ({ organizationId: ORG }) },
+    membership: { findUnique: async () => h.membership },
+    projectMember: { findUnique: async () => null },
+  };
+  const ctrl = new LiveController(analytics as never, auth as never, prisma as never, new Reflector());
+  const req = { params: { projectId: PID }, headers: {}, cookies: {}, method: 'GET' };
+  const msgs: { type?: string; data?: { message?: string } }[] = [];
+  let done = false;
+  const sub = ctrl.stream(req as never, { orgId: ORG, principal: h.principal }, PID, {} as never).subscribe({ next: (m) => msgs.push(m as never), complete: () => { done = true; } });
+  return { msgs, sub, done: () => done };
+}
+
+const user = (): Principal => ({ kind: 'user', id: USER, orgId: ORG });
+const errors = (msgs: { type?: string; data?: { message?: string } }[]) => msgs.filter((m) => m.type === 'error').map((m) => m.data?.message);
+
+test('live: a deleted project ends the stream once, with a generic message', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+  const h: Harness = { principal: user(), membership: { role: 'viewer' }, scopeFails: () => new NotFoundException(), polls: 0 };
+  const s = open(h);
+  await tick();
+  assert.deepEqual(errors(s.msgs), ['Project not found']);
+  assert.equal(s.done(), true);
+  t.mock.timers.tick(10_000); // no timer left running: no further error every 2 s
+  await tick();
+  assert.deepEqual(errors(s.msgs), ['Project not found']);
+  s.sub.unsubscribe();
+});
+
+test('live: other failures never leak their raw message and do not stop the stream', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+  let fail: unknown = new Error('relation "events_2026_11" does not exist (host=10.0.0.5)');
+  const h: Harness = { principal: user(), membership: { role: 'viewer' }, scopeFails: () => fail, polls: 0 };
+  const s = open(h);
+  await tick();
+  assert.deepEqual(errors(s.msgs), ['Live feed temporarily unavailable']);
+  assert.equal(s.done(), false);
+  fail = null; // the database is back: the next poll goes through
+  t.mock.timers.tick(2000);
+  await tick();
+  assert.equal(h.polls, 1);
+  s.sub.unsubscribe();
+});
+
+test('live: the recheck every minute re-applies membership and API key scopes', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+  // still a member: the stream survives the recheck
+  const ok: Harness = { principal: user(), membership: { role: 'viewer' }, scopeFails: () => null, polls: 0 };
+  const a = open(ok);
+  await tick();
+  t.mock.timers.tick(60_000);
+  await tick();
+  assert.equal(a.done(), false);
+  a.sub.unsubscribe();
+
+  // membership removed
+  const gone: Harness = { principal: user(), membership: { role: 'viewer' }, scopeFails: () => null, polls: 0 };
+  const b = open(gone);
+  await tick();
+  gone.membership = null;
+  t.mock.timers.tick(60_000);
+  await tick();
+  assert.equal(b.done(), true);
+  assert.deepEqual(errors(b.msgs), ['Session expired or access revoked']);
+
+  // API key narrowed to another area (no analytics scope any more)
+  const key: Harness = { principal: { kind: 'api_key', id: 'k1', orgId: ORG, projectId: PID, scopes: ['analytics:read'] }, membership: null, scopeFails: () => null, polls: 0 };
+  const c = open(key);
+  await tick();
+  key.principal = { ...key.principal, scopes: ['flags:read'] };
+  t.mock.timers.tick(60_000);
+  await tick();
+  assert.equal(c.done(), true);
+
+  // API key moved to another project
+  const other: Harness = { principal: { kind: 'api_key', id: 'k2', orgId: ORG, projectId: PID, scopes: ['read'] }, membership: null, scopeFails: () => null, polls: 0 };
+  const d = open(other);
+  await tick();
+  other.principal = { ...other.principal, projectId: '00000000-0000-4000-8000-0000000000b2' };
+  t.mock.timers.tick(60_000);
+  await tick();
+  assert.equal(d.done(), true);
+});
+
+test('live: a failing recheck keeps the stream open and reports a generic error', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+  const h: Harness = { principal: user(), membership: { role: 'viewer' }, scopeFails: () => null, polls: 0 };
+  const analytics = { scope: async () => ({ orgId: ORG, projectId: PID, tz: 'UTC' }), store: { live: async () => ({ events: [], cursor: null }) } };
+  let down = false;
+  const prisma = {
+    project: { findUnique: async () => { if (down) throw new Error('connect ECONNREFUSED 10.0.0.5:5432'); return { organizationId: ORG }; } },
+    membership: { findUnique: async () => h.membership },
+    projectMember: { findUnique: async () => null },
+  };
+  const ctrl = new LiveController(analytics as never, { authenticate: async () => h.principal } as never, prisma as never, new Reflector());
+  const msgs: { type?: string; data?: { message?: string } }[] = [];
+  let done = false;
+  ctrl.stream({ params: { projectId: PID }, headers: {}, cookies: {}, method: 'GET' } as never, { orgId: ORG, principal: h.principal }, PID, {} as never)
+    .subscribe({ next: (m) => msgs.push(m as never), complete: () => { done = true; } });
+  await tick();
+  down = true;
+  t.mock.timers.tick(60_000);
+  await tick();
+  assert.equal(done, false);
+  assert.deepEqual(errors(msgs), ['Live feed temporarily unavailable']);
+});
+
+// ---------- PgEventStore: the live feed has its own semaphore ----------
+
+test('PgEventStore: live polls are not queued behind saturated analytics, and are bounded themselves', async () => {
+  const hang = new Promise<never>(() => {});
+  const started: string[] = [];
+  const prisma = {
+    withOrg: (org: string, fn: (tx: unknown) => Promise<unknown>) => {
+      started.push(org);
+      return org.startsWith('slow') ? hang : fn({ $executeRaw: async () => 0, $queryRaw: async () => [] });
+    },
+  };
+  const store = new PgEventStore(prisma as never);
+  const sc = (orgId: string) => ({ orgId, projectId: PID, tz: 'UTC' });
+  for (let i = 0; i < config.analyticsConcurrency + 2; i++) void store.names(sc(`slow-a${i}`), {} as never, undefined, 10);
+  await tick();
+  assert.equal(started.length, config.analyticsConcurrency, 'analytics saturated: the extra queries wait');
+  const timeout = new Promise<'starved'>((r) => setTimeout(() => r('starved'), 500).unref());
+  const r = await Promise.race([store.live(sc('fast'), null, 30, undefined), timeout]);
+  assert.notEqual(r, 'starved', 'a live poll waited behind saturated analytics');
+  assert.deepEqual((r as { events: unknown[] }).events, []);
+
+  // live slots: LIVE_CONCURRENCY hanging polls fill the semaphore, the next one waits
+  const before = started.length;
+  for (let i = 0; i < LIVE_CONCURRENCY + 1; i++) void store.live(sc(`slow-l${i}`), null, 30, undefined);
+  await tick();
+  assert.equal(started.length - before, LIVE_CONCURRENCY);
 });

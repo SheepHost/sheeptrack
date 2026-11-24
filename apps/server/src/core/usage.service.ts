@@ -38,28 +38,40 @@ const LIMIT_OF: Partial<Record<UsageMetric, keyof OrgLimits>> = {
 /**
  * org_usage counters (FR-ORG-05): increments are aggregated in memory and flushed every 10 s.
  * shortcut: up to 10 s of counts are lost on a crash, and limits are per process; fine for the 1-container target.
+ *
+ * A counter is the sum of three parts: `stored` (last value read from or written to the database), `inflight` (a flush batch
+ * being upserted, not yet in `stored`) and `pending` (not flushed yet). Reads and flushes of one key are serialized so a read
+ * that started before a flush cannot overwrite the value that flush just stored. Only the current period is kept in memory.
  */
 @Injectable()
 export class UsageService implements OnModuleDestroy {
   private readonly log = new Logger('UsageService');
   private pending = new Map<string, number>();
-  private stored = new Map<string, number>();
+  private readonly inflight = new Map<string, number>();
+  private readonly stored = new Map<string, number>();
+  private readonly locks = new Map<string, Promise<unknown>>();
+
+  /** Overridable clock (tests). */
+  protected now = () => new Date();
 
   add(orgId: string, metric: UsageMetric, n: number) {
     if (n <= 0) return;
-    const k = `${orgId}|${usagePeriod()}|${metric}`;
+    const k = `${orgId}|${usagePeriod(this.now())}|${metric}`;
     this.pending.set(k, (this.pending.get(k) ?? 0) + n);
   }
 
   async current(orgId: string, metric: UsageMetric): Promise<number> {
-    const period = usagePeriod();
+    const period = usagePeriod(this.now());
     const k = `${orgId}|${period}|${metric}`;
     if (!this.stored.has(k)) {
-      const row = await this.prisma.withOrg(orgId, (tx) =>
-        tx.orgUsage.findUnique({ where: { organizationId_period_metric: { organizationId: orgId, period, metric } } }));
-      this.stored.set(k, Number(row?.value ?? 0));
+      await this.locked(k, async () => {
+        if (this.stored.has(k)) return; // a flush stored a fresher value while this read waited
+        const row = await this.prisma.withOrg(orgId, (tx) =>
+          tx.orgUsage.findUnique({ where: { organizationId_period_metric: { organizationId: orgId, period, metric } } }));
+        this.stored.set(k, Number(row?.value ?? 0));
+      });
     }
-    return this.stored.get(k)! + (this.pending.get(k) ?? 0);
+    return (this.stored.get(k) ?? 0) + (this.inflight.get(k) ?? 0) + (this.pending.get(k) ?? 0);
   }
 
   /** True when the monthly quota bound to `metric` is reached. */
@@ -71,24 +83,46 @@ export class UsageService implements OnModuleDestroy {
 
   constructor(private readonly prisma: PrismaService) {}
 
+  /** Runs `fn` after every earlier call for the same key has settled (success or not). */
+  private locked<T>(k: string, fn: () => Promise<T>): Promise<T> {
+    const run = (this.locks.get(k) ?? Promise.resolve()).then(fn, fn);
+    const tail = run.then(() => undefined, () => undefined);
+    this.locks.set(k, tail);
+    void tail.then(() => { if (this.locks.get(k) === tail) this.locks.delete(k); });
+    return run;
+  }
+
   @Interval(10_000)
   async flush() {
+    const period = usagePeriod(this.now());
+    // Past periods are never read again (the quota is monthly): without this the map would grow with every month.
+    for (const k of this.stored.keys()) if (k.split('|')[1] !== period) this.stored.delete(k);
     const batch = this.pending;
     this.pending = new Map();
+    for (const [k, n] of batch) this.inflight.set(k, (this.inflight.get(k) ?? 0) + n);
     for (const [k, n] of batch) {
-      const [organizationId, period, metric] = k.split('|');
+      const [organizationId, keyPeriod, metric] = k.split('|');
       try {
-        const row = await this.prisma.withOrg(organizationId, (tx) => tx.orgUsage.upsert({
-          where: { organizationId_period_metric: { organizationId, period, metric } },
-          create: { organizationId, period, metric, value: n },
-          update: { value: { increment: n } },
-        }));
-        this.stored.set(k, Number(row.value));
+        await this.locked(k, async () => {
+          const row = await this.prisma.withOrg(organizationId, (tx) => tx.orgUsage.upsert({
+            where: { organizationId_period_metric: { organizationId, period: keyPeriod, metric } },
+            create: { organizationId, period: keyPeriod, metric, value: n },
+            update: { value: { increment: n } },
+          }));
+          if (keyPeriod === usagePeriod(this.now())) this.stored.set(k, Number(row.value));
+        });
+        this.settle(k, n);
       } catch (err) {
+        this.settle(k, n);
         this.pending.set(k, (this.pending.get(k) ?? 0) + n); // retry next tick, never drop counts
         this.log.warn(`usage flush failed: ${(err as Error).message}`);
       }
     }
+  }
+
+  private settle(k: string, n: number) {
+    const left = (this.inflight.get(k) ?? 0) - n;
+    if (left > 0) this.inflight.set(k, left); else this.inflight.delete(k);
   }
 
   async onModuleDestroy() {
