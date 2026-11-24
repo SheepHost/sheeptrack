@@ -112,7 +112,8 @@ test('a wrong key is 401 on every attempt, never 429 (the SDKs stop on 401, retr
   let first = await wrong();
   for (let i = 0; i < 5 && first.status === 429; i++) { await new Promise((r) => setTimeout(r, 1000)); first = await wrong(); } // a cold key can wait for the shared anonymous budget of this test run
   const statuses = [first.status];
-  for (let i = 0; i < 60; i++) statuses.push((await wrong()).status);
+  // Paced like a client that retries, not like a flood: past ~200 requests per second one IP gets a 429 from the ordinary per-IP limiter, whatever the key.
+  for (let i = 0; i < 60; i++) { await new Promise((r) => setTimeout(r, 15)); statuses.push((await wrong()).status); }
   assert.deepEqual([...new Set(statuses)], [401], 'the 11th, 50th and every later attempt answer 401');
   assert.equal((await c.req('GET', `/i/v1/config?key=pk_revoked_e2e_key`)).status, 401);
 });
