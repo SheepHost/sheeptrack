@@ -3,7 +3,7 @@
 # Build depuis la racine du dépôt : docker build -f deploy/Dockerfile .
 # Épinglée par digest (chaîne d'approvisionnement) : mettre à jour tag et digest ensemble.
 # Un FROM littéral (et non un ARG) : Dependabot ne lit pas les ARG, le digest ne serait jamais renouvelé.
-FROM node:24-alpine@sha256:a34ab6d7f6f4813f4d0c5469d74685604b962fbdbf5793a7bc7b4998ecb867c8 AS base
+FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS base
 
 FROM base AS build
 # Angular 22 exige Node >= 24.15 : l'image node:24 courante satisfait cette contrainte.
