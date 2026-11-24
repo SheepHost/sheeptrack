@@ -78,3 +78,31 @@ test('strict funnel: the window edge is inclusive, an event a millisecond earlie
   ]);
   assert.deepEqual(counts(await post(pid, 'funnel', { filters, windowSeconds: 3600, steps: [{ event: 'ft_a' }, { event: 'ft_b' }] })), [3, 1]);
 });
+
+test('funnel dropped: the session returned is the one of the last event in (ts, id) order, whatever the physical order of the rows', async () => {
+  const pid = await setup();
+  const put = (n: number, name: string, did: string, session: string) => h.owner.query(
+    `INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id, environment, props, session_id) VALUES ($1,$2,$3,$4,$5,$6,'prod','{}'::jsonb,$7)`,
+    [pid, A.orgId, id(n), T.toISOString(), name, did, session]);
+  // two events of the same instant in two sessions; the one with the higher id is the last of the chain
+  await put(1, 'ft_a', 'd1', 'd1-low'); await put(2, 'ft_a', 'd1', 'd1-high');   // ascending physical order
+  await put(4, 'ft_a', 'd2', 'd2-high'); await put(3, 'ft_a', 'd2', 'd2-low');    // descending
+  await put(6, 'ft_a', 'd3', 'd3-high'); await put(5, 'ft_a', 'd3', 'd3-low');
+  for (const order of ['strict', 'loose']) {
+    const r = await post(pid, 'funnel/dropped', { filters, windowSeconds: 3600, steps: [{ event: 'ft_a' }, { event: 'ft_b' }], step: 2, order });
+    const sessions = Object.fromEntries(r.users.map((u: any) => [u.distinctId, u.sessionId]));
+    assert.deepEqual(sessions, { d1: 'd1-high', d2: 'd2-high', d3: 'd3-high' }, order);
+  }
+});
+
+test('loose funnel breakdown: events of the same instant take the value of the lowest id, like the strict chain', async () => {
+  const pid = await setup();
+  await insert(pid, [
+    { n: 50, name: 'ft_a', did: 'b1', props: { plan: 'aaa' } }, { n: 51, name: 'ft_a', did: 'b1', props: { plan: 'zzz' } }, // lowest id carries 'aaa' (max() of the text would give 'zzz')
+    { n: 60, name: 'ft_a', did: 'b2', props: { plan: 'zzz' } }, { n: 61, name: 'ft_a', did: 'b2', props: { plan: 'aaa' } },
+  ]);
+  for (const order of ['strict', 'loose']) {
+    const r = await post(pid, 'funnel', { filters, windowSeconds: 3600, steps: [{ event: 'ft_a' }, { event: 'ft_b' }], breakdown: { property: 'plan' }, order });
+    assert.deepEqual(r.groups.map((g: any) => [g.breakdown, g.steps[0].count]).sort(), [['aaa', 1], ['zzz', 1]], order);
+  }
+});

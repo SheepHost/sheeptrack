@@ -144,6 +144,12 @@ export class HeatmapsService {
       }));
       const at = Date.parse(c.ts), until = c.until ? Date.parse(c.until) : null;
       // Only the chunks flagged as checkpoints at ingestion can hold a FullSnapshot: the others are not downloaded. All chunks still serve to find `showSeq`.
+      // Two limits of that filter, both accepted:
+      // - snapshotCandidates() looks at its 6 chunks before and after on `checkpoints`, so the window covers 6 CHECKPOINTS on each side, not 6 chunks:
+      //   on a session with few checkpoints it reaches further back than 6 chunks (up to 6 snapshot downloads per side per session).
+      // - Chunks written before the migration of 2026-11-18 (20261118100000_replay_checkpoints) have only seq = 0 flagged (the backfill sets
+      //   `has_full_snapshot` on seq 0 alone; no backfill of the others, on purpose). For such a session the only candidate is chunk 0, even for a
+      //   page view made long after it: the snapshot found is the first one, and the reader (showSeq) then loads chunks 0..showSeq, which can be many.
       const checkpoints = chunks.filter((k) => k.hasFullSnapshot);
       for (const j of snapshotCandidates(checkpoints, at, until)) {
         const i = chunks.indexOf(checkpoints[j]);

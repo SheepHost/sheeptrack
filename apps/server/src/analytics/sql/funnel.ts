@@ -120,8 +120,10 @@ function looseCalc(q: FunnelSpec): Sql {
   return sql`calc AS (SELECT uid, bd, ${join(q.steps.map((_, i) => sql`${raw(`f${i + 1}`)}`), ', ')}, ${join(rcols, ', ')}
     FROM (${q.breakdown
       // The breakdown value is the one of the user's earliest event: found with a hash join on that timestamp instead of sorting every event.
+      // Events of the same instant are told apart by id, like the strict chain (lowest id first): the sort only covers the few rows at that
+      // instant, never every event, and the value no longer depends on the text order of the breakdown values.
       ? sql`SELECT u.*, b.bd FROM (SELECT uid, min(ts) AS t0, ${fcols} FROM se GROUP BY uid) u
-            JOIN (SELECT s.uid, max(s.bd) AS bd FROM se s JOIN (SELECT uid, min(ts) AS t0 FROM se GROUP BY uid) m ON m.uid = s.uid AND m.t0 = s.ts GROUP BY s.uid) b ON b.uid = u.uid`
+            JOIN (SELECT s.uid, (array_agg(s.bd ORDER BY s.eid))[1] AS bd FROM se s JOIN (SELECT uid, min(ts) AS t0 FROM se GROUP BY uid) m ON m.uid = s.uid AND m.t0 = s.ts GROUP BY s.uid) b ON b.uid = u.uid`
       : sql`SELECT uid, ''::text AS bd, ${fcols} FROM se GROUP BY uid`}) u)`;
 }
 
@@ -195,9 +197,11 @@ export async function funnelDropped(run: Run, s: Scope, q: FunnelSpec, step: num
     ? sql`WITH ${seCte(s, q, false, true)}, ${looseCalc(q)}, dropped AS (SELECT uid FROM calc WHERE ${raw(`r${step - 1}`)} AND NOT ${raw(`r${step}`)})`
     : sql`WITH ${seCte(s, q, false, true)}, ${strictChain(q, false).ctes}, dropped AS (
         SELECT p.uid FROM ${raw(`s${step - 1}`)} p LEFT JOIN ${raw(`s${step}`)} c ON c.uid = p.uid WHERE c.uid IS NULL)`;
+  // The user's last event in the order of the strict chain, (ts, id): without the id, two events of the same instant in two sessions
+  // would make the returned session depend on the plan.
   const lastCte = sql`last AS (
       SELECT DISTINCT ON (x.uid) x.uid, x.session_id, x.ts FROM se x JOIN dropped d ON d.uid = x.uid WHERE x.step < ${step}::int
-      ORDER BY x.uid, x.ts DESC)`;
+      ORDER BY x.uid, x.ts DESC, x.eid DESC)`;
   const rows = await run<{ uid: string; session_id: string | null; ts: Date; total: bigint }>(sql`
     ${pre}, ${lastCte}
     SELECT uid, session_id, ts, count(*) OVER () AS total FROM last ORDER BY ts DESC, uid LIMIT ${limit}::int OFFSET ${offset}::int`);

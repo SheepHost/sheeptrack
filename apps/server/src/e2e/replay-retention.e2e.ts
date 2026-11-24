@@ -91,6 +91,43 @@ test('replay retention: more sessions than one batch, and a project with another
   await s3.deleteKeys(shortNew);
 });
 
+test('replay retention: a session that resumes after the old chunks were listed, before they are deleted, loses nothing', async () => {
+  const P = await newProject('ret-replay-race', { retentionReplayDays: 30 });
+  const keys = await seedSession(P, 'race', [40, 39]);   // both chunks past the cutoff when the page of old chunks is read
+  const other = await seedSession(P, 'race-done', [50]);  // same page, no new chunk: goes
+  // The writer: a chunk received now arrives right after the page of old chunks was read (the alive check used to be a separate transaction).
+  const prisma = (retention as unknown as { prisma: { withOrg: (...a: unknown[]) => Promise<unknown> } }).prisma;
+  const original = prisma.withOrg.bind(prisma);
+  let injected = 0;
+  prisma.withOrg = async (...args: unknown[]) => {
+    const rows = await original(...args);
+    if (!injected && Array.isArray(rows) && rows.some((r) => r?.session_id === 'race')) {
+      injected++;
+      const key = `o/${P.orgId}/p/${P.pid}/s/race/2.json.gz`;
+      await s3.put(key, Buffer.from('{}'), 'application/json', 'gzip');
+      await q(`INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256, has_full_snapshot) VALUES ($1,$2,'race',2,'dom',$3,2,now(),now(),'x',false)`, [P.pid, P.orgId, key]);
+      keys.push(key);
+    }
+    return rows;
+  };
+  try {
+    await retention.purgeReplay();
+  } finally {
+    prisma.withOrg = original;
+  }
+  assert.equal(injected, 1, 'the new chunk arrived between the listing and the deletion');
+  assert.deepEqual(await chunkSeqs(P, 'race'), [0, 1, 2], 'the resumed session is kept whole');
+  assert.equal(await hasReplay(P, 'race'), true);
+  for (const k of keys) assert.equal(await blob(k), true, k);
+  assert.deepEqual(await chunkSeqs(P, 'race-done'), [], 'the other session of the page is purged');
+  for (const k of other) assert.equal(await blob(k), false, k);
+  // once the whole session is past the cutoff it goes at the next run
+  await q(`UPDATE replay_chunks SET created_at = now() - interval '31 days' WHERE project_id=$1 AND session_id='race'`, [P.pid]);
+  await retention.purgeReplay();
+  assert.deepEqual(await chunkSeqs(P, 'race'), []);
+  for (const k of keys) assert.equal(await blob(k), false, k);
+});
+
 test('heatmap aggregates are purged with the project events retention (their url_pattern is a raw path)', async () => {
   const P = await newProject('ret-heat', { retentionEventsDays: 30, retentionReplayDays: 30 });
   const O = await newProject('ret-heat-other', { retentionEventsDays: 365 });

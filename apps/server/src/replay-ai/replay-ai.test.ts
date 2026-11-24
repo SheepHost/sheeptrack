@@ -45,6 +45,25 @@ test('cleanUrl: route template only, every unknown segment a parameter, http(s) 
   assert.equal(cleanUrl('data:text/plain,alice'), '(url)');
 });
 
+test('cleanUrl: what has no scheme is a path, never a host (a name in "//jane-doe/settings" is a segment)', () => {
+  assert.equal(cleanUrl('//jane-doe/settings'), '/:param/settings', 'was "jane-doe/settings"');
+  assert.equal(cleanUrl('/\\jane-doe/settings'), '/:param/settings');
+  assert.equal(cleanUrl('\\\\jane-doe\\settings'), '/:param/settings');
+  assert.equal(cleanUrl('/\t/jane-doe/settings'), '/:param/settings', 'a browser drops the tab and reads "//jane-doe"');
+  assert.equal(cleanUrl('///jane-doe'), '/:param');
+  assert.equal(cleanUrl('example.com/u/jane'), '/:param/:param/:param');
+  assert.equal(cleanUrl('/u//jane'), '/:param/:param');
+  assert.equal(cleanUrl('?q=jane@example.com'), '/');
+  assert.equal(cleanUrl('/orders/42?x=1#y'), '/orders/:param');
+  assert.equal(cleanUrl('//cdn.example.com/app.js'), '/:param/:param', 'a protocol-relative URL is not trusted for its host either');
+  assert.equal(cleanUrl('HTTPS://Shop.Test:8080/Orders/42'), 'shop.test:8080/orders/:param');
+  assert.equal(cleanUrl('https:\\\\shop.test\\orders\\42'), 'shop.test/orders/:param');
+  assert.equal(cleanUrl('http://'), '(url)');
+  assert.equal(cleanUrl('javascript:alert(1)'), '(url)');
+  assert.ok(cleanUrl(`/${'orders/'.repeat(100)}`).length <= 160);
+  assert.ok(!cleanUrl(`/${'a/'.repeat(200)}`).endsWith(':par'), 'cut on a segment boundary');
+});
+
 test('cleanSelector: tags and semantic attributes only, values only when they are known', () => {
   assert.equal(cleanSelector('div#user-12345 > input[name="email"]'), 'div > input');
   assert.equal(cleanSelector('button#alice'), 'button');

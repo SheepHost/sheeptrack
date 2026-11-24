@@ -32,23 +32,31 @@ test('list: a numeric cursor above the int range is an Invalid cursor, not a dat
 
 const SESSION = { id: 's1', distinct_id: 'u1', environment: 'prod', started_at: new Date(0), ended_at: new Date(10_000_000), duration_ms: 10_000_000, entry_url: null, platform: 'web', os: null, app_version: null, country: null,
   error_count: 0, has_replay: true, bytes: 0n, rage_clicks: 0, dead_clicks: 0, error_clicks: 0, frustration_score: 0 };
-/** `total` events e0..e(total-1), one per second; the fake database answers the three kinds of query of detail(). */
-function detailService(total: number, insertedAfterFirstRead = 0) {
+/**
+ * `total` events e0..e(total-1), one per second; the fake database answers the four kinds of query of detail() and records the LIMIT of each read.
+ * `afterCount` runs right after the count is answered: it mutates the table the way a concurrent writer would between the reads.
+ */
+function detailService(total: number, afterCount?: (all: { id: string; ts: Date; name: string; distinct_id: string; props: object }[]) => void) {
   const all = Array.from({ length: total }, (_, i) => ({ id: `e${i}`, ts: new Date(i * 1000), name: 'x', distinct_id: 'u1', props: {} }));
-  let reads = 0;
+  const reads: { kind: 'count' | 'head' | 'tail'; limit?: number }[] = [];
   const tx = {
     $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const q = strings.join('?');
       const limit = Number(values[values.length - 1]);
       if (q.includes('FROM sessions')) return [SESSION];
-      if (q.includes('count(*)')) return [{ n: total + insertedAfterFirstRead }];
-      if (q.includes('ORDER BY ts DESC')) return [...all].reverse().slice(0, limit);
-      reads++;
+      if (q.includes('count(*)')) {
+        reads.push({ kind: 'count' });
+        const n = all.length;
+        afterCount?.(all);
+        return [{ n }];
+      }
+      if (q.includes('ORDER BY ts DESC')) { reads.push({ kind: 'tail', limit }); return [...all].reverse().slice(0, limit); }
+      reads.push({ kind: 'head', limit });
       return all.slice(0, limit);
     },
   };
   const svc = new ReplayService({ withOrg: (_o: string, fn: (t: unknown) => unknown) => fn(tx) } as unknown as PrismaService, {} as S3Service);
-  return { svc, reads: () => reads };
+  return { svc, reads };
 }
 
 test('detail: a session within the limit is returned whole', async () => {
@@ -80,9 +88,54 @@ test('detail: past the limit the first and the last events are kept, in order, a
   }
 });
 
-test('detail: events inserted between the two reads never appear twice', async () => {
-  const { svc } = detailService(MAX_TIMELINE_EVENTS + 1, 3);
+test('detail: the head read asks for half the limit, not the whole of it (the middle of a long session is never read)', async () => {
+  const long = detailService(MAX_TIMELINE_EVENTS + 1);
+  await long.svc.detail('o', 'p', 's1');
+  assert.deepEqual(long.reads, [{ kind: 'count' }, { kind: 'head', limit: MAX_TIMELINE_EVENTS / 2 }, { kind: 'tail', limit: MAX_TIMELINE_EVENTS / 2 }]);
+  const short = detailService(10);
+  await short.svc.detail('o', 'p', 's1');
+  assert.deepEqual(short.reads, [{ kind: 'count' }, { kind: 'head', limit: MAX_TIMELINE_EVENTS }]);
+});
+
+test('detail: events deleted between the count and the reads make the head and the tail overlap: each event once, nothing reported as left out', async () => {
+  // 5001 events at the count, then 2000 of them deleted (a session removal in progress): 3001 left, the head (2500) and the tail (2500) share 1999.
+  const { svc } = detailService(MAX_TIMELINE_EVENTS + 1, (all) => { all.splice(100, 2000); });
   const d = await svc.detail('o', 'p', 's1');
-  assert.equal(new Set(d.events.map((e) => e.id)).size, d.events.length);
-  assert.equal(d.omitted!.count, 4);
+  const ids = d.events.map((e) => e.id);
+  assert.equal(ids.length, 3001);
+  assert.equal(new Set(ids).size, ids.length, 'no event twice');
+  assert.equal(ids[0], 'e0');
+  assert.equal(ids[ids.length - 1], `e${MAX_TIMELINE_EVENTS}`);
+  const ts = d.events.map((e) => e.ts.getTime());
+  assert.deepEqual(ts, [...ts].sort((a, b) => a - b), 'chronological');
+  assert.deepEqual([d.truncated, d.totalEvents, d.omitted], [false, 3001, null]);
+});
+
+test('detail: everything deleted between the count and the reads is an empty timeline, not an error', async () => {
+  const { svc } = detailService(MAX_TIMELINE_EVENTS + 1, (all) => { all.length = 0; });
+  const d = await svc.detail('o', 'p', 's1');
+  assert.deepEqual([d.events.length, d.truncated, d.totalEvents, d.omitted], [0, false, 0, null]);
+});
+
+test('detail: events inserted after the count land in the tail only: no duplicate, the end of the session is the real one', async () => {
+  const { svc } = detailService(MAX_TIMELINE_EVENTS + 1, (all) => {
+    for (let i = 0; i < 3; i++) all.push({ id: `n${i}`, ts: new Date((MAX_TIMELINE_EVENTS + 1 + i) * 1000), name: 'x', distinct_id: 'u1', props: {} });
+  });
+  const d = await svc.detail('o', 'p', 's1');
+  const ids = d.events.map((e) => e.id);
+  assert.equal(ids.length, MAX_TIMELINE_EVENTS);
+  assert.equal(new Set(ids).size, ids.length, 'no event twice');
+  assert.equal(ids[ids.length - 1], 'n2');
+  assert.equal(d.truncated, true);
+  // the count was taken before the insertions: 5001 - 5000 left out, off by the events inserted since (documented)
+  assert.deepEqual([d.totalEvents, d.omitted!.count], [MAX_TIMELINE_EVENTS + 1, 1]);
+});
+
+test('detail: a session that grows past the limit after the count is capped at the limit', async () => {
+  const { svc } = detailService(MAX_TIMELINE_EVENTS, (all) => {
+    all.push({ id: 'late', ts: new Date(MAX_TIMELINE_EVENTS * 1000), name: 'x', distinct_id: 'u1', props: {} });
+  });
+  const d = await svc.detail('o', 'p', 's1');
+  assert.equal(d.events.length, MAX_TIMELINE_EVENTS);
+  assert.deepEqual([d.truncated, d.omitted], [false, null]);
 });

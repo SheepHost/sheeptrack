@@ -107,6 +107,15 @@ export class ReplayService {
    * Session metadata + the events of the session for the player timeline (clicks, errors, network, console, custom), in time order.
    * Past MAX_TIMELINE_EVENTS the first and the last halves are returned and the middle is left out: `truncated`, `totalEvents` and
    * `omitted` (count, and the events at the cut: `events[afterIndex]` is the last one before the gap, `from`/`to` bound the missing period) say so.
+   *
+   * Three reads: the count, which says whether the session fits (one read of at most MAX_TIMELINE_EVENTS rows) or not (a head of HEAD_EVENTS
+   * rows and a tail of TAIL_EVENTS rows: the rows of the middle, props included, are never read). They run in separate snapshots (READ COMMITTED:
+   * `withOrg` has no isolation option), so concurrent writes can slip in between:
+   * - events INSERTED after the count land in the tail and cannot overlap the head (the two ranges are 2500 rows each, and past 5000 rows
+   *   there is a middle): no duplicate, but `totalEvents` and `omitted.count` are off by the number of events inserted meanwhile (the same
+   *   goes for a few deletions that leave the session above 5000 rows);
+   * - events DELETED after the count (session removal, retention purge) can shrink the session under 5000 rows: head and tail then overlap.
+   *   The tail is cleaned of the head's ids, and since both ends met nothing is left out: no `omitted`, `totalEvents` is what was read.
    */
   async detail(orgId: string, projectId: string, id: string) {
     return this.prisma.withOrg(orgId, async (tx) => {
@@ -114,18 +123,25 @@ export class ReplayService {
       if (!s) throw new NotFoundException('Session not found');
       type Ev = { id: string; ts: Date; name: string; distinct_id: string; props: unknown };
       const where = Prisma.sql`project_id = ${projectId}::uuid AND session_id = ${id} AND ts BETWEEN ${s.started_at}::timestamptz - interval '10 minutes' AND ${s.ended_at}::timestamptz + interval '10 minutes'`;
-      const first = await tx.$queryRaw<Ev[]>`SELECT id, ts, name, distinct_id, props FROM events WHERE ${where} ORDER BY ts, id LIMIT ${MAX_TIMELINE_EVENTS + 1}`;
-      let events = first, omitted: { count: number; afterIndex: number; from: Date; to: Date } | null = null, total = first.length;
-      if (first.length > MAX_TIMELINE_EVENTS) {
-        const [{ n }] = await tx.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM events WHERE ${where}`;
+      const [{ n }] = await tx.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM events WHERE ${where}`;
+      let events: Ev[], omitted: { count: number; afterIndex: number; from: Date; to: Date } | null = null, total: number;
+      if (n <= MAX_TIMELINE_EVENTS) {
+        // Events inserted since the count can push this past the limit by a few rows: capped, the next call reports the cut.
+        events = await tx.$queryRaw<Ev[]>`SELECT id, ts, name, distinct_id, props FROM events WHERE ${where} ORDER BY ts, id LIMIT ${MAX_TIMELINE_EVENTS}`;
+        total = events.length;
+      } else {
+        const head = await tx.$queryRaw<Ev[]>`SELECT id, ts, name, distinct_id, props FROM events WHERE ${where} ORDER BY ts, id LIMIT ${HEAD_EVENTS}`;
         const tailDesc = await tx.$queryRaw<Ev[]>`SELECT id, ts, name, distinct_id, props FROM events WHERE ${where} ORDER BY ts DESC, id DESC LIMIT ${TAIL_EVENTS}`;
-        const head = first.slice(0, HEAD_EVENTS);
-        const seen = new Set(head.map((e) => e.id)); // rows inserted between the two reads must not appear twice
+        const seen = new Set(head.map((e) => e.id));
         const tail = tailDesc.reverse().filter((e) => !seen.has(e.id));
-        total = Math.max(n, head.length + tail.length);
-        const count = total - head.length - tail.length;
         events = [...head, ...tail];
-        if (count > 0 && tail.length) omitted = { count, afterIndex: head.length - 1, from: head[head.length - 1].ts, to: tail[0].ts };
+        if (!tail.length || tail.length < tailDesc.length) {
+          total = events.length; // the two ends met (events deleted since the count), or nothing is left: all there is is there
+        } else {
+          total = Math.max(n, events.length);
+          const count = total - events.length;
+          if (count > 0 && head.length && tail.length) omitted = { count, afterIndex: head.length - 1, from: head[head.length - 1].ts, to: tail[0].ts };
+        }
       }
       return {
         session: toSession(s),
