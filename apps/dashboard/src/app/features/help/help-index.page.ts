@@ -37,6 +37,9 @@ class Hl { readonly s = input.required<Segment[]>(); }
         <st-empty-state [title]="t('help.loadError')"><button st-button type="button" (click)="guides.reload()">{{ t('ana.retry') }}</button></st-empty-state>
       } @else {
         <st-skeleton [loading]="guides.isLoading()" [lines]="8">
+          @if (failed().length) {
+            <div class="partial" role="alert"><span>{{ t('help.partial', { n: failed().length }) }}</span><button st-button size="sm" type="button" (click)="guides.reload()">{{ t('ana.retry') }}</button></div>
+          }
           @if (hits(); as list) {
             <p class="muted small" role="status">{{ list.length === 1 ? t('help.result1') : t('help.results', { n: list.length }) }}</p>
             @if (!list.length) { <st-empty-state [title]="t('help.noResults')" [description]="t('help.noResultsText')" /> }
@@ -71,6 +74,7 @@ class Hl { readonly s = input.required<Segment[]>(); }
   `,
   styles: `
     .lede { max-width: 68ch; }
+    .partial { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-3) var(--sp-4); border: 1px solid var(--warning); border-radius: var(--r-control); }
     .search { display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-3); max-width: 560px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
     .search:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
     .search input { flex: 1; min-width: 0; min-height: var(--hit); background: none; border: 0; outline: 0; }
@@ -90,9 +94,19 @@ export class HelpIndexPage {
   private readonly catalog = inject(HelpCatalog);
   protected readonly searchIcon = Search;
   protected readonly query = signal('');
-  protected readonly guides = resource({ params: () => this.i18n.lang(), loader: ({ params }) => this.catalog.all(params) });
-  private readonly list = computed(() => (this.guides.hasValue() ? this.guides.value().map((l) => l.guide) : []));
-  protected readonly groups = computed(() => CATEGORIES.map((category) => ({ category, guides: this.guides.hasValue() ? this.guides.value().filter((l) => l.guide.category === category) : [] })).filter((g) => g.guides.length));
+  protected readonly guides = resource({
+    params: () => this.i18n.lang(),
+    loader: async ({ params }) => {
+      const r = await this.catalog.loadAll(params);
+      if (!r.guides.length) throw new Error('no guide could be loaded'); // nothing to show: the error state, with its retry
+      return r;
+    },
+  });
+  /** Guides that could not be loaded (some of them only): reported in a banner instead of silently missing from the list. */
+  protected readonly failed = computed(() => (this.guides.hasValue() ? this.guides.value().failed : []));
+  private readonly loaded = computed(() => (this.guides.hasValue() ? this.guides.value().guides : []));
+  private readonly list = computed(() => this.loaded().map((l) => l.guide));
+  protected readonly groups = computed(() => CATEGORIES.map((category) => ({ category, guides: this.loaded().filter((l) => l.guide.category === category) })).filter((g) => g.guides.length));
   /** null while the query is empty, so the category view shows. */
   protected readonly hits = computed(() => (this.query().trim() ? searchGuides(this.list(), this.query()) : null));
 }

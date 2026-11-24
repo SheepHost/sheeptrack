@@ -33,7 +33,7 @@ interface Entry extends FlagHistoryRow { diff: DiffLine[] }
               @if (!e.before) { <p class="small muted">{{ t('flags.history.created') }}</p> }
               <dl class="diff">
                 @for (d of e.diff; track d.field) {
-                  <dt class="mono small">{{ d.field }}</dt>
+                  <dt class="small" [attr.title]="d.field">{{ fieldLabel(d.field) }}</dt>
                   <dd><del class="mono small">{{ d.before || '-' }}</del><ins class="mono small">{{ d.after || '-' }}</ins></dd>
                 }
               </dl>
@@ -75,6 +75,12 @@ export class FlagHistory {
       const key = `${this.flag().id}@${this.flag().version}`;
       untracked(() => { if (key !== this.seen) { this.seen = key; void this.load(); } });
     });
+  }
+
+  /** Translated name of a changed field; an unknown one (newer server) shows its raw name. */
+  protected fieldLabel(field: string): string {
+    const k = this.t('flags.field.' + field);
+    return k === 'flags.field.' + field ? field : k;
   }
 
   protected async load(): Promise<void> {

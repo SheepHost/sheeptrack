@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { apiUrl } from '../../core/api';
+import { apiUrl, seg } from '../../core/api';
 import { EventRow } from '../../core/api-observe';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
@@ -33,7 +33,12 @@ interface Row { id: string; e: EventRow; fresh: boolean }
       </div>
 
       @if (!visible().length) {
-        <st-empty-state [title]="t('events.liveEmpty')" [description]="t('events.liveEmptyHint')" [help]="'installer-sdk-web'" />
+        @if (rows().length) {
+          <!-- events did arrive: it is the filter that hides them, not a missing installation -->
+          <st-empty-state [title]="t('events.liveNoMatch')" [description]="t('events.liveNoMatchHint', { n: rows().length, q: filter().trim() })" />
+        } @else {
+          <st-empty-state [title]="t('events.liveEmpty')" [description]="t('events.liveEmptyHint')" [help]="'installer-sdk-web'" />
+        }
       } @else {
         <ul class="feed card" [attr.aria-label]="t('events.live')">
           @for (r of visible(); track r.e.id) {
@@ -53,9 +58,9 @@ interface Row { id: string; e: EventRow; fresh: boolean }
     .feed { list-style: none; margin: 0; padding: 0; overflow: hidden; }
     li { position: relative; display: grid; grid-template-columns: 5.5rem auto 14ch minmax(0, 1fr); gap: var(--sp-3); align-items: center; padding: var(--sp-2) var(--sp-4); min-height: var(--hit); border-bottom: 1px solid var(--border); font-size: var(--fs-13); }
     li:last-child { border-bottom: 0; }
-    li.fresh { animation: slide-in 150ms var(--ease) backwards; }
+    li.fresh { animation: slide-in var(--dur-fast) var(--ease) backwards; }
     /* the highlight is an overlay whose opacity fades out: only opacity and transform ever animate */
-    li.fresh::before { content: ''; position: absolute; inset: 0; background: var(--primary-tint); opacity: 0; pointer-events: none; animation: flash 1200ms var(--ease) both; }
+    li.fresh::before { content: ''; position: absolute; inset: 0; background: var(--primary-tint); opacity: 0; pointer-events: none; animation: flash var(--dur-flash) var(--ease) both; }
     .user { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .props { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     @keyframes slide-in { from { opacity: 0; transform: translateY(calc(var(--shift-sm) * -1)); } }
     @keyframes flash { from { opacity: 1; } to { opacity: 0; } }
@@ -68,7 +73,7 @@ export class EventsLivePage {
   protected readonly global = inject(GlobalFilters);
   protected readonly filter = signal('');
   protected readonly status = signal<'live' | 'connecting' | 'reconnecting' | 'paused'>('connecting');
-  private readonly rows = signal<Row[]>([]);
+  protected readonly rows = signal<Row[]>([]);
   protected readonly visible = computed(() => { const q = this.filter().trim().toLowerCase(); return q ? this.rows().filter((r) => r.e.name.toLowerCase().includes(q) || r.e.distinctId.toLowerCase().includes(q)) : this.rows(); });
   private readonly gate = new AnimationGate();
   private source: EventSource | null = null;
@@ -85,7 +90,7 @@ export class EventsLivePage {
 
   private open(project: string, env: string | null): void {
     this.status.set('connecting');
-    const es = new EventSource(apiUrl(`/projects/${project}/live${env ? `?environment=${encodeURIComponent(env)}` : ''}`), { withCredentials: true });
+    const es = new EventSource(apiUrl(`/projects/${seg(project)}/live${env ? `?environment=${encodeURIComponent(env)}` : ''}`), { withCredentials: true });
     this.source = es;
     es.onopen = () => { this.openedAt = performance.now(); this.status.set('live'); };
     es.addEventListener('event', (m) => {

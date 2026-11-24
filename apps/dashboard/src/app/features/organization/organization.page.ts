@@ -28,7 +28,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
         <h1>{{ t('nav.organization') }}</h1><st-help-link view="organization" />
         <div class="row">
           @if (ws.orgs().length > 1) { <st-select [label]="t('filters.org')" [hideLabel]="true" [options]="orgOptions()" [value]="ws.org()?.id ?? ''" (valueChange)="ws.selectOrg($event)" /> }
-          @if (auth.tenancy() === 'multi') { <button st-button type="button" (click)="newOrg.set(true)">{{ t('org.new') }}</button> }
+          @if (auth.tenancy() === 'multi') { <button st-button type="button" (click)="openNewOrg()">{{ t('org.new') }}</button> }
         </div>
       </div>
 
@@ -50,7 +50,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
                     @switch (col.key) {
                       @case ('member') { <strong>{{ row.name || row.email }}</strong> @if (row.name) { <span class="muted small"> {{ row.email }}</span> } }
                       @case ('role') {
-                        <select class="sel" [attr.aria-label]="t('org.role')" [disabled]="!canChange(row)" (change)="setRole(row, $any($event.target).value)">
+                        <select class="sel" [attr.aria-label]="t('org.role')" [disabled]="!canChange(row) || roleBusy().has(row.userId)" [attr.aria-busy]="roleBusy().has(row.userId) || null" (change)="setRole(row, $any($event.target).value)">
                           @for (r of roles; track r) { <option [value]="r" [selected]="row.role === r" [disabled]="r === 'owner' && myRole() !== 'owner'">{{ t('role.' + r) }}</option> }
                         </select>
                       }
@@ -117,7 +117,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     <st-sheet [(open)]="newOrg" [title]="t('org.new')">
       <form class="stack" (submit)="createOrg($event)" novalidate>
-        <st-input [label]="t('projects.name')" [required]="true" [(value)]="orgName" [error]="emailError()" />
+        <st-input [label]="t('projects.name')" [required]="true" [(value)]="orgName" [error]="nameError()" />
         <div class="row"><button st-button variant="primary" type="submit" [loading]="busy()">{{ t('org.create') }}</button></div>
       </form>
     </st-sheet>
@@ -152,6 +152,8 @@ export class OrganizationPage {
   // Back from Stripe Checkout (?billing=…): open the Plan tab, whose billing card confirms the outcome.
   protected readonly tab = signal(inject(ActivatedRoute).snapshot.queryParamMap.has('billing') ? 'plan' : 'members');
   protected readonly members = signal<Member[]>([]);
+  /** Members whose role change is in flight: their select is locked, so two quick changes cannot cross each other. */
+  protected readonly roleBusy = signal<ReadonlySet<string>>(new Set());
   protected readonly invitations = signal<Invitation[]>([]);
   protected readonly detail = signal<OrgDetail | null>(null);
   protected readonly loading = signal(false);
@@ -164,6 +166,8 @@ export class OrganizationPage {
   protected readonly email = signal('');
   protected readonly orgName = signal('');
   protected readonly emailError = signal('');
+  /** Own signal: sharing emailError showed an invitation failure under the name of the next organization to create. */
+  protected readonly nameError = signal('');
   protected readonly inviteRole = signal<string>('member');
 
   protected readonly myRole = computed(() => this.ws.org()?.role);
@@ -227,6 +231,7 @@ export class OrganizationPage {
     } catch { if (!stale()) this.error.set(this.t('keys.loadFailed')); } finally { if (!stale()) this.loading.set(false); }
   }
 
+  protected openNewOrg(): void { this.orgName.set(''); this.nameError.set(''); this.newOrg.set(true); }
   protected openInvite(): void { this.email.set(''); this.emailError.set(''); this.inviteRole.set('member'); this.inviting.set(true); }
 
   protected async invite(e: Event): Promise<void> {
@@ -257,29 +262,39 @@ export class OrganizationPage {
 
   protected async setRole(m: Member, role: string): Promise<void> {
     const o = this.ws.org();
-    if (!o) return;
-    const before = this.members();
-    this.members.set(before.map((x) => (x.userId === m.userId ? { ...x, role: role as Role } : x))); // optimistic
+    if (!o || this.roleBusy().has(m.userId)) return;
+    const stale = () => this.ws.org()?.id !== o.id;
+    const setBusy = (on: boolean) => this.roleBusy.update((s) => { const n = new Set(s); if (on) n.add(m.userId); else n.delete(m.userId); return n; });
+    const patch = (r: Role) => this.members.update((a) => a.map((x) => (x.userId === m.userId ? { ...x, role: r } : x)));
+    setBusy(true);
+    patch(role as Role); // optimistic
     try { await firstValueFrom(this.api.setRole(o.id, m.userId, role as Role)); this.toasts.show(this.t('settings.saved'), 'success'); }
-    catch { this.members.set(before); this.toasts.show(this.t('org.roleFailed'), 'error'); }
+    catch {
+      this.toasts.show(this.t('org.roleFailed'), 'error');
+      if (!stale()) {
+        // What the server holds is the truth: reload it rather than restore a snapshot. If even that fails, put this row's role back.
+        try { const list = await firstValueFrom(this.api.members(o.id)); if (!stale()) this.members.set(list); }
+        catch { if (!stale()) patch(m.role); }
+      }
+    } finally { setBusy(false); }
   }
 
   protected async remove(): Promise<void> {
     const o = this.ws.org(), m = this.removing();
     if (!o || !m) return;
     try { await firstValueFrom(this.api.removeMember(o.id, m.userId)); this.members.update((a) => a.filter((x) => x.userId !== m.userId)); this.toasts.show(this.t('org.removed'), 'success'); }
-    catch { this.toasts.show(this.t('org.roleFailed'), 'error'); }
+    catch { this.toasts.show(this.t('org.removeFailed'), 'error'); }
   }
 
   protected async createOrg(e: Event): Promise<void> {
     e.preventDefault();
     if (this.busy()) return;
-    if (!this.orgName().trim()) { this.emailError.set(this.t('auth.required')); return; }
+    if (!this.orgName().trim()) { this.nameError.set(this.t('auth.required')); return; }
     this.busy.set(true);
     try {
       const org = await firstValueFrom(this.api.create(this.orgName().trim()));
       await this.ws.refresh(); this.newOrg.set(false); this.orgName.set(''); this.ws.selectOrg(org.id);
       this.toasts.show(this.t('org.created'), 'success');
-    } catch { this.emailError.set(this.t('org.createFailed')); } finally { this.busy.set(false); }
+    } catch { this.nameError.set(this.t('org.createFailed')); } finally { this.busy.set(false); }
   }
 }

@@ -110,17 +110,23 @@ export class InsightsPage {
   protected readonly chartSeries = computed(() => (this.res() ? toChartSeries(this.res()!, this.t('ana.previous')) : []));
   protected readonly notes = computed(() => {
     const b = this.res()?.buckets ?? [];
-    return this.annotations().flatMap((n) => { const i = annotationIndex(b, n.ts); return i === null ? [] : [{ index: i, text: n.text }]; });
+    return this.annotations().flatMap((n) => { const i = annotationIndex(b, n.ts, this.ws.project()?.timezone); return i === null ? [] : [{ index: i, text: n.text }]; });
   });
   protected readonly cols = computed(() => [{ key: 'name', label: this.t('insights.series') }, { key: 'total', label: this.t('insights.total'), num: true }]);
-  protected readonly totals = computed(() => this.chartSeries().map((s) => ({ name: s.name, total: this.i18n.number(Math.round(s.values.reduce((x, y) => x + y, 0) * 100) / 100) })));
+  // The server's total of the period (unique visitors over 7 days is not the sum of 7 daily counts; averages and formulas neither); the sum only when it is missing.
+  protected readonly totals = computed(() => this.chartSeries().map((s) => {
+    const sum = Math.round(s.values.reduce((x, y) => x + (y ?? 0), 0) * 100) / 100;
+    const total = s.total === undefined ? sum : s.total;
+    return { name: s.name, total: total === null ? '-' : this.i18n.number(Math.round(total * 100) / 100) };
+  }));
   protected readonly defaultTitle = computed(() => this.draft().series.map((s) => s.event).filter(Boolean).join(' / '));
 
   constructor() {
     effect(() => {
       const p = this.ws.project()?.id, b = this.res()?.buckets;
       if (!p || !b?.length) return;
-      void firstValueFrom(this.api.annotations(p, new Date(b[0]).toISOString())).then((n) => this.annotations.set(n)).catch(() => this.annotations.set([]));
+      // Buckets are wall times of the project's zone: start a day earlier than their face value read as UTC to cover every offset.
+      void firstValueFrom(this.api.annotations(p, new Date(Date.parse(b[0] + (b[0].length === 10 ? 'T00:00:00Z' : 'Z')) - 86_400_000).toISOString())).then((n) => this.annotations.set(n)).catch(() => this.annotations.set([]));
     });
   }
 

@@ -91,7 +91,8 @@ export class ErrorsPage {
     try {
       const r = await this.api.issues(g.project, toIssuesQuery(this.params(), g, rangeBounds(g), reset ? null : this.next()));
       if (gen !== this.gen) return;
-      this.data.update((d) => [...d, ...r.items]); this.next.set(r.nextCursor);
+      // De-duplicated by id: the list is ordered by last occurrence, so an issue that fired between two pages can come back on the next one.
+      this.data.update((d) => { const seen = new Set(d.map((x) => x.id)); return [...d, ...r.items.filter((x) => !seen.has(x.id))]; }); this.next.set(r.nextCursor);
     } catch { if (gen === this.gen) this.error.set(true); } finally { if (gen === this.gen) this.loading.set(false); }
   }
 

@@ -2,7 +2,8 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRe
 import { I18n } from '../../core/i18n';
 import { Settings } from '../../core/settings';
 
-export interface Serie { name: string; values: number[]; dashed?: boolean }
+/** `total`: the server's figure for the whole period (unique visitors, an average...), which is not the sum of the buckets. */
+export interface Serie { name: string; values: number[]; dashed?: boolean; total?: number | null }
 export interface ChartAnnotation { index: number; text: string }
 
 const PAD = { l: 44, r: 12, t: 12, b: 26 }, TWEEN_MS = 250;

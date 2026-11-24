@@ -5,6 +5,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Button, EmptyState, Skeleton } from '../../ui';
+import { GuideSlug, slugsOf } from './guide.model';
 import { HelpCatalog, isSlug } from './help.catalog';
 import { Markdown } from './markdown-view';
 import { pickActive } from './search';
@@ -69,6 +70,10 @@ import { pickActive } from './search';
                   </section>
                 }
 
+                @if (linksFailed()) {
+                  <div class="partial" role="alert"><span>{{ t('help.linksFailed') }}</span><button st-button size="sm" type="button" (click)="links.reload()">{{ t('ana.retry') }}</button></div>
+                }
+
                 <nav class="pager" [attr.aria-label]="t('help.pager')">
                   @if (prev(); as p) { <a class="card" rel="prev" [routerLink]="['/help', p.slug]" [queryParams]="filters.params()"><span class="small muted">← {{ t('help.prev') }}</span><strong>{{ p.title }}</strong></a> } @else { <span></span> }
                   @if (next(); as n) { <a class="card next" rel="next" [routerLink]="['/help', n.slug]" [queryParams]="filters.params()"><span class="small muted">{{ t('help.next') }} →</span><strong>{{ n.title }}</strong></a> }
@@ -108,6 +113,7 @@ import { pickActive } from './search';
     .toc-m summary { cursor: pointer; display: flex; align-items: center; min-height: var(--hit); padding: 0 var(--sp-3); font-weight: 560; }
     .toc-m a { display: flex; align-items: center; min-height: var(--hit); padding: 0 var(--sp-3); color: var(--text-2); text-decoration: none; }
     .related { gap: var(--sp-3); }
+    .partial { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-3) var(--sp-4); border: 1px solid var(--warning); border-radius: var(--r-control); }
     .grid-cards { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); }
     a.card { display: grid; gap: var(--sp-1); align-content: start; height: 100%; text-decoration: none; color: inherit; transition: transform var(--dur-instant) var(--ease), background-color var(--dur-instant) var(--ease); }
     a.card:hover { background: var(--surface-2); } a.card:active { transform: scale(0.985); }
@@ -136,17 +142,28 @@ export class GuidePage {
     params: () => { const slug = this.slug(); return isSlug(slug) ? { slug, lang: this.i18n.lang() } : undefined; },
     loader: ({ params }) => this.catalog.guide(params.slug, params.lang),
   });
-  private readonly all = resource({ params: () => this.i18n.lang(), loader: ({ params }) => this.catalog.all(params) });
-
   protected readonly g = computed(() => (this.cur.hasValue() ? this.cur.value().guide : null));
   protected readonly lang = computed(() => (this.cur.hasValue() ? this.cur.value().lang : this.i18n.lang()));
   protected readonly fellBack = computed(() => this.lang() !== this.i18n.lang());
-  private readonly guides = computed(() => (this.all.hasValue() ? this.all.value().map((l) => l.guide) : []));
-  protected readonly related = computed(() => (this.g()?.related ?? []).flatMap((s) => this.guides().filter((x) => x.slug === s)));
-  private readonly siblings = computed(() => this.guides().filter((x) => x.category === this.g()?.category));
-  private readonly at = computed(() => this.siblings().findIndex((x) => x.slug === this.g()?.slug));
-  protected readonly prev = computed(() => (this.at() > 0 ? this.siblings()[this.at() - 1] : null));
-  protected readonly next = computed(() => (this.at() >= 0 ? this.siblings()[this.at() + 1] ?? null : null));
+  /** Slugs of the guides this one links to: its neighbours in the category (from the static category table) and its related guides. */
+  private readonly prevSlug = computed(() => { const s = this.slug(), g = this.g(); if (!g || !isSlug(s)) return null; const sib = slugsOf(g.category), i = sib.indexOf(s); return i > 0 ? sib[i - 1] : null; });
+  private readonly nextSlug = computed(() => { const s = this.slug(), g = this.g(); if (!g || !isSlug(s)) return null; const sib = slugsOf(g.category), i = sib.indexOf(s); return i >= 0 ? sib[i + 1] ?? null : null; });
+  private readonly relatedSlugs = computed(() => (this.g()?.related ?? []).filter(isSlug));
+  /** Loaded on demand (previous, next, related: a handful of guides, not the whole catalogue). */
+  private readonly links = resource({
+    params: () => {
+      if (!this.g()) return undefined;
+      const slugs = [...new Set([this.prevSlug(), this.nextSlug(), ...this.relatedSlugs()].filter((s): s is GuideSlug => !!s))];
+      return slugs.length ? { slugs, lang: this.i18n.lang() } : undefined;
+    },
+    loader: ({ params }) => this.catalog.load(params.slugs, params.lang),
+  });
+  private readonly linked = computed(() => (this.links.hasValue() ? this.links.value().guides.map((l) => l.guide) : []));
+  /** Linked guides that could not be loaded: said in a banner rather than silently missing. */
+  protected readonly linksFailed = computed(() => !!this.links.error() || (this.links.hasValue() && this.links.value().failed.length > 0));
+  protected readonly related = computed(() => this.relatedSlugs().flatMap((s) => this.linked().filter((x) => x.slug === s)));
+  protected readonly prev = computed(() => { const s = this.prevSlug(); return s ? this.linked().find((x) => x.slug === s) ?? null : null; });
+  protected readonly next = computed(() => { const s = this.nextSlug(); return s ? this.linked().find((x) => x.slug === s) ?? null : null; });
 
   protected readonly active = signal('');
   private observer?: IntersectionObserver;

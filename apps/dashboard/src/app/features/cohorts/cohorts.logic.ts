@@ -22,9 +22,24 @@ export function fromDefinition(def: CohortDefinition | null): RulesDraft {
   return { match: def.match, person, events };
 }
 
-/** One id per line or comma separated; an optional "distinct_id" header and CSV quotes are ignored; de-duplicated. */
+/** First CSV field of a line: quoted (may hold , ; and "" quotes) or up to the first comma / semicolon (Excel FR exports `;`). */
+function firstField(line: string): string {
+  const s = line.trimStart();
+  if (s.startsWith('"')) {
+    let out = '';
+    for (let i = 1; i < s.length; i++) {
+      if (s[i] !== '"') out += s[i];
+      else if (s[i + 1] === '"') { out += '"'; i++; } else break;
+    }
+    return out;
+  }
+  return s.split(/[,;]/)[0].trim();
+}
+
+/** One id per line (first column when there are several, comma or semicolon separated); an optional "distinct_id" header is ignored; de-duplicated.
+ *  The leading apostrophe the export puts before = + - @ (so spreadsheets do not run the cell as a formula) is removed again. */
 export function parseCsvIds(text: string): string[] {
-  const ids = text.split(/\r?\n/).map((l) => (l.split(',')[0] ?? '').trim().replace(/^"|"$/g, '').replace(/""/g, '"')).filter(Boolean);
+  const ids = text.split(/\r?\n/).map((l) => firstField(l)).map((s) => (/^'[=+\-@\t]/.test(s) ? s.slice(1) : s)).filter(Boolean);
   if (ids[0]?.toLowerCase() === 'distinct_id') ids.shift();
   return [...new Set(ids)];
 }

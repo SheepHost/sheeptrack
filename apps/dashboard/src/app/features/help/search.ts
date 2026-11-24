@@ -14,6 +14,12 @@ export interface SearchHit {
 /** Lower-case and strip accents, one UTF-16 unit in and one out, so an index in the folded text maps back to the original. */
 export const fold = (s: string): string => s.replace(/[\s\S]/g, (c) => (c.normalize('NFD')[0] ?? c).toLowerCase()[0] ?? c);
 
+/** Offset of the earliest term in a section body, 0 when the terms only matched its title (Math.min of nothing is Infinity: the excerpt would be the tail of the text). */
+function firstHit(terms: string[], folded: string): number {
+  const at = terms.map((t) => folded.indexOf(t)).filter((i) => i >= 0);
+  return at.length ? Math.max(0, Math.min(...at)) : 0;
+}
+
 /** Markdown reduced to the text a reader sees (search and extracts). */
 export function plain(md: string): string {
   return md.replace(/^\s*```.*$/gm, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*`]/g, '').replace(/^\s*(?:[-*]|\d+[.)]) +/gm, '').replace(/\s+/g, ' ').trim();
@@ -58,7 +64,7 @@ export function searchGuides(guides: Guide[], query: string): SearchHit[] {
     let best: { id: string; body: string; at: number; n: number } | null = null;
     for (const x of sections) {
       const n = terms.filter((t) => x.folded.includes(t) || x.title.includes(t)).length;
-      if (n && (!best || n > best.n)) best = { id: x.id, body: x.body, at: Math.max(0, Math.min(...terms.map((t) => x.folded.indexOf(t)).filter((i) => i >= 0))), n };
+      if (n && (!best || n > best.n)) best = { id: x.id, body: x.body, at: firstHit(terms, x.folded), n };
     }
     let excerpt: Segment[] | null = null;
     if (best && !terms.every((t) => title.includes(t) || summary.includes(t))) {

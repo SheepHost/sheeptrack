@@ -138,6 +138,9 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
     .code { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow-x: auto; white-space: pre; }
     .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--primary-text); animation: st-pulse 1.6s ease-in-out infinite; }
     @keyframes st-pulse { 50% { opacity: .25; transform: scale(.7); } }
+    /* Reduced motion: a still dot (the keyframes are scoped to this component, so the global motion tokens cannot switch them off). */
+    :host-context(:root[data-motion='reduce']) .pulse { animation: none; }
+    @media (prefers-reduced-motion: reduce) { :host-context(:root:not([data-motion='full'])) .pulse { animation: none; } }
   `,
 })
 export class SettingsInstallPage {

@@ -93,12 +93,19 @@ export function formToWrite(f: FlagForm): { write: FlagWrite; errors: FormErrors
   const variants: FlagVariant[] | null = f.variants.length ? f.variants.map((v) => ({ key: v.key.trim(), weight: Number(v.weight) })) : null;
   if (variants) {
     if (variants.some((v) => !v.key) || new Set(variants.map((v) => v.key)).size !== variants.length) errors['variants'] = 'keys';
+    // Each weight in 0..100 (NaN fails the test too): 150 and -50 sum to 100, which the server then refuses with a technical message.
+    else if (variants.some((v) => !(v.weight >= 0 && v.weight <= 100))) errors['variants'] = 'weight';
     else if (Math.abs(variants.reduce((a, v) => a + v.weight, 0) - 100) > 0.001) errors['variants'] = 'sum';
   }
 
   const payloads: Record<string, unknown> = {};
+  const payloadKeys = new Set<string>();
   f.payloads.forEach((p, i) => {
-    try { payloads[p.key] = JSON.parse(p.json || 'null'); } catch { errors[`payloads.${i}`] = 'json'; }
+    const key = p.key.trim();
+    // An empty or repeated key would silently overwrite the previous payload (two "Add payload" clicks give two rows with the same key).
+    if (!key || payloadKeys.has(key)) { errors[`payloads.${i}`] = 'payloadKey'; return; }
+    payloadKeys.add(key);
+    try { payloads[key] = JSON.parse(p.json || 'null'); } catch { errors[`payloads.${i}`] = 'json'; }
   });
 
   if (f.scheduleOn && f.scheduleOff && f.scheduleOn === f.scheduleOff) errors['scheduleOff'] = 'same';

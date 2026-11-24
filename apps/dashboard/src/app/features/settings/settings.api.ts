@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { apiUrl } from '../../core/api';
+import { apiUrl, seg } from '../../core/api';
 import { Role } from '../../core/models';
 
 /** Mirrors apps/server/src/auth/scopes.ts: `read`/`write` cover every area, `<area>:read|write` one area only. */
@@ -16,7 +16,7 @@ export interface ProjectMember { userId: string; email: string; name: string | n
 @Injectable({ providedIn: 'root' })
 export class SettingsApi {
   private readonly http = inject(HttpClient);
-  private readonly p = (id: string, path: string) => apiUrl(`/projects/${id}${path}`);
+  private readonly p = (id: string, path: string) => apiUrl(`/projects/${seg(id)}${path}`);
   snippet(id: string) { return this.http.get<{ publicKey: string; host: string }>(this.p(id, '/snippet')); }
   events(id: string) { return this.http.get<unknown>(this.p(id, '/events'), { params: { limit: 1 } }); }
   keys(id: string) { return this.http.get<ApiKey[]>(this.p(id, '/api-keys')); }

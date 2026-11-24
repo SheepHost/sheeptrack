@@ -13,5 +13,6 @@ describe('cohorts.logic', () => {
   });
   it('parses CSV ids', () => {
     expect(parseCsvIds('distinct_id\n"u1"\nu2,extra\n\nu1\r\n')).toEqual(['u1', 'u2']);
+    expect(parseCsvIds('distinct_id;name\nu1;Ana\n"a;b";x\n"say ""hi"",ok";y\n\'=cmd;z')).toEqual(['u1', 'a;b', 'say "hi",ok', '=cmd']);
   });
 });

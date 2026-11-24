@@ -7,6 +7,7 @@ import { Badge, EmptyState, Select, Skeleton } from '../../ui';
 import { fmtDuration, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { ChunkLoader } from './chunk-loader';
+import { ReadyWatchdog } from './ready-watchdog';
 import { ParentMessage, Segment, parsePlayerMessage } from './player-protocol';
 import { ItemKind, TimelineItem, buildConsole, buildNetwork, buildTimeline, commentMarkers, jumpTarget, loadMeta, pageBase, reachedEnd, replayOrigin, saveSkipInactivePref, skipInactivePref, toMarkers } from './player.logic';
 import { store } from '../../core/storage';
@@ -41,8 +42,14 @@ const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'p
               @if (d.chunks.length) {
                 @if (embed(); as e) {
                   <!-- sandbox must be static (Angular forbids binding it). allow-same-origin only for a player on another origin (SEC-07). -->
-                  @if (e.external) { <iframe #frame class="player" [src]="e.url" sandbox="allow-scripts allow-same-origin" allow="fullscreen" [title]="t('sessions.playerTitle')"></iframe> }
-                  @else { <iframe #frame class="player" src="/player/index.html" sandbox="allow-scripts" allow="fullscreen" [title]="t('sessions.playerTitle')"></iframe> }
+                  <!-- The one-item @for remounts the iframe (new key) when the player never answered and the user retries. -->
+                  @for (k of frameKeys(); track k) {
+                    @if (e.external) { <iframe #frame class="player" [src]="e.url" sandbox="allow-scripts allow-same-origin" allow="fullscreen" [title]="t('sessions.playerTitle')" (load)="onFrameLoad()"></iframe> }
+                    @else { <iframe #frame class="player" src="/player/index.html" sandbox="allow-scripts" allow="fullscreen" [title]="t('sessions.playerTitle')" (load)="onFrameLoad()"></iframe> }
+                  }
+                }
+                @if (playerStalled()) {
+                  <st-load-error (retry)="reloadPlayer()" />
                 }
                 @if (chunkError()) {
                   <st-load-error (retry)="resume()" />
@@ -108,6 +115,11 @@ export class SessionReplay {
   private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
   protected readonly filter = signal<string>('all');
   protected readonly chunkError = signal(false);
+  /** The player iframe never said `ready` (unreachable PLAYER_ORIGIN, missing /player/index.html): error + retry instead of a blank frame. */
+  protected readonly playerStalled = signal(false);
+  private readonly frameKey = signal(0);
+  protected readonly frameKeys = computed(() => [this.frameKey()]);
+  private readonly watchdog = new ReadyWatchdog(() => { if (this.alive && !this.ready) this.playerStalled.set(true); });
   /** Current position, ms from the replay origin (as reported by the player). */
   readonly time = signal(0);
   private playing = false;
@@ -148,7 +160,7 @@ export class SessionReplay {
       if (e.source !== this.frame()?.nativeElement.contentWindow) return; // only our own player frame
       const m = parsePlayerMessage(e.data);
       if (!m) return;
-      if (m.type === 'ready') this.onReady();
+      if (m.type === 'ready') { this.watchdog.ready(); this.playerStalled.set(false); this.onReady(); }
       else if (m.type === 'needChunk') this.loader.want(m.seq);
       else if (m.type === 'time') {
         this.time.set(m.current);
@@ -158,7 +170,10 @@ export class SessionReplay {
       else if (m.type === 'skipInactive') saveSkipInactivePref((k, v) => store.set(k, v), m.value);
     };
     addEventListener('message', onMessage);
-    inject(DestroyRef).onDestroy(() => { this.alive = false; removeEventListener('message', onMessage); });
+    inject(DestroyRef).onDestroy(() => { this.alive = false; this.watchdog.disarm(); removeEventListener('message', onMessage); });
+
+    // A new iframe (first display, session change, retry): the player has a limited time to say `ready`.
+    effect(() => { if (this.frame()) untracked(() => { if (!this.ready) this.watchdog.arm(); }); });
 
     effect(() => { const d = valueOf(this.data); if (d) untracked(() => { this.loaded.emit(d.detail); this.reset(); }); });
     effect(() => { const c = this.comments(); untracked(() => { if (valueOf(this.data)) this.post({ type: 'markers', items: this.markers(c) }); }); });
@@ -173,7 +188,7 @@ export class SessionReplay {
 
   private markers(c = this.comments()) { return [...toMarkers(this.items()), ...commentMarkers(c)]; }
 
-  private reset(): void { this.playing = false; this.ready = false; this.pendingSeek = null; this.loader.reset(); this.chunkError.set(false); this.time.set(0); }
+  private reset(): void { this.playing = false; this.ready = false; this.pendingSeek = null; this.loader.reset(); this.chunkError.set(false); this.playerStalled.set(false); this.time.set(0); }
 
   private post(m: ParentMessage): void {
     const target = this.embed()?.target; // the external player's origin; '*' only for the internal one (opaque origin)
@@ -199,6 +214,10 @@ export class SessionReplay {
     if (this.autoplay()) this.post({ type: 'play' });
   }
 
+  /** The frame finished loading: the player's countdown starts (again) from here. */
+  protected onFrameLoad(): void { if (!this.ready) this.watchdog.arm(); }
+  /** Retry after a silent player: remounts the iframe (the effect above re-arms the countdown). */
+  protected reloadPlayer(): void { this.watchdog.disarm(); this.playerStalled.set(false); this.ready = false; this.playing = false; this.frameKey.update((k) => k + 1); }
   protected resume(): void { this.chunkError.set(false); this.loader.retry(); }
   /** Seeks to an exact offset (comments) and gives the focus back to the player. */
   seek(ms: number): void {

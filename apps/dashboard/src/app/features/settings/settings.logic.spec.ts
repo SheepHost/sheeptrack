@@ -30,6 +30,11 @@ describe('numbers', () => {
     expect(parseNumber('', 0, 1)).toBeNull();
   });
   it('round-trips percentages', () => { expect(toPercent(0.125)).toBe('12.5'); expect(fromPercent('12.5')).toBe(0.125); });
+  it('percentages below 0.1 % and float noise survive the round trip', () => {
+    for (const rate of [0.0005, 0.00005, 0.07, 0.29, 0.1, 1, 0]) expect(fromPercent(toPercent(rate))).toBeCloseTo(rate, 10);
+    expect(toPercent(0.0005)).toBe('0.05');
+    expect(toPercent(0.07)).toBe('7');
+  });
 });
 
 describe('diffPatch', () => {

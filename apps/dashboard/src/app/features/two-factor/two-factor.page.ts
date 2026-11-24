@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthApi, PendingLogin } from '../../core/api';
@@ -30,6 +30,8 @@ export class TwoFactorPage {
   private readonly auth = inject(Auth);
   private readonly router = inject(Router);
   private readonly pending = inject(PendingLogin);
+  // The password typed on the login page must not stay in memory for the rest of the session when the user leaves without finishing.
+  private readonly clearCreds = inject(DestroyRef).onDestroy(() => { this.pending.creds = null; });
   protected readonly t = inject(I18n).t;
   protected readonly code = signal('');
   protected readonly error = signal('');

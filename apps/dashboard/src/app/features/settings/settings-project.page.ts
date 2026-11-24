@@ -216,10 +216,11 @@ export class SettingsProjectPage {
     if (!p) return;
     try {
       await firstValueFrom(this.settingsApi.deleteProject(p.id));
-      await this.filters.set({ project: null });
-      await this.ws.refresh();
-      this.toasts.show(this.t('settings.deleted'), 'success');
-      await this.router.navigate(['/projects'], { queryParams: this.filters.params() });
-    } catch { this.toasts.show(this.t('settings.saveFailed'), 'error'); }
+    } catch { this.toasts.show(this.t('settings.deleteFailed'), 'error'); return; }
+    // The project is gone: a failure of the follow-up steps must not read as "could not delete".
+    this.toasts.show(this.t('settings.deleted'), 'success');
+    await this.filters.set({ project: null }).catch(() => undefined);
+    await this.ws.refresh().catch(() => undefined);
+    await this.router.navigate(['/projects'], { queryParams: this.filters.params() }).catch(() => undefined);
   }
 }

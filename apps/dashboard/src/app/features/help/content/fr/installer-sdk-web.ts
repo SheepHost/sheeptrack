@@ -103,7 +103,7 @@ Le SDK écoute l'API History : les changements de route d'une application monopa
       body: `\`init(publicKey, options)\` accepte :
 
 - \`host\` (obligatoire) : adresse de l'instance.
-- \`environment\` : \`'prod'\` (défaut) ou \`'dev'\`.
+- \`environment\` : \`'prod'\` ou \`'dev'\`. Sans valeur, c'est l'environnement par défaut du projet (réglage du projet), pas forcément \`prod\`.
 - \`release\` : version de votre application. Elle est envoyée comme \`app_version\` et avec chaque \`$error\`.
 - \`pageviews\`, \`autocapture\`, \`errors\`, \`network\`, \`vitals\`, \`frustration\` : \`false\` désactive respectivement les pages vues, les clics et le scroll, les erreurs, les appels réseau, les Web Vitals et les rage, dead et error clicks. Tout est actif par défaut.
 - \`console\` : niveaux de console capturés. Défaut : \`['warn', 'error']\`. \`false\` désactive.

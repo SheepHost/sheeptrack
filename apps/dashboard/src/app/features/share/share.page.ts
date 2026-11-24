@@ -68,7 +68,7 @@ export class SharePage {
   readonly sessionId = input<string>();
 
   protected readonly info = resource({ params: () => this.token(), loader: ({ params }) => this.api.shareInfo(params) });
-  protected readonly invalid = computed(() => [400, 404, 429].includes(httpStatus(this.info.error()) ?? 0));
+  protected readonly invalid = computed(() => [400, 404].includes(httpStatus(this.info.error()) ?? 0));
 
   protected readonly source = computed<ReplaySource | null>(() => {
     const i = valueOf(this.info), token = this.token(), id = this.sessionId() ?? i?.session?.id;

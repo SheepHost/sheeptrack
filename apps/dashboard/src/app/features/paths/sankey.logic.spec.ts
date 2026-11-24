@@ -16,5 +16,15 @@ describe('sankey.logic', () => {
     expect(sankeyLayout([], [], 100, 100).nodes).toEqual([]);
     expect(sankeyLayout([n(1, '/a', 1)], [{ source: 'x', target: 'y', value: 1 }], 100, 100).links).toEqual([]);
   });
+  it('grows the drawing for a crowded column instead of overflowing or collapsing every node', () => {
+    const many = Array.from({ length: 80 }, (_, i) => n(1, `/p${i}`, 100 - i));
+    const l = sankeyLayout([...many, n(2, '/end', 500)], [], 800, 360);
+    expect(l.height).toBeGreaterThanOrEqual(80 * 2 + 8 * 79);
+    const bottom = Math.max(...l.nodes.map((x) => x.y + x.h));
+    expect(bottom).toBeLessThanOrEqual(l.height);
+    const sizes = l.nodes.filter((x) => x.step === 1).map((x) => x.h);
+    expect(Math.max(...sizes)).toBeGreaterThan(Math.min(...sizes)); // proportions kept (scale never negative)
+    expect(sankeyLayout([n(1, '/a', 5)], [], 400, 200).height).toBe(200); // small graphs keep the requested height
+  });
   it('parses grouping patterns', () => { expect(parsePatterns('/p/*, /blog/*\n\n')).toEqual(['/p/*', '/blog/*']); });
 });

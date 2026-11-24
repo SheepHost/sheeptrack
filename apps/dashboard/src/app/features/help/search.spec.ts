@@ -25,6 +25,16 @@ describe('search', () => {
     expect(searchGuides(G, '   ')).toEqual([]);
   });
 
+  it('a term found only in a section title opens the excerpt at the start of that section, not at its tail', () => {
+    const body = 'Premier paragraphe de la section. '.repeat(40) + 'FIN-DE-SECTION';
+    const g: Guide = { slug: 'd', category: 'analytics', title: 'Guide', summary: 'Résumé.', sections: [{ id: 'x', title: 'Parcours', body }] };
+    const [h] = searchGuides([g], 'parcours');
+    expect(h.sectionId).toBe('x');
+    const text = (h.excerpt ?? []).map((seg) => seg.text).join('');
+    expect(text.startsWith('Premier paragraphe')).toBe(true);
+    expect(text).not.toContain('FIN-DE-SECTION');
+  });
+
   it('returns a highlighted excerpt pointing at the matching section', () => {
     const [h] = searchGuides(G, 'cohorte');
     expect(h.sectionId).toBe('s1');

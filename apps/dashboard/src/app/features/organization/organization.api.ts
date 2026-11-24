@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { apiUrl } from '../../core/api';
+import { apiUrl, seg } from '../../core/api';
 import { Role } from '../../core/models';
 
 export interface Member { userId: string; email: string; name: string | null; role: Role; createdAt: string }
@@ -24,7 +24,7 @@ export interface AiSettings { source: 'organization' | 'instance' | null; keyHin
 @Injectable({ providedIn: 'root' })
 export class OrganizationApi {
   private readonly http = inject(HttpClient);
-  private readonly u = (id: string, path = '') => apiUrl(`/organizations/${id}${path}`);
+  private readonly u = (id: string, path = '') => apiUrl(`/organizations/${seg(id)}${path}`);
   get(id: string) { return this.http.get<OrgDetail>(this.u(id)); }
   create(name: string) { return this.http.post<{ id: string; name: string }>(apiUrl('/organizations'), { name }); }
   rename(id: string, name: string) { return this.http.patch(this.u(id), { name }); }

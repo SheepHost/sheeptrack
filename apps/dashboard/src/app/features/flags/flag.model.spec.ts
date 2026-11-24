@@ -33,6 +33,24 @@ describe('flag model', () => {
     f.payloads = [{ key: 'a', json: '{oops' }];
     expect(Object.keys(formToWrite(f).errors).sort()).toEqual(['groups.0.conditions.0', 'groups.0.rollout', 'key', 'payloads.0', 'rollout', 'variants']);
   });
+  it('payload rows: an empty or repeated key is an error, not a silent overwrite', () => {
+    const f = emptyForm();
+    f.variants = [{ key: 'a', weight: 100 }];
+    f.payloads = [{ key: 'a', json: '1' }, { key: ' a ', json: '2' }, { key: '', json: '3' }, { key: 'b', json: '{bad' }];
+    const { errors, write } = formToWrite(f);
+    expect(Object.fromEntries(Object.entries(errors).filter(([k]) => k.startsWith('payloads.')))).toEqual({ 'payloads.1': 'payloadKey', 'payloads.2': 'payloadKey', 'payloads.3': 'json' });
+    expect(write.payloads).toEqual({ a: 1 });
+  });
+  it('refuses a variant weight outside 0..100 even when the sum is 100', () => {
+    const err = (weights: number[]) => { const f = emptyForm(); f.variants = weights.map((w, i) => ({ key: 'v' + i, weight: w })); return formToWrite(f).errors['variants']; };
+    expect(err([150, -50])).toBe('weight');
+    expect(err([101])).toBe('weight');
+    expect(err([-1, 101])).toBe('weight');
+    expect(err([Number.NaN, 100])).toBe('weight');
+    expect(err([100])).toBeUndefined(); // at the limit
+    expect(err([0, 100])).toBeUndefined();
+    expect(err([60, 30])).toBe('sum');
+  });
   it('maps server messages to fields', () => {
     expect(serverErrorField('filters[1].conditions[0]: unsafe regex (nested quantifiers are not allowed)')).toEqual({ path: 'groups.1.conditions.0', text: 'unsafe regex (nested quantifiers are not allowed)' });
     expect(serverErrorField('variant weights must sum to 100').path).toBe('variants');

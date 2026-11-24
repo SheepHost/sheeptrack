@@ -18,11 +18,22 @@ export class HelpCatalog {
     return p;
   }
 
-  /** Every guide, in GUIDE_SLUGS order (which is also the reading order inside a category). Guides that fail to load are left out. */
-  async all(lang: HelpLang): Promise<LoadedGuide[]> {
-    const r = await Promise.allSettled(GUIDE_SLUGS.map((s) => this.guide(s, lang)));
-    return r.flatMap((x) => (x.status === 'fulfilled' ? [x.value] : []));
+  /** The given guides, in the order asked. Those that fail to load are returned in `failed` (never dropped silently). */
+  async load(slugs: readonly GuideSlug[], lang: HelpLang): Promise<{ guides: LoadedGuide[]; failed: GuideSlug[] }> {
+    const r = await Promise.allSettled(slugs.map((s) => this.guide(s, lang)));
+    const guides: LoadedGuide[] = [], failed: GuideSlug[] = [];
+    r.forEach((x, i) => (x.status === 'fulfilled' ? guides.push(x.value) : failed.push(slugs[i])));
+    return { guides, failed };
   }
+
+  /**
+   * Every guide, in GUIDE_SLUGS order (which is also the reading order inside a category), plus the slugs that failed to load.
+   * Only for views that really need the whole content (index and its search, command palette): a guide page loads just its neighbours.
+   */
+  loadAll(lang: HelpLang): Promise<{ guides: LoadedGuide[]; failed: GuideSlug[] }> { return this.load(GUIDE_SLUGS, lang); }
+
+  /** Like loadAll, without the failures (palette: a missing entry is better than no palette). */
+  async all(lang: HelpLang): Promise<LoadedGuide[]> { return (await this.loadAll(lang)).guides; }
 }
 
 export const isSlug = (s: string | null | undefined): s is GuideSlug => !!s && (GUIDE_SLUGS as readonly string[]).includes(s);

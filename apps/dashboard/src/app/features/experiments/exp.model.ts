@@ -53,3 +53,9 @@ export const daysLeft = (startedAt: string | null, durationDays: number | undefi
   startedAt && durationDays ? Math.max(0, Math.ceil((new Date(startedAt).getTime() + durationDays * 864e5 - now) / 864e5)) : null;
 
 export const isMultivariate = (v: FlagVariant[] | null | undefined): boolean => !!v && v.length >= 2;
+
+/** Label that fits a chart column: cut at `max` characters (code points, never inside a surrogate pair) with an ellipsis. The full text goes in a <title>. */
+export function clipLabel(s: string, max = 12): string {
+  const chars = Array.from(s);
+  return chars.length <= max ? s : `${chars.slice(0, Math.max(1, max - 1)).join('')}…`;
+}
