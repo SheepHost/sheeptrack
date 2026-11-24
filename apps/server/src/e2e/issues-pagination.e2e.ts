@@ -1,17 +1,20 @@
 // Keyset pagination of the issue list (sort value + id): ties, an issue that moves between two pages, cursors that are not ours.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Client, signup, start, type Harness } from './harness.js';
+import { Client, signup, start, uuid7, type Harness } from './harness.js';
 
 let h: Harness;
 let A: Awaited<ReturnType<typeof signup>>;
 let c: Client;
 let projectA: string;
+let publicKeyA: string;
 
 before(async () => {
   h = await start();
   A = await signup(h.base, 'issuepage');
-  projectA = (await A.client.req('POST', '/api/v1/projects', { name: 'issue-page' })).json.id;
+  const created = (await A.client.req('POST', '/api/v1/projects', { name: 'issue-page' })).json;
+  projectA = created.id;
+  publicKeyA = created.publicKey;
   c = new Client(h.base, { authorization: `Bearer ${(await A.client.req('POST', `/api/v1/projects/${projectA}/api-keys`, { name: 'r', scopes: ['read'] })).json.secret}` });
   // Six issues: pairs share the same last_seen to the millisecond (ties broken by id), counts are tied the same way.
   for (let i = 0; i < 6; i++) {
@@ -56,10 +59,12 @@ test('the cursor is opaque, not an issue id', async () => {
 test('an issue that gets a new occurrence between two pages is not repeated and does not hide the others', async () => {
   const seen = new Set<string>();
   const ids = await walk('lastSeen', 2, async (page) => {
-    if (page === 0) await h.owner.query(`UPDATE issues SET last_seen = now() WHERE project_id = $1 AND fingerprint = 'fp-4'`, [projectA]); // an unseen issue jumps to the top
+    // An unseen issue jumps to the top. Whole milliseconds, like every writer of the app (the keyset cursor carries milliseconds): `now()` has microseconds.
+    if (page === 0) await h.owner.query(`UPDATE issues SET last_seen = date_trunc('milliseconds', now()) WHERE project_id = $1 AND fingerprint = 'fp-4'`, [projectA]);
   });
   for (const id of ids) { assert.ok(!seen.has(id), `repeated ${id}`); seen.add(id); }
-  assert.ok(ids.length >= 5 && ids.length <= 6, `${ids.length} issues`);
+  // Page 0 is always fp-0 and fp-1 (the two most recent). fp-4, not seen yet, then jumps above the cursor: it is not shown, the three others (fp-2, fp-3, fp-5) are.
+  assert.equal(ids.length, 5, `${ids.length} issues`);
 });
 
 test('a cursor that is not ours, or from another sort, is a 400', async () => {
@@ -70,4 +75,17 @@ test('a cursor that is not ours, or from another sort, is a 400', async () => {
   }
   assert.equal((await c.req('GET', url(`sort=lastSeen&cursor=${encodeURIComponent(good)}`))).status, 400, 'a count cursor on a lastSeen list');
   assert.equal((await c.req('GET', url(`sort=count&cursor=${encodeURIComponent(good)}`))).status, 200);
+});
+
+test('issue timestamps stay whole milliseconds: the keyset cursor carries milliseconds, a finer value would be skipped', async () => {
+  // The only writer is the ingestion (JS dates). If it ever stored `now()` or a finer instant, rows between `.123000` and `.123456` would
+  // fall between two pages (see issues.cursor.ts): this test fails first.
+  const r = await new Client(h.base).req('POST', '/i/v1/events', {
+    api_key: publicKeyA, sent_at: '',
+    batch: [{ id: uuid7(), event: '$error', ts: new Date().toISOString(), distinct_id: 'u1', session_id: `ses_${uuid7()}`, props: { type: 'TypeError', message: 'whole ms', stack: 'TypeError: whole ms\n    at f (https://h/a.js:1:1)' } }],
+  });
+  assert.ok(r.status < 300, r.text);
+  const { rows } = await h.owner.query(`SELECT count(*)::int AS total, count(*) FILTER (WHERE last_seen <> date_trunc('milliseconds', last_seen) OR first_seen <> date_trunc('milliseconds', first_seen))::int AS finer FROM issues WHERE project_id = $1`, [projectA]);
+  assert.ok(rows[0].total >= 7, 'the ingested issue is there next to the six fixtures');
+  assert.equal(rows[0].finer, 0, 'no first_seen / last_seen finer than a millisecond');
 });

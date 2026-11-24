@@ -3,13 +3,14 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
-import { SourcemapsService } from '../sourcemaps/sourcemaps.service.js';
+import { SourcemapsService, type SourcemapFile } from '../sourcemaps/sourcemaps.service.js';
 import type { IssueDetailQuery, IssuesQuery, UpdateIssueDto } from './dto.js';
 import { afterCursor, decodeCursor, encodeCursor } from './issues.cursor.js';
 
 /**
  * Distinct stacks de-obfuscated for one issue detail (most recent occurrences first). De-obfuscation runs on the event loop, so a
  * request asking for 100 occurrences must not pay for 100 stacks: the others come back unresolved (`stackResolved: null`).
+ * Only occurrences that carry a release and a stack count: the others cost nothing and never use up a slot.
  */
 export const MAX_RESOLVED_STACKS = 20;
 
@@ -81,13 +82,22 @@ export class IssuesService {
         AND ts <= ${lastSeen}::timestamptz + interval '1 minute'
       ORDER BY ts DESC LIMIT ${limit}`);
     const resolved = new Map<string, Promise<string | null>>();
+    const filesByRelease = new Map<string, Promise<SourcemapFile[]>>(); // one sourcemaps query per release for the whole page, not per stack
+    const resolve = (release: unknown, stack: unknown): Promise<string | null> => {
+      if (typeof release !== 'string' || !release || typeof stack !== 'string' || !stack) return Promise.resolve(null);
+      const key = `${release}\n${stack}`;
+      let p = resolved.get(key);
+      if (!p) {
+        p = resolved.size < MAX_RESOLVED_STACKS ? this.maps.deobfuscate(orgId, projectId, release, stack, filesByRelease).catch(() => null) : Promise.resolve(null);
+        resolved.set(key, p);
+      }
+      return p;
+    };
     const occurrences = await Promise.all(rows.map(async (r) => {
       const release = r.props.release ?? r.props.app_version;
-      const key = `${release}\n${r.props.stack}`;
-      if (!resolved.has(key)) resolved.set(key, resolved.size < MAX_RESOLVED_STACKS ? this.maps.deobfuscate(orgId, projectId, release, r.props.stack).catch(() => null) : Promise.resolve(null));
       return {
         id: r.id, ts: r.ts, distinctId: r.distinct_id, sessionId: r.session_id, release: release ?? null,
-        message: r.props.message ?? null, stack: r.props.stack ?? null, stackResolved: await resolved.get(key)!, url: r.props.url ?? null,
+        message: r.props.message ?? null, stack: r.props.stack ?? null, stackResolved: await resolve(release, r.props.stack), url: r.props.url ?? null,
       };
     }));
     // Sessions touched by the issue (not only those of the latest occurrences): first occurrence in each, to open the replay at that moment.

@@ -6,7 +6,14 @@ export type IssueSort = 'lastSeen' | 'firstSeen' | 'count';
  * Keyset cursor of the issue list: the sort value and the id of the last row of a page, so the next page is "strictly after
  * that row" in the (sort value, id) order instead of "after the row with this id" (which breaks as soon as that row moves,
  * and `lastSeen` moves with every new occurrence). Opaque to clients: base64url of `[sort, value, id]`.
- * The sort values are the ones Prisma returns: dates with millisecond precision (ingestion writes them from JS dates), `count` as digits.
+ * The sort values are the ones Prisma returns: dates with millisecond precision, `count` as digits.
+ *
+ * Assumption (not enforced by the schema): `first_seen` / `last_seen` are timestamptz (microseconds) but hold whole milliseconds, because the
+ * only writer, ingest.service `upsertIssues`, takes them from JS dates (ISO strings with 3 decimals; `LEAST`/`GREATEST` keep that). A row at
+ * `.123456` would be read back as `.123`, and the keyset would then skip the rows between `.123000` and `.123456` of the next page. Fixing it in
+ * the query (comparing and ordering on `date_trunc('milliseconds', col)`) is not possible through Prisma's `findMany` (no expression in
+ * `orderBy`), and rewriting the list as raw SQL would duplicate every filter for a case that cannot happen today. The e2e test
+ * `issues-pagination.e2e.ts` ("issue timestamps stay whole milliseconds") fails as soon as the ingestion writes anything finer.
  */
 export interface IssueCursor { value: Date | bigint; id: string }
 
@@ -43,7 +50,11 @@ export function decodeCursor(raw: string, sort: IssueSort): IssueCursor {
   return { value: d, id };
 }
 
-/** Where clause for "strictly after the cursor row" in `sort desc, id desc` order. */
+/**
+ * Where clause for "strictly after the cursor row" in `sort desc, id desc` order.
+ * The `OR` alone is not an index range (the planner cannot bound `(project_id, last_seen DESC)` with it): the redundant `<=` bound,
+ * implied by both branches, is what makes it an interval scan that starts at the cursor instead of at the top of the project's issues.
+ */
 export function afterCursor(sort: IssueSort, c: IssueCursor) {
-  return { OR: [{ [sort]: { lt: c.value } }, { [sort]: c.value, id: { lt: c.id } }] };
+  return { [sort]: { lte: c.value }, OR: [{ [sort]: { lt: c.value } }, { [sort]: c.value, id: { lt: c.id } }] };
 }

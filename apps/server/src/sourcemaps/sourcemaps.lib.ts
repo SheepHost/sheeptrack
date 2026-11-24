@@ -139,23 +139,41 @@ function originalLine(e: MethodEntry, n: number): number {
   return Math.min(e.origStart + (n - e.from), Math.max(e.origEnd, e.origStart));
 }
 
-/** Restores class and method names of an Android stack trace; line numbers are mapped back to the source when the mapping carries the original range. */
+/** Frames one obfuscated frame is expanded to at most (a mapping file is uploaded by the project, not trusted to be small). */
+const MAX_INLINED_FRAMES = 20;
+/**
+ * Lines added by unfolding in one stack (beyond one line per input line). The stack is client-controlled and every frame can be aimed at the
+ * deepest inline group of the mapping: without this, a stack of MAX_STACK_LINES frames would come out MAX_INLINED_FRAMES times longer.
+ * Once spent, the remaining frames are still retraced, on one line each.
+ */
+export const MAX_UNFOLDED_LINES = 400;
+
+/**
+ * Restores class and method names of an Android stack trace; line numbers are mapped back to the source when the mapping carries the original range.
+ * R8 inlining: several entries share the same obfuscated range (the inlined callee first, then its callers, as in the file); the frame is then
+ * replaced by one line per entry, innermost first, like R8's own retrace.
+ */
 export function retrace(stack: string, map: R8Mapping): string {
-  return lines(stack).map((line) => {
+  let unfolded = 0;
+  return lines(stack).flatMap((line) => {
     const f = R8_FRAME.exec(line);
     if (f) {
       const cls = map.classes.get(f[2]);
-      if (!cls) return line;
+      if (!cls) return [line];
       const entries = cls.methods.get(f[3]) ?? [];
       const n = f[5] ? Number(f[5]) : undefined;
-      const inRange = n !== undefined ? entries.find((x) => x.to > 0 && x.from <= n && n <= x.to) : undefined;
-      const e = inRange || entries.find((x) => x.to === 0) || entries[0];
-      const shown = f[5] ? `:${inRange && n !== undefined ? originalLine(inRange, n) : f[5]}` : '';
-      return `${f[1]}${e ? e.cls : cls.name}.${e ? e.name : f[3]}(${f[4]}${shown})${f[6]}`;
+      const inRange = n !== undefined ? entries.filter((x) => x.to > 0 && x.from <= n && n <= x.to).slice(0, MAX_INLINED_FRAMES) : [];
+      const frame = (e: MethodEntry | undefined, shown: string) => `${f[1]}${e ? e.cls : cls.name}.${e ? e.name : f[3]}(${f[4]}${shown})${f[6]}`;
+      if (inRange.length && n !== undefined) {
+        const shown = inRange.slice(0, 1 + Math.min(inRange.length - 1, MAX_UNFOLDED_LINES - unfolded));
+        unfolded += shown.length - 1;
+        return shown.map((e) => frame(e, `:${originalLine(e, n)}`));
+      }
+      return [frame(entries.find((x) => x.to === 0) || entries[0], f[5] ? `:${f[5]}` : '')];
     }
     const h = R8_HEAD.exec(line);
     const cls = h && map.classes.get(h[2]);
-    return h && cls ? `${h[1]}${cls.name}${h[3] ?? ''}` : line;
+    return [h && cls ? `${h[1]}${cls.name}${h[3] ?? ''}` : line];
   }).join('\n');
 }
 

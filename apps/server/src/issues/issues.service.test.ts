@@ -36,7 +36,7 @@ test('list: a cursor becomes "strictly after that row" combined with the other f
   const cursor = encodeCursor('count', { ...issue(7), count: 40n });
   await svc.list('p', { sort: 'count', cursor, status: 'open', from: '2026-01-01T00:00:00Z', limit: 10 });
   const w = calls[0].where;
-  assert.deepEqual(w.AND, [{ OR: [{ count: { lt: 40n } }, { count: 40n, id: { lt: ID(7) } }] }]);
+  assert.deepEqual(w.AND, [{ count: { lte: 40n }, OR: [{ count: { lt: 40n } }, { count: 40n, id: { lt: ID(7) } }] }], 'the OR plus its redundant range bound');
   assert.deepEqual(w.status, { in: ['open'] });
   assert.ok(w.lastSeen, 'the period filter is kept next to the keyset clause');
   assert.deepEqual(calls[0].orderBy, [{ count: 'desc' }, { id: 'desc' }]);
@@ -84,4 +84,40 @@ test('detail: a failing de-obfuscation leaves the stack unresolved without faili
   const maps = { deobfuscate: async () => { throw new Error('S3 down'); } } as unknown as SourcemapsService;
   const d = await new IssuesService(prisma, {} as AuditService, maps).detail('o', 'p', ID(1), {});
   assert.equal(d.occurrences[0].stackResolved, null);
+});
+
+function detailFixture(occurrences: object[], maps: object) {
+  let queries = 0;
+  const tx = {
+    issue: { findFirst: async () => ({ ...issue(1), fingerprint: 'fp' }) },
+    $queryRaw: async () => (queries++ === 0 ? occurrences : []),
+    session: { findMany: async () => [] },
+  };
+  const prisma = { withOrg: async (_o: string, fn: (t: typeof tx) => unknown) => fn(tx) } as unknown as PrismaService;
+  return new IssuesService(prisma, {} as AuditService, maps as SourcemapsService);
+}
+const occ = (i: number, props: Record<string, unknown>) => ({ id: `e${i}`, ts: new Date(10_000 - i), distinct_id: 'd', session_id: null, props });
+
+test('detail: occurrences without a (usable) stack or release cost nothing and never use up one of the MAX_RESOLVED_STACKS slots', async () => {
+  const noise: Record<string, unknown>[] = [{ release: '1.0.0' }, { release: '1.0.0', stack: 42 }, { release: '1.0.0', stack: '' }, { release: '1.0.0', stack: null }, { stack: 'Error\n    at f (https://h/a.js:1:1)' }, { release: 7, stack: 's' }];
+  const real = Array.from({ length: MAX_RESOLVED_STACKS + 5 }, (_, i) => ({ release: '1.0.0', stack: `Error\n    at f (https://h/a.js:${i + 1}:1)` }));
+  // 30 occurrences of noise first (the most recent ones), then the real stacks.
+  const all = [...Array.from({ length: 30 }, (_, i) => noise[i % noise.length]), ...real].map((p, i) => occ(i, p));
+  const asked: unknown[][] = [];
+  const maps = { deobfuscate: async (...a: unknown[]) => { asked.push(a); return `resolved:${a[3]}`; } };
+  const d = await detailFixture(all, maps).detail('o', 'p', ID(1), { limit: 100 });
+  assert.equal(asked.length, MAX_RESOLVED_STACKS, 'the noise did not eat any slot');
+  assert.deepEqual(asked.map((a) => a[3]), real.slice(0, MAX_RESOLVED_STACKS).map((r) => r.stack));
+  assert.ok(d.occurrences.slice(0, 30).every((o) => o.stackResolved === null), 'no resolution for what has nothing to resolve');
+  assert.equal(d.occurrences.filter((o) => o.stackResolved !== null).length, MAX_RESOLVED_STACKS);
+  assert.equal(d.occurrences.length, all.length);
+});
+
+test('detail: every stack of the page shares one memo of the sourcemaps rows (one query per release, not per stack)', async () => {
+  const all = Array.from({ length: 8 }, (_, i) => occ(i, { release: i % 2 ? '1.0.0' : '2.0.0', stack: `Error\n    at f (https://h/a.js:${i + 1}:1)` }));
+  const memos = new Set<unknown>();
+  const maps = { deobfuscate: async (_o: string, _p: string, _r: unknown, _s: unknown, memo: unknown) => { memos.add(memo); return null; } };
+  await detailFixture(all, maps).detail('o', 'p', ID(1), { limit: 100 });
+  assert.equal(memos.size, 1);
+  assert.ok([...memos][0] instanceof Map, 'the same Map for all the calls of the request');
 });

@@ -39,14 +39,17 @@ test('cursor: anything but what encodeCursor produces for this sort is a 400', (
 
 // ---------- keyset semantics against an in-memory table ----------
 type R = { id: string; lastSeen: Date; firstSeen: Date; count: bigint };
-/** Evaluates the Prisma clause produced by afterCursor on a row. */
-const matches = (w: ReturnType<typeof afterCursor>, r: R, sort: IssueSort) =>
-  w.OR.some((o) => {
-    const cond = (o as Record<string, unknown>)[sort] as { lt: Date | bigint } | Date | bigint;
+/** Evaluates the Prisma clause produced by afterCursor on a row: the redundant `lte` bound AND the `OR`. */
+const matches = (w: ReturnType<typeof afterCursor>, r: R, sort: IssueSort) => {
+  const bound = (w as unknown as Record<string, { lte: Date | bigint }>)[sort].lte;
+  if (r[sort] > bound) return false;
+  return (w.OR as Record<string, unknown>[]).some((o) => {
+    const cond = o[sort] as { lt: Date | bigint } | Date | bigint;
     const idCond = (o as { id?: { lt: string } }).id;
     if (idCond) return r[sort].valueOf() === (cond as Date | bigint).valueOf() && r.id < idCond.lt;
     return r[sort] < (cond as { lt: Date | bigint }).lt;
   });
+};
 const cmpDesc = (sort: IssueSort) => (a: R, b: R) => (a[sort] > b[sort] ? -1 : a[sort] < b[sort] ? 1 : a.id > b.id ? -1 : a.id < b.id ? 1 : 0);
 const pageOf = (table: R[], sort: IssueSort, limit: number, raw?: string) => {
   const c = raw ? decodeCursor(raw, sort) : undefined;
@@ -84,4 +87,20 @@ test('keyset pages: an issue that moves to the top between two pages is neither 
   while (cur) { const p = pageOf(table, 'lastSeen', 2, cur); rest.push(...p.items.map((r) => r.id)); cur = p.next ?? undefined; }
   assert.deepEqual(rest, [id(3), id(5), id(6)], 'every issue that stayed after the cursor shows up once; the movers are above it');
   assert.ok(![...first.items.map((r) => r.id), ...rest].filter((x, i, a) => a.indexOf(x) !== i).length, 'no duplicate');
+});
+
+test('afterCursor: the OR is doubled by a `<=` bound on the sort column, so the planner can start the index range at the cursor', () => {
+  for (const sort of ['lastSeen', 'firstSeen', 'count'] as IssueSort[]) {
+    const c = decodeCursor(encodeCursor(sort, row), sort);
+    const w = afterCursor(sort, c) as unknown as Record<string, unknown>;
+    assert.deepEqual(w[sort], { lte: c.value });
+    assert.deepEqual(w.OR, [{ [sort]: { lt: c.value } }, { [sort]: c.value, id: { lt: ID } }]);
+  }
+});
+
+test('afterCursor: the bound never removes a row the OR accepts (rows at, below and above the cursor value)', () => {
+  const table = [mk(1, 3000), mk(2, 2000), mk(3, 2000), mk(4, 2000), mk(5, 1000)];
+  const c = decodeCursor(encodeCursor('lastSeen', table[2]), 'lastSeen'); // the middle of the three rows tied at 2000
+  const w = afterCursor('lastSeen', c);
+  assert.deepEqual(table.filter((r) => matches(w, r, 'lastSeen')).map((r) => r.id), [id(2), id(5)]);
 });

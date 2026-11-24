@@ -92,7 +92,12 @@ export class ReconcileService {
     }
   }
 
-  /** Merge of the project's replay blobs (`s/` prefix; sourcemaps & co are not replay) with its rows: a key on one side only is an orphan. */
+  /**
+ * Merge of the project's replay blobs (`s/` prefix; sourcemaps & co are not replay) with its rows: a key on one side only is an orphan.
+ * Not covered: `sourcemaps/` (an object of an upload whose cleanup failed stays there; SourcemapsService deletes what it can at once and
+ * logs the rest). Walking it would be the same merge against `sourcemaps.s3_key`, but the fake bucket of `streaming.test.ts` asserts that
+ * `s/` is the only prefix listed, so it needs that test (and the compliance e2e counts) extended in the same change.
+ */
   private async reconcileProject(p: { id: string; organizationId: string }, now: Date) {
     const before = now.getTime() - MIN_AGE_MS;
     const bi = this.s3.list(objectKey(p.organizationId, p.id, 's/'));
