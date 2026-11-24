@@ -48,7 +48,13 @@ test('encrypt/decrypt round trip, tampering detected', () => {
   assert.equal(decrypt(c), 'JBSWY3DPEHPK3PXP');
   assert.notEqual(encrypt('x'), encrypt('x'));
   const [iv, tag, data] = c.split('.');
-  assert.throws(() => decrypt([iv, tag, data.slice(0, -2) + (data.endsWith('A') ? 'B' : 'A') + data.slice(-1)].join('.')));
+  // Flip one bit of a decoded byte: editing a base64 character could leave the bytes unchanged (padding bits, same letter).
+  const raw = Buffer.from(data, 'base64url');
+  raw[0] ^= 1;
+  assert.throws(() => decrypt([iv, tag, raw.toString('base64url')].join('.')));
+  const badTag = Buffer.from(tag, 'base64url');
+  badTag[0] ^= 1;
+  assert.throws(() => decrypt([iv, badTag.toString('base64url'), data].join('.')));
 });
 
 test('canAutoLink: fail closed (OIDC e-mail linking)', () => {

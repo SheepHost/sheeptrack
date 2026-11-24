@@ -7,7 +7,14 @@ import { NEGATIVE_TTL_MS, SourcemapsService, type SourcemapFile } from './source
 
 const MAP = (extra = '') => Buffer.from(JSON.stringify({ version: 3, sources: ['a.ts'], names: [], mappings: 'AAAA', extra }));
 /** One key per upload: `sourcemaps/{release}/{uuid}/{file}`, never derived from the content. */
-const KEY_RE = (file = 'assets/app.js.map') => new RegExp(`^o/org/p/proj/sourcemaps/1\\.0\\.0/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/${file.replace(/\./g, '\\.')}$`);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** True for `o/org/p/proj/sourcemaps/1.0.0/{uuid}/{file}` (checked with fixed patterns: no RegExp built from a variable). */
+const keyOk = (key: string, file = 'assets/app.js.map'): boolean => {
+  const prefix = 'o/org/p/proj/sourcemaps/1.0.0/';
+  const rest = key.startsWith(prefix) ? key.slice(prefix.length) : '';
+  const slash = rest.indexOf('/');
+  return slash > 0 && UUID_RE.test(rest.slice(0, slash)) && rest.slice(slash + 1) === file;
+};
 const tick = () => new Promise<void>((r) => setImmediate(r));
 const until = async (cond: () => boolean) => { for (let i = 0; i < 1000 && !cond(); i++) await tick(); assert.ok(cond(), 'condition never became true'); };
 
@@ -85,7 +92,7 @@ test('upload: the S3 key is unique to the upload (not derived from the content) 
   const out = await svc.upload('org', 'proj', '1.0.0', FILE, MAP());
   assert.deepEqual(Object.keys(out).sort(), ['createdAt', 'file', 'id', 'release']);
   assert.equal(bucket.size, 1);
-  assert.match([...bucket.keys()][0], KEY_RE());
+  assert.ok(keyOk([...bucket.keys()][0]), [...bucket.keys()][0]);
   assert.equal([...rows.values()][0].s3Key, [...bucket.keys()][0]);
 });
 
@@ -207,7 +214,7 @@ test('upload: the previous object that cannot be deleted does not fail the uploa
   await f.svc.upload('org', 'proj', '1.0.0', 'assets/app.js.map', MAP('a'));
   const out = await f.svc.upload('org', 'proj', '1.0.0', 'assets/app.js.map', MAP('b'));
   assert.equal(out.file, 'assets/app.js.map');
-  assert.match(rowKey(f), KEY_RE());
+  assert.ok(keyOk(rowKey(f)), rowKey(f));
 });
 
 test('upload: the parsed map cached under the replaced key is released', async () => {
