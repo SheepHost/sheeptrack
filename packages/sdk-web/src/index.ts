@@ -66,22 +66,30 @@ const w = (k: string, v: unknown) => { if (mode() === 'full') wr(k, v); };
 const valid = (c: Stored | null): c is Stored =>
   !!c && !!cfg && Date.now() < c.t + (cfg.consent?.validity_days ?? 180) * 864e5 && (!cfg.consent || c.v === cfg.consent.version);
 const allowed = (cat: ConsentCategory) => cat === 'necessary' || (valid(ck) && ck.c[cat] === true);
+/** An identified user needs personalization AND the persistent measurement: the exempt measurement stays anonymous. */
+const mayIdentify = () => allowed('personalization') && mode() === 'full';
 const gpc = () => cfg?.consent?.respect_gpc !== false && ((navigator as any).globalPrivacyControl === true || navigator.doNotTrack === '1');
 // EU/EEA time zones, outermost regions included (Cyprus, Canaries, Madeira, Azores, Ceuta, French overseas).
 const EU_TZ = /^(Europe\/|Asia\/(Nicosia|Famagusta)$|Atlantic\/(Canary|Madeira|Azores|Reykjavik)$|Africa\/Ceuta$|Indian\/(Reunion|Mayotte)$|America\/(Guadeloupe|Martinique|Cayenne|Marigot|St_Barthelemy)$)/;
 const likelyEU = () => { try { return EU_TZ.test(Intl.DateTimeFormat().resolvedOptions().timeZone); } catch { return true; } };
 
 function mode(): Mode {
-  if (valid(ck)) return ck.c.analytics ? 'full' : 'off';
+  const k = cfg?.consent;
+  const noBanner = !k?.enabled || (k.regions === 'eu' && !likelyEU());
+  // Exempt measurement (FR-CMP-04) is anonymous and in memory only, so it needs no consent: a refusal switches off the persistent
+  // id, replay and identify, not this. Only a GPC/DNT signal stops it, because that one is an explicit "do not track me".
+  // A refusal kept from before the banner was switched off, or from outside its regions, still counts as a refusal.
+  if (valid(ck)) return ck.c.analytics ? 'full' : !noBanner && k?.exempt_analytics && !gpc() ? 'mem' : 'off';
   if (!cfg) return 'wait';
-  const k = cfg.consent;
-  // No banner, exempt mode (FR-CMP-04) or a region without banner: cookieless, in-memory measurement only.
-  if (!k?.enabled || k.exempt_analytics || (k.regions === 'eu' && !likelyEU())) return 'mem';
-  return gpc() ? 'off' : 'wait';
+  // No banner or a region without banner: cookieless, in-memory measurement only.
+  if (noBanner) return 'mem';
+  if (gpc()) return 'off';
+  return k.exempt_analytics ? 'mem' : 'wait';
 }
 function cs(): ConsentState {
   const c = valid(ck) ? ck : null;
-  return { id: c?.id, version: c?.v, categories: c ? c.c : mode() === 'mem' ? { analytics: true } : {} };
+  // Exempt measurement says analytics: true even after a refusal (the receipt in consent_logs keeps the refusal), like Android's allowed().
+  return { id: c?.id, version: c?.v, categories: mode() === 'mem' ? { ...c?.c, analytics: true } : c ? c.c : {} };
 }
 
 // ---- network ----
@@ -206,8 +214,10 @@ function adopt() {
 /** Withdrawal (FR-CMP-07): persistent identifier gone, send queues emptied. The consent record itself stays: it remembers the refusal. */
 function wipe() {
   for (const k of ['pt_id', 'pt_s', 'pt_q', 'pt_u', 'pt_cfg', 'pt_flags']) wr(k, null);
-  q = []; pre = []; userId = null; traits = {}; sess = undefined; adopted = false;
-  anonId = 'anon_' + uuid7();
+  userId = null; traits = {};
+  // A page that never persisted anything has nothing to forget: when the exempt measurement goes on, it keeps its in-memory id, session and queue.
+  if (adopted || mode() !== 'mem') { q = []; pre = []; sess = undefined; anonId = 'anon_' + uuid7(); }
+  adopted = false;
 }
 /** Tells the site (consent.onChange, window 'pt:consent') whenever the effective choice changes, null included. */
 function notify() {
@@ -225,7 +235,7 @@ function settle() {
   pre.splice(0).forEach((e) => m !== 'off' && route(e));
   activateScripts();
   maybeReplay();
-  if (pendingId && allowed('personalization')) { identify(...pendingId); pendingId = null; }
+  if (pendingId && mayIdentify()) { identify(...pendingId); pendingId = null; }
   saveQ();
 }
 function apply(choices: Choices, source: ConsentRecord['source']) {
@@ -396,7 +406,7 @@ export function track(event: string, p?: Record<string, unknown>) { if (inited) 
 
 export function identify(userId_: string, t: Record<string, unknown> = {}) {
   if (!inited) return;
-  if (!allowed('personalization')) { pendingId = [userId_, t]; return; } // applied when consent is granted
+  if (!mayIdentify()) { pendingId = [userId_, t]; return; } // applied when consent is granted
   const anonymous_id = anonId;
   userId = userId_;
   traits = { ...traits, ...t };

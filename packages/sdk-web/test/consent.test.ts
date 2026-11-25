@@ -138,6 +138,167 @@ describe('consent', () => {
     expect(bannerButtons()).toHaveLength(0);
   });
 
+  describe('exempt measurement with a banner (FR-CMP-04)', () => {
+    const exempt = () => baseCfg({ consent: consentCfg({ exempt_analytics: true }) });
+    const names = (be: ReturnType<typeof mockFetch>) => be.events().flatMap((c) => c.body.batch).map((e: any) => e.event);
+
+    it('measures in memory before any choice and still shows the banner', async () => {
+      const be = mockFetch(exempt());
+      const sdk = await load();
+      sdk.init('pk', opts);
+      await tick(10);
+      sdk.track('x');
+      await tick(6000);
+      expect(names(be)).toEqual(['x']);
+      expect(writes).toEqual([]);
+      expect(await shown()).toHaveLength(3);
+    });
+
+    it('a refusal does not stop it: same in-memory id and session, nothing persistent, no replay, no identified event', async () => {
+      const be = mockFetch(exempt());
+      const sdk = await load();
+      sdk.init('pk', opts);
+      await tick(10);
+      sdk.track('before');
+      (await shown())[0].click();
+      sdk.track('after');
+      sdk.identify('u1', { plan: 'pro' });
+      await tick(10_000);
+      const evs = be.events().flatMap((c) => c.body.batch);
+      expect(evs.map((e: any) => e.event)).toEqual(['before', 'after']);
+      expect(evs[1].distinct_id).toBe(evs[0].distinct_id); // refusing did not split the visit in two
+      expect(evs[1].session_id).toBe(evs[0].session_id);
+      expect(evs.some((e: any) => e.identified)).toBe(false);
+      expect([...new Set(writes)]).toEqual(['pt_consent']); // only the refusal and its acknowledgement
+      for (const k of ['pt_id', 'pt_s', 'pt_q', 'pt_u']) expect(localStorage.getItem(k)).toBeNull();
+      expect(be.calls.some((c) => c.url.includes('/replay/'))).toBe(false);
+      expect(be.calls.find((c) => c.url.endsWith('/consent'))!.body.choices).toMatchObject({ analytics: false, replay: false, personalization: false });
+      expect(be.events().at(-1)!.body.consent).toMatchObject({ categories: { analytics: true, replay: false, personalization: false } });
+      expect(be.events().at(-1)!.body.consent.id).toBeTruthy();
+    });
+
+    it('a stored refusal keeps measuring on the next load, with no write', async () => {
+      localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: false } }));
+      writes.length = 0;
+      const be = mockFetch(exempt());
+      const sdk = await load();
+      sdk.init('pk', opts);
+      await tick(10);
+      sdk.track('x');
+      await tick(6000);
+      expect(names(be)).toEqual(['x']);
+      expect(writes).toEqual([]);
+      expect(bannerButtons()).toHaveLength(0);
+    });
+
+    it.each([['before the choice', false], ['after a stored refusal', true]])('GPC stops it %s', async (_n, stored) => {
+      Object.defineProperty(navigator, 'globalPrivacyControl', { value: true, configurable: true });
+      if (stored) localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: false } }));
+      const be = mockFetch(exempt());
+      const sdk = await load();
+      sdk.init('pk', opts);
+      await tick(10);
+      sdk.track('x');
+      await tick(6000);
+      expect(be.events()).toHaveLength(0);
+      expect(bannerButtons()).toHaveLength(0);
+    });
+
+    it('personalization without analytics never identifies in the anonymous measurement', async () => {
+      const be = mockFetch(exempt());
+      const sdk = await load();
+      sdk.init('pk', opts);
+      await tick(10);
+      sdk.optIn(['personalization']);
+      await tick(10);
+      sdk.identify('u1', { plan: 'pro' });
+      sdk.track('after');
+      await tick(10_000);
+      const evs = be.events().flatMap((c) => c.body.batch);
+      expect(evs.map((e: any) => e.event)).toEqual(['after']);
+      expect(evs[0].identified).toBeUndefined();
+      expect(evs[0].distinct_id).toMatch(/^anon_/);
+      expect(localStorage.getItem('pt_u')).toBeNull();
+    });
+
+    it('a pending identify is applied once analytics is accepted too', async () => {
+      const be = mockFetch(exempt());
+      const sdk = await load();
+      sdk.init('pk', opts);
+      await tick(10);
+      sdk.optIn(['personalization']);
+      await tick(10);
+      sdk.identify('u1');
+      sdk.optIn(['analytics', 'personalization']);
+      await tick(6000);
+      expect(be.events().flatMap((c) => c.body.batch).map((e: any) => e.event)).toContain('$identify');
+    });
+
+    it('a stored refusal stays a refusal once the banner is switched off or the visitor is outside its regions', async () => {
+      localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: false } }));
+      for (const over of [{ enabled: false }, { regions: 'eu' }]) {
+        if ('regions' in over) {
+          const real = Intl.DateTimeFormat;
+          vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(((...a: any[]) => Object.assign(new real(...a), { resolvedOptions: () => ({ timeZone: 'Asia/Tokyo' }) })) as any);
+        }
+        const be = mockFetch(baseCfg({ consent: consentCfg({ exempt_analytics: true, ...over }) }));
+        const sdk = await load();
+        sdk.init('pk', opts);
+        await tick(10);
+        sdk.track('x');
+        await tick(6000);
+        expect(be.events()).toHaveLength(0);
+      }
+    });
+
+    it('a refusal alone still sends nothing when the project is not exempt (unchanged)', async () => {
+      const be = mockFetch(baseCfg({ consent: consentCfg({ exempt_analytics: false }) }));
+      const sdk = await load();
+      sdk.init('pk', opts);
+      await tick(10);
+      (await shown())[0].click();
+      sdk.track('x');
+      await tick(6000);
+      expect(be.events()).toHaveLength(0);
+    });
+
+    it('accepting afterwards switches to the persistent id and keeps the events already measured', async () => {
+      const be = mockFetch(exempt());
+      const sdk = await load();
+      sdk.init('pk', opts);
+      await tick(10);
+      sdk.track('before');
+      (await shown())[2].click();
+      sdk.track('after');
+      await tick(6000);
+      const evs = be.events().flatMap((c) => c.body.batch);
+      expect(evs.map((e: any) => e.event)).toEqual(['before', 'after']);
+      expect(evs[1].distinct_id).toBe(localStorage.getItem('pt_id')!.replace(/"/g, ''));
+    });
+
+    it('withdrawing a persistent choice forgets the old id and queue, then goes on anonymously', async () => {
+      const be = mockFetch(exempt(), { status: () => 503 });
+      const sdk = await load();
+      sdk.init('pk', opts);
+      await tick(10);
+      sdk.optIn();
+      await tick(10);
+      sdk.track('persisted');
+      await tick(1500);
+      const oldId = localStorage.getItem('pt_id')!.replace(/"/g, '');
+      expect(localStorage.getItem('pt_q')).toContain('persisted');
+      sdk.optOut();
+      await tick(10);
+      for (const k of ['pt_id', 'pt_q', 'pt_s', 'pt_u']) expect(localStorage.getItem(k)).toBeNull();
+      sdk.track('later');
+      await tick(120_000);
+      const sentIds = be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === 'later').map((e: any) => e.distinct_id);
+      expect(sentIds.length).toBeGreaterThan(0);
+      expect(sentIds.every((i: string) => i !== oldId)).toBe(true);
+      expect(be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === 'persisted' && e.distinct_id !== oldId)).toHaveLength(0);
+    });
+  });
+
   it('GPC counts as a refusal without a banner', async () => {
     Object.defineProperty(navigator, 'globalPrivacyControl', { value: true, configurable: true });
     const be = mockFetch(baseCfg({ consent: consentCfg() }));

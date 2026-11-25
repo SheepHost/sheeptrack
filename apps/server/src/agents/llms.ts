@@ -45,7 +45,7 @@ Optional attributes: \`data-env="dev"\` (default: the project's "Default environ
 ### npm (all bundlers)
 
 \`\`\`bash
-npm install @sheeptrack/web@^0.2.0   # or pnpm add / yarn add, matching the project's lockfile
+npm install @sheeptrack/web@^0.5.0   # or pnpm add / yarn add, matching the project's lockfile
 \`\`\`
 
 \`\`\`ts
@@ -113,8 +113,9 @@ Page views, clicks, errors, failed requests, web vitals, rage/dead clicks are ca
 calls for them. HTML attributes: \`data-pt-event="name"\` (track a click without code), \`data-pt-mask\` (mask text in replay),
 \`data-pt-block\` (hide an element from replay). Mask or block every element showing personal data.
 
-Consent banner (shown by the SDK when a banner is published in the dashboard). Everything below needs @sheeptrack/web >= 0.2.0;
-0.1.0 only has optIn, optOut, consent.open and data-pt-category. Check the installed version in package.json and upgrade if older.
+Consent banner (shown by the SDK when a banner is published in the dashboard). Everything below needs @sheeptrack/web >= 0.2.0 (the exempt measurement after a refusal needs >= 0.5.0);
+0.1.0 only has optIn, optOut, consent.open and data-pt-category. Check the installed version in package.json and upgrade if older than 0.5.0.
+- With the "exempt from consent" setting on, anonymous in-memory measurement goes on after a refusal (needs >= 0.5.0; before, a refusal stopped it), unless the browser sends GPC or Do Not Track. Replay and identify still need consent.
 - Withdrawal must stay possible at any time. Once a choice exists the SDK shows a small floating "Manage my cookies" button;
   replace it with a link in the site footer carrying \`data-pt-consent-open\` (\`<a href="#" data-pt-consent-open>Gérer mes cookies</a>\`),
   which reopens the preferences without code and hides the floating button. Never pre-accept, auto-accept or hide the banner.

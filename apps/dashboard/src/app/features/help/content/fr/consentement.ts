@@ -16,7 +16,7 @@ const guide: Guide = {
 - **Afficher la bannière** : si vous la désactivez puis publiez, le SDK ne demande rien et mesure sans cookie, sans stockage (voir plus bas).
 - **Régions d'affichage** : « UE uniquement » (par défaut) ou « Partout ». Le SDK devine l'UE à partir du fuseau horaire du navigateur (\`Europe/...\`). Hors des régions choisies, le visiteur n'est pas sollicité.
 - **Respecter Global Privacy Control** (activé par défaut) : un signal GPC du navigateur, ou Do Not Track activé, vaut refus des catégories facultatives. La bannière ne s'affiche pas.
-- **Mesure d'audience exemptée de consentement** (désactivé par défaut) : mesure anonyme sans cookie, sans bannière, sans identifiant persistant. Le replay et l'identification restent soumis au consentement. Vérifiez avec votre juriste que votre usage relève bien de l'exemption.
+- **Mesure d'audience exemptée de consentement** (désactivé par défaut) : mesure anonyme sans cookie, sans identifiant persistant, qui continue avant le choix du visiteur et même après un refus de la bannière. Un signal GPC (ou Do Not Track) l'arrête, comme les autres mesures. Le replay et l'identification restent soumis au consentement. Vérifiez avec votre juriste que votre usage relève bien de l'exemption.
 - **Validité du choix (jours)** : de 1 à 395, 180 par défaut. Passé ce délai, la bannière revient.
 
 **Catégories.** « Strictement nécessaires » est toujours actif. Les quatre autres peuvent être retirées de la bannière : Mesure d'audience, Relecture de sessions, Personnalisation, Marketing.`,
@@ -70,13 +70,13 @@ Quand une configuration est publiée, le serveur contrôle aussi les envois : un
     {
       id: 'sdk',
       title: 'Ce que fait le SDK selon le choix',
-      body: `- **Aucun choix encore** (bannière active) : le SDK attend. Il garde en mémoire au plus 100 événements, n'envoie rien et n'écrit rien dans le navigateur.
+      body: `- **Aucun choix encore** (bannière active) : le SDK attend. Il garde en mémoire au plus 100 événements, n'envoie rien et n'écrit rien dans le navigateur. Avec la mesure exemptée, il n'attend pas : la mesure anonyme en mémoire démarre tout de suite (sauf signal GPC ou Do Not Track).
 - **Fermer la bannière sans choisir** (touche Échap) : rien n'est enregistré. Le silence compte comme un refus.
-- **Refus de la mesure d'audience** : aucun événement n'est envoyé, et l'identifiant persistant, la file d'attente et le cache des flags sont effacés.
+- **Refus de la mesure d'audience** : l'identifiant persistant, la file d'attente et le cache des flags sont effacés, et plus aucun événement n'est envoyé. Exception : avec la mesure exemptée, la mesure anonyme en mémoire continue (sans cookie, sans stockage, sans replay ni identification), sauf signal GPC ou Do Not Track.
 - **Acceptation de la mesure d'audience** : le SDK écrit un identifiant anonyme persistant dans \`localStorage\` et envoie les événements.
 - **Relecture de sessions** : démarre seulement avec la catégorie « replay ». Retirer cette catégorie arrête l'enregistrement en cours.
 - **\`identify\`** : appliqué seulement avec la catégorie « personnalisation ». Sinon l'appel est mis en attente et exécuté si le visiteur accepte plus tard. Retirer la catégorie remet l'utilisateur en anonyme.
-- **Pas de bannière** (désactivée, hors région, ou mesure exemptée) : mesure en mémoire seulement, sans cookie ni stockage persistant.
+- **Pas de bannière** (désactivée ou hors région) : mesure en mémoire seulement, sans cookie ni stockage persistant. La mesure exemptée ne supprime pas la bannière : elle s'ajoute à elle.
 
 **Le visiteur peut changer d'avis ou retirer son consentement à tout moment** (RGPD : retirer doit être aussi simple que donner).
 

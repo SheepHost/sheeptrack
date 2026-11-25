@@ -28,8 +28,8 @@ Permissions added by the manifest merger: `INTERNET`, `ACCESS_NETWORK_STATE`. Ev
   when the app goes to background, when a network becomes available; exponential backoff (1 s .. 5 min, `Retry-After` honoured) on
   network/429/5xx, never on other 4xx.
 - **Session**: new one after 30 min of inactivity (`Options.sessionTimeoutMs`); `$session_end` is emitted for the old one.
-- **Consent**: nothing is collected before the remote config is known (strict by default). Without a valid choice only the exempt
-  anonymous mode (if enabled by the project) runs, in memory. Nothing is written to disk (ids, session, event queue, crashes)
+- **Consent**: nothing is collected before the remote config is known (strict by default). Without a valid choice, or after a refusal, only the exempt
+  anonymous mode (if enabled by the project) runs, in memory: it needs no consent, so a refusal does not stop it (Android has no GPC/DNT signal). Nothing is written to disk (ids, session, event queue, crashes)
   without the `analytics` choice; replay needs `replay`. Withdrawal deletes the persistent id/session and purges the queues, and
   a `withdraw` proof is sent to `POST /i/v1/consent`. A choice is valid for `validity_days` and for one config `version`.
   Unlike the web SDK, a project with no published banner (`consent` null in the config) collects **nothing** on Android: there is
