@@ -115,6 +115,7 @@ calls for them. HTML attributes: \`data-pt-event="name"\` (track a click without
 
 Consent banner (shown by the SDK when a banner is published in the dashboard). Everything below needs @sheeptrack/web >= 0.2.0;
 0.1.0 only has optIn, optOut, consent.open and data-pt-category. Check the installed version in package.json and upgrade if older.
+- With the "exempt from consent" setting on, anonymous in-memory measurement goes on after a refusal (needs >= 0.5.0; before, a refusal stopped it). Replay and identify still need consent.
 - Withdrawal must stay possible at any time. Once a choice exists the SDK shows a small floating "Manage my cookies" button;
   replace it with a link in the site footer carrying \`data-pt-consent-open\` (\`<a href="#" data-pt-consent-open>Gérer mes cookies</a>\`),
   which reopens the preferences without code and hides the floating button. Never pre-accept, auto-accept or hide the banner.

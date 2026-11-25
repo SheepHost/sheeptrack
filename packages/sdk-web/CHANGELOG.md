@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 - 2026-11-25
 
 - Consent: with `exempt_analytics` on and a banner shown, the anonymous in-memory measurement is no longer stopped when the visitor refuses. It needs no consent, so it goes on with the same in-memory id and session, and nothing is written to the browser. Replay, `identify` and every persistent write still need consent. A GPC or Do Not Track signal now stops it, before the choice as well as after a refusal (until now, exempt mode ignored GPC while the banner was shown). A project without a banner, or a visitor outside its regions, is unchanged. Withdrawing a choice that had been persistent still forgets the old id and queue.
 
