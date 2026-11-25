@@ -103,12 +103,18 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         return if (s.version == c.version && System.currentTimeMillis() - s.ts < c.validityDays * 86_400_000L) s else null
     }
 
-    fun allowed(cat: String): Boolean {
+    /** What the visitor (or the absence of a banner) actually allows, without the exempt measurement. */
+    private fun granted(cat: String): Boolean {
         val c = config ?: return cat == "necessary"
         if (cat == "necessary" || !c.consentEnabled) return true
-        val s = validChoice() ?: return cat == "analytics" && c.exemptAnalytics // FR-CMP-04: anonymous, in-memory only
-        return s.categories[cat] == true
+        return validChoice()?.categories?.get(cat) == true
     }
+
+    /**
+     * FR-CMP-04: the exempt measurement is anonymous and in memory only (see persistent()), so it needs no consent and a refusal does not
+     * stop it. Android has no GPC/DNT signal to honour here, unlike the web SDK.
+     */
+    fun allowed(cat: String): Boolean = granted(cat) || (cat == "analytics" && config?.exemptAnalytics == true)
 
     /** Identifiers/events may be written to disk only with a valid analytics choice (or when no consent is required). */
     fun persistent() = config?.let { !it.consentEnabled || validChoice()?.categories?.get("analytics") == true } == true
@@ -119,7 +125,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
 
     fun applyChoice(choices: Map<String, Boolean>, source: String) {
         val c = config
-        val before = consentCategories()
+        val before = CATEGORIES.associateWith { granted(it) }
         val cats = CATEGORIES.associateWith { it == "necessary" || choices[it] == true }
         val s = Stored(stored?.id ?: uuid7(), c?.version ?: 0, System.currentTimeMillis(), cats)
         stored = s
@@ -135,7 +141,11 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
             flushNow()
         }
         synchronized(lock) {
-            if (!cats.getValue("analytics")) { buffer.clear(); File(dir, "state.json").delete(); File(dir, "crash").deleteRecursively(); anon = "anon_" + uuid7(); sid = null }
+            if (!cats.getValue("analytics")) {
+                File(dir, "state.json").delete(); File(dir, "crash").deleteRecursively()
+                // Nothing was persisted before and the exempt measurement goes on: keep its in-memory id, session and events.
+                if (before.getValue("analytics") || c?.exemptAnalytics != true) { buffer.clear(); anon = "anon_" + uuid7(); sid = null }
+            }
             if (!cats.getValue("personalization")) { user = null; traits = emptyMap(); saveState() }
         }
         if (withdrawn) refreshServerFlags()

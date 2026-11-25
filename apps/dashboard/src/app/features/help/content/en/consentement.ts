@@ -16,7 +16,7 @@ const guide: Guide = {
 - **Show the banner**: if you turn it off and publish, the SDK asks nothing and measures without cookies or storage (see below).
 - **Display regions**: "EU only" (default) or "Everywhere". The SDK guesses the EU from the browser time zone (\`Europe/...\`). Outside the chosen regions, the visitor is not asked.
 - **Respect Global Privacy Control** (on by default): a GPC signal from the browser, or Do Not Track turned on, counts as a refusal of optional categories. The banner is not shown.
-- **Audience measurement exempt from consent** (off by default): anonymous measurement with no cookie, no banner and no persistent id. Replay and identification still need consent. Check with your legal adviser that your use falls under the exemption.
+- **Audience measurement exempt from consent** (off by default): anonymous measurement with no cookie and no persistent id, which goes on before the visitor chooses and even after a refusal in the banner. A GPC signal (or Do Not Track) stops it, like the other measurements. Replay and identification still need consent. Check with your legal adviser that your use falls under the exemption.
 - **Choice validity (days)**: 1 to 395, 180 by default. After this period, the banner comes back.
 
 **Categories.** "Strictly necessary" is always on. The other four can be left out of the banner: Audience measurement, Session replay, Personalisation, Marketing.`,
@@ -72,7 +72,7 @@ When a configuration is published, the server also checks what is sent: a replay
       title: 'What the SDK does depending on the choice',
       body: `- **No choice yet** (banner on): the SDK waits. It keeps at most 100 events in memory, sends nothing and writes nothing in the browser.
 - **Closing the banner without choosing** (Escape key): nothing is recorded. Silence counts as a refusal.
-- **Audience measurement refused**: no event is sent, and the persistent id, the queue and the flag cache are erased.
+- **Audience measurement refused**: the persistent id, the queue and the flag cache are erased, and no more events are sent. Exception: with exempt measurement, the anonymous in-memory measurement goes on (no cookie, no storage, no replay, no identification), unless a GPC signal is present.
 - **Audience measurement accepted**: the SDK writes a persistent anonymous id in \`localStorage\` and sends events.
 - **Session replay**: starts only with the "replay" category. Removing that category stops the recording in progress.
 - **\`identify\`**: applied only with the "personalisation" category. Otherwise the call is kept on hold and runs if the visitor accepts later. Removing the category makes the user anonymous again.

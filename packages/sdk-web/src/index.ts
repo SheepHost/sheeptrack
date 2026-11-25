@@ -72,16 +72,20 @@ const EU_TZ = /^(Europe\/|Asia\/(Nicosia|Famagusta)$|Atlantic\/(Canary|Madeira|A
 const likelyEU = () => { try { return EU_TZ.test(Intl.DateTimeFormat().resolvedOptions().timeZone); } catch { return true; } };
 
 function mode(): Mode {
-  if (valid(ck)) return ck.c.analytics ? 'full' : 'off';
+  const k = cfg?.consent;
+  // Exempt measurement (FR-CMP-04) is anonymous and in memory only, so it needs no consent: a refusal switches off the persistent
+  // id, replay and identify, not this. Only a GPC/DNT signal stops it, because that one is an explicit "do not track me".
+  if (valid(ck)) return ck.c.analytics ? 'full' : k?.exempt_analytics && !gpc() ? 'mem' : 'off';
   if (!cfg) return 'wait';
-  const k = cfg.consent;
-  // No banner, exempt mode (FR-CMP-04) or a region without banner: cookieless, in-memory measurement only.
-  if (!k?.enabled || k.exempt_analytics || (k.regions === 'eu' && !likelyEU())) return 'mem';
-  return gpc() ? 'off' : 'wait';
+  // No banner or a region without banner: cookieless, in-memory measurement only.
+  if (!k?.enabled || (k.regions === 'eu' && !likelyEU())) return 'mem';
+  if (gpc()) return 'off';
+  return k.exempt_analytics ? 'mem' : 'wait';
 }
 function cs(): ConsentState {
   const c = valid(ck) ? ck : null;
-  return { id: c?.id, version: c?.v, categories: c ? c.c : mode() === 'mem' ? { analytics: true } : {} };
+  // Exempt measurement says analytics: true even after a refusal (the receipt in consent_logs keeps the refusal), like Android's allowed().
+  return { id: c?.id, version: c?.v, categories: mode() === 'mem' ? { ...c?.c, analytics: true } : c ? c.c : {} };
 }
 
 // ---- network ----
@@ -206,8 +210,10 @@ function adopt() {
 /** Withdrawal (FR-CMP-07): persistent identifier gone, send queues emptied. The consent record itself stays: it remembers the refusal. */
 function wipe() {
   for (const k of ['pt_id', 'pt_s', 'pt_q', 'pt_u', 'pt_cfg', 'pt_flags']) wr(k, null);
-  q = []; pre = []; userId = null; traits = {}; sess = undefined; adopted = false;
-  anonId = 'anon_' + uuid7();
+  userId = null; traits = {};
+  // A page that never persisted anything has nothing to forget: when the exempt measurement goes on, it keeps its in-memory id, session and queue.
+  if (adopted || mode() !== 'mem') { q = []; pre = []; sess = undefined; anonId = 'anon_' + uuid7(); }
+  adopted = false;
 }
 /** Tells the site (consent.onChange, window 'pt:consent') whenever the effective choice changes, null included. */
 function notify() {
