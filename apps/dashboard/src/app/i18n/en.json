@@ -497,7 +497,7 @@
   "consent.gpc": "Respect Global Privacy Control",
   "consent.gpcHint": "A GPC signal from the browser counts as a refusal of optional categories.",
   "consent.exempt": "Audience measurement exempt from consent",
-  "consent.exemptHint": "Cookie-less anonymous measurement that does not need consent (CNIL exemption). It goes on even if the visitor refuses the banner, unless a GPC signal is present.",
+  "consent.exemptHint": "Cookie-less anonymous measurement that does not need consent (CNIL exemption). It goes on even if the visitor refuses the banner, unless a GPC or Do Not Track signal is present.",
   "consent.validity": "Choice validity (days, 395 at most)",
   "consent.cat.necessary": "Strictly necessary",
   "consent.cat.analytics": "Audience measurement",

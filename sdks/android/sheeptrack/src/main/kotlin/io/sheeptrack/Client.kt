@@ -50,6 +50,10 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     @Volatile var config: Config? = null
     private var stored: Stored? = null
     private var anon = "anon_" + uuid7()
+    /** The id, session or events in memory were once written to disk (a persistent grant): a refusal must forget them even if that grant has since expired. */
+    @Volatile private var persisted = false
+    /** Bumped each time a refusal replaces `anon`: events built under the old id are never sent afterwards, even when a failed batch is put back. */
+    @Volatile private var epoch = 0
     private var user: String? = null
     private var traits: Map<String, Any?> = emptyMap()
     @Volatile private var sid: String? = null
@@ -80,7 +84,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         if (config != null && !persistent()) File(dir, "state.json").delete()
         else runCatching { File(dir, "state.json").readText().let(::JSONObject).let { j ->
             anon = j.getString("anon"); sid = j.optString("sid").ifEmpty { null }
-            lastActivity = j.optLong("last"); seq = j.optInt("seq")
+            lastActivity = j.optLong("last"); seq = j.optInt("seq"); persisted = true
             if (allowed("personalization")) { user = j.optString("user").ifEmpty { null }; traits = j.optJSONObject("traits")?.toMap() ?: emptyMap() } else user = null
         } }
         // server flags are only reused for the identity they were computed for
@@ -130,10 +134,12 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         val s = Stored(stored?.id ?: uuid7(), c?.version ?: 0, System.currentTimeMillis(), cats)
         stored = s
         val withdrawn = cats.any { (k, v) -> !v && before[k] == true }
+        val hadPersisted = persisted
+        val forget = !cats.getValue("analytics") && (withdrawn || hadPersisted)
         io.execute {
             dir.mkdirs()
             File(dir, "consent.json").writeText(JSONObject().put("id", s.id).put("version", s.version).put("ts", s.ts).put("categories", JSONObject(s.categories)).toString())
-            if (withdrawn) { // FR-CMP-07: withdrawal deletes persistent ids and empties the queues
+            if (withdrawn || forget) { // FR-CMP-07: withdrawal deletes persistent ids and empties the queues
                 if (!cats.getValue("analytics")) queue.purge { "/replay/" !in it && it != OfflineQueue.CONSENT_PATH } // the consent receipts are not analytics data
                 if (!cats.getValue("replay")) queue.purge { "/replay/" in it }
             }
@@ -144,7 +150,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
             if (!cats.getValue("analytics")) {
                 File(dir, "state.json").delete(); File(dir, "crash").deleteRecursively()
                 // Nothing was persisted before and the exempt measurement goes on: keep its in-memory id, session and events.
-                if (before.getValue("analytics") || c?.exemptAnalytics != true) { buffer.clear(); anon = "anon_" + uuid7(); sid = null }
+                if (before.getValue("analytics") || hadPersisted || c?.exemptAnalytics != true) { buffer.clear(); anon = "anon_" + uuid7(); sid = null; persisted = false; epoch++ }
             }
             if (!cats.getValue("personalization")) { user = null; traits = emptyMap(); saveState() }
         }
@@ -213,6 +219,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
 
     private fun saveState() {
         if (!persistent()) return
+        persisted = true
         val j = JSONObject().put("anon", anon).put("sid", sid ?: "").put("last", lastActivity).put("seq", seq).put("user", user ?: "").put("traits", JSONObject(traits))
         io.execute { dir.mkdirs(); File(dir, "state.json").writeText(j.toString()) }
     }
@@ -225,12 +232,14 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         replay.flushChunk(sync = true)
         val cfg = config
         if (cfg == null) { fetchConfig(); if (config == null) return }
-        val events = synchronized(lock) { ArrayList(buffer).also { buffer.clear() } }
+        var batchEpoch = 0
+        val events = synchronized(lock) { batchEpoch = epoch; ArrayList(buffer).also { buffer.clear() } }
         val toSend = events.filter { allowed("analytics") }
-        if (toSend.isNotEmpty()) {
+        // A refusal that landed meanwhile replaced the id these events carry: they are dropped, not sent or put back.
+        if (toSend.isNotEmpty() && synchronized(lock) { epoch == batchEpoch }) {
             val body = gzip(EventBatch(key, isoTs(), consentState(), toSend).toJson().toString().toByteArray())
             if (persistent()) queue.add(EVENTS, body)
-            else if (!sendOnce(EVENTS, body)) synchronized(lock) { buffer.addAll(0, toSend) }
+            else if (!sendOnce(EVENTS, body)) synchronized(lock) { if (epoch == batchEpoch) buffer.addAll(0, toSend) }
         }
         drain()
     }

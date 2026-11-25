@@ -70,13 +70,13 @@ Quand une configuration est publiée, le serveur contrôle aussi les envois : un
     {
       id: 'sdk',
       title: 'Ce que fait le SDK selon le choix',
-      body: `- **Aucun choix encore** (bannière active) : le SDK attend. Il garde en mémoire au plus 100 événements, n'envoie rien et n'écrit rien dans le navigateur.
+      body: `- **Aucun choix encore** (bannière active) : le SDK attend. Il garde en mémoire au plus 100 événements, n'envoie rien et n'écrit rien dans le navigateur. Avec la mesure exemptée, il n'attend pas : la mesure anonyme en mémoire démarre tout de suite (sauf signal GPC ou Do Not Track).
 - **Fermer la bannière sans choisir** (touche Échap) : rien n'est enregistré. Le silence compte comme un refus.
-- **Refus de la mesure d'audience** : l'identifiant persistant, la file d'attente et le cache des flags sont effacés, et plus aucun événement n'est envoyé. Exception : avec la mesure exemptée, la mesure anonyme en mémoire continue (sans cookie, sans stockage, sans replay ni identification), sauf signal GPC.
+- **Refus de la mesure d'audience** : l'identifiant persistant, la file d'attente et le cache des flags sont effacés, et plus aucun événement n'est envoyé. Exception : avec la mesure exemptée, la mesure anonyme en mémoire continue (sans cookie, sans stockage, sans replay ni identification), sauf signal GPC ou Do Not Track.
 - **Acceptation de la mesure d'audience** : le SDK écrit un identifiant anonyme persistant dans \`localStorage\` et envoie les événements.
 - **Relecture de sessions** : démarre seulement avec la catégorie « replay ». Retirer cette catégorie arrête l'enregistrement en cours.
 - **\`identify\`** : appliqué seulement avec la catégorie « personnalisation ». Sinon l'appel est mis en attente et exécuté si le visiteur accepte plus tard. Retirer la catégorie remet l'utilisateur en anonyme.
-- **Pas de bannière** (désactivée, hors région, ou mesure exemptée) : mesure en mémoire seulement, sans cookie ni stockage persistant.
+- **Pas de bannière** (désactivée ou hors région) : mesure en mémoire seulement, sans cookie ni stockage persistant. La mesure exemptée ne supprime pas la bannière : elle s'ajoute à elle.
 
 **Le visiteur peut changer d'avis ou retirer son consentement à tout moment** (RGPD : retirer doit être aussi simple que donner).
 

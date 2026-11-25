@@ -204,6 +204,53 @@ describe('consent', () => {
       expect(bannerButtons()).toHaveLength(0);
     });
 
+    it('personalization without analytics never identifies in the anonymous measurement', async () => {
+      const be = mockFetch(exempt());
+      const sdk = await load();
+      sdk.init('pk', opts);
+      await tick(10);
+      sdk.optIn(['personalization']);
+      await tick(10);
+      sdk.identify('u1', { plan: 'pro' });
+      sdk.track('after');
+      await tick(10_000);
+      const evs = be.events().flatMap((c) => c.body.batch);
+      expect(evs.map((e: any) => e.event)).toEqual(['after']);
+      expect(evs[0].identified).toBeUndefined();
+      expect(evs[0].distinct_id).toMatch(/^anon_/);
+      expect(localStorage.getItem('pt_u')).toBeNull();
+    });
+
+    it('a pending identify is applied once analytics is accepted too', async () => {
+      const be = mockFetch(exempt());
+      const sdk = await load();
+      sdk.init('pk', opts);
+      await tick(10);
+      sdk.optIn(['personalization']);
+      await tick(10);
+      sdk.identify('u1');
+      sdk.optIn(['analytics', 'personalization']);
+      await tick(6000);
+      expect(be.events().flatMap((c) => c.body.batch).map((e: any) => e.event)).toContain('$identify');
+    });
+
+    it('a stored refusal stays a refusal once the banner is switched off or the visitor is outside its regions', async () => {
+      localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: false } }));
+      for (const over of [{ enabled: false }, { regions: 'eu' }]) {
+        if ('regions' in over) {
+          const real = Intl.DateTimeFormat;
+          vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(((...a: any[]) => Object.assign(new real(...a), { resolvedOptions: () => ({ timeZone: 'Asia/Tokyo' }) })) as any);
+        }
+        const be = mockFetch(baseCfg({ consent: consentCfg({ exempt_analytics: true, ...over }) }));
+        const sdk = await load();
+        sdk.init('pk', opts);
+        await tick(10);
+        sdk.track('x');
+        await tick(6000);
+        expect(be.events()).toHaveLength(0);
+      }
+    });
+
     it('a refusal alone still sends nothing when the project is not exempt (unchanged)', async () => {
       const be = mockFetch(baseCfg({ consent: consentCfg({ exempt_analytics: false }) }));
       const sdk = await load();

@@ -66,6 +66,8 @@ const w = (k: string, v: unknown) => { if (mode() === 'full') wr(k, v); };
 const valid = (c: Stored | null): c is Stored =>
   !!c && !!cfg && Date.now() < c.t + (cfg.consent?.validity_days ?? 180) * 864e5 && (!cfg.consent || c.v === cfg.consent.version);
 const allowed = (cat: ConsentCategory) => cat === 'necessary' || (valid(ck) && ck.c[cat] === true);
+/** An identified user needs personalization AND the persistent measurement: the exempt measurement stays anonymous. */
+const mayIdentify = () => allowed('personalization') && mode() === 'full';
 const gpc = () => cfg?.consent?.respect_gpc !== false && ((navigator as any).globalPrivacyControl === true || navigator.doNotTrack === '1');
 // EU/EEA time zones, outermost regions included (Cyprus, Canaries, Madeira, Azores, Ceuta, French overseas).
 const EU_TZ = /^(Europe\/|Asia\/(Nicosia|Famagusta)$|Atlantic\/(Canary|Madeira|Azores|Reykjavik)$|Africa\/Ceuta$|Indian\/(Reunion|Mayotte)$|America\/(Guadeloupe|Martinique|Cayenne|Marigot|St_Barthelemy)$)/;
@@ -73,12 +75,14 @@ const likelyEU = () => { try { return EU_TZ.test(Intl.DateTimeFormat().resolvedO
 
 function mode(): Mode {
   const k = cfg?.consent;
+  const noBanner = !k?.enabled || (k.regions === 'eu' && !likelyEU());
   // Exempt measurement (FR-CMP-04) is anonymous and in memory only, so it needs no consent: a refusal switches off the persistent
   // id, replay and identify, not this. Only a GPC/DNT signal stops it, because that one is an explicit "do not track me".
-  if (valid(ck)) return ck.c.analytics ? 'full' : k?.exempt_analytics && !gpc() ? 'mem' : 'off';
+  // A refusal kept from before the banner was switched off, or from outside its regions, still counts as a refusal.
+  if (valid(ck)) return ck.c.analytics ? 'full' : !noBanner && k?.exempt_analytics && !gpc() ? 'mem' : 'off';
   if (!cfg) return 'wait';
   // No banner or a region without banner: cookieless, in-memory measurement only.
-  if (!k?.enabled || (k.regions === 'eu' && !likelyEU())) return 'mem';
+  if (noBanner) return 'mem';
   if (gpc()) return 'off';
   return k.exempt_analytics ? 'mem' : 'wait';
 }
@@ -231,7 +235,7 @@ function settle() {
   pre.splice(0).forEach((e) => m !== 'off' && route(e));
   activateScripts();
   maybeReplay();
-  if (pendingId && allowed('personalization')) { identify(...pendingId); pendingId = null; }
+  if (pendingId && mayIdentify()) { identify(...pendingId); pendingId = null; }
   saveQ();
 }
 function apply(choices: Choices, source: ConsentRecord['source']) {
@@ -402,7 +406,7 @@ export function track(event: string, p?: Record<string, unknown>) { if (inited) 
 
 export function identify(userId_: string, t: Record<string, unknown> = {}) {
   if (!inited) return;
-  if (!allowed('personalization')) { pendingId = [userId_, t]; return; } // applied when consent is granted
+  if (!mayIdentify()) { pendingId = [userId_, t]; return; } // applied when consent is granted
   const anonymous_id = anonId;
   userId = userId_;
   traits = { ...traits, ...t };

@@ -70,13 +70,13 @@ When a configuration is published, the server also checks what is sent: a replay
     {
       id: 'sdk',
       title: 'What the SDK does depending on the choice',
-      body: `- **No choice yet** (banner on): the SDK waits. It keeps at most 100 events in memory, sends nothing and writes nothing in the browser.
+      body: `- **No choice yet** (banner on): the SDK waits. It keeps at most 100 events in memory, sends nothing and writes nothing in the browser. With exempt measurement it does not wait: the anonymous in-memory measurement starts at once (unless a GPC or Do Not Track signal is present).
 - **Closing the banner without choosing** (Escape key): nothing is recorded. Silence counts as a refusal.
-- **Audience measurement refused**: the persistent id, the queue and the flag cache are erased, and no more events are sent. Exception: with exempt measurement, the anonymous in-memory measurement goes on (no cookie, no storage, no replay, no identification), unless a GPC signal is present.
+- **Audience measurement refused**: the persistent id, the queue and the flag cache are erased, and no more events are sent. Exception: with exempt measurement, the anonymous in-memory measurement goes on (no cookie, no storage, no replay, no identification), unless a GPC or Do Not Track signal is present.
 - **Audience measurement accepted**: the SDK writes a persistent anonymous id in \`localStorage\` and sends events.
 - **Session replay**: starts only with the "replay" category. Removing that category stops the recording in progress.
 - **\`identify\`**: applied only with the "personalisation" category. Otherwise the call is kept on hold and runs if the visitor accepts later. Removing the category makes the user anonymous again.
-- **No banner** (turned off, outside the regions, or exempt measurement): in-memory measurement only, with no cookie or persistent storage.
+- **No banner** (turned off or outside the regions): in-memory measurement only, with no cookie or persistent storage. Exempt measurement does not remove the banner: it comes on top of it.
 
 **Visitors can change their mind or withdraw consent at any time** (GDPR: withdrawing must be as easy as giving).
 

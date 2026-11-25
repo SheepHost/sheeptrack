@@ -497,7 +497,7 @@
   "consent.gpc": "Respecter Global Privacy Control",
   "consent.gpcHint": "Un signal GPC du navigateur vaut refus des catégories facultatives.",
   "consent.exempt": "Mesure d’audience exemptée de consentement",
-  "consent.exemptHint": "Mesure anonyme sans cookie dispensée de consentement (exemption CNIL). Elle continue même si le visiteur refuse la bannière, sauf signal GPC.",
+  "consent.exemptHint": "Mesure anonyme sans cookie dispensée de consentement (exemption CNIL). Elle continue même si le visiteur refuse la bannière, sauf signal GPC ou Do Not Track.",
   "consent.validity": "Validité du choix (jours, 395 au plus)",
   "consent.cat.necessary": "Strictement nécessaires",
   "consent.cat.analytics": "Mesure d’audience",
