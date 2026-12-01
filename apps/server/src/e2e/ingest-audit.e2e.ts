@@ -285,3 +285,119 @@ test('consent receipts: a withdrawal cannot grant, policy_version must fit an in
   assert.equal((await rec({ policy_version: 2147483647 })).status, 202, 'the largest int');
   assert.equal((await rec({ policy_version: 0 })).status, 202);
 });
+
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+const accepted = (r: { json: { accepted: number; duplicates: number; rejected: number } }) => [r.json.accepted, r.json.duplicates, r.json.rejected];
+
+test('identified events need personalization consent: $identify without the flag, and any event carrying identified: true', async () => {
+  const consentId = `c_${randomUUID()}`;
+  const claim = { id: consentId, version: 1, categories: { personalization: true, analytics: true } };
+  const evs = [
+    ev({ event: '$identify', distinct_id: 'user-a', anonymous_id: 'anon-a', traits: { plan: 'free' } }), // no `identified: true`: a $identify is identified by its name
+    ev({ event: 'purchase', distinct_id: 'user-a', identified: true }),
+    ev({ event: 'purchase', distinct_id: 'anon-a' }), // anonymous: never needs consent
+    ev({ event: 'purchase', distinct_id: 'anon-a', identified: false }),
+  ];
+  const batch = () => evs;
+  // No claim at all, a claim without a log behind it, a claim the log contradicts: only the two anonymous events are stored (once).
+  assert.deepEqual(accepted(await send(managed.publicKey, batch())), [2, 0, 2], 'no consent');
+  assert.deepEqual(accepted(await send(managed.publicKey, batch(), { consent: claim })), [0, 2, 2], 'claim without a consent log');
+  await sdk().req('POST', '/i/v1/consent', { api_key: managed.publicKey, consent_id: consentId, policy_version: 1, choices: { analytics: true, personalization: false }, source: 'banner' });
+  assert.deepEqual(accepted(await send(managed.publicKey, batch(), { consent: claim })), [0, 2, 2], 'the log says no (the two anonymous ones are now duplicates)');
+  assert.equal((await h.owner.query(`SELECT count(*)::int n FROM persons WHERE project_id = $1 AND distinct_id = 'user-a'`, [managed.id])).rows[0].n, 0, 'no person, no identity link');
+  assert.equal((await h.owner.query(`SELECT count(*)::int n FROM identity_links WHERE project_id = $1 AND anonymous_id = 'anon-a'`, [managed.id])).rows[0].n, 0);
+  // Consent given: the identified ones go through.
+  await sdk().req('POST', '/i/v1/consent', { api_key: managed.publicKey, consent_id: consentId, policy_version: 1, choices: { analytics: true, personalization: true }, source: 'banner' });
+  const yes = await send(managed.publicKey, batch(), { consent: claim });
+  assert.deepEqual(accepted(yes), [2, 2, 0]);
+  assert.equal((await h.owner.query(`SELECT traits FROM persons WHERE project_id = $1 AND distinct_id = 'user-a'`, [managed.id])).rows[0].traits.plan, 'free');
+  assert.equal((await h.owner.query(`SELECT distinct_id FROM identity_links WHERE project_id = $1 AND anonymous_id = 'anon-a'`, [managed.id])).rows[0].distinct_id, 'user-a');
+});
+
+test('an event dated in the future and sent twice is stored once (its clamped timestamp differs on every retry)', async () => {
+  const sid = `ses_${randomUUID()}`;
+  const e = ev({ ts: new Date(Date.now() + 7_200_000).toISOString(), event: '$error', session_id: sid, distinct_id: 'future-user', props: { type: 'FutureError', message: 'from the future' } });
+  const first = await send(open.publicKey, [e]);
+  assert.deepEqual(accepted(first), [1, 0, 0]);
+  await new Promise((r) => setTimeout(r, 15)); // another `now`: the clamped timestamp is not the same
+  assert.deepEqual(accepted(await send(open.publicKey, [e])), [0, 1, 0]);
+  assert.deepEqual(accepted(await send(open.publicKey, [e, e])), [0, 2, 0], 'also twice in one batch');
+  assert.equal((await h.owner.query('SELECT count(*)::int n FROM events WHERE id = $1', [e.id])).rows[0].n, 1);
+  assert.equal((await h.owner.query('SELECT error_count FROM sessions WHERE project_id = $1 AND id = $2', [open.id, sid])).rows[0].error_count, 1);
+  assert.equal(Number((await h.owner.query(`SELECT count FROM issues WHERE project_id = $1 AND title = 'FutureError: from the future'`, [open.id])).rows[0].count), 1);
+  // Not clamped (a past timestamp): the ordinary (ts, id) key does the job, also in the other order of arrival.
+  const past = ev({ ts: ago(3_600_000) });
+  assert.deepEqual([accepted(await send(open.publicKey, [past])), accepted(await send(open.publicKey, [past]))], [[1, 0, 0], [0, 1, 0]]);
+  // A future event whose id was already stored with its real (past) timestamp is a duplicate too: same id, same distinct id.
+  const stored = ev({ ts: ago(60_000), distinct_id: 'future-user' });
+  await send(open.publicKey, [stored]);
+  assert.deepEqual(accepted(await send(open.publicKey, [{ ...stored, ts: new Date(Date.now() + 7_200_000).toISOString() }])), [0, 1, 0]);
+});
+
+test('sessions merge whatever the order the batches arrive in: earliest page view is the entry, extremes are kept, duration follows', async () => {
+  const T0 = Date.now() - 3_600_000;
+  const at = (min: number) => new Date(T0 + min * 60_000).toISOString();
+  const page = (sid: string, min: number, url: string, did = 'merge-user') => ev({ ts: at(min), session_id: sid, distinct_id: did, props: { url, platform: 'web' } });
+  const row = async (sid: string) => (await h.owner.query('SELECT started_at, ended_at, duration_ms, entry_url, distinct_id FROM sessions WHERE project_id = $1 AND id = $2', [open.id, sid])).rows[0];
+
+  // Recent batch first, then an older one: the older one moves the start back and brings the entry page.
+  const a = `ses_${randomUUID()}`;
+  await send(open.publicKey, [page(a, 10, '/second'), ev({ ts: at(20), session_id: a, distinct_id: 'u-late' })]);
+  let s = await row(a);
+  assert.equal(s.entry_url, '/second');
+  assert.equal(s.duration_ms, 10 * 60_000);
+  await send(open.publicKey, [page(a, 0, '/first'), ev({ ts: at(5), session_id: a, distinct_id: 'u-early' })]);
+  s = await row(a);
+  assert.equal(s.entry_url, '/first', 'the earlier page view becomes the entry');
+  assert.equal(new Date(s.started_at).toISOString(), at(0));
+  assert.equal(new Date(s.ended_at).toISOString(), at(20));
+  assert.equal(s.duration_ms, 20 * 60_000);
+  assert.equal(s.distinct_id, 'u-late', 'the identity of the last event stays');
+
+  // Older first, then a later batch: start and entry stay, the end moves.
+  const b = `ses_${randomUUID()}`;
+  await send(open.publicKey, [page(b, 0, '/landing')]);
+  await send(open.publicKey, [page(b, 15, '/next'), ev({ ts: at(30), session_id: b, distinct_id: 'u-last' })]);
+  s = await row(b);
+  assert.equal(s.entry_url, '/landing');
+  assert.equal(new Date(s.started_at).toISOString(), at(0));
+  assert.equal(new Date(s.ended_at).toISOString(), at(30));
+  assert.equal(s.duration_ms, 30 * 60_000);
+  assert.equal(s.distinct_id, 'u-last');
+
+  // An older batch without any page view does not erase the entry; one with a page view older than the stored entry replaces it.
+  await send(open.publicKey, [ev({ ts: at(-5), session_id: b })]);
+  s = await row(b);
+  assert.equal(s.entry_url, '/landing');
+  assert.equal(new Date(s.started_at).toISOString(), at(-5));
+  assert.equal(s.duration_ms, 35 * 60_000);
+
+  // Same batch, shuffled: the result is the same as in order.
+  const c = `ses_${randomUUID()}`;
+  await send(open.publicKey, [page(c, 12, '/c2'), page(c, 0, '/c0'), page(c, 6, '/c1')]);
+  s = await row(c);
+  assert.equal(s.entry_url, '/c0');
+  assert.equal(s.duration_ms, 12 * 60_000);
+});
+
+test('two $identify of one person merge their traits, in the same batch and across batches; the first link of an anonymous id wins', async () => {
+  const consentId = `c_${randomUUID()}`;
+  await sdk().req('POST', '/i/v1/consent', { api_key: managed.publicKey, consent_id: consentId, policy_version: 1, choices: { personalization: true }, source: 'banner' });
+  const consent = { id: consentId, version: 1, categories: { personalization: true } };
+  const did = `user-${randomUUID()}`;
+  const anon = `anon-${randomUUID()}`;
+  const identify = (traits: object, extra: object = {}) => ev({ event: '$identify', distinct_id: did, anonymous_id: anon, identified: true, traits, ...extra });
+  const traits = async () => (await h.owner.query('SELECT traits, first_seen, last_seen FROM persons WHERE project_id = $1 AND distinct_id = $2', [managed.id, did])).rows[0];
+  assert.deepEqual(accepted(await send(managed.publicKey, [identify({ plan: 'free', seats: 1 }, { ts: ago(120_000) }), identify({ seats: 5, team: 'a' }, { ts: ago(60_000) })], { consent })), [2, 0, 0]);
+  let p = await traits();
+  assert.deepEqual(p.traits, { plan: 'free', seats: 5, team: 'a' }, 'same batch: arrival order, the later key wins');
+  assert.deepEqual(accepted(await send(managed.publicKey, [identify({ plan: 'pro', extra: true })], { consent })), [1, 0, 0]);
+  p = await traits();
+  assert.deepEqual(p.traits, { plan: 'pro', seats: 5, team: 'a', extra: true }, 'across batches: merged, keys of the new batch win');
+  assert.ok(new Date(p.last_seen) >= new Date(p.first_seen));
+  // Another distinct id claiming the same anonymous id does not steal the link.
+  const thief = `thief-${randomUUID()}`;
+  await send(managed.publicKey, [ev({ event: '$identify', distinct_id: thief, anonymous_id: anon, identified: true, traits: {} })], { consent });
+  const links = (await h.owner.query('SELECT distinct_id FROM identity_links WHERE project_id = $1 AND anonymous_id = $2', [managed.id, anon])).rows;
+  assert.deepEqual(links.map((l) => l.distinct_id), [did]);
+});
