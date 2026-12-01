@@ -1,8 +1,43 @@
 import { computed } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
-import { I18n } from './i18n';
+import { I18N_LOADERS, I18n } from './i18n';
 import { Settings } from './settings';
+
+describe('I18n edge cases', () => {
+  it('date() gives "-" on an invalid date instead of throwing a RangeError', () => {
+    TestBed.configureTestingModule({});
+    const { date } = TestBed.inject(I18n);
+    for (const bad of ['nope', '', NaN, new Date('x'), '2026-13-45']) expect(date(bad as never)).toBe('-');
+    expect(date('2026-10-25T12:00:00Z')).not.toBe('-');
+    expect(date(0)).not.toBe('-');
+  });
+
+  it('what was read before the dictionary arrived is rendered again when it does (the language itself does not change)', async () => {
+    TestBed.configureTestingModule({});
+    TestBed.inject(Settings).set({ lang: 'en' });
+    const i18n = TestBed.inject(I18n);
+    const label = computed(() => i18n.t('prefs.language'));
+    expect(label()).toBe('prefs.language'); // not loaded yet: the key
+    await i18n.ready;
+    expect(label()).toBe('Language');
+  });
+
+  it('falls back to English, and renders again, when the dictionary of the language in use cannot be loaded', async () => {
+    const en = await import('../i18n/en.json');
+    TestBed.configureTestingModule({ providers: [
+      { provide: I18N_LOADERS, useValue: { fr: () => Promise.reject(new Error('chunk failed')), en: () => Promise.resolve(en) } },
+    ] });
+    TestBed.inject(Settings).set({ lang: 'fr' });
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const i18n = TestBed.inject(I18n);
+    const label = computed(() => i18n.t('prefs.language')); // what a template reads
+    await i18n.ready;
+    await vi.waitFor(() => expect(i18n.lang()).toBe('en'));
+    expect(label()).toBe('Language');
+    spy.mockRestore();
+  });
+});
 
 describe('I18n', () => {
   it('serves the active dictionary once ready, and switches language only after loading the new one', async () => {

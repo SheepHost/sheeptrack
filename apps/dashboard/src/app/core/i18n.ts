@@ -1,19 +1,26 @@
-import { Injectable, computed, effect, inject, signal } from '@angular/core';
+import { Injectable, InjectionToken, computed, effect, inject, signal } from '@angular/core';
 import { Lang, Settings } from './settings';
 
 type Dict = Record<string, string>;
 
 // Dictionaries are lazy chunks, kept out of the initial bundle. The active one is awaited at startup (`ready`, see app.config.ts).
-const loaders: Record<Lang, () => Promise<{ default: Dict }>> = {
-  fr: () => import('../i18n/fr.json'),
-  en: () => import('../i18n/en.json'),
-};
+type Loaders = Record<Lang, () => Promise<{ default: Dict }>>;
+/** Where the dictionaries come from (replaced in tests to simulate a chunk that fails to load). */
+export const I18N_LOADERS = new InjectionToken<Loaders>('I18N_LOADERS', {
+  factory: () => ({
+    fr: () => import('../i18n/fr.json'),
+    en: () => import('../i18n/en.json'),
+  }),
+});
 
 /** Signal-based translations. Templates call `t('key', {name})`; reading the language signal re-renders on change. */
 @Injectable({ providedIn: 'root' })
 export class I18n {
   private readonly settings = inject(Settings);
+  private readonly loaders = inject(I18N_LOADERS);
   private readonly dicts: Partial<Record<Lang, Dict>> = {};
+  /** Bumped when a dictionary arrives: `t()` reads it, so what was rendered with keys (or the fallback) is rendered again. */
+  private readonly loaded = signal(0);
   private readonly loading = new Map<Lang, Promise<void>>();
   // Switches only once its dictionary is loaded, so templates never render raw keys.
   private readonly active = signal<Lang>(this.settings.value().lang);
@@ -34,12 +41,14 @@ export class I18n {
   }
 
   readonly t = (key: string, params?: Record<string, string | number>): string => {
+    this.loaded();
     const s = this.dicts[this.active()]?.[key] ?? this.dicts.en?.[key] ?? key;
     return params ? s.replace(/\{(\w+)\}/g, (_, k) => String(params[k] ?? `{${k}}`)) : s;
   };
   readonly number = (n: number, digits?: number): string =>
     digits === undefined ? this.nf().format(n) : n.toLocaleString(this.lang(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
-  readonly date = (d: Date | string | number): string => this.df().format(new Date(d));
+  /** Invalid input gives "-" (Intl throws a RangeError on it, which would break the whole view). */
+  readonly date = (d: Date | string | number): string => { const at = new Date(d); return Number.isNaN(at.getTime()) ? '-' : this.df().format(at); };
   /**
    * Lists read faster with "Today, 10:09" / "Yesterday, 10:09" (calendar days of the viewer); anything older, or in the
    * future, keeps the full date. Invalid input gives "-". Put the exact `date()` in a tooltip next to it.
@@ -78,14 +87,19 @@ export class I18n {
     if (lang !== 'en') void this.load('en').catch(() => undefined); // English fallback for missing keys
     return this.load(lang)
       .then(() => { if (this.settings.value().lang === lang) this.active.set(lang); })
-      .catch((err) => console.error(err));
+      .catch((err) => {
+        console.error(err);
+        // The dictionary of the language in use cannot be loaded: fall back to English, which is also the fallback of the missing keys.
+        if (lang !== 'en' && this.settings.value().lang === lang && !this.dicts[this.active()]) return this.load('en').then(() => { this.active.set('en'); }, (e) => console.error(e));
+        return undefined;
+      });
   }
 
   private load(lang: Lang): Promise<void> {
     let p = this.loading.get(lang);
     if (!p) {
-      p = loaders[lang]().then(
-        (m) => { this.dicts[lang] = m.default; },
+      p = this.loaders[lang]().then(
+        (m) => { this.dicts[lang] = m.default; this.loaded.update((n) => n + 1); },
         (err) => { this.loading.delete(lang); throw err; },
       );
       this.loading.set(lang, p);

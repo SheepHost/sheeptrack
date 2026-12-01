@@ -57,18 +57,22 @@ export const reachedEnd = (wasPlaying: boolean, m: { current: number; total: num
   wasPlaying && !m.playing && m.total > 0 && m.current >= m.total - 500;
 
 export function buildNetwork(events: TimelineEvent[], origin: number): NetworkEntry[] {
-  return events.filter((e) => e.name === '$network').map((e) => ({
-    t: Math.max(0, Date.parse(e.ts) - origin), method: str(e.props['method'], 16) || 'GET', url: str(e.props['url'], 2000),
-    status: typeof e.props['status'] === 'number' ? e.props['status'] : 0, durationMs: typeof e.props['duration_ms'] === 'number' ? e.props['duration_ms'] : undefined,
-    size: typeof e.props['size'] === 'number' && e.props['size'] >= 0 ? e.props['size'] : undefined,
-  }));
+  return events.filter((e) => e.name === '$network').map((e) => {
+    const p = e.props ?? {}; // an event without props (null from the server) is still an entry
+    return {
+      t: Math.max(0, Date.parse(e.ts) - origin), method: str(p['method'], 16) || 'GET', url: str(p['url'], 2000),
+      status: typeof p['status'] === 'number' ? p['status'] : 0, durationMs: typeof p['duration_ms'] === 'number' ? p['duration_ms'] : undefined,
+      size: typeof p['size'] === 'number' && p['size'] >= 0 ? p['size'] : undefined,
+    };
+  });
 }
 
 const LEVELS = ['log', 'info', 'warn', 'error', 'debug'];
 export function buildConsole(events: TimelineEvent[], origin: number): ConsoleEntry[] {
-  return events.filter((e) => e.name === '$console').map((e) => ({
-    t: Math.max(0, Date.parse(e.ts) - origin), level: (LEVELS.includes(str(e.props['level'])) ? str(e.props['level']) : 'log') as ConsoleEntry['level'], text: str(e.props['message'], 5000),
-  }));
+  return events.filter((e) => e.name === '$console').map((e) => {
+    const p = e.props ?? {};
+    return { t: Math.max(0, Date.parse(e.ts) - origin), level: (LEVELS.includes(str(p['level'])) ? str(p['level']) : 'log') as ConsoleEntry['level'], text: str(p['message'], 5000) };
+  });
 }
 
 const SKIP_KEY = 'st.replay.skipInactive';

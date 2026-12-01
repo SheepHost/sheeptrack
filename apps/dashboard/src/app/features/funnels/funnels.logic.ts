@@ -27,7 +27,9 @@ export function funnelLink(event: string, url = ''): string {
 export function buildQuery(d: FunnelDraft, filters: QueryFilters): FunnelQuery | null {
   const steps = d.steps.filter((s) => s.event.trim());
   if (steps.length < 2 || steps.length > 10) return null;
-  const windowSeconds = Math.min(MAX_WINDOW, Math.max(1, Math.round(d.windowValue * UNIT_SECONDS[d.windowUnit])));
+  // A draft from a link or a widget may hold anything: NaN, a fraction, an unknown unit. The window is a whole number of seconds, 1 s to 90 days.
+  const value = Number.isFinite(Number(d.windowValue)) ? Number(d.windowValue) : DEFAULT_DRAFT.windowValue;
+  const windowSeconds = Math.min(MAX_WINDOW, Math.max(1, Math.round(value * (UNIT_SECONDS[d.windowUnit] ?? UNIT_SECONDS.day))));
   return {
     steps: steps.map((s, i) => ({ event: s.event.trim(), properties: cleanFilters(s.properties), ...(s.optional && i > 0 && i < steps.length - 1 ? { optional: true } : {}) })),
     windowSeconds, order: d.order, ...(d.breakdown.trim() ? { breakdown: { property: d.breakdown.trim(), limit: 5 } } : {}),

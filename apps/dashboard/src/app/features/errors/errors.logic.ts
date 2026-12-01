@@ -6,7 +6,7 @@ export const STATUS_FILTERS = { active: 'open,regressed', resolved: 'resolved', 
 export type StatusFilter = keyof typeof STATUS_FILTERS;
 export const ISSUE_SORTS = ['lastSeen', 'firstSeen', 'count'] as const;
 
-export const isStatusFilter = (v: unknown): v is StatusFilter => typeof v === 'string' && v in STATUS_FILTERS;
+export const isStatusFilter = (v: unknown): v is StatusFilter => typeof v === 'string' && Object.hasOwn(STATUS_FILTERS, v); // not `in`: `?status=constructor` walks the prototype
 export const isIssueSort = (v: unknown): v is (typeof ISSUE_SORTS)[number] => ISSUE_SORTS.includes(v as never);
 
 export function parseIssueParams(p: Record<string, unknown>): { status: StatusFilter; sort: (typeof ISSUE_SORTS)[number]; q: string | null } {
