@@ -4,6 +4,9 @@ import { Filters } from '../../core/filters';
 
 export const OPS: PropFilter['op'][] = ['eq', 'neq', 'contains', 'set', 'not_set'];
 
+/** Operators that compare with a value: without one the filter would match nothing (or be refused by the server). */
+export const needsValue = (op: PropFilter['op']): boolean => op === 'eq' || op === 'neq' || op === 'contains';
+
 export interface EventFilters { name: string | null; user: string | null; session: string | null; props: PropFilter[] }
 
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -13,7 +16,10 @@ export function parsePropFilters(raw: unknown): PropFilter[] {
   if (typeof raw !== 'string') return [];
   try {
     const a = JSON.parse(raw);
-    return Array.isArray(a) ? a.filter((p) => p && typeof p.key === 'string' && p.key && OPS.includes(p.op)).slice(0, 10).map((p) => ({ key: p.key, op: p.op, ...(typeof p.value === 'string' ? { value: p.value } : {}) })) : [];
+    return Array.isArray(a)
+      ? a.filter((p) => p && typeof p.key === 'string' && p.key && OPS.includes(p.op) && (!needsValue(p.op) || (typeof p.value === 'string' && p.value !== ''))).slice(0, 10)
+        .map((p) => ({ key: p.key, op: p.op, ...(needsValue(p.op) ? { value: p.value } : {}) }))
+      : [];
   } catch { return []; }
 }
 

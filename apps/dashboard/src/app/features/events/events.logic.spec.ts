@@ -46,3 +46,13 @@ describe('live feed', () => {
     expect(mergeLive([row], { ...row, id: 'e2' }, 1).map((r) => r.id)).toEqual(['e2']);
   });
 });
+
+describe('property filters without a value', () => {
+  it('drops eq / neq / contains with no or an empty value (a hand-edited link), keeps set / not_set which take none', () => {
+    const raw = JSON.stringify([
+      { key: 'a', op: 'eq' }, { key: 'b', op: 'neq', value: '' }, { key: 'c', op: 'contains', value: 3 },
+      { key: 'd', op: 'eq', value: 'x' }, { key: 'e', op: 'set' }, { key: 'f', op: 'not_set', value: 'ignored' },
+    ]);
+    expect(parsePropFilters(raw)).toEqual([{ key: 'd', op: 'eq', value: 'x' }, { key: 'e', op: 'set' }, { key: 'f', op: 'not_set' }]);
+  });
+});

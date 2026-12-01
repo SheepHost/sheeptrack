@@ -101,9 +101,9 @@ export class ErrorsPage {
   }
   protected retry(): void { void this.load(this.failedReset); }
 
-  protected readonly columns = computed<Column[]>(() => [
+  protected readonly columns = computed<Column<{ versionList: string[] }>[]>(() => [
     { key: 'title', label: this.t('errors.col.issue') }, { key: 'status', label: this.t('errors.status') }, { key: 'count', label: this.t('errors.col.count'), num: true },
-    { key: 'firstSeen', label: this.t('errors.col.first') }, { key: 'lastSeen', label: this.t('errors.col.last') }, { key: 'versions', label: this.t('errors.col.versions') },
+    { key: 'firstSeen', label: this.t('errors.col.first') }, { key: 'lastSeen', label: this.t('errors.col.last') }, { key: 'versions', label: this.t('errors.col.versions'), value: (r) => r.versionList.join(' ') },
     { key: 'replay', label: this.t('errors.col.replay') },
   ]);
   protected readonly rows = computed(() => this.data().map((i) => ({
