@@ -42,6 +42,8 @@ let anonId = 'anon_' + uuid7(), userId: string | null = null, traits: Record<str
 let pendingId: [string, Record<string, unknown>] | null = null;
 let sess: Sess | undefined;
 let q: IngestEvent[] = [], pre: IngestEvent[] = [];
+const done = new Set<string>(); // ids this tab already sent or dropped: pt_q is shared with the other tabs, and must not get them back
+const mark = (a: IngestEvent[]) => { if (done.size > 5000) done.clear(); a.forEach((e) => done.add(e.id)); };
 let proof: Promise<unknown> = Promise.resolve(), proofOf: Stored | undefined;
 let timer = 0, saveT = 0, busy = false, adopted = false;
 let lastHref: string | undefined, ref = '', utm: Record<string, string> = {};
@@ -164,7 +166,7 @@ function route(e: IngestEvent) {
   const s = cfg.sampling;
   sid();
   if (sess!.u >= s.sessions || (e.event !== '$identify' && Math.random() >= s.events)) return;
-  if (q.push(e) > QUEUE_MAX) q.shift();
+  if (q.push(e) > QUEUE_MAX) mark([q.shift()!]);
   if (q.length >= o.batchSize) void flush();
   else timer ||= setTimeout(() => { timer = 0; void flush(); }, o.batchInterval) as unknown as number;
   saveT ||= setTimeout(() => { saveT = 0; saveQ(); }, 1000) as unknown as number;
@@ -172,7 +174,9 @@ function route(e: IngestEvent) {
 function saveQ() {
   if (mode() !== 'full') return;
   try {
-    let keep = q.slice(-QUEUE_MAX);
+    // pt_q is shared by the tabs: merged by event id (what another tab queued stays, what this tab sent or dropped does not come back).
+    const mine = new Set(q.map((e) => e.id)), other = rd('pt_q');
+    let keep = [...(Array.isArray(other) ? other.filter((e) => isObj(e) && typeof e.id === 'string' && !mine.has(e.id) && !done.has(e.id)) : []), ...q].slice(-QUEUE_MAX);
     while (keep.length > 1 && JSON.stringify(keep).length > QUEUE_BYTES) keep = keep.slice(keep.length >> 1);
     wr('pt_q', keep.length ? keep : null);
   } catch { /* nothing to save */ }
@@ -204,19 +208,22 @@ async function flush() {
       if (!r) break; // consent withdrawn while it was being retried: nothing more is sent
       const sent = new Set(batch);
       q = q.filter((e) => !sent.has(e));
+      mark(batch);
       saveQ();
     }
   } catch { /* a timer calls this: it must not reject */ } finally { busy = false; }
 }
 function onHide() {
   sf(saveQ);
-  sf(() => rp?.beacon());
+  // The proof of the choice is not acknowledged yet: events and replay chunks wait (saved) so that it reaches the server first, on the next page.
+  sf(() => { if (!ck?.p) rp?.beacon(); });
   sf(() => {
-    while (q.length && canSend()) {
+    while (q.length && canSend() && !ck?.p) {
       const batch = q.slice(0, 25);
       if (!navigator.sendBeacon?.(host + '/i/v1/events', new Blob([batchBody(batch)], { type: 'text/plain' }))) break;
       const sent = new Set(batch);
       q = q.filter((e) => !sent.has(e));
+      mark(batch);
     }
   });
   sf(saveQ);
@@ -227,18 +234,38 @@ function adopt() {
   const old = anonId;
   anonId = rd('pt_id') || anonId;
   wr('pt_id', anonId);
-  const s = rd('pt_s');
+  const s = rd('pt_s'), was = sess?.id;
   if (isSess(s) && Date.now() - s.t < SESSION_MS) sess = s;
   const u = rd('pt_u');
   if (isObj(u) && u.u && typeof u.u === 'string' && allowed('personalization')) { userId = u.u; traits = isObj(u.tr) ? u.tr : {}; }
   const stored = rd('pt_q');
   if (Array.isArray(stored)) q = [...stored.filter((e) => isObj(e) && typeof e.id === 'string' && typeof e.event === 'string'), ...q];
-  for (const e of [...q, ...pre]) if (e.distinct_id === old) e.distinct_id = anonId;
+  for (const e of [...q, ...pre]) {
+    if (e.distinct_id === old) e.distinct_id = anonId;
+    if (was && sess && e.session_id === was) e.session_id = sess.id; // buffered before the choice: one session id for the whole page
+  }
   adopted = true;
 }
+/** The fresh config. A failure (offline, 5xx) is retried with a growing delay, and at once when the browser comes back online: the page must not stay in 'wait' for ever. */
+let cfgT = 0, cfgBusy = false;
+async function loadCfg(n = 0) {
+  if (cfgBusy || confirmed) return;
+  cfgBusy = true; clearTimeout(cfgT);
+  try {
+    const r = await req(`${host}/i/v1/config?key=${encodeURIComponent(key)}`, {}, 5);
+    const fresh = r?.ok ? await r.json().catch(() => null) : null;
+    if (isCfg(fresh)) {
+      cfg = fresh; confirmed = true; w('pt_cfg', fresh);
+      if (!valid(ck)) { rp?.stop(); rp = null; } // the policy changed: the cached choice no longer holds
+      onConfig(); onReady();
+    }
+  } catch { /* retried below */ } finally { cfgBusy = false; }
+  if (!confirmed) cfgT = setTimeout(() => void loadCfg(n + 1), Math.min(3e5, 3e4 * 2 ** n)) as unknown as number;
+}
 /** Withdrawal (FR-CMP-07): persistent identifier gone, send queues emptied. The consent record itself stays: it remembers the refusal. */
+const forget = () => ['pt_id', 'pt_s', 'pt_q', 'pt_u', 'pt_cfg', 'pt_flags'].forEach((k) => wr(k, null));
 function wipe() {
-  for (const k of ['pt_id', 'pt_s', 'pt_q', 'pt_u', 'pt_cfg', 'pt_flags']) wr(k, null);
+  forget();
   userId = null; traits = {};
   // A page that never persisted anything has nothing to forget: when the exempt measurement goes on, it keeps its in-memory id, session and queue.
   if (adopted || mode() !== 'mem') { q = []; pre = []; sess = undefined; anonId = 'anon_' + uuid7(); }
@@ -255,6 +282,7 @@ function notify() {
 function settle() {
   notify();
   const m = mode();
+  if (m !== 'full' && rp) { rp.stop(); rp = null; } // the recorder runs with the persistent measurement only
   if (m === 'full' && !adopted) adopt();
   if (m === 'wait') return;
   pre.splice(0).forEach((e) => m !== 'off' && route(e));
@@ -271,11 +299,23 @@ function apply(choices: Choices, source: ConsentRecord['source']) {
   ck = { id: ck?.id || uuid7(), v: cfg?.consent?.version ?? 0, t: Date.now(), c, p: withdrew ? 'withdraw' : source };
   wr('pt_consent', ck);
   sendProof(ck);
-  if (!c.analytics) wipe();
-  else if (!c.personalization) { userId = null; traits = {}; pendingId = null; wr('pt_u', null); }
-  if (!c.replay) { rp?.stop(); rp = null; }
+  effects(c);
+}
+/** What a choice changes, whoever made it (this tab, or another one: 'storage'). */
+function effects(c: Choices | null) {
+  if (!c?.analytics) wipe();
+  else if (!c.personalization) dropUser();
+  if (!c?.replay) { rp?.stop(); rp = null; }
   settle();
   fl?.reset();
+}
+/** Personalization withdrawn: the user is forgotten, and so is what is already queued (id, traits, $identify), here and in pt_q. */
+function dropUser() {
+  userId = null; traits = {}; pendingId = null; wr('pt_u', null);
+  mark(q.filter((e) => e.event === '$identify'));
+  q = q.filter((e) => e.event !== '$identify'); pre = pre.filter((e) => e.event !== '$identify');
+  for (const e of [...q, ...pre]) if (e.identified) { e.distinct_id = anonId; delete e.identified; }
+  saveQ();
 }
 /** keepalive: the proof must survive a navigation right after "Accept". Kept as pending (c.p) until a 2xx. */
 function sendProof(c: Stored) {
@@ -283,7 +323,8 @@ function sendProof(c: Stored) {
   const rec: ConsentRecord = { api_key: key, consent_id: c.id, policy_version: c.v, choices: c.c, source: c.p! };
   proof = proof.then(async () => {
     const st = await post('/i/v1/consent', JSON.stringify(rec), 6, true);
-    if (st > 199 && st < 300) { delete c.p; if (ck === c) wr('pt_consent', c); }
+    // Final: 2xx, or a 4xx that retrying cannot change (it would otherwise be sent again on every page load, for ever).
+    if ((st > 199 && st < 300) || (st > 399 && st < 500 && ![408, 425, 429].includes(st))) { delete c.p; if (ck === c) wr('pt_consent', c); }
   }).catch(() => {}); // a rejected link would fail every later `await proof` (flush, replay chunks) for the rest of the page
 }
 function activateScripts() {
@@ -319,9 +360,11 @@ async function manageButton() {
   } catch { /* chunk blocked */ } finally { managing = false; }
 }
 function onConfig() {
+  if (ck && !valid(ck)) forget(); // expired, or another policy version: nothing persistent may stay behind (no choice at all: another tab may have stored its own)
   if (ck?.p && ck !== proofOf && valid(ck)) sendProof(ck); // never acknowledged (offline, tab closed): before any event
   syncConsole?.();
   settle();
+  fl?.reset(); // flags that need the server (and consent to ask it) can be evaluated now
   const k = cfg?.consent;
   if (k?.enabled && !valid(ck) && !gpc() && (k.regions === 'always' || likelyEU())) void showBanner(false);
   else void manageButton();
@@ -330,17 +373,17 @@ function onConfig() {
 // ---- replay (lazy) ----
 function maybeReplay(triggered = false) {
   const r = cfg?.replay;
-  if (!confirmed || rp || rpLoading || rpPaused || !r?.enabled || !allowed('replay') || typeof document === 'undefined') return;
+  if (!confirmed || rp || rpLoading || rpPaused || !r?.enabled || mode() !== 'full' || !allowed('replay') || typeof document === 'undefined') return;
   sid();
   if (sess!.u >= cfg!.sampling.sessions || !(triggered || sess!.v < r.sample_rate)) return;
   rpLoading = true;
   import('./replay.js').then((m) => {
-    if (rp || !allowed('replay')) return;
+    if (rp || mode() !== 'full' || !allowed('replay')) return;
     const path = (s: string, n: number) => `/i/v1/replay/${s}/chunks?key=${encodeURIComponent(key)}&seq=${n}`;
     rp = m.start({
       cfg: r, dropParams: drop(), sessionId: sid, distinctId: () => userId ?? anonId, consent: cs,
       nextSeq: () => { sid(); return saveSess(1); },
-      post: async (s, n, json) => { await proof; const st = await post(path(s, n), json, 6); if (st === 403) { rp?.stop(); rp = null; rpPaused = true; } return st; },
+      post: async (s, n, json) => { await proof; const st = await post(path(s, n), json, 6, false, () => mode() === 'full' && allowed('replay')); if (st === 403) { rp?.stop(); rp = null; rpPaused = true; } return st; },
       beacon: (s, n, body) => !!navigator.sendBeacon?.(host + path(s, n), typeof body === 'string' ? new Blob([body], { type: 'text/plain' }) : body),
     });
   }).catch(() => {}).finally(() => { rpLoading = false; });
@@ -396,19 +439,21 @@ export const init = g((publicKey: string, options: InitOptions) => {
     load: () => (mode() === 'full' ? localStorage.getItem('pt_flags') : null), save: (v) => w('pt_flags', JSON.parse(v)),
     canPost: () => canSend(),
   });
-  void (async () => {
-    const r = await req(`${host}/i/v1/config?key=${encodeURIComponent(key)}`, {}, 5);
-    const fresh = r?.ok ? await r.json().catch(() => null) : null;
-    if (isCfg(fresh)) {
-      cfg = fresh; confirmed = true; w('pt_cfg', fresh);
-      if (!valid(ck)) { rp?.stop(); rp = null; } // the policy changed: the cached choice no longer holds
-      onConfig(); onReady();
-    }
-  })();
+  void loadCfg();
 
   const nav = (cb: (popped?: boolean) => void) => { navHooks.push(cb); };
   if (o.autocapture !== false) installScroll(capture, nav, () => lastHref ?? undefined);
-  addEventListener('online', () => wakers.forEach((f) => f()));
+  addEventListener('online', () => { wakers.forEach((f) => f()); void loadCfg(); });
+  // Another tab changed the choice: this one follows (a withdrawal there must stop this tab too). 'storage' never fires in the tab that wrote.
+  addEventListener('storage', (e) => {
+    if (e.key && e.key !== 'pt_consent') return;
+    sf(() => {
+      const prev = valid(ck) ? ck.c : null, s = rd('pt_consent');
+      ck = isCk(s) ? s : null;
+      const c = valid(ck) ? ck.c : null;
+      if (JSON.stringify(c) !== JSON.stringify(prev)) effects(c);
+    });
+  });
   // Any element with data-pt-consent-open (a footer "Manage my cookies" link) reopens the banner, no code needed.
   document.addEventListener('click', (e) => {
     if (!(e.target as Element | null)?.closest?.('[data-pt-consent-open]')) return;
@@ -454,7 +499,11 @@ export const reset = g(() => {
 
 const after = (f: () => void) => (cfg ? f() : void ready.then(f)); // a call made before init() is applied once the config is known: a refusal is never dropped
 export const optIn = g((cats?: ConsentCategory[]) => after(() => apply(Object.fromEntries((cats ?? CATS).map((k) => [k, true])), 'api')));
-export const optOut = g(() => { wipe(); after(() => apply({}, 'withdraw')); });
+export const optOut = g(() => {
+  wipe();
+  // Config not known yet: the refusal is written now (on the version of the choice it replaces), or a reload before the config arrives would find the old "analytics: true".
+  if (!cfg && isCk(ck)) { ck = { ...ck, c: { necessary: true }, t: Date.now(), p: 'withdraw' }; wr('pt_consent', ck); notify(); } else after(() => apply({}, 'withdraw'));
+});
 
 export const consent = {
   open: g(() => ready.then(() => showBanner(true))),
