@@ -251,3 +251,25 @@ test('GET /i/v1/config: defaults, project settings and the published consent blo
     categories: [{ key: 'replay', required: false }], texts: { en: { title: 'Cookies' } }, style: {},
   });
 });
+
+test('rotating the public key with no overlap revokes the old key at once, the 30 s project cache included', async () => {
+  const p = (await A.client.req('POST', '/api/v1/projects', { name: `rotate-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'] })).json;
+  const probe = async (key: string) => (await sdk().req('GET', `/i/v1/config?key=${key}`)).status;
+  const rotate = async (overlapDays: number) => {
+    const r = await A.client.req('POST', `/api/v1/projects/${p.id}/rotate-public-key`, { overlapDays });
+    assert.equal(r.status, 200, r.text);
+    return r.json.publicKey as string;
+  };
+  const k1 = p.publicKey as string;
+  assert.equal(await probe(k1), 200, 'probed BEFORE the rotation: the context is now cached');
+  const k2 = await rotate(0);
+  assert.equal(await probe(k1), 401, 'old key refused right after the rotation');
+  assert.equal(await probe(k2), 200);
+  // With an overlap the old key keeps working; rotating again with none drops it and the overlap key together.
+  assert.equal(await probe(k2), 200);
+  const k3 = await rotate(7);
+  assert.equal(await probe(k2), 200, 'overlap');
+  assert.equal(await probe(k3), 200);
+  const k4 = await rotate(0);
+  assert.deepEqual([await probe(k2), await probe(k3), await probe(k4)], [401, 401, 200]);
+});

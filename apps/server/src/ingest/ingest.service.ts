@@ -97,6 +97,14 @@ export class IngestService {
     for (const c of [this.projects, this.consentConfigs, this.consentLogs, this.flagSets]) c.sweep();
   }
 
+  /**
+   * Forgets what is cached about public keys (rotation): the context lives 30 s, and a key revoked at once (overlapDays 0) must stop
+   * working now, not at the end of that delay. Per process: other replicas still honour the key until their own entry expires.
+   */
+  forgetKeys(...keys: (string | null | undefined)[]) {
+    for (const k of keys) if (k) { this.projects.delete(k); this.proven.delete(k); }
+  }
+
   /** Drops the cached flag definitions and consent config of a project (called by the admin modules, NFR-15). */
   invalidate(projectId: string) {
     this.flagSets.delete(`${projectId}|prod`);

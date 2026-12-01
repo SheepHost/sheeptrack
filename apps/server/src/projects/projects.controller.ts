@@ -9,6 +9,7 @@ import type { TenantStore } from '../core/tenant-context.js';
 import { limitsOf } from '../core/usage.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { MinRole, Tenant } from '../auth/decorators.js';
+import { IngestService } from '../ingest/ingest.service.js';
 import { PurgeService } from '../retention/purge.service.js';
 import { CreateApiKeyDto, CreateProjectDto, ProjectRoleDto, RotatePublicKeyDto, UpdateProjectDto } from './dto.js';
 
@@ -19,7 +20,7 @@ const keySelect = { id: true, name: true, prefix: true, scopes: true, createdAt:
 export class ProjectsController {
   private readonly log = new Logger('Projects');
 
-  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly purge: PurgeService) {}
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly purge: PurgeService, private readonly ingest: IngestService) {}
 
   /** The DTO checks the shape with Intl; PostgreSQL has the last word, since it is the one that runs `AT TIME ZONE` (its tzdata can differ from the runtime's). */
   private async assertTimeZone(tz: string | undefined) {
@@ -96,12 +97,14 @@ export class ProjectsController {
   @Post(':projectId/rotate-public-key')
   @HttpCode(200)
   async rotatePublicKey(@Tenant() t: TenantStore, @Param('projectId') id: string, @Body() dto: RotatePublicKeyDto) {
-    const old = await this.prisma.project.findUniqueOrThrow({ where: { id }, select: { publicKey: true } });
+    const old = await this.prisma.project.findUniqueOrThrow({ where: { id }, select: { publicKey: true, previousPublicKey: true } });
     const days = dto.overlapDays ?? 7;
     const project = await this.prisma.project.update({
       where: { id },
       data: { publicKey: `pk_${randomToken(18)}`, previousPublicKey: days ? old.publicKey : null, previousKeyExpiresAt: days ? new Date(Date.now() + days * 86_400_000) : null },
     });
+    // The ingestion front door caches the key's project for 30 s: the dropped key (and the old overlap key) must not outlive the rotation.
+    this.ingest.forgetKeys(old.publicKey, old.previousPublicKey, project.publicKey);
     await this.audit.log(t.orgId!, t.principal, 'project.public_key.rotate', id, { overlapDays: days });
     return { publicKey: project.publicKey, previousPublicKey: project.previousPublicKey, previousKeyExpiresAt: project.previousKeyExpiresAt };
   }
