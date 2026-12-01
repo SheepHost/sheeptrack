@@ -41,9 +41,11 @@ export class Connectivity {
   }
 }
 
+/** Requests to this API (`/api/v1` and below, not `/api/v10` or `/api/v1evil`). */
+const isApi = (url: string): boolean => url === API || url.startsWith(`${API}/`) || url.startsWith(`${API}?`);
 /** CSRF double-submit (header X-CSRF-Token from the `st_csrf` cookie) on unsafe methods + connectivity tracking. */
 export const apiInterceptor: HttpInterceptorFn = (req, next) => {
-  if (!req.url.startsWith(API)) return next(req);
+  if (!isApi(req.url)) return next(req);
   const net = inject(Connectivity);
   const unsafe = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
   const csrf = unsafe ? readCookie('st_csrf') : null;
@@ -52,6 +54,7 @@ export const apiInterceptor: HttpInterceptorFn = (req, next) => {
     tap({ next: (e) => e.type === HttpEventType.Response && net.offline.set(false) }),
     catchError((e: HttpErrorResponse) => {
       if (e.status === 0) net.offline.set(true);
+      // Under /auth a 401 is an answer (wrong password, TOTP needed, and also "Invalid TOTP code" on the authenticated verify/disable calls): it must not sign the user out.
       if (e.status === 401 && !req.url.includes('/auth/')) net.unauthorized.update((n) => n + 1);
       return throwError(() => e);
     }),

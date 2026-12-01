@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import { Subject, of } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { AuthApi, OrganizationsApi, ProjectsApi } from './api';
 import { Auth } from './auth';
 import { GlobalFilters } from './filters';
@@ -48,5 +48,76 @@ describe('Workspace session switch', () => {
     calls.at(-1)!.res.next(me('Z')); await settle();
     expect(filters.value().org).toBe('Z');
     expect(auth.sessionOrg()).toBe('Z');
+  });
+});
+
+describe('Workspace loading', () => {
+  const settle = async () => { for (let i = 0; i < 5; i++) { TestBed.tick(); await new Promise((r) => setTimeout(r)); } };
+  const project = (id: string, organizationId: string) => ({ id, organizationId, name: id });
+
+  it('selecting an organization picks the first project of that organization, not of another one', async () => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([{ path: 'overview', children: [] }]),
+        { provide: OrganizationsApi, useValue: { list: () => of(orgs) } },
+        { provide: ProjectsApi, useValue: { list: () => of([project('x1', 'X'), project('y1', 'Y'), project('y2', 'Y')]) } },
+        { provide: AuthApi, useValue: { switchOrg: (org: string) => of(me(org)) } },
+      ],
+    });
+    await TestBed.inject(Router).navigateByUrl('/overview?org=X');
+    TestBed.inject(Auth).setMe(me('X'));
+    const ws = TestBed.inject(Workspace), filters = TestBed.inject(GlobalFilters);
+    await settle();
+    expect(filters.value()).toMatchObject({ org: 'X', project: 'x1' });
+    ws.selectOrg('Y'); await settle();
+    expect(filters.value()).toMatchObject({ org: 'Y', project: 'y1' });
+    ws.selectOrg('Z'); await settle(); // no project in Z
+    expect(filters.value().org).toBe('Z');
+    expect(filters.value().project).toBeNull();
+  });
+
+  it('a failed load is an error, not "no project"; a retry that succeeds clears it', async () => {
+    let fail = true;
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([{ path: 'overview', children: [] }]),
+        { provide: OrganizationsApi, useValue: { list: () => (fail ? throwError(() => new Error('500')) : of(orgs)) } },
+        { provide: ProjectsApi, useValue: { list: () => of([project('x1', 'X')]) } },
+        { provide: AuthApi, useValue: { switchOrg: (org: string) => of(me(org)) } },
+      ],
+    });
+    await TestBed.inject(Router).navigateByUrl('/overview');
+    TestBed.inject(Auth).setMe(me('X'));
+    const ws = TestBed.inject(Workspace);
+    await settle();
+    expect(ws.loadError()).toBe(true);
+    expect(ws.loading()).toBe(false);
+    expect(ws.orgs()).toEqual([]);
+    fail = false;
+    await ws.refresh(); await settle();
+    expect(ws.loadError()).toBe(false);
+    expect(ws.projects().map((p) => p.id)).toEqual(['x1']);
+  });
+
+  it('the latest refresh wins: a slow older answer does not overwrite the newer list, nor a later failure be erased', async () => {
+    const slow = new Subject<typeof orgs>();
+    let n = 0;
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([{ path: 'overview', children: [] }]),
+        { provide: OrganizationsApi, useValue: { list: () => (++n === 1 ? slow : of([orgs[0]])) } },
+        { provide: ProjectsApi, useValue: { list: () => of([]) } },
+        { provide: AuthApi, useValue: { switchOrg: (org: string) => of(me(org)) } },
+      ],
+    });
+    await TestBed.inject(Router).navigateByUrl('/overview');
+    TestBed.inject(Auth).setMe(me('X'));
+    const ws = TestBed.inject(Workspace);
+    await settle();                       // refresh #1 is waiting on `slow`
+    await ws.refresh(); await settle();   // refresh #2 answers at once: one org
+    expect(ws.orgs().map((o) => o.id)).toEqual(['X']);
+    slow.next(orgs); slow.complete(); await settle(); // #1 answers last, with three
+    expect(ws.orgs().map((o) => o.id)).toEqual(['X']);
+    expect(ws.loading()).toBe(false);
   });
 });

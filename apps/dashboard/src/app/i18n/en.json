@@ -787,6 +787,8 @@
   "errors.sessionsHint": "Sessions affected by this error, most recent first. The replay opens at the first occurrence.",
   "notfound.title": "Page not found",
   "notfound.text": "This address does not match any view.",
+  "unavailable.title": "Server unreachable",
+  "unavailable.text": "We could not check your session. You are not signed out: check your connection and retry.",
   "shell.skip": "Skip to content",
   "shell.nav": "Main navigation",
   "filters.org": "Organization",

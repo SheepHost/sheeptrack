@@ -10,6 +10,7 @@ import { authGuard } from './core/auth';
 const F = { filters: true };
 export const routes: Routes = [
   { path: 'login', title: 'auth.login.title', loadChildren: () => import('./features/login/login.routes') },
+  { path: 'unavailable', title: 'unavailable.title', loadChildren: () => import('./features/unavailable/unavailable.routes') },
   { path: '2fa', title: 'auth.2fa.title', loadChildren: () => import('./features/two-factor/two-factor.routes') },
   { path: 'invitation/:token', title: 'invitation.title', loadChildren: () => import('./features/invitation/invitation.routes') },
   // Link written by the server in invitation e-mails (`/invitations/accept?token=`), public whether or not a session exists.

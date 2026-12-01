@@ -14,6 +14,8 @@ export class Auth {
   /** Organization the server session is bound to (tenant of every request). */
   readonly sessionOrg = signal<string | null>(null);
   readonly tenancy = signal<'single' | 'multi'>('single');
+  /** The last GET /me failed for another reason than a 401 (network, 5xx): we do not know whether the session is valid. */
+  readonly unavailable = signal(false);
   private pending?: Promise<User | null>;
 
   constructor() {
@@ -36,11 +38,11 @@ export class Auth {
       // A setMe() that lands while /me is slow (login, logout, 401) replaced `pending`: what it cached wins over this late answer.
       const p: Promise<User | null> = firstValueFrom(this.api.me()).then((m) => {
         if (this.pending !== p) return this.user() ?? null;
-        this.setMe(m); return m?.user ?? null;
+        this.unavailable.set(false); this.setMe(m); return m?.user ?? null;
       }, (e: unknown) => {
         if (this.pending !== p) return this.user() ?? null;
-        if (e instanceof HttpErrorResponse && e.status !== 401) { this.pending = undefined; return null; }
-        this.setMe(null); return null;
+        if (e instanceof HttpErrorResponse && e.status !== 401) { this.pending = undefined; this.unavailable.set(true); return null; }
+        this.unavailable.set(false); this.setMe(null); return null;
       });
       this.pending = p;
     }
@@ -61,5 +63,7 @@ export class Auth {
 
 export const authGuard: CanActivateFn = async (_r, state) => {
   const auth = inject(Auth), router = inject(Router);
-  return (await auth.ensure()) ? true : router.createUrlTree(['/login'], { queryParams: { redirect: state.url } });
+  if (await auth.ensure()) return true;
+  // Not signed out, just unreachable (network, 5xx): a screen to retry on, not the login form.
+  return router.createUrlTree([auth.unavailable() ? '/unavailable' : '/login'], { queryParams: { redirect: state.url } });
 };
