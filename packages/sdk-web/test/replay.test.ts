@@ -182,3 +182,34 @@ it('pre-signed URL parameters (X-Amz-*, X-Goog-*) never reach a recorded chunk: 
   expect(all).not.toMatch(/SIG_|CRED_SRC|TOK_SS/);
   history.replaceState(null, '', '/');
 });
+
+it('mailto: / tel: / sms: links are reduced to their scheme, and an e-mail address or a JWT in any other attribute is masked', async () => {
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r';
+  document.body.innerHTML = `
+    <a href="mailto:jane.doe@example.com?subject=hi">mail</a><a href="tel:+33612345678">tel</a><a href="SMS:+33612345678?body=x">sms</a>
+    <img src="/a.png" alt="photo of jane.doe@example.com" title="${jwt}"><div data-user="jane.doe@example.com" aria-label="plain label">x</div>`;
+  const chunks: string[] = [];
+  const h = start(ctxFor(chunks));
+  document.body.insertAdjacentHTML('beforeend', '<span data-late="late.user@example.com"></span>'); // a mutation: another path through scrub()
+  await vi.advanceTimersByTimeAsync(5000);
+  h.pause();
+  await vi.advanceTimersByTimeAsync(10);
+  const all = chunks.join('');
+  for (const s of ['jane.doe', 'late.user', '33612345678', 'eyJhbGci', 'subject=hi']) expect(all, s).not.toContain(s);
+  expect(all).toContain('mailto:*');
+  expect(all).toContain('tel:*');
+  expect(all).toContain('sms:*');
+  expect(all).toContain('plain label'); // what is not sensitive is kept
+});
+
+it('a very long attribute (base64, inline style) is not scanned: recording stays fast', async () => {
+  document.body.innerHTML = `<div data-blob="${'a'.repeat(200_000)}">x</div>`;
+  const chunks: string[] = [];
+  const t0 = Date.now();
+  const h = start(ctxFor(chunks));
+  await vi.advanceTimersByTimeAsync(5000);
+  h.pause();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(Date.now() - t0).toBeLessThan(3000);
+  expect(chunks.join('')).toContain('aaaaaaaa');
+});
