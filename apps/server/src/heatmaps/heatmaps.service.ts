@@ -35,9 +35,19 @@ export class HeatmapsService {
   private readonly snapshots = new TtlCache<HeatmapSnapshot | null>(SNAPSHOT_TTL_MS);
   constructor(private readonly prisma: PrismaService, private readonly analytics: AnalyticsService, private readonly s3: S3Service) {}
 
-  /** (Re)builds one local day of aggregates; idempotent. */
+  /**
+   * (Re)builds one local day of aggregates; idempotent. A day whose events retention may already have started to purge (its start is
+   * older than the project's events retention) is never rebuilt over existing aggregates: the rebuild would only see what is left and
+   * replace complete counts by partial ones (retention of 1-2 days against the daily re-aggregation of days -1 and -2).
+   */
   async aggregateDay(orgId: string, projectId: string, day: string): Promise<number> {
     const scope = await this.analytics.scope(projectId, orgId);
+    const { retentionEventsDays } = await this.prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: { retentionEventsDays: true } });
+    const oldestWhole = new Date(Date.now() - retentionEventsDays * 86400_000);
+    const [{ keep }] = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<{ keep: boolean }[]>`
+      SELECT (((${day}::date)::timestamp AT TIME ZONE ${scope.tz}::text) < ${oldestWhole}::timestamptz
+              AND EXISTS (SELECT 1 FROM heatmap_aggregates WHERE project_id = ${projectId}::uuid AND day = ${day}::date)) AS keep`);
+    if (keep) return 0;
     const rows = await this.analytics.store.heatmapDay(scope, day);
     await this.prisma.withOrg(orgId, async (tx) => {
       await tx.$executeRaw`DELETE FROM heatmap_aggregates WHERE project_id = ${projectId}::uuid AND day = ${day}::date`;

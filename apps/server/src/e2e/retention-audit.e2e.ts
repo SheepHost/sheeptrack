@@ -82,3 +82,46 @@ test('partitions: one still inside another project\'s retention is kept, an olde
     await h.owner.query(`UPDATE projects SET retention_events_days = 395 WHERE id = $1`, [long]);
   }
 });
+
+test('deleteOrganization: the events of the organization are removed (in batches) with the organization', async () => {
+  const o = await signup(h.base, 'ret-org-del');
+  const pid = (await o.client.req('POST', '/api/v1/projects', { name: `del-${randomUUID()}` })).json.id as string;
+  await h.owner.query(
+    `INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id, environment, props)
+     SELECT $1, $2, gen_random_uuid(), now() - (g || ' seconds')::interval, 'e', 'u', 'prod', '{}' FROM generate_series(1, 3000) g`, [pid, o.orgId]);
+  const { PurgeService } = await import('../retention/purge.service.js');
+  await h.app.get(PurgeService, { strict: false }).deleteOrganization(o.orgId);
+  assert.equal((await h.owner.query(`SELECT count(*)::int n FROM events WHERE organization_id = $1`, [o.orgId])).rows[0].n, 0);
+  assert.equal((await h.owner.query(`SELECT count(*)::int n FROM organizations WHERE id = $1`, [o.orgId])).rows[0].n, 0);
+});
+
+test('heatmaps: re-aggregating a day whose events retention already purged part of must not replace complete counts by partial ones', async () => {
+  const pid = await project('heat-ret');
+  const { HeatmapsService } = await import('../heatmaps/heatmaps.service.js');
+  const heat = h.app.get(HeatmapsService, { strict: false });
+  const day = new Date(Date.now() - 2 * DAY).toISOString().slice(0, 10);
+  const click = (hhmm: string) => h.owner.query(
+    `INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id, environment, props) VALUES ($1, $2, gen_random_uuid(), $3, '$autocapture', 'u', 'prod',
+     '{"url":"https://example.com/p","x":500,"y":500,"doc_w":1000,"doc_h":1000}')`, [pid, A.orgId, `${day}T${hhmm}:00Z`]);
+  const total = async () => Number((await h.owner.query(`SELECT COALESCE(sum(count), 0) n FROM heatmap_aggregates WHERE project_id = $1 AND day = $2`, [pid, day])).rows[0].n);
+  await click('00:30'); await click('01:30'); await click('12:00'); await click('23:00');
+  await heat.aggregateDay(A.orgId, pid, day);
+  assert.equal(await total(), 4);
+  // Retention of 2 days: the events before now - 2 days are purged. The day starts at midnight, always before now - 2 days, so whatever
+  // the time of the test the early part of the day is what the purge takes (removed here by hand, so the test does not depend on the clock).
+  await h.owner.query(`UPDATE projects SET retention_events_days = 2 WHERE id = $1`, [pid]);
+  await h.owner.query(`DELETE FROM events WHERE project_id = $1 AND ts < $2`, [pid, `${day}T02:00:00Z`]);
+  const left = 2;
+  // The day starts before now - 2 days: it may be partial. Existing aggregates stay.
+  await heat.aggregateDay(A.orgId, pid, day);
+  assert.equal(await total(), 4, 'complete counts kept');
+  // A day never aggregated is still computed from what is left (better than nothing).
+  await h.owner.query(`DELETE FROM heatmap_aggregates WHERE project_id = $1`, [pid]);
+  await heat.aggregateDay(A.orgId, pid, day);
+  assert.equal(await total(), left);
+  // A day fully inside the retention is rebuilt as before (late events are picked up).
+  await h.owner.query(`UPDATE projects SET retention_events_days = 395 WHERE id = $1`, [pid]);
+  await click('13:00');
+  await heat.aggregateDay(A.orgId, pid, day);
+  assert.equal(await total(), left + 1);
+});
