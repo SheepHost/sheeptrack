@@ -124,8 +124,17 @@ export function bucketLabel(b: string, interval: string, lang: string): string {
   return interval === 'hour' ? d.toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(lang, { day: 'numeric', month: 'short' });
 }
 
-/** Drop incomplete filters before sending (empty key). */
+/**
+ * Drop incomplete filters before sending: an empty key, a comparison (gt, gte, lt, lte) with no finite number yet, or an `in` with no item.
+ * The server answers 400 for those, and the form sends them on every keystroke while the user is still typing.
+ */
 export const cleanFilters = (f: PropFilter[] | undefined): PropFilter[] | undefined => {
-  const out = (f ?? []).filter((x) => x.key.trim());
+  const complete = (x: PropFilter): boolean => {
+    if (!x.key.trim()) return false;
+    if (['gt', 'gte', 'lt', 'lte'].includes(x.op)) return (typeof x.value === 'number' || (typeof x.value === 'string' && x.value.trim() !== '')) && Number.isFinite(Number(x.value));
+    if (x.op === 'in') return Array.isArray(x.value) && x.value.length > 0;
+    return true;
+  };
+  const out = (f ?? []).filter(complete);
   return out.length ? out : undefined;
 };
