@@ -91,3 +91,24 @@ test('flags: a dependsOn chain of more than 20 flags is refused (the 20th is the
   assert.equal(upd.status, 400, upd.text);
   assert.equal((await A.client.req('PATCH', `/api/v1/projects/${pid}/flags/${free.id}`, { dependsOn: 'f19' })).status, 200, '20 flags above is fine');
 });
+
+test('withOrg: a statement timeout cancels the statement in PostgreSQL; without the option nothing changes', async () => {
+  const { PrismaService } = await import('../core/prisma.service.js');
+  const prisma = h.app.get(PrismaService);
+  const sleep = (ms: number, opts?: { statementTimeoutMs?: number }) => prisma.withOrg(A.orgId, (tx) => tx.$queryRaw`SELECT pg_sleep(${ms / 1000}::float8)::text AS s`, opts);
+  const t0 = Date.now();
+  await assert.rejects(sleep(3000, { statementTimeoutMs: 200 }), (e: { meta?: { driverAdapterError?: { cause?: { code?: string } } } }) => e.meta?.driverAdapterError?.cause?.code === '57014');
+  assert.ok(Date.now() - t0 < 2500, 'cancelled long before the sleep ended');
+  await sleep(300); // no option: runs to the end
+  await sleep(100, { statementTimeoutMs: 5000 }); // under the limit: runs to the end
+  // The setting is local to the transaction: the next one on the same connection has none.
+  const [{ t }] = await prisma.withOrg(A.orgId, (tx) => tx.$queryRaw<{ t: string }[]>`SELECT current_setting('statement_timeout') AS t`);
+  assert.equal(t, '0');
+});
+
+test('GET /sessions: a country list over 50 codes is a 400', async () => {
+  const pid = (await A.client.req('POST', '/api/v1/projects', { name: `cty-${randomUUID()}` })).json.id as string;
+  const codes = (n: number) => Array.from({ length: n }, (_, i) => `${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}`).join(',');
+  assert.equal((await A.client.req('GET', `/api/v1/projects/${pid}/sessions?country=${codes(50)}`)).status, 200);
+  assert.equal((await A.client.req('GET', `/api/v1/projects/${pid}/sessions?country=${codes(51)}`)).status, 400);
+});

@@ -15,6 +15,15 @@ const CAST = { startedAt: 'timestamptz', durationMs: 'int', errorCount: 'int', f
 export const MAX_TIMELINE_EVENTS = 5000;
 const HEAD_EVENTS = Math.ceil(MAX_TIMELINE_EVENTS / 2);
 const TAIL_EVENTS = MAX_TIMELINE_EVENTS - HEAD_EVENTS;
+/**
+ * Longest a session list statement may run: the filters on events (ILIKE on a URL, an error text) scan a project's events, and Prisma's own
+ * 10 s transaction timeout would give up on the client side while PostgreSQL kept scanning. Below that timeout, so the database cancels it.
+ */
+export const LIST_STATEMENT_TIMEOUT_MS = 8000;
+/** Most countries of the `country` filter. */
+export const MAX_COUNTRIES = 50;
+/** SQLSTATE of "canceling statement due to statement timeout" (query_canceled). */
+const isStatementTimeout = (e: unknown) => (e as { meta?: { driverAdapterError?: { cause?: { code?: string } } } })?.meta?.driverAdapterError?.cause?.code === '57014';
 const likeOf = (v: string) => `%${v.replace(/[\\%_]/g, '\\$&')}%`;
 
 interface Row {
@@ -51,7 +60,11 @@ export class ReplayService {
     if (q.to) add(Prisma.sql`s.started_at <= ${q.to}::timestamptz`);
     if (q.durationMin !== undefined) add(Prisma.sql`s.duration_ms >= ${q.durationMin}`);
     if (q.durationMax !== undefined) add(Prisma.sql`s.duration_ms <= ${q.durationMax}`);
-    if (q.country) add(Prisma.sql`s.country = ANY(${q.country.toUpperCase().split(',')}::text[])`);
+    if (q.country) {
+      const countries = q.country.toUpperCase().split(',');
+      if (countries.length > MAX_COUNTRIES) throw new BadRequestException(`country takes at most ${MAX_COUNTRIES} codes`); // the DTO checks the query string, not a saved playlist filter
+      add(Prisma.sql`s.country = ANY(${countries}::text[])`);
+    }
     if (q.platform) add(Prisma.sql`s.platform = ${q.platform}`);
     if (q.os) add(Prisma.sql`s.os = ${q.os}`);
     if (q.distinctId) add(Prisma.sql`s.distinct_id = ${q.distinctId}`);
@@ -98,7 +111,8 @@ export class ReplayService {
              s.country, s.error_count, s.has_replay, s.bytes, s.rage_clicks, s.dead_clicks, s.error_clicks, s.frustration_score,
              ${seen ?? Prisma.sql`NULL::boolean`} AS viewed
       FROM sessions s WHERE ${Prisma.join(where, ' AND ')}
-      ORDER BY ${col} ${dir}, s.id ${dir} LIMIT ${limit + 1}`);
+      ORDER BY ${col} ${dir}, s.id ${dir} LIMIT ${limit + 1}`, { statementTimeoutMs: LIST_STATEMENT_TIMEOUT_MS })
+      .catch((e: unknown) => { throw isStatementTimeout(e) ? new ServiceUnavailableException('The session search took too long: narrow the period or the filters') : e; });
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
     const value = last && (sort === 'startedAt' ? last.started_at.toISOString() : String(last[SORT_COLUMNS[sort] as 'duration_ms' | 'error_count' | 'frustration_score']));
