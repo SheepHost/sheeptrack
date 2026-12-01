@@ -16,6 +16,8 @@ import { CohortsService } from '../cohorts/cohorts.service.js';
 import type { CreateFlagDto, EvaluateFlagDto, ListFlagsQuery, UpdateFlagDto } from './dto.js';
 import { effectiveActive, toFlagDefinition, validateRules } from './flags.lib.js';
 
+/** Longest chain of `dependsOn` from a flag up to its root: evaluation walks it, and the check stops there. */
+export const MAX_DEPENDENCY_CHAIN = 20;
 /** What feature_flag_history stores in before / after (JSON-safe: dates as ISO strings). */
 export interface FlagSnapshot {
   name: string;
@@ -292,12 +294,13 @@ export class FlagsService {
   /** dependsOn must name an existing flag of the same environment and must not close a cycle. */
   private async checkDependency(tx: Tx, projectId: string, env: string, key: string, dependsOn: string | null) {
     let next = dependsOn;
-    for (let i = 0; next && i < 20; i++) {
+    for (let i = 0; next && i < MAX_DEPENDENCY_CHAIN; i++) {
       if (next === key) throw new BadRequestException('Dependency cycle');
       const dep = await tx.featureFlag.findUnique({ where: { projectId_key_environment: { projectId, key: next, environment: env } }, select: { dependsOn: true } });
       if (!dep) throw new BadRequestException(`dependsOn: flag "${next}" not found in ${env}`);
       next = dep.dependsOn;
     }
+    if (next) throw new BadRequestException(`dependsOn: a chain of more than ${MAX_DEPENDENCY_CHAIN} flags is not allowed`);
   }
 
   private data(s: FlagSnapshot) {

@@ -74,3 +74,20 @@ test('malformed analysis specs are 400s: formulas, cursors, property filter oper
   }
   assert.equal((await A.client.req('POST', api('/analytics/retention'), { startEvent: 'x'.repeat(201), returnEvent: 'b', period: 'day' })).status, 400);
 });
+
+test('flags: a dependsOn chain of more than 20 flags is refused (the 20th is the longest accepted), also by an update', async () => {
+  const pid = (await A.client.req('POST', '/api/v1/projects', { name: `deps-${randomUUID()}`, timezone: 'UTC' })).json.id as string;
+  const create = (key: string, dependsOn?: string) => A.client.req('POST', `/api/v1/projects/${pid}/flags`, { key, environment: 'dev', ...(dependsOn ? { dependsOn } : {}) });
+  assert.equal((await create('f0')).status, 201);
+  for (let i = 1; i <= 20; i++) {
+    const r = await create(`f${i}`, `f${i - 1}`);
+    assert.equal(r.status, 201, `f${i} depends on ${i} flags above: ${r.text}`);
+  }
+  const tooLong = await create('f21', 'f20');
+  assert.equal(tooLong.status, 400, tooLong.text);
+  assert.match(tooLong.text, /more than 20/);
+  const free = (await create('free')).json;
+  const upd = await A.client.req('PATCH', `/api/v1/projects/${pid}/flags/${free.id}`, { dependsOn: 'f20' });
+  assert.equal(upd.status, 400, upd.text);
+  assert.equal((await A.client.req('PATCH', `/api/v1/projects/${pid}/flags/${free.id}`, { dependsOn: 'f19' })).status, 200, '20 flags above is fine');
+});
