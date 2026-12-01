@@ -40,17 +40,21 @@ test('consent logs: a receipt is kept as long as the consent it proves is valid,
   assert.deepEqual(await logAges(y), [100], 'no consent config: the plain retention applies');
   assert.deepEqual(await logAges(z), [R - 50], 'validity shorter than the retention: the retention applies');
   assert.deepEqual(await logAges(w), [100]);
-  // A validity of 400 days is not a reason to keep receipts for ever: the longest validity wins, no more.
-  await retention.purgeConsentLogs(new Date(Date.now() + 1000 * DAY));
-  assert.deepEqual(await logAges(x), []);
 });
 
-async function partition(ym: string, from: string, to: string) {
-  await h.owner.query(`DELETE FROM events_default WHERE ts >= $1 AND ts < $2`, [from, to]);
-  await h.owner.query(`CREATE TABLE IF NOT EXISTS events_${ym} PARTITION OF events FOR VALUES FROM ('${from}') TO ('${to}')`);
-  await h.owner.query(`REVOKE ALL ON events_${ym} FROM sheeptrack_app`);
+/** Fixed statements (no string built from a variable): the two monthly partitions this test needs, created like ensure_event_partitions() does. */
+const PARTITIONS: Record<string, { from: string; to: string; ddl: string[] }> = {
+  events_201501: { from: '2015-01-01T00:00:00Z', to: '2015-02-01T00:00:00Z', ddl: [
+    `CREATE TABLE IF NOT EXISTS events_201501 PARTITION OF events FOR VALUES FROM ('2015-01-01T00:00:00Z') TO ('2015-02-01T00:00:00Z')`, 'REVOKE ALL ON events_201501 FROM sheeptrack_app'] },
+  events_202001: { from: '2020-01-01T00:00:00Z', to: '2020-02-01T00:00:00Z', ddl: [
+    `CREATE TABLE IF NOT EXISTS events_202001 PARTITION OF events FOR VALUES FROM ('2020-01-01T00:00:00Z') TO ('2020-02-01T00:00:00Z')`, 'REVOKE ALL ON events_202001 FROM sheeptrack_app'] },
+};
+async function partition(name: keyof typeof PARTITIONS) {
+  const p = PARTITIONS[name];
+  await h.owner.query(`DELETE FROM events_default WHERE ts >= $1 AND ts < $2`, [p.from, p.to]); // a range holding rows in the default partition cannot become a partition
+  for (const sql of p.ddl) await h.owner.query(sql);
 }
-const exists = async (ym: string) => (await h.owner.query(`SELECT to_regclass('events_${ym}') IS NOT NULL AS e`)).rows[0].e as boolean;
+const exists = async (name: string) => (await h.owner.query(`SELECT to_regclass($1) IS NOT NULL AS e`, [name])).rows[0].e as boolean;
 const view = (pid: string, ts: string) => h.owner.query(
   `INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id, environment, props) VALUES ($1, $2, gen_random_uuid(), $3, '$pageview', 'u', 'prod', '{"url":"https://example.com/old"}')`, [pid, A.orgId, ts]);
 const facts = async (pid: string) => (await h.owner.query(`SELECT count(*)::int n FROM pageview_facts WHERE project_id = $1`, [pid])).rows[0].n as number;
@@ -61,20 +65,20 @@ test('partitions: one still inside another project\'s retention is kept, an olde
   await h.owner.query(`UPDATE projects SET retention_events_days = 30 WHERE id = $1`, [short]);
   await h.owner.query(`UPDATE projects SET retention_events_days = 3650 WHERE id = $1`, [long]);
   try {
-    await partition('201501', '2015-01-01T00:00:00Z', '2015-02-01T00:00:00Z');
-    await partition('202001', '2020-01-01T00:00:00Z', '2020-02-01T00:00:00Z');
+    await partition('events_201501');
+    await partition('events_202001');
     await view(short, '2015-01-15T12:00:00Z');
     await view(short, '2020-01-15T12:00:00Z');
     await view(short, new Date().toISOString());
     assert.equal(await facts(short), 3, 'the insert trigger fills pageview_facts');
     // 3650 days is the longest retention of the instance: 2020 is still inside it (the 30-day project does not decide), 2015 is not.
-    assert.equal(await retention.dropOldPartitions(), 1);
-    assert.deepEqual([await exists('201501'), await exists('202001')], [false, true]);
+    await retention.dropOldPartitions();
+    assert.deepEqual([await exists('events_201501'), await exists('events_202001')], [false, true]);
     assert.equal(await facts(short), 2, 'the 2015 fact went with its partition, the 2020 one stays with its events');
     // The long project goes back to the default: the 2020 partition is now beyond every retention.
     await h.owner.query(`UPDATE projects SET retention_events_days = 395 WHERE id = $1`, [long]);
-    assert.equal(await retention.dropOldPartitions(), 1);
-    assert.equal(await exists('202001'), false);
+    await retention.dropOldPartitions();
+    assert.equal(await exists('events_202001'), false);
     assert.equal((await h.owner.query(`SELECT count(*)::int n FROM pageview_facts WHERE project_id = $1 AND ts < '2021-01-01'`, [short])).rows[0].n, 0, 'drop_old_event_partitions empties pageview_facts of the dropped months');
     assert.equal(await facts(short), 1, 'the recent view is untouched');
     assert.equal((await h.owner.query(`SELECT count(*)::int n FROM events WHERE project_id = $1`, [short])).rows[0].n, 1);

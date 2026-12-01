@@ -46,7 +46,7 @@ test('propFilterSql: operators build the expected SQL and bind the operand (neve
   assert.deepEqual(q({ key: 'k', op: 'not_set' }), { text: '(e.props ->> $1::text) IS NULL', values: ['k'] });
   for (const [op, sym] of [['gt', '>'], ['gte', '>='], ['lt', '<'], ['lte', '<=']] as const) {
     const r = q({ key: 'k', op, value: '2.5' });
-    assert.match(r.text, new RegExp(`jsonb_typeof\\(e.props -> \\$1::text\\) = 'number'.* ${sym.replace(/[<>=]/g, (c) => c)} \\$3::numeric$`), op);
+    assert.ok(r.text.includes("jsonb_typeof(e.props -> $1::text) = 'number'") && r.text.endsWith(` ${sym} $3::numeric`), `${op}: ${r.text}`);
     assert.deepEqual(r.values, ['k', 'k', 2.5], 'a number: a text-only property never matches a comparison');
   }
   assert.throws(() => propFilterSql({ key: 'k', op: 'eq' }), QueryError, 'no operand');
