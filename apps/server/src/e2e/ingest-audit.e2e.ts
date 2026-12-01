@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
+import { ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { Client, signup, start, uuid7, type Harness } from './harness.js';
 
 let h: Harness;
@@ -144,4 +145,56 @@ test('replay endpoints: seq, session id and frames body are validated (400), a v
   assert.deepEqual((await post(0, body({ frames }))).json, { duplicate: true });
   const rows = (await h.owner.query(`SELECT seq, kind, has_full_snapshot FROM replay_chunks WHERE session_id = $1 ORDER BY seq`, [fsid])).rows;
   assert.deepEqual(rows, [{ seq: 0, kind: 'frames', has_full_snapshot: true }, { seq: 12, kind: 'frames', has_full_snapshot: false }]);
+});
+
+test('replay quotas: concurrent first chunks count a session once and never overshoot the project quota', async () => {
+  const { UsageService } = await import('../core/usage.service.js');
+  const usage = h.app.get(UsageService);
+  const consent = { categories: { replay: true } };
+  const chunk = () => gzipSync(Buffer.from(JSON.stringify({ distinct_id: 'anon_1', consent, first_ts: Date.now() - 1000, last_ts: Date.now(), events: [{ type: 4 }] })));
+  const up = (key: string, sid: string, seq: number) => sdk().req('POST', `/i/v1/replay/${sid}/chunks?key=${key}&seq=${seq}`, chunk(), { 'content-type': 'text/plain' });
+
+  // Eight chunks of one new session arrive together: the session counts once.
+  const q = (await A.client.req('POST', '/api/v1/projects', { name: `quota-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'] })).json;
+  const before = await usage.current(A.orgId, 'replay_sessions');
+  const sid = uuid7();
+  const rs = await Promise.all(Array.from({ length: 8 }, (_, seq) => up(q.publicKey, sid, seq)));
+  assert.deepEqual(rs.map((r) => r.status), Array(8).fill(202));
+  assert.equal(await usage.current(A.orgId, 'replay_sessions') - before, 1);
+
+  // Project quota of 2 sessions a month: six new sessions at once store exactly two, the others get 429.
+  await A.client.req('PATCH', `/api/v1/projects/${q.id}`, { replayQuotaMonth: 2 });
+  await h.owner.query(`DELETE FROM sessions WHERE project_id = $1`, [q.id]); // the first session above does not count here
+  await h.owner.query(`DELETE FROM replay_chunks WHERE project_id = $1`, [q.id]);
+  const { IngestService } = await import('../ingest/ingest.service.js');
+  const ing = h.app.get(IngestService);
+  ing.invalidate(q.id);
+  (ing as unknown as { projects: { delete(k: string): void } }).projects.delete(q.publicKey); // the project context is cached for 30 s
+  const many = await Promise.all(Array.from({ length: 6 }, () => up(q.publicKey, uuid7(), 0)));
+  const statuses = many.map((r) => r.status).sort();
+  assert.deepEqual(statuses, [202, 202, 429, 429, 429, 429], many.map((r) => r.text).join(' '));
+  assert.equal((await h.owner.query(`SELECT count(*)::int n FROM sessions WHERE project_id = $1 AND has_replay`, [q.id])).rows[0].n, 2);
+  // The four refused uploads left no object behind (the quota is decided after the upload, under the lock).
+  const { S3Service } = await import('../core/s3.service.js');
+  const s3 = h.app.get(S3Service);
+  const left = await s3.client.send(new ListObjectsV2Command({ Bucket: s3.bucket, Prefix: `o/${A.orgId}/p/${q.id}/s/` }));
+  assert.equal(left.Contents?.length, 8 + 2, 'the 8 chunks of the first session and the 2 admitted sessions');
+});
+
+test('a project with replay disabled in its settings refuses replay chunks (403), like the SDK config tells it', async () => {
+  const p = (await A.client.req('POST', '/api/v1/projects', { name: `noreplay-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'], settings: { replay: { enabled: false } } })).json;
+  const cfg = await sdk().req('GET', `/i/v1/config?key=${p.publicKey}`);
+  assert.equal(cfg.json.replay.enabled, false);
+  const chunk = gzipSync(Buffer.from(JSON.stringify({ distinct_id: 'anon_1', consent: { categories: { replay: true } }, first_ts: Date.now() - 1000, last_ts: Date.now(), events: [{ type: 4 }] })));
+  for (const kind of ['chunks', 'frames']) {
+    const sid = uuid7();
+    const r = await sdk().req('POST', `/i/v1/replay/${sid}/${kind}?key=${p.publicKey}&seq=0`, chunk, { 'content-type': 'text/plain' });
+    assert.equal(r.status, 403, `${kind}: ${r.text}`);
+    assert.equal((await h.owner.query('SELECT count(*)::int n FROM replay_chunks WHERE session_id = $1', [sid])).rows[0].n, 0);
+  }
+  // Events are not replay: they still go through.
+  assert.equal((await send(p.publicKey, [ev()])).json.accepted, 1);
+  // Enabled (or unset) keeps working.
+  const on = (await A.client.req('POST', '/api/v1/projects', { name: `replay-on-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'], settings: { replay: { enabled: true } } })).json;
+  assert.equal((await sdk().req('POST', `/i/v1/replay/${uuid7()}/chunks?key=${on.publicKey}&seq=0`, chunk, { 'content-type': 'text/plain' })).status, 202);
 });

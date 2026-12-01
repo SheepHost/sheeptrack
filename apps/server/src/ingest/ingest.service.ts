@@ -57,6 +57,8 @@ const MAX_CACHED_PROJECTS = 50_000; // valid keys and cached "unknown key" answe
 const MAX_INFLATED = 4 * LIMITS.replayChunkBytes; // 8 MiB: SDKs flush chunks at ~1 MB raw, and it bounds a gzip bomb
 
 const iso = (d: Date) => d.toISOString();
+/** The project's `settings.replay`, as served to SDKs by remoteConfig and enforced on upload. */
+const replaySettings = (p: ProjectCtx) => (isObject(p.settings.replay) ? p.settings.replay : {}) as Partial<RemoteConfig['replay']>;
 /** What the body endpoints decided before parsing: the key whose per-key budget was already charged, and whether the anonymous budget paid. */
 export interface Admission { key?: string; anonPaid: boolean }
 
@@ -460,6 +462,8 @@ export class IngestService {
   // ---------- replay chunks (DOM and frames) ----------
   async ingestReplay(p: ProjectCtx, kind: 'dom' | 'frames', sessionId: string, seqRaw: unknown, body: Buffer) {
     if (!SESSION_ID_RE.test(sessionId)) throw new BadRequestException('Invalid session id');
+    // The same setting the SDK reads from /i/v1/config (remoteConfig): a client that ignores it, or an older one, must not record anyway.
+    if (replaySettings(p).enabled === false) throw new ForbiddenException('Replay is disabled for this project');
     const seq = parseSeq(seqRaw);
     if (seq === null) throw new BadRequestException(`X-Seq (or ?seq=) must be an integer from 0 to ${MAX_SEQ}`);
     if (body.length > LIMITS.replayChunkBytes) throw new PayloadTooLargeException();
@@ -493,24 +497,36 @@ export class IngestService {
     const did = String(chunk.distinct_id).slice(0, 200);
     const checkpoint = isCheckpoint(kind, seq, chunk);
 
-    const newSession = await this.prisma.withOrg(p.orgId, async (tx) => {
-      const rows = await tx.$queryRaw<{ seq: number }[]>`
-        INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256, has_full_snapshot)
-        VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${seq}, ${kind}, ${s3Key}, ${stored.length}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz, ${digest}, ${checkpoint})
-        ON CONFLICT DO NOTHING RETURNING seq`;
-      if (!rows.length) return null;
-      await tx.$executeRaw`
-        INSERT INTO sessions (project_id, organization_id, id, distinct_id, environment, started_at, ended_at, duration_ms, has_replay, bytes)
-        VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${did}, ${p.environmentDefault}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz,
-                ${Math.min(last.getTime() - first.getTime(), 2147483647)}, true, ${stored.length})
-        ON CONFLICT (project_id, id) DO UPDATE SET
-          has_replay = true,
-          bytes = sessions.bytes + EXCLUDED.bytes,
-          started_at = LEAST(sessions.started_at, EXCLUDED.started_at),
-          ended_at = GREATEST(sessions.ended_at, EXCLUDED.ended_at),
-          duration_ms = LEAST(extract(epoch FROM GREATEST(sessions.ended_at, EXCLUDED.ended_at) - LEAST(sessions.started_at, EXCLUDED.started_at)) * 1000, 2147483647)::int`;
-      return (await tx.replayChunk.count({ where: { projectId: p.id, sessionId } })) === 1;
-    });
+    let newSession: boolean | null;
+    try {
+      newSession = await this.prisma.withOrg(p.orgId, async (tx) => {
+        if (!anyChunk) {
+          // First chunk of a session we have not seen: the project quota is checked under a lock held until commit, else six new sessions
+          // arriving together all read "1 below the quota" and all pass. A session another request just created is not new any more.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.replay-quota:${p.id}`}))`;
+          if (!(await tx.replayChunk.findFirst({ where: { projectId: p.id, sessionId }, select: { seq: true } }))) await this.checkReplayQuotas(p, tx);
+        }
+        const rows = await tx.$queryRaw<{ seq: number }[]>`
+          INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256, has_full_snapshot)
+          VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${seq}, ${kind}, ${s3Key}, ${stored.length}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz, ${digest}, ${checkpoint})
+          ON CONFLICT DO NOTHING RETURNING seq`;
+        if (!rows.length) return null;
+        await tx.$executeRaw`
+          INSERT INTO sessions (project_id, organization_id, id, distinct_id, environment, started_at, ended_at, duration_ms, has_replay, bytes)
+          VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${did}, ${p.environmentDefault}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz,
+                  ${Math.min(last.getTime() - first.getTime(), 2147483647)}, true, ${stored.length})
+          ON CONFLICT (project_id, id) DO UPDATE SET
+            has_replay = true,
+            bytes = sessions.bytes + EXCLUDED.bytes,
+            started_at = LEAST(sessions.started_at, EXCLUDED.started_at),
+            ended_at = GREATEST(sessions.ended_at, EXCLUDED.ended_at),
+            duration_ms = LEAST(extract(epoch FROM GREATEST(sessions.ended_at, EXCLUDED.ended_at) - LEAST(sessions.started_at, EXCLUDED.started_at)) * 1000, 2147483647)::int`;
+        return (await tx.replayChunk.count({ where: { projectId: p.id, sessionId } })) === 1;
+      });
+    } catch (e) {
+      if (e instanceof TooManyRequestsException) await this.dropUnreferencedObject(p, s3Key); // refused after the upload: nothing points to the object
+      throw e;
+    }
     if (newSession === null) {
       await this.dropLosingObject(p, where, s3Key);
       return { duplicate: true };
@@ -532,18 +548,32 @@ export class IngestService {
     }
   }
 
-  /** Session counts, checked once per session on its first chunk: org plan (FR-ORG-06) and project monthly quota (FR-PRJ-09). */
-  private async checkReplayQuotas(p: ProjectCtx) {
+  /**
+   * Session counts, checked once per session on its first chunk: org plan (FR-ORG-06) and project monthly quota (FR-PRJ-09).
+   * Called a first time without a transaction (cheap refusal before the upload), then again under the project lock with the transaction that stores the chunk.
+   */
+  private async checkReplayQuotas(p: ProjectCtx, tx?: Tx) {
     if (await this.usage.overQuota(p.orgId, 'replay_sessions', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay quota reached');
     if (p.replayQuotaMonth === null) return;
     const monthStart = new Date(new Date().toISOString().slice(0, 7) + '-01T00:00:00Z');
-    const n = await this.prisma.withOrg(p.orgId, (tx) => tx.session.count({ where: { projectId: p.id, hasReplay: true, startedAt: { gte: monthStart } } }));
+    const count = (t: Tx) => t.session.count({ where: { projectId: p.id, hasReplay: true, startedAt: { gte: monthStart } } });
+    const n = await (tx ? count(tx) : this.prisma.withOrg(p.orgId, count));
     if (n >= p.replayQuotaMonth) throw new TooManyRequestsException(3600, 'Project replay quota reached');
+  }
+
+  /** Deletes an uploaded object no chunk row points to (best effort: the bucket reconciliation removes it later if this fails). */
+  private async dropUnreferencedObject(p: ProjectCtx, s3Key: string) {
+    try {
+      const used = await this.prisma.withOrg(p.orgId, (tx) => tx.replayChunk.findFirst({ where: { projectId: p.id, s3Key }, select: { seq: true } }));
+      if (!used) await this.s3.deleteKeys([s3Key]);
+    } catch (e) {
+      this.log.warn(`Unreferenced replay object ${s3Key} left for reconciliation: ${(e as Error).message}`);
+    }
   }
 
   // ---------- remote config & flags ----------
   async remoteConfig(p: ProjectCtx): Promise<RemoteConfig> {
-    const replay = (isObject(p.settings.replay) ? p.settings.replay : {}) as Partial<RemoteConfig['replay']>;
+    const replay = replaySettings(p);
     const cfg = await this.consentConfig(p);
     const st = (cfg?.settings ?? {}) as Partial<NonNullable<RemoteConfig['consent']>>;
     return {
