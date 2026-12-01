@@ -159,6 +159,17 @@ class ClientConsentTest {
         assertFalse(File(s.dir, "crash/${ev.id}.json").exists())
     }
 
+    @Test fun aCrashFileSurvivesAQueueThatCannotBeWritten() {
+        val ev = IngestEvent("0194b3a0-0000-7000-8000-000000000003", "\$error", "2026-01-01T00:00:00.000Z", "anon_x", props = mapOf("message" to "boom"))
+        val s = sdk(ClientHarness.config(), { d ->
+            seedConsent(d, all)
+            File(d, "queue").writeText("not a directory") // a full disk
+            File(d, "crash").mkdirs(); File(d, "crash/${ev.id}.json").writeText(ev.toJson().toString())
+        })
+        s.idle()
+        assertTrue("kept for the next launch", File(s.dir, "crash/${ev.id}.json").exists())
+    }
+
     @Test fun crashFilesOfAConsentThatIsGoneAreDiscardedNotSent() {
         val ev = IngestEvent("0194b3a0-0000-7000-8000-000000000002", "\$error", "2026-01-01T00:00:00.000Z", "anon_x", props = mapOf("message" to "boom"))
         val s = sdk(ClientHarness.config(exempt = true), { d -> File(d, "crash").mkdirs(); File(d, "crash/${ev.id}.json").writeText(ev.toJson().toString()) }) // no choice stored
@@ -229,6 +240,16 @@ class ClientConsentTest {
         assertEquals(0, backend.events().size)
     }
 
+    @Test fun aCachedConfigMeansEventsAreNotSampledASecondTimeWhenTheFreshOneArrives() {
+        backend.configGate = java.util.concurrent.CountDownLatch(1)
+        backend.config = ClientHarness.config(enabled = false, events = 0.0) // the fresh config samples everything out, the cached one nothing
+        val s = Sdk(tmp, backend, ClientHarness.config(enabled = false, events = 1.0)).also { backend.config = ClientHarness.config(enabled = false, events = 0.0) }
+        s.client.emit("kept") // sampled with the cached config (events: 1): in
+        backend.configGate!!.countDown()
+        s.idle(); s.client.flush(); s.idle()
+        assertEquals(listOf("kept"), backend.events().map { it.getString("event") }.filter { it == "kept" })
+    }
+
     @Test fun sessionEndIsDatedAtTheLastActivityAndFollowsTheSampling() {
         val opts = { h: String -> Options(host = h, environment = "dev", flushAt = 10_000, flushIntervalMs = 3_600_000, sessionTimeoutMs = 50) }
         backend.config = ClientHarness.config(enabled = false)
@@ -268,6 +289,7 @@ class ClientConsentTest {
         s.client.onBatchTaken = { s.client.onBatchTaken = null; throw IllegalStateException("disk full") } // fails on the io thread, inside flushNow
         s.client.emit("x"); s.client.flush(); s.idle()
         s.client.flush(); s.idle() // the executor still works, and the event was not lost
+        Thread.sleep(300) // a dying worker reports to the handler after the task, from its own thread
         assertTrue(seen.toString(), seen.none { it.message == "disk full" })
         assertEquals(listOf("x"), backend.events().map { it.getString("event") }.filter { it == "x" })
     }

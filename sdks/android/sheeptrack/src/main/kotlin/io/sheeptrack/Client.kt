@@ -341,9 +341,10 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         if (r.code !in 200..299) return
         val c = runCatching { Config(JSONObject(r.body)) }.getOrNull()?.takeIf { it.valid } ?: return
         dir.mkdirs(); File(dir, "config.json").writeText(r.body)
+        val first = config == null // with a cached config, emit() has sampled every event already
         config = c; triggers = c.triggers
         if (!persistent()) { File(dir, "state.json").delete(); File(dir, "flags-server.json").delete() }
-        sampleBuffer(c)
+        if (first) sampleBuffer(c)
         main.post { replay.refresh() }
         applyPendingIdentify()
     }

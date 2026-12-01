@@ -215,7 +215,7 @@ describe('corrupted storage and bad input', () => {
   it('init without host, without key or with garbage options is refused cleanly and leaves the SDK usable by a correct init', async () => {
     const be = mockFetch(baseCfg());
     const sdk = await load();
-    for (const bad of [undefined, null, {}, { host: '' }, { host: 5 }, { host: 'not a url' }] as any[]) expect(() => sdk.init('pk', bad), String(bad)).not.toThrow();
+    for (const bad of [undefined, null, {}, { host: '' }, { host: '  ' }, { host: 5 }] as any[]) expect(() => sdk.init('pk', bad), String(bad)).not.toThrow();
     expect(() => sdk.init('', { host: 'https://st.test' })).not.toThrow();
     expect(() => sdk.track('x')).not.toThrow();
     expect(() => sdk.identify('u')).not.toThrow();
@@ -260,5 +260,21 @@ describe('corrupted storage and bad input', () => {
     vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error('denied'); });
     for (const f of [() => sdk.track('x'), () => sdk.identify('u'), () => sdk.reset(), () => sdk.optIn(), () => sdk.optOut(), () => sdk.consent.get(), () => sdk.replay.pause(), () => sdk.replay.resume(), () => sdk.flags.isEnabled('k')]) expect(f).not.toThrow();
     await tick(6000);
+  });
+});
+
+describe('what init and identify still accept', () => {
+  it('a relative host (same-origin proxy) is a host; a numeric user id is an id', async () => {
+    const be = mockFetch(baseCfg());
+    const sdk = await load();
+    sdk.init('pk', { ...opts, host: '/st/' });
+    sdk.optIn();
+    await tick(10);
+    sdk.identify(42 as any, { a: 1 });
+    sdk.identify(NaN as any);
+    await tick(6000);
+    await until(() => be.events().length > 0);
+    expect(be.events()[0].url).toBe('/st/i/v1/events');
+    expect(be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$identify').map((e: any) => e.distinct_id)).toEqual(['42']);
   });
 });

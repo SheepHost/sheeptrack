@@ -218,10 +218,11 @@ async function flush() {
 }
 function onHide() {
   sf(saveQ);
-  // The proof of the choice is not acknowledged yet: events and replay chunks wait (saved) so that it reaches the server first, on the next page.
-  sf(() => { if (!ck?.p) rp?.beacon(); });
+  // In full measurement, while the proof of the choice is not acknowledged: events and replay chunks wait (saved) so that it reaches the server first, on the next page.
+  // The exempt measurement (nothing saved, nothing relying on a proof) is sent as usual.
+  sf(() => { if (!(ck?.p && mode() === 'full')) rp?.beacon(); });
   sf(() => {
-    while (q.length && canSend() && !ck?.p) {
+    while (q.length && canSend() && !(ck?.p && mode() === 'full')) {
       const batch = q.slice(0, 25);
       if (!navigator.sendBeacon?.(host + '/i/v1/events', new Blob([batchBody(batch)], { type: 'text/plain' }))) break;
       const sent = new Set(batch);
@@ -426,7 +427,7 @@ function watchNavigation() {
 // ---- public API ----
 export const init = g((publicKey: string, options: InitOptions) => {
   // Refused before anything is installed: a missing host would otherwise throw half-way, leaving listeners and patches in place.
-  if (inited || typeof window === 'undefined' || !publicKey || typeof publicKey !== 'string' || typeof options?.host !== 'string' || !/^https?:\/\/[^\s/]/i.test(options.host)) return;
+  if (inited || typeof window === 'undefined' || !publicKey || typeof publicKey !== 'string' || typeof options?.host !== 'string' || !options.host.trim()) return;
   inited = true;
   key = publicKey;
   o = { batchInterval: 5000, batchSize: 20, ...options };
@@ -481,6 +482,7 @@ export const init = g((publicKey: string, options: InitOptions) => {
 export const track = g((event: string, p?: Record<string, unknown>) => { if (inited && event && typeof event === 'string') capture(event, p); });
 
 export const identify = g((userId_: string, t: Record<string, unknown> = {}) => {
+  if (typeof userId_ === 'number' && Number.isFinite(userId_)) userId_ = String(userId_); // a numeric id is an id
   if (!inited || !userId_ || typeof userId_ !== 'string') return;
   t = ser(isObj(t) ? t : {}) ?? {}; // traits that cannot be serialised are dropped, the identification is kept
   if (!mayIdentify()) { pendingId = [userId_, t]; return; } // applied when consent is granted

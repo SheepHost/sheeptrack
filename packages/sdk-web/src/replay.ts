@@ -145,10 +145,15 @@ export function start(ctx: ReplayCtx): ReplayHandle {
    * player stops at the first hole in the sequence, so keeping the oldest chunks keeps the longest playable prefix (dropping the head
    * would reopen a hole at the start after MAX_PENDING flushes).
    */
+  let lost = false;
   const enqueue = (c: Chunk) => {
-    if (pending.length < MAX_PENDING) { c.seq = ctx.nextSeq(); pending.push(c); return; } // the number is taken only now: a dropped chunk would leave a hole, and the player stops at the first one
-    const g = gen; // what the dropped chunk held is lost: the next one starts from a full snapshot, which the player can seek from
-    setTimeout(() => { if (g === gen && !dead) record.takeFullSnapshot(); }, 0);
+    if (pending.length >= MAX_PENDING) { lost = true; return; } // the number is taken only on acceptance: a dropped chunk would leave a hole, and the player stops at the first one
+    c.seq = ctx.nextSeq(); pending.push(c);
+    if (lost) { // what the dropped chunks held is gone: once there is room again, a full snapshot (once, not per drop) lets the player continue from the next chunk
+      lost = false;
+      const g = gen;
+      setTimeout(() => { if (g === gen && !dead) record.takeFullSnapshot(); }, 0);
+    }
   };
   function flush() {
     clearTimeout(timer); timer = 0;

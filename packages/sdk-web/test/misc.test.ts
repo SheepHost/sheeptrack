@@ -96,7 +96,7 @@ describe('identify', () => {
     expect(JSON.parse(localStorage.getItem('pt_u')!)).toEqual({ u: 'u1', tr: { a: 1, c: 3 } });
     sdk.identify('u2', { b: 2 });
     expect(JSON.parse(localStorage.getItem('pt_u')!)).toEqual({ u: 'u2', tr: { b: 2 } });
-    for (const bad of ['', null, 5, {}] as any[]) sdk.identify(bad, { z: 1 });
+    for (const bad of ['', null, NaN, {}, true] as any[]) sdk.identify(bad, { z: 1 });
     expect(JSON.parse(localStorage.getItem('pt_u')!).u).toBe('u2'); // no id: ignored
     await tick(6000);
     await until(() => count(be, '$identify') >= 3);

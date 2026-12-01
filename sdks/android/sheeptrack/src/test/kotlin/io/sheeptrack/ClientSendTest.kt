@@ -101,6 +101,11 @@ class ClientSendTest {
         assertFalse(c.stop()); assertTrue(c.stop())
     }
 
+    @Test fun sanitizePropsTurnsNonFiniteNumbersIntoNull() {
+        val p = sanitizeProps(mapOf("n" to Double.NaN, "i" to Double.POSITIVE_INFINITY, "f" to Float.NaN, "ok" to 2.5, "m" to mapOf("x" to Double.NEGATIVE_INFINITY), "l" to listOf(Double.NaN, 1), "a" to arrayOf(Float.POSITIVE_INFINITY)))!!
+        assertEquals(mapOf("n" to null, "i" to null, "f" to null, "ok" to 2.5, "m" to mapOf("x" to null), "l" to listOf(null, 1), "a" to listOf(null)), p)
+    }
+
     @Test fun propsHelpersKeepEverythingElse() {
         val p = sanitizeProps(mapOf("a" to 1, "s" to "x", "b" to true, "n" to null, "d" to 1.5, "l" to listOf(1, "y")))!!
         assertEquals(mapOf("a" to 1, "s" to "x", "b" to true, "n" to null, "d" to 1.5, "l" to listOf(1, "y")), p)

@@ -408,3 +408,20 @@ describe('replay chunks being retried', () => {
     expect(be.calls.length).toBeGreaterThan(0);
   });
 });
+
+describe('the exempt measurement at page hide', () => {
+  it('is sent even while the proof of a refusal is not acknowledged: nothing is saved for it, and it does not rely on the proof', async () => {
+    mockFetch(cfg({ exempt_analytics: true }), { consentStatus: () => 503 });
+    const beacon = vi.fn((..._a: unknown[]) => true);
+    Object.defineProperty(navigator, 'sendBeacon', { value: beacon, configurable: true });
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    sdk.optIn([]); // a refusal
+    sdk.track('anonymous');
+    await tick(100);
+    dispatchEvent(new Event('pagehide'));
+    expect(beacon.mock.calls.filter((c: any[]) => String(c[0]).endsWith('/i/v1/events'))).toHaveLength(1);
+    expect(localStorage.getItem('pt_q')).toBeNull();
+  });
+});
