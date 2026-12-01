@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validationErrors } from './analytics.service.js';
+import { resolveFilters, validationErrors } from './analytics.service.js';
 import { FiltersDto, PathsQueryDto, RetentionQueryDto, AttributionQueryDto, LifecycleQueryDto } from './dto.js';
-import { QueryError, propFilterSql, type PropFilter } from './sql/common.js';
+import { QueryError, factsApply, propFilterSql, whereSql, type PropFilter } from './sql/common.js';
 import { evalFormula } from './sql/trends.js';
 import { listEvents } from './sql/events.js';
 
@@ -92,4 +92,74 @@ test('DTOs: event names of retention, attribution, lifecycle and paths are bound
   assert.deepEqual(names(await validationErrors(LifecycleQueryDto, { event: long, interval: 'day' })), ['event']);
   assert.deepEqual(names(await validationErrors(PathsQueryDto, { events: ['ok', long] })), ['events']);
   assert.deepEqual(await validationErrors(RetentionQueryDto, { startEvent: 'x'.repeat(200), returnEvent: 'b', period: 'day' }), []);
+});
+
+// ---------- resolveFilters ----------
+
+const DAYMS = 86_400_000;
+const NOW = new Date('2026-11-20T12:00:00.000Z');
+
+test('resolveFilters: default window, lastDays, explicit bounds, and the refusals (from >= to, over 400 days)', () => {
+  const day = (f: { from: Date; to: Date }) => (f.to.getTime() - f.from.getTime()) / DAYMS;
+  const d = resolveFilters(undefined, NOW);
+  assert.deepEqual([d.from.toISOString(), d.to.toISOString()], ['2026-10-21T12:00:00.000Z', NOW.toISOString()], 'default: the last 30 days');
+  assert.equal(day(resolveFilters({ lastDays: 7 }, NOW)), 7);
+  assert.equal(day(resolveFilters({ lastDays: 1 }, NOW)), 1);
+  assert.equal(day(resolveFilters({ lastDays: 400 }, NOW)), 400, '400 days is the longest');
+  // dateTo alone: 30 days before it. dateFrom alone: until now.
+  assert.equal(resolveFilters({ dateTo: '2026-06-30T00:00:00.000Z' }, NOW).from.toISOString(), '2026-05-31T00:00:00.000Z');
+  assert.equal(resolveFilters({ dateFrom: '2026-11-10T00:00:00.000Z' }, NOW).to.toISOString(), NOW.toISOString());
+  // Explicit bounds win over lastDays; the upper bound is exclusive, so a single day is [d, d+1).
+  const w = resolveFilters({ dateFrom: '2026-11-01T00:00:00.000Z', dateTo: '2026-11-02T00:00:00.000Z', lastDays: 5 }, NOW);
+  assert.deepEqual([w.from.toISOString(), w.to.toISOString()], ['2026-11-01T00:00:00.000Z', '2026-11-02T00:00:00.000Z']);
+  // Exactly 400 days passes, one millisecond more does not.
+  const edge = (ms: number) => () => resolveFilters({ dateFrom: new Date(NOW.getTime() - ms).toISOString(), dateTo: NOW.toISOString() }, NOW);
+  assert.doesNotThrow(edge(400 * DAYMS));
+  assert.throws(edge(400 * DAYMS + 1), /400 days/);
+  assert.throws(() => resolveFilters({ lastDays: 401 }, NOW), /400 days/);
+  assert.throws(() => resolveFilters({ dateFrom: '2020-01-01T00:00:00.000Z' }, NOW), /400 days/, 'dateFrom alone, far in the past');
+  // from >= to
+  const t = '2026-11-01T00:00:00.000Z';
+  for (const f of [{ dateFrom: t, dateTo: t }, { dateFrom: '2026-11-02T00:00:00.000Z', dateTo: t }, { dateFrom: '2027-01-01T00:00:00.000Z' }]) {
+    assert.throws(() => resolveFilters(f, NOW), (e: { status?: number; message: string }) => e.status === 400 && /before/.test(e.message), JSON.stringify(f));
+  }
+  // The rest of the filters travel untouched.
+  const f = resolveFilters({ environment: 'dev', appVersion: '1.2.3', cohortIds: ['a'], excludeCohortIds: ['b'], properties: [{ key: 'k', op: 'set' }] }, NOW);
+  assert.deepEqual([f.environment, f.appVersion, f.cohortIds, f.excludeCohortIds, f.properties], ['dev', '1.2.3', ['a'], ['b'], [{ key: 'k', op: 'set' }]]);
+});
+
+// ---------- whereSql ----------
+
+const scope = { orgId: 'org', projectId: 'proj', tz: 'UTC' };
+const base = { from: new Date('2026-11-01T00:00:00Z'), to: new Date('2026-11-02T00:00:00Z') };
+const w = (f: object, facts = false) => { const s = whereSql(scope, { ...base, ...f }, [], facts); return { text: s.text.replace(/\s+/g, ' '), values: s.values }; };
+
+test('whereSql: project, period, environment, app version, cohorts and property filters, every operand bound', () => {
+  const plain = w({});
+  assert.equal(plain.text, 'e.project_id = $1::uuid AND e.ts >= $2::timestamptz AND e.ts < $3::timestamptz');
+  assert.deepEqual(plain.values, ['proj', '2026-11-01T00:00:00.000Z', '2026-11-02T00:00:00.000Z']);
+
+  const env = w({ environment: 'dev', appVersion: '1.0' });
+  assert.match(env.text, /AND e\.environment = \$4::text AND e\.props ->> 'app_version' = \$5::text$/);
+  assert.deepEqual(env.values.slice(3), ['dev', '1.0']);
+  assert.match(w({ appVersion: '1.0' }, true).text, /AND e\.app_version = \$4::text$/, 'the facts table has the version as a column');
+
+  const inc = w({ cohortIds: ['c1', 'c2'] });
+  assert.match(inc.text, / AND COALESCE\(il\.distinct_id, e\.distinct_id\) IN \(SELECT m\.distinct_id FROM cohort_members m JOIN cohorts co ON co\.id = m\.cohort_id AND co\.project_id = \$4::uuid WHERE m\.cohort_id = ANY\(\$5::uuid\[\]\)\)$/);
+  assert.deepEqual(inc.values.slice(3), ['proj', ['c1', 'c2']], 'cohorts of THIS project only');
+  const exc = w({ excludeCohortIds: ['x1'] });
+  assert.match(exc.text, / AND COALESCE\(il\.distinct_id, e\.distinct_id\) NOT IN \(SELECT m\.distinct_id FROM cohort_members m JOIN cohorts co ON co\.id = m\.cohort_id AND co\.project_id = \$4::uuid WHERE m\.cohort_id = ANY\(\$5::uuid\[\]\)\)$/);
+  assert.deepEqual(exc.values.slice(3), ['proj', ['x1']]);
+  const both = w({ cohortIds: ['c1'], excludeCohortIds: ['x1'] });
+  assert.equal((both.text.match(/cohort_members/g) ?? []).length, 2);
+  assert.ok(both.text.indexOf(' IN (SELECT') < both.text.indexOf(' NOT IN (SELECT'), 'include first, exclude second: both must hold');
+  assert.equal(w({ cohortIds: [], excludeCohortIds: [] }).text, plain.text, 'empty lists add nothing');
+
+  const props = w({ properties: [{ key: 'plan', op: 'eq', value: 'pro' }, { key: 'n', op: 'gte', value: 3 }] });
+  assert.equal((props.text.match(/ AND /g) ?? []).length, 2 + 2, 'two property conditions added to the three base ones');
+  assert.deepEqual(props.values.slice(3), ['plan', 'pro', 'n', 'n', 3]);
+  assert.throws(() => w({ properties: [{ key: 'a', op: 'set' }] }, true), /pageview_facts/, 'the facts table cannot answer arbitrary property filters');
+  assert.equal(factsApply({ ...base, properties: [] }), true);
+  assert.equal(factsApply({ ...base, properties: [{ key: 'a', op: 'set' }] }), false);
+  assert.equal(factsApply({ ...base, environment: 'dev', cohortIds: ['c'] }), true);
 });
