@@ -4,9 +4,15 @@ import { cleanFilters } from '../analytics-shared/analysis';
 export interface RetentionDraft { startEvent: string; returnEvent: string; period: 'day' | 'week'; periods: number; startProperties: PropFilter[] }
 export const DEFAULT_DRAFT: RetentionDraft = { startEvent: '$pageview', returnEvent: '$pageview', period: 'day', periods: 8, startProperties: [] };
 
+/** A whole number in [min, max]; `fallback` when the value is not a finite number (a hand-edited link, an older widget). */
+export const clampInt = (v: unknown, min: number, max: number, fallback: number): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback;
+};
+
 export function buildQuery(d: RetentionDraft, filters: QueryFilters): RetentionQuery | null {
   if (!d.startEvent.trim() || !d.returnEvent.trim()) return null;
-  return { startEvent: d.startEvent.trim(), returnEvent: d.returnEvent.trim(), period: d.period, periods: Math.min(52, Math.max(1, d.periods)), startProperties: cleanFilters(d.startProperties), filters };
+  return { startEvent: d.startEvent.trim(), returnEvent: d.returnEvent.trim(), period: d.period, periods: clampInt(d.periods, 1, 52, DEFAULT_DRAFT.periods), startProperties: cleanFilters(d.startProperties), filters };
 }
 
 /** Weighted average retention per column: only cohorts old enough to have that column (non-null) count. */

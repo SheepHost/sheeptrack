@@ -52,8 +52,11 @@ export class Stat {
           // rAF timestamps can precede performance.now() on the first frame: clamp, or the value flashes negative
           const p = Math.min(1, Math.max(0, (now - t0) / D));
           if (mine !== this.run) return;
+          // Not in the DOM yet (a skeleton still covers the content: it is projected but only attached once the skeleton goes away) or
+          // any more: nobody sees the animation, so end on the real number. Stopping here would freeze the tile on its first frame.
+          if (!this.host.nativeElement.isConnected) { this.shown.set(this.final()); return; }
           this.shown.set(this.i18n.number(v * (1 - (1 - p) ** 3), dg));
-          if (p < 1 && this.host.nativeElement.isConnected) requestAnimationFrame(tick);
+          if (p < 1) requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
       });

@@ -116,3 +116,16 @@ describe('filter panel helpers', () => {
     expect(flagFilterOptions([], 'on', 'off')).toEqual([]);
   });
 });
+
+describe('duration bounds', () => {
+  it('puts a minimum above the maximum back in order, and keeps equal or single bounds', () => {
+    expect(parseSessionFilters({ durMin: '600', durMax: '10' })).toMatchObject({ durMin: '10', durMax: '600' });
+    expect(parseSessionFilters({ durMin: '10', durMax: '600' })).toMatchObject({ durMin: '10', durMax: '600' });
+    expect(parseSessionFilters({ durMin: '60', durMax: '60' })).toMatchObject({ durMin: '60', durMax: '60' });
+    expect(parseSessionFilters({ durMin: '9', durMax: '10' })).toMatchObject({ durMin: '9', durMax: '10' }); // numeric, not string, comparison
+    expect(parseSessionFilters({ durMin: '100', durMax: '20' })).toMatchObject({ durMin: '20', durMax: '100' });
+    expect(parseSessionFilters({ durMin: '60' })).toMatchObject({ durMin: '60', durMax: null });
+    const f = parseSessionFilters({ durMin: '600', durMax: '10' });
+    expect(toSessionQuery(f, { env: null, version: null }, b)).toMatchObject({ durationMin: 10_000, durationMax: 600_000 });
+  });
+});

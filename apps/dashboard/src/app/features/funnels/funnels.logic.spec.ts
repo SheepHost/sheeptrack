@@ -33,3 +33,21 @@ describe('funnels.logic', () => {
     expect(JSON.parse(funnelLink('$pageview', '/pricing')).steps).toEqual([{ event: '$pageview', properties: [{ key: 'url', op: 'contains', value: '/pricing' }] }, { event: '' }]);
   });
 });
+
+describe('funnel window edge cases', () => {
+  const draft = (windowValue: number, windowUnit: string = 'day') => ({ ...DEFAULT_DRAFT, steps: [{ event: 'a' }, { event: 'b' }], windowValue, windowUnit }) as never;
+  const secs = (v: number, unit?: string) => buildQuery(draft(v, unit), {})!.windowSeconds;
+  it('always sends a whole number of seconds between 1 s and 90 days', () => {
+    expect(secs(Number.NaN)).toBe(14 * 86400); // NaN used to go out as null
+    expect(secs(Number.POSITIVE_INFINITY)).toBe(14 * 86400);
+    expect(secs(0.5, 'minute')).toBe(30);
+    expect(secs(0.0001, 'minute')).toBe(1);
+    expect(secs(1.5, 'hour')).toBe(5400);
+    expect(secs(0)).toBe(1);
+    expect(secs(-3)).toBe(1);
+    expect(secs(90)).toBe(90 * 86400);
+    expect(secs(91)).toBe(90 * 86400);
+    expect(secs(1e12)).toBe(90 * 86400);
+    expect(secs(2, 'week')).toBe(2 * 86400); // unknown unit from a link: days, not NaN
+  });
+});

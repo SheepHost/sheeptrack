@@ -25,6 +25,8 @@ export function parseSessionFilters(q: Params): SessionFilters {
   const f = { sort: 'startedAt', order: 'desc', playlist: null } as SessionFilters;
   for (const k of TEXT_KEYS) f[k] = k === 'durMin' || k === 'durMax' ? secs(q[k]) : str(q[k]);
   for (const k of TRI_KEYS) f[k] = q[k] === 'true' || q[k] === 'false' ? q[k] : null;
+  // A minimum above the maximum matches nothing: the bounds are put back in order (as for the date range).
+  if (f.durMin !== null && f.durMax !== null && Number(f.durMin) > Number(f.durMax)) [f.durMin, f.durMax] = [f.durMax, f.durMin];
   if (SORTS.includes(q['sort'])) f.sort = q['sort'];
   if (q['order'] === 'asc') f.order = 'asc';
   if (typeof q['playlist'] === 'string' && UUID.test(q['playlist'])) f.playlist = q['playlist'];

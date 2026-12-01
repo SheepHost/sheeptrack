@@ -62,7 +62,8 @@ export class Sheet {
       untracked(() => {
         const d = this.dlg().nativeElement;
         if (open && !d.open) { d.classList.remove('closing'); d.showModal(); }
-        else if (!open && d.open) this.finish(d);
+        else if (open) d.classList.remove('closing'); // reopened while it was sliding out: it stays open
+        else if (d.open) this.finish(d);
       });
     });
   }
@@ -74,7 +75,8 @@ export class Sheet {
 
   private finish(d: HTMLDialogElement): void {
     d.classList.add('closing');
-    const done = () => { d.classList.remove('closing'); if (d.open) d.close(); };
+    // The exit animation ends later: if the sheet was reopened meanwhile (the model says open), it must not be closed under the user.
+    const done = () => { if (this.open()) return; d.classList.remove('closing'); if (d.open) d.close(); };
     const p = d.querySelector('.panel')?.getAnimations?.()[0];
     p ? void p.finished.then(done, done) : done();
   }

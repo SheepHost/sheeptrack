@@ -17,3 +17,18 @@ describe('retention.logic', () => {
     expect(buildQuery({ ...DEFAULT_DRAFT, periods: 99 }, {})?.periods).toBe(52);
   });
 });
+
+describe('retention periods edge cases', () => {
+  const periods = (n: number) => buildQuery({ ...DEFAULT_DRAFT, periods: n }, {})!.periods;
+  it('is a whole number between 1 and 52, whatever the draft holds', () => {
+    expect(periods(Number.NaN)).toBe(8); // NaN used to go out as null
+    expect(periods(4.6)).toBe(5);
+    expect(periods(0)).toBe(1);
+    expect(periods(-5)).toBe(1);
+    expect(periods(1)).toBe(1);
+    expect(periods(52)).toBe(52);
+    expect(periods(53)).toBe(52);
+    expect(periods('12' as never)).toBe(12);
+    expect(periods('abc' as never)).toBe(8);
+  });
+});

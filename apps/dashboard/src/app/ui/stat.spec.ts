@@ -31,6 +31,29 @@ describe('Stat count-up', () => {
     expect(shown(f)).toBe('200');
   });
 
+  it('a tile not in the DOM at its first frame (skeleton still covering it) ends on the real number, not on its first frame', () => {
+    const f = TestBed.createComponent(Host); f.detectChanges();
+    f.nativeElement.remove(); // projected under a visible skeleton: created, but not attached yet
+    const q = frames.splice(0);
+    q.forEach((cb) => cb(performance.now() + 20)); // first frame, p ~ 0.05: would paint "14" and stop
+    f.detectChanges();
+    expect(shown(f)).toBe('100');
+    flush(); f.detectChanges(); // no further frame of the animation moves it
+    expect(shown(f)).toBe('100');
+  });
+
+  it('a connected tile keeps animating: an intermediate frame paints a partial number and asks for the next frame', () => {
+    const f = TestBed.createComponent(Host); f.detectChanges();
+    const q = frames.splice(0);
+    q.forEach((cb) => cb(performance.now() + 20)); // p ~ 0.05, still attached
+    f.detectChanges();
+    expect(shown(f)).not.toBe('100');
+    expect(shown(f)).not.toBe('0');
+    expect(frames.length).toBeGreaterThan(0);
+    flush(); f.detectChanges();
+    expect(shown(f)).toBe('100');
+  });
+
   it('without a value change the animation reaches the final number', () => {
     const f = TestBed.createComponent(Host); f.detectChanges();
     flush(); f.detectChanges();

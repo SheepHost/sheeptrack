@@ -17,7 +17,7 @@ async function mount() {
   };
   TestBed.configureTestingModule({
     providers: [
-      { provide: PlayerFrame, useValue: { embed: signal({ external: false, url: '', target: '*' }) } },
+      { provide: PlayerFrame, useValue: { embed: signal({ external: false, url: '', target: '*' }), failed: signal(false), retry: () => undefined } },
       { provide: Settings, useValue: { value: signal({ theme: 'light', lang: 'en' }), reducedMotion: () => false } },
     ],
   });

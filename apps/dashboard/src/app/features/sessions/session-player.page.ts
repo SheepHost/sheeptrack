@@ -145,20 +145,25 @@ export class SessionPlayerPage {
   protected readonly expiryOptions = ['1', '7', '30'].map((d) => ({ value: d, label: this.t('sessions.days', { n: d }) }));
 
   protected async createLink(): Promise<void> {
-    const p = this.filters.value().project;
-    if (!p) return;
+    const p = this.filters.value().project, id = this.id();
+    if (!p || this.busy()) return;
     this.busy.set(true);
-    try { this.link.set(await this.api.createShare(p, this.id(), Number(this.expiry()))); } catch (e) { this.fail(e); } finally { this.busy.set(false); }
+    try {
+      const l = await this.api.createShare(p, id, Number(this.expiry()));
+      if (this.isCurrent(p, id)) this.link.set(l); // an answer for a replay left meanwhile is dropped: otherwise the link of another session would be shown here
+    } catch (e) { if (this.isCurrent(p, id)) this.fail(e); } finally { this.busy.set(false); }
   }
 
+  private deleting = false;
   protected async remove(): Promise<void> {
-    const p = this.filters.value().project;
-    if (!p) return;
+    const p = this.filters.value().project, id = this.id();
+    if (!p || this.deleting) return; // a second click while the request is out would delete again
+    this.deleting = true;
     try {
-      await this.api.deleteSession(p, this.id());
+      await this.api.deleteSession(p, id);
       this.toasts.show(this.t('sessions.deleted'), 'success');
-      void this.router.navigate(['/sessions'], { queryParams: this.filters.params() });
-    } catch (e) { this.fail(e); }
+      if (this.isCurrent(p, id)) void this.router.navigate(['/sessions'], { queryParams: this.filters.params() });
+    } catch (e) { this.fail(e); } finally { this.deleting = false; }
   }
 
   protected frustration = (d: SessionDetail) => frustrationTone(d.session.frustrationScore);

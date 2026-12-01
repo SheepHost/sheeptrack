@@ -92,7 +92,7 @@ export class RetentionPage {
   protected readonly countOptions = [4, 8, 12, 26].map((n) => ({ value: '' + n, label: '' + n }));
 
   protected readonly query = computed(() => buildQuery(this.draft(), toQueryFilters(this.filters.value())));
-  protected readonly a = runAnalysis<RetentionResult>('retention', () => this.query());
+  protected readonly a = runAnalysis<RetentionResult>('retention', (f) => buildQuery(this.draft(), f));
   protected readonly res = this.a.data;
   protected readonly labels = computed(() => Array.from({ length: (this.res()?.periods ?? 0) + 1 }, (_, k) => `${this.res()?.period === 'week' ? 'W' : 'D'}${k}`));
   protected readonly avg = computed(() => average(this.res()?.cohorts ?? [], this.labels().length));

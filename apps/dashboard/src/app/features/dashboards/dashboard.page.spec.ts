@@ -7,6 +7,7 @@ import { AnalyticsApi, Dashboard, Widget } from '../../core/api-analytics';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
+import { setTimezone } from '../../testing/tz';
 import { Toasts } from '../../ui';
 import { DashboardPage } from './dashboard.page';
 
@@ -256,5 +257,49 @@ describe('DashboardPage read-only (real template)', () => {
     const labels = [...el.querySelectorAll('button, a')].filter((x) => !x.closest('dialog')).map((x) => x.getAttribute('aria-label') ?? x.textContent?.trim());
     for (const k of ['ana.moveUp', 'ana.moveDown', 'dashboards.wide', 'ana.edit', 'ana.delete', 'dashboards.addWidget']) expect(labels, k).toContain(i18n.t(k));
     expect(el.querySelector<HTMLInputElement>('input.title')!.readOnly).toBe(false);
+  });
+});
+
+describe('DashboardPage notes', () => {
+  type Notes = { notes(): { id: string; ts: string; text: string }[]; noteText: { set(v: string): void }; noteDate: { (): string; set(v: string): void }; addNote(): Promise<void> };
+  const note = (id: string) => ({ id, ts: '2026-11-01T00:00:00Z', text: id });
+
+  it('shows the notes of the project on screen: a late answer for the previous project is dropped', async () => {
+    const { page, api, project } = await setup(() => of(dash([])));
+    const late = new Subject<ReturnType<typeof note>[]>();
+    (api as unknown as { annotations: (p: string) => unknown }).annotations = (p: string) => (p === 'p2' ? late : of([note('of-p3')]));
+    project.set({ id: 'p2' }); await flush();          // asks for p2's notes, slow
+    project.set({ id: 'p3' }); await flush();          // p3's come at once
+    expect((page as unknown as Notes).notes().map((n) => n.id)).toEqual(['of-p3']);
+    late.next([note('of-p2')]); late.complete(); await flush();
+    expect((page as unknown as Notes).notes().map((n) => n.id)).toEqual(['of-p3']);
+  });
+
+  it('adds nothing for an empty text or date, and one note for a double click', async () => {
+    const { page, api } = await setup(() => of(dash([])));
+    const gate = new Subject<unknown>();
+    const add = vi.fn(() => gate);
+    (api as unknown as { addAnnotation: unknown }).addAnnotation = add;
+    const n = page as unknown as Notes;
+    await n.addNote(); n.noteText.set('   '); await n.addNote();
+    expect(add).not.toHaveBeenCalled();
+    n.noteText.set('Launch'); n.noteDate.set(''); await n.addNote();
+    expect(add).not.toHaveBeenCalled();
+    n.noteDate.set('2026-11-01');
+    void n.addNote(); void n.addNote(); await flush();
+    expect(add).toHaveBeenCalledTimes(1);
+    gate.next({}); gate.complete(); await flush();
+    void n.addNote(); await flush(); // free again once the first one is done (the text was cleared: nothing to send)
+    expect(add).toHaveBeenCalledTimes(1);
+  });
+
+  it('defaults the note date to the local day, not the UTC one', async () => {
+    const restore = setTimezone('Pacific/Auckland');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-01T23:30:00Z')); // already 2 December (12:30) in Auckland
+      const { page } = await setup(() => of(dash([])));
+      expect((page as unknown as Notes).noteDate()).toBe('2026-12-02');
+    } finally { vi.useRealTimers(); restore(); }
   });
 });

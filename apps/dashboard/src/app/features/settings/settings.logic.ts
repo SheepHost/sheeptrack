@@ -37,10 +37,14 @@ export function siteOrigin(input: string): string | null {
 
 export const parseLines = (text: string): string[] => [...new Set(text.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean))];
 
-/** Locale-tolerant number parser ("12,5" ok). Returns null when empty or out of [min, max] (or non-integer when `int`). */
+/**
+ * Locale-tolerant number parser ("12,5" ok). Returns null when empty, out of [min, max], not a plain number ("1e2", "0x10", "1,000,000",
+ * a sign), or not a whole number when `int` ("1,000" is not read as 1: for a count the separator is a typo, not a decimal point).
+ */
 export function parseNumber(text: string, min: number, max: number, int = false): number | null {
-  const s = text.trim().replace(',', '.');
-  if (!s) return null;
+  const t = text.trim();
+  if (!(int ? /^\d+$/ : /^\d+(?:[.,]\d+)?$/).test(t)) return null;
+  const s = t.replace(',', '.');
   const n = Number(s);
   return Number.isFinite(n) && n >= min && n <= max && (!int || Number.isInteger(n)) ? n : null;
 }

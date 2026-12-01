@@ -62,7 +62,7 @@ export function toCsv(cols: Column[], rows: any[], sep = ','): string {
             <tbody [class.cascade]="cascade()">
               @for (r of rows(); track $index; let i = $index) {
                 <tr [style.--i]="i < max ? i : null" [attr.tabindex]="clickable() ? 0 : null" [attr.aria-describedby]="clickable() ? hintId : null" [class.click]="clickable()"
-                  (click)="clickable() && rowClick.emit(r)" (keydown.enter)="key($event, r)" (keydown.space)="key($event, r)">
+                  (click)="rowPressed($event, r)" (keydown.enter)="key($event, r)" (keydown.space)="key($event, r)">
                   @for (c of columns(); track c.key) {
                     <td [class.num]="c.num" [class.act]="c.actions">
                       @if (cell(); as tpl) { <ng-container [ngTemplateOutlet]="tpl" [ngTemplateOutletContext]="{ $implicit: r, col: c }" /> } @else { {{ val(c, r) }} }
@@ -147,6 +147,14 @@ export class Table<T = any> {
 
   protected val(c: Column<T>, r: T): unknown { return c.value ? c.value(r) : (r as any)[c.key]; }
 
+  /** A click on a link, button or field inside a cell belongs to that control: it must not also open the row. */
+  protected rowPressed(e: Event, r: any): void {
+    if (!this.clickable()) return;
+    const hit = (e.target as Element | null)?.closest?.('a[href], button, input, select, textarea, label, summary, [role="button"], [role="link"]');
+    if (hit && hit !== e.currentTarget && (e.currentTarget as Element).contains(hit)) return;
+    this.rowClick.emit(r);
+  }
+
   /** Enter/Space on the row itself only: a button or select inside the row keeps its own keys. */
   protected key(e: Event, r: any): void {
     if (!this.clickable() || e.target !== e.currentTarget) return;
@@ -157,7 +165,9 @@ export class Table<T = any> {
     // BOM: without it Excel reads the UTF-8 accents as Windows-1252 (é -> Ã©).
     const csv = toCsv(this.columns(), this.rows(), this.i18n.lang() === 'fr' ? ';' : ',');
     const url = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
-    Object.assign(document.createElement('a'), { href: url, download: `${this.csvName()}.csv` }).click();
-    URL.revokeObjectURL(url);
+    const a = Object.assign(document.createElement('a'), { href: url, download: `${this.csvName()}.csv`, hidden: true });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000); // not at once: the download may not have read the blob yet
+
   }
 }

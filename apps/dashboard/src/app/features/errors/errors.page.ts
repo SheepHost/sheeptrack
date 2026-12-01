@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, u
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
-import { Issue, ObserveApi, rangeBounds } from '../../core/api-observe';
+import { Bounds, Issue, ObserveApi, rangeBounds } from '../../core/api-observe';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, Input, Select, Table } from '../../ui';
@@ -26,7 +26,7 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
         <st-select [options]="sortOptions()" [value]="sort()" (valueChange)="set({ sort: $event })" [label]="t('sessions.sort')" />
         <form class="search" (submit)="search($event)"><st-input type="search" [label]="t('errors.search')" [(value)]="draft" /></form>
       </div>
-      @if (error()) { <st-load-error (retry)="load(true)" /> }
+      @if (error()) { <st-load-error (retry)="retry()" /> }
       <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.errors')"
         [emptyTitle]="status() === 'active' && !q() ? t('errors.empty') : t('errors.noMatch')" [emptyHelp]="'erreurs-et-sourcemaps'" [emptyText]="status() === 'active' && !q() ? t('errors.emptyText') : ''" (rowClick)="open($event)">
         <ng-template #stCell let-row let-col="col">
@@ -78,6 +78,10 @@ export class ErrorsPage {
   protected readonly loading = signal(true);
   protected readonly error = signal(false);
   private gen = 0;
+  /** Window of the first page, reused by the next ones (see EventsPage). */
+  private bounds: Bounds | null = null;
+  /** The last failed call: "Retry" repeats it, so the pages already loaded stay. */
+  private failedReset = true;
 
   constructor() {
     effect(() => { const p = this.params(); this.global.value(); untracked(() => { this.draft.set(p.q ?? ''); void this.load(true); }); });
@@ -87,18 +91,19 @@ export class ErrorsPage {
     const g = this.global.value(); if (!g.project) return;
     const gen = reset ? ++this.gen : this.gen;
     this.loading.set(true); this.error.set(false);
-    if (reset) { this.data.set([]); this.next.set(null); }
+    if (reset) { this.data.set([]); this.next.set(null); this.bounds = rangeBounds(g); }
     try {
-      const r = await this.api.issues(g.project, toIssuesQuery(this.params(), g, rangeBounds(g), reset ? null : this.next()));
+      const r = await this.api.issues(g.project, toIssuesQuery(this.params(), g, this.bounds ??= rangeBounds(g), reset ? null : this.next()));
       if (gen !== this.gen) return;
       // De-duplicated by id: the list is ordered by last occurrence, so an issue that fired between two pages can come back on the next one.
       this.data.update((d) => { const seen = new Set(d.map((x) => x.id)); return [...d, ...r.items.filter((x) => !seen.has(x.id))]; }); this.next.set(r.nextCursor);
-    } catch { if (gen === this.gen) this.error.set(true); } finally { if (gen === this.gen) this.loading.set(false); }
+    } catch { if (gen === this.gen) { this.error.set(true); this.failedReset = reset; } } finally { if (gen === this.gen) this.loading.set(false); }
   }
+  protected retry(): void { void this.load(this.failedReset); }
 
-  protected readonly columns = computed<Column[]>(() => [
+  protected readonly columns = computed<Column<{ versionList: string[] }>[]>(() => [
     { key: 'title', label: this.t('errors.col.issue') }, { key: 'status', label: this.t('errors.status') }, { key: 'count', label: this.t('errors.col.count'), num: true },
-    { key: 'firstSeen', label: this.t('errors.col.first') }, { key: 'lastSeen', label: this.t('errors.col.last') }, { key: 'versions', label: this.t('errors.col.versions') },
+    { key: 'firstSeen', label: this.t('errors.col.first') }, { key: 'lastSeen', label: this.t('errors.col.last') }, { key: 'versions', label: this.t('errors.col.versions'), value: (r) => r.versionList.join(' ') },
     { key: 'replay', label: this.t('errors.col.replay') },
   ]);
   protected readonly rows = computed(() => this.data().map((i) => ({

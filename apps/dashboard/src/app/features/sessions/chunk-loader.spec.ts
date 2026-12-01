@@ -82,3 +82,19 @@ describe('ChunkLoader', () => {
     expect(delivered).toEqual([3]);
   });
 });
+
+describe('ChunkLoader cache is least-recently-used', () => {
+  it('a chunk asked again stays cached when the oldest ones are evicted', async () => {
+    const s = setup();
+    for (let i = 0; i < ChunkLoader.CACHE; i++) { s.l.want(i); await s.finish(i); }
+    s.calls.length = 0;
+    s.l.want(0);                      // chunk 0 is the oldest, and it is used again now
+    expect(s.calls).toEqual([]);      // served from the cache
+    s.l.want(ChunkLoader.CACHE); await s.finish(ChunkLoader.CACHE); // one more: something must go
+    s.calls.length = 0;
+    s.l.want(0);
+    expect(s.calls).toEqual([]);      // 0 was refreshed, it is still there (FIFO dropped it)
+    s.l.want(1);
+    expect(s.calls).toEqual([1]);     // 1 was the least recently used
+  });
+});

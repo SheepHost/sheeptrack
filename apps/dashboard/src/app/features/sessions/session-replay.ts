@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, ElementRef, inject, input, output, resource, signal, untracked, viewChild } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { ChunkInfo, SessionComment, SessionDetail } from '../../core/api-observe';
 import { I18n } from '../../core/i18n';
 import { PlayerFrame } from './player-frame';
@@ -47,6 +48,9 @@ const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'p
                     @if (e.external) { <iframe #frame class="player" [src]="e.url" sandbox="allow-scripts allow-same-origin" allow="fullscreen" [title]="t('sessions.playerTitle')" (load)="onFrameLoad()"></iframe> }
                     @else { <iframe #frame class="player" src="/player/index.html" sandbox="allow-scripts" allow="fullscreen" [title]="t('sessions.playerTitle')" (load)="onFrameLoad()"></iframe> }
                   }
+                }
+                @if (playerConfigFailed()) {
+                  <st-load-error (retry)="retryPlayerConfig()" />
                 }
                 @if (playerStalled()) {
                   <st-load-error [message]="t('sessions.playerSilent')" (retry)="reloadPlayer()" />
@@ -98,7 +102,10 @@ export class SessionReplay {
   protected readonly t = inject(I18n).t;
   protected readonly valueOf = valueOf;
   private readonly settings = inject(Settings);
-  protected readonly embed = inject(PlayerFrame).embed;
+  private readonly playerFrame = inject(PlayerFrame);
+  protected readonly embed = this.playerFrame.embed;
+  protected readonly playerConfigFailed = this.playerFrame.failed;
+  protected retryPlayerConfig(): void { this.playerFrame.retry(); }
   readonly source = input.required<ReplaySource | null>();
   /** Event timestamp (ISO) or offset in ms to jump to once loaded. */
   readonly at = input<string | null>(null);
@@ -143,7 +150,7 @@ export class SessionReplay {
   protected readonly data = resource({
     params: () => this.source() ?? undefined,
     loader: async ({ params: src }) => {
-      const [detail, chunks] = await Promise.all([src.detail(), src.chunks().catch(() => [] as ChunkInfo[])]);
+      const [detail, chunks] = await Promise.all([src.detail(), src.chunks().catch((e: unknown) => { if (e instanceof HttpErrorResponse && e.status === 404) return [] as ChunkInfo[]; throw e; })]);
       return { source: src, detail, chunks, origin: replayOrigin(chunks, detail.session.startedAt) };
     },
   });
@@ -225,8 +232,8 @@ export class SessionReplay {
     this.post({ type: 'seek', ms: Math.max(0, ms) }); this.frame()?.nativeElement.focus();
   }
   /** Seeks the player to `ms` (player time), with the usual lead-in. */
-  seekTo(ms: number): void { this.post({ type: 'seek', ms: Math.max(0, ms - LEAD_MS) }); this.frame()?.nativeElement.focus(); }
-  protected jump(i: TimelineItem): void { this.post({ type: 'seek', ms: Math.max(0, i.t - LEAD_MS) }); this.frame()?.nativeElement.focus(); }
+  seekTo(ms: number): void { this.seek(Math.max(0, ms - LEAD_MS)); }
+  protected jump(i: TimelineItem): void { this.seekTo(i.t); } // both wait for the player when it is not ready yet (they were dropped silently)
   protected clock(ms: number): string { return fmtDuration(ms); }
   protected tone(k: ItemKind) { return k === 'error' || k === 'rage' || k === 'errorclick' ? 'danger' : k === 'network' || k === 'dead' ? 'warning' : k === 'custom' ? 'primary' : 'neutral'; }
 }

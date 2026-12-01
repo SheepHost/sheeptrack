@@ -199,16 +199,21 @@ export class FlagEditorPage {
     effect(() => { this.id(); const p = this.project(); if (p) untracked(() => void this.load()); });
   }
 
+  /** Bumped on every load (flag or project change): an answer for a flag that is no longer the one on screen is dropped, never written into the form. */
+  private gen = 0;
+
   protected async load(): Promise<void> {
     const p = this.project();
     if (!p) return;
+    const gen = ++this.gen, id = this.id();
     this.loading.set(true); this.failed.set(false); this.errors.set({}); this.result.set(null);
     try {
       const [siblings, cohorts] = await Promise.all([this.api.listAll(p, {}).then((r) => r.rows), firstValueFrom(this.api.cohorts(p)).catch(() => [] as CohortLite[])]);
+      if (gen !== this.gen) return;
       this.siblings.set(siblings); this.cohorts.set(cohorts);
-      if (this.isNew()) this.reset(emptyForm(this.filters.value().env === 'prod' ? 'prod' : 'dev'), null);
-      else { const r = await firstValueFrom(this.api.get(p, this.id())); this.reset(rowToForm(r), r); }
-    } catch { this.failed.set(true); } finally { this.loading.set(false); }
+      if (id === 'new') this.reset(emptyForm(this.filters.value().env === 'prod' ? 'prod' : 'dev'), null);
+      else { const r = await firstValueFrom(this.api.get(p, id)); if (gen !== this.gen) return; this.reset(rowToForm(r), r); }
+    } catch { if (gen === this.gen) this.failed.set(true); } finally { if (gen === this.gen) this.loading.set(false); }
   }
 
   private reset(f: FlagForm, r: FlagRow | null): void { this.form.set(f); this.baseline = JSON.stringify(f); this.row.set(r); }
@@ -253,21 +258,23 @@ export class FlagEditorPage {
 
   protected async submit(): Promise<void> {
     const p = this.project(), f = this.form();
-    if (!p || this.saving()) return;
+    if (!p || this.saving() || this.loading()) return;
     const { write } = formToWrite(f);
+    const gen = this.gen, id = this.id();
     this.saving.set(true); this.errors.set({});
     try {
-      if (this.isNew()) {
+      if (id === 'new') {
         const r = await firstValueFrom(this.api.create(p, { ...write, key: f.key, environment: f.environment }));
         this.toasts.show(this.t('flags.created'), 'success');
+        if (gen !== this.gen) return; // the user went to another flag meanwhile: the created one is not the one on screen
         this.baseline = JSON.stringify(f);
         await this.router.navigate(['/flags', r.id], { queryParams: this.filters.params(), replaceUrl: true });
       } else {
-        const r = await firstValueFrom(this.api.update(p, this.id(), write));
-        this.reset(rowToForm(r), r);
+        const r = await firstValueFrom(this.api.update(p, id, write));
         this.toasts.show(this.t('flags.saved'), 'success');
+        if (gen === this.gen) this.reset(rowToForm(r), r);
       }
-    } catch (e) { this.failure(e); } finally { this.saving.set(false); }
+    } catch (e) { if (gen === this.gen) this.failure(e); } finally { this.saving.set(false); }
   }
 
   private failure(e: unknown): void {

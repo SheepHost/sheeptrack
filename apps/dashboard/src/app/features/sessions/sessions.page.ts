@@ -185,10 +185,13 @@ export class SessionsPage {
   /** A string, compared by value: a pager that is reset to page one again does not restart the request. */
   private readonly cursor = computed(() => this.page().cursors[this.page().index]);
 
+  /** Window of the first page, kept for the next ones: it is taken from the clock only when the filters change, not on each page (the cursor would slide under it). */
+  private readonly bounds = computed(() => { this.scope(); return rangeBounds(this.global.value()); });
+
   protected readonly list = resource({
     params: () => {
       const g = this.global.value();
-      return g.project ? { project: g.project, q: toSessionQuery(this.f(), g, rangeBounds(g), this.cursor()) } : undefined;
+      return g.project ? { project: g.project, q: toSessionQuery(this.f(), g, this.bounds(), this.cursor()) } : undefined;
     },
     // The query is kept with its page: the replay queue pages on with the same bounds as the cursor it got.
     loader: async ({ params }) => ({ ...(await this.api.sessions(params.project, params.q)), query: params.q }),

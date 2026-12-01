@@ -107,3 +107,15 @@ describe('replay workflow helpers', () => {
     expect(reachedEnd(true, { current: 10000, total: 10000, playing: true })).toBe(false);
   });
 });
+
+describe('events without props', () => {
+  const ev = (name: string, props: unknown) => ({ id: name, ts: '2026-10-01T10:00:01.000Z', name, distinctId: 'u', props }) as never;
+  const origin = Date.parse('2026-10-01T10:00:00.000Z');
+  it('network and console entries survive a null or missing props (they used to throw)', () => {
+    expect(buildNetwork([ev('$network', null)], origin)).toEqual([{ t: 1000, method: 'GET', url: '', status: 0, durationMs: undefined, size: undefined }]);
+    expect(buildNetwork([ev('$network', undefined)], origin)).toHaveLength(1);
+    expect(buildConsole([ev('$console', null)], origin)).toEqual([{ t: 1000, level: 'log', text: '' }]);
+    expect(buildConsole([ev('$console', undefined)], origin)).toHaveLength(1);
+    expect(buildTimeline([ev('$error', null), ev('$autocapture', null)], origin)).toHaveLength(2);
+  });
+});

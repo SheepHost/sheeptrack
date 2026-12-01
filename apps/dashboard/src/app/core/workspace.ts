@@ -30,6 +30,9 @@ export class Workspace {
   readonly orgs = signal<Organization[]>([]);
   readonly projects = signal<Project[]>([]);
   readonly loading = signal(false);
+  /** The last load of organizations / projects failed: an empty list then means "unknown", never "no project". */
+  readonly loadError = signal(false);
+  private seq = 0;
   /** Organization whose session switch failed (the header fell back to the session org); shown with a Retry. */
   readonly failed = signal<string | null>(null);
   private tried: string | null = null; // avoids retry loops when a switch fails
@@ -44,7 +47,7 @@ export class Workspace {
 
   constructor() {
     // Signed out: forget the previous account's organizations so nothing is requested (or shown) on its behalf.
-    effect(() => { if (this.auth.user()) untracked(() => void this.refresh()); else untracked(() => { this.orgs.set([]); this.projects.set([]); this.tried = null; }); });
+    effect(() => { if (this.auth.user()) untracked(() => void this.refresh()); else untracked(() => { this.seq++; this.orgs.set([]); this.projects.set([]); this.tried = null; this.loading.set(false); this.loadError.set(false); }); });
     // Persistent selection: when the URL carries no org/project, restore the last one (or the first available).
     effect(() => {
       const f = this.filters.value(); const orgs = this.orgs(); const projects = this.projects();
@@ -61,11 +64,13 @@ export class Workspace {
   }
 
   async refresh(): Promise<void> {
-    this.loading.set(true);
+    const n = ++this.seq; // the latest call wins: a slow earlier answer must not overwrite a newer list (or a sign-out)
+    this.loading.set(true); this.loadError.set(false);
     try {
       const [orgs, projects] = await Promise.all([firstValueFrom(this.orgApi.list()), firstValueFrom(this.projectApi.list())]);
+      if (n !== this.seq) return;
       this.orgs.set(orgs); this.projects.set(projects);
-    } catch { /* offline banner / empty state handle it */ } finally { this.loading.set(false); }
+    } catch { if (n === this.seq) this.loadError.set(true); } finally { if (n === this.seq) this.loading.set(false); }
   }
 
   /** The server scopes every request to the session's organization: rebind it, then reload that organization's projects. */

@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { WritableSignal, computed, effect, inject, signal, untracked } from '@angular/core';
+import { DestroyRef, WritableSignal, effect, inject, signal, untracked } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Observable, Subscription } from 'rxjs';
 import { AnalyticsApi, PropFilter, QueryFilters, toQueryFilters } from '../../core/api-analytics';
@@ -22,19 +22,24 @@ export function errorMessage(e: unknown, fallback?: string): string {
 }
 
 /**
- * Runs `call(request)` whenever the reactive `request` changes (debounced), ignores stale answers and never clears
- * the previous result on error, so the UI can offer "Retry" without flashing empty.
+ * Runs `call(request)` whenever the reactive `request` changes (debounced) and ignores stale answers. The previous result stays while a
+ * new one computes (the chart can interpolate) and after a failure of the *same* request (so "Retry" does not flash empty); a failure of
+ * another request (other project, other filters) never keeps showing the data of the first one. `request` is also read again on `reload()`,
+ * so it should build anything that depends on the clock (a "last hour" range) when it is called, not cache it.
  */
 export function analysis<R, T>(request: () => R | null, call: (r: R) => Observable<T>, debounceMs = 250): Analysis<T> {
   const data = signal<T | null>(null), loading = signal(false), error = signal<string | null>(null);
-  let sub: Subscription | undefined, timer: ReturnType<typeof setTimeout> | undefined;
+  let sub: Subscription | undefined, timer: ReturnType<typeof setTimeout> | undefined, key: string | null = null;
   const fire = (r: R | null) => {
     sub?.unsubscribe();
-    if (r === null) { loading.set(false); return; }
+    if (r === null) { key = null; data.set(null); error.set(null); loading.set(false); return; }
+    const k = JSON.stringify(r);
     loading.set(true); error.set(null);
-    sub = call(r).subscribe({
-      next: (v) => { data.set(v); loading.set(false); },
-      error: (e) => { error.set(errorMessage(e)); loading.set(false); },
+    let obs: Observable<T>;
+    try { obs = call(r); } catch (e) { if (k !== key) { key = null; data.set(null); } error.set(errorMessage(e)); loading.set(false); return; } // e.g. an id the API choke point refuses
+    sub = obs.subscribe({
+      next: (v) => { key = k; data.set(v); loading.set(false); },
+      error: (e) => { if (k !== key) { key = null; data.set(null); } error.set(errorMessage(e)); loading.set(false); },
     });
   };
   let first = true;
@@ -42,23 +47,45 @@ export function analysis<R, T>(request: () => R | null, call: (r: R) => Observab
     const r = request();
     onCleanup(() => clearTimeout(timer));
     untracked(() => {
-      if (first || debounceMs === 0) { first = false; fire(r); } else timer = setTimeout(() => fire(r), debounceMs);
-      if (r !== null) loading.set(true);
+      if (first || debounceMs === 0) { first = false; fire(r); } else { timer = setTimeout(() => fire(r), debounceMs); if (r !== null) loading.set(true); }
     });
   });
+  inject(DestroyRef).onDestroy(() => { clearTimeout(timer); sub?.unsubscribe(); });
   return { data, loading, error, reload: () => untracked(() => fire(request())) };
 }
 
-/** Runs analytics query `kind` for the current project; `query` gets the global filters and returns null while incomplete. */
+/**
+ * Runs analytics query `kind` for the current project; `query` gets the global filters and returns null while incomplete.
+ * The filters are converted on each call (not cached), so Reload on a relative range (last hour) starts from the current time.
+ */
 export function runAnalysis<T>(kind: string, query: (filters: QueryFilters) => object | null): Analysis<T> {
   const ws = inject(Workspace), filters = inject(GlobalFilters), api = inject(AnalyticsApi);
-  const req = computed(() => { const p = ws.project()?.id, q = query(toQueryFilters(filters.value())); return p && q ? { p, q } : null; });
+  const req = () => { const p = ws.project()?.id, q = query(toQueryFilters(filters.value())); return p && q ? { p, q } : null; };
   return analysis(req, (r) => api.run<T>(r.p, kind, r.q));
 }
 
 /** localStorage that never throws (private mode, blocked site data): a draft is a convenience, never required. */
 function local(op: (s: Storage) => string | null | void): string | null {
   try { return op(localStorage) ?? null; } catch { return null; }
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** Does `v` have the shape of `fb`? Arrays hold arrays (of objects when the default does), objects hold objects, primitives keep their type. */
+function sameShape(fb: unknown, v: unknown): boolean {
+  if (Array.isArray(fb)) return Array.isArray(v) && (!isObject(fb[0]) || v.every(isObject));
+  if (isObject(fb)) return isObject(v);
+  return typeof v === typeof fb;
+}
+/** A draft read back from a link or localStorage is untrusted: keep only the fields that have the right shape, the defaults for the rest. */
+export function mergeDraft<T>(fallback: T, parsed: unknown): T {
+  const fb = fallback as Record<string, unknown>;
+  if (!isObject(fb) || !isObject(parsed)) return fallback;
+  const out: Record<string, unknown> = { ...fb };
+  for (const [k, v] of Object.entries(parsed)) {
+    if (k === '__proto__') continue;
+    if (!(k in fb) || sameShape(fb[k], v)) out[k] = v;
+  }
+  return out as T;
 }
 
 /**
@@ -72,7 +99,7 @@ export function persisted<T>(key: string, fallback: T, store?: string): Writable
   const slot = () => `st.draft.${store}.${route.snapshot.queryParamMap.get('project') ?? ''}`;
   try {
     const raw = route.snapshot.queryParamMap.get(key) ?? (store ? local((l) => l.getItem(slot())) : null);
-    if (raw) init = isStr ? (raw as T) : ({ ...fallback, ...(JSON.parse(raw) as object) } as T);
+    if (raw) init = isStr ? (raw as T) : (mergeDraft(fallback, JSON.parse(raw)) as T);
   } catch { /* malformed link or draft: use defaults */ }
   const s = signal(init);
   effect((onCleanup) => {
@@ -97,8 +124,17 @@ export function bucketLabel(b: string, interval: string, lang: string): string {
   return interval === 'hour' ? d.toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(lang, { day: 'numeric', month: 'short' });
 }
 
-/** Drop incomplete filters before sending (empty key). */
+/**
+ * Drop incomplete filters before sending: an empty key, a comparison (gt, gte, lt, lte) with no finite number yet, or an `in` with no item.
+ * The server answers 400 for those, and the form sends them on every keystroke while the user is still typing.
+ */
 export const cleanFilters = (f: PropFilter[] | undefined): PropFilter[] | undefined => {
-  const out = (f ?? []).filter((x) => x.key.trim());
+  const complete = (x: PropFilter): boolean => {
+    if (!x.key.trim()) return false;
+    if (['gt', 'gte', 'lt', 'lte'].includes(x.op)) return (typeof x.value === 'number' || (typeof x.value === 'string' && x.value.trim() !== '')) && Number.isFinite(Number(x.value));
+    if (x.op === 'in') return Array.isArray(x.value) && x.value.length > 0;
+    return true;
+  };
+  const out = (f ?? []).filter(complete);
   return out.length ? out : undefined;
 };

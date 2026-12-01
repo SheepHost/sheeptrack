@@ -9,34 +9,41 @@ export const WIDGET_ROUTE: Record<Widget['type'], { path: string; tab?: string }
   attribution: { path: '/paths', tab: 'attribution' }, web: { path: '/overview' },
 };
 
+/** Route of a widget; a type this version does not know (a newer server) just opens the dashboards. */
+export const widgetRoute = (w: Pick<Widget, 'type'>): { path: string; tab?: string } => WIDGET_ROUTE[w.type] ?? { path: '/dashboards' };
+
+// Saved params come from the server and were written by other versions: every list or number may be missing.
 export function trendsToDraft(q: TrendsQuery): InsightDraft {
   return {
-    series: q.series.map((s) => ({ ...emptySeries(), event: s.event, math: s.math ?? 'total', property: s.property ?? '', properties: s.properties ?? [] })),
-    formula: q.formula ?? '', interval: q.interval, breakdown: q.breakdown?.property ?? '', compare: !!q.compare, chart: 'line',
+    series: (q.series ?? []).map((s) => ({ ...emptySeries(), event: s.event, math: s.math ?? 'total', property: s.property ?? '', properties: s.properties ?? [] })),
+    formula: q.formula ?? '', interval: q.interval ?? 'day', breakdown: q.breakdown?.property ?? '', compare: !!q.compare, chart: 'line',
   };
 }
 
 /** Picks the largest unit that divides the window exactly (1209600 s -> 14 days). */
 export function funnelToDraft(q: FunnelQuery): FunnelDraft {
-  const w = q.windowSeconds ?? 14 * 86400;
+  const w = typeof q.windowSeconds === 'number' && Number.isFinite(q.windowSeconds) && q.windowSeconds > 0 ? q.windowSeconds : 14 * 86400;
   const unit = (['day', 'hour', 'minute'] as WindowUnit[]).find((u) => w % UNIT_SECONDS[u] === 0) ?? 'minute';
   return {
-    steps: q.steps.map((s) => ({ event: s.event, optional: s.optional, properties: s.properties })),
+    steps: (q.steps ?? []).map((s) => ({ event: s.event, optional: s.optional, properties: s.properties })),
     windowValue: Math.max(1, Math.round(w / UNIT_SECONDS[unit])), windowUnit: unit, order: q.order ?? 'strict', breakdown: q.breakdown?.property ?? '', compare: !!q.compare,
   };
 }
 
 export const retentionToDraft = (q: RetentionQuery): RetentionDraft => ({
-  startEvent: q.startEvent, returnEvent: q.returnEvent, period: q.period, periods: q.periods ?? 8, startProperties: q.startProperties ?? [],
+  startEvent: q.startEvent ?? '', returnEvent: q.returnEvent ?? '', period: q.period ?? 'day', periods: q.periods ?? 8, startProperties: q.startProperties ?? [],
 });
 
 /** Query-string (`q`, `tab`) that reopens a widget in its analysis view; unknown types just open the view. */
 export function widgetQuery(w: Widget): Record<string, string> {
-  const r = WIDGET_ROUTE[w.type], p = w.params;
+  const r = widgetRoute(w), p = w.params ?? {};
   const out: Record<string, string> = r.tab ? { tab: r.tab } : {};
-  if (w.type === 'trends') out['q'] = JSON.stringify(trendsToDraft(p as unknown as TrendsQuery));
-  else if (w.type === 'funnel') out['q'] = JSON.stringify(funnelToDraft(p as unknown as FunnelQuery));
-  else if (w.type === 'retention') out['q'] = JSON.stringify(retentionToDraft(p as unknown as RetentionQuery));
+  // Params this version cannot read must not take the whole dashboard down: the link then opens the view without a query.
+  try {
+    if (w.type === 'trends') out['q'] = JSON.stringify(trendsToDraft(p as unknown as TrendsQuery));
+    else if (w.type === 'funnel') out['q'] = JSON.stringify(funnelToDraft(p as unknown as FunnelQuery));
+    else if (w.type === 'retention') out['q'] = JSON.stringify(retentionToDraft(p as unknown as RetentionQuery));
+  } catch { /* unreadable params: no query */ }
   return out;
 }
 

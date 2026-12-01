@@ -1,4 +1,5 @@
 import { PathsQuery, QueryFilters } from '../../core/api-analytics';
+import { clampInt } from '../retention/retention.logic';
 import { parsePatterns } from './sankey.logic';
 
 /** Tabs of the Paths page, in display order (also listed in the command palette). */
@@ -10,7 +11,7 @@ export const DEFAULT_PATHS: PathsDraft = { startPath: '', endPath: '', steps: 4,
 export function buildPathsQuery(d: PathsDraft, filters: QueryFilters): PathsQuery {
   const groupPatterns = parsePatterns(d.patterns);
   return {
-    steps: Math.min(10, Math.max(2, d.steps)), limit: Math.min(200, Math.max(1, d.limit)),
+    steps: clampInt(d.steps, 2, 10, DEFAULT_PATHS.steps), limit: clampInt(d.limit, 1, 200, DEFAULT_PATHS.limit),
     ...(d.startPath.trim() ? { startPath: d.startPath.trim() } : {}), ...(d.endPath.trim() ? { endPath: d.endPath.trim() } : {}),
     ...(groupPatterns.length ? { groupPatterns } : {}), filters,
   };

@@ -7,6 +7,14 @@ describe('analytics-shared', () => {
     expect(cleanFilters([{ key: ' ', op: 'eq' }])).toBeUndefined();
     expect(cleanFilters([{ key: 'a', op: 'eq', value: 1 }])).toHaveLength(1);
   });
+
+  it('drops a comparison with no number yet and an empty `in`, keeps the complete ones', () => {
+    expect(cleanFilters([{ key: 'a', op: 'gt', value: '' }])).toBeUndefined();
+    expect(cleanFilters([{ key: 'a', op: 'lte', value: 'abc' }])).toBeUndefined();
+    expect(cleanFilters([{ key: 'a', op: 'gte' }])).toBeUndefined();
+    expect(cleanFilters([{ key: 'a', op: 'in', value: [] }])).toBeUndefined();
+    expect(cleanFilters([{ key: 'a', op: 'gt', value: 0 }, { key: 'b', op: 'lt', value: '2.5' }, { key: 'c', op: 'in', value: ['x'] }, { key: 'd', op: 'set' }, { key: 'e', op: 'eq', value: '' }])).toHaveLength(5);
+  });
   it('rotates the palette from the view accent without cycling data order', () => {
     expect(seriesColor(0, 4)).toBe('var(--series-4)');
     expect(seriesColor(3, 4)).toBe('var(--series-1)');

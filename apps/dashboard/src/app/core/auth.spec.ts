@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Connectivity } from './api';
-import { Auth } from './auth';
+import { Auth, authGuard } from './auth';
 
 const me = { user: { id: 'u', email: 'a@b.c' }, organizations: [], currentOrganizationId: null, tenancyMode: 'multi' as const };
 
@@ -49,5 +49,38 @@ describe('Auth', () => {
     expect(await first).toBeNull();
     expect(await auth.ensure()).toBeNull();
     http.expectNone((r) => r.url.endsWith('/me'));
+  });
+});
+
+describe('authGuard when the server cannot be reached', () => {
+  beforeEach(() => TestBed.configureTestingModule({ providers: [provideRouter([{ path: 'login', children: [] }, { path: 'unavailable', children: [] }]), provideHttpClient(), provideHttpClientTesting()] }));
+  const run = async (status: number) => {
+    const http = TestBed.inject(HttpTestingController);
+    const result = TestBed.runInInjectionContext(() => authGuard({} as never, { url: '/flags?x=1' } as never)) as Promise<unknown>;
+    await Promise.resolve();
+    const req = http.expectOne((r) => r.url.endsWith('/me'));
+    status === 0 ? req.error(new ProgressEvent('error'), { status: 0 }) : req.flush('x', { status, statusText: 'x' });
+    return String(await result);
+  };
+
+  it.each([500, 502, 503, 0])('a %s on /me goes to the retry screen, not to the login form', async (status) => {
+    const url = await run(status);
+    expect(url).toContain('/unavailable');
+    expect(url).toContain('redirect=%2Fflags%3Fx%3D1');
+    expect(TestBed.inject(Auth).unavailable()).toBe(true);
+  });
+
+  it('a 401 on /me goes to the login form', async () => {
+    expect(await run(401)).toContain('/login');
+    expect(TestBed.inject(Auth).unavailable()).toBe(false);
+  });
+
+  it('a later good answer clears the unavailable state and lets the guard through', async () => {
+    await run(503);
+    const auth = TestBed.inject(Auth), http = TestBed.inject(HttpTestingController);
+    const again = auth.ensure();
+    http.expectOne((r) => r.url.endsWith('/me')).flush(me);
+    expect(await again).toEqual(me.user);
+    expect(auth.unavailable()).toBe(false);
   });
 });

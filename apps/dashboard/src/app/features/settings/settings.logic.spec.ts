@@ -105,3 +105,22 @@ describe('firstEvent', () => {
     expect(firstEvent(null)).toBeNull();
   });
 });
+
+describe('parseNumber strictness', () => {
+  it('refuses what Number() would accept by surprise', () => {
+    for (const bad of ['1e2', '0x10', '1e', 'Infinity', '-1', '+5', '1,000,000', '1.2.3', '1,', ',5', '.5', ' ', '12abc', '1 000']) expect(parseNumber(bad, 0, 1e9), bad).toBeNull();
+    expect(parseNumber(' 12,5 ', 0, 100)).toBe(12.5);
+    expect(parseNumber('0', 0, 100)).toBe(0);
+    expect(parseNumber('100', 0, 100)).toBe(100);
+    expect(parseNumber('0,125', 0, 100)).toBe(0.125);
+  });
+  it('a count is digits only: "1,000" is not read as 1', () => {
+    expect(parseNumber('1,000', 1, 3650, true)).toBeNull();
+    expect(parseNumber('1.000', 1, 3650, true)).toBeNull();
+    expect(parseNumber('12.0', 1, 3650, true)).toBeNull();
+    expect(parseNumber('365', 1, 3650, true)).toBe(365);
+    expect(parseNumber('3651', 1, 3650, true)).toBeNull();
+    expect(parseNumber('0', 1, 3650, true)).toBeNull();
+  });
+  it('the percentage fields follow', () => { expect(fromPercent('1e2')).toBeNull(); expect(fromPercent('50')).toBe(0.5); expect(fromPercent('101')).toBeNull(); });
+});

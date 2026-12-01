@@ -47,7 +47,7 @@ export function rateBars(a: ExperimentAnalysis): { variant: string; rate: number
 
 /** Share (0..1) of the minimum sample reached by the smallest arm. */
 export const sampleProgress = (a: ExperimentAnalysis): number | null =>
-  a.minSampleSizePerVariant ? Math.min(1, Math.min(...a.variants.map((v) => v.exposed)) / a.minSampleSizePerVariant) : null;
+  a.minSampleSizePerVariant && a.variants.length ? Math.min(1, Math.min(...a.variants.map((v) => v.exposed)) / a.minSampleSizePerVariant) : null; // no variant yet: Math.min() of nothing is Infinity, which read as 100 %
 
 export const daysLeft = (startedAt: string | null, durationDays: number | undefined, now = Date.now()): number | null =>
   startedAt && durationDays ? Math.max(0, Math.ceil((new Date(startedAt).getTime() + durationDays * 864e5 - now) / 864e5)) : null;

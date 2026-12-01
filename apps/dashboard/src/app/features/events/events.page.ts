@@ -2,13 +2,13 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
-import { EventRow, ObserveApi, PropFilter, rangeBounds } from '../../core/api-observe';
+import { Bounds, EventRow, ObserveApi, PropFilter, rangeBounds } from '../../core/api-observe';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, Input, Select, Sheet, Table } from '../../ui';
 import { Autocomplete, debounce } from '../observe/autocomplete';
 import { LoadError } from '../observe/load-error';
-import { OPS, parseEventFilters, propEntries, serializeEventFilters, toEventsQuery } from './events.logic';
+import { OPS, needsValue, parseEventFilters, propEntries, serializeEventFilters, toEventsQuery } from './events.logic';
 import { ProjectGate } from '../observe/project-gate';
 import { funnelLink } from '../funnels/funnels.logic';
 import { trendLink } from '../insights/insights.logic';
@@ -40,7 +40,7 @@ import { removeAt } from '../../core/list';
             <st-autocomplete [label]="t('events.propKey')" [(value)]="propKey" [options]="keys()" (typed)="suggestValues()" />
             <st-select [options]="opOptions()" [(value)]="propOp" [label]="t('events.propOp')" />
             <st-autocomplete [label]="t('events.propValue')" [(value)]="propValue" [options]="values()" (typed)="suggestValues()" />
-            <div class="add"><button st-button type="button" (click)="addProp()" [disabled]="!propKey()">{{ t('events.addProp') }}</button></div>
+            <div class="add"><button st-button type="button" (click)="addProp()" [disabled]="!canAddProp()">{{ t('events.addProp') }}</button></div>
           </div>
           @if (props().length) {
             <ul class="chips">
@@ -56,7 +56,7 @@ import { removeAt } from '../../core/list';
         </div>
       </form>
 
-      @if (error()) { <st-load-error (retry)="load(true)" /> }
+      @if (error()) { <st-load-error (retry)="retry()" /> }
       <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.events')" [csvName]="'events'"
         [emptyTitle]="hasFilters() ? t('events.noMatch') : received() ? t('observe.filtered') : t('events.empty')" [emptyHelp]="'evenements-personnalises'"
         [emptyText]="hasFilters() ? '' : received() ? t('observe.filteredHint') : t('events.emptyText')" (rowClick)="selected.set($event.raw)">
@@ -134,6 +134,10 @@ export class EventsPage {
   protected readonly received = everReceived(() => !this.loading() && !this.error() && !this.rowsData().length && !this.hasFilters());
   protected readonly wide = WIDE_FILTERS;
   private gen = 0;
+  /** Window of the first page: the next pages ask for the same one (a fresh "now" per page would slide the window under the cursor). */
+  private bounds: Bounds | null = null;
+  /** What the last failed call was, so that "Retry" repeats that call and does not throw away the pages already loaded. */
+  private failedReset = true;
 
   constructor() {
     const names = debounce(() => void this.fetchNames(), 200), values = debounce(() => void this.fetchValues(), 200);
@@ -156,22 +160,26 @@ export class EventsPage {
     const g = this.global.value(); if (!g.project) return;
     const gen = reset ? ++this.gen : this.gen;
     this.loading.set(true); this.error.set(false);
-    if (reset) { this.rowsData.set([]); this.next.set(null); }
+    if (reset) { this.rowsData.set([]); this.next.set(null); this.bounds = rangeBounds(g); }
     try {
-      const r = await this.api.events(g.project, toEventsQuery(this.f(), g, rangeBounds(g), reset ? null : this.next()));
+      const r = await this.api.events(g.project, toEventsQuery(this.f(), g, this.bounds ??= rangeBounds(g), reset ? null : this.next()));
       if (gen !== this.gen) return; // a newer query superseded this one
       this.rowsData.update((rows) => [...rows, ...r.events]); this.next.set(r.nextCursor);
-    } catch { if (gen === this.gen) this.error.set(true); } finally { if (gen === this.gen) this.loading.set(false); }
+    } catch { if (gen === this.gen) { this.error.set(true); this.failedReset = reset; } } finally { if (gen === this.gen) this.loading.set(false); }
   }
+  protected retry(): void { void this.load(this.failedReset); }
 
-  protected readonly columns = computed<Column[]>(() => [
-    { key: 'time', label: this.t('events.col.time') }, { key: 'name', label: this.t('events.col.name') }, { key: 'user', label: this.t('sessions.col.user') }, { key: 'props', label: this.t('events.col.props') },
+  protected readonly columns = computed<Column<{ raw: EventRow }>[]>(() => [
+    // `value`: what the CSV export holds. Without it the time column gave the relative label ("Today, 10:09") and the properties "[object Object]".
+    { key: 'time', label: this.t('events.col.time'), value: (r) => r.raw.ts }, { key: 'name', label: this.t('events.col.name') }, { key: 'user', label: this.t('sessions.col.user') },
+    { key: 'props', label: this.t('events.col.props'), value: (r) => JSON.stringify(r.raw.props ?? {}) },
   ]);
   protected readonly rows = computed(() => this.rowsData().map((e) => ({ raw: e, time: this.i18n.recent(e.ts), timeExact: this.i18n.date(e.ts), name: e.name, user: e.distinctId, props: propEntries(e.props, 2) })));
 
+  protected readonly canAddProp = computed(() => !!this.propKey().trim() && (!needsValue(this.propOp() as PropFilter['op']) || !!this.propValue()));
   protected addProp(): void {
-    const key = this.propKey().trim(); if (!key) return;
-    const p: PropFilter = { key, op: this.propOp() as PropFilter['op'], ...(this.propValue() ? { value: this.propValue() } : {}) };
+    const key = this.propKey().trim(); if (!key || !this.canAddProp()) return;
+    const p: PropFilter = { key, op: this.propOp() as PropFilter['op'], ...(needsValue(this.propOp() as PropFilter['op']) ? { value: this.propValue() } : {}) };
     this.props.update((a) => [...a, p]);
     this.propKey.set(''); this.propValue.set('');
   }
