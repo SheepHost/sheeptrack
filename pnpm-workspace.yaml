@@ -7,6 +7,9 @@ trustPolicy: no-downgrade
 trustPolicyExclude:
   - prisma@7.10.1
 minimumReleaseAge: 10080
+# cross-spawn 7.1.x corrige GHSA-ghv9-86vm-4v8m (critique) et date du 2026-11-28 : sous les 7 jours exigés. Exception limitée à ce paquet ; à retirer une fois 7.1.x plus vieux que 7 jours (à partir du 2026-12-05).
+minimumReleaseAgeExclude:
+  - cross-spawn
 allowBuilds:
   '@prisma/engines': true
   '@scarf/scarf': false
@@ -24,3 +27,4 @@ overrides:
   fast-uri@<3.1.9: ^3.1.9
   effect@<3.22.1: ^3.22.1
   '@hono/node-server@>=2.0.0 <2.1.6': ^2.1.6
+  cross-spawn@<7.1.0: ^7.1.0
