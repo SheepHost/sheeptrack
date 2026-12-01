@@ -138,3 +138,15 @@ test('live feed: a sixth SSE stream of the same user is a 429, closing one frees
   assert.equal(status, 200, 'a slot was freed by the closed stream');
   for (const c of [...ctls, reopened]) c.abort();
 });
+
+test('project fields: null is not a value (a PATCH with null on a required column was a 500), replayQuotaMonth: null removes the quota', async () => {
+  const pid = (await A.client.req('POST', '/api/v1/projects', { name: `nulls-${randomUUID()}`, replayQuotaMonth: 5 })).json.id as string;
+  for (const field of ['name', 'timezone', 'allowedOrigins', 'allowedAppIds', 'environmentDefault', 'eventSampleRate', 'sessionSampleRate', 'replaySampleRate', 'retentionEventsDays', 'retentionReplayDays', 'settings']) {
+    const r = await A.client.req('PATCH', `/api/v1/projects/${pid}`, { [field]: null });
+    assert.equal(r.status, 400, `${field}: null → ${r.status} ${r.text}`);
+  }
+  const cleared = await A.client.req('PATCH', `/api/v1/projects/${pid}`, { replayQuotaMonth: null });
+  assert.equal(cleared.status, 200, cleared.text);
+  assert.equal(cleared.json.replayQuotaMonth, null);
+  assert.equal((await A.client.req('POST', '/api/v1/projects', { name: `nulls2-${randomUUID()}`, timezone: null })).status, 400);
+});
