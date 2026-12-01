@@ -1,3 +1,4 @@
+import { isIsoInstant } from '../../core/iso.js';
 import { FROM_EVENTS, QueryError, UID, empty, num, numericProp, pathSql, sql, whereSql, type Filters, type Run, type Scope } from './common.js';
 
 export interface EventRow { id: string; ts: string; name: string; distinctId: string; personId: string; sessionId: string | null; environment: string; props: Record<string, unknown> }
@@ -17,7 +18,7 @@ export async function listEvents(run: Run, s: Scope, q: ListSpec): Promise<{ eve
   if (q.sessionId) extra.push(sql`e.session_id = ${q.sessionId}::text`);
   if (q.cursor) {
     const [ts, id] = Buffer.from(q.cursor, 'base64url').toString().split('|');
-    if (!ts || !id || Number.isNaN(Date.parse(ts)) || !UUID.test(id)) throw new QueryError('Invalid cursor');
+    if (!isIsoInstant(ts) || !id || !UUID.test(id)) throw new QueryError('Invalid cursor'); // ISO exactly as issued: Date.parse accepts '1', ::timestamptz does not
     extra.push(sql`(e.ts, e.id) < (${ts}::timestamptz, ${id}::uuid)`);
   }
   const rows = await run<Raw>(sql`

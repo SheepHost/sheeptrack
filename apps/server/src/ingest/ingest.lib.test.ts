@@ -222,6 +222,8 @@ test('flagProps: ids and e-mail never come from the caller (no membership oracle
   const fr: FlagDefinition = { key: 'f', active: true, rollout_percent: 100, groups: [{ conditions: [{ property: 'country', operator: 'eq', value: 'FR' }] }] };
   assert.equal(evaluateFlag(fr, 'me', flagProps({ country: 'FR' }, {}, 'me')).enabled, false);
   assert.equal(evaluateFlag(fr, 'me', flagProps({}, {}, 'me', 'FR')).enabled, true);
+  assert.equal(flagProps({ country: 'FR' }, {}, 'me', undefined, true).country, 'FR', 'the admin preview types its own country');
+  assert.equal(flagProps({ country: 'FR' }, {}, 'me', 'ES', true).country, 'ES', 'GeoIP still wins when there is one');
   const flag: FlagDefinition = { key: 'f', active: true, rollout_percent: 100, groups: [{ conditions: [{ property: 'email', operator: 'eq', value: 'victim@x.io' }] }] };
   assert.equal(evaluateFlag(flag, 'me', flagProps({ email: 'victim@x.io' }, {}, 'me')).enabled, false);
 });

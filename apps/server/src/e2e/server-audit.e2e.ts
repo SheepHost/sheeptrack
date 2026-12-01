@@ -47,3 +47,30 @@ test('replay chunks: the share-link route stays no-store, the admin route keeps 
   assert.equal(admin.status, 200);
   assert.equal(admin.headers.get('cache-control'), 'private, max-age=300');
 });
+
+test('malformed analysis specs are 400s: formulas, cursors, property filter operands (were NaN or a 500)', async () => {
+  const pid = (await A.client.req('POST', '/api/v1/projects', { name: `spec-${randomUUID()}`, timezone: 'UTC' })).json.id as string;
+  const api = (p: string) => `/api/v1/projects/${pid}${p}`;
+  const trends = (body: object) => A.client.req('POST', api('/analytics/trends'), { interval: 'day', series: [{ id: 'A', event: '$pageview' }, { id: 'B', event: '$pageview' }], ...body });
+  assert.equal((await trends({ formula: 'A/B' })).status, 201);
+  for (const formula of ['A+', '()', '(A', 'A B', '*A']) {
+    const r = await trends({ formula });
+    assert.equal(r.status, 400, `${formula} → ${r.status} ${r.text}`);
+  }
+  const id = randomUUID();
+  const cur = (s: string) => Buffer.from(s).toString('base64url');
+  for (const ts of ['1', '2026', '2026-02-31T00:00:00.000Z']) assert.equal((await A.client.req('GET', api(`/events?cursor=${cur(`${ts}|${id}`)}`))).status, 400, ts);
+  assert.equal((await A.client.req('GET', api(`/events?cursor=${cur(`2026-01-01T00:00:00.000Z|${id}`)}`))).status, 200);
+  const scur = (v: string) => Buffer.from(JSON.stringify([v, 's1'])).toString('base64url');
+  assert.equal((await A.client.req('GET', api(`/sessions?cursor=${scur('1')}`))).status, 400);
+  assert.equal((await A.client.req('GET', api(`/sessions?cursor=${scur('2026-01-01T00:00:00.000Z')}`))).status, 200);
+  assert.equal((await A.client.req('GET', api('/sessions?flag=novalue'))).status, 400);
+  const filter = (f: object) => trends({ filters: { properties: [f] } });
+  assert.equal((await filter({ key: 'plan', op: 'eq', value: 'pro' })).status, 201);
+  assert.equal((await filter({ key: 'plan', op: 'set' })).status, 201);
+  for (const f of [{ key: 'plan', op: 'eq' }, { key: 'n', op: 'gt', value: 'abc' }, { key: 'n', op: 'lt' }, { key: 'plan', op: 'in', value: [] }]) {
+    const r = await filter(f);
+    assert.equal(r.status, 400, `${JSON.stringify(f)} → ${r.status}`);
+  }
+  assert.equal((await A.client.req('POST', api('/analytics/retention'), { startEvent: 'x'.repeat(201), returnEvent: 'b', period: 'day' })).status, 400);
+});

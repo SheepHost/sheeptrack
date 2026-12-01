@@ -236,7 +236,7 @@ export class FlagsService {
   /**
    * Admin preview: what would this user get? Same inputs as POST /i/v1/flags (IngestService.evaluateFlags), through the same
    * functions: the person's stored traits and cohorts (one flagContext lookup), the typed properties without ids or e-mail
-   * (flagProps). The country comes from GeoIP for an SDK; here it is the one typed in the properties. A failing lookup is an
+   * (flagProps). The country comes from GeoIP for an SDK; here it is the one typed in the properties (the only caller of flagProps that trusts it). A failing lookup is an
    * error, not "not a member": the preview must not show a result the SDK would not get.
    */
   async evaluate(t: TenantStore, projectId: string, flagId: string, dto: EvaluateFlagDto) {
@@ -247,7 +247,7 @@ export class FlagsService {
     const ids = cohortIds([def]).filter((id) => UUID_RE.test(id));
     const { traits, memberOf } = await this.cohorts.flagContext(t.orgId!, projectId, dto.distinctId, ids);
     const r = resolveCohorts(def, memberOf);
-    return evaluateFlag(r.flag, dto.distinctId, { ...flagProps(dto.properties, traits, dto.distinctId), ...r.props });
+    return evaluateFlag(r.flag, dto.distinctId, { ...flagProps(dto.properties, traits, dto.distinctId, undefined, true), ...r.props });
   }
 
   // ---------- FR-FLG-13: scheduled activation, once a minute ----------

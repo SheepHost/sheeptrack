@@ -4,6 +4,7 @@ import { gzipSync } from 'node:zlib';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
+import { isIsoInstant } from '../core/iso.js';
 import { isGzip } from '../ingest/ingest.lib.js';
 import type { SessionsQuery } from './dto.js';
 import { FRUSTRATED_MIN_SCORE } from './replay-workflow.lib.js';
@@ -82,12 +83,13 @@ export class ReplayService {
     }
     if (q.flag) {
       const i = q.flag.indexOf('=');
+      if (i < 1) throw new BadRequestException('flag must be "key=value"'); // the DTO checks it for the query string, not a saved playlist filter
       add(has(Prisma.sql`e.name = '$feature_flag_called' AND e.props->>'flag' = ${q.flag.slice(0, i)} AND COALESCE(e.props->>'variant', e.props->>'enabled') = ${q.flag.slice(i + 1)}`));
     }
     if (q.cursor) {
       const c = decodeCursor(q.cursor);
       // Numeric sorts are int columns: a ten-digit value above 2^31-1 would fail the cast in PostgreSQL instead of here.
-      if (sort === 'startedAt' ? Number.isNaN(Date.parse(c.v)) : !/^\d{1,10}$/.test(c.v) || Number(c.v) > 2147483647) throw new BadRequestException('Invalid cursor');
+      if (sort === 'startedAt' ? !isIsoInstant(c.v) : !/^\d{1,10}$/.test(c.v) || Number(c.v) > 2147483647) throw new BadRequestException('Invalid cursor');
       const cmp = q.order === 'asc' ? Prisma.sql`>` : Prisma.sql`<`;
       where.push(Prisma.sql`(${col}, s.id) ${cmp} (${c.v}::${Prisma.raw(CAST[sort])}, ${c.id})`);
     }

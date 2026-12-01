@@ -76,9 +76,34 @@ export const bucketIndexSql = (u: Unit, tz: string, first: string): Sql => {
 export const numericProp = (key: string): Sql =>
   sql`(CASE WHEN jsonb_typeof(e.props -> ${key}::text) = 'number' THEN (e.props ->> ${key}::text)::numeric END)`;
 
+/** Longest operand of a property filter (a value, or one item of `in`), and most items of `in`. */
+export const MAX_PROP_VALUE = 1000;
+export const MAX_PROP_IN = 100;
+
+/**
+ * Why `f` cannot be evaluated, or null when it can. Every operator but set / not_set needs an operand: without one `String(undefined)`
+ * would filter on the text "undefined". Comparisons need a finite number (a numeric string is read as one, like the SQL does with
+ * `Number(v)`); `in` takes a list (or one value) of scalars.
+ */
+export function propFilterError(f: { op: string; value?: unknown }): string | null {
+  const v = f.value;
+  const scalar = (x: unknown) => (typeof x === 'string' && x.length <= MAX_PROP_VALUE) || typeof x === 'number' && Number.isFinite(x) || typeof x === 'boolean';
+  switch (f.op) {
+    case 'set': case 'not_set': return null;
+    case 'gt': case 'gte': case 'lt': case 'lte':
+      return (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) && Number.isFinite(Number(v)) ? null : `${f.op} needs a finite number`;
+    case 'in':
+      return Array.isArray(v) ? (v.length > 0 && v.length <= MAX_PROP_IN && v.every(scalar) ? null : `in needs 1 to ${MAX_PROP_IN} strings, numbers or booleans`) : scalar(v) ? null : 'in needs a list of values';
+    default:
+      return scalar(v) ? null : `${f.op} needs a string, number or boolean value`;
+  }
+}
+
 export function propFilterSql(f: PropFilter): Sql {
   // A NUL (or a lone surrogate) in the key or the operand is refused by PostgreSQL: the caller's mistake (400), not a 500.
   if (hasUnstorableText(f.key) || hasUnstorableText(f.value)) throw new QueryError('Property filter contains a NUL character or an unpaired surrogate');
+  const bad = propFilterError(f);
+  if (bad) throw new QueryError(`Invalid property filter on "${f.key}": ${bad}`);
   const t = sql`(e.props ->> ${f.key}::text)`;
   const v = f.value;
   switch (f.op) {

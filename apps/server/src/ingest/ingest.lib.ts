@@ -428,12 +428,13 @@ const SPOOFABLE_PROPS = ['distinct_id', '$distinct_id', 'email', '$email'];
  * holding the public key could ask "is victim@x in this list"): ids are the evaluated distinct_id, e-mail a stored trait,
  * country the GeoIP one.
  */
-export function flagProps(client: Record<string, unknown> | undefined, traits: Record<string, unknown>, distinctId: string, country?: string): Record<string, unknown> {
+export function flagProps(client: Record<string, unknown> | undefined, traits: Record<string, unknown>, distinctId: string, country?: string, trustTypedCountry = false): Record<string, unknown> {
   const props: Record<string, unknown> = { ...client };
   for (const k of SPOOFABLE_PROPS) delete props[k];
   // `country` only ever comes from the GeoIP lookup (neither the caller nor a stored trait, both writable with the public key): none known = none at all.
-  const { country: _client, ...rest } = { ...props, ...traits };
-  return { ...rest, ...(country ? { country } : {}), distinct_id: distinctId, $distinct_id: distinctId };
+  // The dashboard preview of a flag is the one caller that types a country on purpose, to see what a visitor from there would get.
+  const { country: typed, ...rest } = { ...props, ...traits };
+  return { ...rest, ...(country ? { country } : trustTypedCountry && typed !== undefined ? { country: typed } : {}), distinct_id: distinctId, $distinct_id: distinctId };
 }
 
 const LOG_LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const;

@@ -139,3 +139,17 @@ test('detail: a session that grows past the limit after the count is capped at t
   assert.equal(d.events.length, MAX_TIMELINE_EVENTS);
   assert.deepEqual([d.truncated, d.omitted], [false, null]);
 });
+
+test('list: a cursor Date.parse accepts but timestamptz does not, and a flag filter without "=", are 400 before any query', async () => {
+  let queried = false;
+  const svc = new ReplayService({ withOrg: async () => { queried = true; return []; } } as unknown as PrismaService, {} as S3Service);
+  const cursor = (v: string) => Buffer.from(JSON.stringify([v, 's1'])).toString('base64url');
+  for (const v of ['1', '2026', '2026-01-01', '2026-02-31T00:00:00.000Z', '2026-01-01T00:00:00Z']) {
+    await assert.rejects(svc.list('o', 'p', { cursor: cursor(v) }), /Invalid cursor/, v);
+  }
+  // A saved playlist filter reaches list() without the DTO's pattern.
+  for (const flag of ['nokey', '=value']) await assert.rejects(svc.list('o', 'p', { flag } as never), /flag must be/, flag);
+  assert.equal(queried, false);
+  await svc.list('o', 'p', { cursor: cursor('2026-01-01T00:00:00.000Z'), flag: 'checkout=true' });
+  assert.equal(queried, true);
+});
