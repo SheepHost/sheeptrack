@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
-import { EventRow, ObserveApi, PropFilter, rangeBounds } from '../../core/api-observe';
+import { Bounds, EventRow, ObserveApi, PropFilter, rangeBounds } from '../../core/api-observe';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, Input, Select, Sheet, Table } from '../../ui';
@@ -56,7 +56,7 @@ import { removeAt } from '../../core/list';
         </div>
       </form>
 
-      @if (error()) { <st-load-error (retry)="load(true)" /> }
+      @if (error()) { <st-load-error (retry)="retry()" /> }
       <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.events')" [csvName]="'events'"
         [emptyTitle]="hasFilters() ? t('events.noMatch') : received() ? t('observe.filtered') : t('events.empty')" [emptyHelp]="'evenements-personnalises'"
         [emptyText]="hasFilters() ? '' : received() ? t('observe.filteredHint') : t('events.emptyText')" (rowClick)="selected.set($event.raw)">
@@ -134,6 +134,10 @@ export class EventsPage {
   protected readonly received = everReceived(() => !this.loading() && !this.error() && !this.rowsData().length && !this.hasFilters());
   protected readonly wide = WIDE_FILTERS;
   private gen = 0;
+  /** Window of the first page: the next pages ask for the same one (a fresh "now" per page would slide the window under the cursor). */
+  private bounds: Bounds | null = null;
+  /** What the last failed call was, so that "Retry" repeats that call and does not throw away the pages already loaded. */
+  private failedReset = true;
 
   constructor() {
     const names = debounce(() => void this.fetchNames(), 200), values = debounce(() => void this.fetchValues(), 200);
@@ -156,13 +160,14 @@ export class EventsPage {
     const g = this.global.value(); if (!g.project) return;
     const gen = reset ? ++this.gen : this.gen;
     this.loading.set(true); this.error.set(false);
-    if (reset) { this.rowsData.set([]); this.next.set(null); }
+    if (reset) { this.rowsData.set([]); this.next.set(null); this.bounds = rangeBounds(g); }
     try {
-      const r = await this.api.events(g.project, toEventsQuery(this.f(), g, rangeBounds(g), reset ? null : this.next()));
+      const r = await this.api.events(g.project, toEventsQuery(this.f(), g, this.bounds ??= rangeBounds(g), reset ? null : this.next()));
       if (gen !== this.gen) return; // a newer query superseded this one
       this.rowsData.update((rows) => [...rows, ...r.events]); this.next.set(r.nextCursor);
-    } catch { if (gen === this.gen) this.error.set(true); } finally { if (gen === this.gen) this.loading.set(false); }
+    } catch { if (gen === this.gen) { this.error.set(true); this.failedReset = reset; } } finally { if (gen === this.gen) this.loading.set(false); }
   }
+  protected retry(): void { void this.load(this.failedReset); }
 
   protected readonly columns = computed<Column[]>(() => [
     { key: 'time', label: this.t('events.col.time') }, { key: 'name', label: this.t('events.col.name') }, { key: 'user', label: this.t('sessions.col.user') }, { key: 'props', label: this.t('events.col.props') },
