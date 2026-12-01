@@ -36,7 +36,10 @@ export type CanvasSnapshot = (event: object, id: number, dataUrl: unknown) => vo
 /** Attribute map of recorded data: only a plain object is inspected (recorded data is untrusted, whatever its type says). */
 const attrMap = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
 
-function cleanNode(n: SNode | undefined, base?: string, canvas?: (id: number, url: unknown) => void): void {
+/** Real pages are a few dozen levels deep; recorded data is untrusted, and a 100 000-level chain would overflow the stack of the player. */
+export const MAX_DEPTH = 500;
+
+function cleanNode(n: SNode | undefined, base?: string, canvas?: (id: number, url: unknown) => void, depth = 0): void {
   if (!n || typeof n !== 'object') return;
   const attrs = attrMap(n.attributes);
   cleanAttributes(attrs);
@@ -46,7 +49,11 @@ function cleanNode(n: SNode | undefined, base?: string, canvas?: (id: number, ur
     if (typeof n.tagName === 'string' && n.tagName.toLowerCase() === 'canvas' && typeof n.id === 'number') canvas?.(n.id, attrs.rr_dataURL);
     delete attrs.rr_dataURL;
   }
-  if (Array.isArray(n.childNodes)) n.childNodes.forEach((c) => cleanNode(c, base, canvas));
+  if (Array.isArray(n.childNodes)) {
+    // Past the limit the children are cut, never passed on unsanitised.
+    if (depth >= MAX_DEPTH) n.childNodes = [];
+    else n.childNodes.forEach((c) => cleanNode(c, base, canvas, depth + 1));
+  }
 }
 
 /**
