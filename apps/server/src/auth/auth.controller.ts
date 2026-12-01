@@ -1,4 +1,5 @@
 import { Body, Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Post, Query, Req, Res } from '@nestjs/common';
+import { ipBucket } from '../ingest/guard.lib.js';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { config, secureCookies } from '../config.js';
@@ -202,7 +203,7 @@ export class AuthController {
   @Public()
   @Get('auth/sso/login')
   async ssoLogin(@Query('email') email: string | undefined, @Req() req: Request, @Res() res: Response) {
-    this.auth.throttle(`sso:${req.ip}`, 10 / 60, 10);
+    this.auth.throttle(`sso:${ipBucket(req.ip)}`, 10 / 60, 10);
     const conn = typeof email === 'string' && email.length <= 254 ? await this.sso.forEmail(email) : null;
     if (!conn) throw new NotFoundException('No SSO for this address');
     const { url, checks } = await this.oidc.start(conn.client, ssoRedirectUri());

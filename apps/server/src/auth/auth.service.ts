@@ -1,4 +1,5 @@
 import { ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { ipBucket } from '../ingest/guard.lib.js';
 import type { BeforeApplicationShutdown } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import argon2 from 'argon2';
@@ -57,7 +58,7 @@ export class AuthService implements BeforeApplicationShutdown {
   /** FR-ORG-11 anti-abuse for open sign-up (multi mode): per-IP throttle and throwaway domains refused. */
   checkSignupAbuse(email: string, ip: string) {
     if (config.tenancyMode !== 'multi') return;
-    const wait = this.signups.take(`ip:${ip}`, config.signupRatePerHour / 3600, config.signupRatePerHour);
+    const wait = this.signups.take(`ip:${ipBucket(ip)}`, config.signupRatePerHour / 3600, config.signupRatePerHour);
     if (wait) throw new TooManyRequestsException(wait, 'Too many sign-ups');
     if (isDisposable(email)) throw new HttpException('Disposable e-mail addresses are not accepted', HttpStatus.BAD_REQUEST);
   }
@@ -136,7 +137,7 @@ export class AuthService implements BeforeApplicationShutdown {
   /** Generic answer whatever the address: no account oracle, and no work before the answer (see {@link detach}). */
   async resendVerification(emailRaw: string, ip: string) {
     const email = normalizeEmail(emailRaw);
-    const wait = Math.max(this.signups.take(`resend-ip:${ip}`, 5 / 3600, 5), this.signups.take(`resend:${email}`, 3 / 3600, 3));
+    const wait = Math.max(this.signups.take(`resend-ip:${ipBucket(ip)}`, 5 / 3600, 5), this.signups.take(`resend:${email}`, 3 / 3600, 3));
     if (wait) throw new TooManyRequestsException(wait, 'Too many requests');
     this.detach('verification mail not sent', async () => {
       const user = await this.prisma.user.findUnique({ where: { email } });
@@ -161,7 +162,7 @@ export class AuthService implements BeforeApplicationShutdown {
    */
   async requestPasswordReset(emailRaw: string, ip: string) {
     const email = normalizeEmail(emailRaw);
-    const wait = Math.max(this.signups.take(`reset-ip:${ip}`, 5 / 3600, 5), this.signups.take(`reset:${email}`, 3 / 3600, 3));
+    const wait = Math.max(this.signups.take(`reset-ip:${ipBucket(ip)}`, 5 / 3600, 5), this.signups.take(`reset:${email}`, 3 / 3600, 3));
     if (wait) throw new TooManyRequestsException(wait, 'Too many requests');
     this.detach('password reset not sent', () => this.sendPasswordReset(email));
   }
@@ -191,7 +192,7 @@ export class AuthService implements BeforeApplicationShutdown {
    * second factor at login. Clicking the link proves the address, so it also counts as e-mail verification.
    */
   async resetPassword(token: string, password: string, ip: string) {
-    this.throttle(`reset-use:${ip}`, 10 / 3600, 10);
+    this.throttle(`reset-use:${ipBucket(ip)}`, 10 / 3600, 10);
     const row = await this.prisma.passwordReset.findUnique({ where: { tokenHash: sha256(token) } });
     if (!row || row.usedAt || row.expiresAt < new Date()) throw new NotFoundException('Reset link invalid or expired');
     const passwordHash = await this.hashPassword(password);
@@ -215,7 +216,7 @@ export class AuthService implements BeforeApplicationShutdown {
   /** Login with per-IP and per-email throttling (SEC-09); constant work for unknown e-mails. */
   async login(emailRaw: string, password: string, totpCode: string | undefined, ip: string) {
     const email = normalizeEmail(emailRaw);
-    const wait = Math.max(this.attempts.take(`ip:${ip}`, 30 / LOGIN_WINDOW_S, 30), this.attempts.take(`email:${email}`, 10 / LOGIN_WINDOW_S, 10));
+    const wait = Math.max(this.attempts.take(`ip:${ipBucket(ip)}`, 30 / LOGIN_WINDOW_S, 30), this.attempts.take(`email:${email}`, 10 / LOGIN_WINDOW_S, 10));
     if (wait) throw new TooManyRequestsException(wait, 'Too many login attempts');
     const user = await this.prisma.user.findUnique({ where: { email } });
     this.dummyHash ??= this.hashPassword(randomToken());

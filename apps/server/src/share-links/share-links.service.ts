@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ipBucket } from '../ingest/guard.lib.js';
 import { ROLE_RANK } from '../auth/decorators.js';
 import { Interval } from '@nestjs/schedule';
 import type { Request } from 'express';
@@ -69,11 +70,11 @@ export class ShareLinksService {
    * much smaller budget for failures (token guessing).
    */
   async resolve(req: Request, token: string): Promise<ShareLink> {
-    const wait = this.limiter.take(`ok:${req.ip}`, 30, 120);
+    const wait = this.limiter.take(`ok:${ipBucket(req.ip)}`, 30, 120);
     if (wait) throw new TooManyRequestsException(wait);
     const link = TOKEN_RE.test(token) ? await this.prisma.shareLink.findUnique({ where: { tokenHash: sha256(token) } }) : null;
     if (!link || link.revokedAt || (link.expiresAt && link.expiresAt <= new Date())) {
-      const failWait = this.limiter.take(`bad:${req.ip}`, 0.2, 10);
+      const failWait = this.limiter.take(`bad:${ipBucket(req.ip)}`, 0.2, 10);
       if (failWait) throw new TooManyRequestsException(failWait);
       throw new NotFoundException();
     }

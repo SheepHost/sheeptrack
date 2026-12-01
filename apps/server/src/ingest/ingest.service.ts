@@ -622,7 +622,7 @@ export class IngestService {
    */
   private flagsThrottle(p: ProjectCtx, distinctId: string, ip: string | undefined) {
     const wait = Math.max(
-      this.flagsLimiter.take(`ip:${ip}`, FLAGS_IP_RPS, FLAGS_IP_RPS * 10),
+      this.flagsLimiter.take(`ip:${ipBucket(ip)}`, FLAGS_IP_RPS, FLAGS_IP_RPS * 10),
       this.flagsLimiter.take(`key:${p.id}`, FLAGS_KEY_RPS, FLAGS_KEY_RPS * 2),
       this.flagsLimiter.take(`did:${p.id}:${distinctId}`, 1, 10),
     );
