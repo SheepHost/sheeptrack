@@ -84,41 +84,41 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
   };
   if (o.errors) {
     let seen = 0;
-    const err = (type_: unknown, message: unknown, stack: unknown = '', filename?: string) => {
+    const err = (type_: unknown, message: unknown, stack: unknown = '', filename?: string) => { try {
       if (seen++ >= 20) return;
       const type = trunc(type_, 100), msg = trunc(message, 500), stk = trunc(stack, 4000); // same caps as the server: see the note on the fingerprint
       const fingerprint = murmur3([type, normalizeErrorMessage(msg), ...stackFrames(stk, 3)].join('|')).toString(16);
       o.onError?.({ fingerprint, type });
       capture('$error', { message: trunc(urls(msg), 500), stack: trunc(urls(stk), 4000), type, fingerprint, release: o.release, filename: filename && cleanUrl(filename, o.drop()) });
-    };
+    } catch { /* the SDK's own failure must not become an error of the page */ } };
     addEventListener('error', (e) => err(e.error?.name || 'Error', e.message, e.error?.stack, e.filename));
     addEventListener('unhandledrejection', (e) => {
       const r = e.reason;
-      err(r?.name || 'UnhandledRejection', r?.message ?? String(r), r?.stack);
+      err(r?.name || 'UnhandledRejection', r?.message ?? safe(r), r?.stack); // String(r) throws on a null-prototype object
     });
   }
 
   if (o.network) {
     let n = 0;
-    const rec = (method: string, raw: string, status: number, t0: number, len?: string | null) => {
+    const rec = (method: string, raw: string, status: number, t0: number, len?: () => string | null | undefined) => { try {
       if (n >= 200 || raw.startsWith(o.host)) return;
       n++;
       const url = cleanUrl(raw, o.drop()).replace(ID_SEG, '/:id');
-      const size = len ? Number(len) : NaN; // Content-Length: 0 is a known size; missing or invalid is not
+      const l = len?.(), size = l ? Number(l) : NaN; // Content-Length: 0 is a known size; missing or invalid is not
       capture('$network', { method, url, status, duration_ms: Math.round(performance.now() - t0), size: size >= 0 ? size : undefined });
-    };
+    } catch { /* never reaches the host's request */ } };
     const f = window.fetch;
     if (f) window.fetch = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+      let m = 'GET', u = '';
       const t0 = performance.now();
-      const m = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
-      const u = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      return f.call(this, input, init).then((r) => { rec(m, u, r.status, t0, r.headers?.get('content-length')); return r; }, (e) => { rec(m, u, 0, t0); throw e; });
+      try { m = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase(); u = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url; } catch { /* odd input: the original reports it */ }
+      return f.call(this, input, init).then((r) => { rec(m, u, r.status, t0, () => r.headers?.get('content-length')); return r; }, (e) => { rec(m, u, 0, t0); throw e; });
     };
     const open = XMLHttpRequest.prototype.open;
     const ends = new WeakMap<XMLHttpRequest, () => void>(); // one listener per request: an app may reuse an XHR
     XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: any[]) {
       const t0 = performance.now();
-      const end = () => { this.removeEventListener('loadend', end); rec(method.toUpperCase(), String(url), this.status, t0, this.status ? this.getResponseHeader('content-length') : null); };
+      const end = () => { this.removeEventListener('loadend', end); rec(String(method).toUpperCase(), String(url), this.status, t0, () => (this.status ? this.getResponseHeader('content-length') : null)); };
       const prev = ends.get(this);
       if (prev) this.removeEventListener('loadend', prev);
       ends.set(this, end);
@@ -138,7 +138,7 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
       const orig = (console as any)[level] as (...a: unknown[]) => void;
       (console as any)[level] = (...a: unknown[]) => {
         orig.apply(console, a);
-        if ((o.console() || []).includes(level) && n++ < 100) capture('$console', { level, message: trunc(urls(trunc(a.map((x) => (typeof x === 'string' ? x : x instanceof Error ? x.message : safe(x))).join(' '), 2000)), 500) });
+        try { if ((o.console() || []).includes(level) && n++ < 100) capture('$console', { level, message: trunc(urls(trunc(a.map((x) => (typeof x === 'string' ? x : x instanceof Error ? x.message : safe(x))).join(' '), 2000)), 500) }); } catch { /* the message could not be built */ }
       };
     }
   };
@@ -148,7 +148,7 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
   return syncConsole;
 }
 
-const safe = (x: unknown) => { try { return JSON.stringify(x); } catch { return String(x); } };
+const safe = (x: unknown) => { try { return JSON.stringify(x); } catch { try { return String(x); } catch { return '[unprintable]'; } } };
 
 function vitals(capture: Capture, onNav: (cb: () => void) => void) {
   let lcp: number | undefined, cls = 0, win = 0, last = 0, first = 0, inp: number[] = [], count = 0;

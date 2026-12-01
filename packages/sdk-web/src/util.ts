@@ -41,7 +41,13 @@ export function selector(el: Element): string {
 /** gzip when CompressionStream exists (the server detects it by its magic bytes); text/plain avoids the CORS preflight. A Blob is already packed. */
 export async function pack(s: string | Blob): Promise<Blob> {
   if (typeof s !== 'string') return s;
-  if (typeof CompressionStream === 'undefined') return new Blob([s], { type: 'text/plain' });
-  const z = await new Response(new Blob([s]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
-  return new Blob([z], { type: 'text/plain' });
+  try {
+    if (typeof CompressionStream === 'undefined') throw 0;
+    return new Blob([await new Response(new Blob([s]).stream().pipeThrough(new CompressionStream('gzip'))).blob()], { type: 'text/plain' });
+  } catch { return new Blob([s], { type: 'text/plain' }); } // no gzip, or it failed: the server takes plain text as well
+}
+
+/** A deep copy through JSON, or undefined when the value cannot be serialised (circular, BigInt, a throwing toJSON): it is what will be sent, and detached from the host's objects. */
+export function ser<T>(v: T): T | undefined {
+  try { return JSON.parse(JSON.stringify(v)); } catch { return undefined; }
 }

@@ -14,22 +14,23 @@ export interface FlagsCtx {
 export function createFlags(c: FlagsCtx) {
   let defs: FlagDefinition[] = [], server: Record<string, FlagResult> = {}, timer = 0;
   const subs = new Set<() => void>(), called = new Set<string>();
-  try { const s = c.load(); if (s) defs = JSON.parse(s); } catch { /* corrupt cache */ }
+  const list = (v: unknown): FlagDefinition[] => (Array.isArray(v) ? v.filter((f) => f && typeof f === 'object') : []); // a corrupt cache or answer is never trusted
+  try { const s = c.load(); if (s) defs = list(JSON.parse(s)); } catch { /* corrupt cache */ }
 
   async function reload(withServer = true) {
     const d = await c.json(`/i/v1/flags/definitions?key=${encodeURIComponent(c.key)}${c.env ? `&env=${c.env}` : ''}`);
-    if (d?.flags) { defs = d.flags; c.save(JSON.stringify(defs)); }
+    if (Array.isArray(d?.flags)) { defs = list(d.flags); c.save(JSON.stringify(defs)); }
     // server_only flags are never shipped to the browser (SEC-16): ask the evaluation endpoint.
     if (withServer && c.canPost()) {
       const s = await c.json('/i/v1/flags', { api_key: c.key, distinct_id: c.id(), environment: c.env, properties: c.props() });
-      if (s?.flags) server = s.flags;
+      if (s?.flags && typeof s.flags === 'object' && !Array.isArray(s.flags)) server = s.flags;
     }
-    subs.forEach((f) => f());
+    subs.forEach((f) => { try { f(); } catch { /* a site callback must not break the SDK */ } });
   }
   function start() {
     if (timer || typeof setInterval === 'undefined') return;
-    reload();
-    timer = setInterval(() => document.visibilityState !== 'hidden' && reload(false), c.pollMs) as unknown as number;
+    reload().catch(() => {});
+    timer = setInterval(() => document.visibilityState !== 'hidden' && reload(false).catch(() => {}), c.pollMs) as unknown as number;
   }
   function get(key: string): FlagResult {
     start();
@@ -43,8 +44,8 @@ export function createFlags(c: FlagsCtx) {
     isEnabled: (k: string) => get(k).enabled,
     getVariant: (k: string) => get(k).variant,
     getPayload: (k: string) => get(k).payload,
-    reload: () => reload(),
+    reload: () => reload().catch(() => {}),
     onChange(cb: () => void) { start(); subs.add(cb); return () => { subs.delete(cb); }; },
-    reset() { called.clear(); if (timer) reload(); },
+    reset() { called.clear(); if (timer) reload().catch(() => {}); },
   };
 }
