@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { AnalyticsService } from '../analytics/analytics.service.js';
 import type { ExperimentGoal } from '../analytics/sql/cohort.js';
-import type { PropFilter } from '../analytics/sql/common.js';
+import { QueryError, type PropFilter } from '../analytics/sql/common.js';
 import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { snapshot, type FlagSnapshot } from '../flags/flags.service.js';
@@ -97,7 +97,7 @@ export class ExperimentsService {
     const to = e.endedAt ?? new Date();
     const outcomes = await this.analytics.store.exposureOutcomes(scope, {
       flagKey: flag.key, from: e.startedAt!, to, goal, windowSeconds: g.windowSeconds, environment: flag.environment, // dev exposures never mix into prod results
-    });
+    }).catch((err: unknown) => { throw err instanceof QueryError ? new BadRequestException(err.message) : err; }); // a stored goal that cannot be evaluated is not a server fault
     const keys = variantKeys(flag);
     const arms: Arm[] = keys.map((k) => outcomes.find((o) => o.variant === k) ?? { variant: k, exposed: 0, converted: 0 });
     const analysis: ExperimentAnalysis = analyze(arms, { control: keys.includes('control') ? 'control' : keys[0], alpha: g.alpha, mde: g.mde, seed: seedOf(e.id) });

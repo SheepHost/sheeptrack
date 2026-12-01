@@ -99,3 +99,16 @@ test('exposures are read in the environment of the experiment flag: dev exposure
   const rd = (await A.client.req('GET', api(`/experiments/${d.id}/results`))).json;
   assert.deepEqual(rd.analysis.variants.map((v: { variant: string; exposed: number }) => [v.variant, v.exposed]), [['control', 50], ['test', 70]]);
 });
+
+test('a stored goal that cannot be evaluated (property filter without operand) is a 400 on results and stop, not a 500', async () => {
+  const f = await flag(`badgoal-${randomUUID()}`, 'prod', TWO);
+  const e = (await experiment(f)).json;
+  await h.owner.query(`UPDATE experiments SET status = 'running', started_at = now() - interval '1 hour', goal = $2::jsonb WHERE id = $1`,
+    [e.id, JSON.stringify({ kind: 'event', event: 'purchase', properties: [{ key: 'plan', op: 'eq' }] })]);
+  const r = await A.client.req('GET', api(`/experiments/${e.id}/results`));
+  assert.equal(r.status, 400, r.text);
+  assert.match(r.text, /needs a string, number or boolean/);
+  const stop = await A.client.req('POST', api(`/experiments/${e.id}/stop`), {});
+  assert.equal(stop.status, 400, stop.text);
+  assert.equal((await A.client.req('GET', api(`/experiments/${e.id}`))).json.status, 'running', 'not stopped by a failed analysis');
+});
