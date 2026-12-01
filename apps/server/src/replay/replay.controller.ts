@@ -7,14 +7,14 @@ import type { TenantStore } from '../core/tenant-context.js';
 import { SessionsQuery } from './dto.js';
 import { ReplayService } from './replay.service.js';
 
-/** Relays one gzip chunk blob (shared with the public share-link routes). */
-export async function sendChunk(replay: ReplayService, res: Response, orgId: string, projectId: string, sessionId: string, seqRaw: string) {
+/** Relays one gzip chunk blob (shared with the public share-link routes, which pass their own `no-store`: a revoked link must stop working at once). */
+export async function sendChunk(replay: ReplayService, res: Response, orgId: string, projectId: string, sessionId: string, seqRaw: string, cacheControl = 'private, max-age=300') {
   if (!/^\d{1,7}$/.test(seqRaw)) throw new BadRequestException('seq must be a non-negative integer');
   const gz = await replay.chunkGzip(orgId, projectId, sessionId, Number(seqRaw));
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Content-Encoding', 'gzip');
   res.setHeader('Content-Length', String(gz.length));
-  res.setHeader('Cache-Control', 'private, max-age=300');
+  res.setHeader('Cache-Control', cacheControl);
   res.end(gz);
 }
 
