@@ -1,14 +1,14 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AnalyticsApi, Annotation, Widget, WidgetResult } from '../../core/api-analytics';
-import { GlobalFilters } from '../../core/filters';
+import { GlobalFilters, localDay } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Button, ConfirmSheet, IconButton, Toasts } from '../../ui';
 import { analysis, errorMessage } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
-import { WIDGET_ROUTE, moveItem, widgetQuery } from './widget.logic';
+import { moveItem, widgetQuery, widgetRoute } from './widget.logic';
 import { WidgetView } from './widget-view';
 import { patchAt, removeAt } from '../../core/list';
 
@@ -93,8 +93,9 @@ export class DashboardPage {
   protected readonly del = signal(false);
   protected readonly notesOpen = signal(false);
   protected readonly notes = signal<Annotation[]>([]);
-  protected readonly noteDate = signal(new Date().toISOString().slice(0, 10));
+  protected readonly noteDate = signal(localDay(new Date())); // the user's day, not the UTC one (after 22:00 in Paris UTC is already tomorrow)
   protected readonly noteText = signal('');
+  private noteBusy = false;
 
   constructor() {
     // The title follows the server's answers, except while the user is typing one: a save answer must not wipe it.
@@ -103,15 +104,20 @@ export class DashboardPage {
       if (id !== this.nameOf) { this.nameOf = id; this.nameEdited = false; } // another dashboard: what was typed belonged to the previous one
       if (d && !this.nameEdited) this.name.set(d.name);
     });
-    effect(() => { const p = this.ws.project()?.id; if (p) void this.loadNotes(p); });
+    effect(() => { const p = this.ws.project()?.id; if (p) untracked(() => { this.notes.set([]); void this.loadNotes(p); }); });
   }
 
   protected result = (w: Widget): WidgetResult | undefined => this.byId().get(w.id ?? '');
-  protected route = (w: Widget) => WIDGET_ROUTE[w.type].path;
+  protected route = (w: Widget) => widgetRoute(w).path;
   protected query = (w: Widget) => ({ ...widgetQuery(w) });
   protected reloadAll() { this.d.reload(); }
 
-  private async loadNotes(p: string) { this.notes.set(await firstValueFrom(this.api.annotations(p)).catch(() => [])); }
+  private notesGen = 0;
+  private async loadNotes(p: string) {
+    const gen = ++this.notesGen;
+    const n = await firstValueFrom(this.api.annotations(p)).catch(() => [] as Annotation[]);
+    if (gen === this.notesGen && this.ws.project()?.id === p) this.notes.set(n); // the project changed meanwhile: its notes are not these
+  }
 
   /**
    * Saves (and the rename) run one after the other: each edit is computed from the list the previous save returned, so a second click during a
@@ -182,9 +188,10 @@ export class DashboardPage {
     try { await firstValueFrom(this.api.deleteDashboard(p, this.id())); void this.router.navigate(['/dashboards'], { queryParams: this.filters.params() }); } catch (e) { this.toasts.show(errorMessage(e), 'error'); }
   }
   protected async addNote() {
-    const p = this.ws.project()?.id;
-    if (!p) return;
-    try { await firstValueFrom(this.api.addAnnotation(p, { ts: `${this.noteDate()}T00:00:00Z`, text: this.noteText().trim() })); this.noteText.set(''); await this.loadNotes(p); } catch (e) { this.toasts.show(errorMessage(e), 'error'); }
+    const p = this.ws.project()?.id, text = this.noteText().trim(), date = this.noteDate();
+    if (!p || !text || !date || this.noteBusy) return; // empty text or date, or a second click while the first is being saved
+    this.noteBusy = true;
+    try { await firstValueFrom(this.api.addAnnotation(p, { ts: `${date}T00:00:00Z`, text })); if (this.ws.project()?.id === p) this.noteText.set(''); await this.loadNotes(p); } catch (e) { this.toasts.show(errorMessage(e), 'error'); } finally { this.noteBusy = false; }
   }
   protected async removeNote(n: Annotation) {
     const p = this.ws.project()?.id;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { funnelToDraft, moveItem, starterDashboard, trendsToDraft, widgetQuery } from './widget.logic';
+import type { Widget } from '../../core/api-analytics';
+import { funnelToDraft, moveItem, retentionToDraft, starterDashboard, trendsToDraft, widgetQuery, widgetRoute } from './widget.logic';
 
 describe('widget.logic', () => {
   it('converts a funnel window back to the largest exact unit', () => {
@@ -30,5 +31,29 @@ describe('widget.logic', () => {
     expect(d.widgets.map((w) => w.type)).toEqual(['trends', 'trends', 'funnel']);
     expect(d.widgets.map((w) => (w.params['filters'] as { lastDays: number }).lastDays)).toEqual([30, 30, 30]);
     expect(widgetQuery(d.widgets[2])['q']).toContain('$pageview'); // reopens in Funnels with its steps
+  });
+});
+
+describe('widget.logic with params this version cannot read', () => {
+  const w = (type: string, params: unknown) => ({ title: 't', type, params }) as unknown as Widget;
+  it('does not throw when a list or a number is missing', () => {
+    expect(() => trendsToDraft({} as never)).not.toThrow();
+    expect(trendsToDraft({} as never).series).toEqual([]);
+    expect(funnelToDraft({} as never).steps).toEqual([]);
+    expect(funnelToDraft({ steps: [], windowSeconds: Number.NaN } as never)).toMatchObject({ windowValue: 14, windowUnit: 'day' });
+    expect(funnelToDraft({ steps: [], windowSeconds: 0 } as never)).toMatchObject({ windowValue: 14, windowUnit: 'day' });
+    expect(retentionToDraft({} as never)).toMatchObject({ startEvent: '', returnEvent: '', period: 'day', periods: 8, startProperties: [] });
+  });
+  it('widgetQuery keeps the dashboard alive on params without series / steps, null params, or an unknown widget type', () => {
+    expect(() => widgetQuery(w('trends', {}))).not.toThrow();
+    expect(() => widgetQuery(w('funnel', { windowSeconds: 60 }))).not.toThrow();
+    expect(() => widgetQuery(w('funnel', null))).not.toThrow();
+    expect(() => widgetQuery(w('trends', null))).not.toThrow();
+    expect(() => widgetQuery(w('retention', 'text'))).not.toThrow();
+    expect(widgetQuery(w('trends', { series: [null] }))).toEqual({}); // an unreadable element: the link opens the view without a query
+    expect(widgetQuery(w('funnel', { steps: [null, { event: 'a' }] }))).toEqual({});
+    expect(widgetQuery(w('from-the-future', { a: 1 }))).toEqual({});
+    expect(widgetRoute(w('from-the-future', {}))).toEqual({ path: '/dashboards' });
+    expect(widgetRoute(w('trends', {}))).toEqual({ path: '/trends' });
   });
 });
