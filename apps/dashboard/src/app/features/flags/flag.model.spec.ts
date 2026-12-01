@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffSnapshots, emptyForm, formToWrite, parseValue, reachPreview, rowToForm, serverErrorField } from './flag.model';
+import { diffSnapshots, emptyForm, formToWrite, fromLocalInput, toLocalInput, parseValue, reachPreview, rowToForm, serverErrorField } from './flag.model';
 import type { FlagRow } from '../../core/api-product';
 
 const row: FlagRow = {
@@ -78,5 +78,27 @@ describe('canWriteFlag', () => {
     expect(canWriteFlag('admin', 'prod')).toBe(true);
     expect(canWriteFlag('viewer', 'dev')).toBe(false);
     expect(canWriteFlag(undefined, 'dev')).toBe(false);
+  });
+});
+
+describe('flag form edge cases', () => {
+  it('refuses a payload keyed __proto__ (it would set the prototype of the payload map, not add a payload)', () => {
+    const f = emptyForm(); f.key = 'k'; f.payloads = [{ key: '__proto__', json: '{"polluted":true}' }, { key: 'ok', json: '1' }];
+    const { errors, write } = formToWrite(f);
+    expect(errors['payloads.0']).toBe('payloadKey');
+    expect(errors['payloads.1']).toBeUndefined();
+    expect(Object.getPrototypeOf(write.payloads ?? {})).toBe(Object.prototype);
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
+  });
+  it('an unparseable schedule date is null, not a RangeError', () => {
+    expect(fromLocalInput('')).toBeNull();
+    expect(fromLocalInput('not a date')).toBeNull();
+    expect(fromLocalInput('2026-13-45T99:99')).toBeNull();
+    expect(fromLocalInput('2026-03-29T12:00')).toBe(new Date(2026, 2, 29, 12, 0).toISOString());
+    expect(toLocalInput('garbage')).toBe('');
+    expect(toLocalInput(null)).toBe('');
+    const f = emptyForm(); f.key = 'k'; f.scheduleOn = 'nope';
+    expect(() => formToWrite(f)).not.toThrow();
+    expect(formToWrite(f).write.scheduleOn).toBeNull();
   });
 });

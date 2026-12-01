@@ -26,6 +26,8 @@ describe('experiments model', () => {
   it('scales rate bars and sample progress', () => {
     expect(rateBars(a).map((b) => b.w)).toEqual([0.1 / 0.16, 1]);
     expect(sampleProgress(a)).toBe(0.4);
+    expect(sampleProgress({ ...a, variants: [] })).toBeNull(); // Math.min() of nothing is Infinity: it used to read as 100 %
+    expect(rateBars({ ...a, variants: [] })).toEqual([]);
   });
   it('counts days left', () => {
     const now = Date.parse('2026-01-10T00:00:00Z');

@@ -142,30 +142,48 @@ export class ExperimentPage {
   protected readonly left = computed(() => daysLeft(this.exp()?.startedAt ?? null, this.exp()?.goal.durationDays));
   protected readonly winnerOptions = computed(() => [{ value: '', label: this.t('exp.noWinner') }, ...(this.res()?.analysis?.variants ?? []).map((v) => ({ value: v.variant, label: v.variant }))]);
 
-  constructor() { effect(() => { this.id(); if (this.filters.value().project) untracked(() => void this.load()); }); }
+  constructor() {
+    effect(() => {
+      this.id();
+      // Another experiment: nothing of the previous one (chosen winner, open stop dialog) may carry over to it, a winner would be shipped on the wrong one.
+      untracked(() => { this.winner.set(''); this.stopping.set(false); this.confirmStop.set(false); this.exp.set(null); this.res.set(null); });
+      if (this.filters.value().project) untracked(() => void this.load());
+    });
+  }
 
   protected pct(x: number, d = 2): string { return `${this.i18n.number(x * 100, d)} %`; }
 
+  /** Bumped on every load: an answer for an experiment that is no longer on screen is dropped. */
+  private gen = 0;
+
   protected async load(): Promise<void> {
-    const p = this.filters.value().project;
+    const p = this.filters.value().project, id = this.id();
     if (!p) return;
+    const gen = ++this.gen;
     this.loading.set(true); this.failed.set(false);
     try {
       const list = await firstValueFrom(this.api.list(p));
-      this.exp.set(list.find((e) => e.id === this.id()) ?? null);
-      this.res.set(await firstValueFrom(this.api.results(p, this.id())));
-    } catch { this.failed.set(true); } finally { this.loading.set(false); }
+      if (gen !== this.gen) return;
+      const exp = list.find((e) => e.id === id) ?? null;
+      const res = await firstValueFrom(this.api.results(p, id));
+      if (gen !== this.gen) return;
+      this.exp.set(exp); this.res.set(res);
+    } catch { if (gen === this.gen) this.failed.set(true); } finally { if (gen === this.gen) this.loading.set(false); }
   }
 
   protected async refresh(): Promise<void> {
-    const p = this.filters.value().project;
+    const p = this.filters.value().project, id = this.id(), gen = this.gen;
     if (!p) return;
     this.refreshing.set(true);
-    try { this.res.set(await firstValueFrom(this.api.results(p, this.id()))); } catch { this.toasts.show(this.t('exp.loadError'), 'error'); } finally { this.refreshing.set(false); }
+    try { const r = await firstValueFrom(this.api.results(p, id)); if (gen === this.gen) this.res.set(r); } catch { this.toasts.show(this.t('exp.loadError'), 'error'); } finally { this.refreshing.set(false); }
   }
 
-  protected async start(): Promise<void> { await this.act(() => this.api.start(this.filters.value().project!, this.id()), 'exp.started'); }
-  protected async stop(): Promise<void> { await this.act(() => this.api.stop(this.filters.value().project!, this.id(), this.winner() || undefined), 'exp.stopped'); this.stopping.set(false); }
+  protected async start(): Promise<void> { const p = this.filters.value().project!, id = this.id(); await this.act(() => this.api.start(p, id), 'exp.started'); }
+  protected async stop(): Promise<void> {
+    const p = this.filters.value().project!, id = this.id(), winner = this.winner() || undefined, gen = this.gen;
+    await this.act(() => this.api.stop(p, id, winner), 'exp.stopped');
+    if (gen === this.gen) this.stopping.set(false);
+  }
 
   private async act(call: () => import('rxjs').Observable<Experiment>, done: string): Promise<void> {
     this.acting.set(true);

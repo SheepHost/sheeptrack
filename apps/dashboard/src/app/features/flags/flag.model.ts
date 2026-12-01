@@ -49,10 +49,13 @@ export function parseValue(op: string, text: string): { value?: unknown; error?:
 // ---- local date-time <-> ISO ----
 export const toLocalInput = (iso: string | null): string => {
   if (!iso) return '';
-  const d = new Date(iso), p = (n: number) => String(n).padStart(2, '0');
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 };
-export const fromLocalInput = (s: string): string | null => (s ? new Date(s).toISOString() : null);
+/** An unparseable value (a browser that lets a half-typed date through) is no date: null, not a RangeError. */
+export const fromLocalInput = (s: string): string | null => { const d = s ? new Date(s) : null; return d && !Number.isNaN(d.getTime()) ? d.toISOString() : null; };
 
 // ---- row <-> form ----
 export function rowToForm(r: FlagRow | FlagSnapshot & { key?: string; environment?: 'prod' | 'dev' }): FlagForm {
@@ -103,7 +106,8 @@ export function formToWrite(f: FlagForm): { write: FlagWrite; errors: FormErrors
   f.payloads.forEach((p, i) => {
     const key = p.key.trim();
     // An empty or repeated key would silently overwrite the previous payload (two "Add payload" clicks give two rows with the same key).
-    if (!key || payloadKeys.has(key)) { errors[`payloads.${i}`] = 'payloadKey'; return; }
+    // `__proto__` is refused too: assigned on a plain object it would set the prototype instead of adding a payload.
+    if (!key || key === '__proto__' || payloadKeys.has(key)) { errors[`payloads.${i}`] = 'payloadKey'; return; }
     payloadKeys.add(key);
     try { payloads[key] = JSON.parse(p.json || 'null'); } catch { errors[`payloads.${i}`] = 'json'; }
   });
