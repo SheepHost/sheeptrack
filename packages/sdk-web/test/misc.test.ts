@@ -259,3 +259,22 @@ describe('feature flag reloads', () => {
     expect(f.isEnabled('k')).toBe(true);
   });
 });
+
+describe('flags that need the server', () => {
+  it('a flag read before the config is loaded is evaluated by the server as soon as the config is there (the first attempt could not ask)', async () => {
+    const be = mockFetch(baseCfg());
+    const inner = fetch;
+    let openConfig!: () => void;
+    const gate = new Promise<void>((r) => { openConfig = r; });
+    vi.stubGlobal('fetch', async (u: any, i: any) => { if (String(u).includes('/i/v1/config')) await gate; return inner(u, i); }); // the config is slow, the flag definitions are not
+    const sdk = await load();
+    sdk.init('pk', opts);
+    expect(sdk.flags.isEnabled('server-only-flag')).toBe(false); // read at once: the server cannot be asked yet
+    await tick(100);
+    expect(be.calls.some((c) => new URL(c.url).pathname === '/i/v1/flags')).toBe(false);
+    openConfig();
+    await tick(100);
+    await until(() => be.calls.some((c) => new URL(c.url).pathname === '/i/v1/flags'));
+    expect(be.calls.some((c) => new URL(c.url).pathname === '/i/v1/flags')).toBe(true);
+  });
+});
