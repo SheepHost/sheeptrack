@@ -17,7 +17,35 @@ internal class OfflineQueue(private val dir: File, private val maxBytes: Long = 
 
     init { dir.mkdirs() }
 
-    companion object { const val CONSENT_PATH = "/i/v1/consent" }
+    companion object {
+        const val CONSENT_PATH = "/i/v1/consent"
+        /**
+         * A 401 or a 404 can be transient (a key being rotated, a deployment or a proxy not routed yet), so the request is kept. But it is
+         * permanent when the key is revoked or the host is wrong, and the head of the queue would be stuck for ever. A request is dropped
+         * once the server has answered 401/404 MAX_REJECTIONS times AND it is MAX_AGE_MS old: the age covers a weekend of outage, the count
+         * keeps a seldom-opened app (one attempt per launch) from dropping data after a single bad day. Network errors, 429 and 5xx are not counted.
+         */
+        const val MAX_REJECTIONS = 20
+        const val MAX_AGE_MS = 3L * 24 * 3600 * 1000
+        private val REJECTIONS = Regex("""\.(\d+)\.req$""")
+        private val COUNT_SUFFIX = Regex("""\.\d+$""")
+    }
+
+    /** Rejections already counted for this request: kept in the file name, so they survive a restart. */
+    fun rejections(f: File): Int = REJECTIONS.find(f.name)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
+    /**
+     * The server answered 401 or 404 for this request. Counts it (renames the file) or, when the cap is reached, deletes it. Returns true if deleted.
+     * The consent receipts follow the same cap: never deleted before it, like the rest, and never earlier.
+     */
+    @Synchronized
+    fun recordRejection(f: File, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val n = rejections(f) + 1
+        val created = f.name.take(13).toLongOrNull() ?: nowMs
+        if (n >= MAX_REJECTIONS && nowMs - created >= MAX_AGE_MS) { f.delete(); return true }
+        f.renameTo(File(f.parentFile, f.name.removeSuffix(".req").replace(COUNT_SUFFIX, "") + ".$n.req"))
+        return false
+    }
 
     /**
      * False when the request alone is larger than the cap: it is refused, instead of evicting everything else (the consent receipts

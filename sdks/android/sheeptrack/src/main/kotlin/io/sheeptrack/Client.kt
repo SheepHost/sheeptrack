@@ -329,7 +329,11 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
             val r = transport.post(item.path, item.body)
             when (sendOutcome(r.code)) {
                 Outcome.OK, Outcome.DROP -> f.delete() // other final 4xx: never retried (e.g. 403 replay without consent)
-                Outcome.RETRY -> { scheduleRetry(r.retryAfterSec); return } // keep the file and back off
+                Outcome.RETRY -> {
+                    // 401 / 404: kept and counted (in the file name), dropped at the cap so that a revoked key does not block the queue for ever.
+                    if ((r.code == 401 || r.code == 404) && queue.recordRejection(f)) continue
+                    scheduleRetry(r.retryAfterSec); return // keep the file and back off
+                }
             }
         }
         failures = 0
