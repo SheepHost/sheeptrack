@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { AnalyticsService } from '../analytics/analytics.service.js';
 import type { CohortDefinition, CohortRule } from '../analytics/sql/cohort.js';
+import { QueryError } from '../analytics/sql/common.js';
 import { runLocked } from '../core/lock.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { isObject } from '../ingest/ingest.lib.js';
@@ -104,7 +105,8 @@ export class CohortsService {
     const c = await this.get(orgId, projectId, id);
     if (c.kind !== 'dynamic') throw new BadRequestException('Static cohorts are not recomputed');
     const scope = await this.analytics.scope(projectId, orgId);
-    const uids = await this.analytics.store.cohortUids(scope, c.definition as unknown as CohortDefinition, MAX_MEMBERS + 1); // one more: "too large" without loading them all
+    const uids = await this.analytics.store.cohortUids(scope, c.definition as unknown as CohortDefinition, MAX_MEMBERS + 1) // one more: "too large" without loading them all
+      .catch((e: unknown) => { throw e instanceof QueryError ? new BadRequestException(e.message) : e; }); // a rule that cannot be evaluated is the caller's mistake
     if (uids.length > MAX_MEMBERS) throw new BadRequestException(`Cohort too large (> ${MAX_MEMBERS} members)`);
     await this.replaceMembers(orgId, id, uids);
     return this.get(orgId, projectId, id);

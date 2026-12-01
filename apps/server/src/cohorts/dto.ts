@@ -1,15 +1,25 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, IsString, Length, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { registerDecorator, ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, IsString, Length, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 import { PropFilterDto } from '../analytics/dto.js';
-import { PROP_OPS, type PropOp } from '../analytics/sql/common.js';
+import { PROP_OPS, propFilterError, type PropOp } from '../analytics/sql/common.js';
+
+/** A person rule filters like a property filter: it needs the operand its operator needs (none for set / not_set, a finite number to compare). */
+const IsPersonRuleValue = () => (target: object, propertyName: string) =>
+  registerDecorator({
+    name: 'isPersonRuleValue', target: target.constructor, propertyName,
+    validator: {
+      validate: (_v: unknown, args) => { const r = args?.object as CohortRuleDto; return r.type !== 'person' || propFilterError({ op: String(r.op), value: r.value }) === null; },
+      defaultMessage: (args) => { const r = args?.object as CohortRuleDto; return propFilterError({ op: String(r.op), value: r.value }) ?? 'invalid value'; },
+    },
+  });
 
 export class CohortRuleDto {
   @ApiProperty({ enum: ['person', 'event'], description: 'person: filter on person traits; event: "did event X N times in Y days"' }) @IsIn(['person', 'event']) type: 'person' | 'event';
   // person rule
   @ApiPropertyOptional({ description: 'person: trait name' }) @ValidateIf((r: CohortRuleDto) => r.type === 'person') @IsString() @Length(1, 200) key?: string;
   @ApiPropertyOptional({ enum: PROP_OPS }) @ValidateIf((r: CohortRuleDto) => r.type === 'person') @IsIn(PROP_OPS) op?: PropOp;
-  @ApiPropertyOptional() @IsOptional() value?: unknown;
+  @ApiPropertyOptional({ description: 'person: operand of the operator (not needed for set / not_set)' }) @IsPersonRuleValue() value?: unknown;
   // event rule
   @ApiPropertyOptional({ description: 'event: event name' }) @ValidateIf((r: CohortRuleDto) => r.type === 'event') @IsString() @Length(1, 200) event?: string;
   @ApiPropertyOptional({ enum: ['gte', 'gt', 'eq', 'lte', 'lt'], default: 'gte' }) @IsOptional() @IsIn(['gte', 'gt', 'eq', 'lte', 'lt']) countOp?: 'gte' | 'gt' | 'eq' | 'lte' | 'lt';

@@ -96,3 +96,12 @@ test('event rules: count comparison among the users who did the event, look-back
   assert.equal((await bad({ type: 'person', key: 'a', op: 'nope', value: 1 })).status, 400);
   assert.equal((await bad({ type: 'event', event: 'buy', days: 5, countOp: 'between' })).status, 400);
 });
+
+test('a stored rule that cannot be evaluated (no operand) is a 400 on recompute, not a 500', async () => {
+  const id = (await h.owner.query(
+    `INSERT INTO cohorts (project_id, organization_id, name, kind, definition) VALUES ($1, $2, 'legacy', 'dynamic', $3::jsonb) RETURNING id`,
+    [pid, A.orgId, JSON.stringify({ match: 'all', rules: [{ type: 'person', key: 'plan', op: 'eq' }] })])).rows[0].id;
+  const r = await A.client.req('POST', api(`/cohorts/${id}/recompute`));
+  assert.equal(r.status, 400, r.text);
+  assert.match(r.text, /needs a string, number or boolean/);
+});
