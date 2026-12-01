@@ -659,6 +659,7 @@
   "events.status.connecting": "Connecting",
   "events.status.reconnecting": "Reconnecting",
   "events.status.paused": "Paused",
+  "events.status.error": "Disconnected",
   "share.readOnly": "Read-only",
   "share.expires": "Link valid until {date}",
   "share.invalid": "This link is not valid",

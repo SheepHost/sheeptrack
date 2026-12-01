@@ -659,6 +659,7 @@
   "events.status.connecting": "Connexion",
   "events.status.reconnecting": "Reconnexion",
   "events.status.paused": "En pause",
+  "events.status.error": "Déconnecté",
   "share.readOnly": "Lecture seule",
   "share.expires": "Lien valable jusqu'au {date}",
   "share.invalid": "Ce lien n'est pas valide",

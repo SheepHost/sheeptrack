@@ -1,6 +1,7 @@
+import { firstValueFrom } from 'rxjs';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { apiUrl, seg } from '../../core/api';
+import { AuthApi, apiUrl, seg } from '../../core/api';
 import { EventRow } from '../../core/api-observe';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
@@ -23,11 +24,11 @@ interface Row { id: string; e: EventRow; fresh: boolean }
       <div class="page-head">
         <div class="stack">
           <h1>{{ t('events.live') }}</h1>
-          <p class="small muted" role="status" aria-live="polite"><st-badge [tone]="status() === 'live' ? 'success' : status() === 'paused' ? 'neutral' : 'warning'">{{ t('events.status.' + status()) }}</st-badge></p>
+          <p class="small muted" role="status" aria-live="polite"><st-badge [tone]="status() === 'live' ? 'success' : status() === 'paused' ? 'neutral' : status() === 'error' ? 'danger' : 'warning'">{{ t('events.status.' + status()) }}</st-badge></p>
         </div>
         <div class="row">
           <st-input [label]="t('events.filterLive')" [(value)]="filter" type="search" />
-          <button st-button type="button" (click)="toggle()">{{ status() === 'paused' ? t('events.resume') : t('events.pause') }}</button>
+          <button st-button type="button" (click)="toggle()">{{ status() === 'paused' || status() === 'error' ? t('events.resume') : t('events.pause') }}</button>
           <a st-button variant="ghost" routerLink="/events" [queryParams]="global.params()">{{ t('nav.events') }}</a>
         </div>
       </div>
@@ -72,10 +73,11 @@ export class EventsLivePage {
   private readonly i18n = inject(I18n);
   protected readonly global = inject(GlobalFilters);
   protected readonly filter = signal('');
-  protected readonly status = signal<'live' | 'connecting' | 'reconnecting' | 'paused'>('connecting');
+  protected readonly status = signal<'live' | 'connecting' | 'reconnecting' | 'paused' | 'error'>('connecting');
   protected readonly rows = signal<Row[]>([]);
   protected readonly visible = computed(() => { const q = this.filter().trim().toLowerCase(); return q ? this.rows().filter((r) => r.e.name.toLowerCase().includes(q) || r.e.distinctId.toLowerCase().includes(q)) : this.rows(); });
   private readonly gate = new AnimationGate();
+  private readonly authApi = inject(AuthApi);
   private source: EventSource | null = null;
   private paused = false;
   private openedAt = Infinity;
@@ -102,14 +104,19 @@ export class EventsLivePage {
       this.status.set('live');
     });
     // The browser reconnects by itself unless the server answered with an error status (e.g. 401): then readyState is CLOSED.
-    es.onerror = () => this.status.set(es.readyState === EventSource.CLOSED ? 'paused' : 'reconnecting');
+    // That is a failure, not a pause the user asked for: it is shown as one, and the session is checked (a 401 on /me, seen by the interceptor, signs the user out).
+    es.onerror = () => {
+      if (es.readyState !== EventSource.CLOSED) { this.status.set('reconnecting'); return; }
+      this.status.set('error');
+      if (this.source === es) { this.close(); void firstValueFrom(this.authApi.me()).catch(() => undefined); }
+    };
   }
 
   private close(): void { this.source?.close(); this.source = null; }
 
   protected toggle(): void {
     const g = this.global.value();
-    if (this.status() === 'paused' && g.project) { this.paused = false; this.open(g.project, g.env); } else { this.paused = true; this.close(); this.status.set('paused'); }
+    if ((this.status() === 'paused' || this.status() === 'error') && g.project) { this.paused = false; this.open(g.project, g.env); } else { this.paused = true; this.close(); this.status.set('paused'); }
   }
 
   protected time = (ts: string) => new Date(ts).toLocaleTimeString(this.i18n.lang());
