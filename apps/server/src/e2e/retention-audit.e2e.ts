@@ -125,3 +125,35 @@ test('heatmaps: re-aggregating a day whose events retention already purged part 
   await heat.aggregateDay(A.orgId, pid, day);
   assert.equal(await total(), left + 1);
 });
+
+test('replay purge: when the blob store fails, no row is removed (the next run retries), and the other projects are still purged', async () => {
+  const { S3Service } = await import('../core/s3.service.js');
+  const s3 = h.app.get(S3Service);
+  const mk = async (label: string) => {
+    const pid = await project(`purge-${label}`);
+    await h.owner.query(`UPDATE projects SET retention_replay_days = 30 WHERE id = $1`, [pid]);
+    const sid = `s-${label}-${randomUUID()}`;
+    const key = `o/${A.orgId}/p/${pid}/s/${sid}/0.json.gz`;
+    await s3.put(key, Buffer.from('{}'), 'application/json', 'gzip');
+    await h.owner.query(`INSERT INTO sessions (project_id, organization_id, id, distinct_id, started_at, ended_at, has_replay) VALUES ($1, $2, $3, 'd', $4, $4, true)`, [pid, A.orgId, sid, ago(60)]);
+    await h.owner.query(`INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256, has_full_snapshot, created_at)
+      VALUES ($1, $2, $3, 0, 'dom', $4, 2, $5, $5, 'x', true, $5)`, [pid, A.orgId, sid, key, ago(60)]);
+    return { pid, sid, key, rows: async () => (await h.owner.query(`SELECT count(*)::int n FROM replay_chunks WHERE project_id = $1`, [pid])).rows[0].n as number, hasReplay: async () => (await h.owner.query(`SELECT has_replay FROM sessions WHERE project_id = $1 AND id = $2`, [pid, sid])).rows[0].has_replay as boolean, blob: () => s3.get(key).then(() => true, () => false) };
+  };
+  const broken = await mk('broken');
+  const fine = await mk('fine');
+  const real = s3.deleteKeys.bind(s3);
+  s3.deleteKeys = async (keys: string[]) => { if (keys.some((k) => k === broken.key)) throw new Error('S3 unavailable'); return real(keys); };
+  try {
+    await retention.purgeReplay();
+  } finally { s3.deleteKeys = real; }
+  assert.equal(await broken.rows(), 1, 'the row stays while its blob could not be deleted');
+  assert.equal(await broken.hasReplay(), true);
+  assert.equal(await broken.blob(), true);
+  assert.equal(await fine.rows(), 0, 'the project after the failing one is purged anyway');
+  assert.equal(await fine.blob(), false);
+  await retention.purgeReplay(); // the store is back
+  assert.equal(await broken.rows(), 0);
+  assert.equal(await broken.hasReplay(), false);
+  assert.equal(await broken.blob(), false);
+});
