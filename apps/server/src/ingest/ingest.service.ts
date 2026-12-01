@@ -22,7 +22,7 @@ import { ipBucket, sniffApiKey } from './guard.lib.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import { effectiveActive, toFlagDefinition } from '../flags/flags.lib.js';
 import {
-  SESSION_ID_RE, TtlCache, clampTs, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
+  SESSION_ID_RE, TtlCache, MAX_SEQ, parseSeq, clampTs, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
   type CleanEvent, type ConsentLogLite, type ConsentPolicy, type parseBatch,
 } from './ingest.lib.js';
 
@@ -460,8 +460,8 @@ export class IngestService {
   // ---------- replay chunks (DOM and frames) ----------
   async ingestReplay(p: ProjectCtx, kind: 'dom' | 'frames', sessionId: string, seqRaw: unknown, body: Buffer) {
     if (!SESSION_ID_RE.test(sessionId)) throw new BadRequestException('Invalid session id');
-    const seq = Number(seqRaw);
-    if (!Number.isInteger(seq) || seq < 0 || seq > 1_000_000) throw new BadRequestException('X-Seq (or ?seq=) must be a non-negative integer');
+    const seq = parseSeq(seqRaw);
+    if (seq === null) throw new BadRequestException(`X-Seq (or ?seq=) must be an integer from 0 to ${MAX_SEQ}`);
     if (body.length > LIMITS.replayChunkBytes) throw new PayloadTooLargeException();
     const chunk = parseJson(await inflate(body, MAX_INFLATED));
     if (!isObject(chunk) || typeof chunk.distinct_id !== 'string' || !isObject(chunk.consent) || !Array.isArray(chunk.events)

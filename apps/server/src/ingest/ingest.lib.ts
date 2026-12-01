@@ -408,6 +408,17 @@ const SERVER_ONLY_PROPS = new Set(['$cohort', 'distinct_id', '$distinct_id', 'em
 /** Flags that must never reach SDKs: cohorts, id lists, e-mails, country (SEC-16). */
 export const isServerOnly = (f: FlagDefinition) => !!f.server_only || f.groups.some((g) => g.conditions.some((c) => SERVER_ONLY_PROPS.has(c.property)));
 
+export const MAX_SEQ = 1_000_000;
+/**
+ * Chunk number of a replay upload: plain decimal digits only, 0..MAX_SEQ. `Number()` would also take '' (0), ' 5 ', '0x10', '1e3'
+ * and, for a repeated `?seq=`, an array of one string; each would store a chunk under a number the client did not mean.
+ */
+export function parseSeq(v: unknown): number | null {
+  if (typeof v !== 'string' || !/^\d{1,7}$/.test(v)) return null;
+  const n = Number(v);
+  return n <= MAX_SEQ ? n : null;
+}
+
 /** Client session ids end up in S3 keys: keep them to a safe charset. */
 export const SESSION_ID_RE = /^(?!\.{1,2}$)[A-Za-z0-9_.-]{1,200}$/;
 

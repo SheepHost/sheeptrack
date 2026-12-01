@@ -103,3 +103,45 @@ test('the same UUID in upper and lower case inside one batch is one event: sessi
   assert.deepEqual((await send(open.publicKey, [err(id.toUpperCase())])).json, { accepted: 0, duplicates: 1, rejected: 0 });
   assert.equal((await h.owner.query('SELECT error_count FROM sessions WHERE project_id = $1 AND id = $2', [open.id, sid])).rows[0].error_count, 1);
 });
+
+test('replay endpoints: seq, session id and frames body are validated (400), a valid frames chunk is stored once', async () => {
+  const consent = { categories: { replay: true } };
+  const body = (extra: object) => gzipSync(Buffer.from(JSON.stringify({ distinct_id: 'anon_1', consent, first_ts: Date.now() - 1000, last_ts: Date.now(), events: [{ type: 4 }], ...extra })));
+  const frames = [{ ts: Date.now(), w: 360, h: 640, mime: 'image/jpeg', data: 'AAAA' }];
+  const chunks = (sid: string, seq: string | null, b = body({}), headers: Record<string, string> = {}) =>
+    sdk().req('POST', `/i/v1/replay/${sid}/chunks?key=${open.publicKey}${seq === null ? '' : `&seq=${encodeURIComponent(seq)}`}`, b, { 'content-type': 'text/plain', ...headers });
+  const sid = uuid7();
+  for (const seq of ['', '0x10', '1e3', ' 5', '5 ', '-1', '1.5', '1000001', '99999999', 'abc']) {
+    const r = await chunks(sid, seq);
+    assert.equal(r.status, 400, `seq=${JSON.stringify(seq)} → ${r.status} ${r.text}`);
+  }
+  assert.equal((await chunks(sid, null)).status, 400, 'no seq at all');
+  assert.equal((await chunks(sid, '1', body({}), { 'x-seq': '0x10' })).status, 400, 'the header wins and is validated too');
+  assert.equal((await sdk().req('POST', `/i/v1/replay/${sid}/chunks?key=${open.publicKey}&seq=1&seq=2`, body({}), { 'content-type': 'text/plain' })).status, 400, 'repeated seq');
+  assert.equal((await h.owner.query('SELECT count(*)::int n FROM replay_chunks WHERE session_id = $1', [sid])).rows[0].n, 0, 'nothing stored under a guessed number');
+  assert.equal((await chunks(sid, '1000000')).status, 202, 'the upper bound itself is valid');
+  assert.equal((await chunks(sid, '007')).status, 202);
+  assert.deepEqual((await h.owner.query('SELECT seq FROM replay_chunks WHERE session_id = $1 ORDER BY seq', [sid])).rows.map((r) => r.seq), [7, 1000000]);
+
+  // ('.' and '..' are normalised away by the URL parser before the request leaves: SESSION_ID_RE's unit test covers them)
+  for (const bad of ['a b', 'x'.repeat(201), 'sid$', 'a\\b']) {
+    const r = await sdk().req('POST', `/i/v1/replay/${encodeURIComponent(bad)}/chunks?key=${open.publicKey}&seq=0`, body({}), { 'content-type': 'text/plain' });
+    assert.equal(r.status, 400, `session id ${JSON.stringify(bad).slice(0, 20)} → ${r.status}`);
+  }
+
+  const fsid = uuid7();
+  const framesUrl = (seq: number) => `/i/v1/replay/${fsid}/frames?key=${open.publicKey}&seq=${seq}`;
+  const post = (seq: number, b: Buffer, headers: Record<string, string> = {}) => sdk().req('POST', framesUrl(seq), b, { 'content-type': 'text/plain', ...headers });
+  assert.equal((await post(0, body({}))).status, 400, 'frames kind without a frames array');
+  assert.equal((await post(0, body({ frames: 'nope' }))).status, 400);
+  assert.equal((await post(0, gzipSync(Buffer.from('not json')))).status, 400);
+  assert.equal((await post(0, gzipSync(Buffer.from(JSON.stringify({ distinct_id: 'a', consent, first_ts: 1, last_ts: 2, frames }))))).status, 400, 'no events array');
+  assert.equal((await sdk().req('POST', `/i/v1/replay/${fsid}/frames?key=${open.publicKey}&seq=1e1`, body({ frames }), { 'content-type': 'text/plain' })).status, 400);
+  assert.equal((await sdk().req('POST', `/i/v1/replay/${encodeURIComponent('a b')}/frames?key=${open.publicKey}&seq=0`, body({ frames }), { 'content-type': 'text/plain' })).status, 400, 'invalid session id');
+  assert.equal((await post(0, body({ frames: [] }), { 'x-seq': '12' })).status, 202, 'x-seq wins over ?seq=');
+  const ok = await post(0, body({ frames }));
+  assert.deepEqual(ok.json, { stored: true });
+  assert.deepEqual((await post(0, body({ frames }))).json, { duplicate: true });
+  const rows = (await h.owner.query(`SELECT seq, kind, has_full_snapshot FROM replay_chunks WHERE session_id = $1 ORDER BY seq`, [fsid])).rows;
+  assert.deepEqual(rows, [{ seq: 0, kind: 'frames', has_full_snapshot: true }, { seq: 12, kind: 'frames', has_full_snapshot: false }]);
+});

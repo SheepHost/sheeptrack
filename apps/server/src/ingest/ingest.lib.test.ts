@@ -4,8 +4,8 @@ import { gzipSync } from 'node:zlib';
 import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
 import { isStorableText } from '../core/text.js';
 import {
-  MAX_FRAME_LINE, MAX_STACK_LINES, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls,
-  normalizeErrorMessage, normalizeStackFrame, originAllowed, parseBatch, parseUA, resolveCohorts, splitStackFrame, stackFrames,
+  MAX_FRAME_LINE, MAX_SEQ, MAX_STACK_LINES, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls,
+  normalizeErrorMessage, normalizeStackFrame, originAllowed, parseBatch, parseSeq, parseUA, resolveCohorts, splitStackFrame, stackFrames,
 } from './ingest.lib.js';
 
 const ev = (over: Record<string, unknown> = {}) => ({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b11', event: '$pageview', ts: '2026-10-20T10:12:03.120Z', distinct_id: 'anon_1', ...over });
@@ -419,4 +419,11 @@ test('errorFingerprint: cutting an emoji in half must not store a lone surrogate
   assert.ok(isStorableText(fp.fingerprint) && isStorableText(fp.title));
   assert.ok(isStorableText(errorFingerprint({ type: `${'t'.repeat(99)}😀`, message: '😀'.repeat(300) }).title));
   assert.equal(errorFingerprint({ fingerprint: 'a'.repeat(127) + 'é' }).fingerprint.length, 128, 'a BMP character at the limit stays');
+});
+
+test('parseSeq: decimal digits from 0 to 1 000 000, nothing Number() would let through', () => {
+  assert.deepEqual(['0', '7', '007', '1000000', '999999'].map(parseSeq), [0, 7, 7, MAX_SEQ, 999999]);
+  for (const bad of ['', ' ', ' 5', '5 ', '0x10', '1e3', '1e0', '-1', '+1', '1.5', '1,5', '1000001', '99999999', '00000000', 'Infinity', 'NaN', '٣', '5\n', null, undefined, 5, ['5'], {}]) {
+    assert.equal(parseSeq(bad), null, JSON.stringify(bad));
+  }
 });
