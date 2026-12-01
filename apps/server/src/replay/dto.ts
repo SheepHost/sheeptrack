@@ -14,7 +14,7 @@ export class SessionsQuery {
   @ApiPropertyOptional({ description: 'Started before (ISO 8601)' }) @IsOptional() @IsISO8601() to?: string;
   @ApiPropertyOptional({ description: 'Minimum duration, ms' }) @IsOptional() @Type(() => Number) @IsInt() @Min(0) durationMin?: number;
   @ApiPropertyOptional({ description: 'Maximum duration, ms' }) @IsOptional() @Type(() => Number) @IsInt() @Min(0) durationMax?: number;
-  @ApiPropertyOptional({ description: 'ISO country codes, comma-separated' }) @IsOptional() @Matches(/^[A-Za-z]{2}(,[A-Za-z]{2})*$/) country?: string;
+  @ApiPropertyOptional({ description: 'ISO country codes, comma-separated (at most 50)' }) @IsOptional() @Matches(/^[A-Za-z]{2}(,[A-Za-z]{2}){0,49}$/) country?: string;
   @ApiPropertyOptional({ description: 'Platform: web, android, ios…' }) @apply(...s(50)) platform?: string;
   @ApiPropertyOptional({ description: 'Device model contains (events property device_model)' }) @apply(...s()) device?: string;
   @ApiPropertyOptional({ description: 'Operating system, exact' }) @apply(...s(50)) os?: string;

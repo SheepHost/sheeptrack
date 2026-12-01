@@ -11,6 +11,8 @@ const WHSEC = 'whsec_e2e';
 const FREE = `Free-${run}`, PRICE = `price_pro_${run}`, CUS = `cus_${run}`, SUB = `sub_${run}`;
 
 const calls: { method: string; path: string; body: URLSearchParams }[] = [];
+/** `METHOD /path` → HTTP status the fake Stripe answers with instead of its normal reply. */
+const forcedStatus = new Map<string, number>();
 const subscription = { id: SUB, customer: CUS, status: 'active', cancel_at_period_end: false, items: { data: [{ price: { id: PRICE }, current_period_end: 1_900_000_000 }] } };
 const fake = http.createServer((req, res) => {
   let raw = '';
@@ -18,6 +20,8 @@ const fake = http.createServer((req, res) => {
     const path = req.url!.split('?')[0];
     calls.push({ method: req.method!, path, body: new URLSearchParams(raw) });
     const send = (o: unknown, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+    const forced = forcedStatus.get(`${req.method} ${path}`);
+    if (forced) return send({ error: { message: 'forced failure' } }, forced);
     if (path === '/v1/customers') return send({ id: CUS });
     if (path === '/v1/checkout/sessions') return send({ url: 'https://checkout.stripe.test/s' });
     if (path === '/v1/billing_portal/sessions') return send({ url: 'https://billing.stripe.test/p' });
@@ -124,4 +128,65 @@ test('purging the organization cancels its live subscription at Stripe first', a
   await h.app.get(PurgeService).deleteOrganization(orgId);
   assert.ok(calls.some((c) => c.method === 'DELETE' && c.path === `/v1/subscriptions/${SUB}`), 'subscription cancelled');
   assert.equal((await h.owner.query('SELECT 1 FROM organizations WHERE id=$1', [orgId])).rowCount, 0);
+});
+
+test('an API key cannot subscribe or open the billing portal, even with every scope', async () => {
+  const org = new Client(h.base);
+  const s = await org.req('POST', '/api/v1/auth/signup', { email: `billing-key-${run}@e2e.test`, password: 'correct horse battery', organizationName: `billing-key-${run}` });
+  assert.equal(s.status, 201, s.text);
+  const orgId2 = (await org.req('GET', '/api/v1/me')).json.currentOrganizationId as string;
+  const project = (await org.req('POST', '/api/v1/projects', { name: 'k' })).json.id as string;
+  const key = (await org.req('POST', `/api/v1/projects/${project}/api-keys`, { name: 'all', scopes: ['read', 'write'] })).json.secret as string;
+  const bearer = new Client(h.base, { authorization: `Bearer ${key}` });
+  const before = calls.length;
+  for (const [path, body] of [['checkout', { planId: proId }], ['portal', {}]] as const) {
+    const r = await bearer.req('POST', `/api/v1/organizations/${orgId2}/billing/${path}`, body);
+    assert.ok(r.status === 403 || r.status === 404, `${path} → ${r.status} ${r.text}`);
+  }
+  assert.equal(calls.length, before, 'Stripe was not called');
+});
+
+/** An organization with a live Stripe subscription and a blob in the bucket, ready to be purged. */
+async function purgeable(label: string) {
+  const c = new Client(h.base);
+  const email = `billing-${label}-${run}@e2e.test`;
+  assert.equal((await c.req('POST', '/api/v1/auth/signup', { email, password: 'correct horse battery', organizationName: `billing-${label}-${run}` })).status, 201);
+  const id = (await c.req('GET', '/api/v1/me')).json.currentOrganizationId as string;
+  const sub = `sub_${label}_${run}`;
+  await h.owner.query(`UPDATE organizations SET stripe_customer_id = $2, stripe_subscription_id = $3, billing_status = 'active' WHERE id = $1`, [id, `cus_${label}_${run}`, sub]);
+  const { S3Service, orgPrefix } = await import('../core/s3.service.js');
+  const s3 = h.app.get(S3Service);
+  const key = `${orgPrefix(id)}marker-${label}.txt`;
+  await s3.put(key, Buffer.from('x'), 'text/plain');
+  return { id, sub, key, s3, alive: () => s3.get(key).then(() => true, () => false) };
+}
+
+test('purging an organization: a subscription already gone at Stripe (404) does not stop the purge', async () => {
+  const o = await purgeable('gone');
+  forcedStatus.set(`DELETE /v1/subscriptions/${o.sub}`, 404);
+  try {
+    const { PurgeService } = await import('../retention/purge.service.js');
+    await h.app.get(PurgeService).deleteOrganization(o.id);
+  } finally { forcedStatus.delete(`DELETE /v1/subscriptions/${o.sub}`); }
+  assert.ok(calls.some((c) => c.method === 'DELETE' && c.path === `/v1/subscriptions/${o.sub}`));
+  assert.equal((await h.owner.query('SELECT 1 FROM organizations WHERE id = $1', [o.id])).rowCount, 0, 'organization purged');
+  assert.equal(await o.alive(), false, 'and its blobs');
+});
+
+test('purging an organization: any other Stripe failure keeps the organization and its blobs for the next run', async () => {
+  const o = await purgeable('down');
+  const { PurgeService } = await import('../retention/purge.service.js');
+  const purge = h.app.get(PurgeService);
+  for (const status of [500, 403]) {
+    forcedStatus.set(`DELETE /v1/subscriptions/${o.sub}`, status);
+    try {
+      await assert.rejects(purge.deleteOrganization(o.id), /forced failure|Stripe/i, `Stripe ${status}`);
+    } finally { forcedStatus.delete(`DELETE /v1/subscriptions/${o.sub}`); }
+    assert.equal((await h.owner.query('SELECT 1 FROM organizations WHERE id = $1', [o.id])).rowCount, 1, `Stripe ${status}: organization kept`);
+    assert.equal(await o.alive(), true, `Stripe ${status}: nothing deleted before the subscription is cancelled`);
+  }
+  // Stripe is back: the retry completes.
+  await purge.deleteOrganization(o.id);
+  assert.equal((await h.owner.query('SELECT 1 FROM organizations WHERE id = $1', [o.id])).rowCount, 0);
+  assert.equal(await o.alive(), false);
 });

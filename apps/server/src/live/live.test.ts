@@ -6,6 +6,7 @@ import { PgEventStore, LIVE_CONCURRENCY } from '../analytics/pg-event-store.js';
 import { nextLiveCursor } from '../analytics/sql/events.js';
 import { config } from '../config.js';
 import type { Principal } from '../core/tenant-context.js';
+import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { LiveController } from './live.controller.js';
 import { credentialsExpiry } from './live.lib.js';
 
@@ -179,4 +180,42 @@ test('PgEventStore: live polls are not queued behind saturated analytics, and ar
   for (let i = 0; i < LIVE_CONCURRENCY + 1; i++) void store.live(sc(`slow-l${i}`), null, 30, undefined);
   await tick();
   assert.equal(started.length - before, LIVE_CONCURRENCY);
+});
+
+test('live: at most 5 streams per principal and 100 per organization, a slot comes back when a stream ends or its response closes', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+  const analytics = { scope: async () => ({ orgId: ORG, projectId: PID, tz: 'UTC' }), store: { live: async () => ({ events: [], cursor: null }) } };
+  const ctrl = new LiveController(analytics as never, { authenticate: async () => user() } as never, {} as never, new Reflector());
+  const principal = (id: string): Principal => ({ kind: 'user', id, orgId: ORG });
+  let closeLast = () => {}; // closes the response of the stream opened last
+  const stream = (who: Principal, org = ORG) => {
+    const res = { once: (_e: string, fn: () => void) => { closeLast = fn; } };
+    return ctrl.stream({ params: { projectId: PID }, headers: {}, cookies: {}, method: 'GET', res } as never, { orgId: org, principal: who }, PID, {} as never);
+  };
+  const opened = Array.from({ length: 5 }, () => stream(principal(USER)).subscribe());
+  assert.throws(() => stream(principal(USER)), (e: unknown) => e instanceof TooManyRequestsException && e.getStatus() === 429 && e.retryAfter === 30);
+  assert.doesNotThrow(() => stream(principal('00000000-0000-4000-8000-0000000000c2')).subscribe().unsubscribe(), 'another user is not affected');
+  assert.doesNotThrow(() => stream({ kind: 'api_key', id: USER, orgId: ORG }).subscribe().unsubscribe(), 'a key with the same id is another principal');
+
+  opened[0].unsubscribe();
+  const again = stream(principal(USER)).subscribe(); // the freed slot is usable
+  assert.throws(() => stream(principal(USER)), TooManyRequestsException);
+  opened[0].unsubscribe(); // idempotent: it must not free a second slot
+  assert.throws(() => stream(principal(USER)), TooManyRequestsException);
+
+  // A stream Nest never subscribed to: the response closing gives its slot back, once (a later teardown does not free another).
+  void stream(principal('00000000-0000-4000-8000-0000000000c3'));
+  const closeUnsubscribed = closeLast;
+  const keep = Array.from({ length: 4 }, () => stream(principal('00000000-0000-4000-8000-0000000000c3')).subscribe());
+  assert.throws(() => stream(principal('00000000-0000-4000-8000-0000000000c3')), TooManyRequestsException);
+  closeUnsubscribed(); // the response of the stream that was never subscribed closes
+  closeUnsubscribed(); // idempotent
+  assert.doesNotThrow(() => stream(principal('00000000-0000-4000-8000-0000000000c3')).subscribe().unsubscribe());
+
+  // Organization cap: 100 streams from 20 users, the 101st is refused whoever asks.
+  const org = '00000000-0000-4000-8000-0000000000a9';
+  const many = Array.from({ length: 100 }, (_, i) => stream(principal(`u${Math.floor(i / 5)}`), org).subscribe());
+  assert.throws(() => stream(principal('someone-else'), org), (e: Error) => e instanceof TooManyRequestsException && /Too many live streams/.test(e.message));
+  assert.doesNotThrow(() => stream(principal('someone-else'), ORG).subscribe().unsubscribe(), 'another organization is not affected');
+  for (const s of [...opened, again, ...keep, ...many]) s.unsubscribe();
 });

@@ -20,6 +20,17 @@ test('RateLimiter: burst, refill, Retry-After, isolation per key', () => {
   assert.equal(r.size, 0);
 });
 
+test('RateLimiter: a rate under 0.5/s still lets one request through (the default burst is never below one token)', () => {
+  const r = new RateLimiter();
+  const t0 = 1_000_000;
+  assert.equal(r.take('slow', 0.2, undefined, t0), 0, 'first request: 0.2/s would give a burst of 0.4 tokens, which is never enough');
+  assert.equal(r.take('slow', 0.2, undefined, t0), 5, 'second one waits for a whole token: 1 / 0.2 s');
+  assert.equal(r.take('slow', 0.2, undefined, t0 + 4_999), 1, 'still short of a token');
+  assert.equal(r.take('slow', 0.2, undefined, t0 + 5_000), 0, 'allowed again after 5 s');
+  assert.equal(r.take('tiny', 0.001, 0.5, t0), 0, 'an explicit burst below one is raised to one too');
+  assert.ok(r.take('tiny', 0.001, 0.5, t0) > 0, 'and it is one, not more');
+});
+
 test('RateLimiter.check: remaining tokens and time to refill, exactly at the burst', () => {
   const r = new RateLimiter();
   const t0 = 1_000_000;

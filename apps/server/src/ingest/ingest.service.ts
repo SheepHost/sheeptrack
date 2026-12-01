@@ -9,6 +9,7 @@ import {
 import { Prisma, type ConsentConfig } from '../generated/prisma/client.js';
 import { FRUSTRATION_SQL } from '../replay/replay-workflow.lib.js';
 import { sha256 } from '../core/crypto.js';
+import { isStorableText } from '../core/text.js';
 import { GeoService } from '../core/geo.service.js';
 import { MetricsService } from '../core/metrics.service.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
@@ -21,7 +22,7 @@ import { ipBucket, sniffApiKey } from './guard.lib.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import { effectiveActive, toFlagDefinition } from '../flags/flags.lib.js';
 import {
-  SESSION_ID_RE, TtlCache, clampTs, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
+  SESSION_ID_RE, TtlCache, MAX_SEQ, parseSeq, clampTs, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
   type CleanEvent, type ConsentLogLite, type ConsentPolicy, type parseBatch,
 } from './ingest.lib.js';
 
@@ -56,6 +57,8 @@ const MAX_CACHED_PROJECTS = 50_000; // valid keys and cached "unknown key" answe
 const MAX_INFLATED = 4 * LIMITS.replayChunkBytes; // 8 MiB: SDKs flush chunks at ~1 MB raw, and it bounds a gzip bomb
 
 const iso = (d: Date) => d.toISOString();
+/** The project's `settings.replay`, as served to SDKs by remoteConfig and enforced on upload. */
+const replaySettings = (p: ProjectCtx) => (isObject(p.settings.replay) ? p.settings.replay : {}) as Partial<RemoteConfig['replay']>;
 /** What the body endpoints decided before parsing: the key whose per-key budget was already charged, and whether the anonymous budget paid. */
 export interface Admission { key?: string; anonPaid: boolean }
 
@@ -92,6 +95,14 @@ export class IngestService {
     const now = Date.now();
     for (const [k, exp] of this.proven) if (exp <= now) this.proven.delete(k);
     for (const c of [this.projects, this.consentConfigs, this.consentLogs, this.flagSets]) c.sweep();
+  }
+
+  /**
+   * Forgets what is cached about public keys (rotation): the context lives 30 s, and a key revoked at once (overlapDays 0) must stop
+   * working now, not at the end of that delay. Per process: other replicas still honour the key until their own entry expires.
+   */
+  forgetKeys(...keys: (string | null | undefined)[]) {
+    for (const k of keys) if (k) { this.projects.delete(k); this.proven.delete(k); }
   }
 
   /** Drops the cached flag definitions and consent config of a project (called by the admin modules, NFR-15). */
@@ -159,7 +170,7 @@ export class IngestService {
    * retry for ever (shared IP, CGNAT, office). The cached answer is free, so it needs no budget at all.
    */
   private async authenticate(req: Request, apiKey: unknown, anonPaid = false): Promise<ProjectCtx> {
-    if (typeof apiKey !== 'string' || !apiKey.startsWith('pk_') || apiKey.length > 100) return this.authFailed();
+    if (typeof apiKey !== 'string' || !apiKey.startsWith('pk_') || apiKey.length > 100 || !isStorableText(apiKey)) return this.authFailed();
     if (!anonPaid && !this.isProven(apiKey) && !this.projects.has(apiKey)) this.takeAnon(req);
     const p = await this.project(apiKey);
     if (!p) return this.authFailed();
@@ -207,7 +218,7 @@ export class IngestService {
   async doctor(req: Request, key: unknown, origin?: string): Promise<{ ok: boolean; checks: DoctorCheck[] }> {
     const wait = this.flagsLimiter.take(`doctor:${ipBucket(req.ip)}`, FLAGS_IP_RPS);
     if (wait) throw new TooManyRequestsException(wait);
-    const p = typeof key === 'string' && key.startsWith('pk_') && key.length <= 100 ? await this.project(key) : null;
+    const p = typeof key === 'string' && key.startsWith('pk_') && key.length <= 100 && isStorableText(key) ? await this.project(key) : null;
     if (!p) return { ok: false, checks: [{ id: 'key', ok: false, message: 'Unknown public key', fix: 'Copy the project public key (pk_…) from Settings > Installation.' }] };
     const checks: DoctorCheck[] = [{ id: 'key', ok: true, message: 'Public key is valid' }];
     if (p.suspended) checks.push({ id: 'organization', ok: false, message: 'Organization suspended: ingestion is refused', fix: 'Contact the instance operator.' });
@@ -255,19 +266,21 @@ export class IngestService {
   async allows(p: ProjectCtx, category: ConsentCategory, state: ConsentState | undefined): Promise<boolean> {
     if (state?.categories?.[category] !== true) return false;
     const policy = await this.policy(p);
-    const log = policy && typeof state.id === 'string' && state.id.length <= 100 ? await this.consentLog(p, state.id) : null;
+    const log = policy && typeof state.id === 'string' && state.id.length <= 100 && isStorableText(state.id) ? await this.consentLog(p, state.id) : null;
     return consentAllows(category, state, policy, log);
   }
 
   async recordConsent(p: ProjectCtx, body: unknown, ip: string | undefined) {
     if (!isObject(body)) throw new BadRequestException('Invalid body');
     const r = body as unknown as ConsentRecord;
-    if (typeof r.consent_id !== 'string' || !r.consent_id || r.consent_id.length > 100) throw new BadRequestException('consent_id required');
-    if (!Number.isInteger(r.policy_version) || r.policy_version < 0) throw new BadRequestException('policy_version must be an integer');
+    if (typeof r.consent_id !== 'string' || !r.consent_id || r.consent_id.length > 100 || !isStorableText(r.consent_id)) throw new BadRequestException('consent_id required');
+    if (!Number.isInteger(r.policy_version) || r.policy_version < 0 || r.policy_version > 2_147_483_647) throw new BadRequestException('policy_version must be an integer from 0 to 2147483647'); // an int column
     if (!['banner', 'api', 'sheet', 'withdraw'].includes(r.source)) throw new BadRequestException('Invalid source');
     if (!isObject(r.choices) || Object.entries(r.choices).some(([k, v]) => !CONSENT_CATEGORIES.includes(k as ConsentCategory) || typeof v !== 'boolean')) {
       throw new BadRequestException('choices must map categories to booleans');
     }
+    // A withdrawal cannot grant anything: a receipt that claims it does would be read as a valid consent by consentAllows.
+    if (r.source === 'withdraw' && Object.values(r.choices).some((v) => v === true)) throw new BadRequestException('A withdraw receipt cannot grant a category');
     // A receipt can only cite a published policy version: an inflated number would satisfy every future re-consent.
     const policy = await this.policy(p);
     if (policy && r.policy_version > policy.version) throw new BadRequestException('policy_version is newer than the published policy');
@@ -316,7 +329,13 @@ export class IngestService {
         RETURNING id`;
       const ids = new Set(rows.map((r) => r.id));
       // Side tables only see events stored for the first time, so retries never double-count (FR-COL-07).
-      const news = [...new Map(accepted.filter((e) => ids.has(e.id.toLowerCase())).map((e) => [e.id, e])).values()];
+      // Keyed on the lower-case id (what the uuid column returns): the same UUID in two cases is one event, and the first one is the row that was stored.
+      const first = new Map<string, CleanEvent>();
+      for (const e of accepted) {
+        const id = e.id.toLowerCase();
+        if (ids.has(id) && !first.has(id)) first.set(id, e);
+      }
+      const news = [...first.values()];
       await this.upsertSessions(tx, p, news, country);
       await this.upsertPersons(tx, p, news.filter(identified));
       await this.linkIdentities(tx, p, news.filter((e) => e.event === '$identify' && e.anonymous_id && e.anonymous_id !== e.distinct_id));
@@ -453,14 +472,17 @@ export class IngestService {
   // ---------- replay chunks (DOM and frames) ----------
   async ingestReplay(p: ProjectCtx, kind: 'dom' | 'frames', sessionId: string, seqRaw: unknown, body: Buffer) {
     if (!SESSION_ID_RE.test(sessionId)) throw new BadRequestException('Invalid session id');
-    const seq = Number(seqRaw);
-    if (!Number.isInteger(seq) || seq < 0 || seq > 1_000_000) throw new BadRequestException('X-Seq (or ?seq=) must be a non-negative integer');
+    // The same setting the SDK reads from /i/v1/config (remoteConfig): a client that ignores it, or an older one, must not record anyway.
+    if (replaySettings(p).enabled === false) throw new ForbiddenException('Replay is disabled for this project');
+    const seq = parseSeq(seqRaw);
+    if (seq === null) throw new BadRequestException(`X-Seq (or ?seq=) must be an integer from 0 to ${MAX_SEQ}`);
     if (body.length > LIMITS.replayChunkBytes) throw new PayloadTooLargeException();
     const chunk = parseJson(await inflate(body, MAX_INFLATED));
     if (!isObject(chunk) || typeof chunk.distinct_id !== 'string' || !isObject(chunk.consent) || !Array.isArray(chunk.events)
       || !Number.isFinite(chunk.first_ts) || !Number.isFinite(chunk.last_ts) || (kind === 'frames' && !Array.isArray(chunk.frames))) {
       throw new BadRequestException('Invalid replay chunk');
     }
+    if (!isStorableText(chunk.distinct_id)) throw new BadRequestException('Invalid replay chunk'); // a NUL would fail the sessions upsert
     if (!(await this.allows(p, 'replay', chunk.consent as unknown as ConsentState))) throw new ForbiddenException('Replay consent missing'); // FR-CMP-08
 
     const where = { projectId_sessionId_seq: { projectId: p.id, sessionId, seq } };
@@ -485,24 +507,36 @@ export class IngestService {
     const did = String(chunk.distinct_id).slice(0, 200);
     const checkpoint = isCheckpoint(kind, seq, chunk);
 
-    const newSession = await this.prisma.withOrg(p.orgId, async (tx) => {
-      const rows = await tx.$queryRaw<{ seq: number }[]>`
-        INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256, has_full_snapshot)
-        VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${seq}, ${kind}, ${s3Key}, ${stored.length}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz, ${digest}, ${checkpoint})
-        ON CONFLICT DO NOTHING RETURNING seq`;
-      if (!rows.length) return null;
-      await tx.$executeRaw`
-        INSERT INTO sessions (project_id, organization_id, id, distinct_id, environment, started_at, ended_at, duration_ms, has_replay, bytes)
-        VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${did}, ${p.environmentDefault}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz,
-                ${Math.min(last.getTime() - first.getTime(), 2147483647)}, true, ${stored.length})
-        ON CONFLICT (project_id, id) DO UPDATE SET
-          has_replay = true,
-          bytes = sessions.bytes + EXCLUDED.bytes,
-          started_at = LEAST(sessions.started_at, EXCLUDED.started_at),
-          ended_at = GREATEST(sessions.ended_at, EXCLUDED.ended_at),
-          duration_ms = LEAST(extract(epoch FROM GREATEST(sessions.ended_at, EXCLUDED.ended_at) - LEAST(sessions.started_at, EXCLUDED.started_at)) * 1000, 2147483647)::int`;
-      return (await tx.replayChunk.count({ where: { projectId: p.id, sessionId } })) === 1;
-    });
+    let newSession: boolean | null;
+    try {
+      newSession = await this.prisma.withOrg(p.orgId, async (tx) => {
+        if (!anyChunk) {
+          // First chunk of a session we have not seen: the project quota is checked under a lock held until commit, else six new sessions
+          // arriving together all read "1 below the quota" and all pass. A session another request just created is not new any more.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.replay-quota:${p.id}`}))`;
+          if (!(await tx.replayChunk.findFirst({ where: { projectId: p.id, sessionId }, select: { seq: true } }))) await this.checkReplayQuotas(p, tx);
+        }
+        const rows = await tx.$queryRaw<{ seq: number }[]>`
+          INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256, has_full_snapshot)
+          VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${seq}, ${kind}, ${s3Key}, ${stored.length}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz, ${digest}, ${checkpoint})
+          ON CONFLICT DO NOTHING RETURNING seq`;
+        if (!rows.length) return null;
+        await tx.$executeRaw`
+          INSERT INTO sessions (project_id, organization_id, id, distinct_id, environment, started_at, ended_at, duration_ms, has_replay, bytes)
+          VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${sessionId}, ${did}, ${p.environmentDefault}, ${iso(first)}::timestamptz, ${iso(last)}::timestamptz,
+                  ${Math.min(last.getTime() - first.getTime(), 2147483647)}, true, ${stored.length})
+          ON CONFLICT (project_id, id) DO UPDATE SET
+            has_replay = true,
+            bytes = sessions.bytes + EXCLUDED.bytes,
+            started_at = LEAST(sessions.started_at, EXCLUDED.started_at),
+            ended_at = GREATEST(sessions.ended_at, EXCLUDED.ended_at),
+            duration_ms = LEAST(extract(epoch FROM GREATEST(sessions.ended_at, EXCLUDED.ended_at) - LEAST(sessions.started_at, EXCLUDED.started_at)) * 1000, 2147483647)::int`;
+        return (await tx.replayChunk.count({ where: { projectId: p.id, sessionId } })) === 1;
+      });
+    } catch (e) {
+      if (e instanceof TooManyRequestsException) await this.dropUnreferencedObject(p, s3Key); // refused after the upload: nothing points to the object
+      throw e;
+    }
     if (newSession === null) {
       await this.dropLosingObject(p, where, s3Key);
       return { duplicate: true };
@@ -524,18 +558,32 @@ export class IngestService {
     }
   }
 
-  /** Session counts, checked once per session on its first chunk: org plan (FR-ORG-06) and project monthly quota (FR-PRJ-09). */
-  private async checkReplayQuotas(p: ProjectCtx) {
+  /**
+   * Session counts, checked once per session on its first chunk: org plan (FR-ORG-06) and project monthly quota (FR-PRJ-09).
+   * Called a first time without a transaction (cheap refusal before the upload), then again under the project lock with the transaction that stores the chunk.
+   */
+  private async checkReplayQuotas(p: ProjectCtx, tx?: Tx) {
     if (await this.usage.overQuota(p.orgId, 'replay_sessions', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay quota reached');
     if (p.replayQuotaMonth === null) return;
     const monthStart = new Date(new Date().toISOString().slice(0, 7) + '-01T00:00:00Z');
-    const n = await this.prisma.withOrg(p.orgId, (tx) => tx.session.count({ where: { projectId: p.id, hasReplay: true, startedAt: { gte: monthStart } } }));
+    const count = (t: Tx) => t.session.count({ where: { projectId: p.id, hasReplay: true, startedAt: { gte: monthStart } } });
+    const n = await (tx ? count(tx) : this.prisma.withOrg(p.orgId, count));
     if (n >= p.replayQuotaMonth) throw new TooManyRequestsException(3600, 'Project replay quota reached');
+  }
+
+  /** Deletes an uploaded object no chunk row points to (best effort: the bucket reconciliation removes it later if this fails). */
+  private async dropUnreferencedObject(p: ProjectCtx, s3Key: string) {
+    try {
+      const used = await this.prisma.withOrg(p.orgId, (tx) => tx.replayChunk.findFirst({ where: { projectId: p.id, s3Key }, select: { seq: true } }));
+      if (!used) await this.s3.deleteKeys([s3Key]);
+    } catch (e) {
+      this.log.warn(`Unreferenced replay object ${s3Key} left for reconciliation: ${(e as Error).message}`);
+    }
   }
 
   // ---------- remote config & flags ----------
   async remoteConfig(p: ProjectCtx): Promise<RemoteConfig> {
-    const replay = (isObject(p.settings.replay) ? p.settings.replay : {}) as Partial<RemoteConfig['replay']>;
+    const replay = replaySettings(p);
     const cfg = await this.consentConfig(p);
     const st = (cfg?.settings ?? {}) as Partial<NonNullable<RemoteConfig['consent']>>;
     return {
@@ -584,7 +632,7 @@ export class IngestService {
    */
   private flagsThrottle(p: ProjectCtx, distinctId: string, ip: string | undefined) {
     const wait = Math.max(
-      this.flagsLimiter.take(`ip:${ip}`, FLAGS_IP_RPS, FLAGS_IP_RPS * 10),
+      this.flagsLimiter.take(`ip:${ipBucket(ip)}`, FLAGS_IP_RPS, FLAGS_IP_RPS * 10),
       this.flagsLimiter.take(`key:${p.id}`, FLAGS_KEY_RPS, FLAGS_KEY_RPS * 2),
       this.flagsLimiter.take(`did:${p.id}:${distinctId}`, 1, 10),
     );
@@ -597,7 +645,7 @@ export class IngestService {
    * Stored traits win over request properties; ids and e-mail never come from the request (flagProps).
    */
   async evaluateFlags(p: ProjectCtx, body: unknown, ip: string | undefined): Promise<FlagsResponse> {
-    if (!isObject(body) || typeof body.distinct_id !== 'string' || !body.distinct_id || body.distinct_id.length > 200) throw new BadRequestException('distinct_id required');
+    if (!isObject(body) || typeof body.distinct_id !== 'string' || !body.distinct_id || body.distinct_id.length > 200 || !isStorableText(body.distinct_id)) throw new BadRequestException('distinct_id required');
     this.flagsThrottle(p, body.distinct_id, ip);
     if (body.properties !== undefined && !isObject(body.properties)) throw new BadRequestException('properties must be an object');
     const env = body.environment === 'dev' ? 'dev' : body.environment === 'prod' ? 'prod' : p.environmentDefault;

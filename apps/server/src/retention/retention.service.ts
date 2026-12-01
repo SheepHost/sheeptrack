@@ -65,11 +65,22 @@ export class RetentionService {
   /** Per-project DELETE: projects with a retention shorter than the partition horizon (and the default partition). */
   async purgeEvents(now = new Date()) {
     for (const p of await this.prisma.project.findMany({ select: { id: true, organizationId: true, retentionEventsDays: true, retentionReplayDays: true } })) {
-      const events = new Date(now.getTime() - p.retentionEventsDays * DAY);
-      // A session row is kept as long as its events or its replay might still be browsed.
-      const sessions = new Date(now.getTime() - Math.max(p.retentionEventsDays, p.retentionReplayDays) * DAY);
-      await this.prisma.deleteBatched(p.organizationId, 'events', 'project_id, ts, id', Prisma.sql`project_id = ${p.id}::uuid AND ts < ${events}`);
-      await this.prisma.deleteBatched(p.organizationId, 'sessions', 'project_id, id', Prisma.sql`project_id = ${p.id}::uuid AND ended_at < ${sessions}`);
+      await this.eachProject('events', p.id, async () => {
+        const events = new Date(now.getTime() - p.retentionEventsDays * DAY);
+        // A session row is kept as long as its events or its replay might still be browsed.
+        const sessions = new Date(now.getTime() - Math.max(p.retentionEventsDays, p.retentionReplayDays) * DAY);
+        await this.prisma.deleteBatched(p.organizationId, 'events', 'project_id, ts, id', Prisma.sql`project_id = ${p.id}::uuid AND ts < ${events}`);
+        await this.prisma.deleteBatched(p.organizationId, 'sessions', 'project_id, id', Prisma.sql`project_id = ${p.id}::uuid AND ended_at < ${sessions}`);
+      });
+    }
+  }
+
+  /** One project failing (a timeout, a missing blob store) must not stop the purge of every project after it: it is logged and retried at the next run. */
+  private async eachProject(step: string, projectId: string, fn: () => Promise<void>) {
+    try {
+      await fn();
+    } catch (err) {
+      this.log.error(`${step} purge of project ${projectId} failed, retried at the next run: ${(err as Error).message}`);
     }
   }
 
@@ -83,21 +94,23 @@ export class RetentionService {
   async purgeReplay(now = new Date()): Promise<number> {
     let total = 0;
     for (const p of await this.prisma.project.findMany({ select: { id: true, organizationId: true, retentionReplayDays: true } })) {
-      const cutoff = new Date(now.getTime() - p.retentionReplayDays * DAY);
-      let after: { at: string; sessionId: string; seq: number } | null = null; // `at` as text: a Date would cut the microseconds and re-read the same rows
-      for (;;) {
-        const page: { session_id: string; seq: number; at: string }[] = await this.prisma.withOrg(p.organizationId, (tx) => tx.$queryRaw`
-          SELECT session_id, seq, created_at::text AS at FROM replay_chunks
-          WHERE project_id = ${p.id}::uuid AND created_at < ${cutoff}::timestamptz
-            ${after ? Prisma.sql`AND (created_at, session_id, seq) > (${after.at}::timestamptz, ${after.sessionId}::text, ${after.seq}::int)` : Prisma.empty}
-          ORDER BY created_at, session_id, seq LIMIT ${REPLAY_PAGE}::int`);
-        if (!page.length) break;
-        const last = page[page.length - 1];
-        after = { at: last.at, sessionId: last.session_id, seq: last.seq };
-        const candidates = [...new Set(page.map((r) => r.session_id))];
-        for (let i = 0; i < candidates.length; i += REPLAY_SESSION_BATCH) total += await this.purgeSessions(p.id, p.organizationId, candidates.slice(i, i + REPLAY_SESSION_BATCH), cutoff);
-        if (page.length < REPLAY_PAGE) break;
-      }
+      await this.eachProject('replay', p.id, async () => {
+        const cutoff = new Date(now.getTime() - p.retentionReplayDays * DAY);
+        let after: { at: string; sessionId: string; seq: number } | null = null; // `at` as text: a Date would cut the microseconds and re-read the same rows
+        for (;;) {
+          const page: { session_id: string; seq: number; at: string }[] = await this.prisma.withOrg(p.organizationId, (tx) => tx.$queryRaw`
+            SELECT session_id, seq, created_at::text AS at FROM replay_chunks
+            WHERE project_id = ${p.id}::uuid AND created_at < ${cutoff}::timestamptz
+              ${after ? Prisma.sql`AND (created_at, session_id, seq) > (${after.at}::timestamptz, ${after.sessionId}::text, ${after.seq}::int)` : Prisma.empty}
+            ORDER BY created_at, session_id, seq LIMIT ${REPLAY_PAGE}::int`);
+          if (!page.length) break;
+          const last = page[page.length - 1];
+          after = { at: last.at, sessionId: last.session_id, seq: last.seq };
+          const candidates = [...new Set(page.map((r) => r.session_id))];
+          for (let i = 0; i < candidates.length; i += REPLAY_SESSION_BATCH) total += await this.purgeSessions(p.id, p.organizationId, candidates.slice(i, i + REPLAY_SESSION_BATCH), cutoff);
+          if (page.length < REPLAY_PAGE) break;
+        }
+      });
     }
     if (total) this.log.log(`purged ${total} replay chunk(s)`);
     return total;
@@ -137,24 +150,34 @@ export class RetentionService {
   async purgeHeatmaps(now = new Date()): Promise<number> {
     let total = 0;
     for (const p of await this.prisma.project.findMany({ select: { id: true, organizationId: true, retentionEventsDays: true } })) {
-      const cutoff = new Date(now.getTime() - p.retentionEventsDays * DAY).toISOString().slice(0, 10);
-      for (;;) {
-        const n = await this.prisma.withOrg(p.organizationId, (tx) => tx.$executeRaw`
-          DELETE FROM heatmap_aggregates WHERE ctid IN (
-            SELECT ctid FROM heatmap_aggregates WHERE project_id = ${p.id}::uuid AND day < ${cutoff}::date LIMIT ${HEATMAP_BATCH}::int)`, { timeout: 300_000 });
-        total += n;
-        if (n < HEATMAP_BATCH) break;
-      }
+      await this.eachProject('heatmaps', p.id, async () => {
+        const cutoff = new Date(now.getTime() - p.retentionEventsDays * DAY).toISOString().slice(0, 10);
+        for (;;) {
+          const n = await this.prisma.withOrg(p.organizationId, (tx) => tx.$executeRaw`
+            DELETE FROM heatmap_aggregates WHERE ctid IN (
+              SELECT ctid FROM heatmap_aggregates WHERE project_id = ${p.id}::uuid AND day < ${cutoff}::date LIMIT ${HEATMAP_BATCH}::int)`, { timeout: 300_000 });
+          total += n;
+          if (n < HEATMAP_BATCH) break;
+        }
+      });
     }
     if (total) this.log.log(`purged ${total} heatmap aggregate row(s)`);
     return total;
   }
 
+  /**
+   * Consent receipts older than CONSENT_LOG_RETENTION_DAYS, but never one a visitor's consent still rests on: the ingestion front door
+   * accepts a consent for `validity_days` after its receipt, so a project whose banner is valid longer than the retention keeps its
+   * receipts that long (the longest validity of any of its consent configs, 180 days where a config does not say).
+   */
   async purgeConsentLogs(now = new Date()) {
-    const cutoff = new Date(now.getTime() - config.consentLogRetentionDays * DAY);
-    const orgs = await this.prisma.project.findMany({ distinct: ['organizationId'], select: { organizationId: true } });
-    for (const { organizationId } of orgs) {
-      await this.prisma.withOrg(organizationId, (tx) => tx.$executeRaw`DELETE FROM consent_logs WHERE ts < ${cutoff}`);
+    for (const p of await this.prisma.project.findMany({ select: { id: true, organizationId: true } })) {
+      await this.eachProject('consent logs', p.id, () => this.prisma.withOrg(p.organizationId, async (tx) => {
+        const [{ days }] = await tx.$queryRaw<{ days: number }[]>`
+          SELECT COALESCE(max(CASE WHEN settings ->> 'validity_days' ~ '^[0-9]{1,5}$' THEN (settings ->> 'validity_days')::numeric ELSE 180 END), 0)::float8 AS days FROM consent_configs WHERE project_id = ${p.id}::uuid`;
+        const cutoff = new Date(now.getTime() - Math.max(config.consentLogRetentionDays, Number(days)) * DAY);
+        await tx.$executeRaw`DELETE FROM consent_logs WHERE project_id = ${p.id}::uuid AND ts < ${cutoff}`;
+      }));
     }
   }
 

@@ -16,10 +16,15 @@ export class PrismaService extends PrismaClient implements OnApplicationShutdown
     super({ adapter: new PrismaPg({ connectionString: config.databaseUrl, max: config.databasePoolMax }) });
   }
 
-  /** Runs fn in a transaction where RLS sees only orgId's rows (set_config is local to the transaction). */
-  withOrg<T>(orgId: string, fn: (tx: Tx) => Promise<T>, options?: { timeout?: number }): Promise<T> {
+  /**
+   * Runs fn in a transaction where RLS sees only orgId's rows (set_config is local to the transaction).
+   * `statementTimeoutMs`: PostgreSQL cancels any statement of the transaction that runs longer (without it, only the transaction timeout
+   * applies and the statement keeps running on the server after Prisma gave up).
+   */
+  withOrg<T>(orgId: string, fn: (tx: Tx) => Promise<T>, options?: { timeout?: number; statementTimeoutMs?: number }): Promise<T> {
     return this.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.org_id', ${orgId}, true)`;
+      if (options?.statementTimeoutMs) await tx.$executeRaw`SELECT set_config('statement_timeout', ${String(Math.floor(options.statementTimeoutMs))}, true)`;
       return fn(tx);
     }, { maxWait: 5000, timeout: options?.timeout ?? 10000 });
   }

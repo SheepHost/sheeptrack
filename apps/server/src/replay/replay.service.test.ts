@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import type { PrismaService } from '../core/prisma.service.js';
 import type { S3Service } from '../core/s3.service.js';
-import { MAX_TIMELINE_EVENTS, ReplayService } from './replay.service.js';
+import { validationErrors } from '../analytics/analytics.service.js';
+import { SessionsQuery } from './dto.js';
+import { LIST_STATEMENT_TIMEOUT_MS, MAX_TIMELINE_EVENTS, ReplayService } from './replay.service.js';
 
 const json = Buffer.from('{"distinct_id":"u1","events":[]}');
 const service = (blob: Buffer) => new ReplayService(
@@ -138,4 +140,43 @@ test('detail: a session that grows past the limit after the count is capped at t
   const d = await svc.detail('o', 'p', 's1');
   assert.equal(d.events.length, MAX_TIMELINE_EVENTS);
   assert.deepEqual([d.truncated, d.omitted], [false, null]);
+});
+
+test('list: a cursor Date.parse accepts but timestamptz does not, and a flag filter without "=", are 400 before any query', async () => {
+  let queried = false;
+  const svc = new ReplayService({ withOrg: async () => { queried = true; return []; } } as unknown as PrismaService, {} as S3Service);
+  const cursor = (v: string) => Buffer.from(JSON.stringify([v, 's1'])).toString('base64url');
+  for (const v of ['1', '2026', '2026-01-01', '2026-02-31T00:00:00.000Z', '2026-01-01T00:00:00Z']) {
+    await assert.rejects(svc.list('o', 'p', { cursor: cursor(v) }), /Invalid cursor/, v);
+  }
+  // A saved playlist filter reaches list() without the DTO's pattern.
+  for (const flag of ['nokey', '=value']) await assert.rejects(svc.list('o', 'p', { flag } as never), /flag must be/, flag);
+  assert.equal(queried, false);
+  await svc.list('o', 'p', { cursor: cursor('2026-01-01T00:00:00.000Z'), flag: 'checkout=true' });
+  assert.equal(queried, true);
+});
+
+test('list: the statement runs under a timeout below the transaction one, and a cancelled statement is a 503 that says what to do', async () => {
+  let seen: { statementTimeoutMs?: number; timeout?: number } | undefined;
+  const cancelled = Object.assign(new Error('Raw query failed'), { meta: { driverAdapterError: { cause: { code: '57014', message: 'canceling statement due to statement timeout' } } } });
+  const svc = new ReplayService({ withOrg: async (_o: string, _fn: unknown, opts?: typeof seen) => { seen = opts; throw cancelled; } } as unknown as PrismaService, {} as S3Service);
+  await assert.rejects(svc.list('o', 'p', { url: '/x' }), (e: { status?: number; message?: string }) => e.status === 503 && /narrow/.test(e.message ?? ''));
+  assert.equal(seen?.statementTimeoutMs, LIST_STATEMENT_TIMEOUT_MS);
+  assert.ok(LIST_STATEMENT_TIMEOUT_MS < 10_000, 'under the default 10 s transaction timeout of withOrg: the database cancels first');
+  // Any other failure stays itself.
+  const other = new ReplayService({ withOrg: async () => { throw new Error('db down'); } } as unknown as PrismaService, {} as S3Service);
+  await assert.rejects(other.list('o', 'p', {}), /db down/);
+});
+
+test('list: the country filter takes at most 50 codes (DTO and saved playlist filters alike)', async () => {
+  const codes = (n: number) => Array.from({ length: n }, (_, i) => `${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}`).join(',');
+  assert.deepEqual(await validationErrors(SessionsQuery, { country: codes(50) }), []);
+  assert.deepEqual((await validationErrors(SessionsQuery, { country: codes(51) })).map((e) => e.split(':')[0]), ['country']);
+  assert.deepEqual(await validationErrors(SessionsQuery, { country: 'fr,DE' }), []);
+  let queried = false;
+  const svc = new ReplayService({ withOrg: async () => { queried = true; return []; } } as unknown as PrismaService, {} as S3Service);
+  await assert.rejects(svc.list('o', 'p', { country: codes(51) }), /at most 50/);
+  assert.equal(queried, false);
+  await svc.list('o', 'p', { country: codes(50) });
+  assert.equal(queried, true);
 });

@@ -3,6 +3,7 @@ import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
+import { hasUnstorableText, isStorableText } from '../core/text.js';
 import type { ConsentCategory, ConsentState, FlagDefinition, IngestEvent } from '@sheeptrack/protocol';
 
 export const isGzip = (b: Buffer) => b.length > 2 && b[0] === 0x1f && b[1] === 0x8b;
@@ -130,6 +131,8 @@ export function cleanEvent(e: unknown, now = Date.now()): CleanEvent | null {
   if (e.props !== undefined && !isObject(e.props)) return null;
   if (e.traits !== undefined && !isObject(e.traits)) return null;
   if (e.identified !== undefined && typeof e.identified !== 'boolean') return null;
+  // One NUL or lone surrogate fails the INSERT of the whole batch (500, and the SDK would resend the same batch for ever): this event alone is refused.
+  if (hasUnstorableText(e)) return null;
   const clamped = t > now + MAX_FUTURE_MS || t < MIN_TS_MS;
   return { ...(e as unknown as IngestEvent), props: (e.props as Record<string, unknown>) ?? {}, at: new Date(clamped ? now : t), ...(clamped ? { clamped } : {}) };
 }
@@ -324,6 +327,12 @@ export function normalizeErrorMessage(message: string): string {
     .replace(/\d+/g, '0');
 }
 
+/** First `max` UTF-16 units of `s`, without leaving half of a surrogate pair at the end: the fingerprint goes back into the stored props, where a lone surrogate fails the INSERT of the whole batch. */
+const cut = (s: string, max: number): string => {
+  const t = s.slice(0, max);
+  return isStorableText(t) ? t : t.slice(0, -1);
+};
+
 /**
  * Groups $error occurrences. An explicit client fingerprint wins (the web SDK always sends one, computed with a similar but
  * not identical normalisation, see the note above); otherwise type + normalised message + first normalised stack frame.
@@ -332,10 +341,10 @@ export function normalizeErrorMessage(message: string): string {
  * the old issue keeps its history but no longer receives occurrences. Existing rows are deliberately not rewritten.
  */
 export function errorFingerprint(props: Record<string, unknown>): { fingerprint: string; title: string } {
-  const type = String(props.type ?? 'Error').slice(0, 100);
-  const message = String(props.message ?? '').slice(0, 500);
-  const title = `${type}: ${message}`.slice(0, 200);
-  if (typeof props.fingerprint === 'string' && props.fingerprint) return { fingerprint: props.fingerprint.slice(0, 128), title };
+  const type = cut(String(props.type ?? 'Error'), 100);
+  const message = cut(String(props.message ?? ''), 500);
+  const title = cut(`${type}: ${message}`, 200);
+  if (typeof props.fingerprint === 'string' && props.fingerprint) return { fingerprint: cut(props.fingerprint, 128), title };
   const frame = stackFrames(String(props.stack ?? ''), 1)[0] ?? '';
   return { fingerprint: createHash('sha256').update(`${type}|${normalizeErrorMessage(message)}|${frame}`).digest('hex').slice(0, 32), title };
 }
@@ -399,18 +408,33 @@ const SERVER_ONLY_PROPS = new Set(['$cohort', 'distinct_id', '$distinct_id', 'em
 /** Flags that must never reach SDKs: cohorts, id lists, e-mails, country (SEC-16). */
 export const isServerOnly = (f: FlagDefinition) => !!f.server_only || f.groups.some((g) => g.conditions.some((c) => SERVER_ONLY_PROPS.has(c.property)));
 
+export const MAX_SEQ = 1_000_000;
+/**
+ * Chunk number of a replay upload: plain decimal digits only, 0..MAX_SEQ. `Number()` would also take '' (0), ' 5 ', '0x10', '1e3'
+ * and, for a repeated `?seq=`, an array of one string; each would store a chunk under a number the client did not mean.
+ */
+export function parseSeq(v: unknown): number | null {
+  if (typeof v !== 'string' || !/^\d{1,7}$/.test(v)) return null;
+  const n = Number(v);
+  return n <= MAX_SEQ ? n : null;
+}
+
 /** Client session ids end up in S3 keys: keep them to a safe charset. */
 export const SESSION_ID_RE = /^(?!\.{1,2}$)[A-Za-z0-9_.-]{1,200}$/;
 
 const SPOOFABLE_PROPS = ['distinct_id', '$distinct_id', 'email', '$email'];
 /**
  * Properties of POST /i/v1/flags. The ids and e-mail of server_only conditions never come from the caller (else anyone
- * holding the public key could ask "is victim@x in this list"): ids are the evaluated distinct_id, e-mail a stored trait.
+ * holding the public key could ask "is victim@x in this list"): ids are the evaluated distinct_id, e-mail a stored trait,
+ * country the GeoIP one.
  */
-export function flagProps(client: Record<string, unknown> | undefined, traits: Record<string, unknown>, distinctId: string, country?: string): Record<string, unknown> {
+export function flagProps(client: Record<string, unknown> | undefined, traits: Record<string, unknown>, distinctId: string, country?: string, trustTypedCountry = false): Record<string, unknown> {
   const props: Record<string, unknown> = { ...client };
   for (const k of SPOOFABLE_PROPS) delete props[k];
-  return { ...props, ...traits, ...(country ? { country } : {}), distinct_id: distinctId, $distinct_id: distinctId };
+  // `country` only ever comes from the GeoIP lookup (neither the caller nor a stored trait, both writable with the public key): none known = none at all.
+  // The dashboard preview of a flag is the one caller that types a country on purpose, to see what a visitor from there would get.
+  const { country: typed, ...rest } = { ...props, ...traits };
+  return { ...rest, ...(country ? { country } : trustTypedCountry && typed !== undefined ? { country: typed } : {}), distinct_id: distinctId, $distinct_id: distinctId };
 }
 
 const LOG_LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const;

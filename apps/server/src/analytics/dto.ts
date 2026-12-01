@@ -1,14 +1,24 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { registerDecorator, ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
-import { PROP_OPS, UNITS, type PropOp, type Unit } from './sql/common.js';
+import { PROP_OPS, UNITS, propFilterError, type PropOp, type Unit } from './sql/common.js';
 import { MATHS, type MathKind } from './sql/trends.js';
+
+/** The operand must suit the operator of its filter (see propFilterError): required except for set / not_set, a finite number for comparisons. */
+const IsPropFilterValue = () => (target: object, propertyName: string) =>
+  registerDecorator({
+    name: 'isPropFilterValue', target: target.constructor, propertyName,
+    validator: {
+      validate: (_v: unknown, args) => propFilterError(args?.object as { op: string; value?: unknown }) === null,
+      defaultMessage: (args) => propFilterError(args?.object as { op: string; value?: unknown }) ?? 'invalid value',
+    },
+  });
 
 export class PropFilterDto {
   @ApiProperty({ description: 'Event property name' }) @IsString() @Length(1, 200) key: string;
   @ApiProperty({ enum: PROP_OPS }) @IsIn(PROP_OPS) op: PropOp;
-  @ApiPropertyOptional({ description: 'Operand (string, number, or array for "in")' }) @IsOptional() value?: unknown;
+  @ApiPropertyOptional({ description: 'Operand (string, number, boolean, or a list for "in"); required except for "set" / "not_set"; a finite number for gt / gte / lt / lte' }) @IsPropFilterValue() value?: unknown;
 }
 
 /** Global filters, identical for every analysis. Period: dateFrom/dateTo, else the last `lastDays` days (default 30). */
@@ -76,8 +86,8 @@ export class CorrelationQueryDto extends WithFilters {
 
 // ---------- retention, paths, lifecycle, stickiness ----------
 export class RetentionQueryDto extends WithFilters {
-  @ApiProperty() @IsString() @IsNotEmpty() startEvent: string;
-  @ApiProperty() @IsString() @IsNotEmpty() returnEvent: string;
+  @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(200) startEvent: string;
+  @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(200) returnEvent: string;
   @ApiPropertyOptional({ type: [PropFilterDto], description: 'Filters on the starting event only' }) @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => PropFilterDto) startProperties?: PropFilterDto[];
   @ApiProperty({ enum: ['day', 'week'] }) @IsIn(['day', 'week']) period: 'day' | 'week';
   @ApiPropertyOptional({ default: 8 }) @IsOptional() @IsInt() @Min(1) @Max(52) periods?: number;
@@ -88,17 +98,17 @@ export class PathsQueryDto extends WithFilters {
   @ApiPropertyOptional({ default: 5 }) @IsOptional() @IsInt() @Min(2) @Max(10) steps?: number;
   @ApiPropertyOptional({ default: 20 }) @IsOptional() @IsInt() @Min(1) @Max(200) limit?: number;
   @ApiPropertyOptional({ type: [String], description: 'URL grouping patterns: "/products/*" merges /products/1, /products/2' }) @IsOptional() @IsArray() @ArrayMaxSize(50) @IsString({ each: true }) @MaxLength(300, { each: true }) groupPatterns?: string[];
-  @ApiPropertyOptional({ type: [String], description: 'Page events (default $pageview and $screen)' }) @IsOptional() @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) events?: string[];
+  @ApiPropertyOptional({ type: [String], description: 'Page events (default $pageview and $screen)' }) @IsOptional() @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) @MaxLength(200, { each: true }) events?: string[];
 }
 export class LifecycleQueryDto extends WithFilters {
   @ApiProperty({ enum: ['day', 'week'] }) @IsIn(['day', 'week']) interval: 'day' | 'week';
-  @ApiPropertyOptional({ description: 'Activity = this event (default: any event)' }) @IsOptional() @IsString() event?: string;
+  @ApiPropertyOptional({ description: 'Activity = this event (default: any event)' }) @IsOptional() @IsString() @MaxLength(200) event?: string;
 }
 export class StickinessQueryDto extends LifecycleQueryDto {}
 
 // ---------- acquisition ----------
 export class AttributionQueryDto extends WithFilters {
-  @ApiProperty() @IsString() @IsNotEmpty() conversionEvent: string;
+  @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(200) conversionEvent: string;
   @ApiProperty({ enum: ['source', 'medium', 'campaign', 'source_medium_campaign'] }) @IsIn(['source', 'medium', 'campaign', 'source_medium_campaign']) dimension: 'source' | 'medium' | 'campaign' | 'source_medium_campaign';
   @ApiPropertyOptional({ default: 30 }) @IsOptional() @IsInt() @Min(1) @Max(365) lookbackDays?: number;
 }

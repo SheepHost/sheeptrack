@@ -88,6 +88,6 @@ export class PublicShareController {
   @Get('sessions/:sessionId/replay/:seq')
   async chunk(@Req() req: Request, @Res() res: Response, @Param('token') token: string, @Param('sessionId') sessionId: string, @Param('seq') seq: string) {
     const l = await this.open(req, res, token, sessionId);
-    await sendChunk(this.replay, res, l.organizationId, l.projectId, sessionId, seq);
+    await sendChunk(this.replay, res, l.organizationId, l.projectId, sessionId, seq, 'no-store');
   }
 }

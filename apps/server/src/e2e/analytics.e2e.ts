@@ -401,6 +401,9 @@ test('heatmaps: daily aggregation of clicks and scroll, frustration, replay snap
     { name: '$autocapture', did: 'h3', at: noon, session: 'hs3', props: { url: 'https://example.com/pricing', x: 100, y: 100, doc_w: 400, doc_h: 800 } },
     { name: '$autocapture', did: 'h4', at: noon, session: 'hs4', props: { url: 'https://example.com/pricing', x: 100, y: 100, doc_w: 1080, doc_h: 2000, platform: 'android' } },
     { name: '$scroll_depth', did: 'h2', at: noon, session: 'hs2', props: { url: '/pricing', max_pct: 25, viewport_w: 390 } },
+    // The SDK reports a page view a second time with `resumed: true` when the reader scrolls further after leaving the tab: not another view.
+    { ...sess, name: '$scroll_depth', props: { url: '/pricing', max_pct: 90, resumed: true } },
+    { name: '$scroll_depth', did: 'h2', at: noon, session: 'hs2', props: { url: '/pricing', max_pct: 60, viewport_w: 390, resumed: true } },
     { name: '$pageview', did: 'h2', at: new Date(noon.getTime() + 3_600_000), session: 'hs2', props: { url: 'https://example.com/pricing', viewport_w: 390 } },
   ]);
   const agg = await A.client.req('POST', api('/heatmaps/aggregate', pid), { day: yesterday });

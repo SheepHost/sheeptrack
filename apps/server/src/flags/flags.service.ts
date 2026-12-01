@@ -16,6 +16,8 @@ import { CohortsService } from '../cohorts/cohorts.service.js';
 import type { CreateFlagDto, EvaluateFlagDto, ListFlagsQuery, UpdateFlagDto } from './dto.js';
 import { effectiveActive, toFlagDefinition, validateRules } from './flags.lib.js';
 
+/** Longest chain of `dependsOn` from a flag up to its root: evaluation walks it, and the check stops there. */
+export const MAX_DEPENDENCY_CHAIN = 20;
 /** What feature_flag_history stores in before / after (JSON-safe: dates as ISO strings). */
 export interface FlagSnapshot {
   name: string;
@@ -236,7 +238,7 @@ export class FlagsService {
   /**
    * Admin preview: what would this user get? Same inputs as POST /i/v1/flags (IngestService.evaluateFlags), through the same
    * functions: the person's stored traits and cohorts (one flagContext lookup), the typed properties without ids or e-mail
-   * (flagProps). The country comes from GeoIP for an SDK; here it is the one typed in the properties. A failing lookup is an
+   * (flagProps). The country comes from GeoIP for an SDK; here it is the one typed in the properties (the only caller of flagProps that trusts it). A failing lookup is an
    * error, not "not a member": the preview must not show a result the SDK would not get.
    */
   async evaluate(t: TenantStore, projectId: string, flagId: string, dto: EvaluateFlagDto) {
@@ -247,7 +249,7 @@ export class FlagsService {
     const ids = cohortIds([def]).filter((id) => UUID_RE.test(id));
     const { traits, memberOf } = await this.cohorts.flagContext(t.orgId!, projectId, dto.distinctId, ids);
     const r = resolveCohorts(def, memberOf);
-    return evaluateFlag(r.flag, dto.distinctId, { ...flagProps(dto.properties, traits, dto.distinctId), ...r.props });
+    return evaluateFlag(r.flag, dto.distinctId, { ...flagProps(dto.properties, traits, dto.distinctId, undefined, true), ...r.props });
   }
 
   // ---------- FR-FLG-13: scheduled activation, once a minute ----------
@@ -292,12 +294,13 @@ export class FlagsService {
   /** dependsOn must name an existing flag of the same environment and must not close a cycle. */
   private async checkDependency(tx: Tx, projectId: string, env: string, key: string, dependsOn: string | null) {
     let next = dependsOn;
-    for (let i = 0; next && i < 20; i++) {
+    for (let i = 0; next && i < MAX_DEPENDENCY_CHAIN; i++) {
       if (next === key) throw new BadRequestException('Dependency cycle');
       const dep = await tx.featureFlag.findUnique({ where: { projectId_key_environment: { projectId, key: next, environment: env } }, select: { dependsOn: true } });
       if (!dep) throw new BadRequestException(`dependsOn: flag "${next}" not found in ${env}`);
       next = dep.dependsOn;
     }
+    if (next) throw new BadRequestException(`dependsOn: a chain of more than ${MAX_DEPENDENCY_CHAIN} flags is not allowed`);
   }
 
   private data(s: FlagSnapshot) {

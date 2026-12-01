@@ -168,7 +168,7 @@ export class SourcemapsService {
     let p = this.r8.get(s3Key);
     if (!p) {
       if (this.recentlyMissed(s3Key)) return Promise.resolve(null);
-      p = this.load(s3Key).then((b) => (b ? parseR8(b.toString('utf8')) : null));
+      p = this.load(s3Key).then((b) => (b ? parseR8(b.toString('utf8')) : null)).catch(() => null); // like consumer(): a mapping that cannot be read is no mapping, never a failed issue page
       this.r8.set(s3Key, p);
       this.forgetFailure(this.r8, s3Key, p);
     }

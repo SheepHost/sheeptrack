@@ -115,12 +115,15 @@ export function evalFormula(expr: string, vars: Record<string, number | null>): 
   const toks = expr.match(/[A-Z]|\d+(?:\.\d+)?|[()+\-*/]/g);
   if (!toks || toks.join('') !== expr.replace(/\s+/g, '')) throw new QueryError(`Invalid formula "${expr}"`);
   let i = 0;
+  const bad = (why: string): never => { throw new QueryError(`Invalid formula "${expr}": ${why}`); };
   const factor = (): number | null => {
     const t = toks[i++];
-    if (t === '(') { const v = add(); i++; return v; }
+    if (t === undefined) return bad('it ends where a value is expected');
+    if (t === '(') { const v = add(); if (toks[i++] !== ')') return bad('missing closing parenthesis'); return v; }
     if (t === '-') { const v = factor(); return v === null ? null : -v; }
     if (/^[A-Z]$/.test(t)) { if (!(t in vars)) throw new QueryError(`Unknown series ${t} in formula`); return vars[t]; }
-    return Number(t);
+    if (/^\d/.test(t)) return Number(t);
+    return bad(`unexpected "${t}"`);
   };
   const mul = (): number | null => {
     let v = factor();

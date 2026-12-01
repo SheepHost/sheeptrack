@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, Length, Matches, Max, Min, ValidateIf } from 'class-validator';
 import { API_KEY_SCOPES } from '../auth/scopes.js';
+import { IsTimeZone } from '../core/timezone.js';
 import { ROLES, type RoleName } from '../orgs/dto.js';
 
 export class RotatePublicKeyDto {
@@ -9,21 +10,24 @@ export class RotatePublicKeyDto {
 }
 
 
+/** Optional, but not nullable: `IsOptional` also lets `null` through, which the required columns refuse (a 500). Only replayQuotaMonth takes null (= no quota). */
+const Optional = () => ValidateIf((_o: unknown, v: unknown) => v !== undefined);
+
 export class ProjectFieldsDto {
   @ApiPropertyOptional({ type: [String], description: 'Web origins, e.g. https://www.example.com or https://*.example.com' })
-  @IsOptional() @IsArray() @ArrayMaxSize(100) @Matches(/^(\*|https?:\/\/(\*\.)?[a-z0-9.-]+(:\d+)?)$/i, { each: true }) allowedOrigins?: string[];
+  @Optional() @IsArray() @ArrayMaxSize(100) @Matches(/^(\*|https?:\/\/(\*\.)?[a-z0-9.-]+(:\d+)?)$/i, { each: true }) allowedOrigins?: string[];
   @ApiPropertyOptional({ type: [String], description: 'Mobile app ids accepted through X-App-Id' })
-  @IsOptional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true }) @Length(1, 200, { each: true }) allowedAppIds?: string[];
-  @ApiPropertyOptional() @IsOptional() @IsString() @Length(1, 64) timezone?: string;
-  @ApiPropertyOptional({ enum: ['prod', 'dev'] }) @IsOptional() @IsIn(['prod', 'dev']) environmentDefault?: 'prod' | 'dev';
-  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) @Max(1) eventSampleRate?: number;
-  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) @Max(1) sessionSampleRate?: number;
-  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) @Max(1) replaySampleRate?: number;
-  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) @Max(3650) retentionEventsDays?: number;
-  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) @Max(3650) retentionReplayDays?: number;
+  @Optional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true }) @Length(1, 200, { each: true }) allowedAppIds?: string[];
+  @ApiPropertyOptional({ example: 'Europe/Paris', description: 'IANA time zone: day and week buckets of the analyses are computed in it' }) @Optional() @IsString() @Length(1, 64) @IsTimeZone() timezone?: string;
+  @ApiPropertyOptional({ enum: ['prod', 'dev'] }) @Optional() @IsIn(['prod', 'dev']) environmentDefault?: 'prod' | 'dev';
+  @ApiPropertyOptional() @Optional() @IsNumber() @Min(0) @Max(1) eventSampleRate?: number;
+  @ApiPropertyOptional() @Optional() @IsNumber() @Min(0) @Max(1) sessionSampleRate?: number;
+  @ApiPropertyOptional() @Optional() @IsNumber() @Min(0) @Max(1) replaySampleRate?: number;
+  @ApiPropertyOptional() @Optional() @IsInt() @Min(1) @Max(3650) retentionEventsDays?: number;
+  @ApiPropertyOptional() @Optional() @IsInt() @Min(1) @Max(3650) retentionReplayDays?: number;
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsInt() @Min(0) replayQuotaMonth?: number | null;
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'RemoteConfig.replay overrides { replay: { enabled, triggers, mask, wifi_only, canvas, cross_origin_iframes } }' })
-  @IsOptional() @IsObject() settings?: Record<string, unknown>;
+  @Optional() @IsObject() settings?: Record<string, unknown>;
 }
 
 export class CreateProjectDto extends ProjectFieldsDto {
@@ -31,7 +35,7 @@ export class CreateProjectDto extends ProjectFieldsDto {
 }
 
 export class UpdateProjectDto extends ProjectFieldsDto {
-  @ApiPropertyOptional() @IsOptional() @IsString() @Length(1, 100) name?: string;
+  @ApiPropertyOptional() @Optional() @IsString() @Length(1, 100) name?: string;
 }
 
 export class CreateApiKeyDto {

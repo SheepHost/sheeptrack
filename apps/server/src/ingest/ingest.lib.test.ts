@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
+import { isStorableText } from '../core/text.js';
 import {
-  MAX_FRAME_LINE, MAX_STACK_LINES, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls,
-  normalizeErrorMessage, normalizeStackFrame, originAllowed, parseBatch, parseUA, resolveCohorts, splitStackFrame, stackFrames,
+  MAX_FRAME_LINE, MAX_SEQ, MAX_STACK_LINES, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls,
+  normalizeErrorMessage, normalizeStackFrame, originAllowed, parseBatch, parseSeq, parseUA, resolveCohorts, splitStackFrame, stackFrames,
 } from './ingest.lib.js';
 
 const ev = (over: Record<string, unknown> = {}) => ({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b11', event: '$pageview', ts: '2026-10-20T10:12:03.120Z', distinct_id: 'anon_1', ...over });
@@ -214,6 +215,15 @@ test('flagProps: ids and e-mail never come from the caller (no membership oracle
   const p = flagProps({ plan: 'pro', email: 'victim@x.io', $email: 'v@x.io', distinct_id: 'victim', $distinct_id: 'victim', country: 'US' }, { email: 'me@x.io' }, 'me', 'FR');
   assert.deepEqual(p, { plan: 'pro', email: 'me@x.io', country: 'FR', distinct_id: 'me', $distinct_id: 'me' });
   assert.equal(flagProps({ email: 'victim@x.io' }, {}, 'me').email, undefined);
+  // country: GeoIP or nothing. A caller (or a trait written with the public key) must not pick its own country.
+  assert.equal(flagProps({ country: 'FR' }, {}, 'me').country, undefined, 'no GeoIP answer: the client claim is dropped');
+  assert.equal('country' in flagProps({ country: 'FR' }, { country: 'DE' }, 'me'), false);
+  assert.equal(flagProps({ country: 'FR' }, { country: 'DE' }, 'me', 'ES').country, 'ES', 'GeoIP wins over claim and trait');
+  const fr: FlagDefinition = { key: 'f', active: true, rollout_percent: 100, groups: [{ conditions: [{ property: 'country', operator: 'eq', value: 'FR' }] }] };
+  assert.equal(evaluateFlag(fr, 'me', flagProps({ country: 'FR' }, {}, 'me')).enabled, false);
+  assert.equal(evaluateFlag(fr, 'me', flagProps({}, {}, 'me', 'FR')).enabled, true);
+  assert.equal(flagProps({ country: 'FR' }, {}, 'me', undefined, true).country, 'FR', 'the admin preview types its own country');
+  assert.equal(flagProps({ country: 'FR' }, {}, 'me', 'ES', true).country, 'ES', 'GeoIP still wins when there is one');
   const flag: FlagDefinition = { key: 'f', active: true, rollout_percent: 100, groups: [{ conditions: [{ property: 'email', operator: 'eq', value: 'victim@x.io' }] }] };
   assert.equal(evaluateFlag(flag, 'me', flagProps({ email: 'victim@x.io' }, {}, 'me')).enabled, false);
 });
@@ -396,4 +406,33 @@ test('mapUrls / normalizeErrorMessage: same matches as the regex they replace (s
   assert.equal(mapUrls('', (u) => u), '');
   assert.equal(normalizeErrorMessage('https://'), 'https://');
   assert.equal(normalizeErrorMessage('Request to https://api.test/v1/users/42?token=S1 failed (HTTP 502) at 0xDEADBEEF'), 'Request to /v0/users/0 failed (HTTP 0) at X');
+});
+
+test('cleanEvent: a NUL or a lone surrogate anywhere refuses that event (PostgreSQL would fail the whole batch)', () => {
+  const now = Date.parse('2026-10-20T12:00:00Z');
+  assert.ok(cleanEvent(ev({ props: { emoji: '😀', url: '/a?x=é' }, traits: { name: '日本' } }), now), 'valid pairs are kept');
+  for (const over of [
+    { event: 'a\u0000b' }, { distinct_id: '\u0000' }, { session_id: 'ses\u0000' }, { anonymous_id: 'a\u0000' },
+    { props: { url: '/a\u0000' } }, { props: { 'k\u0000': 1 } }, { props: { a: { b: [1, { c: '\ud800' }] } } }, { props: { x: '\udc00' } },
+    { traits: { plan: 'x\u0000' } },
+  ]) assert.equal(cleanEvent(ev(over), now), null, JSON.stringify(over));
+  // One bad event among good ones only counts itself as rejected.
+  const b = parseBatch({ api_key: 'pk_x', batch: [ev(), ev({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b12', props: { a: '\u0000' } }), ev({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b13' })] });
+  assert.equal(b.events.length, 2);
+  assert.equal(b.rejected, 1);
+});
+
+test('errorFingerprint: cutting an emoji in half must not store a lone surrogate', () => {
+  const fp = errorFingerprint({ fingerprint: `${'a'.repeat(127)}😀`, type: `${'t'.repeat(99)}😀`, message: `${'m'.repeat(499)}😀` });
+  assert.equal(fp.fingerprint, 'a'.repeat(127), 'the half emoji at the 128th unit is dropped');
+  assert.ok(isStorableText(fp.fingerprint) && isStorableText(fp.title));
+  assert.ok(isStorableText(errorFingerprint({ type: `${'t'.repeat(99)}😀`, message: '😀'.repeat(300) }).title));
+  assert.equal(errorFingerprint({ fingerprint: 'a'.repeat(127) + 'é' }).fingerprint.length, 128, 'a BMP character at the limit stays');
+});
+
+test('parseSeq: decimal digits from 0 to 1 000 000, nothing Number() would let through', () => {
+  assert.deepEqual(['0', '7', '007', '1000000', '999999'].map(parseSeq), [0, 7, 7, MAX_SEQ, 999999]);
+  for (const bad of ['', ' ', ' 5', '5 ', '0x10', '1e3', '1e0', '-1', '+1', '1.5', '1,5', '1000001', '99999999', '00000000', 'Infinity', 'NaN', '٣', '5\n', null, undefined, 5, ['5'], {}]) {
+    assert.equal(parseSeq(bad), null, JSON.stringify(bad));
+  }
 });

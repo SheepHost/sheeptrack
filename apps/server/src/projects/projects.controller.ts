@@ -1,4 +1,4 @@
-import { Body, Controller, Logger, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Logger, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
@@ -9,6 +9,7 @@ import type { TenantStore } from '../core/tenant-context.js';
 import { limitsOf } from '../core/usage.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { MinRole, Tenant } from '../auth/decorators.js';
+import { IngestService } from '../ingest/ingest.service.js';
 import { PurgeService } from '../retention/purge.service.js';
 import { CreateApiKeyDto, CreateProjectDto, ProjectRoleDto, RotatePublicKeyDto, UpdateProjectDto } from './dto.js';
 
@@ -19,7 +20,14 @@ const keySelect = { id: true, name: true, prefix: true, scopes: true, createdAt:
 export class ProjectsController {
   private readonly log = new Logger('Projects');
 
-  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly purge: PurgeService) {}
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly purge: PurgeService, private readonly ingest: IngestService) {}
+
+  /** The DTO checks the shape with Intl; PostgreSQL has the last word, since it is the one that runs `AT TIME ZONE` (its tzdata can differ from the runtime's). */
+  private async assertTimeZone(tz: string | undefined) {
+    if (tz === undefined) return;
+    const [row] = await this.prisma.$queryRaw<{ ok: boolean }[]>`SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE lower(name) = lower(${tz}::text)) AS ok`;
+    if (!row?.ok) throw new BadRequestException('timezone must be an IANA time zone such as Europe/Paris or UTC');
+  }
 
   @Get()
   async list(@Tenant() t: TenantStore) {
@@ -36,6 +44,7 @@ export class ProjectsController {
   @MinRole('admin')
   @Post()
   async create(@Tenant() t: TenantStore, @Body() dto: CreateProjectDto) {
+    await this.assertTimeZone(dto.timezone);
     const project = await this.prisma.$transaction(async (tx) => {
       // Serializes concurrent creations so the plan limit is not overshot (count then insert).
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.projects:${t.orgId}`}))`;
@@ -60,6 +69,7 @@ export class ProjectsController {
   @MinRole('admin')
   @Patch(':projectId')
   async update(@Tenant() t: TenantStore, @Param('projectId') id: string, @Body() dto: UpdateProjectDto) {
+    await this.assertTimeZone(dto.timezone);
     const project = await this.prisma.project.update({ where: { id }, data: { ...dto, settings: dto.settings as object | undefined } });
     await this.audit.log(t.orgId!, t.principal, 'project.update', id, { fields: Object.keys(dto) });
     return project;
@@ -87,12 +97,14 @@ export class ProjectsController {
   @Post(':projectId/rotate-public-key')
   @HttpCode(200)
   async rotatePublicKey(@Tenant() t: TenantStore, @Param('projectId') id: string, @Body() dto: RotatePublicKeyDto) {
-    const old = await this.prisma.project.findUniqueOrThrow({ where: { id }, select: { publicKey: true } });
+    const old = await this.prisma.project.findUniqueOrThrow({ where: { id }, select: { publicKey: true, previousPublicKey: true } });
     const days = dto.overlapDays ?? 7;
     const project = await this.prisma.project.update({
       where: { id },
       data: { publicKey: `pk_${randomToken(18)}`, previousPublicKey: days ? old.publicKey : null, previousKeyExpiresAt: days ? new Date(Date.now() + days * 86_400_000) : null },
     });
+    // The ingestion front door caches the key's project for 30 s: the dropped key (and the old overlap key) must not outlive the rotation.
+    this.ingest.forgetKeys(old.publicKey, old.previousPublicKey, project.publicKey);
     await this.audit.log(t.orgId!, t.principal, 'project.public_key.rotate', id, { overlapDays: days });
     return { publicKey: project.publicKey, previousPublicKey: project.previousPublicKey, previousKeyExpiresAt: project.previousKeyExpiresAt };
   }
