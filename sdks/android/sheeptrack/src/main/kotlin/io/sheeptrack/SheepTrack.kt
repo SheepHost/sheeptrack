@@ -34,6 +34,9 @@ object SheepTrack {
     @Volatile private var client: Client? = null
     private fun c() = client
 
+    /** The public API never throws into the host app: whatever fails inside is logged and the call is a no-op. */
+    private inline fun <T> safe(default: T, f: () -> T): T = try { f() } catch (t: Throwable) { android.util.Log.w("SheepTrack", "call failed", t); default }
+
     /** One-line init; call from Application.onCreate. Idempotent. */
     @JvmStatic
     @Synchronized
@@ -43,13 +46,13 @@ object SheepTrack {
         if (client == null) client = Client(context.applicationContext as android.app.Application, publicKey, options)
     }
 
-    @JvmStatic @JvmOverloads fun track(event: String, props: Map<String, Any?>? = null) { c()?.emit(event, props) }
-    @JvmStatic fun screen(name: String) { c()?.screen(name) }
+    @JvmStatic @JvmOverloads fun track(event: String, props: Map<String, Any?>? = null) { safe(Unit) { c()?.emit(event, props) } }
+    @JvmStatic fun screen(name: String) { safe(Unit) { c()?.screen(name) } }
     /** Needs the "personalization" consent; ignored otherwise (FR-CMP-02). */
-    @JvmStatic @JvmOverloads fun identify(userId: String, traits: Map<String, Any?> = emptyMap()) { c()?.identify(userId, traits) }
-    @JvmStatic fun reset() { c()?.reset() }
-    @JvmStatic fun flush() { c()?.flush() }
-    @JvmStatic fun captureException(t: Throwable) { c()?.emit("\$error", c()!!.errorProps(t)) }
+    @JvmStatic @JvmOverloads fun identify(userId: String, traits: Map<String, Any?> = emptyMap()) { safe(Unit) { c()?.identify(userId, traits) } }
+    @JvmStatic fun reset() { safe(Unit) { c()?.reset() } }
+    @JvmStatic fun flush() { safe(Unit) { c()?.flush() } }
+    @JvmStatic fun captureException(t: Throwable) { safe(Unit) { c()?.let { it.emit("\$error", it.errorProps(t)) } } }
 
     /** Mask a view in replay frames (EditText is always masked). */
     @JvmStatic fun mask(view: View) { view.setTag(R.id.sheeptrack_mask, true) }
@@ -66,10 +69,10 @@ object SheepTrack {
     @JvmField val consent = Consent()
 
     class Flags internal constructor() {
-        @JvmOverloads fun isEnabled(key: String, default: Boolean = false): Boolean = c()?.evaluate(key)?.enabled ?: default
-        fun getVariant(key: String): String? = c()?.evaluate(key)?.variant
-        fun getPayload(key: String): Any? = c()?.evaluate(key)?.payload
-        fun reload() { c()?.reloadFlags() }
+        @JvmOverloads fun isEnabled(key: String, default: Boolean = false): Boolean = safe(default) { c()?.evaluate(key)?.enabled ?: default }
+        fun getVariant(key: String): String? = safe(null) { c()?.evaluate(key)?.variant }
+        fun getPayload(key: String): Any? = safe(null) { c()?.evaluate(key)?.payload }
+        fun reload() { safe(Unit) { c()?.reloadFlags() } }
     }
 
     class Replay internal constructor() {
@@ -81,9 +84,9 @@ object SheepTrack {
         /** Shows the native bottom sheet (always; use [isValid] to show it only when needed). */
         fun show(activity: Activity) { c()?.let { ConsentSheet.show(activity, it) } }
         val isValid: Boolean get() = c()?.hasValidChoice() == true
-        fun acceptAll() { c()?.applyChoice(CATEGORIES.associateWith { true }, "api") }
-        fun rejectAll() { c()?.applyChoice(emptyMap(), "api") }
+        fun acceptAll() { safe(Unit) { c()?.applyChoice(CATEGORIES.associateWith { true }, "api") } }
+        fun rejectAll() { safe(Unit) { c()?.applyChoice(emptyMap(), "api") } }
         /** Withdraw/change: categories not listed are refused. Withdrawal purges queues and persistent ids. */
-        fun set(choices: Map<String, Boolean>) { c()?.applyChoice(choices, "api") }
+        fun set(choices: Map<String, Boolean>) { safe(Unit) { c()?.applyChoice(choices, "api") } }
     }
 }

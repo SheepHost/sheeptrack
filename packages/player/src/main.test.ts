@@ -306,3 +306,19 @@ describe('player: activity bookkeeping', () => {
     expect(document.querySelectorAll('#density i').length).toBeGreaterThan(0);
   });
 });
+
+describe('player: hidden tab', () => {
+  it('visibilitychange resyncs the engine clock: coming back after a long absence does not jump by the whole absence', () => {
+    loadAll(busy(0, N - 1));
+    post({ type: 'play' });
+    step(16, 10);
+    sent.length = 0; step(16, 20);
+    const before = lastTime()!.current;
+    now += 60_000; // rAF was suspended for a minute: the next frame carries the new clock
+    document.dispatchEvent(new Event('visibilitychange'));
+    sent.length = 0; step(16, 20);
+    const after = lastTime()!.current;
+    expect(after - before).toBeLessThan(2000); // ~320 ms of playback, not 60 s
+    expect(after).toBeGreaterThan(before);
+  });
+});

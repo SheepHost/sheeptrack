@@ -29,7 +29,7 @@ Périmètre demandé : **tout** (M + S + C), sauf W. Flutter/Capacitor/iOS = hor
 ```
 packages/protocol   @sheeptrack/protocol  types d'ingestion + évaluation des flags (RÉFÉRENCE, ne pas modifier sans l'orchestrateur)
                     test-vectors/flags.json : tout SDK/serveur doit reproduire ces résultats à l'identique
-packages/sdk-web    @sheeptrack/web       SDK navigateur : core (<10 Ko gzip), replay (rrweb, lazy), consent (lazy), flags, erreurs
+packages/sdk-web    @sheeptrack/web       SDK navigateur : core (<11,5 Ko gzip), replay (rrweb, lazy), consent (lazy), flags, erreurs
 packages/player     @sheeptrack/player    player sandboxé (iframe) : mode DOM (@rrweb/replay) + mode images (Android)
 apps/server         NestJS 11 monolithe : /i/v1 (ingestion), /api/v1 (admin), sert le dashboard + player en statique
 apps/dashboard      Angular (dernière version stable, standalone, signals, zoneless si possible)

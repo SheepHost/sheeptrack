@@ -1,6 +1,6 @@
 import { record } from 'rrweb';
 import type { ReplayCtx, ReplayHandle } from './ctx.js';
-import { pack } from './util.js';
+import { pack, sensitiveValue } from './util.js';
 
 const FLUSH_MS = 5000, MAX_PENDING = 20;
 /**
@@ -32,11 +32,14 @@ function scrub(n: any, drop: string[]) {
       if (SENSITIVE_ATTR.test(k) || ((n.tagName === 'input' || n.tagName === 'textarea') && k === 'value')) a[k] = '*'.repeat(Math.min(v.length, 8));
       else if (k === 'srcset' || k === 'data-srcset') a[k] = cleanSrcset(v, drop); // candidate list: each URL carries its own query
       else if (URL_ATTR.has(k) && !v.startsWith('data:')) a[k] = clean(v, drop);
+      else if (sensitiveValue(v)) a[k] = '*'.repeat(Math.min(v.length, 8)); // an e-mail address or a JWT in a title, alt, aria-label, data-*...
     }
   }
   n.childNodes?.forEach((c: any) => scrub(c, drop));
 }
 function clean(u: string, drop: string[]) {
+  const m = /^\s*(mailto|tel|sms):/i.exec(u);
+  if (m) return `${m[1].toLowerCase()}:*`; // the address or number is the content
   try {
     const x = new URL(u, location.href);
     x.username = x.password = '';
@@ -131,7 +134,7 @@ export function start(ctx: ReplayCtx): ReplayHandle {
     const json = JSON.stringify({ distinct_id: ctx.distinctId(), consent: ctx.consent(), first_ts: firstTs, last_ts: events[events.length - 1].timestamp, events });
     if (cur && sid !== cur) setTimeout(() => record.takeFullSnapshot(), 0); // new session needs its own base snapshot
     cur = sid;
-    const c: Chunk = { sid, seq: ctx.nextSeq(), body: json, ready: Promise.resolve() };
+    const c: Chunk = { sid, seq: -1, body: json, ready: Promise.resolve() }; // numbered by enqueue(), once the chunk is accepted
     // Compressed off the hot path; until then (e.g. a beacon at pagehide) the chunk goes out as plain JSON. If gzip fails, a
     // plain-text Blob: post() sends a Blob as is instead of trying to compress the string again.
     c.ready = pack(json).then((b) => { c.body = b; ratio = Math.min(1, Math.max(0.02, b.size / json.length)); }, () => { c.body = new Blob([json], { type: 'text/plain' }); });
@@ -142,11 +145,21 @@ export function start(ctx: ReplayCtx): ReplayHandle {
    * player stops at the first hole in the sequence, so keeping the oldest chunks keeps the longest playable prefix (dropping the head
    * would reopen a hole at the start after MAX_PENDING flushes).
    */
-  const enqueue = (c: Chunk) => { if (pending.length < MAX_PENDING) pending.push(c); };
+  let lost = false;
+  const enqueue = (c: Chunk) => {
+    if (pending.length >= MAX_PENDING) { lost = true; return; } // the number is taken only on acceptance: a dropped chunk would leave a hole, and the player stops at the first one
+    c.seq = ctx.nextSeq(); pending.push(c);
+    if (lost) { // what the dropped chunks held is gone: once there is room again, a full snapshot (once, not per drop) lets the player continue from the next chunk
+      lost = false;
+      const g = gen;
+      setTimeout(() => { if (g === gen && !dead) record.takeFullSnapshot(); }, 0);
+    }
+  };
   function flush() {
     clearTimeout(timer); timer = 0;
     const c = cut();
-    if (c) { enqueue(c); void pump(); }
+    if (c) enqueue(c);
+    if (pending.length) void pump(); // also with nothing new: what could not be sent earlier is retried at each flush
   }
   function begin(withCanvas = true) {
     const mask = cfg.mask;

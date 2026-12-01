@@ -1,0 +1,296 @@
+package io.sheeptrack
+
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/** Consent logic of the Client (allowed / granted / persistent, applyChoice, epoch, crash persistence) against a local backend. */
+class ClientConsentTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private lateinit var backend: FakeBackend
+    private val all = CATEGORIES.associateWith { true }
+    private var savedHandler: Thread.UncaughtExceptionHandler? = null
+
+    @Before fun up() { backend = FakeBackend(); savedHandler = Thread.getDefaultUncaughtExceptionHandler(); Thread.setDefaultUncaughtExceptionHandler { _, _ -> } } // the crash handler of the SDK calls the previous one: not the test worker's
+    @After fun down() { backend.stop(); Thread.setDefaultUncaughtExceptionHandler(savedHandler) }
+
+    private fun sdk(config: JSONObject = ClientHarness.config(), seed: (File) -> Unit = {}): Sdk { backend.config = config; return Sdk(tmp, backend, config, seed) }
+
+    // ---- allowed / granted / persistent -----------------------------------------------------------------------------
+
+    @Test fun exemptMeasurementSurvivesARefusalButNothingElseDoes() {
+        val s = sdk(ClientHarness.config(exempt = true))
+        s.client.applyChoice(emptyMap(), "banner"); s.idle()
+        assertTrue(s.client.allowed("analytics")) // the anonymous in-memory measurement needs no consent
+        assertFalse(s.client.allowed("replay")); assertFalse(s.client.allowed("personalization")); assertFalse(s.client.allowed("marketing"))
+        assertFalse(s.client.persistent()) // nothing may be written for it
+        assertTrue(s.client.consentState().categories.getValue("analytics")) // and it says so, the receipt keeps the refusal
+        s.send("exempt-event")
+        assertEquals(listOf("exempt-event"), backend.events().map { it.getString("event") })
+        assertTrue(backend.events().all { it.getString("distinct_id").startsWith("anon_") && !it.has("identified") })
+        assertFalse(File(s.dir, "state.json").exists()); assertEquals(emptyList<String>(), s.queued().filter { it != OfflineQueue.CONSENT_PATH })
+    }
+
+    @Test fun withoutTheExemptionARefusalStopsTheMeasurement() {
+        val s = sdk(ClientHarness.config(exempt = false))
+        s.client.applyChoice(emptyMap(), "banner"); s.idle()
+        assertFalse(s.client.allowed("analytics")); assertFalse(s.client.persistent())
+        s.send("refused")
+        assertEquals(0, backend.events().size)
+    }
+
+    @Test fun noBannerMeansEverythingGrantedAndPersistent() {
+        val s = sdk(ClientHarness.config(enabled = false))
+        assertTrue(s.client.allowed("personalization")); assertTrue(s.client.persistent()); assertTrue(s.client.hasValidChoice())
+    }
+
+    @Test fun anExpiredOrOutdatedChoiceCountsForNothingAndIsNotReported() {
+        val old = System.currentTimeMillis() - 200L * 86_400_000L
+        for ((label, seed) in listOf<Pair<String, (File) -> Unit>>("expired" to { d -> seedConsent(d, all, ts = old) }, "other version" to { d -> seedConsent(d, all, version = 7) })) {
+            val s = sdk(ClientHarness.config(exempt = false), seed)
+            assertFalse(label, s.client.allowed("analytics")); assertFalse(label, s.client.persistent())
+            val st = s.client.consentState()
+            assertNull(label, st.id); assertNull(label, st.version) // the id and version of a choice that no longer holds are not sent
+        }
+        val ok = sdk(ClientHarness.config(), { d -> seedConsent(d, all) })
+        assertEquals("stored-consent", ok.client.consentState().id)
+    }
+
+    @Test fun rejectAllDoesNotRefuseARequiredCategory() {
+        val s = sdk(ClientHarness.config(required = setOf("necessary", "analytics")))
+        s.client.applyChoice(emptyMap(), "api"); s.idle()
+        assertTrue(s.client.allowed("analytics")); assertTrue(s.client.persistent())
+        assertFalse(s.client.allowed("replay"))
+        assertEquals(true, JSONObject(File(s.dir, "consent.json").readText()).getJSONObject("categories").getBoolean("analytics"))
+    }
+
+    // ---- refusal after a persistent grant ---------------------------------------------------------------------------
+
+    @Test fun refusalAfterPersistenceReplacesTheIdAndForgetsEverythingButTheReceipts() {
+        backend.statuses = mapOf("/i/v1" to 503) // nothing can be sent: the queue stays as it is
+        val s = sdk(ClientHarness.config(exempt = false))
+        s.client.applyChoice(all, "api"); s.idle()
+        s.send("while-granted")
+        val before = s.client.distinctId
+        File(s.dir, "crash").mkdirs(); File(s.dir, "crash/c1.json").writeText("{}")
+        s.client.queue.add("/i/v1/replay/s/frames?seq=0", ByteArray(10)); s.client.queue.add(OfflineQueue.CONSENT_PATH, ByteArray(10))
+        assertTrue(File(s.dir, "state.json").exists())
+        assertTrue(s.queued().contains("/i/v1/events"))
+        s.client.applyChoice(emptyMap(), "api"); s.idle()
+        assertNotEquals(before, s.client.distinctId) // a new anonymous id
+        assertFalse(File(s.dir, "state.json").exists()); assertFalse(File(s.dir, "crash").exists())
+        assertFalse(File(s.dir, "flags-server.json").exists())
+        assertTrue(s.queued().isNotEmpty() && s.queued().all { it == OfflineQueue.CONSENT_PATH }) // events and replay purged, the receipts kept
+    }
+
+    @Test fun aRefusalAfterAnExpiredGrantStillForgetsWhatThatGrantPersisted() {
+        val old = System.currentTimeMillis() - 200L * 86_400_000L
+        val s = sdk(ClientHarness.config(exempt = false)) { d ->
+            seedConsent(d, all, ts = old)
+            File(d, "state.json").writeText(JSONObject().put("anon", "anon_old").put("sid", "").put("last", 0).put("seq", 0).put("user", "").put("traits", JSONObject()).toString())
+            File(d, "flags-server.json").writeText("""{"id":"anon_old","r":{"flags":{}}}""")
+        }
+        s.idle()
+        s.client.applyChoice(emptyMap(), "banner"); s.idle()
+        assertNotEquals("anon_old", s.client.distinctId)
+        assertFalse(File(s.dir, "state.json").exists()); assertFalse(File(s.dir, "flags-server.json").exists())
+    }
+
+    @Test fun aSavedStateQueuedBeforeARefusalDoesNotComeBack() {
+        val s = sdk(ClientHarness.config(exempt = false))
+        s.client.applyChoice(all, "api"); s.idle()
+        s.client.emit("e") // queues a state write on the io thread
+        s.client.applyChoice(emptyMap(), "api") // and the refusal right behind it
+        s.idle()
+        assertFalse(File(s.dir, "state.json").exists())
+    }
+
+    @Test fun anInFlightBatchIsNeitherSentNorPutBackWhenAChoiceReplacesTheId() {
+        for (exempt in listOf(false, true)) {
+            backend.requests.clear()
+            val s = sdk(ClientHarness.config(exempt = exempt))
+            s.client.applyChoice(all, "api"); s.idle(); backend.requests.clear()
+            s.client.emit("in-flight")
+            s.client.onBatchTaken = { s.client.onBatchTaken = null; s.client.applyChoice(emptyMap(), "api") } // the refusal lands between the buffer and the network
+            s.client.flush(); s.idle()
+            assertEquals("exempt=$exempt: not sent", 0, backend.events().size)
+            s.client.flush(); s.idle()
+            assertEquals("exempt=$exempt: not put back either", 0, backend.events().size)
+        }
+    }
+
+    // ---- crash persistence ------------------------------------------------------------------------------------------
+
+    @Test fun aCrashPersistsTheBufferAndTheErrorOnlyWhenPersistenceIsAllowed() {
+        backend.statuses = mapOf("/i/v1" to 503)
+        val s = sdk(ClientHarness.config(exempt = false))
+        s.client.applyChoice(all, "api"); s.idle()
+        s.client.emit("buffered")
+        Thread.getDefaultUncaughtExceptionHandler().uncaughtException(Thread.currentThread(), IllegalStateException("boom"))
+        assertTrue(File(s.dir, "crash").listFiles().orEmpty().isNotEmpty())
+        assertTrue(s.queued().contains("/i/v1/events")) // the buffered events were written to the queue, synchronously
+
+        val exempt = sdk(ClientHarness.config(exempt = true))
+        exempt.client.applyChoice(emptyMap(), "api"); exempt.idle()
+        exempt.client.emit("anonymous")
+        Thread.getDefaultUncaughtExceptionHandler().uncaughtException(Thread.currentThread(), IllegalStateException("boom"))
+        assertFalse(File(exempt.dir, "crash").exists()) // nothing is written for the exempt measurement
+        assertTrue(exempt.queued().none { it == "/i/v1/events" })
+    }
+
+    @Test fun aCrashFileIsDeletedOnlyOnceItsEventIsInTheQueue() {
+        backend.statuses = mapOf("/i/v1" to 503)
+        val ev = IngestEvent("0194b3a0-0000-7000-8000-000000000001", "\$error", "2026-01-01T00:00:00.000Z", "anon_x", props = mapOf("message" to "boom"))
+        val s = sdk(ClientHarness.config(), { d ->
+            seedConsent(d, all)
+            File(d, "crash").mkdirs(); File(d, "crash/${ev.id}.json").writeText(ev.toJson().toString())
+        })
+        s.idle()
+        assertTrue(s.queued().contains("/i/v1/events"))
+        assertFalse(File(s.dir, "crash/${ev.id}.json").exists())
+    }
+
+    @Test fun aCrashFileSurvivesAQueueThatCannotBeWritten() {
+        val ev = IngestEvent("0194b3a0-0000-7000-8000-000000000003", "\$error", "2026-01-01T00:00:00.000Z", "anon_x", props = mapOf("message" to "boom"))
+        val s = sdk(ClientHarness.config(), { d ->
+            seedConsent(d, all)
+            File(d, "queue").writeText("not a directory") // a full disk
+            File(d, "crash").mkdirs(); File(d, "crash/${ev.id}.json").writeText(ev.toJson().toString())
+        })
+        s.idle()
+        assertTrue("kept for the next launch", File(s.dir, "crash/${ev.id}.json").exists())
+    }
+
+    @Test fun crashFilesOfAConsentThatIsGoneAreDiscardedNotSent() {
+        val ev = IngestEvent("0194b3a0-0000-7000-8000-000000000002", "\$error", "2026-01-01T00:00:00.000Z", "anon_x", props = mapOf("message" to "boom"))
+        val s = sdk(ClientHarness.config(exempt = true), { d -> File(d, "crash").mkdirs(); File(d, "crash/${ev.id}.json").writeText(ev.toJson().toString()) }) // no choice stored
+        s.idle()
+        assertEquals(0, backend.events().size)
+        assertFalse(File(s.dir, "crash/${ev.id}.json").exists())
+    }
+
+    // ---- identify ---------------------------------------------------------------------------------------------------
+
+    @Test fun identifyWaitsForTheConsentInsteadOfBeingLost() {
+        val s = sdk(ClientHarness.config(exempt = false))
+        s.client.identify("user-1", mapOf("plan" to "pro")); s.idle()
+        assertEquals(0, backend.events().size)
+        s.client.applyChoice(all, "banner"); s.idle()
+        s.client.flush(); s.idle()
+        val id = backend.events().first { it.getString("event") == "\$identify" }
+        assertEquals("user-1", id.getString("distinct_id")); assertEquals("pro", id.getJSONObject("traits").getString("plan"))
+    }
+
+    @Test fun identifyWaitsForTheConfigToo() {
+        backend.configGate = java.util.concurrent.CountDownLatch(1)
+        val s = Sdk(tmp, backend, config = null) // no cached config: the config arrives later
+        s.client.identify("user-2", emptyMap())
+        assertEquals(0, backend.events().size)
+        backend.configGate!!.countDown()
+        s.idle(); s.client.applyChoice(all, "api"); s.idle(); s.client.flush(); s.idle()
+        assertTrue(backend.events().any { it.getString("event") == "\$identify" && it.getString("distinct_id") == "user-2" })
+    }
+
+    @Test fun theExemptMeasurementNeverCarriesAUser() {
+        val s = sdk(ClientHarness.config(exempt = true))
+        s.client.applyChoice(mapOf("personalization" to true), "api"); s.idle() // personalization granted, analytics refused
+        s.client.identify("user-3", emptyMap())
+        s.send("anon-only")
+        val ev = backend.events()
+        assertTrue(ev.toString(), ev.none { it.getString("event") == "\$identify" })
+        assertTrue(ev.all { it.getString("distinct_id").startsWith("anon_") && !it.has("identified") })
+    }
+
+    @Test fun anEmptyUserIdIsIgnoredAndWithdrawingPersonalizationCleansTheBuffer() {
+        val s = sdk(ClientHarness.config(exempt = false))
+        s.client.applyChoice(all, "api"); s.idle()
+        val hold = java.util.concurrent.CountDownLatch(1)
+        s.client.io.execute { hold.await() } // the io thread is busy: nothing is flushed until the choices below are made
+        s.client.identify("", emptyMap())
+        s.client.identify("user-4", mapOf("a" to 1))
+        s.client.emit("as-user")
+        s.client.applyChoice(all - ("personalization") + ("personalization" to false), "api") // personalization withdrawn, analytics kept
+        hold.countDown()
+        s.client.flush(); s.idle()
+        val ev = backend.events()
+        assertTrue(ev.toString(), ev.none { it.getString("event") == "\$identify" })
+        assertTrue(ev.all { it.getString("distinct_id").startsWith("anon_") && !it.has("identified") })
+        assertEquals(listOf("as-user"), ev.map { it.getString("event") }.filter { it == "as-user" })
+    }
+
+    // ---- sampling, session end, props ---------------------------------------------------------------------------------
+
+    @Test fun eventsBufferedBeforeTheConfigAreSampledWhenItArrives() {
+        backend.configGate = java.util.concurrent.CountDownLatch(1)
+        val cfg = ClientHarness.config(enabled = false, events = 0.0)
+        backend.config = cfg
+        val s = Sdk(tmp, backend, config = null)
+        s.client.emit("early")
+        backend.configGate!!.countDown()
+        s.idle(); s.client.flush(); s.idle()
+        assertEquals(0, backend.events().size)
+    }
+
+    @Test fun aCachedConfigMeansEventsAreNotSampledASecondTimeWhenTheFreshOneArrives() {
+        backend.configGate = java.util.concurrent.CountDownLatch(1)
+        backend.config = ClientHarness.config(enabled = false, events = 0.0) // the fresh config samples everything out, the cached one nothing
+        val s = Sdk(tmp, backend, ClientHarness.config(enabled = false, events = 1.0)).also { backend.config = ClientHarness.config(enabled = false, events = 0.0) }
+        s.client.emit("kept") // sampled with the cached config (events: 1): in
+        backend.configGate!!.countDown()
+        s.idle(); s.client.flush(); s.idle()
+        assertEquals(listOf("kept"), backend.events().map { it.getString("event") }.filter { it == "kept" })
+    }
+
+    @Test fun sessionEndIsDatedAtTheLastActivityAndFollowsTheSampling() {
+        val opts = { h: String -> Options(host = h, environment = "dev", flushAt = 10_000, flushIntervalMs = 3_600_000, sessionTimeoutMs = 50) }
+        backend.config = ClientHarness.config(enabled = false)
+        val s = Sdk(tmp, backend, backend.config, opts = opts)
+        s.client.emit("a"); s.client.flush(); s.idle()
+        Thread.sleep(120)
+        s.client.emit("b"); s.client.flush(); s.idle()
+        val ev = backend.events()
+        val a = ev.first { it.getString("event") == "a" }; val end = ev.first { it.getString("event") == "\$session_end" }
+        assertEquals(a.getString("ts"), end.getString("ts")) // not the time of the activity that woke the next session up
+        assertEquals(a.getString("session_id"), end.getString("session_id"))
+
+        backend.requests.clear()
+        backend.config = ClientHarness.config(enabled = false, sessions = 0.0)
+        val out = Sdk(tmp, backend, backend.config, opts = opts)
+        out.client.emit("a"); out.client.flush(); out.idle()
+        Thread.sleep(120)
+        out.client.emit("b"); out.client.flush(); out.idle()
+        assertEquals("a session outside the sample sends nothing, \$session_end included", 0, backend.events().size)
+    }
+
+    @Test fun nanAndInfinityInPropsDoNotKillTheBackgroundTask() {
+        val s = sdk(ClientHarness.config(enabled = false))
+        s.client.emit("bad", mapOf("nan" to Double.NaN, "inf" to Double.POSITIVE_INFINITY, "f" to Float.NEGATIVE_INFINITY, "ok" to 1, "nested" to mapOf("x" to Double.NaN, "list" to listOf(1.0, Double.NaN))))
+        s.client.emit("good")
+        s.client.flush(); s.idle()
+        val ev = backend.events().filter { it.getString("event") in setOf("bad", "good") }
+        assertEquals(listOf("bad", "good"), ev.map { it.getString("event") })
+        val p = ev[0].getJSONObject("props")
+        assertEquals(1, p.getInt("ok")); assertFalse(p.has("nan") && !p.isNull("nan")); assertFalse(p.has("inf") && !p.isNull("inf"))
+    }
+
+    @Test fun anExceptionInABackgroundTaskDoesNotReachTheUncaughtHandler() {
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> seen += e }
+        val s = sdk(ClientHarness.config(enabled = false))
+        s.client.onBatchTaken = { s.client.onBatchTaken = null; throw IllegalStateException("disk full") } // fails on the io thread, inside flushNow
+        s.client.emit("x"); s.client.flush(); s.idle()
+        s.client.flush(); s.idle() // the executor still works, and the event was not lost
+        Thread.sleep(300) // a dying worker reports to the handler after the task, from its own thread
+        assertTrue(seen.toString(), seen.none { it.message == "disk full" })
+        assertEquals(listOf("x"), backend.events().map { it.getString("event") }.filter { it == "x" })
+    }
+}

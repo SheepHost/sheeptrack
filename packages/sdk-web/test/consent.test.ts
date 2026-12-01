@@ -475,7 +475,7 @@ describe('onColor', () => {
 });
 
 describe('consent proof failure', () => {
-  it('a proof whose upload throws (gzip failing) does not block the events queued behind it', async () => {
+  it('a failing gzip does not block the proof nor the events queued behind it: both go out as plain text', async () => {
     const be = mockFetch(baseCfg({ consent: consentCfg() }));
     const sdk = await load();
     sdk.init('pk', opts);
@@ -487,8 +487,8 @@ describe('consent proof failure', () => {
     sdk.track('after-proof');
     await tick(6000);
     await until(() => be.events().some((c) => c.body.batch.some((e: any) => e.event === 'after-proof')));
-    expect(be.calls.filter((c) => c.url.includes('/i/v1/consent'))).toHaveLength(0); // the proof never left: it stays pending for the next load
+    expect(be.calls.filter((c) => c.url.includes('/i/v1/consent'))).toHaveLength(1); // pack() falls back to plain text instead of throwing
     expect(be.events().flatMap((c) => c.body.batch).map((e: any) => e.event)).toContain('after-proof');
-    expect(JSON.parse(localStorage.getItem('pt_consent')!).p).toBe('api');
+    expect(JSON.parse(localStorage.getItem('pt_consent')!).p).toBeUndefined(); // acknowledged
   });
 });

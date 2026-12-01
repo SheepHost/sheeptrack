@@ -1,6 +1,6 @@
 {
   "name": "@sheeptrack/web",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "SheepTrack browser SDK: analytics, consent banner, session replay, debug.",
   "license": "MIT",
   "type": "module",

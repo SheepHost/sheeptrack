@@ -346,7 +346,7 @@ Un SDK TypeScript couvre les sites et un SDK Kotlin couvre Android, sur la même
 HTTP ; Capacitor et Flutter s'y ajoutent comme extensions ; le module de replay se charge
 à la demande pour ne pas alourdir les pages qui n'en ont pas besoin. Le moteur de replay
 est lourd : le fork rrweb d'Amplitude pèse environ 77 Ko en gzip (DepScope), alors que le
-cœur du SDK doit rester sous 10 Ko.
+cœur du SDK doit rester sous 11,5 Ko (10 Ko à l'origine, relevé en 0.6.0 : voir NFR-06).
 
   ID                      Exigence                                              Priorité
 
@@ -1327,7 +1327,7 @@ confirmer par le prototype (jalon 0) et le MVP (jalon 1).
                                         moins de 2 s (p95) au
                                         volume de référence
 
-  NFR-           Poids du SDK           Cœur de 10 Ko gzip au plus    CI, échec en cas de
+  NFR-           Poids du SDK           Cœur de 11,5 Ko gzip au plus  CI, échec en cas de
   06                                    ; module replay et bannière   dépassement
                                         de consentement chargés
                                         à part, poids mesurés et

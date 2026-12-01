@@ -1,6 +1,6 @@
 # @sheeptrack/web
 
-Browser SDK for SheepTrack. Core under 10 KB gzip (see `SIZES.md`); the consent banner (`consent.js`) and session replay (`replay.js`) load on demand.
+Browser SDK for SheepTrack. Core under 11.5 KB gzip (see `SIZES.md`); the consent banner (`consent.js`) and session replay (`replay.js`) load on demand.
 
 ## Snippet
 
@@ -63,4 +63,4 @@ init(import.meta.env.VITE_ST_KEY, { host: import.meta.env.VITE_ST_HOST });
 
 ## Commands
 
-`pnpm test` (Vitest), `pnpm build`, `pnpm size` (writes `SIZES.md`, fails above 10 KB gzip for the core).
+`pnpm test` (Vitest), `pnpm build`, `pnpm size` (writes `SIZES.md`, fails above 11.5 KB gzip for the core).

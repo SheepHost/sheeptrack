@@ -31,7 +31,8 @@ internal class ChunkBuilder(private val maxMs: Long = 5_000, private val maxByte
 
     val isEmpty get() = frames.isEmpty() && events.isEmpty()
 
-    private fun touch(ts: Long) { if (isEmpty) firstTs = ts; lastTs = ts }
+    // Frames are encoded on another thread and can arrive after later events: the range is the min / max, not the first / last added.
+    private fun touch(ts: Long) { if (isEmpty) { firstTs = ts; lastTs = ts } else { firstTs = minOf(firstTs, ts); lastTs = maxOf(lastTs, ts) } }
     fun addFrame(f: Frame) { touch(f.ts); frames += f; bytes += f.data.length }
     fun addEvent(e: TimelineEvent) { touch(e.ts); events += e }
     fun full(now: Long) = !isEmpty && (now - firstTs >= maxMs || bytes >= maxBytes)
@@ -43,6 +44,12 @@ internal class ChunkBuilder(private val maxMs: Long = 5_000, private val maxByte
         return r
     }
 }
+
+/** Delay between two frames while the user interacts: maxFps is documented as 1 or 2, and 0 or a negative value must not divide by zero on the main thread. */
+internal fun frameDelayMs(maxFps: Int): Long = 1000L / maxFps.coerceIn(1, 2)
+
+/** Documented 0.1..1; NaN or a value out of range would give an empty or enormous bitmap. */
+internal fun replayScale(scale: Float): Float = if (scale.isNaN()) 0.5f else scale.coerceIn(0.1f, 1f)
 
 internal fun pointInRects(x: Int, y: Int, rects: List<IntRect>) = rects.any { x >= it.left && x < it.right && y >= it.top && y < it.bottom }
 

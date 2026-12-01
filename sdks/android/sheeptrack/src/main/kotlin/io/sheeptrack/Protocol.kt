@@ -10,6 +10,44 @@ import java.util.zip.GZIPOutputStream
 
 internal val CATEGORIES = listOf("necessary", "analytics", "replay", "personalization", "marketing")
 
+/** JSON cannot carry NaN or Infinity: org.json throws on them, which killed the background task and lost the buffer. They become null, nested values included. */
+internal fun sanitizeProps(p: Map<String, Any?>?): Map<String, Any?>? = p?.entries?.associate { it.key to sanitizeValue(it.value) }
+private fun sanitizeValue(v: Any?): Any? = when (v) {
+    is Double -> v.takeIf { it.isFinite() }
+    is Float -> v.takeIf { it.isFinite() }
+    is Map<*, *> -> v.entries.associate { it.key.toString() to sanitizeValue(it.value) }
+    is Iterable<*> -> v.map { sanitizeValue(it) }
+    is Array<*> -> v.map { sanitizeValue(it) }
+    else -> v
+}
+
+/** Events without the user: no $identify, no user id, no identified flag. */
+internal fun anonymize(events: List<IngestEvent>, anon: String): List<IngestEvent> =
+    events.filter { it.event != "\$identify" }.map { if (it.identified) it.copy(distinctId = anon, identified = false) else it }
+
+/** What to do with a request after the server's answer (or its absence). */
+internal enum class Outcome { OK, RETRY, DROP }
+
+/**
+ * Only a 4xx that retrying cannot change is final (400, 403, 413, 422...). 401, 404, 408, 425 and 429 can be transient (a key being
+ * rotated, a proxy or a deployment that is not routed yet, a timeout, a server that is not ready), and 0 / -1 / 5xx are the network or the server:
+ * the request stays queued and backs off.
+ */
+internal fun sendOutcome(code: Int): Outcome = when {
+    code in 200..299 -> Outcome.OK
+    code in 400..499 && code !in setOf(401, 404, 408, 425, 429) -> Outcome.DROP
+    else -> Outcome.RETRY
+}
+
+/** Counts started activities; the last one stopping means the app went to the background. Never below 0 (the SDK may start after an activity did). */
+internal class ActivityCounter {
+    private var n = 0
+    /** true when this is the first started activity. */
+    fun start(): Boolean = n++ == 0
+    /** true when no activity is started any more. */
+    fun stop(): Boolean { n = (n - 1).coerceAtLeast(0); return n == 0 }
+}
+
 internal data class ConsentState(val id: String?, val version: Int?, val categories: Map<String, Boolean>) {
     fun toJson() = JSONObject().apply {
         id?.let { put("id", it) }

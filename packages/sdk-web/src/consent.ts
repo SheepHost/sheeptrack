@@ -116,7 +116,7 @@ export function manage(cfg: ConsentCfg, onOpen: () => void): () => void {
 /** Consent banner in a Shadow DOM, fixed-position overlay (no layout shift). Texts are set with textContent only. */
 export function show({ cfg, current, onChoice, onClose }: BannerArgs): () => void {
   const t = texts(cfg);
-  if (!t) return () => {};
+  if (!t) { onClose(); return () => {}; } // no text for this language: nothing is shown, and the caller must not think a banner is open
   const pos = cfg.style.position ?? 'bottom';
   const { host, root, wrap } = themed(cfg, 'data-pt-consent', 'w' + (pos === 'center' ? ' c' : pos === 'bottom-left' ? ' bl' : ''));
 
@@ -126,7 +126,7 @@ export function show({ cfg, current, onChoice, onClose }: BannerArgs): () => voi
   box.setAttribute('aria-labelledby', 'pt-t');
   box.setAttribute('aria-describedby', 'pt-d');
   box.tabIndex = -1;
-  if (cfg.style.logo_url && /^(https:|\/)/.test(cfg.style.logo_url)) { const i = el('img', '', undefined, box); i.src = cfg.style.logo_url; i.alt = ''; }
+  if (cfg.style.logo_url && /^(https:\/\/|\/(?![/\\]))/.test(cfg.style.logo_url)) { const i = el('img', '', undefined, box); i.src = cfg.style.logo_url; i.alt = ''; }
   el('h2', '', t.title, box).id = 'pt-t';
   el('p', '', t.body, box).id = 'pt-d';
 
@@ -161,7 +161,7 @@ export function show({ cfg, current, onChoice, onClose }: BannerArgs): () => voi
   function close(c?: Choices) {
     if (done) return;
     done = true;
-    if (c) onChoice(c); // applied at once; only the fade-out is deferred
+    try { if (c) onChoice(c); } catch { /* the site's code must not leave the banner on screen: it would block the page */ } // applied at once; only the fade-out is deferred
     let ended = false;
     const end = () => { if (ended) return; ended = true; host.remove(); opener?.focus?.(); onClose(); };
     if (reduced || !box.animate) return end();

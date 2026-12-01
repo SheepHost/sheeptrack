@@ -109,3 +109,37 @@ it('gzip failure: the chunk goes out as a plain-text Blob; a rejected post does 
     expect(JSON.parse(await (b as Blob).text()).events.length).toBe(1);
   }
 });
+
+it('a chunk dropped because the queue is full does not use up a sequence number (no hole for the player), and a full snapshot follows it', async () => {
+  let seq = 0, offline = true;
+  const delivered: number[] = [];
+  const h = start({ ...ctx(), nextSeq: () => seq++, post: async (_s: string, n: number) => { if (offline) return 0; delivered.push(n); return 202; }, beacon: () => false });
+  for (let i = 0; i < 26; i++) { opts().emit({ type: 3, timestamp: i + 1, data: { source: 2, marker: i } }); h.beacon(); } // 26 chunks cut, 20 fit
+  expect(seq).toBe(20); // the 6 dropped ones took no number
+  await new Promise((r) => setTimeout(r, 5));
+  expect(record.takeFullSnapshot).not.toHaveBeenCalled(); // not once per dropped chunk: the queue is still full, the snapshot would be dropped too
+  offline = false;
+  h.pause(); // flush: the queue drains
+  await new Promise((r) => setTimeout(r, 20));
+  h.resume();
+  opts(1).emit({ type: 3, timestamp: 100, data: { source: 2, marker: 'later' } });
+  h.pause();
+  for (let i = 0; i < 50 && delivered.length < 21; i++) await new Promise((r) => setTimeout(r, 10));
+  expect(delivered).toEqual([...Array(21).keys()]); // 0..20, contiguous
+  expect(record.takeFullSnapshot).toHaveBeenCalledTimes(1); // once there was room again: what the dropped chunks held is gone, the player continues from a snapshot
+});
+
+it('no full snapshot is requested after the recorder is stopped', async () => {
+  let offline = true;
+  const h = start({ ...ctx(), post: async () => (offline ? 0 : 202), beacon: () => false });
+  for (let i = 0; i < 21; i++) { opts().emit({ type: 3, timestamp: i + 1, data: { source: 2, marker: i } }); h.beacon(); } // the 21st is dropped
+  offline = false;
+  h.pause(); // drains the queue
+  await new Promise((r) => setTimeout(r, 30));
+  h.resume();
+  opts(1).emit({ type: 3, timestamp: 99, data: { source: 2, marker: 'x' } });
+  h.beacon(); // accepted: the snapshot is scheduled...
+  h.stop(); // ...and the recorder stops before the timer fires
+  await new Promise((r) => setTimeout(r, 5));
+  expect(record.takeFullSnapshot).not.toHaveBeenCalled();
+});

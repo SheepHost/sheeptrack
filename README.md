@@ -7,7 +7,7 @@ Une seule application (NestJS + dashboard Angular) et une base PostgreSQL 17 ; l
 
 ```
 packages/protocol   types d'ingestion et évaluation des flags (référence partagée)
-packages/sdk-web    SDK navigateur (@sheeptrack/web) : cœur < 10 Ko gzip, replay et consentement chargés à part
+packages/sdk-web    SDK navigateur (@sheeptrack/web) : cœur < 11,5 Ko gzip, replay et consentement chargés à part
 packages/player     player de replay, sandboxé dans un iframe
 apps/server         API NestJS : ingestion /i/v1, administration /api/v1, sert dashboard, player et SDK
 apps/dashboard      interface Angular

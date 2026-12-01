@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -269,4 +269,79 @@ test('a network error is retried too (the server comes up between attempts)', as
     const r = await pending;
     assert.equal(r.code, 0, r.err);
   } finally { srv.closeAllConnections(); await new Promise((r) => srv.close(r)); }
+});
+
+test('parseArgs: an option that expects a value does not swallow the next flag (--key --release 1)', () => {
+  assert.throws(() => parseArgs(['--key', '--release', '1']), /Missing value for --key/);
+  assert.throws(() => parseArgs(['--release', '1', '--key']), /Missing value for --key/);
+  assert.deepEqual(parseArgs(['--key=--odd', '--release', '1']).opts, { key: '--odd', release: '1' }, '--k=v still takes anything');
+});
+
+test('main: a missing option value is a usage error (exit 2), and the key is never taken from the next flag', async () => {
+  const r = await runMain(['sourcemaps', 'upload', '--key', '--release', '1', '--dir', '.', '--url', 'https://x.test']);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /Missing value for --key/);
+});
+
+test('main: anything but "sourcemaps upload" exits 2, no argument included; --help exits 0', async () => {
+  for (const argv of [[], ['sourcemaps'], ['upload'], ['sourcemaps', 'download'], ['oops']]) {
+    const r = await runMain(argv);
+    assert.equal(r.code, 2, JSON.stringify(argv));
+    assert.match(r.err, /Usage:/);
+  }
+  assert.equal((await runMain(['--help'])).code, 0);
+  assert.equal(spawnSync(process.execPath, [fileURLToPath(new URL('../bin/sheeptrack.mjs', import.meta.url))], { encoding: 'utf8' }).status, 2);
+});
+
+test('collect: an unreadable sub-folder is skipped with a message, the rest is still found; an unreadable --dir is an error', { skip: process.getuid?.() === 0 && 'root ignores file modes' }, async () => {
+  const d = await mkdtemp(join(tmpdir(), 'st-cli-'));
+  await mkdir(join(d, 'a')); await mkdir(join(d, 'locked')); await mkdir(join(d, 'z'));
+  await writeFile(join(d, 'a', 'a.js.map'), '{}');
+  await writeFile(join(d, 'locked', 'x.js.map'), '{}');
+  await writeFile(join(d, 'z', 'z.js.map'), '{}'); // sorted after the locked folder: it must still be reached
+  await chmod(join(d, 'locked'), 0o000);
+  const err = [], e = console.error;
+  console.error = (m) => err.push(String(m));
+  try {
+    assert.deepEqual((await collect({ dir: d })).map((f) => f.name), ['a/a.js.map', 'z/z.js.map']);
+    assert.match(err.join('\n'), /skipped .*locked: EACCES/);
+    await assert.rejects(collect({ dir: join(d, 'locked') }), /EACCES/);
+  } finally { console.error = e; await chmod(join(d, 'locked'), 0o755); }
+});
+
+test('--file: only a .map or an R8 mapping*.txt is accepted (exit 2), so a stray file is never uploaded as mapping.txt', async () => {
+  const d = await mkdtemp(join(tmpdir(), 'st-cli-'));
+  for (const f of ['.env', 'secret.pem', 'notes.txt', 'proguard.cfg', 'app.js']) await writeFile(join(d, f), 'x');
+  const base = ['sourcemaps', 'upload', '--release', '1', '--url', 'http://127.0.0.1:1', '--key', 'sk_x'];
+  for (const f of ['.env', 'secret.pem', 'notes.txt', 'proguard.cfg', 'app.js']) {
+    const r = await runMain([...base, '--file', join(d, f)]);
+    assert.equal(r.code, 2, f);
+    assert.match(r.err, /expects a \.map file or an R8 mapping\*\.txt/);
+  }
+  for (const f of ['mapping.txt', 'mapping-1.4.2.txt', 'a.js.map']) assert.equal((await collect({ file: join(d, f) })).length, 1, f);
+});
+
+test('a redirect from the server is refused: the key is not sent anywhere else, and it is not retried', async () => {
+  let targetHits = 0, firstHits = 0;
+  const target = createServer((req, res) => { targetHits++; req.resume(); res.writeHead(200).end('{}'); });
+  await new Promise((r) => target.listen(0, '127.0.0.1', r));
+  const first = createServer((req, res) => { firstHits++; req.resume(); req.on('end', () => res.writeHead(307, { location: `http://127.0.0.1:${target.address().port}/api/v1/sourcemaps` }).end()); });
+  await new Promise((r) => first.listen(0, '127.0.0.1', r));
+  try {
+    const r = await uploadOne(`http://127.0.0.1:${first.address().port}`);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /redirect/i);
+    assert.equal(targetHits, 0);
+    assert.equal(firstHits, 1, 'refused at once, not retried');
+  } finally { first.closeAllConnections(); target.closeAllConnections(); await Promise.all([new Promise((r) => first.close(r)), new Promise((r) => target.close(r))]); }
+});
+
+test('the version in package.json has its entry at the top of the CHANGELOG, and the CHANGELOG is published', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  const log = await readFile(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
+  assert.equal(/^## (\d+\.\d+\.\d+)/m.exec(log)?.[1], pkg.version);
+  assert.ok(pkg.files.includes('CHANGELOG.md'));
+  assert.match(log, /exit(s)? with code 2/);
+  assert.match(log, /redirect/);
 });

@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.6.0 - 2026-12-01
+
+Fixes from a review of the SDK. Two changes are visible outside it.
+
+- Recorded URLs: the query parameters `q` and `search` are now removed, like `jwt`, `bearer`, `refresh`, `client_secret` and `phone` (internal search terms and phone numbers are personal data). A site that read `q` or `search` from the URLs of `$pageview`, `$network`, replay or the referrer will no longer find them.
+- `identify()` with an empty or invalid id is ignored (it used to send events with an empty `distinct_id`); a finite number is turned into a string. Identifying another user no longer keeps the traits of the previous one.
+
+Never throw into the site:
+
+- `track()` / `identify()` with a property that cannot be serialised (circular reference, BigInt, a `toJSON` that throws) drops that event. It used to stay at the head of the queue and block every later batch, and the page-hide send threw before `sendBeacon`. Events are copied when captured, so a later change to the object does not alter them.
+- Every public function is wrapped. `init()` checks its arguments first (a missing or empty `host`, or an empty key: nothing is installed; a relative host such as `/st` is still a host), and the `<script>` tag without `data-host` and `src` stays inert.
+- The patches on `history`, `fetch`, `XMLHttpRequest` and `console`, the `unhandledrejection` listener and flag subscribers can no longer throw into the site's own calls. If gzip fails, the body is sent as plain text.
+- Corrupted storage is ignored: `pt_consent` without choices, `null` entries in `pt_q`, `pt_u`, `pt_s`, `pt_cfg` or `pt_flags` of the wrong shape, flag definitions that are not an array.
+
+Consent:
+
+- `optOut()` before the config is loaded is written at once: a reload before the config arrives found the old `analytics: true` and tracking resumed. `optOut()` called before `init()` is still applied when the SDK starts.
+- Several tabs: a choice made in one tab (a withdrawal above all) is followed by the others through the `storage` event. A refusing tab no longer sees another tab recreate `pt_id`, `pt_s` or `pt_q`. `pt_q` is merged by event id instead of being overwritten.
+- A batch or a replay chunk being retried stops as soon as consent is withdrawn. Replay starts, and keeps running, only in full measurement (analytics granted): `optIn(['replay'])` alone no longer records.
+- Withdrawing personalization alone removes the user id, the traits and `$identify` from the events already queued, from `pt_q` (including what another tab left there) and from a queue adopted at load.
+- An expired or outdated choice clears `pt_id`, `pt_s`, `pt_q` and `pt_u`, and the identity already loaded in memory.
+- Events buffered before the choice take the session id that is adopted. Events kept from a previous page are sent without waiting for a new event.
+- In full measurement, a page hide no longer sends events or replay chunks ahead of a consent proof the server has not acknowledged; they stay queued for the next page. The exempt measurement, which saves nothing, is sent as before. A permanent 4xx on the proof ends it (it was re-sent on every page load).
+- Scripts released by consent keep their CSP nonce and their order. A throwing `onChoice` no longer leaves the banner on screen. A protocol-relative `logo_url` (`//host/…`) is refused. A banner without text for the language reports itself closed. A banner that fails to build keeps the "manage" button.
+
+Network:
+
+- The config fetch is retried (30 s, doubling up to 5 min, and at once on `online`) instead of leaving the page waiting for consent for good. Every sleeping retry wakes up on `online`, not only the last one. `Retry-After` is capped at 5 minutes. Flags that need the server are asked as soon as the config is there. Overlapping flag reloads apply only the latest answer.
+
+Capture:
+
+- The quotas "per page load" (20 errors, 100 console messages, 200 requests, 500 clicks) refill (1 per 30 s, 10 s, 5 s and 2 s): a single-page app left open keeps capturing.
+- A click on an anchor to `#` is no longer a dead click.
+- Replay URL triggers no longer build a regular expression from the pattern: `*a*a*a*b` could freeze the page. Patterns longer than 200 characters never match.
+- Replay: a chunk dropped because the queue is full no longer uses up a sequence number (the player stopped at that hole), and a full snapshot follows once there is room again. `mailto:`, `tel:` and `sms:` links are recorded as `mailto:*`, `tel:*`, `sms:*`; attribute values that are an e-mail address or hold a JWT are masked. E-mail addresses, Bearer tokens and JWTs are masked in the text of `$error` and `$console`.
+- Size: the core is now 11.05 KB gzip. The budget (NFR-06) goes from 10 KB to 11.5 KB gzip, and `pnpm size` checks it.
+
 ## 0.5.1 - 2026-11-25
 
 - Consent: the exempt measurement stays anonymous. A choice that grants `personalization` without `analytics` (for example `optIn(['personalization'])`) no longer lets `identify()` attach a user id to it: the call waits until analytics is accepted too.

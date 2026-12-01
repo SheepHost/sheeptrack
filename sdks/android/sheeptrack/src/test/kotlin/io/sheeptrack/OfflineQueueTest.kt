@@ -1,6 +1,7 @@
 package io.sheeptrack
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -88,5 +89,88 @@ class OfflineQueueTest {
     @Test fun backoffGrowsAndIsCapped() {
         assertEquals(1000, backoffMs(0)); assertEquals(4000, backoffMs(2))
         assertEquals(300_000, backoffMs(20)); assertEquals(60_000, backoffMs(0, 60))
+    }
+}
+
+class OfflineQueueRobustnessTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun fileNamesAreAsciiWhateverTheDefaultLocale() {
+        val saved = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-SA-u-nu-arab"))
+            assertTrue("test premise: this locale prints Arabic-Indic digits", String.format("%d", 12).any { it !in '0'..'9' })
+            val q = OfflineQueue(tmp.newFolder("q"))
+            q.add("/a", ByteArray(10), nowMs = 1_700_000_000_000L); q.add("/b", ByteArray(10), nowMs = 1_700_000_000_001L)
+            val names = q.files().map { it.name }
+            assertEquals(2, names.size)
+            assertTrue(names.toString(), names.all { Regex("^\\d{13}-\\d{6}\\.req$").matches(it) })
+            assertEquals(listOf("/a", "/b"), q.files().map { q.read(it)!!.path }) // still in order
+        } finally { java.util.Locale.setDefault(saved) }
+    }
+
+    @Test fun aBodyLargerThanTheCapIsRefusedAloneAndEmptiesNothing() {
+        val q = OfflineQueue(tmp.newFolder("q2"), maxBytes = 2_000)
+        assertTrue(q.add(OfflineQueue.CONSENT_PATH, ByteArray(300), nowMs = 1))
+        assertTrue(q.add("/i/v1/events", ByteArray(500), nowMs = 2))
+        assertFalse(q.add("/i/v1/replay/s/frames?seq=0", ByteArray(5_000), nowMs = 3)) // cannot fit, whatever is evicted
+        assertEquals(listOf(OfflineQueue.CONSENT_PATH, "/i/v1/events"), q.files().map { q.read(it)!!.path })
+    }
+
+    @Test fun capEdges() {
+        val q = OfflineQueue(tmp.newFolder("q3"), maxBytes = 1_000)
+        val header = "/p".length + 1
+        assertTrue(q.add("/p", ByteArray(1_000 - header), nowMs = 1)) // exactly the cap
+        assertFalse(q.add("/p", ByteArray(1_000 - header + 1), nowMs = 2)) // one byte over
+        assertEquals(1, q.files().size)
+    }
+}
+
+class OfflineQueueRejectionTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val day = 24L * 3600 * 1000
+    private val now = 1_800_000_000_000L
+
+    private fun rejectTimes(q: OfflineQueue, n: Int, at: Long): Boolean { var deleted = false; repeat(n) { if (!deleted) deleted = q.recordRejection(q.files().single(), at) }; return deleted }
+
+    @Test fun theCountSurvivesARestartBecauseItLivesInTheFileName() {
+        val dir = tmp.newFolder("q")
+        val q = OfflineQueue(dir)
+        q.add("/i/v1/events", ByteArray(10), nowMs = now - 5 * day)
+        assertEquals(0, q.rejections(q.files().single()))
+        assertFalse(q.recordRejection(q.files().single(), now)); assertFalse(q.recordRejection(q.files().single(), now))
+        val reopened = OfflineQueue(dir) // the process restarted
+        assertEquals(2, reopened.rejections(reopened.files().single()))
+        assertEquals("/i/v1/events", reopened.read(reopened.files().single())!!.path) // content intact under the new name
+        assertTrue(Regex("^\\d{13}-\\d{6}\\.2\\.req$").matches(reopened.files().single().name))
+    }
+
+    @Test fun droppedOnlyAtTheCountAndTheAgeTogether() {
+        // old enough, one rejection short of the cap: kept
+        val a = OfflineQueue(tmp.newFolder("a")); a.add("/i/v1/events", ByteArray(10), nowMs = now - 5 * day)
+        assertFalse(rejectTimes(a, OfflineQueue.MAX_REJECTIONS - 1, now)); assertEquals(1, a.files().size)
+        assertTrue(a.recordRejection(a.files().single(), now)); assertEquals(0, a.files().size) // the 20th: dropped
+        // many rejections but too young (one second under 3 days): kept, however many times it was refused
+        val b = OfflineQueue(tmp.newFolder("b")); b.add("/i/v1/events", ByteArray(10), nowMs = now - OfflineQueue.MAX_AGE_MS + 1_000)
+        assertFalse(rejectTimes(b, 50, now)); assertEquals(1, b.files().size); assertEquals(50, b.rejections(b.files().single()))
+        // and exactly 3 days old at the cap: dropped
+        val c = OfflineQueue(tmp.newFolder("c")); c.add("/i/v1/events", ByteArray(10), nowMs = now - OfflineQueue.MAX_AGE_MS)
+        assertTrue(rejectTimes(c, OfflineQueue.MAX_REJECTIONS, now)); assertEquals(0, c.files().size)
+    }
+
+    @Test fun consentReceiptsFollowTheSameCapAndNoEarlierRule() {
+        val q = OfflineQueue(tmp.newFolder("r")); q.add(OfflineQueue.CONSENT_PATH, ByteArray(10), nowMs = now - 5 * day)
+        assertFalse(rejectTimes(q, OfflineQueue.MAX_REJECTIONS - 1, now)); assertEquals(1, q.files().size)
+        assertEquals(OfflineQueue.CONSENT_PATH, q.read(q.files().single())!!.path)
+        assertTrue(q.recordRejection(q.files().single(), now))
+    }
+
+    @Test fun renamingKeepsTheChronologicalOrderAndTheEviction() {
+        val q = OfflineQueue(tmp.newFolder("o"), maxBytes = 2_000)
+        q.add("/p1", ByteArray(500), nowMs = 1_000_000_000_001L); q.add("/p2", ByteArray(500), nowMs = 1_000_000_000_002L)
+        q.recordRejection(q.files()[1], now); q.recordRejection(q.files()[1], now) // the newer one gets counted
+        assertEquals(listOf("/p1", "/p2"), q.files().map { q.read(it)!!.path })
+        q.add("/p3", ByteArray(500), nowMs = 1_000_000_000_003L); q.add("/p4", ByteArray(500), nowMs = 1_000_000_000_004L)
+        assertEquals(listOf("/p2", "/p3", "/p4"), q.files().map { q.read(it)!!.path }) // over the cap: the oldest goes, the renamed one is still ordered
     }
 }
