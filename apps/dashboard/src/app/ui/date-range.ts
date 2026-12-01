@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, model } from '@angular/core';
 import { I18n } from '../core/i18n';
-import { RangeKey } from '../core/filters';
+import { RangeKey, defaultCustom } from '../core/filters';
 import { Select } from './select';
 
 export interface DateRange { range: RangeKey; from: string | null; to: string | null }
@@ -31,6 +31,10 @@ export class DateRangePicker {
   readonly presets = input<RangeKey[]>(['1h', '24h', '7d', '30d', '90d', 'custom']);
   protected readonly t = inject(I18n).t;
   protected readonly options = computed(() => this.presets().map((r) => ({ value: r, label: this.t(`range.${r}`) })));
-  protected pick(r: string): void { this.patch({ range: r as RangeKey }); }
+  /** Choosing "Custom" starts from the last 7 days (shown in the inputs), so the screen never says "Custom" over data of another period. */
+  protected pick(r: string): void {
+    const v = this.value();
+    this.patch(r === 'custom' && !v.from && !v.to ? { range: 'custom', ...defaultCustom() } : { range: r as RangeKey });
+  }
   protected patch(p: Partial<DateRange>): void { this.value.update((v) => ({ ...v, ...p })); }
 }

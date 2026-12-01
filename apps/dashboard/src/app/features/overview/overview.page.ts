@@ -124,11 +124,13 @@ export class OverviewPage {
   protected readonly deviceOptions = computed(() => ['browsers', 'systems', 'platforms'].map((v) => ({ value: v, label: this.t('overview.' + v) })));
 
   protected readonly data = resource({
+    // The bounds are not a param: they are taken from the clock when the loader runs, so Refresh / Retry start from the current time.
     params: () => {
       const f = this.filters.value();
-      return f.project ? { project: f.project, bounds: rangeBounds(f), env: f.env, version: f.version } : undefined;
+      return f.project ? { project: f.project, range: f.range, from: f.from, to: f.to, env: f.env, version: f.version } : undefined;
     },
-    loader: async ({ params: { project, bounds, env, version } }) => {
+    loader: async ({ params: { project, range, from, to, env, version } }) => {
+      const bounds = rangeBounds({ range, from, to });
       const unit = bucketUnit(bounds);
       const cur = ObserveApi.filters(bounds, env, version), prev = ObserveApi.filters(previousBounds(bounds), env, version);
       const [web, before, trends] = await Promise.all([

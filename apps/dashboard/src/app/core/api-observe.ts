@@ -1,29 +1,31 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { defer, firstValueFrom } from 'rxjs';
 import { apiUrl, seg } from './api';
-import { Filters, orderedDates } from './filters';
+import { Filters, dayEnd, dayStart, orderedDates } from './filters';
 
 // ---- period helpers (shared by overview, events, sessions, errors) ----
 export interface Bounds { from: Date; to: Date }
 const H = 3600_000, D = 24 * H;
-const SPAN: Record<string, number> = { '1h': H, '24h': D, '7d': 7 * D, '30d': 30 * D, '90d': 90 * D };
+/** Up to 48 h (one extra hour: a two-day custom range spans 49 h when the clocks go back) the chart has one point per hour, beyond it one per day. */
+export const HOURLY_MAX = 2 * D + H;
+export const SPAN: Record<string, number> = { '1h': H, '24h': D, '7d': 7 * D, '30d': 30 * D, '90d': 90 * D };
 
 /**
- * Global range filter -> [from, to). Custom ranges are whole local days, `to` inclusive in the UI. Bounds given the wrong way
- * round are swapped; a custom range with only `from` runs up to now (same as the server query, see toQueryFilters); without a
- * usable `from` it shows the default 7 days.
+ * Global range filter -> [from, to). Custom ranges are whole local days (`to` inclusive in the UI, so the end is the next local midnight:
+ * not +24 h, a day lasts 23 or 25 h when the clocks change). Bounds given the wrong way round are swapped; a custom range with only
+ * `from` runs up to now (same as the server query, see toQueryFilters); without a usable `from` it shows the default 7 days.
  */
 export function rangeBounds(f: Pick<Filters, 'range' | 'from' | 'to'>, now = new Date()): Bounds {
   if (f.range === 'custom' && f.from) {
     const [a, b] = orderedDates(f.from, f.to);
-    const from = new Date(`${a}T00:00:00`), to = b ? new Date(`${b}T00:00:00`) : null;
-    if (!Number.isNaN(from.getTime()) && (!to || !Number.isNaN(to.getTime()))) return { from, to: to ? new Date(to.getTime() + D) : new Date(Math.max(now.getTime(), from.getTime() + D)) }; // open-ended: up to now, but never before `from` (future date: that one day)
+    const from = dayStart(a), end = b ? dayEnd(b) : null;
+    if (from && (end || !b)) return { from, to: end ?? new Date(Math.max(now.getTime(), dayEnd(a)!.getTime())) }; // open-ended: up to now, but never before the end of `from` (future date: that one day)
   }
   return { from: new Date(now.getTime() - (SPAN[f.range] ?? 7 * D)), to: now };
 }
 export const previousBounds = (b: Bounds): Bounds => ({ from: new Date(2 * b.from.getTime() - b.to.getTime()), to: b.from });
-export const bucketUnit = (b: Bounds): 'hour' | 'day' => (b.to.getTime() - b.from.getTime() <= 2 * D ? 'hour' : 'day');
+export const bucketUnit = (b: Bounds): 'hour' | 'day' => (b.to.getTime() - b.from.getTime() <= HOURLY_MAX ? 'hour' : 'day');
 /** Relative change in %, null when there is nothing to compare with. */
 export const deltaPct = (cur: number, prev: number): number | null => (prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null);
 
@@ -94,8 +96,11 @@ type Q = Record<string, string | number | boolean | null | undefined>;
 @Injectable({ providedIn: 'root' })
 export class ObserveApi {
   private readonly http = inject(HttpClient);
-  private get = <T>(path: string, q: Q = {}) => firstValueFrom(this.http.get<T>(apiUrl(path), { params: toParams(q) }));
-  private post = <T>(path: string, body: unknown) => firstValueFrom(this.http.post<T>(apiUrl(path), body));
+  // `defer`: a path the choke point refuses (an id of `.` or `..` from a hand-edited link) is a rejected promise like any failed call, not an exception thrown at the call site.
+  private get = <T>(path: string, q: Q = {}) => firstValueFrom(defer(() => this.http.get<T>(apiUrl(path), { params: toParams(q) })));
+  private post = <T>(path: string, body: unknown) => firstValueFrom(defer(() => this.http.post<T>(apiUrl(path), body)));
+  private del = (path: string) => firstValueFrom(defer(() => this.http.delete<void>(apiUrl(path))));
+  private patch = <T>(path: string, body: unknown) => firstValueFrom(defer(() => this.http.patch<T>(apiUrl(path), body)));
   private p = (id: string) => `/projects/${seg(id)}`;
 
   static filters(b: Bounds, env: string | null, version: string | null) {
@@ -117,29 +122,29 @@ export class ObserveApi {
   chunk(project: string, id: string, seq: number) { return this.get<unknown>(`${this.p(project)}/sessions/${seg(id)}/replay/${seq}`); }
   aiSummary(project: string, id: string) { return this.get<AiSummaryState>(`${this.p(project)}/sessions/${seg(id)}/ai-summary`); }
   generateAiSummary(project: string, id: string, lang: 'fr' | 'en') { return this.post<AiSummaryState>(`${this.p(project)}/sessions/${seg(id)}/ai-summary`, { lang }); }
-  deleteSession(project: string, id: string) { return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/sessions/${seg(id)}`))); }
+  deleteSession(project: string, id: string) { return this.del(`${this.p(project)}/sessions/${seg(id)}`); }
   markViewed(project: string, id: string) { return this.post<void>(`${this.p(project)}/sessions/${seg(id)}/view`, {}); }
   comments(project: string, id: string) { return this.get<SessionComment[]>(`${this.p(project)}/sessions/${seg(id)}/comments`); }
   addComment(project: string, id: string, offsetMs: number, text: string) {
     return this.post<SessionComment>(`${this.p(project)}/sessions/${seg(id)}/comments`, { offsetMs: Math.max(0, Math.round(offsetMs)), text });
   }
   deleteComment(project: string, id: string, commentId: string) {
-    return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/sessions/${seg(id)}/comments/${seg(commentId)}`)));
+    return this.del(`${this.p(project)}/sessions/${seg(id)}/comments/${seg(commentId)}`);
   }
   playlists(project: string, sessionId?: string) { return this.get<Playlist[]>(`${this.p(project)}/session-playlists`, { sessionId }); }
   createPlaylist(project: string, body: { name: string; kind: PlaylistKind; filters?: Record<string, string> }) { return this.post<Playlist>(`${this.p(project)}/session-playlists`, body); }
-  renamePlaylist(project: string, id: string, name: string) { return firstValueFrom(this.http.patch<Playlist>(apiUrl(`${this.p(project)}/session-playlists/${seg(id)}`), { name })); }
-  deletePlaylist(project: string, id: string) { return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/session-playlists/${seg(id)}`))); }
+  renamePlaylist(project: string, id: string, name: string) { return this.patch<Playlist>(`${this.p(project)}/session-playlists/${seg(id)}`, { name }); }
+  deletePlaylist(project: string, id: string) { return this.del(`${this.p(project)}/session-playlists/${seg(id)}`); }
   addToPlaylist(project: string, id: string, sessionId: string) { return this.post<void>(`${this.p(project)}/session-playlists/${seg(id)}/items`, { sessionId }); }
   removeFromPlaylist(project: string, id: string, sessionId: string) {
-    return firstValueFrom(this.http.delete<void>(apiUrl(`${this.p(project)}/session-playlists/${seg(id)}/items/${seg(sessionId)}`)));
+    return this.del(`${this.p(project)}/session-playlists/${seg(id)}/items/${seg(sessionId)}`);
   }
   createShare(project: string, sessionId: string, expiresInDays: number) { return this.post<ShareLink>(`${this.p(project)}/share-links`, { targetKind: 'replay', targetId: sessionId, expiresInDays }); }
 
   issues(project: string, q: Q) { return this.get<Page<Issue>>(`${this.p(project)}/issues`, q); }
   issue(project: string, id: string) { return this.get<IssueDetail>(`${this.p(project)}/issues/${seg(id)}`, { limit: 30 }); }
   setIssueStatus(project: string, id: string, status: 'open' | 'resolved' | 'ignored') {
-    return firstValueFrom(this.http.patch<Issue>(apiUrl(`${this.p(project)}/issues/${seg(id)}`), { status }));
+    return this.patch<Issue>(`${this.p(project)}/issues/${seg(id)}`, { status });
   }
 
   shareInfo(token: string) { return this.get<ShareInfo>(`/share/${seg(token)}`); }

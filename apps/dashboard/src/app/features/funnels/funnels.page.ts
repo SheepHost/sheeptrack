@@ -198,7 +198,7 @@ export class FunnelsPage {
   protected readonly orders = computed(() => [{ value: 'strict', label: this.t('funnels.strict') }, { value: 'loose', label: this.t('funnels.loose') }]);
 
   protected readonly query = computed(() => buildQuery(this.draft(), toQueryFilters(this.filters.value())));
-  protected readonly a = runAnalysis<FunnelResult>('funnel', () => this.query());
+  protected readonly a = runAnalysis<FunnelResult>('funnel', (f) => buildQuery(this.draft(), f));
   protected readonly res = this.a.data;
   protected readonly g = computed(() => this.res()?.groups[this.group()] ?? this.res()?.groups[0] ?? null);
   private readonly prev = computed(() => { const r = this.res(), g = this.g(); return r?.previous?.groups.find((x) => x.breakdown === g?.breakdown) ?? (g?.breakdown === undefined ? r?.previous?.groups[0] : undefined); });
@@ -211,7 +211,8 @@ export class FunnelsPage {
   ]);
   protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: x.breakdown ?? '-', entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: this.pct(x.conversionRate), median: this.dur(x.medianConversionSeconds) })));
 
-  private readonly dreq = computed(() => { const p = this.ws.project()?.id, q = this.query(), s = this.selected(); return p && q && s ? { p, body: { ...q, step: s, limit: this.dropLimit() } } : null; });
+  // Not a computed: read again on reload, so a "last hour" range starts from the current time.
+  private readonly dreq = () => { const p = this.ws.project()?.id, q = buildQuery(this.draft(), toQueryFilters(this.filters.value())), s = this.selected(); return p && q && s ? { p, body: { ...q, step: s, limit: this.dropLimit() } } : null; };
   protected readonly d = analysis(this.dreq, (r) => this.api.dropped(r.p, r.body), 0);
   protected readonly dropCols = computed(() => [{ key: 'distinctId', label: this.t('funnels.user') }, { key: 'lastEventAt', label: this.t('funnels.lastEvent') }, { key: 'sessionId', label: this.t('funnels.session') }]);
 

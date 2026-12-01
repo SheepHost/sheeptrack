@@ -104,7 +104,7 @@ export class InsightsPage {
   protected readonly needsProp = (s: SeriesDraft) => NEEDS_PROPERTY.includes(s.math);
 
   protected readonly query = computed(() => buildQuery(this.draft(), toQueryFilters(this.filters.value())));
-  protected readonly a = runAnalysis<TrendsResult>('trends', () => this.query());
+  protected readonly a = runAnalysis<TrendsResult>('trends', (f) => buildQuery(this.draft(), f));
   protected readonly res = this.a.data;
   protected readonly labels = computed(() => (this.res()?.buckets ?? []).map((b) => bucketLabel(b, this.res()!.interval, this.i18n.lang())));
   protected readonly chartSeries = computed(() => (this.res() ? toChartSeries(this.res()!, this.t('ana.previous')) : []));

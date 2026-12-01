@@ -1,7 +1,8 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
+import { defer, firstValueFrom } from 'rxjs';
 import { apiUrl, seg } from './api';
-import { Filters, orderedDates } from './filters';
+import { Filters, dayEnd, dayStart, orderedDates } from './filters';
 
 // ---------- query model (mirrors apps/server/src/analytics/dto.ts) ----------
 export const PROP_OPS = ['eq', 'neq', 'contains', 'gt', 'gte', 'lt', 'lte', 'in', 'set', 'not_set'] as const;
@@ -64,10 +65,11 @@ export interface HeatmapSnapshot { sessionId: string; seq: number; showSeq: numb
 export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' | 'version'>, now = new Date()): QueryFilters {
   const out: QueryFilters = {};
   const [from, to] = orderedDates(f.from, f.to);
-  if (f.range === 'custom' && from && !Number.isNaN(Date.parse(`${from}T00:00:00Z`))) {
-    out.dateFrom = `${from}T00:00:00Z`;
-    const end = to ? Date.parse(`${to}T00:00:00Z`) : NaN;
-    if (!Number.isNaN(end)) out.dateTo = new Date(end + 86400_000).toISOString(); // dateTo is exclusive
+  const start = f.range === 'custom' ? dayStart(from) : null;
+  if (start) {
+    out.dateFrom = start.toISOString(); // local days, like the bounds the other views show
+    const end = dayEnd(to);
+    if (end) out.dateTo = end.toISOString(); // dateTo is exclusive
   } else if (f.range === '1h') out.dateFrom = new Date(now.getTime() - 3600_000).toISOString();
   else out.lastDays = ({ '24h': 1, '7d': 7, '30d': 30, '90d': 90 } as Record<string, number>)[f.range] ?? 7;
   if (f.env) out.environment = f.env;
@@ -83,13 +85,15 @@ export class AnalyticsApi {
 
   run<T>(project: string, type: string, body: object) { return this.http.post<T>(this.p(project, `/analytics/${seg(type)}`), body); }
   dropped(project: string, body: object) { return this.http.post<DroppedResult>(this.p(project, '/analytics/funnel/dropped'), body); }
-  /** Event names for autocompletion, cached per project (a failure just means no suggestions). */
+  /** Event names for autocompletion, cached per project. A failure gives no suggestions this time but is not cached: the next call asks again. */
   eventNames(project: string): Promise<string[]> {
-    let r = this.names.get(project);
-    if (!r) {
-      r = fetch(this.p(project, '/events/names'), { credentials: 'include' }).then((x) => x.json()).then((x: unknown) => (Array.isArray(x) ? x.map((n) => (typeof n === 'string' ? n : (n as { name: string }).name)) : [])).catch(() => []);
-      this.names.set(project, r);
-    }
+    const hit = this.names.get(project);
+    if (hit) return hit;
+    const r: Promise<string[]> = firstValueFrom(defer(() => this.http.get<unknown>(this.p(project, '/events/names')))).then(
+      (x) => (Array.isArray(x) ? x.flatMap((n) => (typeof n === 'string' ? [n] : typeof (n as { name?: unknown } | null)?.name === 'string' ? [(n as { name: string }).name] : [])) : []),
+      () => { if (this.names.get(project) === r) this.names.delete(project); return []; },
+    );
+    this.names.set(project, r);
     return r;
   }
 
