@@ -386,3 +386,25 @@ describe('identity that must not survive', () => {
     expect(localStorage.getItem('pt_u')).toBeNull();
   });
 });
+
+describe('replay chunks being retried', () => {
+  it('a chunk retried after a 5xx stops being retried when consent is withdrawn', async () => {
+    vi.stubGlobal('CompressionStream', undefined);
+    const be = mockFetch(cfg());
+    const inner = fetch;
+    let replayCalls = 0;
+    vi.stubGlobal('fetch', (u: any, i: any) => (String(u).includes('/replay/') ? (replayCalls++, Promise.resolve(new Response('', { status: 503 }))) : inner(u, i)));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    sdk.optIn();
+    for (let i = 0; i < 40 && !replayCalls; i++) await tick(1000);
+    document.body.insertAdjacentHTML('beforeend', '<p>x</p>');
+    await tick(6000);
+    expect(replayCalls).toBeGreaterThan(0);
+    sdk.optOut();
+    const n = replayCalls;
+    await tick(15 * 60_000);
+    expect(replayCalls).toBe(n);
+    expect(be.calls.length).toBeGreaterThan(0);
+  });
+});

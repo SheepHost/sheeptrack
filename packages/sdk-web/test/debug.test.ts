@@ -20,7 +20,7 @@ it('captures errors, network (no body/headers), clicks without text, rage and de
   await tick(10);
 
   dispatchEvent(new ErrorEvent('error', { message: 'boom 42', error: Object.assign(new TypeError('boom 42'), { stack: 'TypeError: boom 42\n at f (a.js:1:2)' }) }));
-  await fetch('https://app.test/api/users/12345?token=S&q=1', { method: 'POST', body: 'password=hunter2', headers: { authorization: 'Bearer X' } });
+  await fetch('https://app.test/api/users/12345?token=S&p=1', { method: 'POST', body: 'password=hunter2', headers: { authorization: 'Bearer X' } });
   console.error('bad thing');
   const b = document.getElementById('go')!;
   b.setAttribute('data-pt-event', 'cta');
@@ -33,7 +33,7 @@ it('captures errors, network (no body/headers), clicks without text, rage and de
   expect(by('$error')[0].props).toMatchObject({ type: 'TypeError', message: 'boom 42' });
   expect(by('$error')[0].props.fingerprint).toMatch(/^[0-9a-f]+$/);
   const net = by('$network')[0].props;
-  expect(net).toMatchObject({ method: 'POST', status: 404, url: 'https://app.test/api/users/:id?q=1' });
+  expect(net).toMatchObject({ method: 'POST', status: 404, url: 'https://app.test/api/users/:id?p=1' });
   expect(JSON.stringify(evs)).not.toMatch(/hunter2|Bearer|Secret label|token=S/);
   expect(by('$console')[0].props).toMatchObject({ level: 'error', message: 'bad thing' });
   expect(by('$autocapture')[0].props).toMatchObject({ selector: 'button#go', x: 10, y: 10, pt_event: 'cta' });
@@ -89,8 +89,8 @@ it('strips sensitive params from error filename/message/stack and applies remote
     filename: 'https://x.test/a.js?token=S1', message: 'fail at https://u:PW9@x.test/p?email=a@b.c&k=1:3:4',
     error: Object.assign(new Error('e'), { stack: 'Error: e\n at f (https://x.test/a.js?token=S2:10:5)' }),
   }));
-  dispatchEvent(new ErrorEvent('error', { message: 'rel (/cb?Token=ZZ9&x=1) and /y;sid=QQ7 abs https://x.test/z?token=AT1&q=1;sid=SM2 enc https://x.test/e?a=1%3Bsid%3DEN3 pct /r?token=ab%2BPC4%2Fx:9 (/s?sid=x:1:2:3PL5)', error: new Error('r') }));
-  await fetch('https://app.test/api?foo=1&q=1');
+  dispatchEvent(new ErrorEvent('error', { message: 'rel (/cb?Token=ZZ9&x=1) and /y;sid=QQ7 abs https://x.test/z?token=AT1&p=1;sid=SM2 enc https://x.test/e?a=1%3Bsid%3DEN3 pct /r?token=ab%2BPC4%2Fx:9 (/s?sid=x:1:2:3PL5)', error: new Error('r') }));
+  await fetch('https://app.test/api?foo=1&p=1');
   await tick(6000);
   const evs = be.events().flatMap((c) => c.body.batch);
   expect(JSON.stringify(evs.filter((e: any) => e.event === '$error'))).not.toMatch(/ZZ9|QQ7|AT1|SM2|EN3|PC4|PL5/); // relative, parenthesised, upper-case
@@ -99,7 +99,7 @@ it('strips sensitive params from error filename/message/stack and applies remote
   expect(JSON.stringify(err)).not.toContain('PW9'); // userinfo stripped from absolute URLs
   expect(err.stack).toContain('https://x.test/a.js:10:5)'); // absolute: param dropped, line:col kept
   expect(err.message).toContain('https://x.test/p?k=1:3:4');
-  expect(evs.find((e: any) => e.event === '$network').props.url).toBe('https://app.test/api?q=1');
+  expect(evs.find((e: any) => e.event === '$network').props.url).toBe('https://app.test/api?p=1');
 });
 
 it('takes the console levels from the project config when init does not set them, and records response sizes', async () => {

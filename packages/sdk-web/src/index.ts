@@ -3,7 +3,7 @@ import { installClicks, installScroll } from './autocapture.js';
 import type { Choices, ReplayHandle } from './ctx.js';
 import { installDebug } from './debug.js';
 import { createFlags } from './flags.js';
-import { SENSITIVE_PARAMS, cleanUrl, pack, ser, uuid7 } from './util.js';
+import { SENSITIVE_PARAMS, cleanUrl, glob, pack, ser, uuid7 } from './util.js';
 
 /** Copy of the protocol type so the published .d.ts does not import the private workspace package. */
 export type ConsentCategory = 'necessary' | 'analytics' | 'replay' | 'personalization' | 'marketing';
@@ -335,6 +335,8 @@ function activateScripts() {
     if (!allowed(s.dataset.ptCategory as ConsentCategory)) return;
     const n = document.createElement('script');
     for (const a of Array.from(s.attributes)) if (a.name !== 'type' && a.name !== 'data-pt-category') n.setAttribute(a.name, a.value);
+    if (s.nonce) n.nonce = s.nonce; // the attribute reads back empty on a live element: the CSP nonce is only in the property
+    if (s.src && !s.hasAttribute('async')) n.async = false; // inserted scripts are async by default: keep the order the page wrote them in
     n.text = s.text;
     s.replaceWith(n);
   });
@@ -343,11 +345,11 @@ async function showBanner(manage: boolean) {
   const k = cfg?.consent;
   if (!k || bannerOpen) return;
   bannerOpen = true;
-  unManage?.(); unManage = undefined;
   try {
     const m = await import('./consent.js');
     m.show({ cfg: k, current: manage && ck ? ck.c : null, onChoice: (c) => apply(c, 'banner'), onClose: () => { bannerOpen = false; void manageButton(); } });
-  } catch { bannerOpen = false; }
+    unManage?.(); unManage = undefined; // only once the banner is up: if the module fails to load, or the banner fails to build, the "manage" button stays
+  } catch { bannerOpen = false; void manageButton(); }
 }
 /** Floating "Manage my cookies" once a choice exists, unless the site has its own [data-pt-consent-open] link. */
 async function manageButton() {
@@ -395,9 +397,7 @@ function trigger(name: string) {
   const t = cfg?.replay.triggers;
   if (!t || rp) return;
   const path = location.pathname + location.search;
-  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- all metacharacters escaped, only '*' becomes '.*'; pattern comes from the project config
-  const glob = (p: string) => new RegExp('^' + p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$').test(path);
-  if ((name === '$error' && t.on_error) || t.events?.includes(name) || (name === '$pageview' && t.url_patterns?.some(glob))) maybeReplay(true);
+  if ((name === '$error' && t.on_error) || t.events?.includes(name) || (name === '$pageview' && t.url_patterns?.some((p) => glob(p, path)))) maybeReplay(true);
 }
 
 // ---- pageviews (History API + popstate) ----
@@ -485,8 +485,8 @@ export const identify = g((userId_: string, t: Record<string, unknown> = {}) => 
   t = ser(isObj(t) ? t : {}) ?? {}; // traits that cannot be serialised are dropped, the identification is kept
   if (!mayIdentify()) { pendingId = [userId_, t]; return; } // applied when consent is granted
   const anonymous_id = anonId;
+  traits = { ...(userId === userId_ ? traits : {}), ...t }; // another user: nothing of the previous one's traits
   userId = userId_;
-  traits = { ...traits, ...t };
   w('pt_u', { u: userId, tr: traits });
   capture('$identify', {}, { anonymous_id, traits: t });
   fl?.reset();

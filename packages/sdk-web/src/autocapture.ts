@@ -1,21 +1,21 @@
-import { selector } from './util.js';
+import { bucket, selector } from './util.js';
 
 type Capture = (name: string, props: Record<string, unknown>) => void;
 const CLICKABLE = 'a[href],button,summary,[role=button],[data-pt-event]';
 const ERROR_CLICK_MS = 1000; // an error this soon after a click is attributed to it (FR-RPW-14)
-const MAX_CLICKS = 500; // per page load, protects the quota of chatty pages
 
 /** Clicks: $autocapture (heatmaps, data-pt-event), $rageclick, $deadclick, $errorclick. Never records text.
  *  Returns the hook the error capture calls with each $error's fingerprint/type. */
 export function installClicks(capture: Capture, onNav: (cb: () => void) => void, o: { frustration: boolean }): (err: Record<string, unknown>) => void {
   let pending: Record<string, unknown> | undefined;
-  let n = 0, recent: { t: number; x: number; y: number }[] = [], navigated = false;
+  const clickOk = bucket(500, 2e3); // 500 at once, then one every 2 s: protects the quota of chatty pages without ending the capture of a long-lived SPA
+  let recent: { t: number; x: number; y: number }[] = [], navigated = false;
   onNav(() => { navigated = true; });
   addEventListener('pagehide', () => { navigated = true; });
 
   addEventListener('click', (e) => {
     const t = e.target;
-    if (!e.isTrusted || !(t instanceof Element) || n++ >= MAX_CLICKS || t.closest('[data-pt-block]')) return;
+    if (!e.isTrusted || !(t instanceof Element) || t.closest('[data-pt-block]') || !clickOk()) return;
     // Document coordinates, except inside an element fixed to the viewport: it does not move with the scroll and sits at its
     // top-of-page place in the heatmap background, so its viewport coordinates are its document ones there.
     const fixed = inFixed(t), sel = selector(t), x = Math.round(e.clientX + (fixed ? 0 : scrollX)), y = Math.round(e.clientY + (fixed ? 0 : scrollY));
@@ -34,7 +34,7 @@ export function installClicks(capture: Capture, onNav: (cb: () => void) => void,
     if (recent.length >= 3) { capture('$rageclick', { ...pos, count: recent.length }); recent = []; }
 
     const a = t.closest(CLICKABLE);
-    if (!a || a.closest('a[target=_blank],a[download]') || /^(mailto|tel):/.test(a.getAttribute('href') || '')) return;
+    if (!a || a.closest('a[target=_blank],a[download]') || /^(mailto|tel|#)/.test(a.getAttribute('href') || '')) return; // mailto/tel open another app, "#" only scrolls
     navigated = false;
     let mutated = false;
     const mo = new MutationObserver(() => { mutated = true; });

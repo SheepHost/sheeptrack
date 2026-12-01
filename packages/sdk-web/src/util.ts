@@ -1,4 +1,4 @@
-export const SENSITIVE_PARAMS = ['token', 'access_token', 'id_token', 'refresh_token', 'password', 'pwd', 'secret', 'key', 'api_key', 'apikey', 'auth', 'authorization', 'code', 'session', 'sid', 'email', 'mail', 'signature', 'sig', 'otp'];
+export const SENSITIVE_PARAMS = ['token', 'access_token', 'id_token', 'refresh_token', 'password', 'pwd', 'secret', 'key', 'api_key', 'apikey', 'auth', 'authorization', 'code', 'session', 'sid', 'email', 'mail', 'signature', 'sig', 'otp', 'jwt', 'bearer', 'refresh', 'client_secret', 'phone', 'q', 'search'];
 
 export function uuid7(): string {
   const b = crypto.getRandomValues(new Uint8Array(16));
@@ -23,6 +23,34 @@ export function cleanUrl(u: string, drop: string[]): string {
     if (!/^#\/[^?=&]*$/.test(x.hash)) x.hash = '';
     return x.href;
   } catch { return ''; }
+}
+
+/** Quota with a refill: `max` at once, then one more every `ms`. A counter "per page load" would stop capturing for good in a single-page app left open. */
+export const bucket = (max: number, ms: number) => {
+  let n = max, last = Date.now();
+  return () => { const t = Date.now(); n = Math.min(max, n + (t - last) / ms); last = t; return n >= 1 && (n--, true); };
+};
+
+/** Free text without e-mail addresses, Bearer tokens and JWTs (error messages and console output: whatever the page printed). */
+export const redactText = (t: string) => t
+  .replace(/\bBearer\s+[\w.~+/=-]+/gi, 'Bearer [redacted]')
+  .replace(/\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/g, '[jwt]')
+  .replace(/[\w.+%-]+@[\w-]+(?:\.[\w-]+)+/g, '[email]');
+/** Attribute / text value that is an e-mail address or holds a JWT. */
+export const sensitiveValue = (v: string) => v.length <= 1000 && (v.includes('@') || v.includes('eyJ')) && (/[\w.+%-]+@[\w-]+(?:\.[\w-]+)+/.test(v) || /\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/.test(v)); // bounded: the regexes are quadratic on a long run of word characters (a base64 attribute)
+
+/** '*' = any run of characters. Linear matching, no RegExp: a pattern such as `*a*a*a*b` freezes a regex on the page's main thread. */
+export function glob(p: string, s: string): boolean {
+  if (p.length > 200) return false;
+  let i = 0, j = 0, star = -1, m = 0;
+  while (i < s.length) {
+    if (p[j] === '*') { star = j++; m = i; }
+    else if (j < p.length && p[j] === s[i]) { i++; j++; }
+    else if (star >= 0) { j = star + 1; i = ++m; }
+    else return false;
+  }
+  while (p[j] === '*') j++;
+  return j === p.length;
 }
 
 /** Short CSS path (max 4 levels, tag + #id or first plain class). Never uses text content. */

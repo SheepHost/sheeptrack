@@ -1,5 +1,5 @@
 import { murmur3 } from '@sheeptrack/protocol';
-import { cleanUrl, trunc } from './util.js';
+import { bucket, cleanUrl, redactText, trunc } from './util.js';
 
 type Capture = (name: string, props: Record<string, unknown>) => void;
 export interface DebugOpts {
@@ -80,12 +80,12 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
     // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- names are regex-escaped above (config-supplied parameter names)
     const redact = (x: string) => x.replace(new RegExp(`([?&;#]|%3[bf]|%26|%23)(${names})(=|%3d)(?:%(?!26|23|3b)[0-9a-f]{2}|(?!:\\d+:\\d+(?:$|[\\s)]))[^&\\s)'"#%])*`, 'gi'), '$1$2$3[redacted]');
     // Redact before and after cleanUrl (re-serialization re-encodes); also matches %-encoded separators.
-    return redact(abs(redact(t)));
+    return redactText(redact(abs(redact(t))));
   };
   if (o.errors) {
-    let seen = 0;
+    const errOk = bucket(20, 3e4);
     const err = (type_: unknown, message: unknown, stack: unknown = '', filename?: string) => { try {
-      if (seen++ >= 20) return;
+      if (!errOk()) return;
       const type = trunc(type_, 100), msg = trunc(message, 500), stk = trunc(stack, 4000); // same caps as the server: see the note on the fingerprint
       const fingerprint = murmur3([type, normalizeErrorMessage(msg), ...stackFrames(stk, 3)].join('|')).toString(16);
       o.onError?.({ fingerprint, type });
@@ -99,10 +99,9 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
   }
 
   if (o.network) {
-    let n = 0;
+    const netOk = bucket(200, 5e3);
     const rec = (method: string, raw: string, status: number, t0: number, len?: () => string | null | undefined) => { try {
-      if (n >= 200 || raw.startsWith(o.host)) return;
-      n++;
+      if (raw.startsWith(o.host) || !netOk()) return;
       const url = cleanUrl(raw, o.drop()).replace(ID_SEG, '/:id');
       const l = len?.(), size = l ? Number(l) : NaN; // Content-Length: 0 is a known size; missing or invalid is not
       capture('$network', { method, url, status, duration_ms: Math.round(performance.now() - t0), size: size >= 0 ? size : undefined });
@@ -129,7 +128,7 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
 
   // Console: a level is wrapped the first time it is wanted (never before: wrapping changes devtools call sites),
   // and each call checks the current levels, so a remote config can narrow or widen them after init.
-  let n = 0;
+  const conOk = bucket(100, 1e4);
   const wrapped = new Set<string>();
   const syncConsole = () => {
     for (const level of o.console() || []) {
@@ -138,7 +137,7 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
       const orig = (console as any)[level] as (...a: unknown[]) => void;
       (console as any)[level] = (...a: unknown[]) => {
         orig.apply(console, a);
-        try { if ((o.console() || []).includes(level) && n++ < 100) capture('$console', { level, message: trunc(urls(trunc(a.map((x) => (typeof x === 'string' ? x : x instanceof Error ? x.message : safe(x))).join(' '), 2000)), 500) }); } catch { /* the message could not be built */ }
+        try { if ((o.console() || []).includes(level) && conOk()) capture('$console', { level, message: trunc(urls(trunc(a.map((x) => (typeof x === 'string' ? x : x instanceof Error ? x.message : safe(x))).join(' '), 2000)), 500) }); } catch { /* the message could not be built */ }
       };
     }
   };

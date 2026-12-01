@@ -113,12 +113,12 @@ describe('referrer', () => {
   });
 
   it('a real document.referrer is kept on the first page view, cleaned of its credentials and sensitive parameters', async () => {
-    withReferrer('https://u:PW@search.test/?q=a&token=SECRET');
+    withReferrer('https://u:PW@search.test/?p=a&token=SECRET');
     const be = mockFetch(baseCfg());
     const sdk = await load();
     sdk.init('pk', { ...opts, pageviews: true });
     await tick(6000);
     const v = views(be);
-    expect(v[0].props.referrer).toBe('https://search.test/?q=a');
+    expect(v[0].props.referrer).toBe('https://search.test/?p=a');
   });
 });

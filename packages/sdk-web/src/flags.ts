@@ -17,12 +17,16 @@ export function createFlags(c: FlagsCtx) {
   const list = (v: unknown): FlagDefinition[] => (Array.isArray(v) ? v.filter((f) => f && typeof f === 'object') : []); // a corrupt cache or answer is never trusted
   try { const s = c.load(); if (s) defs = list(JSON.parse(s)); } catch { /* corrupt cache */ }
 
+  let seq = 0; // reloads overlap (poll, reset, reload()): only the answer of the latest one is applied, a slow older one must not overwrite it
   async function reload(withServer = true) {
+    const me = ++seq;
     const d = await c.json(`/i/v1/flags/definitions?key=${encodeURIComponent(c.key)}${c.env ? `&env=${c.env}` : ''}`);
+    if (me !== seq) return;
     if (Array.isArray(d?.flags)) { defs = list(d.flags); c.save(JSON.stringify(defs)); }
     // server_only flags are never shipped to the browser (SEC-16): ask the evaluation endpoint.
     if (withServer && c.canPost()) {
       const s = await c.json('/i/v1/flags', { api_key: c.key, distinct_id: c.id(), environment: c.env, properties: c.props() });
+      if (me !== seq) return;
       if (s?.flags && typeof s.flags === 'object' && !Array.isArray(s.flags)) server = s.flags;
     }
     subs.forEach((f) => { try { f(); } catch { /* a site callback must not break the SDK */ } });
