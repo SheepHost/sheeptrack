@@ -20,7 +20,12 @@ export class ChunkLoader {
 
   /** The player needs position i. */
   want(i: number): void {
-    if (this.cache.has(i)) { this.deliver(i, this.cache.get(i)); return; }
+    if (this.cache.has(i)) {
+      const data = this.cache.get(i);
+      this.cache.delete(i); this.cache.set(i, data); // most recently used goes last: the eviction below drops the least recently used
+      this.deliver(i, data);
+      return;
+    }
     if (this.inflight.has(i) || this.queue.includes(i)) return;
     this.queue.push(i);
     this.drain();
