@@ -35,10 +35,21 @@ internal class Config(val json: JSONObject) {
 
 private class Stored(val id: String, val version: Int, val ts: Long, val categories: Map<String, Boolean>)
 
-internal class Client(val app: Application, val key: String, val opt: Options) {
+internal class Client(val app: Application, val key: String, val opt: Options, val device: Device = Device(app)) {
     val io = Executors.newSingleThreadExecutor { Thread(it, "sheeptrack-io").apply { isDaemon = true } }
     val main = Handler(Looper.getMainLooper())
-    val device = Device(app)
+
+    /**
+     * Everything that runs on the io thread goes through here: an exception there (disk full, a JSONException, an OutOfMemoryError) would
+     * otherwise reach the thread's uncaught handler, which is the host app's crash handler, and take the whole process down.
+     */
+    private fun bg(task: () -> Unit) {
+        try { io.execute { try { task() } catch (t: Throwable) { android.util.Log.w("SheepTrack", "background task failed", t) } } } catch (t: Throwable) { android.util.Log.w("SheepTrack", "background task rejected", t) }
+    }
+    /** Waits until what is queued on the io thread has run (tests, and callers that need the files to be written). */
+    internal fun idle() { io.submit {}.get(10, java.util.concurrent.TimeUnit.SECONDS) }
+    /** Test hook: called right after a batch was taken from the buffer, before it is built and sent. */
+    @Volatile internal var onBatchTaken: (() -> Unit)? = null
     val dir = File(app.filesDir, "sheeptrack")
     val queue = OfflineQueue(File(dir, "queue"), opt.maxQueueBytes)
     val transport = Transport(opt.host, app.packageName, key)
@@ -69,7 +80,9 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     private var failures = 0
     private var retryScheduled = false
     @Volatile private var retryAt = 0L // tick/flushAt/network callbacks must not bypass the backoff (e.g. 429 Retry-After 3600)
-    private var started = 0
+    private val activities = ActivityCounter()
+    /** identify() called before the config or the consent was there: applied as soon as both allow it (like the web SDK), never sent before. */
+    private var pendingIdentify: Pair<String, Map<String, Any?>>? = null
 
     val sessionId get() = sid
     val distinctId get() = synchronized(lock) { user ?: anon }
@@ -81,7 +94,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         } }
         runCatching { flagDefs = parseDefsLenient(File(dir, "flags.json").readText()) }
         triggers = config?.triggers ?: triggers
-        if (config != null && !persistent()) File(dir, "state.json").delete()
+        if (config != null && !persistent()) { File(dir, "state.json").delete(); File(dir, "flags-server.json").delete() }
         else runCatching { File(dir, "state.json").readText().let(::JSONObject).let { j ->
             anon = j.getString("anon"); sid = j.optString("sid").ifEmpty { null }
             lastActivity = j.optLong("last"); seq = j.optInt("seq"); persisted = true
@@ -94,7 +107,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         app.registerActivityLifecycleCallbacks(Lifecycle())
         device.onNetworkAvailable { flush() }
         installCrashHandler()
-        io.execute { loadCrashes(); fetchConfig(); fetchFlags(); flushNow() }
+        bg { loadCrashes(); fetchConfig(); fetchFlags(); flushNow() }
     }
 
     // ---- consent -------------------------------------------------------------------------------------------------
@@ -123,40 +136,54 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     /** Identifiers/events may be written to disk only with a valid analytics choice (or when no consent is required). */
     fun persistent() = config?.let { !it.consentEnabled || validChoice()?.categories?.get("analytics") == true } == true
 
-    fun consentState() = ConsentState(stored?.id, stored?.version, CATEGORIES.associateWith { allowed(it) })
+    /** The id and version of the choice in force: an expired or outdated one is not reported (the server would link the data to a choice that no longer holds). */
+    fun consentState(): ConsentState { val s = validChoice(); return ConsentState(s?.id, s?.version, CATEGORIES.associateWith { allowed(it) }) }
     fun consentCategories() = CATEGORIES.associateWith { allowed(it) }
     fun hasValidChoice() = validChoice() != null || config?.consentEnabled == false
+
+    /** The categories the project marks as required (plus "necessary"): "reject all" does not refuse them. */
+    private fun requiredCategories(): Set<String> = (runCatching { config?.categories?.filter { it.second }?.map { it.first } }.getOrNull() ?: emptyList()).toSet() + "necessary"
 
     fun applyChoice(choices: Map<String, Boolean>, source: String) {
         val c = config
         val before = CATEGORIES.associateWith { granted(it) }
-        val cats = CATEGORIES.associateWith { it == "necessary" || choices[it] == true }
+        val required = requiredCategories()
+        val cats = CATEGORIES.associateWith { it in required || choices[it] == true }
         val s = Stored(stored?.id ?: uuid7(), c?.version ?: 0, System.currentTimeMillis(), cats)
         stored = s
         val withdrawn = cats.any { (k, v) -> !v && before[k] == true }
         val hadPersisted = persisted
         val forget = !cats.getValue("analytics") && (withdrawn || hadPersisted)
-        io.execute {
+        var replaced = false
+        // Everything that touches files is queued on the io thread, behind any state write already queued: deleting state.json from here
+        // while a saveState() was still waiting there brought the file back.
+        bg {
             dir.mkdirs()
             File(dir, "consent.json").writeText(JSONObject().put("id", s.id).put("version", s.version).put("ts", s.ts).put("categories", JSONObject(s.categories)).toString())
             if (withdrawn || forget) { // FR-CMP-07: withdrawal deletes persistent ids and empties the queues
                 if (!cats.getValue("analytics")) queue.purge { "/replay/" !in it && it != OfflineQueue.CONSENT_PATH } // the consent receipts are not analytics data
                 if (!cats.getValue("replay")) queue.purge { "/replay/" in it }
             }
+            if (!cats.getValue("analytics")) { File(dir, "state.json").delete(); File(dir, "flags-server.json").delete(); File(dir, "crash").deleteRecursively() }
             queue.add(OfflineQueue.CONSENT_PATH, gzip(ConsentRecord(key, s.id, s.version, cats, if (withdrawn) "withdraw" else source).toJson().toString().toByteArray()))
             flushNow()
         }
         synchronized(lock) {
             if (!cats.getValue("analytics")) {
-                File(dir, "state.json").delete(); File(dir, "crash").deleteRecursively()
                 // Nothing was persisted before and the exempt measurement goes on: keep its in-memory id, session and events.
-                if (before.getValue("analytics") || hadPersisted || c?.exemptAnalytics != true) { buffer.clear(); anon = "anon_" + uuid7(); sid = null; persisted = false; epoch++ }
+                if (before.getValue("analytics") || hadPersisted || c?.exemptAnalytics != true) { buffer.clear(); anon = "anon_" + uuid7(); sid = null; persisted = false; epoch++; replaced = true }
             }
-            if (!cats.getValue("personalization")) { user = null; traits = emptyMap(); saveState() }
+            // An identified user needs personalization AND the persistent measurement: the exempt measurement stays anonymous.
+            if (!cats.getValue("personalization") || !cats.getValue("analytics")) {
+                user = null; traits = emptyMap(); pendingIdentify = null
+                val clean = anonymize(buffer, anon); buffer.clear(); buffer.addAll(clean) // what is already queued loses the user as well
+                saveState()
+            }
         }
-        if (withdrawn) refreshServerFlags()
-        if (!cats.getValue("replay")) replay.discard()
+        if (withdrawn || forget) refreshServerFlags()
+        if (!cats.getValue("replay") || replaced) replay.discard() // a chunk of the session of the replaced id must not go out under the new one
         replay.refresh()
+        applyPendingIdentify()
     }
 
     // ---- events --------------------------------------------------------------------------------------------------
@@ -164,7 +191,8 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     private fun rotateSession(now: Long) {
         if (sid != null && now - lastActivity <= opt.sessionTimeoutMs) { lastActivity = now; return }
         val old = sid
-        if (old != null) buffer += build("\$session_end", null, old, now)
+        // Dated when the session was last active (not when the next activity wakes it up), and subject to the same consent and sampling as any event.
+        if (old != null && admitted(config)) buffer += build("\$session_end", null, old, lastActivity)
         replay.flushChunk()
         sid = uuid7(now); seq = 0; sessionRoll = Math.random(); flagCalled.clear(); triggers.reset(); lastActivity = now
         saveState()
@@ -175,6 +203,15 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         props = device.context() + (props ?: emptyMap()),
     )
 
+    /** Consent and sampling of the current session. Without a config nothing is known yet: kept, and decided when it arrives (see sampleBuffer). */
+    private fun admitted(cfg: Config?) = cfg == null || (allowed("analytics") && sessionRoll < cfg.sampleSessions && Math.random() < cfg.sampleEvents)
+
+    /** Events buffered before the config was known are sampled once it is: they used to bypass the sampling. */
+    private fun sampleBuffer(c: Config) = synchronized(lock) {
+        if (sessionRoll >= c.sampleSessions) buffer.removeAll { it.event != "\$identify" }
+        else buffer.removeAll { it.event != "\$identify" && Math.random() >= c.sampleEvents }
+    }
+
     private fun trigger(fired: Boolean) { if (fired) main.post { replay.refresh() } }
 
     fun emit(event: String, props: Map<String, Any?>? = null) {
@@ -184,18 +221,32 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
             val now = System.currentTimeMillis()
             rotateSession(now)
             val cfg = config
-            if (cfg != null && (!allowed("analytics") || sessionRoll >= cfg.sampleSessions || Math.random() >= cfg.sampleEvents)) return
-            buffer += build(event, props, sid, now)
+            if (cfg != null && !admitted(cfg)) return
+            buffer += build(event, sanitizeProps(props), sid, now)
             if (buffer.size > 500) buffer.removeAt(0) // pending-config / offline-exempt buffer stays bounded
             flushNow = buffer.size >= opt.flushAt && cfg != null
         }
         if (flushNow) flush()
     }
 
-    fun screen(name: String) { io.execute { trigger(triggers.screen(name)) }; emit("\$screen", mapOf("screen" to name, "name" to name)); replay.onScreen(name) }
+    fun screen(name: String) { bg { trigger(triggers.screen(name)) }; emit("\$screen", mapOf("screen" to name, "name" to name)); replay.onScreen(name) }
+
+    /** An identified user needs personalization AND the persistent measurement: the exempt measurement stays anonymous. */
+    private fun mayIdentify() = config != null && granted("personalization") && persistent()
 
     fun identify(userId: String, userTraits: Map<String, Any?>) {
-        if (!allowed("personalization") || config == null) return
+        if (userId.isEmpty()) return
+        val t = sanitizeProps(userTraits) ?: emptyMap()
+        if (!mayIdentify()) { synchronized(lock) { pendingIdentify = userId to t }; return } // applied when the config and the consent are there
+        doIdentify(userId, t)
+    }
+
+    private fun applyPendingIdentify() {
+        val p = synchronized(lock) { pendingIdentify?.takeIf { mayIdentify() }?.also { pendingIdentify = null } } ?: return
+        doIdentify(p.first, p.second)
+    }
+
+    private fun doIdentify(userId: String, userTraits: Map<String, Any?>) {
         synchronized(lock) {
             val previous = anon
             user = userId; traits = userTraits
@@ -210,18 +261,20 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
 
     fun reset() {
         flushNow0()
-        synchronized(lock) { anon = "anon_" + uuid7(); user = null; traits = emptyMap(); sid = null; flagCalled.clear(); sticky.clear(); saveState() }
+        synchronized(lock) { anon = "anon_" + uuid7(); user = null; traits = emptyMap(); pendingIdentify = null; sid = null; flagCalled.clear(); sticky.clear(); saveState() }
         refreshServerFlags()
     }
 
-    private fun flushNow0() = io.execute { flushNow() }
+    private fun flushNow0() = bg { flushNow() }
     fun flush() = flushNow0()
 
     private fun saveState() {
         if (!persistent()) return
         persisted = true
         val j = JSONObject().put("anon", anon).put("sid", sid ?: "").put("last", lastActivity).put("seq", seq).put("user", user ?: "").put("traits", JSONObject(traits))
-        io.execute { dir.mkdirs(); File(dir, "state.json").writeText(j.toString()) }
+        val ep = epoch
+        // Re-checked when it runs: a refusal queued meanwhile must not find this write coming back after its deletion.
+        bg { if (persistent() && epoch == ep) { dir.mkdirs(); File(dir, "state.json").writeText(j.toString()) } }
     }
 
     fun nextSeq(): Int = synchronized(lock) { seq++.also { saveState() } }
@@ -230,21 +283,43 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
 
     private fun flushNow() {
         replay.flushChunk(sync = true)
-        val cfg = config
-        if (cfg == null) { fetchConfig(); if (config == null) return }
+        if (config == null) { fetchConfig(); if (config == null) return }
         var batchEpoch = 0
-        val events = synchronized(lock) { batchEpoch = epoch; ArrayList(buffer).also { buffer.clear() } }
-        val toSend = events.filter { allowed("analytics") }
-        // A refusal that landed meanwhile replaced the id these events carry: they are dropped, not sent or put back.
-        if (toSend.isNotEmpty() && synchronized(lock) { epoch == batchEpoch }) {
-            val body = gzip(EventBatch(key, isoTs(), consentState(), toSend).toJson().toString().toByteArray())
-            if (persistent()) queue.add(EVENTS, body)
-            else if (!sendOnce(EVENTS, body)) synchronized(lock) { if (epoch == batchEpoch) buffer.addAll(0, toSend) }
-        }
+        val events = synchronized(lock) { batchEpoch = epoch; ArrayList(buffer) }
+        onBatchTaken?.invoke()
+        if (events.isNotEmpty()) sendBatch(events, batchEpoch)
         drain()
     }
 
-    private fun sendOnce(path: String, body: ByteArray) = device.online() && transport.post(path, body).code in 200..299
+    /**
+     * The buffer is emptied only once the events are safe: serialised, then written to the queue or accepted by the server. Whatever fails
+     * before that (disk full, a serialisation error) leaves them in the buffer for the next flush, instead of losing them.
+     */
+    private fun sendBatch(events: List<IngestEvent>, batchEpoch: Int) {
+        fun done(sent: Collection<IngestEvent>) = synchronized(lock) { if (epoch == batchEpoch) buffer.removeAll(sent.toSet()) }
+        if (!allowed("analytics")) { done(events); return } // consent not given (or withdrawn): dropped, as before
+        val good = events.filter { runCatching { it.toJson() }.isSuccess }
+        if (good.size < events.size) done(events - good.toSet()) // an event that cannot be serialised is dropped alone
+        if (good.isEmpty()) return
+        val body = gzip(EventBatch(key, isoTs(), consentState(), good).toJson().toString().toByteArray())
+        // A refusal that landed meanwhile replaced the id these events carry: they are neither sent nor put back (the buffer was emptied by the refusal).
+        if (synchronized(lock) { epoch != batchEpoch }) return
+        if (persistent()) { queue.add(EVENTS, body); done(good); return } // false (too big for the queue): dropped, retrying cannot help
+        if (!device.online() || System.currentTimeMillis() < retryAt) return // offline or backing off: they stay in memory (bounded)
+        val r = transport.post(EVENTS, body)
+        when (sendOutcome(r.code)) {
+            Outcome.OK -> { failures = 0; done(good) }
+            Outcome.DROP -> done(good) // a final refusal is not retried for ever
+            Outcome.RETRY -> scheduleRetry(r.retryAfterSec)
+        }
+    }
+
+    private fun scheduleRetry(retryAfterSec: Long) {
+        val delay = backoffMs(failures++, retryAfterSec)
+        retryAt = System.currentTimeMillis() + delay
+        synchronized(lock) { if (retryScheduled) return; retryScheduled = true }
+        main.postDelayed({ retryScheduled = false; retryAt = 0; flush() }, delay)
+    }
 
     private fun drain() {
         if (!device.online() || System.currentTimeMillis() < retryAt) return
@@ -252,16 +327,9 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
             val item = queue.read(f) ?: continue
             if ("/replay/" in item.path && (opt.replay.wifiOnly || config?.wifiOnly == true) && !device.unmetered()) continue
             val r = transport.post(item.path, item.body)
-            when {
-                r.code in 200..299 -> f.delete()
-                r.code == 0 || r.code == 429 || r.code >= 500 -> { // retryable: keep the file and back off
-                    val delay = backoffMs(failures++, r.retryAfterSec)
-                    retryAt = System.currentTimeMillis() + delay
-                    synchronized(lock) { if (retryScheduled) return; retryScheduled = true }
-                    main.postDelayed({ retryScheduled = false; retryAt = 0; flush() }, delay)
-                    return
-                }
-                else -> f.delete() // other 4xx: never retried (e.g. 403 replay without consent)
+            when (sendOutcome(r.code)) {
+                Outcome.OK, Outcome.DROP -> f.delete() // other final 4xx: never retried (e.g. 403 replay without consent)
+                Outcome.RETRY -> { scheduleRetry(r.retryAfterSec); return } // keep the file and back off
             }
         }
         failures = 0
@@ -274,8 +342,10 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         val c = runCatching { Config(JSONObject(r.body)) }.getOrNull()?.takeIf { it.valid } ?: return
         dir.mkdirs(); File(dir, "config.json").writeText(r.body)
         config = c; triggers = c.triggers
-        if (!persistent()) File(dir, "state.json").delete()
+        if (!persistent()) { File(dir, "state.json").delete(); File(dir, "flags-server.json").delete() }
+        sampleBuffer(c)
         main.post { replay.refresh() }
+        applyPendingIdentify()
     }
 
     // ---- crashes (FR-RPK-09) -------------------------------------------------------------------------------------
@@ -313,16 +383,19 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
             "fingerprint" to murmur3(e.javaClass.name + (e.stackTrace.firstOrNull() ?: "")).toString(16), "release" to release(device.appVersion, device.appBuild))
     }
 
-    // Persisted crash events go out on the next launch, if analytics is (still) allowed.
+    // Persisted crash events go out on the next launch, if the persistent measurement is (still) allowed. The file is deleted only once
+    // its event is in the queue (a crash right after the launch used to lose it with the buffer); without a config nothing is decided yet.
     private fun loadCrashes() {
         val files = File(dir, "crash").listFiles() ?: return
+        if (config == null) return
         for (f in files) {
-            val ok = allowed("analytics") && config != null
-            if (ok) runCatching { f.readText().let(::JSONObject).let { j ->
-                synchronized(lock) { buffer += IngestEvent(j.getString("id"), "\$error", j.getString("ts"), j.getString("distinct_id"), j.optBoolean("identified"),
-                    sessionId = j.optString("session_id").ifEmpty { null }, environment = env, props = j.getJSONObject("props").toMap()) }
-            } }
-            f.delete()
+            if (!persistent()) { f.delete(); continue } // consent gone or expired: discarded, and never sent under an anonymous measurement
+            val ev = runCatching { f.readText().let(::JSONObject).let { j ->
+                IngestEvent(j.getString("id"), "\$error", j.getString("ts"), j.getString("distinct_id"), j.optBoolean("identified"),
+                    sessionId = j.optString("session_id").ifEmpty { null }, environment = env, props = j.getJSONObject("props").toMap())
+            } }.getOrNull()
+            if (ev == null) { f.delete(); continue } // unreadable: nothing to keep
+            if (runCatching { queue.add(EVENTS, gzip(EventBatch(key, isoTs(), consentState(), listOf(ev)).toJson().toString().toByteArray())) }.getOrDefault(false)) f.delete()
         }
     }
 
@@ -354,10 +427,10 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
     /** Identity or consent changed: drop server-computed flags (memory + disk) and fetch for the current identity. */
     private fun refreshServerFlags() {
         synchronized(lock) { serverFlags.invalidate(); sticky.keys.retainAll { it in flagDefs } } // sticky server values go too
-        io.execute { File(dir, "flags-server.json").delete(); fetchFlags() }
+        bg { File(dir, "flags-server.json").delete(); fetchFlags() }
     }
 
-    fun reloadFlags() { synchronized(lock) { sticky.clear() }; io.execute { fetchFlags() } }
+    fun reloadFlags() { synchronized(lock) { sticky.clear() }; bg { fetchFlags() } }
 
     fun evaluate(flag: String): FlagResult? {
         val (id, props) = synchronized(lock) { (user ?: anon) to device.flagProps(traits) }
@@ -374,11 +447,11 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         private val tick = object : Runnable { override fun run() { flush(); main.postDelayed(this, opt.flushIntervalMs) } }
 
         override fun onActivityStarted(a: Activity) {
-            if (started++ == 0) { main.removeCallbacks(tick); main.postDelayed(tick, opt.flushIntervalMs) } // after a rotation the previous tick may still be queued: never stack two
+            if (activities.start()) { main.removeCallbacks(tick); main.postDelayed(tick, opt.flushIntervalMs) } // after a rotation the previous tick may still be queued: never stack two
         }
 
         override fun onActivityStopped(a: Activity) {
-            if (--started == 0 && !a.isChangingConfigurations) { main.removeCallbacks(tick); flush() } // background: seal + send
+            if (activities.stop() && !a.isChangingConfigurations) { main.removeCallbacks(tick); flush() } // background: seal + send
         }
 
         override fun onActivityResumed(a: Activity) {

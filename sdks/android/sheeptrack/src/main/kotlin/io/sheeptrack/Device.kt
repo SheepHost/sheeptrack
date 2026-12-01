@@ -9,7 +9,7 @@ import android.os.Build
 import java.util.Locale
 
 /** Device/app context (FR-RPK-02). Static part computed once, network/orientation read per event. */
-internal class Device(private val app: Application) {
+internal open class Device(private val app: Application) {
     private val cm = app.getSystemService(ConnectivityManager::class.java)
     val appVersion: String
     val appBuild: String
@@ -21,11 +21,11 @@ internal class Device(private val app: Application) {
         appBuild = (if (pi == null) 0 else if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()).toString()
     }
 
-    val debuggable get() = app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+    open val debuggable get() = app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     private fun caps(): NetworkCapabilities? = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
 
-    fun network(): String = caps().let {
+    open fun network(): String = caps().let {
         when {
             it == null -> "none"
             it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
@@ -35,12 +35,12 @@ internal class Device(private val app: Application) {
         }
     }
 
-    fun online() = caps()?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-    fun unmetered() = caps()?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+    open fun online() = caps()?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    open fun unmetered() = caps()?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
 
     fun orientation() = if (app.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) "landscape" else "portrait"
 
-    fun context(): Map<String, Any?> {
+    open fun context(): Map<String, Any?> {
         val dm = app.resources.displayMetrics
         return mapOf(
             "platform" to "android", "os" to "Android", "os_version" to Build.VERSION.RELEASE,
@@ -51,12 +51,12 @@ internal class Device(private val app: Application) {
     }
 
     /** Properties flag rules can target (SEC-16: nothing sensitive). */
-    fun flagProps(traits: Map<String, Any?>): Map<String, Any?> = traits + mapOf(
+    open fun flagProps(traits: Map<String, Any?>): Map<String, Any?> = traits + mapOf(
         "\$platform" to "android", "app_version" to appVersion, "os_version" to Build.VERSION.RELEASE,
         "device_model" to Build.MODEL, "country" to Locale.getDefault().country, "lang" to Locale.getDefault().language,
     )
 
-    fun onNetworkAvailable(cb: () -> Unit) {
+    open fun onNetworkAvailable(cb: () -> Unit) {
         runCatching {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) = cb()
