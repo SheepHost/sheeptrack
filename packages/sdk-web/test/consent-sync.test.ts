@@ -2,17 +2,12 @@
 // Consent withdrawal must be immediate and complete: persisted before the config is known, followed by the other tabs, honoured by retries,
 // and it must reach what is already queued. Each test seeds the storage a previous page would have left.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { baseCfg, consentCfg, load, mockFetch, tick, until, useTimers } from './helpers.js';
+import { baseCfg, consentCfg, isolateListeners, load, mockFetch, tick, until, useTimers } from './helpers.js';
 
 const opts = { host: 'https://st.test', autocapture: false, errors: false, network: false, vitals: false, console: false as const, pageviews: false };
-// The SDK never removes its window listeners (a page has one SDK): the instances of the earlier tests are detached here, or they would answer events of this one.
-const listeners: [string, EventListenerOrEventListenerObject, unknown][] = [];
-const addListener = globalThis.addEventListener.bind(globalThis);
-beforeEach(() => {
-  useTimers(); localStorage.clear(); document.body.innerHTML = '';
-  vi.spyOn(globalThis, 'addEventListener').mockImplementation((t: string, l: any, o?: any) => { listeners.push([t, l, o]); addListener(t, l, o); });
-});
-afterEach(() => { for (const [t, l, o] of listeners.splice(0)) globalThis.removeEventListener(t, l, o as any); delete (navigator as any).sendBeacon; vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+isolateListeners();
+beforeEach(() => { useTimers(); localStorage.clear(); document.body.innerHTML = ''; });
+afterEach(() => { delete (navigator as any).sendBeacon; vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const cfg = (over: object = {}) => baseCfg({ consent: consentCfg(over) });
 const granted = { necessary: true, analytics: true, replay: false, personalization: false };

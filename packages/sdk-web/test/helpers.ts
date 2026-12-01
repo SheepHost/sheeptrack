@@ -1,4 +1,4 @@
-import { vi } from 'vitest';
+import { afterEach, beforeEach, vi } from 'vitest';
 import type { RemoteConfig } from '@sheeptrack/protocol';
 
 export const baseCfg = (over: Partial<RemoteConfig> = {}): RemoteConfig => ({
@@ -72,3 +72,14 @@ export async function until(ok: () => boolean, ms = 5000) {
   for (const end = performance.now() + ms; !ok() && performance.now() < end;) { await new Promise((r) => realTimeout(r, 20)); await vi.advanceTimersByTimeAsync(0); }
 }
 export const useTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+
+/**
+ * The SDK never removes its window listeners (a page has one SDK): call in a test file so that the instances of earlier tests are
+ * detached after each test, or they would answer the events of the next one.
+ */
+export function isolateListeners() {
+  const added: [string, any, any][] = [];
+  const add = globalThis.addEventListener.bind(globalThis);
+  beforeEach(() => { vi.spyOn(globalThis, 'addEventListener').mockImplementation((t: string, l: any, o?: any) => { added.push([t, l, o]); add(t, l, o); }); });
+  afterEach(() => { for (const [t, l, o] of added.splice(0)) globalThis.removeEventListener(t, l, o); });
+}
