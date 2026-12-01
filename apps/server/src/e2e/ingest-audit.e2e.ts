@@ -273,3 +273,15 @@ test('rotating the public key with no overlap revokes the old key at once, the 3
   const k4 = await rotate(0);
   assert.deepEqual([await probe(k2), await probe(k3), await probe(k4)], [401, 401, 200]);
 });
+
+test('consent receipts: a withdrawal cannot grant, policy_version must fit an int (were a stored grant and a 500)', async () => {
+  const rec = (over: object) => sdk().req('POST', '/i/v1/consent', { api_key: open.publicKey, consent_id: `c_${randomUUID()}`, policy_version: 1, choices: { analytics: false }, source: 'banner', ...over });
+  assert.equal((await rec({ source: 'withdraw', choices: { analytics: true } })).status, 400);
+  assert.equal((await rec({ source: 'withdraw', choices: { analytics: false, replay: true } })).status, 400);
+  assert.equal((await rec({ source: 'withdraw', choices: { analytics: false } })).status, 202);
+  assert.equal((await rec({ source: 'withdraw', choices: {} })).status, 202, 'withdrawing everything');
+  assert.equal((await rec({ source: 'banner', choices: { analytics: true } })).status, 202, 'a banner receipt may grant');
+  for (const v of [2147483648, 99999999999, -1, 1.5, '1', null]) assert.equal((await rec({ policy_version: v })).status, 400, String(v));
+  assert.equal((await rec({ policy_version: 2147483647 })).status, 202, 'the largest int');
+  assert.equal((await rec({ policy_version: 0 })).status, 202);
+});

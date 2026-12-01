@@ -41,8 +41,10 @@ export class ConsentService {
       }
       try {
         return await tx.consentConfig.create({ data: { projectId, organizationId: t.orgId!, version: working.version, ...data } });
-      } catch {
-        throw new ConflictException('Another draft was created concurrently, reload');
+      } catch (e) {
+        // Only the unique (project, version) violation means another draft won the race: any other failure is a failure.
+        if ((e as { code?: string }).code === 'P2002') throw new ConflictException('Another draft was created concurrently, reload');
+        throw e;
       }
     });
     await this.audit.log(t.orgId!, t.principal, 'consent.draft', row.id, { version: row.version });
@@ -84,10 +86,12 @@ export class ConsentService {
     return { items: rows.slice(0, limit), nextCursor: rows.length > limit ? rows[limit - 1].id : null };
   }
 
-  async exportCsv(t: TenantStore, projectId: string, q: LogsQuery): Promise<string> {
+  /** `truncated`: more rows matched than EXPORT_MAX; the controller says so in a header (a CSV has no room for a note). */
+  async exportCsv(t: TenantStore, projectId: string, q: LogsQuery): Promise<{ csv: string; truncated: boolean }> {
     const lines = [['id', 'ts', 'consent_id', 'policy_version', 'source', 'country', ...CATEGORY_KEYS].join(',')];
     let cursor: string | undefined;
-    while (lines.length <= EXPORT_MAX) {
+    let truncated = false;
+    for (;;) {
       const rows = await this.prisma.tenant((tx) => tx.consentLog.findMany({
         where: this.where(projectId, q), orderBy: [{ ts: 'desc' }, { id: 'desc' }], take: 5000, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       }));
@@ -97,8 +101,13 @@ export class ConsentService {
       }
       if (rows.length < 5000) break;
       cursor = rows[rows.length - 1].id;
+      if (lines.length > EXPORT_MAX) {
+        // Cap reached on a full page: is there anything after it? (exactly EXPORT_MAX rows is not a truncation)
+        truncated = (await this.prisma.tenant((tx) => tx.consentLog.findMany({ where: this.where(projectId, q), orderBy: [{ ts: 'desc' }, { id: 'desc' }], take: 1, cursor: { id: cursor! }, skip: 1, select: { id: true } }))).length > 0;
+        break;
+      }
     }
-    await this.audit.log(t.orgId!, t.principal, 'consent.logs.export', projectId, { rows: lines.length - 1 });
-    return lines.join('\r\n') + '\r\n';
+    await this.audit.log(t.orgId!, t.principal, 'consent.logs.export', projectId, { rows: lines.length - 1, ...(truncated ? { truncated } : {}) });
+    return { csv: lines.join('\r\n') + '\r\n', truncated };
   }
 }

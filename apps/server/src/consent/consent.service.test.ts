@@ -57,3 +57,39 @@ test('saveDraft: with no stored configuration the defaults are the base', async 
   const row = await s.svc.saveDraft(s.t, 'p1', { settings: { enabled: false } });
   assert.deepEqual(row.settings, { ...defaultContent().settings, enabled: false });
 });
+
+test('saveDraft: only a unique violation is "another draft was created"; any other failure is not reported as a conflict', async () => {
+  for (const [err, expected] of [[Object.assign(new Error('unique'), { code: 'P2002' }), /Another draft/], [new Error('db down'), /db down/], [Object.assign(new Error('timeout'), { code: 'P2028' }), /timeout/]] as const) {
+    const s = setup();
+    const prisma = { tenant: async (fn: (t: unknown) => unknown) => fn({ consentConfig: { findMany: async () => [], create: async () => { throw err; } } }) };
+    const svc = new ConsentService(prisma as never, { log: async () => undefined } as never, { invalidate: () => undefined } as never);
+    await assert.rejects(svc.saveDraft(s.t, 'p1', {}), expected);
+    await assert.rejects(svc.saveDraft(s.t, 'p1', {}), (e: Error) => (expected.test('Another draft') ? e.constructor.name === 'ConflictException' : e.constructor.name !== 'ConflictException'));
+  }
+});
+
+/** A consent journal of `total` rows read through the same keyset calls as exportCsv; `audit` records what the export logged. */
+function exporter(total: number) {
+  const row = (i: number) => ({ id: `id${String(i).padStart(7, '0')}`, ts: new Date(1_800_000_000_000 - i * 1000), consentId: `c${i}`, policyVersion: 1, source: 'banner', country: 'FR', choices: { analytics: true } });
+  const audits: Record<string, unknown>[] = [];
+  const tx = {
+    consentLog: {
+      findMany: async ({ take, cursor, skip }: { take: number; cursor?: { id: string }; skip?: number }) => {
+        const start = cursor ? Number(cursor.id.slice(2)) + (skip ?? 0) : 0;
+        return Array.from({ length: Math.max(0, Math.min(take, total - start)) }, (_, k) => row(start + k));
+      },
+    },
+  };
+  const svc = new ConsentService({ tenant: async (fn: (t: typeof tx) => unknown) => fn(tx) } as never, { log: async (...a: unknown[]) => { audits.push(a[4] as Record<string, unknown>); } } as never, {} as never);
+  return { svc, audits, t: { orgId: 'o1', principal: 'user:u1' } as never };
+}
+
+test('exportCsv: up to 100 000 rows are exported whole, one more is reported as truncated (header + audit), nothing silently dropped', async () => {
+  for (const [total, rows, truncated] of [[0, 0, false], [1, 1, false], [4999, 4999, false], [5000, 5000, false], [99_999, 99_999, false], [100_000, 100_000, false], [100_001, 100_000, true], [150_000, 100_000, true]] as const) {
+    const e = exporter(total);
+    const r = await e.svc.exportCsv(e.t, 'p1', {} as never);
+    assert.equal(r.csv.split('\r\n').length - 2, rows, `${total} rows`); // header line and the final empty one
+    assert.equal(r.truncated, truncated, `${total} rows`);
+    assert.deepEqual(e.audits[0], { rows, ...(truncated ? { truncated } : {}) });
+  }
+});

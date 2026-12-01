@@ -38,10 +38,11 @@ export class ConsentController {
     return this.consent.logs(projectId, q);
   }
 
-  @ApiOperation({ summary: 'CSV export of the journal (same filters, 100 000 rows at most); audited' })
+  @ApiOperation({ summary: 'CSV export of the journal (same filters, 100 000 rows at most, `X-Export-Truncated: true` when there were more); audited' })
   @Get('logs/export')
   async export(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Query() q: LogsQuery, @Res() res: Response) {
-    const csv = await this.consent.exportCsv(t, projectId, q);
+    const { csv, truncated } = await this.consent.exportCsv(t, projectId, q);
+    if (truncated) res.setHeader('X-Export-Truncated', 'true'); // more rows matched than the 100 000 exported: narrow the filters and export again
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="consent-log.csv"');
     res.send(csv);

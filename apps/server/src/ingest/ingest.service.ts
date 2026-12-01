@@ -274,11 +274,13 @@ export class IngestService {
     if (!isObject(body)) throw new BadRequestException('Invalid body');
     const r = body as unknown as ConsentRecord;
     if (typeof r.consent_id !== 'string' || !r.consent_id || r.consent_id.length > 100 || !isStorableText(r.consent_id)) throw new BadRequestException('consent_id required');
-    if (!Number.isInteger(r.policy_version) || r.policy_version < 0) throw new BadRequestException('policy_version must be an integer');
+    if (!Number.isInteger(r.policy_version) || r.policy_version < 0 || r.policy_version > 2_147_483_647) throw new BadRequestException('policy_version must be an integer from 0 to 2147483647'); // an int column
     if (!['banner', 'api', 'sheet', 'withdraw'].includes(r.source)) throw new BadRequestException('Invalid source');
     if (!isObject(r.choices) || Object.entries(r.choices).some(([k, v]) => !CONSENT_CATEGORIES.includes(k as ConsentCategory) || typeof v !== 'boolean')) {
       throw new BadRequestException('choices must map categories to booleans');
     }
+    // A withdrawal cannot grant anything: a receipt that claims it does would be read as a valid consent by consentAllows.
+    if (r.source === 'withdraw' && Object.values(r.choices).some((v) => v === true)) throw new BadRequestException('A withdraw receipt cannot grant a category');
     // A receipt can only cite a published policy version: an inflated number would satisfy every future re-consent.
     const policy = await this.policy(p);
     if (policy && r.policy_version > policy.version) throw new BadRequestException('policy_version is newer than the published policy');
