@@ -43,6 +43,8 @@ let pendingId: [string, Record<string, unknown>] | null = null;
 let sess: Sess | undefined;
 let q: IngestEvent[] = [], pre: IngestEvent[] = [];
 const done = new Set<string>(); // ids this tab already sent or dropped: pt_q is shared with the other tabs, and must not get them back
+/** Events without the user: no $identify, no id, no identified flag (in place: a batch being sent holds the same objects). */
+const anon = (a: IngestEvent[]) => { for (const e of a) if (e.identified) { e.distinct_id = anonId; delete e.identified; } return a.filter((e) => e.event !== '$identify'); };
 const mark = (a: IngestEvent[]) => { if (done.size > 5000) done.clear(); a.forEach((e) => done.add(e.id)); };
 let proof: Promise<unknown> = Promise.resolve(), proofOf: Stored | undefined;
 let timer = 0, saveT = 0, busy = false, adopted = false;
@@ -176,7 +178,8 @@ function saveQ() {
   try {
     // pt_q is shared by the tabs: merged by event id (what another tab queued stays, what this tab sent or dropped does not come back).
     const mine = new Set(q.map((e) => e.id)), other = rd('pt_q');
-    let keep = [...(Array.isArray(other) ? other.filter((e) => isObj(e) && typeof e.id === 'string' && !mine.has(e.id) && !done.has(e.id)) : []), ...q].slice(-QUEUE_MAX);
+    const theirs = Array.isArray(other) ? other.filter((e) => isObj(e) && typeof e.id === 'string' && !mine.has(e.id) && !done.has(e.id)) : [];
+    let keep = [...(allowed('personalization') ? theirs : anon(theirs)), ...q].slice(-QUEUE_MAX);
     while (keep.length > 1 && JSON.stringify(keep).length > QUEUE_BYTES) keep = keep.slice(keep.length >> 1);
     wr('pt_q', keep.length ? keep : null);
   } catch { /* nothing to save */ }
@@ -239,7 +242,7 @@ function adopt() {
   const u = rd('pt_u');
   if (isObj(u) && u.u && typeof u.u === 'string' && allowed('personalization')) { userId = u.u; traits = isObj(u.tr) ? u.tr : {}; }
   const stored = rd('pt_q');
-  if (Array.isArray(stored)) q = [...stored.filter((e) => isObj(e) && typeof e.id === 'string' && typeof e.event === 'string'), ...q];
+  if (Array.isArray(stored)) { const ok = stored.filter((e) => isObj(e) && typeof e.id === 'string' && typeof e.event === 'string'); q = [...(allowed('personalization') ? ok : anon(ok)), ...q]; }
   for (const e of [...q, ...pre]) {
     if (e.distinct_id === old) e.distinct_id = anonId;
     if (was && sess && e.session_id === was) e.session_id = sess.id; // buffered before the choice: one session id for the whole page
@@ -313,8 +316,7 @@ function effects(c: Choices | null) {
 function dropUser() {
   userId = null; traits = {}; pendingId = null; wr('pt_u', null);
   mark(q.filter((e) => e.event === '$identify'));
-  q = q.filter((e) => e.event !== '$identify'); pre = pre.filter((e) => e.event !== '$identify');
-  for (const e of [...q, ...pre]) if (e.identified) { e.distinct_id = anonId; delete e.identified; }
+  q = anon(q); pre = anon(pre);
   saveQ();
 }
 /** keepalive: the proof must survive a navigation right after "Accept". Kept as pending (c.p) until a 2xx. */
@@ -360,7 +362,8 @@ async function manageButton() {
   } catch { /* chunk blocked */ } finally { managing = false; }
 }
 function onConfig() {
-  if (ck && !valid(ck)) forget(); // expired, or another policy version: nothing persistent may stay behind (no choice at all: another tab may have stored its own)
+  // Expired, or another policy version: nothing persistent may stay behind, in storage or already loaded in memory (no choice at all: another tab may have stored its own).
+  if (ck && !valid(ck)) adopted ? wipe() : forget();
   if (ck?.p && ck !== proofOf && valid(ck)) sendProof(ck); // never acknowledged (offline, tab closed): before any event
   syncConsole?.();
   settle();

@@ -337,3 +337,52 @@ describe('the consent proof', () => {
     expect(be.calls.filter((c) => c.url.endsWith('/i/v1/consent')).length).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe('identity that must not survive', () => {
+  const identified = (id: string, ev = 'from-tab-B') => ({ id, event: ev, ts: new Date().toISOString(), distinct_id: 'user1', identified: true, session_id: 'S', props: {} });
+  const idEvent = { ...identified('x3', '$identify'), anonymous_id: 'anon_stored', traits: { email: 'a@b.fr' } };
+
+  it('withdrawing personalization also cleans the events another tab left in pt_q', async () => {
+    seed({ ...granted, personalization: true });
+    const be = mockFetch(cfg());
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    localStorage.setItem('pt_q', JSON.stringify([identified('x2'), idEvent])); // saved by tab B after this page adopted the queue
+    sdk.optIn(['analytics']); // personalization withdrawn here
+    sdk.track('mine');
+    await tick(1100);
+    const left = JSON.parse(localStorage.getItem('pt_q')!);
+    expect(JSON.stringify(left)).not.toMatch(/user1|a@b\.fr/);
+    expect(left.map((e: any) => e.event).sort()).toEqual(['from-tab-B', 'mine', 'queued']);
+    await tick(6000);
+    await until(() => be.events().length > 0);
+    expect(JSON.stringify(be.events().map((c) => c.body.batch))).not.toMatch(/user1|a@b\.fr/);
+  });
+
+  it('a queue saved with identified events is anonymised when the page adopts it without personalization', async () => {
+    seed(granted);
+    localStorage.setItem('pt_q', JSON.stringify([identified('x2'), idEvent]));
+    const be = mockFetch(cfg());
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(6000);
+    await until(() => be.events().length > 0);
+    const evs = be.events().flatMap((c) => c.body.batch);
+    expect(evs.map((e: any) => e.event)).toEqual(['from-tab-B']);
+    expect(JSON.stringify(evs)).not.toMatch(/user1|a@b\.fr/);
+  });
+
+  it('a choice found outdated by the fresh config also drops the identity already loaded in memory (the exempt measurement must not send it)', async () => {
+    seed({ ...granted, personalization: true }); // cached config of policy v1: the stored choice is trusted at first
+    const be = mockFetch(baseCfg({ consent: consentCfg({ version: 2, exempt_analytics: true }) }));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    sdk.track('before-config'); // identified as user1: the persistent state was adopted
+    await tick(10_000);
+    const sent = JSON.stringify(be.events().map((c) => c.body.batch));
+    expect(sent).not.toMatch(/user1|anon_stored|before-config/);
+    expect(localStorage.getItem('pt_id')).toBeNull();
+    expect(localStorage.getItem('pt_u')).toBeNull();
+  });
+});
