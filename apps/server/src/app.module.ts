@@ -1,11 +1,12 @@
 import { Module, ValidationPipe } from '@nestjs/common';
-import { APP_FILTER, APP_PIPE } from '@nestjs/core';
+import { APP_FILTER, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { LoggerModule } from 'nestjs-pino';
 import type { IncomingMessage } from 'node:http';
 import { config } from './config.js';
 import { CoreModule } from './core/core.module.js';
 import { TooManyRequestsFilter } from './core/too-many-requests.js';
+import { UnstorableTextInterceptor } from './core/text.js';
 import { AuthModule } from './auth/auth.module.js';
 import { OrgsModule } from './orgs/orgs.module.js';
 import { ProjectsModule } from './projects/projects.module.js';
@@ -73,6 +74,7 @@ import { ReplayAiModule } from './replay-ai/replay-ai.module.js';
   providers: [
     { provide: APP_PIPE, useValue: new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }) },
     { provide: APP_FILTER, useClass: TooManyRequestsFilter },
+    { provide: APP_INTERCEPTOR, useClass: UnstorableTextInterceptor },
   ],
 })
 export class AppModule {}

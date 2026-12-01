@@ -1,3 +1,4 @@
+import { hasUnstorableText } from '../../core/text.js';
 import { Prisma } from '../../generated/prisma/client.js';
 
 export const { sql, join, empty, raw } = Prisma;
@@ -76,6 +77,8 @@ export const numericProp = (key: string): Sql =>
   sql`(CASE WHEN jsonb_typeof(e.props -> ${key}::text) = 'number' THEN (e.props ->> ${key}::text)::numeric END)`;
 
 export function propFilterSql(f: PropFilter): Sql {
+  // A NUL (or a lone surrogate) in the key or the operand is refused by PostgreSQL: the caller's mistake (400), not a 500.
+  if (hasUnstorableText(f.key) || hasUnstorableText(f.value)) throw new QueryError('Property filter contains a NUL character or an unpaired surrogate');
   const t = sql`(e.props ->> ${f.key}::text)`;
   const v = f.value;
   switch (f.op) {

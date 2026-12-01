@@ -3,6 +3,7 @@ import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
+import { hasUnstorableText, isStorableText } from '../core/text.js';
 import type { ConsentCategory, ConsentState, FlagDefinition, IngestEvent } from '@sheeptrack/protocol';
 
 export const isGzip = (b: Buffer) => b.length > 2 && b[0] === 0x1f && b[1] === 0x8b;
@@ -130,6 +131,8 @@ export function cleanEvent(e: unknown, now = Date.now()): CleanEvent | null {
   if (e.props !== undefined && !isObject(e.props)) return null;
   if (e.traits !== undefined && !isObject(e.traits)) return null;
   if (e.identified !== undefined && typeof e.identified !== 'boolean') return null;
+  // One NUL or lone surrogate fails the INSERT of the whole batch (500, and the SDK would resend the same batch for ever): this event alone is refused.
+  if (hasUnstorableText(e)) return null;
   const clamped = t > now + MAX_FUTURE_MS || t < MIN_TS_MS;
   return { ...(e as unknown as IngestEvent), props: (e.props as Record<string, unknown>) ?? {}, at: new Date(clamped ? now : t), ...(clamped ? { clamped } : {}) };
 }
@@ -324,6 +327,12 @@ export function normalizeErrorMessage(message: string): string {
     .replace(/\d+/g, '0');
 }
 
+/** First `max` UTF-16 units of `s`, without leaving half of a surrogate pair at the end: the fingerprint goes back into the stored props, where a lone surrogate fails the INSERT of the whole batch. */
+const cut = (s: string, max: number): string => {
+  const t = s.slice(0, max);
+  return isStorableText(t) ? t : t.slice(0, -1);
+};
+
 /**
  * Groups $error occurrences. An explicit client fingerprint wins (the web SDK always sends one, computed with a similar but
  * not identical normalisation, see the note above); otherwise type + normalised message + first normalised stack frame.
@@ -332,10 +341,10 @@ export function normalizeErrorMessage(message: string): string {
  * the old issue keeps its history but no longer receives occurrences. Existing rows are deliberately not rewritten.
  */
 export function errorFingerprint(props: Record<string, unknown>): { fingerprint: string; title: string } {
-  const type = String(props.type ?? 'Error').slice(0, 100);
-  const message = String(props.message ?? '').slice(0, 500);
-  const title = `${type}: ${message}`.slice(0, 200);
-  if (typeof props.fingerprint === 'string' && props.fingerprint) return { fingerprint: props.fingerprint.slice(0, 128), title };
+  const type = cut(String(props.type ?? 'Error'), 100);
+  const message = cut(String(props.message ?? ''), 500);
+  const title = cut(`${type}: ${message}`, 200);
+  if (typeof props.fingerprint === 'string' && props.fingerprint) return { fingerprint: cut(props.fingerprint, 128), title };
   const frame = stackFrames(String(props.stack ?? ''), 1)[0] ?? '';
   return { fingerprint: createHash('sha256').update(`${type}|${normalizeErrorMessage(message)}|${frame}`).digest('hex').slice(0, 32), title };
 }

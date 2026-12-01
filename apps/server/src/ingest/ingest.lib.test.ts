@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
+import { isStorableText } from '../core/text.js';
 import {
   MAX_FRAME_LINE, MAX_STACK_LINES, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls,
   normalizeErrorMessage, normalizeStackFrame, originAllowed, parseBatch, parseUA, resolveCohorts, splitStackFrame, stackFrames,
@@ -396,4 +397,26 @@ test('mapUrls / normalizeErrorMessage: same matches as the regex they replace (s
   assert.equal(mapUrls('', (u) => u), '');
   assert.equal(normalizeErrorMessage('https://'), 'https://');
   assert.equal(normalizeErrorMessage('Request to https://api.test/v1/users/42?token=S1 failed (HTTP 502) at 0xDEADBEEF'), 'Request to /v0/users/0 failed (HTTP 0) at X');
+});
+
+test('cleanEvent: a NUL or a lone surrogate anywhere refuses that event (PostgreSQL would fail the whole batch)', () => {
+  const now = Date.parse('2026-10-20T12:00:00Z');
+  assert.ok(cleanEvent(ev({ props: { emoji: '😀', url: '/a?x=é' }, traits: { name: '日本' } }), now), 'valid pairs are kept');
+  for (const over of [
+    { event: 'a\u0000b' }, { distinct_id: '\u0000' }, { session_id: 'ses\u0000' }, { anonymous_id: 'a\u0000' },
+    { props: { url: '/a\u0000' } }, { props: { 'k\u0000': 1 } }, { props: { a: { b: [1, { c: '\ud800' }] } } }, { props: { x: '\udc00' } },
+    { traits: { plan: 'x\u0000' } },
+  ]) assert.equal(cleanEvent(ev(over), now), null, JSON.stringify(over));
+  // One bad event among good ones only counts itself as rejected.
+  const b = parseBatch({ api_key: 'pk_x', batch: [ev(), ev({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b12', props: { a: '\u0000' } }), ev({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b13' })] });
+  assert.equal(b.events.length, 2);
+  assert.equal(b.rejected, 1);
+});
+
+test('errorFingerprint: cutting an emoji in half must not store a lone surrogate', () => {
+  const fp = errorFingerprint({ fingerprint: `${'a'.repeat(127)}😀`, type: `${'t'.repeat(99)}😀`, message: `${'m'.repeat(499)}😀` });
+  assert.equal(fp.fingerprint, 'a'.repeat(127), 'the half emoji at the 128th unit is dropped');
+  assert.ok(isStorableText(fp.fingerprint) && isStorableText(fp.title));
+  assert.ok(isStorableText(errorFingerprint({ type: `${'t'.repeat(99)}😀`, message: '😀'.repeat(300) }).title));
+  assert.equal(errorFingerprint({ fingerprint: 'a'.repeat(127) + 'é' }).fingerprint.length, 128, 'a BMP character at the limit stays');
 });

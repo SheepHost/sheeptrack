@@ -9,6 +9,7 @@ import {
 import { Prisma, type ConsentConfig } from '../generated/prisma/client.js';
 import { FRUSTRATION_SQL } from '../replay/replay-workflow.lib.js';
 import { sha256 } from '../core/crypto.js';
+import { isStorableText } from '../core/text.js';
 import { GeoService } from '../core/geo.service.js';
 import { MetricsService } from '../core/metrics.service.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
@@ -159,7 +160,7 @@ export class IngestService {
    * retry for ever (shared IP, CGNAT, office). The cached answer is free, so it needs no budget at all.
    */
   private async authenticate(req: Request, apiKey: unknown, anonPaid = false): Promise<ProjectCtx> {
-    if (typeof apiKey !== 'string' || !apiKey.startsWith('pk_') || apiKey.length > 100) return this.authFailed();
+    if (typeof apiKey !== 'string' || !apiKey.startsWith('pk_') || apiKey.length > 100 || !isStorableText(apiKey)) return this.authFailed();
     if (!anonPaid && !this.isProven(apiKey) && !this.projects.has(apiKey)) this.takeAnon(req);
     const p = await this.project(apiKey);
     if (!p) return this.authFailed();
@@ -207,7 +208,7 @@ export class IngestService {
   async doctor(req: Request, key: unknown, origin?: string): Promise<{ ok: boolean; checks: DoctorCheck[] }> {
     const wait = this.flagsLimiter.take(`doctor:${ipBucket(req.ip)}`, FLAGS_IP_RPS);
     if (wait) throw new TooManyRequestsException(wait);
-    const p = typeof key === 'string' && key.startsWith('pk_') && key.length <= 100 ? await this.project(key) : null;
+    const p = typeof key === 'string' && key.startsWith('pk_') && key.length <= 100 && isStorableText(key) ? await this.project(key) : null;
     if (!p) return { ok: false, checks: [{ id: 'key', ok: false, message: 'Unknown public key', fix: 'Copy the project public key (pk_…) from Settings > Installation.' }] };
     const checks: DoctorCheck[] = [{ id: 'key', ok: true, message: 'Public key is valid' }];
     if (p.suspended) checks.push({ id: 'organization', ok: false, message: 'Organization suspended: ingestion is refused', fix: 'Contact the instance operator.' });
@@ -255,14 +256,14 @@ export class IngestService {
   async allows(p: ProjectCtx, category: ConsentCategory, state: ConsentState | undefined): Promise<boolean> {
     if (state?.categories?.[category] !== true) return false;
     const policy = await this.policy(p);
-    const log = policy && typeof state.id === 'string' && state.id.length <= 100 ? await this.consentLog(p, state.id) : null;
+    const log = policy && typeof state.id === 'string' && state.id.length <= 100 && isStorableText(state.id) ? await this.consentLog(p, state.id) : null;
     return consentAllows(category, state, policy, log);
   }
 
   async recordConsent(p: ProjectCtx, body: unknown, ip: string | undefined) {
     if (!isObject(body)) throw new BadRequestException('Invalid body');
     const r = body as unknown as ConsentRecord;
-    if (typeof r.consent_id !== 'string' || !r.consent_id || r.consent_id.length > 100) throw new BadRequestException('consent_id required');
+    if (typeof r.consent_id !== 'string' || !r.consent_id || r.consent_id.length > 100 || !isStorableText(r.consent_id)) throw new BadRequestException('consent_id required');
     if (!Number.isInteger(r.policy_version) || r.policy_version < 0) throw new BadRequestException('policy_version must be an integer');
     if (!['banner', 'api', 'sheet', 'withdraw'].includes(r.source)) throw new BadRequestException('Invalid source');
     if (!isObject(r.choices) || Object.entries(r.choices).some(([k, v]) => !CONSENT_CATEGORIES.includes(k as ConsentCategory) || typeof v !== 'boolean')) {
@@ -461,6 +462,7 @@ export class IngestService {
       || !Number.isFinite(chunk.first_ts) || !Number.isFinite(chunk.last_ts) || (kind === 'frames' && !Array.isArray(chunk.frames))) {
       throw new BadRequestException('Invalid replay chunk');
     }
+    if (!isStorableText(chunk.distinct_id)) throw new BadRequestException('Invalid replay chunk'); // a NUL would fail the sessions upsert
     if (!(await this.allows(p, 'replay', chunk.consent as unknown as ConsentState))) throw new ForbiddenException('Replay consent missing'); // FR-CMP-08
 
     const where = { projectId_sessionId_seq: { projectId: p.id, sessionId, seq } };
@@ -597,7 +599,7 @@ export class IngestService {
    * Stored traits win over request properties; ids and e-mail never come from the request (flagProps).
    */
   async evaluateFlags(p: ProjectCtx, body: unknown, ip: string | undefined): Promise<FlagsResponse> {
-    if (!isObject(body) || typeof body.distinct_id !== 'string' || !body.distinct_id || body.distinct_id.length > 200) throw new BadRequestException('distinct_id required');
+    if (!isObject(body) || typeof body.distinct_id !== 'string' || !body.distinct_id || body.distinct_id.length > 200 || !isStorableText(body.distinct_id)) throw new BadRequestException('distinct_id required');
     this.flagsThrottle(p, body.distinct_id, ip);
     if (body.properties !== undefined && !isObject(body.properties)) throw new BadRequestException('properties must be an object');
     const env = body.environment === 'dev' ? 'dev' : body.environment === 'prod' ? 'prod' : p.environmentDefault;
