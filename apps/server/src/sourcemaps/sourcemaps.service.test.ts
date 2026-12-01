@@ -246,6 +246,18 @@ test('deobfuscate: an R8 mapping restores the original line; a stack nothing app
   assert.equal(await svc.deobfuscate('org', 'proj', 42, 'x'), null);
 });
 
+test('deobfuscate: a mapping.txt that cannot be read or parsed is no mapping (null), like a broken source map, and is not retried at once', async () => {
+  const { svc } = fixture();
+  await svc.upload('org', 'proj', '1.0.0', 'mapping.txt', Buffer.from('com.shop.Cart -> a.d:\n    1:3:void foo():10:12 -> a\n'));
+  let loads = 0;
+  // What the store hands back blows up when it is read as text (stands in for any failure of parseR8 itself).
+  (svc as unknown as { load: () => Promise<unknown> }).load = async () => { loads++; return { toString() { throw new Error('unreadable mapping'); } }; };
+  const stack = 'Boom\n\tat a.d.a(SourceFile:2)';
+  assert.equal(await svc.deobfuscate('org', 'proj', '1.0.0', stack), null);
+  assert.equal(await svc.deobfuscate('org', 'proj', '1.0.0', stack), null);
+  assert.equal(loads, 1, 'the failure is remembered for NEGATIVE_TTL_MS');
+});
+
 const JS_STACK = 'Error: x\n    at f (https://h/assets/app.js:1:1)';
 
 test('deobfuscate: an object that cannot be loaded is not asked for again for NEGATIVE_TTL_MS, then it is (a transient failure heals)', async () => {
