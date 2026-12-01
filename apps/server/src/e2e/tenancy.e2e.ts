@@ -113,8 +113,30 @@ test('cookie sessions need the CSRF header on writes', async () => {
 test('RLS: without org context the app role sees 0 rows; with context only its org', async () => {
   const { PrismaService } = await import('../core/prisma.service.js');
   const prisma = h.app.get(PrismaService);
-  const tables = ['events', 'sessions', 'issues', 'persons', 'replay_chunks', 'identity_links', 'feature_flags', 'consent_logs', 'consent_configs', 'cohorts', 'audit_log', 'org_usage'];
-  for (const t of tables) {
+  // Every table that carries an organization_id, found in the catalog: a table added later is covered without anyone remembering to list it.
+  const catalog = (await h.owner.query<{ name: string; rls: boolean; policies: number; partition: boolean; appCanRead: boolean }>(`
+    SELECT quote_ident(c.relname) AS name, c.relrowsecurity AS rls, c.relispartition AS partition,
+           (SELECT count(*)::int FROM pg_policy p WHERE p.polrelid = c.oid) AS policies,
+           has_table_privilege('sheeptrack_app', c.oid, 'SELECT') AS "appCanRead"
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+      AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'organization_id' AND NOT a.attisdropped)
+    ORDER BY 1`)).rows;
+  const tables = catalog.filter((t) => !t.partition).map((t) => t.name);
+  for (const known of ['events', 'sessions', 'issues', 'persons', 'replay_chunks', 'identity_links', 'feature_flags', 'consent_logs', 'consent_configs', 'cohorts', 'audit_log', 'org_usage']) {
+    assert.ok(tables.includes(known), `${known} is found by the catalog query`);
+  }
+  assert.ok(tables.length >= 25, `only ${tables.length} tenant tables found`);
+  // The tables read before the tenant is known (sign-in, API key and invitation lookups, membership checks of the guard) cannot sit behind
+  // `app.org_id`; the application scopes their queries itself. This list is exact on purpose: a NEW table with an organization_id must either
+  // get a tenant_isolation policy or be added here by someone who decided it, and a table that gains RLS must leave the list.
+  const WITHOUT_RLS_BY_DESIGN = ['api_keys', 'invitations', 'memberships', 'org_domains', 'project_members', 'projects', 'share_links', 'sso_connections', 'support_access_grants'];
+  assert.deepEqual(catalog.filter((t) => !t.partition && !t.rls).map((t) => t.name), WITHOUT_RLS_BY_DESIGN, 'row level security is on for every table with an organization_id, but the known exceptions');
+  assert.deepEqual(catalog.filter((t) => !t.partition && t.rls && !t.policies).map((t) => t.name), [], 'and each has a policy (RLS without one hides everything, which is a bug in the other direction)');
+  assert.deepEqual(catalog.filter((t) => t.partition && t.appCanRead).map((t) => t.name), [], 'partitions are not readable by the app role: they would bypass the parent policy');
+  const [role] = (await h.owner.query(`SELECT rolsuper, rolbypassrls, (SELECT count(*)::int FROM pg_class c JOIN pg_roles o ON o.oid = c.relowner WHERE o.rolname = 'sheeptrack_app') AS owned FROM pg_roles WHERE rolname = 'sheeptrack_app'`)).rows;
+  assert.deepEqual([role.rolsuper, role.rolbypassrls, role.owned], [false, false, 0], 'the app role neither bypasses RLS nor owns a table');
+  for (const t of tables.filter((x) => !WITHOUT_RLS_BY_DESIGN.includes(x))) {
     const [{ n }] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) AS n FROM ${t}`);
     assert.equal(Number(n), 0, `${t} visible without context`);
   }
