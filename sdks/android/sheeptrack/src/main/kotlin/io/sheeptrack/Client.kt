@@ -79,7 +79,7 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
         runCatching { stored = File(dir, "consent.json").readText().let(::JSONObject).let { j ->
             Stored(j.getString("id"), j.optInt("version"), j.optLong("ts"), CATEGORIES.associateWith { j.getJSONObject("categories").optBoolean(it) })
         } }
-        runCatching { flagDefs = parseDefs(File(dir, "flags.json").readText()) }
+        runCatching { flagDefs = parseDefsLenient(File(dir, "flags.json").readText()) }
         triggers = config?.triggers ?: triggers
         if (config != null && !persistent()) File(dir, "state.json").delete()
         else runCatching { File(dir, "state.json").readText().let(::JSONObject).let { j ->
@@ -328,14 +328,11 @@ internal class Client(val app: Application, val key: String, val opt: Options) {
 
     // ---- flags ---------------------------------------------------------------------------------------------------
 
-    private fun parseDefs(body: String): Map<String, FlagDefinition> =
-        JSONObject(body).getJSONArray("flags").let { a -> (0 until a.length()).map { parseFlag(a.getJSONObject(it)) }.filter { !it.serverOnly }.associateBy { it.key } }
-
     fun fetchFlags() {
         if (!device.online()) return
         val r = transport.get("/i/v1/flags/definitions?env=$env")
         if (r.code !in 200..299) return
-        val defs = runCatching { parseDefs(r.body) }.getOrNull() ?: return
+        val defs = runCatching { parseDefsLenient(r.body) }.getOrNull() ?: return
         flagDefs = defs
         dir.mkdirs(); File(dir, "flags.json").writeText(r.body)
         fetchServerFlags()

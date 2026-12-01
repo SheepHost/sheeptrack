@@ -1,6 +1,7 @@
 package io.sheeptrack
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -88,5 +89,39 @@ class OfflineQueueTest {
     @Test fun backoffGrowsAndIsCapped() {
         assertEquals(1000, backoffMs(0)); assertEquals(4000, backoffMs(2))
         assertEquals(300_000, backoffMs(20)); assertEquals(60_000, backoffMs(0, 60))
+    }
+}
+
+class OfflineQueueRobustnessTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun fileNamesAreAsciiWhateverTheDefaultLocale() {
+        val saved = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-SA-u-nu-arab"))
+            assertTrue("test premise: this locale prints Arabic-Indic digits", String.format("%d", 12).any { it !in '0'..'9' })
+            val q = OfflineQueue(tmp.newFolder("q"))
+            q.add("/a", ByteArray(10), nowMs = 1_700_000_000_000L); q.add("/b", ByteArray(10), nowMs = 1_700_000_000_001L)
+            val names = q.files().map { it.name }
+            assertEquals(2, names.size)
+            assertTrue(names.toString(), names.all { Regex("^\\d{13}-\\d{6}\\.req$").matches(it) })
+            assertEquals(listOf("/a", "/b"), q.files().map { q.read(it)!!.path }) // still in order
+        } finally { java.util.Locale.setDefault(saved) }
+    }
+
+    @Test fun aBodyLargerThanTheCapIsRefusedAloneAndEmptiesNothing() {
+        val q = OfflineQueue(tmp.newFolder("q2"), maxBytes = 2_000)
+        assertTrue(q.add(OfflineQueue.CONSENT_PATH, ByteArray(300), nowMs = 1))
+        assertTrue(q.add("/i/v1/events", ByteArray(500), nowMs = 2))
+        assertFalse(q.add("/i/v1/replay/s/frames?seq=0", ByteArray(5_000), nowMs = 3)) // cannot fit, whatever is evicted
+        assertEquals(listOf(OfflineQueue.CONSENT_PATH, "/i/v1/events"), q.files().map { q.read(it)!!.path })
+    }
+
+    @Test fun capEdges() {
+        val q = OfflineQueue(tmp.newFolder("q3"), maxBytes = 1_000)
+        val header = "/p".length + 1
+        assertTrue(q.add("/p", ByteArray(1_000 - header), nowMs = 1)) // exactly the cap
+        assertFalse(q.add("/p", ByteArray(1_000 - header + 1), nowMs = 2)) // one byte over
+        assertEquals(1, q.files().size)
     }
 }

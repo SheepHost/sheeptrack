@@ -51,7 +51,7 @@ internal class ReplayRecorder(private val c: Client) {
             val idle = now - lastInteraction
             if (idle >= IDLE_STOP_MS) { running = false; flushChunk(); return } // stop on inactivity
             capture(a, now)
-            c.main.postDelayed(this, if (idle < FAST_MS) 1000L / c.opt.replay.maxFps else 1000L)
+            c.main.postDelayed(this, if (idle < FAST_MS) frameDelayMs(c.opt.replay.maxFps) else 1000L)
         }
     }
 
@@ -108,7 +108,7 @@ internal class ReplayRecorder(private val c: Client) {
         if (inFlight || !encodeGate.hasRoom()) return // slow device: drop the frame rather than pile bitmaps up until OutOfMemory
         val w = a.window; val decor = w.decorView
         if (decor.width == 0 || decor.height == 0) return
-        val scale = c.opt.replay.scale
+        val scale = replayScale(c.opt.replay.scale)
         val bw = maxOf((decor.width * scale).toInt(), 1); val bh = maxOf((decor.height * scale).toInt(), 1)
         val ori = c.device.orientation()
         if (ori != lastOrientation) { if (lastOrientation != null) event("orientation", mapOf("orientation" to ori, "w" to decor.width, "h" to decor.height)); lastOrientation = ori }
@@ -158,7 +158,7 @@ internal class ReplayRecorder(private val c: Client) {
             for (r in maskRectsForBitmap(rects, winW, winH, scale)) canvas.drawRect(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat(), black)
             val out = ByteArrayOutputStream()
             val fmt = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP
-            bmp.compress(fmt, c.opt.replay.quality, out)
+            bmp.compress(fmt, c.opt.replay.quality.coerceIn(1, 100), out) // compress() throws outside 0..100
             val f = Frame(ts, bmp.width, bmp.height, "image/webp", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
             synchronized(chunkLock) { rollIfNeeded(ts); chunk.addFrame(f) }
         } finally { bmp.recycle() }
@@ -171,12 +171,15 @@ internal class ReplayRecorder(private val c: Client) {
         val (data, sid) = synchronized(chunkLock) { if (chunk.isEmpty) return; chunk.take() to chunkSid }
         if (sid == null || !c.allowed("replay")) return
         val seq = c.nextSeq(); val distinct = c.distinctId; val consent = c.consentState()
-        val job = {
-            val body = gzip(FramesChunk(distinct, consent, data.first.first, data.first.second, data.second, data.third).toJson().toString().toByteArray())
-            c.queue.add("/i/v1/replay/$sid/frames?seq=$seq", body)
-            if (!sync) c.flush()
+        // Disk full, a failing encoder or a rejected task (executor gone, no thread left): the chunk is lost, the host app is not.
+        val job: () -> Unit = {
+            try {
+                val body = gzip(FramesChunk(distinct, consent, data.first.first, data.first.second, data.second, data.third).toJson().toString().toByteArray())
+                c.queue.add("/i/v1/replay/$sid/frames?seq=$seq", body)
+                if (!sync) c.flush()
+            } catch (t: Throwable) { android.util.Log.w("SheepTrack", "Replay chunk dropped", t) }
         }
-        if (sync || Looper.myLooper() != Looper.getMainLooper()) job() else enc.execute(job)
+        try { if (sync || Looper.myLooper() != Looper.getMainLooper()) job() else enc.execute(job) } catch (t: Throwable) { android.util.Log.w("SheepTrack", "Replay chunk dropped: encoder unavailable", t) }
     }
 
     private inner class TouchCallback(private val d: Window.Callback) : Window.Callback by d {
@@ -192,7 +195,7 @@ internal class ReplayRecorder(private val c: Client) {
                     val x = e.x.toInt(); val y = e.y.toInt()
                     // a touch inside a masked area (e.g. a PIN pad) is recorded without coordinates
                     val masked = pointInRects(x, y, sensitiveRects(a.window.decorView))
-                    val s = c.opt.replay.scale // frames are scaled: coordinates go out in frame pixels
+                    val s = replayScale(c.opt.replay.scale) // frames are scaled: coordinates go out in frame pixels
                     event("touch", if (masked) mapOf("action" to kind, "masked" to true) else mapOf("action" to kind, "x" to (e.x * s).toInt(), "y" to (e.y * s).toInt()))
                 }
                 wake(a)

@@ -91,7 +91,21 @@ internal fun semverCmp(a: String, b: String): Int {
     return if (pa.pre.size == pb.pre.size) 0 else if (pa.pre.size < pb.pre.size) -1 else 1
 }
 
-private fun num(v: Any?): Double? = when (v) { is Number -> v.toDouble(); is Boolean -> if (v) 1.0 else 0.0; else -> jsString(v).trim().toDoubleOrNull() }
+/**
+ * JS Number(string), NaN as null: "" = 0, surrounding whitespace ignored, 0x / 0o / 0b prefixes, "Infinity", decimal with optional exponent.
+ * Kotlin's toDoubleOrNull differs: it refuses "" and "0x10", but accepts "1f", "2d" and hex floats.
+ */
+internal fun jsNumber(raw: String): Double? {
+    val s = raw.trim { it == ' ' || it == '\t' || it == '\r' || it == '\n' || it == '\u000b' || it == '\u000c' || it == '\u00a0' || it == '\ufeff' || it == '\u2028' || it == '\u2029' || Character.getType(it) == Character.SPACE_SEPARATOR.toInt() }
+    if (s.isEmpty()) return 0.0
+    Regex("^0[xX]([0-9a-fA-F]+)$").find(s)?.let { return java.math.BigInteger(it.groupValues[1], 16).toDouble() }
+    Regex("^0[oO]([0-7]+)$").find(s)?.let { return java.math.BigInteger(it.groupValues[1], 8).toDouble() }
+    Regex("^0[bB]([01]+)$").find(s)?.let { return java.math.BigInteger(it.groupValues[1], 2).toDouble() }
+    Regex("^([+-]?)Infinity$").find(s)?.let { return if (it.groupValues[1] == "-") Double.NEGATIVE_INFINITY else Double.POSITIVE_INFINITY }
+    return if (Regex("^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$").matches(s)) s.toDoubleOrNull() else null
+}
+
+private fun num(v: Any?): Double? = when (v) { is Number -> v.toDouble().takeUnless { it.isNaN() }; is Boolean -> if (v) 1.0 else 0.0; else -> jsNumber(jsString(v)) }
 
 internal fun matchCondition(c: Condition, props: Map<String, Any?>): Boolean {
     val v = props[c.property]
@@ -111,7 +125,7 @@ internal fun matchCondition(c: Condition, props: Map<String, Any?>): Boolean {
         "nin" -> s !in list
         "contains" -> s.lowercase().contains(cs.lowercase())
         "ncontains" -> !s.lowercase().contains(cs.lowercase())
-        "regex" -> s.length <= 1024 && runCatching { Regex(cs).containsMatchIn(s) }.getOrDefault(false)
+        "regex" -> s.length <= 1024 && cs.length <= 200 && runCatching { Regex(cs).containsMatchIn(s) }.getOrDefault(false) // same limits as the TS reference
         "gt" -> cmp { a, b -> a > b }
         "gte" -> cmp { a, b -> a >= b }
         "lt" -> cmp { a, b -> a < b }
@@ -156,11 +170,16 @@ internal fun parseFlag(o: JSONObject): FlagDefinition {
     )
 }
 
+/** Flag definitions, one by one: a malformed flag is skipped, it does not discard every other definition (and server_only ones are never evaluated here). */
+internal fun parseDefsLenient(body: String): Map<String, FlagDefinition> =
+    JSONObject(body).getJSONArray("flags").let { a -> (0 until a.length()).mapNotNull { runCatching { parseFlag(a.getJSONObject(it)) }.getOrNull() }.filter { !it.serverOnly }.associateBy { it.key } }
+
 /** POST /i/v1/flags response -> results (server_only flags, SEC-16). */
 internal fun parseServerFlags(body: String): Map<String, FlagResult> = JSONObject(body).getJSONObject("flags").let { o ->
-    o.keys().asSequence().associateWith { k ->
-        o.getJSONObject(k).let { r -> FlagResult(r.optBoolean("enabled"), r.optString("variant").ifEmpty { null }, if (r.has("payload")) r.get("payload") else null, r.has("payload")) }
-    }
+    // one malformed entry is skipped, it does not discard the others
+    o.keys().asSequence().mapNotNull { k ->
+        runCatching { o.getJSONObject(k).let { r -> k to FlagResult(r.optBoolean("enabled"), r.optString("variant").ifEmpty { null }, if (r.has("payload")) r.get("payload") else null, r.has("payload")) } }.getOrNull()
+    }.toMap()
 }
 
 /** Local rules first, then the server answer for keys not downloaded (server_only); null = caller uses its default. */

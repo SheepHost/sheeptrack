@@ -3,6 +3,7 @@ package io.sheeptrack
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.util.Locale
 
 /**
  * Persistent FIFO of ready-to-send requests (FR-COL-05, FR-RPM-04). One file per request:
@@ -18,12 +19,19 @@ internal class OfflineQueue(private val dir: File, private val maxBytes: Long = 
 
     companion object { const val CONSENT_PATH = "/i/v1/consent" }
 
+    /**
+     * False when the request alone is larger than the cap: it is refused, instead of evicting everything else (the consent receipts
+     * included) to make room for something that cannot fit anyway.
+     */
     @Synchronized
-    fun add(path: String, body: ByteArray, nowMs: Long = System.currentTimeMillis()) {
+    fun add(path: String, body: ByteArray, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (path.length + 1L + body.size > maxBytes) return false
         val tmp = File(dir, ".tmp")
         tmp.outputStream().use { it.write((path + "\n").toByteArray()); it.write(body) }
-        tmp.renameTo(File(dir, "%013d-%06d.req".format(nowMs, counter++ % 1_000_000)))
+        // Locale.ROOT: the default locale may print digits of another script (Arabic-Indic...), which would break the sort order and the ".req" listing
+        tmp.renameTo(File(dir, String.format(Locale.ROOT, "%013d-%06d.req", nowMs, counter++ % 1_000_000)))
         evict()
+        return true
     }
 
     /**
