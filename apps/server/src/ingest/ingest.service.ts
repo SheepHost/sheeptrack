@@ -317,7 +317,13 @@ export class IngestService {
         RETURNING id`;
       const ids = new Set(rows.map((r) => r.id));
       // Side tables only see events stored for the first time, so retries never double-count (FR-COL-07).
-      const news = [...new Map(accepted.filter((e) => ids.has(e.id.toLowerCase())).map((e) => [e.id, e])).values()];
+      // Keyed on the lower-case id (what the uuid column returns): the same UUID in two cases is one event, and the first one is the row that was stored.
+      const first = new Map<string, CleanEvent>();
+      for (const e of accepted) {
+        const id = e.id.toLowerCase();
+        if (ids.has(id) && !first.has(id)) first.set(id, e);
+      }
+      const news = [...first.values()];
       await this.upsertSessions(tx, p, news, country);
       await this.upsertPersons(tx, p, news.filter(identified));
       await this.linkIdentities(tx, p, news.filter((e) => e.event === '$identify' && e.anonymous_id && e.anonymous_id !== e.distinct_id));

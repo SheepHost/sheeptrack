@@ -87,3 +87,19 @@ test('analyses: a NUL in a property filter, a name or a cursor is a 400 (was a 5
   assert.equal(viaJson.status, 400, viaJson.text);
   assert.equal((await A.client.req('GET', api('/events'))).status, 200);
 });
+
+test('the same UUID in upper and lower case inside one batch is one event: sessions, errors and issues count it once', async () => {
+  const sid = `ses_${randomUUID()}`;
+  const ts = nowIso();
+  const id = uuid7();
+  const err = (eid: string) => ev({ id: eid, ts, event: '$error', session_id: sid, distinct_id: 'case-user', props: { type: 'CaseError', message: 'same id twice' } });
+  const r = await send(open.publicKey, [err(id.toUpperCase()), err(id)]);
+  assert.equal(r.status, 202, r.text);
+  assert.deepEqual(r.json, { accepted: 1, duplicates: 1, rejected: 0 });
+  assert.equal((await h.owner.query('SELECT count(*)::int n FROM events WHERE id = $1', [id])).rows[0].n, 1);
+  assert.equal((await h.owner.query('SELECT error_count FROM sessions WHERE project_id = $1 AND id = $2', [open.id, sid])).rows[0].error_count, 1);
+  assert.equal(Number((await h.owner.query(`SELECT count FROM issues WHERE project_id = $1 AND title = 'CaseError: same id twice'`, [open.id])).rows[0].count), 1);
+  // A retry in the other case is a duplicate, nothing is counted again.
+  assert.deepEqual((await send(open.publicKey, [err(id.toUpperCase())])).json, { accepted: 0, duplicates: 1, rejected: 0 });
+  assert.equal((await h.owner.query('SELECT error_count FROM sessions WHERE project_id = $1 AND id = $2', [open.id, sid])).rows[0].error_count, 1);
+});
