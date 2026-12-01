@@ -152,7 +152,9 @@ export async function heatmapDay(run: Run, s: Scope, day: string): Promise<Heatm
     GROUP BY 1, 3, 4, 5
     UNION ALL
     SELECT ${url}, 'scroll', ${deviceSql()}, 0, LEAST(GREATEST(floor(${numericProp('max_pct')}), 0), 100)::int, count(*)::int
-    FROM events e WHERE ${win} AND e.name = '$scroll_depth' AND ${numericProp('max_pct')} IS NOT NULL GROUP BY 1, 3, 5`);
+    FROM events e WHERE ${win} AND e.name = '$scroll_depth' AND ${numericProp('max_pct')} IS NOT NULL
+      AND e.props ->> 'resumed' IS DISTINCT FROM 'true' -- the second report of a page view (the reader came back and read further) is not another view
+    GROUP BY 1, 3, 5`);
   return rows.map((r) => ({ urlPattern: r.url_pattern, kind: r.kind, device: r.device, x: num(r.x), y: num(r.y), count: num(r.n) }));
 }
 
