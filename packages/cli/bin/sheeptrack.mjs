@@ -27,7 +27,8 @@ export function parseArgs(argv) {
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       const name = eq > 0 ? a.slice(2, eq) : a.slice(2);
-      const value = eq > 0 ? a.slice(eq + 1) : argv[++i];
+      // "--key --release 1": the next token is another option, not the value (it would swallow the flag and send "--release" as the key).
+      const value = eq > 0 ? a.slice(eq + 1) : argv[i + 1]?.startsWith('--') ? undefined : argv[++i];
       if (value === undefined) throw new Error(`Missing value for --${name}`);
       // --dir and --file may be given several times: one occurrence stays a string, more become a list.
       opts[name] = REPEATABLE.has(name) && name in opts ? [...[].concat(opts[name]), value] : value;
@@ -49,19 +50,27 @@ async function* walk(root) {
     const r = relative(base, real);
     return !(r === '..' || r.startsWith(`..${sep}`) || isAbsolute(r) || r.split(sep).some((x) => x === 'node_modules' || x === '.git'));
   };
-  async function* scan(dir) {
-    const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  // A sub-folder that cannot be read (EACCES, vanished meanwhile) is reported and skipped: it must not end the whole walk. The folder
+  // given by the user is different: if that one cannot be read, nothing was searched and the error stands.
+  async function* scan(dir, top = false) {
+    let entries;
+    try { entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)); } catch (e) {
+      if (top) throw e;
+      console.error(`skipped ${dir}: ${e.code ?? e.message}`);
+      return;
+    }
     for (const e of entries) {
       if (e.name === 'node_modules' || e.name === '.git') continue;
       const p = join(dir, e.name);
       if (e.isSymbolicLink()) links.push(p);
       else if (e.isDirectory()) {
-        const real = await realpath(p);
+        let real;
+        try { real = await realpath(p); } catch { continue; }
         if (!seen.has(real)) { seen.add(real); yield* scan(p); }
       } else if (e.isFile() && e.name.endsWith('.map')) yield p;
     }
   }
-  yield* scan(root);
+  yield* scan(root, true);
   for (let p; (p = links.shift());) { // a followed folder may hold more links: the list grows while it is read
     let real, st;
     try { real = await realpath(p); st = await stat(real); } catch { continue; } // broken link
@@ -83,7 +92,10 @@ export async function collect({ dir, file }) {
     for await (const p of walk(d)) out.push({ path: p, name: relative(d, p).split(sep).join('/') });
   }
   // The server only takes a source map (*.map) or an R8 file named exactly mapping.txt: mapping-1.4.2.txt must be sent under that name.
-  const named = [...new Set([].concat(file ?? []).map((f) => resolve(f)))] // the same file given twice is sent once
+  const given = [].concat(file ?? []);
+  // --file takes a source map or an R8 mapping file; anything else (a .env, a key, a log) would be uploaded to the server as "mapping.txt".
+  for (const f of given) if (!/\.map$/.test(f) && !/^mapping.*\.txt$/.test(basename(f))) throw usageError(`--file expects a .map file or an R8 mapping*.txt, got ${f}`);
+  const named = [...new Set(given.map((f) => resolve(f)))] // the same file given twice is sent once
     .map((f) => ({ path: f, name: f.endsWith('.map') ? basename(f) : 'mapping.txt' }));
   // Uploads run in parallel and the server keeps one file per name: two --file entries under one name would overwrite each other.
   // (Two --dir folders holding the same relative .map path, or a --dir file and a --file of the same name, still collide: the former behaviour.)
@@ -129,9 +141,12 @@ async function upload(base, key, release, f, baseMs = 500) {
     form.set('file', new Blob([data]), basename(f.path));
     let res;
     try {
-      res = await fetch(`${base}/api/v1/sourcemaps`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: form });
+      // redirect: 'error': fetch resends the Authorization header to the same origin and drops it across origins, but a redirect from a
+      // key-bearing endpoint is never expected, so it is refused rather than followed (a proxy or a compromised host could redirect it).
+      res = await fetch(`${base}/api/v1/sourcemaps`, { method: 'POST', redirect: 'error', headers: { authorization: `Bearer ${key}` }, body: form });
     } catch (e) {
       last = new Error(`${f.name}: ${e.cause?.code ?? e.cause?.message ?? e.message}`); // a network error otherwise carries no file name
+      if (/redirect/i.test(e.cause?.message ?? '')) throw new Error(`${f.name}: the server answered with a redirect, refused (the API key is not sent to another address)`);
       if (attempt < 2) await wait(baseMs * 2 ** attempt);
       continue;
     }
@@ -144,10 +159,14 @@ async function upload(base, key, release, f, baseMs = 500) {
 }
 
 export async function main(argv, env = process.env) {
-  const { positional, opts } = parseArgs(argv);
+  if (argv.includes('--help') || argv.includes('-h')) { console.log(USAGE); return 0; }
+  let parsed;
+  try { parsed = parseArgs(argv); } catch (e) { console.error(`${e.message}\n\n${USAGE}`); return 2; }
+  const { positional, opts } = parsed;
+  // Anything but "sourcemaps upload" (no argument included) is a usage error: a CI step that calls the wrong command must fail.
   if (positional[0] !== 'sourcemaps' || positional[1] !== 'upload') {
     console.error(USAGE);
-    return positional.length ? 2 : 0;
+    return 2;
   }
   const base = (opts.url ?? env.SHEEPTRACK_URL ?? '').replace(/\/$/, '');
   const key = opts.key ?? env.SHEEPTRACK_API_KEY;
