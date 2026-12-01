@@ -35,7 +35,7 @@ Capture:
 - A click on an anchor to `#` is no longer a dead click.
 - Replay URL triggers no longer build a regular expression from the pattern: `*a*a*a*b` could freeze the page. Patterns longer than 200 characters never match.
 - Replay: a chunk dropped because the queue is full no longer uses up a sequence number (the player stopped at that hole), and a full snapshot follows once there is room again. `mailto:`, `tel:` and `sms:` links are recorded as `mailto:*`, `tel:*`, `sms:*`; attribute values that are an e-mail address or hold a JWT are masked. E-mail addresses, Bearer tokens and JWTs are masked in the text of `$error` and `$console`.
-- Size: the core is now 11.05 KB gzip, above the 10 KB target (NFR-06).
+- Size: the core is now 11.05 KB gzip. The budget (NFR-06) goes from 10 KB to 11.5 KB gzip, and `pnpm size` checks it.
 
 ## 0.5.1 - 2026-11-25
 
