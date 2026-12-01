@@ -425,12 +425,15 @@ export const SESSION_ID_RE = /^(?!\.{1,2}$)[A-Za-z0-9_.-]{1,200}$/;
 const SPOOFABLE_PROPS = ['distinct_id', '$distinct_id', 'email', '$email'];
 /**
  * Properties of POST /i/v1/flags. The ids and e-mail of server_only conditions never come from the caller (else anyone
- * holding the public key could ask "is victim@x in this list"): ids are the evaluated distinct_id, e-mail a stored trait.
+ * holding the public key could ask "is victim@x in this list"): ids are the evaluated distinct_id, e-mail a stored trait,
+ * country the GeoIP one.
  */
 export function flagProps(client: Record<string, unknown> | undefined, traits: Record<string, unknown>, distinctId: string, country?: string): Record<string, unknown> {
   const props: Record<string, unknown> = { ...client };
   for (const k of SPOOFABLE_PROPS) delete props[k];
-  return { ...props, ...traits, ...(country ? { country } : {}), distinct_id: distinctId, $distinct_id: distinctId };
+  // `country` only ever comes from the GeoIP lookup (neither the caller nor a stored trait, both writable with the public key): none known = none at all.
+  const { country: _client, ...rest } = { ...props, ...traits };
+  return { ...rest, ...(country ? { country } : {}), distinct_id: distinctId, $distinct_id: distinctId };
 }
 
 const LOG_LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const;

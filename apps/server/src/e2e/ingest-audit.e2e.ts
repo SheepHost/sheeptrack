@@ -198,3 +198,56 @@ test('a project with replay disabled in its settings refuses replay chunks (403)
   const on = (await A.client.req('POST', '/api/v1/projects', { name: `replay-on-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'], settings: { replay: { enabled: true } } })).json;
   assert.equal((await sdk().req('POST', `/i/v1/replay/${uuid7()}/chunks?key=${on.publicKey}&seq=0`, chunk, { 'content-type': 'text/plain' })).status, 202);
 });
+
+test('flags: environment selection (definitions and server evaluation) and a client-supplied country is ignored', async () => {
+  const p = (await A.client.req('POST', '/api/v1/projects', { name: `flags-env-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'], environmentDefault: 'dev' })).json;
+  const flag = (key: string, env: string, filters: object[] = []) => h.owner.query(
+    `INSERT INTO feature_flags (project_id, organization_id, key, environment, active, rollout_percent, filters) VALUES ($1, $2, $3, $4, true, 100, $5::jsonb)`,
+    [p.id, A.orgId, key, env, JSON.stringify(filters)]);
+  await flag('only-prod', 'prod');
+  await flag('only-dev', 'dev');
+  await flag('both', 'prod');
+  await flag('both', 'dev');
+  await flag('fr-only', 'dev', [{ conditions: [{ property: 'country', operator: 'eq', value: 'FR' }] }]);
+  const keys = async (q: string) => (await sdk().req('GET', `/i/v1/flags/definitions?key=${p.publicKey}${q}`)).json.flags.map((f: { key: string }) => f.key).sort();
+  assert.deepEqual(await keys('&env=prod'), ['both', 'only-prod']);
+  assert.deepEqual(await keys('&env=dev'), ['both', 'only-dev'], 'server_only (country) flags are not served to SDKs');
+  assert.deepEqual(await keys(''), ['both', 'only-dev'], 'no env: the project default (dev)');
+  assert.deepEqual(await keys('&env=staging'), ['both', 'only-dev'], 'unknown env: the project default');
+
+  const evalKeys = async (environment?: string, properties?: object) =>
+    Object.entries((await sdk().req('POST', '/i/v1/flags', { api_key: p.publicKey, distinct_id: `u-${randomUUID()}`, ...(environment ? { environment } : {}), ...(properties ? { properties } : {}) })).json.flags as Record<string, { enabled: boolean }>)
+      .filter(([, v]) => v.enabled).map(([k]) => k).sort();
+  assert.deepEqual(await evalKeys('prod'), ['both', 'only-prod']);
+  assert.deepEqual(await evalKeys('dev'), ['both', 'only-dev'], 'fr-only is evaluated and off: nobody has a GeoIP country in the tests');
+  assert.deepEqual(await evalKeys(), ['both', 'only-dev']);
+  assert.deepEqual(await evalKeys('staging'), ['both', 'only-dev']);
+  assert.deepEqual(await evalKeys('dev', { country: 'FR' }), ['both', 'only-dev'], 'country claimed by the caller does not turn the flag on');
+});
+
+test('GET /i/v1/config: defaults, project settings and the published consent block, with the flags etag of the definitions', async () => {
+  const p = (await A.client.req('POST', '/api/v1/projects', {
+    name: `config-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'], eventSampleRate: 0.5, sessionSampleRate: 0.25, replaySampleRate: 0.1, environmentDefault: 'dev',
+    settings: { replay: { triggers: { on_error: true }, mask: { all_inputs: false, ignore_url_params: ['token'] }, console: ['error', 'bogus'], canvas: true, iframe_parent_origins: ['https://a.example', 7] } },
+  })).json;
+  const cfg = (await sdk().req('GET', `/i/v1/config?key=${p.publicKey}`)).json;
+  const defs = (await sdk().req('GET', `/i/v1/flags/definitions?key=${p.publicKey}`)).json;
+  assert.equal(cfg.project_id, p.id);
+  assert.equal(cfg.environment_default, 'dev');
+  assert.deepEqual(cfg.sampling, { events: 0.5, sessions: 0.25 });
+  assert.deepEqual(cfg.replay, {
+    enabled: true, sample_rate: 0.1, triggers: { on_error: true }, mask: { all_inputs: false, block_selector: '[data-pt-block]', ignore_url_params: ['token'] },
+    console: ['error'], canvas: true, cross_origin_iframes: false, iframe_parent_origins: ['https://a.example'],
+  });
+  assert.equal(cfg.consent, null, 'no published consent config');
+  assert.equal(cfg.flags_etag, defs.etag);
+  await h.owner.query(`INSERT INTO consent_configs (project_id, organization_id, version, categories, texts, settings, published_at)
+    VALUES ($1, $2, 3, '[{"key":"replay","required":false}]', '{"en":{"title":"Cookies"}}', '{"validity_days":90,"exempt_analytics":true,"regions":"always"}', now())`, [p.id, A.orgId]);
+  const { IngestService } = await import('../ingest/ingest.service.js');
+  h.app.get(IngestService).invalidate(p.id);
+  const withConsent = (await sdk().req('GET', `/i/v1/config?key=${p.publicKey}`)).json;
+  assert.deepEqual(withConsent.consent, {
+    enabled: true, version: 3, exempt_analytics: true, respect_gpc: true, validity_days: 90, regions: 'always',
+    categories: [{ key: 'replay', required: false }], texts: { en: { title: 'Cookies' } }, style: {},
+  });
+});

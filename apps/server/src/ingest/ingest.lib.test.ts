@@ -215,6 +215,13 @@ test('flagProps: ids and e-mail never come from the caller (no membership oracle
   const p = flagProps({ plan: 'pro', email: 'victim@x.io', $email: 'v@x.io', distinct_id: 'victim', $distinct_id: 'victim', country: 'US' }, { email: 'me@x.io' }, 'me', 'FR');
   assert.deepEqual(p, { plan: 'pro', email: 'me@x.io', country: 'FR', distinct_id: 'me', $distinct_id: 'me' });
   assert.equal(flagProps({ email: 'victim@x.io' }, {}, 'me').email, undefined);
+  // country: GeoIP or nothing. A caller (or a trait written with the public key) must not pick its own country.
+  assert.equal(flagProps({ country: 'FR' }, {}, 'me').country, undefined, 'no GeoIP answer: the client claim is dropped');
+  assert.equal('country' in flagProps({ country: 'FR' }, { country: 'DE' }, 'me'), false);
+  assert.equal(flagProps({ country: 'FR' }, { country: 'DE' }, 'me', 'ES').country, 'ES', 'GeoIP wins over claim and trait');
+  const fr: FlagDefinition = { key: 'f', active: true, rollout_percent: 100, groups: [{ conditions: [{ property: 'country', operator: 'eq', value: 'FR' }] }] };
+  assert.equal(evaluateFlag(fr, 'me', flagProps({ country: 'FR' }, {}, 'me')).enabled, false);
+  assert.equal(evaluateFlag(fr, 'me', flagProps({}, {}, 'me', 'FR')).enabled, true);
   const flag: FlagDefinition = { key: 'f', active: true, rollout_percent: 100, groups: [{ conditions: [{ property: 'email', operator: 'eq', value: 'victim@x.io' }] }] };
   assert.equal(evaluateFlag(flag, 'me', flagProps({ email: 'victim@x.io' }, {}, 'me')).enabled, false);
 });
