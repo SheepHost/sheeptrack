@@ -112,3 +112,29 @@ test('GET /sessions: a country list over 50 codes is a 400', async () => {
   assert.equal((await A.client.req('GET', `/api/v1/projects/${pid}/sessions?country=${codes(50)}`)).status, 200);
   assert.equal((await A.client.req('GET', `/api/v1/projects/${pid}/sessions?country=${codes(51)}`)).status, 400);
 });
+
+test('live feed: a sixth SSE stream of the same user is a 429, closing one frees a slot', async () => {
+  const pid = (await A.client.req('POST', '/api/v1/projects', { name: `live-${randomUUID()}` })).json.id as string;
+  const cookie = [...A.client.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
+  const open = (ctl: AbortController) => fetch(`${h.base}/api/v1/projects/${pid}/live`, { headers: { cookie, accept: 'text/event-stream' }, signal: ctl.signal });
+  const ctls = Array.from({ length: 6 }, () => new AbortController());
+  const ok: Response[] = [];
+  for (const c of ctls.slice(0, 5)) { const r = await open(c); assert.equal(r.status, 200); ok.push(r); }
+  const sixth = await open(ctls[5]);
+  if (sixth.status !== 429) { for (const c of ctls) c.abort(); } // an open stream never ends: do not read it
+  assert.equal(sixth.status, 429);
+  assert.ok(Number(sixth.headers.get('retry-after')) > 0);
+  // Close the first one: the server notices the closed connection and frees the slot (poll for it, it is not instantaneous).
+  ctls[0].abort();
+  await ok[0].body?.cancel().catch(() => undefined);
+  let status = 429;
+  const reopened = new AbortController();
+  for (let i = 0; i < 40 && status === 429; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    const r = await open(reopened);
+    status = r.status;
+    if (status !== 200) await r.text();
+  }
+  assert.equal(status, 200, 'a slot was freed by the closed stream');
+  for (const c of [...ctls, reopened]) c.abort();
+});
