@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { PrismaService } from '../core/prisma.service.js';
+import { isTimeZone } from '../core/timezone.js';
 import { TenantContext } from '../core/tenant-context.js';
 import * as D from './dto.js';
 import { EventStore } from './event-store.js';
@@ -41,7 +42,7 @@ export class AnalyticsService {
     if (!hit) {
       const p = await this.prisma.project.findUnique({ where: { id: projectId }, select: { timezone: true, organizationId: true } });
       if (!p) throw new NotFoundException();
-      hit = { tz: p.timezone, orgId: p.organizationId };
+      hit = { tz: isTimeZone(p.timezone) ? p.timezone : 'UTC', orgId: p.organizationId }; // a zone stored before it was validated must not fail every analysis
       this.tz.set(projectId, hit);
       setTimeout(() => this.tz.delete(projectId), 60_000).unref();
     }

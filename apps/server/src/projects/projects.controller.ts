@@ -1,4 +1,4 @@
-import { Body, Controller, Logger, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Logger, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
@@ -21,6 +21,13 @@ export class ProjectsController {
 
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly purge: PurgeService) {}
 
+  /** The DTO checks the shape with Intl; PostgreSQL has the last word, since it is the one that runs `AT TIME ZONE` (its tzdata can differ from the runtime's). */
+  private async assertTimeZone(tz: string | undefined) {
+    if (tz === undefined) return;
+    const [row] = await this.prisma.$queryRaw<{ ok: boolean }[]>`SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE lower(name) = lower(${tz}::text)) AS ok`;
+    if (!row?.ok) throw new BadRequestException('timezone must be an IANA time zone such as Europe/Paris or UTC');
+  }
+
   @Get()
   async list(@Tenant() t: TenantStore) {
     // API keys only ever see their own project.
@@ -36,6 +43,7 @@ export class ProjectsController {
   @MinRole('admin')
   @Post()
   async create(@Tenant() t: TenantStore, @Body() dto: CreateProjectDto) {
+    await this.assertTimeZone(dto.timezone);
     const project = await this.prisma.$transaction(async (tx) => {
       // Serializes concurrent creations so the plan limit is not overshot (count then insert).
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.projects:${t.orgId}`}))`;
@@ -60,6 +68,7 @@ export class ProjectsController {
   @MinRole('admin')
   @Patch(':projectId')
   async update(@Tenant() t: TenantStore, @Param('projectId') id: string, @Body() dto: UpdateProjectDto) {
+    await this.assertTimeZone(dto.timezone);
     const project = await this.prisma.project.update({ where: { id }, data: { ...dto, settings: dto.settings as object | undefined } });
     await this.audit.log(t.orgId!, t.principal, 'project.update', id, { fields: Object.keys(dto) });
     return project;

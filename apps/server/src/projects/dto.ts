@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
 import { API_KEY_SCOPES } from '../auth/scopes.js';
+import { IsTimeZone } from '../core/timezone.js';
 import { ROLES, type RoleName } from '../orgs/dto.js';
 
 export class RotatePublicKeyDto {
@@ -14,7 +15,7 @@ export class ProjectFieldsDto {
   @IsOptional() @IsArray() @ArrayMaxSize(100) @Matches(/^(\*|https?:\/\/(\*\.)?[a-z0-9.-]+(:\d+)?)$/i, { each: true }) allowedOrigins?: string[];
   @ApiPropertyOptional({ type: [String], description: 'Mobile app ids accepted through X-App-Id' })
   @IsOptional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true }) @Length(1, 200, { each: true }) allowedAppIds?: string[];
-  @ApiPropertyOptional() @IsOptional() @IsString() @Length(1, 64) timezone?: string;
+  @ApiPropertyOptional({ example: 'Europe/Paris', description: 'IANA time zone: day and week buckets of the analyses are computed in it' }) @IsOptional() @IsString() @Length(1, 64) @IsTimeZone() timezone?: string;
   @ApiPropertyOptional({ enum: ['prod', 'dev'] }) @IsOptional() @IsIn(['prod', 'dev']) environmentDefault?: 'prod' | 'dev';
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) @Max(1) eventSampleRate?: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) @Max(1) sessionSampleRate?: number;
