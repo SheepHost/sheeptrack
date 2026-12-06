@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { baseCfg, load, mockFetch, restoreHistory, tick, useTimers } from './helpers.js';
+import { baseCfg, isolateListeners, load, mockFetch, restoreHistory, tick, useTimers } from './helpers.js';
+
+isolateListeners(); // the SDK of the previous test would answer this test's pagehide / popstate with its own page
 
 beforeEach(() => { restoreHistory(); useTimers(); localStorage.clear(); });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -46,6 +48,7 @@ it('back / forward (popstate): the scroll depth goes to the page that was left, 
   dispatchEvent(new PopStateEvent('popstate'));
   await tick(6000);
   const s = be.calls.flatMap((c) => c.body?.batch ?? []).filter((e: any) => e.event === '$scroll_depth');
+  expect(s).toHaveLength(1); // only the page that was left: /home is still open
   expect(s[0].props.url).toContain('/article');
   expect(s[0].props.max_pct).toBe(100);
   Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
