@@ -38,7 +38,7 @@ Phases A à C terminées et fusionnées dans main (serveur, SDK, dashboard, infr
 
 ### Modules payants et licence (plan 2)
 - Fait : registre de clés (`apps/server/src/modules/keys.ts`), licence Ed25519 hors ligne (`license.ts`, grâce 14 jours), `ModuleGate` + `@RequireModule(clé)` (402 `module_required`), chargeur d'`ee/` (`ee-loader.ts`), `ai_replay` déplacé dans `ee/server`, garde `sso` sur la configuration, `GET /organizations/:orgId/modules`, outil `ee/tools/issue-license.mjs`.
-- Branché sur la facturation : la porte lit l'abonnement Stripe en offre hébergée et la clé de licence ailleurs (docs/ops.md « Modules »). Réponse unique : 402 `module_required`. Le champ `plan.features.sso` n'est plus lu.
+- Branché sur la facturation : la porte lit l'abonnement Stripe en offre hébergée et la clé de licence ailleurs (docs/ops.md « Modules »). Réponse unique : 402 `module_required`. `plan.features.sso = false` reste un interrupteur opérateur (403).
 - `extended_replay` : pas de fonction. Point d'accroche à poser dans la rétention du replay (`apps/server/src/retention`) : au-delà de la durée de base, `gate.assert(orgId, 'extended_replay')` ou `@RequireModule` sur la route qui allonge la durée.
 - `s3_export` : pas de fonction (envoi des données vers le bucket S3 du client). L'export d'organisation existant (`POST /organizations/:orgId/export`, RGPD, FR-ORG-12) n'est volontairement pas derrière ce module : décision à confirmer.
 - `audit_log_advanced` : pas de fonction. Le journal de base (`GET /organizations/:orgId/audit`) reste libre ; à garder derrière le module : export, filtres avancés, conservation longue.

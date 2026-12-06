@@ -47,6 +47,9 @@ export class SsoController {
   @Put()
   async put(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: SsoConnectionDto) {
     this.owner(t);
+    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, include: { plan: true } });
+    // An operator can still switch SSO off for a plan, whatever the module says (licence or subscription).
+    if ((org.plan?.features as { sso?: boolean } | null)?.sso === false) throw new ForbiddenException('SSO is not included in the plan of this organization');
     let issuer: URL;
     try { issuer = new URL(dto.issuer); } catch { throw new HttpException('issuer must be a URL', HttpStatus.BAD_REQUEST); }
     if (issuer.protocol !== 'https:') throw new HttpException('issuer must use https', HttpStatus.BAD_REQUEST);
