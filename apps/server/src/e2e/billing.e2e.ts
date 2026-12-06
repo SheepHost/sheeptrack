@@ -12,9 +12,11 @@ const OPERATOR_EMAIL = `billing-op-${run}@e2e.test`;
 const FREE = `Free-${run}`, PRICE = `price_pro_${run}`, SUB = `sub_${run}`;
 let CUS = '';
 const PERIOD_END = 1_900_000_000;
-// Catalog prices of the per-project offer (the amounts and currencies live at the fake Stripe: the server reads them from there).
+// Catalog prices of the two plans (the amounts and currencies live at the fake Stripe: the server reads them from there).
 const P = {
-  projectEur: `price_proj_eur_${run}`, projectUsd: `price_proj_usd_${run}`, ssoEur: `price_sso_eur_${run}`, aiEur: `price_ai_eur_${run}`, aiUsd: `price_ai_usd_${run}`,
+  premiumEur: `price_prem_eur_${run}`, premiumUsd: `price_prem_usd_${run}`, enterpriseEur: `price_ent_eur_${run}`,
+  // lines of the old per-project offer: no longer sold, still understood on subscriptions that carry them
+  projectEur: `price_proj_eur_${run}`, ssoEur: `price_sso_eur_${run}`, aiEur: `price_ai_eur_${run}`,
   yearly: `price_yearly_${run}`, tiered: `price_tiered_${run}`, archived: `price_archived_${run}`, unknown: `price_unknown_${run}`, extraEur: `price_extra_eur_${run}`,
 };
 
@@ -27,10 +29,11 @@ interface FakeItem { id: string; price: { id: string }; quantity: number; curren
 interface FakeSub { id: string; customer: string; status: string; currency?: string; cancel_at_period_end: boolean; items: { data: FakeItem[] } }
 const fakePrices = new Map<string, Record<string, unknown>>([
   [P.projectEur, { id: P.projectEur, active: true, currency: 'eur', type: 'recurring', unit_amount: 500, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1 } }],
-  [P.projectUsd, { id: P.projectUsd, active: true, currency: 'usd', type: 'recurring', unit_amount: 600, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1 } }],
+  [P.premiumEur, { id: P.premiumEur, active: true, currency: 'eur', type: 'recurring', unit_amount: 1999, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1 } }],
+  [P.premiumUsd, { id: P.premiumUsd, active: true, currency: 'usd', type: 'recurring', unit_amount: 2199, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1 } }],
+  [P.enterpriseEur, { id: P.enterpriseEur, active: true, currency: 'eur', type: 'recurring', unit_amount: 1499, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1 } }],
   [P.ssoEur, { id: P.ssoEur, active: true, currency: 'eur', type: 'recurring', unit_amount: 2900, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1 } }],
   [P.aiEur, { id: P.aiEur, active: true, currency: 'eur', type: 'recurring', unit_amount: 1900, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1 } }],
-  [P.aiUsd, { id: P.aiUsd, active: true, currency: 'usd', type: 'recurring', unit_amount: 2100, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1 } }],
   [P.yearly, { id: P.yearly, active: true, currency: 'eur', type: 'recurring', unit_amount: 9900, billing_scheme: 'per_unit', recurring: { interval: 'year', interval_count: 1 } }],
   [P.tiered, { id: P.tiered, active: true, currency: 'eur', type: 'recurring', unit_amount: null, billing_scheme: 'tiered', tiers_mode: 'graduated', recurring: { interval: 'month', interval_count: 1 } }],
   [P.archived, { id: P.archived, active: false, currency: 'eur', type: 'recurring', unit_amount: 100, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1 } }],
@@ -255,9 +258,8 @@ test('purging an organization: any other Stripe failure keeps the organization a
   assert.equal((await h.owner.query('SELECT 1 FROM organizations WHERE id = $1', [o.id])).rowCount, 0);
   assert.equal(await o.alive(), false);
 });
-
 // ---------------------------------------------------------------------------------------------------------------------
-// Per-project billing: catalog, checkout with several lines, change of quantity / modules, quotas, modules, concurrency.
+// Two hosted plans: catalog, checkout, change of plan / seats, seats of the organization, quotas, modules, concurrency.
 // ---------------------------------------------------------------------------------------------------------------------
 
 async function register(productKey: string, priceId: string) {
@@ -279,362 +281,425 @@ async function subscribe(o: Org, items: [string, number][], extra: Partial<FakeS
   assert.equal((await webhook(evt(o.sub))).status, 200);
 }
 const bill = async (o: Org) => (await o.c.req('GET', o.url)).json;
-const row = async (o: Org) => (await h.owner.query('SELECT paid_projects, billing_modules, billing_currency, retained_paid_projects, retained_modules, retained_until, billing_status, cancel_at_period_end FROM organizations WHERE id = $1', [o.id])).rows[0];
+const row = async (o: Org) => (await h.owner.query('SELECT billing_plan, billing_seats, billing_currency, retained_plan, retained_seats, retained_until, billing_status, cancel_at_period_end FROM organizations WHERE id = $1', [o.id])).rows[0];
 const patch = (o: Org, body: object) => o.c.req('PATCH', `${o.url}/subscription`, body);
+const checkout = (o: Org, body: object) => o.c.req('POST', `${o.url}/checkout`, body);
 const updatesOf = (sub: string) => calls.filter((c) => c.method === 'POST' && c.path === `/v1/subscriptions/${sub}`);
 const makeProject = (o: Org, name: string, extra: object = {}) => o.c.req('POST', '/api/v1/projects', { name, ...extra });
+const invite = (o: Org, email: string) => o.c.req('POST', `/api/v1/organizations/${o.id}/invitations`, { email, role: 'member' });
+const PREMIUM_MODULES = ['ai_replay', 'extended_replay', 's3_export'];
+const ALL_MODULES = [...PREMIUM_MODULES, 'sso', 'audit_log_advanced'];
+const FREE_LIMITS = { events_per_month: 50_000, replay_sessions_per_month: 100, replay_bytes_per_month: 524_288_000 };
+const PREMIUM_LIMITS = { events_per_month: 1_000_000, replay_sessions_per_month: 2000, replay_bytes_per_month: 21_474_836_480 };
+const ENTERPRISE_LIMITS = { events_per_month: 5_000_000, replay_sessions_per_month: 10_000, replay_bytes_per_month: 107_374_182_400 };
+/** Adds members straight in the database (a seat is a membership): faster than the invitation round trip. */
+async function addMembers(o: Org, n: number) {
+  for (let i = 0; i < n; i++) {
+    const u = (await h.owner.query(`INSERT INTO users (email, name, email_verified_at) VALUES ($1, 'm', now()) RETURNING id`, [`seat-${randomUUID()}@e2e.test`])).rows[0].id;
+    await h.owner.query(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'member')`, [u, o.id]);
+  }
+}
 
-test('catalog: public, every module key listed, prices and currencies read from Stripe; yearly, tiered and archived prices are not sold', async () => {
-  for (const [k, p] of [['project', P.projectEur], ['project', P.projectUsd], ['sso', P.ssoEur], ['ai_replay', P.aiEur], ['ai_replay', P.aiUsd], ['s3_export', P.yearly], ['extended_replay', P.tiered], ['audit_log_advanced', P.archived]] as const) await register(k, p);
+test('catalog: public, three plans with prices read from Stripe, the default allowances, modules and project caps; yearly, tiered and archived prices are not sold', async () => {
+  for (const [k, p] of [['premium', P.premiumEur], ['premium', P.premiumUsd], ['enterprise', P.enterpriseEur], ['premium', P.yearly], ['enterprise', P.tiered], ['enterprise', P.archived]] as const) await register(k, p);
   const r = await new Client(h.base).req('GET', '/api/v1/billing/catalog');
   assert.equal(r.status, 200, r.text);
   const c = r.json;
   assert.equal(c.enabled, true);
   assert.deepEqual(c.currencies, ['eur', 'usd']);
   assert.equal(c.defaultCurrency, 'eur');
-  assert.deepEqual(c.free, { projects: 1, limits: { events_per_month: 50_000, replay_sessions_per_month: 100, replay_bytes_per_month: 524_288_000 } });
-  assert.deepEqual(c.project.limitsPerProject, { events_per_month: 200_000, replay_sessions_per_month: 500, replay_bytes_per_month: 2_147_483_648 });
-  assert.deepEqual(c.project.prices, { eur: { unitAmount: 500, interval: 'month' }, usd: { unitAmount: 600, interval: 'month' } });
-  assert.deepEqual(c.modules.map((m: { key: string }) => m.key), ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced']);
-  const by = Object.fromEntries(c.modules.map((m: { key: string; prices: unknown; name: string; description: string }) => [m.key, m]));
-  assert.deepEqual(by.sso.prices, { eur: { unitAmount: 2900 } });
-  assert.deepEqual(by.ai_replay.prices, { eur: { unitAmount: 1900 }, usd: { unitAmount: 2100 } });
-  for (const k of ['extended_replay', 's3_export', 'audit_log_advanced']) assert.deepEqual(by[k].prices, {}, `${k}: price not sellable`);
-  assert.ok(by.sso.name && by.sso.description);
-  const stored = (await h.owner.query('SELECT stripe_price_id, active, currency, unit_amount FROM billing_prices WHERE stripe_price_id = ANY($1)', [[P.yearly, P.tiered, P.archived]])).rows;
+  assert.deepEqual(c.plans.map((p: { key: string }) => p.key), ['free', 'premium', 'enterprise']);
+  const [free, premium, enterprise] = c.plans;
+  assert.deepEqual({ ...free, name: undefined }, { key: 'free', name: undefined, prices: {}, limits: FREE_LIMITS, modules: [], projects: 1 });
+  assert.deepEqual(premium.prices, { eur: { unitAmount: 1999, interval: 'month' }, usd: { unitAmount: 2199, interval: 'month' } });
+  assert.deepEqual(premium.limits, PREMIUM_LIMITS);
+  assert.deepEqual(premium.modules, PREMIUM_MODULES);
+  assert.equal(premium.projects, null);
+  assert.deepEqual(enterprise.prices, { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 } }, 'no price in usd: left out, not invented');
+  assert.deepEqual(enterprise.limits, ENTERPRISE_LIMITS);
+  assert.deepEqual(enterprise.modules, ALL_MODULES);
+  assert.equal(enterprise.projects, null);
+  assert.ok(premium.name && enterprise.name);
+  assert.ok(!('project' in c) && !('free' in c), 'the old per-project fields are gone');
+  const stored = (await h.owner.query('SELECT active FROM billing_prices WHERE stripe_price_id = ANY($1)', [[P.yearly, P.tiered, P.archived]])).rows;
   assert.ok(stored.every((s: { active: boolean }) => !s.active));
 });
 
 test('catalog: a Stripe outage keeps the stored prices and does not break the public endpoint; a stale price is refreshed in the background', async () => {
-  await register('extended_replay', P.extraEur);
+  await register('premium', P.extraEur);
   forcedStatus.set(`GET /v1/prices/${P.extraEur}`, 500);
   try {
     const r = await new Client(h.base).req('GET', '/api/v1/billing/catalog');
     assert.equal(r.status, 200, r.text);
-    assert.deepEqual(r.json.modules.find((m: { key: string }) => m.key === 'extended_replay').prices, {}, 'price never read: left out, not invented');
+    assert.deepEqual(r.json.plans[1].prices.eur, { unitAmount: 1999, interval: 'month' }, 'the price never read is left out, the others stay');
   } finally { forcedStatus.delete(`GET /v1/prices/${P.extraEur}`); }
-  // Stripe is back; the 30 s back-off after a failure is bypassed through the operator route that forces a read.
-  const ok = await operator.req('POST', '/api/v1/operator/billing/prices', { productKey: 'extended_replay', stripePriceId: `price_dup_${run}` });
-  assert.equal(ok.status, 201, ok.text);
-  assert.equal(ok.json.currency, null, 'unknown at Stripe: stays unread');
-  await operator.req('DELETE', `/api/v1/operator/billing/prices/price_dup_${run}`);
+  await h.owner.query('DELETE FROM billing_prices WHERE stripe_price_id = $1', [P.extraEur]);
   (h.app.get((await import('../billing/billing.service.js')).BillingService) as unknown as { lastPriceFailure: number }).lastPriceFailure = 0; // the back-off after the outage above
-  (fakePrices.get(P.ssoEur) as { unit_amount: number }).unit_amount = 3100;
-  await h.owner.query(`UPDATE billing_prices SET refreshed_at = now() - interval '2 hours' WHERE stripe_price_id = $1`, [P.ssoEur]);
-  const stale = await new Client(h.base).req('GET', '/api/v1/billing/catalog');
-  assert.equal(stale.status, 200);
+  (fakePrices.get(P.enterpriseEur) as { unit_amount: number }).unit_amount = 1599;
+  await h.owner.query(`UPDATE billing_prices SET refreshed_at = now() - interval '2 hours' WHERE stripe_price_id = $1`, [P.enterpriseEur]);
+  assert.equal((await new Client(h.base).req('GET', '/api/v1/billing/catalog')).status, 200);
   let amount = 0;
-  for (let i = 0; i < 40 && amount !== 3100; i++) {
+  for (let i = 0; i < 40 && amount !== 1599; i++) {
     await new Promise((r) => setTimeout(r, 100));
-    amount = (await new Client(h.base).req('GET', '/api/v1/billing/catalog')).json.modules.find((m: { key: string }) => m.key === 'sso').prices.eur?.unitAmount;
+    amount = (await new Client(h.base).req('GET', '/api/v1/billing/catalog')).json.plans[2].prices.eur?.unitAmount;
   }
-  assert.equal(amount, 3100, 'the new amount comes from Stripe, nothing typed in');
-  (fakePrices.get(P.ssoEur) as { unit_amount: number }).unit_amount = 2900;
-  await h.owner.query(`UPDATE billing_prices SET refreshed_at = NULL WHERE stripe_price_id = $1`, [P.ssoEur]);
-  assert.equal((await new Client(h.base).req('GET', '/api/v1/billing/catalog')).json.modules.find((m: { key: string }) => m.key === 'sso').prices.eur.unitAmount, 2900);
+  assert.equal(amount, 1599, 'the new amount comes from Stripe, nothing typed in');
+  (fakePrices.get(P.enterpriseEur) as { unit_amount: number }).unit_amount = 1499;
+  await h.owner.query(`UPDATE billing_prices SET refreshed_at = NULL WHERE stripe_price_id = $1`, [P.enterpriseEur]);
+  assert.equal((await new Client(h.base).req('GET', '/api/v1/billing/catalog')).json.plans[2].prices.eur.unitAmount, 1499);
 });
 
-test('operator: allowances are tunable in the database, validated, and reach the catalog at once', async () => {
+test('operator: allowances per plan are tunable in the database, validated, and reach the catalog at once; only the two plans take prices', async () => {
   assert.equal((await new Client(h.base).req('PATCH', '/api/v1/operator/billing/settings', {})).status, 401);
   assert.equal((await owner.req('PATCH', '/api/v1/operator/billing/settings', {})).status, 403, 'not an operator');
-  for (const bad of [{ freeLimits: { bogus: 1 } }, { freeLimits: { events_per_month: -1 } }, { projectLimits: { events_per_month: 1.5 } }, { defaultCurrency: 'euro' }]) {
+  for (const bad of [{ freeLimits: { bogus: 1 } }, { freeLimits: { events_per_month: -1 } }, { premiumLimits: { events_per_month: 1.5 } }, { enterpriseLimits: { events_per_month: 'x' } }, { defaultCurrency: 'euro' }]) {
     assert.equal((await operator.req('PATCH', '/api/v1/operator/billing/settings', bad)).status, 400, JSON.stringify(bad));
   }
-  const before = (await new Client(h.base).req('GET', '/api/v1/billing/catalog')).json;
+  const before = (await new Client(h.base).req('GET', '/api/v1/billing/catalog')).json.plans;
   try {
-    const r = await operator.req('PATCH', '/api/v1/operator/billing/settings', { freeLimits: { events_per_month: 777 }, defaultCurrency: 'USD' });
+    const r = await operator.req('PATCH', '/api/v1/operator/billing/settings', { freeLimits: { events_per_month: 777 }, premiumLimits: { events_per_month: 8888 }, enterpriseLimits: { replay_sessions_per_month: 12 }, defaultCurrency: 'USD' });
     assert.equal(r.status, 200, r.text);
     const c = (await new Client(h.base).req('GET', '/api/v1/billing/catalog')).json;
-    assert.deepEqual(c.free.limits, { events_per_month: 777 }, 'an absent key is unlimited');
+    assert.deepEqual(c.plans.map((p: { limits: unknown }) => p.limits), [{ events_per_month: 777 }, { events_per_month: 8888 }, { replay_sessions_per_month: 12 }], 'an absent key is unlimited');
     assert.equal(c.defaultCurrency, 'usd');
     const o = await hostedOrg('tune');
     assert.equal((await bill(o)).limits.events_per_month, 777);
     assert.equal((await bill(o)).limits.replay_sessions_per_month, undefined, 'unlimited');
   } finally {
-    await operator.req('PATCH', '/api/v1/operator/billing/settings', { freeLimits: before.free.limits, projectLimits: before.project.limitsPerProject, defaultCurrency: before.defaultCurrency });
+    await operator.req('PATCH', '/api/v1/operator/billing/settings', { freeLimits: before[0].limits, premiumLimits: before[1].limits, enterpriseLimits: before[2].limits, defaultCurrency: 'eur' });
   }
-  assert.equal((await operator.req('POST', '/api/v1/operator/billing/prices', { productKey: 'nope', stripePriceId: 'price_x1' })).status, 400);
-  assert.equal((await operator.req('POST', '/api/v1/operator/billing/prices', { productKey: 'sso', stripePriceId: P.ssoEur })).status, 409, 'already registered');
+  for (const productKey of ['nope', 'project', 'sso']) {
+    assert.equal((await operator.req('POST', '/api/v1/operator/billing/prices', { productKey, stripePriceId: 'price_x1' })).status, 400, productKey);
+  }
+  assert.equal((await operator.req('POST', '/api/v1/operator/billing/prices', { productKey: 'premium', stripePriceId: P.premiumEur })).status, 409, 'already registered');
   assert.equal((await operator.req('DELETE', '/api/v1/operator/billing/prices/price_ghost')).status, 404);
+  const listed = (await operator.req('GET', '/api/v1/operator/billing')).json;
+  assert.deepEqual(listed.products.filter((p: { active: boolean }) => p.active).map((p: { key: string }) => p.key), ['premium', 'enterprise'], 'the old project and module products are off for sale');
 });
 
-test('free organization: 1 project, the free allowance, no module; the status carries the new fields', async () => {
+test('free organization: 1 project, the free allowance, no module, no subscription', async () => {
   const o = await hostedOrg('free');
   const b = await bill(o);
-  assert.equal(b.paidProjects, 0);
+  assert.equal(b.billingPlan, 'free');
   assert.deepEqual(b.modules, []);
+  assert.equal(b.seats, null);
+  assert.equal(b.minSeats, 3);
+  assert.equal(b.members, 1);
   assert.equal(b.currency, 'eur');
-  assert.deepEqual(b.limits, { events_per_month: 50_000, replay_sessions_per_month: 100, replay_bytes_per_month: 524_288_000 });
+  assert.deepEqual(b.limits, FREE_LIMITS);
   assert.equal(b.usage.projects, 0);
-  assert.equal(b.usage.events, 0);
   assert.equal(b.pendingChange, null);
   assert.ok(Array.isArray(b.plans) && b.enabled === true && 'status' in b && 'currentPeriodEnd' in b && 'cancelAtPeriodEnd' in b && 'hasCustomer' in b, 'existing fields kept');
   assert.equal((await makeProject(o, 'one')).status, 201);
   const second = await makeProject(o, 'two');
   assert.equal(second.status, 429);
-  assert.match(second.text, /billing page/);
+  assert.match(second.text, /Premium/);
   assert.equal((await bill(o)).usage.projects, 1);
 });
 
-test('checkout: refuses nothing to buy, unknown currency or module, a module without price in that currency, absurd quantities', async () => {
-  const o = await hostedOrg('co-bad');
-  const post = (body: object) => o.c.req('POST', `${o.url}/checkout`, body);
-  const before = calls.length;
-  for (const [body, re] of [
-    [{ currency: 'eur', paidProjects: 0, modules: [] }, /Nothing to subscribe/],
-    [{}, /Nothing to subscribe/],
-    [{ currency: 'gbp', paidProjects: 1 }, /not offered/],
-    [{ currency: 'eur', paidProjects: 1, modules: ['teleport'] }, /Unknown module/],
-    [{ currency: 'eur', paidProjects: 0, modules: ['sso', 'ai_replay', 's3_export'] }, /no price in eur/],
-    [{ currency: 'usd', paidProjects: 0, modules: ['sso'] }, /no price in usd/],
-    [{ currency: 'eur', paidProjects: 1001 }, /paidProjects/],
-    [{ currency: 'eur', paidProjects: -1 }, /paidProjects/],
-    [{ currency: 'eur', paidProjects: 1.5 }, /paidProjects/],
-    [{ currency: 'eur', paidProjects: 1, modules: 'sso' }, /modules/],
-  ] as [object, RegExp][]) {
-    const r = await post(body);
-    assert.equal(r.status, 400, `${JSON.stringify(body)} → ${r.status} ${r.text}`);
-    assert.match(r.text, re, JSON.stringify(body));
+test('checkout: refuses a missing or unknown plan, a currency without price, fewer than 3 seats, fewer seats than members, absurd seats; nothing reaches Stripe', async () => {
+  const o = await hostedOrg('chk');
+  await addMembers(o, 3); // 4 members
+  const n0 = calls.length;
+  const bad: [object, number, RegExp?][] = [
+    [{}, 400], [{ plan: 'platinum' }, 400], [{ plan: 'free' }, 400], [{ planId: 'not-a-uuid' }, 400],
+    [{ plan: 'premium', currency: 'jpy' }, 400, /not offered/], [{ plan: 'premium', currency: 'eu' }, 400],
+    [{ plan: 'enterprise', currency: 'usd', seats: 5 }, 400, /no price in usd/],
+    [{ plan: 'enterprise', seats: 2 }, 400, /at least 3 seats/], [{ plan: 'enterprise', seats: 0 }, 400], [{ plan: 'enterprise', seats: -4 }, 400], [{ plan: 'enterprise', seats: 2.5 }, 400],
+    [{ plan: 'enterprise', seats: 10_001 }, 400], [{ plan: 'enterprise', seats: 3 }, 409, /4 members/],
+  ];
+  for (const [body, status, msg] of bad) {
+    const r = await checkout(o, body);
+    assert.equal(r.status, status, `${JSON.stringify(body)}: ${r.text}`);
+    if (msg) assert.match(r.text, msg);
   }
-  assert.equal(calls.slice(before).filter((c) => c.path === '/v1/checkout/sessions').length, 0, 'Stripe never saw a refused order');
+  assert.equal(calls.length, n0, 'no Stripe request');
 });
 
-test('checkout: several lines (projects quantity + modules) in the chosen currency, then the webhook grants them', async () => {
-  const o = await hostedOrg('co');
-  const r = await o.c.req('POST', `${o.url}/checkout`, { currency: 'EUR', paidProjects: 2, modules: ['sso', 'ai_replay', 'sso'] });
+test('checkout: Premium is one line of quantity 1; Enterprise takes the seats asked, or the members with a floor of 3; the currency follows the catalog', async () => {
+  const o = await hostedOrg('chk2');
+  const last = () => calls.filter((c) => c.path === '/v1/checkout/sessions').at(-1)!.body;
+  let r = await checkout(o, { plan: 'premium', seats: 9 });
   assert.equal(r.status, 201, r.text);
   assert.equal(r.json.url, 'https://checkout.stripe.test/s');
-  const s = calls.filter((c) => c.path === '/v1/checkout/sessions').at(-1)!;
-  assert.equal(s.body.get('line_items[0][price]'), P.projectEur);
-  assert.equal(s.body.get('line_items[0][quantity]'), '2');
-  assert.equal(s.body.get('line_items[1][price]'), P.ssoEur);
-  assert.equal(s.body.get('line_items[2][price]'), P.aiEur);
-  assert.equal(s.body.get('line_items[3][price]'), null, 'a module asked twice is one line');
-  assert.equal(s.body.get('client_reference_id'), o.id);
-  // modules only, no paid project: no project line
-  const m = await o.c.req('POST', `${o.url}/checkout`, { currency: 'usd', modules: ['ai_replay'] });
-  assert.equal(m.status, 201, m.text);
-  const ms = calls.filter((c) => c.path === '/v1/checkout/sessions').at(-1)!;
-  assert.equal(ms.body.get('line_items[0][price]'), P.aiUsd);
-  assert.equal(ms.body.get('line_items[1][price]'), null);
-
-  await subscribe(o, [[P.projectEur, 2], [P.ssoEur, 1], [P.aiEur, 1]]);
-  const b = await bill(o);
-  assert.equal(b.paidProjects, 2);
-  assert.deepEqual(b.modules, ['ai_replay', 'sso']);
-  assert.equal(b.currency, 'eur');
-  assert.equal(b.status, 'active');
-  assert.equal(b.pendingChange, null);
-  assert.equal(b.limits.events_per_month, 50_000 + 2 * 200_000);
-  assert.equal(b.limits.replay_sessions_per_month, 100 + 2 * 500);
-  assert.equal(b.limits.replay_bytes_per_month, 524_288_000 + 2 * 2_147_483_648);
-  for (const n of ['a', 'b', 'c']) assert.equal((await makeProject(o, n)).status, 201, `project ${n}: 1 free + 2 paid`);
-  assert.equal((await makeProject(o, 'd')).status, 429, 'the fourth is over the limit');
-  assert.equal((await h.owner.query('SELECT 1 FROM audit_log WHERE organization_id = $1 AND action = $2', [o.id, 'billing.subscription.sync'])).rowCount, 1);
-  assert.equal((await o.c.req('POST', `${o.url}/checkout`, { currency: 'eur', paidProjects: 1 })).status, 409, 'already subscribed: change it instead');
-  // currency locked after the first subscription
-  const hp = await h.owner.query('SELECT billing_currency FROM organizations WHERE id = $1', [o.id]);
-  assert.equal(hp.rows[0].billing_currency, 'eur');
+  assert.equal(last().get('line_items[0][price]'), P.premiumEur);
+  assert.equal(last().get('line_items[0][quantity]'), '1', 'Premium is not per seat: the seats are ignored');
+  assert.equal(last().get('client_reference_id'), o.id);
+  r = await checkout(o, { plan: 'premium', currency: 'USD' });
+  assert.equal(last().get('line_items[0][price]'), P.premiumUsd);
+  r = await checkout(o, { plan: 'enterprise' });
+  assert.equal(r.status, 201, r.text);
+  assert.equal(last().get('line_items[0][price]'), P.enterpriseEur);
+  assert.equal(last().get('line_items[0][quantity]'), '3', '1 member: the minimum of 3 seats');
+  await addMembers(o, 4); // 5 members
+  await checkout(o, { plan: 'enterprise' });
+  assert.equal(last().get('line_items[0][quantity]'), '5', 'default = the members');
+  await checkout(o, { plan: 'enterprise', seats: 12 });
+  assert.equal(last().get('line_items[0][quantity]'), '12');
+  assert.equal((await h.owner.query('SELECT action FROM audit_log WHERE organization_id = $1 AND action = $2', [o.id, 'billing.checkout'])).rowCount, 5);
 });
 
-test('change: an increase is invoiced now and entitled at once; a decrease changes Stripe at once without credit but entitlements last until the period end', async () => {
-  const o = await hostedOrg('chg');
-  await subscribe(o, [[P.projectEur, 2], [P.ssoEur, 1], [P.aiEur, 1]]);
-  for (const n of ['a', 'b', 'c']) assert.equal((await makeProject(o, n)).status, 201);
-  // increase + added module
-  const up = await patch(o, { currency: 'eur', paidProjects: 4, modules: ['sso', 'ai_replay'] });
-  assert.equal(up.status, 200, up.text);
-  assert.match(up.json.url, /^https?:\/\//);
-  assert.equal((await bill(o)).paidProjects, 4);
-  const upCall = updatesOf(o.sub).at(-1)!;
-  assert.equal(upCall.body.get('proration_behavior'), 'always_invoice');
-  assert.equal(upCall.body.get('payment_behavior'), 'error_if_incomplete');
-  assert.equal(upCall.body.get('items[0][quantity]'), '4');
-  // decrease: 4 → 1 project, ai_replay removed
-  const n0 = updatesOf(o.sub).length;
-  const down = await patch(o, { paidProjects: 1, modules: ['sso'] });
-  assert.equal(down.status, 200, down.text);
-  const downCalls = updatesOf(o.sub).slice(n0);
-  assert.equal(downCalls.length, 1, 'only removals/decreases: one call');
-  assert.equal(downCalls[0].body.get('proration_behavior'), 'none', 'no refund, no credit');
-  assert.equal(subs.get(o.sub)!.items.data.find((i) => i.price.id === P.projectEur)!.quantity, 1, 'Stripe already bills the lower quantity from the next invoice');
-  assert.ok(!subs.get(o.sub)!.items.data.some((i) => i.price.id === P.aiEur));
-  // still entitled to what was paid for
+test('webhook after checkout: Premium grants projects, 3 modules and the Premium allowance; Enterprise adds sso and the audit log, per-seat, with its own allowance', async () => {
+  const o = await hostedOrg('grant');
+  await subscribe(o, [[P.premiumEur, 1]]);
   let b = await bill(o);
-  assert.equal(b.paidProjects, 4);
-  assert.deepEqual(b.modules, ['ai_replay', 'sso']);
-  assert.deepEqual(b.pendingChange, { paidProjects: 1, modules: ['sso'], effectiveAt: new Date(PERIOD_END * 1000).toISOString() });
-  assert.equal(b.limits.events_per_month, 50_000 + 4 * 200_000);
-  assert.equal((await makeProject(o, 'd')).status, 201, 'the 4th and 5th projects are still allowed this period');
-  assert.equal((await makeProject(o, 'e')).status, 201);
-  // a replayed webhook must not erase the retained values
-  assert.equal((await webhook(evt(o.sub))).status, 200);
-  assert.equal((await bill(o)).paidProjects, 4);
-  // period end passes (no new webhook needed): the lower values apply, projects are kept but nothing new can be created
+  assert.equal(b.billingPlan, 'premium');
+  assert.deepEqual(b.modules, PREMIUM_MODULES);
+  assert.equal(b.seats, null);
+  assert.deepEqual(b.limits, PREMIUM_LIMITS);
+  assert.equal(b.currency, 'eur');
+  for (let i = 0; i < 3; i++) assert.equal((await makeProject(o, `p${i}`)).status, 201, 'unlimited projects');
+  await subscribe(o, [[P.enterpriseEur, 6]]);
+  b = await bill(o);
+  assert.equal(b.billingPlan, 'enterprise');
+  assert.deepEqual(b.modules, ALL_MODULES);
+  assert.equal(b.seats, 6);
+  assert.deepEqual(b.limits, ENTERPRISE_LIMITS);
+  assert.deepEqual(await row(o), { ...(await row(o)), billing_plan: 'enterprise', billing_seats: 6, retained_plan: null, retained_until: null });
+});
+
+test('change: Premium to Enterprise is invoiced now and entitled at once; the plan line is changed in place, never duplicated', async () => {
+  const o = await hostedOrg('up');
+  await subscribe(o, [[P.premiumEur, 1]]);
+  const n0 = updatesOf(o.sub).length;
+  let r = await patch(o, { plan: 'enterprise', seats: 2 });
+  assert.equal(r.status, 400, 'a minimum of 3 seats is enforced by the server');
+  r = await patch(o, { plan: 'enterprise', currency: 'usd', seats: 4 });
+  assert.equal(r.status, 409, 'the subscription currency cannot change');
+  assert.equal(updatesOf(o.sub).length, n0);
+  r = await patch(o, { plan: 'enterprise', seats: 4 });
+  assert.equal(r.status, 200, r.text);
+  const u = updatesOf(o.sub).at(-1)!.body;
+  assert.equal(u.get('proration_behavior'), 'always_invoice');
+  assert.equal(u.get('payment_behavior'), 'error_if_incomplete');
+  assert.equal(u.get('items[0][price]'), P.enterpriseEur);
+  assert.equal(u.get('items[0][quantity]'), '4');
+  assert.equal(subs.get(o.sub)!.items.data.length, 1);
+  const b = await bill(o);
+  assert.deepEqual([b.billingPlan, b.seats, b.pendingChange], ['enterprise', 4, null]);
+  assert.deepEqual(b.modules, ALL_MODULES);
+});
+
+test('change: Enterprise to Premium changes Stripe at once without credit, but the organization keeps Enterprise (sso, seats, allowance) until the period end; then Premium', async () => {
+  const o = await hostedOrg('down');
+  await subscribe(o, [[P.enterpriseEur, 5]]);
+  const r = await patch(o, { plan: 'premium' });
+  assert.equal(r.status, 200, r.text);
+  const u = updatesOf(o.sub).at(-1)!.body;
+  assert.equal(u.get('proration_behavior'), 'none');
+  assert.equal(u.get('items[0][price]'), P.premiumEur);
+  assert.equal(u.get('items[0][quantity]'), '1');
+  assert.equal(subs.get(o.sub)!.items.data.length, 1);
+  let b = await bill(o);
+  assert.deepEqual([b.billingPlan, b.seats], ['enterprise', 5], 'what was paid for stays until the period end');
+  assert.deepEqual(b.modules, ALL_MODULES);
+  assert.deepEqual(b.limits, ENTERPRISE_LIMITS);
+  assert.deepEqual(b.pendingChange, { plan: 'premium', seats: null, effectiveAt: new Date(PERIOD_END * 1000).toISOString() });
+  assert.deepEqual(await row(o), { ...(await row(o)), billing_plan: 'premium', retained_plan: 'enterprise', retained_seats: 5 });
   await h.owner.query(`UPDATE organizations SET retained_until = now() - interval '1 second' WHERE id = $1`, [o.id]);
   b = await bill(o);
-  assert.equal(b.paidProjects, 1);
-  assert.deepEqual(b.modules, ['sso']);
+  assert.equal(b.billingPlan, 'premium', 'period over');
+  assert.deepEqual(b.modules, PREMIUM_MODULES);
+  assert.deepEqual(b.limits, PREMIUM_LIMITS);
   assert.equal(b.pendingChange, null);
-  assert.equal(b.limits.events_per_month, 50_000 + 200_000);
-  assert.equal(b.usage.projects, 5, 'no project is deleted');
-  assert.equal((await makeProject(o, 'f')).status, 429);
-  const { EntitlementsService } = await import('../billing/entitlements.service.js');
-  const ent = h.app.get(EntitlementsService);
-  assert.equal(await ent.hasModule(o.id, 'sso'), true);
-  assert.equal(await ent.hasModule(o.id, 'ai_replay'), false, 'removed module is gone after the period end');
-  // the renewal webhook (new period) keeps the stored values consistent
-  for (const it of subs.get(o.sub)!.items.data) it.current_period_end = PERIOD_END + 2_592_000;
-  assert.equal((await webhook(evt(o.sub))).status, 200);
-  assert.equal((await row(o)).retained_until, null);
-  assert.equal((await bill(o)).paidProjects, 1);
+  // and back to Enterprise within the same period never lowers what is paid now
+  assert.equal((await patch(o, { plan: 'enterprise', seats: 3 })).status, 200);
+  assert.deepEqual([(await bill(o)).billingPlan, (await bill(o)).seats], ['enterprise', 3]);
 });
 
-test('change: a decrease then an increase back within the period never lowers below what is paid now', async () => {
-  const o = await hostedOrg('updown');
-  await subscribe(o, [[P.projectEur, 5]]);
-  assert.equal((await patch(o, { paidProjects: 2 })).status, 200);
-  assert.equal((await bill(o)).paidProjects, 5);
-  assert.equal((await patch(o, { paidProjects: 3 })).status, 200, 'a second, smaller decrease');
-  assert.equal((await bill(o)).paidProjects, 5, 'the highest paid-for value holds until the period end');
-  assert.equal((await patch(o, { paidProjects: 6 })).status, 200);
-  const b = await bill(o);
-  assert.equal(b.paidProjects, 6);
-  assert.equal(b.pendingChange, null, 'higher than before: nothing left to wait for');
-  assert.equal((await row(o)).retained_until, null);
-});
-
-test('change: 0 paid projects and no module ends the subscription at the period end; picking something again resumes it', async () => {
-  const o = await hostedOrg('zero');
-  await subscribe(o, [[P.projectEur, 2], [P.ssoEur, 1]]);
-  const r = await patch(o, { paidProjects: 0, modules: [] });
-  assert.equal(r.status, 200, r.text);
-  const last = updatesOf(o.sub).at(-1)!;
-  assert.equal(last.body.get('cancel_at_period_end'), 'true');
-  assert.equal(last.body.get('proration_behavior'), 'none');
-  assert.equal(subs.get(o.sub)!.items.data.length, 2, 'lines untouched: a subscription cannot be empty');
+test('change: seats go up at once (invoiced), go down at the period end, never below 3 nor below the members; a change that moves nothing calls nothing', async () => {
+  const o = await hostedOrg('seats');
+  await subscribe(o, [[P.enterpriseEur, 6]]);
+  await addMembers(o, 3); // 4 members
+  const n0 = updatesOf(o.sub).length;
+  assert.equal((await patch(o, { plan: 'enterprise', seats: 6 })).status, 200);
+  assert.equal(updatesOf(o.sub).length, n0, 'same plan, same seats: nothing sent to Stripe');
+  assert.equal((await patch(o, { plan: 'enterprise', seats: 2 })).status, 400);
+  const below = await patch(o, { plan: 'enterprise', seats: 3 });
+  assert.equal(below.status, 409, 'fewer seats than the 4 members');
+  assert.match(below.text, /4 members/);
+  assert.equal(updatesOf(o.sub).length, n0);
+  assert.equal((await patch(o, { plan: 'enterprise', seats: 8 })).status, 200);
+  assert.equal(updatesOf(o.sub).at(-1)!.body.get('proration_behavior'), 'always_invoice');
+  assert.equal((await bill(o)).seats, 8);
+  assert.equal((await patch(o, { plan: 'enterprise', seats: 4 })).status, 200);
+  assert.equal(updatesOf(o.sub).at(-1)!.body.get('proration_behavior'), 'none');
   let b = await bill(o);
-  assert.equal(b.cancelAtPeriodEnd, true);
-  assert.equal(b.paidProjects, 2, 'paid until the period end');
-  assert.deepEqual(b.modules, ['sso']);
-  // changed my mind
-  assert.equal((await patch(o, { paidProjects: 2, modules: ['sso'] })).status, 200);
+  assert.equal(b.seats, 8, 'the 8 paid seats last until the period end');
+  assert.deepEqual(b.pendingChange, { plan: 'enterprise', seats: 4, effectiveAt: new Date(PERIOD_END * 1000).toISOString() });
+  await h.owner.query(`UPDATE organizations SET retained_until = now() - interval '1 second' WHERE id = $1`, [o.id]);
+  b = await bill(o);
+  assert.equal(b.seats, 4);
+  // decrease, then increase back within the period: never below what is paid now
+  await h.owner.query(`UPDATE organizations SET retained_until = NULL, retained_plan = NULL, retained_seats = 0 WHERE id = $1`, [o.id]);
+  assert.equal((await patch(o, { plan: 'enterprise', seats: 5 })).status, 200);
+  assert.equal((await bill(o)).seats, 5);
+});
+
+test('seats: Enterprise refuses a new member (invitation, acceptance, SSO) beyond the paid seats with a 402 seats_exhausted; raising the seats lifts it; Premium and free have no seat cap', async () => {
+  const o = await hostedOrg('cap');
+  await subscribe(o, [[P.enterpriseEur, 3]]);
+  await addMembers(o, 1); // 2 members of 3
+  const first = await invite(o, `a-${run}@e2e.test`);
+  assert.equal(first.status, 201, first.text);
+  assert.equal((await bill(o)).invitations, 1);
+  const refused = await invite(o, `b-${run}@e2e.test`);
+  assert.equal(refused.status, 402, 'the open invitation holds the third seat');
+  assert.equal(refused.json.error, 'seats_exhausted');
+  assert.equal(refused.json.seats, 3);
+  assert.match(refused.json.message, /billing page/);
+  assert.equal((await h.owner.query('SELECT 1 FROM invitations WHERE organization_id = $1', [o.id])).rowCount, 1, 'nothing was created');
+  // revoking the invitation frees the seat
+  assert.equal((await o.c.req('DELETE', `/api/v1/organizations/${o.id}/invitations/${first.json.id}`)).status, 204);
+  assert.equal((await invite(o, `b-${run}@e2e.test`)).status, 201);
+  // a member who got in meanwhile (full organization) takes the seat: the invitation cannot be accepted, and stays valid
+  await addMembers(o, 1);
+  const { sha256 } = await import('../core/crypto.js');
+  const inv = (await h.owner.query('SELECT id FROM invitations WHERE organization_id = $1', [o.id])).rows[0].id;
+  await h.owner.query('UPDATE invitations SET token_hash = $1 WHERE id = $2', [sha256('tok-seat-accept-' + run), inv]);
+  const guest = new Client(h.base);
+  const acc = await guest.req('POST', '/api/v1/invitations/accept', { token: 'tok-seat-accept-' + run, password: 'another long password', name: 'G' });
+  assert.equal(acc.status, 402, acc.text);
+  assert.equal(acc.json.error, 'seats_exhausted');
+  assert.equal((await h.owner.query('SELECT accepted_at FROM invitations WHERE id = $1', [inv])).rows[0].accepted_at, null, 'the token is not used up');
+  // more seats: the same invitation now goes through
+  assert.equal((await patch(o, { plan: 'enterprise', seats: 4 })).status, 200);
+  assert.equal((await guest.req('POST', '/api/v1/invitations/accept', { token: 'tok-seat-accept-' + run, password: 'another long password', name: 'G' })).status, 200);
+  assert.equal((await bill(o)).members, 4);
+  // no cap on Premium
+  const p = await hostedOrg('nocap');
+  await subscribe(p, [[P.premiumEur, 1]]);
+  await addMembers(p, 5);
+  assert.equal((await invite(p, `c-${run}@e2e.test`)).status, 201);
+  const f = await hostedOrg('nocapfree');
+  await addMembers(f, 5);
+  assert.equal((await invite(f, `d-${run}@e2e.test`)).status, 201);
+});
+
+test('cancel at the period end keeps every right until the end; resuming works from the page; past_due keeps the plan, canceled and unpaid drop it', async () => {
+  const o = await hostedOrg('cancel');
+  await subscribe(o, [[P.enterpriseEur, 3]]);
+  subs.get(o.sub)!.cancel_at_period_end = true; // cancelled from the Stripe portal
+  assert.equal((await webhook(evt(o.sub))).status, 200);
+  let b = await bill(o);
+  assert.deepEqual([b.billingPlan, b.cancelAtPeriodEnd, b.modules.includes('sso')], ['enterprise', true, true]);
+  assert.equal((await patch(o, { plan: 'enterprise', seats: 3 })).status, 200, 'resuming: even with nothing else to change');
+  assert.equal(updatesOf(o.sub).at(-1)!.body.get('cancel_at_period_end'), 'false');
   assert.equal(subs.get(o.sub)!.cancel_at_period_end, false);
   assert.equal((await bill(o)).cancelAtPeriodEnd, false);
-  // the period ends: Stripe deletes the subscription
-  subs.get(o.sub)!.status = 'canceled';
-  assert.equal((await webhook(evt(o.sub, 'customer.subscription.deleted'))).status, 200);
-  b = await bill(o);
-  assert.equal(b.paidProjects, 0);
-  assert.deepEqual(b.modules, []);
-  assert.equal(b.status, 'canceled');
-  assert.equal(b.limits.events_per_month, 50_000);
-  assert.equal(b.currency, 'eur', 'the currency stays: Stripe locks the customer to it');
-  assert.equal((await row(o)).retained_until, null, 'a cancelled subscription keeps nothing');
-  const { EntitlementsService } = await import('../billing/entitlements.service.js');
-  assert.equal(await h.app.get(EntitlementsService).hasModule(o.id, 'sso'), false);
-  assert.equal((await patch(o, { paidProjects: 1 })).status, 409, 'no live subscription: subscribe first');
-  assert.equal((await o.c.req('POST', `${o.url}/checkout`, { currency: 'usd', paidProjects: 1 })).status, 409, 'cannot change currency after a subscription');
-  assert.equal((await o.c.req('POST', `${o.url}/checkout`, { currency: 'eur', paidProjects: 1 })).status, 201, 'same currency: subscribe again');
-});
-
-test('change: only modules left removes the project line; only projects removes the modules; each is validated first', async () => {
-  const o = await hostedOrg('mix');
-  await subscribe(o, [[P.projectEur, 3], [P.ssoEur, 1]]);
-  assert.equal((await patch(o, { paidProjects: 0, modules: ['sso', 'ai_replay'] })).status, 200);
-  assert.deepEqual(subs.get(o.sub)!.items.data.map((i) => i.price.id).sort(), [P.aiEur, P.ssoEur].sort());
-  assert.equal((await bill(o)).paidProjects, 3, 'the project line is paid until the period end');
-  const calls0 = calls.length;
-  for (const [body, status] of [
-    [{ currency: 'usd', paidProjects: 1 }, 409],
-    [{ paidProjects: 1, modules: ['teleport'] }, 400],
-    [{ paidProjects: 1, modules: ['s3_export'] }, 400],
-    [{ paidProjects: 5000 }, 400],
-  ] as [object, number][]) assert.equal((await patch(o, body)).status, status, JSON.stringify(body));
-  assert.equal(calls.slice(calls0).filter((c) => c.method === 'POST').length, 0, 'nothing reached Stripe');
-  assert.equal((await patch(o, { paidProjects: 1, modules: [] })).status, 200);
-  assert.deepEqual(subs.get(o.sub)!.items.data.map((i) => i.price.id), [P.projectEur]);
-});
-
-test('change: Stripe refusing the payment is a 402, any other Stripe failure a 502, and the local state does not move', async () => {
-  const o = await hostedOrg('fail');
-  await subscribe(o, [[P.projectEur, 1]]);
-  for (const [status, expected] of [[402, 402], [500, 502]] as const) {
-    forcedStatus.set(`POST /v1/subscriptions/${o.sub}`, status);
-    try { assert.equal((await patch(o, { paidProjects: 3 })).status, expected, `Stripe ${status}`); } finally { forcedStatus.delete(`POST /v1/subscriptions/${o.sub}`); }
-    assert.equal((await bill(o)).paidProjects, 1);
+  for (const status of ['past_due', 'trialing']) {
+    subs.get(o.sub)!.status = status;
+    await webhook(evt(o.sub));
+    assert.equal((await bill(o)).billingPlan, 'enterprise', status);
   }
-  assert.equal((await patch(o, { paidProjects: 3 })).status, 200);
-  assert.equal((await bill(o)).paidProjects, 3);
+  for (const status of ['unpaid', 'incomplete_expired', 'canceled']) {
+    subs.get(o.sub)!.status = status;
+    await webhook(evt(o.sub, status === 'canceled' ? 'customer.subscription.deleted' : undefined));
+    b = await bill(o);
+    assert.deepEqual([b.billingPlan, b.modules, b.seats, b.limits.events_per_month], ['free', [], null, 50_000], status);
+  }
+  assert.equal((await patch(o, { plan: 'premium' })).status, 409, 'no live subscription: subscribe first');
 });
 
-test('only the owner changes the subscription: an API key, a member and an anonymous caller are refused before Stripe', async () => {
-  const o = await hostedOrg('perm');
-  await subscribe(o, [[P.projectEur, 1]]);
-  const project = (await makeProject(o, 'k')).json.id as string;
-  const key = (await o.c.req('POST', `/api/v1/projects/${project}/api-keys`, { name: 'all', scopes: ['read', 'write'] })).json.secret as string;
-  const bearer = new Client(h.base, { authorization: `Bearer ${key}` });
-  const n0 = calls.length;
-  const r = await bearer.req('PATCH', `${o.url}/subscription`, { paidProjects: 9 });
-  assert.ok(r.status === 403 || r.status === 404, `${r.status} ${r.text}`);
-  assert.equal((await new Client(h.base).req('PATCH', `${o.url}/subscription`, { paidProjects: 9 })).status, 401);
-  assert.ok([403, 404].includes((await owner.req('PATCH', `${o.url}/subscription`, { paidProjects: 9 })).status), 'another organization\'s owner');
-  assert.equal(calls.length, n0);
-  assert.equal((await bill(o)).paidProjects, 1);
+test('an old subscription (paid projects and modules) keeps what it had: Premium, or Enterprise without seat cap when it holds sso; changing the plan replaces the old lines', async () => {
+  const o = await hostedOrg('legacy');
+  for (const [k, p] of [['project', P.projectEur], ['sso', P.ssoEur], ['ai_replay', P.aiEur]] as const) await register(k, p); // the old products, off for sale, keep their prices
+  await subscribe(o, [[P.projectEur, 3], [P.aiEur, 1]]);
+  let b = await bill(o);
+  assert.deepEqual([b.billingPlan, b.seats], ['premium', null]);
+  await subscribe(o, [[P.projectEur, 3], [P.ssoEur, 1]]);
+  b = await bill(o);
+  assert.deepEqual([b.billingPlan, b.seats], ['enterprise', null], 'sso = Enterprise, no seat cap on an old subscription');
+  assert.equal((await invite(o, `l-${run}@e2e.test`)).status, 201);
+  const r = await patch(o, { plan: 'premium' });
+  assert.equal(r.status, 200, r.text);
+  const u = updatesOf(o.sub).at(-1)!.body;
+  assert.equal(u.get('items[0][price]'), P.premiumEur);
+  assert.equal(subs.get(o.sub)!.items.data.length, 1, 'the old lines are gone');
+  assert.equal(subs.get(o.sub)!.items.data[0].price.id, P.premiumEur);
+  b = await bill(o);
+  assert.equal(b.billingPlan, 'enterprise', 'the old Enterprise rights last until the period end');
+  assert.equal(b.pendingChange?.plan, 'premium');
 });
 
 test('lines Stripe sends that match nothing in the catalog grant nothing; a plan-less unknown subscription falls back to the free offer', async () => {
   const o = await hostedOrg('unk');
-  await subscribe(o, [[P.projectEur, 1], [P.unknown, 1]]);
-  let b = await bill(o);
-  assert.equal(b.paidProjects, 1);
+  await subscribe(o, [[P.unknown, 1]]);
+  const b = await bill(o);
+  assert.equal(b.billingPlan, 'free');
   assert.deepEqual(b.modules, []);
-  const o2 = await hostedOrg('unk2');
-  await subscribe(o2, [[P.unknown, 1]]);
-  b = await bill(o2);
-  assert.equal(b.status, 'active');
-  assert.equal(b.paidProjects, 0);
-  assert.equal(b.limits.events_per_month, 50_000);
+  await subscribe(o, [[P.unknown, 1], [P.premiumEur, 1]]);
+  assert.equal((await bill(o)).billingPlan, 'premium', 'the known line grants, the unknown one adds nothing');
+  assert.equal((await patch(o, { plan: 'enterprise', seats: 3 })).status, 200);
+  assert.ok(subs.get(o.sub)!.items.data.some((i) => i.price.id === P.unknown), 'an unknown line is left untouched by a change');
+});
+
+test('change: Stripe refusing the payment is a 402, any other Stripe failure a 502, and the local state does not move', async () => {
+  const o = await hostedOrg('fail');
+  await subscribe(o, [[P.premiumEur, 1]]);
+  forcedStatus.set(`POST /v1/subscriptions/${o.sub}`, 402);
+  try {
+    const r = await patch(o, { plan: 'enterprise', seats: 3 });
+    assert.equal(r.status, 402, r.text);
+    forcedStatus.set(`POST /v1/subscriptions/${o.sub}`, 500);
+    assert.equal((await patch(o, { plan: 'enterprise', seats: 3 })).status, 502);
+  } finally { forcedStatus.delete(`POST /v1/subscriptions/${o.sub}`); }
+  assert.equal((await bill(o)).billingPlan, 'premium');
+  assert.equal((await patch(o, { plan: 'enterprise', seats: 3 })).status, 200, 'works again once Stripe does');
+});
+
+test('only the owner changes the subscription: an API key, a member and an anonymous caller are refused before Stripe', async () => {
+  const o = await hostedOrg('perm');
+  await subscribe(o, [[P.premiumEur, 1]]);
+  const project = (await makeProject(o, 'k')).json.id as string;
+  const key = (await o.c.req('POST', `/api/v1/projects/${project}/api-keys`, { name: 'all', scopes: ['read', 'write'] })).json.secret as string;
+  const bearer = new Client(h.base, { authorization: `Bearer ${key}` });
+  const n0 = calls.length;
+  for (const body of [{ plan: 'enterprise', seats: 5 }]) {
+    const r = await bearer.req('PATCH', `${o.url}/subscription`, body);
+    assert.ok(r.status === 403 || r.status === 404, `${r.status} ${r.text}`);
+    assert.equal((await new Client(h.base).req('PATCH', `${o.url}/subscription`, body)).status, 401);
+    assert.ok([403, 404].includes((await owner.req('PATCH', `${o.url}/subscription`, body)).status), 'another organization\'s owner');
+    assert.ok([403, 404].includes((await bearer.req('POST', `${o.url}/checkout`, { plan: 'premium' })).status));
+  }
+  assert.equal(calls.length, n0);
+  assert.equal((await bill(o)).billingPlan, 'premium');
 });
 
 test('concurrent webhooks and changes are serialized per organization and end on the Stripe state', async () => {
   const o = await hostedOrg('race');
-  await subscribe(o, [[P.projectEur, 1]]);
+  await subscribe(o, [[P.enterpriseEur, 3]]);
   getDelayMs = 25;
   try {
     const item = () => subs.get(o.sub)!.items.data[0];
     const burst = [1, 2, 3, 4, 5, 6].map(async (i) => {
-      if (i === 3) item().quantity = 3;
-      if (i === 5) item().quantity = 5;
+      if (i === 3) item().quantity = 5;
+      if (i === 5) item().quantity = 7;
       return webhook(evt(o.sub));
     });
-    const results = await Promise.all(burst);
-    assert.ok(results.every((r) => r.status === 200));
-    assert.equal(subs.get(o.sub)!.items.data[0].quantity, 5);
+    assert.ok((await Promise.all(burst)).every((r) => r.status === 200));
     await webhook(evt(o.sub)); // settles on the final Stripe state
-    assert.equal((await row(o)).paid_projects, 5);
+    assert.equal((await row(o)).billing_seats, 7);
     // two changes and a webhook at the same time: one after the other, never interleaved
-    const [a, b, w] = await Promise.all([patch(o, { paidProjects: 7 }), patch(o, { paidProjects: 9 }), webhook(evt(o.sub))]);
+    const [a, b, w] = await Promise.all([patch(o, { plan: 'enterprise', seats: 9 }), patch(o, { plan: 'enterprise', seats: 11 }), webhook(evt(o.sub))]);
     assert.ok([a.status, b.status].every((s) => s === 200), `${a.text} ${b.text}`);
     assert.equal(w.status, 200);
     const finalQty = subs.get(o.sub)!.items.data[0].quantity;
-    assert.ok(finalQty === 7 || finalQty === 9);
+    assert.ok(finalQty === 9 || finalQty === 11);
     assert.equal(subs.get(o.sub)!.items.data.length, 1, 'the line was updated, never duplicated');
-    assert.equal((await row(o)).paid_projects, finalQty, 'the mirror equals Stripe');
+    assert.equal((await row(o)).billing_seats, finalQty, 'the mirror equals Stripe');
     // deleted + updated racing: the cancellation wins whatever the arrival order
     subs.get(o.sub)!.status = 'canceled';
     const end = await Promise.all([webhook(evt(o.sub)), webhook(evt(o.sub, 'customer.subscription.deleted')), webhook(evt(o.sub))]);
     assert.ok(end.every((r) => r.status === 200));
     const fin = await row(o);
-    assert.equal(fin.billing_status, 'canceled');
-    assert.equal(fin.paid_projects, 0);
-    assert.deepEqual(fin.billing_modules, []);
+    assert.deepEqual([fin.billing_status, fin.billing_plan, fin.billing_seats], ['canceled', 'free', 0]);
   } finally { getDelayMs = 0; }
 });
 
-test('organization deletion cancels a per-project subscription at Stripe first, whatever its lines and its pending end', async () => {
+test('organization deletion cancels a subscription at Stripe first, whatever its lines and its pending end', async () => {
   const o = await hostedOrg('purge');
-  await subscribe(o, [[P.projectEur, 3], [P.ssoEur, 1]], { cancel_at_period_end: true });
+  await subscribe(o, [[P.enterpriseEur, 3]], { cancel_at_period_end: true });
   const { PurgeService } = await import('../retention/purge.service.js');
   assert.equal((await o.c.req('POST', `/api/v1/organizations/${o.id}/deletion`, { graceDays: 1 })).status, 200, 'a subscription that already ends is not renewing: deletion can be scheduled');
   await h.app.get(PurgeService).deleteOrganization(o.id);
@@ -643,46 +708,45 @@ test('organization deletion cancels a per-project subscription at Stripe first, 
   assert.equal((await h.owner.query('SELECT 1 FROM organizations WHERE id = $1', [o.id])).rowCount, 0);
 });
 
-test('modules: the gate answers 402 module_required through HTTP until the module is paid, and follows the subscription (past_due, cancel, removal)', async () => {
+test('modules: the gate answers 402 module_required through HTTP; Premium opens ai_replay but not sso; Enterprise opens sso; it follows past_due, cancel and a downgrade', async () => {
   const o = await hostedOrg('mod');
   const { MODULE_GATE } = await import('../modules/gate.js');
   const gate = h.app.get<import('../modules/gate.js').ModuleGate>(MODULE_GATE);
   const body = { issuer: 'http://idp.example.com', clientId: 'x', clientSecret: 'y' }; // refused later (https): 400 proves the guard let the call through
   const sso = () => o.c.req('PUT', `/api/v1/organizations/${o.id}/sso`, body);
   const refused = { statusCode: 402, error: 'module_required', module: 'sso', message: 'The "sso" module is not part of this plan or licence' };
-  // organization without any subscription
   const none = await sso();
   assert.equal(none.status, 402, none.text);
   assert.deepEqual(none.json, refused);
-  // paid
-  await subscribe(o, [[P.ssoEur, 1]]);
+  await subscribe(o, [[P.premiumEur, 1]]);
+  assert.deepEqual((await sso()).json, refused, 'Premium has no sso');
+  assert.equal(await gate.has(o.id, 'ai_replay'), true);
+  assert.equal(await gate.has(o.id, 's3_export'), true);
+  assert.equal(await gate.has(o.id, 'audit_log_advanced'), false);
+  await assert.rejects(gate.assert(o.id, 'sso'), (e: any) => e.getStatus() === 402 && e.getResponse().error === 'module_required' && e.getResponse().module === 'sso');
+  await subscribe(o, [[P.enterpriseEur, 3]]);
   assert.equal((await sso()).status, 400);
-  assert.equal(await gate.has(o.id, 'sso'), true);
-  assert.equal(await gate.has(o.id, 'ai_replay'), false, 'a module that was not bought stays closed');
-  await assert.rejects(gate.assert(o.id, 'ai_replay'), (e: any) => e.getStatus() === 402 && e.getResponse().error === 'module_required' && e.getResponse().module === 'ai_replay');
+  assert.equal(await gate.has(o.id, 'audit_log_advanced'), true);
   assert.equal(await gate.has(randomUUID(), 'sso'), false, 'unknown organization');
   assert.equal(await gate.has(null, 'sso'), false, 'no organization: only a licence could grant');
-  // card being retried: still on
   subs.get(o.sub)!.status = 'past_due';
   assert.equal((await webhook(evt(o.sub))).status, 200);
   assert.equal((await sso()).status, 400, 'past_due keeps the module');
-  // cancelled at period end: kept until the end, then gone
   subs.get(o.sub)!.status = 'active';
   subs.get(o.sub)!.cancel_at_period_end = true;
   assert.equal((await webhook(evt(o.sub))).status, 200);
   assert.equal((await sso()).status, 400, 'cancel at period end: the paid period is honoured');
   subs.get(o.sub)!.status = 'canceled';
   assert.equal((await webhook(evt(o.sub, 'customer.subscription.deleted'))).status, 200);
-  assert.equal((await sso()).status, 402, 'subscription over');
-  assert.deepEqual((await sso()).json, refused);
+  assert.deepEqual((await sso()).json, refused, 'subscription over');
 });
 
-test('modules: a module removed from the subscription stays until the period end, then answers 402; concurrent requests during a webhook never see a 5xx or a mix', async () => {
+test('modules: sso stays after a downgrade to Premium until the period end, then answers 402; concurrent requests during a webhook never see a 5xx or a mix', async () => {
   const o = await hostedOrg('modrm');
   const sso = () => o.c.req('PUT', `/api/v1/organizations/${o.id}/sso`, { issuer: 'http://idp.example.com', clientId: 'x', clientSecret: 'y' });
-  await subscribe(o, [[P.ssoEur, 1], [P.aiEur, 1]]);
-  // removal: the subscription now carries only ai_replay; sso is retained until the period end
-  subs.get(o.sub)!.items.data = subs.get(o.sub)!.items.data.filter((it) => it.price.id !== P.ssoEur);
+  await subscribe(o, [[P.enterpriseEur, 3]]);
+  subs.get(o.sub)!.items.data[0].price.id = P.premiumEur;
+  subs.get(o.sub)!.items.data[0].quantity = 1;
   const burst = await Promise.all([...Array.from({ length: 10 }, () => sso()), webhook(evt(o.sub)), ...Array.from({ length: 10 }, () => sso())]);
   const codes = burst.map((r) => r.status);
   assert.ok(codes.every((c) => c === 200 || c === 400 || c === 402), `unexpected statuses ${codes}`);
@@ -691,10 +755,10 @@ test('modules: a module removed from the subscription stays until the period end
   assert.equal((await sso()).status, 402, 'period over');
 });
 
-test('ingestion quotas follow the pool: free allowance, then + per paid project (set in the database)', async () => {
+test('ingestion quotas follow the plan: free allowance, then the Premium allowance (set in the database)', async () => {
   const o = await hostedOrg('ing');
   const project = (await makeProject(o, 'p', { allowedOrigins: ['https://shop.example.com'] })).json;
-  await h.owner.query(`UPDATE billing_settings SET free_limits = '{"events_per_month": 3}', project_limits = '{"events_per_month": 2}' WHERE id = 'default'`);
+  await h.owner.query(`UPDATE billing_settings SET free_limits = '{"events_per_month": 3}', premium_limits = '{"events_per_month": 5}' WHERE id = 'default'`);
   const { EntitlementsService } = await import('../billing/entitlements.service.js');
   h.app.get(EntitlementsService).invalidate();
   try {
@@ -703,11 +767,11 @@ test('ingestion quotas follow the pool: free allowance, then + per paid project 
     const usage = h.app.get((await import('../core/usage.service.js')).UsageService);
     usage.add(o.id, 'events', 3);
     assert.equal((await send(1)).status, 429, 'free allowance (3) reached');
-    // one paid project lifts the pool to 5 (the ingestion cache keeps a project context 30 s: read the limits through the status)
-    await subscribe(o, [[P.projectEur, 1]]);
+    // Premium lifts the allowance to 5 (the ingestion cache keeps a project context 30 s: read the limits through the status)
+    await subscribe(o, [[P.premiumEur, 1]]);
     assert.equal((await bill(o)).limits.events_per_month, 5);
   } finally {
-    await h.owner.query(`UPDATE billing_settings SET free_limits = '{"events_per_month": 50000, "replay_sessions_per_month": 100, "replay_bytes_per_month": 524288000}', project_limits = '{"events_per_month": 200000, "replay_sessions_per_month": 500, "replay_bytes_per_month": 2147483648}' WHERE id = 'default'`);
+    await h.owner.query(`UPDATE billing_settings SET free_limits = '${JSON.stringify(FREE_LIMITS)}', premium_limits = '${JSON.stringify(PREMIUM_LIMITS)}' WHERE id = 'default'`);
     h.app.get(EntitlementsService).invalidate();
   }
 });

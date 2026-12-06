@@ -13,23 +13,29 @@ export interface Usage { period: string; usage: UsageCounters; limits: Limits; d
 export interface OrgDetail { id: string; name: string; status?: string; plan?: { name: string; limits: Limits; features?: unknown } | null }
 
 export interface BillingPlan { id: string; name: string; monthlyPriceCents: number | null; limits: Limits }
-/** Premium modules sold on top of the projects. */
+/** Modules of the premium plans: Premium has the first three, Enterprise all five. */
 export const PREMIUM_MODULES = ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'] as const;
 export type PremiumModule = (typeof PREMIUM_MODULES)[number];
+export type PlanKey = 'free' | 'premium' | 'enterprise';
+export type SoldPlan = Exclude<PlanKey, 'free'>;
+export interface PendingChange { plan: PlanKey; seats: number | null; effectiveAt: string }
 export interface Billing {
   enabled: boolean; status: string; plan: { id: string; name: string } | null; currentPeriodEnd: string | null;
   cancelAtPeriodEnd: boolean; hasCustomer: boolean; plans: BillingPlan[];
-  /** Per-project billing; absent on older servers. */
-  paidProjects?: number; modules?: string[]; currency?: string | null; usage?: Partial<UsageCounters>; limits?: Limits;
+  /** Hosted plan of the subscription; absent on older servers (then: free). */
+  billingPlan?: PlanKey;
+  /** Paid seats (Enterprise); null = no cap. */
+  seats?: number | null; members?: number; invitations?: number; minSeats?: number;
+  modules?: string[]; currency?: string | null; usage?: Partial<UsageCounters>; limits?: Limits; pendingChange?: PendingChange | null;
 }
-/** Amounts are in the smallest unit of the currency (cents for EUR, yen for JPY). */
-export interface BillingCatalog {
-  enabled: boolean; defaultCurrency: string; currencies: string[];
-  free: { projects: number; limits?: Limits };
-  project: { prices: Record<string, { unitAmount: number; interval: 'month' }>; limitsPerProject: Limits };
-  modules: { key: string; name: string; description: string; prices: Record<string, { unitAmount: number }> }[];
+/** Amounts are in the smallest unit of the currency (cents for EUR, yen for JPY). `projects: null` = unlimited; a missing limit = unlimited. */
+export interface CatalogPlan {
+  key: PlanKey; name: string; limits: Limits; modules: string[]; projects: number | null;
+  prices: Record<string, { unitAmount: number; interval: 'month'; perSeat?: boolean; minSeats?: number }>;
 }
-export interface BillingSelection { currency: string; paidProjects: number; modules: string[] }
+export interface BillingCatalog { enabled: boolean; defaultCurrency: string; currencies: string[]; plans: CatalogPlan[] }
+/** Order sent to checkout and to the subscription change. `seats` only for Enterprise. */
+export interface BillingOrder { plan: SoldPlan; currency: string; seats?: number }
 
 /** Organization > AI: where the replay AI summaries get their Anthropic key. The key itself is never sent back. */
 export interface AiSettings { source: 'organization' | 'instance' | null; keyHint: string | null; setAt: string | null; model: string; checked?: boolean }
@@ -51,8 +57,8 @@ export class OrganizationApi {
   usage(id: string) { return this.http.get<Usage>(this.u(id, '/usage')); }
   billing(id: string) { return this.http.get<Billing>(this.u(id, '/billing')); }
   billingCatalog() { return this.http.get<BillingCatalog>(apiUrl('/billing/catalog')); }
-  checkout(id: string, sel: BillingSelection) { return this.http.post<{ url: string }>(this.u(id, '/billing/checkout'), sel); }
-  updateSubscription(id: string, sel: BillingSelection) { return this.http.patch<{ url?: string }>(this.u(id, '/billing/subscription'), sel); }
+  checkout(id: string, order: BillingOrder) { return this.http.post<{ url: string }>(this.u(id, '/billing/checkout'), order); }
+  updateSubscription(id: string, order: BillingOrder) { return this.http.patch<{ url?: string }>(this.u(id, '/billing/subscription'), order); }
   billingPortal(id: string) { return this.http.post<{ url: string }>(this.u(id, '/billing/portal'), {}); }
   ai(id: string) { return this.http.get<AiSettings>(this.u(id, '/ai')); }
   setAiKey(id: string, apiKey: string) { return this.http.put<AiSettings>(this.u(id, '/ai/key'), { apiKey }); }

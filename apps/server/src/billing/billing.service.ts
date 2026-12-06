@@ -4,7 +4,10 @@ import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { defaultPlanId, UsageService, usagePeriod } from '../core/usage.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
-import { BILLING_MODULE_KEYS, entitlementsOf, isModuleKey, PAID, PROJECT_PRODUCT, pickLimits, type BillingModuleKey } from './catalog.js';
+import {
+  entitlementsOf, isModuleKey, isSoldPlan, LEGACY_PROJECT_PRODUCT, MAX_SEATS, MIN_SEATS, PAID, pickLimits, PLAN_KEYS, PLAN_MODULES, planRank, SOLD_PLANS,
+  type PlanKey, type SoldPlan,
+} from './catalog.js';
 import { EntitlementsService } from './entitlements.service.js';
 import { StripeError, stripeRequest } from './stripe.js';
 
@@ -26,7 +29,8 @@ interface StripePrice {
 }
 interface StripeEvent { id: string; type: string; data: { object: { id: string; object: string; subscription?: string | null; client_reference_id?: string | null } } }
 
-export interface OrderInput { currency?: string; paidProjects?: number; modules?: string[] }
+/** An order: a sold plan, a currency and, for Enterprise, the number of seats (default: the current members, at least MIN_SEATS). */
+export interface OrderInput { plan?: string; currency?: string; seats?: number }
 const METRICS = ['events', 'replay_sessions', 'replay_bytes', 'flag_evaluations'] as const;
 const PRICE_TTL_MS = 3_600_000; // prices change rarely: re-read from Stripe hourly
 const PRICE_RETRY_MS = 30_000; // after a failure, never hammer Stripe from the public catalog while it is down
@@ -91,32 +95,37 @@ export class BillingService {
     if (force || rows.some((r) => r.refreshedAt === null)) await run; else void run.catch(() => undefined);
   }
 
-  /** GET /billing/catalog (public): what is for sale, in which currencies, and what the free allowance and a paid project include. */
+  /**
+   * GET /billing/catalog (public): the three plans with their prices per currency (read from Stripe), allowances, included
+   * modules and project cap (`projects: null` = unlimited). Enterprise prices are per seat (`perSeat`, `minSeats`).
+   * Without Stripe (`enabled: false`) the prices are empty: nothing is for sale.
+   */
   async catalog() {
     await this.refreshPrices().catch((e: unknown) => this.log.warn(`price refresh failed: ${(e as Error).message}`));
     const s = await this.entitlements.settings();
     const products = await this.prisma.billingProduct.findMany({
-      where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { key: 'asc' }],
+      where: { active: true, kind: 'plan', key: { in: [...SOLD_PLANS] } }, orderBy: [{ sortOrder: 'asc' }, { key: 'asc' }],
       include: { prices: { where: { active: true, currency: { not: null }, unitAmount: { not: null } }, orderBy: { createdAt: 'asc' } } },
     });
     const sellable = this.enabled;
-    const pricesOf = (p: (typeof products)[number]) => {
-      const out: Record<string, { unitAmount: number }> = {};
-      if (sellable) for (const r of p.prices) out[r.currency!] = { unitAmount: r.unitAmount! }; // newest active price of a currency wins
-      return out;
-    };
-    const project = products.find((p) => p.key === PROJECT_PRODUCT);
-    const projectPrices = Object.fromEntries(Object.entries(project ? pricesOf(project) : {}).map(([c, v]) => [c, { unitAmount: v.unitAmount, interval: 'month' as const }]));
-    const modules = products.filter((p) => p.kind === 'module' && isModuleKey(p.key))
-      .map((p) => ({ key: p.key, name: p.name, description: p.description, prices: pricesOf(p) }));
-    const currencies = [...new Set([...Object.keys(projectPrices), ...modules.flatMap((m) => Object.keys(m.prices))])].sort();
+    const plans = PLAN_KEYS.map((key) => {
+      const product = products.find((p) => p.key === key);
+      const prices: Record<string, { unitAmount: number; interval: 'month'; perSeat?: boolean; minSeats?: number }> = {};
+      if (sellable && product) {
+        for (const r of product.prices) { // newest active price of a currency wins
+          prices[r.currency!] = { unitAmount: r.unitAmount!, interval: 'month', ...(key === 'enterprise' ? { perSeat: true, minSeats: MIN_SEATS } : {}) };
+        }
+      }
+      return {
+        key, name: key === 'free' ? 'Free' : product?.name ?? key, prices, limits: s[key],
+        modules: [...PLAN_MODULES[key]] as string[], projects: key === 'free' ? 1 : null,
+      };
+    });
+    const currencies = [...new Set(plans.flatMap((p) => Object.keys(p.prices)))].sort();
     return {
       enabled: this.enabled,
       defaultCurrency: currencies.includes(s.defaultCurrency) || !currencies.length ? s.defaultCurrency : currencies[0],
-      currencies,
-      free: { projects: 1 as const, limits: s.free },
-      project: { prices: projectPrices, limitsPerProject: s.perProject },
-      modules,
+      currencies, plans,
     };
   }
 
@@ -126,18 +135,20 @@ export class BillingService {
     const o = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, include: { plan: true } });
     const now = new Date();
     const ent = entitlementsOf(o, now);
-    const pending = !!o.retainedUntil && o.retainedUntil > now && entitlementsOf({ ...o, retainedUntil: null }, now);
+    const next = !!o.retainedUntil && o.retainedUntil > now ? entitlementsOf({ ...o, retainedUntil: null }, now) : null;
     const usage: Record<string, number> = {};
     for (const m of METRICS) usage[m] = await this.usage.current(orgId, m);
     usage.projects = await this.prisma.project.count({ where: { organizationId: orgId } });
+    const seatsUsed = await this.entitlements.seatsUsed(orgId);
     const cat = await this.catalog();
     return {
       enabled: this.enabled, plan: o.plan && { id: o.plan.id, name: o.plan.name, monthlyPriceCents: o.plan.monthlyPriceCents },
       status: o.billingStatus, currentPeriodEnd: o.currentPeriodEnd, cancelAtPeriodEnd: o.cancelAtPeriodEnd,
       hasCustomer: !!o.stripeCustomerId, plans: this.enabled ? await this.plans() : [],
-      paidProjects: ent.paidProjects, modules: ent.modules, currency: o.billingCurrency ?? cat.defaultCurrency,
+      billingPlan: ent.plan, seats: ent.seats, members: seatsUsed.members, invitations: seatsUsed.invitations, minSeats: MIN_SEATS,
+      modules: ent.modules, currency: o.billingCurrency ?? cat.defaultCurrency,
       // A decrease is effective at the period end: what the organization will have then (null = no change scheduled).
-      pendingChange: pending && o.retainedUntil ? { paidProjects: pending.paidProjects, modules: pending.modules, effectiveAt: o.retainedUntil } : null,
+      pendingChange: next && o.retainedUntil && (next.plan !== ent.plan || next.seats !== ent.seats) ? { plan: next.plan, seats: next.seats, effectiveAt: o.retainedUntil } : null,
       period: usagePeriod(), usage, limits: pickLimits(await this.entitlements.limitsFor(o)),
     };
   }
@@ -154,32 +165,33 @@ export class BillingService {
     return (await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId } })).stripeCustomerId!;
   }
 
-  /** Validates an order against the catalog: known modules, a currency the catalog offers, a price for every line in that currency. */
-  private async resolveOrder(input: OrderInput, fallbackCurrency?: string | null) {
-    const modules = [...new Set(input.modules ?? [])];
-    for (const m of modules) if (!isModuleKey(m)) throw new BadRequestException(`Unknown module "${m}"`);
-    const paidProjects = input.paidProjects ?? 0;
+  /**
+   * Validates an order against the catalog: a sold plan, a currency the catalog offers, a price for the plan in that currency and,
+   * for Enterprise, a seat count of at least MIN_SEATS and at least the current members (a seat is a member of the organization).
+   * Premium is a single, non-seat line: its quantity is always 1.
+   */
+  private async resolveOrder(orgId: string, input: OrderInput, fallbackCurrency?: string | null) {
+    if (!isSoldPlan(input.plan)) throw new BadRequestException(`Unknown plan "${String(input.plan)}" (premium or enterprise)`);
+    const plan = input.plan;
     const cat = await this.catalog();
     const currency = (input.currency ?? fallbackCurrency ?? cat.defaultCurrency).toLowerCase();
     if (!cat.currencies.includes(currency)) throw new BadRequestException(`Currency "${currency}" is not offered (available: ${cat.currencies.join(', ') || 'none'})`);
-    const rows = await this.prisma.billingPrice.findMany({ where: { active: true, currency, unitAmount: { not: null }, product: { active: true } }, orderBy: { createdAt: 'asc' } });
-    const priceOf = (product: string) => rows.filter((r) => r.productKey === product).at(-1)?.stripePriceId;
-    const lines = new Map<string, number>(); // product → quantity
-    const prices = new Map<string, string>(); // product → Stripe price id
-    const want: [string, number][] = [...(paidProjects > 0 ? [[PROJECT_PRODUCT, paidProjects] as [string, number]] : []), ...modules.map((m) => [m, 1] as [string, number])];
-    for (const [product, qty] of want) {
-      const price = priceOf(product);
-      if (!price) throw new BadRequestException(`"${product}" has no price in ${currency}`);
-      lines.set(product, qty); prices.set(product, price);
+    const row = await this.prisma.billingPrice.findFirst({ where: { active: true, currency, unitAmount: { not: null }, productKey: plan, product: { active: true } }, orderBy: { createdAt: 'desc' } });
+    if (!row) throw new BadRequestException(`Plan "${plan}" has no price in ${currency}`);
+    let seats = 1;
+    if (plan === 'enterprise') {
+      const { members } = await this.entitlements.seatsUsed(orgId);
+      seats = input.seats ?? Math.max(MIN_SEATS, members);
+      if (!Number.isInteger(seats) || seats < MIN_SEATS) throw new BadRequestException(`The Enterprise plan needs at least ${MIN_SEATS} seats`);
+      if (seats > MAX_SEATS) throw new BadRequestException(`At most ${MAX_SEATS} seats per order`);
+      if (seats < members) throw new ConflictException(`This organization has ${members} members: it needs at least ${members} seats (remove members first to go lower)`);
     }
-    return { currency, paidProjects, modules: modules as BillingModuleKey[], lines, prices };
+    return { plan, currency, seats, price: row.stripePriceId };
   }
 
   async checkout(orgId: string, order: OrderInput, userId: string) {
     const cfg = this.cfg();
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, email: true } });
-    const o = await this.resolveOrder(order);
-    if (!o.lines.size) throw new BadRequestException('Nothing to subscribe to: choose at least one paid project or one module');
     const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId } });
     // A second Checkout would create a second, parallel subscription: changes go through PATCH /billing/subscription.
     if (org.stripeSubscriptionId && PAID.has(org.billingStatus)) throw new ConflictException('A subscription is already active: change it from the billing page');
@@ -188,20 +200,21 @@ export class BillingService {
     if (org.stripeSubscriptionId && org.billingStatus === 'incomplete') {
       throw new ConflictException('A subscription payment is still pending (an unfinished card confirmation, for example): complete or cancel it from the billing portal. If you abandoned it, it expires on its own within 24 hours and you can then subscribe again');
     }
+    const o = await this.resolveOrder(orgId, order, org.billingCurrency);
     if (org.billingCurrency && org.billingCurrency !== o.currency) throw new ConflictException(`This organization is billed in ${org.billingCurrency}: Stripe does not allow another currency on the same customer`);
     const customer = await this.customerFor(orgId, user.email);
     const back = `${config.publicUrl}/organization`;
     const s = await stripeRequest<{ url: string }>(cfg, 'POST', 'checkout/sessions', {
       mode: 'subscription', customer, client_reference_id: orgId,
-      line_items: [...o.lines].map(([product, quantity]) => ({ price: o.prices.get(product), quantity })),
+      line_items: [{ price: o.price, quantity: o.seats }],
       subscription_data: { metadata: { org_id: orgId } }, allow_promotion_codes: true,
       success_url: `${back}?billing=success`, cancel_url: `${back}?billing=cancel`,
     });
-    await this.audit.log(orgId, `user:${user.id}`, 'billing.checkout', orgId, { currency: o.currency, paidProjects: o.paidProjects, modules: o.modules });
+    await this.audit.log(orgId, `user:${user.id}`, 'billing.checkout', orgId, { plan: o.plan, currency: o.currency, seats: o.seats });
     return { url: s.url };
   }
 
-  /** Legacy: subscribes to a whole plan (one Stripe price per plan). */
+  /** Legacy: subscribes to a whole operator plan (one Stripe price per plan). */
   async checkoutPlan(orgId: string, planId: string, userId: string) {
     const cfg = this.cfg();
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, email: true } });
@@ -224,10 +237,11 @@ export class BillingService {
   }
 
   /**
-   * PATCH /billing/subscription: sets the paid projects and modules of the live subscription.
-   * Additions and increases are invoiced at once (prorated); decreases and removals apply to the next invoice with no credit
-   * (`proration_behavior: none`) and the organization keeps what it paid for until the period end (see `entitlementsOf`).
-   * An empty order cancels at the period end. Serialized per organization, like the webhook.
+   * PATCH /billing/subscription: moves the live subscription to a plan and, for Enterprise, a seat count.
+   * Upgrades (Premium to Enterprise, more seats) are invoiced at once (prorated); decreases (Enterprise to Premium, fewer seats)
+   * apply to the next invoice with no credit (`proration_behavior: none`) and the organization keeps what it paid for until the
+   * period end (see `entitlementsOf`). Also resumes a subscription set to end at the period end. Lines of an older subscription
+   * (paid projects, modules) are replaced by the plan line. Serialized per organization, like the webhook.
    */
   async updateSubscription(orgId: string, order: OrderInput, userId: string) {
     const cfg = this.cfg();
@@ -236,7 +250,7 @@ export class BillingService {
     if (order.currency && org0.billingCurrency && order.currency.toLowerCase() !== org0.billingCurrency) {
       throw new ConflictException(`This subscription is billed in ${org0.billingCurrency}: the currency cannot change`);
     }
-    const o = await this.resolveOrder(order, org0.billingCurrency);
+    const o = await this.resolveOrder(orgId, order, org0.billingCurrency);
     if (org0.billingCurrency && org0.billingCurrency !== o.currency) throw new ConflictException(`This subscription is billed in ${org0.billingCurrency}: the currency cannot change`);
     const subId = org0.stripeSubscriptionId;
     const done = await this.prisma.$transaction(async (tx) => {
@@ -245,34 +259,33 @@ export class BillingService {
       if (org.stripeSubscriptionId !== subId || !PAID.has(org.billingStatus)) throw new ConflictException('The subscription changed meanwhile: reload and try again');
       const sub = await stripeRequest<StripeSubscription>(cfg, 'GET', `subscriptions/${encodeURIComponent(subId)}`).catch(rethrowStripe);
       const known = new Map((await tx.billingPrice.findMany()).map((p) => [p.stripePriceId, p.productKey]));
-      const current = new Map<string, StripeItem>(); // product → item
+      let base: StripeItem | undefined; // the plan line to change in place
+      const drop: StripeItem[] = []; // older lines (paid projects, modules, a second plan line): replaced by the plan line
       for (const it of sub.items.data) {
         const product = known.get(it.price.id);
         if (!product) {
           if (await tx.plan.findUnique({ where: { stripePriceId: it.price.id }, select: { id: true } })) throw new ConflictException('This subscription is a legacy plan: change it from the billing portal');
           continue; // unknown line: left untouched
         }
-        if (!current.has(product)) current.set(product, it);
+        if (!base && isSoldPlan(product)) base = it; else drop.push(it);
       }
-      const grow: Record<string, unknown>[] = [], shrink: Record<string, unknown>[] = [];
-      const cancel = o.lines.size === 0; // nothing left to sell: the subscription ends with the period, its lines stay (a subscription cannot be empty)
-      for (const [product, item] of cancel ? [] : current) {
-        const qty = o.lines.get(product);
-        if (qty === undefined) { shrink.push({ id: item.id, deleted: true }); continue; }
-        const price = o.prices.get(product)!, have = item.quantity ?? 1;
-        if (qty > have) grow.push({ id: item.id, price, quantity: qty });
-        else if (qty < have || price !== item.price.id) shrink.push({ id: item.id, price, quantity: qty });
-      }
-      for (const [product, qty] of o.lines) if (!current.has(product)) grow.push({ price: o.prices.get(product), quantity: qty });
-      // Additions first, so the subscription is never empty between the two calls.
-      if (grow.length) await stripeRequest(cfg, 'POST', `subscriptions/${encodeURIComponent(subId)}`, { items: grow, proration_behavior: 'always_invoice', payment_behavior: 'error_if_incomplete' }).catch(rethrowStripe);
-      if (shrink.length || cancel !== sub.cancel_at_period_end) {
-        await stripeRequest(cfg, 'POST', `subscriptions/${encodeURIComponent(subId)}`, { ...(shrink.length ? { items: shrink } : {}), proration_behavior: 'none', cancel_at_period_end: cancel }).catch(rethrowStripe);
+      const have = base && known.get(base.price.id) as SoldPlan;
+      const haveSeats = base?.quantity ?? 1;
+      const grow = !base || planRank(o.plan) > planRank(have as SoldPlan) || (o.plan === have && o.seats > haveSeats);
+      const items: Record<string, unknown>[] = [];
+      if (!base) items.push({ price: o.price, quantity: o.seats });
+      else if (base.price.id !== o.price || haveSeats !== o.seats) items.push({ id: base.id, price: o.price, quantity: o.seats });
+      for (const it of drop) items.push({ id: it.id, deleted: true });
+      if (items.length || sub.cancel_at_period_end) {
+        await stripeRequest(cfg, 'POST', `subscriptions/${encodeURIComponent(subId)}`, {
+          ...(items.length ? { items } : {}), cancel_at_period_end: false,
+          proration_behavior: grow ? 'always_invoice' : 'none', ...(grow ? { payment_behavior: 'error_if_incomplete' } : {}),
+        }).catch(rethrowStripe);
       }
       return this.apply(tx, cfg, org.id, subId);
     }, { maxWait: 10_000, timeout: 60_000 });
     if (done?.changed) await this.audit.log(orgId, 'system:stripe', 'billing.subscription.sync', done.subId, done.meta);
-    if (done) await this.audit.log(orgId, `user:${userId}`, 'billing.subscription.update', subId, { currency: o.currency, paidProjects: o.paidProjects, modules: o.modules });
+    if (done) await this.audit.log(orgId, `user:${userId}`, 'billing.subscription.update', subId, { plan: o.plan, currency: o.currency, seats: o.seats });
     return { url: `${config.publicUrl}/organization?billing=updated` };
   }
 
@@ -330,14 +343,17 @@ export class BillingService {
     // An older subscription of the same customer must not overwrite the current one.
     if (org.stripeSubscriptionId && org.stripeSubscriptionId !== sub.id && PAID.has(org.billingStatus) && !PAID.has(sub.status)) return;
     const paid = PAID.has(sub.status);
-    // Every line is classified: project price → paid projects, module price → module, legacy plan price → that plan, anything else grants nothing.
+    // Every line is classified: plan price → that plan (Enterprise: quantity = seats), an older project or module price → Premium (or
+    // Enterprise for sso / audit_log_advanced) with no seat cap, legacy operator plan price → that plan, anything else grants nothing.
     const known = new Map((await tx.billingPrice.findMany()).map((p) => [p.stripePriceId, p.productKey]));
-    let projects = 0, legacy: { id: string } | null = null;
-    const modules = new Set<BillingModuleKey>();
+    let tier = 'free' as PlanKey, seats = 0, legacy: { id: string } | null = null;
+    const raise = (p: PlanKey) => { if (planRank(p) > planRank(tier)) tier = p; };
     for (const it of sub.items.data) {
-      const product = known.get(it.price.id);
-      if (product === PROJECT_PRODUCT) projects += Math.max(0, it.quantity ?? 1);
-      else if (product && isModuleKey(product)) { if ((it.quantity ?? 1) > 0) modules.add(product); }
+      const product = known.get(it.price.id), qty = Math.max(0, it.quantity ?? 1);
+      if (product === 'premium') { if (qty > 0) raise('premium'); }
+      else if (product === 'enterprise') { if (qty > 0) { raise('enterprise'); seats += qty; } }
+      else if (product === LEGACY_PROJECT_PRODUCT) { if (qty > 0) raise('premium'); }
+      else if (product && isModuleKey(product)) { if (qty > 0) raise(PLAN_MODULES.premium.includes(product) ? 'premium' : 'enterprise'); }
       else {
         const plan = await tx.plan.findUnique({ where: { stripePriceId: it.price.id }, select: { id: true } });
         if (plan) legacy ??= plan; else if (paid) this.log.error(`subscription ${sub.id}: price ${it.price.id} matches no plan or product, nothing granted for it`);
@@ -349,22 +365,23 @@ export class BillingService {
     const item = sub.items.data[0];
     const periodEnd = item?.current_period_end ?? sub.current_period_end;
     const periodEndAt = periodEnd ? new Date(periodEnd * 1000) : null;
-    const nextProjects = paid ? projects : 0;
-    const nextModules = paid ? BILLING_MODULE_KEYS.filter((k) => modules.has(k)) : [];
-    // Decrease (fewer projects, a module removed) while paid: effective at the period end, the organization keeps what it paid for until then.
+    const nextPlan: PlanKey = paid ? tier : 'free';
+    const nextSeats = nextPlan === 'enterprise' ? seats : 0;
+    // Decrease (Enterprise to Premium, fewer seats) while paid: effective at the period end, the organization keeps what it paid for until then.
     const before = entitlementsOf(org);
-    const decrease = paid && !!periodEndAt && periodEndAt.getTime() > Date.now() && (before.paidProjects > nextProjects || before.modules.some((m) => !nextModules.includes(m)));
+    const seatsDown = before.plan === 'enterprise' && nextPlan === 'enterprise' && nextSeats > 0 && (before.seats === null || before.seats > nextSeats);
+    const decrease = paid && !!periodEndAt && periodEndAt.getTime() > Date.now() && (planRank(before.plan) > planRank(nextPlan) || seatsDown);
     await tx.organization.update({
       where: { id: org.id },
       data: {
         planId, stripeSubscriptionId: sub.id, billingStatus: sub.status, cancelAtPeriodEnd: sub.cancel_at_period_end, currentPeriodEnd: periodEndAt,
-        paidProjects: nextProjects, billingModules: nextModules, billingCurrency: sub.currency?.toLowerCase() ?? org.billingCurrency,
-        retainedPaidProjects: decrease ? before.paidProjects : 0, retainedModules: decrease ? before.modules : [], retainedUntil: decrease ? periodEndAt : null,
+        billingPlan: nextPlan, billingSeats: nextSeats, billingCurrency: sub.currency?.toLowerCase() ?? org.billingCurrency,
+        retainedPlan: decrease ? before.plan : null, retainedSeats: decrease ? before.seats ?? 0 : 0, retainedUntil: decrease ? periodEndAt : null,
       },
     });
-    const changed = planId !== org.planId || sub.status !== org.billingStatus || nextProjects !== org.paidProjects || nextModules.join() !== org.billingModules.join();
+    const changed = planId !== org.planId || sub.status !== org.billingStatus || nextPlan !== org.billingPlan || nextSeats !== org.billingSeats;
     // Audited by the caller once the transaction (and its lock on the organization row) is over.
-    return { orgId: org.id, subId: sub.id, changed, meta: { status: sub.status, planId, paidProjects: nextProjects, modules: nextModules } };
+    return { orgId: org.id, subId: sub.id, changed, meta: { status: sub.status, planId, billingPlan: nextPlan, seats: nextSeats } };
   }
 }
 

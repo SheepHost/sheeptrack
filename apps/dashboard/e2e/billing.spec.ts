@@ -12,25 +12,31 @@ const project = {
   environmentDefault: 'prod', eventSampleRate: 1, sessionSampleRate: 1, replaySampleRate: 1, retentionEventsDays: 30, retentionReplayDays: 7,
   replayQuotaMonth: null, settings: {},
 };
+const GB = 1024 ** 3;
 const catalog = {
-  enabled: true, defaultCurrency: 'eur', currencies: ['eur', 'usd'], free: { projects: 1, limits: {} },
-  project: { prices: { eur: { unitAmount: 900, interval: 'month' } }, limitsPerProject: { events_per_month: 100000 } },
-  modules: [
-    { key: 'ai_replay', name: 'Replay AI summaries', description: 'A summary of every session.', prices: { eur: { unitAmount: 2900 }, usd: { unitAmount: 3200 } } },
-    { key: 'sso', name: 'Organization SSO', description: 'Sign in with your identity provider.', prices: { eur: { unitAmount: 4900 } } },
+  enabled: true, defaultCurrency: 'eur', currencies: ['eur', 'usd'],
+  plans: [
+    { key: 'free', name: 'Free', prices: {}, limits: { events_per_month: 10000, replay_sessions_per_month: 100, replay_bytes_per_month: 512 * 1024 ** 2 }, modules: [], projects: 1 },
+    { key: 'premium', name: 'Premium', prices: { eur: { unitAmount: 1999, interval: 'month' } },
+      limits: { events_per_month: 1_000_000, replay_sessions_per_month: 2000, replay_bytes_per_month: 20 * GB }, modules: ['ai_replay', 'extended_replay', 's3_export'], projects: null },
+    { key: 'enterprise', name: 'Enterprise', prices: { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 }, usd: { unitAmount: 1599, interval: 'month', perSeat: true, minSeats: 3 } },
+      limits: { events_per_month: 5_000_000, replay_sessions_per_month: 10_000, replay_bytes_per_month: 100 * GB }, modules: ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'], projects: null },
   ],
 };
 
 interface Fake {
   billing: Record<string, unknown>;
-  catalogStatus: number; billingStatus: number; checkoutStatus: number; checkoutDelay: number; role: string;
+  catalogStatus: number; billingStatus: number; checkoutStatus: number; patchStatus: number; checkoutDelay: number; role: string;
   calls: { checkout: unknown[]; patch: unknown[]; portal: number };
 }
 const fresh = (): Fake => ({
-  billing: { enabled: true, status: 'none', plan: null, currentPeriodEnd: null, cancelAtPeriodEnd: false, hasCustomer: false, plans: [], paidProjects: 0, modules: [], currency: 'eur',
-    usage: { events: 900, replay_sessions: 10, replay_bytes: 2 * 1024 ** 3 }, limits: { events_per_month: 1000, replay_bytes_per_month: 4 * 1024 ** 3 } },
-  catalogStatus: 200, billingStatus: 200, checkoutStatus: 200, checkoutDelay: 0, role: 'owner', calls: { checkout: [], patch: [], portal: 0 },
+  billing: { enabled: true, status: 'none', plan: null, billingPlan: 'free', seats: null, members: 2, invitations: 0, minSeats: 3, pendingChange: null, currentPeriodEnd: null,
+    cancelAtPeriodEnd: false, hasCustomer: false, plans: [], modules: [], currency: 'eur',
+    usage: { events: 900, replay_sessions: 10, replay_bytes: 256 * 1024 ** 2 }, limits: { events_per_month: 1000, replay_bytes_per_month: 512 * 1024 ** 2 } },
+  catalogStatus: 200, billingStatus: 200, checkoutStatus: 200, patchStatus: 200, checkoutDelay: 0, role: 'owner', calls: { checkout: [], patch: [], portal: 0 },
 });
+const live = (s: Fake, plan: 'premium' | 'enterprise', seats: number | null, extra: Record<string, unknown> = {}) =>
+  Object.assign(s.billing, { status: 'active', hasCustomer: true, billingPlan: plan, seats, currentPeriodEnd: '2027-01-01T00:00:00Z', modules: plan === 'premium' ? ['ai_replay'] : ['ai_replay', 'sso'], ...extra });
 
 async function mockApi(page: Page, s: Fake): Promise<void> {
   await page.route('**/stripe-fake**', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Fake Stripe</h1>' }));
@@ -49,7 +55,13 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
       await new Promise((r) => setTimeout(r, s.checkoutDelay));
       return s.checkoutStatus === 200 ? reply(200, { url: '/stripe-fake?session=1' }) : reply(s.checkoutStatus, { message: 'stripe down' });
     }
-    if (path.endsWith('/billing/subscription')) { s.calls.patch.push(req.postDataJSON()); Object.assign(s.billing, req.postDataJSON()); return reply(200, {}); }
+    if (path.endsWith('/billing/subscription')) {
+      s.calls.patch.push(req.postDataJSON());
+      if (s.patchStatus !== 200) return reply(s.patchStatus, { statusCode: s.patchStatus, message: 'Cannot go below 4 seats: the organization has 4 members.' });
+      const o = req.postDataJSON() as { plan: 'premium' | 'enterprise'; seats?: number };
+      live(s, o.plan, o.plan === 'enterprise' ? o.seats ?? 3 : null, { cancelAtPeriodEnd: false });
+      return reply(200, {});
+    }
     if (path.endsWith('/billing/portal')) { s.calls.portal++; return reply(200, { url: '/stripe-fake?portal=1' }); }
     if (path.endsWith('/ai')) return reply(200, { source: null, keyHint: null, setAt: null, model: 'm' });
     return reply(200, []);
@@ -57,10 +69,11 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
 }
 
 const total = (page: Page) => page.locator('[data-test="total"]');
-const subscribe = (page: Page) => page.getByRole('button', { name: /^(Subscribe|Change subscription)$/ });
-const moreProjects = (page: Page) => page.getByRole('button', { name: 'One paid project more' });
+const seats = (page: Page) => page.locator('[data-test="seats"]');
+const choose = (page: Page, plan: 'premium' | 'enterprise') => page.locator(`[data-test="choose-${plan}"]`);
+const current = (page: Page) => page.locator('[data-test="current-plan"]');
 
-test('full journey: usage bars, live total, checkout, back from Stripe', async ({ page }) => {
+test('full journey: three plans, usage bars, seat total, checkout, back from Stripe, change', async ({ page }) => {
   const s = fresh();
   await mockApi(page, s);
   await page.goto('/organization?tab=plan');
@@ -69,45 +82,118 @@ test('full journey: usage bars, live total, checkout, back from Stripe', async (
   await expect(bars).toHaveCount(2); // replay sessions have no limit: no bar
   await expect(bars.first()).toHaveAttribute('aria-valuenow', '90');
   await expect(page.getByText('10 / No limit')).toBeVisible();
-  await expect(subscribe(page)).toBeDisabled(); // 0 paid project, no module
-  await expect(total(page)).toContainText('0');
+  await expect(page.locator('[data-test^="plan-"]')).toHaveCount(3);
+  await expect(current(page)).toContainText('Free');
+  await expect(page.locator('[data-test="price-premium"]')).toContainText('19.99');
+  await expect(page.locator('[data-test="price-enterprise"]')).toContainText('14.99');
+  await expect(page.locator('[data-test="plan-free"] button')).toHaveCount(0);
+  await expect(choose(page, 'premium')).toHaveText('Choose Premium');
 
-  await moreProjects(page).click(); await moreProjects(page).click();
-  await expect(total(page)).toContainText('18'); // 2 x 9 EUR
-  await page.getByRole('switch', { name: 'Replay AI summaries' }).click();
-  await expect(total(page)).toContainText('47');
-  await expect(total(page)).toContainText('€');
+  // Enterprise: 3 seats at least, the total follows the seats.
+  await expect(seats(page)).toHaveValue('3');
+  await expect(total(page)).toContainText('44.97'); // 3 x 14.99
+  await page.getByRole('button', { name: 'One seat more' }).click();
+  await expect(total(page)).toContainText('59.96'); // 4 x 14.99
+  await page.getByRole('button', { name: 'One seat less' }).click();
+  await page.getByRole('button', { name: 'One seat less' }).click({ force: true }); // already at the floor
+  await expect(seats(page)).toHaveValue('3');
+  await seats(page).fill('2'); await seats(page).blur();
+  await expect(seats(page)).toHaveValue('3'); // 2 seats are refused: back to the minimum
+  await seats(page).fill('10'); await seats(page).blur();
+  await expect(total(page)).toContainText('149.90');
 
-  await subscribe(page).click();
+  await choose(page, 'enterprise').click();
   await expect(page.getByRole('heading', { name: 'Fake Stripe' })).toBeVisible();
-  expect(s.calls.checkout).toEqual([{ currency: 'eur', paidProjects: 2, modules: ['ai_replay'] }]);
+  expect(s.calls.checkout).toEqual([{ plan: 'enterprise', currency: 'eur', seats: 10 }]);
 
   // Back from Stripe: the webhook has run.
-  Object.assign(s.billing, { status: 'active', hasCustomer: true, paidProjects: 2, modules: ['ai_replay'], currentPeriodEnd: '2027-01-01T00:00:00Z' });
+  live(s, 'enterprise', 10);
   await page.goto('/organization?billing=success');
-  await expect(page.getByText(/subscription is active|Thank you|Merci/i).first()).toBeVisible();
+  await expect(page.getByText(/subscription is active|Thank you/i).first()).toBeVisible();
   await expect(page.getByText('Active', { exact: true })).toBeVisible();
   await expect.poll(() => page.url()).not.toContain('billing=');
-  await expect(subscribe(page)).toBeDisabled(); // nothing changed
-  await moreProjects(page).click();
-  await subscribe(page).click();
+  await expect(current(page)).toContainText('Enterprise');
+  await expect(current(page)).toContainText('10 paid seats');
+  await expect(choose(page, 'enterprise')).toBeDisabled(); // nothing changed
+  await expect(choose(page, 'enterprise')).toHaveText('Current plan');
+  await expect(choose(page, 'premium')).toHaveText('Switch to Premium');
+  await expect(page.getByText('you keep the current plan until then')).toBeVisible();
+
+  await page.getByRole('button', { name: 'One seat more' }).click();
+  await expect(choose(page, 'enterprise')).toHaveText('Change seats');
+  await choose(page, 'enterprise').click();
   await expect(page.getByText('Subscription updated.')).toBeVisible();
-  expect(s.calls.patch).toEqual([{ currency: 'eur', paidProjects: 3, modules: ['ai_replay'] }]);
+  expect(s.calls.patch).toEqual([{ plan: 'enterprise', currency: 'eur', seats: 11 }]);
+  await expect(current(page)).toContainText('11 paid seats');
+
   await page.getByRole('button', { name: 'Manage subscription and invoices' }).click();
   await expect(page.getByRole('heading', { name: 'Fake Stripe' })).toBeVisible();
   expect(s.calls.portal).toBe(1);
 });
 
-test('a currency with no price for the selection blocks the purchase', async ({ page }) => {
+test('Premium subscriber: sees Premium as current and can upgrade to Enterprise without a new payment page', async ({ page }) => {
+  const s = fresh(); live(s, 'premium', null);
+  await mockApi(page, s);
+  await page.goto('/organization?tab=plan');
+  await expect(current(page)).toContainText('Premium');
+  await expect(choose(page, 'premium')).toBeDisabled();
+  await expect(choose(page, 'enterprise')).toHaveText('Upgrade to Enterprise');
+  await choose(page, 'enterprise').click();
+  await expect(page.getByText('Subscription updated.')).toBeVisible();
+  expect(s.calls.patch).toEqual([{ plan: 'enterprise', currency: 'eur', seats: 3 }]);
+  await expect(current(page)).toContainText('Enterprise');
+  await expect(s.calls.checkout).toHaveLength(0);
+});
+
+test('seats under the members: the floor holds and the server message is shown when refused', async ({ page }) => {
+  const s = fresh(); live(s, 'enterprise', 5, { members: 4, invitations: 1 });
+  await mockApi(page, s);
+  await page.goto('/organization?tab=plan');
+  await seats(page).fill('3'); await seats(page).blur();
+  await expect(seats(page)).toHaveValue('4'); // never under the 4 members
+  s.patchStatus = 409;
+  await choose(page, 'enterprise').click();
+  await expect(page.getByText('Cannot go below 4 seats: the organization has 4 members.')).toBeVisible();
+  await expect(choose(page, 'enterprise')).toBeEnabled();
+});
+
+test('past due: a clear warning, the plan is still shown', async ({ page }) => {
+  const s = fresh(); live(s, 'premium', null, { status: 'past_due' });
+  await mockApi(page, s);
+  await page.goto('/organization?tab=plan');
+  await expect(page.getByRole('alert').filter({ hasText: 'The last payment failed' })).toBeVisible();
+  await expect(current(page)).toContainText('Premium');
+});
+
+test('cancel at the period end: the end date and a resume button that keeps the plan', async ({ page }) => {
+  const s = fresh(); live(s, 'enterprise', 5, { cancelAtPeriodEnd: true });
+  await mockApi(page, s);
+  await page.goto('/organization?tab=plan');
+  await expect(page.getByText(/The subscription ends on/)).toBeVisible();
+  await page.locator('[data-test="resume"]').click();
+  await expect(page.getByText('Subscription updated.')).toBeVisible();
+  expect(s.calls.patch).toEqual([{ plan: 'enterprise', currency: 'eur', seats: 5 }]);
+  await expect(page.locator('[data-test="resume"]')).toHaveCount(0);
+  await expect(page.getByText(/Renews on/)).toBeVisible();
+});
+
+test('a downgrade that is announced for the period end shows the pending change', async ({ page }) => {
+  const s = fresh(); live(s, 'enterprise', 5, { pendingChange: { plan: 'premium', seats: null, effectiveAt: '2027-01-01T00:00:00Z' } });
+  await mockApi(page, s);
+  await page.goto('/organization?tab=plan');
+  await expect(page.locator('[data-test="pending"]')).toContainText('moves to Premium');
+});
+
+test('a currency with no price for a plan blocks that plan only', async ({ page }) => {
   await mockApi(page, fresh());
   await page.goto('/organization?tab=plan');
-  await moreProjects(page).click();
   await page.getByLabel('Currency').selectOption('usd');
-  await expect(total(page)).toHaveText('—');
   await expect(page.getByRole('alert').filter({ hasText: 'No price in usd' })).toBeVisible();
-  await expect(subscribe(page)).toBeDisabled();
+  await expect(choose(page, 'premium')).toBeDisabled();
+  await expect(choose(page, 'enterprise')).toBeEnabled();
+  await expect(total(page)).toContainText('47.97'); // 3 x 15.99
   await page.getByLabel('Currency').selectOption('eur');
-  await expect(subscribe(page)).toBeEnabled();
+  await expect(choose(page, 'premium')).toBeEnabled();
 });
 
 test('a load error is readable and Retry recovers', async ({ page }) => {
@@ -117,7 +203,7 @@ test('a load error is readable and Retry recovers', async ({ page }) => {
   await expect(page.getByRole('alert').filter({ hasText: 'Could not load the subscription.' })).toBeVisible();
   s.billingStatus = 200;
   await page.getByRole('button', { name: 'Retry' }).click();
-  await expect(page.getByRole('heading', { name: 'Your subscription' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Subscription' })).toBeVisible();
 });
 
 test('a catalog error is also a retry screen', async ({ page }) => {
@@ -127,35 +213,32 @@ test('a catalog error is also a retry screen', async ({ page }) => {
   await expect(page.getByRole('alert').filter({ hasText: 'Could not load the subscription.' })).toBeVisible();
 });
 
-test('billing off: a plain message, no form', async ({ page }) => {
+test('billing off: a plain message, no plan cards', async ({ page }) => {
   const s = fresh(); s.billing.enabled = false;
   await mockApi(page, s);
   await page.goto('/organization?tab=plan');
   await expect(page.getByText('Online billing is not enabled on this instance.')).toBeVisible();
-  await expect(subscribe(page)).toHaveCount(0);
+  await expect(page.locator('[data-test^="choose-"]')).toHaveCount(0);
 });
 
 test('checkout 500: error toast, nothing stuck, the button works again', async ({ page }) => {
   const s = fresh(); s.checkoutStatus = 500;
   await mockApi(page, s);
   await page.goto('/organization?tab=plan');
-  await moreProjects(page).click();
-  await subscribe(page).click();
+  await choose(page, 'premium').click();
   await expect(page.getByText('The operation failed. Nothing was charged. Try again.')).toBeVisible();
-  await expect(subscribe(page)).toBeEnabled();
+  await expect(choose(page, 'premium')).toBeEnabled();
   s.checkoutStatus = 200;
-  await subscribe(page).click();
+  await choose(page, 'premium').click();
   await expect(page.getByRole('heading', { name: 'Fake Stripe' })).toBeVisible();
-  expect(s.calls.checkout).toHaveLength(2);
+  expect(s.calls.checkout).toEqual([{ plan: 'premium', currency: 'eur' }, { plan: 'premium', currency: 'eur' }]);
 });
 
 test('double click: one single checkout call', async ({ page }) => {
   const s = fresh(); s.checkoutDelay = 600;
   await mockApi(page, s);
   await page.goto('/organization?tab=plan');
-  await moreProjects(page).click();
-  await subscribe(page).dblclick();
-  await expect(subscribe(page)).toHaveAttribute('aria-busy', 'true');
+  await choose(page, 'premium').dblclick();
   await expect(page.getByRole('heading', { name: 'Fake Stripe' })).toBeVisible();
   expect(s.calls.checkout).toHaveLength(1);
 });
@@ -164,15 +247,14 @@ test('reload during the action: the page comes back clean', async ({ page }) => 
   const s = fresh(); s.checkoutDelay = 2000;
   await mockApi(page, s);
   await page.goto('/organization?tab=plan');
-  await moreProjects(page).click();
-  await subscribe(page).click();
-  await expect(subscribe(page)).toHaveAttribute('aria-busy', 'true');
+  await choose(page, 'premium').click();
+  await expect(choose(page, 'premium')).toBeDisabled();
   s.checkoutDelay = 0;
   await page.reload();
   await page.getByRole('radio', { name: 'Plan' }).click(); // the tab is not kept in the URL
-  await expect(page.getByRole('heading', { name: 'Your subscription' })).toBeVisible();
-  await expect(subscribe(page)).not.toHaveAttribute('aria-busy', 'true');
-  await expect(total(page)).toContainText('0'); // the draft is not kept across a reload, nothing is charged
+  await expect(page.getByRole('heading', { name: 'Subscription' })).toBeVisible();
+  await expect(choose(page, 'premium')).toBeEnabled();
+  await expect(current(page)).toContainText('Free'); // nothing was charged
 });
 
 test('back from a cancelled payment: a calm message, URL cleaned', async ({ page }) => {
@@ -187,24 +269,24 @@ test('non-owner: sees the state, cannot act', async ({ page }) => {
   await mockApi(page, s);
   await page.goto('/organization?tab=plan');
   await expect(page.getByText('Only the organization owner can manage the subscription.')).toBeVisible();
-  await expect(subscribe(page)).toHaveCount(0);
-  await expect(page.getByRole('switch', { name: 'Replay AI summaries' })).toBeDisabled();
+  await expect(page.locator('[data-test^="choose-"]')).toHaveCount(0);
+  await expect(seats(page)).toBeDisabled();
 });
 
-test('premium gate: a module that was not bought shows a card linking to the plan, a bought one shows the screen', async ({ page }) => {
+test('premium gate: a module outside the plan shows a card linking to the plans, a module of the plan shows the screen', async ({ page }) => {
   const s = fresh();
   await mockApi(page, s);
   await page.goto('/organization');
   await page.getByRole('radio', { name: 'AI' }).click();
   await expect(page.getByRole('heading', { name: 'Replay AI summaries' })).toBeVisible();
   await expect(page.getByText('Premium module')).toBeVisible();
-  await page.getByRole('link', { name: 'Turn on this module in Organization, Plan' }).click();
-  await expect(page.getByRole('heading', { name: 'Your subscription' })).toBeVisible();
+  await page.getByRole('link', { name: 'See the plans in Organization, Plan' }).click();
+  await expect(page.getByRole('heading', { name: 'Subscription' })).toBeVisible();
   await page.getByRole('radio', { name: 'AI' }).click(); // the link must work a second time
-  await page.getByRole('link', { name: 'Turn on this module in Organization, Plan' }).click();
-  await expect(page.getByRole('heading', { name: 'Your subscription' })).toBeVisible();
+  await page.getByRole('link', { name: 'See the plans in Organization, Plan' }).click();
+  await expect(page.getByRole('heading', { name: 'Subscription' })).toBeVisible();
 
-  s.billing.modules = ['ai_replay'];
+  live(s, 'premium', null);
   await page.goto('/organization');
   await page.getByRole('radio', { name: 'AI' }).click();
   await expect(page.getByText('Premium module')).toHaveCount(0);

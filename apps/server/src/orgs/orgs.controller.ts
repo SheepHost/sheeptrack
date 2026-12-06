@@ -135,6 +135,7 @@ export class OrgsController {
   @Post('organizations/:orgId/invitations')
   async invite(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: InviteDto) {
     if (dto.role === 'owner' && t.role !== 'owner') throw new ForbiddenException('Only an owner can invite an owner');
+    await this.entitlements.assertSeatFree(orgId); // Enterprise: a member or open invitation per paid seat
     const token = randomToken();
     const email = normalizeEmail(dto.email);
     const inv = await this.prisma.invitation.create({
@@ -195,7 +196,12 @@ export class OrgsController {
       const user = await this.prisma.user.findUniqueOrThrow({ where: { id: session.id } });
       if (user.email !== inv.email) throw new ForbiddenException('This invitation is for another e-mail address');
       userId = user.id;
+      // The invitation holds a seat itself; a seat reduced meanwhile (or taken by another sign-in) refuses it here, before it is used up.
+      if (!(await this.prisma.membership.findUnique({ where: { userId_organizationId: { userId, organizationId: inv.organizationId } }, select: { userId: true } }))) {
+        await this.entitlements.assertSeatFree(inv.organizationId, { holdsSeat: true });
+      }
     } else {
+      await this.entitlements.assertSeatFree(inv.organizationId, { holdsSeat: true }); // before the account is created: a refusal leaves nothing behind
       if (await this.prisma.user.findUnique({ where: { email: inv.email } })) throw new HttpException('Log in first to accept', HttpStatus.UNAUTHORIZED);
       await this.auth.assertNoSsoEnforced(inv.email); // no password account under enforced SSO: sign in through SSO, then accept
       if (!dto.password) throw new HttpException('password is required to create the account', HttpStatus.BAD_REQUEST);

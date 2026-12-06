@@ -1,4 +1,5 @@
 import { Body, Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Post, Query, Req, Res } from '@nestjs/common';
+import { EntitlementsService } from '../billing/entitlements.service.js';
 import { ipBucket } from '../ingest/guard.lib.js';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
@@ -26,7 +27,7 @@ export class AuthController {
 
   constructor(
     private readonly auth: AuthService, private readonly oidc: OidcService, private readonly sso: SsoService,
-    private readonly prisma: PrismaService, private readonly audit: AuditService,
+    private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly entitlements: EntitlementsService,
   ) {}
 
   @Public()
@@ -231,7 +232,10 @@ export class AuthController {
         ? await this.prisma.user.update({ where: { id: byEmail.id }, data: { oidcIssuer: info.issuer, oidcSubject: info.subject, emailVerifiedAt: byEmail.emailVerifiedAt ?? new Date() } })
         : await this.prisma.user.create({ data: { email: normalizeEmail(info.email), name: info.name, oidcIssuer: info.issuer, oidcSubject: info.subject, emailVerifiedAt: new Date() } });
     }
-    // Just-in-time membership; an existing role (e.g. owner) is never downgraded.
+    // Just-in-time membership; an existing role (e.g. owner) is never downgraded. A new member takes a paid seat (Enterprise).
+    if (!(await this.prisma.membership.findUnique({ where: { userId_organizationId: { userId: user.id, organizationId: conn.orgId } }, select: { userId: true } }))) {
+      await this.entitlements.assertSeatFree(conn.orgId);
+    }
     await this.prisma.membership.upsert({
       where: { userId_organizationId: { userId: user.id, organizationId: conn.orgId } },
       create: { userId: user.id, organizationId: conn.orgId, role: 'member' }, update: {},

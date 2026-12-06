@@ -1,42 +1,53 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { config } from '../config.js';
-import { entitlementsOf, mergeLimits, pickLimits, quotaFor, type EntitlementFields } from './catalog.js';
-import { EntitlementsService } from './entitlements.service.js';
+import { entitlementsOf, mergeLimits, pickLimits, PLAN_MODULES, type EntitlementFields } from './catalog.js';
+import { EntitlementsService, SeatsExhaustedException } from './entitlements.service.js';
 
 const NOW = new Date('2026-12-10T00:00:00Z');
 const org = (o: Partial<EntitlementFields> = {}): EntitlementFields => ({
-  billingStatus: 'active', paidProjects: 0, billingModules: [], retainedPaidProjects: 0, retainedModules: [], retainedUntil: null, ...o,
+  billingStatus: 'active', billingPlan: 'free', billingSeats: 0, retainedPlan: null, retainedSeats: 0, retainedUntil: null, ...o,
 });
 const FREE = { events_per_month: 50_000, replay_sessions_per_month: 100, replay_bytes_per_month: 500 };
-const PER = { events_per_month: 200_000, replay_sessions_per_month: 500, replay_bytes_per_month: 2000 };
+const PREMIUM = { events_per_month: 1_000_000, replay_sessions_per_month: 2000, replay_bytes_per_month: 9000 };
+const ENTERPRISE = { events_per_month: 5_000_000, replay_sessions_per_month: 10_000, replay_bytes_per_month: 90_000 };
+const SETTINGS = { defaultCurrency: 'eur', freeLimits: FREE, premiumLimits: PREMIUM, enterpriseLimits: ENTERPRISE };
+
+test('plans: Premium has the three modules, Enterprise adds sso and audit_log_advanced, free has none', () => {
+  assert.deepEqual(PLAN_MODULES.free, []);
+  assert.deepEqual(PLAN_MODULES.premium, ['ai_replay', 'extended_replay', 's3_export']);
+  assert.deepEqual(PLAN_MODULES.enterprise, ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced']);
+});
 
 test('entitlementsOf: nothing outside a paid status, whatever the stored values say', () => {
   for (const billingStatus of ['none', 'canceled', 'incomplete', 'incomplete_expired', 'unpaid']) {
-    assert.deepEqual(entitlementsOf(org({ billingStatus, paidProjects: 3, billingModules: ['sso'], retainedPaidProjects: 9, retainedUntil: new Date('2027-01-01') }), NOW), { paidProjects: 0, modules: [] }, billingStatus);
+    assert.deepEqual(entitlementsOf(org({ billingStatus, billingPlan: 'enterprise', billingSeats: 5, retainedPlan: 'enterprise', retainedUntil: new Date('2027-01-01') }), NOW), { plan: 'free', seats: null, modules: [] }, billingStatus);
   }
-  for (const billingStatus of ['active', 'trialing', 'past_due']) assert.equal(entitlementsOf(org({ billingStatus, paidProjects: 2 }), NOW).paidProjects, 2, billingStatus);
+  for (const billingStatus of ['active', 'trialing', 'past_due']) assert.equal(entitlementsOf(org({ billingStatus, billingPlan: 'premium' }), NOW).plan, 'premium', billingStatus);
 });
 
-test('entitlementsOf: a decrease keeps the higher values until the period end, not a second longer', () => {
-  const o = org({ paidProjects: 1, billingModules: ['sso'], retainedPaidProjects: 4, retainedModules: ['sso', 'ai_replay', 's3_export'], retainedUntil: new Date('2026-12-20T00:00:00Z') });
-  assert.deepEqual(entitlementsOf(o, NOW), { paidProjects: 4, modules: ['ai_replay', 's3_export', 'sso'] });
-  assert.deepEqual(entitlementsOf(o, new Date('2026-12-19T23:59:59Z')).paidProjects, 4);
-  assert.deepEqual(entitlementsOf(o, new Date('2026-12-20T00:00:00Z')), { paidProjects: 1, modules: ['sso'] }, 'the boundary instant is already the new period');
-  assert.deepEqual(entitlementsOf({ ...o, retainedPaidProjects: 0 }, NOW).paidProjects, 1, 'retained never lowers what is paid now (an increase after a decrease)');
+test('entitlementsOf: seats only count for Enterprise; 0 means no cap (an old subscription kept as it was)', () => {
+  assert.deepEqual(entitlementsOf(org({ billingPlan: 'premium', billingSeats: 7 }), NOW).seats, null);
+  assert.deepEqual(entitlementsOf(org({ billingPlan: 'enterprise', billingSeats: 5 }), NOW).seats, 5);
+  assert.deepEqual(entitlementsOf(org({ billingPlan: 'enterprise', billingSeats: 0 }), NOW).seats, null);
 });
 
-test('entitlementsOf: unknown module keys in storage are never granted', () => {
-  assert.deepEqual(entitlementsOf(org({ billingModules: ['sso', 'not_a_module'] }), NOW).modules, ['sso']);
+test('entitlementsOf: a decrease keeps the higher plan and seats until the period end, not a second longer', () => {
+  const down = org({ billingPlan: 'premium', retainedPlan: 'enterprise', retainedSeats: 8, retainedUntil: new Date('2026-12-20T00:00:00Z') });
+  assert.deepEqual(entitlementsOf(down, NOW), { plan: 'enterprise', seats: 8, modules: PLAN_MODULES.enterprise });
+  assert.equal(entitlementsOf(down, new Date('2026-12-19T23:59:59Z')).plan, 'enterprise');
+  assert.equal(entitlementsOf(down, new Date('2026-12-20T00:00:00Z')).plan, 'premium', 'the boundary instant is already the new period');
+  const fewer = org({ billingPlan: 'enterprise', billingSeats: 3, retainedPlan: 'enterprise', retainedSeats: 8, retainedUntil: new Date('2026-12-20T00:00:00Z') });
+  assert.equal(entitlementsOf(fewer, NOW).seats, 8);
+  assert.equal(entitlementsOf(fewer, new Date('2026-12-20T00:00:00Z')).seats, 3);
+  const unlimited = org({ billingPlan: 'enterprise', billingSeats: 3, retainedPlan: 'enterprise', retainedSeats: 0, retainedUntil: new Date('2026-12-20T00:00:00Z') });
+  assert.equal(entitlementsOf(unlimited, NOW).seats, null, 'an uncapped old subscription stays uncapped until the period end');
+  const up = org({ billingPlan: 'enterprise', billingSeats: 4, retainedPlan: 'premium', retainedUntil: new Date('2026-12-20T00:00:00Z') });
+  assert.equal(entitlementsOf(up, NOW).seats, 4, 'a retained lower plan never lowers what is paid now');
 });
 
-test('quotaFor: free allowance with 0 paid projects, then + per project; a missing key is unlimited', () => {
-  assert.deepEqual(quotaFor(FREE, PER, 0), FREE);
-  assert.deepEqual(quotaFor(FREE, PER, 1), { events_per_month: 250_000, replay_sessions_per_month: 600, replay_bytes_per_month: 2500 });
-  assert.deepEqual(quotaFor(FREE, PER, 3).events_per_month, 650_000);
-  assert.deepEqual(quotaFor({ events_per_month: 10 }, PER, 2), { events_per_month: 400_010 }, 'metrics the free allowance leaves out stay unlimited');
-  assert.deepEqual(quotaFor(FREE, { events_per_month: 5 }, 0), FREE, 'per-project values do not matter with no paid project');
-  assert.deepEqual(quotaFor(FREE, { events_per_month: 5 }, 2), { events_per_month: 50_010 }, 'a metric unlimited per paid project is unlimited once one is paid');
+test('entitlementsOf: an unknown plan in storage is the free plan', () => {
+  assert.equal(entitlementsOf(org({ billingPlan: 'platinum' }), NOW).plan, 'free');
 });
 
 test('pickLimits: only the three quotas, only real non-negative numbers', () => {
@@ -45,19 +56,23 @@ test('pickLimits: only the three quotas, only real non-negative numbers', () => 
   assert.deepEqual(pickLimits({ events_per_month: 0 }), { events_per_month: 0 }, '0 is a real limit');
 });
 
-test('mergeLimits: plan values win (null = unlimited), the project cap is 1 + paid projects', () => {
-  assert.deepEqual(mergeLimits({ ingest_rps: 1000 }, { events_per_month: 7 }, 2), { ingest_rps: 1000, events_per_month: 7, projects: 3 });
-  assert.deepEqual(mergeLimits({ ingest_rps: 1000, events_per_month: 5, projects: 10 }, { events_per_month: 7 }, 2), { ingest_rps: 1000, events_per_month: 5, projects: 10 });
-  const unlimited = mergeLimits({ ingest_rps: 1000, events_per_month: null, projects: null } as never, { events_per_month: 7 }, 0);
+test('mergeLimits: plan values win (null = unlimited); projects: the given cap, or none', () => {
+  assert.deepEqual(mergeLimits({ ingest_rps: 1000 }, { events_per_month: 7 }, 1), { ingest_rps: 1000, events_per_month: 7, projects: 1 });
+  assert.deepEqual(mergeLimits({ ingest_rps: 1000 }, { events_per_month: 7 }, null), { ingest_rps: 1000, events_per_month: 7 });
+  assert.deepEqual(mergeLimits({ ingest_rps: 1000, events_per_month: 5, projects: 10 }, { events_per_month: 7 }, 1), { ingest_rps: 1000, events_per_month: 5, projects: 10 });
+  const unlimited = mergeLimits({ ingest_rps: 1000, events_per_month: null, projects: null } as never, { events_per_month: 7 }, 1);
   assert.equal('events_per_month' in unlimited, false);
   assert.equal('projects' in unlimited, false);
 });
 
-function service(mode: 'single' | 'multi', stripe: boolean, row: object | null = null, settings: object = { defaultCurrency: 'eur', freeLimits: FREE, projectLimits: PER }) {
+function service(mode: 'single' | 'multi', stripe: boolean, row: object | null = null, settings: object = SETTINGS, counts = { members: 0, invitations: 0 }) {
   const saved = { stripe: config.stripe, mode: config.tenancyMode };
   (config as any).stripe = stripe ? { secretKey: 'sk', webhookSecret: 'wh', apiBase: 'http://x' } : undefined;
   (config as any).tenancyMode = mode;
-  const prisma = { billingSettings: { findUnique: async () => settings }, organization: { findUnique: async () => row } };
+  const prisma = {
+    billingSettings: { findUnique: async () => settings }, organization: { findUnique: async () => row },
+    membership: { count: async () => counts.members }, invitation: { count: async () => counts.invitations },
+  };
   return { svc: new EntitlementsService(prisma as never), restore: () => { (config as any).stripe = saved.stripe; (config as any).tenancyMode = saved.mode; } };
 }
 
@@ -77,25 +92,26 @@ test('limitsFor: multi-tenant without Stripe keeps the plan limits only (no free
   } finally { restore(); }
 });
 
-test('limitsFor: hosted offer = 1 free project + allowance, then per paid project; a decrease keeps the old pool until the period end', async () => {
+test('limitsFor: hosted offer = free (1 project), Premium and Enterprise (unlimited projects, their own allowance); a decrease keeps the old plan until the period end', async () => {
   const { svc, restore } = service('multi', true);
   try {
     assert.deepEqual(await svc.limitsFor({ ...org({ billingStatus: 'none' }), plan: null }), { ingest_rps: 1000, ...FREE, projects: 1 });
-    const two = await svc.limitsFor({ ...org({ paidProjects: 2 }), plan: null });
-    assert.equal(two.projects, 3);
-    assert.equal(two.events_per_month, 450_000);
-    const canceled = await svc.limitsFor({ ...org({ billingStatus: 'canceled', paidProjects: 2 }), plan: null });
+    assert.deepEqual(await svc.limitsFor({ ...org({ billingPlan: 'premium' }), plan: null }), { ingest_rps: 1000, ...PREMIUM }, 'no projects key = unlimited');
+    assert.deepEqual(await svc.limitsFor({ ...org({ billingPlan: 'enterprise', billingSeats: 3 }), plan: null }), { ingest_rps: 1000, ...ENTERPRISE });
+    const canceled = await svc.limitsFor({ ...org({ billingStatus: 'canceled', billingPlan: 'premium' }), plan: null });
     assert.equal(canceled.projects, 1, 'a cancelled subscription is back to the free project');
-    const shrinking = await svc.limitsFor({ ...org({ paidProjects: 1, retainedPaidProjects: 5, retainedUntil: new Date(Date.now() + 86_400_000) }), plan: null });
-    assert.equal(shrinking.projects, 6);
-    const negotiated = await svc.limitsFor({ ...org({ paidProjects: 2 }), plan: { limits: { events_per_month: 5_000_000 } } });
-    assert.equal(negotiated.events_per_month, 5_000_000, 'a plan assigned by the operator wins over the computed pool');
-    assert.equal(negotiated.projects, 3);
+    const pastDue = await svc.limitsFor({ ...org({ billingStatus: 'past_due', billingPlan: 'premium' }), plan: null });
+    assert.equal(pastDue.events_per_month, PREMIUM.events_per_month, 'card being retried: still premium');
+    const shrinking = await svc.limitsFor({ ...org({ billingPlan: 'premium', retainedPlan: 'enterprise', retainedSeats: 3, retainedUntil: new Date(Date.now() + 86_400_000) }), plan: null });
+    assert.equal(shrinking.events_per_month, ENTERPRISE.events_per_month);
+    const negotiated = await svc.limitsFor({ ...org({ billingPlan: 'premium' }), plan: { limits: { events_per_month: 9_000_000, projects: 12 } } });
+    assert.equal(negotiated.events_per_month, 9_000_000, 'a plan assigned by the operator wins over the plan allowance');
+    assert.equal(negotiated.projects, 12);
   } finally { restore(); }
 });
 
-test('limitsFor: settings are read from the database; an empty free allowance means unlimited', async () => {
-  const { svc, restore } = service('multi', true, null, { defaultCurrency: 'usd', freeLimits: {}, projectLimits: {} });
+test('limitsFor: settings are read from the database; an empty allowance means unlimited', async () => {
+  const { svc, restore } = service('multi', true, null, { defaultCurrency: 'usd', freeLimits: {}, premiumLimits: {}, enterpriseLimits: {} });
   try {
     const l = await svc.limitsFor({ ...org({ billingStatus: 'none' }), plan: null });
     assert.deepEqual(l, { ingest_rps: 1000, projects: 1 });
@@ -103,21 +119,25 @@ test('limitsFor: settings are read from the database; an empty free allowance me
   } finally { restore(); }
 });
 
-test('hasModule: hosted = paid modules only (and only while the subscription is paid); unknown keys are never granted', async () => {
-  const row = org({ billingModules: ['sso'], billingStatus: 'active' });
+test('hasModule: hosted = the modules of the plan, only while the subscription is paid; unknown keys are never granted', async () => {
+  const row = org({ billingPlan: 'premium', billingStatus: 'active' });
   const { svc, restore } = service('multi', true, row);
   try {
-    assert.equal(await svc.hasModule('o', 'sso'), true);
-    assert.equal(await svc.hasModule('o', 'ai_replay'), false);
+    assert.equal(await svc.hasModule('o', 'ai_replay'), true);
+    assert.equal(await svc.hasModule('o', 's3_export'), true);
+    assert.equal(await svc.hasModule('o', 'sso'), false, 'sso is Enterprise only');
     assert.equal(await svc.hasModule('o', 'nope'), false);
+    row.billingPlan = 'enterprise';
+    assert.equal(await svc.hasModule('o', 'sso'), true);
+    assert.equal(await svc.hasModule('o', 'audit_log_advanced'), true);
     row.billingStatus = 'canceled';
-    assert.equal(await svc.hasModule('o', 'sso'), false, 'cancelled: module gone');
+    assert.equal(await svc.hasModule('o', 'sso'), false, 'cancelled: modules gone');
     row.billingStatus = 'past_due';
     assert.equal(await svc.hasModule('o', 'sso'), true, 'card being retried: still on');
-    row.billingModules = [];
-    row.retainedModules = ['sso'];
+    row.billingPlan = 'premium';
+    row.retainedPlan = 'enterprise';
     row.retainedUntil = new Date(Date.now() + 60_000);
-    assert.equal(await svc.hasModule('o', 'sso'), true, 'removed module stays until the period end');
+    assert.equal(await svc.hasModule('o', 'sso'), true, 'downgraded plan keeps its modules until the period end');
     row.retainedUntil = new Date(Date.now() - 1);
     assert.equal(await svc.hasModule('o', 'sso'), false);
   } finally { restore(); }
@@ -130,7 +150,33 @@ test('hasModule: unknown organization is refused', async () => {
 
 test('hasModule: self-hosted and billing-less instances have no subscription: always false (the licence is the gate\'s business)', async () => {
   for (const [mode, stripe] of [['single', false], ['single', true], ['multi', false]] as const) {
-    const { svc, restore } = service(mode, stripe, org({ billingModules: ['sso'], billingStatus: 'active' }));
+    const { svc, restore } = service(mode, stripe, org({ billingPlan: 'enterprise', billingStatus: 'active' }));
     try { assert.equal(await svc.hasModule('o', 'sso'), false, `${mode}/${stripe}`); } finally { restore(); }
+  }
+});
+
+test('assertSeatFree: Enterprise refuses a member or invitation beyond the paid seats (402 seats_exhausted); everything else is free', async () => {
+  const ent = org({ billingPlan: 'enterprise', billingSeats: 3 });
+  const refused = (e: any) => e instanceof SeatsExhaustedException && e.getStatus() === 402 && (e.getResponse() as any).error === 'seats_exhausted' && (e.getResponse() as any).seats === 3;
+  for (const [counts, ok] of [[{ members: 2, invitations: 0 }, true], [{ members: 3, invitations: 0 }, false], [{ members: 2, invitations: 1 }, false], [{ members: 1, invitations: 1 }, true]] as const) {
+    const { svc, restore } = service('multi', true, ent, SETTINGS, counts);
+    try {
+      if (ok) await svc.assertSeatFree('o'); else await assert.rejects(svc.assertSeatFree('o'), refused, JSON.stringify(counts));
+    } finally { restore(); }
+  }
+  // Accepting an invitation: it already counts in `invitations`, so 2 members + this invitation fits 3 seats, 3 members + it does not.
+  for (const [counts, ok] of [[{ members: 2, invitations: 1 }, true], [{ members: 3, invitations: 1 }, false]] as const) {
+    const { svc, restore } = service('multi', true, ent, SETTINGS, counts);
+    try {
+      if (ok) await svc.assertSeatFree('o', { holdsSeat: true }); else await assert.rejects(svc.assertSeatFree('o', { holdsSeat: true }), refused);
+    } finally { restore(); }
+  }
+  for (const row of [org({ billingPlan: 'premium' }), org({ billingPlan: 'enterprise', billingSeats: 0 }), org({ billingPlan: 'enterprise', billingSeats: 3, billingStatus: 'canceled' }), org()]) {
+    const { svc, restore } = service('multi', true, row, SETTINGS, { members: 50, invitations: 50 });
+    try { await svc.assertSeatFree('o'); } finally { restore(); }
+  }
+  for (const [mode, stripe] of [['single', true], ['multi', false]] as const) {
+    const { svc, restore } = service(mode, stripe, ent, SETTINGS, { members: 50, invitations: 0 });
+    try { await svc.assertSeatFree('o'); } finally { restore(); }
   }
 });

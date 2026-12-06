@@ -6,11 +6,12 @@ const QUOTAS = '{ events_per_month, replay_sessions_per_month, replay_bytes_per_
 export class BillingSettingsDto {
   @ApiPropertyOptional({ description: 'Currency shown first on the pricing page (must be one the catalog offers)' }) @IsOptional() @Matches(/^[a-zA-Z]{3}$/) defaultCurrency?: string;
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: `Free allowance of every organization: ${QUOTAS}` }) @IsOptional() @IsObject() freeLimits?: Record<string, unknown>;
-  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: `Added per paid project: ${QUOTAS}` }) @IsOptional() @IsObject() projectLimits?: Record<string, unknown>;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: `Allowance of the Premium plan: ${QUOTAS}` }) @IsOptional() @IsObject() premiumLimits?: Record<string, unknown>;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: `Allowance of the Enterprise plan: ${QUOTAS}` }) @IsOptional() @IsObject() enterpriseLimits?: Record<string, unknown>;
 }
 
 export class BillingPriceDto {
-  @ApiProperty({ description: '`project` or a module key' }) @IsString() @Length(1, 60) productKey: string;
+  @ApiProperty({ description: '`premium` or `enterprise`' }) @IsString() @Length(1, 60) productKey: string;
   @ApiProperty({ description: 'Stripe recurring monthly price id; currency and amount are read from Stripe' }) @Matches(/^price_\w+$/) stripePriceId: string;
 }
 

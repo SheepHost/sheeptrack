@@ -46,16 +46,18 @@ model BillingSettings {
   defaultCurrency String @default("eur") @map("default_currency")
   /// Allowance of every organization: { events_per_month?, replay_sessions_per_month?, replay_bytes_per_month? }; absent key = unlimited
   freeLimits      Json   @default("{}") @map("free_limits")
-  /// Added per paid project (same keys); absent key = unlimited as soon as one project is paid
-  projectLimits   Json   @default("{}") @map("project_limits")
+  /// Monthly allowance of the Premium plan (same keys)
+  premiumLimits   Json   @default("{}") @map("premium_limits")
+  /// Monthly allowance of the Enterprise plan (same keys)
+  enterpriseLimits Json  @default("{}") @map("enterprise_limits")
 
   @@map("billing_settings")
 }
 
-/// Sellable products: `project` (extra project, quantity = paid projects) and the premium modules (fixed keys)
+/// Sellable products: the plans `premium` and `enterprise` (kind plan). `project` and the module keys are legacy: off for sale, still recognized on old subscriptions
 model BillingProduct {
   key         String         @id
-  /// project | module
+  /// plan | project | module
   kind        String
   name        String
   description String         @default("")
@@ -101,14 +103,15 @@ model Organization {
   billingStatus        String    @default("none") @map("billing_status")
   currentPeriodEnd     DateTime? @map("current_period_end") @db.Timestamptz
   cancelAtPeriodEnd    Boolean   @default(false) @map("cancel_at_period_end")
-  /// Billing per project: paid projects (quantity of the Stripe "project" line) and active modules, mirrored by the webhook
-  paidProjects         Int       @default(0) @map("paid_projects")
-  billingModules       String[]  @default([]) @map("billing_modules")
+  /// Hosted plan mirrored from the Stripe subscription by the webhook: free | premium | enterprise
+  billingPlan          String    @default("free") @map("billing_plan")
+  /// Paid seats (Enterprise); 0 = no cap (Premium, or an old subscription kept as it was)
+  billingSeats         Int       @default(0) @map("billing_seats")
   /// Currency of the Stripe subscription (lower case); kept after cancellation, Stripe locks a customer to one currency
   billingCurrency      String?   @map("billing_currency")
-  /// A decrease takes effect at the period end (no proration): the higher values stay entitled until retained_until
-  retainedPaidProjects Int       @default(0) @map("retained_paid_projects")
-  retainedModules      String[]  @default([]) @map("retained_modules")
+  /// A decrease (Enterprise to Premium, fewer seats) takes effect at the period end: the higher values stay entitled until retained_until
+  retainedPlan         String?   @map("retained_plan")
+  retainedSeats        Int       @default(0) @map("retained_seats")
   retainedUntil        DateTime? @map("retained_until") @db.Timestamptz
   /// Anthropic API key for the replay AI summaries, AES-256-GCM with ENCRYPTION_KEY (never returned by the API); null = instance key
   aiApiKey             String?   @map("ai_api_key")

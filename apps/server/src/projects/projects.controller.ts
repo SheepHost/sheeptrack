@@ -52,7 +52,7 @@ export class ProjectsController {
       // Hosted offer: 1 free project + the paid ones of the subscription; self-hosted: no cap (EntitlementsService decides).
       const max = (await this.entitlements.limitsFor(org)).projects;
       if (max != null && (await tx.project.count({ where: { organizationId: t.orgId } })) >= max) {
-        throw new TooManyRequestsException(3600, this.entitlements.hosted ? `Project limit reached (${max}): add a paid project from the billing page` : 'Project limit of the plan reached'); // FR-ORG-06
+        throw new TooManyRequestsException(3600, this.entitlements.hosted ? `Project limit reached (${max}): upgrade to Premium from the billing page` : 'Project limit of the plan reached'); // FR-ORG-06
       }
       return tx.project.create({
         data: { ...dto, settings: dto.settings as object | undefined, organizationId: t.orgId!, publicKey: `pk_${randomToken(18)}` },

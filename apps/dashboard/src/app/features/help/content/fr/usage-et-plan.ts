@@ -54,21 +54,26 @@ Un plan peut aussi activer ou non des fonctions. Par exemple, sans la fonction S
     {
       id: 'abonnement',
       title: 'Changer de plan (abonnement)',
-      body: `Quand l'instance propose la facturation en ligne, l'onglet **Plan** d'[Organisation](/organization) affiche une carte **Abonnement** sous les limites. Le **premier projet est gratuit** : vous payez seulement les projets en plus et les modules dont vous avez besoin.
+      body: `Quand l'instance propose la facturation en ligne, l'onglet **Plan** d'[Organisation](/organization) affiche une carte **Abonnement** sous les limites, avec trois plans :
+
+- **Gratuit** : 1 projet, les quotas gratuits, aucun module premium.
+- **Premium** : projets illimités, les modules résumés IA des replays, replays longue durée et export vers S3, avec des quotas plus larges. Un prix fixe par mois.
+- **Entreprise** : tout Premium, plus le SSO et le journal d'audit avancé, avec les quotas les plus larges. Le prix est **par siège** et par mois.
+
+Sur chaque carte : le prix, les quotas, les modules inclus et un bouton.
 
 - **Consommation du mois** : trois barres (événements, sessions de replay, stockage des replays) face aux limites. Une barre devient orange à partir de 80 % et rouge à 100 %. Sans limite, aucune barre n'est tracée.
-- **Devise** : choisissez parmi les devises proposées par l'instance. Une devise sans prix pour un projet ou un module est signalée, et on ne peut pas souscrire avec. Une fois l'abonnement commencé, la devise ne change plus.
-- **Projets payants** : le nombre de projets en plus du premier (de 0 à 100), avec « − » et « + » ou en tapant le nombre.
-- **Modules premium** : un interrupteur par module (résumés IA des replays, replays longue durée, export vers S3, SSO, journal d'audit avancé), avec son prix mensuel.
-- **Total mensuel** : recalculé à chaque changement, dans la devise choisie.
-- **Souscrire** ouvre la page de paiement sécurisée de Stripe ; au retour, l'abonnement s'applique en quelques secondes. Une fois abonné, le bouton devient **Modifier l'abonnement** et applique le nouveau total sans repasser par la page de paiement.
-- **Gérer l'abonnement et les factures** : moyen de paiement, factures ou résiliation, dans le portail Stripe.
-- **Statut** : Actif, Essai, Paiement en retard (l'abonnement reste actif pendant que Stripe réessaie), Résilié.
-- À la fin d'un abonnement, l'organisation revient à l'offre gratuite.
+- **Devise** : choisissez parmi les devises proposées par l'instance. Un plan sans prix dans la devise choisie est signalé et son bouton est désactivé. Une fois l'abonnement commencé, la devise ne change plus.
+- **Sièges (Entreprise)** : un siège est un membre de l'organisation. Il en faut **au moins 3**, et jamais moins que le nombre de membres. Le total mensuel suit le nombre de sièges. Si tous les sièges payés sont pris (membres et invitations en attente), une nouvelle invitation est refusée avec le message « Tous les sièges du plan Entreprise sont utilisés » : ajoutez des sièges ici, puis réinvitez.
+- **Souscrire** ouvre la page de paiement sécurisée de Stripe ; au retour, l'abonnement s'applique en quelques secondes.
+- **Passer à un plan supérieur** (Premium vers Entreprise) ou **ajouter des sièges** : appliqué tout de suite, facturé au prorata, sans repasser par la page de paiement.
+- **Passer à un plan inférieur** (Entreprise vers Premium) ou **retirer des sièges** : appliqué à la fin de la période déjà payée, sans remboursement. Vous gardez le plan actuel jusqu'à cette date, et la carte l'indique.
+- **Résilier** se fait dans le portail Stripe (**Gérer l'abonnement et les factures**, qui sert aussi aux moyens de paiement et aux factures). Le plan reste actif jusqu'à la fin de la période payée, puis l'organisation revient au plan gratuit. Tant que la date n'est pas passée, le bouton **Reprendre l'abonnement** annule la résiliation.
+- **Statut** : Actif, Essai, Paiement en retard (le plan reste actif pendant que Stripe réessaie), Résilié.
 
-Un module non acheté n'est pas caché : l'écran qui en a besoin (résumés IA, journal d'audit) affiche une carte **Module premium** avec un lien vers cet onglet.
+Un module hors de votre plan n'est pas caché : l'écran qui en a besoin (résumés IA, journal d'audit) affiche une carte **Module premium** avec un lien vers cet onglet.
 
-Seul le **propriétaire** de l'organisation souscrit ou gère l'abonnement ; les autres membres voient le statut et la sélection. Sur une instance auto-hébergée sans facturation, la carte indique que la facturation n'est pas activée, et les plans sont attribués par l'opérateur.`,
+Seul le **propriétaire** de l'organisation souscrit ou gère l'abonnement ; les autres membres voient le plan et le statut. Sur une instance auto-hébergée sans facturation, la carte indique que la facturation n'est pas activée, et les plans sont attribués par l'opérateur.`,
     },
     {
       id: 'limites',

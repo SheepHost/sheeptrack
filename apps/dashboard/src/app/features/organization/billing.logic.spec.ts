@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { GB, MAX_PAID_PROJECTS, clampProjects, formatMoney, minorDigits, quote, sameSelection, usageRows } from './billing.logic';
+import { GB, MAX_SEATS, clampSeats, extraModules, formatMoney, minorDigits, planAction, planTotal, seatFloor, usageRows } from './billing.logic';
 import { BillingCatalog } from './organization.api';
 
 const catalog: BillingCatalog = {
-  enabled: true, defaultCurrency: 'eur', currencies: ['eur', 'usd', 'jpy'], free: { projects: 1 },
-  project: { prices: { eur: { unitAmount: 900, interval: 'month' }, usd: { unitAmount: 1000, interval: 'month' } }, limitsPerProject: {} },
-  modules: [
-    { key: 'ai_replay', name: 'IA', description: '', prices: { eur: { unitAmount: 2900 }, usd: { unitAmount: 3200 }, jpy: { unitAmount: 4000 } } },
-    { key: 'sso', name: 'SSO', description: '', prices: { eur: { unitAmount: 4900 } } },
+  enabled: true, defaultCurrency: 'eur', currencies: ['eur', 'usd'],
+  plans: [
+    { key: 'free', name: 'Free', prices: {}, limits: { events_per_month: 50_000 }, modules: [], projects: 1 },
+    { key: 'premium', name: 'Premium', prices: { eur: { unitAmount: 1999, interval: 'month' }, usd: { unitAmount: 2199, interval: 'month' } }, limits: {}, modules: ['ai_replay', 'extended_replay', 's3_export'], projects: null },
+    { key: 'enterprise', name: 'Enterprise', prices: { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 } }, limits: {}, modules: ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'], projects: null },
   ],
 };
 
@@ -23,37 +23,61 @@ describe('money', () => {
   });
 });
 
-describe('clampProjects', () => {
-  it('keeps an integer between 0 and the maximum', () => {
-    expect([clampProjects(''), clampProjects('abc'), clampProjects(-3), clampProjects(2.7), clampProjects('5'), clampProjects(10_000), clampProjects(undefined)])
-      .toEqual([0, 0, 0, 2, 5, MAX_PAID_PROJECTS, 0]);
+describe('clampSeats', () => {
+  it('keeps an integer between the floor (at least 3) and the maximum', () => {
+    expect([clampSeats('', 3), clampSeats('abc', 3), clampSeats(-3, 3), clampSeats(1, 3), clampSeats(2, 3), clampSeats(3, 3), clampSeats(4.9, 3), clampSeats('7', 3), clampSeats(100_000, 3), clampSeats(undefined, 3)])
+      .toEqual([3, 3, 3, 3, 3, 3, 4, 7, MAX_SEATS, 3]);
+  });
+  it('never goes under the members: the floor wins over a smaller typed number', () => {
+    expect([clampSeats(3, 8), clampSeats(8, 8), clampSeats(9, 8), clampSeats('x', 8)]).toEqual([8, 8, 9, 8]);
+    expect(clampSeats(5, 0)).toBe(5);
+    expect(clampSeats(1, 0)).toBe(3);
+  });
+  it('seatFloor: the server minimum or the members, whichever is higher', () => {
+    expect([seatFloor(3, 1), seatFloor(3, 3), seatFloor(3, 9), seatFloor(undefined, undefined), seatFloor(undefined, 5)]).toEqual([3, 3, 9, 3, 5]);
   });
 });
 
-describe('quote', () => {
-  it('adds the projects and the modules', () => {
-    expect(quote(catalog, { currency: 'eur', paidProjects: 3, modules: ['ai_replay'] })).toEqual({ total: 2700 + 2900, projectsAmount: 2700, missing: [] });
+describe('planTotal', () => {
+  const [, premium, enterprise] = catalog.plans;
+  it('Premium is flat, whatever the seats', () => {
+    expect(planTotal(premium, 'eur', 1)).toBe(1999);
+    expect(planTotal(premium, 'eur', 40)).toBe(1999);
   });
-  it('0 paid project and no module costs nothing', () => {
-    expect(quote(catalog, { currency: 'eur', paidProjects: 0, modules: [] }).total).toBe(0);
+  it('Enterprise is per seat', () => {
+    expect(planTotal(enterprise, 'eur', 3)).toBe(4497);
+    expect(planTotal(enterprise, 'eur', 10)).toBe(14990);
   });
-  it('0 paid project does not need a project price in the currency', () => {
-    expect(quote(catalog, { currency: 'jpy', paidProjects: 0, modules: ['ai_replay'] })).toEqual({ total: 4000, projectsAmount: 0, missing: [] });
-  });
-  it('flags what has no price in the currency and gives no total', () => {
-    expect(quote(catalog, { currency: 'jpy', paidProjects: 2, modules: ['ai_replay', 'sso'] })).toEqual({ total: null, projectsAmount: null, missing: ['project', 'sso'] });
-    expect(quote(catalog, { currency: 'usd', paidProjects: 1, modules: ['sso'] }).total).toBeNull();
-  });
-  it('an unknown module has no price', () => {
-    expect(quote(catalog, { currency: 'eur', paidProjects: 0, modules: ['nope'] }).missing).toEqual(['nope']);
+  it('no price in the currency (or no plan) gives no total', () => {
+    expect(planTotal(enterprise, 'usd', 3)).toBeNull();
+    expect(planTotal(premium, 'jpy', 1)).toBeNull();
+    expect(planTotal(undefined, 'eur', 3)).toBeNull();
   });
 });
 
-describe('sameSelection', () => {
-  it('ignores the order of the modules', () => {
-    expect(sameSelection({ currency: 'eur', paidProjects: 1, modules: ['a', 'b'] }, { currency: 'eur', paidProjects: 1, modules: ['b', 'a'] })).toBe(true);
-    expect(sameSelection({ currency: 'eur', paidProjects: 1, modules: ['a'] }, { currency: 'eur', paidProjects: 2, modules: ['a'] })).toBe(false);
-    expect(sameSelection({ currency: 'eur', paidProjects: 1, modules: ['a'] }, { currency: 'usd', paidProjects: 1, modules: ['a'] })).toBe(false);
+describe('extraModules', () => {
+  it('Enterprise adds sso and the audit log to Premium; Premium shows its own three', () => {
+    expect(extraModules(catalog, 'enterprise')).toEqual(['sso', 'audit_log_advanced']);
+    expect(extraModules(catalog, 'premium')).toEqual(['ai_replay', 'extended_replay', 's3_export']);
+    expect(extraModules(catalog, 'free')).toEqual([]);
+    expect(extraModules(null, 'enterprise')).toEqual([]);
+  });
+});
+
+describe('planAction', () => {
+  it('no live subscription: every sold plan is a first subscription', () => {
+    expect([planAction('premium', 'free', false, null, 3), planAction('enterprise', 'free', false, null, 3)]).toEqual(['subscribe', 'subscribe']);
+  });
+  it('the current plan is "current"; Enterprise with other seats is a seat change', () => {
+    expect(planAction('premium', 'premium', true, null, 3)).toBe('current');
+    expect(planAction('enterprise', 'enterprise', true, 5, 5)).toBe('current');
+    expect(planAction('enterprise', 'enterprise', true, 5, 6)).toBe('seats');
+    expect(planAction('enterprise', 'enterprise', true, 5, 4)).toBe('seats');
+    expect(planAction('enterprise', 'enterprise', true, null, 3)).toBe('seats'); // an old subscription without seat cap: moves to paid seats
+  });
+  it('up and down', () => {
+    expect(planAction('enterprise', 'premium', true, null, 3)).toBe('upgrade');
+    expect(planAction('premium', 'enterprise', true, 5, 5)).toBe('downgrade');
   });
 });
 

@@ -2,24 +2,26 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { ActivatedRoute, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
-import { Badge, Button, Skeleton, Toasts, Toggle } from '../../ui';
+import { Badge, Button, Skeleton, Toasts } from '../../ui';
 import { Select } from '../../ui/select';
 import { LoadError } from '../observe/load-error';
-import { GB, MAX_PAID_PROJECTS, UsageRow, clampProjects, formatMoney, quote, sameSelection, usageRows } from './billing.logic';
+import { GB, MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, seatFloor, usageRows } from './billing.logic';
 import { Entitlements } from './entitlements';
-import { Billing, BillingCatalog, BillingSelection, OrganizationApi } from './organization.api';
+import { BillingCatalog, Billing, BillingOrder, CatalogPlan, Limits, OrganizationApi, PlanKey, SoldPlan } from './organization.api';
 
 /** Statuses during which the paid plan applies (mirrors the server). */
 export const PAID_STATUSES = ['active', 'trialing', 'past_due'];
 export const billingTone = (status: string) => (status === 'active' || status === 'trialing' ? 'success' : status === 'past_due' || status === 'unpaid' ? 'danger' : 'neutral');
 
 /**
- * Organization > Plan: this month's usage against the limits, then the subscription builder (paid projects, premium modules, currency)
- * with a live monthly total, and the Stripe Checkout / portal buttons. Prices come from the server catalog; no currency is hard-coded.
+ * Organization > Plan: this month's usage against the limits, then the three plans (Free, Premium, Enterprise) as cards with their
+ * price, what they include and one button each (subscribe, upgrade, downgrade, change seats). Enterprise is per seat (a seat is a
+ * member of the organization, at least 3) with a total that follows the seat selector. Prices come from the server catalog; no
+ * currency is hard-coded. Changes go through Stripe Checkout (first subscription) or the subscription change (then no new payment page).
  */
 @Component({
   selector: 'st-organization-billing',
-  imports: [Badge, Button, LoadError, Select, Skeleton, Toggle],
+  imports: [Badge, Button, LoadError, Select, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (failed()) {
@@ -30,15 +32,18 @@ export const billingTone = (status: string) => (status === 'active' || status ==
       <p class="muted small" data-test="billing-off">{{ t('org.billing.off') }}</p>
     } @else {
       @let b = data()!;
-      @let c = catalog()!;
       <section class="card stack" aria-labelledby="billing-title">
         <div class="row">
           <h2 id="billing-title">{{ t('org.billing') }}</h2>
           <st-badge [tone]="tone(b.status)">{{ t('org.billing.status.' + b.status) }}</st-badge>
         </div>
+        <p data-test="current-plan">{{ t('org.billing.currentPlan', { plan: planName(current()) }) }}@if (current() === 'enterprise' && b.seats != null) { <span class="muted"> · {{ t('org.billing.seatsPaid', { n: b.seats }) }}</span> }</p>
         @if (b.status === 'past_due') { <p class="err small" role="alert">{{ t('org.billing.pastDue') }}</p> }
         @if (b.currentPeriodEnd && paid()) {
           <p class="muted small">{{ t(b.cancelAtPeriodEnd ? 'org.billing.endsOn' : 'org.billing.renewsOn', { date: i18n.date(b.currentPeriodEnd) }) }}</p>
+        }
+        @if (b.pendingChange; as pc) {
+          <p class="small" data-test="pending">{{ t(pc.seats != null ? 'org.billing.pending.seats' : 'org.billing.pending', { plan: planName(pc.plan), n: pc.seats ?? 0, date: i18n.date(pc.effectiveAt) }) }}</p>
         }
         @if (!owner()) { <p class="muted small">{{ t('org.billing.ownerOnly') }}</p> }
 
@@ -59,70 +64,85 @@ export const billingTone = (status: string) => (status === 'active' || status ==
           }
         </ul>
 
-        <h3>{{ t('org.billing.build') }}</h3>
-        <p class="muted small">{{ t('org.billing.freeProject', { n: c.free.projects }) }}</p>
-
-        <st-select [label]="t('org.billing.currency')" [options]="currencyOptions()" [value]="currency()" (valueChange)="setCurrency($event)" />
+        <h3>{{ t('org.billing.plans') }}</h3>
+        <st-select [label]="t('org.billing.currency')" [options]="currencyOptions()" [value]="currency()" (valueChange)="currency.set($event)" />
         @if (paid()) { <p class="muted small">{{ t('org.billing.currencyLocked') }}</p> }
 
-        <div class="line">
-          <div>
-            <strong id="paid-label">{{ t('org.billing.paidProjects') }}</strong>
-            <p class="muted small">{{ unitLabel() }}</p>
-          </div>
-          <div class="stepper">
-            <button st-button size="sm" type="button" variant="secondary" [attr.aria-label]="t('org.billing.fewer')" [disabled]="!owner() || paidProjects() <= 0" (click)="setProjects(paidProjects() - 1)">−</button>
-            <input type="number" inputmode="numeric" min="0" [max]="max" step="1" class="num" aria-labelledby="paid-label" [value]="paidProjects()" [disabled]="!owner()" (change)="setProjects($any($event.target).value, $event)" />
-            <button st-button size="sm" type="button" variant="secondary" [attr.aria-label]="t('org.billing.more')" [disabled]="!owner() || paidProjects() >= max" (click)="setProjects(paidProjects() + 1)">+</button>
-          </div>
-        </div>
-
-        <h3>{{ t('org.billing.modules') }}</h3>
-        <ul class="modules" role="list">
-          @for (m of c.modules; track m.key) {
-            <li class="line">
-              <div>
-                <strong>{{ m.name }}</strong>
-                <p class="muted small">{{ m.description }}</p>
-                <p class="small num" [class.err]="!hasPrice(m.key)">{{ modulePrice(m.key) }}</p>
+        <div class="plans">
+          @for (p of plans(); track p.key) {
+            <article class="plan" [class.is-current]="p.key === current()" [attr.data-test]="'plan-' + p.key" [attr.aria-labelledby]="'plan-' + p.key">
+              <div class="row between">
+                <h4 [id]="'plan-' + p.key">{{ planName(p.key) }}</h4>
+                @if (p.key === current()) { <st-badge tone="primary">{{ t('org.billing.current') }}</st-badge> }
               </div>
-              <st-toggle [label]="m.name" [checked]="modules().includes(m.key)" [disabled]="!owner() || (!hasPrice(m.key) && !modules().includes(m.key))" (checkedChange)="setModule(m.key, $event)" />
-            </li>
+              <p class="price num" [attr.data-test]="'price-' + p.key">{{ priceLabel(p) }}</p>
+              <ul class="feat" role="list">
+                <li>{{ p.projects == null ? t('org.billing.feat.projectsUnlimited') : t('org.billing.feat.projects', { n: p.projects }) }}</li>
+                <li>{{ quota(p.limits, 'events_per_month', 'org.billing.feat.events') }}</li>
+                <li>{{ quota(p.limits, 'replay_sessions_per_month', 'org.billing.feat.replays') }}</li>
+                <li>{{ replayStorage(p.limits) }}</li>
+                @if (p.key === 'free') { <li>{{ t('org.billing.feat.noModule') }}</li> }
+                @else {
+                  @if (p.key === 'enterprise') { <li>{{ t('org.billing.feat.everythingPremium') }}</li> }
+                  @for (m of moduleList(p.key); track m) { <li>{{ t('premium.module.' + m) }}</li> }
+                }
+              </ul>
+              @if (p.key === 'enterprise') {
+                <div class="seats">
+                  <strong id="seats-label">{{ t('org.billing.seats') }}</strong>
+                  <div class="stepper">
+                    <button st-button size="sm" type="button" variant="secondary" [attr.aria-label]="t('org.billing.fewerSeats')" [disabled]="!owner() || seats() <= floor()" (click)="setSeats(seats() - 1)">−</button>
+                    <input type="number" inputmode="numeric" [min]="floor()" [max]="maxSeats" step="1" class="num" aria-labelledby="seats-label" data-test="seats" [value]="seats()" [disabled]="!owner()" (change)="setSeats($any($event.target).value, $event)" />
+                    <button st-button size="sm" type="button" variant="secondary" [attr.aria-label]="t('org.billing.moreSeats')" [disabled]="!owner() || seats() >= maxSeats" (click)="setSeats(seats() + 1)">+</button>
+                  </div>
+                  <p class="muted small">{{ t('org.billing.seatsHint', { min: floor(), members: b.members ?? 0, invitations: b.invitations ?? 0 }) }}</p>
+                  <p class="total" aria-live="polite">{{ t('org.billing.total') }} <strong class="num" data-test="total">{{ totalLabel() }}</strong></p>
+                </div>
+              }
+              @if (p.key !== 'free' && owner()) {
+                @let act = action(p.key);
+                <button st-button [variant]="act === 'current' ? 'secondary' : 'primary'" type="button" [attr.data-test]="'choose-' + p.key"
+                        [loading]="busy() === p.key" [disabled]="!!busy() || act === 'current' || !priced(p)" (click)="choose(p.key)">
+                  {{ t('org.billing.action.' + act, { plan: planName(p.key) }) }}
+                </button>
+                @if (!priced(p)) { <p class="err small" role="alert">{{ t('org.billing.noPrice', { currency: currency() }) }}</p> }
+                @else if (act === 'downgrade') { <p class="muted small">{{ t('org.billing.downgradeNote') }}</p> }
+              }
+            </article>
           }
-        </ul>
-
-        <div class="total" aria-live="polite">
-          <span>{{ t('org.billing.total') }}</span>
-          <strong class="num amount" data-test="total">{{ totalLabel() }}</strong>
         </div>
-        @if (q().missing.length) { <p class="err small" role="alert">{{ t('org.billing.noPrice', { currency: currency() }) }}</p> }
+        @if (paid()) { <p class="muted small">{{ t('org.billing.freeNote') }}</p> }
 
         @if (owner()) {
           <div class="row">
-            <button st-button variant="primary" type="button" [loading]="busy() === 'save'" [disabled]="!!busy() || !canSubmit()" (click)="submit()">
-              {{ t(paid() ? 'org.billing.update' : 'org.billing.subscribe') }}
-            </button>
+            @if (b.cancelAtPeriodEnd && paid() && resumable()) {
+              <button st-button variant="primary" type="button" data-test="resume" [loading]="busy() === 'resume'" [disabled]="!!busy()" (click)="resume()">{{ t('org.billing.resume') }}</button>
+            }
             @if (b.hasCustomer) {
               <button st-button type="button" [loading]="busy() === 'portal'" [disabled]="!!busy()" (click)="portal()">{{ t('org.billing.manage') }}</button>
             }
           </div>
-          @if (hint(); as h) { <p class="muted small">{{ h }}</p> }
         }
       </section>
     }
   `,
   styles: `
-    h3 { font-size: var(--fs-15); margin-top: var(--sp-2); }
+    h3 { font-size: var(--fs-15); margin-top: var(--sp-2); } h4 { font-size: var(--fs-15); margin: 0; }
     .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; } .between { justify-content: space-between; }
-    .usage, .modules { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
+    .usage { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
     .bar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; margin-top: var(--sp-1); }
     .bar span { display: block; height: 100%; background: var(--primary); transition: width var(--dur-standard) var(--ease); }
     .bar[data-tone='warn'] span { background: var(--warning, #b7791f); } .bar[data-tone='danger'] span { background: var(--danger); }
-    .line { display: flex; gap: var(--sp-4); align-items: center; justify-content: space-between; flex-wrap: wrap; }
+    .plans { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); align-items: stretch; }
+    .plan { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-card, 8px); background: var(--surface); }
+    .plan.is-current { border-color: var(--primary); }
+    .price { font-size: 1.25rem; font-weight: 600; margin: 0; }
+    .feat { list-style: none; margin: 0; padding: 0; display: grid; align-content: start; gap: var(--sp-1); font-size: var(--fs-14, 0.9rem); flex: 1; }
+    .feat li::before { content: '✓ '; color: var(--primary); }
+    .seats { display: grid; gap: var(--sp-2); }
     .stepper { display: flex; gap: var(--sp-2); align-items: center; }
     .stepper input { width: 5rem; min-height: var(--hit); text-align: center; border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--surface); color: var(--text); font: inherit; }
-    .total { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border); }
-    .amount { font-size: 1.5rem; font-weight: 600; }
+    .total { margin: 0; display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-3); }
   `,
 })
 export class OrganizationBilling {
@@ -138,45 +158,33 @@ export class OrganizationBilling {
   protected readonly data = signal<Billing | null>(null);
   protected readonly catalog = signal<BillingCatalog | null>(null);
   protected readonly failed = signal(false);
-  protected readonly busy = signal<'save' | 'portal' | null>(null);
+  protected readonly busy = signal<SoldPlan | 'portal' | 'resume' | null>(null);
   protected readonly currency = signal('');
-  protected readonly paidProjects = signal(0);
-  protected readonly modules = signal<string[]>([]);
-  protected readonly max = MAX_PAID_PROJECTS;
+  protected readonly seats = signal(3);
+  protected readonly maxSeats = MAX_SEATS;
   protected readonly tone = billingTone;
-  /** The owner has edited the form: a reload (return from Stripe) must not wipe it. */
+  /** The owner has edited the seats: a reload (return from Stripe) must not wipe them. */
   private touched = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   protected readonly ready = computed(() => !!this.data() && !!this.catalog());
   protected readonly on = computed(() => !!this.data()?.enabled && !!this.catalog()?.enabled);
   protected readonly paid = computed(() => PAID_STATUSES.includes(this.data()?.status ?? ''));
+  /** Plan of the live subscription; free without one (or on an older server). */
+  protected readonly current = computed<PlanKey>(() => (this.paid() ? this.data()?.billingPlan ?? 'free' : 'free'));
   protected readonly usage = computed<UsageRow[]>(() => usageRows(this.data()?.usage, this.data()?.limits));
-  protected readonly selection = computed<BillingSelection>(() => ({ currency: this.currency(), paidProjects: this.paidProjects(), modules: this.modules() }));
-  protected readonly q = computed(() => { const c = this.catalog(); return c ? quote(c, this.selection()) : { total: 0, projectsAmount: 0, missing: [] as string[] }; });
+  protected readonly plans = computed<CatalogPlan[]>(() => PLAN_ORDER.map((k) => planOf(this.catalog(), k)).filter((p): p is CatalogPlan => !!p));
+  protected readonly floor = computed(() => seatFloor(this.data()?.minSeats, this.data()?.members));
   protected readonly currencyOptions = computed(() => {
     const list = new Set([...(this.catalog()?.currencies ?? []), ...(this.currency() ? [this.currency()] : [])]);
     return [...list].map((value) => ({ value, label: value.toUpperCase() }));
   });
-  protected readonly serverSelection = computed<BillingSelection>(() => {
-    const b = this.data();
-    return { currency: b?.currency || this.catalog()?.defaultCurrency || '', paidProjects: b?.paidProjects ?? 0, modules: b?.modules ?? [] };
-  });
-  protected readonly canSubmit = computed(() => {
-    const s = this.selection();
-    if (this.q().total == null || !s.currency || (s.paidProjects === 0 && s.modules.length === 0)) return false;
-    return !this.paid() || !sameSelection(s, this.serverSelection());
-  });
   protected readonly totalLabel = computed(() => {
-    const total = this.q().total;
+    const total = planTotal(planOf(this.catalog(), 'enterprise'), this.currency(), this.seats());
     return total == null ? '—' : this.t('org.billing.perMonth', { price: formatMoney(this.i18n.lang(), this.currency(), total) });
   });
-  protected readonly hint = computed(() => {
-    if (this.canSubmit() || this.q().missing.length) return '';
-    const s = this.selection();
-    if (s.paidProjects === 0 && s.modules.length === 0) return this.t(this.paid() ? 'org.billing.hint.cancel' : 'org.billing.hint.free');
-    return this.paid() ? this.t('org.billing.hint.same') : '';
-  });
+  /** A subscription that ends at the period end can be resumed, whatever else is chosen: only for the two sold plans. */
+  protected readonly resumable = computed(() => this.current() !== 'free');
 
   constructor() {
     effect(() => { const id = this.orgId(); untracked(() => { this.touched = false; void this.load(id); }); });
@@ -198,34 +206,41 @@ export class OrganizationBilling {
       const [b, c] = await Promise.all([firstValueFrom(this.api.billing(id)), firstValueFrom(this.api.billingCatalog())]);
       if (id !== this.orgId()) return;
       this.data.set(b); this.catalog.set(c);
-      if (!this.touched) this.applyServer();
+      this.currency.set(b.currency || c.defaultCurrency || '');
+      // Seats: what is paid (or the floor); never below the floor even if the members grew since.
+      if (!this.touched) this.seats.set(clampSeats(b.seats ?? this.floor(), this.floor()));
+      else this.seats.update((n) => clampSeats(n, this.floor()));
     } catch {
       if (id === this.orgId()) { this.data.set(null); this.catalog.set(null); this.failed.set(true); }
     }
   }
 
-  private applyServer() {
-    const s = this.serverSelection();
-    this.currency.set(s.currency); this.paidProjects.set(clampProjects(s.paidProjects)); this.modules.set([...s.modules]);
-  }
-
-  protected setCurrency(v: string) { this.touched = true; this.currency.set(v); }
-  protected setProjects(v: unknown, ev?: Event) {
+  protected setSeats(v: unknown, ev?: Event) {
     this.touched = true;
-    const n = clampProjects(v);
-    this.paidProjects.set(n);
-    if (ev) (ev.target as HTMLInputElement).value = String(n); // typed junk ("abc", -3, 2.7) shows the corrected value
+    const n = clampSeats(v, this.floor());
+    this.seats.set(n);
+    if (ev) (ev.target as HTMLInputElement).value = String(n); // typed junk ("abc", 1, 2.7) shows the corrected value
   }
-  protected setModule(key: string, on: boolean) { this.touched = true; this.modules.update((l) => (on ? [...new Set([...l, key])] : l.filter((k) => k !== key))); }
 
-  protected hasPrice(key: string) { return this.catalog()?.modules.find((m) => m.key === key)?.prices[this.currency()] != null; }
-  protected modulePrice(key: string) {
-    const p = this.catalog()?.modules.find((m) => m.key === key)?.prices[this.currency()];
-    return p == null ? this.t('org.billing.noPrice', { currency: this.currency() }) : this.t('org.billing.perMonth', { price: formatMoney(this.i18n.lang(), this.currency(), p.unitAmount) });
+  protected planName(key: PlanKey) { return this.t('org.billing.plan.' + key); }
+  protected action(plan: SoldPlan): PlanAction { return planAction(plan, this.current(), this.paid(), this.data()?.seats ?? null, this.seats()); }
+  protected priced(p: CatalogPlan) { return p.prices[this.currency()] != null; }
+  protected moduleList(key: PlanKey) { return extraModules(this.catalog(), key); }
+  protected priceLabel(p: CatalogPlan) {
+    if (p.key === 'free') return this.t('org.billing.free');
+    const price = p.prices[this.currency()];
+    if (!price) return this.t('org.billing.noPrice', { currency: this.currency() });
+    return this.t(price.perSeat ? 'org.billing.perSeatMonth' : 'org.billing.perMonth', { price: formatMoney(this.i18n.lang(), this.currency(), price.unitAmount) });
   }
-  protected unitLabel() {
-    const p = this.catalog()?.project.prices[this.currency()];
-    return p == null ? this.t('org.billing.noPrice', { currency: this.currency() }) : this.t('org.billing.perProject', { price: formatMoney(this.i18n.lang(), this.currency(), p.unitAmount) });
+  protected quota(limits: Limits, key: 'events_per_month' | 'replay_sessions_per_month', msg: string) {
+    const v = limits[key];
+    return v == null ? this.t(msg + 'Unlimited') : this.t(msg, { n: this.i18n.number(v) });
+  }
+  protected replayStorage(limits: Limits) {
+    const v = limits.replay_bytes_per_month;
+    if (v == null) return this.t('org.billing.feat.storageUnlimited');
+    const size = v >= GB ? this.t('org.billing.gb', { n: this.i18n.number(v / GB, 2) }) : this.t('org.billing.mb', { n: this.i18n.number(Math.round(v / 1024 ** 2)) });
+    return this.t('org.billing.feat.storage', { n: size });
   }
   protected round(n: number) { return Math.round(n); }
   /** Events and sessions as numbers, replay storage in GB. */
@@ -233,20 +248,35 @@ export class OrganizationBilling {
     return r.key === 'replay_bytes' ? this.t('org.billing.gb', { n: this.i18n.number(value / GB, 2) }) : this.i18n.number(value);
   }
 
-  protected async submit() {
-    if (this.busy() || !this.canSubmit()) return;
-    const sel = this.selection();
-    await this.run('save', async () => {
-      if (this.paid()) {
-        const r = await firstValueFrom(this.api.updateSubscription(this.orgId(), sel));
-        if (r?.url) { this.go(r.url); return true; }
-        this.toasts.show(this.t('org.billing.updated'), 'success');
-        this.touched = false; await this.load(this.orgId()); void this.ent.refresh(this.orgId());
-        return false;
-      }
-      this.go((await firstValueFrom(this.api.checkout(this.orgId(), sel))).url);
+  protected orderFor(plan: SoldPlan): BillingOrder {
+    return plan === 'enterprise' ? { plan, currency: this.currency(), seats: this.seats() } : { plan, currency: this.currency() };
+  }
+
+  /** Subscribe (Stripe Checkout) or change the live subscription (no new payment page). */
+  protected async choose(plan: SoldPlan) {
+    if (this.busy() || this.action(plan) === 'current') return;
+    const order = this.orderFor(plan);
+    await this.run(plan, async () => {
+      if (this.paid()) return this.change(order);
+      this.go((await firstValueFrom(this.api.checkout(this.orgId(), order))).url);
       return true;
     });
+  }
+
+  /** Takes back a cancellation at the period end: same plan and seats, nothing else changes. */
+  protected async resume() {
+    const plan = this.current();
+    if (this.busy() || plan === 'free') return;
+    const order: BillingOrder = plan === 'enterprise' ? { plan, currency: this.currency(), seats: clampSeats(this.data()?.seats ?? this.floor(), this.floor()) } : { plan, currency: this.currency() };
+    await this.run('resume', () => this.change(order));
+  }
+
+  private async change(order: BillingOrder) {
+    const r = await firstValueFrom(this.api.updateSubscription(this.orgId(), order));
+    if (r?.url && !r.url.startsWith(window.location.origin)) { this.go(r.url); return true; }
+    this.toasts.show(this.t('org.billing.updated'), 'success');
+    this.touched = false; await this.load(this.orgId()); void this.ent.refresh(this.orgId());
+    return false;
   }
 
   protected async portal() {
@@ -258,11 +288,18 @@ export class OrganizationBilling {
   protected go(url: string) { window.location.assign(url); }
 
   /** `call` resolves true when it sent the browser away (Stripe): the button then stays busy until the page unloads. */
-  private async run(key: 'save' | 'portal', call: () => Promise<boolean | void>) {
+  private async run(key: SoldPlan | 'portal' | 'resume', call: () => Promise<boolean | void>) {
     this.busy.set(key);
     let left = false;
     try { left = !!(await call()); }
-    catch { this.toasts.show(this.t('org.billing.failed'), 'error'); }
+    catch (e) { this.toasts.show(this.failMessage(e), 'error'); }
     if (!left) this.busy.set(null);
+  }
+
+  /** The server explains refusals it expects (seats under the members, no price, payment refused): show its words, not a generic error. */
+  private failMessage(e: unknown): string {
+    const err = e as { status?: number; error?: { message?: unknown } };
+    const msg = err?.error?.message;
+    return typeof msg === 'string' && err.status && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 403 ? msg : this.t('org.billing.failed');
   }
 }
