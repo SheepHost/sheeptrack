@@ -1,6 +1,6 @@
 # Data processing agreement template (GDPR Article 28), SaaS mode
 
-> **TEMPLATE TO BE LEGALLY VALIDATED.** This template does not replace a contract negotiated by lawyers.
+> This template does not replace a contract negotiated by lawyers.
 > It must be adapted to each customer and signed before the SaaS service goes live (SEC-21).
 
 ## Between

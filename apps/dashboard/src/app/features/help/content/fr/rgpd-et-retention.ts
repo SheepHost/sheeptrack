@@ -72,7 +72,7 @@ L'adresse IP n'est jamais enregistrée : seul le pays en est déduit.`,
     {
       id: 'modeles',
       title: 'Modèles de documents',
-      body: `Le dépôt contient trois modèles dans \`docs/privacy\`. Chacun porte un bandeau « à faire valider juridiquement » et des champs entre crochets à compléter.
+      body: `Le dépôt contient trois modèles dans \`docs/privacy\`. Chacun a des champs entre crochets à compléter.
 
 - \`privacy-policy.md\` : modèle de politique de confidentialité pour le mode SaaS (responsable de traitement, données collectées, finalités, durées, destinataires, droits, sécurité).
 - \`data-processing-agreement.md\` : modèle de contrat de sous-traitance (article 28 du RGPD) entre le client et l'éditeur, avec les annexes. Les délais (objection aux sous-traitants ultérieurs, notification d'une violation, restitution des données) sont des valeurs à fixer.

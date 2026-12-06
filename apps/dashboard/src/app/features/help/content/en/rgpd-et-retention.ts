@@ -72,7 +72,7 @@ The IP address is never stored: only the country is derived from it.`,
     {
       id: 'modeles',
       title: 'Document templates',
-      body: `The repository contains three templates in \`docs/privacy\`. Each carries a "to be validated by a lawyer" banner and bracketed fields to fill in.
+      body: `The repository contains three templates in \`docs/privacy\`. Each has bracketed fields to fill in.
 
 - \`privacy-policy.md\`: privacy policy template for SaaS mode (data controller, data collected, purposes, retention, recipients, rights, security).
 - \`data-processing-agreement.md\`: data processing agreement template (GDPR article 28) between the customer and the vendor, with its annexes. The delays (objection to sub-processors, breach notification, return of data) are values for you to set.

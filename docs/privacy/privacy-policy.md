@@ -1,6 +1,6 @@
 # Privacy policy template (SheepTrack, SaaS mode)
 
-> **TEMPLATE TO BE LEGALLY VALIDATED.** This document is a starting point; it is not legal advice.
+> This document is a starting point; it is not legal advice.
 > Items in square brackets [ ] are to be completed by the service publisher.
 
 ## 1. Who processes your data
