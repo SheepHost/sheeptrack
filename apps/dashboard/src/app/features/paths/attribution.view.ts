@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { AttributionResult } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
-import { Select, Table } from '../../ui';
+import { Select, SourceIcon, Table } from '../../ui';
 import { persisted, runAnalysis } from '../analytics-shared/analysis';
 import { AnalysisState, EventInput } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
@@ -12,7 +12,7 @@ interface Draft { conversionEvent: string; dimension: Dim; lookbackDays: number 
 /** Attribution: conversions credited to the first or the last touch per acquisition dimension (FR-ADV attribution). */
 @Component({
   selector: 'st-attribution-view',
-  imports: [AnalysisState, SeriesChart, EventInput, Select, Table],
+  imports: [AnalysisState, SeriesChart, EventInput, Select, SourceIcon, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="card editor form-row">
@@ -24,7 +24,11 @@ interface Draft { conversionEvent: string; dimension: Dim; lookbackDays: number 
       <section class="card">
         <st-series-chart [label]="t('paths.tab.attribution')" [labels]="labels()" [series]="series()" kind="bar" [loading]="a.loading()" [accent]="3" />
       </section>
-      <st-table [columns]="cols()" [rows]="rows()" [caption]="t('paths.tab.attribution')" csvName="attribution" />
+      <st-table [columns]="cols()" [rows]="rows()" [caption]="t('paths.tab.attribution')" csvName="attribution">
+        <ng-template #stCell let-row let-col="col">
+          @if (col.key === 'label' && (draft().dimension === 'source' || draft().dimension === 'campaign')) { <st-source-icon [label]="row.label" [campaign]="draft().dimension === 'campaign'" /> } @else { {{ row[col.key] }} }
+        </ng-template>
+      </st-table>
     </st-analysis-state>
   `,
 })
