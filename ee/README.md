@@ -1,6 +1,6 @@
 # ee/: enterprise edition
 
-This folder contains SheepTrack's paid modules. They are under a commercial license (`ee/LICENSE`, a draft that still needs a lawyer's review), not the AGPL.
+This folder contains SheepTrack's paid modules. They are under a commercial license (`ee/LICENSE`), not the AGPL.
 
 ## Rule
 
