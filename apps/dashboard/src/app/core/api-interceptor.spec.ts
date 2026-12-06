@@ -3,15 +3,16 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Connectivity, apiInterceptor } from './api';
+import { fakeCookie } from './testing-cookie';
 
 describe('apiInterceptor', () => {
-  let http: HttpClient, ctl: HttpTestingController, net: Connectivity;
+  let http: HttpClient, ctl: HttpTestingController, net: Connectivity, jar: ReturnType<typeof fakeCookie>;
   beforeEach(() => {
-    document.cookie = 'st_csrf=tok%3D1; path=/';
+    jar = fakeCookie(); jar.set('st_csrf', 'tok%3D1');
     TestBed.configureTestingModule({ providers: [provideHttpClient(withInterceptors([apiInterceptor])), provideHttpClientTesting()] });
     http = TestBed.inject(HttpClient); ctl = TestBed.inject(HttpTestingController); net = TestBed.inject(Connectivity);
   });
-  afterEach(() => { ctl.verify(); document.cookie = 'st_csrf=; path=/; max-age=0'; });
+  afterEach(() => { ctl.verify(); jar.restore(); });
 
   it.each(['POST', 'PUT', 'PATCH', 'DELETE'])('%s carries the CSRF token (decoded) and the credentials', (method) => {
     http.request(method, '/api/v1/projects/p1').subscribe();
