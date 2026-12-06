@@ -16,11 +16,12 @@ import { ReplaySource, SessionReplay } from './session-replay';
 import { SessionAiSummary } from './session-ai-summary';
 import { Segment } from './player-protocol';
 import { ProjectGate } from '../observe/project-gate';
+import { PremiumGate } from '../organization/premium-gate';
 
 /** Session page: header, sandboxed player with timeline, share link and deletion. */
 @Component({
   selector: 'st-session-player-page',
-  imports: [ProjectGate, Badge, Button, ConfirmSheet, Input, RouterLink, Select, SessionAiSummary, SessionComments, SessionReplay, Sheet, Toggle],
+  imports: [PremiumGate, ProjectGate, Badge, Button, ConfirmSheet, Input, RouterLink, Select, SessionAiSummary, SessionComments, SessionReplay, Sheet, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -56,7 +57,9 @@ import { ProjectGate } from '../observe/project-gate';
         <st-session-comments replay-side [comments]="comments()" [time]="replay.time()" [canWrite]="ws.canWrite()" [isAdmin]="ws.isAdmin()" [userId]="auth.user()?.id ?? null"
           [busy]="commentBusy()" (seek)="replay.seek($event)" (add)="addComment($event)" (remove)="removeComment($event)" />
       </st-session-replay>
-      <st-session-ai-summary [project]="filters.value().project" [sessionId]="id()" [canGenerate]="ws.canWrite()" (seek)="replay.seekTo($event)" (segments)="segments.set($event)" />
+      <st-premium-gate module="ai_replay">
+        <st-session-ai-summary [project]="filters.value().project" [sessionId]="id()" [canGenerate]="ws.canWrite()" (seek)="replay.seekTo($event)" (segments)="segments.set($event)" />
+      </st-premium-gate>
     </div></st-project-gate>
 
     <st-sheet [(open)]="shareOpen" [title]="t('sessions.share')">
