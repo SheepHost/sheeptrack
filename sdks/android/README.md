@@ -3,6 +3,25 @@
 Kotlin, minSdk 24, no third-party dependency (HttpURLConnection + org.json from the platform). Modules:
 `sheeptrack` (the SDK), `sheeptrack-compose` (optional, `Modifier.sheepMask()`), `sample` (login form with a password field).
 
+## Install
+
+The SDK is published through [JitPack](https://jitpack.io), built from the Git tags of this repository.
+
+```kotlin
+// settings.gradle.kts
+dependencyResolutionManagement {
+    repositories { google(); mavenCentral(); maven("https://jitpack.io") }
+}
+
+// app/build.gradle.kts
+dependencies {
+    implementation("com.github.TuroYT.sheeptrack:sheeptrack:<tag>")
+    implementation("com.github.TuroYT.sheeptrack:sheeptrack-compose:<tag>")  // optional
+}
+```
+
+Replace `<tag>` with a release tag (for example `android-v0.1.0`). Build status: `https://jitpack.io/#TuroYT/sheeptrack`.
+
 ## Integration
 
 ```kotlin

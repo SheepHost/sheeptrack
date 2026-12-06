@@ -279,3 +279,14 @@ change server settings). With 2 to 4 cores, keep `max_parallel_workers` equal to
   ```
 - **`pageview_facts`**: derived table, ~200 bytes per page view, deleted with the events (GDPR erasure, retention, organization purge). Repair:
   `SELECT rebuild_pageview_facts('<project_id>');` with the owner role (`DATABASE_MIGRATE_URL`). Without an argument: all projects.
+
+## Marketing site: generated `/sitemap.xml` and `/robots.txt` (`FRONT_OFFICE=true`)
+
+With `FRONT_OFFICE=true` the server serves the site build found in `SITE_DIR`. Two files are **not** served from the build but generated on each request, so they always match the instance:
+
+- **`/sitemap.xml`**: one entry per `fr/**/index.html` and `en/**/index.html` of the build (error pages named `404` excluded). The URL is `PUBLIC_URL` (a path or trailing slashes are fine), not the one frozen when the site was built. `lastmod` is the real modification time of the page file. The `xhtml:link` alternates (`fr`, `en`, `x-default`) come from the `sitemap.xml` shipped in the build, which pairs the versions of a page. That file is optional: without it, or if it cannot be read, pages are listed without alternates (only the two home pages stay paired).
+- **`/robots.txt`**: the build's file, with its `Sitemap:` lines replaced by `Sitemap: <PUBLIC_URL>/sitemap.xml`. If the build has no `robots.txt`, a permissive default is used.
+- Both answer with `Cache-Control: public, max-age=3600`. Only `GET` and `HEAD` are served, and never on the replay player host (`PLAYER_ORIGIN`).
+- The page list is computed at startup and kept for 60 seconds: a page added to or removed from `SITE_DIR` appears within a minute, no restart. `/llms.txt` lists the same pages but is built once at startup, so it needs a restart to pick up changes.
+
+Because the instance URL is read at request time, moving to another domain only needs a new `PUBLIC_URL`; the site does not have to be rebuilt for the sitemap. The build still needs `fr/index.html`, `en/index.html`, `404.html` and `robots.txt` (see `SITE_FILES` in `apps/server/src/front-office.ts`).
