@@ -30,6 +30,17 @@ export async function start(extra: Parameters<typeof import('../app.js').createA
   return { app, base, owner, close: async () => { await owner.end(); await app.close(); } };
 }
 
+/**
+ * Test double for the hosted offer: every organization behaves as a subscriber of every module, or of `only` (the others are refused).
+ * The e2e harness has neither a licence nor Stripe, so without this a premium route answers 402. Billing's real answers are tested in billing.e2e.ts.
+ */
+export async function grantModules(h: Harness, only?: (orgId: string, key: string) => boolean): Promise<void> {
+  const { MODULE_GATE } = await import('../modules/gate.js');
+  const gate = h.app.get<{ subscription: unknown }>(MODULE_GATE);
+  // Only the gate's source is replaced: quotas and project limits (EntitlementsService.hosted) keep their real behaviour.
+  gate.subscription = { hosted: true, hasModule: async (orgId: string, key: string) => only?.(orgId, key) ?? true };
+}
+
 /** Cookie-jar client that echoes the CSRF cookie like the dashboard does. */
 export class Client {
   cookies = new Map<string, string>();

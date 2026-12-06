@@ -1,7 +1,8 @@
 import type { OrgLimits } from '../core/usage.service.js';
+import { MODULE_KEYS } from '../modules/keys.js';
 
 /** Premium modules sold on top of the hosted offer: fixed keys, one Stripe price per currency each. */
-export const BILLING_MODULE_KEYS = ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'] as const;
+export const BILLING_MODULE_KEYS = MODULE_KEYS;
 export type BillingModuleKey = (typeof BILLING_MODULE_KEYS)[number];
 export const isModuleKey = (k: unknown): k is BillingModuleKey => typeof k === 'string' && (BILLING_MODULE_KEYS as readonly string[]).includes(k);
 

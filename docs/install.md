@@ -121,7 +121,7 @@ SHEEPTRACK_LICENSE_KEY=STL1.…
 
 **Édition commerciale (`ee/`)** : le dossier `ee/` est chargé s'il est présent (voir `ee/README.md`) ; `SHEEPTRACK_EE=off` l'ignore. Au démarrage, le journal dit si elle est chargée, absente (normal pour une instance AGPL) ou cassée.
 
-**Instance hébergée (mode `multi`)** : un module s'active par organisation selon l'abonnement. Tant que la facturation n'a pas branché sa source (`ORG_MODULE_SOURCE`, voir `apps/server/src/modules/gate.ts`), toutes les organisations ont tous les modules ; un avertissement le rappelle au démarrage. Une clé de licence posée sur l'instance accorde aussi ses modules à toutes les organisations.
+**Instance hébergée (mode `multi` avec Stripe)** : un module s'active par organisation, selon son abonnement (voir docs/ops.md « Modules »). Une clé de licence posée sur l'instance accorde en plus ses modules à toutes les organisations. En mode `multi` sans Stripe, seule la clé de licence compte. Un module non acheté répond 402 `module_required`.
 
 ## 6. Mise à jour
 

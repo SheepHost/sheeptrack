@@ -3,7 +3,7 @@
 // for the format refusal, which happens before any call to Anthropic.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { signup, start, type Harness } from '@sheeptrack/server/e2e/harness.js';
+import { grantModules, signup, start, type Harness } from '@sheeptrack/server/e2e/harness.js';
 import { encrypt } from '@sheeptrack/server/core/crypto.js';
 
 let h: Harness;
@@ -11,7 +11,7 @@ let A: Awaited<ReturnType<typeof signup>>;
 let B: Awaited<ReturnType<typeof signup>>;
 const ai = (orgId: string) => `/api/v1/organizations/${orgId}/ai`;
 
-before(async () => { h = await start(); A = await signup(h.base, 'orgai-a'); B = await signup(h.base, 'orgai-b'); });
+before(async () => { h = await start(); await grantModules(h); A = await signup(h.base, 'orgai-a'); B = await signup(h.base, 'orgai-b'); });
 after(() => h?.close());
 
 test('status, then remove inside the RLS context; the key never comes back; other orgs cannot touch it', async () => {

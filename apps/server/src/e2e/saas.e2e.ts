@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import dns from 'node:dns/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { Client, start, type Harness } from './harness.js';
+import { Client, grantModules, start, type Harness } from './harness.js';
 
 // The SSO issuer check resolves the host (SSRF guard): answer id.example.com with a public IP, keep the rest real.
 const realLookup = dns.lookup;
@@ -125,7 +125,6 @@ test('plans: operator CRUD, limits applied to the organization without restart',
   assert.deepEqual(burst.map((r) => r.status).sort(), [201, 429, 429], 'concurrent creations cannot overshoot the limit');
   assert.equal((await A.client.req('POST', '/api/v1/projects', { name: 'two' })).status, 429, 'plan limit');
   assert.equal((await op.client.req('DELETE', `/api/v1/operator/plans/${plan.json.id}`)).status, 409, 'plan in use');
-  assert.equal((await A.client.req('PUT', `/api/v1/organizations/${A.orgId}/sso`, { issuer: 'https://id.example.com', clientId: 'c', clientSecret: 's' })).status, 403, 'feature switched off by the plan');
 
   await op.client.req('PATCH', `/api/v1/operator/plans/${plan.json.id}`, { limits: { projects: 5 }, features: {} });
   assert.equal((await A.client.req('POST', '/api/v1/projects', { name: 'two' })).status, 201, 'raised limit seen at once');
@@ -137,6 +136,8 @@ test('SSO: client secret encrypted at rest and never returned, domain needs a DN
   const { decrypt } = await import('../core/crypto.js');
   const A = await verifiedUser('sso');
   const base = `/api/v1/organizations/${A.orgId}/sso`;
+  assert.equal((await A.client.req('PUT', base, { issuer: 'https://id.example.com/', clientId: 'c', clientSecret: 's' })).status, 402, 'no licence, no subscription: module not available');
+  await grantModules(h);
   const secret = `very-secret-${randomUUID()}`;
   assert.equal((await A.client.req('PUT', base, { issuer: 'http://id.example.com', clientId: 'c', clientSecret: secret })).status, 400, 'https only');
   const put = await A.client.req('PUT', base, { issuer: 'https://id.example.com/', clientId: 'client-1', clientSecret: secret });

@@ -116,8 +116,8 @@ test('timing: a clock set back is caught beyond one day, tolerated within it', (
 });
 
 // ---- gate ----
-const gateOf = (token: string | undefined, clock: { now: Date }, mode: 'single' | 'multi' = 'single', source?: { hasModule: (o: string, k: never) => boolean }) =>
-  new DefaultModuleGate(service(token, clock), mode, source as never);
+const gateOf = (token: string | undefined, clock: { now: Date }, source?: { hosted: boolean; hasModule: (o: string, k: never) => boolean | Promise<boolean> }) =>
+  new DefaultModuleGate(service(token, clock), source as never);
 
 test('gate: no key, or a key that is refused, means every module off and no exception at start-up', async () => {
   const clock = { now: NOW };
@@ -163,20 +163,40 @@ test('gate: the clock set far back switches the modules off (not_yet_valid) inst
   assert.equal(await gateOf(issue(), clock).has(null, 'sso'), false);
 });
 
-test('gate, multi-organization: the billing source answers per organization; the licence still grants; no source keeps everything open', async () => {
+test('gate, hosted offer: the subscription answers per organization; the licence still grants', async () => {
   const clock = { now: NOW };
-  const source = { hasModule: (org: string, key: string) => org === 'paid' && key === 'sso' };
-  const hosted = gateOf(undefined, clock, 'multi', source);
+  const source = { hosted: true, hasModule: (org: string, key: string) => org === 'paid' && key === 'sso' };
+  const hosted = gateOf(undefined, clock, source);
   assert.equal(await hosted.has('paid', 'sso'), true);
   assert.equal(await hosted.has('paid', 'ai_replay'), false);
   assert.equal(await hosted.has('free', 'sso'), false);
   assert.equal(await hosted.has(null, 'sso'), false); // no organization: only the licence could grant
-  const licensed = gateOf(issue({ mods: ['ai_replay'] }), clock, 'multi', source);
-  assert.equal(await licensed.has('free', 'ai_replay'), true);
-  const provisional = gateOf(undefined, clock, 'multi');
-  for (const k of MODULE_KEYS) assert.equal(await provisional.has('any', k), true);
-  // A single-organization instance never opens up without a key, whatever a source says.
-  assert.equal(await gateOf(undefined, clock, 'single', source).has('paid', 'sso'), false);
+  await assert.rejects(hosted.assert('free', 'sso'), ModuleRequiredException);
+  assert.equal(await gateOf(issue({ mods: ['ai_replay'] }), clock, source).has('free', 'ai_replay'), true);
+});
+
+test('gate, no hosted offer (self-hosted, multi without Stripe): only the licence decides, the subscription is never asked', async () => {
+  const clock = { now: NOW };
+  const source = { hosted: false, hasModule: () => { throw new Error('must not be asked'); } };
+  for (const g of [gateOf(undefined, clock, source), gateOf(undefined, clock)]) {
+    for (const k of MODULE_KEYS) assert.equal(await g.has('any', k), false);
+  }
+  assert.equal(await gateOf(issue({ mods: ['sso'] }), clock, source).has('any', 'sso'), true);
+});
+
+test('gate, hosted offer: a licence in grace keeps granting, an expired one hands over to the subscription', async () => {
+  const clock = { now: NOW };
+  const exp = sec(NOW) + 1000;
+  const g = gateOf(issue({ exp, mods: ['sso'] }), clock, { hosted: true, hasModule: () => false });
+  clock.now = new Date(exp * 1000 + DAY); // grace
+  assert.equal(await g.has('o', 'sso'), true);
+  clock.now = new Date(exp * 1000 + GRACE_DAYS * DAY);
+  assert.equal(await g.has('o', 'sso'), false);
+});
+
+test('gate, hosted offer: a failing subscription lookup refuses with the error, never opens the module', async () => {
+  const g = gateOf(undefined, { now: NOW }, { hosted: true, hasModule: async () => { throw new Error('db down'); } });
+  await assert.rejects(g.has('o', 'sso'), /db down/);
 });
 
 test('licence view: reports state, licensee and unknown modules without granting them', () => {

@@ -121,10 +121,16 @@ supprimé : au-delà de la limite on ne peut simplement plus en créer. 0 projet
 (les lignes restent, `cancel_at_period_end`). Un client Stripe est lié à une seule devise : elle est conservée après résiliation
 (409 si on en demande une autre). Annulation d'organisation : l'abonnement est résilié chez Stripe avant la purge, quel que soit son contenu.
 
-Modules : `EntitlementsService.hasModule(orgId, key)` est l'unique question ; `requireModule` répond un 403
-`{ error: "module_not_available", module }`. Hébergé : le module doit être payé (statuts `active`/`trialing`/`past_due`). Auto-hébergé
-ou sans Stripe : `setLicenseProvider({ hasModule })` (point d'extension de la licence `ee/`, faux par défaut). Aucune route existante
-(SSO, résumés IA) n'est encore verrouillée par un module : changement de comportement public, à brancher avec la licence.
+Modules : une seule porte, `ModuleGate` (`apps/server/src/modules/gate.ts`), utilisée par `@RequireModule(clé)`, les services et les
+outils MCP. Un module non acheté répond partout 402 `{ statusCode: 402, error: "module_required", module, message }` (le tableau de
+bord lit `error` et `module`). La décision :
+- clé de licence valide de l'instance (active ou en grâce) qui liste le module : accordé, pour toutes les organisations ;
+- sinon, offre hébergée (mode `multi` avec Stripe) : l'abonnement de l'organisation (`EntitlementsService.hasModule`, lu en base à
+  chaque requête, sans cache : un webhook agit dès la requête suivante). Le module compte tant que l'abonnement est `active`,
+  `trialing` ou `past_due` ; un module retiré reste jusqu'à l'échéance (`retainedUntil`) ; abonnement terminé : refusé ;
+- sinon (auto-hébergé, ou `multi` sans Stripe) : refusé. Une organisation sans plan ni abonnement n'a aucun module.
+Sans organisation (tâche d'instance), seule la licence peut accorder. Si la lecture de l'abonnement échoue, l'erreur remonte (500) :
+le module ne s'ouvre jamais par défaut. Le champ `features.sso` des plans n'est plus lu : le module `sso` décide seul.
 
 ## /metrics
 
