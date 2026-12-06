@@ -411,7 +411,7 @@ describe('withdraw at any time', () => {
   it('a site link with data-pt-consent-open replaces the floating button and reopens the banner', async () => {
     mockFetch(baseCfg({ consent: consentCfg() }));
     localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: false } }));
-    document.body.innerHTML = '<footer><a href="#" data-pt-consent-open>Gérer mes cookies</a></footer>';
+    document.body.innerHTML = '<footer><a href="#" data-pt-consent-open>Manage my cookies</a></footer>';
     const sdk = await load();
     sdk.init('pk', opts);
     await tick(1500);

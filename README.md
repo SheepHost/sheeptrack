@@ -1,24 +1,24 @@
 <h1><img src="docs/brand/logo.svg" alt="SheepTrack" width="280" height="64"></h1>
 
-Analytics produit, replay de sessions, feature flags et consentement RGPD, auto-hébergés.
-Une seule application (NestJS + dashboard Angular) et une base PostgreSQL 17 ; le stockage objet est un S3 externe (RustFS).
+Self-hosted product analytics, session replay, feature flags and GDPR consent.
+A single application (NestJS + Angular dashboard) and a PostgreSQL 17 database; object storage is an external S3 (RustFS).
 
-## Structure du monorepo
+## Monorepo structure
 
 ```
-packages/protocol   types d'ingestion et évaluation des flags (référence partagée)
-packages/sdk-web    SDK navigateur (@sheeptrack/web) : cœur < 11,5 Ko gzip, replay et consentement chargés à part
-packages/player     player de replay, sandboxé dans un iframe
-apps/server         API NestJS : ingestion /i/v1, administration /api/v1, sert dashboard, player et SDK
-apps/dashboard      interface Angular
-sdks/android        SDK Kotlin (module sheeptrack) et application sample
-deploy/             Dockerfile, docker-compose Dokploy, scripts de charge k6
-docs/               cahier des charges (cdc.txt), architecture, installation, modèles RGPD
+packages/protocol   ingestion types and flag evaluation (shared reference)
+packages/sdk-web    browser SDK (@sheeptrack/web): core < 11.5 KB gzip, replay and consent loaded separately
+packages/player     replay player, sandboxed in an iframe
+apps/server         NestJS API: ingestion /i/v1, administration /api/v1, serves the dashboard, player and SDK
+apps/dashboard      Angular interface
+sdks/android        Kotlin SDK (sheeptrack module) and sample application
+deploy/             Dockerfile, Dokploy docker-compose, k6 load scripts
+docs/               specification, architecture, installation, GDPR templates
 ```
 
-## Démarrage en développement
+## Getting started in development
 
-Prérequis : Node 24.15 ou plus récent, Docker, pnpm 12 (via corepack).
+Requirements: Node 24.15 or later, Docker, pnpm 12 (via corepack).
 
 ```bash
 corepack enable && pnpm install
@@ -28,40 +28,40 @@ pnpm -r build
 pnpm --filter @sheeptrack/server start      # http://localhost:3000
 ```
 
-Essai rapide sans Node : `docker compose up --build` (stack complète, http://localhost:3000). Le port n'écoute que sur `127.0.0.1` et les secrets sont des valeurs de dev : pour la production, voir [docs/install.md](docs/install.md).
+Quick trial without Node: `docker compose up --build` (full stack, http://localhost:3000). The port only listens on `127.0.0.1` and the secrets are dev values: for production, see [docs/install.md](docs/install.md).
 
-Données de démo (facultatif) : ajoutez `http://localhost:3000` aux origines autorisées d'un projet, puis
-`node apps/server/scripts/seed-demo.mjs --key pk_xxx` (sessions, entonnoir, erreurs, visiteurs récurrents sur 14 jours).
+Demo data (optional): add `http://localhost:3000` to a project's allowed origins, then
+`node apps/server/scripts/seed-demo.mjs --key pk_xxx` (sessions, funnel, errors, returning visitors over 14 days).
 
-## Premiers pas dans l'application
+## First steps in the application
 
-1. **Créer un compte** sur `/login`. À la première connexion, l'écran **Bienvenue** demande le nom du projet et l'adresse du site : elle devient l'origine autorisée (seul ce site peut envoyer des événements).
-2. **Installer** : Paramètres > Installation guide en trois étapes (autoriser le site, copier le snippet de votre stack ou le prompt pour un agent IA, vérifier). L'étape 3 se coche dès le premier événement reçu.
-3. **Explorer** : les suggestions « Et maintenant ? » mènent à l'aperçu, aux événements métier, aux entonnoirs, à l'équipe et au consentement. Chaque vue a son lien « ? » et ses états vides renvoient au guide correspondant (`/help`, 27 guides fr/en).
+1. **Create an account** at `/login`. On first sign-in, the **Welcome** screen asks for the project name and the site address: it becomes the allowed origin (only this site can send events).
+2. **Install**: Settings > Installation is a three-step guide (allow the site, copy the snippet for your stack or the prompt for an AI agent, verify). Step 3 is checked off as soon as the first event arrives.
+3. **Explore**: the "What's next?" suggestions lead to the overview, business events, funnels, the team and consent. Each view has its "?" link and its empty states point to the matching guide (`/help`, 27 guides in fr/en).
 
-Pour un agent de code : `GET /llms.txt` (guide d'intégration) et `GET /i/v1/doctor?key=pk_…&origin=…` (diagnostic avec la correction de chaque problème).
-Pour un script ou un serveur : API REST `/api/v1` avec une clé privée `sk_…` (portées par domaine, limite de débit par clé), spécification OpenAPI sur `/api/v1/openapi.json`, interface sur `/api/docs`.
-Pour un assistant IA (Claude, Cursor…) : serveur MCP `POST /mcp` avec la même clé, à activer dans Paramètres > Agents IA (MCP).
+For a coding agent: `GET /llms.txt` (integration guide) and `GET /i/v1/doctor?key=pk_…&origin=…` (diagnostic with the fix for each problem).
+For a script or a server: REST API `/api/v1` with a private key `sk_…` (scopes per domain, rate limit per key), OpenAPI specification at `/api/v1/openapi.json`, interface at `/api/docs`.
+For an AI assistant (Claude, Cursor…): MCP server `POST /mcp` with the same key, to be enabled in Settings > AI agents (MCP).
 
 ## Tests
 
-- `pnpm -r test` : tests unitaires de chaque package.
-- `pnpm --filter @sheeptrack/server test:e2e` : e2e serveur (nécessite `db:up`).
-- `cd sdks/android && ./gradlew :sheeptrack:test` : tests JUnit du SDK Android (JDK 17).
-- Charge : `k6 run -e BASE_URL=... -e API_KEY=... deploy/k6/ingest.js` (NFR-03) et `deploy/k6/two-orgs.js` (NFR-19).
+- `pnpm -r test`: unit tests for each package.
+- `pnpm --filter @sheeptrack/server test:e2e`: server e2e (requires `db:up`).
+- `cd sdks/android && ./gradlew :sheeptrack:test`: JUnit tests for the Android SDK (JDK 17).
+- Load: `k6 run -e BASE_URL=... -e API_KEY=... deploy/k6/ingest.js` (NFR-03) and `deploy/k6/two-orgs.js` (NFR-19).
 
 ## Documentation
 
-- [Installation sur Dokploy](docs/install.md) : mise en production en moins de 15 minutes.
-- [API et MCP](docs/api.md) : authentification, portées, débit, pagination, OpenAPI, politique de compatibilité, outils MCP.
-- [Exploitation](docs/ops.md) : tâches planifiées, sauvegardes, métriques, facturation Stripe (mode SaaS).
-- Guides utilisateur : dans l'application, `/help` (sources dans `apps/dashboard/src/app/features/help/content/`).
-- [Cahier des charges](docs/cdc.txt) et [architecture](docs/ARCHITECTURE.md).
-- Modèles RGPD (à faire valider juridiquement) : [docs/privacy/](docs/privacy/).
-- [Identité visuelle](docs/brand/BRAND.md) : logo, grille, couleurs et usages.
+- [Installing on Dokploy](docs/install.md): going to production in under 15 minutes.
+- [API and MCP](docs/api.md): authentication, scopes, rate limits, pagination, OpenAPI, compatibility policy, MCP tools.
+- [Operations](docs/ops.md): scheduled tasks, backups, metrics, Stripe billing (SaaS mode).
+- User guides: in the application at `/help` (sources in `apps/dashboard/src/app/features/help/content/`).
+- [Specification](docs/specification.md) and [architecture](docs/ARCHITECTURE.md).
+- GDPR templates (to be validated by a lawyer): [docs/privacy/](docs/privacy/).
+- [Visual identity](docs/brand/BRAND.md): logo, grid, colors and usage.
 
-## Licence
+## License
 
-Serveur, tableau de bord et lecteur : GNU AGPL v3 (`LICENSE`). SDK web, SDK Android, CLI et protocole : MIT. Dossier `ee/` : licence commerciale. Détail, marque et contributions : [LICENSING.md](LICENSING.md).
+Server, dashboard and player: GNU AGPL v3 (`LICENSE`). Web SDK, Android SDK, CLI and protocol: MIT. `ee/` folder: commercial license. Details, trademark and contributions: [LICENSING.md](LICENSING.md).
 
-Les dépendances sont vérifiées en CI pour rester permissives (MIT, Apache-2.0, BSD, ISC).
+Dependencies are checked in CI to stay permissive (MIT, Apache-2.0, BSD, ISC).

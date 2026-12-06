@@ -1,6 +1,6 @@
 #!/bin/sh
-# Migrations au démarrage : prisma migrate deploy prend un verrou consultatif PostgreSQL, donc les
-# réplicas qui démarrent en même temps attendent leur tour. Échec de migration = le conteneur s'arrête.
+# Migrations at startup: prisma migrate deploy takes a PostgreSQL advisory lock, so
+# replicas that start at the same time wait their turn. A failed migration stops the container.
 set -eu
 cd /app/server
 node scripts/migrate.mjs

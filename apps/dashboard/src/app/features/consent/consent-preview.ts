@@ -60,7 +60,7 @@ import { isHex6, onPrimary } from './consent.model';
 })
 export class ConsentPreview {
   readonly content = input.required<ConsentContent>();
-  readonly lang = input('fr');
+  readonly lang = input('en');
   readonly dark = input(false);
   readonly expanded = input(false);
   protected readonly style = computed(() => this.content().settings.style);
