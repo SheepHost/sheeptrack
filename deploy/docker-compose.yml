@@ -1,6 +1,6 @@
 # Production stack for Dokploy: app (NestJS + dashboard + player + SDK) and db (PostgreSQL 17).
 # In Dokploy, "Compose Path" = ./deploy/docker-compose.yml (not the root docker-compose.yml, which is the local stack).
-# Object storage: Sheephost's RustFS (dedicated bucket, outside this compose).
+# Object storage: a RustFS (dedicated bucket, outside this compose).
 # No secret in this file: all values come from the Dokploy environment (template: deploy/.env.example).
 # Variables marked :? make the deployment fail if they are missing.
 # No port is published on the host: only Traefik reaches the app, through dokploy-network.
@@ -35,7 +35,7 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY:?}
       JWT_SECRET: ${JWT_SECRET:?}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
-      PUBLIC_URL: https://tracking.sheephost.fr
+      PUBLIC_URL: ${PUBLIC_URL:?public URL of the instance, e.g. https://analytics.example.com}
       # Trusted proxy for X-Forwarded-For: IP of the Traefik container only, on dokploy-network.
       TRUST_PROXY: ${TRUST_PROXY:?IP of the Traefik container only, see docs/install.md}
       PLAYER_ORIGIN: ${PLAYER_ORIGIN:-}
@@ -44,7 +44,7 @@ services:
       TENANCY_MODE: ${TENANCY_MODE:-single}
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
       SMTP_URL: ${SMTP_URL:-}
-      SMTP_FROM: ${SMTP_FROM:-SheepTrack <no-reply@sheephost.fr>}
+      SMTP_FROM: ${SMTP_FROM:-SheepTrack <no-reply@example.com>}
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}

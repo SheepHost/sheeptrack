@@ -60,8 +60,8 @@ See the specification, section "Privacy, security and compliance" (SEC-01 to SEC
 
 | Sub-processor | Role | Location |
 |---|---|---|
-| [Sheephost] | Dokploy hosting | [France] |
-| [RustFS, Sheephost instance] | object storage | [France] |
+| [Hosting provider] | Dokploy hosting | [France] |
+| [RustFS instance] | object storage | [France] |
 
 ## Signatures
 

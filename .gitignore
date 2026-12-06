@@ -20,3 +20,8 @@ playwright-report/
 
 # Claude Code local files (worktrees, launch config)
 .claude/
+
+# Personal tooling and working notes (not part of the product)
+/_bmad/
+/_bmad-output/
+/.impeccable/

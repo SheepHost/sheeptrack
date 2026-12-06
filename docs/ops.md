@@ -118,7 +118,7 @@ subscription from before the two plans (no seat cap) have no member limit.
    everything. `PATCH /operator/billing/products/:key` changes a product's name, description or `active` flag. The `project` products and the module
    keys of the old subscriptions stay in the database (inactive, not sold): they only serve to recognize those subscriptions.
 
-   For the sheephost.fr test account (Stripe in test mode), link the two prices that were created as follows, with an operator's token:
+   For a Stripe test account (Stripe in test mode), link the two prices that were created as follows, with an operator's token:
 
    ```bash
    curl -X POST "$URL/api/v1/operator/billing/prices" -H "Content-Type: application/json" \

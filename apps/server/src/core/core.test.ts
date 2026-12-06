@@ -69,7 +69,7 @@ test('encrypt/decrypt round trip, tampering detected', () => {
 });
 
 test('canAutoLink: fail closed (OIDC e-mail linking)', () => {
-  const issuer = 'https://id.sheephost.fr';
+  const issuer = 'https://id.example.com';
   const ok = { issuer, email: 'a@b.fr', emailVerified: true };
   assert.ok(canAutoLink(ok, issuer));
   assert.ok(canAutoLink({ ...ok, issuer: `${issuer}/` }, issuer));
