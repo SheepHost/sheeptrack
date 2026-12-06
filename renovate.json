@@ -2,35 +2,43 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
   "schedule": ["before 6am on monday"],
-  "minimumReleaseAge": "7 days",
   "labels": ["dependencies"],
   "enabledManagers": ["github-actions", "dockerfile", "docker-compose", "npm"],
   "packageRules": [
     {
+      "description": "Supply chain: wait 7 days after a release before proposing it, so a version that is published then pulled never reaches a pull request.",
+      "matchPackageNames": ["*"],
+      "minimumReleaseAge": "7 days"
+    },
+    {
       "description": "pnpm workspace: minor and patch updates are grouped to keep the number of pull requests manageable.",
       "matchManagers": ["npm"],
       "matchUpdateTypes": ["minor", "patch"],
-      "groupName": "minor-and-patch"
+      "groupName": "minor-and-patch",
+      "minimumReleaseAge": "7 days"
     },
     {
       "description": "Angular 22 needs Node >= 24.15 and CI runs Node 24: a new major is a decision, not a routine update.",
       "matchManagers": ["dockerfile"],
       "matchPackageNames": ["node"],
       "matchUpdateTypes": ["major"],
-      "enabled": false
+      "enabled": false,
+      "minimumReleaseAge": "7 days"
     },
     {
       "description": "A PostgreSQL major cannot start on a data volume of the previous one, and the image's pg_dump (postgresql17-client) must match the server.",
       "matchManagers": ["docker-compose"],
       "matchPackageNames": ["postgres"],
       "matchUpdateTypes": ["major"],
-      "enabled": false
+      "enabled": false,
+      "minimumReleaseAge": "7 days"
     },
     {
       "description": "Built from the repository, not pulled: there is nothing to look up.",
       "matchManagers": ["docker-compose"],
       "matchPackageNames": ["sheeptrack"],
-      "enabled": false
+      "enabled": false,
+      "minimumReleaseAge": "7 days"
     }
   ]
 }

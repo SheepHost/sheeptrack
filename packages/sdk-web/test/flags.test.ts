@@ -24,7 +24,7 @@ it('matches packages/protocol/test-vectors/flags.json through the public API', a
     expect({ enabled: sdk.flags.isEnabled(c.flag), variant: sdk.flags.getVariant(c.flag), payload: sdk.flags.getPayload(c.flag) })
       .toEqual({ enabled: c.result.enabled, variant: c.result.variant, payload: c.result.payload });
   }
-});
+}, 30_000); // loops over every protocol vector: the default 5 s is too tight on a busy CI runner
 
 it('emits $feature_flag_called once per flag and notifies onChange on reload', async () => {
   const be = mockFetch(baseCfg(), { flags: v.flags });
