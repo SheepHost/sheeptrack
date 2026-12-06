@@ -130,7 +130,7 @@ bord lit `error` et `module`). La décision :
   `trialing` ou `past_due` ; un module retiré reste jusqu'à l'échéance (`retainedUntil`) ; abonnement terminé : refusé ;
 - sinon (auto-hébergé, ou `multi` sans Stripe) : refusé. Une organisation sans plan ni abonnement n'a aucun module.
 Sans organisation (tâche d'instance), seule la licence peut accorder. Si la lecture de l'abonnement échoue, l'erreur remonte (500) :
-le module ne s'ouvre jamais par défaut. Le champ `features.sso = false` d'un plan reste un interrupteur de l'opérateur : il refuse (403) la configuration SSO même si le module est disponible.
+le module ne s'ouvre jamais par défaut. Le champ `features.sso = false` d'un plan reste un interrupteur de l'opérateur : il refuse (403) toute la configuration SSO (connexion, domaines, vérification, application) même si le module est disponible. La connexion SSO et la suppression restent ouvertes.
 
 ## /metrics
 

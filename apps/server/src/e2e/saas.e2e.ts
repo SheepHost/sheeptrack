@@ -128,6 +128,8 @@ test('plans: operator CRUD, limits applied to the organization without restart',
   assert.equal((await op.client.req('DELETE', `/api/v1/operator/plans/${plan.json.id}`)).status, 409, 'plan in use');
 
   assert.equal((await A.client.req('PUT', `/api/v1/organizations/${A.orgId}/sso`, { issuer: 'https://id.example.com', clientId: 'c', clientSecret: 's' })).status, 403, 'feature switched off by the plan');
+  assert.equal((await A.client.req('POST', `/api/v1/organizations/${A.orgId}/sso/domains`, { domain: 'plan-off.example.com' })).status, 403, 'domains too');
+  assert.equal((await A.client.req('POST', `/api/v1/organizations/${A.orgId}/sso/domains/plan-off.example.com/verify`)).status, 403, 'verify too');
   await op.client.req('PATCH', `/api/v1/operator/plans/${plan.json.id}`, { limits: { projects: 5 }, features: {} });
   assert.equal((await A.client.req('POST', '/api/v1/projects', { name: 'two' })).status, 201, 'raised limit seen at once');
   const orgs = await op.client.req('GET', '/api/v1/operator/organizations');

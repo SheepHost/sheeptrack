@@ -29,6 +29,12 @@ export class SsoController {
     if (t.principal?.kind !== 'user') throw new ForbiddenException('Sessions only');
   }
 
+  /** An operator can still switch SSO off for a plan, whatever the module says (licence or subscription). Every setup route asks; login and removal stay open. */
+  private async assertPlanAllowsSso(orgId: string) {
+    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { plan: { select: { features: true } } } });
+    if ((org.plan?.features as { sso?: boolean } | null)?.sso === false) throw new ForbiddenException('SSO is not included in the plan of this organization');
+  }
+
   @MinRole('admin')
   @Get()
   async get(@Param('orgId') orgId: string) {
@@ -47,9 +53,7 @@ export class SsoController {
   @Put()
   async put(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: SsoConnectionDto) {
     this.owner(t);
-    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, include: { plan: true } });
-    // An operator can still switch SSO off for a plan, whatever the module says (licence or subscription).
-    if ((org.plan?.features as { sso?: boolean } | null)?.sso === false) throw new ForbiddenException('SSO is not included in the plan of this organization');
+    await this.assertPlanAllowsSso(orgId);
     let issuer: URL;
     try { issuer = new URL(dto.issuer); } catch { throw new HttpException('issuer must be a URL', HttpStatus.BAD_REQUEST); }
     if (issuer.protocol !== 'https:') throw new HttpException('issuer must use https', HttpStatus.BAD_REQUEST);
@@ -81,6 +85,7 @@ export class SsoController {
   @Post('domains')
   async addDomain(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: DomainDto) {
     this.owner(t);
+    await this.assertPlanAllowsSso(orgId);
     const domain = dto.domain.toLowerCase();
     if (await this.prisma.orgDomain.findFirst({ where: { domain, verifiedAt: { not: null } } })) throw new HttpException('Domain already verified by an organization', HttpStatus.CONFLICT);
     const row = await this.prisma.orgDomain.upsert({
@@ -97,6 +102,7 @@ export class SsoController {
   @HttpCode(200)
   async verify(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('domain') domain: string) {
     this.owner(t);
+    await this.assertPlanAllowsSso(orgId);
     const row = await this.prisma.orgDomain.findUnique({ where: { organizationId_domain: { organizationId: orgId, domain: domain.toLowerCase() } } });
     if (!row) throw new NotFoundException();
     if (!row.verifiedAt) {
@@ -118,6 +124,7 @@ export class SsoController {
     if (!row) throw new NotFoundException();
     if (dto.ssoEnforced) {
       await this.gate.assert(orgId, 'sso');
+      await this.assertPlanAllowsSso(orgId);
       const conn = await this.prisma.ssoConnection.findUnique({ where: { organizationId: orgId } });
       if (!row.verifiedAt || !conn?.enabled) throw new HttpException('Verify the domain and enable the SSO connection first', HttpStatus.CONFLICT);
       decrypt(conn.clientSecretEnc); // fails loudly if the stored secret cannot be decrypted (ENCRYPTION_KEY changed)
