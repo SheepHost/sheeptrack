@@ -1,5 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
-import { ActivatedRoute } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
+import { filter } from 'rxjs';
 import { firstValueFrom } from 'rxjs';
 import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
@@ -11,6 +13,7 @@ import { Invitation, Member, OrgDetail, OrganizationApi } from './organization.a
 import { OrganizationAudit } from './organization-audit';
 import { OrganizationUsage } from './organization-usage';
 import { OrganizationBilling } from './organization-billing';
+import { PremiumGate } from './premium-gate';
 import { OrganizationAi } from './organization-ai';
 import { HelpLink } from '../help/help-link';
 import { ProjectMember, SettingsApi } from '../settings/settings.api';
@@ -20,7 +23,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 @Component({
   selector: 'st-organization-page',
-  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAi, OrganizationAudit, OrganizationBilling, OrganizationUsage, SegmentedControl, Select, Sheet, Table],
+  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAi, OrganizationAudit, OrganizationBilling, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -90,8 +93,8 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
             }
           }
           @case ('usage') { <st-organization-usage [orgId]="ws.org()!.id" /> }
-          @case ('ai') { @if (isAdmin()) { <st-organization-ai [orgId]="ws.org()!.id" /> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
-          @case ('audit') { @if (isAdmin()) { <st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
+          @case ('ai') { @if (isAdmin()) { <st-premium-gate module="ai_replay"><st-organization-ai [orgId]="ws.org()!.id" /></st-premium-gate> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
+          @case ('audit') { @if (isAdmin()) { <st-premium-gate module="audit_log_advanced"><st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /></st-premium-gate> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
           @case ('plan') {
             <section class="card stack">
               <div class="row"><h2>{{ t('org.plan') }}</h2><st-badge tone="primary">{{ detail()?.plan?.name ?? t('org.plan.default') }}</st-badge></div>
@@ -150,7 +153,7 @@ export class OrganizationPage {
   protected readonly overrides = signal<Record<string, ProjectMember['role']>>({});
   protected readonly projectHere = computed(() => { const p = this.ws.project(); return !!p && p.organizationId === this.ws.org()?.id; });
   // Back from Stripe Checkout (?billing=…): open the Plan tab, whose billing card confirms the outcome.
-  protected readonly tab = signal(inject(ActivatedRoute).snapshot.queryParamMap.has('billing') ? 'plan' : 'members');
+  protected readonly tab = signal((() => { const q = inject(ActivatedRoute).snapshot.queryParamMap; return q.has('billing') || q.get('tab') === 'plan' ? 'plan' : 'members'; })());
   protected readonly members = signal<Member[]>([]);
   /**
    * Members whose role change is in flight: their select is marked busy (aria-disabled, not `disabled`: a focused select that gets `disabled`
@@ -195,6 +198,14 @@ export class OrganizationPage {
   });
 
   constructor() {
+    // A "premium module" card links here (?tab=plan) while this page is already open: the route is reused, so follow the parameter, then drop it
+    // (the next click on that link must work again after the user switched tabs).
+    const router = inject(Router);
+    router.events.pipe(filter((e) => e instanceof NavigationEnd), takeUntilDestroyed()).subscribe(() => {
+      if (router.parseUrl(router.url).queryParams['tab'] !== 'plan') return;
+      this.tab.set('plan');
+      void router.navigate([], { queryParams: { tab: null }, queryParamsHandling: 'merge', replaceUrl: true });
+    });
     effect(() => { const o = this.ws.org(); if (o) untracked(() => void this.load()); });
     effect(() => { const p = this.projectHere() && this.isAdmin() ? this.ws.project()!.id : null; untracked(() => void this.loadOverrides(p)); });
   }

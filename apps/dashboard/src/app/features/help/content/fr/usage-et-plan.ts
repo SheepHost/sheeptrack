@@ -54,14 +54,21 @@ Un plan peut aussi activer ou non des fonctions. Par exemple, sans la fonction S
     {
       id: 'abonnement',
       title: 'Changer de plan (abonnement)',
-      body: `Quand l'instance propose la facturation en ligne, l'onglet **Plan** d'[Organisation](/organization) affiche une carte **Abonnement** sous les limites.
+      body: `Quand l'instance propose la facturation en ligne, l'onglet **Plan** d'[Organisation](/organization) affiche une carte **Abonnement** sous les limites. Le **premier projet est gratuit** : vous payez seulement les projets en plus et les modules dont vous avez besoin.
 
-- **Choisir un plan** : chaque offre indique son prix mensuel et ses limites. **Choisir ce plan** ouvre la page de paiement sécurisée de Stripe ; au retour, le plan s'applique en quelques secondes.
-- **Gérer l'abonnement et les factures** : moyen de paiement, factures, changement de plan ou résiliation, dans le portail Stripe.
-- **Statut** : Actif, Essai, Paiement en retard (le plan reste actif pendant que Stripe réessaie), Résilié.
-- À la fin d'un abonnement, l'organisation revient au plan gratuit de l'instance.
+- **Consommation du mois** : trois barres (événements, sessions de replay, stockage des replays) face aux limites. Une barre devient orange à partir de 80 % et rouge à 100 %. Sans limite, aucune barre n'est tracée.
+- **Devise** : choisissez parmi les devises proposées par l'instance. Une devise sans prix pour un projet ou un module est signalée, et on ne peut pas souscrire avec. Une fois l'abonnement commencé, la devise ne change plus.
+- **Projets payants** : le nombre de projets en plus du premier (de 0 à 100), avec « − » et « + » ou en tapant le nombre.
+- **Modules premium** : un interrupteur par module (résumés IA des replays, replays longue durée, export vers S3, SSO, journal d'audit avancé), avec son prix mensuel.
+- **Total mensuel** : recalculé à chaque changement, dans la devise choisie.
+- **Souscrire** ouvre la page de paiement sécurisée de Stripe ; au retour, l'abonnement s'applique en quelques secondes. Une fois abonné, le bouton devient **Modifier l'abonnement** et applique le nouveau total sans repasser par la page de paiement.
+- **Gérer l'abonnement et les factures** : moyen de paiement, factures ou résiliation, dans le portail Stripe.
+- **Statut** : Actif, Essai, Paiement en retard (l'abonnement reste actif pendant que Stripe réessaie), Résilié.
+- À la fin d'un abonnement, l'organisation revient à l'offre gratuite.
 
-Seul le **propriétaire** de l'organisation souscrit ou gère l'abonnement ; les autres membres voient le statut. Sur une instance auto-hébergée sans facturation, la carte n'apparaît pas et les plans sont attribués par l'opérateur.`,
+Un module non acheté n'est pas caché : l'écran qui en a besoin (résumés IA, journal d'audit) affiche une carte **Module premium** avec un lien vers cet onglet.
+
+Seul le **propriétaire** de l'organisation souscrit ou gère l'abonnement ; les autres membres voient le statut et la sélection. Sur une instance auto-hébergée sans facturation, la carte indique que la facturation n'est pas activée, et les plans sont attribués par l'opérateur.`,
     },
     {
       id: 'limites',

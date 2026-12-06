@@ -54,14 +54,21 @@ A plan can also switch features on or off. For example, without the SSO feature,
     {
       id: 'subscription',
       title: 'Change plan (subscription)',
-      body: `When the instance offers online billing, the **Plan** tab of [Organization](/organization) shows a **Subscription** card under the limits.
+      body: `When the instance offers online billing, the **Plan** tab of [Organization](/organization) shows a **Subscription** card under the limits. The **first project is free**: you only pay for the extra projects and the modules you need.
 
-- **Choose a plan**: each offer shows its monthly price and limits. **Choose this plan** opens Stripe's secure payment page; back in the dashboard, the plan applies within seconds.
-- **Manage subscription and invoices**: payment method, invoices, plan change or cancellation, in the Stripe portal.
-- **Status**: Active, Trial, Payment overdue (the plan stays active while Stripe retries), Cancelled.
-- When a subscription ends, the organization returns to the instance's free plan.
+- **This month's usage**: three bars (events, replay sessions, replay storage) against the limits. A bar turns orange from 80% and red at 100%. With no limit, no bar is drawn.
+- **Currency**: pick one of the currencies the instance offers. A currency with no price for a project or a module is flagged, and you cannot subscribe with it. Once the subscription has started, the currency no longer changes.
+- **Paid projects**: the number of projects beyond the first (0 to 100), with "−" and "+" or by typing the number.
+- **Premium modules**: one switch per module (replay AI summaries, extended replay, S3 export, SSO, advanced audit log), with its monthly price.
+- **Monthly total**: recomputed on every change, in the chosen currency.
+- **Subscribe** opens Stripe's secure payment page; back in the dashboard, the subscription applies within seconds. Once subscribed, the button becomes **Change subscription** and applies the new total without going through the payment page again.
+- **Manage subscription and invoices**: payment method, invoices or cancellation, in the Stripe portal.
+- **Status**: Active, Trial, Payment overdue (the subscription stays active while Stripe retries), Cancelled.
+- When a subscription ends, the organization returns to the free offer.
 
-Only the organization **owner** subscribes or manages the subscription; other members see the status. On a self-hosted instance without billing, the card does not show and plans are assigned by the operator.`,
+A module you have not bought is not hidden: the screen that needs it (AI summaries, audit log) shows a **Premium module** card with a link to this tab.
+
+Only the organization **owner** subscribes or manages the subscription; other members see the status and the selection. On a self-hosted instance without billing, the card says billing is not enabled, and plans are assigned by the operator.`,
     },
     {
       id: 'limites',
