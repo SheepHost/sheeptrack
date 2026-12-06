@@ -242,7 +242,7 @@ test('sitemap.xml: public URL with a path or trailing slashes, special character
     writeFileSync(join(s.dir, 'fr', "a&b'c d", 'index.html'), 'p');
     const xml = await (await s.get('/sitemap.xml')).text();
     assert.ok(xml.includes('<loc>https://t.example/base/fr/</loc>'));
-    assert.ok(xml.includes('<loc>https://t.example/base/fr/a%26b\'c%20d/</loc>'.replace("'", '&apos;')), xml);
+    assert.ok(xml.includes('<loc>https://t.example/base/fr/a%26b&apos;c%20d/</loc>'), xml);
     assert.ok(!/&(?!amp;|lt;|gt;|quot;|apos;)/.test(xml), 'every & is escaped');
     const robots = await (await s.get('/robots.txt')).text();
     assert.ok(robots.endsWith('Sitemap: https://t.example/base/sitemap.xml\n'));
