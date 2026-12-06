@@ -17,3 +17,6 @@ playwright-report/
 # Copies de travail d'autres projets, ajoutées par erreur le 2026-11-02 (b5699c8)
 /t3code
 /t3code-work/
+
+# Claude Code local files (worktrees, launch config)
+.claude/
