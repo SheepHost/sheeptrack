@@ -16,7 +16,8 @@ import { PrismaService, type Tx } from '../core/prisma.service.js';
 import { RateLimiter } from '../core/rate-limiter.js';
 import { S3Service, objectKey } from '../core/s3.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
-import { UsageService, limitsOf, type OrgLimits } from '../core/usage.service.js';
+import { UsageService, type OrgLimits } from '../core/usage.service.js';
+import { EntitlementsService } from '../billing/entitlements.service.js';
 import { UUID_RE } from '../auth/auth.guard.js';
 import { ipBucket, sniffApiKey } from './guard.lib.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
@@ -85,6 +86,7 @@ export class IngestService {
     private readonly geo: GeoService,
     private readonly metrics: MetricsService,
     private readonly cohorts: CohortsService,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   @Interval(60_000)
@@ -205,7 +207,7 @@ export class IngestService {
         id: row.id, orgId: row.organizationId, allowedOrigins: row.allowedOrigins, allowedAppIds: row.allowedAppIds,
         environmentDefault: row.environmentDefault === 'dev' ? 'dev' : 'prod', eventSampleRate: row.eventSampleRate,
         sessionSampleRate: row.sessionSampleRate, replaySampleRate: row.replaySampleRate, replayQuotaMonth: row.replayQuotaMonth,
-        settings: isObject(row.settings) ? row.settings : {}, limits: limitsOf(row.organization.plan), suspended: row.organization.status === 'suspended',
+        settings: isObject(row.settings) ? row.settings : {}, limits: await this.entitlements.limitsFor(row.organization), suspended: row.organization.status === 'suspended',
       };
     });
   }

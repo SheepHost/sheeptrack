@@ -1,15 +1,27 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, Headers, HttpCode, Param, Post, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Headers, HttpCode, Param, Patch, Post, Req } from '@nestjs/common';
 import { ApiProperty, ApiTags } from '@nestjs/swagger';
-import { IsUUID } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsInt, IsOptional, IsString, IsUUID, Length, Max, Min } from 'class-validator';
 import type { Request } from 'express';
 import { config } from '../config.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { MinRole, Public, Tenant } from '../auth/decorators.js';
 import { BillingService } from './billing.service.js';
+import { MAX_PAID_PROJECTS } from './catalog.js';
 import { verifyStripeSignature } from './stripe.js';
 
-class CheckoutDto {
-  @ApiProperty() @IsUUID() planId: string;
+/** The order of a subscription: paid projects (on top of the free one) and premium modules, in one currency. */
+class OrderDto {
+  @ApiProperty({ required: false, description: 'ISO currency code, case-insensitive; default: the catalog default currency (checkout) or the subscription currency (change)' })
+  @IsOptional() @IsString() @Length(3, 3) currency?: string;
+  @ApiProperty({ required: false, description: 'Number of paid projects (0 = only the free project)' })
+  @IsOptional() @IsInt() @Min(0) @Max(MAX_PAID_PROJECTS) paidProjects?: number;
+  @ApiProperty({ required: false, type: [String], description: 'Module keys from GET /billing/catalog' })
+  @IsOptional() @IsArray() @ArrayMaxSize(50) @IsString({ each: true }) modules?: string[];
+}
+
+class CheckoutDto extends OrderDto {
+  @ApiProperty({ required: false, description: 'Legacy: subscribe to a whole plan instead (GET /billing/plans)' })
+  @IsOptional() @IsUUID() planId?: string;
 }
 
 @ApiTags('billing')
@@ -17,11 +29,18 @@ class CheckoutDto {
 export class BillingController {
   constructor(private readonly billing: BillingService) {}
 
-  /** Public price list (pricing page, sign-up). */
+  /** Public price list (pricing page, sign-up). Legacy: whole plans with a Stripe price. */
   @Public()
   @Get('billing/plans')
   async plans() {
     return { enabled: this.billing.enabled, plans: this.billing.enabled ? await this.billing.plans() : [] };
+  }
+
+  /** Public catalog: free allowance, price of an additional project and of every module, per currency. */
+  @Public()
+  @Get('billing/catalog')
+  catalog() {
+    return this.billing.catalog();
   }
 
   @Get('organizations/:orgId/billing')
@@ -34,7 +53,16 @@ export class BillingController {
   checkout(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: CheckoutDto) {
     const p = t.principal!;
     if (p.kind !== 'user' || p.support) throw new ForbiddenException('Only the organization owner can subscribe');
-    return this.billing.checkout(orgId, dto.planId, p.id);
+    return dto.planId ? this.billing.checkoutPlan(orgId, dto.planId, p.id) : this.billing.checkout(orgId, dto, p.id);
+  }
+
+  /** Changes the paid projects and modules of the live subscription. Decreases apply at the period end. */
+  @MinRole('owner')
+  @Patch('organizations/:orgId/billing/subscription')
+  updateSubscription(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: OrderDto) {
+    const p = t.principal!;
+    if (p.kind !== 'user' || p.support) throw new ForbiddenException('Only the organization owner can change the subscription');
+    return this.billing.updateSubscription(orgId, dto, p.id);
   }
 
   @MinRole('owner')

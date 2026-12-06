@@ -6,6 +6,10 @@ import { NoTenant, Tenant } from '../auth/decorators.js';
 import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
+import { BillingPriceDto, BillingProductDto, BillingSettingsDto } from '../billing/billing-admin.dto.js';
+import { BillingService } from '../billing/billing.service.js';
+import { QUOTA_KEYS } from '../billing/catalog.js';
+import { EntitlementsService } from '../billing/entitlements.service.js';
 import { ImpersonateDto, OperatorOrgDto, PlanDto, UpdatePlanDto } from './lifecycle.dto.js';
 
 const LIMIT_KEYS = ['ingest_rps', 'events_per_month', 'replay_sessions_per_month', 'replay_bytes_per_month', 'projects'];
@@ -26,7 +30,10 @@ export function validatePlanJson(limits?: Record<string, unknown>, features?: Re
 @NoTenant()
 @Controller('api/v1/operator')
 export class OperatorController {
-  constructor(private readonly prisma: PrismaService, private readonly auth: AuthService, private readonly audit: AuditService) {}
+  constructor(
+    private readonly prisma: PrismaService, private readonly auth: AuthService, private readonly audit: AuditService,
+    private readonly billing: BillingService, private readonly entitlements: EntitlementsService,
+  ) {}
 
   private async op(t: TenantStore) {
     const p = t.principal;
@@ -63,6 +70,58 @@ export class OperatorController {
     await this.op(t);
     if (await this.prisma.organization.count({ where: { planId: id } })) throw new HttpException('Plan is still used by organizations', HttpStatus.CONFLICT);
     await this.prisma.plan.delete({ where: { id } }).catch(() => { throw new NotFoundException(); });
+  }
+
+  // ---- hosted-offer catalog (per-project billing): allowances, products, Stripe prices ----
+  @Get('billing')
+  async billingCatalog(@Tenant() t: TenantStore) {
+    await this.op(t);
+    return {
+      settings: await this.prisma.billingSettings.findUnique({ where: { id: 'default' } }),
+      products: await this.prisma.billingProduct.findMany({ orderBy: [{ sortOrder: 'asc' }, { key: 'asc' }], include: { prices: { orderBy: { createdAt: 'asc' } } } }),
+    };
+  }
+
+  /** Allowances are validated as the plan limits are: known keys, non-negative integers. */
+  @Patch('billing/settings')
+  async updateBillingSettings(@Tenant() t: TenantStore, @Body() dto: BillingSettingsDto) {
+    await this.op(t);
+    for (const limits of [dto.freeLimits, dto.projectLimits]) {
+      for (const [k, v] of Object.entries(limits ?? {})) {
+        if (!QUOTA_KEYS.includes(k as never)) throw new HttpException(`unknown limit "${k}"`, HttpStatus.BAD_REQUEST);
+        if (!(Number.isInteger(v) && (v as number) >= 0)) throw new HttpException(`limit "${k}" must be a non-negative integer (leave it out for unlimited)`, HttpStatus.BAD_REQUEST);
+      }
+    }
+    const row = await this.prisma.billingSettings.update({
+      where: { id: 'default' },
+      data: { defaultCurrency: dto.defaultCurrency?.toLowerCase(), freeLimits: dto.freeLimits as object | undefined, projectLimits: dto.projectLimits as object | undefined },
+    });
+    this.entitlements.invalidate();
+    return row;
+  }
+
+  @Patch('billing/products/:key')
+  async updateBillingProduct(@Tenant() t: TenantStore, @Param('key') key: string, @Body() dto: BillingProductDto) {
+    await this.op(t);
+    return this.prisma.billingProduct.update({ where: { key }, data: dto }).catch(() => { throw new NotFoundException(); });
+  }
+
+  /** Registers a Stripe price for a product; its currency and amount are read from Stripe at once (never typed in). */
+  @Post('billing/prices')
+  async addBillingPrice(@Tenant() t: TenantStore, @Body() dto: BillingPriceDto) {
+    await this.op(t);
+    if (!(await this.prisma.billingProduct.findUnique({ where: { key: dto.productKey } }))) throw new HttpException(`unknown product "${dto.productKey}"`, HttpStatus.BAD_REQUEST);
+    await this.prisma.billingPrice.create({ data: { stripePriceId: dto.stripePriceId, productKey: dto.productKey } })
+      .catch(() => { throw new HttpException('Stripe price already registered', HttpStatus.CONFLICT); });
+    await this.billing.refreshPrices(true);
+    return this.prisma.billingPrice.findUniqueOrThrow({ where: { stripePriceId: dto.stripePriceId } });
+  }
+
+  @Delete('billing/prices/:id')
+  @HttpCode(204)
+  async removeBillingPrice(@Tenant() t: TenantStore, @Param('id') id: string) {
+    await this.op(t);
+    await this.prisma.billingPrice.delete({ where: { stripePriceId: id } }).catch(() => { throw new NotFoundException(); });
   }
 
   // ---- organizations ----

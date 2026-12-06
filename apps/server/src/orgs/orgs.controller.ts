@@ -7,7 +7,8 @@ import { randomToken, sha256 } from '../core/crypto.js';
 import { MailerService } from '../core/mailer.service.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
-import { UsageService, defaultPlanId, limitsOf, usagePeriod, type UsageMetric } from '../core/usage.service.js';
+import { UsageService, defaultPlanId, usagePeriod, type UsageMetric } from '../core/usage.service.js';
+import { EntitlementsService } from '../billing/entitlements.service.js';
 import { AuthService, normalizeEmail } from '../auth/auth.service.js';
 import { MinRole, NoTenant, Public, Tenant } from '../auth/decorators.js';
 import { AcceptInvitationDto, AuditQueryDto, CreateOrgDto, InviteDto, RoleDto, UpdateOrgDto } from './dto.js';
@@ -26,6 +27,7 @@ export class OrgsController {
     private readonly usage: UsageService,
     private readonly mailer: MailerService,
     private readonly auth: AuthService,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   @NoTenant()
@@ -218,7 +220,7 @@ export class OrgsController {
     const usage: Record<string, number> = {};
     for (const m of METRICS) usage[m] = await this.usage.current(orgId, m);
     const projects = await this.prisma.project.count({ where: { organizationId: orgId } });
-    return { period: usagePeriod(), usage: { ...usage, projects }, limits: limitsOf(org.plan), daily: await this.dailyUsage(orgId) };
+    return { period: usagePeriod(), usage: { ...usage, projects }, limits: await this.entitlements.limitsFor(org), daily: await this.dailyUsage(orgId) };
   }
 
   /**

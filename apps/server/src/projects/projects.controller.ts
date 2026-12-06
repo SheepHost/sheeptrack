@@ -6,7 +6,7 @@ import { randomToken, sha256 } from '../core/crypto.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import type { TenantStore } from '../core/tenant-context.js';
-import { limitsOf } from '../core/usage.service.js';
+import { EntitlementsService } from '../billing/entitlements.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { MinRole, Tenant } from '../auth/decorators.js';
 import { IngestService } from '../ingest/ingest.service.js';
@@ -20,7 +20,7 @@ const keySelect = { id: true, name: true, prefix: true, scopes: true, createdAt:
 export class ProjectsController {
   private readonly log = new Logger('Projects');
 
-  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly purge: PurgeService, private readonly ingest: IngestService) {}
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly purge: PurgeService, private readonly ingest: IngestService, private readonly entitlements: EntitlementsService) {}
 
   /** The DTO checks the shape with Intl; PostgreSQL has the last word, since it is the one that runs `AT TIME ZONE` (its tzdata can differ from the runtime's). */
   private async assertTimeZone(tz: string | undefined) {
@@ -49,9 +49,10 @@ export class ProjectsController {
       // Serializes concurrent creations so the plan limit is not overshot (count then insert).
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.projects:${t.orgId}`}))`;
       const org = await tx.organization.findUniqueOrThrow({ where: { id: t.orgId }, include: { plan: true } });
-      const max = limitsOf(org.plan).projects;
-      if (max !== undefined && (await tx.project.count({ where: { organizationId: t.orgId } })) >= max) {
-        throw new TooManyRequestsException(3600, 'Project limit of the plan reached'); // FR-ORG-06
+      // Hosted offer: 1 free project + the paid ones of the subscription; self-hosted: no cap (EntitlementsService decides).
+      const max = (await this.entitlements.limitsFor(org)).projects;
+      if (max != null && (await tx.project.count({ where: { organizationId: t.orgId } })) >= max) {
+        throw new TooManyRequestsException(3600, this.entitlements.hosted ? `Project limit reached (${max}): add a paid project from the billing page` : 'Project limit of the plan reached'); // FR-ORG-06
       }
       return tx.project.create({
         data: { ...dto, settings: dto.settings as object | undefined, organizationId: t.orgId!, publicKey: `pk_${randomToken(18)}` },

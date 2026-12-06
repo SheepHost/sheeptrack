@@ -37,7 +37,7 @@ function setup(opts: { session?: unknown } = {}) {
     issueSession: async () => { written.push('session'); },
     me: async () => ({}),
   };
-  const ctl = new OrgsController(prisma as never, audit as never, {} as never, {} as never, auth as never);
+  const ctl = new OrgsController(prisma as never, audit as never, {} as never, {} as never, auth as never, {} as never);
   return { ctl, written, audits, apiKeyUpdates, setRevoked: (n: number) => { revoked = n; } };
 }
 const req = {} as Request;
