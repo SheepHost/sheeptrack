@@ -110,6 +110,18 @@ s'appliquent, comme avant.
 5. **Webhook** : mêmes événements qu'ci-dessus. L'abonnement est relu chez Stripe sous un verrou par organisation, puis ses lignes sont
    classées (prix projet → quantité, prix module → clé, prix d'un ancien plan → ce plan, prix inconnu → rien accordé et erreur journalisée).
 
+**Administration (opérateur)** : le tableau de bord a une section « Administration » (`/admin`) pour les adresses de `OPERATOR_EMAILS`
+dont l'e-mail est vérifié (le serveur le dit par `isOperator` dans `GET /me` ; pas pendant une session de support). Elle s'appuie sur
+`GET /api/v1/operator/overview` (organisations, plans, abonnements, revenu mensuel estimé, usage du mois),
+`GET /operator/organizations` (liste paginée : `q`, `sort`, `dir`, `page`, `pageSize` ≤ 100, `status`, `planId`, `billingStatus`),
+`GET /operator/organizations/:id` (fiche), `POST` et `DELETE /operator/organizations/:id/deletion` (programmer ou annuler la suppression),
+`GET /operator/billing/status` (clés Stripe présentes, mode test ou réel, prix lus) et `GET /operator/audit` (journal de l'opérateur).
+Chaque modification (plans, facturation, organisations, accès support) est écrite dans `operator_audit_log` (ajout seul, hors isolation
+par organisation) ; celles qui touchent une organisation sont aussi dans son propre journal. Le revenu affiché est une **estimation** :
+abonnements `active` × prix du catalogue ou du plan, sans taxes, remises ni sièges. Les limites propres à une organisation n'existent
+pas : pour un accord particulier, créer un plan dédié. Une organisation suspendue refuse l'ingestion d'événements (ses membres se
+connectent toujours).
+
 API (consommée par le tableau de bord et la page de tarifs) : `GET /api/v1/billing/catalog` (public) ; `GET /organizations/:id/billing`
 (`paidProjects`, `modules`, `currency`, `usage`, `limits`, `pendingChange`) ; `POST …/billing/checkout` et `PATCH …/billing/subscription`
 avec `{ currency, paidProjects, modules }` → `{ url }`. Le corps `{ planId }` de l'ancien checkout reste accepté.

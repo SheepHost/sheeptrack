@@ -130,7 +130,7 @@ test('RLS: without org context the app role sees 0 rows; with context only its o
   // The tables read before the tenant is known (sign-in, API key and invitation lookups, membership checks of the guard) cannot sit behind
   // `app.org_id`; the application scopes their queries itself. This list is exact on purpose: a NEW table with an organization_id must either
   // get a tenant_isolation policy or be added here by someone who decided it, and a table that gains RLS must leave the list.
-  const WITHOUT_RLS_BY_DESIGN = ['api_keys', 'invitations', 'memberships', 'org_domains', 'project_members', 'projects', 'share_links', 'sso_connections', 'support_access_grants'];
+  const WITHOUT_RLS_BY_DESIGN = ['api_keys', 'invitations', 'memberships', 'operator_audit_log', 'org_domains', 'project_members', 'projects', 'share_links', 'sso_connections', 'support_access_grants'];
   assert.deepEqual(catalog.filter((t) => !t.partition && !t.rls).map((t) => t.name), WITHOUT_RLS_BY_DESIGN, 'row level security is on for every table with an organization_id, but the known exceptions');
   assert.deepEqual(catalog.filter((t) => !t.partition && t.rls && !t.policies).map((t) => t.name), [], 'and each has a policy (RLS without one hides everything, which is a bug in the other direction)');
   assert.deepEqual(catalog.filter((t) => t.partition && t.appCanRead).map((t) => t.name), [], 'partitions are not readable by the app role: they would bypass the parent policy');

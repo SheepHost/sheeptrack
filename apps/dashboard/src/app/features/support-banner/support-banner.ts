@@ -13,6 +13,7 @@ import { I18n } from '../../core/i18n';
       <div class="banner" role="status">
         <strong>{{ t('support.title') }}</strong>
         <span>{{ t('support.text', { date: i18n.date(at), min: minutes() }) }}</span>
+        <button type="button" class="leave" (click)="auth.logout()">{{ t('support.leave') }}</button>
       </div>
     }
   `,
@@ -20,6 +21,8 @@ import { I18n } from '../../core/i18n';
     :host { grid-column: 1 / -1; display: block; } /* spans the shell grid */
     .banner { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); align-items: center; padding: var(--sp-2) var(--sp-4); background: var(--warning); color: var(--bg);
       font-size: var(--fs-13); animation: st-rise-in var(--dur-standard) var(--ease); }
+    .leave { margin-inline-start: auto; min-height: var(--hit); padding-inline: var(--sp-3); background: transparent; color: inherit; border: 1px solid currentColor; border-radius: var(--r-control); font: inherit; cursor: pointer; }
+    .leave:focus-visible { outline: 2px solid var(--bg); outline-offset: 2px; }
     @media (max-width: 720px) { .banner { padding-inline: var(--sp-3); } }
   `,
 })
@@ -27,7 +30,7 @@ export class SupportBanner {
   protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   private readonly api = inject(ProductAuthApi);
-  private readonly auth = inject(Auth);
+  protected readonly auth = inject(Auth);
   protected readonly expiresAt = signal<string | null>(null);
   private readonly now = signal(Date.now());
   protected readonly minutes = computed(() => Math.max(0, Math.ceil((new Date(this.expiresAt() ?? 0).getTime() - this.now()) / 60_000)));
