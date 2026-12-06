@@ -66,7 +66,7 @@ async function run(name, hostUrl, expectRender) {
   // Canvas: CanvasPainter drew the latest validated frame (green) on the inner canvas, from the player realm.
   const pixel = await frame.evaluate(() => { const c = document.querySelector('iframe')?.contentDocument?.getElementById('c'); return c ? [...c.getContext('2d').getImageData(5, 5, 1, 1).data] : null; }).catch(() => null);
   const innerSandbox = await frame.evaluate(() => document.querySelector('iframe')?.getAttribute('sandbox')).catch(() => null);
-  const leaks = await frame.evaluate(() => { let dom = 'blocked'; try { dom = parent.document.cookie; } catch {} return { dom, cookie: document.cookie }; }).catch(() => null);
+  const leaks = await frame.evaluate(() => { let dom = 'blocked'; try { dom = parent.document.cookie; } catch { /* blocked: expected */ } return { dom, cookie: document.cookie }; }).catch(() => null);
   const pwn = await page.evaluate(() => window.pwn);
   if (out) await page.screenshot({ path: join(out, `${name}.png`) });
   console.log(name, { rendered: rendered?.includes('RECORDED PAGE') ?? false, leaks, pwn, pixel, innerSandbox });

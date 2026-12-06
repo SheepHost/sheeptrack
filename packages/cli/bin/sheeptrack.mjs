@@ -146,7 +146,7 @@ async function upload(base, key, release, f, baseMs = 500) {
       res = await fetch(`${base}/api/v1/sourcemaps`, { method: 'POST', redirect: 'error', headers: { authorization: `Bearer ${key}` }, body: form });
     } catch (e) {
       last = new Error(`${f.name}: ${e.cause?.code ?? e.cause?.message ?? e.message}`); // a network error otherwise carries no file name
-      if (/redirect/i.test(e.cause?.message ?? '')) throw new Error(`${f.name}: the server answered with a redirect, refused (the API key is not sent to another address)`);
+      if (/redirect/i.test(e.cause?.message ?? '')) throw new Error(`${f.name}: the server answered with a redirect, refused (the API key is not sent to another address)`, { cause: e });
       if (attempt < 2) await wait(baseMs * 2 ** attempt);
       continue;
     }

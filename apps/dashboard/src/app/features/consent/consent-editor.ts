@@ -5,7 +5,7 @@ import { BannerText, ConsentApi, ConsentCategory, ConsentContent, ConsentSetting
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, EmptyState, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
 import { ConsentPreview } from './consent-preview';
-import { CATEGORY_KEYS, TEXT_FIELDS, contrast, isHex6, normalized, validateContent, withCategory } from './consent.model';
+import { CATEGORY_KEYS, contrast, isHex6, normalized, validateContent, withCategory } from './consent.model';
 import { errorMessage } from '../analytics-shared/analysis';
 
 const BUTTONS = ['accept_all', 'reject_all', 'customize', 'save', 'manage'] as const;
