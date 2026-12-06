@@ -1,10 +1,12 @@
 import 'reflect-metadata';
+import type { DynamicModule, Type } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { Logger } from 'nestjs-pino';
+import { Logger as PinoLogger } from 'nestjs-pino';
+import { Logger } from '@nestjs/common';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +16,7 @@ import { config } from './config.js';
 import { TenantContext } from './core/tenant-context.js';
 import { buildPublicSpec, operationId } from './openapi/public-spec.js';
 import { frontOffice } from './front-office.js';
+import { loadEdition } from './modules/ee-loader.js';
 
 // BigInt columns (bytes, counts) serialize as numbers in JSON responses.
 (BigInt.prototype as unknown as { toJSON(): number }).toJSON = function (this: bigint) { return Number(this); };
@@ -46,9 +49,12 @@ function ingestCors(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
-export async function createApp(): Promise<NestExpressApplication> {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false, bufferLogs: true });
-  app.useLogger(app.get(Logger));
+/** `extra`: modules added after the commercial edition (tests plug a fake billing source this way). */
+export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = []): Promise<NestExpressApplication> {
+  const { edition, report } = await loadEdition();
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.register([...(edition?.modules ?? []), ...extra]), { bodyParser: false, bufferLogs: true });
+  app.useLogger(app.get(PinoLogger));
+  for (const r of report) new Logger('Edition')[r.level](r.message);
   app.set('trust proxy', config.trustProxy); // X-Forwarded-For only from TRUST_PROXY
   app.disable('x-powered-by');
   app.use((_req: Request, res: Response, next: NextFunction) => {

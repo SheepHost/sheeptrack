@@ -1,5 +1,5 @@
 import * as z from 'zod';
-import { redact } from './timeline.js';
+import { redact } from '@sheeptrack/server/core/timeline.js';
 
 /** What the model must return (validated by the Agent SDK against the JSON Schema, then again here). */
 export const SummarySchema = z.object({

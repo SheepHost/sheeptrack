@@ -19,9 +19,9 @@ process.env.API_UPLOAD_RATE_BURST = '100000';
 
 export interface Harness { app: NestExpressApplication; base: string; owner: pg.Client; close(): Promise<void> }
 
-export async function start(): Promise<Harness> {
+export async function start(extra: Parameters<typeof import('../app.js').createApp>[0] = []): Promise<Harness> {
   const { createApp } = await import('../app.js');
-  const app = await createApp();
+  const app = await createApp(extra);
   await app.listen(0, '127.0.0.1');
   const base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
   // Owner connection (bypasses RLS) to inspect what really landed in the tables.
@@ -35,7 +35,7 @@ export class Client {
   cookies = new Map<string, string>();
   constructor(readonly base: string, readonly headers: Record<string, string> = {}) {}
 
-  async req(method: string, path: string, body?: unknown, extra: Record<string, string> = {}) {
+  async req(method: string, path: string, body?: unknown, extra: Record<string, string> = {}): Promise<{ status: number; json: any; text: string; headers: Headers }> {
     const h: Record<string, string> = { ...this.headers, ...extra };
     if (this.cookies.size) h.cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
     const csrf = this.cookies.get('st_csrf');

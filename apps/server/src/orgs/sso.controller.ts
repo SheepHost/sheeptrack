@@ -1,6 +1,8 @@
-import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, HttpException, HttpStatus, NotFoundException, Param, Post, Put, Patch } from '@nestjs/common';
+import { Body, Controller, Inject, Delete, ForbiddenException, Get, HttpCode, HttpException, HttpStatus, NotFoundException, Param, Post, Put, Patch } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { MinRole, Tenant } from '../auth/decorators.js';
+import { MODULE_GATE, type ModuleGate } from '../modules/gate.js';
+import { RequireModule } from '../modules/require-module.js';
 import { DNS_PREFIX, dnsRecordValue, txtMatches } from '../auth/sso.service.js';
 import { AuditService } from '../core/audit.service.js';
 import { decrypt, encrypt, randomToken } from '../core/crypto.js';
@@ -11,11 +13,16 @@ import { DomainDto, DomainEnforceDto, SsoConnectionDto } from './lifecycle.dto.j
 
 const dnsRecord = (domain: string, token: string) => ({ type: 'TXT', name: `${DNS_PREFIX}${domain}`, value: dnsRecordValue(token) });
 
-/** Per-organization OIDC SSO (FR-ORG-09). The client secret is AES-256-GCM encrypted at rest (SEC-20) and never returned. */
+/**
+ * Per-organization OIDC SSO (FR-ORG-09), module `sso`. Setting it up needs the module (PUT, adding or verifying a domain, turning enforcement on);
+ * reading it, removing it and turning enforcement off stay open so an organization that lost the module can always get out,
+ * and the login itself (auth.controller) is never behind the gate: an expired licence must not lock an enforced organization out.
+ * The client secret is AES-256-GCM encrypted at rest (SEC-20) and never returned.
+ */
 @ApiTags('sso')
 @Controller('api/v1/organizations/:orgId/sso')
 export class SsoController {
-  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, @Inject(MODULE_GATE) private readonly gate: ModuleGate) {}
 
   private owner(t: TenantStore) {
     if (t.principal?.support) throw new ForbiddenException('Not available during a support session');
@@ -36,6 +43,7 @@ export class SsoController {
   }
 
   @MinRole('owner')
+  @RequireModule('sso')
   @Put()
   async put(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: SsoConnectionDto) {
     this.owner(t);
@@ -68,6 +76,7 @@ export class SsoController {
 
   // ---- domains (DNS TXT proof) ----
   @MinRole('owner')
+  @RequireModule('sso')
   @Post('domains')
   async addDomain(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: DomainDto) {
     this.owner(t);
@@ -82,6 +91,7 @@ export class SsoController {
   }
 
   @MinRole('owner')
+  @RequireModule('sso')
   @Post('domains/:domain/verify')
   @HttpCode(200)
   async verify(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('domain') domain: string) {
@@ -106,6 +116,7 @@ export class SsoController {
     const row = await this.prisma.orgDomain.findUnique({ where: { organizationId_domain: { organizationId: orgId, domain: domain.toLowerCase() } } });
     if (!row) throw new NotFoundException();
     if (dto.ssoEnforced) {
+      await this.gate.assert(orgId, 'sso');
       const conn = await this.prisma.ssoConnection.findUnique({ where: { organizationId: orgId } });
       if (!row.verifiedAt || !conn?.enabled) throw new HttpException('Verify the domain and enable the SSO connection first', HttpStatus.CONFLICT);
       decrypt(conn.clientSecretEnc); // fails loudly if the stored secret cannot be decrypted (ENCRYPTION_KEY changed)

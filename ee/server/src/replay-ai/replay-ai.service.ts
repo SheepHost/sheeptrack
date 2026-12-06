@@ -1,13 +1,13 @@
 import { Inject, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
-import { config } from '../config.js';
-import { decrypt } from '../core/crypto.js';
-import { PrismaService } from '../core/prisma.service.js';
-import { RateLimiter } from '../core/rate-limiter.js';
-import { TooManyRequestsException } from '../core/too-many-requests.js';
-import { ReplayService } from '../replay/replay.service.js';
+import { config } from '@sheeptrack/server/config.js';
+import { decrypt } from '@sheeptrack/server/core/crypto.js';
+import { PrismaService } from '@sheeptrack/server/core/prisma.service.js';
+import { RateLimiter } from '@sheeptrack/server/core/rate-limiter.js';
+import { TooManyRequestsException } from '@sheeptrack/server/core/too-many-requests.js';
+import { ReplayService } from '@sheeptrack/server/replay/replay.service.js';
 import { AiRunError, type AiRunner } from './agent-runner.js';
 import { normalize, userPrompt, type SummaryOutput } from './summary.js';
-import { buildTimeline } from './timeline.js';
+import { buildTimeline } from '@sheeptrack/server/core/timeline.js';
 
 export const AI_RUNNER = Symbol('AI_RUNNER');
 /** Builds a runner for an organization's own Anthropic API key. */

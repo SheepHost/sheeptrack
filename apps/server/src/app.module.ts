@@ -1,4 +1,4 @@
-import { Module, ValidationPipe } from '@nestjs/common';
+import { Module, ValidationPipe, type DynamicModule, type Type } from '@nestjs/common';
 import { APP_FILTER, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { LoggerModule } from 'nestjs-pino';
@@ -29,7 +29,7 @@ import { AgentsModule } from './agents/agents.module.js';
 import { ReplayModule } from './replay/replay.module.js';
 import { LiveModule } from './live/live.module.js';
 import { McpModule } from './mcp/mcp.module.js';
-import { ReplayAiModule } from './replay-ai/replay-ai.module.js';
+import { ModulesModule } from './modules/modules.module.js';
 
 // Feature modules own their controllers/providers: this file should not need edits when they are filled in.
 @Module({
@@ -69,7 +69,7 @@ import { ReplayAiModule } from './replay-ai/replay-ai.module.js';
     ReplayModule,
     LiveModule,
     McpModule,
-    ReplayAiModule,
+    ModulesModule,
   ],
   providers: [
     { provide: APP_PIPE, useValue: new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }) },
@@ -77,4 +77,9 @@ import { ReplayAiModule } from './replay-ai/replay-ai.module.js';
     { provide: APP_INTERCEPTOR, useClass: UnstorableTextInterceptor },
   ],
 })
-export class AppModule {}
+export class AppModule {
+  /** The core plus the modules of the commercial edition when it is installed (see modules/ee-loader.ts). */
+  static register(extra: ReadonlyArray<Type | DynamicModule> = []): DynamicModule {
+    return { module: AppModule, imports: [...extra] };
+  }
+}

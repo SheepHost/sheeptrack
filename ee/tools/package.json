@@ -1,0 +1,12 @@
+{
+  "name": "@sheeptrack/ee-tools",
+  "private": true,
+  "type": "module",
+  "license": "SEE LICENSE IN ../LICENSE",
+  "scripts": {
+    "test": "node --test \"*.test.mjs\""
+  },
+  "devDependencies": {
+    "@sheeptrack/server": "workspace:*"
+  }
+}

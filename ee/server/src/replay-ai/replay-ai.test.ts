@@ -1,15 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { PrismaService } from '../core/prisma.service.js';
-import type { ReplayService } from '../replay/replay.service.js';
+import type { PrismaService } from '@sheeptrack/server/core/prisma.service.js';
+import type { ReplayService } from '@sheeptrack/server/replay/replay.service.js';
 import { AgentSdkRunner, AiRunError, collect, type AiRunner, type QueryFn } from './agent-runner.js';
 import { ReplayAiService, type RunnerFactory } from './replay-ai.service.js';
 import { checkAnthropicKey } from './org-ai.controller.js';
-import { encrypt } from '../core/crypto.js';
-import { positiveInt } from '../config.js';
+import { encrypt } from '@sheeptrack/server/core/crypto.js';
+import { positiveInt } from '@sheeptrack/server/config.js';
 import { normalize, SUMMARY_JSON_SCHEMA, userPrompt, type SummaryOutput } from './summary.js';
-import { buildTimeline, cleanSelector, cleanUrl, errorType, messageGist, scrub } from './timeline.js';
+import { buildTimeline, cleanSelector, cleanUrl, errorType, messageGist, scrub } from '@sheeptrack/server/core/timeline.js';
 
 const OUT: SummaryOutput = {
   summary: 'The user opened checkout and hit a payment error.', intent: 'Buy a product', outcome: 'failure',

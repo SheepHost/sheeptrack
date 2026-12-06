@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { PATHS_DEFAULT_LIMIT, PATHS_MAX_LIMIT } from '../analytics/sql/paths.js';
 import { WEB_TOP } from '../analytics/sql/web.js';
-import { ROUTE_WORDS, cleanUrl, scrub } from '../replay-ai/timeline.js';
+import { ROUTE_WORDS, cleanUrl, scrub } from '../core/timeline.js';
 
 // Page paths in MCP answers: a path can hold a person (/u/jane-doe, /reset-password/<token>), and the guide promises that no
 // personal data leaves. Same rule as the session summaries (cleanUrl: only common route words are kept, any other segment, the

@@ -1,0 +1,17 @@
+/**
+ * Premium modules. The list is the contract between the licence (`mods` claim), the billing of the hosted offer and the guards:
+ * a key that is not here is never granted, whatever a licence says.
+ */
+export const MODULE_KEYS = ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'] as const;
+export type ModuleKey = (typeof MODULE_KEYS)[number];
+
+export const isModuleKey = (v: unknown): v is ModuleKey => typeof v === 'string' && (MODULE_KEYS as readonly string[]).includes(v);
+
+/** What each module covers today (docs/TODO.md says which ones only have their hook so far). */
+export const MODULE_INFO: Record<ModuleKey, { label: string; implemented: boolean }> = {
+  ai_replay: { label: 'AI session summaries', implemented: true },
+  extended_replay: { label: 'Extended replay retention', implemented: false },
+  s3_export: { label: 'Export to your own S3 bucket', implemented: false },
+  sso: { label: 'Single sign-on (OIDC) per organization', implemented: true },
+  audit_log_advanced: { label: 'Advanced audit log', implemented: false },
+};

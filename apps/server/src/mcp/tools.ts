@@ -10,8 +10,9 @@ import type { ExperimentsService } from '../experiments/experiments.service.js';
 import type { FlagsService } from '../flags/flags.service.js';
 import type { IngestService } from '../ingest/ingest.service.js';
 import type { IssuesService } from '../issues/issues.service.js';
-import type { ReplayAiService } from '../replay-ai/replay-ai.service.js';
-import { redact } from '../replay-ai/timeline.js';
+import type { ModuleGate } from '../modules/gate.js';
+import type { SessionSummarizer } from '../modules/session-summarizer.js';
+import { redact } from '../core/timeline.js';
 import { PATHS_DEFAULT_LIMIT, PATHS_MAX_LIMIT } from '../analytics/sql/paths.js';
 import { maskPathsResult, maskWebResult, pathPattern } from './mask.js';
 
@@ -25,7 +26,9 @@ export interface ToolCtx {
   experiments: ExperimentsService;
   issues: IssuesService;
   ingest: IngestService;
-  replayAi: ReplayAiService;
+  /** Provided by the commercial edition (ai_replay); undefined in the community edition. */
+  summarizer?: SessionSummarizer;
+  gate: ModuleGate;
   cohorts: CohortsService;
   dashboards: DashboardsService;
 }
@@ -234,8 +237,10 @@ export const TOOLS: Tool[] = [
       lang: z.enum(['fr', 'en']).optional().describe('Language of a newly generated summary (default en)'),
     },
     run: async (ctx, a) => {
-      const cur = await ctx.replayAi.get(ctx.t.orgId, ctx.t.projectId, a.sessionId);
-      const state = cur.status === 'ready' && !a.regenerate ? cur : await ctx.replayAi.generate(ctx.t.orgId, ctx.t.projectId, a.sessionId, a.lang ?? 'en');
+      if (!ctx.summarizer) return { status: 'not_available', message: 'AI session summaries are part of the ai_replay module, which this instance does not have' };
+      await ctx.gate.assert(ctx.t.orgId, 'ai_replay');
+      const cur = await ctx.summarizer.get(ctx.t.orgId, ctx.t.projectId, a.sessionId);
+      const state = cur.status === 'ready' && !a.regenerate ? cur : await ctx.summarizer.generate(ctx.t.orgId, ctx.t.projectId, a.sessionId, a.lang ?? 'en');
       if (state.status !== 'ready') return { status: 'not_configured', message: 'AI summaries are not configured: add an Anthropic API key in Organization > AI (or ANTHROPIC_API_KEY on the instance)' };
       return summaryView(state.summary);
     },
