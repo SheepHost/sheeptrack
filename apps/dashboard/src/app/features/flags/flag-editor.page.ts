@@ -302,7 +302,7 @@ export class FlagEditorPage {
   protected async evaluate(): Promise<void> {
     const p = this.project();
     if (!p) return;
-    let properties: unknown = {};
+    let properties: unknown;
     try { properties = JSON.parse(this.props().trim() || '{}'); } catch { properties = null; }
     // The server wants an object: a number, a list or null would come back as a 400 about something the user did not type.
     if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) { this.result.set(null); this.evalError.set(this.t('flags.err.json')); return; }

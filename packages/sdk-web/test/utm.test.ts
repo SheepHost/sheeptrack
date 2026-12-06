@@ -101,8 +101,8 @@ describe('utm_* across page loads', () => {
 
   it('UTM-5b: blocked sessionStorage never throws and the current page still counts', async () => {
     const cfg = full();
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string) { if (this === sessionStorage) throw new Error('quota'); });
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, k: string) { if (this === sessionStorage) throw new Error('blocked'); return null; });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage) { if (this === sessionStorage) throw new Error('quota'); });
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage) { if (this === sessionStorage) throw new Error('blocked'); return null; });
     const { props } = await pageview('/a?utm_source=nl', cfg);
     expect(props.utm_source).toBe('nl');
   });

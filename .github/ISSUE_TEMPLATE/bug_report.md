@@ -1,30 +1,13 @@
 ---
 name: Bug report
 about: Something does not work as expected
-title: ''
 labels: bug
-assignees: ''
 ---
 
-## What happened
+**What happened, and what you expected**
 
-<!-- A clear description of the problem. -->
+**Steps to reproduce**
 
-## Steps to reproduce
+**Version or commit, and how you run it** (Docker, dev server, browser)
 
-1.
-2.
-3.
-
-## Expected behavior
-
-## Environment
-
-- SheepTrack version or commit:
-- Deployment (Docker, Dokploy, local dev):
-- Component (server, dashboard, player, web SDK, Android SDK, CLI):
-- Browser or device, if relevant:
-
-## Logs and screenshots
-
-<!-- Remove any secret, API key or personal data first. -->
+**Logs or screenshots** (remove keys and personal data)

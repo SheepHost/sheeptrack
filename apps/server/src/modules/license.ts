@@ -53,7 +53,7 @@ export function parseLicense(token: string, opts: { publicKey?: string | KeyObje
   if (!B64URL.test(payload) || !B64URL.test(sig)) return { ok: false, reason: 'malformed' };
   const signature = Buffer.from(sig, 'base64url');
   if (signature.length !== 64) return { ok: false, reason: 'malformed' };
-  let good = false;
+  let good: boolean;
   try {
     good = verify(null, Buffer.from(`${LICENSE_PREFIX}.${payload}`, 'ascii'), publicKeyFrom(opts.publicKey ?? LICENSE_PUBLIC_KEY), signature);
   } catch { good = false; }

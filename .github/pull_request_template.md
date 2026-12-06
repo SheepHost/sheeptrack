@@ -1,21 +1,8 @@
-## What and why
+## What changes and why
 
-<!-- What does this change do, and why is it needed? Link the issue if there is one. -->
+## How it was tested
 
-## Tests run
-
-<!-- Commands you ran and their result, e.g. `pnpm -r test`, `pnpm --filter @sheeptrack/server test:e2e`. -->
-
-- [ ] Unit tests pass
-- [ ] E2E tests pass (if the server changed)
-- [ ] Tried in a browser or on a device (if the UI or an SDK changed)
-
-## Documentation
-
-- [ ] Docs updated (`README.md`, `docs/`, in-app help guides) or not needed
-- [ ] Title follows Conventional Commits (`feat:`, `fix:`, ...); the changelog is generated at release
-
-## Checklist
-
-- [ ] No secret, personal data or private hostname in the diff
-- [ ] I read [CONTRIBUTING.md](../CONTRIBUTING.md)
+- [ ] `pnpm lint`, `pnpm -r build` and `pnpm -r test` pass
+- [ ] Server e2e (`pnpm --filter @sheeptrack/server test:e2e`) for server changes
+- [ ] New dashboard text is in both `fr.json` and `en.json`
+- [ ] Nothing outside `ee/` imports from `ee/`; no secrets added

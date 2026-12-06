@@ -1,21 +1,11 @@
 ---
 name: Feature request
-about: Suggest an idea or an improvement
-title: ''
+about: An idea or an improvement
 labels: enhancement
-assignees: ''
 ---
 
-## Problem
+**The problem you want to solve**
 
-<!-- What are you trying to do, and what gets in the way? -->
+**What you would like to see**
 
-## Proposed solution
-
-<!-- What would you like to see? -->
-
-## Alternatives considered
-
-## Additional context
-
-<!-- Component (server, dashboard, player, web SDK, Android SDK, CLI), links, mockups. -->
+**Alternatives you considered**

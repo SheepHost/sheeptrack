@@ -283,7 +283,7 @@ test('deobfuscate: an object that cannot be loaded is not asked for again for NE
 
 test('deobfuscate: an unreadable map and a missing R8 mapping are held back the same way, and a new upload is never masked by it', async () => {
   const f = fixture();
-  let now = 5;
+  const now = 5;
   f.svc.clock = () => now;
   await f.svc.upload('org', 'proj', '1.0.0', 'mapping.txt', Buffer.from('com.shop.Cart -> a.d:\n    1:3:void foo():10:12 -> a\n'));
   const r8 = rowKey(f);

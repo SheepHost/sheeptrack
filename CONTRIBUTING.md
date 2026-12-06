@@ -1,24 +1,46 @@
 # Contributing to SheepTrack
 
-Thanks for your interest in SheepTrack.
+Thanks for your interest. This page gets you from a fresh clone to a green build.
 
-## Contributions are not accepted yet
+## Status of outside contributions
 
-External contributions (code, documentation, translations) are not accepted for now. They will go through a contributor license agreement (CLA), which will allow contributed code to be published under both the AGPL and the commercial license. The text of the CLA has not been written yet: until it is, pull requests from outside the project cannot be merged. See [LICENSING.md](LICENSING.md) for the licensing model.
+Outside contributions are **not accepted yet**: the contributor licence agreement (CLA) that lets us publish code under the AGPL and the commercial licence is not written. Issues, bug reports and discussions are welcome now. See [LICENSING.md](LICENSING.md).
 
-You are free to use, study and fork the code under the license of each folder (see [LICENSING.md](LICENSING.md)). A fork must change the name and the logo.
+## Set up
 
-## Reporting bugs and asking for features
+You need Node 24.15 or newer, pnpm 12 (`corepack enable`) and Docker.
 
-Bug reports and feature requests are welcome as GitHub issues, using the templates in `.github/ISSUE_TEMPLATE/`. Please include the version or commit, the steps to reproduce, and what you expected.
+```bash
+pnpm install
+cp apps/server/.env.example apps/server/.env
+pnpm --filter @sheeptrack/server db:up     # PostgreSQL 17 + RustFS, bucket, migrations
+pnpm -r build
+pnpm --filter @sheeptrack/server start     # http://localhost:3000
+pnpm --filter @sheeptrack/dashboard start  # dashboard with live reload, proxies /api to :3000
+```
 
-## Reporting a security issue
+Optional demo data: `node apps/server/scripts/seed-demo.mjs --key pk_xxx` (see the README).
 
-Please do not describe a vulnerability in a public issue. A private reporting channel has not been published yet; it will be documented here once it exists.
+## Before you open a pull request
 
-## Working on the code (maintainers)
+```bash
+pnpm lint
+pnpm -r build
+pnpm -r test
+pnpm --filter @sheeptrack/server test:e2e   # server changes; needs db:up
+```
 
-Setup, tests and the monorepo layout are described in [README.md](README.md).
+- One concern per pull request, branched from `main`.
+- Add a test for a bug fix or a new behaviour, including the edge cases (empty input, limits, failures).
+- Dashboard text goes in both `fr.json` and `en.json`.
+- Keep `ee/` and the rest of the code apart: nothing outside `ee/` imports from `ee/`.
+- No secrets, real keys or private URLs in the repository.
+
+More detail for the code layout, conventions and pitfalls: [CLAUDE.md](CLAUDE.md) (useful for people as well as agents).
+
+## Reporting a security problem
+
+Do not open a public issue. See [SECURITY.md](SECURITY.md).
 
 ### Language
 
