@@ -13,7 +13,7 @@
 ## Documentation
 
 - [ ] Docs updated (`README.md`, `docs/`, in-app help guides) or not needed
-- [ ] Changelog updated for `@sheeptrack/web` or `@sheeptrack/cli` (if they changed)
+- [ ] Title follows Conventional Commits (`feat:`, `fix:`, ...); the changelog is generated at release
 
 ## Checklist
 
