@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, HttpException, Logger, Param, Post, Put, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, HttpException, Inject, Logger, Optional, Param, Post, Put, Req, Res } from '@nestjs/common';
 import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -18,7 +18,8 @@ import { ExperimentsService } from '../experiments/experiments.service.js';
 import { FlagsService } from '../flags/flags.service.js';
 import { IngestService } from '../ingest/ingest.service.js';
 import { IssuesService } from '../issues/issues.service.js';
-import { ReplayAiService } from '../replay-ai/replay-ai.service.js';
+import { MODULE_GATE, type ModuleGate } from '../modules/gate.js';
+import { SESSION_SUMMARIZER, type SessionSummarizer } from '../modules/session-summarizer.js';
 import { UpdateMcpSettingsDto } from './dto.js';
 import { registerGuide } from './guide.js';
 import { allowedTools, TOOLS, type ToolCtx } from './tools.js';
@@ -40,7 +41,8 @@ export class McpController {
   constructor(
     private readonly prisma: PrismaService, private readonly analytics: AnalyticsService, private readonly flags: FlagsService,
     private readonly experiments: ExperimentsService, private readonly issues: IssuesService, private readonly ingest: IngestService,
-    private readonly replayAi: ReplayAiService, private readonly cohorts: CohortsService, private readonly dashboards: DashboardsService,
+    @Optional() @Inject(SESSION_SUMMARIZER) private readonly summarizer: SessionSummarizer | undefined, @Inject(MODULE_GATE) private readonly gate: ModuleGate,
+    private readonly cohorts: CohortsService, private readonly dashboards: DashboardsService,
   ) {}
 
   @Post()
@@ -56,11 +58,11 @@ export class McpController {
 
     const ctx: ToolCtx = {
       t: { ...t, orgId: t.orgId!, projectId: t.projectId }, publicKey: project.publicKey, req,
-      analytics: this.analytics, flags: this.flags, experiments: this.experiments, issues: this.issues, ingest: this.ingest, replayAi: this.replayAi,
+      analytics: this.analytics, flags: this.flags, experiments: this.experiments, issues: this.issues, ingest: this.ingest, summarizer: this.summarizer, gate: this.gate,
       cohorts: this.cohorts, dashboards: this.dashboards,
     };
     const server = new McpServer({ name: 'sheeptrack', version: '1.0.0' });
-    const tools = allowedTools(project, p.scopes);
+    const tools = allowedTools(project, p.scopes).filter((x) => x.name !== 'summarize_session' || this.summarizer); // ai_replay lives in the commercial edition
     registerGuide(server, ctx, p.scopes ?? [], tools);
     for (const tool of tools) {
       server.registerTool(tool.name, { description: tool.description, inputSchema: tool.input, annotations: { readOnlyHint: !tool.write && !tool.sideEffects } }, async (args: unknown) => {

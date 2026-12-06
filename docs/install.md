@@ -96,6 +96,33 @@ Restauration (à tester chaque trimestre) :
 docker exec -i <conteneur-db> pg_restore -U postgres -d sheeptrack --clean --if-exists < sheeptrack-AAAA-MM-JJ.dump
 ```
 
+## 5 bis. Modules payants et clé de licence
+
+Tout le cœur est libre et gratuit : analytics, replay, flags, expériences, cohortes, tableaux de bord, API, MCP, SDK. Les modules ci-dessous sont payants.
+
+| Module | Ce qu'il active |
+|---|---|
+| `ai_replay` | Résumés IA des sessions (code dans `ee/`, absent d'une instance AGPL) |
+| `sso` | Configuration du SSO OIDC par organisation (la connexion par SSO déjà configurée ne s'arrête jamais) |
+| `extended_replay`, `s3_export`, `audit_log_advanced` | Réservés : pas encore de fonction (voir docs/TODO.md) |
+
+**Instance auto-hébergée** : sans clé, tout le cœur fonctionne et les modules payants sont éteints (402 `module_required` sur leurs routes). Pour les activer, poser la clé reçue de l'éditeur dans l'environnement :
+
+```
+SHEEPTRACK_LICENSE_KEY=STL1.…
+```
+
+- La clé est liée à l'hôte de `PUBLIC_URL` (ou valable partout si elle est émise pour `*`), liste les modules autorisés et une date de fin. Elle est vérifiée hors ligne (signature Ed25519) : aucun appel réseau, aucune donnée envoyée.
+- Au démarrage, une ligne du journal donne l'état : licence valide jusqu'à telle date, clé refusée (avec la raison : signature, hôte, horloge), ou aucune clé.
+- Après la date de fin, les modules continuent 14 jours (délai de grâce) avec un avertissement dans le journal, puis s'éteignent. L'expiration est jugée à chaque requête : pas besoin de redémarrer. Le renouvellement se fait en remplaçant la clé et en redémarrant.
+- Une clé invalide ou expirée n'empêche jamais le serveur de démarrer ni le cœur de fonctionner.
+- Si l'horloge du serveur recule de plus d'un jour avant la date d'émission de la clé, les modules s'éteignent : vérifier le NTP.
+- `GET /api/v1/organizations/:orgId/modules` donne à un membre les modules disponibles et l'état de la licence (pour le tableau de bord).
+
+**Édition commerciale (`ee/`)** : le dossier `ee/` est chargé s'il est présent (voir `ee/README.md`) ; `SHEEPTRACK_EE=off` l'ignore. Au démarrage, le journal dit si elle est chargée, absente (normal pour une instance AGPL) ou cassée.
+
+**Instance hébergée (mode `multi`)** : un module s'active par organisation selon l'abonnement. Tant que la facturation n'a pas branché sa source (`ORG_MODULE_SOURCE`, voir `apps/server/src/modules/gate.ts`), toutes les organisations ont tous les modules ; un avertissement le rappelle au démarrage. Une clé de licence posée sur l'instance accorde aussi ses modules à toutes les organisations.
+
 ## 6. Mise à jour
 
 1. Publier une version (tag `vX.Y.Z`) : la CI construit l'image multi-architecture et la pousse sur GHCR.

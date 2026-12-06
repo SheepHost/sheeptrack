@@ -46,7 +46,7 @@ utilisateurs sont le titulaire de l'abonnement, les conditions d'Anthropic inter
 - **Ce qui part vers le modèle** : une chronologie texte de quelques ko construite à partir des événements de la session (pages, clics avec
   sélecteur, champs touchés sans leur valeur, erreurs, requêtes en échec, clics de rage/morts/en erreur, `console.warn`/`error`, inactivités).
   Jamais la vidéo, ni `distinct_id`, ni e-mail, ni valeur saisie, ni paramètre d'URL, ni propriété d'événement personnalisé
-  (`apps/server/src/replay-ai/timeline.ts`). Tout passe par des listes blanches : un segment de chemin n'est gardé que s'il
+  (`apps/server/src/core/timeline.ts`). Tout passe par des listes blanches : un segment de chemin n'est gardé que s'il
   figure dans une liste de mots de route courants (`/alice/settings` devient `/:param/settings`), et seules les URL http(s) ou relatives
   passent (`mailto:`, `tel:`, `data:` deviennent `(url)`) ; un sélecteur est réduit à ses balises et aux attributs `role`, `type` et
   `data-pt-*`, avec une valeur seulement pour les `type`/`role` connus ; une erreur ou un message de console ne transmet que son type
@@ -63,8 +63,9 @@ utilisateurs sont le titulaire de l'abonnement, les conditions d'Anthropic inter
   session (clé étrangère en cascade : suppression, effacement RGPD, rétention).
 - **MCP** : outil `summarize_session`, absent de la liste par défaut ; un admin le coche dans Paramètres > Agents IA (MCP).
 - **Licence** : `@anthropic-ai/claude-agent-sdk` n'est pas sous licence libre (conditions commerciales d'Anthropic, `pnpm licenses`
-  le rapporte « Unknown ») : il ne passe pas le contrôle de licences de la CI (NFR-14). Décision à prendre : l'exempter nommément comme
-  elkjs, ou garder les résumés IA hors de l'image publiée.
+  le rapporte « Unknown »). Il n'est plus une dépendance du serveur AGPL : seul `ee/server` (module `ai_replay`, licence commerciale) le
+  tire, et l'image publiée sans `ee/` ne l'embarque pas. Le code des résumés est dans `ee/server/src/replay-ai/` ; la chronologie
+  anonymisée (`apps/server/src/core/timeline.ts`) reste dans le cœur parce que le filtre MCP en dépend.
 
 ## Facturation (Stripe, mode multi)
 

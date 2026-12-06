@@ -139,7 +139,7 @@ Les trois nouveaux outils de lecture sont dans le défaut des projets créés ap
 
 Rien de ce que SheepTrack mesure ne sort par MCP à l'échelle d'une personne : agrégats et configuration seulement. Les textes libres que l'équipe a elle-même saisis (noms de cohortes, de tableaux de bord et de flags, titres de widgets, annotations) sont renvoyés tels qu'écrits, après retrait des formes d'identifiants (e-mails, UUID, jetons, IP, longs nombres). Les autres identifiants (`CUST-48217`, `user_123456`) et les noms de personnes ne sont pas détectés : ne les mettez pas dans ces textes.
 
-Les chemins de pages (`get_project_overview` : `pages` et `entryPages` ; `query_paths` : entrées, sorties, transitions, nœuds et liens) sont masqués avant de sortir : seuls les mots de route courants sont gardés (`/pricing`, `/products/:param`), tout autre segment, le premier compris, devient `:param` (`/u/jane-doe` donne `/:param/:param`), sans paramètres de requête. Même règle que les résumés de session (`cleanUrl` de `replay-ai/timeline.ts`, appliquée par `mcp/mask.ts`). Les lignes qui deviennent identiques sont additionnées (les visiteurs d'une ligne fusionnée peuvent compter deux fois quelqu'un qui a vu plusieurs de ses pages, sans dépasser le total du projet). Les noms d'écran mobiles sont gardés, sans les formes d'identifiants. L'API REST renvoie toujours les chemins tels que mesurés.
+Les chemins de pages (`get_project_overview` : `pages` et `entryPages` ; `query_paths` : entrées, sorties, transitions, nœuds et liens) sont masqués avant de sortir : seuls les mots de route courants sont gardés (`/pricing`, `/products/:param`), tout autre segment, le premier compris, devient `:param` (`/u/jane-doe` donne `/:param/:param`), sans paramètres de requête. Même règle que les résumés de session (`cleanUrl` de `core/timeline.ts`, appliquée par `mcp/mask.ts`). Les lignes qui deviennent identiques sont additionnées (les visiteurs d'une ligne fusionnée peuvent compter deux fois quelqu'un qui a vu plusieurs de ses pages, sans dépasser le total du projet). Les noms d'écran mobiles sont gardés, sans les formes d'identifiants. L'API REST renvoie toujours les chemins tels que mesurés.
 
 Les noms d'événements (`list_events`, `sheeptrack://events`) sont renvoyés tels qu'envoyés par l'application, sans filtre : ils servent de clés dans les autres outils, un nom filtré ne retrouverait plus rien. Un nom d'événement ne doit donc pas contenir de nom de personne ni d'identifiant (c'est aussi la règle du SDK : `event.name` décrit une action, les valeurs vont dans les propriétés).
 
@@ -147,7 +147,7 @@ Exception : `summarize_session` (désactivé par défaut, à cocher) renvoie un 
 
 - cohortes : nom, type, taille (ni règles, qui contiennent des valeurs de propriétés, ni membres) ;
 - tableaux de bord : titre et type de chaque widget, jamais les paramètres (filtres sur des valeurs de propriétés) ;
-- annotations : texte libre, passé par le filtre de formes d'identifiants de `replay-ai/timeline.ts` ;
+- annotations : texte libre, passé par le filtre de formes d'identifiants de `core/timeline.ts` ;
 - pas de liste de sessions ni de personnes, pas de replays, pas de règles de ciblage des flags, pas d'occurrences d'erreurs.
 
 Toute nouvelle sortie MCP passe par une fonction de mise en forme de `apps/server/src/mcp/tools.ts` (`*View`) et reçoit un test dans `mcp.test.ts`. Les écritures passent par les services de l'API, sont journalisées dans l'audit au nom de la clé (`api_key:<id>`) et respectent les mêmes règles de rôle.

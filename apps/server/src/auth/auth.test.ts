@@ -95,7 +95,7 @@ test('assertPublicUrl rejects internal addresses and accepts public ones', async
 test('SSO issuer of an organization must be public https (400)', async () => {
   const { SsoController } = await import('../orgs/sso.controller.js');
   const prisma = { organization: { findUniqueOrThrow: async () => ({ plan: null }) } };
-  const c = new SsoController(prisma as never, {} as never);
+  const c = new SsoController(prisma as never, {} as never, { has: async () => true, assert: async () => undefined });
   const t = { principal: { kind: 'user' } } as never;
   for (const issuer of ['http://idp.example.com', 'https://localhost', 'https://127.0.0.1']) {
     await assert.rejects(c.put(t, 'o', { issuer, clientId: 'x', clientSecret: 's' } as never), (e: { getStatus(): number }) => e.getStatus() === 400, issuer);

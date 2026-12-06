@@ -1,8 +1,9 @@
 import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
 import { ApiOperation, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsOptional } from 'class-validator';
-import { Resource, Tenant } from '../auth/decorators.js';
-import type { TenantStore } from '../core/tenant-context.js';
+import { Resource, Tenant } from '@sheeptrack/server/auth/decorators.js';
+import { RequireModule } from '@sheeptrack/server/modules/require-module.js';
+import type { TenantStore } from '@sheeptrack/server/core/tenant-context.js';
 import { ReplayAiService } from './replay-ai.service.js';
 
 export class GenerateSummaryDto {
@@ -12,6 +13,7 @@ export class GenerateSummaryDto {
 /** AI summary of one session: GET reads the stored one, POST (members) generates or regenerates it. */
 @ApiTags('replay')
 @Resource('sessions')
+@RequireModule('ai_replay')
 @Controller('api/v1/projects/:projectId/sessions/:sessionId/ai-summary')
 export class ReplayAiController {
   constructor(private readonly ai: ReplayAiService) {}

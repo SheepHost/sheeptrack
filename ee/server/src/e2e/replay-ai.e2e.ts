@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { Client, signup, start, uuid7, type Harness } from './harness.js';
+import { Client, signup, start, uuid7, type Harness } from '@sheeptrack/server/e2e/harness.js';
 import type { AiRunner } from '../replay-ai/agent-runner.js';
 import type { SummaryOutput } from '../replay-ai/summary.js';
 
@@ -105,7 +105,7 @@ test('generate, read back, regenerate; no personal data in the prompt; tenant is
 
 test('rate limit per project: 429 with Retry-After', async () => {
   svc.runner = fake;
-  const { config } = await import('../config.js');
+  const { config } = await import('@sheeptrack/server/config.js');
   const before = config.replayAi.ratePerHour;
   const q = (await A.client.req('POST', '/api/v1/projects', { name: 'ai-limited' })).json;
   const prev = p;

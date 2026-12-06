@@ -3,8 +3,8 @@
 // for the format refusal, which happens before any call to Anthropic.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { signup, start, type Harness } from './harness.js';
-import { encrypt } from '../core/crypto.js';
+import { signup, start, type Harness } from '@sheeptrack/server/e2e/harness.js';
+import { encrypt } from '@sheeptrack/server/core/crypto.js';
 
 let h: Harness;
 let A: Awaited<ReturnType<typeof signup>>;

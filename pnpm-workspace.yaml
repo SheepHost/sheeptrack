@@ -1,6 +1,8 @@
 packages:
   - apps/*
   - packages/*
+  # Commercial edition (ee/LICENSE). Absent from the public repository: the glob then matches nothing.
+  - ee/*
 blockExoticSubdeps: true
 trustPolicy: no-downgrade
 # prisma@7.10.1 est signalé en « trust downgrade » (niveau de confiance de publication inférieur à une version antérieure) ; exclusion explicite le temps de la revue, à retirer à la prochaine mise à jour de prisma.

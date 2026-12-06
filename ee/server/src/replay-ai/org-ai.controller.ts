@@ -1,12 +1,13 @@
 import { BadRequestException, Body, Controller, Delete, Get, Header, HttpCode, Logger, Param, Put } from '@nestjs/common';
 import { ApiProperty, ApiTags } from '@nestjs/swagger';
 import { IsString, Length } from 'class-validator';
-import { config } from '../config.js';
-import { AuditService } from '../core/audit.service.js';
-import { encrypt } from '../core/crypto.js';
-import { PrismaService } from '../core/prisma.service.js';
-import type { TenantStore } from '../core/tenant-context.js';
-import { MinRole, Tenant } from '../auth/decorators.js';
+import { config } from '@sheeptrack/server/config.js';
+import { AuditService } from '@sheeptrack/server/core/audit.service.js';
+import { encrypt } from '@sheeptrack/server/core/crypto.js';
+import { PrismaService } from '@sheeptrack/server/core/prisma.service.js';
+import type { TenantStore } from '@sheeptrack/server/core/tenant-context.js';
+import { RequireModule } from '@sheeptrack/server/modules/require-module.js';
+import { MinRole, Tenant } from '@sheeptrack/server/auth/decorators.js';
 import { ReplayAiService } from './replay-ai.service.js';
 
 export class AiKeyDto {
@@ -49,6 +50,7 @@ export class OrgAiController {
 
   /** Checked against Anthropic before it is saved: a wrong key is refused with 400 instead of failing every summary later. */
   @MinRole('admin')
+  @RequireModule('ai_replay') // reading and removing the key stay open to an organization that lost the module
   @Put('key')
   async setKey(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: AiKeyDto) {
     const apiKey = dto.apiKey.trim();
