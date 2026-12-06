@@ -2,7 +2,7 @@
 # Image unique : API NestJS + dashboard, player et SDK web servis en statique (CDC SEC-12, NFR-13).
 # Build depuis la racine du dépôt : docker build -f deploy/Dockerfile .
 # Épinglée par digest (chaîne d'approvisionnement) : mettre à jour tag et digest ensemble.
-# Un FROM littéral (et non un ARG) : Dependabot ne lit pas les ARG, le digest ne serait jamais renouvelé.
+# Un FROM littéral (et non un ARG) : Renovate lit le digest et le tag sur la ligne FROM, une variable les lui cacherait.
 FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS base
 
 FROM base AS build
