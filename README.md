@@ -62,4 +62,6 @@ Pour un assistant IA (Claude, Cursor…) : serveur MCP `POST /mcp` avec la même
 
 ## Licence
 
+Serveur, tableau de bord et lecteur : GNU AGPL v3 (`LICENSE`). SDK web, SDK Android, CLI et protocole : MIT. Dossier `ee/` : licence commerciale. Détail, marque et contributions : [LICENSING.md](LICENSING.md).
+
 Les dépendances sont vérifiées en CI pour rester permissives (MIT, Apache-2.0, BSD, ISC).
