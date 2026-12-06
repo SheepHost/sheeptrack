@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { Client, signup, start, uuid7, type Harness } from '@sheeptrack/server/e2e/harness.js';
+import { Client, grantModules, signup, start, uuid7, type Harness } from '@sheeptrack/server/e2e/harness.js';
 import type { AiRunner } from '../replay-ai/agent-runner.js';
 import type { SummaryOutput } from '../replay-ai/summary.js';
 
@@ -45,6 +45,7 @@ async function session(withReplay: boolean) {
 
 before(async () => {
   h = await start();
+  await grantModules(h);
   A = await signup(h.base, 'ai-a');
   B = await signup(h.base, 'ai-b');
   p = (await A.client.req('POST', '/api/v1/projects', { name: 'ai' })).json;

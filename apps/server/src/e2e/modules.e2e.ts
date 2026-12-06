@@ -1,16 +1,11 @@
-// Module guards through the real HTTP stack. A fake billing source (what the hosted offer will plug in under ORG_MODULE_SOURCE)
-// takes modules away from organization A only; B keeps everything. Works with and without the commercial edition.
+// Module guards through the real HTTP stack. The subscription answers (EntitlementsService, here replaced by a table) take modules
+// away from organization A only; B keeps everything. billing.e2e.ts covers the real Stripe-driven answers.
+// Works with and without the commercial edition.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Global, Module } from '@nestjs/common';
-import { ORG_MODULE_SOURCE } from '../modules/gate.js';
-import type { ModuleKey } from '../modules/keys.js';
-import { signup, start, type Harness } from './harness.js';
+import { grantModules, signup, start, type Harness } from './harness.js';
 
 const denied = new Set<string>();
-@Global()
-@Module({ providers: [{ provide: ORG_MODULE_SOURCE, useValue: { hasModule: (orgId: string, key: ModuleKey) => !denied.has(`${orgId}:${key}`) } }], exports: [ORG_MODULE_SOURCE] })
-class FakeBilling {}
 
 let h: Harness;
 let A: Awaited<ReturnType<typeof signup>>;
@@ -18,7 +13,8 @@ let B: Awaited<ReturnType<typeof signup>>;
 let hasEdition = false;
 
 before(async () => {
-  h = await start([FakeBilling]);
+  h = await start();
+  await grantModules(h, (orgId, key) => !denied.has(`${orgId}:${key}`));
   A = await signup(h.base, 'mod-a');
   B = await signup(h.base, 'mod-b');
   denied.add(`${A.orgId}:sso`).add(`${A.orgId}:ai_replay`);

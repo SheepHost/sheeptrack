@@ -41,6 +41,10 @@ Rien trouvé : une ligne d'info, le serveur démarre avec le cœur seul. Trouvé
 | `sso` | Code dans le cœur (`apps/server/src/orgs/sso.controller.ts`), garde posée sur la configuration. La connexion SSO elle-même n'est jamais bloquée. |
 | `extended_replay`, `s3_export`, `audit_log_advanced` | Clé réservée, pas encore de fonction : voir `docs/TODO.md`. |
 
+## Qui décide qu'un module est disponible
+
+`ModuleGate` (`apps/server/src/modules/gate.ts`) : une clé de licence valide qui liste le module l'accorde à toute l'instance ; sinon, sur l'offre hébergée (mode `multi` avec Stripe), l'abonnement de l'organisation décide (le cœur le lit par `EntitlementsService`, `ee/` n'a rien à brancher) ; sinon c'est refusé. Un module non disponible répond 402 `{ error: "module_required", module }`. Détail : `docs/ops.md` « Modules ». Dans les tests e2e d'`ee/`, `grantModules(h)` (`@sheeptrack/server/e2e/harness.js`) simule un abonné.
+
 ## Licences (clés)
 
 Une instance auto-hébergée active ses modules avec `SHEEPTRACK_LICENSE_KEY`. Format, vérification et délai de grâce : `apps/server/src/modules/license.ts` et `docs/install.md`.

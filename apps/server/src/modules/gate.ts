@@ -1,11 +1,10 @@
 import { HttpException, HttpStatus, Logger } from '@nestjs/common';
 import type { KeyObject } from 'node:crypto';
 import { type LicenseClaims, type LicenseRejection, type LicenseTiming, graceEnd, licenseTiming, parseLicense, splitModules } from './license.js';
-import { MODULE_KEYS, type ModuleKey } from './keys.js';
+import type { ModuleKey } from './keys.js';
 
 /** Injection tokens: Symbol.for, so a module built apart (ee/, billing) sees the same one. */
 export const MODULE_GATE = Symbol.for('sheeptrack.module-gate');
-export const ORG_MODULE_SOURCE = Symbol.for('sheeptrack.org-module-source');
 
 /**
  * What the code asks before running a premium feature. The one place to look: guards, services and the MCP tools all call
@@ -19,10 +18,12 @@ export interface ModuleGate {
 }
 
 /**
- * Hosted offer: modules are bought per organization. The billing module provides this under ORG_MODULE_SOURCE
- * (`hasModule(orgId, key)`); the gate never imports billing.
+ * Hosted offer: modules are bought per organization with the Stripe subscription. Billing's EntitlementsService fits this shape;
+ * the gate only knows the shape, never imports billing.
  */
-export interface OrgModuleSource {
+export interface SubscriptionSource {
+  /** True only for the hosted offer (multi-organization with Stripe). Elsewhere the licence alone decides. */
+  readonly hosted: boolean;
   hasModule(orgId: string, key: ModuleKey): boolean | Promise<boolean>;
 }
 
@@ -121,28 +122,21 @@ export class LicenseService {
 }
 
 /**
- * The gate of this server. Single-organization instances: the licence decides. Multi-organization (hosted): the licence of the
- * operator still grants everything it lists, and `source` (billing) answers per organization. Until a source is plugged in,
- * a multi instance keeps every module open so the hosted offer does not lose features at merge time; this is logged at startup.
+ * The gate of this server.
+ *  - Self-hosted (and multi without Stripe): the instance licence decides, for every organization.
+ *  - Hosted offer: the licence of the operator still grants what it lists; otherwise the organization's subscription answers.
+ * An organization-less question (instance-wide jobs) can only be granted by the licence.
  */
 export class DefaultModuleGate implements ModuleGate {
-  private readonly log = new Logger('Modules');
+  constructor(private readonly license: LicenseService, private readonly subscription?: SubscriptionSource | null) {}
 
-  constructor(private readonly license: LicenseService, private readonly mode: 'single' | 'multi', private readonly source?: OrgModuleSource | null) {}
-
-  /** Startup report: where the answers come from. */
-  describe(): void {
-    this.license.logStartup();
-    if (this.mode === 'multi' && !this.source) {
-      this.log.warn(`Multi-organization mode without a billing source (ORG_MODULE_SOURCE): ${MODULE_KEYS.join(', ')} are open to every organization until it is wired`);
-    }
-  }
+  /** Startup report: the state of the licence. */
+  describe(): void { this.license.logStartup(); }
 
   async has(orgId: string | null, key: ModuleKey): Promise<boolean> {
     if (this.license.grants(key)) return true;
-    if (this.mode !== 'multi') return false;
-    if (!this.source) return true; // provisional, see the class comment
-    return orgId !== null && (await this.source.hasModule(orgId, key));
+    if (!orgId || !this.subscription?.hosted) return false;
+    return this.subscription.hasModule(orgId, key);
   }
 
   async assert(orgId: string | null, key: ModuleKey): Promise<void> {

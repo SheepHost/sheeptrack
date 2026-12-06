@@ -643,16 +643,52 @@ test('organization deletion cancels a per-project subscription at Stripe first, 
   assert.equal((await h.owner.query('SELECT 1 FROM organizations WHERE id = $1', [o.id])).rowCount, 0);
 });
 
-test('modules: requireModule answers a 403 with a stable body for an unpaid module and passes for a paid one', async () => {
+test('modules: the gate answers 402 module_required through HTTP until the module is paid, and follows the subscription (past_due, cancel, removal)', async () => {
   const o = await hostedOrg('mod');
-  const { EntitlementsService } = await import('../billing/entitlements.service.js');
-  const ent = h.app.get(EntitlementsService);
-  await assert.rejects(ent.requireModule(o.id, 'sso'), (e: any) => e.getStatus() === 403 && e.getResponse().error === 'module_not_available' && e.getResponse().module === 'sso');
+  const { MODULE_GATE } = await import('../modules/gate.js');
+  const gate = h.app.get<import('../modules/gate.js').ModuleGate>(MODULE_GATE);
+  const body = { issuer: 'http://idp.example.com', clientId: 'x', clientSecret: 'y' }; // refused later (https): 400 proves the guard let the call through
+  const sso = () => o.c.req('PUT', `/api/v1/organizations/${o.id}/sso`, body);
+  const refused = { statusCode: 402, error: 'module_required', module: 'sso', message: 'The "sso" module is not part of this plan or licence' };
+  // organization without any subscription
+  const none = await sso();
+  assert.equal(none.status, 402, none.text);
+  assert.deepEqual(none.json, refused);
+  // paid
   await subscribe(o, [[P.ssoEur, 1]]);
-  await ent.requireModule(o.id, 'sso');
-  await assert.rejects(ent.requireModule(o.id, 'ai_replay'), /not enabled/);
-  assert.equal(await ent.hasModule(o.id, 'unknown_key'), false);
-  assert.equal(await ent.hasModule(randomUUID(), 'sso'), false);
+  assert.equal((await sso()).status, 400);
+  assert.equal(await gate.has(o.id, 'sso'), true);
+  assert.equal(await gate.has(o.id, 'ai_replay'), false, 'a module that was not bought stays closed');
+  await assert.rejects(gate.assert(o.id, 'ai_replay'), (e: any) => e.getStatus() === 402 && e.getResponse().error === 'module_required' && e.getResponse().module === 'ai_replay');
+  assert.equal(await gate.has(randomUUID(), 'sso'), false, 'unknown organization');
+  assert.equal(await gate.has(null, 'sso'), false, 'no organization: only a licence could grant');
+  // card being retried: still on
+  subs.get(o.sub)!.status = 'past_due';
+  assert.equal((await webhook(evt(o.sub))).status, 200);
+  assert.equal((await sso()).status, 400, 'past_due keeps the module');
+  // cancelled at period end: kept until the end, then gone
+  subs.get(o.sub)!.status = 'active';
+  subs.get(o.sub)!.cancel_at_period_end = true;
+  assert.equal((await webhook(evt(o.sub))).status, 200);
+  assert.equal((await sso()).status, 400, 'cancel at period end: the paid period is honoured');
+  subs.get(o.sub)!.status = 'canceled';
+  assert.equal((await webhook(evt(o.sub, 'customer.subscription.deleted'))).status, 200);
+  assert.equal((await sso()).status, 402, 'subscription over');
+  assert.deepEqual((await sso()).json, refused);
+});
+
+test('modules: a module removed from the subscription stays until the period end, then answers 402; concurrent requests during a webhook never see a 5xx or a mix', async () => {
+  const o = await hostedOrg('modrm');
+  const sso = () => o.c.req('PUT', `/api/v1/organizations/${o.id}/sso`, { issuer: 'http://idp.example.com', clientId: 'x', clientSecret: 'y' });
+  await subscribe(o, [[P.ssoEur, 1], [P.aiEur, 1]]);
+  // removal: the subscription now carries only ai_replay; sso is retained until the period end
+  subs.get(o.sub)!.items.data = subs.get(o.sub)!.items.data.filter((it) => it.price.id !== P.ssoEur);
+  const burst = await Promise.all([...Array.from({ length: 10 }, () => sso()), webhook(evt(o.sub)), ...Array.from({ length: 10 }, () => sso())]);
+  const codes = burst.map((r) => r.status);
+  assert.ok(codes.every((c) => c === 200 || c === 400 || c === 402), `unexpected statuses ${codes}`);
+  assert.equal((await sso()).status, 400, 'retained until the period end');
+  await h.owner.query(`UPDATE organizations SET retained_until = now() - interval '1 second' WHERE id = $1`, [o.id]);
+  assert.equal((await sso()).status, 402, 'period over');
 });
 
 test('ingestion quotas follow the pool: free allowance, then + per paid project (set in the database)', async () => {

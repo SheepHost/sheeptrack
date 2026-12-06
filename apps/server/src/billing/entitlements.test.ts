@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ForbiddenException } from '@nestjs/common';
 import { config } from '../config.js';
 import { entitlementsOf, mergeLimits, pickLimits, quotaFor, type EntitlementFields } from './catalog.js';
 import { EntitlementsService } from './entitlements.service.js';
@@ -129,29 +128,9 @@ test('hasModule: unknown organization is refused', async () => {
   try { assert.equal(await svc.hasModule('ghost', 'sso'), false); } finally { restore(); }
 });
 
-test('hasModule: self-hosted and billing-less instances defer to the license provider (default: no)', async () => {
+test('hasModule: self-hosted and billing-less instances have no subscription: always false (the licence is the gate\'s business)', async () => {
   for (const [mode, stripe] of [['single', false], ['single', true], ['multi', false]] as const) {
-    const { svc, restore } = service(mode, stripe, org({ billingModules: ['sso'] }));
-    try {
-      assert.equal(await svc.hasModule('o', 'sso'), false, `${mode}/${stripe}: no license provider`);
-      svc.setLicenseProvider({ hasModule: (k) => k === 'sso' });
-      assert.equal(await svc.hasModule('o', 'sso'), true, `${mode}/${stripe}: licensed`);
-      assert.equal(await svc.hasModule('o', 'ai_replay'), false);
-    } finally { restore(); }
+    const { svc, restore } = service(mode, stripe, org({ billingModules: ['sso'], billingStatus: 'active' }));
+    try { assert.equal(await svc.hasModule('o', 'sso'), false, `${mode}/${stripe}`); } finally { restore(); }
   }
-});
-
-test('requireModule: a clear 403 naming the module', async () => {
-  const { svc, restore } = service('multi', true, org());
-  try {
-    await assert.rejects(svc.requireModule('o', 'sso'), (e: unknown) => {
-      assert.ok(e instanceof ForbiddenException);
-      const body = e.getResponse() as Record<string, unknown>;
-      assert.equal(e.getStatus(), 403);
-      assert.equal(body.error, 'module_not_available');
-      assert.equal(body.module, 'sso');
-      assert.match(String(body.message), /sso.*not enabled.*billing page/);
-      return true;
-    });
-  } finally { restore(); }
 });

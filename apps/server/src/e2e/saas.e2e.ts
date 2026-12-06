@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import dns from 'node:dns/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { Client, start, type Harness } from './harness.js';
+import { Client, grantModules, start, type Harness } from './harness.js';
 
 // The SSO issuer check resolves the host (SSRF guard): answer id.example.com with a public IP, keep the rest real.
 const realLookup = dns.lookup;
@@ -118,6 +118,7 @@ test('plans: operator CRUD, limits applied to the organization without restart',
   assert.equal((await op.client.req('POST', '/api/v1/operator/plans', { name: `bad-${randomUUID()}`, limits: { bogus: 1 } })).status, 400);
   const plan = await op.client.req('POST', '/api/v1/operator/plans', { name: `tiny-${randomUUID()}`, limits: { projects: 1 }, features: { sso: false } });
   assert.equal(plan.status, 201, plan.text);
+  await grantModules(h); // the module is available: the plan still switches SSO off
   const set = await op.client.req('PATCH', `/api/v1/operator/organizations/${A.orgId}`, { planId: plan.json.id });
   assert.equal(set.status, 200, set.text);
 
@@ -125,8 +126,10 @@ test('plans: operator CRUD, limits applied to the organization without restart',
   assert.deepEqual(burst.map((r) => r.status).sort(), [201, 429, 429], 'concurrent creations cannot overshoot the limit');
   assert.equal((await A.client.req('POST', '/api/v1/projects', { name: 'two' })).status, 429, 'plan limit');
   assert.equal((await op.client.req('DELETE', `/api/v1/operator/plans/${plan.json.id}`)).status, 409, 'plan in use');
-  assert.equal((await A.client.req('PUT', `/api/v1/organizations/${A.orgId}/sso`, { issuer: 'https://id.example.com', clientId: 'c', clientSecret: 's' })).status, 403, 'feature switched off by the plan');
 
+  assert.equal((await A.client.req('PUT', `/api/v1/organizations/${A.orgId}/sso`, { issuer: 'https://id.example.com', clientId: 'c', clientSecret: 's' })).status, 403, 'feature switched off by the plan');
+  assert.equal((await A.client.req('POST', `/api/v1/organizations/${A.orgId}/sso/domains`, { domain: 'plan-off.example.com' })).status, 403, 'domains too');
+  assert.equal((await A.client.req('POST', `/api/v1/organizations/${A.orgId}/sso/domains/plan-off.example.com/verify`)).status, 403, 'verify too');
   await op.client.req('PATCH', `/api/v1/operator/plans/${plan.json.id}`, { limits: { projects: 5 }, features: {} });
   assert.equal((await A.client.req('POST', '/api/v1/projects', { name: 'two' })).status, 201, 'raised limit seen at once');
   const orgs = await op.client.req('GET', '/api/v1/operator/organizations');
@@ -137,6 +140,7 @@ test('SSO: client secret encrypted at rest and never returned, domain needs a DN
   const { decrypt } = await import('../core/crypto.js');
   const A = await verifiedUser('sso');
   const base = `/api/v1/organizations/${A.orgId}/sso`;
+  await grantModules(h); // no licence or Stripe in this suite; the 402 itself is covered by modules.e2e.ts and billing.e2e.ts
   const secret = `very-secret-${randomUUID()}`;
   assert.equal((await A.client.req('PUT', base, { issuer: 'http://id.example.com', clientId: 'c', clientSecret: secret })).status, 400, 'https only');
   const put = await A.client.req('PUT', base, { issuer: 'https://id.example.com/', clientId: 'client-1', clientSecret: secret });
