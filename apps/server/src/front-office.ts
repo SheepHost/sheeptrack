@@ -17,8 +17,9 @@ export const SITE_FILES = ['fr/index.html', 'en/index.html', '404.html', 'robots
  * Serves the marketing site next to the dashboard. Only its own prefixes are served, so it never shadows
  * a dashboard route (/login, /overview…). `/` stays the dashboard for a signed-in browser; anyone else
  * is sent to the site in their language.
+ * `skipHost`: a host the site is never served on, such as the replay player's (PLAYER_ORIGIN), which only isolates /player.
  */
-export function frontOffice(dir: string | undefined): Router {
+export function frontOffice(dir: string | undefined, { skipHost }: { skipHost?: string } = {}): Router {
   if (!dir) throw new Error('FRONT_OFFICE=true needs SITE_DIR: the folder of the site build (see SITE_FILES in front-office.ts)');
   for (const file of SITE_FILES) {
     if (!existsSync(join(dir, file))) throw new Error(`FRONT_OFFICE=true but ${join(dir, file)} is missing: SITE_DIR must hold a site build`);
@@ -28,6 +29,8 @@ export function frontOffice(dir: string | undefined): Router {
   const getOnly = (handler: (req: Request, res: Response) => void) => (req: Request, res: Response, next: NextFunction) =>
     req.method === 'GET' || req.method === 'HEAD' ? handler(req, res) : next();
   const router = express.Router();
+  const skip = skipHost?.toLowerCase();
+  if (skip) router.use((req: Request, _res: Response, next: NextFunction) => next(req.hostname?.toLowerCase() === skip ? 'router' : undefined));
 
   router.get('/', (req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Vary', 'Cookie, Accept-Language');

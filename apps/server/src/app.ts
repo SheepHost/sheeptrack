@@ -72,7 +72,7 @@ export async function createApp(): Promise<NestExpressApplication> {
   const sdk = config.sdkDir ?? join(repoRoot, 'packages/sdk-web/dist');
   if (existsSync(sdk)) app.use('/sdk', express.static(sdk, { maxAge: '1h' }));
   // Before the dashboard: the site takes `/` from signed-out visitors and owns /fr, /en, /_next, /_site.
-  if (config.frontOffice) app.use(frontOffice(config.siteDir));
+  if (config.frontOffice) app.use(frontOffice(config.siteDir, { skipHost: config.playerOrigin && new URL(config.playerOrigin).hostname }));
   const dash = dashboardDir();
   if (dash) {
     app.use(express.static(dash, { index: false }));

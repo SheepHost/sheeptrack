@@ -10,7 +10,7 @@ import express from 'express';
 import { frontOffice, siteLinksForLlms } from './front-office.js';
 
 /** A tiny export with the files the server expects, and a dashboard SPA fallback behind it like in app.ts. */
-async function serve() {
+async function serve(opts: Parameters<typeof frontOffice>[1] = {}) {
   // Inside a dot-folder, as a deployed volume can be: the files must still be served.
   const dir = join(mkdtempSync(join(tmpdir(), 'site-')), '.build');
   for (const [file, body] of [
@@ -28,7 +28,7 @@ async function serve() {
   }
   const app = express();
   app.use(cookieParser());
-  app.use(frontOffice(dir));
+  app.use(frontOffice(dir, opts));
   app.get('/llms.txt', (_req, res) => res.send('llms'));
   app.use((req, res) => res.send(`dashboard ${req.path}`));
   const server = app.listen(0);
@@ -117,6 +117,24 @@ test('front office: leaves every dashboard and API route alone', async () => {
       assert.equal(r.status, 200, path);
       assert.equal(await r.text(), path === '/llms.txt' ? 'llms' : `dashboard ${path}`, path);
     }
+  } finally {
+    s.close();
+  }
+});
+
+test('front office: never served on the player host (PLAYER_ORIGIN), whatever the case or port', async () => {
+  const s = await serve({ skipHost: 'Player.Example' });
+  try {
+    for (const host of ['player.example', 'PLAYER.example:8443']) {
+      for (const path of ['/', '/fr/', '/en/x', '/_next/static/app.js', '/robots.txt', '/sitemap.xml']) {
+        const r = await s.get(path, { host });
+        assert.equal(r.status, 200, `${host}${path}`);
+        assert.equal(await r.text(), `dashboard ${path}`, `${host}${path}`);
+      }
+    }
+    // Any other host still gets the site.
+    assert.equal((await s.get('/', { host: 'tracking.example' })).status, 302);
+    assert.equal(await (await s.get('/fr/', { host: 'player.example.evil' })).text(), 'accueil');
   } finally {
     s.close();
   }
