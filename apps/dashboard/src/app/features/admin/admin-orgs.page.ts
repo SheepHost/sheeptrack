@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { BehaviorSubject, EMPTY, catchError, combineLatest, distinctUntilChanged, firstValueFrom, map, of, switchMap, tap } from 'rxjs';
+import { BehaviorSubject, EMPTY, catchError, combineLatest, distinctUntilChanged, firstValueFrom, map, switchMap, tap } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { ArrowDown, ArrowUp } from 'lucide-angular';
 import { Badge, Button, EmptyState, Icon, Input, Option, Select, Skeleton } from '../../ui';

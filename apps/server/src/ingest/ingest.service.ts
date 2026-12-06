@@ -300,7 +300,7 @@ export class IngestService {
     // FR-CMP-08: identified events (and $identify traits) need personalization consent, else they are dropped.
     const allowId = batch.events.some(identified) && (await this.allows(p, 'personalization', batch.consent));
     const accepted = batch.events.filter((e) => allowId || !identified(e));
-    let rejected = batch.rejected + batch.events.length - accepted.length;
+    const rejected = batch.rejected + batch.events.length - accepted.length;
 
     const country = this.geo.country(req.ip); // the IP itself is never stored (SEC-04)
     const ua = typeof req.headers['user-agent'] === 'string' ? parseUA(req.headers['user-agent']) : {};

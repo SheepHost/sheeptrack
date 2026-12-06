@@ -40,7 +40,7 @@ export async function loadEdition(env: NodeJS.ProcessEnv = process.env, checkout
   }
 
   const explicit = env.SHEEPTRACK_EE_DIR?.trim();
-  let entry: string | null = null;
+  let entry: string | null;
   if (explicit) {
     const base = isAbsolute(explicit) ? explicit : resolve(explicit);
     entry = /\.m?js$/.test(base) ? base : join(base, 'dist', 'index.js');

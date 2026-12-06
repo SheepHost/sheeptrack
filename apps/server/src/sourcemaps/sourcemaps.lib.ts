@@ -177,7 +177,7 @@ export function retrace(stack: string, map: R8Mapping): string {
   }).join('\n');
 }
 
-const SAFE_NAME = /^(?!.*\.\.)(?!\/)[A-Za-z0-9_.@+\/-]{1,300}$/;
+const SAFE_NAME = /^(?!.*\.\.)(?!\/)[A-Za-z0-9_.@+/-]{1,300}$/;
 const SAFE_RELEASE = /^[A-Za-z0-9_.+@-]{1,100}$/;
 export const safeRelease = (r: string) => SAFE_RELEASE.test(r);
 /** Uploaded file names end up in S3 keys: no traversal, no odd characters. */

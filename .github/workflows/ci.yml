@@ -46,8 +46,8 @@ jobs:
         with:
           node-version: '24'
       - run: pnpm install --frozen-lockfile
-      - name: lint et typecheck (scripts présents uniquement)
-        run: pnpm -r --if-present run lint && pnpm -r --if-present run typecheck
+      - name: lint et typecheck
+        run: pnpm lint && pnpm -r --if-present run typecheck
       - name: build
         run: pnpm -r build
       - name: tests unitaires de chaque package
