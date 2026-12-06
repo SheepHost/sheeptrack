@@ -40,6 +40,49 @@ model Plan {
   @@map("plans")
 }
 
+/// Single row (id = default): hosted-offer settings read at runtime, never hard-coded
+model BillingSettings {
+  id              String @id @default("default")
+  defaultCurrency String @default("eur") @map("default_currency")
+  /// Allowance of every organization: { events_per_month?, replay_sessions_per_month?, replay_bytes_per_month? }; absent key = unlimited
+  freeLimits      Json   @default("{}") @map("free_limits")
+  /// Added per paid project (same keys); absent key = unlimited as soon as one project is paid
+  projectLimits   Json   @default("{}") @map("project_limits")
+
+  @@map("billing_settings")
+}
+
+/// Sellable products: `project` (extra project, quantity = paid projects) and the premium modules (fixed keys)
+model BillingProduct {
+  key         String         @id
+  /// project | module
+  kind        String
+  name        String
+  description String         @default("")
+  active      Boolean        @default(true)
+  sortOrder   Int            @default(0) @map("sort_order")
+  prices      BillingPrice[]
+
+  @@map("billing_products")
+}
+
+/// One Stripe recurring price per product and currency; currency and amount are read from Stripe (never typed in)
+model BillingPrice {
+  stripePriceId String         @id @map("stripe_price_id")
+  productKey    String         @map("product_key")
+  product       BillingProduct @relation(fields: [productKey], references: [key], onDelete: Cascade)
+  /// null until read from Stripe
+  currency      String?
+  unitAmount    Int?           @map("unit_amount")
+  /// false = not sold any more (archived or not monthly at Stripe); still recognized on existing subscriptions
+  active        Boolean        @default(true)
+  refreshedAt   DateTime?      @map("refreshed_at") @db.Timestamptz
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([productKey, currency])
+  @@map("billing_prices")
+}
+
 model Organization {
   id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name           String
@@ -58,6 +101,15 @@ model Organization {
   billingStatus        String    @default("none") @map("billing_status")
   currentPeriodEnd     DateTime? @map("current_period_end") @db.Timestamptz
   cancelAtPeriodEnd    Boolean   @default(false) @map("cancel_at_period_end")
+  /// Billing per project: paid projects (quantity of the Stripe "project" line) and active modules, mirrored by the webhook
+  paidProjects         Int       @default(0) @map("paid_projects")
+  billingModules       String[]  @default([]) @map("billing_modules")
+  /// Currency of the Stripe subscription (lower case); kept after cancellation, Stripe locks a customer to one currency
+  billingCurrency      String?   @map("billing_currency")
+  /// A decrease takes effect at the period end (no proration): the higher values stay entitled until retained_until
+  retainedPaidProjects Int       @default(0) @map("retained_paid_projects")
+  retainedModules      String[]  @default([]) @map("retained_modules")
+  retainedUntil        DateTime? @map("retained_until") @db.Timestamptz
   /// Anthropic API key for the replay AI summaries, AES-256-GCM with ENCRYPTION_KEY (never returned by the API); null = instance key
   aiApiKey             String?   @map("ai_api_key")
   /// Last 4 characters of that key, shown in the dashboard

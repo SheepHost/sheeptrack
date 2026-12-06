@@ -7,7 +7,7 @@ const ORG = '00000000-0000-4000-8000-0000000000a1';
 const PLAN = '00000000-0000-4000-8000-0000000000b1';
 const setup = () => {
   const calls: string[] = [];
-  const billing = { checkout: async (...a: unknown[]) => { calls.push(`checkout:${a.join(',')}`); return { url: 'u' }; }, portal: async (...a: unknown[]) => { calls.push(`portal:${a.join(',')}`); return { url: 'p' }; } };
+  const billing = { checkoutPlan: async (...a: unknown[]) => { calls.push(`checkout:${a.join(',')}`); return { url: 'u' }; }, portal: async (...a: unknown[]) => { calls.push(`portal:${a.join(',')}`); return { url: 'p' }; } };
   return { calls, ctrl: new BillingController(billing as never) };
 };
 const t = (principal: object) => ({ orgId: ORG, role: 'owner', principal }) as never;

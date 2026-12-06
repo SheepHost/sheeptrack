@@ -31,7 +31,7 @@ function setup(limits: Record<string, number> = {}, opts: { keys?: Record<string
       },
     },
   };
-  const svc = new IngestService(prisma as never, {} as never, {} as never, { country: () => undefined } as never, {} as never, {} as never);
+  const svc = new IngestService(prisma as never, {} as never, {} as never, { country: () => undefined } as never, {} as never, {} as never, { limitsFor: async (o: { plan: { limits: object } }) => ({ ingest_rps: 1000, ...o.plan.limits }) } as never);
   return { svc, lookups, consentCreates, ctrl: new IngestController(svc) };
 }
 
