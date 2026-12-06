@@ -140,6 +140,18 @@ abonnement d'avant les deux plans (sans plafond de sièges) n'ont pas de limite 
    classée : prix `premium` → Premium, prix `enterprise` → Entreprise (quantité = sièges), prix d'un ancien plan (opérateur) → ce plan,
    ancienne ligne « projet » ou « module » → voir la migration, prix inconnu → rien accordé et erreur journalisée.
 
+**Administration (opérateur)** : le tableau de bord a une section « Administration » (`/admin`) pour les adresses de `OPERATOR_EMAILS`
+dont l'e-mail est vérifié (le serveur le dit par `isOperator` dans `GET /me` ; pas pendant une session de support). Elle s'appuie sur
+`GET /api/v1/operator/overview` (organisations, plans, abonnements, revenu mensuel estimé, usage du mois),
+`GET /operator/organizations` (liste paginée : `q`, `sort`, `dir`, `page`, `pageSize` ≤ 100, `status`, `planId`, `billingStatus`),
+`GET /operator/organizations/:id` (fiche), `POST` et `DELETE /operator/organizations/:id/deletion` (programmer ou annuler la suppression),
+`GET /operator/billing/status` (clés Stripe présentes, mode test ou réel, prix lus) et `GET /operator/audit` (journal de l'opérateur).
+Chaque modification (plans, facturation, organisations, accès support) est écrite dans `operator_audit_log` (ajout seul, hors isolation
+par organisation) ; celles qui touchent une organisation sont aussi dans son propre journal. Le revenu affiché est une **estimation** :
+abonnements `active` × prix du catalogue ou du plan, sans taxes, remises ni sièges. Les limites propres à une organisation n'existent
+pas : pour un accord particulier, créer un plan dédié. Une organisation suspendue refuse l'ingestion d'événements (ses membres se
+connectent toujours).
+
 API (consommée par le tableau de bord et la page de tarifs) :
 - `GET /api/v1/billing/catalog` (public) : `{ enabled, defaultCurrency, currencies, plans: [{ key: "free" | "premium" | "enterprise", name,
   prices: { <devise>: { unitAmount, interval: "month", perSeat?, minSeats? } }, limits, modules: string[], projects: number | null }] }`.

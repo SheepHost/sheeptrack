@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
+import pg from 'pg';
 import type { AddressInfo } from 'node:net';
 import { Client, start, uuid7, type Harness } from './harness.js';
 
@@ -534,6 +535,31 @@ test('change: seats go up at once (invoiced), go down at the period end, never b
   await h.owner.query(`UPDATE organizations SET retained_until = NULL, retained_plan = NULL, retained_seats = 0 WHERE id = $1`, [o.id]);
   assert.equal((await patch(o, { plan: 'enterprise', seats: 5 })).status, 200);
   assert.equal((await bill(o)).seats, 5);
+});
+
+test('seats: eight invitations sent at once for the two free seats create exactly two (the check and the insert share a lock)', async () => {
+  const o = await hostedOrg('raceinv');
+  await subscribe(o, [[P.enterpriseEur, 3]]);
+  const res = await Promise.all(Array.from({ length: 8 }, (_, i) => invite(o, `race${i}-${run}@e2e.test`)));
+  assert.equal(res.filter((r) => r.status === 201).length, 2, res.map((r) => r.status).join());
+  assert.equal(res.filter((r) => r.status === 402).length, 6);
+  assert.equal((await h.owner.query('SELECT 1 FROM invitations WHERE organization_id = $1', [o.id])).rowCount, 2);
+  // Deterministic proof of the lock: while another transaction holds the billing lock of the organization, an invitation waits (writes nothing),
+  // then goes through once the lock is released. Without the lock the request would answer at once.
+  await h.owner.query('DELETE FROM invitations WHERE organization_id = $1', [o.id]);
+  const holder = new pg.Client({ connectionString: process.env.DATABASE_MIGRATE_URL });
+  await holder.connect();
+  try {
+    await holder.query('BEGIN');
+    await holder.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`sheeptrack.billing.${o.id}`]);
+    let settled = false;
+    const pending = invite(o, `held-${run}@e2e.test`).then((r) => { settled = true; return r; });
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(settled, false, 'the invitation waits for the billing lock');
+    assert.equal((await h.owner.query('SELECT 1 FROM invitations WHERE organization_id = $1', [o.id])).rowCount, 0);
+    await holder.query('COMMIT');
+    assert.equal((await pending).status, 201);
+  } finally { await holder.end(); }
 });
 
 test('seats: Enterprise refuses a new member (invitation, acceptance, SSO) beyond the paid seats with a 402 seats_exhausted; raising the seats lifts it; Premium and free have no seat cap', async () => {

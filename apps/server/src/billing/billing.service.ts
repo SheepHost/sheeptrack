@@ -8,7 +8,7 @@ import {
   entitlementsOf, isModuleKey, isSoldPlan, LEGACY_PROJECT_PRODUCT, MAX_SEATS, MIN_SEATS, PAID, pickLimits, PLAN_KEYS, PLAN_MODULES, planRank, SOLD_PLANS,
   type PlanKey, type SoldPlan,
 } from './catalog.js';
-import { EntitlementsService } from './entitlements.service.js';
+import { billingLockKey, EntitlementsService } from './entitlements.service.js';
 import { StripeError, stripeRequest } from './stripe.js';
 
 export { PAID } from './catalog.js';
@@ -34,7 +34,7 @@ export interface OrderInput { plan?: string; currency?: string; seats?: number }
 const METRICS = ['events', 'replay_sessions', 'replay_bytes', 'flag_evaluations'] as const;
 const PRICE_TTL_MS = 3_600_000; // prices change rarely: re-read from Stripe hourly
 const PRICE_RETRY_MS = 30_000; // after a failure, never hammer Stripe from the public catalog while it is down
-const lockKey = (orgId: string) => `sheeptrack.billing.${orgId}`;
+const lockKey = billingLockKey;
 
 /** FR-ORG-14: Stripe Checkout for new subscriptions, subscription items for changes, webhook mirrors the subscription on the org. */
 @Injectable()

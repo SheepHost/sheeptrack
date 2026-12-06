@@ -135,13 +135,13 @@ export class OrgsController {
   @Post('organizations/:orgId/invitations')
   async invite(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: InviteDto) {
     if (dto.role === 'owner' && t.role !== 'owner') throw new ForbiddenException('Only an owner can invite an owner');
-    await this.entitlements.assertSeatFree(orgId); // Enterprise: a member or open invitation per paid seat
     const token = randomToken();
     const email = normalizeEmail(dto.email);
-    const inv = await this.prisma.invitation.create({
+    // Enterprise: a member or open invitation per paid seat. The check and the insert share one lock, so the last seat is given once.
+    const inv = await this.entitlements.withSeat(orgId, {}, (tx) => tx.invitation.create({
       data: { organizationId: orgId, email, role: dto.role, tokenHash: sha256(token), expiresAt: new Date(Date.now() + INVITATION_DAYS * 86_400_000), invitedBy: t.principal!.kind === 'user' ? t.principal!.id : null },
       include: { organization: true },
-    });
+    }));
     await this.sendInvitation(email, inv.organization.name, dto.role, token);
     await this.audit.log(orgId, t.principal, 'invitation.create', inv.id, { email, role: dto.role });
     return { id: inv.id, email, role: inv.role, expiresAt: inv.expiresAt };
@@ -207,12 +207,16 @@ export class OrgsController {
       if (!dto.password) throw new HttpException('password is required to create the account', HttpStatus.BAD_REQUEST);
       userId = (await this.prisma.user.create({ data: { email: inv.email, name: dto.name, emailVerifiedAt: new Date(), passwordHash: await this.auth.hashPassword(dto.password) } })).id;
     }
-    // Marks the token used atomically: a concurrent second accept updates 0 rows.
-    const { count } = await this.prisma.invitation.updateMany({ where: { id: inv.id, acceptedAt: null }, data: { acceptedAt: new Date() } });
-    if (!count) throw new NotFoundException('Invitation invalid or expired');
-    await this.prisma.membership.upsert({
-      where: { userId_organizationId: { userId, organizationId: inv.organizationId } },
-      create: { userId, organizationId: inv.organizationId, role: inv.role }, update: {},
+    // Seat check, token use and membership in one transaction under the billing lock: a seat taken or removed meanwhile is seen here.
+    // The token is marked used atomically: a concurrent second accept updates 0 rows.
+    const isMember = async (tx: Tx) => !!(await tx.membership.findUnique({ where: { userId_organizationId: { userId, organizationId: inv.organizationId } }, select: { userId: true } }));
+    await this.entitlements.withSeat(inv.organizationId, { holdsSeat: true, alreadyMember: isMember }, async (tx) => {
+      const { count } = await tx.invitation.updateMany({ where: { id: inv.id, acceptedAt: null }, data: { acceptedAt: new Date() } });
+      if (!count) throw new NotFoundException('Invitation invalid or expired');
+      await tx.membership.upsert({
+        where: { userId_organizationId: { userId, organizationId: inv.organizationId } },
+        create: { userId, organizationId: inv.organizationId, role: inv.role }, update: {},
+      });
     });
     await this.audit.log(inv.organizationId, `user:${userId}`, 'invitation.accept', inv.id);
     await this.auth.issueSession(res, userId, inv.organizationId);

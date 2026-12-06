@@ -1,6 +1,6 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { config } from '../config.js';
-import { PrismaService } from '../core/prisma.service.js';
+import { PrismaService, type Tx } from '../core/prisma.service.js';
 import { limitsOf, type OrgLimits } from '../core/usage.service.js';
 import {
   entitlementsOf, isModuleKey, mergeLimits, pickLimits, QUOTA_KEYS,
@@ -10,6 +10,9 @@ import {
 export interface BillingSettingsView { defaultCurrency: string; free: Limits; premium: Limits; enterprise: Limits }
 
 const SETTINGS_TTL_MS = 30_000;
+
+/** Advisory lock shared by every write that depends on the paid seats (subscription changes, invitations, new members). */
+export const billingLockKey = (orgId: string) => `sheeptrack.billing.${orgId}`;
 
 /** 402 raised when a member would exceed the paid seats of an Enterprise subscription. */
 export class SeatsExhaustedException extends HttpException {
@@ -85,10 +88,10 @@ export class EntitlementsService {
   }
 
   /** Seats in use: members plus the invitations still open (an invitation holds its seat until it is accepted, revoked or expired). */
-  async seatsUsed(orgId: string): Promise<{ members: number; invitations: number }> {
+  async seatsUsed(orgId: string, db: Pick<Tx, 'membership' | 'invitation'> = this.prisma): Promise<{ members: number; invitations: number }> {
     const [members, invitations] = await Promise.all([
-      this.prisma.membership.count({ where: { organizationId: orgId } }),
-      this.prisma.invitation.count({ where: { organizationId: orgId, acceptedAt: null, expiresAt: { gt: new Date() } } }),
+      db.membership.count({ where: { organizationId: orgId } }),
+      db.invitation.count({ where: { organizationId: orgId, acceptedAt: null, expiresAt: { gt: new Date() } } }),
     ]);
     return { members, invitations };
   }
@@ -98,13 +101,27 @@ export class EntitlementsService {
    * `seats_exhausted` as long as the paid seats are not raised. `holdsSeat`: the invitation being accepted already counts in the
    * invitations, so accepting it needs one free seat besides it only when the member count itself is at the cap.
    */
-  async assertSeatFree(orgId: string, opts: { holdsSeat?: boolean } = {}): Promise<void> {
+  async assertSeatFree(orgId: string, opts: { holdsSeat?: boolean } = {}, db: Pick<Tx, 'organization' | 'membership' | 'invitation'> = this.prisma): Promise<void> {
     if (!this.hosted) return;
-    const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: FIELDS });
+    const org = await db.organization.findUnique({ where: { id: orgId }, select: FIELDS });
     const seats = org ? entitlementsOf(org).seats : null;
     if (seats === null) return;
-    const used = await this.seatsUsed(orgId);
+    const used = await this.seatsUsed(orgId, db);
     const taken = opts.holdsSeat ? used.members + used.invitations - 1 : used.members + used.invitations;
     if (taken >= seats) throw new SeatsExhaustedException(seats);
+  }
+
+  /**
+   * The seat check and the write that takes the seat (invitation, membership) in one transaction, under the billing lock of the
+   * organization: two requests for the last seat, or a request racing a change of the subscription, are serialized, so the second
+   * one sees the first one's seat and is refused. Without a seat cap (self-hosted, Premium) the lock is still taken: it is cheap.
+   * `alreadyMember`: the person already has a seat, so nothing is checked (re-login, accepting an invitation for an existing member).
+   */
+  async withSeat<T>(orgId: string, opts: { holdsSeat?: boolean; alreadyMember?: (tx: Tx) => Promise<boolean> }, write: (tx: Tx) => Promise<T>): Promise<T> {
+    return this.prisma.withOrg(orgId, async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${billingLockKey(orgId)}))`;
+      if (!(await opts.alreadyMember?.(tx))) await this.assertSeatFree(orgId, { holdsSeat: opts.holdsSeat }, tx);
+      return write(tx);
+    });
   }
 }

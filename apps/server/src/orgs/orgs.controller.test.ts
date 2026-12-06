@@ -37,7 +37,7 @@ function setup(opts: { session?: unknown } = {}) {
     issueSession: async () => { written.push('session'); },
     me: async () => ({}),
   };
-  const ctl = new OrgsController(prisma as never, audit as never, {} as never, {} as never, auth as never, { assertSeatFree: async () => { written.push('seat.check'); } } as never);
+  const ctl = new OrgsController(prisma as never, audit as never, {} as never, {} as never, auth as never, { assertSeatFree: async () => { written.push('seat.check'); }, withSeat: async (_o: string, _opts: unknown, fn: (tx: unknown) => Promise<unknown>) => fn(prisma) } as never);
   return { ctl, written, audits, apiKeyUpdates, setRevoked: (n: number) => { revoked = n; } };
 }
 const req = {} as Request;

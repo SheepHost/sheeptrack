@@ -85,6 +85,22 @@ model BillingPrice {
   @@map("billing_prices")
 }
 
+/// What the instance operator changed (plans, billing, organizations, support access). Not tenant data: no row-level security.
+model OperatorAudit {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// user:<uuid>
+  actor          String
+  action         String
+  target         String?
+  organizationId String?  @map("organization_id") @db.Uuid
+  metadata       Json     @default("{}")
+  ts             DateTime @default(now()) @db.Timestamptz
+
+  @@index([ts(sort: Desc)])
+  @@index([organizationId, ts(sort: Desc)])
+  @@map("operator_audit_log")
+}
+
 model Organization {
   id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name           String
