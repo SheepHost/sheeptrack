@@ -4,7 +4,7 @@ import { ObserveApi, Ranked, bucketUnit, deltaPct, previousBounds, rangeBounds }
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Flame, Funnel, RefreshCw } from 'lucide-angular';
-import { Button, Column, EmptyState, Icon, SegmentedControl, Skeleton, Stat, Table } from '../../ui';
+import { Button, Column, EmptyState, Icon, SegmentedControl, Skeleton, SourceIcon, Stat, Table } from '../../ui';
 import { countryName, valueOf } from '../observe/format';
 import { bucketLabel } from '../analytics-shared/analysis';
 import { LoadError } from '../observe/load-error';
@@ -17,7 +17,7 @@ import { SeriesChart } from '../analytics-shared/series-chart';
 /** Overview (FR-UI, FR-ANA-07): animated counters with comparison, trend, and cookie-less web analytics. */
 @Component({
   selector: 'st-overview-page',
-  imports: [HelpLink, ProjectGate, Button, EmptyState, Icon, SeriesChart, LoadError, RouterLink, SegmentedControl, Skeleton, Stat, Table],
+  imports: [HelpLink, ProjectGate, Button, EmptyState, Icon, SeriesChart, LoadError, RouterLink, SegmentedControl, Skeleton, SourceIcon, Stat, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -69,7 +69,8 @@ import { SeriesChart } from '../analytics-shared/series-chart';
               </header>
               <st-table [columns]="top.columns" [rows]="top.rows" [loading]="!data.hasValue()" [caption]="top.title" [emptyTitle]="t('observe.noData')">
                 <ng-template #stCell let-row let-col="col">
-                  @if (col.key === 'value') { <span class="val" [title]="row.label">{{ row.label }}</span> }
+                  @if (col.key === 'value' && (top.key === 'sources' || top.key === 'campaigns')) { <st-source-icon [label]="row.label" [campaign]="top.key === 'campaigns'" /> }
+                  @else if (col.key === 'value') { <span class="val" [title]="row.label">{{ row.label }}</span> }
                   @else if (col.key === 'go') {
                     <span class="go">
                       <a routerLink="/heatmaps" [queryParams]="pageLink('p', row.label)" [attr.aria-label]="t('overview.toHeatmap', { page: row.label })" [title]="t('nav.heatmaps')"><st-icon [icon]="icons.heatmap" [size]="16" /></a>
@@ -195,6 +196,7 @@ export class OverviewPage {
     return [
       { key: 'pages', title: this.t('overview.pages'), columns: [...this.cols(this.t('overview.page')), { key: 'go', label: this.t('overview.fromPage'), hideLabel: true, actions: true }], rows: this.rows(w?.pages) },
       { key: 'sources', title: this.t('overview.sources'), columns: this.cols(this.t('overview.source')), rows: this.rows(w?.sources) },
+      { key: 'campaigns', title: this.t('overview.campaigns'), columns: this.cols(this.t('overview.campaign')), rows: this.rows(w?.campaigns) },
       { key: 'countries', title: this.t('overview.countries'), columns: this.cols(this.t('overview.country')), rows: this.rows(w?.countries, (c) => countryName(c, lang)) },
       { key: 'device', title: this.t('overview.devices'), columns: this.cols(this.t('overview.' + this.device())), rows: this.rows(w?.[this.device() as 'browsers' | 'systems' | 'platforms']) },
     ];

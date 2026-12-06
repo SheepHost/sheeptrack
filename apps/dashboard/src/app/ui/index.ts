@@ -13,6 +13,7 @@ export * from './select';
 export * from './sheet';
 export * from './sidebar';
 export * from './skeleton';
+export * from './source-icon';
 export * from './spring';
 export * from './stat';
 export * from './table';
