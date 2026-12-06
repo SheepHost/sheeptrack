@@ -64,7 +64,7 @@ export class OperatorAdminService {
       this.prisma.organization.groupBy({ by: ['billingStatus'], _count: { _all: true } }),
       this.prisma.organization.findMany({
         where: { billingStatus: 'active', stripeSubscriptionId: { not: null } },
-        select: { billingStatus: true, billingCurrency: true, stripeSubscriptionId: true, paidProjects: true, billingModules: true, plan: { select: { stripePriceId: true, monthlyPriceCents: true } } },
+        select: { billingStatus: true, billingCurrency: true, stripeSubscriptionId: true, billingPlan: true, billingSeats: true, plan: { select: { stripePriceId: true, monthlyPriceCents: true } } },
       }),
       this.prisma.billingPrice.findMany({ orderBy: { createdAt: 'asc' } }),
       this.prisma.billingSettings.findUnique({ where: { id: 'default' } }),
@@ -124,7 +124,7 @@ export class OperatorAdminService {
     ]);
     const items = await Promise.all(rows.map(async (o) => ({
       id: o.id, name: o.name, status: o.status, plan: o.plan ? { id: o.plan.id, name: o.plan.name } : null,
-      billingStatus: o.billingStatus, cancelAtPeriodEnd: o.cancelAtPeriodEnd, paidProjects: o.paidProjects,
+      billingStatus: o.billingStatus, cancelAtPeriodEnd: o.cancelAtPeriodEnd, billingPlan: entitlementsOf(o).plan, seats: entitlementsOf(o).seats,
       modules: entitlementsOf(o).modules, members: o._count.memberships, projects: o._count.projects,
       usage: usage.get(o.id) ?? noUsage(), limits: await this.entitlements.limitsFor(o),
       createdAt: o.createdAt, deletionScheduledAt: o.deletionScheduledAt,
@@ -156,7 +156,7 @@ export class OperatorAdminService {
       plan: org.plan ? { id: org.plan.id, name: org.plan.name } : null,
       billing: {
         status: org.billingStatus, currency: org.billingCurrency, currentPeriodEnd: org.currentPeriodEnd, cancelAtPeriodEnd: org.cancelAtPeriodEnd,
-        paidProjects: org.paidProjects, modules: entitlementsOf(org).modules, hasCustomer: !!org.stripeCustomerId, hasSubscription: !!org.stripeSubscriptionId,
+        billingPlan: entitlementsOf(org).plan, seats: entitlementsOf(org).seats, modules: entitlementsOf(org).modules, hasCustomer: !!org.stripeCustomerId, hasSubscription: !!org.stripeSubscriptionId,
         ...stripeDashboard(config.stripe?.secretKey, { customer: org.stripeCustomerId, subscription: org.stripeSubscriptionId }),
       },
       projects: org._count.projects,

@@ -111,17 +111,17 @@ test('overview: revenue estimate of a plan subscription (displayed price) and of
   const eur = (m: { byCurrency: { currency: string; amountCents: number }[] }) => m.byCurrency.find((l) => l.currency === 'eur')?.amountCents ?? 0;
   // The price goes in first: subscriptions of earlier tests that were unpriced become priced with it and belong to the "before" figure.
   const key = `price_mrrproj_${run}`;
-  await q(`INSERT INTO billing_prices (stripe_price_id, product_key, currency, unit_amount, active) VALUES ($1, 'project', 'eur', 777, true)`, [key]);
+  await q(`INSERT INTO billing_prices (stripe_price_id, product_key, currency, unit_amount, active) VALUES ($1, 'premium', 'eur', 777, true)`, [key]);
   const before = (await operator.req('GET', `${OP}/overview`)).json;
   const priced = await user('mrr-plan'), hosted = await user('mrr-hosted');
   const plan = (await operator.req('POST', `${OP}/plans`, { name: `mrr-${run}`, stripePriceId: `price_mrr_${run}`, monthlyPriceCents: 1999 })).json;
   await operator.req('PATCH', `${OP}/organizations/${priced.orgId}`, { planId: plan.id });
   await q(`UPDATE organizations SET billing_status = 'active', stripe_subscription_id = $2, billing_currency = 'eur' WHERE id = $1`, [priced.orgId, `sub_mrr1_${run}`]);
-  await q(`UPDATE organizations SET billing_status = 'active', stripe_subscription_id = $2, billing_currency = 'eur', paid_projects = 2 WHERE id = $1`, [hosted.orgId, `sub_mrr2_${run}`]);
+  await q(`UPDATE organizations SET billing_status = 'active', stripe_subscription_id = $2, billing_currency = 'eur', billing_plan = 'premium' WHERE id = $1`, [hosted.orgId, `sub_mrr2_${run}`]);
   try {
     const after = (await operator.req('GET', `${OP}/overview`)).json;
     // The catalog may already hold a project price: the newest one wins, ours is the newest.
-    assert.equal(eur(after.mrr) - eur(before.mrr), 1999 + 2 * 777);
+    assert.equal(eur(after.mrr) - eur(before.mrr), 1999 + 777);
     assert.equal(after.mrr.byCurrency.find((l: { currency: string }) => l.currency === 'eur').subscriptions - (before.mrr.byCurrency.find((l: { currency: string }) => l.currency === 'eur')?.subscriptions ?? 0), 2);
   } finally { await q('DELETE FROM billing_prices WHERE stripe_price_id = $1', [key]); }
 });
@@ -316,10 +316,10 @@ test('billing: Stripe status exposes presence and mode, never a key; settings, p
   await operator.req('PATCH', `${OP}/billing/settings`, { freeLimits: before.freeLimits });
   assert.equal((await operator.req('PATCH', `${OP}/billing/settings`, { freeLimits: { bogus: 1 } })).status, 400, 'invalid: refused and not journaled');
   assert.equal((await journal('operator.billing.settings')).length >= 2, true);
-  assert.equal((await operator.req('PATCH', `${OP}/billing/products/project`, { description: 'x'.repeat(401) })).status, 400);
+  assert.equal((await operator.req('PATCH', `${OP}/billing/products/premium`, { description: 'x'.repeat(401) })).status, 400);
   assert.equal((await operator.req('PATCH', `${OP}/billing/products/ghost`, { active: false })).status, 404);
-  assert.equal((await operator.req('PATCH', `${OP}/billing/products/sso`, { active: true })).status, 200);
-  assert.ok((await journal('operator.billing.product', 'sso')).length >= 1);
+  assert.equal((await operator.req('PATCH', `${OP}/billing/products/premium`, { active: true })).status, 200);
+  assert.ok((await journal('operator.billing.product', 'premium')).length >= 1);
   assert.equal((await operator.req('DELETE', `${OP}/billing/prices/price_ghost_${run}`)).status, 404);
   assert.equal((await journal('operator.billing.price.remove', `price_ghost_${run}`)).length, 0, 'nothing happened, nothing journaled');
 });

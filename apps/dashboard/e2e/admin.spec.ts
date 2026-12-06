@@ -12,11 +12,11 @@ const operator = {
 const usage = { events: 1200, replay_sessions: 12, replay_bytes: 3 * 1024 ** 2 };
 const row = (i: number, over: Record<string, unknown> = {}) => ({
   id: `org-${i}`, name: `Acme ${String(i).padStart(3, '0')}`, status: 'active', plan: { id: 'plan-a', name: 'Pro' }, billingStatus: 'active', cancelAtPeriodEnd: false,
-  paidProjects: 2, modules: [], members: 3, projects: 2, usage, limits: { events_per_month: 10_000 }, createdAt: '2026-11-01T10:00:00Z', deletionScheduledAt: null, ...over,
+  billingPlan: 'premium', seats: null, modules: [], members: 3, projects: 2, usage, limits: { events_per_month: 10_000 }, createdAt: '2026-11-01T10:00:00Z', deletionScheduledAt: null, ...over,
 });
 const detail = (r: ReturnType<typeof row>, over: Record<string, unknown> = {}) => ({
   id: r.id, name: r.name, status: r.status, createdAt: r.createdAt, deletionRequestedAt: null, deletionScheduledAt: r.deletionScheduledAt, plan: r.plan,
-  billing: { status: r.billingStatus, currency: 'eur', currentPeriodEnd: '2027-01-01T00:00:00Z', cancelAtPeriodEnd: false, paidProjects: 2, modules: ['sso'], hasCustomer: true, hasSubscription: true,
+  billing: { status: r.billingStatus, currency: 'eur', currentPeriodEnd: '2027-01-01T00:00:00Z', cancelAtPeriodEnd: false, billingPlan: 'enterprise', seats: 5, modules: ['sso'], hasCustomer: true, hasSubscription: true,
     mode: 'test', customerUrl: 'https://dashboard.stripe.com/test/customers/cus_1', subscriptionUrl: 'https://dashboard.stripe.com/test/subscriptions/sub_1' },
   projects: 2, members: [{ userId: 'u-9', email: 'owner@acme.test', name: 'Owner', role: 'owner' }], usage, limits: { events_per_month: 10_000 }, period: '2026-12',
   supportGrant: { expiresAt: '2026-12-20T00:00:00Z' }, audit: [], operatorJournal: [], ...over,
@@ -90,7 +90,7 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
       return reply(204, {});
     }
     if (op === '/billing/status') return reply(200, { multiTenant: true, hosted: true, secretKey: true, webhookSecret: false, mode: 'test', apiBase: null, prices: { total: 3, active: 2, unread: 1, lastRefresh: '2026-12-05T10:00:00Z' }, defaultCurrency: 'eur' });
-    if (op === '/billing') return reply(200, { settings: { defaultCurrency: 'eur', freeLimits: { events_per_month: 1000 }, projectLimits: { events_per_month: 100_000 } }, products: [] });
+    if (op === '/billing') return reply(200, { settings: { defaultCurrency: 'eur', freeLimits: { events_per_month: 1000 }, premiumLimits: { events_per_month: 1_000_000 }, enterpriseLimits: { events_per_month: 5_000_000 } }, products: [] });
     return reply(404, { message: 'unknown' });
   });
 }

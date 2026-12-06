@@ -7,8 +7,8 @@ export interface MrrOrg {
   billingStatus: string;
   billingCurrency: string | null;
   stripeSubscriptionId: string | null;
-  paidProjects: number;
-  billingModules: string[];
+  billingPlan: string;
+  billingSeats: number;
   plan: { stripePriceId: string | null; monthlyPriceCents: number | null } | null;
 }
 export interface MrrPrice { productKey: string; currency: string | null; unitAmount: number | null; active: boolean }
@@ -21,9 +21,10 @@ export interface Mrr {
 
 /**
  * Estimated monthly recurring revenue: the subscriptions in status `active` (trialing and past_due have not paid), each priced
- *  - hosted offer: paid projects x the "project" price + each module's price, in the subscription's currency (the default one when unknown);
- *  - legacy plan subscription (no paid project, no module): the plan's displayed price.
- * It is an estimate from our own mirror: taxes, discounts, coupons, seats, proration and failed payments are not known here.
+ *  - Premium: the "premium" price in the subscription's currency (the default one when unknown);
+ *  - Enterprise: the "enterprise" price x the paid seats (an organization with no seat count yet is not priced);
+ *  - legacy plan subscription (neither Premium nor Enterprise): the plan's displayed price.
+ * It is an estimate from our own mirror: taxes, discounts, coupons, proration and failed payments are not known here.
  */
 export function estimateMrr(orgs: MrrOrg[], prices: MrrPrice[], defaultCurrency: string): Mrr {
   const lines = new Map<string, { amountCents: number; subscriptions: number }>();
@@ -33,12 +34,11 @@ export function estimateMrr(orgs: MrrOrg[], prices: MrrPrice[], defaultCurrency:
     if (o.billingStatus !== 'active' || !o.stripeSubscriptionId) continue;
     const currency = (o.billingCurrency ?? defaultCurrency).toLowerCase();
     let cents: number | null = null;
-    if (o.paidProjects === 0 && o.billingModules.length === 0 && o.plan?.stripePriceId) {
+    if (o.billingPlan === 'premium' || o.billingPlan === 'enterprise') {
+      const price = unit(o.billingPlan, currency);
+      if (price != null) cents = o.billingPlan === 'enterprise' ? (o.billingSeats > 0 ? price * o.billingSeats : null) : price;
+    } else if (o.plan?.stripePriceId) {
       cents = o.plan.monthlyPriceCents;
-    } else if (o.paidProjects > 0 || o.billingModules.length > 0) {
-      const project = o.paidProjects ? unit('project', currency) : 0;
-      const modules = o.billingModules.map((m) => unit(m, currency));
-      if (project != null && modules.every((m) => m != null)) cents = o.paidProjects * project + modules.reduce<number>((s, m) => s + (m as number), 0);
     }
     if (cents == null) { unpriced++; continue; }
     const line = lines.get(currency) ?? { amountCents: 0, subscriptions: 0 };

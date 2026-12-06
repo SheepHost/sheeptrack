@@ -26,7 +26,7 @@ function setup(opts: { session?: unknown } = {}) {
       findUnique: async () => null,
       create: async () => { written.push('user.create'); return { id: 'new' }; },
     },
-    membership: { findFirst: async () => ({ role: 'member' }), upsert: async () => { written.push('membership.upsert'); } },
+    membership: { findFirst: async () => ({ role: 'member' }), findUnique: async () => null, upsert: async () => { written.push('membership.upsert'); } },
     $transaction: async (fn: (t: unknown) => Promise<unknown>) => fn(tx),
   };
   const audit = { log: async (_o: string, _a: unknown, action: string, target?: string, metadata?: unknown) => { audits.push({ action, target, metadata }); } };
@@ -37,7 +37,7 @@ function setup(opts: { session?: unknown } = {}) {
     issueSession: async () => { written.push('session'); },
     me: async () => ({}),
   };
-  const ctl = new OrgsController(prisma as never, audit as never, {} as never, {} as never, auth as never, {} as never);
+  const ctl = new OrgsController(prisma as never, audit as never, {} as never, {} as never, auth as never, { assertSeatFree: async () => { written.push('seat.check'); }, withSeat: async (_o: string, _opts: unknown, fn: (tx: unknown) => Promise<unknown>) => fn(prisma) } as never);
   return { ctl, written, audits, apiKeyUpdates, setRevoked: (n: number) => { revoked = n; } };
 }
 const req = {} as Request;
@@ -53,7 +53,7 @@ test('accepting an invitation during a support session is refused (403) and writ
 test('accepting an invitation with a normal session still works (control)', async () => {
   const s = setup({ session: { kind: 'user', id: 'u1', orgId: 'o9' } });
   await s.ctl.accept({ token: 'tok' } as never, req, res);
-  assert.deepEqual(s.written, ['user.read', 'invitation.updateMany', 'membership.upsert', 'session']);
+  assert.deepEqual(s.written, ['user.read', 'seat.check', 'invitation.updateMany', 'membership.upsert', 'session']);
   assert.equal(s.audits[0].action, 'invitation.accept');
 });
 

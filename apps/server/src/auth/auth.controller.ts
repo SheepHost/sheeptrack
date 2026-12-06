@@ -1,10 +1,11 @@
 import { Body, Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Post, Query, Req, Res } from '@nestjs/common';
+import { EntitlementsService } from '../billing/entitlements.service.js';
 import { ipBucket } from '../ingest/guard.lib.js';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { config, secureCookies } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
-import { PrismaService } from '../core/prisma.service.js';
+import { PrismaService, type Tx } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { AuthService, normalizeEmail } from './auth.service.js';
 import { NoTenant, Public, Tenant } from './decorators.js';
@@ -26,7 +27,7 @@ export class AuthController {
 
   constructor(
     private readonly auth: AuthService, private readonly oidc: OidcService, private readonly sso: SsoService,
-    private readonly prisma: PrismaService, private readonly audit: AuditService,
+    private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly entitlements: EntitlementsService,
   ) {}
 
   @Public()
@@ -231,10 +232,14 @@ export class AuthController {
         ? await this.prisma.user.update({ where: { id: byEmail.id }, data: { oidcIssuer: info.issuer, oidcSubject: info.subject, emailVerifiedAt: byEmail.emailVerifiedAt ?? new Date() } })
         : await this.prisma.user.create({ data: { email: normalizeEmail(info.email), name: info.name, oidcIssuer: info.issuer, oidcSubject: info.subject, emailVerifiedAt: new Date() } });
     }
-    // Just-in-time membership; an existing role (e.g. owner) is never downgraded.
-    await this.prisma.membership.upsert({
-      where: { userId_organizationId: { userId: user.id, organizationId: conn.orgId } },
-      create: { userId: user.id, organizationId: conn.orgId, role: 'member' }, update: {},
+    // Just-in-time membership; an existing role (e.g. owner) is never downgraded. A new member takes a paid seat (Enterprise).
+    const uid = user.id;
+    const isMember = async (tx: Tx) => !!(await tx.membership.findUnique({ where: { userId_organizationId: { userId: uid, organizationId: conn.orgId } }, select: { userId: true } }));
+    await this.entitlements.withSeat(conn.orgId, { alreadyMember: isMember }, async (tx) => {
+      await tx.membership.upsert({
+        where: { userId_organizationId: { userId: uid, organizationId: conn.orgId } },
+        create: { userId: uid, organizationId: conn.orgId, role: 'member' }, update: {},
+      });
     });
     await this.audit.log(conn.orgId, `user:${user.id}`, 'sso.login', user.id);
     await this.finishLogin(res, user, conn.orgId);

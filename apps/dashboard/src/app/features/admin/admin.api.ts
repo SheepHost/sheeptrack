@@ -27,7 +27,7 @@ export type OrgSort = 'name' | 'createdAt' | 'status' | 'billingStatus' | 'plan'
 export interface OrgListQuery { q: string; sort: OrgSort; dir: 'asc' | 'desc'; page: number; pageSize: number; status: string; planId: string; billingStatus: string }
 export interface AdminOrgRow {
   id: string; name: string; status: 'active' | 'suspended'; plan: AdminPlanRef | null; billingStatus: string; cancelAtPeriodEnd: boolean;
-  paidProjects: number; modules: string[]; members: number; projects: number; usage: AdminUsage; limits: AdminLimits;
+  billingPlan: string; seats: number | null; modules: string[]; members: number; projects: number; usage: AdminUsage; limits: AdminLimits;
   createdAt: string; deletionScheduledAt: string | null;
 }
 export interface AdminOrgPage { items: AdminOrgRow[]; total: number; page: number; pageSize: number; period: string }
@@ -36,7 +36,7 @@ export interface AdminOrgDetail {
   id: string; name: string; status: 'active' | 'suspended'; createdAt: string; deletionRequestedAt: string | null; deletionScheduledAt: string | null;
   plan: AdminPlanRef | null;
   billing: {
-    status: string; currency: string | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; paidProjects: number; modules: string[];
+    status: string; currency: string | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; billingPlan: string; seats: number | null; modules: string[];
     hasCustomer: boolean; hasSubscription: boolean; mode: 'test' | 'live' | 'unknown' | null; customerUrl: string | null; subscriptionUrl: string | null;
   };
   projects: number;
@@ -60,8 +60,8 @@ export interface AdminBillingStatus {
   prices: { total: number; active: number; unread: number; lastRefresh: string | null }; defaultCurrency: string;
 }
 export interface AdminPrice { stripePriceId: string; productKey: string; currency: string | null; unitAmount: number | null; active: boolean; refreshedAt: string | null; createdAt: string }
-export interface AdminProduct { key: string; kind: 'project' | 'module'; name: string; description: string; active: boolean; sortOrder: number; prices: AdminPrice[] }
-export interface AdminBillingSettings { defaultCurrency: string; freeLimits: AdminLimits; projectLimits: AdminLimits }
+export interface AdminProduct { key: string; kind: 'plan' | 'project' | 'module'; name: string; description: string; active: boolean; sortOrder: number; prices: AdminPrice[] }
+export interface AdminBillingSettings { defaultCurrency: string; freeLimits: AdminLimits; premiumLimits: AdminLimits; enterpriseLimits: AdminLimits }
 export interface AdminBilling { settings: AdminBillingSettings | null; products: AdminProduct[] }
 
 @Injectable({ providedIn: 'root' })

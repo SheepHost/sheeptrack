@@ -1,26 +1,29 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Headers, HttpCode, Param, Patch, Post, Req } from '@nestjs/common';
 import { ApiProperty, ApiTags } from '@nestjs/swagger';
-import { ArrayMaxSize, IsArray, IsInt, IsOptional, IsString, IsUUID, Length, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Max, Min } from 'class-validator';
 import type { Request } from 'express';
 import { config } from '../config.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { MinRole, Public, Tenant } from '../auth/decorators.js';
 import { BillingService } from './billing.service.js';
-import { MAX_PAID_PROJECTS } from './catalog.js';
+import { MAX_SEATS, MIN_SEATS, SOLD_PLANS } from './catalog.js';
 import { verifyStripeSignature } from './stripe.js';
 
-/** The order of a subscription: paid projects (on top of the free one) and premium modules, in one currency. */
+/** The order of a subscription: a plan, a currency and, for Enterprise, the number of seats. */
 class OrderDto {
+  @ApiProperty({ enum: SOLD_PLANS, description: 'Plan to subscribe to or switch to' })
+  @IsIn(SOLD_PLANS) plan: 'premium' | 'enterprise';
   @ApiProperty({ required: false, description: 'ISO currency code, case-insensitive; default: the catalog default currency (checkout) or the subscription currency (change)' })
   @IsOptional() @IsString() @Length(3, 3) currency?: string;
-  @ApiProperty({ required: false, description: 'Number of paid projects (0 = only the free project)' })
-  @IsOptional() @IsInt() @Min(0) @Max(MAX_PAID_PROJECTS) paidProjects?: number;
-  @ApiProperty({ required: false, type: [String], description: 'Module keys from GET /billing/catalog' })
-  @IsOptional() @IsArray() @ArrayMaxSize(50) @IsString({ each: true }) modules?: string[];
+  @ApiProperty({ required: false, description: `Enterprise only: paid seats, at least ${MIN_SEATS} and at least the number of members (default: the members, at least ${MIN_SEATS}). Ignored for Premium` })
+  @IsOptional() @IsInt() @Min(1) @Max(MAX_SEATS) seats?: number;
 }
 
-class CheckoutDto extends OrderDto {
-  @ApiProperty({ required: false, description: 'Legacy: subscribe to a whole plan instead (GET /billing/plans)' })
+class CheckoutDto {
+  @ApiProperty({ required: false, enum: SOLD_PLANS }) @IsOptional() @IsIn(SOLD_PLANS) plan?: 'premium' | 'enterprise';
+  @ApiProperty({ required: false }) @IsOptional() @IsString() @Length(3, 3) currency?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(1) @Max(MAX_SEATS) seats?: number;
+  @ApiProperty({ required: false, description: 'Legacy: subscribe to an operator plan instead (GET /billing/plans)' })
   @IsOptional() @IsUUID() planId?: string;
 }
 
@@ -36,7 +39,7 @@ export class BillingController {
     return { enabled: this.billing.enabled, plans: this.billing.enabled ? await this.billing.plans() : [] };
   }
 
-  /** Public catalog: free allowance, price of an additional project and of every module, per currency. */
+  /** Public catalog: the free, premium and enterprise plans with prices per currency, allowances, modules and project cap. */
   @Public()
   @Get('billing/catalog')
   catalog() {
@@ -53,10 +56,12 @@ export class BillingController {
   checkout(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: CheckoutDto) {
     const p = t.principal!;
     if (p.kind !== 'user' || p.support) throw new ForbiddenException('Only the organization owner can subscribe');
-    return dto.planId ? this.billing.checkoutPlan(orgId, dto.planId, p.id) : this.billing.checkout(orgId, dto, p.id);
+    if (dto.planId) return this.billing.checkoutPlan(orgId, dto.planId, p.id);
+    if (!dto.plan) throw new BadRequestException('plan is required (premium or enterprise)');
+    return this.billing.checkout(orgId, dto, p.id);
   }
 
-  /** Changes the paid projects and modules of the live subscription. Decreases apply at the period end. */
+  /** Moves the live subscription to a plan (and seats for Enterprise). Decreases apply at the period end. */
   @MinRole('owner')
   @Patch('organizations/:orgId/billing/subscription')
   updateSubscription(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: OrderDto) {

@@ -87,28 +87,58 @@ le serveur relit l'abonnement chez Stripe, ce qui rend les événements rejoués
 et `past_due` : le plan du prix s'applique. Les autres statuts (`canceled`, `unpaid`, …) appliquent `DEFAULT_PLAN`. Chaque changement
 est inscrit dans le journal d'audit (`billing.*`). Version d'API Stripe épinglée : `2025-06-30.basil`.
 
-### Offre hébergée : projets payants et modules (freemium)
+### Offre hébergée : deux plans, Premium et Entreprise
 
-Modèle : auto-hébergé 100 % gratuit sans limite (`TENANCY_MODE` ≠ `multi` : jamais de quota ni de plafond de projets ; les modules `ee/`
-dépendent de la licence). Hébergé (`multi` + Stripe) : 1 projet gratuit avec une allocation gratuite, des projets supplémentaires payants
-et des modules vendus à part. Une organisation a **un seul abonnement Stripe** à plusieurs lignes : une ligne « projet supplémentaire »
-(quantité = projets payants) et une ligne par module actif. Sans Stripe (multi sans `STRIPE_SECRET_KEY`), seuls les plans attribués
-s'appliquent, comme avant.
+Modèle : auto-hébergé 100 % gratuit sans limite (`TENANCY_MODE` ≠ `multi` : jamais de quota, de plafond de projets ni de sièges ; les
+modules `ee/` dépendent de la licence). Hébergé (`multi` + Stripe) : trois niveaux.
 
-1. **Prix Stripe** : créer des prix récurrents **mensuels à tarif fixe**, un par produit et par devise (projet, `ai_replay`,
-   `extended_replay`, `s3_export`, `sso`, `audit_log_advanced`). Une devise = un prix distinct ; la devise et le montant sont lus chez
-   Stripe, jamais saisis ici. Les prix annuels, à paliers ou archivés ne sont pas vendus (journalisé).
-2. **Enregistrer les prix** : `POST /api/v1/operator/billing/prices` `{ "productKey": "project" | "<module>", "stripePriceId": "price_…" }`
+| | Gratuit | Premium | Entreprise |
+|---|---|---|---|
+| Projets | 1 | illimités | illimités |
+| Modules | aucun | `ai_replay`, `extended_replay`, `s3_export` | Premium + `sso`, `audit_log_advanced` |
+| Quotas par mois | 50 000 événements, 100 replays, 500 Mo | 1 000 000 événements, 2 000 replays, 20 Go | 5 000 000 événements, 10 000 replays, 100 Go |
+| Facturation | – | un abonnement, quantité 1 | par siège, quantité = sièges, **minimum 3** |
+
+Les quotas (colonne par plan) sont dans la table `billing_settings` et se règlent sans redéploiement (voir 3). Une organisation a **un seul
+abonnement Stripe** à une seule ligne (le prix du plan). Sans Stripe (multi sans `STRIPE_SECRET_KEY`), seuls les plans attribués par
+l'opérateur s'appliquent, comme avant. Le plan se déduit du prix de l'abonnement, jamais d'une saisie.
+
+**Siège = membre de l'organisation.** Le minimum de 3 sièges est imposé par le serveur (400 à la création du paiement et à chaque
+changement), pas par le prix Stripe. Le serveur refuse aussi de passer sous le nombre de membres actuel (409). Quand une organisation
+Entreprise a déjà autant de membres **et d'invitations en attente** que de sièges payés, l'invitation, son acceptation et la première
+connexion SSO d'un nouveau membre répondent **402** `{ error: "seats_exhausted", seats }` avec un message clair, tant que les sièges ne
+sont pas augmentés (page Plan, ou `PATCH …/billing/subscription`). Un membre déjà présent n'est jamais retiré. Premium, gratuit et un
+abonnement d'avant les deux plans (sans plafond de sièges) n'ont pas de limite de membres.
+
+1. **Prix Stripe** : un prix récurrent **mensuel à tarif fixe** par plan et par devise. Une devise = un prix distinct ; la devise et le
+   montant sont lus chez Stripe, jamais saisis ici. Les prix annuels, à paliers ou archivés ne sont pas vendus (journalisé). Entreprise
+   est un prix **par unité** (le siège), la quantité est fixée par le serveur.
+2. **Enregistrer les prix** : `POST /api/v1/operator/billing/prices` `{ "productKey": "premium" | "enterprise", "stripePriceId": "price_…" }`
    (relu chez Stripe aussitôt, puis toutes les heures ; `DELETE /operator/billing/prices/:id` pour retirer). `GET /operator/billing` liste
-   tout. `PATCH /operator/billing/products/:key` change nom, description ou `active` d'un produit.
-3. **Allocations** : `PATCH /api/v1/operator/billing/settings` `{ freeLimits, projectLimits, defaultCurrency }`, stockées en base
-   (`billing_settings`, effet immédiat sur la page de tarifs, sous 30 s sur l'ingestion). Défauts : gratuit 50 000 événements, 100 sessions
-   de replay, 500 Mo de stockage replay par mois ; par projet payant 200 000 / 500 / 2 Go. Les quotas sont mutualisés dans l'organisation :
-   gratuit + projets payants × par projet. Une clé absente = illimité. Limite de projets = 1 + projets payants.
+   tout. `PATCH /operator/billing/products/:key` change nom, description ou `active` d'un produit. Les produits `project` et les clés de
+   module des anciens abonnements restent en base (inactifs, non vendus) : ils servent seulement à reconnaître ces abonnements.
+
+   Pour le compte de test sheephost.fr (Stripe en mode test), relier les deux prix créés ainsi, avec le jeton d'un opérateur :
+
+   ```bash
+   curl -X POST "$URL/api/v1/operator/billing/prices" -H "Content-Type: application/json" \
+     -d '{ "productKey": "premium", "stripePriceId": "price_1Ujfg604JXIsNPsxtClKfMsr" }'      # Premium, 19,99 EUR HT / mois
+   curl -X POST "$URL/api/v1/operator/billing/prices" -H "Content-Type: application/json" \
+     -d '{ "productKey": "enterprise", "stripePriceId": "price_1Ujfg604JXIsNPsxIkRsOH2i" }'   # Entreprise, 14,99 EUR HT / siège / mois
+   ```
+
+   (ajouter vos en-têtes d'authentification d'opérateur ; produits Stripe : `prod_VlC4qAfzzLRS32` et `prod_VlC4TcYugqRMhW`). La réponse
+   donne `currency` et `unitAmount` lus chez Stripe : si `currency` vaut `null`, le prix est introuvable chez Stripe (mauvaise clé ou mode).
+   Pour vendre dans une autre devise, créer un autre prix du même produit et l'enregistrer de la même façon.
+3. **Allocations** : `PATCH /api/v1/operator/billing/settings` `{ freeLimits, premiumLimits, enterpriseLimits, defaultCurrency }`,
+   stockées en base (`billing_settings`, effet immédiat sur la page de tarifs, sous 30 s sur l'ingestion). Défauts à la migration :
+   voir le tableau ci-dessus (stockage replay : 500 Mo, 20 Go, 100 Go). Les quotas sont ceux de l'organisation entière. Une clé
+   absente = illimité. Le champ `projectLimits` n'existe plus.
 4. **Ne pas définir `DEFAULT_PLAN` avec des limites** : un plan qui fixe `events_per_month`, `projects`… l'emporte sur le calcul (utile pour
    un accord particulier, à attribuer par `PATCH /operator/organizations/:id`). Un plan sans limite reste neutre.
-5. **Webhook** : mêmes événements qu'ci-dessus. L'abonnement est relu chez Stripe sous un verrou par organisation, puis ses lignes sont
-   classées (prix projet → quantité, prix module → clé, prix d'un ancien plan → ce plan, prix inconnu → rien accordé et erreur journalisée).
+5. **Webhook** : mêmes événements qu'ci-dessus. L'abonnement est relu chez Stripe sous un verrou par organisation, puis sa ligne est
+   classée : prix `premium` → Premium, prix `enterprise` → Entreprise (quantité = sièges), prix d'un ancien plan (opérateur) → ce plan,
+   ancienne ligne « projet » ou « module » → voir la migration, prix inconnu → rien accordé et erreur journalisée.
 
 **Administration (opérateur)** : le tableau de bord a une section « Administration » (`/admin`) pour les adresses de `OPERATOR_EMAILS`
 dont l'e-mail est vérifié (le serveur le dit par `isOperator` dans `GET /me` ; pas pendant une session de support). Elle s'appuie sur
@@ -122,16 +152,32 @@ abonnements `active` × prix du catalogue ou du plan, sans taxes, remises ni si�
 pas : pour un accord particulier, créer un plan dédié. Une organisation suspendue refuse l'ingestion d'événements (ses membres se
 connectent toujours).
 
-API (consommée par le tableau de bord et la page de tarifs) : `GET /api/v1/billing/catalog` (public) ; `GET /organizations/:id/billing`
-(`paidProjects`, `modules`, `currency`, `usage`, `limits`, `pendingChange`) ; `POST …/billing/checkout` et `PATCH …/billing/subscription`
-avec `{ currency, paidProjects, modules }` → `{ url }`. Le corps `{ planId }` de l'ancien checkout reste accepté.
+API (consommée par le tableau de bord et la page de tarifs) :
+- `GET /api/v1/billing/catalog` (public) : `{ enabled, defaultCurrency, currencies, plans: [{ key: "free" | "premium" | "enterprise", name,
+  prices: { <devise>: { unitAmount, interval: "month", perSeat?, minSeats? } }, limits, modules: string[], projects: number | null }] }`.
+  `prices` est vide sans Stripe ou sans prix dans la devise. Les anciens champs `free`, `project` et `modules` du catalogue **n'existent
+  plus** (aucune transition : ils décrivaient les projets payants, qui n'existent plus) ; la page de tarifs doit lire `plans`.
+- `GET /organizations/:id/billing` : `billingPlan`, `seats` (null = sans plafond), `members`, `invitations`, `minSeats`, `modules`,
+  `currency`, `usage`, `limits`, `pendingChange: { plan, seats, effectiveAt } | null`. Les champs `paidProjects` n'existent plus.
+- `POST …/billing/checkout` et `PATCH …/billing/subscription` avec `{ plan: "premium" | "enterprise", currency?, seats? }` → `{ url }`.
+  `seats` ne sert qu'à Entreprise (défaut : les membres actuels, au moins 3). Le corps `{ planId }` de l'ancien checkout (plans de
+  l'opérateur) reste accepté. Le portail Stripe sert à la carte, aux factures et à la résiliation.
 
-Changements en cours de mois : une hausse (projet ou module ajouté) est facturée tout de suite au prorata (`always_invoice`) et accordée
-aussitôt. Une baisse ou un retrait n'est ni remboursé ni crédité (`proration_behavior: none`) : Stripe facture la nouvelle quantité à
-l'échéance, et l'organisation garde ses droits payés jusqu'à `currentPeriodEnd` (`pendingChange` les annonce). Aucun projet n'est
-supprimé : au-delà de la limite on ne peut simplement plus en créer. 0 projet payant et aucun module = résiliation à l'échéance
-(les lignes restent, `cancel_at_period_end`). Un client Stripe est lié à une seule devise : elle est conservée après résiliation
+Changements en cours de mois : une hausse (Premium vers Entreprise, plus de sièges) est facturée tout de suite au prorata
+(`always_invoice`) et accordée aussitôt. Une baisse (Entreprise vers Premium, moins de sièges) n'est ni remboursée ni créditée
+(`proration_behavior: none`) : Stripe facture le nouveau tarif à l'échéance, et l'organisation garde ses droits payés (plan, sièges,
+modules, quotas) jusqu'à `currentPeriodEnd` (`pendingChange` les annonce). Aucun projet ni membre n'est supprimé : au-delà du plafond
+on ne peut simplement plus en créer. Une résiliation à l'échéance (portail Stripe) garde tous les droits jusqu'à la fin ; la page Plan
+propose de la reprendre (`PATCH` avec le plan actuel). Un client Stripe est lié à une seule devise : elle est conservée après résiliation
 (409 si on en demande une autre). Annulation d'organisation : l'abonnement est résilié chez Stripe avant la purge, quel que soit son contenu.
+
+**Migration des organisations existantes** (migration `20261207000000_two_plans`, sans intervention) : une organisation dont
+l'abonnement est payant (`active`, `trialing`, `past_due`) et qui a des projets payants ou des modules devient **Premium**, ou
+**Entreprise** si elle a `sso` ou `audit_log_advanced`, **sans plafond de sièges**. Rien ne change chez Stripe : elle garde ses
+lignes et sa facture, et les anciens prix restent reconnus par le webhook. Elle passe aux nouveaux tarifs en choisissant un plan sur la
+page Plan, qui remplace alors ses anciennes lignes par celle du plan (baisse éventuelle : appliquée à l'échéance, droits gardés jusque-là).
+Un abonnement terminé (`canceled`…) redevient gratuit. Les colonnes `paid_projects`, `billing_modules`, `retained_*` et
+`billing_settings.project_limits` sont supprimées ; l'état se reconstruit à tout moment depuis Stripe (un webhook rejoué suffit).
 
 Modules : une seule porte, `ModuleGate` (`apps/server/src/modules/gate.ts`), utilisée par `@RequireModule(clé)`, les services et les
 outils MCP. Un module non acheté répond partout 402 `{ statusCode: 402, error: "module_required", module, message }` (le tableau de
@@ -139,7 +185,8 @@ bord lit `error` et `module`). La décision :
 - clé de licence valide de l'instance (active ou en grâce) qui liste le module : accordé, pour toutes les organisations ;
 - sinon, offre hébergée (mode `multi` avec Stripe) : l'abonnement de l'organisation (`EntitlementsService.hasModule`, lu en base à
   chaque requête, sans cache : un webhook agit dès la requête suivante). Le module compte tant que l'abonnement est `active`,
-  `trialing` ou `past_due` ; un module retiré reste jusqu'à l'échéance (`retainedUntil`) ; abonnement terminé : refusé ;
+  `trialing` ou `past_due`, selon son plan (Premium : 3 modules, Entreprise : 5) ; après une baisse de plan, les modules restent jusqu'à
+  l'échéance (`retainedUntil`) ; abonnement terminé : refusé ;
 - sinon (auto-hébergé, ou `multi` sans Stripe) : refusé. Une organisation sans plan ni abonnement n'a aucun module.
 Sans organisation (tâche d'instance), seule la licence peut accorder. Si la lecture de l'abonnement échoue, l'erreur remonte (500) :
 le module ne s'ouvre jamais par défaut. Le champ `features.sso = false` d'un plan reste un interrupteur de l'opérateur : il refuse (403) toute la configuration SSO (connexion, domaines, vérification, application) même si le module est disponible. La connexion SSO et la suppression restent ouvertes.

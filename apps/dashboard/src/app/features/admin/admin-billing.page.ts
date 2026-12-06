@@ -80,8 +80,11 @@ const toText = (l: AdminLimits | undefined): Q => Object.fromEntries(QUOTAS.map(
             <p class="muted small">{{ t('admin.billing.allowanceHint') }}</p>
             <div class="three">@for (k of quotas; track k) { <st-input [label]="t('admin.limit.' + k)" inputmode="numeric" [value]="free()[k]" (valueChange)="setQuota('free', k, $event)" [error]="settingsErrors()['free.' + k] ?? ''" /> }</div>
           </fieldset>
-          <fieldset class="stack"><legend>{{ t('admin.billing.perProject') }}</legend>
-            <div class="three">@for (k of quotas; track k) { <st-input [label]="t('admin.limit.' + k)" inputmode="numeric" [value]="perProject()[k]" (valueChange)="setQuota('project', k, $event)" [error]="settingsErrors()['project.' + k] ?? ''" /> }</div>
+          <fieldset class="stack"><legend>{{ t('admin.billing.premium') }}</legend>
+            <div class="three">@for (k of quotas; track k) { <st-input [label]="t('admin.limit.' + k)" inputmode="numeric" [value]="premium()[k]" (valueChange)="setQuota('premium', k, $event)" [error]="settingsErrors()['premium.' + k] ?? ''" /> }</div>
+          </fieldset>
+          <fieldset class="stack"><legend>{{ t('admin.billing.enterprise') }}</legend>
+            <div class="three">@for (k of quotas; track k) { <st-input [label]="t('admin.limit.' + k)" inputmode="numeric" [value]="enterprise()[k]" (valueChange)="setQuota('enterprise', k, $event)" [error]="settingsErrors()['enterprise.' + k] ?? ''" /> }</div>
           </fieldset>
           <div class="row"><button st-button variant="primary" type="submit" [loading]="busy() === 'settings'" [disabled]="!!busy()">{{ t('admin.save') }}</button></div>
         </form>
@@ -120,14 +123,15 @@ export class AdminBillingPage {
   protected readonly draftError = signal<Record<string, string>>({});
   protected readonly currency = signal('');
   protected readonly free = signal<Q>(toText(undefined));
-  protected readonly perProject = signal<Q>(toText(undefined));
+  protected readonly premium = signal<Q>(toText(undefined));
+  protected readonly enterprise = signal<Q>(toText(undefined));
   protected readonly settingsErrors = signal<Record<string, string>>({});
 
   constructor() { void this.load(); }
 
   protected priceLabel(p: AdminPrice) { return p.unitAmount == null || !p.currency ? this.t('admin.billing.unreadPrice') : formatMoney(this.i18n.lang(), p.currency, p.unitAmount); }
   protected setDraft(key: string, v: string) { this.draft.update((d) => ({ ...d, [key]: v })); }
-  protected setQuota(which: 'free' | 'project', k: keyof Q, v: string) { (which === 'free' ? this.free : this.perProject).update((q) => ({ ...q, [k]: v })); }
+  protected setQuota(which: 'free' | 'premium' | 'enterprise', k: keyof Q, v: string) { this[which].update((q) => ({ ...q, [k]: v })); }
 
   protected async load() {
     this.error.set('');
@@ -135,7 +139,7 @@ export class AdminBillingPage {
       const [s, c] = await Promise.all([firstValueFrom(this.api.billingStatus()), firstValueFrom(this.api.billing())]);
       this.status.set(s); this.catalog.set(c);
       this.currency.set((c.settings?.defaultCurrency ?? s.defaultCurrency).toUpperCase());
-      this.free.set(toText(c.settings?.freeLimits)); this.perProject.set(toText(c.settings?.projectLimits));
+      this.free.set(toText(c.settings?.freeLimits)); this.premium.set(toText(c.settings?.premiumLimits)); this.enterprise.set(toText(c.settings?.enterpriseLimits));
     } catch (e) { const m = errorText(this.t, e, 'admin.err.load'); if (this.catalog()) this.toasts.show(m, 'error'); else this.error.set(m); }
   }
 
@@ -168,14 +172,14 @@ export class AdminBillingPage {
     const errors: Record<string, string> = {};
     const cur = this.currency().trim().toLowerCase();
     if (!/^[a-z]{3}$/.test(cur)) errors['currency'] = this.t('admin.billing.currencyInvalid');
-    const read = (which: 'free' | 'project', q: Q): AdminLimits => {
+    const read = (which: 'free' | 'premium' | 'enterprise', q: Q): AdminLimits => {
       const out: AdminLimits = {};
       for (const k of QUOTAS) { const v = parseLimit(q[k]); if (v === undefined) errors[`${which}.${k}`] = this.t('admin.plans.limitInvalid'); else if (v !== null) out[k] = v; }
       return out;
     };
-    const freeLimits = read('free', this.free()), projectLimits = read('project', this.perProject());
+    const freeLimits = read('free', this.free()), premiumLimits = read('premium', this.premium()), enterpriseLimits = read('enterprise', this.enterprise());
     this.settingsErrors.set(errors);
     if (Object.keys(errors).length) return;
-    void this.act('settings', () => firstValueFrom(this.api.updateSettings({ defaultCurrency: cur, freeLimits, projectLimits })), 'admin.billing.settingsSaved', 'admin.err.save');
+    void this.act('settings', () => firstValueFrom(this.api.updateSettings({ defaultCurrency: cur, freeLimits, premiumLimits, enterpriseLimits })), 'admin.billing.settingsSaved', 'admin.err.save');
   }
 }

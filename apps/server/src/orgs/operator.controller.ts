@@ -9,6 +9,7 @@ import type { TenantStore } from '../core/tenant-context.js';
 import { BillingPriceDto, BillingProductDto, BillingSettingsDto } from '../billing/billing-admin.dto.js';
 import { BillingService } from '../billing/billing.service.js';
 import { QUOTA_KEYS } from '../billing/catalog.js';
+import { isSoldPlan } from '../billing/catalog.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { config } from '../config.js';
 import { renewing } from '../billing/billing.service.js';
@@ -86,7 +87,7 @@ export class OperatorController {
     await this.admin.log(p.id, 'operator.plan.delete', id, { name: plan.name });
   }
 
-  // ---- hosted-offer catalog (per-project billing): allowances, products, Stripe prices ----
+  // ---- hosted-offer catalog (Premium and Enterprise plans): allowances, products, Stripe prices ----
   @Get('billing')
   async billingCatalog(@Tenant() t: TenantStore) {
     await this.op(t);
@@ -107,7 +108,7 @@ export class OperatorController {
   @Patch('billing/settings')
   async updateBillingSettings(@Tenant() t: TenantStore, @Body() dto: BillingSettingsDto) {
     const p = await this.op(t);
-    for (const limits of [dto.freeLimits, dto.projectLimits]) {
+    for (const limits of [dto.freeLimits, dto.premiumLimits, dto.enterpriseLimits]) {
       for (const [k, v] of Object.entries(limits ?? {})) {
         if (!QUOTA_KEYS.includes(k as never)) throw new HttpException(`unknown limit "${k}"`, HttpStatus.BAD_REQUEST);
         if (!(Number.isInteger(v) && (v as number) >= 0)) throw new HttpException(`limit "${k}" must be a non-negative integer (leave it out for unlimited)`, HttpStatus.BAD_REQUEST);
@@ -115,7 +116,7 @@ export class OperatorController {
     }
     const row = await this.prisma.billingSettings.update({
       where: { id: 'default' },
-      data: { defaultCurrency: dto.defaultCurrency?.toLowerCase(), freeLimits: dto.freeLimits as object | undefined, projectLimits: dto.projectLimits as object | undefined },
+      data: { defaultCurrency: dto.defaultCurrency?.toLowerCase(), freeLimits: dto.freeLimits as object | undefined, premiumLimits: dto.premiumLimits as object | undefined, enterpriseLimits: dto.enterpriseLimits as object | undefined },
     });
     this.entitlements.invalidate();
     await this.admin.log(p.id, 'operator.billing.settings', null, { fields: Object.keys(dto).filter((k) => (dto as Record<string, unknown>)[k] !== undefined) });
@@ -134,7 +135,7 @@ export class OperatorController {
   @Post('billing/prices')
   async addBillingPrice(@Tenant() t: TenantStore, @Body() dto: BillingPriceDto) {
     const p = await this.op(t);
-    if (!(await this.prisma.billingProduct.findUnique({ where: { key: dto.productKey } }))) throw new HttpException(`unknown product "${dto.productKey}"`, HttpStatus.BAD_REQUEST);
+    if (!isSoldPlan(dto.productKey) || !(await this.prisma.billingProduct.findUnique({ where: { key: dto.productKey } }))) throw new HttpException(`unknown product "${dto.productKey}" (premium or enterprise)`, HttpStatus.BAD_REQUEST);
     await this.prisma.billingPrice.create({ data: { stripePriceId: dto.stripePriceId, productKey: dto.productKey } })
       .catch(() => { throw new HttpException('Stripe price already registered', HttpStatus.CONFLICT); });
     await this.billing.refreshPrices(true);

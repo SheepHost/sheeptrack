@@ -1,13 +1,34 @@
 import type { OrgLimits } from '../core/usage.service.js';
 import { MODULE_KEYS } from '../modules/keys.js';
 
-/** Premium modules sold on top of the hosted offer: fixed keys, one Stripe price per currency each. */
+/** Premium modules: fixed keys, granted by the plan of the subscription (or by the instance licence outside the hosted offer). */
 export const BILLING_MODULE_KEYS = MODULE_KEYS;
 export type BillingModuleKey = (typeof BILLING_MODULE_KEYS)[number];
 export const isModuleKey = (k: unknown): k is BillingModuleKey => typeof k === 'string' && (BILLING_MODULE_KEYS as readonly string[]).includes(k);
 
-/** Key of the "additional project" product in billing_products. */
-export const PROJECT_PRODUCT = 'project';
+/** The hosted plans. Premium and Enterprise are sold (one Stripe product each); free is what an organization has without a subscription. */
+export const PLAN_KEYS = ['free', 'premium', 'enterprise'] as const;
+export type PlanKey = (typeof PLAN_KEYS)[number];
+export const SOLD_PLANS = ['premium', 'enterprise'] as const;
+export type SoldPlan = (typeof SOLD_PLANS)[number];
+export const isSoldPlan = (k: unknown): k is SoldPlan => typeof k === 'string' && (SOLD_PLANS as readonly string[]).includes(k);
+const RANK: Record<PlanKey, number> = { free: 0, premium: 1, enterprise: 2 };
+export const planRank = (p: PlanKey) => RANK[p];
+
+/** Modules included in each plan. Enterprise = Premium + sso + audit_log_advanced. */
+export const PLAN_MODULES: Record<PlanKey, readonly BillingModuleKey[]> = {
+  free: [],
+  premium: ['ai_replay', 'extended_replay', 's3_export'],
+  enterprise: ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'],
+};
+
+/** Enterprise is billed per seat (= member of the organization), never below this. Enforced by the server, not by the Stripe price. */
+export const MIN_SEATS = 3;
+/** Upper bound of seats in one request: keeps a typo (or an abuse) out of Stripe. */
+export const MAX_SEATS = 10_000;
+
+/** Keys of the `billing_products` rows of the sold plans (key = plan). Older rows (`project`, module keys) are legacy lines. */
+export const LEGACY_PROJECT_PRODUCT = 'project';
 
 /** The three monthly quotas of the contract (`Limits`); absent = unlimited. */
 export const QUOTA_KEYS = ['events_per_month', 'replay_sessions_per_month', 'replay_bytes_per_month'] as const;
@@ -16,9 +37,6 @@ export type Limits = Partial<Record<QuotaKey, number>>;
 
 /** Statuses during which the paid offer applies (past_due: Stripe is still retrying the card). */
 export const PAID = new Set(['active', 'trialing', 'past_due']);
-
-/** Upper bound of paid projects in one request: keeps a typo (or an abuse) out of Stripe. */
-export const MAX_PAID_PROJECTS = 1000;
 
 /** Keeps the quota keys that hold a real, non-negative number. */
 export function pickLimits(raw: unknown): Limits {
@@ -33,52 +51,47 @@ export function pickLimits(raw: unknown): Limits {
 
 export interface EntitlementFields {
   billingStatus: string;
-  paidProjects: number;
-  billingModules: string[];
-  retainedPaidProjects: number;
-  retainedModules: string[];
+  billingPlan: string;
+  billingSeats: number;
+  retainedPlan: string | null;
+  retainedSeats: number;
   retainedUntil: Date | null;
 }
-export interface Entitlements { paidProjects: number; modules: BillingModuleKey[] }
-
-/**
- * What the organization is entitled to right now. Outside a paid status: nothing. A decrease (fewer projects, a removed
- * module) is effective at the period end: until then the retained, higher values still count.
- */
-export function entitlementsOf(o: EntitlementFields, now = new Date()): Entitlements {
-  if (!PAID.has(o.billingStatus)) return { paidProjects: 0, modules: [] };
-  const retained = !!o.retainedUntil && o.retainedUntil.getTime() > now.getTime();
-  const modules = new Set<string>(o.billingModules);
-  if (retained) for (const m of o.retainedModules) modules.add(m);
-  return {
-    paidProjects: Math.max(o.paidProjects, retained ? o.retainedPaidProjects : 0),
-    modules: BILLING_MODULE_KEYS.filter((k) => modules.has(k)),
-  };
+export interface Entitlements {
+  plan: PlanKey;
+  /** Paid seats; null = no cap (free, Premium, or an old subscription kept as it was). */
+  seats: number | null;
+  modules: readonly BillingModuleKey[];
 }
 
-/** Quota of an organization = free allowance + paid projects × per-project allowance; a missing key is unlimited. */
-export function quotaFor(free: Limits, perProject: Limits, paidProjects: number): Limits {
-  const out: Limits = {};
-  for (const k of QUOTA_KEYS) {
-    const base = free[k];
-    if (base === undefined) continue; // unlimited allowance
-    if (paidProjects === 0) { out[k] = base; continue; }
-    const extra = perProject[k];
-    if (extra === undefined) continue; // a paid project is unlimited on this metric: so is the pool
-    out[k] = base + extra * paidProjects;
+const asPlan = (v: string | null | undefined): PlanKey => (PLAN_KEYS as readonly string[]).includes(v ?? '') ? (v as PlanKey) : 'free';
+
+/**
+ * What the organization is entitled to right now. Outside a paid status: nothing. A decrease (Enterprise to Premium, fewer seats)
+ * is effective at the period end: until then the retained, higher values still count. A subscription set to end at the period
+ * end stays `active` until then, so it keeps its rights up to its last day.
+ */
+export function entitlementsOf(o: EntitlementFields, now = new Date()): Entitlements {
+  if (!PAID.has(o.billingStatus)) return { plan: 'free', seats: null, modules: [] };
+  const retained = !!o.retainedUntil && o.retainedUntil.getTime() > now.getTime();
+  let plan = asPlan(o.billingPlan), seats = o.billingSeats;
+  if (retained) {
+    const rp = asPlan(o.retainedPlan);
+    if (RANK[rp] > RANK[plan]) { plan = rp; seats = o.retainedSeats; }
+    else if (rp === plan) seats = o.retainedSeats === 0 || seats === 0 ? 0 : Math.max(seats, o.retainedSeats);
   }
-  return out;
+  return { plan, seats: plan === 'enterprise' && seats > 0 ? seats : null, modules: PLAN_MODULES[plan] };
 }
 
 /** A plan's explicit values (including null = unlimited) win over the computed ones: negotiated or legacy plans keep working. */
-export function mergeLimits(plan: OrgLimits, computed: Limits, paidProjects: number): OrgLimits {
+export function mergeLimits(plan: OrgLimits, computed: Limits, projects: number | null): OrgLimits {
   const out: OrgLimits = { ...plan };
   for (const k of QUOTA_KEYS) {
     if (plan[k] === undefined) {
       if (computed[k] === undefined) delete out[k]; else out[k] = computed[k];
     } else if (plan[k] === null) delete out[k]; // explicit unlimited
   }
-  if (plan.projects === undefined) out.projects = 1 + paidProjects; // one free project + the paid ones
+  if (plan.projects === undefined) { if (projects === null) delete out.projects; else out.projects = projects; }
   else if (plan.projects === null) delete out.projects;
   return out;
 }

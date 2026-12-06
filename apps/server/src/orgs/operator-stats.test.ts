@@ -2,46 +2,46 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { estimateMrr, MAX_PAGE_SIZE, parseOrgListQuery, stripeDashboard, type MrrOrg, type MrrPrice } from './operator-stats.js';
 
-const org = (o: Partial<MrrOrg> = {}): MrrOrg => ({ billingStatus: 'active', billingCurrency: 'eur', stripeSubscriptionId: 'sub_1', paidProjects: 0, billingModules: [], plan: null, ...o });
+const org = (o: Partial<MrrOrg> = {}): MrrOrg => ({ billingStatus: 'active', billingCurrency: 'eur', stripeSubscriptionId: 'sub_1', billingPlan: 'premium', billingSeats: 0, plan: null, ...o });
 const price = (productKey: string, currency: string, unitAmount: number | null, active = true): MrrPrice => ({ productKey, currency, unitAmount, active });
-const PRICES = [price('project', 'eur', 900), price('project', 'usd', 1000), price('sso', 'eur', 4900), price('ai_replay', 'eur', 2900)];
+const PRICES = [price('premium', 'eur', 1999), price('premium', 'usd', 2199), price('enterprise', 'eur', 1499)];
 
 test('estimateMrr: no organization, no revenue', () => {
   assert.deepEqual(estimateMrr([], PRICES, 'eur'), { byCurrency: [], unpriced: 0 });
 });
 
-test('estimateMrr: hosted offer = paid projects x project price + each module, per currency', () => {
-  const r = estimateMrr([org({ paidProjects: 2, billingModules: ['sso'] }), org({ paidProjects: 1, billingCurrency: 'usd' }), org({ billingModules: ['ai_replay'] })], PRICES, 'eur');
-  assert.deepEqual(r.byCurrency, [{ currency: 'eur', amountCents: 2 * 900 + 4900 + 2900, subscriptions: 2 }, { currency: 'usd', amountCents: 1000, subscriptions: 1 }]);
+test('estimateMrr: Premium = its price, Enterprise = its price x the paid seats, per currency', () => {
+  const r = estimateMrr([org({ billingPlan: 'enterprise', billingSeats: 5 }), org(), org({ billingCurrency: 'usd' })], PRICES, 'eur');
+  assert.deepEqual(r.byCurrency, [{ currency: 'eur', amountCents: 5 * 1499 + 1999, subscriptions: 2 }, { currency: 'usd', amountCents: 2199, subscriptions: 1 }]);
   assert.equal(r.unpriced, 0);
 });
 
 test('estimateMrr: only subscriptions in status active count, and only with a subscription id', () => {
   const r = estimateMrr([
-    org({ paidProjects: 1, billingStatus: 'trialing' }), org({ paidProjects: 1, billingStatus: 'past_due' }), org({ paidProjects: 1, billingStatus: 'canceled' }),
-    org({ paidProjects: 1, billingStatus: 'none' }), org({ paidProjects: 1, stripeSubscriptionId: null }),
+    org({ billingStatus: 'trialing' }), org({ billingStatus: 'past_due' }), org({ billingStatus: 'canceled' }),
+    org({ billingStatus: 'none' }), org({ stripeSubscriptionId: null }),
   ], PRICES, 'eur');
   assert.deepEqual(r, { byCurrency: [], unpriced: 0 });
 });
 
 test('estimateMrr: legacy plan subscription uses the displayed plan price; unknown prices are counted, never guessed as 0', () => {
   const r = estimateMrr([
-    org({ plan: { stripePriceId: 'price_pro', monthlyPriceCents: 4900 } }),
-    org({ plan: { stripePriceId: 'price_pro', monthlyPriceCents: null } }), // plan without a displayed price
-    org({ billingModules: ['s3_export'] }), // module with no catalog price
-    org({ paidProjects: 1, billingCurrency: 'chf' }), // no price in that currency
+    org({ billingPlan: 'free', plan: { stripePriceId: 'price_pro', monthlyPriceCents: 4900 } }),
+    org({ billingPlan: 'free', plan: { stripePriceId: 'price_pro', monthlyPriceCents: null } }), // plan without a displayed price
+    org({ billingPlan: 'enterprise', billingSeats: 0 }), // Enterprise with no seat count yet
+    org({ billingCurrency: 'chf' }), // no price in that currency
   ], PRICES, 'eur');
   assert.deepEqual(r.byCurrency, [{ currency: 'eur', amountCents: 4900, subscriptions: 1 }]);
   assert.equal(r.unpriced, 3);
 });
 
 test('estimateMrr: unknown currency falls back to the default one, inactive or unread prices are ignored', () => {
-  const r = estimateMrr([org({ billingCurrency: null, paidProjects: 1 })], [price('project', 'eur', 100, false), price('project', 'eur', null), price('project', 'eur', 700)], 'EUR');
+  const r = estimateMrr([org({ billingCurrency: null })], [price('premium', 'eur', 100, false), price('premium', 'eur', null), price('premium', 'eur', 700)], 'EUR');
   assert.deepEqual(r.byCurrency, [{ currency: 'eur', amountCents: 700, subscriptions: 1 }]);
 });
 
-test('estimateMrr: a free paid subscription (0 paid project, no module, no plan) is unpriced, not counted as 0', () => {
-  assert.deepEqual(estimateMrr([org()], PRICES, 'eur'), { byCurrency: [], unpriced: 1 });
+test('estimateMrr: a free paid subscription (no Premium or Enterprise plan, no operator plan) is unpriced, not counted as 0', () => {
+  assert.deepEqual(estimateMrr([org({ billingPlan: 'free' })], PRICES, 'eur'), { byCurrency: [], unpriced: 1 });
 });
 
 test('parseOrgListQuery: defaults', () => {

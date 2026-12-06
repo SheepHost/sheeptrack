@@ -1,7 +1,9 @@
-import { BillingCatalog, BillingSelection, Limits, UsageCounters } from './organization.api';
+import { BillingCatalog, CatalogPlan, Limits, PlanKey, SoldPlan, UsageCounters } from './organization.api';
 
-export const MAX_PAID_PROJECTS = 100;
+export const MAX_SEATS = 10_000;
+export const DEFAULT_MIN_SEATS = 3;
 export const GB = 1024 ** 3;
+export const PLAN_ORDER: PlanKey[] = ['free', 'premium', 'enterprise'];
 
 /** Digits after the decimal point for a currency (2 for EUR, 0 for JPY). Unknown code: 2. */
 export function minorDigits(currency: string): number {
@@ -16,38 +18,44 @@ export function formatMoney(lang: string, currency: string, minor: number): stri
   catch { return `${value.toFixed(d)} ${currency}`; }
 }
 
-/** An integer between 0 and the maximum; anything else (empty, NaN, negative, 2.7) is corrected. */
-export function clampProjects(v: unknown): number {
+/** Seats: an integer between the floor (3, or the members if more) and the maximum; anything else (empty, NaN, 2.7, too low) is corrected. */
+export function clampSeats(v: unknown, floor: number): number {
   const n = Math.floor(Number(v));
-  return Number.isFinite(n) ? Math.min(MAX_PAID_PROJECTS, Math.max(0, n)) : 0;
+  const low = Math.min(MAX_SEATS, Math.max(DEFAULT_MIN_SEATS, floor));
+  return Number.isFinite(n) ? Math.min(MAX_SEATS, Math.max(low, n)) : low;
 }
 
-export interface Quote {
-  /** Monthly total in the smallest unit; null when something selected has no price in this currency. */
-  total: number | null;
-  projectsAmount: number | null;
-  /** Keys of the selected items without a price in the currency ('project' or a module key). */
-  missing: string[];
+/** The fewest seats that can be ordered: the server minimum, and never fewer than the current members. */
+export const seatFloor = (minSeats: number | undefined, members: number | undefined) => Math.max(minSeats ?? DEFAULT_MIN_SEATS, members ?? 0);
+
+/** Monthly price of a plan in a currency: per seat × seats for Enterprise, flat for Premium. Null = no price in this currency. */
+export function planTotal(plan: CatalogPlan | undefined, currency: string, seats: number): number | null {
+  const p = plan?.prices[currency];
+  if (!p) return null;
+  return p.perSeat ? p.unitAmount * seats : p.unitAmount;
 }
 
-export function quote(catalog: BillingCatalog, sel: BillingSelection): Quote {
-  const missing: string[] = [];
-  const unit = catalog.project.prices[sel.currency]?.unitAmount;
-  let projectsAmount: number | null = 0;
-  if (sel.paidProjects > 0) {
-    if (unit == null) { missing.push('project'); projectsAmount = null; } else projectsAmount = unit * sel.paidProjects;
-  }
-  let total = projectsAmount;
-  for (const key of sel.modules) {
-    const m = catalog.modules.find((x) => x.key === key);
-    const price = m?.prices[sel.currency]?.unitAmount;
-    if (price == null) { missing.push(key); total = null; } else if (total != null) total += price;
-  }
-  return { total, projectsAmount, missing };
+export const planOf = (catalog: BillingCatalog | null | undefined, key: PlanKey) => catalog?.plans.find((p) => p.key === key);
+
+/** Modules a plan adds to the cheaper one (Enterprise over Premium): shown as "everything in Premium, plus …". */
+export function extraModules(catalog: BillingCatalog | null | undefined, key: PlanKey): string[] {
+  const i = PLAN_ORDER.indexOf(key);
+  if (i < 1) return planOf(catalog, key)?.modules ?? [];
+  const below = new Set(planOf(catalog, PLAN_ORDER[i - 1])?.modules ?? []);
+  return (planOf(catalog, key)?.modules ?? []).filter((m) => !below.has(m));
 }
 
-export function sameSelection(a: BillingSelection, b: BillingSelection): boolean {
-  return a.currency === b.currency && a.paidProjects === b.paidProjects && a.modules.length === b.modules.length && [...a.modules].sort().join() === [...b.modules].sort().join();
+export type PlanAction = 'current' | 'subscribe' | 'upgrade' | 'downgrade' | 'seats';
+
+/**
+ * What the button of a plan card does. No live subscription: every sold plan is a Checkout. Otherwise the plan of the subscription is
+ * "current" (Enterprise: or a seat change when the seats differ), a higher plan is an upgrade (billed now), a lower one a downgrade
+ * (applied at the period end). `current` is the plan of the subscription, `paid` whether it is live.
+ */
+export function planAction(target: SoldPlan, current: PlanKey, paid: boolean, seatsNow: number | null, seatsWanted: number): PlanAction {
+  if (!paid) return 'subscribe';
+  if (target === current) return target === 'enterprise' && seatsNow !== seatsWanted ? 'seats' : 'current';
+  return PLAN_ORDER.indexOf(target) > PLAN_ORDER.indexOf(current) ? 'upgrade' : 'downgrade';
 }
 
 export interface UsageRow { key: 'events' | 'replay_sessions' | 'replay_bytes'; used: number; limit: number | null; pct: number | null; tone: 'ok' | 'warn' | 'danger' }

@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
+import { HttpErrorResponse } from '@angular/common/http';
 import { filter } from 'rxjs';
 import { firstValueFrom } from 'rxjs';
 import { Auth } from '../../core/auth';
@@ -259,14 +260,19 @@ export class OrganizationPage {
     try {
       await firstValueFrom(this.api.invite(o.id, this.email().trim(), this.inviteRole() as Role));
       this.inviting.set(false); this.toasts.show(this.t('org.invited'), 'success'); await this.load();
-    } catch { this.emailError.set(this.t('org.inviteFailed')); } finally { this.busy.set(false); }
+    } catch (err) { this.emailError.set(this.inviteError(err)); } finally { this.busy.set(false); }
   }
 
   protected async resend(i: Invitation): Promise<void> {
     const o = this.ws.org();
     if (!o) return;
     try { await firstValueFrom(this.api.resendInvitation(o.id, i.id)); this.toasts.show(this.t('org.resent'), 'success'); await this.load(); }
-    catch { this.toasts.show(this.t('org.inviteFailed'), 'error'); }
+    catch (err) { this.toasts.show(this.inviteError(err), 'error'); }
+  }
+
+  /** No seat left on the Enterprise plan (402 seats_exhausted): say so, the generic failure would hide why. */
+  private inviteError(err: unknown): string {
+    return err instanceof HttpErrorResponse && err.status === 402 && err.error?.error === 'seats_exhausted' ? this.t('org.seatsExhausted') : this.t('org.inviteFailed');
   }
 
   protected async revoke(): Promise<void> {

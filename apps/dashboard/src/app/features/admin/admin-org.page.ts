@@ -45,7 +45,8 @@ type Action = 'plan' | 'suspend' | 'reactivate' | 'delete' | 'undelete' | 'imper
             <dt>{{ t('admin.col.billing') }}</dt><dd><st-badge [tone]="tone(o.billing.status)" data-test="billing-status">{{ t('admin.billing.' + o.billing.status) }}</st-badge></dd>
             @if (o.billing.currency) { <dt>{{ t('admin.org.currency') }}</dt><dd>{{ o.billing.currency.toUpperCase() }}</dd> }
             @if (hasDate(o.billing.currentPeriodEnd)) { <dt>{{ t(o.billing.cancelAtPeriodEnd ? 'admin.org.endsOn' : 'admin.org.renewsOn') }}</dt><dd class="num">{{ date(o.billing.currentPeriodEnd) }}</dd> }
-            <dt>{{ t('admin.org.paidProjects') }}</dt><dd class="num">{{ i18n.number(o.billing.paidProjects) }}</dd>
+            <dt>{{ t('admin.org.billingPlan') }}</dt><dd>{{ t('org.billing.plan.' + o.billing.billingPlan) }}</dd>
+            @if (o.billing.seats != null) { <dt>{{ t('admin.org.seats') }}</dt><dd class="num">{{ i18n.number(o.billing.seats) }}</dd> }
             <dt>{{ t('admin.org.modules') }}</dt><dd>{{ o.billing.modules.length ? modules(o.billing.modules) : t('admin.none') }}</dd>
             <dt>{{ t('admin.org.created') }}</dt><dd class="num">{{ date(o.createdAt) }}</dd>
             <dt>{{ t('admin.org.projects') }}</dt><dd class="num">{{ i18n.number(o.projects) }}</dd>
