@@ -130,7 +130,7 @@ test('plans: operator CRUD, limits applied to the organization without restart',
   await op.client.req('PATCH', `/api/v1/operator/plans/${plan.json.id}`, { limits: { projects: 5 }, features: {} });
   assert.equal((await A.client.req('POST', '/api/v1/projects', { name: 'two' })).status, 201, 'raised limit seen at once');
   const orgs = await op.client.req('GET', '/api/v1/operator/organizations');
-  assert.ok(orgs.json.some((o: { id: string }) => o.id === A.orgId));
+  assert.ok(orgs.json.items.some((o: { id: string }) => o.id === A.orgId));
 });
 
 test('SSO: client secret encrypted at rest and never returned, domain needs a DNS proof', async () => {

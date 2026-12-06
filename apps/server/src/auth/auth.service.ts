@@ -343,6 +343,8 @@ export class AuthService implements BeforeApplicationShutdown {
       tenancyMode: config.tenancyMode,
       /** Support banner (FR-ORG-13): non-null while an operator is acting as this user. */
       support: support ? { expiresAt: new Date(support.expiresAt).toISOString() } : null,
+      /** Instance operator (OPERATOR_EMAILS, verified e-mail): shows the Administration section. Never during a support session. The routes check it again. */
+      isOperator: !support && !!user.emailVerifiedAt && config.operatorEmails.includes(user.email),
     };
   }
 

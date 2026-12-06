@@ -4,7 +4,9 @@ export const ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2,
 export interface User { id: string; email: string; name?: string | null; totpEnabled?: boolean }
 export interface Organization { id: string; name: string; role?: Role }
 /** GET /me, POST /auth/login|signup, POST /me/switch-org. */
-export interface Me { user: User; organizations: Organization[]; currentOrganizationId: string | null; tenancyMode: 'single' | 'multi' }
+export interface Me { user: User; organizations: Organization[]; currentOrganizationId: string | null; tenancyMode: 'single' | 'multi';
+  /** Instance operator (server decision: OPERATOR_EMAILS + verified e-mail, never during a support session). Absent on older servers. */
+  isOperator?: boolean }
 /** POST /auth/signup when e-mail verification is required: the account exists but no session is issued until the link is used. */
 export interface VerificationRequired { verificationRequired: true; email: string }
 export const needsVerification = (r: Me | VerificationRequired): r is VerificationRequired => 'verificationRequired' in r;

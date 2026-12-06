@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, a
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
-import { Activity, BookOpen, Bug, Building2, ChartLine, CircleUser, Ellipsis, Flag, FlaskConical, Flame, Funnel, House, LayoutDashboard, ListFilter, LogOut, Play, Repeat, Route, Search, Settings as SettingsIcon, SlidersHorizontal, TrendingUp, Users } from 'lucide-angular';
+import { Activity, BookOpen, Bug, Building2, ChartLine, CircleUser, Ellipsis, Flag, FlaskConical, Flame, Funnel, House, LayoutDashboard, ListFilter, LogOut, Play, Repeat, Route, Search, Settings as SettingsIcon, ShieldCheck, SlidersHorizontal, TrendingUp, Users } from 'lucide-angular';
 import { Auth } from '../core/auth';
 import { GlobalFilters, RangeKey } from '../core/filters';
 import { I18n } from '../core/i18n';
@@ -185,7 +185,7 @@ export class Shell {
       n('retention', Repeat, 'b'), n('paths', Route, 'b'), n('events', Activity, 'b'),
       n('sessions', Play, 'c'), n('heatmaps', Flame, 'c'), n('errors', Bug, 'c'),
       n('flags', Flag, 'd'), n('experiments', FlaskConical, 'd'), n('cohorts', Users, 'd'),
-      n('settings', SettingsIcon, 'e'), n('organization', Building2, 'e'), n('help', BookOpen, 'e'),
+      n('settings', SettingsIcon, 'e'), n('organization', Building2, 'e'), ...(this.auth.isOperator() ? [n('admin', ShieldCheck, 'f')] : []), n('help', BookOpen, 'e'),
     ];
   });
   /** Entries that group several views: the tabs shown above the page, the sidebar entry and where it leads. */

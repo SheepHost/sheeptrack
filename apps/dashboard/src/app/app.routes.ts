@@ -1,6 +1,6 @@
 import { inject } from '@angular/core';
 import { Router, Routes } from '@angular/router';
-import { authGuard } from './core/auth';
+import { authGuard, operatorGuard } from './core/auth';
 
 /**
  * Root router - frozen. Each feature owns `features/<name>/<name>.routes.ts` (default export: Routes) and may add child
@@ -45,6 +45,8 @@ export const routes: Routes = [
       { path: 'account', title: 'account.title', loadComponent: () => import('./features/settings/settings-account.page').then((m) => m.SettingsAccountPage) },
       { path: 'help', title: 'nav.help', loadChildren: () => import('./features/help/help.routes') },
       { path: 'projects', title: 'nav.projects', loadChildren: () => import('./features/projects/projects.routes') },
+      // Instance operator only (canMatch: for anyone else this path falls through to the 404 page below, and the section is never loaded).
+      { path: 'admin', title: 'nav.admin', canMatch: [operatorGuard], loadChildren: () => import('./features/admin/admin.routes') },
       { path: '**', title: 'notfound.title', loadComponent: () => import('./shell/not-found').then((m) => m.NotFound) },
     ],
   },

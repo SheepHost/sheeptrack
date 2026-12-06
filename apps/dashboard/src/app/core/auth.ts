@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, effect, inject, signal, untracked } from '@angular/core';
-import { CanActivateFn, Router } from '@angular/router';
+import { CanActivateFn, CanMatchFn, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthApi, Connectivity } from './api';
 import { Me, User } from './models';
@@ -14,6 +14,8 @@ export class Auth {
   /** Organization the server session is bound to (tenant of every request). */
   readonly sessionOrg = signal<string | null>(null);
   readonly tenancy = signal<'single' | 'multi'>('single');
+  /** Shows the Administration section. Cosmetic: the server re-checks on every operator route. */
+  readonly isOperator = signal(false);
   /** The last GET /me failed for another reason than a 401 (network, 5xx): we do not know whether the session is valid. */
   readonly unavailable = signal(false);
   private pending?: Promise<User | null>;
@@ -51,6 +53,7 @@ export class Auth {
 
   setMe(m: Me | null): void {
     this.user.set(m?.user ?? null); this.sessionOrg.set(m?.currentOrganizationId ?? null); if (m) this.tenancy.set(m.tenancyMode);
+    this.isOperator.set(!!m?.isOperator);
     this.pending = Promise.resolve(m?.user ?? null);
   }
 
@@ -60,6 +63,16 @@ export class Auth {
     await this.router.navigate(['/login']);
   }
 }
+
+/**
+ * Administration is for the instance operator only. A `canMatch` that says no lets the router go on to the next route (`**`, the 404 page):
+ * the section's code is never downloaded and its address answers like any unknown page, whoever asks.
+ * canMatch runs before the parent's authGuard, so it resolves the session itself.
+ */
+export const operatorGuard: CanMatchFn = async () => {
+  const auth = inject(Auth);
+  return !!(await auth.ensure()) && auth.isOperator();
+};
 
 export const authGuard: CanActivateFn = async (_r, state) => {
   const auth = inject(Auth), router = inject(Router);
