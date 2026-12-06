@@ -18,6 +18,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Site vitrine : build déposé dans le volume sheeptrack-site par l'application Dokploy du dépôt sheeptrack-site.
+    volumes:
+      - site:/app/site:ro
     environment:
       # Rôle applicatif non propriétaire (RLS appliquée). Le mot de passe est posé par scripts/migrate.mjs.
       # APP_DB_PASSWORD et POSTGRES_PASSWORD : alphanumériques (pas de caractères à encoder dans l'URL).
@@ -70,6 +73,10 @@ services:
       SOURCEMAP_UPLOAD_CONCURRENCY: ${SOURCEMAP_UPLOAD_CONCURRENCY:-8}
       SOURCEMAP_UPLOAD_PER_KEY: ${SOURCEMAP_UPLOAD_PER_KEY:-4}
       SOURCEMAP_UPLOAD_TIMEOUT_MS: ${SOURCEMAP_UPLOAD_TIMEOUT_MS:-120000}
+      # Site vitrine sur /fr/ et /en/ (dépôt sheeptrack-site). Déployer le site d'abord, puis FRONT_OFFICE=true :
+      # sans build dans le volume, l'app refuse de démarrer. Un nouveau build du site est servi sans redémarrer l'app.
+      FRONT_OFFICE: ${FRONT_OFFICE:-false}
+      SITE_DIR: /app/site
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
     # Domaines : onglet Domains de Dokploy (service app, port 3000, HTTPS off : TLS terminé en amont par Caddy).
@@ -101,3 +108,6 @@ networks:
 
 volumes:
   db-data:
+  # Volume Docker partagé avec la stack sheeptrack-site (même nom fixe des deux côtés).
+  site:
+    name: sheeptrack-site

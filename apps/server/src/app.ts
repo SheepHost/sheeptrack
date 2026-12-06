@@ -13,6 +13,7 @@ import { AppModule } from './app.module.js';
 import { config } from './config.js';
 import { TenantContext } from './core/tenant-context.js';
 import { buildPublicSpec, operationId } from './openapi/public-spec.js';
+import { frontOffice } from './front-office.js';
 
 // BigInt columns (bytes, counts) serialize as numbers in JSON responses.
 (BigInt.prototype as unknown as { toJSON(): number }).toJSON = function (this: bigint) { return Number(this); };
@@ -70,6 +71,8 @@ export async function createApp(): Promise<NestExpressApplication> {
   }
   const sdk = config.sdkDir ?? join(repoRoot, 'packages/sdk-web/dist');
   if (existsSync(sdk)) app.use('/sdk', express.static(sdk, { maxAge: '1h' }));
+  // Before the dashboard: the site takes `/` from signed-out visitors and owns /fr, /en, /_next, /_site.
+  if (config.frontOffice) app.use(frontOffice(config.siteDir));
   const dash = dashboardDir();
   if (dash) {
     app.use(express.static(dash, { index: false }));

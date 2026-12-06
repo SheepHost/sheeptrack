@@ -90,6 +90,9 @@ export const config = {
   playerDir: e.PLAYER_DIR || undefined,
   playerOrigin: undefined as string | undefined, // set below
   sdkDir: e.SDK_DIR || undefined,
+  /** Marketing site (build of the sheeptrack-site repository, in SITE_DIR) on /fr and /en, with `/` sent there when signed out. Off by default: self-hosted instances keep the dashboard on `/`. */
+  frontOffice: e.FRONT_OFFICE === 'true',
+  siteDir: e.SITE_DIR || undefined,
   /** AI session summaries through the Claude Agent SDK: on when a credential is set (API key preferred over the Claude subscription token). */
   replayAi: {
     apiKey: e.ANTHROPIC_API_KEY || undefined,
