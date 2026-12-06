@@ -11,7 +11,7 @@ import { llmsTxt } from './llms.js';
 @Controller()
 export class AgentsController {
   // With the marketing site plugged in (FRONT_OFFICE), its pages are listed after the install guide.
-  private readonly body = llmsTxt(config.publicUrl) + (config.frontOffice ? siteLinksForLlms(config.siteDir) : '');
+  private readonly body = llmsTxt(config.publicUrl) + (config.frontOffice ? siteLinksForLlms(config.siteDir, config.publicUrl) : '');
 
   @Get('llms.txt')
   @Header('Content-Type', 'text/plain; charset=utf-8')
