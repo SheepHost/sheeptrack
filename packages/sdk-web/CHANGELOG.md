@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0 - 2026-12-06
+
+- `utm_*`: once the visitor has accepted measurement (full mode), the parameters of the landing page are kept in `sessionStorage` (`pt_utm`) for the tab, so the next full page loads of a multi-page site still carry the campaign. The set expires after 30 minutes without a pageview and is removed when consent is withdrawn. Without consent nothing is written and the parameters live in memory, on the landing page only.
+- A page whose URL carries `utm_*` now replaces the previous set instead of merging into it (an old `utm_term` no longer sticks to a new campaign). A page without `utm_*` keeps the current set.
+
 ## 0.6.0 - 2026-12-01
 
 Fixes from a review of the SDK. Two changes are visible outside it.
