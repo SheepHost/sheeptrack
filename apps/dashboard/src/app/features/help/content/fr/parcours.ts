@@ -61,7 +61,7 @@ Une corrélation n'est pas une cause. Elle indique où chercher, puis il faut v�
 
 Le graphique et le tableau comparent, pour chaque valeur, les conversions créditées au **premier contact** et au **dernier contact** de l'utilisateur.
 
-Un contact est un événement qui porte un \`utm_source\` ou un référent d'un autre site que le vôtre. Sans contact, la conversion est attribuée à \`(direct)\`. Les paramètres \`utm_\` sont lus dans l'URL de la page par le SDK.`,
+Un contact est un événement qui porte un \`utm_source\` ou un référent d'un autre site que le vôtre. Sans contact, la conversion est attribuée à \`(direct)\`. Les paramètres \`utm_\` sont lus dans l'URL de la page par le SDK. Une fois la mesure acceptée par le visiteur, le SDK les garde pour l'onglet (30 minutes d'inactivité au plus) : les pages suivantes d'un site à plusieurs pages portent donc encore la campagne. Sans consentement, ils ne sont lus que sur la page d'arrivée.`,
     },
     {
       id: 'limits',

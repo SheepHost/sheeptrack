@@ -48,7 +48,7 @@ const anon = (a: IngestEvent[]) => { for (const e of a) if (e.identified) { e.di
 const mark = (a: IngestEvent[]) => { if (done.size > 5000) done.clear(); a.forEach((e) => done.add(e.id)); };
 let proof: Promise<unknown> = Promise.resolve(), proofOf: Stored | undefined;
 let timer = 0, saveT = 0, busy = false, adopted = false;
-let lastHref: string | undefined, ref = '', utm: Record<string, string> = {};
+let lastHref: string | undefined, ref = '', utm: Record<string, string> = {}, utmAt = 0;
 let confirmed = false; // true once the fresh remote config has been loaded (a cached one is only a hint)
 let rp: ReplayHandle | null = null, rpLoading = false, rpPaused = false, bannerOpen = false, managing = false;
 let unManage: (() => void) | undefined;
@@ -64,6 +64,18 @@ const ready = new Promise<void>((r) => { onReady = r; });
 const rd = (k: string): any => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
 const wr = (k: string, v: unknown) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* quota / blocked */ } };
 const w = (k: string, v: unknown) => { if (mode() === 'full') wr(k, v); };
+// utm_* of the landing page, kept for the tab so the next full page load still carries the campaign. sessionStorage, full mode only.
+const UTM_KEY = 'pt_utm';
+/** Non-empty utm_* strings, at most UTM_MAX of them (the URL and the storage are both untrusted), each cut to 200 characters. */
+const UTM_MAX = 10;
+const utmOf = (e: Iterable<[string, unknown]>) => { const r: Record<string, string> = {}; for (const [k, v] of e) { if (Object.keys(r).length >= UTM_MAX) break; if (k.startsWith('utm_') && typeof v === 'string' && v) r[k] = v.slice(0, 200); } return r; };
+const dropUtm = () => { try { sessionStorage.removeItem(UTM_KEY); } catch { /* blocked */ } };
+/** The stored set, only in full mode and only while the session it belongs to is alive. */
+const loadUtm = (): Record<string, string> => {
+  if (mode() !== 'full') return {};
+  try { const s = JSON.parse(sessionStorage.getItem(UTM_KEY) || 'null'), age = Date.now() - s?.t; return isObj(s) && isObj(s.u) && age >= 0 && age < SESSION_MS ? utmOf(Object.entries(s.u)) : {}; } catch { return {}; }
+};
+const saveUtm = () => { if (mode() !== 'full' || !Object.keys(utm).length) return; try { sessionStorage.setItem(UTM_KEY, JSON.stringify({ u: utm, t: Date.now() })); } catch { /* quota / blocked */ } };
 // Whatever storage holds can have been edited, truncated or written by another version: each read is checked before it is used.
 const isObj = (v: any): boolean => !!v && typeof v === 'object' && !Array.isArray(v);
 const isCk = (s: any): s is Stored => isObj(s) && isObj(s.c) && typeof s.id === 'string' && typeof s.v === 'number' && typeof s.t === 'number';
@@ -248,6 +260,8 @@ function adopt() {
     if (e.distinct_id === old) e.distinct_id = anonId;
     if (was && sess && e.session_id === was) e.session_id = sess.id; // buffered before the choice: one session id for the whole page
   }
+  if (!Object.keys(utm).length) utm = loadUtm(); // this page's own utm_* win over the stored ones
+  saveUtm();
   adopted = true;
 }
 /** The fresh config. A failure (offline, 5xx) is retried with a growing delay, and at once when the browser comes back online: the page must not stay in 'wait' for ever. */
@@ -267,10 +281,10 @@ async function loadCfg(n = 0) {
   if (!confirmed) cfgT = setTimeout(() => void loadCfg(n + 1), Math.min(3e5, 3e4 * 2 ** n)) as unknown as number;
 }
 /** Withdrawal (FR-CMP-07): persistent identifier gone, send queues emptied. The consent record itself stays: it remembers the refusal. */
-const forget = () => ['pt_id', 'pt_s', 'pt_q', 'pt_u', 'pt_cfg', 'pt_flags'].forEach((k) => wr(k, null));
+const forget = () => { ['pt_id', 'pt_s', 'pt_q', 'pt_u', 'pt_cfg', 'pt_flags'].forEach((k) => wr(k, null)); dropUtm(); };
 function wipe() {
   forget();
-  userId = null; traits = {};
+  userId = null; traits = {}; utm = {}; // the campaign goes with the rest: a later opt-in must not write it back
   // A page that never persisted anything has nothing to forget: when the exempt measurement goes on, it keeps its in-memory id, session and queue.
   if (adopted || mode() !== 'mem') { q = []; pre = []; sess = undefined; anonId = 'anon_' + uuid7(); }
   adopted = false;
@@ -289,6 +303,7 @@ function settle() {
   if (m !== 'full' && rp) { rp.stop(); rp = null; } // the recorder runs with the persistent measurement only
   if (m === 'full' && !adopted) adopt();
   if (m === 'wait') return;
+  if (m !== 'full') dropUtm(); // a leftover from a time consent was given: it is not read, and not kept
   pre.splice(0).forEach((e) => m !== 'off' && route(e));
   activateScripts();
   maybeReplay();
@@ -407,8 +422,11 @@ function pageview() {
   if (href === lastHref) return;
   ref = lastHref ?? (document.referrer ? cleanUrl(document.referrer, drop()) : ''); // cleanUrl('') resolves to the current page
   lastHref = href;
-  const p = new URL(location.href).searchParams;
-  for (const [k, v] of p) if (k.startsWith('utm_')) utm[k] = v.slice(0, 200);
+  const fresh = utmOf(new URL(location.href).searchParams);
+  if (Object.keys(fresh).length) utm = fresh; // a new campaign replaces the old one, it does not mix with it
+  else if (Date.now() - utmAt >= SESSION_MS) utm = {}; // a page left open for more than a session: its campaign is over
+  utmAt = Date.now();
+  saveUtm();
   capture('$pageview');
 }
 function watchNavigation() {
@@ -435,8 +453,9 @@ export const init = g((publicKey: string, options: InitOptions) => {
   env = o.environment;
   ck = rd('pt_consent');
   if (!isCk(ck)) ck = null;
+  utmAt = Date.now();
   const cached = ck?.c.analytics ? rd('pt_cfg') : null;
-  if (isCfg(cached) && cached.consent?.version === ck!.v) { cfg = cached; onConfig(); } // same policy version: safe to trust the stored choice
+  if (isCfg(cached) && cached.consent?.version === ck!.v) { cfg = cached; onConfig(); utm = loadUtm(); } // same policy version: safe to trust the stored choice
   fl = createFlags({ // after the cached config: its cache is only readable once mode() can be 'full'
     key, env, pollMs: o.flagsPollMs ?? 30000, capture, json: getJson, id: () => userId ?? anonId,
     props: () => ({ ...props(), $platform: 'web', ...traits }),
