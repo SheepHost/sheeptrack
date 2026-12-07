@@ -23,11 +23,13 @@
     "build": "node scripts/build.mjs && tsc -p tsconfig.build.json",
     "size": "node scripts/build.mjs && node scripts/size.mjs",
     "typecheck": "pnpm --filter @sheeptrack/protocol run build && tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "devDependencies": {
     "@sheeptrack/protocol": "workspace:*",
     "@types/node": "^24.19.2",
+    "@vitest/coverage-v8": "^5.0.5",
     "esbuild": "^0.28.2",
     "happy-dom": "^21.0.3",
     "jsdom": "^30.1.3",

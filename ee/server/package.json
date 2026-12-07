@@ -8,6 +8,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "pnpm build && node --env-file=../../apps/server/.env.example --test \"dist/**/*.test.js\"",
+    "test:coverage": "pnpm build && node -e \"fs.mkdirSync('coverage',{recursive:true})\" && node --env-file=../../apps/server/.env.example --test --enable-source-maps --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/unit.info \"dist/**/*.test.js\"",
     "test:e2e": "pnpm build && node --env-file-if-exists=../../apps/server/.env --test --test-concurrency=1 \"dist/**/*.e2e.js\""
   },
   "dependencies": {

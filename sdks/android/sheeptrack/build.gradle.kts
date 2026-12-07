@@ -11,6 +11,8 @@ android {
         consumerProguardFiles("consumer-rules.pro")
     }
     testOptions.unitTests.isReturnDefaultValues = true
+    // JaCoCo report of the JVM unit tests (createDebugUnitTestCoverageReport), read by SonarQube in CI.
+    buildTypes { debug { enableUnitTestCoverage = true } }
     publishing { singleVariant("release") { withSourcesJar() } }
 }
 
