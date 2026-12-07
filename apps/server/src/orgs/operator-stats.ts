@@ -29,7 +29,7 @@ export interface Mrr {
 export function estimateMrr(orgs: MrrOrg[], prices: MrrPrice[], defaultCurrency: string): Mrr {
   const lines = new Map<string, { amountCents: number; subscriptions: number }>();
   let unpriced = 0;
-  const unit = (product: string, currency: string) => prices.filter((p) => p.active && p.productKey === product && p.currency === currency && p.unitAmount != null).at(-1)?.unitAmount;
+  const unit = (product: string, currency: string) => prices.findLast((p) => p.active && p.productKey === product && p.currency === currency && p.unitAmount != null)?.unitAmount;
   for (const o of orgs) {
     if (o.billingStatus !== 'active' || !o.stripeSubscriptionId) continue;
     const currency = (o.billingCurrency ?? defaultCurrency).toLowerCase();

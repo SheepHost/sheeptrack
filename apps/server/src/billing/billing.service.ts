@@ -327,7 +327,7 @@ export class BillingService {
     // Only to learn which organization this is: the state that gets written is read again under the lock.
     const probe = await stripeRequest<StripeSubscription>(cfg, 'GET', `subscriptions/${encodeURIComponent(subscriptionId)}`);
     const found = await this.prisma.organization.findUnique({ where: { stripeCustomerId: probe.customer }, select: { id: true } });
-    if (!found) return void this.log.warn(`subscription ${probe.id}: no organization for customer ${probe.customer}`);
+    if (!found) { this.log.warn(`subscription ${probe.id}: no organization for customer ${probe.customer}`); return; }
     const applied = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey(found.id)}))`;
       return this.apply(tx, cfg, found.id, subscriptionId);
@@ -339,7 +339,7 @@ export class BillingService {
   private async apply(tx: Prisma.TransactionClient, cfg: NonNullable<typeof config.stripe>, orgId: string, subscriptionId: string) {
     const sub = await stripeRequest<StripeSubscription>(cfg, 'GET', `subscriptions/${encodeURIComponent(subscriptionId)}`);
     const org = await tx.organization.findUnique({ where: { id: orgId } });
-    if (!org || sub.customer !== org.stripeCustomerId) return void this.log.warn(`subscription ${sub.id}: customer ${sub.customer} no longer matches organization ${orgId}`);
+    if (!org || sub.customer !== org.stripeCustomerId) { this.log.warn(`subscription ${sub.id}: customer ${sub.customer} no longer matches organization ${orgId}`); return; }
     // An older subscription of the same customer must not overwrite the current one.
     if (org.stripeSubscriptionId && org.stripeSubscriptionId !== sub.id && PAID.has(org.billingStatus) && !PAID.has(sub.status)) return;
     const paid = PAID.has(sub.status);

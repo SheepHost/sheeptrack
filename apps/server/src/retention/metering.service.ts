@@ -25,7 +25,7 @@ export class MeteringService {
 
   @Cron('45 3 * * *')
   tick() {
-    return runLocked(this.log, 'metering', async () => void (await this.run()));
+    return runLocked(this.log, 'metering', async () => { await this.run(); });
   }
 
   async run(now = new Date()): Promise<{ org: string; metric: string; counted: number; actual: number; ratio: number }[]> {

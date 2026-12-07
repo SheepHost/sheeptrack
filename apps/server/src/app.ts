@@ -45,7 +45,7 @@ function ingestCors(req: Request, res: Response, next: NextFunction) {
     res.setHeader('Access-Control-Expose-Headers', 'ETag, Retry-After');
     res.setHeader('Access-Control-Max-Age', '86400');
   }
-  if (req.method === 'OPTIONS') return void res.sendStatus(204);
+  if (req.method === 'OPTIONS') { res.sendStatus(204); return; }
   next();
 }
 
