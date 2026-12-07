@@ -118,16 +118,17 @@ subscription from before the two plans (no seat cap) have no member limit.
    everything. `PATCH /operator/billing/products/:key` changes a product's name, description or `active` flag. The `project` products and the module
    keys of the old subscriptions stay in the database (inactive, not sold): they only serve to recognize those subscriptions.
 
-   For a Stripe test account (Stripe in test mode), link the two prices that were created as follows, with an operator's token:
+   In Stripe, create one product per plan with a recurring monthly price (Premium: one unit per organization; Enterprise: one unit per seat,
+   minimum 3 seats enforced by the server), then link the two prices with an operator's token. Use your Stripe test mode first:
 
    ```bash
    curl -X POST "$URL/api/v1/operator/billing/prices" -H "Content-Type: application/json" \
-     -d '{ "productKey": "premium", "stripePriceId": "price_1Ujfg604JXIsNPsxtClKfMsr" }'      # Premium, EUR 19.99 excl. VAT / month
+     -d '{ "productKey": "premium", "stripePriceId": "price_..." }'
    curl -X POST "$URL/api/v1/operator/billing/prices" -H "Content-Type: application/json" \
-     -d '{ "productKey": "enterprise", "stripePriceId": "price_1Ujfg604JXIsNPsxIkRsOH2i" }'   # Enterprise, EUR 14.99 excl. VAT / seat / month
+     -d '{ "productKey": "enterprise", "stripePriceId": "price_..." }'
    ```
 
-   (add your operator authentication headers; Stripe products: `prod_VlC4qAfzzLRS32` and `prod_VlC4TcYugqRMhW`). The response
+   (add your operator authentication headers, and replace `price_...` with your own price ids). The response
    gives `currency` and `unitAmount` read from Stripe: if `currency` is `null`, the price cannot be found in Stripe (wrong key or mode).
    To sell in another currency, create another price for the same product and register it the same way.
 3. **Allowances**: `PATCH /api/v1/operator/billing/settings` `{ freeLimits, premiumLimits, enterpriseLimits, defaultCurrency }`,
