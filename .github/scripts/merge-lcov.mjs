@@ -34,7 +34,9 @@ const toRepoPath = (pkg, path) => {
   return p.startsWith('../') || p === '..' || isAbsolute(p) || SKIPPED.test(p) ? null : p;
 };
 
-const kept = [];
+// One record per file: the same source file is covered by several reports (the server by its unit and e2e tests, and by
+// ee/server), and the hit counts are added up.
+const files = new Map();
 for (const { pkg, file } of reports) {
   let records = 0, dropped = 0;
   for (const block of readFileSync(file, 'utf8').split(/^end_of_record\s*$/m)) {
@@ -43,10 +45,24 @@ for (const { pkg, file } of reports) {
     const path = toRepoPath(pkg, sf[1].trim());
     if (!path) { dropped++; continue; }
     records++;
-    kept.push(`${block.slice(sf.index).replace(/^SF:.+$/m, `SF:${path}`).trim()}\nend_of_record`);
+    const entry = files.get(path) ?? { lines: new Map(), branches: new Map() };
+    files.set(path, entry);
+    for (const [, line, hits] of block.matchAll(/^DA:(\d+),(\d+)/gm)) entry.lines.set(+line, (entry.lines.get(+line) ?? 0) + +hits);
+    for (const [, key, taken] of block.matchAll(/^BRDA:(\d+,[^,]+,[^,]+),(\d+|-)$/gm)) {
+      entry.branches.set(key, (entry.branches.get(key) ?? 0) + (taken === '-' ? 0 : +taken));
+    }
   }
   console.log(`${file}: ${records} files kept, ${dropped} outside the sources`);
 }
+
+const kept = [...files].sort(([a], [b]) => (a < b ? -1 : 1)).map(([path, { lines, branches }]) => {
+  const out = [`SF:${path}`];
+  for (const [line, hits] of [...lines].sort((a, b) => a[0] - b[0])) out.push(`DA:${line},${hits}`);
+  out.push(`LF:${lines.size}`, `LH:${[...lines.values()].filter((h) => h > 0).length}`);
+  for (const [key, taken] of branches) out.push(`BRDA:${key},${taken}`);
+  out.push(`BRF:${branches.size}`, `BRH:${[...branches.values()].filter((h) => h > 0).length}`, 'end_of_record');
+  return out.join('\n');
+});
 
 if (!kept.length) {
   console.error('No coverage record found: did `pnpm test:coverage` run?');
@@ -54,4 +70,4 @@ if (!kept.length) {
 }
 mkdirSync(dirname(output), { recursive: true });
 writeFileSync(output, `${kept.join('\n')}\n`);
-console.log(`${output}: ${kept.length} records from ${reports.length} reports`);
+console.log(`${output}: ${kept.length} files from ${reports.length} reports`);
