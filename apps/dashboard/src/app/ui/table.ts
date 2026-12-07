@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, TemplateRef, computed, contentChild, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, TemplateRef, contentChild, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { Download } from 'lucide-angular';
 import { I18n } from '../core/i18n';
 import type { GuideSlug } from '../features/help/guide.model';

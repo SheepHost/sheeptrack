@@ -1,138 +1,139 @@
-# Installation sur Dokploy
+# Installing on Dokploy
 
-Objectif : une instance `https://tracking.sheephost.fr` opérationnelle en moins de 15 minutes.
-Référence : CDC « Déploiement et exploitation » (lignes 1946-2023) et SEC-12.
+Goal: a working `https://analytics.example.com` instance in under 15 minutes.
+Reference: the specification's "Deployment and operations" section (lines 1946-2023) and SEC-12.
 
-## 1. Stockage objet (O5)
+## 1. Object storage (O5)
 
-Dans RustFS (Sheephost) :
+In RustFS (S3):
 
-1. Créer un bucket dédié, par exemple `sheeptrack`.
-2. Créer un identifiant limité à ce bucket (lecture, écriture, suppression, liste).
-3. Activer le chiffrement côté serveur (SSE) sur le bucket.
-4. Noter l'endpoint, la région, la clé d'accès et la clé secrète.
+1. Create a dedicated bucket, for example `sheeptrack`.
+2. Create a credential limited to that bucket (read, write, delete, list).
+3. Enable server-side encryption (SSE) on the bucket.
+4. Note the endpoint, region, access key and secret key.
 
 ## 2. Secrets
 
-Générer les secrets (alphanumériques pour les mots de passe, qui vont dans une URL) :
+Generate the secrets (alphanumeric for passwords, since they end up in a URL):
 
 ```bash
 openssl rand -hex 32   # POSTGRES_PASSWORD
 openssl rand -hex 32   # APP_DB_PASSWORD
 openssl rand -hex 32   # JWT_SECRET
-openssl rand -hex 32   # ENCRYPTION_KEY (ne jamais la changer ensuite : elle chiffre les secrets TOTP/SSO)
+openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts the TOTP/SSO secrets)
 ```
 
-## 3. Projet Dokploy
+## 3. Dokploy project
 
-1. Créer un service « Compose » à partir de ce dépôt avec **Compose Path = `./deploy/docker-compose.yml`**. Le `docker-compose.yml` racine est la stack locale : il publie le port 3000 sur `127.0.0.1` avec des secrets de dev et échoue sur Dokploy (`port is already allocated`). Le compose de prod ne publie aucun port : Traefik joint l'app par `dokploy-network`. L'image est construite par Dokploy depuis le dépôt.
-2. Renseigner les variables d'environnement Dokploy (modèle complet : `deploy/.env.example`) :
+1. Create a "Compose" service from this repository with **Compose Path = `./deploy/docker-compose.yml`**. The `docker-compose.yml` at the repo root is the local stack: it publishes port 3000 on `127.0.0.1` with dev secrets and fails on Dokploy (`port is already allocated`). The production compose publishes no port: Traefik reaches the app through `dokploy-network`. Dokploy builds the image from the repository.
+2. Set the Dokploy environment variables (full template: `deploy/.env.example`):
 
-| Variable | Obligatoire | Rôle |
+| Variable | Required | Purpose |
 |---|---|---|
-| `POSTGRES_PASSWORD` | oui | mot de passe du superutilisateur `postgres` (migrations) |
-| `APP_DB_PASSWORD` | oui | mot de passe du rôle `sheeptrack_app` (application, RLS) |
-| `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | oui | stockage objet |
-| `S3_BUCKET`, `S3_REGION` | non | défauts `sheeptrack`, `us-east-1` |
-| `JWT_SECRET`, `ENCRYPTION_KEY` | oui | sessions et chiffrement des secrets ; avec un `PUBLIC_URL` https, le serveur refuse de démarrer si l'un fait moins de 32 caractères ou contient `change-me` |
-| `TRUST_PROXY` | **oui** | IP du seul conteneur Traefik (`docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}" dokploy-traefik`). Jamais un sous-réseau entier : tout conteneur du réseau pourrait usurper l'IP client via `X-Forwarded-For`. |
-| `PLAYER_ORIGIN` | non | URL absolue d'un **second domaine** servant la même app (ex. `https://player.tracking.sheephost.fr`). Sans elle le replay reste blanc (voir ci-dessous). |
-| `TENANCY_MODE` | non | `single` (défaut) ou `multi` |
-| `SIGNUP_ENABLED` | non | inscription libre, `multi` seulement |
-| `SMTP_URL`, `SMTP_FROM` | non (**oui** en `multi`) | e-mails d’invitation, de vérification et de réinitialisation du mot de passe (« Mot de passe oublié ? »). En `multi`, la vérification d'e-mail est active par défaut : sans SMTP les nouveaux comptes ne reçoivent jamais leur lien (sans SMTP, les logs ne contiennent que le destinataire et le sujet ; le lien n’y est écrit que hors production, `NODE_ENV` ≠ `production`) |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | non | SSO |
-| `CONSENT_LOG_RETENTION_DAYS`, `LOG_LEVEL` | non | défauts 395 et `info` |
-| `OPERATOR_EMAILS` | non | opérateurs de l'instance (plans, organisations, support), e-mail vérifié requis |
-| `METRICS_TOKEN` | non | jeton Bearer pour `/metrics` ; vide = réseau interne seulement |
-| `REQUIRE_EMAIL_VERIFICATION`, `SIGNUP_RATE_PER_HOUR`, `ORG_DELETION_GRACE_DAYS`, `DEFAULT_PLAN` | non | mode `multi` : défauts `true`, 5, 14, aucun plan |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | non | facturation en libre-service (les deux ou aucune), webhook `POST /api/v1/billing/webhook` |
-| `GITHUB_API_URL` | non | API GitHub de l'intégration par projet (*Paramètres > Projet > GitHub*), défaut `https://api.github.com` ; GitHub Enterprise Server : `https://<hôte>/api/v3`. Webhook à déclarer dans le dépôt : `POST /api/v1/github/webhook/<id du projet>` |
-| `ANTHROPIC_API_KEY` ou `CLAUDE_CODE_OAUTH_TOKEN` | non | résumés IA des sessions (Claude Agent SDK). Clé de la Console Claude, ou jeton d'abonnement obtenu par `claude setup-token`. Facultatif : chaque organisation peut aussi saisir sa propre clé API Anthropic dans *Organisation > IA* (chiffrée avec `ENCRYPTION_KEY`, prioritaire sur celle de l'instance). Sans aucune clé, la fonction est désactivée (le dashboard l'indique) |
-| `REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR` | non | défauts `claude-sonnet-5-5`, `low`, 20 résumés par projet et par heure |
-| `API_RATE_PER_SECOND`, `API_RATE_BURST` | non | limite de l'API REST par clé privée `sk_…` (défauts 10 requêtes par seconde, réserve de 50) ; le MCP a sa propre limite. `API_UPLOAD_RATE_PER_SECOND`, `API_UPLOAD_RATE_BURST` : seau à part pour l'envoi de source maps (50 et 500) ; `SOURCEMAP_UPLOAD_CONCURRENCY`, `SOURCEMAP_UPLOAD_PER_KEY`, `SOURCEMAP_UPLOAD_TIMEOUT_MS` : envois de source maps traités en même temps (8, dont 4 au plus par clé ; chacun garde son fichier en mémoire jusqu'à 50 Mo) et délai (120 s) après lequel un envoi trop lent est coupé |
+| `POSTGRES_PASSWORD` | yes | password of the `postgres` superuser (migrations) |
+| `APP_DB_PASSWORD` | yes | password of the `sheeptrack_app` role (application, RLS) |
+| `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | yes | object storage |
+| `PUBLIC_URL` | yes | public URL of the instance, e.g. `https://analytics.example.com` |
+| `S3_BUCKET`, `S3_REGION` | no | default to `sheeptrack`, `us-east-1` |
+| `JWT_SECRET`, `ENCRYPTION_KEY` | yes | sessions and secret encryption; with an https `PUBLIC_URL`, the server refuses to start if either is shorter than 32 characters or contains `change-me` |
+| `TRUST_PROXY` | **yes** | IP of the Traefik container only (`docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}" dokploy-traefik`). Never a whole subnet: any container on the network could then spoof the client IP via `X-Forwarded-For`. |
+| `PLAYER_ORIGIN` | no | absolute URL of a **second domain** serving the same app (e.g. `https://player.analytics.example.com`). Without it, the replay stays blank (see below). |
+| `TENANCY_MODE` | no | `single` (default) or `multi` |
+| `SIGNUP_ENABLED` | no | open sign-up, `multi` only |
+| `SMTP_URL`, `SMTP_FROM` | no (**yes** in `multi`) | invitation, verification and password-reset emails ("Forgot your password?"). In `multi`, email verification is on by default: without SMTP, new accounts never receive their link (without SMTP, the logs contain only the recipient and the subject; the link is written there only outside production, i.e. `NODE_ENV` ≠ `production`) |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | no | SSO |
+| `CONSENT_LOG_RETENTION_DAYS`, `LOG_LEVEL` | no | default to 395 and `info` |
+| `OPERATOR_EMAILS` | no | instance operators (plans, organizations, support); verified email required |
+| `METRICS_TOKEN` | no | Bearer token for `/metrics`; empty = internal network only |
+| `REQUIRE_EMAIL_VERIFICATION`, `SIGNUP_RATE_PER_HOUR`, `ORG_DELETION_GRACE_DAYS`, `DEFAULT_PLAN` | no | `multi` mode: default to `true`, 5, 14, no plan |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | no | self-service billing (both or neither), webhook `POST /api/v1/billing/webhook` |
+| `GITHUB_API_URL` | no | GitHub API of the per-project integration (*Settings > Project > GitHub*), defaults to `https://api.github.com`; GitHub Enterprise Server: `https://<host>/api/v3`. Webhook to add in the repository: `POST /api/v1/github/webhook/<project id>` |
+| `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` | no | AI session summaries (Claude Agent SDK). Either a Claude Console key, or a subscription token obtained with `claude setup-token`. Optional: each organization can also enter its own Anthropic API key in *Organization > AI* (encrypted with `ENCRYPTION_KEY`, takes priority over the instance key). With no key at all, the feature is disabled (the dashboard says so) |
+| `REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR` | no | default to `claude-sonnet-5-5`, `low`, 20 summaries per project per hour |
+| `API_RATE_PER_SECOND`, `API_RATE_BURST` | no | REST API limit per private `sk_…` key (defaults: 10 requests per second, burst of 50); the MCP has its own limit. `API_UPLOAD_RATE_PER_SECOND`, `API_UPLOAD_RATE_BURST`: separate bucket for source map uploads (50 and 500); `SOURCEMAP_UPLOAD_CONCURRENCY`, `SOURCEMAP_UPLOAD_PER_KEY`, `SOURCEMAP_UPLOAD_TIMEOUT_MS`: source map uploads processed at the same time (8, at most 4 per key; each keeps its file in memory, up to 50 MB) and the delay (120 s) after which a too-slow upload is cut off |
 
-3. Vérifier que le réseau `dokploy-network` existe (créé par Dokploy).
-4. Onglet Domains du compose dans Dokploy : ajouter `tracking.sheephost.fr` (service `app`, port 3000, HTTPS désactivé car TLS est terminé en amont par Caddy). Aucun label Traefik dans le compose.
+3. Check that the `dokploy-network` network exists (created by Dokploy).
+4. In the compose's Domains tab in Dokploy: add `analytics.example.com` (service `app`, port 3000, HTTPS disabled because TLS is terminated upstream by Caddy). No Traefik labels in the compose.
 
-### Replay (SEC-07) : domaine du player
+### Replay (SEC-07): player domain
 
-Le player rejoue le DOM enregistré dans une iframe interne ; Chrome n'y donne accès que si le player n'est PAS en origine opaque. `allow-same-origin` + `allow-scripts` sur la même origine que le dashboard est interdit (le contenu enregistré lirait les cookies), donc :
+The player replays the recorded DOM inside an internal iframe; Chrome only gives it access if the player is NOT in an opaque origin. `allow-same-origin` + `allow-scripts` on the same origin as the dashboard is forbidden (the recorded content could read the cookies), so:
 
-1. Créer un second domaine (ex. `player.tracking.sheephost.fr`) vers le même conteneur : même réglage dans l'onglet Domains de Dokploy, et le certificat côté Caddy.
-2. Poser `PLAYER_ORIGIN=https://player.tracking.sheephost.fr`. Le serveur refuse de démarrer si c'est la même origine que `PUBLIC_URL`.
-3. Ne jamais poser de cookie `Domain=` sur le domaine parent ; ne pas se connecter au dashboard via ce second domaine.
+1. Create a second domain (e.g. `player.analytics.example.com`) pointing to the same container: same setup in Dokploy's Domains tab, plus the certificate on the Caddy side.
+2. Set `PLAYER_ORIGIN=https://player.analytics.example.com`. The server refuses to start if it is the same origin as `PUBLIC_URL`.
+3. Never set a `Domain=` cookie on the parent domain; do not log in to the dashboard through this second domain.
 
-Sans `PLAYER_ORIGIN` : iframe `sandbox="allow-scripts"` seule, sûre mais replay vide. En dev, utiliser `http://127.0.0.1:3000` quand le dashboard est ouvert sur `http://localhost:3000` (cookies distincts).
+Without `PLAYER_ORIGIN`: the iframe uses `sandbox="allow-scripts"` alone, which is safe but leaves the replay empty. In dev, use `http://127.0.0.1:3000` when the dashboard is open on `http://localhost:3000` (separate cookies).
 
-### Replay : canvas et iframes (réglages du projet, désactivés par défaut)
+### Replay: canvas and iframes (project settings, off by default)
 
-Ces options n'élargissent aucun sandbox : l'iframe interne du player reste `allow-same-origin` sans `allow-scripts` (détails et analyse dans [replay-canvas.md](replay-canvas.md)).
+These options do not widen any sandbox: the player's internal iframe stays `allow-same-origin` without `allow-scripts` (details and analysis in [replay-canvas.md](replay-canvas.md)).
 
-- **Enregistrer les canvas** (`settings.replay.canvas`) : images WebP, 2 par seconde, qualité 0,4. Compter 40 à 120 Ko/s pour un canvas animé plein écran. Le player n'accepte que des images WebP/PNG/JPEG validées (pas de SVG). rrweb crée un worker depuis une URL `blob:` : si la CSP du site l'interdit (`worker-src`), le replay continue sans canvas.
-- **Enregistrer les iframes d'autres origines** (`settings.replay.cross_origin_iframes` + `iframe_parent_origins`) : autre domaine, mais aussi autre port ou autre protocole du même hôte. Le SDK doit aussi être chargé dans la page de l'iframe, avec la même clé, et l'origine de l'iframe doit figurer dans les Origines autorisées du projet (la liste des pages parentes ne règle que la transmission des événements). rrweb y envoie les événements à la page parente avec `postMessage(…, '*')` ; le SDK de l'iframe ne le fait que si l'origine du parent, lue dans `location.ancestorOrigins`, figure dans `iframe_parent_origins`. Sans `ancestorOrigins` (Firefox) ou hors liste, l'iframe enregistre sa propre session. Limite : après un saut loin dans le replay, le player repart du dernier snapshot complet de la page parente ; l'iframe reste vide jusqu'à son propre snapshot suivant (2 minutes au plus). Ajouter aussi un `frame-ancestors` restrictif sur la page de l'iframe.
-- Les iframes de même origine sont toujours enregistrées, sans option.
+- **Record canvases** (`settings.replay.canvas`): WebP images, 2 per second, quality 0.4. Expect 40 to 120 KB/s for a full-screen animated canvas. The player only accepts validated WebP/PNG/JPEG images (no SVG). rrweb creates a worker from a `blob:` URL: if the site's CSP forbids it (`worker-src`), the replay continues without the canvas.
+- **Record iframes from other origins** (`settings.replay.cross_origin_iframes` + `iframe_parent_origins`): a different domain, but also a different port or protocol on the same host. The SDK must also be loaded in the iframe's page, with the same key, and the iframe's origin must be listed in the project's Allowed origins (the parent pages list only governs event forwarding). rrweb sends the events there to the parent page with `postMessage(…, '*')`; the iframe's SDK does so only if the parent's origin, read from `location.ancestorOrigins`, is in `iframe_parent_origins`. Without `ancestorOrigins` (Firefox) or outside the list, the iframe records its own session. Limitation: after a long jump in the replay, the player restarts from the parent page's last full snapshot; the iframe stays empty until its own next snapshot (2 minutes at most). Also add a restrictive `frame-ancestors` on the iframe's page.
+- Same-origin iframes are always recorded, with no option needed.
 
-## 4. Premier démarrage
+## 4. First start
 
-1. Déployer. Le conteneur `app` lance les migrations (verrou PostgreSQL) puis le serveur.
-2. Vérifier : `https://tracking.sheephost.fr/healthz` renvoie OK, `/readyz` vérifie la base et S3.
-3. Créer le premier compte depuis l'interface (en mode `single`, l'inscription se ferme après le premier compte).
-4. Créer le premier projet, renseigner ses origines autorisées, puis copier le snippet depuis l'écran d'installation.
+1. Deploy. The `app` container runs the migrations (PostgreSQL lock) and then the server.
+2. Check: `https://analytics.example.com/healthz` returns OK; `/readyz` checks the database and S3.
+3. Create the first account from the UI (in `single` mode, sign-up closes after the first account).
+4. Create the first project, set its allowed origins, then copy the snippet from the install screen.
 
-## 5. Sauvegarde et restauration
+## 5. Backup and restore
 
-Le serveur fait lui-même une sauvegarde quotidienne à 04:15 : `pg_dump` (format custom, compressé) envoyé dans le bucket S3 sous `backups/`, avec une rétention de 14 jours (les dumps plus anciens sont supprimés). Il faut que `DATABASE_MIGRATE_URL` soit défini, sinon la sauvegarde est sautée et un avertissement est écrit dans les logs. Le dump est gardé en mémoire avant l'envoi : sur une très grosse base, prévoir la RAM correspondante.
+The server runs its own daily backup at 04:15: `pg_dump` (custom format, compressed) uploaded to the S3 bucket under `backups/`, with 14 days of retention (older dumps are deleted). `DATABASE_MIGRATE_URL` must be set, otherwise the backup is skipped and a warning is written to the logs. The dump is held in memory before upload: on a very large database, plan for the matching amount of RAM.
 
-Sauvegarde manuelle (avant une mise à jour, par exemple) :
-
-```bash
-docker exec <conteneur-db> pg_dump -U postgres -Fc sheeptrack > sheeptrack-$(date +%F).dump
-```
-
-Les blobs de replay sont dans le bucket S3 : les sauvegarder avec la même politique (RPO 24 h, RTO 2 h).
-
-Restauration (à tester chaque trimestre) :
+Manual backup (before an update, for example):
 
 ```bash
-docker exec -i <conteneur-db> pg_restore -U postgres -d sheeptrack --clean --if-exists < sheeptrack-AAAA-MM-JJ.dump
+docker exec <db-container> pg_dump -U postgres -Fc sheeptrack > sheeptrack-$(date +%F).dump
 ```
 
-## 5 bis. Modules payants et clé de licence
+Replay blobs live in the S3 bucket: back them up with the same policy (RPO 24 h, RTO 2 h).
 
-Tout le cœur est libre et gratuit : analytics, replay, flags, expériences, cohortes, tableaux de bord, API, MCP, SDK. Les modules ci-dessous sont payants.
+Restore (to be tested every quarter):
 
-| Module | Ce qu'il active |
+```bash
+docker exec -i <db-container> pg_restore -U postgres -d sheeptrack --clean --if-exists < sheeptrack-YYYY-MM-DD.dump
+```
+
+## 5 bis. Paid modules and license key
+
+The whole core is free and open: analytics, replay, flags, experiments, cohorts, dashboards, API, MCP, SDKs. The modules below are paid.
+
+| Module | What it enables |
 |---|---|
-| `ai_replay` | Résumés IA des sessions (code dans `ee/`, absent d'une instance AGPL) |
-| `sso` | Configuration du SSO OIDC par organisation (la connexion par SSO déjà configurée ne s'arrête jamais) |
-| `extended_replay`, `s3_export`, `audit_log_advanced` | Réservés : pas encore de fonction (voir docs/TODO.md) |
+| `ai_replay` | AI session summaries (code in `ee/`, absent from an AGPL instance) |
+| `sso` | Per-organization OIDC SSO configuration (SSO login that is already configured never stops working) |
+| `extended_replay`, `s3_export`, `audit_log_advanced` | Reserved: no feature yet (see docs/TODO.md) |
 
-**Instance auto-hébergée** : sans clé, tout le cœur fonctionne et les modules payants sont éteints (402 `module_required` sur leurs routes). Pour les activer, poser la clé reçue de l'éditeur dans l'environnement :
+**Self-hosted instance**: without a key, the whole core works and the paid modules are off (402 `module_required` on their routes). To enable them, put the key you received from the vendor in the environment:
 
 ```
 SHEEPTRACK_LICENSE_KEY=STL1.…
 ```
 
-- La clé est liée à l'hôte de `PUBLIC_URL` (ou valable partout si elle est émise pour `*`), liste les modules autorisés et une date de fin. Elle est vérifiée hors ligne (signature Ed25519) : aucun appel réseau, aucune donnée envoyée.
-- Au démarrage, une ligne du journal donne l'état : licence valide jusqu'à telle date, clé refusée (avec la raison : signature, hôte, horloge), ou aucune clé.
-- Après la date de fin, les modules continuent 14 jours (délai de grâce) avec un avertissement dans le journal, puis s'éteignent. L'expiration est jugée à chaque requête : pas besoin de redémarrer. Le renouvellement se fait en remplaçant la clé et en redémarrant.
-- Une clé invalide ou expirée n'empêche jamais le serveur de démarrer ni le cœur de fonctionner.
-- Si l'horloge du serveur recule de plus d'un jour avant la date d'émission de la clé, les modules s'éteignent : vérifier le NTP.
-- `GET /api/v1/organizations/:orgId/modules` donne à un membre les modules disponibles et l'état de la licence (pour le tableau de bord).
+- The key is bound to the host of `PUBLIC_URL` (or valid anywhere if issued for `*`), lists the allowed modules and an end date. It is verified offline (Ed25519 signature): no network call, no data sent.
+- At startup, one log line gives the status: license valid until a given date, key rejected (with the reason: signature, host, clock), or no key.
+- After the end date, the modules keep working for 14 days (grace period) with a warning in the log, then switch off. Expiry is checked on every request: no restart needed. To renew, replace the key and restart.
+- An invalid or expired key never stops the server from starting or the core from working.
+- If the server clock goes back by more than a day before the key's issue date, the modules switch off: check NTP.
+- `GET /api/v1/organizations/:orgId/modules` gives a member the available modules and the license status (for the dashboard).
 
-**Édition commerciale (`ee/`)** : le dossier `ee/` est chargé s'il est présent (voir `ee/README.md`) ; `SHEEPTRACK_EE=off` l'ignore. Au démarrage, le journal dit si elle est chargée, absente (normal pour une instance AGPL) ou cassée.
+**Commercial edition (`ee/`)**: the `ee/` folder is loaded if present (see `ee/README.md`); `SHEEPTRACK_EE=off` ignores it. At startup, the log says whether it is loaded, absent (normal for an AGPL instance) or broken.
 
-**Instance hébergée (mode `multi` avec Stripe)** : un module s'active par organisation, selon son abonnement (voir docs/ops.md « Modules »). Une clé de licence posée sur l'instance accorde en plus ses modules à toutes les organisations. En mode `multi` sans Stripe, seule la clé de licence compte. Un module non acheté répond 402 `module_required`.
+**Hosted instance (`multi` mode with Stripe)**: a module is enabled per organization, according to its subscription (see docs/ops.md "Modules"). A license key set on the instance additionally grants its modules to all organizations. In `multi` mode without Stripe, only the license key counts. A module that was not purchased answers 402 `module_required`.
 
-## 6. Mise à jour
+## 6. Updating
 
-1. Publier une version (tag `vX.Y.Z`) : la CI construit l'image multi-architecture et la pousse sur GHCR.
-2. Copier le digest affiché dans le résumé du job `deploy` dans `SHEEPTRACK_IMAGE`, puis redéployer.
-3. Les migrations sont additives : pour revenir en arrière, remettre le digest précédent.
+1. Publish a release (tag `vX.Y.Z`): CI builds the multi-architecture image and pushes it to GHCR.
+2. Copy the digest shown in the `deploy` job summary into `SHEEPTRACK_IMAGE`, then redeploy.
+3. Migrations are additive: to roll back, put the previous digest back.
 
-## 7. Supervision
+## 7. Monitoring
 
-- Uptime Kuma : moniteur HTTP sur `https://tracking.sheephost.fr/readyz`.
-- Métriques Prometheus sur `/metrics` (à protéger ou à restreindre au réseau de supervision).
-- Alertes d'espace disque sur le volume `db-data` et sur le bucket.
-- Logs JSON du conteneur `app`.
+- Uptime Kuma: HTTP monitor on `https://analytics.example.com/readyz`.
+- Prometheus metrics on `/metrics` (protect it or restrict it to the monitoring network).
+- Disk space alerts on the `db-data` volume and on the bucket.
+- JSON logs from the `app` container.

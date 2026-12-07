@@ -1,157 +1,157 @@
-# API et MCP
+# API and MCP
 
-Deux façons de piloter un projet SheepTrack sans passer par le dashboard : l'API REST `/api/v1` et le serveur MCP `/mcp`. Les deux s'authentifient avec une clé privée du projet (`sk_…`) et partagent les mêmes portées, la même isolation entre organisations et le même journal d'audit.
+Two ways to drive a SheepTrack project without going through the dashboard: the `/api/v1` REST API and the `/mcp` MCP server. Both authenticate with a project private key (`sk_…`) and share the same scopes, the same isolation between organizations and the same audit log.
 
-Guide utilisateur : « Utiliser l'API » et « Connecter un assistant IA (MCP) » dans `/help`.
+User guide: "Use the API" and "Connect an AI assistant (MCP)" in `/help`.
 
-## Authentification
+## Authentication
 
 ```bash
-curl -H "Authorization: Bearer sk_…" https://votre-instance/api/v1/projects
+curl -H "Authorization: Bearer sk_…" https://your-instance/api/v1/projects
 ```
 
-- Une clé est créée dans Paramètres > Clés (rôle administrateur) ; le secret n'est montré qu'une fois, seule son empreinte sha256 est stockée.
-- Elle est liée à un projet. Un identifiant d'un autre projet ou d'une autre organisation répond 404, jamais 403.
-- Elle n'atteint jamais les routes d'administration (`MinRole('admin')` ou plus), ni celles qui demandent une session (`NoTenant`).
-- Révocation et renouvellement : effet immédiat.
+- A key is created in Settings > Keys (admin role); the secret is shown only once, and only its sha256 fingerprint is stored.
+- It is bound to one project. An ID from another project or another organization returns 404, never 403.
+- It never reaches the admin routes (`MinRole('admin')` or higher), nor those that require a session (`NoTenant`).
+- Revocation and renewal take effect immediately.
 
-## Portées
+## Scopes
 
-| Portée | Donne |
+| Scope | Grants |
 |---|---|
-| `read` | lecture de tous les domaines |
-| `write` | écriture dans tous les domaines (sans lecture) |
-| `<domaine>:read`, `<domaine>:write` | un seul domaine |
+| `read` | read access to all areas |
+| `write` | write access to all areas (without read) |
+| `<area>:read`, `<area>:write` | a single area |
 | `sourcemaps` | `POST /api/v1/sourcemaps` |
-| `export` | définie, mais aucune route ne la demande aujourd'hui |
+| `export` | defined, but no route requires it today |
 
-Domaines : `analytics` (événements, analyses, heatmaps, temps réel), `flags`, `experiments`, `errors`, `sessions` (replays, commentaires, résumés IA), `cohorts`, `dashboards` (avec les annotations).
+Areas: `analytics` (events, analyses, heatmaps, real time), `flags`, `experiments`, `errors`, `sessions` (replays, comments, AI summaries), `cohorts`, `dashboards` (with annotations).
 
-- `write` n'implique pas `read`, ni `<domaine>:write` le `<domaine>:read`.
-- Une route sans domaine (le projet, les liens de partage) n'accepte que `read` et `write`.
-- Une clé qui peut écrire quelque part agit comme un `member` ; une clé en lecture seule comme un `viewer`. Les flags de production restent réservés aux administrateurs.
-- Le domaine d'une route vient de `@Resource('…')` sur son contrôleur (`apps/server/src/auth/decorators.ts`), la table des portées de `apps/server/src/auth/scopes.ts`. Une route sans `@Resource` ne s'ouvre pas aux portées par domaine.
-- Une portée manquante répond 403 : `API key lacks scope "flags:write" (or "write")`.
+- `write` does not imply `read`, and `<area>:write` does not imply `<area>:read`.
+- A route with no area (the project, share links) accepts only `read` and `write`.
+- A key that can write anywhere acts as a `member`; a read-only key acts as a `viewer`. Production flags stay reserved for admins.
+- A route's area comes from `@Resource('…')` on its controller (`apps/server/src/auth/decorators.ts`); the scope table is in `apps/server/src/auth/scopes.ts`. A route without `@Resource` is not open to per-area scopes.
+- A missing scope returns 403: `API key lacks scope "flags:write" (or "write")`.
 
-## Limite de débit
+## Rate limit
 
-Seau de jetons par clé (en mémoire, un seul processus) : `API_RATE_PER_SECOND` (10) et `API_RATE_BURST` (50). Les sessions du dashboard (cookie) ne sont pas limitées ici.
+Token bucket per key (in memory, single process): `API_RATE_PER_SECOND` (10) and `API_RATE_BURST` (50). Dashboard sessions (cookie) are not limited here.
 
-Chaque réponse porte `RateLimit-Limit`, `RateLimit-Remaining` et `RateLimit-Reset` (secondes avant réserve pleine). Au-delà : 429, `Retry-After` en secondes, même corps d'erreur que les autres. Un appel refusé pour portée manquante consomme un jeton.
+Every response carries `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` (seconds until the bucket is full again). Beyond the limit: 429, `Retry-After` in seconds, same error body as the others. A call rejected for a missing scope still consumes a token.
 
-`/mcp` est hors de ce seau : il a sa propre limite (5 requêtes par seconde, réserve de 20, par clé). `POST /api/v1/sourcemaps` a un seau à part, plus large (`API_UPLOAD_RATE_PER_SECOND` 50, `API_UPLOAD_RATE_BURST` 500, `@RateTier('uploads')`), parce qu'une CI envoie des centaines de fichiers d'un coup avec le CLI, qui ne réessaie pas sur 429. La taille maximale (50 Mo par fichier) et l'audit restent. Comme chaque fichier est gardé en mémoire avant traitement, un plafond d'envois simultanés par instance (`SOURCEMAP_UPLOAD_CONCURRENCY`, 8 par défaut, soit au plus 400 Mo de tampons) dont 4 au plus par clé (`SOURCEMAP_UPLOAD_PER_KEY`, pour qu'un locataire ne prenne pas tout le lot) les fait attendre leur tour ; la lecture du corps d'un envoi est coupée au-delà de `SOURCEMAP_UPLOAD_TIMEOUT_MS` (120 s), ce qui libère sa place (un client qui envoie le corps octet par octet ne la garde pas) ; une fois le fichier reçu, l'écriture S3 et les appels à la base vont à leur terme et la place reste prise jusque-là, sans délai propre ; au-delà de 256 en attente sur l'instance, ou de 32 en attente pour une même clé, 429 avec `Retry-After` ; un envoi dont le client est parti pendant l'attente est abandonné sans être lu. Un locataire peut encore occuper 4 des 8 places pendant le délai : la limite par clé réduit le risque, elle ne l'annule pas. Pas encore de quota d'octets par release.
+`/mcp` is outside this bucket: it has its own limit (5 requests per second, burst of 20, per key). `POST /api/v1/sourcemaps` has a separate, wider bucket (`API_UPLOAD_RATE_PER_SECOND` 50, `API_UPLOAD_RATE_BURST` 500, `@RateTier('uploads')`), because a CI job sends hundreds of files at once with the CLI, which does not retry on 429. The maximum size (50 MB per file) and the audit remain. Since each file is held in memory before processing, a cap on simultaneous uploads per instance (`SOURCEMAP_UPLOAD_CONCURRENCY`, 8 by default, so at most 400 MB of buffers), of which at most 4 per key (`SOURCEMAP_UPLOAD_PER_KEY`, so one tenant cannot take the whole pool), makes them wait their turn. Reading an upload's body is cut off after `SOURCEMAP_UPLOAD_TIMEOUT_MS` (120 s), which frees its slot (a client sending the body byte by byte does not hold it). Once the file is received, the S3 write and the database calls run to completion and the slot stays taken until then, with no timeout of their own. Beyond 256 waiting on the instance, or 32 waiting for a single key, the answer is 429 with `Retry-After`. An upload whose client left while waiting is dropped without being read. A tenant can still occupy 4 of the 8 slots during the timeout: the per-key limit reduces the risk, it does not eliminate it. There is no per-release byte quota yet.
 
 ## Pagination
 
-Les listes qui peuvent grossir se lisent par curseur : `limit` et `cursor`, la réponse contient `nextCursor` (`null` sur la dernière page).
+Lists that can grow are read with a cursor: `limit` and `cursor`; the response contains `nextCursor` (`null` on the last page).
 
-| Route | Liste | `limit` (défaut, max) |
+| Route | List | `limit` (default, max) |
 |---|---|---|
 | `GET /projects/{id}/events` | `events` | 50, 200 |
 | `GET /projects/{id}/sessions` | `items` | 50, 100 |
 | `GET /projects/{id}/issues` | `items` | 50, 200 |
 
-Un curseur invalide ou une `limit` hors bornes répond 400. Les curseurs de sessions sont liés au tri demandé. La liste des flags garde son corps en tableau (compatibilité) : elle rend 500 flags au plus par page (`limit` de 1 à 500), et quand il en reste, le curseur de la page suivante est dans l'en-tête `X-Next-Cursor` (absent sur la dernière page ; à renvoyer en `cursor`). Les listes de cohortes, expériences et tableaux de bord sont rendues en entier ; les membres d'une cohorte se lisent par `limit` et `offset`. Le dashboard consomme les mêmes formes, qui ne changent pas.
+An invalid cursor or an out-of-range `limit` returns 400. Session cursors are tied to the requested sort order. The flag list keeps its array body (for compatibility): it returns at most 500 flags per page (`limit` from 1 to 500), and when more remain, the next page's cursor is in the `X-Next-Cursor` header (absent on the last page; pass it back as `cursor`). Cohort, experiment and dashboard lists are returned in full; a cohort's members are read with `limit` and `offset`. The dashboard consumes the same shapes, which do not change.
 
-## Erreurs
+## Errors
 
 ```json
 { "statusCode": 403, "message": "API key lacks scope \"flags:write\" (or \"write\")", "error": "Forbidden" }
 ```
 
-400 corps ou paramètre invalide (`message` peut être une liste), 401 clé absente ou révoquée, 403 portée ou rôle insuffisant, 404 inconnu ou d'un autre projet, 429 débit.
+400 invalid body or parameter (`message` can be a list), 401 missing or revoked key, 403 insufficient scope or role, 404 unknown or belonging to another project, 429 rate limit.
 
-## Spécification OpenAPI
+## OpenAPI specification
 
-- `GET /api/v1/openapi.json` (et `/api/docs-json`) : public, sans clé.
-- `/api/docs` : interface Swagger.
+- `GET /api/v1/openapi.json` (and `/api/docs-json`): public, no key needed.
+- `/api/docs`: Swagger UI.
 
-Elle est construite au démarrage (`apps/server/src/openapi/public-spec.ts`) à partir des routes Nest et ne garde que celles qu'une clé atteint : ni `@Public`, ni `@NoTenant`, ni `MinRole('admin')`, uniquement sous `/api/v1/projects` et `/api/v1/sourcemaps`. Chaque opération a :
+It is built at startup (`apps/server/src/openapi/public-spec.ts`) from the Nest routes and keeps only those a key can reach: no `@Public`, no `@NoTenant`, no `MinRole('admin')`, only under `/api/v1/projects` and `/api/v1/sourcemaps`. Each operation has:
 
-- un `operationId` stable (`flagsList` pour `FlagsController.list`) ;
-- un résumé (`@ApiOperation`, sinon `apps/server/src/openapi/summaries.ts`) ;
-- `x-required-scopes` : la liste des portées acceptées, l'une suffit ;
-- les réponses 400, 401, 403, 404 et 429 communes (schéma `ApiError`) et les en-têtes `RateLimit-*`.
+- a stable `operationId` (`flagsList` for `FlagsController.list`);
+- a summary (`@ApiOperation`, otherwise `apps/server/src/openapi/summaries.ts`);
+- `x-required-scopes`: the list of accepted scopes, any one is enough;
+- the common 400, 401, 403, 404 and 429 responses (`ApiError` schema) and the `RateLimit-*` headers.
 
-Les corps de requête viennent des DTO (`@ApiProperty`). **Les corps de réponse ne sont pas typés** : le build est un `tsc` simple, sans le plugin Swagger du CLI Nest, qui les déduirait des types de retour. Pour typer une réponse, ajouter `@ApiOkResponse({ type: … })` sur la route.
+Request bodies come from the DTOs (`@ApiProperty`). **Response bodies are not typed**: the build is a plain `tsc`, without the Nest CLI's Swagger plugin, which would infer them from return types. To type a response, add `@ApiOkResponse({ type: … })` on the route.
 
-### Garde-fous
+### Safeguards
 
-`apps/server/src/e2e/openapi.e2e.ts` échoue si une opération n'a pas de résumé, si un identifiant n'est pas unique ou en camelCase, si une route d'administration apparaît, si une portée annoncée n'existe pas, si un GET listé est refusé par le garde à une clé `read`, ou si la liste diffère de `apps/server/openapi/operations.txt`.
+`apps/server/src/e2e/openapi.e2e.ts` fails if an operation has no summary, if an ID is not unique or not camelCase, if an admin route appears, if an advertised scope does not exist, if a listed GET is rejected by the guard for a `read` key, or if the list differs from `apps/server/openapi/operations.txt`.
 
-Ce fichier est l'instantané du contrat : renommer une méthode de contrôleur change son `operationId`, ce qui casse les clients générés. Après un changement voulu, relire le diff puis le réécrire :
+That file is a snapshot of the contract: renaming a controller method changes its `operationId`, which breaks generated clients. After an intentional change, review the diff and rewrite it:
 
 ```bash
 UPDATE_OPENAPI=1 pnpm --filter @sheeptrack/server test:e2e
 ```
 
-### Types TypeScript
+### TypeScript types
 
 ```bash
-npx openapi-typescript https://votre-instance/api/v1/openapi.json -o sheeptrack.d.ts
+npx openapi-typescript https://your-instance/api/v1/openapi.json -o sheeptrack.d.ts
 ```
 
-Cette commande ne produit que des déclarations de types, pas un client : les appels se font avec `fetch` ou un client d'exécution de votre choix (par exemple `openapi-fetch`, qui lit ces types). Aucun client SheepTrack n'est publié.
+This command only produces type declarations, not a client: make calls with `fetch` or a runtime client of your choice (for example `openapi-fetch`, which reads these types). No SheepTrack client is published.
 
-## Compatibilité
+## Compatibility
 
-`/api/v1` ne change que de façon compatible :
+`/api/v1` only changes in compatible ways:
 
-- permis : nouvelles routes, nouveaux champs optionnels en entrée, nouveaux champs en sortie, nouvelles valeurs d'énumération documentées comme ouvertes, nouvelles portées ;
-- interdit dans `/api/v1` : retirer ou renommer une route, un champ ou une portée, rendre un champ obligatoire, changer un type ou le sens d'un champ, resserrer une validation.
+- allowed: new routes, new optional input fields, new output fields, new enum values documented as open, new scopes;
+- forbidden in `/api/v1`: removing or renaming a route, a field or a scope, making a field required, changing a field's type or meaning, tightening validation.
 
-Un changement incompatible sort en `/api/v2`. L'ancienne route annonce sa fin avec `Deprecation: @<horodatage Unix>` (RFC 9745, la date à partir de laquelle elle est dépréciée) et `Sunset: <date HTTP>` au moins six mois à l'avance, et l'opération passe `deprecated: true` dans la spécification. Les routes hors spécification (celles du dashboard) ne sont pas garanties.
+A breaking change ships as `/api/v2`. The old route announces its end with `Deprecation: @<Unix timestamp>` (RFC 9745, the date from which it is deprecated) and `Sunset: <HTTP date>` at least six months ahead, and the operation is marked `deprecated: true` in the specification. Routes outside the specification (the dashboard's) are not guaranteed.
 
-Les clients doivent ignorer les champs inconnus.
+Clients must ignore unknown fields.
 
-## Serveur MCP
+## MCP server
 
-`POST /mcp`, Streamable HTTP sans état (un `McpServer` par requête), clé privée dans `Authorization: Bearer`. Désactivé par défaut, activé par un administrateur dans Paramètres > Agents IA (MCP).
+`POST /mcp`, stateless Streamable HTTP (one `McpServer` per request), private key in `Authorization: Bearer`. Off by default; an admin turns it on in Settings > AI agents (MCP).
 
-Ce qu'une clé voit dépend de trois choses : la liste d'outils cochée du projet, l'interrupteur « Autoriser les écritures » et ses portées.
+What a key sees depends on three things: the project's ticked tool list, the "Allow writes" switch, and its scopes.
 
-| Outil | Domaine | Écriture | Par défaut |
+| Tool | Area | Write | Default |
 |---|---|---|---|
-| `get_project_overview`, `list_events`, `query_trends`, `query_funnel`, `query_retention`, `query_paths`, `install_check` | analytics | non | oui |
-| `list_errors` | errors | non | oui |
-| `list_flags` | flags | non | oui |
-| `get_experiment_results` | experiments | non | oui |
-| `list_cohorts` | cohorts | non | oui (nouveaux projets) |
-| `list_dashboards`, `list_annotations` | dashboards | non | oui (nouveaux projets) |
-| `summarize_session` | sessions | non (coûte un appel au modèle) | non |
-| `toggle_flag`, `set_flag_rollout` | flags | oui | non |
-| `set_issue_status` | errors | oui | non |
-| `create_annotation` | dashboards | oui | non |
+| `get_project_overview`, `list_events`, `query_trends`, `query_funnel`, `query_retention`, `query_paths`, `install_check` | analytics | no | yes |
+| `list_errors` | errors | no | yes |
+| `list_flags` | flags | no | yes |
+| `get_experiment_results` | experiments | no | yes |
+| `list_cohorts` | cohorts | no | yes (new projects) |
+| `list_dashboards`, `list_annotations` | dashboards | no | yes (new projects) |
+| `summarize_session` | sessions | no (costs a model call) | no |
+| `toggle_flag`, `set_flag_rollout` | flags | yes | no |
+| `set_issue_status` | errors | yes | no |
+| `create_annotation` | dashboards | yes | no |
 
-`toggle_flag` demande `active` (`true` ou `false`) : l'appel fixe l'état voulu au lieu de l'inverser, donc un agent qui le relance après un délai d'attente n'annule pas sa propre action. (La route REST `POST /flags/{id}/toggle` garde son comportement : sans `active`, elle inverse.)
+`toggle_flag` takes `active` (`true` or `false`): the call sets the desired state instead of flipping it, so an agent that retries after a timeout does not undo its own action. (The REST route `POST /flags/{id}/toggle` keeps its behavior: without `active`, it flips.)
 
-Les listes qui peuvent être coupées renvoient `{ items, truncated }` au lieu d'un tableau nu, pour que l'agent sache qu'il en manque : `list_errors` (25 par défaut, 100 au plus) et `list_flags` (500 par page) ajoutent `nextCursor`, à repasser en `cursor` ; `list_annotations` (1000 notes au plus) passe `truncated` à `true` dès que la réponse est pleine, et on la relit avec `dateFrom` réglé sur le `ts` de la dernière note.
+Lists that can be cut off return `{ items, truncated }` instead of a bare array, so the agent knows something is missing: `list_errors` (25 by default, 100 at most) and `list_flags` (500 per page) add `nextCursor`, to pass back as `cursor`; `list_annotations` (1000 notes at most) sets `truncated` to `true` as soon as the response is full, and you read it again with `dateFrom` set to the `ts` of the last note.
 
-Un outil de lecture est proposé si la clé a `read` ou `<domaine>:read`, un outil d'écriture si l'interrupteur du projet est actif et que la clé a `write` ou `<domaine>:write`. Le point d'entrée `/mcp` accepte une clé qui a une portée de lecture ou d'écriture sur n'importe quel domaine (`flags:write` seule suffit : elle reçoit les outils d'écriture de ce domaine si le projet les autorise) ; `export` ou `sourcemaps` seules sont refusées.
+A read tool is offered if the key has `read` or `<area>:read`, and a write tool if the project's switch is on and the key has `write` or `<area>:write`. The `/mcp` entry point accepts a key that has a read or write scope on any area (`flags:write` alone is enough: it gets that area's write tools if the project allows them); `export` or `sourcemaps` alone are rejected.
 
-Les trois nouveaux outils de lecture sont dans le défaut des projets créés après la migration `20261123000000_mcp_more_tools`. **Les projets existants gardent leur liste** : un administrateur coche les nouveaux outils.
+The three new read tools are in the default for projects created after the `20261123000000_mcp_more_tools` migration. **Existing projects keep their list**: an admin ticks the new tools.
 
-**Ressources** : `sheeptrack://guide` (ce que contiennent les données, ce qui n'est jamais renvoyé, les outils de la clé) et `sheeptrack://events` (noms d'événements des 7 derniers jours : mêmes données que `list_events`, donc proposée seulement si cet outil est coché et que la clé a `analytics:read` ou `read`).
+**Resources**: `sheeptrack://guide` (what the data contains, what is never returned, the key's tools) and `sheeptrack://events` (event names from the last 7 days: same data as `list_events`, so offered only if that tool is ticked and the key has `analytics:read` or `read`).
 
-**Prompts** : `weekly_digest`, `investigate_errors`, `review_funnel`, proposés seulement si les outils qu'ils utilisent sont autorisés.
+**Prompts**: `weekly_digest`, `investigate_errors`, `review_funnel`, offered only if the tools they use are allowed.
 
-### Règle données personnelles
+### Personal data rule
 
-Rien de ce que SheepTrack mesure ne sort par MCP à l'échelle d'une personne : agrégats et configuration seulement. Les textes libres que l'équipe a elle-même saisis (noms de cohortes, de tableaux de bord et de flags, titres de widgets, annotations) sont renvoyés tels qu'écrits, après retrait des formes d'identifiants (e-mails, UUID, jetons, IP, longs nombres). Les autres identifiants (`CUST-48217`, `user_123456`) et les noms de personnes ne sont pas détectés : ne les mettez pas dans ces textes.
+Nothing SheepTrack measures leaves through MCP at the level of an individual person: only aggregates and configuration. Free text that the team entered itself (cohort, dashboard and flag names, widget titles, annotations) is returned as written, after removing identifier-like patterns (emails, UUIDs, tokens, IPs, long numbers). Other identifiers (`CUST-48217`, `user_123456`) and people's names are not detected: do not put them in these texts.
 
-Les chemins de pages (`get_project_overview` : `pages` et `entryPages` ; `query_paths` : entrées, sorties, transitions, nœuds et liens) sont masqués avant de sortir : seuls les mots de route courants sont gardés (`/pricing`, `/products/:param`), tout autre segment, le premier compris, devient `:param` (`/u/jane-doe` donne `/:param/:param`), sans paramètres de requête. Même règle que les résumés de session (`cleanUrl` de `core/timeline.ts`, appliquée par `mcp/mask.ts`). Les lignes qui deviennent identiques sont additionnées (les visiteurs d'une ligne fusionnée peuvent compter deux fois quelqu'un qui a vu plusieurs de ses pages, sans dépasser le total du projet). Les noms d'écran mobiles sont gardés, sans les formes d'identifiants. L'API REST renvoie toujours les chemins tels que mesurés.
+Page paths (`get_project_overview`: `pages` and `entryPages`; `query_paths`: entries, exits, transitions, nodes and links) are masked before they leave: only common route words are kept (`/pricing`, `/products/:param`); every other segment, the first one included, becomes `:param` (`/u/jane-doe` gives `/:param/:param`), with no query parameters. Same rule as the session summaries (`cleanUrl` in `core/timeline.ts`, applied by `mcp/mask.ts`). Rows that become identical are summed (the visitors of a merged row may count someone who saw several of their pages twice, without exceeding the project total). Mobile screen names are kept, minus identifier-like patterns. The REST API always returns paths as measured.
 
-Les noms d'événements (`list_events`, `sheeptrack://events`) sont renvoyés tels qu'envoyés par l'application, sans filtre : ils servent de clés dans les autres outils, un nom filtré ne retrouverait plus rien. Un nom d'événement ne doit donc pas contenir de nom de personne ni d'identifiant (c'est aussi la règle du SDK : `event.name` décrit une action, les valeurs vont dans les propriétés).
+Event names (`list_events`, `sheeptrack://events`) are returned as the application sent them, with no filter: they serve as keys in the other tools, and a filtered name would no longer match anything. An event name must therefore not contain a person's name or an identifier (this is also the SDK's rule: `event.name` describes an action, values go in the properties).
 
-Exception : `summarize_session` (désactivé par défaut, à cocher) renvoie un contenu qui décrit une session précise (intention, issue, points de friction, étapes de reproduction). Il est construit à partir d'événements déjà anonymisés et passe par le même filtre de formes d'identifiants, mais il reste propre à une session.
+Exception: `summarize_session` (off by default, must be ticked) returns content that describes one specific session (intent, outcome, friction points, reproduction steps). It is built from already-anonymized events and goes through the same identifier-pattern filter, but it remains specific to one session.
 
-- cohortes : nom, type, taille (ni règles, qui contiennent des valeurs de propriétés, ni membres) ;
-- tableaux de bord : titre et type de chaque widget, jamais les paramètres (filtres sur des valeurs de propriétés) ;
-- annotations : texte libre, passé par le filtre de formes d'identifiants de `core/timeline.ts` ;
-- pas de liste de sessions ni de personnes, pas de replays, pas de règles de ciblage des flags, pas d'occurrences d'erreurs.
+- cohorts: name, type, size (neither rules, which contain property values, nor members);
+- dashboards: title and type of each widget, never the parameters (filters on property values);
+- annotations: free text, passed through the identifier-pattern filter of `core/timeline.ts`;
+- no list of sessions or people, no replays, no flag targeting rules, no error occurrences.
 
-Toute nouvelle sortie MCP passe par une fonction de mise en forme de `apps/server/src/mcp/tools.ts` (`*View`) et reçoit un test dans `mcp.test.ts`. Les écritures passent par les services de l'API, sont journalisées dans l'audit au nom de la clé (`api_key:<id>`) et respectent les mêmes règles de rôle.
+Every new MCP output goes through a formatting function in `apps/server/src/mcp/tools.ts` (`*View`) and gets a test in `mcp.test.ts`. Writes go through the API services, are recorded in the audit log under the key's name (`api_key:<id>`) and follow the same role rules.
 
-### Pas de pont stdio
+### No stdio bridge
 
-Claude Code et Cursor parlent HTTP. Claude Desktop passe par `mcp-remote`. Une sous-commande `sheeptrack mcp` dans le CLI n'apporterait rien de plus et obligerait à republier `@sheeptrack/cli` : non fait.
+Claude Code and Cursor speak HTTP. Claude Desktop goes through `mcp-remote`. A `sheeptrack mcp` subcommand in the CLI would add nothing and would force a republish of `@sheeptrack/cli`: not done.

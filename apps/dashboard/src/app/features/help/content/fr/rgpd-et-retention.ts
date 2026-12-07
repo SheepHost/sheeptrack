@@ -72,11 +72,11 @@ L'adresse IP n'est jamais enregistrée : seul le pays en est déduit.`,
     {
       id: 'modeles',
       title: 'Modèles de documents',
-      body: `Le dépôt contient trois modèles dans \`docs/privacy\`. Chacun porte un bandeau « à faire valider juridiquement » et des champs entre crochets à compléter.
+      body: `Le dépôt contient trois modèles dans \`docs/privacy\`. Chacun a des champs entre crochets à compléter.
 
-- \`politique-confidentialite.md\` : modèle de politique de confidentialité pour le mode SaaS (responsable de traitement, données collectées, finalités, durées, destinataires, droits, sécurité).
-- \`contrat-sous-traitance.md\` : modèle de contrat de sous-traitance (article 28 du RGPD) entre le client et l'éditeur, avec les annexes. Les délais (objection aux sous-traitants ultérieurs, notification d'une violation, restitution des données) sont des valeurs à fixer.
-- \`registre-traitements.md\` : modèle de fiche pour le registre des traitements (article 30).
+- \`privacy-policy.md\` : modèle de politique de confidentialité pour le mode SaaS (responsable de traitement, données collectées, finalités, durées, destinataires, droits, sécurité).
+- \`data-processing-agreement.md\` : modèle de contrat de sous-traitance (article 28 du RGPD) entre le client et l'éditeur, avec les annexes. Les délais (objection aux sous-traitants ultérieurs, notification d'une violation, restitution des données) sont des valeurs à fixer.
+- \`processing-register.md\` : modèle de fiche pour le registre des traitements (article 30).
 
 Ces modèles reprennent le comportement décrit plus haut. Si vous changez la rétention ou le consentement, mettez-les à jour avant de les signer ou de les publier. Faites-les relire par un juriste : SheepTrack ne garantit pas leur conformité à votre situation.`,
     },

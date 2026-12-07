@@ -1,63 +1,63 @@
-# ee/ : édition entreprise
+# ee/: enterprise edition
 
-Ce dossier contient les modules payants de SheepTrack. Ils sont sous licence commerciale (`ee/LICENSE`, projet à faire relire par un avocat), pas sous AGPL.
+This folder contains SheepTrack's paid modules. They are under a commercial license (`ee/LICENSE`), not the AGPL.
 
-## Règle
+## Rule
 
-Le code hors de `ee/` ne doit pas importer de code de `ee/`. Il peut seulement le charger s'il est présent, pour qu'une instance AGPL fonctionne sans lui.
-Dans l'autre sens, `ee/` peut utiliser le cœur : il le fait par le nom de paquet `@sheeptrack/server/<chemin>.js` (le `dist` du serveur), jamais par un chemin relatif. Ainsi `ee/` et le serveur partagent les mêmes classes (injection Nest, contexte de requête).
+Code outside `ee/` must not import code from `ee/`. It may only load it if it is present, so that an AGPL instance works without it.
+In the other direction, `ee/` can use the core: it does so through the package name `@sheeptrack/server/<path>.js` (the server's `dist`), never through a relative path. This way `ee/` and the server share the same classes (Nest injection, request context).
 
-## Contenu
+## Contents
 
-| Dossier | Rôle |
+| Folder | Role |
 |---|---|
-| `server/` | Paquet `@sheeptrack/ee-server` : modules Nest chargés au démarrage. Aujourd'hui : `ai_replay` (résumés IA des sessions, `server/src/replay-ai`). |
-| `tools/` | Outils de l'éditeur : émission des clés de licence. Jamais installés chez un client. |
+| `server/` | Package `@sheeptrack/ee-server`: Nest modules loaded at startup. Today: `ai_replay` (AI session summaries, `server/src/replay-ai`). |
+| `tools/` | Publisher tools: issuing license keys. Never installed on a customer's side. |
 
-## Comment le serveur trouve `ee/`
+## How the server finds `ee/`
 
-`apps/server/src/modules/ee-loader.ts` fait un `import()` dont le chemin est calculé au démarrage. Dans l'ordre :
+`apps/server/src/modules/ee-loader.ts` runs an `import()` whose path is computed at startup. In order:
 
-1. `SHEEPTRACK_EE=off` : rien n'est chargé (instance communautaire, même si `ee/` est là).
-2. `SHEEPTRACK_EE_DIR` : chemin explicite (dossier avec `dist/index.js`, ou fichier). Un chemin faux arrête le démarrage.
-3. `<dépôt>/ee/server/dist/index.js`, puis le paquet `@sheeptrack/ee-server` installé à côté du serveur (image Docker).
+1. `SHEEPTRACK_EE=off`: nothing is loaded (community instance, even if `ee/` is there).
+2. `SHEEPTRACK_EE_DIR`: explicit path (a folder with `dist/index.js`, or a file). A wrong path stops startup.
+3. `<repo>/ee/server/dist/index.js`, then the `@sheeptrack/ee-server` package installed next to the server (Docker image).
 
-Rien trouvé : une ligne d'info, le serveur démarre avec le cœur seul. Trouvé mais cassé (dépendance absente, mauvaise version d'API) : une erreur bien visible dans les journaux, et le serveur démarre quand même sans les modules.
+Nothing found: one info line, and the server starts with the core only. Found but broken (missing dependency, wrong API version): a clearly visible error in the logs, and the server still starts without the modules.
 
-`ee/server/src/index.ts` exporte `edition` : la liste des modules Nest à ajouter, avec `apiVersion: 1`.
+`ee/server/src/index.ts` exports `edition`: the list of Nest modules to add, with `apiVersion: 1`.
 
-## Ajouter un module
+## Adding a module
 
-1. Créer le dossier dans `ee/server/src/<module>/` avec son module Nest ; y poser les routes sous `@RequireModule('<clé>')` (`@sheeptrack/server/modules/require-module.js`).
-2. L'ajouter à `edition.modules` et `edition.provides` dans `ee/server/src/index.ts`.
-3. Si le cœur doit en dépendre (un outil MCP, par exemple), définir un jeton d'injection optionnel dans `apps/server/src/modules/` et le fournir depuis `ee/` (voir `SESSION_SUMMARIZER` pour `ai_replay`). Le cœur teste sa présence ; il n'importe rien.
-4. Les clés de module valides sont dans `apps/server/src/modules/keys.ts` (et `MODULE_KEYS` de `ee/tools/license-lib.mjs`, un test vérifie qu'elles sont identiques).
+1. Create the folder in `ee/server/src/<module>/` with its Nest module; put its routes there under `@RequireModule('<key>')` (`@sheeptrack/server/modules/require-module.js`).
+2. Add it to `edition.modules` and `edition.provides` in `ee/server/src/index.ts`.
+3. If the core needs to depend on it (an MCP tool, for example), define an optional injection token in `apps/server/src/modules/` and provide it from `ee/` (see `SESSION_SUMMARIZER` for `ai_replay`). The core checks whether it is present; it imports nothing.
+4. The valid module keys are in `apps/server/src/modules/keys.ts` (and `MODULE_KEYS` in `ee/tools/license-lib.mjs`; a test checks that they are identical).
 
 ## Modules
 
-| Clé | État |
+| Key | Status |
 |---|---|
-| `ai_replay` | Dans `ee/server`. Routes `ai-summary` et clé IA d'organisation (écriture) derrière la garde. |
-| `sso` | Code dans le cœur (`apps/server/src/orgs/sso.controller.ts`), garde posée sur la configuration. La connexion SSO elle-même n'est jamais bloquée. |
-| `extended_replay`, `s3_export`, `audit_log_advanced` | Clé réservée, pas encore de fonction : voir `docs/TODO.md`. |
+| `ai_replay` | In `ee/server`. The `ai-summary` routes and the organization AI key (write) are behind the guard. |
+| `sso` | Code in the core (`apps/server/src/orgs/sso.controller.ts`), guard placed on the configuration. SSO sign-in itself is never blocked. |
+| `extended_replay`, `s3_export`, `audit_log_advanced` | Reserved key, no functionality yet: see `docs/TODO.md`. |
 
-## Qui décide qu'un module est disponible
+## Who decides whether a module is available
 
-`ModuleGate` (`apps/server/src/modules/gate.ts`) : une clé de licence valide qui liste le module l'accorde à toute l'instance ; sinon, sur l'offre hébergée (mode `multi` avec Stripe), l'abonnement de l'organisation décide (le cœur le lit par `EntitlementsService`, `ee/` n'a rien à brancher) ; sinon c'est refusé. Un module non disponible répond 402 `{ error: "module_required", module }`. Détail : `docs/ops.md` « Modules ». Dans les tests e2e d'`ee/`, `grantModules(h)` (`@sheeptrack/server/e2e/harness.js`) simule un abonné.
+`ModuleGate` (`apps/server/src/modules/gate.ts`): a valid license key that lists the module grants it to the whole instance; otherwise, on the hosted offer (`multi` mode with Stripe), the organization's subscription decides (the core reads it through `EntitlementsService`; `ee/` has nothing to wire up); otherwise it is denied. A module that is not available answers 402 `{ error: "module_required", module }`. Details: `docs/ops.md`, "Modules". In `ee/`'s e2e tests, `grantModules(h)` (`@sheeptrack/server/e2e/harness.js`) simulates a subscriber.
 
-## Licences (clés)
+## Licenses (keys)
 
-Une instance auto-hébergée active ses modules avec `SHEEPTRACK_LICENSE_KEY`. Format, vérification et délai de grâce : `apps/server/src/modules/license.ts` et `docs/install.md`.
+A self-hosted instance enables its modules with `SHEEPTRACK_LICENSE_KEY`. Format, verification and grace period: `apps/server/src/modules/license.ts` and `docs/install.md`.
 
-Émettre une clé (clé de signature privée gardée par l'éditeur, hors du dépôt) :
+Issuing a key (the private signing key is kept by the publisher, outside the repository):
 
 ```bash
 node ee/tools/issue-license.mjs --key ~/.config/sheeptrack/license-signing-key.pem \
   --licensee "Acme SAS" --instance analytics.acme.com --modules sso,ai_replay --days 365
 ```
 
-`--test` signe avec une paire jetable et affiche sa clé publique (essais seulement). `--gen-key <fichier>` crée une nouvelle paire de signature. Tests : `pnpm --filter @sheeptrack/ee-tools test`.
+`--test` signs with a throwaway pair and prints its public key (trials only). `--gen-key <file>` creates a new signing pair. Tests: `pnpm --filter @sheeptrack/ee-tools test`.
 
-Remplacer la clé de signature : `--gen-key`, puis coller la clé publique dans `LICENSE_PUBLIC_KEY` (`apps/server/src/modules/license.ts`). Les clés déjà émises cessent alors d'être valides.
+Replacing the signing key: `--gen-key`, then paste the public key into `LICENSE_PUBLIC_KEY` (`apps/server/src/modules/license.ts`). Keys already issued then stop being valid.
 
-Candidat repéré, resté dans le cœur : le Claude Agent SDK (conditions commerciales d'Anthropic) n'est plus une dépendance du serveur AGPL, seulement de `ee/server`.
+Candidate spotted and left in the core: the Claude Agent SDK (Anthropic's commercial terms) is no longer a dependency of the AGPL server, only of `ee/server`.

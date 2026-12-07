@@ -2,42 +2,48 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import cookieParser from 'cookie-parser';
 import express from 'express';
-import { frontOffice, siteLinksForLlms } from './front-office.js';
+import { frontOffice, listSitePages, siteLinksForLlms } from './front-office.js';
+
+/** The build's own sitemap: it pairs the fr and en versions of a page (the legal page has no English version). */
+const BUILD_SITEMAP = `<urlset>
+<url><loc>https://build.example/fr/</loc><xhtml:link rel="alternate" hreflang="fr" href="https://build.example/fr/"/><xhtml:link rel="alternate" hreflang="en" href="https://build.example/en/"/></url>
+<url><loc>https://build.example/en/</loc><xhtml:link rel="alternate" hreflang="fr" href="https://build.example/fr/"/><xhtml:link rel="alternate" hreflang="en" href="https://build.example/en/"/></url>
+</urlset>`;
 
 /** A tiny export with the files the server expects, and a dashboard SPA fallback behind it like in app.ts. */
-async function serve(opts: Parameters<typeof frontOffice>[1] = {}) {
+async function serve(opts: Partial<Parameters<typeof frontOffice>[1]> = {}, { sitemap = true }: { sitemap?: boolean } = {}) {
   // Inside a dot-folder, as a deployed volume can be: the files must still be served.
   const dir = join(mkdtempSync(join(tmpdir(), 'site-')), '.build');
   for (const [file, body] of [
-    ['fr/index.html', 'accueil'],
+    ['fr/index.html', 'home-fr'],
     ['en/index.html', 'home'],
     ['fr/mentions-legales/index.html', 'mentions'],
-    ['404.html', 'introuvable'],
+    ['404.html', 'not-found'],
     ['_next/static/app.js', 'js'],
     ['_site/og.png', 'png'],
-    ['robots.txt', 'robots'],
-    ['sitemap.xml', '<urlset/>'],
+    ['robots.txt', 'User-agent: *\nAllow: /\nSitemap: https://build.example/sitemap.xml\n'],
+    ...(sitemap ? [['sitemap.xml', BUILD_SITEMAP]] : []),
   ]) {
     mkdirSync(join(dir, file, '..'), { recursive: true });
     writeFileSync(join(dir, file), body);
   }
   const app = express();
   app.use(cookieParser());
-  app.use(frontOffice(dir, opts));
+  app.use(frontOffice(dir, { publicUrl: 'https://t.example', ...opts }));
   app.get('/llms.txt', (_req, res) => res.send('llms'));
   app.use((req, res) => res.send(`dashboard ${req.path}`));
   const server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
   const port = (server.address() as AddressInfo).port;
   /** node:http sends the path as written: fetch would collapse `%2e%2e` before the server sees it. */
-  const get = (path: string, headers: Record<string, string> = {}) =>
+  const get = (path: string, headers: Record<string, string> = {}, method = 'GET') =>
     new Promise<{ status: number; headers: { get(name: string): string | null }; text(): Promise<string> }>((resolve, reject) => {
-      request({ host: '127.0.0.1', port, path, headers }, (res) => {
+      request({ host: '127.0.0.1', port, path, headers, method }, (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (c: Buffer) => chunks.push(c));
         res.on('end', () => {
@@ -79,7 +85,7 @@ test('front office: / stays the dashboard for a signed-in browser', async () => 
 test('front office: serves its pages, assets, robots.txt and sitemap.xml', async () => {
   const s = await serve();
   try {
-    for (const [path, body] of [['/fr/', 'accueil'], ['/en/', 'home'], ['/fr/mentions-legales/', 'mentions'], ['/_next/static/app.js', 'js'], ['/_site/og.png', 'png'], ['/robots.txt', 'robots'], ['/sitemap.xml', '<urlset/>']]) {
+    for (const [path, body] of [['/fr/', 'home-fr'], ['/en/', 'home'], ['/fr/mentions-legales/', 'mentions'], ['/_next/static/app.js', 'js'], ['/_site/og.png', 'png']]) {
       const r = await s.get(path);
       assert.equal(r.status, 200, path);
       assert.equal(await r.text(), body, path);
@@ -100,7 +106,7 @@ test('front office: an unknown site page is a 404 of the site, an unknown asset 
     for (const path of ['/fr/nope/', '/en/x', '/fr/../robots.txt', '/fr/%2e%2e/robots.txt', '/fr/..%2frobots.txt', '/en/%2e%2e%2f404.html']) {
       const r = await s.get(path);
       assert.equal(r.status, 404, path);
-      assert.equal(await r.text(), 'introuvable', path);
+      assert.equal(await r.text(), 'not-found', path);
     }
     assert.equal((await s.get('/_next/missing.js')).status, 404);
     assert.equal((await s.get('/_site/missing.png')).status, 404);
@@ -134,7 +140,7 @@ test('front office: never served on the player host (PLAYER_ORIGIN), whatever th
     }
     // Any other host still gets the site.
     assert.equal((await s.get('/', { host: 'tracking.example' })).status, 302);
-    assert.equal(await (await s.get('/fr/', { host: 'player.example.evil' })).text(), 'accueil');
+    assert.equal(await (await s.get('/fr/', { host: 'player.example.evil' })).text(), 'home-fr');
   } finally {
     s.close();
   }
@@ -142,27 +148,149 @@ test('front office: never served on the player host (PLAYER_ORIGIN), whatever th
 
 test('front office: refuses to start without a built site', () => {
   const dir = mkdtempSync(join(tmpdir(), 'site-empty-'));
-  assert.throws(() => frontOffice(dir), /FRONT_OFFICE=true but .*fr\/index\.html is missing/);
-  assert.throws(() => frontOffice(undefined), /FRONT_OFFICE=true needs SITE_DIR/);
+  assert.throws(() => frontOffice(dir, { publicUrl: 'https://t.example' }), /FRONT_OFFICE=true but .*fr\/index\.html is missing/);
+  assert.throws(() => frontOffice(undefined, { publicUrl: 'https://t.example' }), /FRONT_OFFICE=true needs SITE_DIR/);
 });
 
-test('front office: /llms.txt lists the site pages from its sitemap, with their titles', () => {
+
+const lastmods = (xml: string) => [...xml.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].map((m) => m[1]);
+const locs = (xml: string) => [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+
+test('sitemap.xml: generated from the build pages, on the instance URL, with real lastmod and hreflang pairs', async () => {
+  const s = await serve({ publicUrl: 'https://track.example/', cacheMs: 0 });
+  try {
+    mkdirSync(join(s.dir, 'fr', '404'), { recursive: true });
+    writeFileSync(join(s.dir, 'fr', '404', 'index.html'), 'x'); // an error page is not a sitemap entry
+    const when = new Date('2026-03-04T05:06:07Z');
+    utimesSync(join(s.dir, 'fr', 'mentions-legales', 'index.html'), when, when);
+    const r = await s.get('/sitemap.xml');
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('content-type'), 'application/xml; charset=utf-8');
+    assert.equal(r.headers.get('cache-control'), 'public, max-age=3600');
+    const xml = await r.text();
+    assert.deepEqual(locs(xml), ['https://track.example/fr/', 'https://track.example/fr/mentions-legales/', 'https://track.example/en/']);
+    assert.ok(xml.includes('<loc>https://track.example/fr/mentions-legales/</loc><lastmod>2026-03-04T05:06:07.000Z</lastmod></url>'), 'lone page: no hreflang');
+    assert.ok(!xml.includes('build.example'), 'the URL frozen in the build is not used');
+    assert.ok(!xml.includes('/404'));
+    assert.ok(xml.includes('<loc>https://track.example/en/</loc>'));
+    assert.ok(xml.includes('<xhtml:link rel="alternate" hreflang="fr" href="https://track.example/fr/"/>'));
+    assert.ok(xml.includes('<xhtml:link rel="alternate" hreflang="en" href="https://track.example/en/"/>'));
+    assert.ok(xml.includes('<xhtml:link rel="alternate" hreflang="x-default" href="https://track.example/fr/"/>'));
+    assert.equal(lastmods(xml).length, 3);
+    for (const d of lastmods(xml)) assert.ok(!Number.isNaN(Date.parse(d)), d);
+  } finally {
+    s.close();
+  }
+});
+
+test('sitemap.xml: works without a sitemap in the build (no hreflang except the two home pages), and HEAD has no body', async () => {
+  const s = await serve({}, { sitemap: false });
+  try {
+    const xml = await (await s.get('/sitemap.xml')).text();
+    assert.ok(xml.includes('hreflang="en" href="https://t.example/en/"'), 'the two home pages stay paired');
+    assert.ok(xml.includes('<loc>https://t.example/fr/mentions-legales/</loc>'));
+    assert.ok(!/mentions-legales\/<\/loc><lastmod>[^<]*<\/lastmod><xhtml/.test(xml));
+    const head = await s.get('/sitemap.xml', {}, 'HEAD');
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get('content-type'), 'application/xml; charset=utf-8');
+    assert.equal(await head.text(), '');
+    const robots = await s.get('/robots.txt', {}, 'HEAD');
+    assert.equal(robots.status, 200);
+  } finally {
+    s.close();
+  }
+});
+
+test('sitemap.xml: an unreadable build sitemap does not fail it; an empty page list gives a valid empty urlset', async () => {
+  const s = await serve();
+  try {
+    writeFileSync(join(s.dir, 'sitemap.xml'), '<urlset><url><loc>https://x/fr/</loc><xhtml:link href="%E0%A4%A"/>');
+    const xml = await (await s.get('/sitemap.xml')).text();
+    assert.ok(xml.includes('<loc>https://t.example/fr/</loc>'));
+    rmSync(join(s.dir, 'fr'), { recursive: true });
+    rmSync(join(s.dir, 'en'), { recursive: true });
+    const empty = await serve({ cacheMs: 0 });
+    rmSync(join(empty.dir, 'fr'), { recursive: true });
+    rmSync(join(empty.dir, 'en'), { recursive: true });
+    const r = await empty.get('/sitemap.xml');
+    empty.close();
+    assert.equal(r.status, 200);
+    assert.match(await r.text(), /<urlset [^>]*><\/urlset>/);
+  } finally {
+    s.close();
+  }
+});
+
+test('sitemap.xml: a page added after start shows up once the cache has expired, not before', async () => {
+  for (const cacheMs of [0, 60_000]) {
+    const s = await serve({ cacheMs });
+    try {
+      mkdirSync(join(s.dir, 'en', 'pricing'), { recursive: true });
+      writeFileSync(join(s.dir, 'en', 'pricing', 'index.html'), 'p');
+      const has = (await (await s.get('/sitemap.xml')).text()).includes('https://t.example/en/pricing/');
+      assert.equal(has, cacheMs === 0, `cacheMs=${cacheMs}`);
+    } finally {
+      s.close();
+    }
+  }
+});
+
+test('sitemap.xml: public URL with a path or trailing slashes, special characters escaped', async () => {
+  const s = await serve({ publicUrl: 'https://t.example/base//', cacheMs: 0 });
+  try {
+    mkdirSync(join(s.dir, 'fr', "a&b'c d"), { recursive: true });
+    writeFileSync(join(s.dir, 'fr', "a&b'c d", 'index.html'), 'p');
+    const xml = await (await s.get('/sitemap.xml')).text();
+    assert.ok(xml.includes('<loc>https://t.example/base/fr/</loc>'));
+    assert.ok(xml.includes('<loc>https://t.example/base/fr/a%26b&apos;c%20d/</loc>'), xml);
+    assert.ok(!/&(?!amp;|lt;|gt;|quot;|apos;)/.test(xml), 'every & is escaped');
+    const robots = await (await s.get('/robots.txt')).text();
+    assert.ok(robots.endsWith('Sitemap: https://t.example/base/sitemap.xml\n'));
+  } finally {
+    s.close();
+  }
+});
+
+test('robots.txt: the build rules with the Sitemap line of the instance', async () => {
+  const s = await serve({ publicUrl: 'https://track.example' });
+  try {
+    const r = await s.get('/robots.txt');
+    assert.equal(r.headers.get('content-type'), 'text/plain; charset=utf-8');
+    assert.equal(r.headers.get('cache-control'), 'public, max-age=3600');
+    assert.equal(await r.text(), 'User-agent: *\nAllow: /\n\nSitemap: https://track.example/sitemap.xml\n');
+    // No Sitemap line, several, odd case, CRLF, or an empty file: always exactly one at the end.
+    for (const body of ['User-agent: *\r\nDisallow: /x\r\nSITEMAP: https://a/s.xml\r\nsitemap : https://b/s.xml\r\n', 'User-agent: *', '']) {
+      writeFileSync(join(s.dir, 'robots.txt'), body);
+      const out = await (await s.get('/robots.txt')).text();
+      assert.equal(out.match(/sitemap:/gi)?.length, 1, JSON.stringify(body));
+      assert.ok(out.endsWith('Sitemap: https://track.example/sitemap.xml\n'));
+      assert.ok(!out.includes('https://a/') && !out.includes('https://b/'));
+    }
+    rmSync(join(s.dir, 'robots.txt'));
+    assert.match(await (await s.get('/robots.txt')).text(), /^User-agent: \*\nAllow: \/\n\nSitemap: https:\/\/track\.example\/sitemap\.xml\n$/);
+  } finally {
+    s.close();
+  }
+});
+
+test('/llms.txt: lists the same pages as the sitemap, on the instance URL, with their titles', () => {
   const dir = mkdtempSync(join(tmpdir(), 'site-llms-'));
   mkdirSync(join(dir, 'fr', 'guide'), { recursive: true });
+  mkdirSync(join(dir, 'fr', '404'), { recursive: true });
   writeFileSync(join(dir, 'fr', 'index.html'), '<html><head><title>Accueil &amp; replays</title></head></html>');
-  writeFileSync(join(dir, 'fr', 'guide', 'index.html'), '<title>L&#x27;exemption CNIL</title>');
-  writeFileSync(
-    join(dir, 'sitemap.xml'),
-    '<urlset><url><loc>https://t.example/fr/</loc></url><url><loc>https://t.example/fr/guide/</loc></url><url><loc>https://t.example/fr/missing/</loc></url><url><loc>https://t.example/../../etc/</loc></url><url><loc>not a url</loc></url></urlset>',
-  );
-  const out = siteLinksForLlms(dir);
+  writeFileSync(join(dir, 'fr', 'guide', 'index.html'), '<title>L&#x27;exemption [CNIL]</title>');
+  writeFileSync(join(dir, 'fr', '404', 'index.html'), '<title>no</title>');
+  const out = siteLinksForLlms(dir, 'https://t.example/');
   assert.match(out, /^\n## About SheepTrack/);
   assert.ok(out.includes('- [Accueil & replays](https://t.example/fr/)'));
-  assert.ok(out.includes("- [L'exemption CNIL](https://t.example/fr/guide/)"));
-  assert.ok(out.includes('- [/fr/missing/](https://t.example/fr/missing/)'));
-  assert.ok(!out.includes('etc'));
-  assert.equal(siteLinksForLlms(undefined), '');
-  assert.equal(siteLinksForLlms(join(dir, 'nope')), '');
-  writeFileSync(join(dir, 'sitemap.xml'), '<urlset></urlset>');
-  assert.equal(siteLinksForLlms(dir), '');
+  assert.ok(out.includes("- [L'exemption  CNIL ](https://t.example/fr/guide/)"));
+  assert.ok(!out.includes('404'));
+  assert.deepEqual(
+    [...out.matchAll(/\((https:[^)]+)\)/g)].map((m) => m[1]),
+    listSitePages(dir).map((p) => `https://t.example${p.path}`),
+  );
+  assert.equal(siteLinksForLlms(undefined, 'https://t.example'), '');
+  assert.equal(siteLinksForLlms(join(dir, 'nope'), 'https://t.example'), '');
+  rmSync(join(dir, 'fr'), { recursive: true });
+  assert.equal(siteLinksForLlms(dir, 'https://t.example'), '');
 });

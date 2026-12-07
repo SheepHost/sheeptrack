@@ -1,6 +1,6 @@
-// NFR-19 : l'organisation A dépasse sa limite (attend des 429) ; l'organisation B garde sa latence.
-// Mesure de référence : lancer d'abord B seul (-e ONLY_B=1), puis B avec A ; la p95 de B ne doit pas bouger de plus de 10 %.
-// Usage : k6 run -e BASE_URL=... -e KEY_A=... -e KEY_B=... deploy/k6/two-orgs.js
+// NFR-19: organization A exceeds its limit (expects 429s); organization B keeps its latency.
+// Baseline: run B alone first (-e ONLY_B=1), then B with A; B's p95 must not move by more than 10%.
+// Usage: k6 run -e BASE_URL=... -e KEY_A=... -e KEY_B=... deploy/k6/two-orgs.js
 import http from 'k6/http';
 import { check } from 'k6';
 import { Rate } from 'k6/metrics';

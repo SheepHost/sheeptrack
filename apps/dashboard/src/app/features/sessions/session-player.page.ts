@@ -184,7 +184,7 @@ export class SessionPlayerPage {
         if (!isQueueNavigation(nav?.extras.state)) this.queue.clear();
       });
     });
-    effect(() => { this.id(); this.filters.value().project; untracked(() => this.advance++); });
+    effect(() => { this.id(); void this.filters.value().project; untracked(() => this.advance++); });
     inject(DestroyRef).onDestroy(() => this.advance++);
   }
 

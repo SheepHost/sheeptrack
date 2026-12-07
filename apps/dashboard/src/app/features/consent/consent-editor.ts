@@ -5,7 +5,7 @@ import { BannerText, ConsentApi, ConsentCategory, ConsentContent, ConsentSetting
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, EmptyState, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
 import { ConsentPreview } from './consent-preview';
-import { CATEGORY_KEYS, TEXT_FIELDS, contrast, isHex6, normalized, validateContent, withCategory } from './consent.model';
+import { CATEGORY_KEYS, contrast, isHex6, normalized, validateContent, withCategory } from './consent.model';
 import { errorMessage } from '../analytics-shared/analysis';
 
 const BUTTONS = ['accept_all', 'reject_all', 'customize', 'save', 'manage'] as const;
@@ -132,7 +132,7 @@ export class ConsentEditor {
   protected readonly buttons = BUTTONS;
   protected readonly colorKeys = ['primary', 'background', 'text'] as const;
   protected readonly fallback = FALLBACK;
-  protected readonly langs = [{ value: 'fr', label: 'FR' }, { value: 'en', label: 'EN' }];
+  protected readonly langs = [{ value: 'en', label: 'EN' }, { value: 'fr', label: 'FR' }];
   protected readonly state = signal<ConsentState | null>(null);
   protected readonly c = signal<ConsentContent | null>(null);
   private baseline = '';
@@ -142,7 +142,7 @@ export class ConsentEditor {
   protected readonly saving = signal(false);
   protected readonly serverError = signal('');
   protected readonly confirmPublish = signal(false);
-  protected readonly lang = signal('fr');
+  protected readonly lang = signal('en');
   protected readonly theme = signal('light');
   protected readonly step = signal('first');
 

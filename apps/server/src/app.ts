@@ -45,7 +45,7 @@ function ingestCors(req: Request, res: Response, next: NextFunction) {
     res.setHeader('Access-Control-Expose-Headers', 'ETag, Retry-After');
     res.setHeader('Access-Control-Max-Age', '86400');
   }
-  if (req.method === 'OPTIONS') return void res.sendStatus(204);
+  if (req.method === 'OPTIONS') { res.sendStatus(204); return; }
   next();
 }
 
@@ -79,7 +79,7 @@ export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = [])
   const sdk = config.sdkDir ?? join(repoRoot, 'packages/sdk-web/dist');
   if (existsSync(sdk)) app.use('/sdk', express.static(sdk, { maxAge: '1h' }));
   // Before the dashboard: the site takes `/` from signed-out visitors and owns /fr, /en, /_next, /_site.
-  if (config.frontOffice) app.use(frontOffice(config.siteDir, { skipHost: config.playerOrigin && new URL(config.playerOrigin).hostname }));
+  if (config.frontOffice) app.use(frontOffice(config.siteDir, { skipHost: config.playerOrigin && new URL(config.playerOrigin).hostname, publicUrl: config.publicUrl }));
   const dash = dashboardDir();
   if (dash) {
     app.use(express.static(dash, { index: false }));

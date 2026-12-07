@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, input, type OnInit, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthApi, PendingLogin } from '../../core/api';
@@ -55,7 +55,7 @@ export const authErrorKey = (err: unknown): string =>
   `,
   styles: `.wide { width: 100%; } .err { color: var(--danger-text); } .forgot { justify-self: end; }`,
 })
-export class LoginPage {
+export class LoginPage implements OnInit {
   /** `?redirect=` query param, bound by withComponentInputBinding. */
   readonly redirect = input<string>();
   private readonly api = inject(AuthApi);

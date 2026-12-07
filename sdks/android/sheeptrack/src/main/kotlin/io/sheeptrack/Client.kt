@@ -94,14 +94,14 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         } }
         runCatching { flagDefs = parseDefsLenient(File(dir, "flags.json").readText()) }
         triggers = config?.triggers ?: triggers
-        if (config != null && !persistent()) { File(dir, "state.json").delete(); File(dir, "flags-server.json").delete() }
-        else runCatching { File(dir, "state.json").readText().let(::JSONObject).let { j ->
+        if (config != null && !persistent()) { File(dir, STATE_FILE).delete(); File(dir, FLAGS_FILE).delete() }
+        else runCatching { File(dir, STATE_FILE).readText().let(::JSONObject).let { j ->
             anon = j.getString("anon"); sid = j.optString("sid").ifEmpty { null }
             lastActivity = j.optLong("last"); seq = j.optInt("seq"); persisted = true
             if (allowed("personalization")) { user = j.optString("user").ifEmpty { null }; traits = j.optJSONObject("traits")?.toMap() ?: emptyMap() } else user = null
         } }
         // server flags are only reused for the identity they were computed for
-        if (persistent()) runCatching { File(dir, "flags-server.json").readText().let(::JSONObject).let { j ->
+        if (persistent()) runCatching { File(dir, FLAGS_FILE).readText().let(::JSONObject).let { j ->
             if (j.getString("id") == (user ?: anon)) serverFlags.flags = parseServerFlags(j.getJSONObject("r").toString())
         } }
         app.registerActivityLifecycleCallbacks(Lifecycle())
@@ -161,10 +161,10 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
             dir.mkdirs()
             File(dir, "consent.json").writeText(JSONObject().put("id", s.id).put("version", s.version).put("ts", s.ts).put("categories", JSONObject(s.categories)).toString())
             if (withdrawn || forget) { // FR-CMP-07: withdrawal deletes persistent ids and empties the queues
-                if (!cats.getValue("analytics")) queue.purge { "/replay/" !in it && it != OfflineQueue.CONSENT_PATH } // the consent receipts are not analytics data
-                if (!cats.getValue("replay")) queue.purge { "/replay/" in it }
+                if (!cats.getValue("analytics")) queue.purge { REPLAY_PATH !in it && it != OfflineQueue.CONSENT_PATH } // the consent receipts are not analytics data
+                if (!cats.getValue("replay")) queue.purge { REPLAY_PATH in it }
             }
-            if (!cats.getValue("analytics")) { File(dir, "state.json").delete(); File(dir, "flags-server.json").delete(); File(dir, "crash").deleteRecursively() }
+            if (!cats.getValue("analytics")) { File(dir, STATE_FILE).delete(); File(dir, FLAGS_FILE).delete(); File(dir, "crash").deleteRecursively() }
             queue.add(OfflineQueue.CONSENT_PATH, gzip(ConsentRecord(key, s.id, s.version, cats, if (withdrawn) "withdraw" else source).toJson().toString().toByteArray()))
             flushNow()
         }
@@ -208,14 +208,14 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
 
     /** Events buffered before the config was known are sampled once it is: they used to bypass the sampling. */
     private fun sampleBuffer(c: Config) = synchronized(lock) {
-        if (sessionRoll >= c.sampleSessions) buffer.removeAll { it.event != "\$identify" }
-        else buffer.removeAll { it.event != "\$identify" && Math.random() >= c.sampleEvents }
+        if (sessionRoll >= c.sampleSessions) buffer.removeAll { it.event != EV_IDENTIFY }
+        else buffer.removeAll { it.event != EV_IDENTIFY && Math.random() >= c.sampleEvents }
     }
 
     private fun trigger(fired: Boolean) { if (fired) main.post { replay.refresh() } }
 
     fun emit(event: String, props: Map<String, Any?>? = null) {
-        trigger(if (event == "\$error") triggers.error() else triggers.event(event))
+        trigger(if (event == EV_ERROR) triggers.error() else triggers.event(event))
         val flushNow: Boolean
         synchronized(lock) {
             val now = System.currentTimeMillis()
@@ -252,7 +252,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
             user = userId; traits = userTraits
             val now = System.currentTimeMillis()
             rotateSession(now)
-            buffer += build("\$identify", null, sid, now).copy(anonymousId = previous, traits = userTraits)
+            buffer += build(EV_IDENTIFY, null, sid, now).copy(anonymousId = previous, traits = userTraits)
             saveState()
         }
         flush()
@@ -274,7 +274,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         val j = JSONObject().put("anon", anon).put("sid", sid ?: "").put("last", lastActivity).put("seq", seq).put("user", user ?: "").put("traits", JSONObject(traits))
         val ep = epoch
         // Re-checked when it runs: a refusal queued meanwhile must not find this write coming back after its deletion.
-        bg { if (persistent() && epoch == ep) { dir.mkdirs(); File(dir, "state.json").writeText(j.toString()) } }
+        bg { if (persistent() && epoch == ep) { dir.mkdirs(); File(dir, STATE_FILE).writeText(j.toString()) } }
     }
 
     fun nextSeq(): Int = synchronized(lock) { seq++.also { saveState() } }
@@ -325,10 +325,10 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         if (!device.online() || System.currentTimeMillis() < retryAt) return
         for (f in queue.files()) {
             val item = queue.read(f) ?: continue
-            if ("/replay/" in item.path && (opt.replay.wifiOnly || config?.wifiOnly == true) && !device.unmetered()) continue
+            if (REPLAY_PATH in item.path && (opt.replay.wifiOnly || config?.wifiOnly == true) && !device.unmetered()) continue
             val r = transport.post(item.path, item.body)
             when (sendOutcome(r.code)) {
-                Outcome.OK, Outcome.DROP -> f.delete() // other final 4xx: never retried (e.g. 403 replay without consent)
+                Outcome.OK, Outcome.DROP -> f.deleteBestEffort() // other final 4xx: never retried (e.g. 403 replay without consent)
                 Outcome.RETRY -> {
                     // 401 / 404: kept and counted (in the file name), dropped at the cap so that a revoked key does not block the queue for ever.
                     if ((r.code == 401 || r.code == 404) && queue.recordRejection(f)) continue
@@ -347,7 +347,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         dir.mkdirs(); File(dir, "config.json").writeText(r.body)
         val first = config == null // with a cached config, emit() has sampled every event already
         config = c; triggers = c.triggers
-        if (!persistent()) { File(dir, "state.json").delete(); File(dir, "flags-server.json").delete() }
+        if (!persistent()) { File(dir, STATE_FILE).delete(); File(dir, FLAGS_FILE).delete() }
         if (first) sampleBuffer(c)
         main.post { replay.refresh() }
         applyPendingIdentify()
@@ -363,7 +363,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
             // so a crash can wait for another thread to release them. That is why the $error, the most useful write, goes FIRST: if the
             // process is killed while we wait on the buffer, the crash itself is already on disk.
             runCatching { if (persistent() && opt.captureCrashes) {
-                val ev = synchronized(lock) { build("\$error", errorProps(e), sid, System.currentTimeMillis()) }
+                val ev = synchronized(lock) { build(EV_ERROR, errorProps(e), sid, System.currentTimeMillis()) }
                 File(dir, "crash").apply { mkdirs() }.let { File(it, "${ev.id}.json").writeText(ev.toJson().toString()) }
             } }
             runCatching { persistBufferOnCrash() }
@@ -396,7 +396,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         for (f in files) {
             if (!persistent()) { f.delete(); continue } // consent gone or expired: discarded, and never sent under an anonymous measurement
             val ev = runCatching { f.readText().let(::JSONObject).let { j ->
-                IngestEvent(j.getString("id"), "\$error", j.getString("ts"), j.getString("distinct_id"), j.optBoolean("identified"),
+                IngestEvent(j.getString("id"), EV_ERROR, j.getString("ts"), j.getString("distinct_id"), j.optBoolean("identified"),
                     sessionId = j.optString("session_id").ifEmpty { null }, environment = env, props = j.getJSONObject("props").toMap())
             } }.getOrNull()
             if (ev == null) { f.delete(); continue } // unreadable: nothing to keep
@@ -426,13 +426,13 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         val parsed = runCatching { parseServerFlags(r.body) }.getOrNull() ?: return
         // check and assignment under the same lock: an identity change or invalidation in between makes the answer stale
         synchronized(lock) { if (!serverFlags.offer(gen, id, user ?: anon, parsed)) return }
-        if (persistent()) File(dir, "flags-server.json").writeText(JSONObject().put("id", id).put("r", JSONObject(r.body)).toString())
+        if (persistent()) File(dir, FLAGS_FILE).writeText(JSONObject().put("id", id).put("r", JSONObject(r.body)).toString())
     }
 
     /** Identity or consent changed: drop server-computed flags (memory + disk) and fetch for the current identity. */
     private fun refreshServerFlags() {
         synchronized(lock) { serverFlags.invalidate(); sticky.keys.retainAll { it in flagDefs } } // sticky server values go too
-        bg { File(dir, "flags-server.json").delete(); fetchFlags() }
+        bg { File(dir, FLAGS_FILE).delete(); fetchFlags() }
     }
 
     fun reloadFlags() { synchronized(lock) { sticky.clear() }; bg { fetchFlags() } }
@@ -465,12 +465,18 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         }
 
         override fun onActivityPaused(a: Activity) = replay.onPause(a)
-        override fun onActivityCreated(a: Activity, b: Bundle?) {}
-        override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
-        override fun onActivityDestroyed(a: Activity) {}
+        override fun onActivityCreated(a: Activity, b: Bundle?) { /* not needed */ }
+        override fun onActivitySaveInstanceState(a: Activity, b: Bundle) { /* not needed */ }
+        override fun onActivityDestroyed(a: Activity) { /* not needed */ }
     }
 
     companion object { const val EVENTS = "/i/v1/events" }
 }
 
 internal fun JSONObject.toMap(): Map<String, Any?> = keys().asSequence().associateWith { get(it).takeIf { v -> v !== JSONObject.NULL } }
+
+private const val FLAGS_FILE = "flags-server.json"
+private const val STATE_FILE = "state.json"
+private const val REPLAY_PATH = "/replay/"
+private const val EV_IDENTIFY = "\$identify"
+private const val EV_ERROR = "\$error"

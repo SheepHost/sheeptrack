@@ -19,8 +19,8 @@ const ev = (event: string, sid: string, dt: number, props: object = {}) =>
   ({ id: uuid7(), event, ts: new Date(t0 + dt).toISOString(), distinct_id: 'jane@example.com', session_id: sid, props });
 
 const OUT: SummaryOutput = {
-  summary: 'Le paiement échoue.', intent: 'Acheter', outcome: 'failure', frictions: [{ t: 5000, text: 'Erreur de paiement' }],
-  reproSteps: ['Ouvrir /checkout', 'Cliquer sur Payer'], segments: [{ startMs: 0, endMs: 4000, tone: 'good', label: 'Panier' }, { startMs: 4000, endMs: 999_999, tone: 'bad', label: 'Paiement' }],
+  summary: 'Payment fails.', intent: 'Buy', outcome: 'failure', frictions: [{ t: 5000, text: 'Payment error' }],
+  reproSteps: ['Open /checkout', 'Click Pay'], segments: [{ startMs: 0, endMs: 4000, tone: 'good', label: 'Cart' }, { startMs: 4000, endMs: 999_999, tone: 'bad', label: 'Payment' }],
 };
 const prompts: string[] = [];
 const fake: AiRunner = { run: async (prompt) => { prompts.push(prompt); return { output: OUT, inputTokens: 1200, outputTokens: 300, costUsd: 0.005 }; } };
@@ -76,7 +76,7 @@ test('generate, read back, regenerate; no personal data in the prompt; tenant is
   assert.equal(r.status, 200, r.text);
   assert.equal(r.json.status, 'ready');
   assert.equal(r.json.summary.outcome, 'failure');
-  assert.deepEqual(r.json.summary.segments.at(-1), { startMs: 4000, endMs: 20_000, tone: 'bad', label: 'Paiement' }, 'clamped to the replay duration');
+  assert.deepEqual(r.json.summary.segments.at(-1), { startMs: 4000, endMs: 20_000, tone: 'bad', label: 'Payment' }, 'clamped to the replay duration');
 
   const prompt = prompts.at(-1)!;
   assert.match(prompt, /French/);
@@ -86,7 +86,7 @@ test('generate, read back, regenerate; no personal data in the prompt; tenant is
   assert.ok(!prompt.includes('jane'), 'distinct id / e-mail sent to the model');
   assert.ok(!prompt.includes('?email'), 'query string sent to the model');
 
-  assert.equal((await A.client.req('GET', url)).json.summary.summary, 'Le paiement échoue.');
+  assert.equal((await A.client.req('GET', url)).json.summary.summary, 'Payment fails.');
   const row = (await h.owner.query('SELECT organization_id, input_tokens, cost_usd FROM replay_ai_summaries WHERE session_id = $1', [sid])).rows[0];
   assert.equal(row.organization_id, A.orgId);
   assert.equal(row.input_tokens, 1200);

@@ -12,7 +12,7 @@ export function parseCssColor(css: string): Rgb | null {
     if (k) { c = [+k[1] * 255, +k[2] * 255, +k[3] * 255]; alpha = k[4] ?? '1'; }
   }
   if (!c || c.some((x) => !Number.isFinite(x))) return null;
-  const a = alpha.endsWith('%') ? parseFloat(alpha) / 100 : parseFloat(alpha);
+  const a = alpha.endsWith('%') ? Number.parseFloat(alpha) / 100 : Number.parseFloat(alpha);
   if (!(a > 0)) return null; // fully transparent: not a colour to compute with
   return [c[0], c[1], c[2]].map((x) => Math.min(255, Math.max(0, x))) as unknown as Rgb;
 }

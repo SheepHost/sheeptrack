@@ -26,7 +26,14 @@ interface Api { billing: ReturnType<typeof vi.fn>; billingCatalog: ReturnType<ty
 
 /** Plain promises are not tracked by whenStable: let them run, then paint. */
 async function settle(f: ComponentFixture<OrganizationBilling>) {
-  for (let i = 0; i < 3; i++) { f.detectChanges(); await new Promise((r) => setTimeout(r, 0)); }
+  // The dictionary loads through an async import: on a slow runner a fixed number of ticks is not enough,
+  // so keep going (bounded) while a raw i18n key such as "org.billing.currentPlan" is still on screen.
+  const rawKey = /\borg\.[a-z]+\.[A-Za-z]+/;
+  for (let i = 0; i < 200; i++) {
+    f.detectChanges();
+    await new Promise((r) => setTimeout(r, i < 3 ? 0 : 10));
+    if (i >= 2 && !rawKey.test((f.nativeElement as HTMLElement).textContent ?? '')) break;
+  }
   f.detectChanges();
 }
 
@@ -81,7 +88,7 @@ describe('OrganizationBilling', () => {
     expect(el.querySelector('[data-test="price-enterprise"]')!.textContent).toMatch(/14[.,]99/);
     expect(text(card(el, 'premium'))).toMatch(/Unlimited projects|Projets illimités/);
     expect(text(card(el, 'free'))).toMatch(/1 project|1 projet/);
-    expect(text(card(el, 'premium'))).toMatch(/1[,   ]?000[,   ]?000/);
+    expect(text(card(el, 'premium'))).toMatch(/1[,\s\u202f\u00a0]?000[,\s\u202f\u00a0]?000/);
     expect(text(card(el, 'premium'))).toMatch(/20[.,]00 (GB|Go)/);
     expect(text(card(el, 'free'))).toMatch(/500 (MB|Mo)/);
     expect(text(card(el, 'premium'))).toMatch(/AI summaries|Résumés IA/);

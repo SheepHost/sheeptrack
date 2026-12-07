@@ -10,6 +10,7 @@
   "scripts": {
     "build": "tsc -p .",
     "test": "tsc -p . && node --test dist/flags.test.js",
+    "test:coverage": "tsc -p . --sourceMap && node -e \"fs.mkdirSync('coverage',{recursive:true})\" && node --test --enable-source-maps --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info dist/flags.test.js",
     "vectors": "tsc -p . && node dist/gen-vectors.js > test-vectors/flags.json"
   },
   "devDependencies": { "typescript": "^5.9.0", "@types/node": "^24.0.0" }

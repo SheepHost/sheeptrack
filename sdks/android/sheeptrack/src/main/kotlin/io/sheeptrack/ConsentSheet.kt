@@ -91,12 +91,12 @@ internal object ConsentSheet {
         val app: Application = activity.application
         val lifecycle = object : Application.ActivityLifecycleCallbacks {
             override fun onActivityDestroyed(a: Activity) { if (a === activity && dialog.isShowing) dialog.dismiss() }
-            override fun onActivityCreated(a: Activity, b: Bundle?) {}
-            override fun onActivityStarted(a: Activity) {}
-            override fun onActivityResumed(a: Activity) {}
-            override fun onActivityPaused(a: Activity) {}
-            override fun onActivityStopped(a: Activity) {}
-            override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+            override fun onActivityCreated(a: Activity, b: Bundle?) { /* not needed */ }
+            override fun onActivityStarted(a: Activity) { /* not needed */ }
+            override fun onActivityResumed(a: Activity) { /* not needed */ }
+            override fun onActivityPaused(a: Activity) { /* not needed */ }
+            override fun onActivityStopped(a: Activity) { /* not needed */ }
+            override fun onActivitySaveInstanceState(a: Activity, b: Bundle) { /* not needed */ }
         }
         dialog.setOnDismissListener {
             app.unregisterActivityLifecycleCallbacks(lifecycle)

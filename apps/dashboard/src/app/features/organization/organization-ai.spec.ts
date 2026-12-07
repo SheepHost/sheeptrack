@@ -20,7 +20,6 @@ describe('OrganizationAi', () => {
     TestBed.configureTestingModule({ providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()] });
     const f = TestBed.createComponent(OrganizationAi);
     const http = TestBed.inject(HttpTestingController);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const c = f.componentInstance as any;
     const select = (id: string) => { f.componentRef.setInput('orgId', id); f.detectChanges(); };
     return { f, http, c, select };

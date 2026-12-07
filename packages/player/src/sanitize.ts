@@ -2,14 +2,12 @@
 // script, but we also strip anything executable from recorded data before it reaches the DOM.
 
 const URL_ATTRS = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'data', 'poster', 'background']);
-// eslint-disable-next-line no-control-regex
 const BAD_URL = /^(?:javascript|vbscript|data:text\/html)/i;
 
 export function cleanAttributes(attrs: Record<string, unknown> | undefined): void {
   if (!attrs) return;
   for (const [k, v] of Object.entries(attrs)) {
     const name = k.toLowerCase();
-    // eslint-disable-next-line no-control-regex
     if (name.startsWith('on') || name === 'srcdoc' || (URL_ATTRS.has(name) && typeof v === 'string' && BAD_URL.test(v.replace(/[\u0000- ]/g, '')))) delete attrs[k];
   }
 }

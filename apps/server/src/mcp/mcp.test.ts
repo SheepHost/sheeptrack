@@ -58,7 +58,7 @@ test('shaping: flags lose targeting rules and payloads, issues keep counts only'
   const i = issueView(issue);
   assert.equal(i.count, 12);
   assert.deepEqual(Object.keys(i).sort(), ['count', 'firstSeen', 'id', 'lastSeen', 'lastVersion', 'status', 'title']);
-  assert.ok(!issueView({ ...issue, title: 'Error: Token invalide pour jane@example.com' }).title.includes('jane@example.com'), 'e-mail in an error message is redacted');
+  assert.ok(!issueView({ ...issue, title: 'Error: Invalid token for jane@example.com' }).title.includes('jane@example.com'), 'e-mail in an error message is redacted');
   assert.equal(issueView({ ...issue, title: 'TypeError: x is undefined' }).title, 'TypeError: x is undefined', 'ordinary titles are untouched');
 });
 

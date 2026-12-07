@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, signal } from '@angular/core';
 
 /**
- * Loading-state timing (CDC "Chargements animés"): nothing shows before `showAfter` ms, and once shown a skeleton stays
+ * Loading-state timing (spec "Animated loading states"): nothing shows before `showAfter` ms, and once shown a skeleton stays
  * at least `minVisible` ms so it never flashes. `visible` is what the UI renders; content appears when `!loading && !visible`.
  */
 export class SkeletonGate {

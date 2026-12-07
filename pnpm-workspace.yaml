@@ -5,11 +5,11 @@ packages:
   - ee/*
 blockExoticSubdeps: true
 trustPolicy: no-downgrade
-# prisma@7.10.1 est signalé en « trust downgrade » (niveau de confiance de publication inférieur à une version antérieure) ; exclusion explicite le temps de la revue, à retirer à la prochaine mise à jour de prisma.
+# prisma@7.10.1 is flagged as a "trust downgrade" (publishing trust level lower than an earlier version); explicit exclusion while it is reviewed, to be removed at the next prisma update.
 trustPolicyExclude:
   - prisma@7.10.1
 minimumReleaseAge: 10080
-# cross-spawn 7.1.x corrige GHSA-ghv9-86vm-4v8m (critique) et date du 2026-11-28 : sous les 7 jours exigés. Exception limitée à ce paquet ; à retirer une fois 7.1.x plus vieux que 7 jours (à partir du 2026-12-05).
+# cross-spawn 7.1.x fixes GHSA-ghv9-86vm-4v8m (critical) and dates from 2026-11-28: below the required 7 days. Exception limited to this package; to be removed once 7.1.x is older than 7 days (from 2026-12-05).
 minimumReleaseAgeExclude:
   - cross-spawn
 allowBuilds:
@@ -21,7 +21,7 @@ allowBuilds:
   '@parcel/watcher': false
   lmdb: false
   msgpackr-extract: false
-# Correctifs de sécurité transitifs (pnpm audit --prod) tant que les dépendances directes n'ont pas remonté leurs bornes.
+# Security fixes for transitive dependencies (pnpm audit --prod) until the direct dependencies raise their bounds.
 overrides:
   body-parser@<2.4.0: ^2.4.0
   multer@<2.5.0: ^2.5.0

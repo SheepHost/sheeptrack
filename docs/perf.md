@@ -1,66 +1,66 @@
-# Performance des analyses (NFR-05)
+# Analytics performance (NFR-05)
 
-Cible : p95 < 2 s au volume de référence (2,94 M événements sur 30 jours, 1 projet), PostgreSQL seul (porte G2, pas de ClickHouse).
-Mesure : `cd apps/server && node --env-file=.env scripts/seed-volume.mjs --keep --runs 10` (charge ~2,95 M événements, ~6 min), puis
-`--reuse --keep [--only <texte>]` pour rejouer sans recharger ; `DIST=../dist-base` mesure une autre version compilée (comparaison avant/après).
-Machine de mesure : 12 cœurs, 15 Go, PostgreSQL 17 en Docker, partagée avec d'autres charges (load average 2 à 17) : les chiffres sont des ordres de grandeur, ±20 %.
+Target: p95 < 2 s at the reference volume (2.94 M events over 30 days, 1 project), PostgreSQL only (gate G2, no ClickHouse).
+Measurement: `cd apps/server && node --env-file=.env scripts/seed-volume.mjs --keep --runs 10` (loads ~2.95 M events, ~6 min), then
+`--reuse --keep [--only <text>]` to replay without reloading; `DIST=../dist-base` measures another compiled version (before/after comparison).
+Measurement machine: 12 cores, 15 GB, PostgreSQL 17 in Docker, shared with other workloads (load average 2 to 17): the figures are orders of magnitude, ±20%.
 
-## Résultats (p50 / p95 en ms)
+## Results (p50 / p95 in ms)
 
-| Analyse | Avant (réglages par défaut) | Après, réglages par défaut | Après, réglages recommandés (docs/ops.md) |
+| Analysis | Before (default settings) | After, default settings | After, recommended settings (docs/ops.md) |
 |---|---|---|---|
-| Tendance 1 série + breakdown | 2517 / 2806 | 892 / 980 | 820 / 898 |
-| Tendance 3 séries | 3521 / 3585 | 1255 / 1383 | 638 / 672 |
-| Tendance 3 séries + comparaison | 3545 / 3609 | 1403 / 1847 | 662 / 734 |
-| Tendance total, par heure | 1652 / 1674 | 540 / 659 | 508 / 586 |
-| Funnel strict, 4 étapes | 1476 / 1493 | 665 / 707 | 636 / 702 |
-| Funnel souple + breakdown | 3054 / 3109 | 1005 / 1106 | 1004 / 1130 |
-| Rétention jour | 2828 / 2961 | 961 / 1014 | 1043 / 1315 |
-| Rétention semaine | 3307 / 3573 | 1072 / 1199 | 1064 / 1308 |
-| Parcours (paths) | 9520 / 9553 | 1483 / 1550 | 1091 / 1253 |
-| Cycle de vie | 7823 / 7873 | 907 / 1175 | 1048 / 1210 |
+| Trend, 1 series + breakdown | 2517 / 2806 | 892 / 980 | 820 / 898 |
+| Trend, 3 series | 3521 / 3585 | 1255 / 1383 | 638 / 672 |
+| Trend, 3 series + comparison | 3545 / 3609 | 1403 / 1847 | 662 / 734 |
+| Trend, total, by hour | 1652 / 1674 | 540 / 659 | 508 / 586 |
+| Strict funnel, 4 steps | 1476 / 1493 | 665 / 707 | 636 / 702 |
+| Loose funnel + breakdown | 3054 / 3109 | 1005 / 1106 | 1004 / 1130 |
+| Day retention | 2828 / 2961 | 961 / 1014 | 1043 / 1315 |
+| Week retention | 3307 / 3573 | 1072 / 1199 | 1064 / 1308 |
+| Paths | 9520 / 9553 | 1483 / 1550 | 1091 / 1253 |
+| Lifecycle | 7823 / 7873 | 907 / 1175 | 1048 / 1210 |
 | Stickiness | 2638 / 2671 | 782 / 1056 | 882 / 996 |
 | Web analytics | 14565 / 14609 | 2458 / 2983 | 2482 / 3650 |
 
-Seule la web analytics reste à la limite (≈ 2 à 2,5 s, 3,4 s de temps cumulé de ses requêtes) ; voir « Reste à faire ».
+Only web analytics remains at the limit (≈ 2 to 2.5 s, 3.4 s of cumulative time across its queries); see "Remaining work".
 
-## Ce qui a changé
+## What changed
 
-1. **Index couvrants** (migration `20261101000000_analytics_perf`) : `(project_id, name, ts) INCLUDE (organization_id, distinct_id, session_id, environment)` et
-   `(project_id, ts) INCLUDE (organization_id, distinct_id, environment)`. `organization_id` est inclus car la politique RLS le filtre : sans lui, chaque ligne
-   exige une visite du tas. Les scans par nom d'événement (tendances, funnels, rétention) deviennent des *index-only scans* (VACUUM à jour requis, cf. ops).
-   Remplace `events_project_id_name_ts_idx` (mêmes colonnes de tête).
-2. **`pageview_facts`** : projection étroite des `$pageview` / `$screen` (chemin, source, pays, navigateur... déjà extraits), tenue **exactement** à jour par
-   deux triggers d'instruction sur `events` (insert et delete, tables de transition) : ingestion, effacement RGPD (`DELETE ... distinct_id`), rétention par projet
-   et purge d'organisation passent par eux ; `drop_old_event_partitions()` supprime aussi les faits des partitions retirées. Même clé et même RLS que `events`.
-   Utilisée par paths et web analytics tant que la requête n'a pas de filtre sur propriété libre (sinon repli sur `events`, mêmes résultats). Surcoût d'ingestion
-   mesuré : ~1,2 ms par lot de 100 événements (la moitié en pages vues). `SELECT rebuild_pageview_facts([project])` reconstruit (réparation, appliquée à la migration).
-3. **Requêtes réécrites** (sémantique inchangée) :
-   - plan orienté hachage (`preferHash` : `enable_sort`/`enable_mergejoin` off dans la transaction) : le planificateur ne sait pas estimer le nombre de groupes de
-     `COALESCE(il.distinct_id, e.distinct_id)` et triait/fusionnait un million de lignes ;
-   - utilisateurs distincts par **masque de bits** (un `bigint` par utilisateur, bit i = actif dans le bucket i, ≤ 62 buckets, `bit_or` pré-agrégeable par les workers,
-     agrégation par id brut puis par id unifié) : tendances `unique`, séries web, cycle de vie, stickiness. Au-delà de 62 buckets, repli sur l'ancien chemin ;
-   - tendances : plus de double CTE matérialisée, un seul passage par série (`GROUPING SETS`) ;
-   - funnel : valeur de breakdown de l'événement le plus ancien par jointure sur son horodatage au lieu d'un `array_agg ... ORDER BY` (tri de tous les événements) ;
-   - parcours : un seul passage de fenêtre (`lag`/`lead` + compteur) détecte les « runs » de pages identiques consécutives, plus de 5 fenêtres enchaînées ; 4 shards de
-     sessions (hash) exécutés en parallèle et additionnés ; collation `"C"` pour les tris d'identifiants (tri binaire, ~1,5× plus rapide) ; tri total `ts, id` (résultats déterministes) ;
-   - web analytics : 4 requêtes indépendantes en parallèle (sessions/rebond, série, pages d'entrée, dimensions). Classement des 10 premières valeurs par vues, puis visiteurs
-     distincts des seules valeurs retenues via un masque de bits par dimension.
-4. `st_url_path` / `st_url_host` (fonctions SQL immuables) remplacent l'expression en ligne : une seule définition pour les requêtes brutes et la projection.
+1. **Covering indexes** (migration `20261101000000_analytics_perf`): `(project_id, name, ts) INCLUDE (organization_id, distinct_id, session_id, environment)` and
+   `(project_id, ts) INCLUDE (organization_id, distinct_id, environment)`. `organization_id` is included because the RLS policy filters on it: without it, every row
+   requires a heap visit. Scans by event name (trends, funnels, retention) become *index-only scans* (an up-to-date VACUUM is required, see ops).
+   Replaces `events_project_id_name_ts_idx` (same leading columns).
+2. **`pageview_facts`**: a narrow projection of `$pageview` / `$screen` (path, source, country, browser... already extracted), kept **exactly** up to date by
+   two statement-level triggers on `events` (insert and delete, transition tables): ingestion, GDPR erasure (`DELETE ... distinct_id`), per-project retention
+   and organization purge all go through them; `drop_old_event_partitions()` also deletes the facts of dropped partitions. Same key and same RLS as `events`.
+   Used by paths and web analytics as long as the query has no filter on a free-form property (otherwise it falls back to `events`, with the same results). Measured
+   ingestion overhead: ~1.2 ms per batch of 100 events (half of them pageviews). `SELECT rebuild_pageview_facts([project])` rebuilds it (repair, applied during the migration).
+3. **Rewritten queries** (semantics unchanged):
+   - hash-oriented plan (`preferHash`: `enable_sort`/`enable_mergejoin` off inside the transaction): the planner cannot estimate the number of groups of
+     `COALESCE(il.distinct_id, e.distinct_id)` and was sorting/merging a million rows;
+   - distinct users via a **bitmask** (one `bigint` per user, bit i = active in bucket i, ≤ 62 buckets, `bit_or` can be pre-aggregated by the workers,
+     aggregated by raw id then by unified id): `unique` trends, web series, lifecycle, stickiness. Beyond 62 buckets, it falls back to the old path;
+   - trends: no more double materialized CTE, a single pass per series (`GROUPING SETS`);
+   - funnel: the breakdown value of the earliest event is obtained by joining on its timestamp instead of `array_agg ... ORDER BY` (which sorts all events);
+   - paths: a single window pass (`lag`/`lead` + counter) detects "runs" of identical consecutive pages, replacing 5 chained windows; 4 session shards (hash)
+     run in parallel and are summed; `"C"` collation for identifier sorts (binary sort, ~1.5× faster); total order `ts, id` (deterministic results);
+   - web analytics: 4 independent queries in parallel (sessions/bounce, series, entry pages, dimensions). The top 10 values are ranked by views, then distinct
+     visitors are counted for the retained values only, via a bitmask per dimension.
+4. `st_url_path` / `st_url_host` (immutable SQL functions) replace the inline expression: a single definition for the raw queries and the projection.
 
-## Vérification d'équivalence
+## Equivalence checks
 
-- `src/e2e/analytics-perf.e2e.ts` : faits = lignes reconstruites (trigger vs `rebuild_pageview_facts`), insert/erase/rétention, web et paths identiques via faits ou via
-  événements bruts (filtre forçant le repli), chemins masque de bits = chemins fenêtres sur les mêmes données, isolation RLS entre organisations.
-- Les tests analytics existants (calculés à la main) et les 51 e2e passent.
-- Comparaison ancien/nouveau code (`dist-base` contre `dist`) sur 40 000 événements aléatoires (alias anonymes, fuseau Europe/Paris avec changement d'heure, cohortes,
-  filtres environnement/propriété/version, bornes en milieu de journée, périodes longues) : 379 appels, 0 différence (listes de parcours comparées sans troncature :
-  à égalité de compte, l'ordre des ex æquo, auparavant arbitraire, est maintenant alphabétique).
+- `src/e2e/analytics-perf.e2e.ts`: facts = rebuilt rows (trigger vs `rebuild_pageview_facts`), insert/erase/retention, web and paths identical via facts or via
+  raw events (a filter forcing the fallback), bitmask paths = window paths on the same data, RLS isolation between organizations.
+- The existing analytics tests (computed by hand) and the 51 e2e tests pass.
+- Old/new code comparison (`dist-base` against `dist`) on 40,000 random events (anonymous aliases, Europe/Paris time zone with daylight saving changes, cohorts,
+  environment/property/version filters, mid-day bounds, long periods): 379 calls, 0 differences (path lists compared without truncation:
+  when counts tie, the order of ties, previously arbitrary, is now alphabetical).
 
-## Reste à faire / risques
+## Remaining work / risks
 
-- **Web analytics** ≈ 2 à 2,5 s (limite) : ~10 balayages de `pageview_facts` (7 dimensions, masques, sessions, série, page d'entrée triée). Pistes : table de faits par
-  session, ou ClickHouse si le volume dépasse largement la référence (porte G2/G5).
-- Le cycle de vie parcourt tout l'historique pour la « première activité » : coût proportionnel à la rétention (395 j), pas seulement aux 30 jours demandés.
-- Les analyses parallèles ouvrent jusqu'à 4 transactions (parcours, web) : dimensionner le pool de connexions (cf. ops).
-- Les filtres sur propriété libre (ou breakdown) lisent les `props` du tas : ces requêtes ne profitent pas des index couvrants.
+- **Web analytics** ≈ 2 to 2.5 s (at the limit): ~10 scans of `pageview_facts` (7 dimensions, bitmasks, sessions, series, sorted entry page). Options: a per-session
+  facts table, or ClickHouse if the volume goes far beyond the reference (gate G2/G5).
+- Lifecycle scans the whole history for "first activity": cost is proportional to retention (395 days), not just the 30 days requested.
+- Parallel analyses open up to 4 transactions (paths, web): size the connection pool accordingly (see ops).
+- Filters on a free-form property (or breakdown) read the heap's `props`: these queries do not benefit from the covering indexes.

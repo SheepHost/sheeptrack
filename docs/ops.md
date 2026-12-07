@@ -1,272 +1,272 @@
-# Exploitation
+# Operations
 
-## Tâches planifiées (dans l'app, verrou `pg_advisory_lock`)
+## Scheduled tasks (in the app, `pg_advisory_lock` lock)
 
-| Heure (serveur) | Tâche | Rôle |
+| Time (server) | Task | Role |
 |---|---|---|
-| 02:30 | `retention` | partitions à +3 mois, DROP des partitions hors rétention max, DELETE par projet, purge des chunks replay (S3 puis lignes), purge `consent_logs`, suppression des organisations dont le délai de grâce est écoulé |
-| 03:00 | `reconcile` | blobs S3 sans ligne / lignes sans blob (objets de moins de 24 h ignorés) |
-| 03:45 | `metering` | compare `org_usage` aux données stockées ; écart > 1 % = warning + métriques `sheeptrack_usage_drift_ratio_max`, `sheeptrack_usage_drift_organizations` |
-| 04:15 | `backup` | `pg_dump` (format custom, compressé) vers `s3://<bucket>/backups/`, 14 jours de rétention |
+| 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of `consent_logs`, deletion of organizations whose grace period has elapsed |
+| 03:00 | `reconcile` | S3 blobs without a row / rows without a blob (objects younger than 24 h are ignored) |
+| 03:45 | `metering` | compares `org_usage` with the stored data; a gap > 1 % = warning + metrics `sheeptrack_usage_drift_ratio_max`, `sheeptrack_usage_drift_organizations` |
+| 04:15 | `backup` | `pg_dump` (custom format, compressed) to `s3://<bucket>/backups/`, 14 days of retention |
 
-Plusieurs réplicas : un seul exécute chaque tâche (verrou session PostgreSQL).
+Several replicas: only one runs each task (PostgreSQL session lock).
 
-## Variables d'environnement ajoutées
+## Added environment variables
 
-`DATABASE_MIGRATE_URL` (aussi utilisée par la sauvegarde : le rôle applicatif est soumis à la RLS et ne verrait rien), `METRICS_TOKEN`,
-`OPERATOR_EMAILS` (liste séparée par des virgules, e-mail vérifié exigé), `REQUIRE_EMAIL_VERIFICATION` (défaut `true` en mode multi ;
-ne pas passer à `false` en production multi), `SIGNUP_RATE_PER_HOUR` (défaut 5 par IP), `ORG_DELETION_GRACE_DAYS` (défaut 14),
-`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (voir Facturation), `ANTHROPIC_API_KEY` ou `CLAUDE_CODE_OAUTH_TOKEN`,
-`REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR`, `REPLAY_AI_TIMEOUT_MS` (voir Résumés IA des sessions).
-L'image doit contenir le client `pg_dump` (même version majeure que PostgreSQL).
+`DATABASE_MIGRATE_URL` (also used by the backup: the application role is subject to RLS and would see nothing), `METRICS_TOKEN`,
+`OPERATOR_EMAILS` (comma-separated list, verified email required), `REQUIRE_EMAIL_VERIFICATION` (default `true` in multi mode;
+do not set it to `false` in multi-tenant production), `SIGNUP_RATE_PER_HOUR` (default 5 per IP), `ORG_DELETION_GRACE_DAYS` (default 14),
+`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`,
+`REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR`, `REPLAY_AI_TIMEOUT_MS` (see AI session summaries).
+The image must contain the `pg_dump` client (same major version as PostgreSQL).
 
-## Heatmaps par appareil (migration `heatmap_device`)
+## Heatmaps by device (migration `heatmap_device`)
 
-Les agrégats de heatmap (`heatmap_aggregates`) ont une colonne `device` (`desktop` ou `mobile`) : un téléphone et un ordinateur n'affichent pas
-une URL de la même façon, leurs clics ne partagent pas la même grille. Est `mobile` tout événement d'une application native
-(`platform` = `android` ou `ios`) ou dont la largeur de fenêtre (`viewport_w`, à défaut `doc_w` pour un ancien SDK) est inférieure à 768 px.
+The heatmap aggregates (`heatmap_aggregates`) have a `device` column (`desktop` or `mobile`): a phone and a computer do not render
+a URL the same way, so their clicks do not share the same grid. An event is `mobile` if it comes from a native application
+(`platform` = `android` or `ios`) or if its window width (`viewport_w`, or `doc_w` for an older SDK) is below 768 px.
 
-- La migration ajoute la colonne (valeur par défaut constante, sans réécriture) puis reconstruit la clé primaire : verrou exclusif sur
-  `heatmap_aggregates` seule, le temps de la reconstruction (table d'agrégats, au plus 5 000 cases par page et par jour). `events`, `sessions` et
-  l'ingestion ne sont pas touchés.
-- Les lignes existantes, qui mélangent les deux types d'appareil, sont rangées sous `desktop`. La tâche de 02:30 recalcule la veille et l'avant-veille
-  avec la séparation ; pour les jours plus anciens (dans la limite de la rétention des événements du projet), recalculer jour par jour :
-  `POST /api/v1/projects/:id/heatmaps/aggregate` avec `{"day": "YYYY-MM-DD"}` (rôle admin ; idempotent : le jour est supprimé puis reconstruit
-  dans une seule transaction). Ne pas recalculer un jour dont les événements ont été purgés (au-delà de la rétention) : le recalcul supprime les lignes du jour puis n'en réinsère aucune, et l'ancienne heatmap de ce jour est perdue. Ces jours gardent leurs lignes `desktop` mélangées.
-- `GET .../heatmaps/clicks|scroll|snapshot` acceptent `device=desktop|mobile`. Sans ce paramètre, les appareils sont additionnés (comportement
-  d'avant) ; la réponse de `clicks` donne aussi `devices` (clics par appareil).
+- The migration adds the column (constant default value, no rewrite) then rebuilds the primary key: exclusive lock on
+  `heatmap_aggregates` only, for the duration of the rebuild (aggregate table, at most 5,000 cells per page and per day). `events`, `sessions` and
+  ingestion are not affected.
+- Existing rows, which mix both device types, are filed under `desktop`. The 02:30 task recomputes the previous two days
+  with the split; for older days (within the project's event retention), recompute day by day:
+  `POST /api/v1/projects/:id/heatmaps/aggregate` with `{"day": "YYYY-MM-DD"}` (admin role; idempotent: the day is deleted then rebuilt
+  in a single transaction). Do not recompute a day whose events have been purged (beyond retention): the recomputation deletes the day's rows then reinserts none, and the old heatmap for that day is lost. Those days keep their mixed `desktop` rows.
+- `GET .../heatmaps/clicks|scroll|snapshot` accept `device=desktop|mobile`. Without this parameter, devices are added together (previous
+  behavior); the `clicks` response also gives `devices` (clicks per device).
 
-## Résumés IA des sessions (Claude Agent SDK)
+## AI session summaries (Claude Agent SDK)
 
-Une organisation peut enregistrer sa propre clé API Anthropic dans *Organisation > IA* (admins ; vérifiée auprès d'Anthropic avant l'enregistrement, chiffrée avec `ENCRYPTION_KEY`, jamais renvoyée par l'API, actions `organization.ai_key.set`/`remove` dans l'audit) : elle passe avant la clé de l'instance. Sans clé d'organisation, désactivés tant que ni `ANTHROPIC_API_KEY` ni `CLAUDE_CODE_OAUTH_TOKEN` n'est défini : `GET`/`POST /api/v1/projects/:id/sessions/:sid/ai-summary`
-répondent `{ "status": "not_configured" }` et aucun processus n'est lancé. La clé API l'emporte si les deux sont renseignées.
-Sur une instance partagée, utiliser `ANTHROPIC_API_KEY` : `CLAUDE_CODE_OAUTH_TOKEN` (abonnement Claude) est réservé à une instance dont les
-utilisateurs sont le titulaire de l'abonnement, les conditions d'Anthropic interdisent de servir d'autres personnes avec.
+An organization can register its own Anthropic API key in *Organization > AI* (admins; verified with Anthropic before saving, encrypted with `ENCRYPTION_KEY`, never returned by the API, audit actions `organization.ai_key.set`/`remove`): it takes precedence over the instance key. Without an organization key, the feature is disabled as long as neither `ANTHROPIC_API_KEY` nor `CLAUDE_CODE_OAUTH_TOKEN` is set: `GET`/`POST /api/v1/projects/:id/sessions/:sid/ai-summary`
+answer `{ "status": "not_configured" }` and no process is started. The API key wins if both are set.
+On a shared instance, use `ANTHROPIC_API_KEY`: `CLAUDE_CODE_OAUTH_TOKEN` (Claude subscription) is reserved for an instance whose
+users are the subscription holder; Anthropic's terms forbid serving other people with it.
 
-- **Ce qui part vers le modèle** : une chronologie texte de quelques ko construite à partir des événements de la session (pages, clics avec
-  sélecteur, champs touchés sans leur valeur, erreurs, requêtes en échec, clics de rage/morts/en erreur, `console.warn`/`error`, inactivités).
-  Jamais la vidéo, ni `distinct_id`, ni e-mail, ni valeur saisie, ni paramètre d'URL, ni propriété d'événement personnalisé
-  (`apps/server/src/core/timeline.ts`). Tout passe par des listes blanches : un segment de chemin n'est gardé que s'il
-  figure dans une liste de mots de route courants (`/alice/settings` devient `/:param/settings`), et seules les URL http(s) ou relatives
-  passent (`mailto:`, `tel:`, `data:` deviennent `(url)`) ; un sélecteur est réduit à ses balises et aux attributs `role`, `type` et
-  `data-pt-*`, avec une valeur seulement pour les `type`/`role` connus ; une erreur ou un message de console ne transmet que son type
-  (`TypeError`), son niveau et une catégorie fixe (« network failure », « not a function »…), jamais ses mots. Le texte rendu par le modèle repasse
-  par le même filtre de formes identifiantes (e-mails, identifiants, jetons, IP, longs nombres) avant d'être stocké et renvoyé par MCP. C'est ce qui rend un résumé bon marché (environ 1 à 3 k jetons en entrée).
-- **Exécution** : le serveur lance Claude Code via l'Agent SDK (binaire natif embarqué dans l'image, paquet `…-linux-x64-musl` ou
-  `…-linux-arm64-musl`, bibliothèques `libgcc`/`libstdc++`). Aucun outil (`tools: []`, `allowedTools: []`, demandes d'outil refusées), un tour,
-  aucun réglage, MCP ni `CLAUDE.md` lu sur le disque, pas de session conservée, environnement du sous-processus réduit à la clé : la base, S3
-  et les secrets du serveur n'y sont pas transmis. Fichiers temporaires dans `$TMPDIR/sheeptrack-claude`.
-- **Coût et débit** : `REPLAY_AI_RATE_PER_HOUR` résumés par projet et par heure (défaut 20, 429 avec `Retry-After` au-delà), effort
-  `REPLAY_AI_EFFORT` (défaut `low`), délai maximal `REPLAY_AI_TIMEOUT_MS` (défaut 90 s, 503 ensuite). Chaque résumé journalise ses jetons et son
-  coût ; ils sont aussi stockés dans `replay_ai_summaries` (`input_tokens`, `output_tokens`, `cost_usd`).
-- **Stockage** : table `replay_ai_summaries` (RLS par organisation), une ligne par session, remplacée à la régénération et supprimée avec la
-  session (clé étrangère en cascade : suppression, effacement RGPD, rétention).
-- **MCP** : outil `summarize_session`, absent de la liste par défaut ; un admin le coche dans Paramètres > Agents IA (MCP).
-- **Licence** : `@anthropic-ai/claude-agent-sdk` n'est pas sous licence libre (conditions commerciales d'Anthropic, `pnpm licenses`
-  le rapporte « Unknown »). Il n'est plus une dépendance du serveur AGPL : seul `ee/server` (module `ai_replay`, licence commerciale) le
-  tire, et l'image publiée sans `ee/` ne l'embarque pas. Le code des résumés est dans `ee/server/src/replay-ai/` ; la chronologie
-  anonymisée (`apps/server/src/core/timeline.ts`) reste dans le cœur parce que le filtre MCP en dépend.
+- **What goes to the model**: a text timeline of a few KB built from the session's events (pages, clicks with
+  selector, fields touched without their value, errors, failed requests, rage/dead/error clicks, `console.warn`/`error`, idle periods).
+  Never the video, nor `distinct_id`, nor email, nor typed value, nor URL parameter, nor custom event property
+  (`apps/server/src/core/timeline.ts`). Everything goes through allow-lists: a path segment is kept only if it
+  appears in a list of common route words (`/alice/settings` becomes `/:param/settings`), and only http(s) or relative URLs
+  pass (`mailto:`, `tel:`, `data:` become `(url)`); a selector is reduced to its tags and the `role`, `type` and
+  `data-pt-*` attributes, with a value only for known `type`/`role` values; an error or console message only passes on its type
+  (`TypeError`), its level and a fixed category ("network failure", "not a function"…), never its words. The text produced by the model goes through
+  the same filter for identifying patterns (emails, identifiers, tokens, IPs, long numbers) before being stored and returned by MCP. This is what makes a summary cheap (about 1 to 3k input tokens).
+- **Execution**: the server launches Claude Code through the Agent SDK (native binary embedded in the image, package `…-linux-x64-musl` or
+  `…-linux-arm64-musl`, libraries `libgcc`/`libstdc++`). No tools (`tools: []`, `allowedTools: []`, tool requests denied), one turn,
+  no settings, MCP or `CLAUDE.md` read from disk, no session kept, subprocess environment reduced to the key: the database, S3
+  and the server's secrets are not passed to it. Temporary files in `$TMPDIR/sheeptrack-claude`.
+- **Cost and rate**: `REPLAY_AI_RATE_PER_HOUR` summaries per project and per hour (default 20, 429 with `Retry-After` beyond that), effort
+  `REPLAY_AI_EFFORT` (default `low`), maximum delay `REPLAY_AI_TIMEOUT_MS` (default 90 s, 503 afterwards). Each summary logs its tokens and
+  cost; they are also stored in `replay_ai_summaries` (`input_tokens`, `output_tokens`, `cost_usd`).
+- **Storage**: table `replay_ai_summaries` (RLS by organization), one row per session, replaced on regeneration and deleted with the
+  session (cascading foreign key: deletion, GDPR erasure, retention).
+- **MCP**: tool `summarize_session`, absent from the default list; an admin ticks it in Settings > AI agents (MCP).
+- **License**: `@anthropic-ai/claude-agent-sdk` is not under an open-source license (Anthropic's commercial terms, `pnpm licenses`
+  reports it as "Unknown"). It is no longer a dependency of the AGPL server: only `ee/server` (module `ai_replay`, commercial license) pulls
+  it in, and the image published without `ee/` does not embed it. The summary code is in `ee/server/src/replay-ai/`; the anonymized
+  timeline (`apps/server/src/core/timeline.ts`) stays in the core because the MCP filter depends on it.
 
-## Facturation (Stripe, mode multi)
+## Billing (Stripe, multi mode)
 
-Désactivée tant que `STRIPE_SECRET_KEY` n'est pas défini ; une instance auto-hébergée n'en a pas besoin.
+Disabled as long as `STRIPE_SECRET_KEY` is not set; a self-hosted instance does not need it.
 
-1. **Plan gratuit** : créer un plan sans prix Stripe (par exemple `Free`, `{"events_per_month": 100000, "replay_sessions_per_month": 500, "projects": 2}`)
-   et le désigner par `DEFAULT_PLAN=Free`. Les nouvelles organisations le reçoivent, et celles dont l'abonnement prend fin y reviennent.
-   Les organisations existantes sans plan gardent les limites par défaut : leur attribuer un plan depuis l'API opérateur.
-2. **Plans payants** : dans Stripe, créer un produit et un prix récurrent mensuel par plan, puis renseigner `stripePriceId` (`price_…`)
-   et `monthlyPriceCents` (affichage seulement) sur le plan via `PATCH /api/v1/operator/plans/:id`. Seuls les plans avec un prix Stripe
-   sont proposés en libre-service (`GET /api/v1/billing/plans`, public).
-3. **Webhook** : endpoint `https://<domaine>/api/v1/billing/webhook`, événements `checkout.session.completed` et
-   `customer.subscription.created|updated|deleted`. Copier le secret de signature dans `STRIPE_WEBHOOK_SECRET`.
-4. **Portail client** : activer le Customer Portal dans Stripe (moyen de paiement, factures, résiliation et, si voulu, changement de plan
-   entre les prix ci-dessus). Une organisation abonnée ne repasse pas par Checkout : les changements se font dans le portail.
+1. **Free plan**: create a plan without a Stripe price (for example `Free`, `{"events_per_month": 100000, "replay_sessions_per_month": 500, "projects": 2}`)
+   and designate it with `DEFAULT_PLAN=Free`. New organizations receive it, and those whose subscription ends go back to it.
+   Existing organizations without a plan keep the default limits: assign them a plan from the operator API.
+2. **Paid plans**: in Stripe, create a product and a monthly recurring price per plan, then set `stripePriceId` (`price_…`)
+   and `monthlyPriceCents` (display only) on the plan via `PATCH /api/v1/operator/plans/:id`. Only plans with a Stripe price
+   are offered for self-service (`GET /api/v1/billing/plans`, public).
+3. **Webhook**: endpoint `https://<domain>/api/v1/billing/webhook`, events `checkout.session.completed` and
+   `customer.subscription.created|updated|deleted`. Copy the signing secret into `STRIPE_WEBHOOK_SECRET`.
+4. **Customer portal**: enable the Customer Portal in Stripe (payment method, invoices, cancellation and, if wanted, plan change
+   between the prices above). A subscribed organization does not go through Checkout again: changes are made in the portal.
 
-Comportement : seul le propriétaire de l'organisation s'abonne ou ouvre le portail (ni clé d'API ni session support). À chaque événement
-le serveur relit l'abonnement chez Stripe, ce qui rend les événements rejoués ou désordonnés sans effet. Statuts `active`, `trialing`
-et `past_due` : le plan du prix s'applique. Les autres statuts (`canceled`, `unpaid`, …) appliquent `DEFAULT_PLAN`. Chaque changement
-est inscrit dans le journal d'audit (`billing.*`). Version d'API Stripe épinglée : `2025-06-30.basil`.
+Behavior: only the organization owner subscribes or opens the portal (no API key or support session). On each event
+the server re-reads the subscription from Stripe, which makes replayed or out-of-order events harmless. Statuses `active`, `trialing`
+and `past_due`: the price's plan applies. The other statuses (`canceled`, `unpaid`, …) apply `DEFAULT_PLAN`. Each change
+is recorded in the audit log (`billing.*`). Pinned Stripe API version: `2025-06-30.basil`.
 
-### Offre hébergée : deux plans, Premium et Entreprise
+### Hosted offer: two plans, Premium and Enterprise
 
-Modèle : auto-hébergé 100 % gratuit sans limite (`TENANCY_MODE` ≠ `multi` : jamais de quota, de plafond de projets ni de sièges ; les
-modules `ee/` dépendent de la licence). Hébergé (`multi` + Stripe) : trois niveaux.
+Model: self-hosted is 100 % free with no limit (`TENANCY_MODE` ≠ `multi`: never any quota, project cap or seat limit; the
+`ee/` modules depend on the license). Hosted (`multi` + Stripe): three tiers.
 
-| | Gratuit | Premium | Entreprise |
+| | Free | Premium | Enterprise |
 |---|---|---|---|
-| Projets | 1 | illimités | illimités |
-| Modules | aucun | `ai_replay`, `extended_replay`, `s3_export` | Premium + `sso`, `audit_log_advanced` |
-| Quotas par mois | 50 000 événements, 100 replays, 500 Mo | 1 000 000 événements, 2 000 replays, 20 Go | 5 000 000 événements, 10 000 replays, 100 Go |
-| Facturation | – | un abonnement, quantité 1 | par siège, quantité = sièges, **minimum 3** |
+| Projects | 1 | unlimited | unlimited |
+| Modules | none | `ai_replay`, `extended_replay`, `s3_export` | Premium + `sso`, `audit_log_advanced` |
+| Monthly quotas | 50,000 events, 100 replays, 500 MB | 1,000,000 events, 2,000 replays, 20 GB | 5,000,000 events, 10,000 replays, 100 GB |
+| Billing | – | one subscription, quantity 1 | per seat, quantity = seats, **minimum 3** |
 
-Les quotas (colonne par plan) sont dans la table `billing_settings` et se règlent sans redéploiement (voir 3). Une organisation a **un seul
-abonnement Stripe** à une seule ligne (le prix du plan). Sans Stripe (multi sans `STRIPE_SECRET_KEY`), seuls les plans attribués par
-l'opérateur s'appliquent, comme avant. Le plan se déduit du prix de l'abonnement, jamais d'une saisie.
+The quotas (a column per plan) are in the `billing_settings` table and can be changed without redeploying (see 3). An organization has **a single
+Stripe subscription** with a single line (the plan's price). Without Stripe (multi without `STRIPE_SECRET_KEY`), only the plans assigned by the
+operator apply, as before. The plan is derived from the subscription's price, never from user input.
 
-**Siège = membre de l'organisation.** Le minimum de 3 sièges est imposé par le serveur (400 à la création du paiement et à chaque
-changement), pas par le prix Stripe. Le serveur refuse aussi de passer sous le nombre de membres actuel (409). Quand une organisation
-Entreprise a déjà autant de membres **et d'invitations en attente** que de sièges payés, l'invitation, son acceptation et la première
-connexion SSO d'un nouveau membre répondent **402** `{ error: "seats_exhausted", seats }` avec un message clair, tant que les sièges ne
-sont pas augmentés (page Plan, ou `PATCH …/billing/subscription`). Un membre déjà présent n'est jamais retiré. Premium, gratuit et un
-abonnement d'avant les deux plans (sans plafond de sièges) n'ont pas de limite de membres.
+**Seat = organization member.** The 3-seat minimum is enforced by the server (400 when creating the payment and on each
+change), not by the Stripe price. The server also refuses to go below the current number of members (409). When an Enterprise
+organization already has as many members **and pending invitations** as paid seats, the invitation, its acceptance and the first
+SSO sign-in of a new member answer **402** `{ error: "seats_exhausted", seats }` with a clear message, until the seats
+are increased (Plan page, or `PATCH …/billing/subscription`). An existing member is never removed. Premium, free and a
+subscription from before the two plans (no seat cap) have no member limit.
 
-1. **Prix Stripe** : un prix récurrent **mensuel à tarif fixe** par plan et par devise. Une devise = un prix distinct ; la devise et le
-   montant sont lus chez Stripe, jamais saisis ici. Les prix annuels, à paliers ou archivés ne sont pas vendus (journalisé). Entreprise
-   est un prix **par unité** (le siège), la quantité est fixée par le serveur.
-2. **Enregistrer les prix** : `POST /api/v1/operator/billing/prices` `{ "productKey": "premium" | "enterprise", "stripePriceId": "price_…" }`
-   (relu chez Stripe aussitôt, puis toutes les heures ; `DELETE /operator/billing/prices/:id` pour retirer). `GET /operator/billing` liste
-   tout. `PATCH /operator/billing/products/:key` change nom, description ou `active` d'un produit. Les produits `project` et les clés de
-   module des anciens abonnements restent en base (inactifs, non vendus) : ils servent seulement à reconnaître ces abonnements.
+1. **Stripe prices**: one **monthly fixed-rate** recurring price per plan and per currency. One currency = one distinct price; the currency and
+   amount are read from Stripe, never entered here. Annual, tiered or archived prices are not sold (logged). Enterprise
+   is a **per-unit** price (the seat); the quantity is set by the server.
+2. **Register the prices**: `POST /api/v1/operator/billing/prices` `{ "productKey": "premium" | "enterprise", "stripePriceId": "price_…" }`
+   (re-read from Stripe immediately, then every hour; `DELETE /operator/billing/prices/:id` to remove). `GET /operator/billing` lists
+   everything. `PATCH /operator/billing/products/:key` changes a product's name, description or `active` flag. The `project` products and the module
+   keys of the old subscriptions stay in the database (inactive, not sold): they only serve to recognize those subscriptions.
 
-   Pour le compte de test sheephost.fr (Stripe en mode test), relier les deux prix créés ainsi, avec le jeton d'un opérateur :
+   For a Stripe test account (Stripe in test mode), link the two prices that were created as follows, with an operator's token:
 
    ```bash
    curl -X POST "$URL/api/v1/operator/billing/prices" -H "Content-Type: application/json" \
-     -d '{ "productKey": "premium", "stripePriceId": "price_1Ujfg604JXIsNPsxtClKfMsr" }'      # Premium, 19,99 EUR HT / mois
+     -d '{ "productKey": "premium", "stripePriceId": "price_1Ujfg604JXIsNPsxtClKfMsr" }'      # Premium, EUR 19.99 excl. VAT / month
    curl -X POST "$URL/api/v1/operator/billing/prices" -H "Content-Type: application/json" \
-     -d '{ "productKey": "enterprise", "stripePriceId": "price_1Ujfg604JXIsNPsxIkRsOH2i" }'   # Entreprise, 14,99 EUR HT / siège / mois
+     -d '{ "productKey": "enterprise", "stripePriceId": "price_1Ujfg604JXIsNPsxIkRsOH2i" }'   # Enterprise, EUR 14.99 excl. VAT / seat / month
    ```
 
-   (ajouter vos en-têtes d'authentification d'opérateur ; produits Stripe : `prod_VlC4qAfzzLRS32` et `prod_VlC4TcYugqRMhW`). La réponse
-   donne `currency` et `unitAmount` lus chez Stripe : si `currency` vaut `null`, le prix est introuvable chez Stripe (mauvaise clé ou mode).
-   Pour vendre dans une autre devise, créer un autre prix du même produit et l'enregistrer de la même façon.
-3. **Allocations** : `PATCH /api/v1/operator/billing/settings` `{ freeLimits, premiumLimits, enterpriseLimits, defaultCurrency }`,
-   stockées en base (`billing_settings`, effet immédiat sur la page de tarifs, sous 30 s sur l'ingestion). Défauts à la migration :
-   voir le tableau ci-dessus (stockage replay : 500 Mo, 20 Go, 100 Go). Les quotas sont ceux de l'organisation entière. Une clé
-   absente = illimité. Le champ `projectLimits` n'existe plus.
-4. **Ne pas définir `DEFAULT_PLAN` avec des limites** : un plan qui fixe `events_per_month`, `projects`… l'emporte sur le calcul (utile pour
-   un accord particulier, à attribuer par `PATCH /operator/organizations/:id`). Un plan sans limite reste neutre.
-5. **Webhook** : mêmes événements qu'ci-dessus. L'abonnement est relu chez Stripe sous un verrou par organisation, puis sa ligne est
-   classée : prix `premium` → Premium, prix `enterprise` → Entreprise (quantité = sièges), prix d'un ancien plan (opérateur) → ce plan,
-   ancienne ligne « projet » ou « module » → voir la migration, prix inconnu → rien accordé et erreur journalisée.
+   (add your operator authentication headers; Stripe products: `prod_VlC4qAfzzLRS32` and `prod_VlC4TcYugqRMhW`). The response
+   gives `currency` and `unitAmount` read from Stripe: if `currency` is `null`, the price cannot be found in Stripe (wrong key or mode).
+   To sell in another currency, create another price for the same product and register it the same way.
+3. **Allowances**: `PATCH /api/v1/operator/billing/settings` `{ freeLimits, premiumLimits, enterpriseLimits, defaultCurrency }`,
+   stored in the database (`billing_settings`, immediate effect on the pricing page, within 30 s on ingestion). Defaults at migration:
+   see the table above (replay storage: 500 MB, 20 GB, 100 GB). The quotas apply to the whole organization. A missing
+   key = unlimited. The `projectLimits` field no longer exists.
+4. **Do not define `DEFAULT_PLAN` with limits**: a plan that sets `events_per_month`, `projects`… overrides the computation (useful for
+   a special agreement, to be assigned with `PATCH /operator/organizations/:id`). A plan without limits stays neutral.
+5. **Webhook**: same events as above. The subscription is re-read from Stripe under a per-organization lock, then its line is
+   classified: `premium` price → Premium, `enterprise` price → Enterprise (quantity = seats), price of an old (operator) plan → that plan,
+   old "project" or "module" line → see the migration, unknown price → nothing granted and an error logged.
 
-**Administration (opérateur)** : le tableau de bord a une section « Administration » (`/admin`) pour les adresses de `OPERATOR_EMAILS`
-dont l'e-mail est vérifié (le serveur le dit par `isOperator` dans `GET /me` ; pas pendant une session de support). Elle s'appuie sur
-`GET /api/v1/operator/overview` (organisations, plans, abonnements, revenu mensuel estimé, usage du mois),
-`GET /operator/organizations` (liste paginée : `q`, `sort`, `dir`, `page`, `pageSize` ≤ 100, `status`, `planId`, `billingStatus`),
-`GET /operator/organizations/:id` (fiche), `POST` et `DELETE /operator/organizations/:id/deletion` (programmer ou annuler la suppression),
-`GET /operator/billing/status` (clés Stripe présentes, mode test ou réel, prix lus) et `GET /operator/audit` (journal de l'opérateur).
-Chaque modification (plans, facturation, organisations, accès support) est écrite dans `operator_audit_log` (ajout seul, hors isolation
-par organisation) ; celles qui touchent une organisation sont aussi dans son propre journal. Le revenu affiché est une **estimation** :
-abonnements `active` × prix du catalogue ou du plan, sans taxes, remises ni sièges. Les limites propres à une organisation n'existent
-pas : pour un accord particulier, créer un plan dédié. Une organisation suspendue refuse l'ingestion d'événements (ses membres se
-connectent toujours).
+**Administration (operator)**: the dashboard has an "Administration" section (`/admin`) for the addresses in `OPERATOR_EMAILS`
+whose email is verified (the server reports it through `isOperator` in `GET /me`; not during a support session). It relies on
+`GET /api/v1/operator/overview` (organizations, plans, subscriptions, estimated monthly revenue, usage for the month),
+`GET /operator/organizations` (paginated list: `q`, `sort`, `dir`, `page`, `pageSize` ≤ 100, `status`, `planId`, `billingStatus`),
+`GET /operator/organizations/:id` (detail), `POST` and `DELETE /operator/organizations/:id/deletion` (schedule or cancel the deletion),
+`GET /operator/billing/status` (Stripe keys present, test or live mode, prices read) and `GET /operator/audit` (operator's log).
+Every change (plans, billing, organizations, support access) is written to `operator_audit_log` (append-only, outside organization
+isolation); those that affect an organization are also in its own log. The revenue shown is an **estimate**:
+`active` subscriptions × catalog or plan price, excluding taxes, discounts and seats. Limits specific to a single organization do not
+exist: for a special agreement, create a dedicated plan. A suspended organization refuses event ingestion (its members can still
+sign in).
 
-API (consommée par le tableau de bord et la page de tarifs) :
-- `GET /api/v1/billing/catalog` (public) : `{ enabled, defaultCurrency, currencies, plans: [{ key: "free" | "premium" | "enterprise", name,
-  prices: { <devise>: { unitAmount, interval: "month", perSeat?, minSeats? } }, limits, modules: string[], projects: number | null }] }`.
-  `prices` est vide sans Stripe ou sans prix dans la devise. Les anciens champs `free`, `project` et `modules` du catalogue **n'existent
-  plus** (aucune transition : ils décrivaient les projets payants, qui n'existent plus) ; la page de tarifs doit lire `plans`.
-- `GET /organizations/:id/billing` : `billingPlan`, `seats` (null = sans plafond), `members`, `invitations`, `minSeats`, `modules`,
-  `currency`, `usage`, `limits`, `pendingChange: { plan, seats, effectiveAt } | null`. Les champs `paidProjects` n'existent plus.
-- `POST …/billing/checkout` et `PATCH …/billing/subscription` avec `{ plan: "premium" | "enterprise", currency?, seats? }` → `{ url }`.
-  `seats` ne sert qu'à Entreprise (défaut : les membres actuels, au moins 3). Le corps `{ planId }` de l'ancien checkout (plans de
-  l'opérateur) reste accepté. Le portail Stripe sert à la carte, aux factures et à la résiliation.
+API (used by the dashboard and the pricing page):
+- `GET /api/v1/billing/catalog` (public): `{ enabled, defaultCurrency, currencies, plans: [{ key: "free" | "premium" | "enterprise", name,
+  prices: { <currency>: { unitAmount, interval: "month", perSeat?, minSeats? } }, limits, modules: string[], projects: number | null }] }`.
+  `prices` is empty without Stripe or without a price in that currency. The old `free`, `project` and `modules` fields of the catalog **no longer
+  exist** (no transition: they described paid projects, which no longer exist); the pricing page must read `plans`.
+- `GET /organizations/:id/billing`: `billingPlan`, `seats` (null = no cap), `members`, `invitations`, `minSeats`, `modules`,
+  `currency`, `usage`, `limits`, `pendingChange: { plan, seats, effectiveAt } | null`. The `paidProjects` fields no longer exist.
+- `POST …/billing/checkout` and `PATCH …/billing/subscription` with `{ plan: "premium" | "enterprise", currency?, seats? }` → `{ url }`.
+  `seats` only applies to Enterprise (default: the current members, at least 3). The `{ planId }` body of the old checkout (operator
+  plans) is still accepted. The Stripe portal is used for the card, invoices and cancellation.
 
-Changements en cours de mois : une hausse (Premium vers Entreprise, plus de sièges) est facturée tout de suite au prorata
-(`always_invoice`) et accordée aussitôt. Une baisse (Entreprise vers Premium, moins de sièges) n'est ni remboursée ni créditée
-(`proration_behavior: none`) : Stripe facture le nouveau tarif à l'échéance, et l'organisation garde ses droits payés (plan, sièges,
-modules, quotas) jusqu'à `currentPeriodEnd` (`pendingChange` les annonce). Aucun projet ni membre n'est supprimé : au-delà du plafond
-on ne peut simplement plus en créer. Une résiliation à l'échéance (portail Stripe) garde tous les droits jusqu'à la fin ; la page Plan
-propose de la reprendre (`PATCH` avec le plan actuel). Un client Stripe est lié à une seule devise : elle est conservée après résiliation
-(409 si on en demande une autre). Annulation d'organisation : l'abonnement est résilié chez Stripe avant la purge, quel que soit son contenu.
+Mid-month changes: an increase (Premium to Enterprise, more seats) is invoiced immediately on a pro-rata basis
+(`always_invoice`) and granted at once. A decrease (Enterprise to Premium, fewer seats) is neither refunded nor credited
+(`proration_behavior: none`): Stripe invoices the new rate at the due date, and the organization keeps its paid rights (plan, seats,
+modules, quotas) until `currentPeriodEnd` (`pendingChange` announces them). No project or member is deleted: beyond the cap
+you simply can no longer create more. A cancellation at the end of the period (Stripe portal) keeps all rights until the end; the Plan page
+offers to resume it (`PATCH` with the current plan). A Stripe customer is tied to a single currency: it is kept after cancellation
+(409 if another one is requested). Organization deletion: the subscription is canceled in Stripe before the purge, whatever it contains.
 
-**Migration des organisations existantes** (migration `20261207000000_two_plans`, sans intervention) : une organisation dont
-l'abonnement est payant (`active`, `trialing`, `past_due`) et qui a des projets payants ou des modules devient **Premium**, ou
-**Entreprise** si elle a `sso` ou `audit_log_advanced`, **sans plafond de sièges**. Rien ne change chez Stripe : elle garde ses
-lignes et sa facture, et les anciens prix restent reconnus par le webhook. Elle passe aux nouveaux tarifs en choisissant un plan sur la
-page Plan, qui remplace alors ses anciennes lignes par celle du plan (baisse éventuelle : appliquée à l'échéance, droits gardés jusque-là).
-Un abonnement terminé (`canceled`…) redevient gratuit. Les colonnes `paid_projects`, `billing_modules`, `retained_*` et
-`billing_settings.project_limits` sont supprimées ; l'état se reconstruit à tout moment depuis Stripe (un webhook rejoué suffit).
+**Migration of existing organizations** (migration `20261207000000_two_plans`, no intervention needed): an organization whose
+subscription is paid (`active`, `trialing`, `past_due`) and which has paid projects or modules becomes **Premium**, or
+**Enterprise** if it has `sso` or `audit_log_advanced`, **with no seat cap**. Nothing changes in Stripe: it keeps its
+lines and its invoice, and the old prices remain recognized by the webhook. It moves to the new rates by choosing a plan on the
+Plan page, which then replaces its old lines with the plan's line (any decrease: applied at the due date, rights kept until then).
+An ended subscription (`canceled`…) goes back to free. The columns `paid_projects`, `billing_modules`, `retained_*` and
+`billing_settings.project_limits` are dropped; the state can be rebuilt at any time from Stripe (one replayed webhook is enough).
 
-Modules : une seule porte, `ModuleGate` (`apps/server/src/modules/gate.ts`), utilisée par `@RequireModule(clé)`, les services et les
-outils MCP. Un module non acheté répond partout 402 `{ statusCode: 402, error: "module_required", module, message }` (le tableau de
-bord lit `error` et `module`). La décision :
-- clé de licence valide de l'instance (active ou en grâce) qui liste le module : accordé, pour toutes les organisations ;
-- sinon, offre hébergée (mode `multi` avec Stripe) : l'abonnement de l'organisation (`EntitlementsService.hasModule`, lu en base à
-  chaque requête, sans cache : un webhook agit dès la requête suivante). Le module compte tant que l'abonnement est `active`,
-  `trialing` ou `past_due`, selon son plan (Premium : 3 modules, Entreprise : 5) ; après une baisse de plan, les modules restent jusqu'à
-  l'échéance (`retainedUntil`) ; abonnement terminé : refusé ;
-- sinon (auto-hébergé, ou `multi` sans Stripe) : refusé. Une organisation sans plan ni abonnement n'a aucun module.
-Sans organisation (tâche d'instance), seule la licence peut accorder. Si la lecture de l'abonnement échoue, l'erreur remonte (500) :
-le module ne s'ouvre jamais par défaut. Le champ `features.sso = false` d'un plan reste un interrupteur de l'opérateur : il refuse (403) toute la configuration SSO (connexion, domaines, vérification, application) même si le module est disponible. La connexion SSO et la suppression restent ouvertes.
+Modules: a single gate, `ModuleGate` (`apps/server/src/modules/gate.ts`), used by `@RequireModule(key)`, services and
+MCP tools. A module that has not been purchased answers 402 everywhere `{ statusCode: 402, error: "module_required", module, message }` (the dashboard
+reads `error` and `module`). The decision:
+- valid instance license key (active or in grace period) that lists the module: granted, for all organizations;
+- otherwise, hosted offer (`multi` mode with Stripe): the organization's subscription (`EntitlementsService.hasModule`, read from the database on
+  each request, no cache: a webhook takes effect on the next request). The module counts as long as the subscription is `active`,
+  `trialing` or `past_due`, according to its plan (Premium: 3 modules, Enterprise: 5); after a plan decrease, the modules stay until
+  the due date (`retainedUntil`); ended subscription: denied;
+- otherwise (self-hosted, or `multi` without Stripe): denied. An organization with no plan or subscription has no modules.
+Without an organization (instance task), only the license can grant. If reading the subscription fails, the error propagates (500):
+the module never opens by default. The `features.sso = false` field of a plan remains an operator switch: it refuses (403) the entire SSO configuration (sign-in, domains, verification, application) even if the module is available. SSO sign-in and deletion stay open.
 
 ## /metrics
 
-- `METRICS_TOKEN` défini : `Authorization: Bearer <token>` obligatoire (401 sinon).
-- Non défini : accessible seulement pour une connexion directe depuis un réseau privé (127/8, 10/8, 172.16/12, 192.168/16, ::1, fc00::/7)
-  **et** sans en-tête `X-Forwarded-For`/`Forwarded`/`X-Real-IP` ; le trafic passé par Traefik reçoit 404. Prometheus scrape donc l'app
-  directement sur le réseau interne (`app:3000/metrics`), jamais via le domaine public.
+- `METRICS_TOKEN` set: `Authorization: Bearer <token>` required (401 otherwise).
+- Not set: accessible only for a direct connection from a private network (127/8, 10/8, 172.16/12, 192.168/16, ::1, fc00::/7)
+  **and** without an `X-Forwarded-For`/`Forwarded`/`X-Real-IP` header; traffic that went through Traefik gets 404. Prometheus therefore scrapes the app
+  directly on the internal network (`app:3000/metrics`), never through the public domain.
 
-## Restauration d'une sauvegarde
+## Restoring a backup
 
-1. Récupérer le dump : `aws s3 cp s3://<bucket>/backups/sheeptrack-<horodatage>.dump .` (endpoint S3 du déploiement).
-2. Arrêter l'app (ou la scaler à 0) pour éviter les écritures pendant la restauration.
-3. Restaurer dans une base vide avec le rôle propriétaire :
+1. Fetch the dump: `aws s3 cp s3://<bucket>/backups/sheeptrack-<timestamp>.dump .` (the deployment's S3 endpoint).
+2. Stop the app (or scale it to 0) to avoid writes during the restore.
+3. Restore into an empty database with the owner role:
    ```
    createdb -h <host> -U postgres sheeptrack_restore
    pg_restore -h <host> -U postgres -d sheeptrack_restore --no-owner --role=postgres --exit-on-error sheeptrack.dump
    ```
-   Pour remplacer la base en place : `DROP DATABASE sheeptrack; CREATE DATABASE sheeptrack;` puis `pg_restore -d sheeptrack ...`.
-4. Le dump contient les tables, la RLS et les fonctions mais pas le mot de passe du rôle `sheeptrack_app` : relancer l'app
-   (`scripts/migrate.mjs` recrée le rôle s'il manque, réaligne son mot de passe sur `DATABASE_URL` et ré-applique les privilèges par défaut).
-   Si le rôle existait déjà, vérifier `\du` et `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO sheeptrack_app;`
-   (puis `REVOKE UPDATE ON consent_logs FROM sheeptrack_app;`, `REVOKE ALL ON _prisma_migrations FROM sheeptrack_app;`).
-5. Contrôler : `SELECT count(*) FROM events;`, `/readyz`, une connexion au tableau de bord.
-6. Les blobs de replay ne sont pas dans le dump : ils restent dans le bucket. La réconciliation quotidienne supprimera les lignes dont le blob a disparu
-   et les blobs sans ligne après 24 h ; restaurer une base plus ancienne que le bucket produira donc des blobs orphelins supprimés au premier passage.
-   Ne lancer la réconciliation qu'après vérification si la sauvegarde est très ancienne.
-7. Test de restauration chaque trimestre (cf. CDC) : restaurer dans `sheeptrack_restore`, compter les lignes des tables principales.
+   To replace the database in place: `DROP DATABASE sheeptrack; CREATE DATABASE sheeptrack;` then `pg_restore -d sheeptrack ...`.
+4. The dump contains the tables, RLS and functions but not the password of the `sheeptrack_app` role: restart the app
+   (`scripts/migrate.mjs` recreates the role if it is missing, realigns its password with `DATABASE_URL` and reapplies the default privileges).
+   If the role already existed, check `\du` and `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO sheeptrack_app;`
+   (then `REVOKE UPDATE ON consent_logs FROM sheeptrack_app;`, `REVOKE ALL ON _prisma_migrations FROM sheeptrack_app;`).
+5. Check: `SELECT count(*) FROM events;`, `/readyz`, a dashboard sign-in.
+6. Replay blobs are not in the dump: they stay in the bucket. The daily reconciliation will delete rows whose blob has disappeared
+   and blobs without a row after 24 h; restoring a database older than the bucket will therefore produce orphan blobs deleted on the first pass.
+   Only run the reconciliation after checking if the backup is very old.
+7. Restore test every quarter (see the specification): restore into `sheeptrack_restore`, count the rows of the main tables.
 
-La restauration d'une seule organisation n'est pas outillée en v1 (les sauvegardes sont globales).
+Restoring a single organization is not tooled in v1 (backups are global).
 
-## Suppression d'une organisation / accès support
+## Organization deletion / support access
 
-- Demande : `POST /api/v1/organizations/:orgId/deletion` (propriétaire) ; annulable (`DELETE`) tant que le délai n'est pas écoulé. Faire l'export avant
-  (`POST .../export`, téléchargement `GET .../exports/:id`) : les exports sont supprimés avec l'organisation.
-- Accès support : le propriétaire accorde (`POST .../support-access`, 1 à 168 h), l'opérateur utilise `POST /api/v1/operator/support/impersonate`.
-  `GET /api/v1/me` renvoie `support: { expiresAt }` pendant une session support (bannière à afficher par le tableau de bord).
+- Request: `POST /api/v1/organizations/:orgId/deletion` (owner); can be canceled (`DELETE`) until the grace period has elapsed. Do the export beforehand
+  (`POST .../export`, download `GET .../exports/:id`): exports are deleted with the organization.
+- Support access: the owner grants it (`POST .../support-access`, 1 to 168 h), the operator uses `POST /api/v1/operator/support/impersonate`.
+  `GET /api/v1/me` returns `support: { expiresAt }` during a support session (banner to be displayed by the dashboard).
 
-## Réglages PostgreSQL pour les analyses (NFR-05, détail dans docs/perf.md)
+## PostgreSQL settings for analytics (NFR-05, details in docs/perf.md)
 
-Valeurs mesurées (machine 12 cœurs / 15 Go) ; adapter à la RAM : le gain vient surtout des workers parallèles et du cache.
+Measured values (12-core / 15 GB machine); adapt to the RAM: the gain mostly comes from parallel workers and the cache.
 
 ```
-shared_buffers = 25% de la RAM (2GB)        # cache des index couvrants et de pageview_facts
-effective_cache_size = 50-75% de la RAM (8GB)
-max_worker_processes = 24                   # défaut 8 : trop peu, une analyse lance jusqu'à 4 requêtes de 4 workers
-max_parallel_workers = 16                   # défaut 8
+shared_buffers = 25% of RAM (2GB)           # cache for covering indexes and pageview_facts
+effective_cache_size = 50-75% of RAM (8GB)
+max_worker_processes = 24                   # default 8: too few, one analysis launches up to 4 queries of 4 workers
+max_parallel_workers = 16                   # default 8
 random_page_cost = 1.1                      # SSD
 ```
 
-L'application fixe déjà par transaction d'analyse `jit=off`, `work_mem=64MB`, `max_parallel_workers_per_gather=4` (les rôles non propriétaires ne peuvent pas
-modifier les réglages de serveur). Avec 2 à 4 cœurs, garder `max_parallel_workers` égal au nombre de cœurs : plus de workers ne va pas plus vite.
+The application already sets `jit=off`, `work_mem=64MB`, `max_parallel_workers_per_gather=4` per analysis transaction (non-owner roles cannot
+change server settings). With 2 to 4 cores, keep `max_parallel_workers` equal to the number of cores: more workers does not go faster.
 
-- **Pool de connexions** : parcours et web analytics exécutent 4 requêtes en parallèle, les tendances une par série (×2 avec comparaison). Le pool Prisma (10 par défaut)
-  se partage avec les requêtes normales ; si des tableaux de bord affichent beaucoup de widgets à la fois, l'augmenter (`max` de l'adaptateur `pg`).
-- **VACUUM / visibility map** : les *index-only scans* n'évitent le tas que sur les pages marquées visibles. Les partitions de mois sont alimentées en insertion seule ;
-  pour qu'autovacuum les marque rapidement : `ALTER TABLE events_YYYYMM SET (autovacuum_vacuum_insert_scale_factor = 0.02)` (ou globalement dans `postgresql.conf`).
-  Après un chargement massif : `VACUUM (ANALYZE) events; VACUUM (ANALYZE) pageview_facts;`.
-- **Index couvrants sur une base volumineuse** : `CREATE INDEX` sur la table partitionnée bloque les écritures le temps de la construction. Avant de déployer la migration
-  `20261101000000_analytics_perf`, construire les index partition par partition sans verrou, avec les mêmes définitions et noms que la migration :
+- **Connection pool**: paths and web analytics run 4 queries in parallel, trends one per series (×2 with comparison). The Prisma pool (10 by default)
+  is shared with normal queries; if dashboards display many widgets at once, increase it (`max` of the `pg` adapter).
+- **VACUUM / visibility map**: *index-only scans* only avoid the heap on pages marked visible. Month partitions are insert-only;
+  for autovacuum to mark them quickly: `ALTER TABLE events_YYYYMM SET (autovacuum_vacuum_insert_scale_factor = 0.02)` (or globally in `postgresql.conf`).
+  After a bulk load: `VACUUM (ANALYZE) events; VACUUM (ANALYZE) pageview_facts;`.
+- **Covering indexes on a large database**: `CREATE INDEX` on the partitioned table blocks writes while it builds. Before deploying the migration
+  `20261101000000_analytics_perf`, build the indexes partition by partition without locking, with the same definitions and names as the migration:
   `CREATE INDEX CONCURRENTLY events_202610_cover ON events_202610 (project_id, name, ts) INCLUDE (organization_id, distinct_id, session_id, environment);`
-  puis `CREATE INDEX ... ON ONLY events (...)` et `ALTER INDEX ... ATTACH PARTITION` ; la migration retrouve alors des index équivalents. La migration remplit aussi
-  `pageview_facts` depuis les événements existants (une passe, verrou d'écriture sur `events` pendant la transaction).
-- **Migration `20261118200000_replay_workflow` (score de frustration)** : `prisma migrate deploy` exécute le fichier en une seule transaction.
-  Son `ALTER TABLE sessions` prend un verrou exclusif (même quand `IF NOT EXISTS` saute les colonnes) et le garde jusqu'à la fin du
-  remplissage des compteurs : lectures et écritures sur `sessions` (ingestion des replays comprise) attendent pendant ce temps. Sur une
-  petite base, c'est l'affaire de secondes. Sur une base volumineuse, préparer l'index à l'avance pour sortir sa construction de la
-  transaction, puis déployer dans une fenêtre de maintenance, ingestion arrêtée, car le remplissage reste sous le verrou :
+  then `CREATE INDEX ... ON ONLY events (...)` and `ALTER INDEX ... ATTACH PARTITION`; the migration then finds equivalent indexes. The migration also fills
+  `pageview_facts` from the existing events (one pass, write lock on `events` for the duration of the transaction).
+- **Migration `20261118200000_replay_workflow` (frustration score)**: `prisma migrate deploy` runs the file in a single transaction.
+  Its `ALTER TABLE sessions` takes an exclusive lock (even when `IF NOT EXISTS` skips the columns) and holds it until the counters
+  are backfilled: reads and writes on `sessions` (replay ingestion included) wait during that time. On a small database, it is a matter of seconds.
+  On a large database, prepare the index in advance to take its build out of the transaction, then deploy in a maintenance window,
+  with ingestion stopped, because the backfill stays under the lock:
   ```sql
   ALTER TABLE sessions ADD COLUMN IF NOT EXISTS rage_clicks integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS dead_clicks integer NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS error_clicks integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS frustration_score integer NOT NULL DEFAULT 0;
   CREATE INDEX CONCURRENTLY IF NOT EXISTS sessions_project_id_frustration_score_id_idx ON sessions (project_id, frustration_score DESC, id DESC);
   ```
-  Une instance de l'ancienne version qui ingère encore pendant le déploiement peut enregistrer des `$rageclick`/`$deadclick`/`$errorclick`
-  que la nouvelle ingestion ne compte pas. Le recalcul ci-dessous procède par affectation depuis les événements : le relancer ne compte rien
-  deux fois, mais il écraserait les incréments faits par l'ingestion pendant qu'il tourne. Le lancer en rôle propriétaire
-  (`DATABASE_MIGRATE_URL`), **ingestion arrêtée** (toutes les instances, anciennes et nouvelles). Il repart de toutes les sessions, y compris
-  celles qui ont des erreurs sans aucun clic :
+  An instance of the old version that is still ingesting during the deployment may record `$rageclick`/`$deadclick`/`$errorclick`
+  events that the new ingestion does not count. The recomputation below works by assignment from the events: running it again does not count anything
+  twice, but it would overwrite the increments made by ingestion while it runs. Run it with the owner role
+  (`DATABASE_MIGRATE_URL`), **with ingestion stopped** (all instances, old and new). It starts over from all sessions, including
+  those that have errors with no click at all:
   ```sql
   UPDATE sessions s SET rage_clicks = COALESCE(f.rage, 0), dead_clicks = COALESCE(f.dead, 0), error_clicks = COALESCE(f.ec, 0),
          frustration_score = LEAST(3::bigint * COALESCE(f.rage, 0) + COALESCE(f.dead, 0) + 4::bigint * COALESCE(f.ec, 0) + 2::bigint * s.error_count, 2147483647)::int
@@ -277,5 +277,16 @@ modifier les réglages de serveur). Avec 2 à 4 cœurs, garder `max_parallel_wor
              GROUP BY project_id, session_id) f ON f.project_id = s2.project_id AND f.session_id = s2.id
   WHERE s.project_id = s2.project_id AND s.id = s2.id;
   ```
-- **`pageview_facts`** : table dérivée, ~200 octets par page vue, supprimée avec les événements (effacement RGPD, rétention, purge d'organisation). Réparation :
-  `SELECT rebuild_pageview_facts('<project_id>');` en rôle propriétaire (`DATABASE_MIGRATE_URL`). Sans argument : tous les projets.
+- **`pageview_facts`**: derived table, ~200 bytes per page view, deleted with the events (GDPR erasure, retention, organization purge). Repair:
+  `SELECT rebuild_pageview_facts('<project_id>');` with the owner role (`DATABASE_MIGRATE_URL`). Without an argument: all projects.
+
+## Marketing site: generated `/sitemap.xml` and `/robots.txt` (`FRONT_OFFICE=true`)
+
+With `FRONT_OFFICE=true` the server serves the site build found in `SITE_DIR`. Two files are **not** served from the build but generated on each request, so they always match the instance:
+
+- **`/sitemap.xml`**: one entry per `fr/**/index.html` and `en/**/index.html` of the build (error pages named `404` excluded). The URL is `PUBLIC_URL` (a path or trailing slashes are fine), not the one frozen when the site was built. `lastmod` is the real modification time of the page file. The `xhtml:link` alternates (`fr`, `en`, `x-default`) come from the `sitemap.xml` shipped in the build, which pairs the versions of a page. That file is optional: without it, or if it cannot be read, pages are listed without alternates (only the two home pages stay paired).
+- **`/robots.txt`**: the build's file, with its `Sitemap:` lines replaced by `Sitemap: <PUBLIC_URL>/sitemap.xml`. If the build has no `robots.txt`, a permissive default is used.
+- Both answer with `Cache-Control: public, max-age=3600`. Only `GET` and `HEAD` are served, and never on the replay player host (`PLAYER_ORIGIN`).
+- The page list is computed at startup and kept for 60 seconds: a page added to or removed from `SITE_DIR` appears within a minute, no restart. `/llms.txt` lists the same pages but is built once at startup, so it needs a restart to pick up changes.
+
+Because the instance URL is read at request time, moving to another domain only needs a new `PUBLIC_URL`; the site does not have to be rebuilt for the sitemap. The build still needs `fr/index.html`, `en/index.html`, `404.html` and `robots.txt` (see `SITE_FILES` in `apps/server/src/front-office.ts`).

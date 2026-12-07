@@ -1,14 +1,14 @@
-# Stack de production pour Dokploy : app (NestJS + dashboard + player + SDK) et db (PostgreSQL 17).
-# Dans Dokploy, « Compose Path » = ./deploy/docker-compose.yml (pas le docker-compose.yml racine, qui est la stack locale).
-# Stockage objet : RustFS de Sheephost (bucket dédié, hors de ce compose).
-# Aucun secret dans ce fichier : toutes les valeurs viennent de l'environnement Dokploy (modèle : deploy/.env.example).
-# Les variables marquées :? font échouer le déploiement si elles sont absentes.
-# Aucun port publié sur l'hôte : seul Traefik joint l'app, via dokploy-network.
+# Production stack for Dokploy: app (NestJS + dashboard + player + SDK) and db (PostgreSQL 17).
+# In Dokploy, "Compose Path" = ./deploy/docker-compose.yml (not the root docker-compose.yml, which is the local stack).
+# Object storage: a RustFS (dedicated bucket, outside this compose).
+# No secret in this file: all values come from the Dokploy environment (template: deploy/.env.example).
+# Variables marked :? make the deployment fail if they are missing.
+# No port is published on the host: only Traefik reaches the app, through dokploy-network.
 name: sheeptrack
 
 services:
   app:
-    # Image construite par Dokploy depuis le dépôt à chaque déploiement.
+    # Image built by Dokploy from the repository on each deployment.
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -18,12 +18,12 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    # Site vitrine : build déposé dans le volume sheeptrack-site par l'application Dokploy du dépôt sheeptrack-site.
+    # Marketing site: build dropped into the sheeptrack-site volume by the Dokploy application of the sheeptrack-site repository.
     volumes:
       - site:/app/site:ro
     environment:
-      # Rôle applicatif non propriétaire (RLS appliquée). Le mot de passe est posé par scripts/migrate.mjs.
-      # APP_DB_PASSWORD et POSTGRES_PASSWORD : alphanumériques (pas de caractères à encoder dans l'URL).
+      # Non-owner application role (RLS applied). The password is set by scripts/migrate.mjs.
+      # APP_DB_PASSWORD and POSTGRES_PASSWORD: alphanumeric (no characters to encode in the URL).
       DATABASE_URL: postgresql://sheeptrack_app:${APP_DB_PASSWORD:?}@db:5432/sheeptrack
       DATABASE_MIGRATE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?}@db:5432/sheeptrack
       DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-20}
@@ -35,8 +35,8 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY:?}
       JWT_SECRET: ${JWT_SECRET:?}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
-      PUBLIC_URL: https://tracking.sheephost.fr
-      # Proxy de confiance pour X-Forwarded-For : IP du seul conteneur Traefik sur dokploy-network.
+      PUBLIC_URL: ${PUBLIC_URL:?public URL of the instance, e.g. https://analytics.example.com}
+      # Trusted proxy for X-Forwarded-For: IP of the Traefik container only, on dokploy-network.
       TRUST_PROXY: ${TRUST_PROXY:?IP of the Traefik container only, see docs/install.md}
       PLAYER_ORIGIN: ${PLAYER_ORIGIN:-}
       # GeoIP (country of visitors, used by flag rules): path of a MaxMind-format .mmdb file inside the container (mount it with a volume). Empty = off.
@@ -44,7 +44,7 @@ services:
       TENANCY_MODE: ${TENANCY_MODE:-single}
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
       SMTP_URL: ${SMTP_URL:-}
-      SMTP_FROM: ${SMTP_FROM:-SheepTrack <no-reply@sheephost.fr>}
+      SMTP_FROM: ${SMTP_FROM:-SheepTrack <no-reply@example.com>}
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
@@ -58,8 +58,8 @@ services:
       DEFAULT_PLAN: ${DEFAULT_PLAN:-}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
-      # Résumés IA des sessions (Claude Agent SDK) : identifiant de repli de l'instance ; sans lui, seules les organisations qui ont
-      # enregistré leur propre clé en ont. CLAUDE_CODE_OAUTH_TOKEN : réservé à une instance utilisée par le titulaire de l'abonnement.
+      # AI session summaries (Claude Agent SDK): the instance's fallback credential; without it, only organizations that have
+      # saved their own key get summaries. CLAUDE_CODE_OAUTH_TOKEN: reserved for an instance used by the subscription holder.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       REPLAY_AI_MODEL: ${REPLAY_AI_MODEL:-claude-sonnet-5-5}
@@ -73,15 +73,15 @@ services:
       SOURCEMAP_UPLOAD_CONCURRENCY: ${SOURCEMAP_UPLOAD_CONCURRENCY:-8}
       SOURCEMAP_UPLOAD_PER_KEY: ${SOURCEMAP_UPLOAD_PER_KEY:-4}
       SOURCEMAP_UPLOAD_TIMEOUT_MS: ${SOURCEMAP_UPLOAD_TIMEOUT_MS:-120000}
-      # API GitHub de l'intégration par projet ; GitHub Enterprise Server : https://<hôte>/api/v3
+      # GitHub API of the per-project integration; GitHub Enterprise Server: https://<host>/api/v3
       GITHUB_API_URL: ${GITHUB_API_URL:-https://api.github.com}
-      # Site vitrine sur /fr/ et /en/ (dépôt sheeptrack-site). Déployer le site d'abord, puis FRONT_OFFICE=true :
-      # sans build dans le volume, l'app refuse de démarrer. Un nouveau build du site est servi sans redémarrer l'app.
+      # Marketing site on /fr/ and /en/ (sheeptrack-site repository). Deploy the site first, then FRONT_OFFICE=true:
+      # without a build in the volume, the app refuses to start. A new site build is served without restarting the app.
       FRONT_OFFICE: ${FRONT_OFFICE:-false}
       SITE_DIR: /app/site
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
-    # Domaines : onglet Domains de Dokploy (service app, port 3000, HTTPS off : TLS terminé en amont par Caddy).
+    # Domains: Dokploy's Domains tab (app service, port 3000, HTTPS off: TLS is terminated upstream by Caddy).
     networks: [internal, dokploy-network]
 
   db:
@@ -101,15 +101,15 @@ services:
     networks: [internal]
 
 networks:
-  # Réseau interne : la base n'a aucune sortie ni entrée hors du compose.
+  # Internal network: the database has no inbound or outbound access outside the compose.
   internal:
     internal: true
-  # Réseau partagé avec Traefik (créé par Dokploy).
+  # Network shared with Traefik (created by Dokploy).
   dokploy-network:
     external: true
 
 volumes:
   db-data:
-  # Volume Docker partagé avec la stack sheeptrack-site (même nom fixe des deux côtés).
+  # Docker volume shared with the sheeptrack-site stack (same fixed name on both sides).
   site:
     name: sheeptrack-site

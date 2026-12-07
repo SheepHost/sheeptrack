@@ -259,6 +259,7 @@ test('runner: an already aborted signal never starts the query', async () => {
 test('collect: invalid output, error results and thrown runs are AiRunError', async () => {
   await assert.rejects(collect(stream(success({ summary: 'only this' }))), AiRunError);
   await assert.rejects(collect(stream({ type: 'result', subtype: 'error_max_structured_output_retries' })), AiRunError);
+  // eslint-disable-next-line require-yield
   async function* boom(): AsyncGenerator<SDKMessage> { throw new Error('spawn failed'); }
   await assert.rejects(collect(boom()), /spawn failed/);
 });

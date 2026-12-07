@@ -8,7 +8,7 @@ export const BILLING_STATUSES = ['none', 'active', 'trialing', 'past_due', 'canc
 export const DEFAULT_QUERY: OrgListQuery = { q: '', sort: 'createdAt', dir: 'desc', page: 1, pageSize: 25, status: '', planId: '', billingStatus: '' };
 
 const int = (v: unknown, min: number, max: number, def: number): number => {
-  const n = typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : NaN;
+  const n = typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : Number.NaN;
   return Number.isSafeInteger(n) && n >= min && n <= max ? n : def;
 };
 

@@ -14,7 +14,7 @@ const guide: Guide = {
 - **app**: the server (NestJS), which also serves the dashboard, the replay player and the SDK;
 - **db**: PostgreSQL 17, on an internal network with no outside access.
 
-Replays go to an **S3-compatible object storage** outside the compose (RustFS at Sheephost). Dokploy and its Traefik provide the domain and TLS (Let's Encrypt).
+Replays go to an **S3-compatible object storage** outside the compose (for example RustFS). Dokploy and its Traefik provide the domain and TLS (Let's Encrypt).
 
 Before deploying:
 
@@ -55,7 +55,7 @@ Added for operations (\`docs/ops.md\`):
 - \`ORG_DELETION_GRACE_DAYS\`: grace period before an organization is deleted, 14 by default;
 - \`DATABASE_MIGRATE_URL\`: owner connection, already set by the compose. The backup uses it too.
 
-In the compose, \`PUBLIC_URL\` and the Traefik \`Host(...)\` rule are written for \`tracking.sheephost.fr\`: replace them with your domain.`,
+In the compose, \`PUBLIC_URL\` and the Traefik \`Host(...)\` rule are written for \`analytics.example.com\`: replace them with your domain.`,
     },
     {
       id: 'proxy',
@@ -70,8 +70,8 @@ Never a whole subnet: any container on the network could then forge the client I
 
 **\`PLAYER_ORIGIN\`** makes replays viewable. The player replays the recorded page in an iframe, and it can only do so from an origin different from the dashboard's, otherwise the recorded content could read the dashboard cookies. So:
 
-- 1. Create a second domain, for example \`player.tracking.sheephost.fr\`, pointing to the same container: add \`|| Host(...)\` to the Traefik rule \`sheeptrack.rule\`.
-- 2. Set \`PLAYER_ORIGIN=https://player.tracking.sheephost.fr\`. The server refuses to start if it is the same origin as \`PUBLIC_URL\`.
+- 1. Create a second domain, for example \`player.analytics.example.com\`, pointing to the same container: add \`|| Host(...)\` to the Traefik rule \`sheeptrack.rule\`.
+- 2. Set \`PLAYER_ORIGIN=https://player.analytics.example.com\`. The server refuses to start if it is the same origin as \`PUBLIC_URL\`.
 - 3. Never set a \`Domain=\` cookie on the parent domain, and do not sign in to the dashboard through this second domain.
 
 Without \`PLAYER_ORIGIN\`, the replay stays blank: safe but unusable. In development, open the dashboard on \`http://localhost:3000\` and set \`http://127.0.0.1:3000\` as the player origin.`,

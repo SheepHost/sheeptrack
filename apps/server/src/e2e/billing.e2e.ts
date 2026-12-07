@@ -426,7 +426,7 @@ test('checkout: Premium is one line of quantity 1; Enterprise takes the seats as
   assert.equal(last().get('line_items[0][price]'), P.premiumEur);
   assert.equal(last().get('line_items[0][quantity]'), '1', 'Premium is not per seat: the seats are ignored');
   assert.equal(last().get('client_reference_id'), o.id);
-  r = await checkout(o, { plan: 'premium', currency: 'USD' });
+  await checkout(o, { plan: 'premium', currency: 'USD' });
   assert.equal(last().get('line_items[0][price]'), P.premiumUsd);
   r = await checkout(o, { plan: 'enterprise' });
   assert.equal(r.status, 201, r.text);

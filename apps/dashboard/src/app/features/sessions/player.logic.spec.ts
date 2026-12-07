@@ -91,10 +91,10 @@ describe('playerEmbed (SEC-07)', () => {
 describe('replay workflow helpers', () => {
   it('turns comments into comment markers', () => {
     const m = commentMarkers([
-      { id: '1', sessionId: 's', offsetMs: 1500, text: 'Bouton cassé', createdAt: '', author: { id: 'u', name: 'Ana' } },
+      { id: '1', sessionId: 's', offsetMs: 1500, text: 'Broken button', createdAt: '', author: { id: 'u', name: 'Ana' } },
       { id: '2', sessionId: 's', offsetMs: 0, text: 'x'.repeat(300), createdAt: '', author: null },
     ]);
-    expect(m[0]).toEqual({ t: 1500, kind: 'comment', label: 'Ana: Bouton cassé' });
+    expect(m[0]).toEqual({ t: 1500, kind: 'comment', label: 'Ana: Broken button' });
     expect(m[1].label?.length).toBe(200);
   });
   it('accepts comment markers clicked in the player', () => {

@@ -30,7 +30,7 @@ export class BackupService {
 
   @Cron('15 4 * * *')
   tick() {
-    return runLocked(this.log, 'backup', async () => void (await this.run()));
+    return runLocked(this.log, 'backup', async () => { await this.run(); });
   }
 
   async run(now = new Date()): Promise<{ key: string; bytes: number; pruned: number } | null> {

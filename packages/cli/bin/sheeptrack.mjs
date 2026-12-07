@@ -121,7 +121,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function retryAfter(res) {
   const h = res.headers.get('retry-after')?.trim();
   if (!h) return undefined;
-  const ms = /^\d+$/.test(h) ? Number(h) * 1000 : /^[A-Za-z]{3,9},?\s/.test(h) ? Date.parse(h) - Date.now() : NaN;
+  const ms = /^\d+$/.test(h) ? Number(h) * 1000 : /^[A-Za-z]{3,9},?\s/.test(h) ? Date.parse(h) - Date.now() : Number.NaN;
   return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), RETRY_MAX_WAIT_MS) : undefined;
 }
 /** First retry delay: $SHEEPTRACK_RETRY_BASE_MS when it is a non-negative number, else 500. */
@@ -146,7 +146,7 @@ async function upload(base, key, release, f, baseMs = 500) {
       res = await fetch(`${base}/api/v1/sourcemaps`, { method: 'POST', redirect: 'error', headers: { authorization: `Bearer ${key}` }, body: form });
     } catch (e) {
       last = new Error(`${f.name}: ${e.cause?.code ?? e.cause?.message ?? e.message}`); // a network error otherwise carries no file name
-      if (/redirect/i.test(e.cause?.message ?? '')) throw new Error(`${f.name}: the server answered with a redirect, refused (the API key is not sent to another address)`);
+      if (/redirect/i.test(e.cause?.message ?? '')) throw new Error(`${f.name}: the server answered with a redirect, refused (the API key is not sent to another address)`, { cause: e });
       if (attempt < 2) await wait(baseMs * 2 ** attempt);
       continue;
     }
