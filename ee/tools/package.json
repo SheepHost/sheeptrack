@@ -4,7 +4,8 @@
   "type": "module",
   "license": "SEE LICENSE IN ../LICENSE",
   "scripts": {
-    "test": "node --test \"*.test.mjs\""
+    "test": "node --test \"*.test.mjs\"",
+    "test:coverage": "node -e \"fs.mkdirSync('coverage',{recursive:true})\" && node --test --enable-source-maps --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"*.test.mjs\""
   },
   "devDependencies": {
     "@sheeptrack/server": "workspace:*"

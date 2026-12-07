@@ -12,7 +12,8 @@
   },
   "scripts": {
     "build": "tsc --noEmit -p . && node build.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@rrweb/replay": "2.0.0-alpha.20",
@@ -20,6 +21,7 @@
     "rrweb": "2.0.0-alpha.20"
   },
   "devDependencies": {
+    "@vitest/coverage-v8": "5.0.5",
     "esbuild": "0.28.2",
     "jsdom": "30.1.3",
     "typescript": "7.0.2",

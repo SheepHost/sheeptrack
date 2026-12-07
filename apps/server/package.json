@@ -11,6 +11,8 @@
     "start:prod": "node scripts/migrate.mjs && node dist/main.js",
     "test": "pnpm build && node --env-file=.env.example --test \"dist/**/*.test.js\"",
     "test:e2e": "pnpm build && node --env-file-if-exists=.env scripts/s3-init.mjs && node --env-file-if-exists=.env scripts/migrate.mjs && node --env-file-if-exists=.env --test --test-concurrency=1 \"dist/**/*.e2e.js\"",
+    "test:coverage": "pnpm build && node -e \"fs.mkdirSync('coverage',{recursive:true})\" && node --env-file=.env.example --test --enable-source-maps --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/unit.info \"dist/**/*.test.js\"",
+    "test:e2e:coverage": "pnpm build && node --env-file-if-exists=.env scripts/s3-init.mjs && node --env-file-if-exists=.env scripts/migrate.mjs && node -e \"fs.mkdirSync('coverage',{recursive:true})\" && node --env-file-if-exists=.env --test --test-concurrency=1 --enable-source-maps --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/e2e.info \"dist/**/*.e2e.js\"",
     "db:up": "docker compose -f ../../deploy/docker-compose.dev.yml up -d --wait && node --env-file-if-exists=.env scripts/s3-init.mjs && node --env-file-if-exists=.env scripts/migrate.mjs",
     "db:down": "docker compose -f ../../deploy/docker-compose.dev.yml down",
     "db:migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",
