@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.2](https://github.com/TuroYT/sheeptrack/compare/cli-v0.3.1...cli-v0.3.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* address SonarQube bugs and mechanical code smells ([af34285](https://github.com/TuroYT/sheeptrack/commit/af3428553988ba5aeb99062a6750188d4d94d019))
+* address SonarQube bugs and mechanical code smells ([13440ee](https://github.com/TuroYT/sheeptrack/commit/13440ee9e4747bcb50d2b0e12d565c0ba28fb5e0))
+
 ## [0.3.1](https://github.com/TuroYT/sheeptrack/compare/cli-v0.3.0...cli-v0.3.1) (2026-12-07)
 
 
