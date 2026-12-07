@@ -121,7 +121,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function retryAfter(res) {
   const h = res.headers.get('retry-after')?.trim();
   if (!h) return undefined;
-  const ms = /^\d+$/.test(h) ? Number(h) * 1000 : /^[A-Za-z]{3,9},?\s/.test(h) ? Date.parse(h) - Date.now() : NaN;
+  const ms = /^\d+$/.test(h) ? Number(h) * 1000 : /^[A-Za-z]{3,9},?\s/.test(h) ? Date.parse(h) - Date.now() : Number.NaN;
   return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), RETRY_MAX_WAIT_MS) : undefined;
 }
 /** First retry delay: $SHEEPTRACK_RETRY_BASE_MS when it is a non-negative number, else 500. */

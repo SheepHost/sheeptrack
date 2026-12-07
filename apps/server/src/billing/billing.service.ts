@@ -121,7 +121,7 @@ export class BillingService {
         modules: [...PLAN_MODULES[key]] as string[], projects: key === 'free' ? 1 : null,
       };
     });
-    const currencies = [...new Set(plans.flatMap((p) => Object.keys(p.prices)))].sort();
+    const currencies = [...new Set(plans.flatMap((p) => Object.keys(p.prices)))].sort((a, b) => Number(a > b) - Number(a < b));
     return {
       enabled: this.enabled,
       defaultCurrency: currencies.includes(s.defaultCurrency) || !currencies.length ? s.defaultCurrency : currencies[0],

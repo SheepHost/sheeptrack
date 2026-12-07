@@ -465,9 +465,9 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         }
 
         override fun onActivityPaused(a: Activity) = replay.onPause(a)
-        override fun onActivityCreated(a: Activity, b: Bundle?) {}
-        override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
-        override fun onActivityDestroyed(a: Activity) {}
+        override fun onActivityCreated(a: Activity, b: Bundle?) { /* not needed */ }
+        override fun onActivitySaveInstanceState(a: Activity, b: Bundle) { /* not needed */ }
+        override fun onActivityDestroyed(a: Activity) { /* not needed */ }
     }
 
     companion object { const val EVENTS = "/i/v1/events" }

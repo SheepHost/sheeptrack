@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, input, type OnInit, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ProductAuthApi } from '../../core/api-product';
@@ -34,7 +34,7 @@ import { Input } from '../../ui/input';
     </st-auth-card>
   `,
 })
-export class VerifyEmailPage {
+export class VerifyEmailPage implements OnInit {
   /** `?token=` query param (bound by withComponentInputBinding). */
   readonly token = input<string>();
   private readonly api = inject(ProductAuthApi);

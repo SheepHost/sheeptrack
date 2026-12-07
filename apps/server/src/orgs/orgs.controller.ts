@@ -272,7 +272,7 @@ export class OrgsController {
   auditLog(@Param('orgId') orgId: string, @Query() q: AuditQueryDto) {
     const before = q.before ? new Date(q.before) : undefined;
     return this.prisma.withOrg(orgId, (tx) => tx.auditLog.findMany({
-      where: { organizationId: orgId, ...(before && !isNaN(+before) ? { ts: { lt: before } } : {}) },
+      where: { organizationId: orgId, ...(before && !Number.isNaN(+before) ? { ts: { lt: before } } : {}) },
       orderBy: { ts: 'desc' }, take: q.limit ?? 100,
     }));
   }

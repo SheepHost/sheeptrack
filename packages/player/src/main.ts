@@ -20,7 +20,7 @@ const $ = <T extends Element = HTMLElement>(id: string) => document.getElementBy
 const stage = $('stage'), track = $('track'), thumb = $('thumb'), fill = $('fill'), buffered = $('buffered');
 const root = document.documentElement;
 // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
-const send = (m: PlayerMessage) => parent.postMessage(m, '*'); // parent origin is unknown from an opaque origin; payloads carry no secret
+const send = (m: PlayerMessage) => parent.postMessage(m, '*'); // NOSONAR S2819: parent origin is unknown from an opaque origin; payloads carry no secret
 
 let engine: Engine | undefined;
 let meta: LoadMeta = { totalChunks: 0 };
@@ -147,7 +147,7 @@ function placeMarkers() {
 }
 
 // ---- AI summary segments: drawn again whenever the duration changes, so they line up with the track ----
-let segItems: Segment[] = [], segTotal = NaN;
+let segItems: Segment[] = [], segTotal = Number.NaN;
 function placeSegments() {
   const t = total();
   if (t === segTotal) return;
@@ -421,7 +421,7 @@ function warnIgnored(data: unknown) {
 }
 
 // nosemgrep: javascript.browser.security.insufficient-postmessage-origin-validation.insufficient-postmessage-origin-validation -- sandboxed iframe has an opaque origin (e.origin is "null"), so the sender is authenticated by window identity instead
-window.addEventListener('message', (e) => {
+window.addEventListener('message', (e) => { // NOSONAR S2819: the origin is opaque, the sender is checked by window identity just below
   if (e.source !== parent) return; // only the embedding dashboard may drive the player
   const m = parseParentMessage(e.data);
   if (!m) { warnIgnored(e.data); return; }
@@ -436,7 +436,7 @@ window.addEventListener('message', (e) => {
       for (const id of ['list-net', 'list-con', 'density', 'idle', 'url', 'vp']) $(id).replaceChildren();
       markers = []; seen.clear(); pending.clear(); requested.clear(); pendingSeek = undefined; wantPlay = false; resumeAfterSeek = false;
       netItems = []; conItems = []; ranges = []; actKey = ''; infoText = ''; shownRows = []; actTimes.clear(); actList = []; actEngine = undefined; covered = []; finalCovered = false;
-      segItems = []; segTotal = NaN; // placeSegments() below clears the previous recording's bars
+      segItems = []; segTotal = Number.NaN; // placeSegments() below clears the previous recording's bars
       mode = m.mode; meta = m.meta;
       startEngine(0);
       labels();
@@ -459,7 +459,7 @@ window.addEventListener('message', (e) => {
     case 'markers': addMarkers(m.items); break;
     case 'network': netItems = m.items; renderPanel(); addMarkers(m.items.filter(isFailed).map((n) => ({ t: n.t, kind: 'network' as const, label: `${n.method} ${n.url}` }))); break;
     case 'console': conItems = m.items; renderPanel(); break;
-    case 'segments': segItems = m.items; segTotal = NaN; placeSegments(); break;
+    case 'segments': segItems = m.items; segTotal = Number.NaN; placeSegments(); break;
   }
   if (m.type === 'load' || m.type === 'chunk') { placeMarkers(); placeSegments(); }
 });

@@ -46,7 +46,7 @@ export async function retention(run: Run, s: Scope, q: RetentionSpec): Promise<R
   const [{ today }] = await run<{ today: string }>(sql`SELECT ${localBucket(q.period, s.tz, sql`now()`)}::text AS today`);
   const by = new Map<string, RetentionCohort>();
   for (const r of rows) {
-    const c = by.get(r.cd) ?? { date: r.cd, size: 0, retained: Array(q.periods + 1).fill(0), rates: [] };
+    const c = by.get(r.cd) ?? { date: r.cd, size: 0, retained: new Array(q.periods + 1).fill(0), rates: [] };
     if (num(r.p) === -1) c.size = num(r.n); else c.retained[num(r.p)] = num(r.n);
     by.set(r.cd, c);
   }

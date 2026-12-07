@@ -96,7 +96,7 @@ export function buildPublicSpec(app: INestApplication, full: OpenAPIObject): Ope
     }
   }
   const schemas = pruneSchemas(full.components?.schemas ?? {}, paths);
-  const tags = [...new Set(Object.values(paths).flatMap((p) => Object.values(p as Record<string, OperationObject>).flatMap((o) => o?.tags ?? [])))].sort();
+  const tags = [...new Set(Object.values(paths).flatMap((p) => Object.values(p as Record<string, OperationObject>).flatMap((o) => o?.tags ?? [])))].sort((a, b) => Number(a > b) - Number(a < b));
   return {
     ...full,
     openapi: full.openapi,
@@ -136,7 +136,7 @@ function pruneSchemas(all: Record<string, unknown>, paths: unknown): Record<stri
     }
   };
   visit(paths);
-  return Object.fromEntries([...keep].sort().map((k) => [k, all[k]]));
+  return Object.fromEntries([...keep].sort((a, b) => Number(a > b) - Number(a < b)).map((k) => [k, all[k]]));
 }
 
 export const KNOWN_SCOPES = API_KEY_SCOPES;

@@ -126,7 +126,7 @@ export class ExperimentsService {
         // The frozen results were computed on the variants read at the start. Shipping a winner chosen on those onto a flag whose
         // variants have changed since would publish something the results do not describe: refuse, nothing is stopped (rolled back).
         const now = variantKeys(flag);
-        if ([...now].sort().join('\u0000') !== [...keys].sort().join('\u0000')) throw new ConflictException('The variants of the flag changed while the experiment was stopping, retry');
+        if ([...now].sort((a, b) => Number(a > b) - Number(a < b)).join('\u0000') !== [...keys].sort((a, b) => Number(a > b) - Number(a < b)).join('\u0000')) throw new ConflictException('The variants of the flag changed while the experiment was stopping, retry');
         const before = snapshot(flag);
         // Group-level rollout/variant overrides take precedence over the flag's: drop them, or a "50 %" group would stay at 50 %.
         const filters = before.filters.map((g) => { const { rollout_percent: _r, variant: _v, ...rest } = g as Record<string, unknown>; return rest; });

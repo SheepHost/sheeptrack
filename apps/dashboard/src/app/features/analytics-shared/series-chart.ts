@@ -17,8 +17,8 @@ export function niceStep(max: number, intervals = 4): number {
 
 /** Linear resample of `a` onto `n` points (for interpolating between periods with different lengths). */
 export function resample(a: number[], n: number): number[] {
-  if (!a.length) return Array(n).fill(0);
-  if (a.length === 1 || n === 1) return Array(n).fill(a[0]);
+  if (!a.length) return new Array(n).fill(0);
+  if (a.length === 1 || n === 1) return new Array(n).fill(a[0]);
   return Array.from({ length: n }, (_, j) => {
     const x = (j * (a.length - 1)) / (n - 1), i = Math.floor(x), f = x - i;
     return a[i] + ((a[Math.min(i + 1, a.length - 1)] - a[i]) * f);

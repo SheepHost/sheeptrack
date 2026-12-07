@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, input, type OnInit, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ProductAuthApi } from '../../core/api-product';
@@ -37,7 +37,7 @@ import { Input } from '../../ui/input';
     </st-auth-card>
   `,
 })
-export class ResetPasswordPage {
+export class ResetPasswordPage implements OnInit {
   /** `?token=` query param (bound by withComponentInputBinding). */
   readonly token = input<string>();
   private readonly api = inject(ProductAuthApi);

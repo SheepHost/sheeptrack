@@ -121,7 +121,7 @@ export class PropFilters {
   protected show = (v: unknown) => (Array.isArray(v) ? v.join(',') : v == null ? '' : String(v));
   protected parse(op: PropOp, raw: string): unknown {
     if (op === 'in') return raw.split(',').map((s) => s.trim()).filter(Boolean);
-    return ['gt', 'gte', 'lt', 'lte'].includes(op) && raw.trim() !== '' && !isNaN(+raw) ? +raw : raw;
+    return ['gt', 'gte', 'lt', 'lte'].includes(op) && raw.trim() !== '' && !Number.isNaN(+raw) ? +raw : raw;
   }
   protected add() { this.value.update((v) => [...v, { key: '', op: 'eq', value: '' }]); }
   protected remove(i: number) { this.value.update((v) => removeAt(v, i)); }
