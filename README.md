@@ -1,7 +1,39 @@
-<h1><img src="docs/brand/logo.svg" alt="SheepTrack" width="280" height="64"></h1>
+<p align="center">
+  <a href="https://tracking.sheephost.fr"><img src="docs/brand/social-preview.png" alt="SheepTrack: every visit leaves a trace" width="720"></a>
+</p>
 
-Self-hosted product analytics, session replay, feature flags and GDPR consent.
-A single application (NestJS + Angular dashboard) and a PostgreSQL 17 database; object storage is an external S3 (RustFS).
+<h1 align="center"><img src="docs/brand/logo.svg" alt="SheepTrack" width="280" height="64"></h1>
+
+<p align="center">
+  <b>Self-hosted product analytics, session replay, feature flags and GDPR consent.</b><br>
+  Your data stays on your server.
+</p>
+
+<p align="center">
+  <a href="https://tracking.sheephost.fr">Website</a> ·
+  <a href="docs/install.md">Install</a> ·
+  <a href="docs/api.md">API and MCP</a> ·
+  <a href="docs/ops.md">Operations</a> ·
+  <a href="SECURITY.md">Security</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/TuroYT/sheeptrack/actions/workflows/ci.yml"><img src="https://github.com/TuroYT/sheeptrack/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSING.md"><img src="https://img.shields.io/badge/license-AGPL--3.0%20%2B%20MIT-004d40" alt="License: AGPL-3.0 core, MIT SDKs"></a>
+  <a href="https://www.npmjs.com/package/@sheeptrack/web"><img src="https://img.shields.io/npm/v/@sheeptrack/web?label=%40sheeptrack%2Fweb&color=004d40" alt="npm version"></a>
+</p>
+
+## What you get
+
+- **Product analytics**: events, funnels, cohorts, returning visitors, errors.
+- **Session replay**: recorded sessions played back in a sandboxed player.
+- **Feature flags and experiments**, evaluated by a shared protocol in the server and the SDKs.
+- **GDPR consent** banner and consent log.
+- **Small SDKs**: browser core under 11.5 KB gzip, plus Android (Kotlin) and a CLI.
+- **REST API and MCP server** for scripts and AI assistants.
+- **Simple to run**: one NestJS application (it also serves the dashboard) and PostgreSQL 17; object storage is an external S3 (RustFS).
+
+Try it or read more at **[tracking.sheephost.fr](https://tracking.sheephost.fr)**.
 
 ## Monorepo structure
 
