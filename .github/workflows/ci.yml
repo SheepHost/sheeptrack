@@ -102,6 +102,23 @@ jobs:
           persist-credentials: false
       - run: semgrep scan --config p/default --config p/typescript --error --exclude dist --exclude node_modules
 
+  sonarqube:
+    name: SonarQube
+    runs-on: pitlane
+    permissions:
+      contents: read
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Skipped when the secrets are missing (pull requests from forks).
+      - if: env.SONAR_TOKEN != '' && env.SONAR_HOST_URL != ''
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+
   android:
     name: Android tests (JUnit)
     runs-on: pitlane
