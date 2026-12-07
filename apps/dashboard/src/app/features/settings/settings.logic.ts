@@ -199,3 +199,13 @@ export function firstEvent(body: unknown): FirstEvent | null {
   const p = e.props ?? {}, str = (v: unknown) => (typeof v === 'string' ? v : '');
   return { name: e.name, ts: str(e.ts), url: str(p['url']) || str(p['screen']), device: [p['browser'], p['os']].map(str).filter(Boolean).join(' · ') || str(p['platform']) };
 }
+
+/** Mirrors REPO_RE of apps/server/src/github/github.client.ts. */
+const REPO = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/(?!\.\.?$)[A-Za-z0-9_.-]{1,100}$/;
+/** owner/repo from what an admin pastes: the name itself, or the repo's web or clone URL (GitHub Enterprise too). Null when it is neither. */
+export function parseRepo(text: string): string | null {
+  let t = text.trim().replace(/\.git$/i, '').replace(/\/+$/, '');
+  const url = /^(?:https?:\/\/[^/]+|git@[^:]+:)\/?(.+)$/i.exec(t);
+  if (url) t = url[1];
+  return REPO.test(t) ? t : null;
+}

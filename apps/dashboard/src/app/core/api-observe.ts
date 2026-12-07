@@ -64,6 +64,8 @@ export interface Issue {
   lastVersion: string | null; versions: string[]; resolvedVersion: string | null;
   /** Latest occurrence inside a session with a replay (list only): open the replay at `ts`. */
   replay?: { sessionId: string; ts: string } | null;
+  /** Linked GitHub issue. pending = being created; gone = deleted on GitHub (it can be created again). Absent on older servers. */
+  githubIssueNumber?: number | null; githubIssueUrl?: string | null; githubState?: 'pending' | 'open' | 'closed' | 'gone' | null; githubClaimedAt?: string | null;
 }
 export interface Occurrence { id: string; ts: string; distinctId: string; sessionId: string | null; release: string | null; message: string | null; stack: string | null; stackResolved: string | null; url: string | null }
 export interface IssueSession {
@@ -146,6 +148,8 @@ export class ObserveApi {
   setIssueStatus(project: string, id: string, status: 'open' | 'resolved' | 'ignored') {
     return this.patch<Issue>(`${this.p(project)}/issues/${seg(id)}`, { status });
   }
+  /** Opens (or returns the existing) GitHub issue of an error in the project's linked repo. */
+  createGithubIssue(project: string, id: string) { return this.post<Issue>(`${this.p(project)}/issues/${seg(id)}/github`, {}); }
 
   shareInfo(token: string) { return this.get<ShareInfo>(`/share/${seg(token)}`); }
   shareSessions(token: string, q: Q) { return this.get<Page<SessionRow>>(`/share/${seg(token)}/sessions`, q); }

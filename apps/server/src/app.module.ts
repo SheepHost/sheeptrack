@@ -30,6 +30,7 @@ import { ReplayModule } from './replay/replay.module.js';
 import { LiveModule } from './live/live.module.js';
 import { McpModule } from './mcp/mcp.module.js';
 import { ModulesModule } from './modules/modules.module.js';
+import { GithubModule } from './github/github.module.js';
 
 // Feature modules own their controllers/providers: this file should not need edits when they are filled in.
 @Module({
@@ -70,6 +71,7 @@ import { ModulesModule } from './modules/modules.module.js';
     LiveModule,
     McpModule,
     ModulesModule,
+    GithubModule,
   ],
   providers: [
     { provide: APP_PIPE, useValue: new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }) },

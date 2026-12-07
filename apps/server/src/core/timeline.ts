@@ -32,9 +32,17 @@ const IPV4 = /\b\d{1,3}(\.\d{1,3}){3}\b/g;
 /** IPv6, full (8 groups) or compressed with :: (2001:db8::abcd, ::1, fe80::1%eth0); a clock time like 12:30 is not one. */
 const IPV6 = /(?<![\w:.])(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){7}|(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?)(?:%\w+)?(?![\w:])/gi;
 
+/**
+ * Runs of identifier characters longer than this are replaced whole first: EMAIL and TOKEN rescan a run from every position, so one
+ * 200 000-character run (a crafted error message or stack) took about 35 s. Replaced, not cut: a cut could leave half an e-mail or a
+ * token that the next patterns no longer recognise. Nothing that long is readable text.
+ */
+const LONG_RUN = /[\w.+@-]{257,}/g;
+
 /** Identifier shapes (e-mails, ids, tokens, IPs, long numbers) replaced by placeholders; the rest of the text is unchanged. */
 export function redact(text: string): string {
   return text
+    .replace(LONG_RUN, '[redacted]')
     .replace(EMAIL, '[email]').replace(UUID, '[id]').replace(LONG_HEX, '[id]').replace(TOKEN, '[token]')
     .replace(IPV6, '[ip]').replace(IPV4, '[ip]').replace(DIGITS, '[number]');
 }

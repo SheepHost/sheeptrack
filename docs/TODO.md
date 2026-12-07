@@ -36,6 +36,10 @@ Phases A to C are done and merged into main (server, SDK, dashboard, infra). Bui
 
 ## To do
 
+### GitHub integration, next steps
+- GitHub Action that uploads source maps to SheepTrack on each build (wraps the CLI upload, with the release set to the tag or commit).
+- Suspect commit behind an error: blame of the top in-app frame at the release ref, through the project's linked repo.
+
 ### Paid modules and license (plan 2)
 - Done: key registry (`apps/server/src/modules/keys.ts`), offline Ed25519 license (`license.ts`, 14-day grace), `ModuleGate` + `@RequireModule(key)` (402 `module_required`), `ee/` loader (`ee-loader.ts`), `ai_replay` moved to `ee/server`, `sso` guard on the configuration, `GET /organizations/:orgId/modules`, `ee/tools/issue-license.mjs` tool.
 - Wired to billing: the gate reads the Stripe subscription on the hosted offer and the license key elsewhere (docs/ops.md "Modules"). Single response: 402 `module_required`. `plan.features.sso = false` remains an operator switch (403).

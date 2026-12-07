@@ -86,6 +86,8 @@ export const config = {
   defaultPlan: e.DEFAULT_PLAN || undefined,
   /** FR-ORG-14: self-serve billing, enabled when both Stripe secrets are set (multi mode only). */
   stripe: e.STRIPE_SECRET_KEY ? { secretKey: e.STRIPE_SECRET_KEY, webhookSecret: required('STRIPE_WEBHOOK_SECRET'), apiBase: (e.STRIPE_API_BASE ?? 'https://api.stripe.com').replace(/\/$/, '') } : undefined,
+  /** GitHub REST API of the per-project integration: GitHub Enterprise Server answers on https://<host>/api/v3. */
+  githubApiUrl: (e.GITHUB_API_URL || 'https://api.github.com').replace(/\/+$/, ''),
   dashboardDir: e.DASHBOARD_DIR || undefined,
   playerDir: e.PLAYER_DIR || undefined,
   playerOrigin: undefined as string | undefined, // set below

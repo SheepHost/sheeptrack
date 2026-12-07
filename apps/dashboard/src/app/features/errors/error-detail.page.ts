@@ -1,21 +1,26 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, resource, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { Issue, ObserveApi } from '../../core/api-observe';
+import { Issue, ObserveApi, Occurrence } from '../../core/api-observe';
+import { githubOf } from '../../core/models';
 import { GlobalFilters } from '../../core/filters';
 import { Workspace } from '../../core/workspace';
 import { I18n } from '../../core/i18n';
-import { Badge, Button, Skeleton, Toasts } from '../../ui';
+import { Github } from 'lucide-angular';
+import { Badge, Button, Icon, Skeleton, Toasts } from '../../ui';
 import { fmtDuration, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { statusTone } from './errors.page';
-import { canTransition, withStatus } from './errors.logic';
+import { StackSegment, canTransition, githubFrameLinks, withStatus } from './errors.logic';
 import { ProjectGate } from '../observe/project-gate';
+
+/** Age past which a pending GitHub claim is stale and the server accepts a new attempt (STALE_CLAIM on the server). */
+const CLAIM_MS = 5 * 60_000;
 
 /** Issue detail: de-obfuscated stack, occurrences, linked sessions (jump to the replay), resolve / ignore / reopen. */
 @Component({
   selector: 'st-error-detail-page',
-  imports: [ProjectGate, Badge, Button, LoadError, RouterLink, Skeleton],
+  imports: [ProjectGate, Badge, Button, Icon, LoadError, RouterLink, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -41,6 +46,17 @@ import { ProjectGate } from '../observe/project-gate';
                 @if (can('resolved')) { <button st-button variant="primary" type="button" (click)="change('resolved')">{{ t('errors.resolve') }}</button> }
                 @if (can('ignored')) { <button st-button type="button" (click)="change('ignored')">{{ t('errors.ignore') }}</button> }
                 @if (can('open')) { <button st-button type="button" (click)="change('open')">{{ t('errors.reopen') }}</button> }
+                @if (gh()) {
+                  @if ((i.githubState === 'open' || i.githubState === 'closed') && i.githubIssueUrl) {
+                    <a st-button href="{{ i.githubIssueUrl }}" target="_blank" rel="noopener noreferrer" [attr.aria-label]="t('github.openIssue', { n: i.githubIssueNumber ?? '' })">
+                      <st-icon [icon]="ghIcon" [size]="16" /> #{{ i.githubIssueNumber }}<span class="small muted">{{ t('github.state.' + i.githubState) }}</span>
+                    </a>
+                  } @else if (ghPending(i)) {
+                    <button st-button type="button" [disabled]="true"><st-icon [icon]="ghIcon" [size]="16" /> {{ t('github.creating') }}</button>
+                  } @else if (ws.canWrite()) {
+                    <button st-button type="button" [loading]="ghBusy()" (click)="createGithub()"><st-icon [icon]="ghIcon" [size]="16" /> {{ t('github.createIssue') }}</button>
+                  }
+                }
               </div>
             </div>
 
@@ -56,7 +72,7 @@ import { ProjectGate } from '../observe/project-gate';
                   </header>
                   @if (o.message) { <strong>{{ o.message }}</strong> }
                   @if (o.stack) {
-                    <pre class="stack-trace" tabindex="0">{{ showRaw() || !o.stackResolved ? o.stack : o.stackResolved }}</pre>
+                    <pre class="stack-trace" tabindex="0">@for (s of segments(o); track $index) {@if (s.href) {<a [href]="s.href" target="_blank" rel="noopener noreferrer">{{ s.text }}</a>} @else {<span>{{ s.text }}</span>}}</pre>
                     @if (o.stackResolved) {
                       <button st-button size="sm" variant="ghost" type="button" (click)="showRaw.set(!showRaw())">{{ showRaw() ? t('errors.showResolved') : t('errors.showRaw') }}</button>
                     } @else {
@@ -101,7 +117,7 @@ export class ErrorDetailPage {
   protected readonly valueOf = valueOf;
   protected readonly global = inject(GlobalFilters);
   private readonly api = inject(ObserveApi);
-  private readonly ws = inject(Workspace);
+  protected readonly ws = inject(Workspace);
   private readonly toasts = inject(Toasts);
   protected readonly tone = statusTone;
   readonly id = input.required<string>();
@@ -114,16 +130,59 @@ export class ErrorDetailPage {
   protected readonly issue = signal<Issue | null>(null);
   protected readonly busy = signal(false);
   protected readonly showRaw = signal(false);
+  protected readonly ghBusy = signal(false);
+  protected readonly ghIcon = Github;
+  /** Linked repo: without one, no GitHub control and no source links on this page. */
+  protected readonly gh = computed(() => githubOf(this.ws.project()));
+  /** Stack of each occurrence as text and links to the code (R11), recomputed only when the stack shown, the repo or the data change. */
+  private readonly stacks = computed(() => {
+    const gh = this.gh(), raw = this.showRaw(), m = new Map<string, StackSegment[]>();
+    for (const o of valueOf(this.detail)?.occurrences ?? []) {
+      const text = raw || !o.stackResolved ? (o.stack ?? '') : o.stackResolved;
+      m.set(o.id, githubFrameLinks(text, o.release, gh));
+    }
+    return m;
+  });
+  /** A creation is running (or GitHub did not answer) since less than 5 minutes; past that the server lets a new click retry. */
+  protected ghPending = (i: Issue) => { this.clock(); return i.githubState === 'pending' && !!i.githubClaimedAt && Date.now() - new Date(i.githubClaimedAt).getTime() < CLAIM_MS; };
+  /** Ticks once when the shown claim turns stale, so the disabled button comes back without a reload. */
+  private readonly clock = signal(0);
+  protected segments = (o: Occurrence) => this.stacks().get(o.id) ?? [];
   private readonly replay = computed(() => new Set((valueOf(this.detail)?.sessions ?? []).filter((s) => s.hasReplay).map((s) => s.id)));
 
   // Also cleared while another issue (or project) loads: the old one must not stay on screen, nor be written over by a late status change.
-  constructor() { effect(() => { const d = valueOf(this.detail); untracked(() => this.issue.set(d ? d.issue : null)); }); }
+  constructor() {
+    effect(() => { const d = valueOf(this.detail); untracked(() => this.issue.set(d ? d.issue : null)); });
+    effect((onCleanup) => {
+      const i = this.issue(), at = i?.githubState === 'pending' && i.githubClaimedAt ? new Date(i.githubClaimedAt).getTime() + CLAIM_MS - Date.now() : NaN;
+      if (!(at > 0)) return;
+      const timer = setTimeout(() => this.clock.update((n) => n + 1), at + 500);
+      onCleanup(() => clearTimeout(timer));
+    });
+  }
 
   protected can = (to: 'open' | 'resolved' | 'ignored') => { const i = this.issue(); return !!i && this.ws.canWrite() && canTransition(i.status, to); };
   protected replayable = (id: string | null) => !!id && this.replay().has(id);
   protected replayParams = (ts: string) => ({ ...this.global.params(), at: ts });
   protected dur = fmtDuration;
   protected num = (n: unknown) => this.i18n.number(Number(n));
+
+  /** "Create GitHub issue" (R2): the server answers with the linked issue, or a readable reason (repo refused, rate limit, already running). */
+  protected async createGithub(): Promise<void> {
+    const cur = this.issue(), p = this.global.value().project;
+    if (!cur || !p || this.ghBusy()) return;
+    this.ghBusy.set(true);
+    try {
+      const r = await this.api.createGithubIssue(p, cur.id);
+      const now = this.issue();
+      if (now?.id === cur.id) this.issue.set({ ...now, githubIssueNumber: r.githubIssueNumber, githubIssueUrl: r.githubIssueUrl, githubState: r.githubState });
+      if (r.githubIssueUrl) this.toasts.show(this.t('github.created', { n: r.githubIssueNumber ?? '' }), 'success');
+    } catch (e) {
+      const m = e instanceof HttpErrorResponse ? (e.error as { message?: unknown } | null)?.message : null;
+      this.toasts.show(e instanceof HttpErrorResponse && e.status === 403 ? this.t('observe.forbidden') : typeof m === 'string' && m ? m : this.t('github.createFailed'), 'error');
+      if (this.issue()?.id === cur.id) this.detail.reload(); // GitHub may not have answered: the claim stays pending server-side, show it
+    } finally { this.ghBusy.set(false); }
+  }
 
   protected async change(to: 'open' | 'resolved' | 'ignored'): Promise<void> {
     const prev = this.issue(), p = this.global.value().project;

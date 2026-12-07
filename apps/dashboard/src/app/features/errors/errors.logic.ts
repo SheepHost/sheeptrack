@@ -17,6 +17,78 @@ export function toIssuesQuery(o: { status: StatusFilter; sort: string; q: string
   return { status: STATUS_FILTERS[o.status], sort: o.sort, q: o.q ?? undefined, version: g.version ?? undefined, from: b.from.toISOString(), to: b.to.toISOString(), limit: 25, cursor: cursor ?? undefined };
 }
 
+// ---- stack frames linked to the code on GitHub (R11) ----
+export interface StackSegment { text: string; href?: string }
+export interface GithubSource { htmlUrl: string; sourceRoot: string; tagPrefix: string }
+
+/**
+ * A commit (short or full sha) is a ref as it is; anything else is a version, turned into its tag with the prefix. An all-digit
+ * release (CalVer 20261206, a build number) is a version: short shas need at least one letter a–f, a full one is 40 hex characters.
+ */
+const isSha = (r: string) => /^[0-9a-f]{40}$/i.test(r) || (/^[0-9a-f]{7,39}$/i.test(r) && /[a-f]/i.test(r));
+// Where a frame names its file: "at fn (src:12:3)", "at src:12:3" (V8), "fn@src:12:3" (Firefox, Safari).
+const FRAMES = [
+  /^(\s*at\s.*?\()(([^()]+?):(\d+)(?::\d+)?)(\).*)$/,
+  /^(\s*at\s+)(([^\s()]+?):(\d+)(?::\d+)?)(\s*)$/,
+  /^([^@\s]*@)(([^@]+?):(\d+)(?::\d+)?)(\s*)$/,
+];
+
+/**
+ * Source path of a resolved frame inside the repo, or null when it cannot be one: dependencies (node_modules), http(s) and other
+ * URLs, absolute paths, `..` in the middle. `webpack://app/src/a.ts`, `webpack:///./src/a.ts` and `../../src/a.ts` give `src/a.ts`.
+ */
+export function repoPath(source: string): string | null {
+  let s = source.trim().replace(/\\/g, '/');
+  if (/(^|\/)node_modules\//.test(s)) return null;
+  s = s.replace(/^webpack:\/\/[^/]*\//, '');
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s) || s.startsWith('/')) return null; // http(s):, file:, C:, data:… and absolute paths
+  s = s.replace(/^(\.\.?\/)+/, '');
+  if (!s || s.split('/').some((x) => x === '..' || x === '.' || x === '')) return null;
+  return s;
+}
+
+/**
+ * Repo URL of `path` at `release`, line `line`; null without a usable release or repo URL. The release comes from the client: a ref
+ * holding `.` or `..` segments ('../../evil/x/blob/main') would make the link leave the repo, so it gives no link at all.
+ */
+export function githubBlobUrl(gh: GithubSource, release: string | null | undefined, path: string, line: number): string | null {
+  const r = typeof release === 'string' ? release.trim() : '';
+  if (!r || !/^https?:\/\//i.test(gh.htmlUrl)) return null;
+  const ref = isSha(r) ? r : `${gh.tagPrefix}${r}`;
+  const file = `${gh.sourceRoot}${path}`;
+  if ([ref, file].some((s) => s.split('/').some((x) => x === '.' || x === '..' || x === ''))) return null;
+  const enc = (p: string) => p.split('/').map(encodeURIComponent).join('/');
+  const base = `${gh.htmlUrl.replace(/\/+$/, '')}/blob/`;
+  let url: URL;
+  try { url = new URL(`${base}${enc(ref)}/${enc(file)}#L${line}`); } catch { return null; }
+  return url.href.startsWith(new URL(base).href) ? url.href : null; // resolved URL (dot segments applied) still inside the repo
+}
+
+/** Event props keep their JSON types: a stack sent as an object or a number is shown as text, never thrown on. */
+const asText = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+
+/**
+ * The stack as text and link segments (rendered as text nodes, never as HTML). Without a repo or a string release: one text segment.
+ * Both come from the client, so neither is trusted to be a string.
+ */
+export function githubFrameLinks(rawStack: unknown, release: unknown, gh: GithubSource | null): StackSegment[] {
+  const stack = asText(rawStack);
+  if (!gh || typeof release !== 'string' || !release.trim()) return [{ text: stack }];
+  const out: StackSegment[] = [];
+  const text = (t: string) => { if (!t) return; const last = out[out.length - 1]; if (last && !last.href) last.text += t; else out.push({ text: t }); };
+  stack.split('\n').forEach((line, i) => {
+    if (i) text('\n');
+    const m = FRAMES.map((re) => re.exec(line)).find(Boolean);
+    const path = m && repoPath(m[3]);
+    const href = m && path ? githubBlobUrl(gh, release, path, Number(m[4])) : null;
+    if (!m || !href) return text(line);
+    text(m[1]);
+    out.push({ text: m[2], href });
+    text(m[5]);
+  });
+  return out;
+}
+
 /** Status after an action, applied optimistically before the server answers. */
 export const withStatus = (i: Issue, status: 'open' | 'resolved' | 'ignored'): Issue => ({ ...i, status, resolvedVersion: status === 'resolved' ? i.lastVersion : null });
 export const canTransition = (from: IssueStatus, to: 'open' | 'resolved' | 'ignored') => (to === 'open' ? from !== 'open' && from !== 'regressed' : from !== to);
