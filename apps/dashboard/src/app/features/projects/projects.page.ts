@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, map } from 'rxjs';
 import { ProjectsApi } from '../../core/api';
 import { AnalyticsApi } from '../../core/api-analytics';
 import { Auth } from '../../core/auth';
@@ -15,7 +15,6 @@ import { Column, Table } from '../../ui/table';
 import { Toasts } from '../../ui/toast';
 import { NgTemplateOutlet } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { map } from 'rxjs';
 import { hasEvents, siteOrigin } from '../settings/settings.logic';
 import { SettingsApi } from '../settings/settings.api';
 import { starterDashboard } from '../dashboards/widget.logic';

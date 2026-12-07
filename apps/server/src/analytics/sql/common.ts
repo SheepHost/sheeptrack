@@ -145,7 +145,7 @@ export function previousPeriod(f: Filters): Filters {
 
 /** "/products/*" → anchored regex; "*" = one path segment, "**" = anything. */
 export function globToRegex(glob: string): string {
-  const esc = glob.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]+').replace(/\u0000/g, '.*');
+  const esc = glob.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('**', '\u0000').replaceAll('*', '[^/]+').replace(/\u0000/g, '.*');
   return `^${esc}$`;
 }
 

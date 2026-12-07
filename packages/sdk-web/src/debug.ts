@@ -103,7 +103,7 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
     const rec = (method: string, raw: string, status: number, t0: number, len?: () => string | null | undefined) => { try {
       if (raw.startsWith(o.host) || !netOk()) return;
       const url = cleanUrl(raw, o.drop()).replace(ID_SEG, '/:id');
-      const l = len?.(), size = l ? Number(l) : NaN; // Content-Length: 0 is a known size; missing or invalid is not
+      const l = len?.(), size = l ? Number(l) : Number.NaN; // Content-Length: 0 is a known size; missing or invalid is not
       capture('$network', { method, url, status, duration_ms: Math.round(performance.now() - t0), size: size >= 0 ? size : undefined });
     } catch { /* never reaches the host's request */ } };
     const f = window.fetch;

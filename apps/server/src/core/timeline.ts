@@ -42,7 +42,7 @@ export function redact(text: string): string {
 /** Short free text (screen and event names, labels): personal data replaced by placeholders, length bounded. */
 export function scrub(text: unknown, max = 160): string {
   if (typeof text !== 'string') return '';
-  return redact(text).replace(/</g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+  return redact(text).replaceAll('<', ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
 // Path segments are kept only when they are in this list of common route words; anything else (a username, a slug, a record
@@ -92,7 +92,7 @@ export function cleanUrl(raw: unknown): string {
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return '(url)';
     return capUrl(`${u.host}${template(u.pathname)}`);
   }
-  const path = s.replace(/[?#].*$/s, '').replace(/\\/g, '/').replace(/\/{2,}/g, '/');
+  const path = s.replace(/[?#].*$/s, '').replaceAll('\\', '/').replace(/\/{2,}/g, '/');
   return capUrl(template(path.startsWith('/') ? path : `/${path}`));
 }
 
@@ -201,7 +201,7 @@ function describe(name: string, p: Record<string, unknown>): string | null {
 export function buildTimeline(input: TimelineInput): Timeline {
   const out: { t: number; text: string; n: number }[] = [];
   let prevT: number | undefined;
-  const offset = (ts: Date | string | undefined) => (ts === undefined ? NaN : Math.max(0, Date.parse(String(ts instanceof Date ? ts.toISOString() : ts)) - input.origin));
+  const offset = (ts: Date | string | undefined) => (ts === undefined ? Number.NaN : Math.max(0, Date.parse(String(ts instanceof Date ? ts.toISOString() : ts)) - input.origin));
   const gap = input.omitted && input.omitted.count > 0 && input.omitted.afterIndex >= 0 && input.omitted.afterIndex + 1 < input.events.length ? input.omitted : null;
   let gapNote: string | null = null;
   for (const [i, e] of input.events.entries()) {

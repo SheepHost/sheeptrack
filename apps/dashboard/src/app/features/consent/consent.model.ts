@@ -9,7 +9,7 @@ const FONT = /^[\w ,'"-]{1,100}$/;
 const HEX6 = /^#[0-9a-f]{6}$/i;
 
 export const isHex6 = (c?: string): boolean => HEX6.test(c ?? '');
-const lum = (c: string) => [1, 3, 5].map((i) => { const v = parseInt(c.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+const lum = (c: string) => [1, 3, 5].map((i) => { const v = Number.parseInt(c.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
 
 /** Text colour on the primary button: same rule as the SDK banner. */
 export const onPrimary = (primary: string): string => (isHex6(primary) && lum(primary) > 0.4 ? '#000' : '#fff');

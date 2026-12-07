@@ -282,7 +282,7 @@ export class IngestService {
       throw new BadRequestException('choices must map categories to booleans');
     }
     // A withdrawal cannot grant anything: a receipt that claims it does would be read as a valid consent by consentAllows.
-    if (r.source === 'withdraw' && Object.values(r.choices).some((v) => v === true)) throw new BadRequestException('A withdraw receipt cannot grant a category');
+    if (r.source === 'withdraw' && Object.values(r.choices).includes(true)) throw new BadRequestException('A withdraw receipt cannot grant a category');
     // A receipt can only cite a published policy version: an inflated number would satisfy every future re-consent.
     const policy = await this.policy(p);
     if (policy && r.policy_version > policy.version) throw new BadRequestException('policy_version is newer than the published policy');

@@ -65,7 +65,7 @@ Return the structured output only:
 - segments: consecutive phases in milliseconds covering the session from 0 to its duration, tone good (progressing), bad (errors, frustration, stuck) or neutral (browsing, idle).`;
 
 /** Event and screen names come from the visited site's own visitors: no `<` may close </chronology> and add instructions after it (`->` arrows in the lines are kept). */
-const defang = (t: string) => t.replace(/</g, ' ');
+const defang = (t: string) => t.replaceAll('<', ' ');
 
 export const userPrompt = (timeline: string, lang: 'fr' | 'en') =>
   `Write every text field in ${lang === 'fr' ? 'French (with correct accents)' : 'English'}.\n\n<chronology>\n${defang(timeline)}\n</chronology>`;

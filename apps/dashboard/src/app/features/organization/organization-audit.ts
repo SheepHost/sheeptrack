@@ -44,7 +44,7 @@ export class OrganizationAudit {
   protected readonly action = signal('');
   protected readonly query = signal('');
   protected readonly shown = computed(() => filterAudit(this.rows(), this.action(), this.query()));
-  protected readonly actionOptions = computed(() => [{ value: '', label: this.t('org.audit.all') }, ...[...new Set(this.rows().map((r) => r.action))].sort().map((a) => ({ value: a, label: a }))]);
+  protected readonly actionOptions = computed(() => [{ value: '', label: this.t('org.audit.all') }, ...[...new Set(this.rows().map((r) => r.action))].sort((a, b) => Number(a > b) - Number(a < b)).map((a) => ({ value: a, label: a }))]);
   protected readonly columns = computed<Column<AuditEntry>[]>(() => [
     { key: 'ts', label: this.t('org.audit.when'), value: (r) => this.i18n.date(r.ts) },
     { key: 'actor', label: this.t('org.audit.actor'), value: (r) => this.who(r.actor) },

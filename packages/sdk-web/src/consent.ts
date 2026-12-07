@@ -31,11 +31,11 @@ button:focus-visible,input:focus-visible,.b:focus-visible{outline:3px solid var(
 /** [r, g, b] of a #rrggbb or a computed rgb()/rgba() colour; null when unknown or (almost) transparent. */
 export const rgb = (c?: string | null): number[] | null => {
   const h = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c || '');
-  if (h) return h.slice(1).map((x) => parseInt(x, 16));
+  if (h) return h.slice(1).map((x) => Number.parseInt(x, 16));
   const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(c || '');
-  if (short) return short.slice(1).map((x) => parseInt(x + x, 16));
+  if (short) return short.slice(1).map((x) => Number.parseInt(x + x, 16));
   const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(c || '');
-  if (!m || (m[4] !== undefined && parseFloat(m[4]) / (m[4].endsWith('%') ? 100 : 1) < 0.5)) return null;
+  if (!m || (m[4] !== undefined && Number.parseFloat(m[4]) / (m[4].endsWith('%') ? 100 : 1) < 0.5)) return null;
   return m.slice(1, 4).map(Number);
 };
 const lum = (c: number[]) => c.map((x) => { const v = x / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
@@ -60,7 +60,7 @@ export function pageTheme(): Record<string, string> {
     .find((e) => !e.closest('[data-pt-consent],[data-pt-consent-manage]') && rgb(cs(e)!.backgroundColor) && cs(e)!.display !== 'none' && cs(e)!.visibility !== 'hidden');
   const p = btn ? cs(btn)!.backgroundColor : cs(document.querySelector('a[href]'))?.color;
   if (p && rgb(p)) { out['--ap'] = p; out['--apf'] = btn && rgb(cs(btn)!.color) ? cs(btn)!.color : onColor(p); }
-  const r = btn && parseFloat(cs(btn)!.borderTopLeftRadius);
+  const r = btn && Number.parseFloat(cs(btn)!.borderTopLeftRadius);
   if (r !== undefined && r >= 0 && r < 40) out['--ar'] = r + 'px';
   return out;
 }

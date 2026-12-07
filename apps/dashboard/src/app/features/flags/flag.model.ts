@@ -127,7 +127,7 @@ export function serverErrorField(message: string): { path: string; text: string 
   if (m) return { path: `groups.${m[1]}.conditions.${m[2]}`, text: message.replace(/^filters\[\d+\]\.conditions\[\d+\]\.?:?\s*/, '') };
   const g = /^filters\[(\d+)\]\.(\w+)/.exec(message);
   if (g) return { path: `groups.${g[1]}.${g[2] === 'rollout_percent' ? 'rollout' : g[2]}`, text: message };
-  if (/^variants|variant weights|variant keys/.test(message)) return { path: 'variants', text: message };
+  if (/(?:^variants)|(?:variant weights)|(?:variant keys)/.test(message)) return { path: 'variants', text: message };
   const p = /^payloads\.(\S+?):/.exec(message);
   if (p) return { path: 'payloads', text: message };
   if (/depend/i.test(message)) return { path: 'dependsOn', text: message };

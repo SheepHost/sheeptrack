@@ -60,7 +60,7 @@ jobs:
       - name: merge the coverage reports for SonarQube
         run: node .github/scripts/merge-lcov.mjs
       - name: keep the coverage for the SonarQube job
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-node
@@ -134,7 +134,7 @@ jobs:
       - run: chmod +x gradlew
       - run: ./gradlew :sheeptrack:test :sheeptrack:createDebugUnitTestCoverageReport --no-daemon
       - name: keep the coverage for the SonarQube job
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-android
@@ -142,12 +142,15 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  # Code quality, security hotspots and coverage in SonarQube (sonar-project.properties), on main and on manual runs.
-  # Pull requests are not analyzed: that needs an edition with branch analysis, and fork pull requests have no secrets.
+  # Code quality, security hotspots and coverage in SonarQube (sonar-project.properties), on main, on manual runs and on pull requests.
+  # Pull request analysis needs an edition with branch analysis. Fork pull requests are skipped: they have no secrets.
   sonarqube:
     name: SonarQube analysis
     needs: [node, android]
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: pitlane
     timeout-minutes: 30
     permissions:

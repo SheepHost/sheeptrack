@@ -40,7 +40,7 @@ export async function stripeRequest<T>(cfg: { secretKey: string; apiBase: string
  */
 export function verifyStripeSignature(rawBody: Buffer, header: string | undefined, secret: string, nowMs = Date.now(), toleranceSec = 300): boolean {
   if (!header) return false;
-  let t = NaN;
+  let t = Number.NaN;
   const sigs: string[] = [];
   for (const part of header.split(',')) {
     const i = part.indexOf('=');

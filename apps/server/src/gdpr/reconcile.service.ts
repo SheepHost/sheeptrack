@@ -30,7 +30,7 @@ export class ReconcileService {
 
   @Cron('0 3 * * *')
   tick() {
-    return runLocked(this.log, 'reconcile', async () => void (await this.run()));
+    return runLocked(this.log, 'reconcile', async () => { await this.run(); });
   }
 
   async run(now = new Date()): Promise<{ orphanBlobs: number; orphanRows: number }> {

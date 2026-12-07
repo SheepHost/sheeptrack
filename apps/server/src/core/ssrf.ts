@@ -17,7 +17,7 @@ function embeddedV4(ip: string): string | undefined {
   const [head, tail] = new URL(`http://[${ip}]`).hostname.slice(1, -1).split('::');
   const h = head ? head.split(':') : [];
   const t = tail ? tail.split(':') : [];
-  const g = [...h, ...Array<string>(8 - h.length - t.length).fill('0'), ...t].map((x) => parseInt(x, 16));
+  const g = [...h, ...Array<string>(8 - h.length - t.length).fill('0'), ...t].map((x) => Number.parseInt(x, 16));
   const zeros = (n: number) => g.slice(0, n).every((x) => x === 0);
   const v4 = (a: number, b: number) => `${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`;
   if (zeros(6) || (zeros(5) && g[5] === 0xffff)) return v4(g[6], g[7]);

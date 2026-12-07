@@ -163,7 +163,7 @@ export class SettingsProjectPage {
     const p = this.project();
     if (!p || this.nameError() || this.originsError() || this.parentsError()) return null;
     const rates = [fromPercent(this.eventRate()), fromPercent(this.sessionRate()), fromPercent(this.replayRate())];
-    if (rates.some((r) => r === null)) return null;
+    if (rates.includes(null)) return null;
     const saved = p.settings.replay, parents = parseParentOrigins(this.iframeParents()).origins;
     const replay = { ...saved, enabled: this.replayOn(), canvas: optionalSetting(saved?.canvas, this.replayCanvas(), false), cross_origin_iframes: optionalSetting(saved?.cross_origin_iframes, this.replayIframes(), false), iframe_parent_origins: optionalSetting(saved?.iframe_parent_origins, parents, []), mask: { ...p.settings.replay?.mask, all_inputs: this.maskInputs(), block_selector: this.blockSelector().trim() || undefined }, console: consoleSetting(p.settings.replay?.console, this.consoleOn()) };
     return {

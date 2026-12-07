@@ -218,7 +218,7 @@ const isWordLike = (t: string): boolean => WORDLIKE.test(t) && (t.match(/[A-Z]?[
 const NAME_VERSION = /^(?:[a-z]+|[A-Z][a-z]+|[A-Z]+)\d+$/; // utils2024, es2015, lodash4, React18, ES2015: one word and a number, not a digest (`ocXirtF0` is)
 
 /** A base64url hash (Vite/Rollup, 8 chars) can itself contain `-`, which would otherwise split it into two harmless-looking tokens. */
-const dashedHash = (t: string) => t.includes('-') && !/^[a-z]{2,}-\d+$/.test(t) && isHashToken(t.replace(/-/g, '_')); // `jquery-3` / `react-18` are a name and a version, not a hash
+const dashedHash = (t: string) => t.includes('-') && !/^[a-z]{2,}-\d+$/.test(t) && isHashToken(t.replaceAll('-', '_')); // `jquery-3` / `react-18` are a name and a version, not a hash
 const stripHash = (p: string): string =>
   p.length === 8 && dashedHash(p) ? '' : p.length > 9 && p[p.length - 9] === '-' && dashedHash(p.slice(-8)) ? p.slice(0, -9) : p;
 

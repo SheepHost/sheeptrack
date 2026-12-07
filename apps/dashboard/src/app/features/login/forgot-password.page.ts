@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, input, type OnInit, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ProductAuthApi } from '../../core/api-product';
@@ -28,7 +28,7 @@ import { Input } from '../../ui/input';
     </st-auth-card>
   `,
 })
-export class ForgotPasswordPage {
+export class ForgotPasswordPage implements OnInit {
   /** `?email=` prefilled from the login form. */
   readonly email = input<string>();
   private readonly api = inject(ProductAuthApi);

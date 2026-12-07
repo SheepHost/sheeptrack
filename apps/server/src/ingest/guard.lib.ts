@@ -29,8 +29,8 @@ function expandIPv6(addr: string): number[] {
   const [head, tail] = a.split('::');
   const h = head ? head.split(':') : [];
   const t = tail === undefined ? [] : tail ? tail.split(':') : [];
-  const fill = tail === undefined ? [] : Array(8 - h.length - t.length).fill('0');
-  return [...h, ...fill, ...t].map((x) => parseInt(x, 16));
+  const fill = tail === undefined ? [] : new Array(8 - h.length - t.length).fill('0');
+  return [...h, ...fill, ...t].map((x) => Number.parseInt(x, 16));
 }
 
 /** Where a client puts its key in a JSON body: SDKs serialize `api_key` first, so the head of the body is enough. */

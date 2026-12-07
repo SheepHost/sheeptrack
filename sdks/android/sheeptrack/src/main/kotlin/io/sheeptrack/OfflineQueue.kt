@@ -42,8 +42,8 @@ internal class OfflineQueue(private val dir: File, private val maxBytes: Long = 
     fun recordRejection(f: File, nowMs: Long = System.currentTimeMillis()): Boolean {
         val n = rejections(f) + 1
         val created = f.name.take(13).toLongOrNull() ?: nowMs
-        if (n >= MAX_REJECTIONS && nowMs - created >= MAX_AGE_MS) { f.delete(); return true }
-        f.renameTo(File(f.parentFile, f.name.removeSuffix(".req").replace(COUNT_SUFFIX, "") + ".$n.req"))
+        if (n >= MAX_REJECTIONS && nowMs - created >= MAX_AGE_MS) { f.deleteBestEffort(); return true }
+        f.renameBestEffort(File(f.parentFile, f.name.removeSuffix(".req").replace(COUNT_SUFFIX, "") + ".$n.req"))
         return false
     }
 
@@ -57,7 +57,7 @@ internal class OfflineQueue(private val dir: File, private val maxBytes: Long = 
         val tmp = File(dir, ".tmp")
         tmp.outputStream().use { it.write((path + "\n").toByteArray()); it.write(body) }
         // Locale.ROOT: the default locale may print digits of another script (Arabic-Indic...), which would break the sort order and the ".req" listing
-        tmp.renameTo(File(dir, String.format(Locale.ROOT, "%013d-%06d.req", nowMs, counter++ % 1_000_000)))
+        tmp.renameBestEffort(File(dir, String.format(Locale.ROOT, "%013d-%06d.req", nowMs, counter++ % 1_000_000)))
         evict()
         return true
     }
@@ -75,7 +75,7 @@ internal class OfflineQueue(private val dir: File, private val maxBytes: Long = 
         val (others, protectedFiles) = all.partition { f -> pathOf(f).let { it != null && it != CONSENT_PATH } }
         for (f in others + protectedFiles) {
             if (total <= maxBytes) break
-            total -= f.length(); f.delete()
+            total -= f.length(); f.deleteBestEffort()
         }
     }
 
@@ -91,12 +91,12 @@ internal class OfflineQueue(private val dir: File, private val maxBytes: Long = 
         val bytes = f.readBytes()
         val nl = bytes.indexOf('\n'.code.toByte())
         Item(f, String(bytes, 0, nl), bytes.copyOfRange(nl + 1, bytes.size))
-    }.getOrElse { f.delete(); null }
+    }.getOrElse { f.deleteBestEffort(); null }
 
     /** Deletes queued requests whose path matches (all when no predicate): consent withdrawal = purge (FR-CMP-07). */
     @Synchronized
     fun purge(pathPredicate: (String) -> Boolean = { true }) {
-        files().forEach { f -> if (read(f)?.path?.let(pathPredicate) == true) f.delete() }
+        files().forEach { f -> if (read(f)?.path?.let(pathPredicate) == true) f.deleteBestEffort() }
     }
 }
 
@@ -115,3 +115,7 @@ internal fun readHeaderPath(ins: InputStream, max: Int = 1024): String? {
 /** Exponential backoff with a 5 min cap, honoring Retry-After (seconds) when larger. */
 internal fun backoffMs(attempt: Int, retryAfterSec: Long = 0): Long =
     maxOf(minOf(1000L shl minOf(attempt, 9), 300_000L), retryAfterSec * 1000)
+
+// File.delete()/renameTo() report failure through their result only; the queue is best effort and retries on the next pass.
+internal fun File.deleteBestEffort(): Boolean = delete()
+internal fun File.renameBestEffort(to: File): Boolean = renameTo(to)
