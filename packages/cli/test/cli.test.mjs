@@ -340,7 +340,7 @@ test('the version in package.json has its entry at the top of the CHANGELOG, and
   const { readFile } = await import('node:fs/promises');
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const log = await readFile(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
-  assert.equal(/^## (\d+\.\d+\.\d+)/m.exec(log)?.[1], pkg.version);
+  assert.equal(/^## \[?(\d+\.\d+\.\d+)/m.exec(log)?.[1], pkg.version);
   assert.ok(pkg.files.includes('CHANGELOG.md'));
   assert.match(log, /exit(s)? with code 2/);
   assert.match(log, /redirect/);
