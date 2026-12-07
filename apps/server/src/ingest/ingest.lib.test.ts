@@ -309,7 +309,7 @@ test('TtlCache: has() sees live entries (null included), maxSize keeps the map b
 });
 
 // ---------- cost of the fingerprint on hostile input: linear, whatever the shape ----------
-// Bounds are 100x above the measured time (about 2 ms per 100 000 characters, 15 ms per batch of 1 000 errors) and far below the
+// Bounds are far above the measured time (about 2 ms per 100 000 characters, 15 ms per batch of 1 000 errors; the batch bound is 5 s because a loaded CI runner took 1.1 s once) and far below the
 // quadratic ones this replaced (0.9 s for 16 000 characters, 8.5 s for 1 000 errors of 2 000): a slow CI does not trip them, a regression does.
 const hostileLines: Record<string, (n: number) => string> = {
   spaces: (n) => `at a${' '.repeat(n)}b`,
@@ -349,16 +349,16 @@ test('cost: one 100 000-character line of any hostile shape is analysed in well 
   }
 });
 
-test('cost: a batch of 1 000 hostile $error without fingerprint (2 MB of stacks, under the body limit) costs well under a second', () => {
+test('cost: a batch of 1 000 hostile $error without fingerprint (2 MB of stacks, under the body limit) costs well under 5 s', () => {
   for (const [name, make] of Object.entries(hostileLines)) {
     const stack = `TypeError: x\n    ${make(2000)}`;
     const t = ms(() => { for (let i = 0; i < 1000; i++) errorFingerprint({ type: 'TypeError', message: 'x', stack }); });
-    assert.ok(t < 1000, `"${name}" x1000: ${t.toFixed(0)} ms`);
+    assert.ok(t < 5000, `"${name}" x1000: ${t.toFixed(0)} ms`);
   }
   // lines at the cap (what 'cap the whole stack at 4 000 characters' does not bound): 100 lines of 512 characters, junk before the frame
   const junk = `${'x'.repeat(MAX_FRAME_LINE - 1)}\n`.repeat(MAX_STACK_LINES) + `at a${' '.repeat(2000)}b`;
   const t = ms(() => { for (let i = 0; i < 1000; i++) errorFingerprint({ message: 'x', stack: junk }); });
-  assert.ok(t < 1000, `junk lines x1000: ${t.toFixed(0)} ms`);
+  assert.ok(t < 5000, `junk lines x1000: ${t.toFixed(0)} ms`);
 });
 
 test('stackFrames caps what it reads: lines per stack and characters per line', () => {
