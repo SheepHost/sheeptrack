@@ -1,6 +1,6 @@
 # Privacy policy template (SheepTrack, SaaS mode)
 
-> **TEMPLATE TO BE LEGALLY VALIDATED.** This document is a starting point; it is not legal advice.
+> This document is a starting point; it is not legal advice.
 > Items in square brackets [ ] are to be completed by the service publisher.
 
 ## 1. Who processes your data
@@ -37,7 +37,7 @@ Each project sets its own retention. By default: events and replay are purged au
 
 ## 5. Recipients and processors
 
-Hosting: [Sheephost], [country]. Object storage: [RustFS, Sheephost instance]. The up-to-date list of sub-processors is provided to the customer (SEC-21).
+Hosting: [Hosting provider], [country]. Object storage: [RustFS instance]. The up-to-date list of sub-processors is provided to the customer (SEC-21).
 
 ## 6. Transfers outside the European Union
 

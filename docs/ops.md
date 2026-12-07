@@ -118,7 +118,7 @@ subscription from before the two plans (no seat cap) have no member limit.
    everything. `PATCH /operator/billing/products/:key` changes a product's name, description or `active` flag. The `project` products and the module
    keys of the old subscriptions stay in the database (inactive, not sold): they only serve to recognize those subscriptions.
 
-   For the sheephost.fr test account (Stripe in test mode), link the two prices that were created as follows, with an operator's token:
+   For a Stripe test account (Stripe in test mode), link the two prices that were created as follows, with an operator's token:
 
    ```bash
    curl -X POST "$URL/api/v1/operator/billing/prices" -H "Content-Type: application/json" \
@@ -279,7 +279,6 @@ change server settings). With 2 to 4 cores, keep `max_parallel_workers` equal to
   ```
 - **`pageview_facts`**: derived table, ~200 bytes per page view, deleted with the events (GDPR erasure, retention, organization purge). Repair:
   `SELECT rebuild_pageview_facts('<project_id>');` with the owner role (`DATABASE_MIGRATE_URL`). Without an argument: all projects.
-
 
 ## Marketing site: generated `/sitemap.xml` and `/robots.txt` (`FRONT_OFFICE=true`)
 

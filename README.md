@@ -57,7 +57,7 @@ For an AI assistant (Claude, Cursor…): MCP server `POST /mcp` with the same ke
 - [Operations](docs/ops.md): scheduled tasks, backups, metrics, Stripe billing (SaaS mode).
 - User guides: in the application at `/help` (sources in `apps/dashboard/src/app/features/help/content/`).
 - [Specification](docs/specification.md) and [architecture](docs/ARCHITECTURE.md).
-- GDPR templates (to be validated by a lawyer): [docs/privacy/](docs/privacy/).
+- GDPR templates: [docs/privacy/](docs/privacy/).
 - [Visual identity](docs/brand/BRAND.md): logo, grid, colors and usage.
 
 ## License

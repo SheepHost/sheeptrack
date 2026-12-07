@@ -1,6 +1,6 @@
 # Data processing agreement template (GDPR Article 28), SaaS mode
 
-> **TEMPLATE TO BE LEGALLY VALIDATED.** This template does not replace a contract negotiated by lawyers.
+> This template does not replace a contract negotiated by lawyers.
 > It must be adapted to each customer and signed before the SaaS service goes live (SEC-21).
 
 ## Between
@@ -60,8 +60,8 @@ See the specification, section "Privacy, security and compliance" (SEC-01 to SEC
 
 | Sub-processor | Role | Location |
 |---|---|---|
-| [Sheephost] | Dokploy hosting | [France] |
-| [RustFS, Sheephost instance] | object storage | [France] |
+| [Hosting provider] | Dokploy hosting | [France] |
+| [RustFS instance] | object storage | [France] |
 
 ## Signatures
 

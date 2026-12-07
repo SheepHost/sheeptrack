@@ -1,6 +1,6 @@
 # Record of processing activities template (GDPR Article 30)
 
-> **TEMPLATE TO BE LEGALLY VALIDATED.** To be completed for each SheepTrack instance.
+> To be completed for each SheepTrack instance.
 > A separate record is kept by the publisher (as processor) and by each customer (as controller).
 
 ## Processing record

@@ -90,7 +90,6 @@ Phases A to C are done and merged into main (server, SDK, dashboard, infra). Bui
 
 ### Documentation
 - Help guides written from the code, not tested in real conditions: needs a review by someone installing the tool for the first time. `npm install @sheeptrack/web`: check that the package is published. Quoted caps (20 `$error`, 100 `$console`, …) re-read in the code, never measured.
-- GDPR templates (docs/privacy) to be validated by a lawyer.
 
 ### Local cleanup
 - Remaining `worktree-agent-*` worktrees and branches (including `agent-a0cbf…`), docker containers `sheeptrack-dev-*` and `sheeptrack-perf-pg-*`, test server on port 3000.

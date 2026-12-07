@@ -7,7 +7,7 @@ flag platform for web and mobile
 Context and objectives
 Objective: SheepTrack, a free, lightweight, self-hosted, multi-project session replay
 and product analytics platform covering web and mobile, hosted on
-Sheephost (tracking.sheephost.fr).
+SheepTrack (analytics.example.com).
 
 Finding. No existing tool meets all four constraints of the requirement (free, lightweight,
 multi-project, web + mobile):
@@ -121,7 +121,7 @@ significantly.
  3. H3. A single operator in v1, but a multi-organization model from the start so as to
       move to SaaS without a rewrite; end customers do not access the dashboard in v1.
  4. H4. Deployment on Dokploy behind Traefik, with the S3 object storage (RustFS) already
-      in place on Sheephost.
+      in place on the operator's platform.
  5. H5. The usual development stack: TypeScript, NestJS, Angular, PostgreSQL, starting
       from Armature (NestJS boilerplate, Prisma, JWT, RBAC, i18n).
 
@@ -211,7 +211,7 @@ feature is therefore mandatory here.
 
   FR-PRJ-05              Two-factor authentication (TOTP)                        S
 
-  FR-PRJ-06              OIDC SSO, with Sheephost's Pocket ID as the             S
+  FR-PRJ-06              OIDC SSO, with the operator's Pocket ID as the             S
                          reference provider
 
   FR-PRJ-07              Owner, administrator, member and viewer roles,          S
@@ -997,7 +997,7 @@ SheepTrack, specification
 
 Interface and reports
 The interface is a single dashboard, project by project, that reuses the Neo-Basque Tech
-design system (light and dark) already used on Sheephost; the next section sets
+design system (light and dark) already used on the operator's platform; the next section sets
 the visual language and motion.
 
   ID                  Requirement                                              Priority
@@ -1047,7 +1047,7 @@ SheepTrack, specification
 
 Design and motion
 The interface aims for a clean, uncluttered look in the spirit of Apple, dressed in the
-Sheephost theme: content comes before decoration, animations serve to inform, and every
+SheepTrack theme: content comes before decoration, animations serve to inform, and every
 load has an animated state designed to feel short.
 
 Principles.
@@ -1061,7 +1061,7 @@ Principles.
      Measured glass. Liquid Glass-style translucency (Create with Swift) applies to
      navigation layers (sidebar, toolbar, sheets), never behind data
      text: critics see a readability risk in it (Prototypr).
-     Sheephost identity. Colors and typography come from the Neo-Basque
+     SheepTrack identity. Colors and typography come from the Neo-Basque
      Tech design system; we take neither the font nor the icons from Apple.
 
 Theme. The values already decided come from the existing design system; those marked "to
@@ -1290,7 +1290,7 @@ Design deliverables.
 Non-functional requirements
 The criterion that got PostHog and OpenReplay ruled out, heaviness, becomes a measured
 goal of frugality: few containers and PostgreSQL alone, with no RAM cap since
-Sheephost does not impose one. All the targets below are proposals, to be
+The operator does not impose one. All the targets below are proposals, to be
 
 SheepTrack, specification
 
@@ -1303,7 +1303,7 @@ confirmed by the prototype (milestone 0) and the MVP (milestone 1).
                                         plus the existing object
                                         storage; frugality targeted
                                         with no RAM cap
-                                        (Sheephost does not limit
+                                        (the operator does not limit
                                         it), with PostgreSQL
                                         alone; moving to
                                         ClickHouse remains allowed
@@ -1945,14 +1945,14 @@ never on other 4xx.
 
 Deployment and operations
 A single Dokploy compose file deploys the application and its database; object storage is
-Sheephost's, with a dedicated bucket and credentials.
+the operator's own, with a dedicated bucket and credentials.
 
   Topic                          Decision
 
   Services                       app (NestJS API, Angular dashboard served as
                                  static files) and db (PostgreSQL); external S3 (RustFS)
 
-  Domain                         tracking.sheephost.fr, TLS by Traefik; CORS limited
+  Domain                         analytics.example.com, TLS by Traefik; CORS limited
                                  to the projects' origins
 
   Object storage                 Dedicated bucket, credentials limited to that bucket,
@@ -2165,7 +2165,7 @@ SheepTrack, specification
 
   M1 Web MVP                     Projects and multi-              G1: two real sites
                                  organization foundations         instrumented on
-                                 (organization_id,                tracking.sheephost.fr; masking
+                                 (organization_id,                analytics.example.com; masking
                                  isolation, metering), keys,      scan green; consent flow
                                  authentication, web consent      tested; cross-organization
                                  banner with                      leak test green

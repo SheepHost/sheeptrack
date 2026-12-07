@@ -1,11 +1,11 @@
 # Installing on Dokploy
 
-Goal: a working `https://tracking.sheephost.fr` instance in under 15 minutes.
+Goal: a working `https://analytics.example.com` instance in under 15 minutes.
 Reference: the specification's "Deployment and operations" section (lines 1946-2023) and SEC-12.
 
 ## 1. Object storage (O5)
 
-In RustFS (Sheephost):
+In RustFS (S3):
 
 1. Create a dedicated bucket, for example `sheeptrack`.
 2. Create a credential limited to that bucket (read, write, delete, list).
@@ -33,10 +33,11 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 | `POSTGRES_PASSWORD` | yes | password of the `postgres` superuser (migrations) |
 | `APP_DB_PASSWORD` | yes | password of the `sheeptrack_app` role (application, RLS) |
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | yes | object storage |
+| `PUBLIC_URL` | yes | public URL of the instance, e.g. `https://analytics.example.com` |
 | `S3_BUCKET`, `S3_REGION` | no | default to `sheeptrack`, `us-east-1` |
 | `JWT_SECRET`, `ENCRYPTION_KEY` | yes | sessions and secret encryption; with an https `PUBLIC_URL`, the server refuses to start if either is shorter than 32 characters or contains `change-me` |
 | `TRUST_PROXY` | **yes** | IP of the Traefik container only (`docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}" dokploy-traefik`). Never a whole subnet: any container on the network could then spoof the client IP via `X-Forwarded-For`. |
-| `PLAYER_ORIGIN` | no | absolute URL of a **second domain** serving the same app (e.g. `https://player.tracking.sheephost.fr`). Without it, the replay stays blank (see below). |
+| `PLAYER_ORIGIN` | no | absolute URL of a **second domain** serving the same app (e.g. `https://player.analytics.example.com`). Without it, the replay stays blank (see below). |
 | `TENANCY_MODE` | no | `single` (default) or `multi` |
 | `SIGNUP_ENABLED` | no | open sign-up, `multi` only |
 | `SMTP_URL`, `SMTP_FROM` | no (**yes** in `multi`) | invitation, verification and password-reset emails ("Forgot your password?"). In `multi`, email verification is on by default: without SMTP, new accounts never receive their link (without SMTP, the logs contain only the recipient and the subject; the link is written there only outside production, i.e. `NODE_ENV` ≠ `production`) |
@@ -51,14 +52,14 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 | `API_RATE_PER_SECOND`, `API_RATE_BURST` | no | REST API limit per private `sk_…` key (defaults: 10 requests per second, burst of 50); the MCP has its own limit. `API_UPLOAD_RATE_PER_SECOND`, `API_UPLOAD_RATE_BURST`: separate bucket for source map uploads (50 and 500); `SOURCEMAP_UPLOAD_CONCURRENCY`, `SOURCEMAP_UPLOAD_PER_KEY`, `SOURCEMAP_UPLOAD_TIMEOUT_MS`: source map uploads processed at the same time (8, at most 4 per key; each keeps its file in memory, up to 50 MB) and the delay (120 s) after which a too-slow upload is cut off |
 
 3. Check that the `dokploy-network` network exists (created by Dokploy).
-4. In the compose's Domains tab in Dokploy: add `tracking.sheephost.fr` (service `app`, port 3000, HTTPS disabled because TLS is terminated upstream by Caddy). No Traefik labels in the compose.
+4. In the compose's Domains tab in Dokploy: add `analytics.example.com` (service `app`, port 3000, HTTPS disabled because TLS is terminated upstream by Caddy). No Traefik labels in the compose.
 
 ### Replay (SEC-07): player domain
 
 The player replays the recorded DOM inside an internal iframe; Chrome only gives it access if the player is NOT in an opaque origin. `allow-same-origin` + `allow-scripts` on the same origin as the dashboard is forbidden (the recorded content could read the cookies), so:
 
-1. Create a second domain (e.g. `player.tracking.sheephost.fr`) pointing to the same container: same setup in Dokploy's Domains tab, plus the certificate on the Caddy side.
-2. Set `PLAYER_ORIGIN=https://player.tracking.sheephost.fr`. The server refuses to start if it is the same origin as `PUBLIC_URL`.
+1. Create a second domain (e.g. `player.analytics.example.com`) pointing to the same container: same setup in Dokploy's Domains tab, plus the certificate on the Caddy side.
+2. Set `PLAYER_ORIGIN=https://player.analytics.example.com`. The server refuses to start if it is the same origin as `PUBLIC_URL`.
 3. Never set a `Domain=` cookie on the parent domain; do not log in to the dashboard through this second domain.
 
 Without `PLAYER_ORIGIN`: the iframe uses `sandbox="allow-scripts"` alone, which is safe but leaves the replay empty. In dev, use `http://127.0.0.1:3000` when the dashboard is open on `http://localhost:3000` (separate cookies).
@@ -74,7 +75,7 @@ These options do not widen any sandbox: the player's internal iframe stays `allo
 ## 4. First start
 
 1. Deploy. The `app` container runs the migrations (PostgreSQL lock) and then the server.
-2. Check: `https://tracking.sheephost.fr/healthz` returns OK; `/readyz` checks the database and S3.
+2. Check: `https://analytics.example.com/healthz` returns OK; `/readyz` checks the database and S3.
 3. Create the first account from the UI (in `single` mode, sign-up closes after the first account).
 4. Create the first project, set its allowed origins, then copy the snippet from the install screen.
 
@@ -131,7 +132,7 @@ SHEEPTRACK_LICENSE_KEY=STL1.…
 
 ## 7. Monitoring
 
-- Uptime Kuma: HTTP monitor on `https://tracking.sheephost.fr/readyz`.
+- Uptime Kuma: HTTP monitor on `https://analytics.example.com/readyz`.
 - Prometheus metrics on `/metrics` (protect it or restrict it to the monitoring network).
 - Disk space alerts on the `db-data` volume and on the bucket.
 - JSON logs from the `app` container.

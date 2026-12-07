@@ -20,7 +20,6 @@ SheepTrack is a self-hostable product analytics tool: event ingestion, session r
 | `ee/` | Commercial modules (`ee/server` = `@sheeptrack/ee-server`, `ee/tools` = licence-key issuing). See `ee/README.md` |
 | `deploy/` | `Dockerfile`, production compose (Dokploy), dev compose (Postgres + RustFS), k6 load scripts |
 | `docs/` | `ARCHITECTURE.md`, `install.md`, `ops.md`, `api.md`, `perf.md`, privacy templates, brand |
-| `_bmad/`, `_bmad-output/` | Tooling and plans for the planning workflow, not product code |
 
 Workspace: `pnpm-workspace.yaml` covers `apps/*`, `packages/*`, `ee/*`. Android is not a pnpm package.
 

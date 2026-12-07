@@ -20,5 +20,3 @@ Third-party dependencies remain under their own licenses. CI checks that they ar
 
 External contributions will go through a contributor license agreement (CLA). It will allow the contributed code to be published under both the AGPL and the commercial license.
 The text of the CLA has not been written yet: until then, external contributions are not accepted.
-
-Status: these files set the framework. The repository is still private, and `ee/LICENSE` is a draft that still needs to be reviewed by a lawyer.
