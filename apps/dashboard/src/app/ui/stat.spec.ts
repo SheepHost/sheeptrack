@@ -1,5 +1,6 @@
 import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { Settings } from '../core/settings';
 import { Stat } from './stat';
 
 @Component({ imports: [Stat], template: `<st-stat label="L" [value]="v()" />` })
@@ -10,6 +11,9 @@ describe('Stat count-up', () => {
   beforeEach(() => {
     frames = [];
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    // The real Settings reads the saved motion preference from storage, which another spec of the same worker may have set to
+    // "reduce": the tile then shows the final number at once and these tests failed depending on file order.
+    TestBed.configureTestingModule({ providers: [{ provide: Settings, useValue: { value: signal({ theme: 'light', lang: 'en' }), reducedMotion: () => false } }] });
   });
   afterEach(() => vi.unstubAllGlobals());
 

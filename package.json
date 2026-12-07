@@ -7,8 +7,8 @@
     "build": "pnpm -r build",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "test": "pnpm -r test",
-    "test:coverage": "pnpm -r test:coverage"
+    "test": "pnpm -r --workspace-concurrency=1 test",
+    "test:coverage": "pnpm -r --workspace-concurrency=1 test:coverage"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
