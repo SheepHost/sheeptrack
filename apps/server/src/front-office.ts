@@ -181,7 +181,7 @@ function cachedPages(dir: string, ms: number): () => SitePage[] {
   };
 }
 
-const xmlEscape = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll('\'', '&apos;');
+const xmlEscape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 /** The public URL without trailing slashes; a path in it is kept (`https://x.example/app`). */
 const baseOf = (publicUrl: string) => publicUrl.replace(/\/+$/, '');
 const pageUrl = (publicUrl: string, path: string) => baseOf(publicUrl) + path.split('/').map(encodeURIComponent).join('/');
@@ -235,4 +235,4 @@ export function siteLinksForLlms(dir: string | undefined, publicUrl: string): st
 }
 
 const decodeEntities = (s: string) =>
-  s.replace(/&#x27;|&#39;/g, "'").replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+  s.replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
