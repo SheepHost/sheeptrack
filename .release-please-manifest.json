@@ -1,4 +1,4 @@
 {
-  "packages/sdk-web": "0.7.0",
-  "packages/cli": "0.3.0"
+  "packages/sdk-web": "0.8.0",
+  "packages/cli": "0.3.1"
 }

@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.1](https://github.com/TuroYT/sheeptrack/compare/cli-v0.3.0...cli-v0.3.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **cli:** refuse redirects, stricter args, keep walking past an unreadable folder ([a9bdb70](https://github.com/TuroYT/sheeptrack/commit/a9bdb70d2649170b2c667663c47d511b4ebe2c63))
+* **cli:** run when invoked through the npm .bin symlink ([e589251](https://github.com/TuroYT/sheeptrack/commit/e5892519fe752f3fe0ff44b62f70261a8538639f))
+* **sdk-web,android,cli,player:** never break the host, honour a withdrawal everywhere, keep the offline queue ([c4022a0](https://github.com/TuroYT/sheeptrack/commit/c4022a013e0d6f7f606f73eeb9c8fbc1447a2922))
+* **sdk-web,cli,player:** chunk numbering, scroll depth, signed URLs, retries ([3692758](https://github.com/TuroYT/sheeptrack/commit/369275883a582fb5e0205032758ee78e694e9282))
+* **sdk-web,cli,player:** chunk numbering, scroll depth, signed URLs, retries ([29f2f78](https://github.com/TuroYT/sheeptrack/commit/29f2f781f861fad5a122574ef427e470d364cd73))
+* **sdk-web,cli,player:** review follow-up (counter rewind, data-srcset leak, quadratic fingerprint) ([d628d2e](https://github.com/TuroYT/sheeptrack/commit/d628d2e9fc8eaf51e43e4bf13637dc9d382ec29e))
+
 ## 0.3.0 - 2026-12-01
 
 - Exit code: running `sheeptrack` with no argument, or with anything but `sourcemaps upload`, now exits with code 2 (it exited with 0 for no argument, so a CI step that called the wrong command passed). A missing option value (`--key` as the last argument, or `--key --release 1`) is also a usage error with code 2. `--help` and `-h` print the usage and exit with 0.
