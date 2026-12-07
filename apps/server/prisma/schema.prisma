@@ -245,6 +245,21 @@ model Project {
   mcpEnabled          Boolean            @default(false) @map("mcp_enabled")
   mcpTools            String[]           @default(["get_project_overview", "list_events", "query_trends", "query_funnel", "query_retention", "query_paths", "list_errors", "list_flags", "get_experiment_results", "install_check", "list_cohorts", "list_dashboards", "list_annotations"]) @map("mcp_tools")
   mcpWrite            Boolean            @default(false) @map("mcp_write")
+  /// GitHub integration, non-secret part (secrets and sync state: github_links). Written only by the /github routes, never by PATCH.
+  /// owner/repo as GitHub spells it; null = not linked
+  githubRepo           String?            @map("github_repo")
+  /// GitHub's numeric repo id: webhook deliveries are matched on it, so a renamed or transferred repo keeps working
+  githubRepoId         BigInt?            @map("github_repo_id")
+  /// Browser URL of the repo returned by GitHub (GitHub Enterprise included): every link is built from it
+  githubHtmlUrl        String?            @map("github_html_url")
+  /// Prefix put before a source path to reach the file in the repo ('' or 'web/')
+  githubSourceRoot     String             @default("") @map("github_source_root")
+  /// Prefix of the git tag of a release ('v' turns 1.4.0 into v1.4.0)
+  githubTagPrefix      String             @default("") @map("github_tag_prefix")
+  githubAutoIssues     Boolean            @default(false) @map("github_auto_issues")
+  githubAutoThreshold  Int                @default(10) @map("github_auto_threshold")
+  /// Automatic issues only for errors seen after this instant (set when auto is turned on or the repo changes)
+  githubAutoSince      DateTime?          @map("github_auto_since") @db.Timestamptz
   createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz
   organization        Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   apiKeys             ApiKey[]
@@ -265,9 +280,30 @@ model Project {
   consentLogs         ConsentLog[]
   shareLinks          ShareLink[]
   sessionPlaylists    SessionPlaylist[]
+  githubLink           GithubLink?
 
   @@index([organizationId])
   @@map("projects")
+}
+
+/// Secrets and sync state of a project's GitHub link (RLS). Not in the GDPR export: it holds secrets only.
+model GithubLink {
+  projectId        String    @id @map("project_id") @db.Uuid
+  organizationId   String    @map("organization_id") @db.Uuid
+  /// Fine-grained token, encrypted (core/crypto.ts); never sent back, only its last 4 characters
+  tokenEnc         String    @map("token_enc")
+  tokenHint        String    @map("token_hint")
+  /// HMAC secret of the webhook, encrypted; shown to admins only
+  webhookSecretEnc String    @map("webhook_secret_enc")
+  repoPrivate      Boolean   @default(true) @map("repo_private")
+  lastError        String?   @map("last_error")
+  /// The sync job skips the project until then (bad token: 10 min; rate limit: until the reset)
+  pausedUntil      DateTime? @map("paused_until") @db.Timestamptz
+  lastWebhookAt    DateTime? @map("last_webhook_at") @db.Timestamptz
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  project          Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("github_links")
 }
 
 model ApiKey {
@@ -524,10 +560,17 @@ model Issue {
   versions        String[] @default([])
   /// a newer version than this one reopens a resolved issue
   resolvedVersion String?  @map("resolved_version")
+  /// Linked GitHub issue. Unique per project when set (partial index issues_project_id_github_issue_number_key, in the migration only).
+  githubIssueNumber Int?      @map("github_issue_number")
+  githubIssueUrl    String?   @map("github_issue_url")
+  /// pending (being created) | open | closed (last state pushed or received) | gone (deleted on GitHub: never recreated automatically)
+  githubState       String?   @map("github_state")
+  githubClaimedAt   DateTime? @map("github_claimed_at") @db.Timestamptz
   project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@unique([projectId, fingerprint])
   @@index([projectId, lastSeen(sort: Desc)])
+  @@index([projectId, githubState])
   @@map("issues")
 }
 
@@ -695,8 +738,13 @@ model Annotation {
   text           String
   createdBy      String?  @map("created_by") @db.Uuid
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  /// null = written by a person; github = imported release
+  source         String?
+  /// Id in the source (github-release:<id>): imports are deduplicated on it
+  externalId     String?  @map("external_id")
   project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
+  @@unique([projectId, externalId])
   @@index([projectId, ts])
   @@map("annotations")
 }

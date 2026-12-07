@@ -17,6 +17,10 @@ export const MAX_RESOLVED_STACKS = 20;
 /** Sessions listed in an issue detail, most recently affected first. */
 const MAX_SESSIONS = 50;
 
+/** Resolving pins the version (requested, else the latest seen): only a newer one reopens the issue (ingestion compares versions). */
+export const resolvedVersionFor = (status: string, lastVersion: string | null, requested?: string): string | null =>
+  (status === 'resolved' ? requested ?? lastVersion : null);
+
 type Occurrence = { id: string; ts: Date; distinct_id: string; session_id: string | null; props: Record<string, unknown> };
 
 @Injectable()
@@ -125,8 +129,7 @@ export class IssuesService {
     const row = await this.prisma.tenant(async (tx) => {
       const cur = await tx.issue.findFirst({ where: { id, projectId } });
       if (!cur) throw new NotFoundException('Issue not found');
-      // Resolving pins the version: only a newer one reopens the issue (ingestion compares versions).
-      const resolvedVersion = dto.status === 'resolved' ? dto.resolvedVersion ?? cur.lastVersion : null;
+      const resolvedVersion = resolvedVersionFor(dto.status, cur.lastVersion, dto.resolvedVersion);
       return tx.issue.update({ where: { id }, data: { status: dto.status, resolvedVersion } });
     });
     await this.audit.log(t.orgId!, t.principal, 'issue.status', id, { status: dto.status, resolvedVersion: row.resolvedVersion });

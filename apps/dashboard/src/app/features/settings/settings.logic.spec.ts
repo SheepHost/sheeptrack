@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Project } from '../../core/models';
-import { agentPrompt, agentPrompts, siteOrigin, diffPatch, firstEvent, fromPercent, hasEvents, mcpSnippet, parseNumber, parseOrigins, parseParentOrigins, snippetFor, toPercent } from './settings.logic';
+import { agentPrompt, agentPrompts, siteOrigin, diffPatch, firstEvent, fromPercent, hasEvents, mcpSnippet, parseNumber, parseOrigins, parseRepo, parseParentOrigins, snippetFor, toPercent } from './settings.logic';
 
 describe('parseOrigins', () => {
   it('accepts hosts, wildcards and ports, drops trailing slashes and duplicates', () => {
@@ -123,4 +123,16 @@ describe('parseNumber strictness', () => {
     expect(parseNumber('0', 1, 3650, true)).toBeNull();
   });
   it('the percentage fields follow', () => { expect(fromPercent('1e2')).toBeNull(); expect(fromPercent('50')).toBe(0.5); expect(fromPercent('101')).toBeNull(); });
+});
+
+describe('parseRepo', () => {
+  it('accepts owner/repo and the URLs an admin pastes', () => {
+    expect(parseRepo('acme/shop')).toBe('acme/shop');
+    expect(parseRepo('  https://github.com/acme/shop/ ')).toBe('acme/shop');
+    expect(parseRepo('https://ghe.example.com/acme/shop.git')).toBe('acme/shop');
+    expect(parseRepo('git@github.com:acme/shop.git')).toBe('acme/shop');
+  });
+  it('refuses anything else', () => {
+    for (const bad of ['', 'acme', 'acme/shop/issues', 'a/..', 'https://github.com/acme', 'a b/c', '../x']) expect(parseRepo(bad)).toBeNull();
+  });
 });

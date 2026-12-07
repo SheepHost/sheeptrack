@@ -11,6 +11,13 @@ export interface ApiKey { id: string; name: string; prefix: string; scopes: Scop
 export type NewApiKey = ApiKey & { secret: string };
 export interface McpSettings { mcpEnabled: boolean; mcpTools: string[]; mcpWrite: boolean; url: string; catalog: { name: string; write: boolean; optIn?: boolean }[] }
 export type McpPatch = Partial<Pick<McpSettings, 'mcpEnabled' | 'mcpTools' | 'mcpWrite'>>;
+/** GET/PUT /projects/:id/github (admin): never the token, only its last 4 characters; the webhook secret is for the admin to paste in GitHub. */
+export interface GithubSettings {
+  repo: string | null; htmlUrl: string | null; private: boolean | null; tokenHint: string | null; webhookUrl: string; webhookSecret: string | null;
+  sourceRoot: string; tagPrefix: string; autoIssues: boolean; autoThreshold: number; autoSince: string | null;
+  lastError: string | null; pausedUntil: string | null; lastWebhookAt: string | null;
+}
+export interface GithubSettingsInput { repo: string; token?: string; sourceRoot?: string; tagPrefix?: string; autoIssues?: boolean; autoThreshold?: number }
 export interface ProjectMember { userId: string; email: string; name: string | null; role: Exclude<Role, 'owner'> }
 
 @Injectable({ providedIn: 'root' })
@@ -29,4 +36,7 @@ export class SettingsApi {
   mcp(id: string) { return this.http.get<McpSettings>(this.p(id, '/mcp')); }
   setMcp(id: string, patch: McpPatch) { return this.http.put<McpSettings>(this.p(id, '/mcp'), patch); }
   deleteProject(id: string) { return this.http.delete<void>(this.p(id, '')); }
+  github(id: string) { return this.http.get<GithubSettings>(this.p(id, '/github')); }
+  setGithub(id: string, body: GithubSettingsInput) { return this.http.put<GithubSettings>(this.p(id, '/github'), body); }
+  deleteGithub(id: string) { return this.http.delete<void>(this.p(id, '/github')); }
 }

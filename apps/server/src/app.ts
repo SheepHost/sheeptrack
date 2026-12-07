@@ -66,6 +66,7 @@ export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = [])
   });
   app.use('/i/v1', ingestCors, express.raw({ type: () => true, limit: LIMITS.replayChunkBytes }));
   app.use('/api/v1/billing/webhook', express.raw({ type: () => true, limit: '1mb' })); // signature covers the exact bytes
+  app.use('/api/v1/github/webhook', express.raw({ type: () => true, limit: '1mb' })); // same: HMAC over the raw body, JSON or form-encoded
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
   // After the body parsers, which can lose the async context.

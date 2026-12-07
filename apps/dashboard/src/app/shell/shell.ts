@@ -2,10 +2,11 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, a
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
-import { Activity, BookOpen, Bug, Building2, ChartLine, CircleUser, Ellipsis, Flag, FlaskConical, Flame, Funnel, House, LayoutDashboard, ListFilter, LogOut, Play, Repeat, Route, Search, Settings as SettingsIcon, ShieldCheck, SlidersHorizontal, TrendingUp, Users } from 'lucide-angular';
+import { Activity, BookOpen, Bug, Building2, ChartLine, CircleUser, Ellipsis, Flag, FlaskConical, Flame, Funnel, Github, House, LayoutDashboard, ListFilter, LogOut, Play, Repeat, Route, Search, Settings as SettingsIcon, ShieldCheck, SlidersHorizontal, TrendingUp, Users } from 'lucide-angular';
 import { Auth } from '../core/auth';
 import { GlobalFilters, RangeKey } from '../core/filters';
 import { I18n } from '../core/i18n';
+import { githubOf } from '../core/models';
 import { Workspace } from '../core/workspace';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
@@ -63,6 +64,17 @@ const NEW = '__new', MANAGE = '__manage';
               <button st-button variant="secondary" size="sm" type="button" (click)="ws.retry()">{{ t('ana.retry') }}</button>
             }
             <st-select #proj [chip]="true" [options]="projectOptions()" [value]="filters.value().project ?? ''" (valueChange)="pickProject($event, proj)" [label]="t('filters.project')" [hideLabel]="true" />
+            @if (gh(); as g) {
+              <button class="chipbtn ghchip" type="button" popovertarget="st-github" [attr.aria-label]="t('github.chipLabel', { repo: g.repo })" [title]="g.repo">
+                <st-icon [icon]="icons.github" [size]="16" /> <span class="lbl">{{ g.repo }}</span>
+              </button>
+              <div id="st-github" class="pop ghpop" popover role="group" [attr.aria-label]="t('github.title')">
+                <a [href]="g.htmlUrl" target="_blank" rel="noopener noreferrer" (click)="closeGithub()">{{ t('github.repoLink') }}</a>
+                <a [href]="g.htmlUrl + '/issues?q=label%3Asheeptrack'" target="_blank" rel="noopener noreferrer" (click)="closeGithub()">{{ t('github.issuesLink') }}</a>
+                <a [href]="g.htmlUrl + '/releases'" target="_blank" rel="noopener noreferrer" (click)="closeGithub()">{{ t('github.releasesLink') }}</a>
+                @if (ws.isAdmin()) { <a routerLink="/settings/project" [queryParams]="filters.params()" (click)="closeGithub()">{{ t('github.settingsLink') }}</a> }
+              </div>
+            }
             @if (analysisView()) {
               <st-date-range [chip]="true" [value]="range()" (valueChange)="setRange($event)" />
               <button class="chipbtn more" type="button" popovertarget="st-filters" [attr.aria-label]="t('filters.moreLabel', { n: moreCount() })">
@@ -126,6 +138,11 @@ const NEW = '__new', MANAGE = '__manage';
     main { outline: none; }
     .tabs { max-width: 1120px; margin-inline: auto; padding-inline: var(--sp-5); }
     .more { anchor-name: --st-filters; }
+    .ghchip { anchor-name: --st-github; max-width: 14rem; } .ghchip .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ghpop { display: grid; gap: var(--sp-1); padding: var(--sp-2); }
+    .ghpop:not(:popover-open) { display: none; }
+    .ghpop a { display: flex; align-items: center; min-height: var(--hit); padding: 0 var(--sp-3); border-radius: var(--r-control); color: var(--text); font-weight: 520; text-decoration: none; }
+    .ghpop a:hover { background: var(--surface-2); }
     .chipbtn { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 36px; padding: 0 var(--sp-4); background: var(--surface-2); border: 0; border-radius: var(--r-pill); font-weight: 560; font-size: var(--fs-13); cursor: pointer; transition: background-color var(--dur-instant) var(--ease); }
     .chipbtn:hover { background: color-mix(in srgb, var(--surface-2) 85%, var(--text)); }
     @media (pointer: coarse) { .chipbtn { min-height: var(--hit); } }
@@ -134,6 +151,7 @@ const NEW = '__new', MANAGE = '__manage';
       padding: var(--sp-4); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--elev-2); }
     .pop:not(:popover-open) { display: none; } /* .stack sets display and would keep a closed popover on screen */
     .pop { position-anchor: --st-filters; top: calc(anchor(bottom) + var(--sp-1)); left: anchor(left); position-try-fallbacks: flip-inline; }
+    .ghpop { position-anchor: --st-github; }
     .ver { display: grid; gap: var(--sp-2); } .ver span { font-size: var(--fs-13); font-weight: 560; }
     .ver input { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
     .err { color: var(--danger-text); }
@@ -175,7 +193,9 @@ export class Shell {
   protected readonly prefs = signal(false);
   private readonly paletteUsed = signal(false);
   private readonly guideCmds = signal<Command[]>([]);
-  protected readonly icons = { more: Ellipsis, search: Search, logout: LogOut, prefs: SlidersHorizontal, account: CircleUser, filter: ListFilter, help: BookOpen };
+  protected readonly icons = { more: Ellipsis, search: Search, logout: LogOut, prefs: SlidersHorizontal, account: CircleUser, filter: ListFilter, help: BookOpen, github: Github };
+  /** Repo linked to the current project: the chip and its popover only exist when there is one. */
+  protected readonly gh = computed(() => githubOf(this.ws.project()));
 
   /** Every view, one entry each: command palette and quick navigation. The sidebar groups some of them (`nav`). */
   private readonly views = computed<NavItem[]>(() => {
@@ -216,6 +236,7 @@ export class Shell {
   protected readonly quick = computed(() => ['/overview', '/trends', '/sessions', '/errors'].map((p) => this.nav().find((i) => i.path === p)!).filter(Boolean));
   protected isOn(i: NavItem): boolean { return [i.path, ...(i.also ?? [])].some((p) => isUnder(this.url(), p)); }
   protected readonly initial = computed(() => (Array.from((this.auth.user()?.name || this.auth.user()?.email || '?').trim())[0] ?? '?').toLocaleUpperCase()); // Array.from: an emoji is one letter, not half a surrogate pair
+  protected closeGithub(): void { (document.getElementById('st-github') as HTMLElement & { hidePopover?: () => void } | null)?.hidePopover?.(); }
   protected closeMenu(): void { (document.getElementById('st-account') as HTMLElement & { hidePopover?: () => void } | null)?.hidePopover?.(); }
   /** Period, environment and version only mean something on views flagged `data.filters` (app.routes.ts). */
   protected readonly analysisView = toSignal(this.router.events.pipe(filter((e) => e instanceof NavigationEnd), map(() => this.flagged(this.router.routerState.snapshot.root))),

@@ -154,13 +154,16 @@ test('RLS: without org context the app role sees 0 rows; with context only its o
   await assert.rejects(prisma.$queryRawUnsafe('SELECT count(*) FROM events_default'));
 });
 
+/** Public routes keyed by project but authenticated by a per-project HMAC signature, not by the session (github.e2e: a bad signature changes nothing). */
+const SIGNED_WEBHOOKS = /^\/api\/v1\/github\/webhook\//;
+
 /** Tenant-bound write routes (:orgId or :projectId) of the router, every method but GET/HEAD. */
 function writeRoutes(): { method: string; path: string }[] {
   const express = h.app.getHttpAdapter().getInstance();
   const stack: any[] = (express.router ?? express._router).stack;
   return stack.flatMap((l) => {
     const path = l.route?.path;
-    if (typeof path !== 'string' || !path.startsWith('/api/v1/') || !/:(orgId|projectId)\b/.test(path)) return [];
+    if (typeof path !== 'string' || !path.startsWith('/api/v1/') || !/:(orgId|projectId)\b/.test(path) || SIGNED_WEBHOOKS.test(path)) return [];
     return Object.keys(l.route.methods).filter((m) => !['get', 'head', '_all'].includes(m)).map((m) => ({ method: m.toUpperCase(), path }));
   });
 }
