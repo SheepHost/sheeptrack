@@ -1691,7 +1691,7 @@
   "github.pausedUntil": "Sync paused until {date} (GitHub rate limit or access problem).",
   "github.repo": "Repository",
   "github.token": "Fine-grained token",
-  "github.tokenKeep": "Leave empty to keep the saved token",
+  "github.tokenKeep": "Empty: keeps the saved token",
   "github.tokenHelp": "Create a fine-grained personal access token limited to this repository, with Issues: read and write, Metadata: read and Contents: read (for releases). The token is stored encrypted and never shown again.",
   "github.sourceRoot": "Source folder in the repo",
   "github.tagPrefix": "Tag prefix",

@@ -90,6 +90,8 @@ function reason(e: unknown, fallback: string): string {
       [danger]="true" [confirmLabel]="t('github.disconnect')" (confirmed)="disconnect()" />
   `,
   styles: `
+    :host { display: block; margin-top: var(--sp-5); } /* sibling inside the skeleton, outside the page grid gap (like .danger) */
+    .status { margin-bottom: var(--sp-4); } /* the skeleton slot is not a stack: no gap before the form */
     .head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--sp-3); }
     .tight { gap: var(--sp-2); } .wrap { flex-wrap: wrap; }
     .grid2 { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: start; }

@@ -1691,7 +1691,7 @@
   "github.pausedUntil": "Synchronisation en pause jusqu'au {date} (limite de GitHub ou problème d'accès).",
   "github.repo": "Dépôt",
   "github.token": "Jeton à accès restreint (fine-grained)",
-  "github.tokenKeep": "Laisser vide pour garder le jeton enregistré",
+  "github.tokenKeep": "Vide : jeton actuel gardé",
   "github.tokenHelp": "Créez un jeton d'accès personnel « fine-grained » limité à ce dépôt, avec Issues : lecture et écriture, Metadata : lecture et Contents : lecture (pour les releases). Le jeton est chiffré et n'est plus jamais affiché.",
   "github.sourceRoot": "Dossier des sources dans le dépôt",
   "github.tagPrefix": "Préfixe des tags",

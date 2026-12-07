@@ -28,6 +28,7 @@ import { diffPatch, parseNumber } from './settings.logic';
     </form>
   `,
   styles: `
+    :host { display: block; margin-top: var(--sp-5); } /* sibling of the settings form, outside the page grid gap */
     .grid2 { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: start; }
     .bar { justify-content: flex-end; }
   `,
