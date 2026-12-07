@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.8.0](https://github.com/TuroYT/sheeptrack/compare/sdk-web-v0.7.0...sdk-web-v0.8.0) (2026-12-07)
+
+
+### Features
+
+* **dashboard:** icons for traffic sources and a campaigns card ([#53](https://github.com/TuroYT/sheeptrack/issues/53)) ([46a345c](https://github.com/TuroYT/sheeptrack/commit/46a345cfa96460245120c0471d1f55da76fb413a))
+* **sdk-web:** consent banner takes the site's look, floating manage button to withdraw at any time ([2c6be86](https://github.com/TuroYT/sheeptrack/commit/2c6be86fcb544b94905d42b6aeaacb7f39213869))
+* **sdk-web:** consent.get(), consent.onChange() and pt:consent event; release 0.2.0 ([2a7d992](https://github.com/TuroYT/sheeptrack/commit/2a7d99269a46459d975e7a0016e77bc219f14345))
+* **sdk-web:** console levels from the project config, response size on $network ([f2a6c09](https://github.com/TuroYT/sheeptrack/commit/f2a6c092497b53af72f13fb58281c2573ffb4923))
+* **sdk-web:** detect error clicks (FR-RPW-14) — $errorclick when an error follows a click within 1 s; player marker and replay filter errorClick ([5916a73](https://github.com/TuroYT/sheeptrack/commit/5916a730590f55acd806b2837257e8b9efdb630d))
+* **sdk-web:** keep utm_* across page loads (0.7.0) ([#52](https://github.com/TuroYT/sheeptrack/issues/52)) ([b37e48a](https://github.com/TuroYT/sheeptrack/commit/b37e48abedbe5f46698cfcd3a6c9c084f61cb35c))
+* **sdk-web:** periodic replay checkpoints and gzipped chunks for beacon too ([0dad141](https://github.com/TuroYT/sheeptrack/commit/0dad14176a57b1617d380fcab50af514919b448b))
+
+
+### Bug Fixes
+
+* **ci:** Semgrep on renovate.json and flags test timeout ([e61f2da](https://github.com/TuroYT/sheeptrack/commit/e61f2daf5abb51949ce71ed955346c798cdce945))
+* **ci:** set minimumReleaseAge on every Renovate rule, give the flags vectors test 30 s ([52125a9](https://github.com/TuroYT/sheeptrack/commit/52125a9334d4d618d5f10de428b9514c425e9b6b))
+* e2e sign-up rate limit and Semgrep alerts ([15f13bb](https://github.com/TuroYT/sheeptrack/commit/15f13bbb89d78c77b9caceb111638c8b59d8ced5))
+* **ingest:** doctor answers yes/no for received events, without the last timestamp ([fdee0e5](https://github.com/TuroYT/sheeptrack/commit/fdee0e5f8d35092100de8209549f1d6bd378ebeb))
+* **replay:** images show in the player, for new and already recorded sessions ([43baffd](https://github.com/TuroYT/sheeptrack/commit/43baffde2081c9689dacbdccac38fabca80c8dd2))
+* **sdk-web,android,cli,player:** never break the host, honour a withdrawal everywhere, keep the offline queue ([c4022a0](https://github.com/TuroYT/sheeptrack/commit/c4022a013e0d6f7f606f73eeb9c8fbc1447a2922))
+* **sdk-web,android:** address review of the exempt measurement ([71c9923](https://github.com/TuroYT/sheeptrack/commit/71c992388d329f8248da309206fe4cf9dee7650a))
+* **sdk-web,android:** keep exempt measurement going after a refusal ([fd9942e](https://github.com/TuroYT/sheeptrack/commit/fd9942e665f53553ec5f09e1d565b288f0e55c1e))
+* **sdk-web,android:** keep exempt measurement going after a refusal ([33bb25a](https://github.com/TuroYT/sheeptrack/commit/33bb25a73bdb1e4d6e9161153513126a2d77b182))
+* **sdk-web,android:** review of the audit fixes ([2691325](https://github.com/TuroYT/sheeptrack/commit/26913256eb038ad8b470b2e663e87c4d5ebebcf6))
+* **sdk-web,cli,player:** chunk numbering, scroll depth, signed URLs, retries ([3692758](https://github.com/TuroYT/sheeptrack/commit/369275883a582fb5e0205032758ee78e694e9282))
+* **sdk-web,cli,player:** chunk numbering, scroll depth, signed URLs, retries ([29f2f78](https://github.com/TuroYT/sheeptrack/commit/29f2f781f861fad5a122574ef427e470d364cd73))
+* **sdk-web,cli,player:** review follow-up (counter rewind, data-srcset leak, quadratic fingerprint) ([d628d2e](https://github.com/TuroYT/sheeptrack/commit/d628d2e9fc8eaf51e43e4bf13637dc9d382ec29e))
+* **sdk-web:** cap the in-memory queue, pause replay in a hidden tab ([dffd2d5](https://github.com/TuroYT/sheeptrack/commit/dffd2d568e7a787c406f4548395a9163ecfddb2c))
+* **sdk-web:** consent proof survives navigation and offline, replay waits for it ([9521bc5](https://github.com/TuroYT/sheeptrack/commit/9521bc5237e038a75832854620a20707e81d28ff))
+* **sdk-web:** console policy, network size and heatmap sampling ([6b0f1df](https://github.com/TuroYT/sheeptrack/commit/6b0f1df344c7de2de7239244fa11f387158c864a))
+* **sdk-web:** default to the project's environment instead of always prod ([fdee0e5](https://github.com/TuroYT/sheeptrack/commit/fdee0e5f8d35092100de8209549f1d6bd378ebeb))
+* **sdk-web:** drop the identity from adopted and shared queues, and from memory ([d1e0706](https://github.com/TuroYT/sheeptrack/commit/d1e0706100c5addea0ea8ef4dcf94d13d8f55978))
+* **sdk-web:** harden replay recording and upload ([57541a6](https://github.com/TuroYT/sheeptrack/commit/57541a64a2db7f07053af34f37caa5f928601b00))
+* **sdk-web:** heatmap coordinates of fixed elements, scroll depth on popstate ([034984d](https://github.com/TuroYT/sheeptrack/commit/034984dd7e968c48903072b028f9551de78b2aa5))
+* **sdk-web:** keep a trailing Meta with the FullSnapshot that follows it; e2e for Organization &gt; AI ([099813f](https://github.com/TuroYT/sheeptrack/commit/099813ff6275dcbad40fef652c2e23215d407c93))
+* **sdk-web:** never throw into the host page ([ab2582b](https://github.com/TuroYT/sheeptrack/commit/ab2582b3c03cee5077b88b78313235b1cf37c606))
+* **sdk-web:** no hole in the replay sequence, mask e-mail and JWT attributes ([35cf4b8](https://github.com/TuroYT/sheeptrack/commit/35cf4b8d674759bac5377509d5a8648ceeb282c3))
+* **sdk-web:** parse srcset like the HTML spec so every candidate URL is scrubbed ([299c557](https://github.com/TuroYT/sheeptrack/commit/299c5579aeff3ea8ae66f54f7f206a987c46e6b8))
+* **sdk-web:** quotas that refill, more masking, safer glob, small consent fixes ([675cae1](https://github.com/TuroYT/sheeptrack/commit/675cae191e232841766d7874c770499c2e2506f7))
+* **sdk-web:** read the pt_flags cache, drop client-side UA parsing ([c87ae4e](https://github.com/TuroYT/sheeptrack/commit/c87ae4ec5902677ca8561e44ed31a5e1555bad18))
+* **sdk-web:** regions 'eu' covers EU/EEA time zones outside Europe/* ([2e35332](https://github.com/TuroYT/sheeptrack/commit/2e35332377da82919361bd80bb51ca81295d4232))
+* **sdk-web:** replay beacon keeps refused chunks, masks contenteditable text ([cc3d854](https://github.com/TuroYT/sheeptrack/commit/cc3d854e4319c502bd578e91647f1cfcc80647a0))
+* **sdk-web:** withdrawal reaches other tabs, queues and retries ([50b5153](https://github.com/TuroYT/sheeptrack/commit/50b5153be42bcf38531d65e89cb62a42fc753b3c))
+* **security:** address Semgrep code alerts (GCM tag length, regex escaping, annotated false positives) ([ad8a05c](https://github.com/TuroYT/sheeptrack/commit/ad8a05c72964429d92cd312376da2b357e65b054))
+
 ## 0.7.0 - 2026-12-06
 
 - `utm_*`: once the visitor has accepted measurement (full mode), the parameters of the landing page are kept in `sessionStorage` (`pt_utm`) for the tab, so the next full page loads of a multi-page site still carry the campaign. The set expires after 30 minutes without a pageview and is removed when consent is withdrawn. Without consent nothing is written and the parameters live in memory, on the landing page only.
