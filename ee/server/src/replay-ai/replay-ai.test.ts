@@ -164,7 +164,7 @@ test('timeline: an omitted marker that cannot be placed (index outside the event
 test('normalize: segments clamped to the session, ordered, without overlap; texts capped', () => {
   const n = normalize({ ...OUT, segments: [
     { startMs: 15_000, endMs: 50_000, tone: 'bad', label: 'b' }, { startMs: -5, endMs: 16_000, tone: 'good', label: 'a' }, { startMs: 3, endMs: 3, tone: 'neutral', label: 'empty' },
-  ], summary: 'x'.repeat(5000) }, 30_000);
+  ], summary: 'word '.repeat(1000) }, 30_000); // words: redact() replaces one unbroken run over 256 characters as a whole
   assert.deepEqual(n.segments, [{ startMs: 0, endMs: 16_000, tone: 'good', label: 'a' }, { startMs: 16_000, endMs: 30_000, tone: 'bad', label: 'b' }]);
   assert.equal(n.summary.length, 1200);
   const nested = normalize({ ...OUT, segments: [
