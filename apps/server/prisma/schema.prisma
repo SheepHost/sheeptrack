@@ -1,4 +1,4 @@
-// SheepTrack data model (CDC "Modèle de données").
+// SheepTrack data model (spec section "Data model").
 // Every tenant table carries organization_id; RLS policies, the partitioned `events` table and the app role
 // live in hand-written SQL migrations (prisma/migrations). Never run `prisma migrate dev` against a shared DB:
 // write additive migrations (see `pnpm db:diff`) and keep RLS/grants in mind (default privileges cover new tables).

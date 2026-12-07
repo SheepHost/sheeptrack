@@ -1279,7 +1279,7 @@
   "help.notFound": "Guide not found",
   "help.notFoundText": "This guide does not exist. Browse the list of guides.",
   "help.back": "Back to help",
-  "help.fallback": "This guide is not translated yet: showing the French version.",
+  "help.fallback": "This guide is not available in your language yet: showing another version.",
   "help.copy": "Copy",
   "help.copyCode": "Copy code",
   "help.copied": "Code copied",

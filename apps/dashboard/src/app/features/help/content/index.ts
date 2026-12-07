@@ -68,12 +68,14 @@ export const CONTENT: Record<HelpLang, Record<GuideSlug, Loader>> = {
   },
 };
 
-export interface LoadedGuide { guide: Guide; /** Language actually served (fr when the English guide is missing). */ lang: HelpLang }
+export interface LoadedGuide { guide: Guide; /** Language actually served (en when the requested translation is missing). */ lang: HelpLang }
 
-/** Guide in `lang`, falling back to French when that translation is missing or fails to load. */
+/** Guide in `lang`, falling back to English (then French as a last resort) when that translation is missing or fails to load. */
 export async function loadGuide(slug: GuideSlug, lang: HelpLang): Promise<LoadedGuide> {
-  if (lang !== 'fr') {
-    try { return { guide: (await CONTENT[lang][slug]()).default, lang }; } catch { /* fall back to fr */ }
+  const order: HelpLang[] = lang === 'en' ? ['en', 'fr'] : [lang, 'en'];
+  let last: unknown;
+  for (const l of order) {
+    try { return { guide: (await CONTENT[l][slug]()).default, lang: l }; } catch (e) { last = e; }
   }
-  return { guide: (await CONTENT.fr[slug]()).default, lang: 'fr' };
+  throw last;
 }

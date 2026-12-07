@@ -1,8 +1,8 @@
-# Stack locale complète, une seule commande : docker compose up --build
-# app (API + dashboard + player + SDK) + PostgreSQL 17 + RustFS (S3). Dashboard : http://localhost:3000
-# Pour la production (Dokploy, S3 externe, Traefik) : deploy/docker-compose.yml.
-# Valeurs de développement uniquement : le port n'écoute que sur 127.0.0.1. Ne pas exposer cette stack :
-# avec un PUBLIC_URL https, le serveur refuse ces secrets par défaut (utiliser deploy/docker-compose.yml).
+# Full local stack, one command: docker compose up --build
+# app (API + dashboard + player + SDK) + PostgreSQL 17 + RustFS (S3). Dashboard: http://localhost:3000
+# For production (Dokploy, external S3, Traefik): deploy/docker-compose.yml.
+# Development values only: the port only listens on 127.0.0.1. Do not expose this stack:
+# with an https PUBLIC_URL, the server refuses these default secrets (use deploy/docker-compose.yml).
 name: sheeptrack-local
 
 services:
@@ -50,13 +50,13 @@ services:
       JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-change-me-32-chars}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-local-dev-encryption-key-change-me-32}
       PUBLIC_URL: http://localhost:${PORT:-3000}
-      # Le player doit avoir une origine distincte du dashboard (isolation SEC-07) : ouvrir le dashboard via localhost, jamais via 127.0.0.1.
+      # The player must have an origin distinct from the dashboard (SEC-07 isolation): open the dashboard via localhost, never via 127.0.0.1.
       PLAYER_ORIGIN: http://127.0.0.1:${PORT:-3000}
       TENANCY_MODE: ${TENANCY_MODE:-single}
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
       REQUIRE_EMAIL_VERIFICATION: "false"
 
-  # Crée le bucket S3 puis s'arrête (en production le bucket est fourni par l'opérateur).
+  # Creates the S3 bucket, then exits (in production the bucket is provided by the operator).
   bucket:
     <<: *app
     ports: []

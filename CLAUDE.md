@@ -83,4 +83,6 @@ pnpm --filter @sheeptrack/server start         # http://localhost:3000
 3. Open a PR to `main`. CI (`.github/workflows/ci.yml`) runs: build, unit tests, server e2e on Postgres 17 + S3, SDK size budget, `pnpm audit --prod` (high), licence check, Semgrep (`p/default`, `p/typescript`, must be clean), and Android JUnit tests. All must pass.
 4. Renovate (`renovate.json`) opens dependency PRs on Monday mornings, grouping minor and patch updates and waiting 7 days after release. Major Node and PostgreSQL bumps are disabled on purpose.
 5. Tags `v*` publish the Docker image to GHCR and trigger the deploy; `sdk-web-v*` tags record the SDK sizes. Do not tag without the maintainer.
-6. Write commit and PR text in plain language. Do not add AI attribution lines.
+6. Write commit messages, PR titles and descriptions, and issues **in English**, in plain language. Do not add AI attribution lines.
+7. Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages and PR titles: `feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`, `perf:`, `ci:`; `feat!:` or a `BREAKING CHANGE:` footer for a breaking change. A scope is welcome (`feat(sdk-web): ...`).
+8. npm releases are automatic (release-please, `.github/workflows/release.yml`). Merged `feat:` / `fix:` commits that touch `packages/sdk-web` or `packages/cli` open a release PR with the version bump and changelog; merging it tags, creates the GitHub release and publishes to npm (secret `NPM_TOKEN`). Never bump versions, edit those changelogs or run `npm publish` by hand.

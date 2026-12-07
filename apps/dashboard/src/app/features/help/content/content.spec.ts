@@ -8,13 +8,22 @@ describe('content table', () => {
     for (const lang of ['fr', 'en'] as const) expect(Object.keys(CONTENT[lang]).sort()).toEqual([...GUIDE_SLUGS].sort());
   });
 
-  it('serves the requested language and falls back to French when the translation fails', async () => {
-    const r = await loadGuide('concepts', 'fr');
-    expect(r.lang).toBe('fr');
-    const en = CONTENT.en.concepts;
-    CONTENT.en.concepts = () => Promise.reject(new Error('missing'));
-    try { expect((await loadGuide('concepts', 'en')).lang).toBe('fr'); } finally { CONTENT.en.concepts = en; }
+  it('serves the requested language and falls back to English when the translation fails', async () => {
+    expect((await loadGuide('concepts', 'fr')).lang).toBe('fr');
+    const fr = CONTENT.fr.concepts;
+    CONTENT.fr.concepts = () => Promise.reject(new Error('missing'));
+    try { expect((await loadGuide('concepts', 'fr')).lang).toBe('en'); } finally { CONTENT.fr.concepts = fr; }
     expect((await loadGuide('concepts', 'en')).lang).toBe('en');
+  });
+
+  it('falls back to French only when English itself fails, and rejects when both fail', async () => {
+    const { fr, en } = { fr: CONTENT.fr.concepts, en: CONTENT.en.concepts };
+    CONTENT.en.concepts = () => Promise.reject(new Error('missing'));
+    try {
+      expect((await loadGuide('concepts', 'en')).lang).toBe('fr');
+      CONTENT.fr.concepts = () => Promise.reject(new Error('missing too'));
+      await expect(loadGuide('concepts', 'en')).rejects.toThrow('missing too');
+    } finally { CONTENT.fr.concepts = fr; CONTENT.en.concepts = en; }
   });
 
   it('only maps views to existing guides, longest route first', () => {

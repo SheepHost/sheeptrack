@@ -1,39 +1,39 @@
 # syntax=docker/dockerfile:1
-# Image unique : API NestJS + dashboard, player et SDK web servis en statique (CDC SEC-12, NFR-13).
-# Build depuis la racine du dépôt : docker build -f deploy/Dockerfile .
-# Épinglée par digest (chaîne d'approvisionnement) : mettre à jour tag et digest ensemble.
-# Un FROM littéral (et non un ARG) : Renovate lit le digest et le tag sur la ligne FROM, une variable les lui cacherait.
+# Single image: NestJS API + dashboard, player and web SDK served as static files (spec SEC-12, NFR-13).
+# Build from the repository root: docker build -f deploy/Dockerfile .
+# Pinned by digest (supply chain): update the tag and the digest together.
+# A literal FROM (not an ARG): Renovate reads the digest and the tag on the FROM line; a variable would hide them from it.
 FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS base
 
 FROM base AS build
-# Angular 22 exige Node >= 24.15 : l'image node:24 courante satisfait cette contrainte.
+# Angular 22 requires Node >= 24.15: the current node:24 image satisfies this constraint.
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NG_CLI_ANALYTICS=false CI=true
 RUN corepack enable
 WORKDIR /repo
 COPY . .
-# Toolchain native (argon2, prisma) au cas où le binaire précompilé manque pour musl.
+# Native toolchain (argon2, prisma) in case the prebuilt binary is missing for musl.
 RUN apk add --no-cache python3 make g++ openssl \
  && pnpm install --frozen-lockfile \
  && pnpm -r build \
  && pnpm --filter @sheeptrack/server deploy --prod /out/server \
  && if [ -d ee/server ]; then \
-      echo 'édition commerciale (ee/) présente : ajoutée à l image' \
+      echo 'commercial edition (ee/) present: added to the image' \
       && pnpm --filter @sheeptrack/ee-server deploy --prod /out/ee-server \
       && mkdir -p /out/server/node_modules/@sheeptrack \
       && mv /out/ee-server /out/server/node_modules/@sheeptrack/ee-server \
       && ln -s ../.. /out/server/node_modules/@sheeptrack/server \
       && (ls /out/server/node_modules/@sheeptrack/ee-server/node_modules/.pnpm | grep -q '^@anthropic-ai+claude-agent-sdk-linux-.*-musl@' \
           || (echo 'Claude Agent SDK native musl binary missing (AI session summaries)' >&2; exit 1)); \
-    else echo 'sans ee/ : édition communautaire'; fi \
+    else echo 'no ee/: community edition'; fi \
  && mkdir -p /out/dashboard /out/player /out/sdk \
  && cp -r apps/dashboard/dist/. /out/dashboard/ \
  && cp -r packages/player/dist/. /out/player/ \
  && cp -r packages/sdk-web/dist/. /out/sdk/
 
 FROM base AS runtime
-# Résumés IA (module ai_replay de ee/, si présent dans le dépôt) : l'Agent SDK lance le binaire natif Claude Code (musl, ~330 Mo, dans node_modules) ; il tourne sur cette image
-# sans paquet système supplémentaire (libstdc++/libgcc déjà présents pour Node). HOME et fichiers temporaires : $TMPDIR/sheeptrack-claude.
-# postgresql17-client : pg_dump de même version majeure que le serveur PostgreSQL 17 (sauvegardes).
+# AI summaries (ai_replay module from ee/, if present in the repository): the Agent SDK launches the native Claude Code binary (musl, ~330 MB, in node_modules); it runs on this image
+# with no extra system package (libstdc++/libgcc are already there for Node). HOME and temporary files: $TMPDIR/sheeptrack-claude.
+# postgresql17-client: pg_dump of the same major version as the PostgreSQL 17 server (backups).
 RUN apk add --no-cache postgresql17-client openssl tini \
  && addgroup -S -g 10001 sheeptrack \
  && adduser -S -D -H -u 10001 -G sheeptrack sheeptrack
@@ -50,7 +50,7 @@ COPY --from=build /out/sdk /app/sdk
 COPY deploy/entrypoint.sh /app/entrypoint.sh
 USER sheeptrack
 EXPOSE 3000
-# /healthz = processus ; la base et S3 sont vérifiés par /readyz (supervision Uptime Kuma).
+# /healthz = process; the database and S3 are checked by /readyz (Uptime Kuma monitoring).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
   CMD wget -qO- "http://127.0.0.1:${PORT}/healthz" > /dev/null || exit 1
 ENTRYPOINT ["/sbin/tini", "--", "/app/entrypoint.sh"]

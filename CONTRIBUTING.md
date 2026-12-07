@@ -41,3 +41,13 @@ More detail for the code layout, conventions and pitfalls: [CLAUDE.md](CLAUDE.md
 ## Reporting a security problem
 
 Do not open a public issue. See [SECURITY.md](SECURITY.md).
+
+### Language
+
+Everything the community reads is written in English: pull request titles and descriptions, issues, review comments, commit messages, code comments, logs, error messages and documentation. The dashboard stays bilingual (French and English): the French strings live in `apps/dashboard/src/app/i18n/fr.json` and in the French help guides, and every key must have an English equivalent.
+
+### Commits and releases
+
+Commit messages and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `chore:`, and `feat!:` or a `BREAKING CHANGE:` footer for a breaking change.
+
+Releases of the npm packages (`@sheeptrack/web`, `@sheeptrack/cli`) are automatic. [release-please](https://github.com/googleapis/release-please) (`.github/workflows/release.yml`) reads the commits merged into `main` and keeps a "release" pull request up to date with the version bump and the changelog. Merging that pull request creates the tag and the GitHub release, and the workflow then publishes the package to npm. It needs an `NPM_TOKEN` repository secret (an npm automation token).

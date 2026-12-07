@@ -1,0 +1,57 @@
+name: release
+
+# Automatic releases of the published npm packages (@sheeptrack/web, @sheeptrack/cli).
+# release-please reads the Conventional Commit messages on main (feat:, fix:, feat!: ...),
+# keeps a "release" pull request up to date with the version bump and the changelog, and,
+# when that pull request is merged, creates the tag and the GitHub release. The publish job
+# then pushes the package to npm.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  release-please:
+    name: release pull request
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      paths_released: ${{ steps.rp.outputs.paths_released }}
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: rp
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  publish:
+    name: publish to npm
+    needs: release-please
+    if: needs.release-please.outputs.paths_released != '' && needs.release-please.outputs.paths_released != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    strategy:
+      matrix:
+        path: ${{ fromJSON(needs.release-please.outputs.paths_released) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter "./${{ matrix.path }}" build
+      - run: pnpm --filter "./${{ matrix.path }}" publish --access public --no-git-checks --provenance
+        env:
+          # Automation token (bypasses 2FA) stored as a repository secret.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

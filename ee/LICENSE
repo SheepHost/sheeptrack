@@ -1,38 +1,38 @@
-PROJET - à faire relire par un avocat avant toute utilisation. Ce texte n'a pas encore de valeur contractuelle.
+DRAFT - to be reviewed by a lawyer before any use. This text has no contractual value yet.
 
-Licence commerciale SheepTrack (édition entreprise)
+SheepTrack Commercial License (Enterprise Edition)
 
-Copyright (c) 2026 Romain Pinsolle, entrepreneur individuel, RCS Mont-de-Marsan 951 233 261.
+Copyright (c) 2026 Romain Pinsolle, sole proprietor, RCS Mont-de-Marsan 951 233 261.
 
-1. Objet
-Cette licence s'applique au code placé dans le dossier ee/ du dépôt SheepTrack et dans ses sous-dossiers
-(le « Code entreprise »). Le reste du dépôt suit la licence indiquée dans LICENSING.md.
+1. Purpose
+This license applies to the code located in the ee/ folder of the SheepTrack repository and its subfolders
+(the "Enterprise Code"). The rest of the repository is covered by the license stated in LICENSING.md.
 
-2. Utilisation sans abonnement
-Vous pouvez lire le Code entreprise, le modifier et l'exécuter pour le développement et les tests,
-sans l'utiliser en production.
+2. Use without a subscription
+You may read, modify and run the Enterprise Code for development and testing,
+as long as you do not use it in production.
 
-3. Utilisation en production
-Utiliser le Code entreprise en production demande un abonnement SheepTrack en cours de validité,
-pour le nombre d'instances et d'utilisateurs prévus par cet abonnement. L'abonnement se souscrit auprès de l'éditeur.
+3. Use in production
+Using the Enterprise Code in production requires a valid SheepTrack subscription,
+for the number of instances and users covered by that subscription. The subscription is purchased from the publisher.
 
-4. Interdictions
-Sans accord écrit de l'éditeur, vous ne pouvez pas :
-- distribuer, vendre, louer ou sous-licencier le Code entreprise, modifié ou non ;
-- le proposer comme service à des tiers en dehors de l'abonnement souscrit ;
-- contourner, désactiver ou retirer une vérification de licence ou d'abonnement.
+4. Restrictions
+Without the publisher's written agreement, you may not:
+- distribute, sell, rent or sublicense the Enterprise Code, modified or not;
+- offer it as a service to third parties outside the subscription you purchased;
+- bypass, disable or remove a license or subscription check.
 
 5. Modifications
-Les modifications que vous apportez au Code entreprise restent soumises à cette licence.
-L'éditeur conserve tous les droits sur le Code entreprise et sur ses versions dérivées.
+Modifications you make to the Enterprise Code remain subject to this license.
+The publisher keeps all rights in the Enterprise Code and in its derivative versions.
 
-6. Fin de la licence
-Le droit d'utiliser le Code entreprise en production prend fin avec l'abonnement,
-ou dès qu'une clause de cette licence n'est pas respectée.
+6. Termination
+The right to use the Enterprise Code in production ends with the subscription,
+or as soon as any clause of this license is not respected.
 
-7. Garantie et responsabilité
-Le Code entreprise est fourni « en l'état », sans garantie, dans la limite permise par la loi.
-Les garanties et la responsabilité de l'éditeur sont celles prévues par le contrat d'abonnement.
+7. Warranty and liability
+The Enterprise Code is provided "as is", without warranty, to the extent permitted by law.
+The publisher's warranties and liability are those set out in the subscription agreement.
 
-8. Droit applicable
-Cette licence est soumise au droit français. Les litiges relèvent des tribunaux du ressort de la cour d'appel de Pau.
+8. Governing law
+This license is governed by French law. Disputes fall under the courts within the jurisdiction of the Pau Court of Appeal.

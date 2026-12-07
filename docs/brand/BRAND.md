@@ -1,84 +1,84 @@
-# Logo SheepTrack
+# SheepTrack logo
 
 <img src="logo.svg" alt="SheepTrack" width="280" height="64">
 
-## Idée
+## Concept
 
-La marque est une piste : deux empreintes de sabot fendu qui se suivent en diagonale, la trace qu'un mouton laisse au sol, au sens propre « sheep track ».
-Chaque empreinte a deux onglons étroits et pointus vers l'avant ; c'est la répétition en pas qui dit « empreinte » au premier regard, là où une empreinte seule et symétrique se lisait comme des poumons ou une feuille.
-Un passage suivi pas à pas, ce que fait le produit avec une session. Pas de mouton dessiné, pas de courbe, pas de motif folklorique.
+The mark is a track: two cloven-hoof prints following each other diagonally, the trail a sheep leaves on the ground, literally a "sheep track".
+Each print has two narrow claws pointing forward; it is the repetition in stride that says "print" at first glance, where a single symmetrical print read as lungs or a leaf.
+A passage followed step by step, which is what the product does with a session. No drawn sheep, no curve, no folkloric motif.
 
-## Fichiers
+## Files
 
-| Fichier | Usage |
+| File | Use |
 | --- | --- |
-| `logo-mark.svg` | Marque seule, couleur, s'adapte au thème clair ou sombre (`prefers-color-scheme`). |
-| `logo.svg` | Marque + wordmark horizontal, couleur, adaptatif. En-tête du README. |
-| `logo-mono.svg` | Marque + wordmark en `currentColor` : une seule couleur, pour l'impression, les tampons, le fond photo. |
-| `apps/dashboard/public/favicon.svg` | Favicon (marque seule, adaptative). |
-| `apps/dashboard/public/favicon-32.png`, `apple-touch-icon.png` | Repli PNG : marque blanche sur tuile Vert Sommet. |
-| `apps/dashboard/src/app/ui/logo.ts` | Composant `<st-logo>` : même géométrie, couleur `--primary-text`. |
+| `logo-mark.svg` | Mark alone, color, adapts to the light or dark theme (`prefers-color-scheme`). |
+| `logo.svg` | Mark + horizontal wordmark, color, adaptive. README header. |
+| `logo-mono.svg` | Mark + wordmark in `currentColor`: a single color, for print, stamps, photo backgrounds. |
+| `apps/dashboard/public/favicon.svg` | Favicon (mark alone, adaptive). |
+| `apps/dashboard/public/favicon-32.png`, `apple-touch-icon.png` | PNG fallback: white mark on a Vert Sommet (Summit Green) tile. |
+| `apps/dashboard/src/app/ui/logo.ts` | `<st-logo>` component: same geometry, `--primary-text` color. |
 
-## Grille
+## Grid
 
-Carré de 64 × 64 unités. Chaque onglon se construit avec trois éléments :
+A 64 × 64 unit square. Each claw is built from three elements:
 
-- un bord intérieur droit, vertical, de 24 unités ;
-- un talon : demi-cercle de rayon 5 (la moitié de la largeur w = 10) ;
-- un bord extérieur : arc de rayon R = (w² + h²) / 2w = 33,8, tangent au talon et qui rejoint la pointe (h = 24, de la pointe au centre du talon).
+- a straight, vertical inner edge of 24 units;
+- a heel: a half-circle of radius 5 (half the width w = 10);
+- an outer edge: an arc of radius R = (w² + h²) / 2w = 33.8, tangent to the heel and reaching the tip (h = 24, from the tip to the center of the heel).
 
-Une empreinte = deux onglons séparés de 4 unités (bords intérieurs parallèles), l'onglon gauche reculé de 2 unités.
-Les deux empreintes sont identiques :
+A print = two claws 4 units apart (parallel inner edges), the left claw set back by 2 units.
+The two prints are identical:
 
-| | Empreinte arrière | Empreinte avant |
+| | Rear print | Front print |
 | --- | --- | --- |
-| Axe (milieu de l'écart) | x = 19 | x = 45 |
-| Bords extérieurs | x = 7 et 31 | x = 33 et 57 |
-| Pointes (gauche / droite) | y = 30 / 28 | y = 7 / 5 |
-| Bas des talons | y = 59 / 57 | y = 36 / 34 |
+| Axis (middle of the gap) | x = 19 | x = 45 |
+| Outer edges | x = 7 and 31 | x = 33 and 57 |
+| Tips (left / right) | y = 30 / 28 | y = 7 / 5 |
+| Bottom of the heels | y = 59 / 57 | y = 36 / 34 |
 
-Un pas = +26 en x, −23 en y. La boîte optique (7 → 57, 5 → 59) est centrée sur 32, 32. Quatre chemins, quatre segments chacun.
-`build.py` (même dossier) régénère tous les fichiers à partir de ces chemins : `python3 docs/brand/build.py`
-(il faut fontTools + brotli, `rsvg-convert` et `pnpm install` pour la police Inter).
+One step = +26 in x, −23 in y. The optical box (7 → 57, 5 → 59) is centered on 32, 32. Four paths, four segments each.
+`build.py` (same folder) regenerates all the files from these paths: `python3 docs/brand/build.py`
+(it needs fontTools + brotli, `rsvg-convert` and `pnpm install` for the Inter font).
 
 ## Wordmark
 
-« SheepTrack » en Inter (la police du produit) graisse 600, approche −0,01 em, d'un seul mot.
-Dans l'application il reste du texte vivant (net à toutes les tailles, lu par les lecteurs d'écran) ;
-dans les fichiers SVG il est vectorisé depuis Inter Variable pour s'afficher sans la police.
-Hauteur de capitale = 26 unités (la moitié de la hauteur de la marque), centrée sur l'axe de la marque ; espace marque → texte : 14 unités.
+"SheepTrack" in Inter (the product's typeface), weight 600, tracking −0.01 em, as a single word.
+In the app it stays live text (sharp at every size, read by screen readers);
+in the SVG files it is converted to outlines from Inter Variable so it displays without the font.
+Cap height = 26 units (half the mark's height), centered on the mark's axis; mark-to-text gap: 14 units.
 
-## Zone de protection et tailles minimales
+## Clear space and minimum sizes
 
-- Zone libre autour du logo : au moins la largeur d'une empreinte (24 unités).
-- Marque seule : 16 px minimum (favicon) ; à 16 px l'écart entre onglons fait 1 px, les deux empreintes restent lisibles comme deux pas.
-- Logo horizontal : 96 px de large minimum.
+- Clear space around the logo: at least the width of one print (24 units).
+- Mark alone: 16 px minimum (favicon); at 16 px the gap between claws is 1 px, and the two prints still read as two steps.
+- Horizontal logo: 96 px wide minimum.
 
-## Couleurs
+## Colors
 
-| Rôle | Clair | Sombre |
+| Role | Light | Dark |
 | --- | --- | --- |
-| Marque | Vert Sommet `#004d40` | `#47d1a8` (`--primary-text` sombre) |
-| Wordmark | Ardoise `#2a363d` (`--text`) | Brume `#ebeff1` (`--text` sombre) |
+| Mark | Vert Sommet (Summit Green) `#004d40` | `#47d1a8` (dark `--primary-text`) |
+| Wordmark | Ardoise (Slate) `#2a363d` (`--text`) | Brume (Mist) `#ebeff1` (dark `--text`) |
 | Monochrome | `currentColor` | `currentColor` |
 
-Le Rouge Piment `#fc4f47` reste un accent d'interface ; il n'entre pas dans le logo.
-Dans le dashboard, la marque prend `var(--primary-text)` et suit donc le thème choisi.
+Rouge Piment (Chili Red) `#fc4f47` stays an interface accent; it does not appear in the logo.
+In the dashboard, the mark takes `var(--primary-text)` and therefore follows the chosen theme.
 
 ## Animation
 
-Au lancement (`shell/launch-screen.ts`), l'empreinte arrière puis l'empreinte avant se posent (fondu + léger déplacement vertical), dans `--dur-signature` (900 ms).
-En mouvement réduit, il ne reste qu'un fondu de 120 ms, sans déplacement.
+At launch (`shell/launch-screen.ts`), the rear print and then the front print land (fade + slight vertical movement), over `--dur-signature` (900 ms).
+With reduced motion, only a 120 ms fade remains, with no movement.
 
-## Accessibilité
+## Accessibility
 
-- `<st-logo>` est décoratif (`aria-hidden`) : il est toujours accompagné du texte « SheepTrack ».
-- Les fichiers SVG portent `role="img"` et un `<title>` ; en HTML, donner `alt="SheepTrack"`.
+- `<st-logo>` is decorative (`aria-hidden`): it is always accompanied by the text "SheepTrack".
+- The SVG files carry `role="img"` and a `<title>`; in HTML, give it `alt="SheepTrack"`.
 
-## À ne pas faire
+## Don'ts
 
-- Pas de dégradé, d'ombre, de contour, de reflet ni d'effet 3D ou verre.
-- Ne pas déformer, incliner ni retourner la marque, ne pas garder une seule empreinte (seule et symétrique, elle se lit comme un organe ou une feuille), ne pas en ajouter une troisième.
-- Ne pas changer la graisse, la police ou la casse du wordmark, ni séparer « Sheep » et « Track ».
-- Ne pas poser la marque couleur sur un fond qui ne contraste pas : utiliser la version monochrome.
-- Ne pas ajouter de mouton, de lauburu, d'étincelle ou de graphique autour de la marque.
+- No gradient, shadow, outline, reflection, or 3D or glass effect.
+- Do not distort, skew or flip the mark, do not keep a single print (alone and symmetrical, it reads as an organ or a leaf), do not add a third.
+- Do not change the wordmark's weight, typeface or case, or split "Sheep" and "Track".
+- Do not place the color mark on a background that lacks contrast: use the monochrome version.
+- Do not add a sheep, a lauburu, a sparkle or a graphic around the mark.

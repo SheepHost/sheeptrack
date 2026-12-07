@@ -20,10 +20,10 @@ async function serve(opts: Partial<Parameters<typeof frontOffice>[1]> = {}, { si
   // Inside a dot-folder, as a deployed volume can be: the files must still be served.
   const dir = join(mkdtempSync(join(tmpdir(), 'site-')), '.build');
   for (const [file, body] of [
-    ['fr/index.html', 'accueil'],
+    ['fr/index.html', 'home-fr'],
     ['en/index.html', 'home'],
     ['fr/mentions-legales/index.html', 'mentions'],
-    ['404.html', 'introuvable'],
+    ['404.html', 'not-found'],
     ['_next/static/app.js', 'js'],
     ['_site/og.png', 'png'],
     ['robots.txt', 'User-agent: *\nAllow: /\nSitemap: https://build.example/sitemap.xml\n'],
@@ -85,7 +85,7 @@ test('front office: / stays the dashboard for a signed-in browser', async () => 
 test('front office: serves its pages, assets, robots.txt and sitemap.xml', async () => {
   const s = await serve();
   try {
-    for (const [path, body] of [['/fr/', 'accueil'], ['/en/', 'home'], ['/fr/mentions-legales/', 'mentions'], ['/_next/static/app.js', 'js'], ['/_site/og.png', 'png']]) {
+    for (const [path, body] of [['/fr/', 'home-fr'], ['/en/', 'home'], ['/fr/mentions-legales/', 'mentions'], ['/_next/static/app.js', 'js'], ['/_site/og.png', 'png']]) {
       const r = await s.get(path);
       assert.equal(r.status, 200, path);
       assert.equal(await r.text(), body, path);
@@ -106,7 +106,7 @@ test('front office: an unknown site page is a 404 of the site, an unknown asset 
     for (const path of ['/fr/nope/', '/en/x', '/fr/../robots.txt', '/fr/%2e%2e/robots.txt', '/fr/..%2frobots.txt', '/en/%2e%2e%2f404.html']) {
       const r = await s.get(path);
       assert.equal(r.status, 404, path);
-      assert.equal(await r.text(), 'introuvable', path);
+      assert.equal(await r.text(), 'not-found', path);
     }
     assert.equal((await s.get('/_next/missing.js')).status, 404);
     assert.equal((await s.get('/_site/missing.png')).status, 404);
@@ -140,7 +140,7 @@ test('front office: never served on the player host (PLAYER_ORIGIN), whatever th
     }
     // Any other host still gets the site.
     assert.equal((await s.get('/', { host: 'tracking.example' })).status, 302);
-    assert.equal(await (await s.get('/fr/', { host: 'player.example.evil' })).text(), 'accueil');
+    assert.equal(await (await s.get('/fr/', { host: 'player.example.evil' })).text(), 'home-fr');
   } finally {
     s.close();
   }

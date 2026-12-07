@@ -41,7 +41,7 @@ An ultra-lightweight, self-hosted product analytics and session replay dashboard
   - Strict sandboxing for session replay; no untrusted script execution.
   - High performance and low memory footprint; avoid heavy third-party charting bloat.
 - **Terminology**:
-  - *Projets*, *Organisations*, *Sessions*, *Événements*, *Replay*, *Entonnoirs*, *Parcours*, *Rétention*, *Feature Flags*, *Consentement RGPD*.
+  - *Projects*, *Organizations*, *Sessions*, *Events*, *Replay*, *Funnels*, *Paths*, *Retention*, *Feature Flags*, *GDPR Consent* (the French interface uses *Projets*, *Organisations*, *Sessions*, *Événements*, *Replay*, *Entonnoirs*, *Parcours*, *Rétention*, *Feature Flags*, *Consentement RGPD*).
 
 ## Brand Commitments
 
@@ -57,7 +57,7 @@ An ultra-lightweight, self-hosted product analytics and session replay dashboard
 ## Evidence on Hand
 
 - Brand guide and vector assets in `docs/brand/` (`BRAND.md`, `logo.svg`, `logo-mark.svg`, `logo-mono.svg`).
-- Complete technical and product specification in `docs/cdc.txt`.
+- Complete technical and product specification in `docs/specification.md`.
 - System architecture blueprint in `docs/ARCHITECTURE.md`.
 - GDPR compliance templates in `docs/privacy/`.
 - Full Angular 22 codebase in `apps/dashboard/src/app`.

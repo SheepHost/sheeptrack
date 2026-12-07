@@ -79,9 +79,9 @@ test('seen state: per user, automatic on open, unviewed filter; viewers can mark
 
 test('comments: add at an offset, ordered, author shown; viewers read only; author or admin deletes', async () => {
   const add = (c: Client, offsetMs: number, text: string) => c.req('POST', `${base()}/sessions/${angry}/comments`, { offsetMs, text });
-  const c2 = await add(A.client, 4200, 'Le bouton Payer ne répond pas');
+  const c2 = await add(A.client, 4200, 'The Pay button does not respond');
   assert.equal(c2.status, 201, c2.text);
-  assert.equal((await add(A.client, 1000, 'Début du panier')).status, 201);
+  assert.equal((await add(A.client, 1000, 'Start of the cart')).status, 201);
   assert.equal((await add(A.client, -1, 'x')).status, 400);
   assert.equal((await add(A.client, 10, '   ')).status, 400);
   assert.equal((await add(V.client, 10, 'viewer')).status, 403);
@@ -101,10 +101,10 @@ test('comments: add at an offset, ordered, author shown; viewers read only; auth
 });
 
 test('playlists: saved filters and collections, membership, list scope, rights', async () => {
-  const saved = await A.client.req('POST', `${base()}/session-playlists`, { name: 'Paniers frustrés', kind: 'filters', filters: { url: '/cart', frustrated: 'true', cursor: 'drop-me' } });
+  const saved = await A.client.req('POST', `${base()}/session-playlists`, { name: 'Frustrated carts', kind: 'filters', filters: { url: '/cart', frustrated: 'true', cursor: 'drop-me' } });
   assert.equal(saved.status, 201, saved.text);
   assert.deepEqual(saved.json.filters, { url: '/cart', frustrated: 'true' });
-  const col = (await A.client.req('POST', `${base()}/session-playlists`, { name: 'À revoir', kind: 'collection' })).json;
+  const col = (await A.client.req('POST', `${base()}/session-playlists`, { name: 'To review', kind: 'collection' })).json;
   assert.equal(col.sessionCount, 0);
   assert.equal((await V.client.req('POST', `${base()}/session-playlists`, { name: 'x', kind: 'collection' })).status, 403);
   assert.equal((await A.client.req('POST', `${base()}/session-playlists`, { name: 'x', kind: 'bogus' })).status, 400);
@@ -118,7 +118,7 @@ test('playlists: saved filters and collections, membership, list scope, rights',
   const scoped = await V.client.req('GET', `${base()}/sessions?playlist=${col.id}`);
   assert.deepEqual(scoped.json.items.map((s: { id: string }) => s.id), [calm]);
   const lists = (await V.client.req('GET', `${base()}/session-playlists?sessionId=${calm}`)).json;
-  assert.deepEqual(lists.map((p: { name: string; contains: boolean; sessionCount: number | null }) => [p.name, p.contains, p.sessionCount]), [['À revoir', true, 1], ['Paniers frustrés', false, null]]);
+  assert.deepEqual(lists.map((p: { name: string; contains: boolean; sessionCount: number | null }) => [p.name, p.contains, p.sessionCount]), [['To review', true, 1], ['Frustrated carts', false, null]]);
 
   // Other organization: nothing visible, nothing writable, and RLS hides the rows from the app role.
   assert.equal((await B.client.req('GET', `${base()}/session-playlists`)).status, 404);
@@ -134,7 +134,7 @@ test('playlists: saved filters and collections, membership, list scope, rights',
 });
 
 test('share links never expose the seen state nor collections', async () => {
-  const col = (await A.client.req('POST', `${base()}/session-playlists`, { name: 'privée', kind: 'collection' })).json;
+  const col = (await A.client.req('POST', `${base()}/session-playlists`, { name: 'private', kind: 'collection' })).json;
   await A.client.req('POST', `${base()}/session-playlists/${col.id}/items`, { sessionId: calm });
   const link = await A.client.req('POST', `${base()}/share-links`, { targetKind: 'project', expiresInDays: 1 });
   assert.equal(link.status, 201, link.text);

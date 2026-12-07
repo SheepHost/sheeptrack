@@ -60,7 +60,7 @@ export const flagView = (f: { id: string; key: string; name: string; environment
 
 /** Issue groups carry counts and versions; occurrences (distinct ids, sessions, stacks) are left out. */
 export const issueView = (i: { id: string; title: string; status: string; count: bigint | number; firstSeen: Date; lastSeen: Date; lastVersion: string | null }) => ({
-  // The title is built from the client's error message ('Token invalide pour jane@example.com'): redacted like every other free text.
+  // The title is built from the client's error message ('Invalid token for jane@example.com'): redacted like every other free text.
   id: i.id, title: text(i.title), status: i.status, count: Number(i.count), firstSeen: i.firstSeen, lastSeen: i.lastSeen, lastVersion: i.lastVersion,
 });
 
