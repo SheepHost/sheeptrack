@@ -25,7 +25,9 @@ or to provide the Official Image to third parties.
 4. Restrictions
 Without the publisher's written agreement, you may not:
 - distribute, sell, rent or sublicense the Enterprise Code, modified or not, except as allowed in clause 3;
-- offer it as a service to third parties outside the subscription you purchased;
+- offer it as a service to third parties outside the subscription you purchased. Running the Official Image
+  under clause 3 to host SheepTrack for your own customers is not offering the Enterprise Code as a service,
+  as long as no locked feature of the Enterprise Code is unlocked or used without a valid license key or subscription;
 - bypass, disable or remove a license or subscription check contained in the Enterprise Code.
 This restriction does not apply to checks located in code covered by the GNU AGPL.
 
@@ -34,8 +36,9 @@ Modifications you make to the Enterprise Code remain subject to this license.
 The publisher keeps all rights in the Enterprise Code and in its derivative versions.
 
 6. Termination
-The right to use the Enterprise Code in production ends with the subscription,
-or as soon as any clause of this license is not respected.
+The rights that require a subscription or a license key, including the right to use the unlocked modules
+in production, end with that subscription or license key. The end of a subscription or license key does not end
+the exception in clause 3. All rights under this license end as soon as any clause of this license is not respected.
 
 7. Warranty and liability
 The Enterprise Code is provided "as is", without warranty, to the extent permitted by law.
