@@ -270,8 +270,9 @@ test('get_project_overview: utm sources and campaigns are redacted like free tex
 
 test('get_project_overview: utm mediums, terms and contents are redacted like campaigns', () => {
   const out = maskWebResult({ visitors: 3, mediums: [{ value: 'email', pageviews: 2, visitors: 2 }], terms: [{ value: 'jane@example.com', pageviews: 1, visitors: 1 }], contents: [{ value: 'banner', pageviews: 1, visitors: 1 }] }) as Record<string, any>;
-  assert.equal(out.mediums[0].value, 'email');
-  assert.ok(!JSON.stringify(out).includes('jane'), JSON.stringify(out));
+  assert.deepEqual(out.mediums, [{ value: 'email', pageviews: 2, visitors: 2 }]);
+  assert.deepEqual(out.terms, [{ value: '[email]', pageviews: 1, visitors: 1 }]);
+  assert.deepEqual(out.contents, [{ value: 'banner', pageviews: 1, visitors: 1 }]);
 });
 
 test('get_project_overview: merged top-10 rows are marked approximate when the list was full, and only then', () => {
