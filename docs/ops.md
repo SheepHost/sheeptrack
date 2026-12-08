@@ -64,7 +64,7 @@ users are the subscription holder; Anthropic's terms forbid serving other people
 - **MCP**: tool `summarize_session`, absent from the default list; an admin ticks it in Settings > AI agents (MCP).
 - **License**: `@anthropic-ai/claude-agent-sdk` is not under an open-source license (Anthropic's commercial terms, `pnpm licenses`
   reports it as "Unknown"). It is no longer a dependency of the AGPL server: only `ee/server` (module `ai_replay`, commercial license) pulls
-  it in, and the image published without `ee/` does not embed it. The summary code is in `ee/server/src/replay-ai/`; the anonymized
+  it in. The published image includes it (it stays inactive without a licence key); an image built with `--build-arg WITH_EE=0`, or an instance started with `SHEEPTRACK_EE=off`, does not use it. The summary code is in `ee/server/src/replay-ai/`; the anonymized
   timeline (`apps/server/src/core/timeline.ts`) stays in the core because the MCP filter depends on it.
 
 ## Billing (Stripe, multi mode)

@@ -104,7 +104,7 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 
 | Module | What it enables |
 |---|---|
-| `ai_replay` | AI session summaries (code in `ee/`, absent from an AGPL instance) |
+| `ai_replay` | AI session summaries (code in `ee/`, shipped in the image, off without a key) |
 | `sso` | Per-organization OIDC SSO configuration (SSO login that is already configured never stops working) |
 | `extended_replay`, `s3_export`, `audit_log_advanced` | Reserved: no feature yet (see docs/TODO.md) |
 
@@ -121,7 +121,7 @@ SHEEPTRACK_LICENSE_KEY=STL1.…
 - If the server clock goes back by more than a day before the key's issue date, the modules switch off: check NTP.
 - `GET /api/v1/organizations/:orgId/modules` gives a member the available modules and the license status (for the dashboard).
 
-**Commercial edition (`ee/`)**: the `ee/` folder is loaded if present (see `ee/README.md`); `SHEEPTRACK_EE=off` ignores it. At startup, the log says whether it is loaded, absent (normal for an AGPL instance) or broken.
+**Commercial edition (`ee/`)**: the published Docker image includes the commercial code (`ee/`) and the proprietary Claude Code binary used for AI summaries. They are loaded at startup but stay inactive without a licence key (or the hosted billing). To run without them at all, set `SHEEPTRACK_EE=off` (community instance). To build your own image without `ee/`: `docker build --build-arg WITH_EE=0 -f deploy/Dockerfile .`. At startup, the log says whether the edition is loaded, off, absent (checkout without `ee/`) or broken. The commercial code is under its own licence (`ee/LICENSE`), see LICENSING.md.
 
 **Hosted instance (`multi` mode with Stripe)**: a module is enabled per organization, according to its subscription (see docs/ops.md "Modules"). A license key set on the instance additionally grants its modules to all organizations. In `multi` mode without Stripe, only the license key counts. A module that was not purchased answers 402 `module_required`.
 

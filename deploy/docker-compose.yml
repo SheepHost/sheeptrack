@@ -55,6 +55,10 @@ services:
       REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-true}
       SIGNUP_RATE_PER_HOUR: ${SIGNUP_RATE_PER_HOUR:-5}
       ORG_DELETION_GRACE_DAYS: ${ORG_DELETION_GRACE_DAYS:-14}
+      # Commercial edition (ee/) is built into the image and loads by default; it stays inactive without a licence key (or the hosted
+      # billing). SHEEPTRACK_EE=off does not load it at all. SHEEPTRACK_LICENSE_KEY: key received from the vendor, see docs/install.md.
+      SHEEPTRACK_EE: ${SHEEPTRACK_EE:-}
+      SHEEPTRACK_LICENSE_KEY: ${SHEEPTRACK_LICENSE_KEY:-}
       DEFAULT_PLAN: ${DEFAULT_PLAN:-}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
