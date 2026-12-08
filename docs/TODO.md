@@ -37,7 +37,6 @@ Phases A to C are done and merged into main (server, SDK, dashboard, infra). Bui
 ## To do
 
 ### GitHub integration, next steps
-- GitHub Action that uploads source maps to SheepTrack on each build (wraps the CLI upload, with the release set to the tag or commit).
 - Suspect commit behind an error: blame of the top in-app frame at the release ref, through the project's linked repo.
 
 ### Paid modules and license (plan 2)

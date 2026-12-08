@@ -66,7 +66,19 @@ npx @sheeptrack/cli sourcemaps upload --release 1.4.2 --dir dist
 
 Au chargement d'un problème, la pile est réécrite avec les fichiers d'origine, lignes et noms de fonctions. Le bouton « Voir la stack brute » montre la pile capturée. Si aucune source map n'existe pour cette version, un message l'indique.
 
-La désobfuscation se fait à l'affichage : vous pouvez téléverser les cartes **après** les erreurs, elles s'appliquent aux occurrences déjà reçues de cette version. Renvoyer un fichier du même nom le remplace.`,
+La désobfuscation se fait à l'affichage : vous pouvez téléverser les cartes **après** les erreurs, elles s'appliquent aux occurrences déjà reçues de cette version. Renvoyer un fichier du même nom le remplace.
+
+**Dans un workflow GitHub**, l'action SheepTrack fait le même téléversement après votre build, avec la version réglée sur le nom du tag (ou le SHA du commit s'il n'y a pas de tag) :
+
+\`\`\`
+- uses: TuroYT/sheeptrack/packages/action@main
+  with:
+    host: https://votre-serveur
+    api-key: \${{ secrets.SHEEPTRACK_API_KEY }}
+    path: dist
+\`\`\`
+
+\`path\` accepte un dossier, un fichier ou un motif comme \`dist/**/*.map\`, un par ligne. Si le \`release\` de votre SDK n'est pas le tag tel quel (sans \`v\`, par exemple), renseignez l'entrée \`release\` avec la même valeur. Gardez la clé dans un secret du dépôt ; les workflows venant de forks ne le reçoivent pas.`,
     },
     {
       id: 'limits',

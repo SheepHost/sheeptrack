@@ -16,6 +16,7 @@ SheepTrack is a self-hostable product analytics tool: event ingestion, session r
 | `packages/sdk-web` | `@sheeptrack/web` (MIT): browser SDK with a gzip size budget |
 | `packages/player` | Replay player, sandboxed in an iframe (AGPL) |
 | `packages/cli` | `@sheeptrack/cli` (MIT) |
+| `packages/action` | GitHub Action that uploads source maps with the CLI (MIT, not published to npm). See `docs/github-action.md` |
 | `sdks/android` | Kotlin SDK (`sheeptrack`, `sheeptrack-compose`) and `sample` app (MIT), Gradle |
 | `ee/` | Commercial modules (`ee/server` = `@sheeptrack/ee-server`, `ee/tools` = licence-key issuing). See `ee/README.md` |
 | `deploy/` | `Dockerfile`, production compose (Dokploy), dev compose (Postgres + RustFS), k6 load scripts |
@@ -61,7 +62,7 @@ pnpm --filter @sheeptrack/server start         # http://localhost:3000
 
 - Code outside `ee/` must never import from `ee/`. The server loads the edition at runtime through `apps/server/src/modules/ee-loader.ts` and works without it. `ee/` uses the core through the package name (`@sheeptrack/server/<path>.js`), never relative paths.
 - Paid module keys live in `apps/server/src/modules/keys.ts` and `MODULE_KEYS` in `ee/tools/license-lib.mjs` (a test checks they match). Gate routes with `@RequireModule('<key>')`; an unavailable module answers 402 `module_required`. Adding a module: `ee/README.md`.
-- Licences are per folder: AGPL for `apps/server`, `apps/dashboard`, `packages/player`; MIT for `packages/sdk-web`, `packages/cli`, `packages/protocol`, `sdks/android`; commercial for `ee/`. Details in `LICENSING.md`. Do not move code across these boundaries without a decision from the maintainer.
+- Licences are per folder: AGPL for `apps/server`, `apps/dashboard`, `packages/player`; MIT for `packages/sdk-web`, `packages/cli`, `packages/action`, `packages/protocol`, `sdks/android`; commercial for `ee/`. Details in `LICENSING.md`. Do not move code across these boundaries without a decision from the maintainer.
 - No secrets in the repo: no real keys, tokens, passwords or private URLs. `.env.example` files hold dev placeholders only. The licence signing key is never committed.
 - The contributor licence agreement (CLA) is not written yet, so outside contributions are not accepted for now.
 - "SheepTrack" name and logo are not covered by the licences.
