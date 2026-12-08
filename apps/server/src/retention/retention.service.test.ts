@@ -21,7 +21,7 @@ function fixture() {
     deleteBatched: async (org: string, table: string) => { calls.push(`${org}:${table}`); if (org === 'o-bad') throw new Error('boom'); return 0; },
     withOrg: async (org: string, fn: (t: typeof tx) => Promise<unknown>) => { calls.push(`withOrg:${org}`); if (org === 'o-bad') throw new Error('boom'); return fn(tx); },
   };
-  return { calls, svc: new RetentionService(prisma as never, {} as never, {} as never) };
+  return { calls, svc: new RetentionService(prisma as never, {} as never, {} as never, { has: async () => true, assert: async () => {} }) };
 }
 
 test('purgeEvents: a project whose purge fails does not stop the ones after it', async () => {

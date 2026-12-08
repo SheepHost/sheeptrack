@@ -1,10 +1,12 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { config } from '../config.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
 import { runLocked } from '../core/lock.js';
+import { MODULE_GATE, type ModuleGate } from '../modules/gate.js';
+import { type ReplayRetentionFields, effectiveReplayDays } from './replay-retention.js';
 import { PurgeService } from './purge.service.js';
 
 const DAY = 86_400_000;
@@ -23,7 +25,25 @@ const DEFAULT_EVENTS_DAYS = 395;
 export class RetentionService {
   private readonly log = new Logger('Retention');
 
-  constructor(private readonly prisma: PrismaService, private readonly s3: S3Service, private readonly purge: PurgeService) {}
+  constructor(
+    private readonly prisma: PrismaService, private readonly s3: S3Service, private readonly purge: PurgeService,
+    @Inject(MODULE_GATE) private readonly gate: ModuleGate,
+  ) {}
+
+  /**
+   * Replay duration of a project: its extended duration only while the organization has `extended_replay`. When the gate cannot answer,
+   * `onGateError: 'keep'` assumes the module (keeps more, deletes nothing); `'throw'` lets the caller skip the project until the next run.
+   */
+  private async replayDays(p: ReplayRetentionFields & { organizationId: string }, onGateError: 'keep' | 'throw'): Promise<number> {
+    if (p.retentionReplayExtendedDays === null || p.retentionReplayExtendedDays <= p.retentionReplayDays) return p.retentionReplayDays;
+    try {
+      return effectiveReplayDays(p, await this.gate.has(p.organizationId, 'extended_replay'));
+    } catch (err) {
+      if (onGateError === 'throw') throw err;
+      this.log.warn(`module check failed for organization ${p.organizationId}, extended replay assumed: ${(err as Error).message}`);
+      return effectiveReplayDays(p, true);
+    }
+  }
 
   @Cron('30 2 * * *')
   tick() {
@@ -64,11 +84,11 @@ export class RetentionService {
 
   /** Per-project DELETE: projects with a retention shorter than the partition horizon (and the default partition). */
   async purgeEvents(now = new Date()) {
-    for (const p of await this.prisma.project.findMany({ select: { id: true, organizationId: true, retentionEventsDays: true, retentionReplayDays: true } })) {
+    for (const p of await this.prisma.project.findMany({ select: { id: true, organizationId: true, retentionEventsDays: true, retentionReplayDays: true, retentionReplayExtendedDays: true } })) {
       await this.eachProject('events', p.id, async () => {
         const events = new Date(now.getTime() - p.retentionEventsDays * DAY);
         // A session row is kept as long as its events or its replay might still be browsed.
-        const sessions = new Date(now.getTime() - Math.max(p.retentionEventsDays, p.retentionReplayDays) * DAY);
+        const sessions = new Date(now.getTime() - Math.max(p.retentionEventsDays, await this.replayDays(p, 'keep')) * DAY);
         await this.prisma.deleteBatched(p.organizationId, 'events', 'project_id, ts, id', Prisma.sql`project_id = ${p.id}::uuid AND ts < ${events}`);
         await this.prisma.deleteBatched(p.organizationId, 'sessions', 'project_id, id', Prisma.sql`project_id = ${p.id}::uuid AND ended_at < ${sessions}`);
       });
@@ -85,7 +105,7 @@ export class RetentionService {
   }
 
   /**
-   * Replay past `retention_replay_days`, one whole session at a time: a session goes (every chunk row and blob, then `has_replay`) once its
+   * Replay past `retention_replay_days` (or `retention_replay_extended_days` while the organization has the extended_replay module), one whole session at a time: a session goes (every chunk row and blob, then `has_replay`) once its
    * LAST chunk is older than the cutoff. Deleting chunk by chunk would cut the first ones of a session that straddles the cutoff, FullSnapshot
    * included, and leave a replay that cannot start. S3 objects first, then rows (a failed S3 call keeps the rows for the next run).
    * The old chunks are read page by page, oldest first, through the (project, created_at) index; a cursor moves past the sessions that
@@ -93,9 +113,9 @@ export class RetentionService {
    */
   async purgeReplay(now = new Date()): Promise<number> {
     let total = 0;
-    for (const p of await this.prisma.project.findMany({ select: { id: true, organizationId: true, retentionReplayDays: true } })) {
+    for (const p of await this.prisma.project.findMany({ select: { id: true, organizationId: true, retentionReplayDays: true, retentionReplayExtendedDays: true } })) {
       await this.eachProject('replay', p.id, async () => {
-        const cutoff = new Date(now.getTime() - p.retentionReplayDays * DAY);
+        const cutoff = new Date(now.getTime() - (await this.replayDays(p, 'throw')) * DAY);
         let after: { at: string; sessionId: string; seq: number } | null = null; // `at` as text: a Date would cut the microseconds and re-read the same rows
         for (;;) {
           const page: { session_id: string; seq: number; at: string }[] = await this.prisma.withOrg(p.organizationId, (tx) => tx.$queryRaw`
