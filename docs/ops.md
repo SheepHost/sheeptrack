@@ -295,3 +295,9 @@ With `FRONT_OFFICE=true` the server serves the site build found in `SITE_DIR`. T
 - The page list is computed at startup and kept for 60 seconds: a page added to or removed from `SITE_DIR` appears within a minute, no restart. `/llms.txt` lists the same pages but is built once at startup, so it needs a restart to pick up changes.
 
 Because the instance URL is read at request time, moving to another domain only needs a new `PUBLIC_URL`; the site does not have to be rebuilt for the sitemap. The build still needs `fr/index.html`, `en/index.html`, `404.html` and `robots.txt` (see `SITE_FILES` in `apps/server/src/front-office.ts`).
+
+## Logs and response headers
+
+- Every log line is filtered before it is written (`apps/server/src/core/redact.ts`): e-mail addresses, JWTs, `Bearer` credentials, `sk_`/`pk_` keys, secrets in query strings (`token`, `code`, `state`, `key`...), IPv4/IPv6 addresses and long random tokens are replaced by `[email]`, `[jwt]`, `[key]`, `[ip]`, `[token]` or `[redacted]`. Request logs hold the method, the path (no query string, share-link token masked) and the status, never headers or client IPs.
+- Without `SMTP_URL` the mailer logs the subject and a masked recipient (`a***@example.com`). The body, which holds the reset and invite links, is logged only when `PUBLIC_URL` is plain http (local development), never on an https instance.
+- Every response carries `Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; object-src 'none'` (the replay player has its own stricter policy), `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` (camera, microphone, geolocation, payment, usb off) and, when `PUBLIC_URL` is https, `Strict-Transport-Security: max-age=15552000`.

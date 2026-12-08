@@ -5,6 +5,7 @@ import { LoggerModule } from 'nestjs-pino';
 import type { IncomingMessage } from 'node:http';
 import { config } from './config.js';
 import { CoreModule } from './core/core.module.js';
+import { redactLogArgs, redactPath } from './core/redact.js';
 import { TooManyRequestsFilter } from './core/too-many-requests.js';
 import { UnstorableTextInterceptor } from './core/text.js';
 import { AuthModule } from './auth/auth.module.js';
@@ -38,9 +39,11 @@ import { GithubModule } from './github/github.module.js';
     LoggerModule.forRoot({
       pinoHttp: {
         level: config.logLevel,
-        // No headers, query strings or client IPs in logs (keys, cookies, SEC-04).
+        // Every string of every log line goes through redactText: no emails, tokens, keys, JWTs or IPs, whoever logs them.
+        hooks: { logMethod(args, method) { method.apply(this, redactLogArgs(args)); } },
+        // No headers, query strings or client IPs in logs (keys, cookies, SEC-04); the share-link token in the path is masked.
         serializers: {
-          req: (r: IncomingMessage & { id?: unknown }) => ({ id: r.id, method: r.method, url: r.url?.split('?')[0] }),
+          req: (r: IncomingMessage & { id?: unknown }) => ({ id: r.id, method: r.method, url: redactPath(r.url) }),
           res: (r: { statusCode: number }) => ({ statusCode: r.statusCode }),
         },
         autoLogging: { ignore: (r) => r.url === '/healthz' || r.url === '/readyz' || r.url === '/metrics' },
