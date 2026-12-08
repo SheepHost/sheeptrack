@@ -121,3 +121,67 @@ describe('Workspace loading', () => {
     expect(ws.loading()).toBe(false);
   });
 });
+
+describe('Workspace deep links', () => {
+  const settle = async () => { for (let i = 0; i < 8; i++) { TestBed.tick(); await new Promise((r) => setTimeout(r)); } };
+  const project = (id: string, organizationId: string) => ({ id, organizationId, name: id });
+  const all = [project('x1', 'X'), project('y1', 'Y'), project('y2', 'Y')];
+
+  /** The server lists the projects of the session organization only, and the session starts on X. */
+  async function open(url: string) {
+    let session = 'X';
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([{ path: 'overview', children: [] }]),
+        { provide: OrganizationsApi, useValue: { list: () => of(orgs) } },
+        { provide: ProjectsApi, useValue: { list: () => of(all.filter((p) => p.organizationId === session)) } },
+        { provide: AuthApi, useValue: { switchOrg: (org: string) => { session = org; return of(me(org)); } } },
+      ],
+    });
+    await TestBed.inject(Router).navigateByUrl(url);
+    TestBed.inject(Auth).setMe(me('X'));
+    const ws = TestBed.inject(Workspace), filters = TestBed.inject(GlobalFilters);
+    await settle();
+    return { ws, filters };
+  }
+
+  it('a link to a project of another organization opens that organization and keeps the project', async () => {
+    const { ws, filters } = await open('/overview?org=Y&project=y2');
+    expect(filters.value()).toMatchObject({ org: 'Y', project: 'y2' });
+    expect(TestBed.inject(Auth).sessionOrg()).toBe('Y');
+    expect(ws.linkMiss()).toBeNull();
+  });
+
+  it('a link with a project of the session organization and no org opens that project', async () => {
+    const { ws, filters } = await open('/overview?project=x1');
+    expect(filters.value()).toMatchObject({ org: 'X', project: 'x1' });
+    expect(ws.linkMiss()).toBeNull();
+  });
+
+  it('a project that is not in the named organization falls back to its first project and says so', async () => {
+    const { ws, filters } = await open('/overview?org=X&project=y1');
+    // y1 is not in X's list: the answer is "not found" (the first project of X is shown), never a mix of org X and project y1.
+    expect(filters.value()).toMatchObject({ org: 'X', project: 'x1' });
+    expect(ws.linkMiss()).toEqual({ kind: 'project', org: 'X' });
+    ws.clearMiss();
+    expect(ws.linkMiss()).toBeNull();
+  });
+
+  it('after the switch, a project that does not exist in the named organization is a not-found, not a mixed state', async () => {
+    const { ws, filters } = await open('/overview?org=Y&project=nope');
+    expect(filters.value()).toMatchObject({ org: 'Y', project: 'y1' });
+    expect(ws.linkMiss()).toEqual({ kind: 'project', org: 'Y' });
+  });
+
+  it('an organization the user is not in falls back to theirs and says so', async () => {
+    const { ws, filters } = await open('/overview?org=ghost');
+    expect(filters.value().org).toBe('X');
+    expect(ws.linkMiss()).toMatchObject({ kind: 'org', org: 'X' });
+  });
+
+  it('choosing an organization yourself clears the notice', async () => {
+    const { ws } = await open('/overview?org=ghost');
+    ws.selectOrg('Y'); await settle();
+    expect(ws.linkMiss()).toBeNull();
+  });
+});

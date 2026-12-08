@@ -1734,5 +1734,18 @@
   "github.releasesLink": "Releases",
   "github.settingsLink": "GitHub settings",
   "github.tokenAgain": "Enter the token again to change the repository.",
-  "github.secretHidden": "Hidden during a support session."
+  "github.secretHidden": "Hidden during a support session.",
+  "workspace.missOrg": "You are not a member of the organization named in this link. Showing {org} instead.",
+  "workspace.missProject": "The project named in this link is not in {org}, or you cannot see it. Showing {project} instead.",
+  "workspace.missProjectNone": "The project named in this link is not in {org}, or you cannot see it.",
+  "premium.licence": "This module is part of the instance licence. Ask the person who runs this instance to add a licence key that includes it.",
+  "premium.licenceExpired": "The licence of this instance has expired, so its premium modules are off. Ask the person who runs this instance to renew the key.",
+  "org.lastOwner": "An organization keeps at least one owner. Make someone else an owner first.",
+  "org.ownerOnly": "Only an owner can grant or remove ownership.",
+  "org.billing.confirm.title": "Confirm the change",
+  "org.billing.confirm.charge": "This change applies now and the prorated difference for the rest of the billing period is invoiced at once. From then on, {plan} costs {price}.",
+  "org.billing.confirm.ok": "Change and pay now",
+  "projects.limitReached": "Your plan's project limit is reached. Delete a project, or upgrade in Organization, Plan.",
+  "invitation.seatsExhausted": "This organization has no free seat left. Ask an owner to add seats, then open the link again.",
+  "invitation.ssoRequired": "Your organization requires single sign-on. Sign in with SSO, then accept the invitation."
 }

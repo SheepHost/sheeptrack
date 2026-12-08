@@ -32,6 +32,8 @@ export class Connectivity {
   readonly offline = signal(typeof navigator !== 'undefined' && !navigator.onLine);
   /** Emitted on 401 so the auth service can drop the session without a circular import. */
   readonly unauthorized = signal(0);
+  /** Last 402 `module_required` answer: the premium module the organization does not have. Read by the entitlements. */
+  readonly moduleRequired = signal<{ module: string; n: number } | null>(null);
   constructor() {
     addEventListener('offline', () => this.offline.set(true));
     addEventListener('online', () => this.offline.set(false));
@@ -56,6 +58,7 @@ export const apiInterceptor: HttpInterceptorFn = (req, next) => {
       if (e.status === 0) net.offline.set(true);
       // Under /auth a 401 is an answer (wrong password, TOTP needed, and also "Invalid TOTP code" on the authenticated verify/disable calls): it must not sign the user out.
       if (e.status === 401 && !req.url.includes('/auth/')) net.unauthorized.update((n) => n + 1);
+      if (e.status === 402 && e.error?.error === 'module_required' && typeof e.error.module === 'string') net.moduleRequired.update((p) => ({ module: e.error.module, n: (p?.n ?? 0) + 1 }));
       return throwError(() => e);
     }),
   );

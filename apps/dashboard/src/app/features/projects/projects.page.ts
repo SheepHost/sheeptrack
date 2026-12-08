@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { firstValueFrom, map } from 'rxjs';
@@ -19,6 +20,10 @@ import { hasEvents, siteOrigin } from '../settings/settings.logic';
 import { SettingsApi } from '../settings/settings.api';
 import { starterDashboard } from '../dashboards/widget.logic';
 import { HelpLink } from '../help/help-link';
+
+/** i18n key of a refused project creation: the plan's project limit (429 "Project limit…") says so, anything else is generic. */
+export const createErrorKey = (err: unknown): string =>
+  err instanceof HttpErrorResponse && err.status === 429 && /project limit/i.test(String(err.error?.message ?? '')) ? 'projects.limitReached' : 'projects.failed';
 
 @Component({
   selector: 'st-projects-page',
@@ -144,6 +149,6 @@ export class ProjectsPage {
       if (!this.ws.projects().some((x) => x.id === p.id)) { this.toasts.show(this.t('projects.created.stale'), 'error'); return; }
       this.toasts.show(this.t('projects.created.toast'), 'success');
       await this.open(p).catch(() => undefined); // UC1: straight to the snippet
-    } catch { this.error.set(this.t('projects.failed')); } finally { this.busy.set(false); }
+    } catch (err) { this.error.set(this.t(createErrorKey(err))); } finally { this.busy.set(false); }
   }
 }

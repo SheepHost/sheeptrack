@@ -9,6 +9,15 @@ import { AuthCard } from '../../shell/auth-card';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 
+/** i18n key of a refused acceptance: unknown link, weak password, no seat left (402), SSO required (403 with the flag), another e-mail (other 403), else network. */
+export function invitationErrorKey(err: unknown): string {
+  const s = err instanceof HttpErrorResponse ? err.status : 0;
+  const body = err instanceof HttpErrorResponse ? err.error : null;
+  if (s === 402 && body?.error === 'seats_exhausted') return 'invitation.seatsExhausted';
+  if (s === 403 && body?.ssoRequired) return 'invitation.ssoRequired';
+  return s === 404 ? 'invitation.invalid' : s === 400 ? 'auth.passwordHint' : s === 403 ? 'invitation.otherEmail' : 'auth.network';
+}
+
 /** Single-use invitation token (FR-ORG-08). Signed in with the invited e-mail: joins; no account yet: choose a password. */
 @Component({
   selector: 'st-invitation-page',
@@ -48,7 +57,7 @@ export class InvitationPage {
     } catch (err) {
       const s = err instanceof HttpErrorResponse ? err.status : 0;
       if (s === 401) { await this.router.navigate(['/login'], { queryParams: { redirect: `/invitation/${this.token()}` } }); return; } // account exists: sign in first
-      this.error.set(this.t(s === 404 ? 'invitation.invalid' : s === 400 ? 'auth.passwordHint' : s === 403 ? 'invitation.otherEmail' : 'auth.network'));
+      this.error.set(this.t(invitationErrorKey(err)));
     } finally { this.busy.set(false); }
   }
 }
