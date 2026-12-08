@@ -192,6 +192,8 @@ reads `error` and `module`). The decision:
 Without an organization (instance task), only the license can grant. If reading the subscription fails, the error propagates (500):
 the module never opens by default. The `features.sso = false` field of a plan remains an operator switch: it refuses (403) the entire SSO configuration (sign-in, domains, verification, application) even if the module is available. SSO sign-in and deletion stay open.
 
+Extended replay (`extended_replay`): the replay duration of a project is `retention_replay_days` (at most 90 for new settings), or `retention_replay_extended_days` (91 to 730) while the organization has the module. The daily `retention` task asks the gate for each project that has an extended value. When the module is lost (subscription ended, license expired), the base duration applies from the next run: replays older than it, but inside the extended duration, are then deleted. If the gate cannot answer (for example the subscription cannot be read), the replay purge skips that project and retries at the next run; the purge of session rows keeps them.
+
 ## /metrics
 
 - `METRICS_TOKEN` set: `Authorization: Bearer <token>` required (401 otherwise).

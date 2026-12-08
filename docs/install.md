@@ -106,7 +106,8 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 |---|---|
 | `ai_replay` | AI session summaries (code in `ee/`, absent from an AGPL instance) |
 | `sso` | Per-organization OIDC SSO configuration (SSO login that is already configured never stops working) |
-| `extended_replay`, `s3_export`, `audit_log_advanced` | Reserved: no feature yet (see docs/TODO.md) |
+| `extended_replay` | Per-project replay retention from 91 to 730 days (the base maximum is 90). Without the module the base duration applies |
+| `s3_export`, `audit_log_advanced` | Reserved: no feature yet (see docs/TODO.md) |
 
 **Self-hosted instance**: without a key, the whole core works and the paid modules are off (402 `module_required` on their routes). To enable them, put the key you received from the vendor in the environment:
 

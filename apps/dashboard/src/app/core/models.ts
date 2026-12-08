@@ -26,10 +26,12 @@ export interface Project {
   /** Linked GitHub repo (owner/repo) and its browser URL; null or absent = no GitHub control anywhere. Written only by the /github routes. */
   githubRepo?: string | null; githubRepoId?: number | null; githubHtmlUrl?: string | null; githubSourceRoot?: string; githubTagPrefix?: string;
   githubAutoIssues?: boolean; githubAutoThreshold?: number; githubAutoSince?: string | null;
+  /** Paid module extended_replay: replay days kept instead of retentionReplayDays (91..730); null or absent = not set. Written only by its own route. */
+  retentionReplayExtendedDays?: number | null;
 }
 type GithubFields = 'githubRepo' | 'githubRepoId' | 'githubHtmlUrl' | 'githubSourceRoot' | 'githubTagPrefix' | 'githubAutoIssues' | 'githubAutoThreshold' | 'githubAutoSince';
 /** PATCH /projects/:id refuses the github* columns (400): they are left out of the type so the settings form can never send them. */
-export type ProjectPatch = Partial<Omit<Project, 'id' | 'organizationId' | 'publicKey' | 'createdAt' | GithubFields>>;
+export type ProjectPatch = Partial<Omit<Project, 'id' | 'organizationId' | 'publicKey' | 'createdAt' | 'retentionReplayExtendedDays' | GithubFields>>;
 /** Repo link of a project, or null when it has none. */
 export const githubOf = (p: Project | null | undefined): { repo: string; htmlUrl: string; sourceRoot: string; tagPrefix: string } | null =>
   p?.githubRepo && p.githubHtmlUrl ? { repo: p.githubRepo, htmlUrl: p.githubHtmlUrl, sourceRoot: p.githubSourceRoot ?? '', tagPrefix: p.githubTagPrefix ?? '' } : null;
