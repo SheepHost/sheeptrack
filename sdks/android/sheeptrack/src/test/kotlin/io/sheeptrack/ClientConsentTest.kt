@@ -227,6 +227,27 @@ class ClientConsentTest {
         assertEquals(listOf("as-user"), ev.map { it.getString("event") }.filter { it == "as-user" })
     }
 
+    // ---- receipts shared with the server tests -------------------------------------------------------------------------
+
+    /** Receipts of packages/protocol/test-vectors/consent-receipts.json: the server tests run the same ones against its validation rules. */
+    @Test fun consentReceiptsMatchTheSharedFixture() {
+        val fixture = JSONObject(File("../../../packages/protocol/test-vectors/consent-receipts.json").readText()).getJSONArray("cases")
+        val cases = (0 until fixture.length()).map { fixture.getJSONObject(it) }.filter { c -> (0 until c.getJSONArray("sdk").length()).any { c.getJSONArray("sdk").getString(it) == "android" } }
+        assertEquals(3, cases.size)
+        for (c in cases) {
+            val expected = c.getJSONObject("receipt")
+            val prev = c.optJSONObject("previous")
+            val s = sdk(ClientHarness.config()) { dir -> if (prev != null) seedConsent(dir, CATEGORIES.associateWith { prev.optBoolean(it, false) }, id = expected.getString("consent_id")) }
+            val choices = expected.getJSONObject("choices")
+            s.client.applyChoice(CATEGORIES.associateWith { choices.optBoolean(it, false) }, if (expected.getString("source") == "withdraw") "api" else expected.getString("source")); s.idle()
+            val sent = backend.requests.last { it.path == "/i/v1/consent" }.json!!
+            sent.put("api_key", expected.getString("api_key")); sent.put("consent_id", expected.getString("consent_id"))
+            for (k in listOf("api_key", "consent_id", "policy_version", "source")) assertEquals(c.getString("name") + " " + k, expected.get(k), sent.get(k))
+            for (k in CATEGORIES) assertEquals(c.getString("name") + " " + k, expected.getJSONObject("choices").optBoolean(k, false), sent.getJSONObject("choices").optBoolean(k, false))
+            assertEquals(c.getString("name"), expected.getJSONObject("choices").length(), sent.getJSONObject("choices").length())
+        }
+    }
+
     // ---- sampling, session end, props ---------------------------------------------------------------------------------
 
     @Test fun eventsBufferedBeforeTheConfigAreSampledWhenItArrives() {
