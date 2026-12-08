@@ -42,6 +42,9 @@ function cleanNode(n: SNode | undefined, base?: string, canvas?: (id: number, ur
   const attrs = attrMap(n.attributes);
   cleanAttributes(attrs);
   absolutize(attrs, base);
+  // A stylesheet rrweb could not inline is loaded from the recorded site. The player's origin would fail that site's CORS check
+  // (crossorigin), and SRI requires CORS (integrity): either one blocks the sheet (#79).
+  if (attrs && typeof n.tagName === 'string' && n.tagName.toLowerCase() === 'link') { delete attrs.crossorigin; delete attrs.integrity; }
   if (attrs && 'rr_dataURL' in attrs) {
     // Canvas content is painted by CanvasPainter after strict validation; rrweb would load any URL through an <img>.
     if (typeof n.tagName === 'string' && n.tagName.toLowerCase() === 'canvas' && typeof n.id === 'number') canvas?.(n.id, attrs.rr_dataURL);

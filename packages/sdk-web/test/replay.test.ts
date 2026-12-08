@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { baseCfg } from './helpers.js';
-import { cleanSrcset, start } from '../src/replay.js';
+import { cleanSrcset, scrubEvent, start } from '../src/replay.js';
 
 beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
@@ -200,6 +200,51 @@ it('mailto: / tel: / sms: links are reduced to their scheme, and an e-mail addre
   expect(all).toContain('tel:*');
   expect(all).toContain('sms:*');
   expect(all).toContain('plain label'); // what is not sensitive is kept
+});
+
+it('#79: an inlined stylesheet (_cssText) keeps asset names like bg@2x.png; real addresses in it and in other attributes are masked', async () => {
+  const css = '.box{display:flex;background:url(/_nuxt/bg@2x.Dk3j.png)}';
+  document.head.innerHTML = `<style>${css}</style>`; // full snapshot path
+  document.body.innerHTML = '<div class="box">x</div>';
+  const chunks: string[] = [];
+  const h = start(ctxFor(chunks));
+  const late = document.createElement('style'); // mutation path
+  late.textContent = '.late{content:"contact@example.com"}';
+  late.setAttribute('data-owner', 'jane.doe@example.com');
+  document.head.appendChild(late);
+  await vi.advanceTimersByTimeAsync(5000);
+  h.pause();
+  await vi.advanceTimersByTimeAsync(10);
+  const all = chunks.join('');
+  expect(all).toContain('bg@2x.Dk3j.png');
+  expect(all).toContain('"_cssText":".late { content: \\"[email]\\"; }"'); // the address goes, the rule stays
+  expect(all).not.toMatch(/"_cssText":"[^"]*contact@example\.com/);
+  expect(all).not.toContain('jane.doe');
+  document.head.innerHTML = '';
+});
+
+it('#79: a late <link> stylesheet keeps its _cssText in the attribute mutation rrweb emits once it loads', () => {
+  const drop: string[] = [];
+  const css = '.box{display:flex;background:url(/_nuxt/bg@2x.Dk3j.png)}';
+  const ev = { type: 3, data: { source: 0, adds: [], removes: [], texts: [], attributes: [{ id: 7, attributes: { _cssText: css, crossorigin: '', 'data-x': 'a.b@example.com' } }] } };
+  scrubEvent(ev, drop);
+  expect(ev.data.attributes[0].attributes).toEqual({ _cssText: css, crossorigin: '', 'data-x': '********' });
+});
+
+it('#79: in an inlined stylesheet, a JWT and addresses are replaced in place; asset names and the other rules stay', () => {
+  const css = '.u{background:url(/avatar?t=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP)}.m:after{content:"jane.doe@example.com"}'
+    + '@font-face{src:url(/f/Inter@3.woff2)}.l{background:url(/logo@2x.png?v=3) no-repeat}';
+  const ev = { type: 3, data: { source: 0, adds: [], removes: [], texts: [], attributes: [{ id: 7, attributes: { _cssText: css } }] } };
+  scrubEvent(ev, []);
+  expect(ev.data.attributes[0].attributes._cssText).toBe(
+    '.u{background:url(/avatar?t=[jwt])}.m:after{content:"[email]"}@font-face{src:url(/f/Inter@3.woff2)}.l{background:url(/logo@2x.png?v=3) no-repeat}');
+});
+
+it('#79: a stylesheet over 1000 characters is not scanned (bounded, like other attributes)', () => {
+  const css = `.a{content:"x@example.com"}${' '.repeat(1000)}`;
+  const ev = { type: 3, data: { source: 0, adds: [], removes: [], texts: [], attributes: [{ id: 7, attributes: { _cssText: css } }] } };
+  scrubEvent(ev, []);
+  expect(ev.data.attributes[0].attributes._cssText).toBe(css);
 });
 
 it('a very long attribute (base64, inline style) is not scanned: recording stays fast', async () => {
