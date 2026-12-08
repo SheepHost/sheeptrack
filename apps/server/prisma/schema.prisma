@@ -434,6 +434,8 @@ model Event {
   // Also in the database, not expressible here: covering indexes (project_id, name, ts) INCLUDE (...) and (project_id, ts) INCLUDE (...)
   // for index-only scans (migration analytics_perf), which replace the plain (project_id, name, ts) index.
   @@index([projectId, distinctId, ts])
+  // Also in the database only (migration issues_explorer_indexes): partial (project_id, session_id, ts) WHERE session_id IS NOT NULL, and
+  // (project_id, (props ->> 'fingerprint'), ts) WHERE name = '$error' for the occurrences of an issue.
   @@index([projectId, receivedAt])
   @@map("events")
 }
@@ -573,6 +575,7 @@ model Issue {
 
   @@unique([projectId, fingerprint])
   @@index([projectId, lastSeen(sort: Desc)])
+  @@index([projectId, firstSeen(sort: Desc)])
   @@index([projectId, githubState])
   @@map("issues")
 }

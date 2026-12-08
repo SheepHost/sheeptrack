@@ -10,11 +10,21 @@ const COLS = sql`e.id::text AS id, e.ts, e.name, e.distinct_id, ${UID} AS uid, e
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * Events of one person, written so that the (project_id, distinct_id, ts) index applies: `UID = x` hides the column behind a
+ * COALESCE over the identity join. The person's raw ids are the anonymous ids merged into it, plus the id itself when it is not
+ * merged into someone else (then the unified id of its events is another one, as in UID).
+ */
+const personSql = (s: Scope, id: string) => sql`e.distinct_id = ANY(ARRAY(
+  SELECT l.anonymous_id FROM identity_links l WHERE l.project_id = ${s.projectId}::uuid AND l.distinct_id = ${id}::text
+  UNION ALL
+  SELECT ${id}::text WHERE NOT EXISTS (SELECT 1 FROM identity_links l WHERE l.project_id = ${s.projectId}::uuid AND l.anonymous_id = ${id}::text)))`;
+
 /** Keyset pagination on (ts, id) descending: stable while new events arrive. */
 export async function listEvents(run: Run, s: Scope, q: ListSpec): Promise<{ events: EventRow[]; nextCursor: string | null }> {
   const extra = [];
   if (q.name) extra.push(sql`e.name = ${q.name}::text`);
-  if (q.distinctId) extra.push(sql`${UID} = ${q.distinctId}::text`);
+  if (q.distinctId) extra.push(personSql(s, q.distinctId));
   if (q.sessionId) extra.push(sql`e.session_id = ${q.sessionId}::text`);
   if (q.cursor) {
     const [ts, id] = Buffer.from(q.cursor, 'base64url').toString().split('|');
