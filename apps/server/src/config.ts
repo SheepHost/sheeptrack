@@ -50,6 +50,8 @@ export const config = {
   smtpFrom: e.SMTP_FROM ?? 'SheepTrack <no-reply@localhost>',
   oidc: e.OIDC_ISSUER ? { issuer: e.OIDC_ISSUER, clientId: required('OIDC_CLIENT_ID'), clientSecret: e.OIDC_CLIENT_SECRET ?? '' } : undefined,
   databaseMigrateUrl: e.DATABASE_MIGRATE_URL || undefined,
+  /** Read-only connection used by the daily backup (role sheeptrack_backup). Without it the backup falls back to databaseMigrateUrl. */
+  databaseBackupUrl: e.DATABASE_BACKUP_URL || undefined,
   /** Instance operators (superadmin): plans, organizations, support access. Needs a verified e-mail. */
   operatorEmails: (e.OPERATOR_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
   /** Multi mode: e-mail verification before first login (FR-ORG-11). */

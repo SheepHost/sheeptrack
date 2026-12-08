@@ -25,7 +25,10 @@ services:
       # Non-owner application role (RLS applied). The password is set by scripts/migrate.mjs.
       # APP_DB_PASSWORD and POSTGRES_PASSWORD: alphanumeric (no characters to encode in the URL).
       DATABASE_URL: postgresql://sheeptrack_app:${APP_DB_PASSWORD:?}@db:5432/sheeptrack
+      # Owner connection: used only by the startup migrations. entrypoint.sh drops it from the server process because DATABASE_BACKUP_URL is set.
       DATABASE_MIGRATE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?}@db:5432/sheeptrack
+      # Read-only role for the daily pg_dump (created by scripts/migrate.mjs, password set from this URL). Alphanumeric password.
+      DATABASE_BACKUP_URL: postgresql://sheeptrack_backup:${BACKUP_DB_PASSWORD:?}@db:5432/sheeptrack
       DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-20}
       ANALYTICS_CONCURRENCY: ${ANALYTICS_CONCURRENCY:-5}
       S3_ENDPOINT: ${S3_ENDPOINT:?}
