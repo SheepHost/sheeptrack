@@ -141,6 +141,8 @@ model Organization {
   invitations    Invitation[]
   auditLogs      AuditLog[]
   usage          OrgUsage[]
+  usageDaily     OrgUsageDaily[]
+  meteringState  OrgMeteringState?
   domains        OrgDomain[]
   ssoConnections SsoConnection[]
 
@@ -401,6 +403,28 @@ model OrgUsage {
 
   @@id([organizationId, period, metric])
   @@map("org_usage")
+}
+
+/// Per-day usage (UTC day): rolled up by the nightly metering for closed days, flag_evaluations incremented as they are counted.
+model OrgUsageDaily {
+  organizationId String       @map("organization_id") @db.Uuid
+  day            DateTime     @db.Date
+  /// events | replay_sessions | replay_bytes | projects | flag_evaluations
+  metric         String
+  value          BigInt       @default(0)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, day, metric])
+  @@map("org_usage_daily")
+}
+
+/// Last UTC day whose rollup in org_usage_daily is complete; the nightly metering resumes the day after.
+model OrgMeteringState {
+  organizationId String       @id @map("organization_id") @db.Uuid
+  rolledThrough  DateTime     @map("rolled_through") @db.Date
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("org_metering_state")
 }
 
 model Person {
