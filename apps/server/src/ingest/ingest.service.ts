@@ -16,7 +16,7 @@ import { PrismaService, type Tx } from '../core/prisma.service.js';
 import { RateLimiter } from '../core/rate-limiter.js';
 import { S3Service, objectKey } from '../core/s3.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
-import { UsageService, type OrgLimits } from '../core/usage.service.js';
+import { UsageService, usagePeriod, type OrgLimits } from '../core/usage.service.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { UUID_RE } from '../auth/auth.guard.js';
 import { ipBucket, sniffApiKey } from './guard.lib.js';
@@ -495,7 +495,7 @@ export class IngestService {
     if (existing) return { duplicate: true };
     // Storage is checked on every chunk (overQuota is cached in memory), session counts on the first one.
     if (await this.usage.overQuota(p.orgId, 'replay_bytes', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay storage quota reached');
-    if (!anyChunk) await this.checkReplayQuotas(p);
+    if (!anyChunk) await this.precheckReplayQuotas(p);
 
     const stored = isGzip(body) ? body : gzipSync(body);
     const digest = sha256(stored);
@@ -509,14 +509,15 @@ export class IngestService {
     const did = String(chunk.distinct_id).slice(0, 200);
     const checkpoint = isCheckpoint(kind, seq, chunk);
 
-    let newSession: boolean | null;
+    let claimed: { orgSessions: number | null } | null;
     try {
-      newSession = await this.prisma.withOrg(p.orgId, async (tx) => {
+      claimed = await this.prisma.withOrg(p.orgId, async (tx) => {
+        let isNew = false;
         if (!anyChunk) {
-          // First chunk of a session we have not seen: the project quota is checked under a lock held until commit, else six new sessions
-          // arriving together all read "1 below the quota" and all pass. A session another request just created is not new any more.
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.replay-quota:${p.id}`}))`;
-          if (!(await tx.replayChunk.findFirst({ where: { projectId: p.id, sessionId }, select: { seq: true } }))) await this.checkReplayQuotas(p, tx);
+          // First chunk of a session we have not seen. Concurrent first chunks of the SAME session are serialized by a lock on that session
+          // (held until commit); the loser then finds the chunk and no longer counts the session as new. Different sessions do not wait for each other.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.replay-session:${p.id}:${sessionId}`}))`;
+          isNew = !(await tx.replayChunk.findFirst({ where: { projectId: p.id, sessionId }, select: { seq: true } }));
         }
         const rows = await tx.$queryRaw<{ seq: number }[]>`
           INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256, has_full_snapshot)
@@ -533,18 +534,20 @@ export class IngestService {
             started_at = LEAST(sessions.started_at, EXCLUDED.started_at),
             ended_at = GREATEST(sessions.ended_at, EXCLUDED.ended_at),
             duration_ms = LEAST(extract(epoch FROM GREATEST(sessions.ended_at, EXCLUDED.ended_at) - LEAST(sessions.started_at, EXCLUDED.started_at)) * 1000, 2147483647)::int`;
-        return (await tx.replayChunk.count({ where: { projectId: p.id, sessionId } })) === 1;
+        // The quotas are durable counters bumped with a conditional upsert: the row lock makes the check and the increment one step, so any number
+        // of concurrent new sessions can never go past a limit. Last statement of the transaction, to hold the counter rows as briefly as possible.
+        return { orgSessions: isNew ? await this.claimReplaySession(p, tx) : null };
       });
     } catch (e) {
       if (e instanceof TooManyRequestsException) await this.dropUnreferencedObject(p, s3Key); // refused after the upload: nothing points to the object
       throw e;
     }
-    if (newSession === null) {
+    if (claimed === null) {
       await this.dropLosingObject(p, where, s3Key);
       return { duplicate: true };
     }
     this.usage.add(p.orgId, 'replay_bytes', stored.length);
-    if (newSession) this.usage.add(p.orgId, 'replay_sessions', 1);
+    if (claimed.orgSessions !== null) this.usage.observe(p.orgId, 'replay_sessions', claimed.orgSessions);
     this.metrics.replayBytes.inc(stored.length);
     return { stored: true };
   }
@@ -560,17 +563,37 @@ export class IngestService {
     }
   }
 
-  /**
-   * Session counts, checked once per session on its first chunk: org plan (FR-ORG-06) and project monthly quota (FR-PRJ-09).
-   * Called a first time without a transaction (cheap refusal before the upload), then again under the project lock with the transaction that stores the chunk.
-   */
-  private async checkReplayQuotas(p: ProjectCtx, tx?: Tx) {
+  /** Cheap refusal before the upload, from the durable counters. The authoritative check is claimReplaySession, inside the storing transaction. */
+  private async precheckReplayQuotas(p: ProjectCtx) {
     if (await this.usage.overQuota(p.orgId, 'replay_sessions', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay quota reached');
     if (p.replayQuotaMonth === null) return;
-    const monthStart = new Date(new Date().toISOString().slice(0, 7) + '-01T00:00:00Z');
-    const count = (t: Tx) => t.session.count({ where: { projectId: p.id, hasReplay: true, startedAt: { gte: monthStart } } });
-    const n = await (tx ? count(tx) : this.prisma.withOrg(p.orgId, count));
-    if (n >= p.replayQuotaMonth) throw new TooManyRequestsException(3600, 'Project replay quota reached');
+    const period = usagePeriod();
+    const row = await this.prisma.withOrg(p.orgId, (tx) => tx.projectUsage.findUnique({ where: { projectId_period_metric: { projectId: p.id, period, metric: 'replay_sessions' } } }));
+    if (Number(row?.value ?? 0) >= p.replayQuotaMonth) throw new TooManyRequestsException(3600, 'Project replay quota reached');
+  }
+
+  /**
+   * Counts a new replay session against the org plan (FR-ORG-06) and the project monthly quota (FR-PRJ-09), in the transaction that stores its first chunk.
+   * Returns the org counter after the increment. Throws 429 (the transaction rolls back, so neither counter moves) when a limit is reached.
+   */
+  private async claimReplaySession(p: ProjectCtx, tx: Tx): Promise<number> {
+    const period = usagePeriod();
+    const UNLIMITED = Number.MAX_SAFE_INTEGER;
+    const orgMax = p.limits.replay_sessions_per_month ?? UNLIMITED;
+    if (orgMax <= 0) throw new TooManyRequestsException(3600, 'Monthly replay quota reached');
+    const org = await tx.$queryRaw<{ value: bigint }[]>`
+      INSERT INTO org_usage (organization_id, period, metric, value) VALUES (${p.orgId}::uuid, ${period}, 'replay_sessions', 1)
+      ON CONFLICT (organization_id, period, metric) DO UPDATE SET value = org_usage.value + 1 WHERE org_usage.value < ${orgMax}::bigint
+      RETURNING value`;
+    if (!org.length) throw new TooManyRequestsException(3600, 'Monthly replay quota reached');
+    const projectMax = p.replayQuotaMonth ?? UNLIMITED;
+    if (projectMax <= 0) throw new TooManyRequestsException(3600, 'Project replay quota reached');
+    const project = await tx.$queryRaw<{ value: bigint }[]>`
+      INSERT INTO project_usage (project_id, organization_id, period, metric, value) VALUES (${p.id}::uuid, ${p.orgId}::uuid, ${period}, 'replay_sessions', 1)
+      ON CONFLICT (project_id, period, metric) DO UPDATE SET value = project_usage.value + 1 WHERE project_usage.value < ${projectMax}::bigint
+      RETURNING value`;
+    if (!project.length) throw new TooManyRequestsException(3600, 'Project replay quota reached');
+    return Number(org[0].value);
   }
 
   /** Deletes an uploaded object no chunk row points to (best effort: the bucket reconciliation removes it later if this fails). */
