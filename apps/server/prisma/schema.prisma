@@ -455,6 +455,9 @@ model PageviewFact {
   browser        String?
   os             String?
   platform       String?
+  medium         String?
+  term           String?
+  content        String?
 
   @@id([projectId, ts, id])
   @@map("pageview_facts")

@@ -12,23 +12,23 @@ export interface WebResult {
   /** Share of sessions with a single page view. */
   bounceRate: number | null;
   series: { bucket: string; pageviews: number; visitors: number }[];
-  pages: Ranked[]; entryPages: Ranked[]; sources: Ranked[]; campaigns: Ranked[]; countries: Ranked[]; browsers: Ranked[]; systems: Ranked[]; platforms: Ranked[];
+  pages: Ranked[]; entryPages: Ranked[]; sources: Ranked[]; campaigns: Ranked[]; mediums: Ranked[]; terms: Ranked[]; contents: Ranked[]; countries: Ranked[]; browsers: Ranked[]; systems: Ranked[]; platforms: Ranked[];
 }
 
-const DIMS = ['pages', 'sources', 'campaigns', 'countries', 'browsers', 'systems', 'platforms'] as const;
+const DIMS = ['pages', 'sources', 'campaigns', 'mediums', 'terms', 'contents', 'countries', 'browsers', 'systems', 'platforms'] as const;
 type Dim = (typeof DIMS)[number];
 /** Values kept per dimension (and entry pages): a list this long may have been cut. */
 export const WEB_TOP = 10;
 const TOP = WEB_TOP;
 
 type Col = Dim | 'did' | 'session_id' | 'ts' | 'id' | 'uid' | 'sid';
-const FACT_COL: Record<Dim, string> = { pages: 'path', sources: 'source', campaigns: 'campaign', countries: 'country', browsers: 'browser', systems: 'os', platforms: 'platform' };
+const FACT_COL: Record<Dim, string> = { pages: 'path', sources: 'source', campaigns: 'campaign', mediums: 'medium', terms: 'term', contents: 'content', countries: 'country', browsers: 'browser', systems: 'os', platforms: 'platform' };
 const prop = (k: string) => sql`NULLIF(e.props ->> ${k}::text, '')`;
 /** The same values pageview_facts holds (st_pageview_fact), computed from raw events when a property filter rules the facts out. */
 const RAW_COL: Record<Dim, Sql> = {
   pages: pathSql(sql`COALESCE(e.props ->> 'url', e.props ->> 'screen', '')`),
   sources: sql`COALESCE(${prop('utm_source')}, ${hostSql(sql`e.props ->> 'referrer'`)}, '(direct)')`,
-  campaigns: prop('utm_campaign'), countries: prop('country'), browsers: prop('browser'), systems: prop('os'), platforms: prop('platform'),
+  campaigns: prop('utm_campaign'), mediums: prop('utm_medium'), terms: prop('utm_term'), contents: prop('utm_content'), countries: prop('country'), browsers: prop('browser'), systems: prop('os'), platforms: prop('platform'),
 };
 
 const cohorts = (f: Filters) => !!(f.cohortIds?.length || f.excludeCohortIds?.length);
@@ -141,6 +141,6 @@ export async function web(fork: Fork, s: Scope, q: WebSpec): Promise<WebResult> 
     avgSessionSeconds: se.dur, bounceRate: se.sessions ? se.single / se.sessions : null,
     series: series_.map((r) => ({ bucket: r.b, pageviews: num(r.pv), visitors: num(r.vis) })),
     pages: ranked('pages'), entryPages: en.map((r) => ({ value: r.value, pageviews: num(r.pv), visitors: num(r.vis) })),
-    sources: ranked('sources'), campaigns: ranked('campaigns'), countries: ranked('countries'), browsers: ranked('browsers'), systems: ranked('systems'), platforms: ranked('platforms'),
+    sources: ranked('sources'), campaigns: ranked('campaigns'), mediums: ranked('mediums'), terms: ranked('terms'), contents: ranked('contents'), countries: ranked('countries'), browsers: ranked('browsers'), systems: ranked('systems'), platforms: ranked('platforms'),
   };
 }
