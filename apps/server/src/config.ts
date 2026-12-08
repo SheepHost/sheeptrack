@@ -72,7 +72,7 @@ export const config = {
     /** Milliseconds a slot can be held; the request is cut after that. */
     timeoutMs: positiveInt('SOURCEMAP_UPLOAD_TIMEOUT_MS', e.SOURCEMAP_UPLOAD_TIMEOUT_MS, 120_000, 1000),
   },
-  /** Organization exports running at once, per replica: each holds a database connection for up to ten minutes (one per organization at most). */
+  /** Organization exports running at once, per replica: each reads the database page by page for as long as it runs (one per organization at most). */
   exportConcurrency: positiveInt('EXPORT_CONCURRENCY', e.EXPORT_CONCURRENCY, 2),
   consentLogRetentionDays: positiveInt('CONSENT_LOG_RETENTION_DAYS', e.CONSENT_LOG_RETENTION_DAYS, 395),
   s3: {

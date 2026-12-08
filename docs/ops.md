@@ -225,6 +225,8 @@ Restoring a single organization is not tooled in v1 (backups are global).
 
 - Request: `POST /api/v1/organizations/:orgId/deletion` (owner); can be canceled (`DELETE`) until the grace period has elapsed. Do the export beforehand
   (`POST .../export`, download `GET .../exports/:id`): exports are deleted with the organization.
+  An export leaves out rows already past their project's retention (events, sessions, replay chunks, heatmaps, consent receipts), as the daily job would delete them. It reads page by page and holds no long transaction, so a big organization takes as long as it needs; it is not one snapshot.
+  An archive is a copy: erasing a person or letting retention run later does not change an archive already made.
 - Support access: the owner grants it (`POST .../support-access`, 1 to 168 h), the operator uses `POST /api/v1/operator/support/impersonate`.
   `GET /api/v1/me` returns `support: { expiresAt }` during a support session (banner to be displayed by the dashboard).
 
