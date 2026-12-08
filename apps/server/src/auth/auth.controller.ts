@@ -84,9 +84,10 @@ export class AuthController {
   @Post('auth/login')
   @HttpCode(200)
   async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const user = await this.auth.login(dto.email, dto.password, dto.totp, req.ip ?? '');
+    const user = await this.auth.login(dto.email, dto.password, dto.totp, req.ip ?? '', req.cookies);
     const orgId = await this.auth.defaultOrg(user.id);
     await this.auth.issueSession(res, user.id, orgId);
+    this.auth.issueDeviceCookie(res, user.id);
     return this.auth.me(user.id, orgId);
   }
 

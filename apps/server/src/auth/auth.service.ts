@@ -10,6 +10,7 @@ import { defaultPlanId } from '../core/usage.service.js';
 import { MailerService } from '../core/mailer.service.js';
 import { isDisposable } from './disposable.js';
 import { AuditService } from '../core/audit.service.js';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { decrypt, encrypt, randomToken, sha256 } from '../core/crypto.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { RateLimiter } from '../core/rate-limiter.js';
@@ -21,13 +22,19 @@ export const CSRF_COOKIE = 'st_csrf';
 export const CSRF_HEADER = 'x-csrf-token';
 const SESSION_DAYS = 7;
 const LOGIN_WINDOW_S = 900;
+/** Failed logins one account absorbs per window, from any client: past it, only clients holding a valid device cookie may still try. */
+const LOGIN_FAILS_PER_ACCOUNT = 50;
+/** Device cookie (OWASP "device cookies"): set after a successful login, signed, one per account, valid 90 days. */
+export const DEVICE_COOKIE_PREFIX = 'st_dev_';
+export const DEVICE_COOKIE_PATH = '/api/v1/auth';
+const DEVICE_DAYS = 90;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VERIFY_HOURS = 48;
 /** Public mail endpoints (reset, verification resend), per hour: per client, per client and address, and per address in total. */
 const MAIL_REQ_PER_IP = 5;
 const MAIL_REQ_PER_CLIENT_ACCOUNT = 3;
-const MAIL_CAP_PER_ACCOUNT = 20;
+const MAIL_CAP_PER_ACCOUNT = 5;
 const RESET_MINUTES = 60;
 /** Detached tasks kept at once, and how long shutdown waits for them. */
 const MAX_DETACHED = 1000;
@@ -185,10 +192,10 @@ export class AuthService implements BeforeApplicationShutdown {
 
   /**
    * Ceiling on the mails one address receives per hour whatever the clients. Reaching it never changes the answer (it stays generic):
-   * the mail is just not sent, and the log says so. The ceiling is well above what a single client can ask for.
+   * the mail is just not sent, and the log says so. One bucket per address, shared by reset and verification mails.
    */
   private mailCapReached(kind: 'reset' | 'resend', email: string): boolean {
-    if (!this.signups.take(`${kind}-mails:${email}`, MAIL_CAP_PER_ACCOUNT / 3600, MAIL_CAP_PER_ACCOUNT)) return false;
+    if (!this.signups.take(`mails:${email}`, MAIL_CAP_PER_ACCOUNT / 3600, MAIL_CAP_PER_ACCOUNT)) return false;
     this.log.warn(`${kind} mail skipped: hourly ceiling for one address reached`);
     return true;
   }
@@ -240,26 +247,71 @@ export class AuthService implements BeforeApplicationShutdown {
   }
 
   /**
-   * Login with throttling per client (IP) and per client and e-mail (SEC-09); constant work for unknown e-mails. There is no bucket
-   * shared by every client of one account: whoever types a wrong password only uses up their own allowance.
+   * Login with throttling per client (IP) and per client and e-mail (SEC-09); constant work for unknown e-mails. Wrong guesses also
+   * fill a per-account bucket (all clients): once full it refuses (429) only clients without a valid device cookie of that account,
+   * so guesses spread over many addresses stay limited while the owner, who logged in before, is never locked out.
    */
-  async login(emailRaw: string, password: string, totpCode: string | undefined, ip: string) {
+  async login(emailRaw: string, password: string, totpCode: string | undefined, ip: string, cookies?: Record<string, unknown>) {
     const email = normalizeEmail(emailRaw);
     const client = ipBucket(ip);
     const wait = Math.max(this.attempts.take(`ip:${client}`, 30 / LOGIN_WINDOW_S, 30), this.attempts.take(`login:${client}|${email}`, 10 / LOGIN_WINDOW_S, 10));
     if (wait) throw new TooManyRequestsException(wait, 'Too many login attempts');
     const user = await this.prisma.user.findUnique({ where: { email } });
+    const known = !!user && this.isKnownDevice(user.id, cookies?.[this.deviceCookieName(user.id)]);
+    const accountWait = this.attempts.peek(`fails:${email}`, LOGIN_FAILS_PER_ACCOUNT / LOGIN_WINDOW_S, LOGIN_FAILS_PER_ACCOUNT);
+    if (accountWait && !known) throw new TooManyRequestsException(accountWait, 'Too many login attempts');
     this.dummyHash ??= this.hashPassword(randomToken());
     const ok = await argon2.verify(user?.passwordHash ?? (await this.dummyHash), password).catch(() => false);
-    if (!user || !user.passwordHash || !ok) throw new UnauthorizedException('Invalid credentials');
+    if (!user || !user.passwordHash || !ok) { this.countFailure(email); throw new UnauthorizedException('Invalid credentials'); }
     if (config.requireEmailVerification && !user.emailVerifiedAt) throw new ForbiddenException({ statusCode: 403, message: 'E-mail not verified', emailNotVerified: true });
     await this.assertNoSsoEnforced(user.email);
     if (user.totpEnabled) {
       if (!totpCode) throw new UnauthorizedException({ statusCode: 401, message: 'TOTP code required', totpRequired: true });
-      if (!(await this.useTotp(user, totpCode))) throw new UnauthorizedException('Invalid TOTP code');
+      if (!(await this.useTotp(user, totpCode))) { this.countFailure(email); throw new UnauthorizedException('Invalid TOTP code'); }
     }
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     return user;
+  }
+
+  private countFailure(email: string) {
+    this.attempts.take(`fails:${email}`, LOGIN_FAILS_PER_ACCOUNT / LOGIN_WINDOW_S, LOGIN_FAILS_PER_ACCOUNT);
+  }
+
+  // ---- Device cookie: tells the owner's usual browsers from strangers when the account bucket is full ----
+  private deviceId(userId: string) {
+    return sha256(`device-user:${userId}`).slice(0, 32);
+  }
+
+  /** One cookie per account, so a browser used for several accounts keeps them all. The name holds a hash, never the address. */
+  deviceCookieName(userId: string) {
+    return DEVICE_COOKIE_PREFIX + this.deviceId(userId).slice(0, 12);
+  }
+
+  private deviceMac(payload: string) {
+    return createHmac('sha256', `device-cookie:${config.jwtSecret}`).update(payload).digest('base64url');
+  }
+
+  /** `<expiry ms>.<hash of the user id>.<HMAC>`: nothing readable about the account. */
+  signDevice(userId: string, now = Date.now()) {
+    const payload = `${now + DEVICE_DAYS * 86_400_000}.${this.deviceId(userId)}`;
+    return `${payload}.${this.deviceMac(payload)}`;
+  }
+
+  /** True only for an untampered, unexpired cookie issued for this very account. */
+  isKnownDevice(userId: string, raw: unknown, now = Date.now()): boolean {
+    if (typeof raw !== 'string' || raw.length > 200) return false;
+    const parts = raw.split('.');
+    if (parts.length !== 3) return false;
+    const [exp, id, mac] = parts;
+    const expected = Buffer.from(this.deviceMac(`${exp}.${id}`));
+    const given = Buffer.from(mac);
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) return false;
+    return /^\d+$/.test(exp) && Number(exp) > now && id === this.deviceId(userId);
+  }
+
+  /** Marks this browser as known for the account (called after a complete login: password, then TOTP when enabled). */
+  issueDeviceCookie(res: Response, userId: string) {
+    res.cookie(this.deviceCookieName(userId), this.signDevice(userId), { httpOnly: true, secure: secureCookies, sameSite: 'lax', path: DEVICE_COOKIE_PATH, maxAge: DEVICE_DAYS * 86_400_000 });
   }
 
   /** FR-ORG-09: a verified domain with SSO enforced (and a live connection) forbids password login for its addresses. */

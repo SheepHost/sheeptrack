@@ -275,7 +275,22 @@ test('reset requests: the owner is not blocked by another client; the hourly mai
   await assert.rejects(s.auth.requestPasswordReset('owner@example.com', '9.9.9.9'), (e: any) => e.getStatus() === 429);
   await s.request('owner@example.com', '8.8.8.8'); // another client: served
   assert.equal(s.mails.length, 4);
-  // Many clients, one address: the 20 mails of the hour go out, the rest is dropped with the same (generic) answer.
+  // Many clients, one address: the 5 mails of the hour go out, the rest is dropped with the same (generic) answer.
   for (let i = 0; i < 20; i++) await s.request('owner@example.com', `10.0.0.${i}`);
-  assert.equal(s.mails.length, 20, 'ceiling of 20 mails per address and hour');
+  assert.equal(s.mails.length, 5, 'ceiling of 5 mails per address and hour');
+});
+
+test('mail ceiling: one bucket per address shared by reset and verification resend', async () => {
+  const s = setup();
+  const sent: string[] = [];
+  (s.auth as unknown as { mailer: { send: (to: string, subject: string) => Promise<void> } }).mailer.send = async (_to: string, subject: string) => { sent.push(subject); };
+  (s.user as { emailVerifiedAt: Date | null }).emailVerifiedAt = null;
+  (s.auth as unknown as { prisma: Record<string, any> }).prisma.emailVerification = { deleteMany: async () => ({ count: 0 }), create: async () => ({}) };
+  for (let i = 0; i < 3; i++) { await s.auth.requestPasswordReset('owner@example.com', `10.1.0.${i}`); await s.auth.drain(); }
+  for (let i = 0; i < 6; i++) { await s.auth.resendVerification('owner@example.com', `10.2.0.${i}`); await s.auth.drain(); }
+  assert.equal(sent.length, 5, '3 reset + 2 verification, then nothing');
+  assert.equal(sent.filter((x) => /Reset/.test(x)).length, 3);
+  assert.equal(sent.filter((x) => /Confirm/.test(x)).length, 2);
+  await s.auth.requestPasswordReset('owner@example.com', '10.3.0.1'); await s.auth.drain();
+  assert.equal(sent.length, 5, 'the other kind is refused too');
 });
