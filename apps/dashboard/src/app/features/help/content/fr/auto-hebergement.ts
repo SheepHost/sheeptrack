@@ -32,7 +32,7 @@ L'application se connecte à la base avec le rôle \`sheeptrack_app\`, qui n'est
       body: `À renseigner dans Dokploy.
 
 Obligatoires :
-- \`SHEEPTRACK_IMAGE\` : \`ghcr.io/<owner>/sheeptrack@sha256:...\`, le digest publié par la CI ;
+- \`PUBLIC_URL\` : l'adresse publique de l'instance, par exemple \`https://analytics.example.com\` ;
 - \`POSTGRES_PASSWORD\` (migrations) et \`APP_DB_PASSWORD\` (application) ;
 - \`S3_ENDPOINT\`, \`S3_ACCESS_KEY\`, \`S3_SECRET_KEY\` ;
 - \`JWT_SECRET\`, \`ENCRYPTION_KEY\` ;
@@ -42,8 +42,8 @@ Facultatives :
 - \`S3_BUCKET\` (\`sheeptrack\`) et \`S3_REGION\` (\`us-east-1\`) ;
 - \`PLAYER_ORIGIN\` : second domaine pour le replay (voir la section suivante) ;
 - \`TENANCY_MODE\` : \`single\` (défaut) ou \`multi\` ;
-- \`SIGNUP_ENABLED\` : inscription libre, en mode \`multi\` seulement ;
-- \`SMTP_URL\` et \`SMTP_FROM\` : e-mails d'invitation et de vérification. Vides, les liens sont écrits dans les journaux ;
+- \`SIGNUP_ENABLED\` : inscription libre, en mode \`multi\` seulement (\`false\` par défaut : en mode \`multi\`, personne ne peut créer de compte tant que vous ne l'activez pas) ;
+- \`SMTP_URL\` et \`SMTP_FROM\` : e-mails d'invitation, de vérification et de réinitialisation de mot de passe. Sans eux, rien n'est envoyé, et en production les journaux ne contiennent pas les liens non plus ;
 - \`OIDC_ISSUER\`, \`OIDC_CLIENT_ID\`, \`OIDC_CLIENT_SECRET\` : SSO de toute l'instance ;
 - \`CONSENT_LOG_RETENTION_DAYS\` (395) et \`LOG_LEVEL\` (\`info\`).
 
@@ -55,7 +55,7 @@ Ajoutées par l'exploitation (\`docs/ops.md\`) :
 - \`ORG_DELETION_GRACE_DAYS\` : délai de grâce avant suppression d'une organisation, 14 par défaut ;
 - \`DATABASE_MIGRATE_URL\` : connexion propriétaire, déjà posée par le compose. La sauvegarde l'utilise aussi.
 
-Dans le compose, \`PUBLIC_URL\` et la règle Traefik \`Host(...)\` sont écrits pour \`analytics.example.com\` : remplacez-les par votre domaine.`,
+Le domaine se règle dans l'onglet Domains du service compose dans Dokploy (service \`app\`, port 3000), pas dans le fichier compose.`,
     },
     {
       id: 'proxy',
@@ -70,7 +70,7 @@ Jamais un sous-réseau entier : tout conteneur du réseau pourrait alors falsifi
 
 **\`PLAYER_ORIGIN\`** permet d'afficher les replays. Le player rejoue la page enregistrée dans une iframe, et il ne peut le faire que depuis une origine différente de celle du dashboard, sinon le contenu enregistré pourrait lire les cookies du dashboard. Donc :
 
-- 1. Créez un second domaine, par exemple \`player.analytics.example.com\`, qui pointe vers le même conteneur : ajoutez \`|| Host(...)\` à la règle Traefik \`sheeptrack.rule\`.
+- 1. Créez un second domaine, par exemple \`player.analytics.example.com\`, qui pointe vers le même conteneur : ajoutez-le dans le même onglet Domains.
 - 2. Posez \`PLAYER_ORIGIN=https://player.analytics.example.com\`. Le serveur refuse de démarrer si c'est la même origine que \`PUBLIC_URL\`.
 - 3. Ne posez jamais de cookie \`Domain=\` sur le domaine parent, et ne vous connectez pas au dashboard par ce second domaine.
 
@@ -81,13 +81,21 @@ Sans \`PLAYER_ORIGIN\`, le replay reste blanc : c'est sûr mais inutilisable. En
       title: 'Premier démarrage et mise à jour',
       body: `- 1. Déployez. Le conteneur lance les migrations (sous verrou PostgreSQL, donc sans conflit entre réplicas) puis le serveur. Une migration en échec arrête le conteneur.
 - 2. Vérifiez \`https://votre-domaine/healthz\` (OK) et \`/readyz\` (contrôle la base et le stockage S3).
-- 3. Créez le premier compte depuis l'interface. En mode \`single\`, l'inscription se ferme après ce premier compte.
+- 3. Créez le premier compte depuis l'interface, tout de suite (voir « Qui obtient le premier compte » plus bas).
 - 4. Créez le premier projet, renseignez ses origines autorisées, copiez le snippet depuis l'écran d'installation.
 
-**Mise à jour :**
-- 1. Publiez une version (tag \`vX.Y.Z\`) : la CI construit l'image multi-architecture et la pousse sur GHCR.
-- 2. Copiez le digest affiché dans le résumé du job \`deploy\` dans \`SHEEPTRACK_IMAGE\`, puis redéployez.
-- 3. Les migrations sont additives : pour revenir en arrière, remettez le digest précédent.`,
+**Qui obtient le premier compte.** Rien ne vérifie qui le crée : la première personne qui termine l'inscription possède l'instance. Faites-le vous-même dès que l'adresse répond, avant de la partager.
+- En mode \`single\` (défaut), le formulaire d'inscription n'est ouvert que tant qu'il n'y a aucun utilisateur. La première inscription crée le compte, son organisation et le rôle de propriétaire, avec l'e-mail déjà considéré comme vérifié (aucun e-mail n'est nécessaire). \`SIGNUP_ENABLED\` n'a pas d'effet ici. Deux inscriptions au même instant : l'une réussit, l'autre reçoit « Sign-up is closed ». Ensuite, les autres arrivent sur invitation.
+- En mode \`multi\`, l'inscription est fermée par défaut : mettez \`SIGNUP_ENABLED=true\` et redéployez avant de créer votre compte. Chaque inscription obtient sa propre organisation. Avec la vérification d'e-mail activée (le défaut), configurez d'abord \`SMTP_URL\`, sinon le compte ne peut pas se connecter. Ajoutez votre adresse à \`OPERATOR_EMAILS\` pour avoir les écrans d'opérateur.
+- Si quelqu'un a pris une instance \`single\` avant vous, l'interface ne permet pas de la reprendre : supprimez le volume de la base et redéployez, ou restaurez une sauvegarde.
+
+**Mise à jour :** le compose construit l'image depuis le dépôt, il n'y a donc aucune variable d'image à changer.
+- 1. Faites d'abord une sauvegarde manuelle (voir la section sur les sauvegardes) : celle du jour peut dater de 24 h.
+- 2. Redéployez le service compose dans Dokploy. Il récupère la référence Git réglée sur le service (une branche, ou un tag \`vX.Y.Z\` pour figer une version) et reconstruit l'image.
+- 3. Au démarrage, le conteneur rejoue les migrations, sous verrou PostgreSQL. Une migration en échec arrête le conteneur : lisez ses journaux, corrigez la cause, redéployez.
+- 4. Vérifiez \`/healthz\` et \`/readyz\`.
+- Retour en arrière : les migrations ne sont pas annulées, et certaines suppriment des colonnes, donc un code plus ancien peut ne pas fonctionner sur le schéma récent. Redéployez la référence précédente **et** restaurez la sauvegarde faite à l'étape 1.
+- Les images publiées par la CI sur GHCR (tags \`X.Y.Z\` et \`X.Y\`) ne sont pas utilisées par le compose. Pour en utiliser une, remplacez le bloc \`build:\` du service \`app\` par une ligne \`image:\`.`,
     },
     {
       id: 'sauvegardes',

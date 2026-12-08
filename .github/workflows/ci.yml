@@ -128,7 +128,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      # The Android SDK is not preinstalled on the Pitlane runners (it is on
+      # The Android SDK is not preinstalled on the self-hosted runners (it is on
       # ubuntu-latest): installed here, then reused from the local cache.
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - run: chmod +x gradlew
@@ -181,7 +181,7 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
 
-  # On Pitlane: QEMU/binfmt is not available there (unprivileged LXC;
+  # On the self-hosted runners: QEMU/binfmt is not available (unprivileged container;
   # tested, arm64 fails with "exec format error"). So we validate the native
   # linux/amd64 build. The multi-arch build (arm64 included) is still checked at
   # publication, on the GitHub runners.
@@ -206,7 +206,7 @@ jobs:
           push: false
 
   # Stays on the GitHub runners: the multi-arch build (QEMU/binfmt) is not
-  # available in Pitlane's unprivileged LXC.
+  # available in the self-hosted runners' unprivileged container.
   publish:
     name: GHCR publication (v* tag)
     needs: [node, semgrep]
@@ -251,11 +251,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: reference to pin in Dokploy
+      - name: published image reference
         env:
           DIGEST: ${{ needs.publish.outputs.digest }}
           OWNER: ${{ github.repository_owner }}
-        run: echo "SHEEPTRACK_IMAGE=ghcr.io/$OWNER/sheeptrack@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "Published image: ghcr.io/$OWNER/sheeptrack@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
       - name: trigger the Dokploy webhook
         env:
           DOKPLOY_WEBHOOK_URL: ${{ secrets.DOKPLOY_WEBHOOK_URL }}

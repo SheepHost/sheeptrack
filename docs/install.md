@@ -53,13 +53,13 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 | `API_RATE_PER_SECOND`, `API_RATE_BURST` | no | REST API limit per private `sk_…` key (defaults: 10 requests per second, burst of 50); the MCP has its own limit. `API_UPLOAD_RATE_PER_SECOND`, `API_UPLOAD_RATE_BURST`: separate bucket for source map uploads (50 and 500); `SOURCEMAP_UPLOAD_CONCURRENCY`, `SOURCEMAP_UPLOAD_PER_KEY`, `SOURCEMAP_UPLOAD_TIMEOUT_MS`: source map uploads processed at the same time (8, at most 4 per key; each keeps its file in memory, up to 50 MB) and the delay (120 s) after which a too-slow upload is cut off |
 
 3. Check that the `dokploy-network` network exists (created by Dokploy).
-4. In the compose's Domains tab in Dokploy: add `analytics.example.com` (service `app`, port 3000, HTTPS disabled because TLS is terminated upstream by Caddy). No Traefik labels in the compose.
+4. In the compose's Domains tab in Dokploy: add `analytics.example.com` (service `app`, port 3000, HTTPS disabled in Dokploy when TLS is terminated by a reverse proxy in front of Traefik). No Traefik labels in the compose.
 
 ### Replay (SEC-07): player domain
 
 The player replays the recorded DOM inside an internal iframe; Chrome only gives it access if the player is NOT in an opaque origin. `allow-same-origin` + `allow-scripts` on the same origin as the dashboard is forbidden (the recorded content could read the cookies), so:
 
-1. Create a second domain (e.g. `player.analytics.example.com`) pointing to the same container: same setup in Dokploy's Domains tab, plus the certificate on the Caddy side.
+1. Create a second domain (e.g. `player.analytics.example.com`) pointing to the same container: same setup in Dokploy's Domains tab, plus the certificate on the side of whatever terminates TLS.
 2. Set `PLAYER_ORIGIN=https://player.analytics.example.com`. The server refuses to start if it is the same origin as `PUBLIC_URL`.
 3. Never set a `Domain=` cookie on the parent domain; do not log in to the dashboard through this second domain.
 
@@ -77,8 +77,27 @@ These options do not widen any sandbox: the player's internal iframe stays `allo
 
 1. Deploy. The `app` container runs the migrations (PostgreSQL lock) and then the server.
 2. Check: `https://analytics.example.com/healthz` returns OK; `/readyz` checks the database and S3.
-3. Create the first account from the UI (in `single` mode, sign-up closes after the first account).
+3. Claim the instance: create the first account right away (next section).
 4. Create the first project, set its allowed origins, then copy the snippet from the install screen.
+
+### Claiming the instance: the first account
+
+Nothing authenticates the person who creates the first account, so whoever completes the sign-up first owns the instance. Create it yourself as soon as the app answers on its public URL, before you share the address.
+
+**`single` mode (default)**
+
+- The sign-up form is open only while the database has no user. The login page shows it, and `GET /api/v1/auth/config` returns `signupAllowed: true`.
+- The first sign-up creates the user, an organization and an `owner` membership in one transaction. The address is marked as verified at once, so no e-mail is needed. `SIGNUP_ENABLED` has no effect in this mode.
+- Sign-ups are serialized by a database lock: if two requests arrive together, one succeeds and the other gets `403 Sign-up is closed`.
+- After that, sign-up is closed for good. Other people join through an invitation. With `OIDC_*` set, an SSO login that matches no account is refused with "ask for an invitation"; the very first SSO login on an empty instance (with a verified e-mail from the identity provider) creates the owner the same way.
+- If someone else claimed the instance before you, there is no in-app way to take it back: delete the database volume and redeploy, or restore a backup.
+
+**`multi` mode**
+
+- Sign-up is closed unless `SIGNUP_ENABLED=true` (the default is `false`), so with the defaults nobody can create any account, the first one included. Set `SIGNUP_ENABLED=true`, redeploy, create your account, then decide whether to keep sign-up open.
+- Every sign-up creates its own organization, with the new user as owner. Sign-ups are limited per IP address (`SIGNUP_RATE_PER_HOUR`) and throwaway e-mail domains are refused.
+- With `REQUIRE_EMAIL_VERIFICATION=true` (the default) the account cannot sign in until the e-mail link is clicked, so configure `SMTP_URL` first. In production the link is not written to the logs.
+- To get the operator screens (plans, organizations, support), put your address in `OPERATOR_EMAILS`. It only counts once the e-mail is verified.
 
 ## 5. Backup and restore
 
@@ -127,9 +146,16 @@ SHEEPTRACK_LICENSE_KEY=STL1.…
 
 ## 6. Updating
 
-1. Publish a release (tag `vX.Y.Z`): CI builds the multi-architecture image and pushes it to GHCR.
-2. Copy the digest shown in the `deploy` job summary into `SHEEPTRACK_IMAGE`, then redeploy.
-3. Migrations are additive: to roll back, put the previous digest back.
+The production compose builds the image from the repository (`build:` in `deploy/docker-compose.yml`, tagged `sheeptrack:prod`). It has no `SHEEPTRACK_IMAGE` variable: changing the code is what changes the running version.
+
+1. Back up first: run the manual `pg_dump` from section 5. The daily backup can be up to 24 h old.
+2. Redeploy the compose service in Dokploy. Dokploy fetches the Git ref set on the service (a branch or a `vX.Y.Z` tag; use a tag to pin a version), rebuilds the image and recreates the `app` container. You can also trigger the deploy from a Dokploy webhook, as this project's CI does after a `v*` tag.
+3. At startup the entrypoint (`deploy/entrypoint.sh`) runs `scripts/migrate.mjs`: `prisma migrate deploy` under a PostgreSQL lock (replicas that start together wait their turn), then the `sheeptrack_app` password is synced with `APP_DB_PASSWORD`. A failed migration stops the container: read its logs, fix the cause and redeploy.
+4. Check `/healthz` and `/readyz`, then sign in to the dashboard.
+
+CI also publishes multi-architecture images to `ghcr.io/<owner>/sheeptrack` on each `v*` tag, tagged `X.Y.Z` and `X.Y` (there is no `latest` tag), and the `deploy` job summary prints the digest. The compose does not use them. To run one instead, replace the `build:` block of the `app` service with `image: ghcr.io/<owner>/sheeptrack:X.Y.Z` (or `@sha256:<digest>`) in your own copy of the compose.
+
+**Rolling back.** Migrations are not guaranteed to be additive: some drop columns (for example `20261207000000_two_plans`), and they are never reversed. Redeploying older code against a newer schema can fail. To go back safely, redeploy the previous ref and restore the dump taken in step 1 (section 5). Without a dump, only roll back across releases whose notes say the schema did not change.
 
 ## 7. Monitoring
 
