@@ -14,11 +14,20 @@ as long as you do not use it in production.
 Using the Enterprise Code in production requires a valid SheepTrack subscription,
 for the number of instances and users covered by that subscription. The subscription is purchased from the publisher.
 
+As an exception, without a subscription, you may:
+- run in production a SheepTrack Docker image published by the publisher (the "Official Image"), with the
+  Enterprise Code it contains, as long as you use the Enterprise Code only as far as a valid license key or
+  subscription unlocks it (with neither, all its paid modules stay locked) and you do not modify it;
+- copy the Official Image, unmodified, to your own internal registries or mirrors in order to run it under this clause.
+This exception does not allow you to distribute the Enterprise Code separately from the Official Image,
+or to provide the Official Image to third parties.
+
 4. Restrictions
 Without the publisher's written agreement, you may not:
-- distribute, sell, rent or sublicense the Enterprise Code, modified or not;
+- distribute, sell, rent or sublicense the Enterprise Code, modified or not, except as allowed in clause 3;
 - offer it as a service to third parties outside the subscription you purchased;
-- bypass, disable or remove a license or subscription check.
+- bypass, disable or remove a license or subscription check contained in the Enterprise Code.
+This restriction does not apply to checks located in code covered by the GNU AGPL.
 
 5. Modifications
 Modifications you make to the Enterprise Code remain subject to this license.

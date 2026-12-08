@@ -4,14 +4,14 @@ SheepTrack follows an "open core" model: the core is under open licenses, and th
 
 Copyright (c) 2026 Romain Pinsolle. Each folder below has its own license.
 
-This page is a plain-language summary. If it disagrees with a license text, the license text wins, except for the publisher's statement about `ee/LICENSE` in "The official Docker image" below.
+This page is a plain-language summary. If it disagrees with a license text, the license text wins.
 
 ## Which license covers which code
 
 - **Server, dashboard and replay player** (`apps/server`, `apps/dashboard`, `packages/player`): GNU Affero General Public License, version 3 only (SPDX `AGPL-3.0-only`). The full text is in `LICENSE`, unchanged from gnu.org.
 - **SDKs and tools that run on your side** (`packages/sdk-web`, `packages/cli`, `packages/protocol`, `sdks/android`): MIT, with a `LICENSE` file in each folder.
   You can build them into closed-source sites and applications. The only condition is to keep the copyright and license notice in copies of their code.
-- **`ee/` folder**: SheepTrack commercial license (`ee/LICENSE`). This code is not open source. Production use of the `ee/` code is reserved for subscribers.
+- **`ee/` folder**: SheepTrack commercial license (`ee/LICENSE`). This code is not open source. Production use of the `ee/` code is reserved for subscribers, except for running the official image with its paid modules locked (`ee/LICENSE`, clause 3).
 
 ## Running the AGPL core
 
@@ -33,11 +33,11 @@ The official image contains:
 
 Without a license key or a hosted subscription, the `ee/` modules stay locked: the AI summary routes and setting an organization's AI key answer 402 `module_required`, and the Claude Code binary is only started to write an AI summary, which needs the `ai_replay` module.
 
-Statement by the publisher, as licensor of the `ee/` code: running the official image with the `ee/` modules locked in this way is not "use in production" under clause 3 of `ee/LICENSE`, and needs no subscription.
+Clause 3 of `ee/LICENSE` lets you run the official image in production without a subscription, with the `ee/` code present but locked, as long as you do not modify that code and use it only as far as a key or subscription unlocks it. You may also copy the unmodified image to your own internal registries or mirrors.
 
 `ee/` imports the core and runs in the same Node.js process as the core. The publisher ships them together, each under its own license, as the holder of the rights in the core and in `ee/` (this is also why outside contributions wait for a CLA). The Claude Code binary runs as a separate process.
 
-What `ee/LICENSE` does not allow without the publisher's written agreement: redistributing the `ee/` code to third parties, modified or not, and bypassing or removing its license checks.
+What `ee/LICENSE` does not allow without the publisher's written agreement: distributing the `ee/` code on its own or giving the image to third parties, and bypassing or removing the license checks located in `ee/`. Checks located in AGPL code are not covered by this restriction.
 
 For an instance or an image with no commercial code:
 
@@ -53,7 +53,7 @@ For an instance or an image with no commercial code:
 
 ## Name and logo
 
-"SheepTrack" and the SheepTrack logo are not licensed under any of these licenses. A modified version that you distribute or run for others must use another name and logo. You may still say that it is based on SheepTrack.
+"SheepTrack" and the SheepTrack logo are an unregistered trademark owned by Romain Pinsolle. They are not licensed under any of these licenses. A modified version that you distribute or run for others must use another name and logo. You may still say that it is based on SheepTrack.
 
 ## Third-party dependencies
 
