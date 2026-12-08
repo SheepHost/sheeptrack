@@ -24,6 +24,10 @@ const LOGIN_WINDOW_S = 900;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VERIFY_HOURS = 48;
+/** Public mail endpoints (reset, verification resend), per hour: per client, per client and address, and per address in total. */
+const MAIL_REQ_PER_IP = 5;
+const MAIL_REQ_PER_CLIENT_ACCOUNT = 3;
+const MAIL_CAP_PER_ACCOUNT = 20;
 const RESET_MINUTES = 60;
 /** Detached tasks kept at once, and how long shutdown waits for them. */
 const MAX_DETACHED = 1000;
@@ -137,9 +141,9 @@ export class AuthService implements BeforeApplicationShutdown {
   /** Generic answer whatever the address: no account oracle, and no work before the answer (see {@link detach}). */
   async resendVerification(emailRaw: string, ip: string) {
     const email = normalizeEmail(emailRaw);
-    const wait = Math.max(this.signups.take(`resend-ip:${ipBucket(ip)}`, 5 / 3600, 5), this.signups.take(`resend:${email}`, 3 / 3600, 3));
-    if (wait) throw new TooManyRequestsException(wait, 'Too many requests');
+    this.throttleMailRequest('resend', email, ip);
     this.detach('verification mail not sent', async () => {
+      if (this.mailCapReached('resend', email)) return;
       const user = await this.prisma.user.findUnique({ where: { email } });
       if (user && !user.emailVerifiedAt) await this.sendVerification(user.id, user.email);
     });
@@ -148,12 +152,12 @@ export class AuthService implements BeforeApplicationShutdown {
   async verifyEmail(token: string) {
     const row = await this.prisma.emailVerification.findUnique({ where: { tokenHash: sha256(token) } });
     if (!row || row.usedAt || row.expiresAt < new Date()) throw new NotFoundException('Verification link invalid or expired');
-    // Verifying opens a session: not for an address whose domain was put under enforced SSO after the account was created.
+    // An address whose domain was put under enforced SSO after the account was created has no password account to confirm.
     const owner = await this.prisma.user.findUnique({ where: { id: row.userId }, select: { email: true } });
     if (owner) await this.assertNoSsoEnforced(owner.email);
     const { count } = await this.prisma.emailVerification.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: new Date() } }); // atomic single use
     if (!count) throw new NotFoundException('Verification link invalid or expired');
-    return this.prisma.user.update({ where: { id: row.userId }, data: { emailVerifiedAt: new Date() } });
+    return this.prisma.user.update({ where: { id: row.userId }, data: { emailVerifiedAt: new Date() } }); // confirms the address only: the caller opens no session
   }
 
   /**
@@ -162,9 +166,31 @@ export class AuthService implements BeforeApplicationShutdown {
    */
   async requestPasswordReset(emailRaw: string, ip: string) {
     const email = normalizeEmail(emailRaw);
-    const wait = Math.max(this.signups.take(`reset-ip:${ipBucket(ip)}`, 5 / 3600, 5), this.signups.take(`reset:${email}`, 3 / 3600, 3));
+    this.throttleMailRequest('reset', email, ip);
+    this.detach('password reset not sent', async () => {
+      if (this.mailCapReached('reset', email)) return;
+      await this.sendPasswordReset(email);
+    });
+  }
+
+  /**
+   * Limits of the public "send me a mail" endpoints: one bucket per client (IP) and one per client and address, so a visitor who
+   * used up their own allowance never blocks the owner of the address, who comes from another client.
+   */
+  private throttleMailRequest(kind: 'reset' | 'resend', email: string, ip: string) {
+    const client = ipBucket(ip);
+    const wait = Math.max(this.signups.take(`${kind}-ip:${client}`, MAIL_REQ_PER_IP / 3600, MAIL_REQ_PER_IP), this.signups.take(`${kind}:${client}|${email}`, MAIL_REQ_PER_CLIENT_ACCOUNT / 3600, MAIL_REQ_PER_CLIENT_ACCOUNT));
     if (wait) throw new TooManyRequestsException(wait, 'Too many requests');
-    this.detach('password reset not sent', () => this.sendPasswordReset(email));
+  }
+
+  /**
+   * Ceiling on the mails one address receives per hour whatever the clients. Reaching it never changes the answer (it stays generic):
+   * the mail is just not sent, and the log says so. The ceiling is well above what a single client can ask for.
+   */
+  private mailCapReached(kind: 'reset' | 'resend', email: string): boolean {
+    if (!this.signups.take(`${kind}-mails:${email}`, MAIL_CAP_PER_ACCOUNT / 3600, MAIL_CAP_PER_ACCOUNT)) return false;
+    this.log.warn(`${kind} mail skipped: hourly ceiling for one address reached`);
+    return true;
   }
 
   /** The work behind {@link requestPasswordReset}, run after the answer. */
@@ -213,10 +239,14 @@ export class AuthService implements BeforeApplicationShutdown {
     }
   }
 
-  /** Login with per-IP and per-email throttling (SEC-09); constant work for unknown e-mails. */
+  /**
+   * Login with throttling per client (IP) and per client and e-mail (SEC-09); constant work for unknown e-mails. There is no bucket
+   * shared by every client of one account: whoever types a wrong password only uses up their own allowance.
+   */
   async login(emailRaw: string, password: string, totpCode: string | undefined, ip: string) {
     const email = normalizeEmail(emailRaw);
-    const wait = Math.max(this.attempts.take(`ip:${ipBucket(ip)}`, 30 / LOGIN_WINDOW_S, 30), this.attempts.take(`email:${email}`, 10 / LOGIN_WINDOW_S, 10));
+    const client = ipBucket(ip);
+    const wait = Math.max(this.attempts.take(`ip:${client}`, 30 / LOGIN_WINDOW_S, 30), this.attempts.take(`login:${client}|${email}`, 10 / LOGIN_WINDOW_S, 10));
     if (wait) throw new TooManyRequestsException(wait, 'Too many login attempts');
     const user = await this.prisma.user.findUnique({ where: { email } });
     this.dummyHash ??= this.hashPassword(randomToken());

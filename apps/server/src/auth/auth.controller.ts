@@ -36,7 +36,7 @@ export class AuthController {
     return { signupAllowed: await this.auth.signupAllowed(), oidcEnabled: !!config.oidc, tenancyMode: config.tenancyMode, emailVerificationRequired: config.requireEmailVerification, playerOrigin: config.playerOrigin ?? null };
   }
 
-  /** Multi mode with verification: no session until the e-mail link is used (202-like body, 201 status kept for the SPA). */
+  /** Multi mode with verification: no session at sign-up. The e-mail link only confirms the address; the user signs in afterwards (201 status kept for the SPA). */
   @Public()
   @Post('auth/signup')
   async signup(@Body() dto: SignupDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
@@ -53,11 +53,9 @@ export class AuthController {
   @Public()
   @Post('auth/verify-email')
   @HttpCode(200)
-  async verifyEmail(@Body() dto: VerifyEmailDto, @Res({ passthrough: true }) res: Response) {
-    const user = await this.auth.verifyEmail(dto.token);
-    const orgId = await this.auth.defaultOrg(user.id);
-    await this.auth.issueSession(res, user.id, orgId);
-    return this.auth.me(user.id, orgId);
+  async verifyEmail(@Body() dto: VerifyEmailDto) {
+    await this.auth.verifyEmail(dto.token);
+    return { verified: true }; // no session: the link proves the address, signing in stays a separate step
   }
 
   @Public()

@@ -82,16 +82,16 @@ test('password reset: unknown address answers the same and sends nothing; a new 
   await s.auth.resetPassword(s.tokenOf(1), 'a-brand-new-password', '2.2.2.2');
 });
 
-test('password reset: expired link refused, requests throttled per address', async () => {
+test('password reset: expired link refused, requests throttled per client and address', async () => {
   const s = setup();
   await s.request('owner@example.com', '3.3.3.3');
   s.rows()[0].expiresAt = new Date(Date.now() - 1000);
   await assert.rejects(s.auth.resetPassword(s.tokenOf(0), 'a-brand-new-password', '3.3.3.3'), /invalid or expired/);
   assert.equal(s.user.passwordHash, 'old');
 
-  await s.request('owner@example.com', '4.4.4.4');
-  await s.request('owner@example.com', '5.5.5.5');
-  await assert.rejects(s.auth.requestPasswordReset('owner@example.com', '6.6.6.6'), /Too many/);
+  for (let i = 0; i < 3; i++) await s.request('owner@example.com', '4.4.4.4');
+  await assert.rejects(s.auth.requestPasswordReset('owner@example.com', '4.4.4.4'), /Too many/); // 3 per client and address
+  await s.request('owner@example.com', '6.6.6.6'); // another client is not affected
 });
 
 test('password reset: a mail outage answers like an unknown address and keeps the previous link working', async () => {
@@ -267,4 +267,15 @@ test('totpVerify: throttled like the login step (5 tries per window, then 429 wi
   await assert.rejects(s.auth.totpVerify('u1', '000000'), (e: any) => e.getStatus() === 429 && e.retryAfter > 0);
   await assert.rejects(s.auth.totpVerify('u2', '000000'), (e: any) => e.getStatus() === 403, 'another user has a bucket of their own');
   await assert.rejects(s.auth.totpDisable('u1', '000000'), (e: any) => e.getStatus() === 429, 'totpDisable shares the bucket');
+});
+
+test('reset requests: the owner is not blocked by another client; the hourly mail ceiling per address skips silently', async () => {
+  const s = setup();
+  for (let i = 0; i < 3; i++) await s.request('owner@example.com', '9.9.9.9');
+  await assert.rejects(s.auth.requestPasswordReset('owner@example.com', '9.9.9.9'), (e: any) => e.getStatus() === 429);
+  await s.request('owner@example.com', '8.8.8.8'); // another client: served
+  assert.equal(s.mails.length, 4);
+  // Many clients, one address: the 20 mails of the hour go out, the rest is dropped with the same (generic) answer.
+  for (let i = 0; i < 20; i++) await s.request('owner@example.com', `10.0.0.${i}`);
+  assert.equal(s.mails.length, 20, 'ceiling of 20 mails per address and hour');
 });

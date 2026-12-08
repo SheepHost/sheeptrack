@@ -14,6 +14,10 @@ import { MinRole, NoTenant, Public, Tenant } from '../auth/decorators.js';
 import { AcceptInvitationDto, AuditQueryDto, CreateOrgDto, InviteDto, RoleDto, UpdateOrgDto } from './dto.js';
 
 const INVITATION_DAYS = 7;
+/** Per hour: invitations created per organization and per acting user or API key, and organizations created per user. */
+const INVITE_PER_ORG_HOUR = 30;
+const INVITE_PER_PRINCIPAL_HOUR = 20;
+const ORG_CREATE_PER_HOUR = 5;
 /** Dashboard route that consumes the token (`/invitation/:token`). */
 export const invitationLink = (token: string) => `${config.publicUrl}/invitation/${encodeURIComponent(token)}`;
 const METRICS: UsageMetric[] = ['events', 'replay_sessions', 'replay_bytes', 'flag_evaluations'];
@@ -45,6 +49,7 @@ export class OrgsController {
     const p = t.principal!;
     if (config.tenancyMode !== 'multi') throw new ForbiddenException('Single-organization instance');
     if (p.kind !== 'user') throw new ForbiddenException('Sessions only');
+    this.auth.throttle(`org-create:${p.id}`, ORG_CREATE_PER_HOUR / 3600, ORG_CREATE_PER_HOUR);
     const org = await this.prisma.organization.create({ data: { name: dto.name, planId: await defaultPlanId(this.prisma), memberships: { create: { userId: p.id, role: 'owner' } } }, omit: { aiApiKey: true } });
     await this.audit.log(org.id, p, 'organization.create', org.id);
     return org;
@@ -135,6 +140,8 @@ export class OrgsController {
   @Post('organizations/:orgId/invitations')
   async invite(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: InviteDto) {
     if (dto.role === 'owner' && t.role !== 'owner') throw new ForbiddenException('Only an owner can invite an owner');
+    this.auth.throttle(`inv-create:${orgId}`, INVITE_PER_ORG_HOUR / 3600, INVITE_PER_ORG_HOUR);
+    this.auth.throttle(`inv-create-by:${t.principal!.id}`, INVITE_PER_PRINCIPAL_HOUR / 3600, INVITE_PER_PRINCIPAL_HOUR);
     const token = randomToken();
     const email = normalizeEmail(dto.email);
     // Enterprise: a member or open invitation per paid seat. The check and the insert share one lock, so the last seat is given once.
