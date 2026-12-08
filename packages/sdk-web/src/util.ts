@@ -36,10 +36,17 @@ export const redactText = (t: string) => t
   .replace(/\bBearer\s+[\w.~+/=-]+/gi, 'Bearer [redacted]')
   .replace(/\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/g, '[jwt]')
   .replace(/[\w.+%-]+@[\w-]+(?:\.[\w-]+)+/g, '[email]');
-/** Value that holds a JWT (bounded like sensitiveValue). */
-export const holdsJwt = (v: string) => v.length <= 1000 && v.includes('eyJ') && /\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/.test(v);
 /** Attribute / text value that is an e-mail address or holds a JWT. */
-export const sensitiveValue = (v: string) => v.length <= 1000 && (holdsJwt(v) || (v.includes('@') && /[\w.+%-]+@[\w-]+(?:\.[\w-]+)+/.test(v))); // bounded: the regexes are quadratic on a long run of word characters (a base64 attribute)
+export const sensitiveValue = (v: string) => v.length <= 1000 && (v.includes('@') || v.includes('eyJ')) && (/[\w.+%-]+@[\w-]+(?:\.[\w-]+)+/.test(v) || /\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/.test(v)); // bounded: the regexes are quadratic on a long run of word characters (a base64 attribute)
+/** A file name that looks like an e-mail address: retina assets ("logo@2x.png"), fonts... */
+const ASSET_NAME = /\.(?:png|jpe?g|webp|gif|svg|avif|ico|bmp|woff2?|ttf|otf|eot|css)$/i;
+/**
+ * Stylesheet text (rrweb's inlined _cssText): e-mail addresses and JWTs are replaced in place, so the rest of the sheet survives (#79).
+ * Same bound as sensitiveValue.
+ */
+export const redactCss = (v: string) => v.length > 1000 || !(v.includes('@') || v.includes('eyJ')) ? v : v
+  .replace(/\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/g, '[jwt]')
+  .replace(/[\w.+%-]+@[\w-]+(?:\.[\w-]+)+/g, (m) => (ASSET_NAME.test(m) ? m : '[email]'));
 
 /** '*' = any run of characters. Linear matching, no RegExp: a pattern such as `*a*a*a*b` freezes a regex on the page's main thread. */
 export function glob(p: string, s: string): boolean {

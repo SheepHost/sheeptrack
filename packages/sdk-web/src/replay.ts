@@ -1,6 +1,6 @@
 import { record } from 'rrweb';
 import type { ReplayCtx, ReplayHandle } from './ctx.js';
-import { holdsJwt, pack, sensitiveValue } from './util.js';
+import { pack, redactCss, sensitiveValue } from './util.js';
 
 const FLUSH_MS = 5000, MAX_PENDING = 20;
 /**
@@ -29,8 +29,8 @@ function scrub(n: any, drop: string[]) {
     for (const k of Object.keys(a)) {
       const v = a[k];
       if (typeof v !== 'string') continue;
-      // rrweb's inlined stylesheet is page code: the e-mail test would mask a whole sheet for an "x@2x.png" (#79). A JWT (url(...?t=eyJ...)) still masks it.
-      if (k === '_cssText') { if (holdsJwt(v)) a[k] = '*'.repeat(8); continue; }
+      // rrweb's inlined stylesheet: masking the whole value for an "x@2x.png" would drop the sheet (#79), so only addresses and JWTs are replaced.
+      if (k === '_cssText') { a[k] = redactCss(v); continue; }
       if (SENSITIVE_ATTR.test(k) || ((n.tagName === 'input' || n.tagName === 'textarea') && k === 'value')) a[k] = '*'.repeat(Math.min(v.length, 8));
       else if (k === 'srcset' || k === 'data-srcset') a[k] = cleanSrcset(v, drop); // candidate list: each URL carries its own query
       else if (URL_ATTR.has(k) && !v.startsWith('data:')) a[k] = clean(v, drop);
