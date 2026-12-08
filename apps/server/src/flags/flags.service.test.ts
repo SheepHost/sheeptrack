@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeFlagCursor, encodeFlagCursor, FlagsService, FLAGS_PAGE } from './flags.service.js';
+import { canonicalJson, decodeFlagCursor, encodeFlagCursor, FlagsService, FLAGS_PAGE } from './flags.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
@@ -151,4 +151,14 @@ test('evaluate: the preview shares the SDK throttle per distinct id (1 per secon
   const other = '99999999-9999-4999-8999-999999999999';
   await svc.evaluate(tenant, other, FLAG_ID, { distinctId: 'victim' }); // the bucket is per project: no throw
   await assert.rejects(svc.evaluate(tenant, PROJECT, FLAG_ID, { distinctId: 'victim' }), TooManyRequestsException, 'still refused');
+});
+
+test('canonicalJson: the same rules read back from jsonb in another key order are equal, a real change is not', () => {
+  const sent = { filters: [{ conditions: [{ type: 'person', key: 'plan', op: 'eq', value: 'pro' }], rollout_percent: 20 }], n: 1 };
+  const stored = { n: 1, filters: [{ rollout_percent: 20, conditions: [{ op: 'eq', key: 'plan', type: 'person', value: 'pro' }] }] };
+  assert.equal(canonicalJson(sent), canonicalJson(stored));
+  assert.notEqual(canonicalJson(sent), canonicalJson({ ...sent, n: 2 }));
+  assert.notEqual(canonicalJson({ a: [1, 2] }), canonicalJson({ a: [2, 1] }), 'array order is meaningful');
+  assert.equal(canonicalJson(null), 'null');
+  assert.notEqual(canonicalJson({ a: null }), canonicalJson({}));
 });
