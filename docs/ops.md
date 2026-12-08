@@ -285,7 +285,22 @@ change server settings). With 2 to 4 cores, keep `max_parallel_workers` equal to
 - **`pageview_facts`**: derived table, ~200 bytes per page view, deleted with the events (GDPR erasure, retention, organization purge). Repair:
   `SELECT rebuild_pageview_facts('<project_id>');` with the owner role (`DATABASE_MIGRATE_URL`). Without an argument: all projects.
 
-## Marketing site: generated `/sitemap.xml` and `/robots.txt` (`FRONT_OFFICE=true`)
+## Removing or demoting a member
+
+Access must not outlive the right to grant it, so what a person created is revoked when they leave or their role drops
+(`apps/server/src/orgs/revocation.ts`, same transaction as the change, counts in the audit log entry):
+
+| Created | Needs | Revoked when the role (in that project for keys and links) is below |
+|---|---|---|
+| API key | admin | admin |
+| Project-wide share link | admin | admin |
+| Replay share link | member | member |
+| Pending invitation | admin (owner for an owner invitation) | admin; an owner invitation when below owner |
+
+A per-project role override counts for keys and links of that project; invitations only follow the organization role.
+Setting or removing an override re-checks the person. A removed member loses all of it. A raise never revokes anything,
+and revoked keys and links are not restored by a later promotion.
+ generated `/sitemap.xml` and `/robots.txt` (`FRONT_OFFICE=true`)
 
 With `FRONT_OFFICE=true` the server serves the site build found in `SITE_DIR`. Two files are **not** served from the build but generated on each request, so they always match the instance:
 

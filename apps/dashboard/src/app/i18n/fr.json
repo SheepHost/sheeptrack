@@ -1119,7 +1119,7 @@
   "org.roleFailed": "Impossible d'appliquer la modification.",
   "org.remove": "Retirer",
   "org.removed": "Membre retiré",
-  "org.removeConfirm": "{email} perdra l'accès à l'organisation et à ses projets.",
+  "org.removeConfirm": "{email} perdra l'accès à l'organisation et à ses projets. Ses clés d'API, liens de partage et invitations en attente sont révoqués. Changer un rôle révoque aussi ce que le nouveau rôle ne permet plus de créer.",
   "org.invitations": "Invitations en attente",
   "org.invitations.empty": "Aucune invitation en attente",
   "org.expires": "Expire le",
