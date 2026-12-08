@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest';
 import { MAX_DEPTH, absolutize, sanitizeEvents } from './sanitize.js';
+import indexHtml from '../index.html?raw';
+import sandboxE2e from '../e2e/sandbox.mjs?raw';
+import readme from '../README.md?raw';
+import serverApp from '../../../apps/server/src/app.ts?raw';
 
 it('resolves relative src/srcset (older SDKs) against the recorded page, keeps absolute and data: URLs', () => {
   const a: Record<string, unknown> = {
@@ -11,6 +15,28 @@ it('resolves relative src/srcset (older SDKs) against the recorded page, keeps a
     src: 'https://www.markapage.fr/images/a.webp', href: 'https://cdn.example.com/x.css', poster: 'data:image/png;base64,AAA',
     srcset: 'https://www.markapage.fr/images/a-640.webp 640w, https://www.markapage.fr/images/a-960.webp 960w',
   });
+});
+
+it('#79: a recorded <link> loses crossorigin and integrity (the player origin fails CORS); other elements keep them', () => {
+  const link = { type: 2, id: 2, tagName: 'link', attributes: { rel: 'stylesheet', href: '/_nuxt/a.css', crossorigin: '', integrity: 'sha384-x' }, childNodes: [] };
+  const img = { type: 2, id: 3, tagName: 'img', attributes: { src: '/a.png', crossorigin: 'anonymous', integrity: 'sha384-y' }, childNodes: [] };
+  const script = { type: 2, id: 5, tagName: 'script', attributes: { src: 'https://cdn.example/a.js', integrity: 'sha384-z', crossorigin: '' }, childNodes: [] };
+  const added = { type: 2, id: 4, tagName: 'LINK', attributes: { rel: 'stylesheet', href: 'https://cdn.example/b.css', crossorigin: 'use-credentials' }, childNodes: [] };
+  sanitizeEvents([
+    { type: 2, data: { node: { type: 0, id: 1, childNodes: [link, img, script] } } },
+    { type: 3, data: { source: 0, adds: [{ parentId: 1, node: added }], attributes: [] } },
+  ], 'https://site.example/page');
+  expect(link.attributes).toEqual({ rel: 'stylesheet', href: 'https://site.example/_nuxt/a.css' });
+  expect(img.attributes).toEqual({ src: 'https://site.example/a.png', crossorigin: 'anonymous', integrity: 'sha384-y' });
+  expect(script.attributes).toEqual({ src: 'https://cdn.example/a.js', integrity: 'sha384-z', crossorigin: '' });
+  expect(added.attributes).toEqual({ rel: 'stylesheet', href: 'https://cdn.example/b.css' });
+});
+
+it('#79: every copy of the player CSP is the same policy, and it lets the replay load stylesheets from the recorded site', () => {
+  const policy = (s: string) => /default-src 'none'; script-src 'self';[^"`]*?frame-src 'self'/.exec(s)?.[0];
+  const meta = policy(indexHtml);
+  expect(meta).toContain("style-src 'self' 'unsafe-inline' http: https:;");
+  for (const [name, text] of Object.entries({ sandboxE2e, readme, serverApp })) expect(policy(text), name).toBe(meta);
 });
 
 /** A chain of `depth` nested nodes, built without recursion; each carries an onclick, and the last one is returned too. */

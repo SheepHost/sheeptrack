@@ -1,6 +1,6 @@
 import { record } from 'rrweb';
 import type { ReplayCtx, ReplayHandle } from './ctx.js';
-import { pack, sensitiveValue } from './util.js';
+import { holdsJwt, pack, sensitiveValue } from './util.js';
 
 const FLUSH_MS = 5000, MAX_PENDING = 20;
 /**
@@ -29,6 +29,8 @@ function scrub(n: any, drop: string[]) {
     for (const k of Object.keys(a)) {
       const v = a[k];
       if (typeof v !== 'string') continue;
+      // rrweb's inlined stylesheet is page code: the e-mail test would mask a whole sheet for an "x@2x.png" (#79). A JWT (url(...?t=eyJ...)) still masks it.
+      if (k === '_cssText') { if (holdsJwt(v)) a[k] = '*'.repeat(8); continue; }
       if (SENSITIVE_ATTR.test(k) || ((n.tagName === 'input' || n.tagName === 'textarea') && k === 'value')) a[k] = '*'.repeat(Math.min(v.length, 8));
       else if (k === 'srcset' || k === 'data-srcset') a[k] = cleanSrcset(v, drop); // candidate list: each URL carries its own query
       else if (URL_ATTR.has(k) && !v.startsWith('data:')) a[k] = clean(v, drop);
@@ -74,7 +76,7 @@ export function crossOriginIframes(cfg: ReplayCtx['cfg'], w: Window = window): b
   const parent = w.location.ancestorOrigins?.[0]; // Chrome, Safari
   return !!parent && (cfg.iframe_parent_origins ?? []).includes(parent);
 }
-function scrubEvent(e: any, drop: string[]) {
+export function scrubEvent(e: any, drop: string[]) {
   const d = e.data;
   if (e.type === 4 && typeof d?.href === 'string') d.href = clean(d.href, drop);
   else if (e.type === 2) scrub(d?.node, drop);
