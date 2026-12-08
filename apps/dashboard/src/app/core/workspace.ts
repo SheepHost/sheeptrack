@@ -33,6 +33,7 @@ export class Workspace {
   /** The last load of organizations / projects failed: an empty list then means "unknown", never "no project". */
   readonly loadError = signal(false);
   private seq = 0;
+  private quietSeq = 0;
   /** Organization whose session switch failed (the header fell back to the session org); shown with a Retry. */
   readonly failed = signal<string | null>(null);
   private tried: string | null = null; // avoids retry loops when a switch fails
@@ -63,7 +64,20 @@ export class Workspace {
     });
   }
 
-  async refresh(): Promise<void> {
+  /**
+   * Reloads the lists. After a write that only touches a project (settings, origins, a new project), pass `silent`: only the projects are
+   * fetched and the screen keeps showing what it has (no loading state, no table flashing) until the new list lands. A full refresh that
+   * starts meanwhile wins, and so does a newer silent one.
+   */
+  async refresh(opts: { silent?: boolean } = {}): Promise<void> {
+    if (opts.silent && this.orgs().length) {
+      const n = this.seq, m = ++this.quietSeq;
+      try {
+        const projects = await firstValueFrom(this.projectApi.list());
+        if (n === this.seq && m === this.quietSeq) this.projects.set(projects);
+      } catch { /* the lists on screen stay: the write itself succeeded */ }
+      return;
+    }
     const n = ++this.seq; // the latest call wins: a slow earlier answer must not overwrite a newer list (or a sign-out)
     this.loading.set(true); this.loadError.set(false);
     try {
