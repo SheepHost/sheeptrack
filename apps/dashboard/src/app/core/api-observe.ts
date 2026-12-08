@@ -34,7 +34,7 @@ export interface Ranked { value: string; pageviews: number; visitors: number }
 export interface WebResult {
   pageviews: number; visitors: number; sessions: number; avgSessionSeconds: number | null; bounceRate: number | null;
   series: { bucket: string; pageviews: number; visitors: number }[];
-  pages: Ranked[]; entryPages: Ranked[]; sources: Ranked[]; campaigns: Ranked[]; countries: Ranked[]; browsers: Ranked[]; systems: Ranked[]; platforms: Ranked[];
+  pages: Ranked[]; entryPages: Ranked[]; sources: Ranked[]; campaigns: Ranked[]; mediums: Ranked[]; terms: Ranked[]; contents: Ranked[]; countries: Ranked[]; browsers: Ranked[]; systems: Ranked[]; platforms: Ranked[];
 }
 export interface SeriesResult { id: string; label: string; data: (number | null)[]; total: number | null }
 export interface TrendsResult { interval: string; buckets: string[]; series: SeriesResult[]; previous?: { buckets: string[]; series: SeriesResult[] } }

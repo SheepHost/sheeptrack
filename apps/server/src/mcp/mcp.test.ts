@@ -268,6 +268,13 @@ test('get_project_overview: utm sources and campaigns are redacted like free tex
   assert.deepEqual(same.sources, [{ value: '[email]', pageviews: 5, visitors: 3 }]);
 });
 
+test('get_project_overview: utm mediums, terms and contents are redacted like campaigns', () => {
+  const out = maskWebResult({ visitors: 3, mediums: [{ value: 'email', pageviews: 2, visitors: 2 }], terms: [{ value: 'jane@example.com', pageviews: 1, visitors: 1 }], contents: [{ value: 'banner', pageviews: 1, visitors: 1 }] }) as Record<string, any>;
+  assert.deepEqual(out.mediums, [{ value: 'email', pageviews: 2, visitors: 2 }]);
+  assert.deepEqual(out.terms, [{ value: '[email]', pageviews: 1, visitors: 1 }]);
+  assert.deepEqual(out.contents, [{ value: 'banner', pageviews: 1, visitors: 1 }]);
+});
+
 test('get_project_overview: merged top-10 rows are marked approximate when the list was full, and only then', () => {
   const rows = (n: number, value: (i: number) => string) => Array.from({ length: n }, (_, i) => ({ value: value(i), pageviews: 100 - i, visitors: 10 }));
   const full = maskWebResult({ visitors: 50, pages: rows(10, (i) => `/u/user${i}`), entryPages: [] }) as Record<string, unknown>;

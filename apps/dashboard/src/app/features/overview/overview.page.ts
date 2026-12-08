@@ -65,11 +65,13 @@ import { SeriesChart } from '../analytics-shared/series-chart';
                 <h3>{{ top.title }}</h3>
                 @if (top.key === 'device') {
                   <st-segmented [options]="deviceOptions()" [(value)]="device" [label]="t('overview.device')" />
+                } @else if (top.key === 'utm') {
+                  <st-segmented [options]="utmOptions()" [(value)]="utm" [label]="t('overview.utmDimension')" />
                 }
               </header>
               <st-table [columns]="top.columns" [rows]="top.rows" [loading]="!data.hasValue()" [caption]="top.title" [emptyTitle]="t('observe.noData')">
                 <ng-template #stCell let-row let-col="col">
-                  @if (col.key === 'value' && (top.key === 'sources' || top.key === 'campaigns')) { <st-source-icon [label]="row.label" [campaign]="top.key === 'campaigns'" /> }
+                  @if (col.key === 'value' && (top.key === 'sources' || (top.key === 'utm' && utm() === 'campaigns'))) { <st-source-icon [label]="row.label" [campaign]="top.key === 'utm'" /> }
                   @else if (col.key === 'value') { <span class="val" [title]="row.label">{{ row.label }}</span> }
                   @else if (col.key === 'go') {
                     <span class="go">
@@ -122,6 +124,8 @@ export class OverviewPage {
   protected pick(key: string): void { if (key === 'visitors' || key === 'pageviews' || key === 'errors') this.metric.set(key); }
   protected readonly chartTitle = computed(() => this.t('overview.' + this.metric()));
   protected readonly device = signal('browsers');
+  protected readonly utm = signal<'campaigns' | 'mediums' | 'terms' | 'contents'>('campaigns');
+  protected readonly utmOptions = computed(() => (['campaigns', 'mediums', 'terms', 'contents'] as const).map((v) => ({ value: v, label: this.t('overview.utm.' + v) })));
   protected readonly deviceOptions = computed(() => ['browsers', 'systems', 'platforms'].map((v) => ({ value: v, label: this.t('overview.' + v) })));
 
   protected readonly data = resource({
@@ -196,7 +200,7 @@ export class OverviewPage {
     return [
       { key: 'pages', title: this.t('overview.pages'), columns: [...this.cols(this.t('overview.page')), { key: 'go', label: this.t('overview.fromPage'), hideLabel: true, actions: true }], rows: this.rows(w?.pages) },
       { key: 'sources', title: this.t('overview.sources'), columns: this.cols(this.t('overview.source')), rows: this.rows(w?.sources) },
-      { key: 'campaigns', title: this.t('overview.campaigns'), columns: this.cols(this.t('overview.campaign')), rows: this.rows(w?.campaigns) },
+      { key: 'utm', title: this.t('overview.utm'), columns: this.cols(this.t('overview.utm.' + this.utm())), rows: this.rows(w?.[this.utm()]) },
       { key: 'countries', title: this.t('overview.countries'), columns: this.cols(this.t('overview.country')), rows: this.rows(w?.countries, (c) => countryName(c, lang)) },
       { key: 'device', title: this.t('overview.devices'), columns: this.cols(this.t('overview.' + this.device())), rows: this.rows(w?.[this.device() as 'browsers' | 'systems' | 'platforms']) },
     ];

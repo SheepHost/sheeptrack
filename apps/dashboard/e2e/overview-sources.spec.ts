@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-/** Overview: sources and campaigns carry an icon next to their (unchanged) label, and the campaigns card exists. */
+/** Overview: sources and campaigns carry an icon next to their (unchanged) label, and the UTM card exists and switches dimension. */
 const me = {
   user: { id: 'user-1', email: 'test@sheeptrack.local', name: 'Test User' },
   organizations: [{ id: 'org-1', name: 'Test organization', role: 'owner' }],
@@ -17,7 +17,7 @@ const web = (campaigns: ReturnType<typeof r>[]) => ({
   pageviews: 100, visitors: 60, sessions: 70, avgSessionSeconds: 30, bounceRate: 0.2, series: [],
   pages: [r('/', 50, 80)], entryPages: [],
   sources: [r('reddit.com', 20, 30), r('l.facebook.com', 10, 12), r('newsletter', 8, 9), r('(direct)', 7, 8), r('notreddit.com', 3, 3)],
-  campaigns, countries: [], browsers: [], systems: [], platforms: [],
+  campaigns, mediums: [r('email', 9, 12), r('cpc', 4, 5)], terms: [], contents: [], countries: [], browsers: [], systems: [], platforms: [],
 });
 
 async function mockApi(page: Page, campaigns: ReturnType<typeof r>[]): Promise<void> {
@@ -46,7 +46,7 @@ test('sources and campaigns show an icon chip, look-alike hosts stay generic', a
   await expect(sources.locator('st-source-icon')).toHaveCount(5);
   await expect(sources.locator('st-source-icon .txt').first()).toHaveText('reddit.com');
   await expect(sources.locator('st-source-icon .glyph svg')).toHaveCount(5);
-  const campaigns = card(page, /Campagnes principales|Top campaigns/);
+  const campaigns = card(page, /Campagnes \(UTM\)|Campaigns \(UTM\)/);
   await expect(campaigns.locator('st-source-icon .txt')).toHaveText(['launch', 'automne']);
   // each chip gets its own tint; the look-alike is neutral grey, not reddit orange
   const tones = await sources.locator('st-source-icon .glyph').evaluateAll((els) => els.map((e) => (e as HTMLElement).style.getPropertyValue('--tone')));
@@ -59,6 +59,16 @@ test('campaigns card shows the empty state without campaign data, sources unaffe
   await mockApi(page, []);
   await page.goto('/overview');
   await expect(card(page, /Sources principales|Top sources/).locator('st-source-icon')).toHaveCount(5);
-  await expect(card(page, /Campagnes principales|Top campaigns/).locator('st-source-icon')).toHaveCount(0);
-  await expect(card(page, /Campagnes principales|Top campaigns/)).toBeVisible();
+  await expect(card(page, /Campagnes \(UTM\)|Campaigns \(UTM\)/).locator('st-source-icon')).toHaveCount(0);
+  await expect(card(page, /Campagnes \(UTM\)|Campaigns \(UTM\)/)).toBeVisible();
+});
+
+test('UTM card switches to mediums: plain labels, no source icon', async ({ page }) => {
+  await mockApi(page, [r('launch', 15, 20)]);
+  await page.goto('/overview');
+  const utm = card(page, /Campagnes \(UTM\)|Campaigns \(UTM\)/);
+  await expect(utm.locator('st-source-icon .txt')).toHaveText(['launch']);
+  await utm.getByRole('radio', { name: /^Medium$/ }).click();
+  await expect(utm.locator('st-source-icon')).toHaveCount(0);
+  await expect(utm.locator('.val')).toHaveText(['email', 'cpc']);
 });

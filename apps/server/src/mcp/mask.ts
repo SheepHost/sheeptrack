@@ -66,7 +66,7 @@ export function maskWebResult<T>(web: T): T {
   const free = (v: unknown) => scrub(v);
   const out = { ...web, pages: rank(web.pages, maskPath), entryPages: rank(web.entryPages, maskPath) } as Record<string, unknown>;
   if ('sources' in web) out.sources = rank(web.sources, free);
-  if ('campaigns' in web) out.campaigns = rank(web.campaigns, free);
+  for (const k of ['campaigns', 'mediums', 'terms', 'contents'] as const) if (k in web) out[k] = rank(web[k], free);
   return { ...out, ...approximateFlag(approximate) } as T;
 }
 

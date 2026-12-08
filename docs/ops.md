@@ -253,6 +253,10 @@ change server settings). With 2 to 4 cores, keep `max_parallel_workers` equal to
   `CREATE INDEX CONCURRENTLY events_202610_cover ON events_202610 (project_id, name, ts) INCLUDE (organization_id, distinct_id, session_id, environment);`
   then `CREATE INDEX ... ON ONLY events (...)` and `ALTER INDEX ... ATTACH PARTITION`; the migration then finds equivalent indexes. The migration also fills
   `pageview_facts` from the existing events (one pass, write lock on `events` for the duration of the transaction).
+- **Migration `20261209000000_utm_dimensions` (utm medium, term, content)**: `prisma migrate deploy` runs the file in a single transaction.
+  Its `ALTER TABLE pageview_facts` takes an exclusive lock and holds it while `rebuild_pageview_facts()` rewrites every page view fact:
+  ingestion batches that hold a `$pageview` / `$screen` wait during that time (the insert trigger writes into `pageview_facts`), and so do
+  web analytics queries. On a small database, it is a matter of seconds; on a large one, deploy in a quiet window.
 - **Migration `20261118200000_replay_workflow` (frustration score)**: `prisma migrate deploy` runs the file in a single transaction.
   Its `ALTER TABLE sessions` takes an exclusive lock (even when `IF NOT EXISTS` skips the columns) and holds it until the counters
   are backfilled: reads and writes on `sessions` (replay ingestion included) wait during that time. On a small database, it is a matter of seconds.
