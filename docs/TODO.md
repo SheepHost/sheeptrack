@@ -85,7 +85,7 @@ Phases A to C are done and merged into main (server, SDK, dashboard, infra). Bui
 
 ### Server and operations
 - Android SDK: `release = 1.0(1)` is rejected by the sourcemap upload (`safeRelease`); Android deobfuscation cannot work as is (the curl in the Android README would fail too).
-- Per-person GDPR export (`gdpr.service.ts`) still in memory; `retention.service` and `purge.service` load all projects.
+- Per-person GDPR export (`gdpr.service.ts`) still in memory.
 - Organization export: transaction held open during the upload (600 s timeout); an export longer than 10 minutes fails.
 - `analytics_perf` and `replay_chunks_s3_key_idx` migrations: write lock while the indexes are created; on a large database, create the indexes with `CONCURRENTLY` beforehand (procedure in docs/ops.md, untested).
 - The `pageview_facts` triggers are on the ingestion path (measured overhead ≈ 1.2 ms per batch of 100): to monitor. Paths and web analytics open up to 4 connections per call: watch the pool.

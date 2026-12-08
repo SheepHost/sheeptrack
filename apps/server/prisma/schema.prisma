@@ -413,6 +413,7 @@ model Person {
   project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@id([projectId, distinctId])
+  @@index([projectId, lastSeen])
   @@map("persons")
 }
 
@@ -712,6 +713,7 @@ model IdentityLink {
 
   @@id([projectId, anonymousId])
   @@index([projectId, distinctId])
+  @@index([projectId, linkedAt])
   @@map("identity_links")
 }
 
