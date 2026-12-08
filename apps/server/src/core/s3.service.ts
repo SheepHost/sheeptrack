@@ -28,8 +28,9 @@ export class S3Service {
     credentials: { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey },
   });
 
-  put(key: string, body: Buffer, contentType: string, contentEncoding?: string) {
-    return this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType, ContentEncoding: contentEncoding }));
+  /** `signal`: aborting it cancels the request (the promise rejects; the object may or may not have been written). */
+  put(key: string, body: Buffer, contentType: string, contentEncoding?: string, signal?: AbortSignal) {
+    return this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType, ContentEncoding: contentEncoding }), { abortSignal: signal });
   }
 
   async get(key: string): Promise<Buffer> {
