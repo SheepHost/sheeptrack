@@ -24,6 +24,8 @@ export interface InitOptions {
   /** Extra query params stripped from every URL we record. */
   sensitiveParams?: string[];
   batchInterval?: number; batchSize?: number; flagsPollMs?: number;
+  /** Logs, once each, what keeps events from arriving and how to fix it (missing key or host, refused key or origin, no consent banner published). */
+  debug?: boolean;
 }
 /** p: source of a consent proof the server has not acknowledged yet (re-sent on the next load). */
 type Stored = { id: string; v: number; t: number; c: Choices; p?: ConsentRecord['source'] };
@@ -212,6 +214,12 @@ function saveSess(take = 0): number {
 const batchBody = (batch: IngestEvent[]) => JSON.stringify({ api_key: key, sent_at: new Date().toISOString(), consent: cs(), batch });
 const canSend = () => mode() === 'mem' || mode() === 'full';
 
+/** Debug mode: explains a refusal or a setup gap, once. The text lives in a lazy chunk (hints.ts), so the core stays small. */
+const hint = (code: 'key' | 'host' | 'unauthorized' | 'origin' | 'consent', res?: Response, d = o?.debug) => {
+  if (d) import('./hints.js').then((m) => m.explain(code, { host, key, res }), () => {});
+};
+const refused = (r: Response | null) => { if (r?.status === 401 || r?.status === 403) hint(r.status === 401 ? 'unauthorized' : 'origin', r); };
+
 async function flush() {
   if (busy || !q.length || !canSend()) return;
   busy = true;
@@ -221,6 +229,7 @@ async function flush() {
       const batch = q.slice(0, 100);
       const r = await req(host + '/i/v1/events', { method: 'POST', body: await pack(batchBody(batch)) }, Infinity, canSend);
       if (!r) break; // consent withdrawn while it was being retried: nothing more is sent
+      refused(r);
       const sent = new Set(batch);
       q = q.filter((e) => !sent.has(e));
       mark(batch);
@@ -272,7 +281,9 @@ async function loadCfg(n = 0) {
   try {
     const r = await req(`${host}/i/v1/config?key=${encodeURIComponent(key)}`, {}, 5);
     const fresh = r?.ok ? await r.json().catch(() => null) : null;
+    refused(r);
     if (isCfg(fresh)) {
+      if (!fresh.consent) hint('consent');
       cfg = fresh; confirmed = true; w('pt_cfg', fresh);
       if (!valid(ck)) { rp?.stop(); rp = null; } // the policy changed: the cached choice no longer holds
       onConfig(); onReady();
@@ -445,7 +456,10 @@ function watchNavigation() {
 // ---- public API ----
 export const init = g((publicKey: string, options: InitOptions) => {
   // Refused before anything is installed: a missing host would otherwise throw half-way, leaving listeners and patches in place.
-  if (inited || typeof window === 'undefined' || !publicKey || typeof publicKey !== 'string' || typeof options?.host !== 'string' || !options.host.trim()) return;
+  if (inited || typeof window === 'undefined' || !publicKey || typeof publicKey !== 'string' || typeof options?.host !== 'string' || !options.host.trim()) {
+    if (!inited && typeof window !== 'undefined') hint(!publicKey || typeof publicKey !== 'string' ? 'key' : 'host', undefined, options?.debug);
+    return;
+  }
   inited = true;
   key = publicKey;
   o = { batchInterval: 5000, batchSize: 20, ...options };

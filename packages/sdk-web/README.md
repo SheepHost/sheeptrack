@@ -61,6 +61,14 @@ init(import.meta.env.VITE_ST_KEY, { host: import.meta.env.VITE_ST_HOST });
 // or declaratively: <button data-pt-event="cta_click">
 ```
 
+## Debug
+
+`init(key, { host, debug: true })` (or `data-debug` on the script tag) logs, once each, what keeps events from arriving and the fix: missing key or host, key refused (401), origin refused (403, with the server's reason and the `/i/v1/doctor` link), no consent banner published. The messages are in `hints.js`, loaded only in debug mode.
+
+## Setup command
+
+`npx @sheeptrack/cli setup --dry-run` detects your framework and shows the changes; `--yes` applies them (see `sheeptrack setup --help`).
+
 ## Commands
 
 `pnpm test` (Vitest), `pnpm build`, `pnpm size` (writes `SIZES.md`, fails above 11.5 KB gzip for the core).
