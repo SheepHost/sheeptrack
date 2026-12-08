@@ -60,4 +60,8 @@ node ee/tools/issue-license.mjs --key ~/.config/sheeptrack/license-signing-key.p
 
 Replacing the signing key: `--gen-key`, then paste the public key into `LICENSE_PUBLIC_KEY` (`apps/server/src/modules/license.ts`). Keys already issued then stop being valid.
 
-Candidate spotted and left in the core: the Claude Agent SDK (Anthropic's commercial terms) is no longer a dependency of the AGPL server, only of `ee/server`.
+The Claude Agent SDK (Anthropic's commercial terms, not open source) is a dependency of `ee/server` only, not of the AGPL server.
+
+## Distribution
+
+The official Docker image includes `ee/` (and so the Claude Agent SDK). Without a license key or a hosted subscription its modules stay locked. `SHEEPTRACK_EE=off`, or an image built without `ee/`, gives a core-only instance. What users of the image may and may not do with this code: `LICENSING.md`, "The official Docker image".

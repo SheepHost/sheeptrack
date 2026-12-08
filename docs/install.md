@@ -104,7 +104,7 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 
 | Module | What it enables |
 |---|---|
-| `ai_replay` | AI session summaries (code in `ee/`, absent from an AGPL instance) |
+| `ai_replay` | AI session summaries (code in `ee/`: included in the official image, not loaded with `SHEEPTRACK_EE=off` or in an image built without `ee/`) |
 | `sso` | Per-organization OIDC SSO configuration (SSO login that is already configured never stops working) |
 | `extended_replay`, `s3_export`, `audit_log_advanced` | Reserved: no feature yet (see docs/TODO.md) |
 
@@ -121,7 +121,7 @@ SHEEPTRACK_LICENSE_KEY=STL1.…
 - If the server clock goes back by more than a day before the key's issue date, the modules switch off: check NTP.
 - `GET /api/v1/organizations/:orgId/modules` gives a member the available modules and the license status (for the dashboard).
 
-**Commercial edition (`ee/`)**: the `ee/` folder is loaded if present (see `ee/README.md`); `SHEEPTRACK_EE=off` ignores it. At startup, the log says whether it is loaded, absent (normal for an AGPL instance) or broken.
+**Commercial edition (`ee/`)**: the `ee/` folder is loaded if present (see `ee/README.md`); `SHEEPTRACK_EE=off` ignores it. At startup, the log says whether it is loaded, absent (normal for an image built without `ee/`) or broken.
 
 **Hosted instance (`multi` mode with Stripe)**: a module is enabled per organization, according to its subscription (see docs/ops.md "Modules"). A license key set on the instance additionally grants its modules to all organizations. In `multi` mode without Stripe, only the license key counts. A module that was not purchased answers 402 `module_required`.
 

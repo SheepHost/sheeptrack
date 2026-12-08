@@ -94,6 +94,6 @@ For an AI assistant (Claude, Cursor…): MCP server `POST /mcp` with the same ke
 
 ## License
 
-Server, dashboard and player: GNU AGPL v3 (`LICENSE`). Web SDK, Android SDK, CLI and protocol: MIT. `ee/` folder: commercial license. Details, trademark and contributions: [LICENSING.md](LICENSING.md).
+Server, dashboard and player: GNU AGPL v3 (`LICENSE`). Web SDK, Android SDK, CLI and protocol: MIT. `ee/` folder: commercial license (the official Docker image includes it, locked without a license key). Details, trademark and contributions: [LICENSING.md](LICENSING.md).
 
-Dependencies are checked in CI to stay permissive (MIT, Apache-2.0, BSD, ISC).
+CI checks that the production dependencies of the server, dashboard and web SDK use permissive licenses (MIT, Apache-2.0, BSD, ISC and a few others), with one reviewed exception listed in LICENSING.md.

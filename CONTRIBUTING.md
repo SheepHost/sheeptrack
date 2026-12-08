@@ -4,7 +4,7 @@ Thanks for your interest. This page gets you from a fresh clone to a green build
 
 ## Status of outside contributions
 
-Outside contributions are **not accepted yet**: the contributor licence agreement (CLA) that lets us publish code under the AGPL and the commercial licence is not written. Issues, bug reports and discussions are welcome now. See [LICENSING.md](LICENSING.md).
+Outside contributions are **not accepted yet**: the contributor license agreement (CLA) that lets us publish code under the AGPL and the commercial license is not written. Issues, bug reports and discussions are welcome now. See [LICENSING.md](LICENSING.md).
 
 ## Set up
 
