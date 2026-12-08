@@ -14,7 +14,7 @@ import { UUID_RE } from '../auth/auth.guard.js';
 import { cohortIds, flagProps, isServerOnly, resolveCohorts } from '../ingest/ingest.lib.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import type { CreateFlagDto, EvaluateFlagDto, ListFlagsQuery, UpdateFlagDto } from './dto.js';
-import { effectiveActive, toFlagDefinition, validateRules } from './flags.lib.js';
+import { MAX_FLAGS_PER_PROJECT, effectiveActive, toFlagDefinition, validateRules } from './flags.lib.js';
 
 /** Longest chain of `dependsOn` from a flag up to its root: evaluation walks it, and the check stops there. */
 export const MAX_DEPENDENCY_CHAIN = 20;
@@ -157,6 +157,7 @@ export class FlagsService {
       if (await tx.featureFlag.findUnique({ where: { projectId_key_environment: { projectId, key: dto.key, environment: env } }, select: { id: true } })) {
         throw new ConflictException(`Flag "${dto.key}" already exists in ${env}`);
       }
+      if (await tx.featureFlag.count({ where: { projectId } }) >= MAX_FLAGS_PER_PROJECT) throw new BadRequestException(`A project holds at most ${MAX_FLAGS_PER_PROJECT} flags`);
       await this.checkDependency(tx, projectId, env, dto.key, next.dependsOn);
       const created = await tx.featureFlag.create({
         data: { projectId, organizationId: t.orgId!, key: dto.key, environment: env, ...this.data(next), updatedBy: userId(t.principal) },
