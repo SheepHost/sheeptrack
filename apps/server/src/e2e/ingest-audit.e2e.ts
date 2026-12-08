@@ -117,6 +117,10 @@ test('replay endpoints: seq, session id and frames body are validated (400), a v
     assert.equal(r.status, 400, `seq=${JSON.stringify(seq)} → ${r.status} ${r.text}`);
   }
   assert.equal((await chunks(sid, null)).status, 400, 'no seq at all');
+  for (const bad of ['', 'a'.repeat(201), 'a\nb']) assert.equal((await chunks(sid, '3', body({ distinct_id: bad }))).status, 400, `distinct_id ${JSON.stringify(bad).slice(0, 12)}`);
+  assert.equal((await chunks(sid, '3', body({ distinct_id: 'a'.repeat(200) }))).status, 202, 'a 200-character distinct_id is kept whole');
+  assert.equal((await h.owner.query('SELECT 1 FROM replay_chunks WHERE session_id = $1 AND seq = 3', [sid])).rows.length, 1);
+  await h.owner.query('DELETE FROM replay_chunks WHERE session_id = $1 AND seq = 3', [sid]);
   assert.equal((await chunks(sid, '1', body({}), { 'x-seq': '0x10' })).status, 400, 'the header wins and is validated too');
   assert.equal((await sdk().req('POST', `/i/v1/replay/${sid}/chunks?key=${open.publicKey}&seq=1&seq=2`, body({}), { 'content-type': 'text/plain' })).status, 400, 'repeated seq');
   assert.equal((await h.owner.query('SELECT count(*)::int n FROM replay_chunks WHERE session_id = $1', [sid])).rows[0].n, 0, 'nothing stored under a guessed number');
@@ -400,4 +404,56 @@ test('two $identify of one person merge their traits, in the same batch and acro
   await send(managed.publicKey, [ev({ event: '$identify', distinct_id: thief, anonymous_id: anon, identified: true, traits: {} })], { consent });
   const links = (await h.owner.query('SELECT distinct_id FROM identity_links WHERE project_id = $1 AND anonymous_id = $2', [managed.id, anon])).rows;
   assert.deepEqual(links.map((l) => l.distinct_id), [did]);
+});
+
+test('deleting a project stops its public key at once, the 30 s project cache included', async () => {
+  const p = (await A.client.req('POST', '/api/v1/projects', { name: 'to-delete', allowedOrigins: ['https://shop.example.com'] })).json;
+  assert.equal((await send(p.publicKey, [ev()])).status, 202, 'the key works and is now cached');
+  assert.equal((await A.client.req('DELETE', `/api/v1/projects/${p.id}`)).status, 204);
+  assert.equal((await send(p.publicKey, [ev()])).status, 401, 'events');
+  assert.equal((await sdk().req('GET', `/i/v1/config?key=${p.publicKey}`)).status, 401, 'config');
+  assert.equal((await h.owner.query('SELECT count(*)::int n FROM events WHERE project_id = $1', [p.id])).rows[0].n, 0, 'nothing stored after the deletion');
+});
+
+test('sent_at corrects a client clock that is off; a correct clock keeps its timestamps; a retry is stored once', async () => {
+  const at = (ms: number) => new Date(ms).toISOString();
+  const now = Date.now();
+  const ahead = ev({ ts: at(now + 3 * 3_600_000 - 4000), session_id: `ses_${randomUUID()}` }); // client clock 3 h ahead, event made 4 s before sending
+  const r = await send(open.publicKey, [ahead], { sent_at: at(now + 3 * 3_600_000) });
+  assert.deepEqual(r.json, { accepted: 1, duplicates: 0, rejected: 0 });
+  const stored = (await h.owner.query('SELECT ts FROM events WHERE id = $1', [ahead.id])).rows[0].ts as Date;
+  assert.ok(Math.abs(stored.getTime() - (now - 4000)) < 5000, `stored ${stored.toISOString()}`);
+  // The same batch sent again a bit later (another sent_at): one event.
+  const again = await send(open.publicKey, [ahead], { sent_at: at(Date.now() + 3 * 3_600_000 + 1500) });
+  assert.deepEqual(again.json, { accepted: 0, duplicates: 1, rejected: 0 });
+  // Correct clock, or a slow one (a retried batch keeps its old sent_at): ts untouched.
+  for (const sent_at of [at(now), at(now - 3 * 3_600_000)]) {
+    const fine = ev({ ts: at(now - 60_000) });
+    await send(open.publicKey, [fine], { sent_at });
+    assert.equal(((await h.owner.query('SELECT ts FROM events WHERE id = $1', [fine.id])).rows[0].ts as Date).getTime(), now - 60_000);
+  }
+  // A ts without a zone is UTC.
+  const bare = ev({ ts: '2026-10-20T10:12:03' });
+  await send(open.publicKey, [bare], { sent_at: '' });
+  assert.equal(((await h.owner.query('SELECT ts FROM events WHERE id = $1', [bare.id])).rows[0].ts as Date).toISOString(), '2026-10-20T10:12:03.000Z');
+});
+
+test('consent receipts are rate limited per IP: a burst is cut with a 429', async () => {
+  const rec = () => sdk().req('POST', '/i/v1/consent', { api_key: open.publicKey, consent_id: `c_${randomUUID()}`, policy_version: 1, choices: { analytics: false }, source: 'banner' });
+  const codes: number[] = [];
+  const t0 = Date.now();
+  for (let i = 0; i < 160; i++) codes.push((await rec()).status);
+  const seconds = (Date.now() - t0) / 1000;
+  const ok = codes.filter((c) => c === 202).length;
+  assert.ok(codes.slice(0, 50).every((c) => c === 202), 'a visitor (or an office behind one IP) is not cut early');
+  assert.ok(ok <= 100 + 20 * (seconds + 1), `burst of 100 then 20 a second: ${ok} accepted in ${seconds} s`); // earlier tests of this file already drew from the same IP bucket
+  assert.ok(codes.includes(429), 'a flood from one IP is cut');
+});
+
+test('an id with a line break is refused for that event (events and flags)', async () => {
+  const good = ev();
+  const r = await send(open.publicKey, [ev({ distinct_id: 'a\nb' }), ev({ session_id: 'a' + String.fromCharCode(0x2028) + 'b' }), good]);
+  assert.deepEqual(r.json, { accepted: 1, duplicates: 0, rejected: 2 });
+  const f = await sdk().req('POST', '/i/v1/flags', { api_key: open.publicKey, distinct_id: 'a\nb' });
+  assert.equal(f.status, 400);
 });

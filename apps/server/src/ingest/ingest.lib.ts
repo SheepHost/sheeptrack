@@ -102,7 +102,45 @@ export function originAllowed(p: { allowedOrigins: string[]; allowedAppIds: stri
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\x00-\x1f\x7f-\x9f\u{2028}\u{2029}]/u;
+/** An identifier (distinct id, session id, anonymous id): 1 to `max` characters, no control character (line breaks, NUL, DEL, C1) that would corrupt logs, exports and CSV cells. */
+export const isId = (v: unknown, max = 200): v is string => str(v, max) && !CONTROL_CHARS.test(v);
 const MAX_FUTURE_MS = 3_600_000;
+/** A device clock ahead of the server by less than this is left alone: it is within the ordinary skew of two machines. */
+export const CLOCK_SKEW_MIN_MS = 120_000;
+/** From this gap the id is also checked on a retry (see CleanEvent.clamped): half the margin, so a retry whose gap shrank under CLOCK_SKEW_MIN_MS is still matched. */
+const CLOCK_SKEW_DEDUPE_MS = CLOCK_SKEW_MIN_MS / 2;
+/** Beyond this the batch's `sent_at` is not trusted as a clock reading (a stuck or garbage value). */
+const CLOCK_SKEW_MAX_MS = 400 * 86_400_000;
+// ISO 8601 only (date, or date and time, with an optional zone): the other formats Date.parse accepts depend on the server's locale and time zone.
+const ISO_TS = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?)\s?(Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
+/**
+ * Epoch ms of an ISO 8601 string, NaN for anything else. A time without a zone is UTC (`Date.parse` would read it in the time zone
+ * of the server, so the same event would be stored at another instant on a server set to another zone).
+ */
+export function parseIsoTs(v: string): number {
+  const m = ISO_TS.exec(v);
+  if (!m) return NaN;
+  let zone = (m[3] ?? 'Z').toUpperCase();
+  if (zone.length === 3) zone += ':00'; // +01
+  else if (zone.length === 5) zone = `${zone.slice(0, 3)}:${zone.slice(3)}`; // +0100
+  return Date.parse(`${m[1]}T${(m[2] ?? '00:00').replace(',', '.')}${zone}`);
+}
+/**
+ * Gap in ms between the server clock and the client clock, read from the batch's `sent_at` (the client's clock when it built the
+ * batch): add it (negative) to a client timestamp to get server time. Only a client clock AHEAD of the server is corrected: SDKs
+ * resend a batch with the `sent_at` it was built with, so a `sent_at` in the past may only mean "retried later", not "slow clock",
+ * and shifting by it would move good timestamps forward. 0 when `sent_at` is missing, malformed or implausible, and when the
+ * gap is under CLOCK_SKEW_MIN_MS.
+ */
+export function clockOffset(sentAt: unknown, now: number): number {
+  if (typeof sentAt !== 'string' || sentAt.length > 40) return 0;
+  const t = parseIsoTs(sentAt);
+  if (!Number.isFinite(t) || t < MIN_TS_MS) return 0;
+  const off = now - t;
+  return off < -CLOCK_SKEW_DEDUPE_MS && off >= -CLOCK_SKEW_MAX_MS ? off : 0;
+}
 /** Oldest plausible client timestamp: a device clock stuck at 1970 must not pin first_seen / session starts to 1970 for good. */
 export const MIN_TS_MS = Date.UTC(2000, 0, 1);
 /**
@@ -115,26 +153,32 @@ export const clampTs = (ts: number, now: number): number => (Number.isFinite(ts)
 export interface CleanEvent extends IngestEvent {
   /** Server-side timestamp (client ts, clamped). */
   at: Date;
-  /** The client ts was in the future and replaced by now: a retry gets another ts, so the (ts, id) key no longer dedupes it. */
+  /** The client ts was replaced by now or shifted by the clock correction: a retry gets another ts, so the (ts, id) key no longer dedupes it. */
   clamped?: true;
 }
 
-/** Validates one event; returns null to reject it. Future and implausibly old timestamps are clamped to now (keeps partitions sane). */
-export function cleanEvent(e: unknown, now = Date.now()): CleanEvent | null {
+/**
+ * Validates one event; returns null to reject it. `offsetMs` (clockOffset of the batch) corrects a client clock that is off.
+ * Future and implausibly old timestamps are clamped to now (keeps partitions sane).
+ */
+export function cleanEvent(e: unknown, now = Date.now(), offsetMs = 0): CleanEvent | null {
   if (!isObject(e)) return null;
-  if (!str(e.id, 36) || !UUID.test(e.id) || !str(e.event, 200) || !str(e.distinct_id, 200) || !str(e.ts, 40)) return null;
-  const t = Date.parse(e.ts);
+  if (!str(e.id, 36) || !UUID.test(e.id) || !str(e.event, 200) || !isId(e.distinct_id) || !str(e.ts, 40)) return null;
+  const t = parseIsoTs(e.ts);
   if (Number.isNaN(t)) return null;
-  if (e.session_id !== undefined && !str(e.session_id, 200)) return null;
-  if (e.anonymous_id !== undefined && !str(e.anonymous_id, 200)) return null;
+  if (e.session_id !== undefined && !isId(e.session_id)) return null;
+  if (e.anonymous_id !== undefined && !isId(e.anonymous_id)) return null;
   if (e.environment !== undefined && e.environment !== 'prod' && e.environment !== 'dev') return null;
   if (e.props !== undefined && !isObject(e.props)) return null;
   if (e.traits !== undefined && !isObject(e.traits)) return null;
   if (e.identified !== undefined && typeof e.identified !== 'boolean') return null;
   // One NUL or lone surrogate fails the INSERT of the whole batch (500, and the SDK would resend the same batch for ever): this event alone is refused.
   if (hasUnstorableText(e)) return null;
-  const clamped = t > now + MAX_FUTURE_MS || t < MIN_TS_MS;
-  return { ...(e as unknown as IngestEvent), props: (e.props as Record<string, unknown>) ?? {}, at: new Date(clamped ? now : t), ...(clamped ? { clamped } : {}) };
+  const adj = offsetMs < -CLOCK_SKEW_MIN_MS ? t + offsetMs : t; // between the two limits the gap only marks the event for the id check
+  const clamped = adj > now + MAX_FUTURE_MS || adj < MIN_TS_MS || t < MIN_TS_MS;
+  // A corrected ts depends on the sent_at of each attempt, so (like a clamped one) it differs on a retry: dedupe on the id.
+  const unstable = clamped || offsetMs !== 0;
+  return { ...(e as unknown as IngestEvent), props: (e.props as Record<string, unknown>) ?? {}, at: new Date(clamped ? now : adj), ...(unstable ? { clamped: true as const } : {}) };
 }
 
 export const MAX_BATCH_EVENTS = 1000;
@@ -143,9 +187,10 @@ export function parseBatch(body: unknown): { apiKey?: string; consent?: ConsentS
   if (!isObject(body) || !Array.isArray(body.batch)) throw new BadRequestException('batch must be an array');
   if (body.batch.length > MAX_BATCH_EVENTS) throw new PayloadTooLargeException(`At most ${MAX_BATCH_EVENTS} events per batch`);
   const now = Date.now();
+  const offset = clockOffset(body.sent_at, now);
   const events: CleanEvent[] = [];
   for (const e of body.batch) {
-    const c = cleanEvent(e, now);
+    const c = cleanEvent(e, now, offset);
     if (c) events.push(c);
   }
   return {

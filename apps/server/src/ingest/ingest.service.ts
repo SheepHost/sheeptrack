@@ -23,7 +23,7 @@ import { ipBucket, sniffApiKey } from './guard.lib.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import { effectiveActive, toFlagDefinition } from '../flags/flags.lib.js';
 import {
-  SESSION_ID_RE, TtlCache, MAX_SEQ, parseSeq, clampTs, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
+  SESSION_ID_RE, TtlCache, isId, MAX_SEQ, parseSeq, clampTs, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
   type CleanEvent, type ConsentLogLite, type ConsentPolicy, type parseBatch,
 } from './ingest.lib.js';
 
@@ -51,6 +51,8 @@ const FLAGS_IP_RPS = 3; // sustained per IP, burst 30
 const FLAGS_KEY_RPS = 100;
 // Callers that have not shown a valid key cost the server a key lookup and, on body endpoints, a decompression + JSON parse:
 // they share a small budget per IP (IPv6: per /64), apart from the budget of valid keys.
+const CONSENT_IP_RPS = 20; // consent receipts per IP, sustained (burst 5x): an office or a CGNAT address shares it between many visitors
+const CONSENT_KEY_RPS = 50; // consent receipts per project, sustained (burst 4x)
 const ANON_RPS = 20; // sustained, burst 50
 const ANON_BURST = 50;
 const MAX_PROVEN_KEYS = 10_000;
@@ -72,6 +74,7 @@ export class IngestService {
   private readonly limiter = new RateLimiter();
   private readonly flagsLimiter = new RateLimiter();
   private readonly anonLimiter = new RateLimiter();
+  private readonly consentLimiter = new RateLimiter();
   /** Keys that passed a lookup recently (same lifetime as the project cache): they skip the anonymous budget. */
   private readonly proven = new Map<string, number>();
   private readonly projects = new TtlCache<ProjectCtx | null>(CACHE_MS, MAX_CACHED_PROJECTS); // null cached too: an unknown key costs one query per 30 s
@@ -94,6 +97,7 @@ export class IngestService {
     this.limiter.sweep();
     this.flagsLimiter.sweep();
     this.anonLimiter.sweep();
+    this.consentLimiter.sweep();
     const now = Date.now();
     for (const [k, exp] of this.proven) if (exp <= now) this.proven.delete(k);
     for (const c of [this.projects, this.consentConfigs, this.consentLogs, this.flagSets]) c.sweep();
@@ -272,10 +276,24 @@ export class IngestService {
     return consentAllows(category, state, policy, log);
   }
 
+  /**
+   * Every receipt is a stored row (kept for the legal retention period, so none can be skipped once accepted) and none counts in
+   * the plan's usage: the writes are bounded by rate instead. A visitor needs a handful of receipts; the budgets are far above what
+   * a busy site's banner produces. A refused receipt is not lost: the SDKs keep it and send it again (429 is retried).
+   */
+  private consentThrottle(p: ProjectCtx, ip: string | undefined) {
+    const wait = Math.max(
+      this.consentLimiter.take(`ip:${ipBucket(ip)}`, CONSENT_IP_RPS, CONSENT_IP_RPS * 5),
+      this.consentLimiter.take(`key:${p.id}`, CONSENT_KEY_RPS, CONSENT_KEY_RPS * 4),
+    );
+    if (wait) throw new TooManyRequestsException(wait);
+  }
+
   async recordConsent(p: ProjectCtx, body: unknown, ip: string | undefined) {
     if (!isObject(body)) throw new BadRequestException('Invalid body');
     const r = body as unknown as ConsentRecord;
-    if (typeof r.consent_id !== 'string' || !r.consent_id || r.consent_id.length > 100 || !isStorableText(r.consent_id)) throw new BadRequestException('consent_id required');
+    if (!isId(r.consent_id, 100)) throw new BadRequestException('consent_id required');
+    this.consentThrottle(p, ip);
     if (!Number.isInteger(r.policy_version) || r.policy_version < 0 || r.policy_version > 2_147_483_647) throw new BadRequestException('policy_version must be an integer from 0 to 2147483647'); // an int column
     if (!['banner', 'api', 'sheet', 'withdraw'].includes(r.source)) throw new BadRequestException('Invalid source');
     if (!isObject(r.choices) || Object.entries(r.choices).some(([k, v]) => !CONSENT_CATEGORIES.includes(k as ConsentCategory) || typeof v !== 'boolean')) {
@@ -324,9 +342,9 @@ export class IngestService {
                     ${accepted.map((e) => e.environment ?? p.environmentDefault)}::text[], ${accepted.map((e) => JSON.stringify(e.props))}::text[],
                     ${accepted.map((e) => e.clamped === true)}::boolean[])
              AS e(id, ts, name, distinct_id, session_id, env, props, clamped)
-        -- a clamped ts differs on each retry: dedupe those on the id (distinct_id + ts hit an index)
+        -- a clamped (or clock-corrected) ts differs on each retry: dedupe those on the id (distinct_id + ts hit an index)
         WHERE NOT (e.clamped AND EXISTS (SELECT 1 FROM events x WHERE x.project_id = ${p.id}::uuid AND x.distinct_id = e.distinct_id
-                                         AND x.ts >= now() - interval '2 hours' AND x.id = e.id))
+                                         AND x.ts >= now() - interval '24 hours' AND x.id = e.id))
         ON CONFLICT DO NOTHING
         RETURNING id`;
       const ids = new Set(rows.map((r) => r.id));
@@ -484,7 +502,7 @@ export class IngestService {
       || !Number.isFinite(chunk.first_ts) || !Number.isFinite(chunk.last_ts) || (kind === 'frames' && !Array.isArray(chunk.frames))) {
       throw new BadRequestException('Invalid replay chunk');
     }
-    if (!isStorableText(chunk.distinct_id)) throw new BadRequestException('Invalid replay chunk'); // a NUL would fail the sessions upsert
+    if (!isId(chunk.distinct_id)) throw new BadRequestException('Invalid replay chunk'); // same rule as an event's distinct_id (a NUL would also fail the sessions upsert)
     if (!(await this.allows(p, 'replay', chunk.consent as unknown as ConsentState))) throw new ForbiddenException('Replay consent missing'); // FR-CMP-08
 
     const where = { projectId_sessionId_seq: { projectId: p.id, sessionId, seq } };
@@ -506,7 +524,7 @@ export class IngestService {
     const now = Date.now();
     const first = new Date(clampTs(Number(chunk.first_ts), now));
     const last = new Date(Math.max(first.getTime(), clampTs(Number(chunk.last_ts), now)));
-    const did = String(chunk.distinct_id).slice(0, 200);
+    const did = chunk.distinct_id;
     const checkpoint = isCheckpoint(kind, seq, chunk);
 
     let newSession: boolean | null;
@@ -647,7 +665,7 @@ export class IngestService {
    * Stored traits win over request properties; ids and e-mail never come from the request (flagProps).
    */
   async evaluateFlags(p: ProjectCtx, body: unknown, ip: string | undefined): Promise<FlagsResponse> {
-    if (!isObject(body) || typeof body.distinct_id !== 'string' || !body.distinct_id || body.distinct_id.length > 200 || !isStorableText(body.distinct_id)) throw new BadRequestException('distinct_id required');
+    if (!isObject(body) || typeof body.distinct_id !== 'string' || !isId(body.distinct_id)) throw new BadRequestException('distinct_id required');
     this.flagsThrottle(p, body.distinct_id, ip);
     if (body.properties !== undefined && !isObject(body.properties)) throw new BadRequestException('properties must be an object');
     const env = body.environment === 'dev' ? 'dev' : body.environment === 'prod' ? 'prod' : p.environmentDefault;

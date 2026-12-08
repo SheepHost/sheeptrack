@@ -199,6 +199,13 @@ the module never opens by default. The `features.sso = false` field of a plan re
   **and** without an `X-Forwarded-For`/`Forwarded`/`X-Real-IP` header; traffic that went through Traefik gets 404. Prometheus therefore scrapes the app
   directly on the internal network (`app:3000/metrics`), never through the public domain.
 
+## Ingestion: clock correction, ids, consent receipts
+
+- The `sent_at` of an event batch is the client clock when it built the batch. When it is ahead of the server clock by more than 2 minutes (and by less than 400 days), the batch's event timestamps are shifted back by that gap, so a device with a fast clock lands at the right time instead of being clamped to "now". A `sent_at` behind the server is ignored (SDKs resend a batch with its original `sent_at`, so it may only mean "retried later"). A missing, empty or malformed `sent_at` changes nothing. Event `ts` and `sent_at` are ISO 8601 only; a time without a zone is read as UTC, whatever the server's time zone. A shifted event is deduplicated on its id (like a clamped one), over a 24-hour window. Replay chunks carry no `sent_at`: their timestamps are only clamped (not in the future, not before 2000).
+- Distinct, session, anonymous and consent ids: 1 to 200 characters (consent id: 100), with no control character (line breaks, NUL, DEL, C1, U+2028/9). An event with a bad id is refused alone; the rest of the batch is stored.
+- Consent receipts are stored rows kept for `CONSENT_LOG_RETENTION_DAYS`; they are not part of the plan usage. Their write rate is bounded instead: 20 per second per IP (burst 100) and 50 per second per project (burst 200), then 429 with `Retry-After` (the SDKs retry it).
+- Deleting a project (or an organization) makes its public keys, the current one and the rotation overlap one, stop working at once on that instance; other replicas honour them until their own 30-second cache expires.
+
 ## Restoring a backup
 
 1. Fetch the dump: `aws s3 cp s3://<bucket>/backups/sheeptrack-<timestamp>.dump .` (the deployment's S3 endpoint).
