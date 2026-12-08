@@ -79,8 +79,12 @@ Disabled as long as `STRIPE_SECRET_KEY` is not set; a self-hosted instance does 
    are offered for self-service (`GET /api/v1/billing/plans`, public).
 3. **Webhook**: endpoint `https://<domain>/api/v1/billing/webhook`, events `checkout.session.completed` and
    `customer.subscription.created|updated|deleted`. Copy the signing secret into `STRIPE_WEBHOOK_SECRET`.
-4. **Customer portal**: enable the Customer Portal in Stripe (payment method, invoices, cancellation and, if wanted, plan change
-   between the prices above). A subscribed organization does not go through Checkout again: changes are made in the portal.
+4. **Customer portal**: enable the Customer Portal in Stripe for the payment method, invoices and cancellation only. Leave
+   "Customers can switch plans" and "Customers can change quantity" off: plan and seats are changed from the billing page
+   (`PATCH …/billing/subscription`), where the server checks them. A subscribed organization does not go through Checkout again.
+   If a portal change gets through anyway (a setting left on), the server does not trust it: on the next webhook it brings the
+   subscription back to a valid order (one plan line, Premium with quantity 1, Enterprise with at least 3 seats and at least the
+   current members, at most 10 000), without proration, and unknown prices grant nothing.
 
 Behavior: only the organization owner subscribes or opens the portal (no API key or support session). On each event
 the server re-reads the subscription from Stripe, which makes replayed or out-of-order events harmless. Statuses `active`, `trialing`
@@ -162,7 +166,7 @@ API (used by the dashboard and the pricing page):
   `currency`, `usage`, `limits`, `pendingChange: { plan, seats, effectiveAt } | null`. The `paidProjects` fields no longer exist.
 - `POST …/billing/checkout` and `PATCH …/billing/subscription` with `{ plan: "premium" | "enterprise", currency?, seats? }` → `{ url }`.
   `seats` only applies to Enterprise (default: the current members, at least 3). The `{ planId }` body of the old checkout (operator
-  plans) is still accepted. The Stripe portal is used for the card, invoices and cancellation.
+  plans) is still accepted. The Stripe portal is used for the card, invoices and cancellation only.
 
 Mid-month changes: an increase (Premium to Enterprise, more seats) is invoiced immediately on a pro-rata basis
 (`always_invoice`) and granted at once. A decrease (Enterprise to Premium, fewer seats) is neither refunded nor credited
@@ -170,7 +174,12 @@ Mid-month changes: an increase (Premium to Enterprise, more seats) is invoiced i
 modules, quotas) until `currentPeriodEnd` (`pendingChange` announces them). No project or member is deleted: beyond the cap
 you simply can no longer create more. A cancellation at the end of the period (Stripe portal) keeps all rights until the end; the Plan page
 offers to resume it (`PATCH` with the current plan). A Stripe customer is tied to a single currency: it is kept after cancellation
-(409 if another one is requested). Organization deletion: the subscription is canceled in Stripe before the purge, whatever it contains.
+(409 if another one is requested). One paid Checkout per organization: starting a Checkout is serialized per organization,
+expires the unpaid sessions started earlier, and is refused (409) while a subscription is active or pending, or while the
+deletion of the organization is scheduled. If a second subscription of the same customer is paid anyway, the webhook cancels
+it at Stripe (prorated) and does not mirror it (audit `billing.subscription.duplicate_cancel`). Organization deletion: every live
+subscription of the customer is canceled in Stripe and open Checkout sessions are expired before the purge, whatever they contain;
+a Stripe failure keeps the organization for the next run.
 
 **Migration of existing organizations** (migration `20261207000000_two_plans`, no intervention needed): an organization whose
 subscription is paid (`active`, `trialing`, `past_due`) and which has paid projects or modules becomes **Premium**, or
