@@ -15,12 +15,12 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.github.TuroYT.sheeptrack:sheeptrack:<tag>")
-    implementation("com.github.TuroYT.sheeptrack:sheeptrack-compose:<tag>")  // optional
+    implementation("com.github.SheepHost.sheeptrack:sheeptrack:<tag>")
+    implementation("com.github.SheepHost.sheeptrack:sheeptrack-compose:<tag>")  // optional
 }
 ```
 
-Replace `<tag>` with a release tag (for example `android-v0.1.0`). Build status: `https://jitpack.io/#TuroYT/sheeptrack`.
+Replace `<tag>` with a release tag (for example `android-v0.1.0`). Build status: `https://jitpack.io/#SheepHost/sheeptrack`.
 
 ## Integration
 
