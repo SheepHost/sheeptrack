@@ -20,6 +20,16 @@ do not set it to `false` in multi-tenant production), `SIGNUP_RATE_PER_HOUR` (de
 `REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR`, `REPLAY_AI_TIMEOUT_MS` (see AI session summaries).
 The image must contain the `pg_dump` client (same major version as PostgreSQL).
 
+## Analytics concurrency and queue
+
+`ANALYTICS_CONCURRENCY` (default 5) is the number of analytics queries a replica runs at once. The others wait in a bounded queue and the
+slots are handed out in turn between organizations, so one organization with many dashboards cannot make the others wait behind all of its
+queries. A query waits at most `ANALYTICS_QUEUE_WAIT_MS` (default 20000): after that the request gets a 503 with a message the dashboard
+shows (with a Retry button). When `ANALYTICS_QUEUE_PER_ORG` queries of one organization are already waiting (default 64), the next gets a
+429 with `Retry-After`; `ANALYTICS_QUEUE_MAX` (default 256) bounds the queue of the whole replica (503). When the client closes the
+connection, its query leaves the queue or, if it already runs, is cancelled in PostgreSQL. Applies to the analysis endpoints and dashboard
+widgets, not to the live feed (which has its own small limit).
+
 ## Heatmaps by device (migration `heatmap_device`)
 
 The heatmap aggregates (`heatmap_aggregates`) have a `device` column (`desktop` or `mobile`): a phone and a computer do not render

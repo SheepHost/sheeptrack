@@ -38,6 +38,11 @@ export const config = {
   databasePoolMax: positiveInt('DATABASE_POOL_MAX', e.DATABASE_POOL_MAX, 20),
   /** Analytics queries running at once, per replica: their forks must leave pool connections for everything else. */
   analyticsConcurrency: positiveInt('ANALYTICS_CONCURRENCY', e.ANALYTICS_CONCURRENCY, 5),
+  /** Analytics queries allowed to wait for a slot, in total and per organization; beyond that the request is refused (503 / 429). */
+  analyticsQueueMax: positiveInt('ANALYTICS_QUEUE_MAX', e.ANALYTICS_QUEUE_MAX, 256),
+  analyticsQueuePerOrg: positiveInt('ANALYTICS_QUEUE_PER_ORG', e.ANALYTICS_QUEUE_PER_ORG, 64),
+  /** Longest an analytics query waits for a slot (ms) before the request is refused with a 503. */
+  analyticsQueueWaitMs: positiveInt('ANALYTICS_QUEUE_WAIT_MS', e.ANALYTICS_QUEUE_WAIT_MS, 20_000),
   publicUrl: (e.PUBLIC_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
   /** express "trust proxy" value: false or a list of addresses/subnets. */
   trustProxy: e.TRUST_PROXY ? e.TRUST_PROXY.split(',').map((s) => s.trim()) : false,
