@@ -57,8 +57,8 @@ Un plan peut aussi activer ou non des fonctions. Par exemple, sans la fonction S
       body: `Quand l'instance propose la facturation en ligne, l'onglet **Plan** d'[Organisation](/organization) affiche une carte **Abonnement** sous les limites, avec trois plans :
 
 - **Gratuit** : 1 projet, les quotas gratuits, aucun module premium.
-- **Premium** : projets illimités, les modules résumés IA des replays, replays longue durée et export vers S3, avec des quotas plus larges. Un prix fixe par mois.
-- **Entreprise** : tout Premium, plus le SSO et le journal d'audit avancé, avec les quotas les plus larges. Le prix est **par siège** et par mois.
+- **Premium** : projets illimités, le module résumés IA des replays (replays longue durée et export vers S3 sont prévus, bientôt disponibles), avec des quotas plus larges. Un prix fixe par mois.
+- **Entreprise** : tout Premium, plus le SSO (le journal d'audit avancé est prévu, bientôt disponible), avec les quotas les plus larges. Le prix est **par siège** et par mois.
 
 Sur chaque carte : le prix, les quotas, les modules inclus et un bouton.
 

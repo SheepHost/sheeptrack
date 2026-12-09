@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, UseInterceptors } from '@nestjs/common';
+import { RequestSignalInterceptor } from '../core/request-signal.js';
 import { ApiTags } from '@nestjs/swagger';
 import { Resource, Tenant } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
@@ -9,6 +10,7 @@ const userId = (t: TenantStore) => (t.principal?.kind === 'user' ? t.principal.i
 
 @ApiTags('dashboards')
 @Resource('dashboards')
+@UseInterceptors(RequestSignalInterceptor)
 @Controller('api/v1/projects/:projectId/dashboards')
 export class DashboardsController {
   constructor(private readonly svc: DashboardsService) {}
