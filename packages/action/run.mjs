@@ -48,6 +48,7 @@ export function globToRegExp(glob) {
     else re += c.replace(/[.+^$()|[\]\\{}]/g, '\\$&');
   }
   if (depth > 0) throw fail(`Unbalanced "{" in the path pattern: ${glob}`);
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- the glob is the workflow author's own "path" input (not attacker data) and every regex metacharacter in it is escaped above.
   return new RegExp(`^${re}$`);
 }
 
