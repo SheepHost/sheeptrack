@@ -93,13 +93,13 @@ describe('runAnalysis()', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('reload on the last hour starts from the current time, not from the time of the first load', () => {
+  it('reload on the last hour asks for a relative window, so the server counts from its own clock at that time', () => {
     const f = TestBed.createComponent(Runner);
     flush();
-    expect((run.mock.calls[0][2] as { filters: { dateFrom: string } }).filters.dateFrom).toBe('2026-10-25T11:00:00.000Z');
+    expect((run.mock.calls[0][2] as { filters: object }).filters).toEqual({ lastHours: 1 });
     vi.setSystemTime(new Date('2026-10-25T12:05:00Z'));
     f.componentInstance.a.reload();
-    expect((run.mock.calls[1][2] as { filters: { dateFrom: string } }).filters.dateFrom).toBe('2026-10-25T11:05:00.000Z');
+    expect((run.mock.calls[1][2] as { filters: object }).filters).toEqual({ lastHours: 1 }); // no frozen dateFrom to go stale
   });
 });
 

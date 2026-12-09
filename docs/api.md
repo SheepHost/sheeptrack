@@ -2,6 +2,8 @@
 
 Two ways to drive a SheepTrack project without going through the dashboard: the `/api/v1` REST API and the `/mcp` MCP server. Both authenticate with a project private key (`sk_…`) and share the same scopes, the same isolation between organizations and the same audit log.
 
+This page is about reading and managing data. Sending events from an SDK or your own client uses the public ingestion API (`/i/v1`, write-only public key): see [ingestion-protocol.md](ingestion-protocol.md).
+
 User guide: "Use the API" and "Connect an AI assistant (MCP)" in `/help`.
 
 ## Authentication
