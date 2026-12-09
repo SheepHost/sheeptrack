@@ -32,10 +32,16 @@ test('login attempts: one /64 shares the per-IP budget (30), another /64 has its
 
 test('server-side flag evaluation: one /64 shares the per-IP budget (30)', async () => {
   const flags = (ip: string) => from(ip).req('POST', '/i/v1/flags', { api_key: project.publicKey, distinct_id: `u-${randomUUID()}` });
+  // The bucket refills at 3 requests per second: on a slow runner a few tokens come back while the burst is sent, so the test
+  // allows that many extra answers before the 429 instead of expecting it at exactly the 31st request.
+  const started = Date.now();
   const statuses: number[] = [];
-  for (let i = 0; i < 31; i++) statuses.push((await flags(v6(i, 3))).status);
+  for (let i = 0; i < 60 && statuses.at(-1) !== 429; i++) statuses.push((await flags(v6(i, 3))).status);
+  const refilled = Math.ceil(((Date.now() - started) / 1000) * 3);
+  const ok = statuses.filter((s) => s === 200).length;
+  assert.equal(statuses.at(-1), 429, 'the /64 is throttled');
+  assert.ok(ok >= 30 && ok <= 30 + refilled, `${ok} answers before the 429, expected 30 plus at most ${refilled} refilled`);
   assert.deepEqual(statuses.slice(0, 30), Array(30).fill(200));
-  assert.equal(statuses[30], 429);
   assert.equal((await flags(v6(0, 4))).status, 200);
 });
 
