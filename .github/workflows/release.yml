@@ -4,7 +4,9 @@ name: release
 # release-please reads the Conventional Commit messages on main (feat:, fix:, feat!: ...),
 # keeps a "release" pull request up to date with the version bump and the changelog, and,
 # when that pull request is merged, creates the tag and the GitHub release. The publish job
-# then pushes the package to npm.
+# then pushes the package to npm. A release of the web SDK also records its published size
+# (release-sdk.yml): tags created with the default token do not start other workflows, so
+# that workflow is called from here instead of relying on the sdk-web-v* tag.
 
 on:
   push:
@@ -50,8 +52,18 @@ jobs:
           node-version: '24'
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter "./${{ matrix.path }}" build
+      # "{path}..." also builds the workspace dependencies (@sheeptrack/protocol, consumed from dist/);
+      # --if-present because @sheeptrack/cli has no build step.
+      - run: pnpm --filter "{./${{ matrix.path }}}..." --if-present run build
       - run: pnpm --filter "./${{ matrix.path }}" publish --access public --no-git-checks --provenance
         env:
           # Automation token (bypasses 2FA) stored as a repository secret.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  sdk-sizes:
+    name: web SDK size record
+    needs: [release-please, publish]
+    if: contains(fromJSON(needs.release-please.outputs.paths_released), 'packages/sdk-web')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-sdk.yml

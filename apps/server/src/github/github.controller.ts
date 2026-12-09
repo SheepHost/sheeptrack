@@ -33,6 +33,12 @@ export class GithubController {
     await this.github.disconnect(t, projectId);
   }
 
+  @ApiOperation({ summary: 'Suspect commit of an error: { commit: { sha, authorLogin, message (first line), committedAt, url } | null, reason, frame } from the blame of its top in-app frame at the release ref in the linked repository' })
+  @Resource('errors') @Get('issues/:issueId/suspect-commit')
+  suspectCommit(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('issueId') issueId: string) {
+    return this.github.suspectCommit(t, projectId, issueId);
+  }
+
   @ApiOperation({ summary: 'Open a GitHub issue for an error in the linked repository (returns the issue with githubIssueNumber and githubIssueUrl; the existing one when already linked)' })
   @Resource('errors') @Post('issues/:issueId/github') @HttpCode(200)
   createIssue(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('issueId') issueId: string) {

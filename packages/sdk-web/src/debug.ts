@@ -10,7 +10,14 @@ export interface DebugOpts {
   /** Called with the fingerprint and type of each captured $error (error clicks). */
   onError?: (e: { fingerprint: string; type: string }) => void;
 }
-const ID_SEG = /\/(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=[/?#]|$)/gi;
+/** A path segment that is an identifier or a credential: numbers, UUIDs, long hex, JWTs, e-mail addresses, and opaque tokens (letters and digits mixed, or very long). */
+const isId = (s: string) => {
+  try { s = decodeURIComponent(s); } catch { /* keep it as is */ }
+  return /^\d+$/.test(s) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s) || /^[0-9a-f]{16,}$/i.test(s) || /^eyJ/.test(s) || s.includes('@')
+    || (/^[\w-]{8,}$/.test(s) && /\d/.test(s) && /[a-z]/i.test(s)) || /^[\w-]{24,}$/.test(s);
+};
+/** The path of an absolute URL with its identifying segments replaced by ':id' (query and hash kept). */
+const idless = (href: string) => { if (!href) return href; const x = new URL(href); x.pathname = x.pathname.split('/').map((s) => (s && isId(s) ? ':id' : s)).join('/'); return x.href; };
 
 /**
  * Error fingerprint without build noise: a bundler renames its output `index-Dk9HfQzL.js` on every build and a minifier
@@ -102,7 +109,7 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
     const netOk = bucket(200, 5e3);
     const rec = (method: string, raw: string, status: number, t0: number, len?: () => string | null | undefined) => { try {
       if (raw.startsWith(o.host) || !netOk()) return;
-      const url = cleanUrl(raw, o.drop()).replace(ID_SEG, '/:id');
+      const url = idless(cleanUrl(raw, o.drop()));
       const l = len?.(), size = l ? Number(l) : Number.NaN; // Content-Length: 0 is a known size; missing or invalid is not
       capture('$network', { method, url, status, duration_ms: Math.round(performance.now() - t0), size: size >= 0 ? size : undefined });
     } catch { /* never reaches the host's request */ } };
