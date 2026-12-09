@@ -43,13 +43,38 @@ test('module available: replay and its session row live to the extended duration
   assert.deepEqual(await sessions(P.pid), ['a-100', 'b-119'], 'the session row follows the replay duration');
 });
 
-test('module missing: the base duration applies, rows included', async () => {
+const lostAt = async (pid: string) => (await q('SELECT retention_replay_extended_lost_at AS t FROM projects WHERE id = $1', [pid])).rows[0].t as Date | null;
+
+test('module missing: the loss is recorded, replays are kept for 30 days, then the base duration applies, rows included', async () => {
   granted = false;
-  const P = await project('xrc-off', 30, 120);
+  const P = await project('xrc-off', 30, 400);
   await seed(P, 'a-100', 100); await seed(P, 'b-29', 29);
-  await retention.purgeReplay(); await retention.purgeEvents();
-  assert.deepEqual(await chunks(P.pid), ['b-29']);
-  assert.deepEqual(await sessions(P.pid), ['b-29']);
+  const t0 = new Date();
+  await retention.purgeReplay(t0); await retention.purgeEvents(t0);
+  assert.deepEqual(await chunks(P.pid), ['a-100', 'b-29'], 'grace period: nothing deleted at first sight');
+  assert.deepEqual(await sessions(P.pid), ['a-100', 'b-29']);
+  const first = await lostAt(P.pid);
+  assert.ok(first, 'loss recorded');
+  await retention.purgeReplay(new Date(t0.getTime() + DAY)); // runs again: the date is not moved
+  assert.equal((await lostAt(P.pid))?.getTime(), first.getTime());
+  const later = new Date(first.getTime() + 30 * DAY - 1000);
+  await retention.purgeReplay(later);
+  assert.deepEqual(await chunks(P.pid), ['a-100', 'b-29'], 'just inside the grace period');
+  const over = new Date(first.getTime() + 30 * DAY + 1000);
+  await retention.purgeReplay(over); await retention.purgeEvents(over);
+  assert.deepEqual(await chunks(P.pid), [], 'grace over: base duration (30 days from the later run date) applies');
+});
+
+test('module back during the grace period: the loss date is cleared', async () => {
+  granted = false;
+  const P = await project('xrc-back', 30, 120);
+  await seed(P, 'a-100', 100);
+  await retention.purgeReplay();
+  assert.ok(await lostAt(P.pid));
+  granted = true;
+  await retention.purgeReplay();
+  assert.equal(await lostAt(P.pid), null);
+  assert.deepEqual(await chunks(P.pid), ['a-100']);
 });
 
 test('no extended value, or one that is not beyond the base: the gate is not even asked and the base applies', async () => {
@@ -77,6 +102,8 @@ test('gate unavailable: the replay purge skips that project (nothing deleted, re
     assert.deepEqual(await chunks(P.pid), ['a-100']);
     assert.deepEqual(await sessions(P.pid), ['a-100']);
   } finally { gateFails = false; }
-  await retention.purgeReplay(); // the module is missing: the base duration applies at the next run
+  await retention.purgeReplay(); // the module is missing: first seen now, so the grace period starts and nothing is deleted yet
+  assert.deepEqual(await chunks(P.pid), ['a-100']);
+  await retention.purgeReplay(new Date(Date.now() + 31 * DAY));
   assert.deepEqual(await chunks(P.pid), []);
 });

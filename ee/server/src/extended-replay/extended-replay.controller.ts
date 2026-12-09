@@ -38,7 +38,7 @@ export class ExtendedReplayController {
   }
 
   private async write(t: TenantStore, projectId: string, days: number | null) {
-    const p = await this.prisma.project.update({ where: { id: projectId }, data: { retentionReplayExtendedDays: days }, select: { id: true, retentionReplayDays: true, retentionReplayExtendedDays: true } });
+    const p = await this.prisma.project.update({ where: { id: projectId }, data: { retentionReplayExtendedDays: days, retentionReplayExtendedLostAt: null }, select: { id: true, retentionReplayDays: true, retentionReplayExtendedDays: true } });
     await this.audit.log(t.orgId!, t.principal, days === null ? 'project.extended_replay.clear' : 'project.extended_replay.set', projectId, { days });
     return p;
   }

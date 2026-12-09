@@ -121,5 +121,8 @@ test('the daily purge keeps replay up to the extended duration only while the mo
   await q('UPDATE projects SET retention_replay_extended_days = 200 WHERE id = $1', [c.id]);
   await seed(C, c.id, 'age-100', 100); await seed(C, c.id, 'age-29', 29);
   await retention.purgeReplay();
-  assert.deepEqual(await left(c.id), ['age-29']);
+  assert.deepEqual(await left(c.id), ['age-100', 'age-29'], 'loss seen for the first time: 30-day grace period, nothing deleted yet');
+  await q(`UPDATE projects SET retention_replay_extended_lost_at = now() - interval '31 days' WHERE id = $1`, [c.id]);
+  await retention.purgeReplay();
+  assert.deepEqual(await left(c.id), ['age-29'], 'grace period over: the base duration applies');
 });
