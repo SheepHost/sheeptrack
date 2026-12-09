@@ -55,7 +55,7 @@ Requirements: Node 24.15 or later, Docker, pnpm 12 (via corepack).
 ```bash
 corepack enable && pnpm install
 cp apps/server/.env.example apps/server/.env
-pnpm --filter @sheeptrack/server db:up      # PostgreSQL 17 + RustFS, bucket, migrations
+pnpm --filter @sheeptrack/server db:up      # PostgreSQL 17 + RustFS (+ Mailpit and a test OIDC provider), bucket, migrations
 pnpm -r build
 pnpm --filter @sheeptrack/server start      # http://localhost:3000
 ```

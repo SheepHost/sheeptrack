@@ -1,0 +1,29 @@
+# Dev only: test OpenID Connect provider for the dev compose (never use in production: fixed passwords, memory storage).
+# Point the server at it with OIDC_ISSUER=http://localhost:5556/dex, OIDC_CLIENT_ID=sheeptrack-dev, OIDC_CLIENT_SECRET=sheeptrack-dev-secret.
+issuer: http://localhost:5556/dex
+storage:
+  type: memory
+web:
+  http: 0.0.0.0:5556
+oauth2:
+  skipApprovalScreen: true
+enablePasswordDB: true
+staticClients:
+  - id: sheeptrack-dev
+    name: SheepTrack (dev)
+    secret: sheeptrack-dev-secret
+    redirectURIs:
+      # Server on its default port, then the ports the Playwright live suite starts its servers on.
+      - http://localhost:3000/api/v1/auth/oidc/callback
+      - http://localhost:3101/api/v1/auth/oidc/callback
+      - http://localhost:3102/api/v1/auth/oidc/callback
+# Both passwords are "password". dex reports these e-mail addresses as verified.
+staticPasswords:
+  - email: alice@example.com
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: alice
+    userID: 08a8684b-db88-4b73-90a9-3cd1661f5466
+  - email: bob@example.com
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: bob
+    userID: 3d6b0a0e-6f5d-4a52-9d5c-0d3a7c2f6a11
