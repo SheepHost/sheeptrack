@@ -7,6 +7,7 @@ export const NO_TENANT = 'st:no-tenant';
 export const MIN_ROLE = 'st:min-role';
 export const SCOPE = 'st:scope';
 export const RESOURCE = 'st:resource';
+export const OPERATOR = 'st:operator';
 export const SKIP_RATE_LIMIT = 'st:skip-rate-limit';
 export const RATE_TIER = 'st:rate-tier';
 
@@ -14,6 +15,8 @@ export const RATE_TIER = 'st:rate-tier';
 export const Public = () => SetMetadata(IS_PUBLIC, true);
 /** Authenticated, but the route is not bound to an organization (/me, org list, ...). */
 export const NoTenant = () => SetMetadata(NO_TENANT, true);
+/** Instance operator only (OPERATOR_EMAILS, verified e-mail, no support session). Enforced by the global guard; put it on the controller class so every route is covered. */
+export const Operator = () => SetMetadata(OPERATOR, true);
 /** Minimum role in the resolved organization/project. Default: viewer for GET/HEAD, member otherwise. */
 export const MinRole = (role: Role) => SetMetadata(MIN_ROLE, role);
 /** API key scope required. Default: read for GET/HEAD, write otherwise. */
