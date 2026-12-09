@@ -186,15 +186,17 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
 
-  # On Pitlane: QEMU/binfmt is not available there (unprivileged LXC;
-  # tested, arm64 fails with "exec format error"). So we validate the native
-  # linux/amd64 build. The multi-arch build (arm64 included) is still checked at
-  # publication, on the GitHub runners.
+  # Validates the native linux/amd64 build before a release tag, so a broken
+  # Dockerfile is seen on the pull request and not at publication. Pull requests and
+  # the merge queue use GitHub-hosted runners (see the note at the top); QEMU/binfmt
+  # is not available on Pitlane (unprivileged LXC), so the multi-arch build (arm64
+  # included) is still checked at publication only. Tags are skipped here: the
+  # publish job builds the image.
   docker-build:
     name: linux/amd64 image build (no publication)
     needs: [node, semgrep]
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v')
-    runs-on: pitlane
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'ubuntu-latest' || 'pitlane' }}
     permissions:
       contents: read
     steps:

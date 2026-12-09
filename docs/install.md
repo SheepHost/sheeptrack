@@ -46,6 +46,7 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 | `SMTP_URL`, `SMTP_FROM` | no (**yes** in `multi`) | invitation, verification and password-reset emails ("Forgot your password?"). In `multi`, email verification is on by default: without SMTP, new accounts never receive their link (without SMTP, the logs contain only the recipient and the subject; the link is written there only outside production, i.e. `NODE_ENV` ≠ `production`) |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | no | SSO |
 | `CONSENT_LOG_RETENTION_DAYS`, `LOG_LEVEL` | no | default to 395 and `info` |
+| `EXPORT_CONCURRENCY` | no | data exports running at the same time (default 2); each holds a database connection for up to 10 minutes |
 | `AUDIT_LOG_RETENTION_DAYS`, `AUDIT_LOG_ADVANCED_RETENTION_DAYS` | no | days the audit log is kept: 365 for everyone, 1825 for organizations with the `audit_log_advanced` module. `0` keeps entries forever |
 | `OPERATOR_EMAILS` | no | instance operators (plans, organizations, support); verified email required |
 | `METRICS_TOKEN` | no | Bearer token for `/metrics`; empty = internal network only |
