@@ -5,7 +5,7 @@ import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
 import { isStorableText } from '../core/text.js';
 import {
   MAX_FRAME_LINE, MAX_SEQ, MAX_STACK_LINES, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls,
-  MAX_UA_CHARS, normalizeErrorMessage, normalizeStackFrame, originAllowed, parseBatch, parseSeq, parseUA, resolveCohorts, splitStackFrame, stackFrames,
+  MAX_UA_CHARS, normalizeErrorMessage, normalizeStackFrame, originAllowed, refererOrigin, parseBatch, parseSeq, parseUA, resolveCohorts, splitStackFrame, stackFrames,
 } from './ingest.lib.js';
 
 const ev = (over: Record<string, unknown> = {}) => ({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b11', event: '$pageview', ts: '2026-10-20T10:12:03.120Z', distinct_id: 'anon_1', ...over });
@@ -39,6 +39,16 @@ test('cleanEvent / parseBatch: invalid events dropped one by one, future ts clam
   assert.equal(b.rejected, 2);
   assert.equal(b.apiKey, 'pk_x');
   assert.throws(() => parseBatch({ batch: 'x' }), { status: 400 });
+});
+
+test('refererOrigin: http(s) origin of the header, nothing otherwise', () => {
+  assert.equal(refererOrigin('https://a.fr/p?q=1#h'), 'https://a.fr');
+  assert.equal(refererOrigin('http://a.fr:8080/'), 'http://a.fr:8080');
+  assert.equal(refererOrigin('ftp://a.fr/'), undefined);
+  assert.equal(refererOrigin(''), undefined);
+  assert.equal(refererOrigin(undefined), undefined);
+  assert.equal(refererOrigin(['https://a.fr/']), undefined);
+  assert.equal(refererOrigin(`https://a.fr/${'x'.repeat(2048)}`), undefined);
 });
 
 test('originAllowed: exact, wildcard subdomain, app id, dev mode', () => {
