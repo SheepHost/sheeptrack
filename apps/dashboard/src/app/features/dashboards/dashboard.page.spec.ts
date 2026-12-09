@@ -11,6 +11,7 @@ import { setTimezone } from '../../testing/tz';
 import { Toasts } from '../../ui';
 import { DashboardPage } from './dashboard.page';
 
+const TOOLBAR = { range: '7d', from: null, to: null, env: null, version: null };
 const w = (id: string): Widget => ({ id, title: id, type: 'trends', params: {} });
 const dash = (ids: string[], name = 'Main', updatedAt = '1'): Dashboard => ({ id: 'd1', name, widgets: ids.map(w), updatedAt });
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -21,7 +22,7 @@ async function setup(updateDashboard: (b: { name?: string; widgets?: Widget[] })
   const project = signal<{ id: string }>({ id: 'p1' });
   const api = {
     dashboard: vi.fn(() => (fetchDashboard ? fetchDashboard() : of(state.server))),
-    dashboardResults: () => of([]),
+    run: vi.fn((_p: string, _t: string, _b: object) => of({ interval: 'day', buckets: [], series: [] })),
     annotations: () => of([]),
     updateDashboard: vi.fn((_p: string, _id: string, b: { name?: string; widgets?: Widget[] }) => updateDashboard(b)),
   };
@@ -29,7 +30,7 @@ async function setup(updateDashboard: (b: { name?: string; widgets?: Widget[] })
     providers: [
       { provide: Workspace, useValue: { project, canWrite: () => true } },
       { provide: AnalyticsApi, useValue: api },
-      { provide: GlobalFilters, useValue: { params: () => ({}) } },
+      { provide: GlobalFilters, useValue: { params: () => ({}), value: () => TOOLBAR } },
       { provide: Router, useValue: { navigate: vi.fn() } },
       { provide: Toasts, useValue: toasts },
     ],
@@ -226,12 +227,12 @@ describe('DashboardPage title', () => {
 describe('DashboardPage read-only (real template)', () => {
   async function mount(canWrite: boolean) {
     const real = (id: string): Widget => ({ id, title: id, type: 'trends', params: { interval: 'day', series: [{ id: 'A', event: 'x', math: 'total' }], filters: {} } as never });
-    const api = { dashboard: () => of({ ...dash([]), widgets: [real('a'), real('b')] }), dashboardResults: () => of([]), annotations: () => of([]), updateDashboard: vi.fn() };
+    const api = { dashboard: () => of({ ...dash([]), widgets: [real('a'), real('b')] }), run: () => of({ interval: 'day', buckets: [], series: [] }), annotations: () => of([]), updateDashboard: vi.fn() };
     TestBed.configureTestingModule({
       providers: [
         { provide: Workspace, useValue: { project: signal({ id: 'p1' }), canWrite: () => canWrite } },
         { provide: AnalyticsApi, useValue: api },
-        { provide: GlobalFilters, useValue: { params: () => ({}) } },
+        { provide: GlobalFilters, useValue: { params: () => ({}), value: () => TOOLBAR } },
         { provide: Toasts, useValue: { show: vi.fn() } },
         provideRouter([]),
       ],

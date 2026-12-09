@@ -11,11 +11,11 @@ export class SignupDto {
 export class LoginDto {
   @ApiProperty() @IsString() @MaxLength(254) email: string;
   @ApiProperty() @IsString() @MaxLength(256) password: string;
-  @ApiPropertyOptional({ description: 'Required when TOTP is enabled' }) @IsOptional() @IsString() @MaxLength(10) totp?: string;
+  @ApiPropertyOptional({ description: 'Required when TOTP is enabled: the 6-digit code or a backup code' }) @IsOptional() @IsString() @MaxLength(16) totp?: string;
 }
 
 export class TotpCodeDto {
-  @ApiProperty() @IsString() @Length(6, 10) code: string;
+  @ApiProperty() @IsString() @Length(6, 16) code: string;
 }
 
 export class DeleteAccountDto {
