@@ -9,8 +9,8 @@ import { PrismaService, type Tx } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { resolvedVersionFor } from '../issues/issues.service.js';
 import { SourcemapsService } from '../sourcemaps/sourcemaps.service.js';
-import { GithubClient, GithubError, REPO_RE, type GithubIssue } from './github.client.js';
-import { buildIssue, issueMarker, LABEL, normalizeSourceRoot, parseWebhookBody, releaseAnnotation, stateComment, verifyGithubSignature, wantedState } from './github.lib.js';
+import { GithubClient, GithubError, REPO_RE, type GithubBlameCommit, type GithubIssue } from './github.client.js';
+import { buildIssue, issueMarker, LABEL, normalizeSourceRoot, parseWebhookBody, releaseAnnotation, stateComment, suspectTarget, verifyGithubSignature, wantedState } from './github.lib.js';
 import type { GithubSettingsDto } from './dto.js';
 
 /** A claim older than this is taken over (the process that made it is presumed dead: R12). */
@@ -23,6 +23,20 @@ const RELEASES_ON_CONNECT = 20;
 /** Releases asked for on connect: drafts come in the same list, so more than kept to still find 20 published ones. */
 const RELEASES_FETCHED = 50;
 const WEBHOOK_ACTOR = 'github:webhook';
+/** A blame answer is kept this long; "no answer" (file or ref missing) only briefly, since the tag or the file may show up later. */
+const BLAME_TTL_MS = 7 * 24 * 3600_000;
+const BLAME_MISS_TTL_MS = 10 * 60_000;
+
+/** Why no suspect commit is shown (the page shows nothing, or a short hint for `paused`). */
+export type SuspectReason = 'not_linked' | 'no_release' | 'no_frame' | 'not_found' | 'paused' | 'unavailable';
+export interface SuspectCommit { sha: string; authorLogin: string | null; message: string; committedAt: string | null; url: string }
+export interface SuspectResult {
+  commit: SuspectCommit | null;
+  reason: SuspectReason | null;
+  /** What was blamed: the file (with the source folder) and line of the top in-app frame, at the release ref. */
+  frame: { path: string; line: number; ref: string } | null;
+  pausedUntil?: Date | null;
+}
 
 type LinkedProject = { id: string; organizationId: string; githubRepo: string | null; githubRepoId: bigint | null; githubAutoIssues: boolean; githubAutoThreshold: number; githubAutoSince: Date | null };
 const projectSelect = { id: true, organizationId: true, githubRepo: true, githubRepoId: true, githubAutoIssues: true, githubAutoThreshold: true, githubAutoSince: true } as const;
@@ -43,6 +57,8 @@ function explain(e: GithubError): string {
 export class GithubService {
   private readonly log = new Logger('Github');
   private running = false;
+  /** Blame lookups running now, by project, ref, file and line: ten people opening the same error make one GitHub call. */
+  private readonly blames = new Map<string, Promise<Omit<SuspectResult, 'frame'>>>();
 
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly maps: SourcemapsService) {}
 
@@ -144,8 +160,10 @@ export class GithubService {
     });
   }
 
-  private clearIssueLinks(tx: Tx, projectId: string) {
-    return tx.issue.updateMany({
+  /** What was learned from the old repo goes: the issue links, and the suspect-commit cache. */
+  private async clearIssueLinks(tx: Tx, projectId: string) {
+    await tx.githubBlameCache.deleteMany({ where: { projectId } });
+    await tx.issue.updateMany({
       where: { projectId, OR: [{ githubState: { not: null } }, { githubIssueNumber: { not: null } }] },
       data: { githubIssueNumber: null, githubIssueUrl: null, githubState: null, githubClaimedAt: null },
     });
@@ -255,6 +273,75 @@ export class GithubService {
       id: issue.id, orgId: p.organizationId, projectId: p.id, title: issue.title, count: issue.count, firstSeen: issue.firstSeen, lastSeen: issue.lastSeen,
       lastVersion: issue.lastVersion, message: str(props.message), stack: resolved ?? stack,
     }, config.publicUrl);
+  }
+
+  // ---------- suspect commit ----------
+
+  /**
+   * The commit that last changed the line of the top in-app frame of the issue's latest occurrence that has a release and a stack, read
+   * at the release's ref through the linked repo. Answers 200 with a `reason` instead of failing when there is nothing to show: the
+   * page is only richer with it. Cached (see BLAME_TTL_MS); a paused project (rate limit, refused token) is not asked at all.
+   */
+  async suspectCommit(t: TenantStore, projectId: string, issueId: string, now = new Date()): Promise<SuspectResult> {
+    const orgId = t.orgId!;
+    if (!UUID_RE.test(issueId)) throw new NotFoundException('Issue not found');
+    const p = await this.prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: { ...projectSelect, githubSourceRoot: true, githubTagPrefix: true, githubHtmlUrl: true } });
+    const issue = await this.prisma.withOrg(orgId, (tx) => tx.issue.findFirst({ where: { id: issueId, projectId }, select: { fingerprint: true, lastSeen: true } }));
+    if (!issue) throw new NotFoundException('Issue not found');
+    const none = (reason: SuspectReason, frame: SuspectResult['frame'] = null, extra: Partial<SuspectResult> = {}): SuspectResult => ({ commit: null, reason, frame, ...extra });
+    const link = p.githubRepo ? await this.prisma.withOrg(orgId, (tx) => tx.githubLink.findUnique({ where: { projectId } })) : null;
+    if (!p.githubRepo || !link) return none('not_linked');
+
+    const [last] = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<{ props: Record<string, unknown> }[]>`
+      SELECT props FROM events WHERE project_id = ${projectId}::uuid AND name = '$error' AND props->>'fingerprint' = ${issue.fingerprint}
+        AND ts <= ${issue.lastSeen.toISOString()}::timestamptz + interval '1 minute'
+        AND jsonb_typeof(props->'stack') = 'string' AND jsonb_typeof(coalesce(props->'release', props->'app_version')) = 'string'
+        AND coalesce(props->>'release', props->>'app_version') <> ''
+      ORDER BY ts DESC LIMIT 1`);
+    if (!last) return none('no_release');
+    const release = (last.props.release ?? last.props.app_version) as string, raw = last.props.stack as string;
+    const stack = (await this.maps.deobfuscate(orgId, projectId, release, raw).catch(() => null)) ?? raw;
+    const target = suspectTarget(stack, release, { sourceRoot: p.githubSourceRoot, tagPrefix: p.githubTagPrefix });
+    if (!target) return none('no_frame');
+    const frame = { path: target.path, line: target.line, ref: target.ref };
+    const repo = p.githubRepo;
+    const key = { projectId, repo, ref: target.ref, path: target.path, line: target.line };
+    // The whole lookup (cache, GitHub, cache write) is shared by readers of the same line: ten people opening one error make one call.
+    const flight = `${projectId}\n${repo}\n${target.ref}\n${target.path}\n${target.line}`;
+    let job = this.blames.get(flight);
+    if (!job) {
+      job = this.blameLookup(p, link, key, now).finally(() => this.blames.delete(flight));
+      this.blames.set(flight, job);
+    }
+    const r = await job;
+    return { ...r, frame };
+  }
+
+  private async blameLookup(p: LinkedProject, link: { tokenEnc: string; pausedUntil: Date | null }, key: { projectId: string; repo: string; ref: string; path: string; line: number }, now: Date): Promise<Omit<SuspectResult, 'frame'>> {
+    const orgId = p.organizationId;
+    const none = (reason: SuspectReason, extra: Partial<SuspectResult> = {}) => ({ commit: null, reason, ...extra });
+    const cached = await this.prisma.withOrg(orgId, (tx) => tx.githubBlameCache.findUnique({ where: { projectId_repo_ref_path_line: key } }));
+    if (cached && cached.expiresAt > now) {
+      return cached.found && cached.sha && cached.url ? { commit: { sha: cached.sha, authorLogin: cached.authorLogin, message: cached.message ?? '', committedAt: cached.committedAt?.toISOString() ?? null, url: cached.url }, reason: null } : none('not_found');
+    }
+    if (link.pausedUntil && link.pausedUntil > now) return none('paused', { pausedUntil: link.pausedUntil });
+
+    let found: GithubBlameCommit | null;
+    try { found = await new GithubClient(decrypt(link.tokenEnc), key.repo).blameLine(key.ref, key.path, key.line); } catch (e) {
+      if (!(e instanceof GithubError)) throw e;
+      await this.recordFailure(p, e, now);
+      const paused = e.rateLimited || [401, 403, 404].includes(e.status);
+      return none(paused ? 'paused' : 'unavailable', paused ? { pausedUntil: e.rateLimited ? e.resetAt ?? null : new Date(now.getTime() + AUTH_PAUSE_MS) } : {});
+    }
+    const htmlUrl = (await this.prisma.project.findUnique({ where: { id: key.projectId }, select: { githubHtmlUrl: true } }))?.githubHtmlUrl ?? '';
+    const url = found && (/^https?:\/\//i.test(found.url) ? found.url : `${htmlUrl.replace(/\/+$/, '')}/commit/${found.sha}`);
+    const when = found && !Number.isNaN(new Date(found.committedAt).getTime()) ? new Date(found.committedAt) : null;
+    await this.prisma.withOrg(orgId, async (tx) => {
+      const data = { organizationId: orgId, found: !!found, sha: found?.sha ?? null, authorLogin: found?.authorLogin ?? null, message: found?.message ?? null, committedAt: when, url: url || null, expiresAt: new Date(now.getTime() + (found ? BLAME_TTL_MS : BLAME_MISS_TTL_MS)) };
+      await tx.githubBlameCache.upsert({ where: { projectId_repo_ref_path_line: key }, create: { ...key, ...data }, update: data });
+      await tx.githubBlameCache.deleteMany({ where: { projectId: key.projectId, expiresAt: { lt: now } } }); // expired rows never pile up
+    });
+    return found && url ? { commit: { sha: found.sha, authorLogin: found.authorLogin, message: found.message, committedAt: when?.toISOString() ?? null, url }, reason: null } : none('not_found');
   }
 
   // ---------- failures ----------

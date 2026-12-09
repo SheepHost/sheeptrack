@@ -18,6 +18,11 @@ describe('dictionaries', () => {
     expect(diff).toEqual([]);
   });
 
+  it('every Stripe subscription status the server can store has a label (the admin billing badge builds the key from it)', () => {
+    const statuses = ['none', 'active', 'trialing', 'past_due', 'canceled', 'incomplete', 'incomplete_expired', 'unpaid', 'paused'];
+    for (const s of statuses) { expect(E[`admin.billing.${s}`], s).toBeTruthy(); expect(E[`org.billing.status.${s}`], s).toBeTruthy(); }
+  });
+
   it('no value is empty or a bare copy of its own key', () => {
     const bad = (d: Record<string, string>) => Object.entries(d).filter(([k, v]) => typeof v !== 'string' || !v.trim() || v === k).map(([k]) => k);
     expect(bad(E)).toEqual([]);
