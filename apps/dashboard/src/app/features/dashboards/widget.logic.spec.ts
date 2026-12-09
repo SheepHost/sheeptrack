@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Widget } from '../../core/api-analytics';
-import { funnelToDraft, moveItem, retentionToDraft, starterDashboard, trendsToDraft, widgetQuery, widgetRoute } from './widget.logic';
+import { funnelToDraft, moveItem, retentionToDraft, starterDashboard, trendsToDraft, widgetQuery, widgetRoute, withToolbar } from './widget.logic';
 
 describe('widget.logic', () => {
   it('converts a funnel window back to the largest exact unit', () => {
@@ -55,5 +55,31 @@ describe('widget.logic with params this version cannot read', () => {
     expect(widgetQuery(w('from-the-future', { a: 1 }))).toEqual({});
     expect(widgetRoute(w('from-the-future', {}))).toEqual({ path: '/dashboards' });
     expect(widgetRoute(w('trends', {}))).toEqual({ path: '/trends' });
+  });
+});
+
+describe('withToolbar', () => {
+  const saved = { interval: 'day', filters: { lastDays: 30, environment: 'prod', appVersion: '1', properties: [{ key: 'plan', op: 'eq', value: 'pro' }], cohortIds: ['c1'] } };
+  it('replaces the saved period, environment and version by the toolbar, and keeps what the widget filters on', () => {
+    const p = withToolbar(saved, { lastDays: 7 }) as { interval: string; filters: object };
+    expect(p.interval).toBe('day');
+    expect(p.filters).toEqual({ lastDays: 7, properties: saved.filters.properties, cohortIds: ['c1'] }); // "all environments" and no version: the saved ones are gone
+    expect(withToolbar(saved, { lastDays: 1, environment: 'dev' })['filters']).toMatchObject({ lastDays: 1, environment: 'dev' });
+  });
+  it('drops a frozen saved window for a relative or a custom one, never mixing the two', () => {
+    const frozen = { filters: { dateFrom: '2026-10-01T00:00:00.000Z', dateTo: '2026-10-08T00:00:00.000Z' } };
+    expect(withToolbar(frozen, { lastDays: 7 })['filters']).toEqual({ lastDays: 7 });
+    expect(withToolbar(frozen, { lastHours: 1 })['filters']).toEqual({ lastHours: 1 });
+    expect(withToolbar({ filters: { lastDays: 7 } }, { dateFrom: '2026-11-01T00:00:00.000Z', dateTo: '2026-11-03T00:00:00.000Z' })['filters']).toEqual({ dateFrom: '2026-11-01T00:00:00.000Z', dateTo: '2026-11-03T00:00:00.000Z' });
+  });
+  it('copes with params that have no filters, or a filters value that is not an object', () => {
+    expect(withToolbar({}, { lastDays: 7 })).toEqual({ filters: { lastDays: 7 } });
+    expect(withToolbar({ filters: null }, { lastDays: 7 })).toEqual({ filters: { lastDays: 7 } });
+    expect(withToolbar({ filters: 'x' }, {})).toEqual({ filters: {} });
+  });
+  it('does not change what it is given', () => {
+    const copy = JSON.stringify(saved);
+    withToolbar(saved, { lastDays: 90 });
+    expect(JSON.stringify(saved)).toBe(copy);
   });
 });

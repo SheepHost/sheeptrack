@@ -212,6 +212,125 @@ test('organization export with more events than one batch: complete archive, sam
   assert.deepEqual(ts, [...ts].sort((a, b) => a - b), 'events ordered by ts');
 });
 
+const cookie = (c: Client) => [...c.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
+async function downloadArchive(o: Org, id: string) {
+  const dl = await fetch(`${h.base}/api/v1/organizations/${o.orgId}/exports/${id}`, { headers: { cookie: cookie(o.client) } });
+  assert.equal(dl.status, 200);
+  return JSON.parse(gunzipSync(Buffer.from(await dl.arrayBuffer())).toString());
+}
+
+test('organization export: rows past their project retention are left out, across several projects and pages, nothing twice or lost', async () => {
+  const A = await newOrg('exportret');
+  const other = (await A.client.req('POST', '/api/v1/projects', { name: `second-${randomUUID()}` })).json as { id: string };
+  assert.equal((await A.client.req('PATCH', `/api/v1/projects/${A.project.id}`, { retentionEventsDays: 30, retentionReplayDays: 10 })).status, 200);
+  const both = [A.project.id, other.id];
+  // 700 events per project: 500 recent (one page is 500), 200 past the retention of the first project only (the second keeps 395 days).
+  for (const pid of both) {
+    await q(`INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id) SELECT $1::uuid, $2::uuid, gen_random_uuid(), now() - (i || ' minutes')::interval, 'recent', 'd' FROM generate_series(1, 500) i`, [pid, A.orgId]);
+    await q(`INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id) SELECT $1::uuid, $2::uuid, gen_random_uuid(), now() - interval '60 days' - (i || ' minutes')::interval, 'old', 'd' FROM generate_series(1, 200) i`, [pid, A.orgId]);
+  }
+  // Sessions: one old (past events AND replay retention), one only past the replay retention, one recent; each with a summary and a comment.
+  const sess = async (id: string, endedDaysAgo: number, chunkDaysAgo: number[]) => {
+    await q(`INSERT INTO sessions (project_id, organization_id, id, distinct_id, started_at, ended_at) VALUES ($1,$2,$3,'d',$4,$4)`, [A.project.id, A.orgId, id, ago(endedDaysAgo)]);
+    await q(`INSERT INTO replay_ai_summaries (project_id, organization_id, session_id, summary, intent, outcome, model) VALUES ($1,$2,$3,'s','i','unclear','m')`, [A.project.id, A.orgId, id]);
+    await q(`INSERT INTO session_comments (project_id, organization_id, session_id, offset_ms, text) VALUES ($1,$2,$3,0,'c')`, [A.project.id, A.orgId, id]);
+    for (const [seq, d] of chunkDaysAgo.entries()) {
+      await q(`INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256, created_at) VALUES ($1,$2,$3,$4,'dom','k',1,now(),now(),'x',$5)`, [A.project.id, A.orgId, id, seq, ago(d)]);
+    }
+  };
+  await sess('s_old', 100, [100]);
+  await sess('s_replay_only', 20, [20]);
+  await sess('s_recent', 1, [1]);
+  await sess('s_straddle', 1, [20, 1]); // a session is kept whole while one chunk is inside the retention, as the purge does
+  await q(`INSERT INTO heatmap_aggregates (project_id, organization_id, url_pattern, day, kind, x, y, count) VALUES ($1,$2,'/a',$3,'click',1,1,1), ($1,$2,'/a',$4,'click',2,2,1)`, [A.project.id, A.orgId, ago(100), ago(1)]);
+  await q(`INSERT INTO consent_logs (project_id, organization_id, consent_id, ts, policy_version, choices, source) VALUES ($1,$2,'c',$3,1,'{}','banner'), ($1,$2,'c',now(),1,'{}','banner')`, [A.project.id, A.orgId, ago(500)]);
+
+  const exp = await A.client.req('POST', `/api/v1/organizations/${A.orgId}/export`);
+  assert.equal(exp.status, 201, exp.text);
+  const archive = await downloadArchive(A, exp.json.id);
+  const ev = archive.tables.events as { id: string; project_id: string; name: string }[];
+  const by = (pid: string, name: string) => ev.filter((e) => e.project_id === pid && e.name === name).length;
+  assert.equal(by(A.project.id, 'recent'), 500);
+  assert.equal(by(A.project.id, 'old'), 0, 'past the 30 day retention');
+  assert.equal(by(other.id, 'recent'), 500);
+  assert.equal(by(other.id, 'old'), 200, 'the other project keeps 395 days');
+  assert.equal(new Set(ev.map((e) => e.id)).size, ev.length, 'no row twice across pages');
+  assert.equal(exp.json.tables.events, ev.length);
+  const ids = (name: string) => archive.tables[name].map((r: { id?: string; session_id?: string }) => r.id ?? r.session_id).sort();
+  assert.deepEqual(archive.tables.sessions.map((s: { id: string }) => s.id).sort(), ['s_recent', 's_replay_only', 's_straddle']);
+  assert.deepEqual(ids('replay_ai_summaries'), ['s_recent', 's_replay_only', 's_straddle']);
+  assert.equal(archive.tables.session_comments.length, 3);
+  assert.deepEqual(archive.tables.replay_chunks.map((c: { session_id: string; seq: number }) => `${c.session_id}/${c.seq}`).sort(), ['s_recent/0', 's_straddle/0', 's_straddle/1']);
+  assert.equal(archive.tables.heatmap_aggregates.length, 1);
+  assert.equal(archive.tables.consent_logs.length, 1);
+});
+
+test('exports: page boundaries (exactly one page, exactly two, one over) lose and repeat nothing', async () => {
+  for (const n of [500, 1000, 501]) {
+    const A = await newOrg(`boundary${n}`);
+    await q(`INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id) SELECT $1::uuid, $2::uuid, gen_random_uuid(), '2026-01-01'::timestamptz, 'tie', 'd' FROM generate_series(1, $3::int) i`, [A.project.id, A.orgId, n]); // same ts: the id breaks the ties
+    const org = await A.client.req('POST', `/api/v1/organizations/${A.orgId}/export`);
+    assert.equal(org.status, 201, org.text);
+    const archive = await downloadArchive(A, org.json.id);
+    assert.equal(archive.tables.events.length, n);
+    assert.equal(new Set(archive.tables.events.map((e: { id: string }) => e.id)).size, n);
+    const person = await A.client.req('GET', `/api/v1/projects/${A.project.id}/persons/d/export`);
+    assert.equal(person.json.events.length, n);
+    assert.equal(new Set(person.json.events.map((e: { id: string }) => e.id)).size, n);
+  }
+});
+
+test('organization export: an organization without data, and another organization\'s rows never leak in', async () => {
+  const A = await newOrg('exportempty');
+  const B = await newOrg('exportother');
+  await seedEvent(B, 'someone-else');
+  const exp = await A.client.req('POST', `/api/v1/organizations/${A.orgId}/export`);
+  assert.equal(exp.status, 201, exp.text);
+  const archive = await downloadArchive(A, exp.json.id);
+  assert.equal(archive.tables.events.length, 0);
+  assert.ok(!JSON.stringify(archive).includes('someone-else'));
+});
+
+test('person export: streamed in pages, complete (sessions, chunks, summaries, comments, events) and erasure removes all of it', async () => {
+  const A = await newOrg('personexp');
+  const pid = A.project.id;
+  const [anon, user] = [`anon_${randomUUID()}`, `user_${randomUUID()}`];
+  await q(`INSERT INTO identity_links (project_id, organization_id, anonymous_id, distinct_id) VALUES ($1,$2,$3,$4)`, [pid, A.orgId, anon, user]);
+  // 1100 events (three pages), 520 sessions (two pages), spread over both identities.
+  await q(`INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id) SELECT $1::uuid, $2::uuid, gen_random_uuid(), now() - (i || ' seconds')::interval, 'e', CASE WHEN i % 2 = 0 THEN $3 ELSE $4 END FROM generate_series(1, 1100) i`, [pid, A.orgId, anon, user]);
+  await q(`INSERT INTO sessions (project_id, organization_id, id, distinct_id, started_at, ended_at) SELECT $1::uuid, $2::uuid, 's' || i, CASE WHEN i % 2 = 0 THEN $3 ELSE $4 END, now() - (i || ' seconds')::interval, now() FROM generate_series(1, 520) i`, [pid, A.orgId, anon, user]);
+  await q(`INSERT INTO replay_chunks (project_id, organization_id, session_id, seq, kind, s3_key, bytes, first_ts, last_ts, sha256) SELECT $1::uuid, $2::uuid, 's' || i, 0, 'dom', 'none/' || i, 1, now(), now(), 'x' FROM generate_series(1, 520) i`, [pid, A.orgId]);
+  await q(`INSERT INTO replay_ai_summaries (project_id, organization_id, session_id, summary, intent, outcome, model) VALUES ($1,$2,'s1','sum','i','unclear','m')`, [pid, A.orgId]);
+  await q(`INSERT INTO session_comments (project_id, organization_id, session_id, offset_ms, text) VALUES ($1,$2,'s2','5','a comment')`, [pid, A.orgId]);
+  await seedEvent(A, `bystander_${randomUUID()}`);
+
+  const base = `/api/v1/projects/${pid}/persons/${encodeURIComponent(user)}`;
+  const exp = await A.client.req('GET', `${base}/export`);
+  assert.equal(exp.status, 200, exp.text);
+  assert.match(exp.headers.get('content-type') ?? '', /json/);
+  const d = exp.json;
+  assert.equal(d.events.length, 1100);
+  assert.equal(new Set(d.events.map((e: { id: string }) => e.id)).size, 1100);
+  const ts = d.events.map((e: { ts: string }) => Date.parse(e.ts));
+  assert.deepEqual(ts, [...ts].sort((a: number, b: number) => a - b), 'events ordered by time');
+  assert.equal(d.sessions.length, 520);
+  assert.equal(d.replayChunks.length, 520);
+  assert.equal(d.replayAiSummaries.length, 1);
+  assert.equal(d.sessionComments.length, 1);
+  assert.equal(d.sessionComments[0].text, 'a comment');
+  assert.equal(d.eventsTruncated, false);
+  assert.deepEqual([...d.distinctIds].sort(), [anon, user].sort());
+  assert.ok(!exp.text.includes('bystander_'));
+
+  const r = await A.client.req('DELETE', base);
+  assert.equal(r.status, 200, r.text);
+  for (const table of ['sessions', 'replay_chunks', 'replay_ai_summaries', 'session_comments']) assert.equal(await count(table, 'project_id=$1', [pid]), 0, table);
+  assert.equal(await count('events', 'project_id=$1', [pid]), 1, 'only the bystander is left');
+  const again = await A.client.req('GET', `${base}/export`);
+  assert.equal(again.json.events.length, 0);
+  assert.equal(again.json.sessions.length, 0);
+});
+
 test('project deletion removes its S3 prefix', async () => {
   const A = await newOrg('projdel');
   const key = await seedChunk(A, `s_${randomUUID()}`, 'd');
@@ -270,6 +389,63 @@ test('metering reconciliation flags a counter that drifts more than 1%', async (
   assert.match(prom, /sheeptrack_usage_drift_organizations [1-9]/);
 });
 
+/** Day 1 of the current UTC month, and a run date for which day 1 is a closed day (the real "now", or tomorrow when today is day 1). */
+const monthDay1 = () => { const n = new Date(); return { day1: new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), 1, 1)), runAt: n.getUTCDate() === 1 ? new Date(n.getTime() + DAY) : n }; };
+const seedEventAt = (o: Org, at: Date) => q(`INSERT INTO events (project_id, organization_id, id, ts, received_at, name, distinct_id) VALUES ($1,$2,$3,$4,$4,'$pageview','d')`, [o.project.id, o.orgId, randomUUID(), at]);
+const dailyOf = async (o: Org) => ((await o.client.req('GET', `/api/v1/organizations/${o.orgId}/usage`)).json.daily as Array<Record<string, number | string>>);
+
+test('metering is incremental: closed days are rolled up once, the daily series reads the rollup', async () => {
+  const A = await newOrg('metering-inc');
+  const { day1, runAt } = monthDay1();
+  await seedEventAt(A, day1); await seedEventAt(A, new Date(day1.getTime() + 60_000));
+  const metering: MeteringService = h.app.get((await import('../retention/metering.service.js')).MeteringService, { strict: false });
+  assert.equal((await dailyOf(A))[0].events, 2, 'before any run the series is computed live');
+  assert.equal((await q(`SELECT count(*)::int AS n FROM org_metering_state WHERE organization_id=$1`, [A.orgId])).rows[0].n, 0);
+
+  await metering.run(runAt);
+  const rolled = await q(`SELECT metric, value::int AS value FROM org_usage_daily WHERE organization_id=$1 AND day=$2::date`, [A.orgId, day1.toISOString().slice(0, 10)]);
+  assert.deepEqual(rolled.rows, [{ metric: 'events', value: 2 }]);
+  const state = (await q(`SELECT rolled_through::text AS d FROM org_metering_state WHERE organization_id=$1`, [A.orgId])).rows[0].d;
+  assert.equal(state, new Date(Date.UTC(runAt.getUTCFullYear(), runAt.getUTCMonth(), runAt.getUTCDate() - 1)).toISOString().slice(0, 10));
+
+  // A row that shows up for a rolled day is not read again: the second run starts after the watermark.
+  await seedEventAt(A, new Date(day1.getTime() + 120_000));
+  await metering.run(runAt);
+  assert.equal((await q(`SELECT value::int AS value FROM org_usage_daily WHERE organization_id=$1 AND metric='events' AND day=$2::date`, [A.orgId, day1.toISOString().slice(0, 10)])).rows[0].value, 2);
+  assert.equal((await dailyOf(A))[0].events, 2, 'closed day served from the rollup');
+});
+
+test('metering: one failing organization does not stop the others and is retried by the next run', async () => {
+  const A = await newOrg('metering-fail');
+  const B = await newOrg('metering-ok');
+  const { day1, runAt } = monthDay1();
+  await seedEventAt(A, day1); await seedEventAt(B, day1);
+  const metering: MeteringService = h.app.get((await import('../retention/metering.service.js')).MeteringService, { strict: false });
+  const prisma = h.app.get((await import('../core/prisma.service.js')).PrismaService, { strict: false });
+  const real = prisma.withOrg.bind(prisma);
+  (prisma as { withOrg: unknown }).withOrg = (orgId: string, fn: never) => orgId === A.orgId ? Promise.reject(new Error('boom')) : real(orgId, fn);
+  try { await metering.run(runAt); } finally { (prisma as { withOrg: unknown }).withOrg = real; }
+  const states = async (o: Org) => (await q(`SELECT 1 FROM org_metering_state WHERE organization_id=$1`, [o.orgId])).rowCount;
+  assert.equal(await states(B), 1, 'the healthy organization was processed');
+  assert.equal(await states(A), 0, 'the failing one keeps no watermark');
+  assert.match(await (await fetch(`${h.base}/metrics`)).text(), /sheeptrack_metering_failed_organizations [1-9]/);
+  await metering.run(runAt);
+  assert.equal(await states(A), 1, 'retried by the next run');
+  assert.equal((await q(`SELECT value::int AS value FROM org_usage_daily WHERE organization_id=$1 AND metric='events'`, [A.orgId])).rows[0].value, 1);
+});
+
+test('daily usage: flag evaluations are counted per day', async () => {
+  const A = await newOrg('daily-flags');
+  const usage = h.app.get((await import('../core/usage.service.js')).UsageService, { strict: false });
+  usage.add(A.orgId, 'flag_evaluations', 3); usage.add(A.orgId, 'flag_evaluations', 2);
+  await usage.flush();
+  const daily = await dailyOf(A);
+  assert.equal(daily.at(-1)!.flag_evaluations, 5);
+  assert.equal(daily.reduce((n, d) => n + Number(d.flag_evaluations), 0), 5);
+  await usage.flush(); // nothing pending: no double count
+  assert.equal((await dailyOf(A)).at(-1)!.flag_evaluations, 5);
+});
+
 test('backup: pg_dump lands in S3 backups/ and old dumps are pruned', async () => {
   const backup: BackupService = h.app.get((await import('../retention/backup.service.js')).BackupService, { strict: false });
   const r = await backup.run();
@@ -277,6 +453,22 @@ test('backup: pg_dump lands in S3 backups/ and old dumps are pruned', async () =
   assert.equal((await s3.get(r.key)).subarray(0, 5).toString(), 'PGDMP');
   assert.equal(await backup.prune(new Date(Date.now() + 15 * DAY)) >= 1, true);
   assert.equal(await blob(r.key), false);
+});
+
+test('backup: with a separate store the dump and the pruning stay in that bucket, the live bucket is untouched', async () => {
+  const { S3Store } = await import('../core/s3.service.js');
+  const { BackupService } = await import('../retention/backup.service.js');
+  const { CreateBucketCommand } = await import('@aws-sdk/client-s3');
+  const dumps = new S3Store({ ...(await import('../config.js')).config.s3, bucket: `${s3.bucket}-dumps-${randomUUID().slice(0, 8)}` });
+  await dumps.client.send(new CreateBucketCommand({ Bucket: dumps.bucket }));
+  const backup = new BackupService(s3);
+  (backup as unknown as { store: unknown }).store = dumps; // what BACKUP_S3_BUCKET sets up at construction
+  const r = await backup.run();
+  assert.ok(r && r.bytes > 1000, JSON.stringify(r));
+  assert.equal((await dumps.get(r.key)).subarray(0, 5).toString(), 'PGDMP');
+  assert.equal(await blob(r.key), false, 'the dump must not be in the live bucket');
+  assert.equal(await backup.prune(new Date(Date.now() + 15 * DAY)) >= 1, true);
+  assert.equal(await dumps.get(r.key).then(() => true, () => false), false);
 });
 
 test('public key rotation: old key works during the overlap only', async () => {

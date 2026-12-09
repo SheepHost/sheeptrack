@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BadRequestException } from '@nestjs/common';
 import type { PrismaService } from '../core/prisma.service.js';
 import type { S3Service } from '../core/s3.service.js';
-import { NEGATIVE_TTL_MS, SourcemapsService, type SourcemapFile } from './sourcemaps.service.js';
+import { MAX_MAPS_PER_REQUEST, MAX_MAPS_PER_STACK, NEGATIVE_TTL_MS, SourcemapsService, type SourcemapFile } from './sourcemaps.service.js';
 
 const MAP = (extra = '') => Buffer.from(JSON.stringify({ version: 3, sources: ['a.ts'], names: [], mappings: 'AAAA', extra }));
 /** One key per upload: `sourcemaps/{release}/{uuid}/{file}`, never derived from the content. */
@@ -78,7 +78,7 @@ function fixture(opts: Opts = {}) {
   } as unknown as PrismaService;
   const s3 = {
     bucket: 'b',
-    put: async (k: string, b: Buffer) => { bucket.set(k, b); log.puts.push(k); await opts.afterPut?.(k); },
+    put: async (k: string, b: Buffer, _t?: string, _e?: string, signal?: AbortSignal) => { bucket.set(k, b); log.puts.push(k); await opts.afterPut?.(k); if (signal?.aborted) throw new Error('aborted'); },
     deleteKeys: async (ks: string[]) => { if (opts.deleteFails) throw new Error('S3 down'); for (const k of ks) { bucket.delete(k); log.deleted.push(k); } },
     client: { send: async (cmd: { input: { Key: string } }) => { log.gets++; const b = bucket.get(cmd.input.Key); if (!b) throw new Error('NoSuchKey'); return { Body: { transformToByteArray: async () => new Uint8Array(b) } }; } },
   } as unknown as S3Service;
@@ -222,7 +222,7 @@ test('upload: the parsed map cached under the replaced key is released', async (
   await f.svc.upload('org', 'proj', '1.0.0', FILE, MAP('a'));
   const old = rowKey(f);
   let destroyed = 0;
-  (f.svc as unknown as { maps: { set: (k: string, v: Promise<unknown>) => void } }).maps.set(old, Promise.resolve({ destroy: () => { destroyed++; } }));
+  (f.svc as unknown as { maps: { set: (k: string, v: unknown) => void } }).maps.set(old, { p: Promise.resolve({ destroy: () => { destroyed++; } }), refs: 0, evicted: false });
   await f.svc.upload('org', 'proj', '1.0.0', FILE, MAP('b'));
   await tick();
   assert.equal(destroyed, 1);
@@ -319,4 +319,62 @@ test('deobfuscate: stacks sharing a memo read the files of a release once; witho
   assert.equal(f.log.finds, 2);
   await Promise.all(stacks.map((s) => f.svc.deobfuscate('org', 'proj', '1.0.0', s)));
   assert.equal(f.log.finds, 8, 'no memo: one query per stack, as before');
+});
+
+const frame = (i: number) => '    at f (https://h/assets/m' + i + '.js:1:1)';
+const manyFrames = (n: number) => 'Error: x\n' + Array.from({ length: n }, (_, i) => frame(i)).join('\n');
+async function withMaps(f: ReturnType<typeof fixture>, n: number) {
+  for (let i = 0; i < n; i++) await f.svc.upload('org', 'proj', '1.0.0', 'assets/m' + i + '.js.map', MAP(String(i)));
+}
+const mappedCount = (s: string | null) => (s?.match(/a\.ts:1:1/g) ?? []).length;
+
+test('deobfuscate: one stack loads at most MAX_MAPS_PER_STACK distinct maps (just below, at, above)', async () => {
+  for (const n of [MAX_MAPS_PER_STACK - 1, MAX_MAPS_PER_STACK, MAX_MAPS_PER_STACK + 1, 60]) {
+    const f = fixture();
+    await withMaps(f, n);
+    f.log.gets = 0;
+    const out = await f.svc.deobfuscate('org', 'proj', '1.0.0', manyFrames(n));
+    assert.equal(mappedCount(out), Math.min(n, MAX_MAPS_PER_STACK), 'n=' + n);
+    assert.equal(f.log.gets, Math.min(n, MAX_MAPS_PER_STACK), 'n=' + n);
+  }
+});
+
+test('deobfuscate: a shared budget bounds the maps of a whole request, and a map already in it is free', async () => {
+  const f = fixture();
+  await withMaps(f, 30);
+  f.log.gets = 0;
+  const budget = new Set<string>();
+  const stackFrom = (s: number) => 'Error: x\n' + Array.from({ length: 6 }, (_, i) => frame(s + i)).join('\n');
+  const outs = await Promise.all([0, 6, 12, 18].map((s) => f.svc.deobfuscate('org', 'proj', '1.0.0', stackFrom(s), undefined, budget)));
+  assert.equal(budget.size, MAX_MAPS_PER_REQUEST);
+  assert.equal(f.log.gets, MAX_MAPS_PER_REQUEST);
+  assert.equal(outs.reduce((n, o) => n + mappedCount(o), 0), MAX_MAPS_PER_REQUEST);
+  assert.equal(mappedCount(await f.svc.deobfuscate('org', 'proj', '1.0.0', manyFrames(1), undefined, budget)), 1, 'a map already counted still resolves');
+  assert.equal(mappedCount(await f.svc.deobfuscate('org', 'proj', '1.0.0', stackFrom(24), undefined, budget)), 0, 'a new one is over budget');
+});
+
+test('deobfuscate: a map evicted while a stack reads it is destroyed after that stack, not during', async () => {
+  const f = fixture();
+  await withMaps(f, 1);
+  const svc = f.svc as unknown as { maps: { delete: (k: string) => void }; lease: (k: string) => { p: Promise<{ destroy: () => void } | null> } | null; release: (e: unknown) => void };
+  const key = [...f.bucket.keys()][0];
+  const e = svc.lease(key)!;
+  const c = (await e.p)!;
+  let destroyed = 0;
+  const real = c.destroy.bind(c);
+  c.destroy = () => { destroyed++; real(); };
+  svc.maps.delete(key);
+  await tick();
+  assert.equal(destroyed, 0, 'still in use');
+  svc.release(e);
+  await tick();
+  assert.equal(destroyed, 1, 'destroyed once the last user is done');
+});
+
+test('upload: a cancelled S3 write fails the upload and leaves no row and no object', async () => {
+  const f = fixture();
+  const ctl = new AbortController();
+  ctl.abort();
+  await assert.rejects(f.svc.upload('org', 'proj', '1.0.0', FILE, MAP(), ctl.signal), { message: 'aborted' });
+  assert.equal(f.bucket.size, 0);
 });

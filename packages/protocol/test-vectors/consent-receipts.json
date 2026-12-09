@@ -1,0 +1,242 @@
+{
+ "_doc": "Consent receipts as the SDKs send them to POST /i/v1/consent. Checked against the server rules (apps/server ingest.lib.test.ts), the web SDK (packages/sdk-web/test/consent-receipts.test.ts) and the Android SDK (ProtocolTest). 'previous' = choices of the latest stored receipt of the same consent id (null = none). 'stored' = choices written to consent_logs; null = rejected with 400.",
+ "cases": [
+  {
+   "name": "web optOut(): everything optional refused",
+   "sdk": [
+    "web"
+   ],
+   "receipt": {
+    "api_key": "pk",
+    "consent_id": "c1",
+    "policy_version": 1,
+    "choices": {
+     "necessary": true
+    },
+    "source": "withdraw"
+   },
+   "previous": {
+    "necessary": true,
+    "analytics": true,
+    "replay": true
+   },
+   "stored": {
+    "necessary": true
+   }
+  },
+  {
+   "name": "web partial withdrawal (replay turned off, analytics kept)",
+   "sdk": [
+    "web"
+   ],
+   "receipt": {
+    "api_key": "pk",
+    "consent_id": "c1",
+    "policy_version": 1,
+    "choices": {
+     "necessary": true,
+     "analytics": true
+    },
+    "source": "withdraw"
+   },
+   "previous": {
+    "necessary": true,
+    "analytics": true,
+    "replay": true
+   },
+   "stored": {
+    "necessary": true,
+    "analytics": true
+   }
+  },
+  {
+   "name": "web optIn(['analytics']) first choice",
+   "sdk": [
+    "web"
+   ],
+   "receipt": {
+    "api_key": "pk",
+    "consent_id": "c1",
+    "policy_version": 1,
+    "choices": {
+     "analytics": true,
+     "necessary": true
+    },
+    "source": "api"
+   },
+   "previous": null,
+   "stored": {
+    "analytics": true,
+    "necessary": true
+   }
+  },
+  {
+   "name": "android withdrawal of everything optional",
+   "sdk": [
+    "android"
+   ],
+   "receipt": {
+    "api_key": "pk",
+    "consent_id": "c1",
+    "policy_version": 1,
+    "choices": {
+     "necessary": true,
+     "analytics": false,
+     "replay": false,
+     "personalization": false,
+     "marketing": false
+    },
+    "source": "withdraw"
+   },
+   "previous": {
+    "necessary": true,
+    "analytics": true,
+    "replay": true,
+    "personalization": false,
+    "marketing": false
+   },
+   "stored": {
+    "necessary": true,
+    "analytics": false,
+    "replay": false,
+    "personalization": false,
+    "marketing": false
+   }
+  },
+  {
+   "name": "android partial withdrawal (replay off, analytics kept)",
+   "sdk": [
+    "android"
+   ],
+   "receipt": {
+    "api_key": "pk",
+    "consent_id": "c1",
+    "policy_version": 1,
+    "choices": {
+     "necessary": true,
+     "analytics": true,
+     "replay": false,
+     "personalization": false,
+     "marketing": false
+    },
+    "source": "withdraw"
+   },
+   "previous": {
+    "necessary": true,
+    "analytics": true,
+    "replay": true,
+    "personalization": false,
+    "marketing": false
+   },
+   "stored": {
+    "necessary": true,
+    "analytics": true,
+    "replay": false,
+    "personalization": false,
+    "marketing": false
+   }
+  },
+  {
+   "name": "android first choice from the sheet",
+   "sdk": [
+    "android"
+   ],
+   "receipt": {
+    "api_key": "pk",
+    "consent_id": "c1",
+    "policy_version": 1,
+    "choices": {
+     "necessary": true,
+     "analytics": true,
+     "replay": false,
+     "personalization": false,
+     "marketing": false
+    },
+    "source": "sheet"
+   },
+   "previous": null,
+   "stored": {
+    "necessary": true,
+    "analytics": true,
+    "replay": false,
+    "personalization": false,
+    "marketing": false
+   }
+  },
+  {
+   "name": "withdrawal never adds a grant the previous receipt did not have",
+   "sdk": [],
+   "receipt": {
+    "api_key": "pk",
+    "consent_id": "c1",
+    "policy_version": 1,
+    "choices": {
+     "necessary": true,
+     "analytics": true,
+     "replay": true
+    },
+    "source": "withdraw"
+   },
+   "previous": {
+    "necessary": true,
+    "analytics": true,
+    "replay": false
+   },
+   "stored": {
+    "necessary": true,
+    "analytics": true,
+    "replay": false
+   }
+  },
+  {
+   "name": "withdrawal with no earlier receipt stores no grant",
+   "sdk": [],
+   "receipt": {
+    "api_key": "pk",
+    "consent_id": "c1",
+    "policy_version": 1,
+    "choices": {
+     "necessary": true,
+     "analytics": true
+    },
+    "source": "withdraw"
+   },
+   "previous": null,
+   "stored": {
+    "necessary": true,
+    "analytics": false
+   }
+  },
+  {
+   "name": "unknown category is rejected",
+   "sdk": [],
+   "receipt": {
+    "api_key": "pk",
+    "consent_id": "c1",
+    "policy_version": 1,
+    "choices": {
+     "necessary": true,
+     "ads": false
+    },
+    "source": "withdraw"
+   },
+   "previous": null,
+   "stored": null
+  },
+  {
+   "name": "non-boolean choice is rejected",
+   "sdk": [],
+   "receipt": {
+    "api_key": "pk",
+    "consent_id": "c1",
+    "policy_version": 1,
+    "choices": {
+     "necessary": "yes"
+    },
+    "source": "withdraw"
+   },
+   "previous": null,
+   "stored": null
+  }
+ ]
+}

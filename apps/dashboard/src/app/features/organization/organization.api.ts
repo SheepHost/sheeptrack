@@ -37,6 +37,9 @@ export interface BillingCatalog { enabled: boolean; defaultCurrency: string; cur
 /** Order sent to checkout and to the subscription change. `seats` only for Enterprise. */
 export interface BillingOrder { plan: SoldPlan; currency: string; seats?: number }
 
+/** GET /organizations/:id/modules: which premium modules the organization can use (hosted plan or instance licence) and the licence state. */
+export interface ModulesInfo { modules: Record<string, boolean>; license: { status: 'not_yet_valid' | 'active' | 'grace' | 'expired'; expiresAt: string | null } | null }
+
 @Injectable({ providedIn: 'root' })
 export class OrganizationApi {
   private readonly http = inject(HttpClient);
@@ -53,6 +56,7 @@ export class OrganizationApi {
   revokeInvitation(id: string, invId: string) { return this.http.delete<void>(this.u(id, `/invitations/${seg(invId)}`)); }
   resendInvitation(id: string, invId: string) { return this.http.post<void>(this.u(id, `/invitations/${seg(invId)}/resend`), {}); }
   usage(id: string) { return this.http.get<Usage>(this.u(id, '/usage')); }
+  modules(id: string) { return this.http.get<ModulesInfo>(this.u(id, '/modules')); }
   billing(id: string) { return this.http.get<Billing>(this.u(id, '/billing')); }
   billingCatalog() { return this.http.get<BillingCatalog>(apiUrl('/billing/catalog')); }
   checkout(id: string, order: BillingOrder) { return this.http.post<{ url: string }>(this.u(id, '/billing/checkout'), order); }

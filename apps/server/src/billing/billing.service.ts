@@ -35,6 +35,7 @@ const METRICS = ['events', 'replay_sessions', 'replay_bytes', 'flag_evaluations'
 const PRICE_TTL_MS = 3_600_000; // prices change rarely: re-read from Stripe hourly
 const PRICE_RETRY_MS = 30_000; // after a failure, never hammer Stripe from the public catalog while it is down
 const lockKey = billingLockKey;
+const TERMINAL = new Set(['canceled', 'incomplete_expired']);
 
 /** FR-ORG-14: Stripe Checkout for new subscriptions, subscription items for changes, webhook mirrors the subscription on the org. */
 @Injectable()
@@ -189,27 +190,65 @@ export class BillingService {
     return { plan, currency, seats, price: row.stripePriceId };
   }
 
-  async checkout(orgId: string, order: OrderInput, userId: string) {
-    const cfg = this.cfg();
-    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, email: true } });
-    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId } });
-    // A second Checkout would create a second, parallel subscription: changes go through PATCH /billing/subscription.
-    if (org.stripeSubscriptionId && PAID.has(org.billingStatus)) throw new ConflictException('A subscription is already active: change it from the billing page');
+  /** Refuses a new Checkout while the organization already has, or is about to have, a subscription (or is being deleted). */
+  private assertCanSubscribe(org: { stripeSubscriptionId: string | null; billingStatus: string; deletionRequestedAt: Date | null }, hint: string) {
+    if (org.deletionRequestedAt) throw new ConflictException('This organization is scheduled for deletion: cancel the deletion before subscribing');
+    // A second Checkout would create a second, parallel subscription: changes go through the billing page.
+    if (org.stripeSubscriptionId && PAID.has(org.billingStatus)) throw new ConflictException(`A subscription is already active: change it from ${hint}`);
     // `incomplete` = a Checkout still being paid (3-D Secure): a second session would end with two subscriptions billing the same customer.
     // Someone who abandoned the 3-D Secure step cannot start over until Stripe expires it (`incomplete_expired`, within 24 hours): say so.
     if (org.stripeSubscriptionId && org.billingStatus === 'incomplete') {
       throw new ConflictException('A subscription payment is still pending (an unfinished card confirmation, for example): complete or cancel it from the billing portal. If you abandoned it, it expires on its own within 24 hours and you can then subscribe again');
     }
+  }
+
+  /** Expires the Checkout sessions of a customer that nobody has paid yet, so that only the newest one can ever become a subscription. */
+  private async expireOpenSessions(cfg: NonNullable<typeof config.stripe>, customer: string, strict: boolean) {
+    try {
+      let after: string | undefined;
+      for (let page = 0; page < 10; page++) {
+        const list = await stripeRequest<{ data: { id: string }[]; has_more?: boolean }>(cfg, 'GET', 'checkout/sessions', { customer, status: 'open', limit: 100, ...(after ? { starting_after: after } : {}) });
+        for (const s of list.data) await stripeRequest(cfg, 'POST', `checkout/sessions/${encodeURIComponent(s.id)}/expire`);
+        if (!list.has_more || !list.data.length) return;
+        after = list.data[list.data.length - 1].id;
+      }
+    } catch (e) {
+      if (e instanceof StripeError && e.status === 404) return; // customer or session already gone
+      if (strict) throw e;
+      this.log.warn(`open checkout sessions of ${customer} not expired: ${(e as Error).message}`); // the webhook still refuses a second paid subscription
+    }
+  }
+
+  /**
+   * Starts a Checkout under the organization's billing lock, so two requests (or a request racing a webhook) cannot both pass the
+   * "no subscription yet" check: the guard is re-read under the lock, older unpaid sessions are expired, then the session is created.
+   */
+  private async startCheckout(orgId: string, email: string, hint: string, create: (customer: string) => Promise<{ url: string }>) {
+    const cfg = this.cfg();
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey(orgId)}))`;
+      const org = await tx.organization.findUniqueOrThrow({ where: { id: orgId } });
+      this.assertCanSubscribe(org, hint);
+      const customer = await this.customerFor(orgId, email);
+      await this.expireOpenSessions(cfg, customer, false);
+      return create(customer);
+    }, { maxWait: 10_000, timeout: 60_000 });
+  }
+
+  async checkout(orgId: string, order: OrderInput, userId: string) {
+    const cfg = this.cfg();
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, email: true } });
+    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId } });
+    this.assertCanSubscribe(org, 'the billing page'); // early answer; checked again under the lock
     const o = await this.resolveOrder(orgId, order, org.billingCurrency);
     if (org.billingCurrency && org.billingCurrency !== o.currency) throw new ConflictException(`This organization is billed in ${org.billingCurrency}: Stripe does not allow another currency on the same customer`);
-    const customer = await this.customerFor(orgId, user.email);
     const back = `${config.publicUrl}/organization`;
-    const s = await stripeRequest<{ url: string }>(cfg, 'POST', 'checkout/sessions', {
+    const s = await this.startCheckout(orgId, user.email, 'the billing page', (customer) => stripeRequest<{ url: string }>(cfg, 'POST', 'checkout/sessions', {
       mode: 'subscription', customer, client_reference_id: orgId,
       line_items: [{ price: o.price, quantity: o.seats }],
       subscription_data: { metadata: { org_id: orgId } }, allow_promotion_codes: true,
       success_url: `${back}?billing=success`, cancel_url: `${back}?billing=cancel`,
-    });
+    }));
     await this.audit.log(orgId, `user:${user.id}`, 'billing.checkout', orgId, { plan: o.plan, currency: o.currency, seats: o.seats });
     return { url: s.url };
   }
@@ -221,17 +260,14 @@ export class BillingService {
     const plan = await this.prisma.plan.findUnique({ where: { id: planId } });
     if (!plan?.stripePriceId) throw new NotFoundException('Plan not offered for self-serve subscription');
     const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId } });
-    if (org.stripeSubscriptionId && PAID.has(org.billingStatus)) throw new ConflictException('A subscription is already active: change it from the billing portal');
-    if (org.stripeSubscriptionId && org.billingStatus === 'incomplete') {
-      throw new ConflictException('A subscription payment is still pending (an unfinished card confirmation, for example): complete or cancel it from the billing portal. If you abandoned it, it expires on its own within 24 hours and you can then subscribe again');
-    }
-    const customer = await this.customerFor(orgId, user.email);
+    this.assertCanSubscribe(org, 'the billing portal');
     const back = `${config.publicUrl}/organization`;
-    const s = await stripeRequest<{ url: string }>(cfg, 'POST', 'checkout/sessions', {
-      mode: 'subscription', customer, client_reference_id: orgId, line_items: [{ price: plan.stripePriceId, quantity: 1 }],
+    const priceId = plan.stripePriceId;
+    const s = await this.startCheckout(orgId, user.email, 'the billing portal', (customer) => stripeRequest<{ url: string }>(cfg, 'POST', 'checkout/sessions', {
+      mode: 'subscription', customer, client_reference_id: orgId, line_items: [{ price: priceId, quantity: 1 }],
       subscription_data: { metadata: { org_id: orgId } }, allow_promotion_codes: true,
       success_url: `${back}?billing=success`, cancel_url: `${back}?billing=cancel`,
-    });
+    }));
     await this.audit.log(orgId, `user:${user.id}`, 'billing.checkout', plan.id, { plan: plan.name });
     return { url: s.url };
   }
@@ -297,15 +333,39 @@ export class BillingService {
     return { url: s.url };
   }
 
-  /** Organization deletion: ends the subscription at once so nothing is charged after the data is gone. No-op without billing. */
+  /**
+   * Organization deletion: ends every subscription of the customer at once (the mirrored one and any other, such as one paid from a
+   * Checkout that was still open) and expires open Checkout sessions, so nothing is charged after the data is gone. Runs under the
+   * organization's billing lock. No-op without billing.
+   */
   async cancelSubscription(orgId: string) {
     if (!this.enabled) return;
-    const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { stripeSubscriptionId: true, billingStatus: true } });
-    if (!org?.stripeSubscriptionId || ['canceled', 'incomplete_expired'].includes(org.billingStatus)) return; // terminal: nothing to cancel
-    await stripeRequest(config.stripe!, 'DELETE', `subscriptions/${encodeURIComponent(org.stripeSubscriptionId)}`).catch((e: unknown) => {
-      if (!(e instanceof StripeError && e.status === 404)) throw e; // already gone at Stripe
-    });
-    await this.audit.log(orgId, 'system:stripe', 'billing.subscription.cancel', org.stripeSubscriptionId, { reason: 'organization.deletion' });
+    const cfg = config.stripe!;
+    const cancelled = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey(orgId)}))`;
+      const org = await tx.organization.findUnique({ where: { id: orgId }, select: { stripeCustomerId: true, stripeSubscriptionId: true, billingStatus: true } });
+      if (!org) return [];
+      const live = new Set<string>();
+      if (org.stripeSubscriptionId && !TERMINAL.has(org.billingStatus)) live.add(org.stripeSubscriptionId);
+      if (org.stripeCustomerId) {
+        await this.expireOpenSessions(cfg, org.stripeCustomerId, true);
+        let after: string | undefined;
+        for (let page = 0; page < 50; page++) {
+          const list = await stripeRequest<{ data: { id: string; status: string }[]; has_more?: boolean }>(cfg, 'GET', 'subscriptions', { customer: org.stripeCustomerId, status: 'all', limit: 100, ...(after ? { starting_after: after } : {}) })
+            .catch((e: unknown) => { if (e instanceof StripeError && e.status === 404) return { data: [], has_more: false }; throw e; });
+          for (const s of list.data) if (!TERMINAL.has(s.status)) live.add(s.id);
+          if (!list.has_more || !list.data.length) break;
+          after = list.data[list.data.length - 1].id;
+        }
+      }
+      for (const id of live) {
+        await stripeRequest(cfg, 'DELETE', `subscriptions/${encodeURIComponent(id)}`).catch((e: unknown) => {
+          if (!(e instanceof StripeError && e.status === 404)) throw e; // already gone at Stripe
+        });
+      }
+      return [...live];
+    }, { maxWait: 10_000, timeout: 120_000 });
+    for (const id of cancelled) await this.audit.log(orgId, 'system:stripe', 'billing.subscription.cancel', id, { reason: 'organization.deletion' });
   }
 
   // ---- webhook ----
@@ -335,14 +395,55 @@ export class BillingService {
     if (applied?.changed) await this.audit.log(applied.orgId, 'system:stripe', 'billing.subscription.sync', applied.subId, applied.meta);
   }
 
+  /**
+   * The server is the only authority on plan and seats: whatever the Stripe portal (or the dashboard) did to the lines of a live
+   * subscription is brought back to a valid order. One plan line only (the highest plan), Premium with quantity 1, Enterprise with a
+   * quantity between max(MIN_SEATS, members) and MAX_SEATS. Corrections change the next invoice only (no proration). Lines of an
+   * older offer and unknown prices are left alone. `sub` is updated in place so the mirror reflects the corrected order.
+   */
+  private async enforceOrder(tx: Prisma.TransactionClient, cfg: NonNullable<typeof config.stripe>, orgId: string, sub: StripeSubscription) {
+    const known = new Map((await tx.billingPrice.findMany()).map((p) => [p.stripePriceId, p.productKey]));
+    const lines = sub.items.data.filter((it) => isSoldPlan(known.get(it.price.id)));
+    if (!lines.length) return;
+    const top = lines.reduce((best, it) => (planRank(known.get(it.price.id) as SoldPlan) > planRank(known.get(best.price.id) as SoldPlan) ? it : best));
+    const { members } = await this.entitlements.seatsUsed(orgId);
+    const raw = top.quantity ?? 1;
+    const want = known.get(top.price.id) === 'enterprise'
+      ? Math.min(MAX_SEATS, Math.max(MIN_SEATS, members, Number.isInteger(raw) ? raw : Math.ceil(raw)))
+      : 1;
+    const extra = lines.filter((it) => it !== top);
+    if (raw === want && !extra.length) return;
+    this.log.warn(`subscription ${sub.id}: lines outside the order rules (quantity ${raw}, ${extra.length} extra plan line(s)), restored to ${want}`);
+    await stripeRequest(cfg, 'POST', `subscriptions/${encodeURIComponent(sub.id)}`, {
+      items: [...(raw === want ? [] : [{ id: top.id, quantity: want }]), ...extra.map((it) => ({ id: it.id, deleted: true }))],
+      proration_behavior: 'none',
+    }).catch(rethrowStripe);
+    top.quantity = want;
+    sub.items.data = sub.items.data.filter((it) => !extra.includes(it));
+  }
+
   /** Writes the subscription state on the organization. The caller holds the organization's billing lock. */
   private async apply(tx: Prisma.TransactionClient, cfg: NonNullable<typeof config.stripe>, orgId: string, subscriptionId: string) {
     const sub = await stripeRequest<StripeSubscription>(cfg, 'GET', `subscriptions/${encodeURIComponent(subscriptionId)}`);
     const org = await tx.organization.findUnique({ where: { id: orgId } });
     if (!org || sub.customer !== org.stripeCustomerId) { this.log.warn(`subscription ${sub.id}: customer ${sub.customer} no longer matches organization ${orgId}`); return; }
-    // An older subscription of the same customer must not overwrite the current one.
-    if (org.stripeSubscriptionId && org.stripeSubscriptionId !== sub.id && PAID.has(org.billingStatus) && !PAID.has(sub.status)) return;
+    if (org.stripeSubscriptionId && org.stripeSubscriptionId !== sub.id && PAID.has(org.billingStatus)) {
+      // The organization already has its subscription: another live one on the same customer (a second Checkout paid) is ended, never mirrored.
+      const mirrored = await stripeRequest<StripeSubscription>(cfg, 'GET', `subscriptions/${encodeURIComponent(org.stripeSubscriptionId)}`).catch((e: unknown) => {
+        if (e instanceof StripeError && e.status === 404) return null; // gone: the new one is the real one
+        throw e;
+      });
+      if (mirrored && PAID.has(mirrored.status) && (PAID.has(sub.status) || sub.status === 'incomplete')) {
+        this.log.warn(`subscription ${sub.id}: organization ${org.id} already has ${org.stripeSubscriptionId}, ending the extra one`);
+        await stripeRequest(cfg, 'DELETE', `subscriptions/${encodeURIComponent(sub.id)}`, { invoice_now: true, prorate: true }).catch((e: unknown) => {
+          if (!(e instanceof StripeError && e.status === 404)) throw e;
+        });
+        await this.audit.log(org.id, 'system:stripe', 'billing.subscription.duplicate_cancel', sub.id, { kept: org.stripeSubscriptionId });
+      }
+      if (mirrored && PAID.has(mirrored.status)) return; // an older subscription of the same customer must not overwrite the current one
+    }
     const paid = PAID.has(sub.status);
+    if (paid) await this.enforceOrder(tx, cfg, org.id, sub);
     // Every line is classified: plan price → that plan (Enterprise: quantity = seats), an older project or module price → Premium (or
     // Enterprise for sso / audit_log_advanced) with no seat cap, legacy operator plan price → that plan, anything else grants nothing.
     const known = new Map((await tx.billingPrice.findMany()).map((p) => [p.stripePriceId, p.productKey]));

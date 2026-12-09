@@ -10,11 +10,11 @@ import { Role } from '../../core/models';
 import { Workspace } from '../../core/workspace';
 import { Badge, Button, Column, ConfirmSheet, EmptyState, Input, SegmentedControl, Sheet, Table, Toasts } from '../../ui';
 import { Select } from '../../ui/select';
-import { Invitation, Member, OrgDetail, OrganizationApi } from './organization.api';
+import { Invitation, Limits, Member, OrgDetail, OrganizationApi } from './organization.api';
 import { OrganizationAudit } from './organization-audit';
 import { OrganizationUsage } from './organization-usage';
 import { OrganizationBilling } from './organization-billing';
-import { PremiumGate } from './premium-gate';
+import { Entitlements } from './entitlements';
 import { HelpLink } from '../help/help-link';
 import { ProjectMember, SettingsApi } from '../settings/settings.api';
 
@@ -23,7 +23,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 @Component({
   selector: 'st-organization-page',
-  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationBilling, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
+  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationBilling, OrganizationUsage, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -101,15 +101,17 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
             }
           }
           @case ('usage') { <st-organization-usage [orgId]="ws.org()!.id" /> }
-          @case ('audit') { @if (isAdmin()) { <st-premium-gate module="audit_log_advanced"><st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /></st-premium-gate> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
+          @case ('audit') { @if (isAdmin()) { <st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
           @case ('plan') {
-            <section class="card stack">
+            @if (ent.state() !== 'loading' && !ent.hosted()) {
+            <section class="card stack" data-test="plan-card">
               <div class="row"><h2>{{ t('org.plan') }}</h2><st-badge tone="primary">{{ detail()?.plan?.name ?? t('org.plan.default') }}</st-badge></div>
               <p class="muted small">{{ t('org.plan.hint') }}</p>
               <dl class="limits">
                 @for (l of limitRows(); track l.key) { <dt>{{ t('org.limit.' + l.key) }}</dt><dd class="num">{{ l.value }}</dd> }
               </dl>
             </section>
+            }
             <st-organization-billing [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" />
           }
         }
@@ -152,6 +154,7 @@ export class OrganizationPage {
   protected readonly ws = inject(Workspace);
   protected readonly auth = inject(Auth);
   private readonly api = inject(OrganizationApi);
+  protected readonly ent = inject(Entitlements);
   private readonly authApi = inject(AuthApi);
   private readonly settingsApi = inject(SettingsApi);
   private readonly toasts = inject(Toasts);
@@ -174,6 +177,8 @@ export class OrganizationPage {
   private readonly pendingRoles = new Map<string, Role>();
   protected readonly invitations = signal<Invitation[]>([]);
   protected readonly detail = signal<OrgDetail | null>(null);
+  /** What the server really applies (plan allowance, hosted offer, self-hosted: no cap): the plan row of `detail` alone can differ from it. */
+  protected readonly effectiveLimits = signal<Limits | null>(null);
   protected readonly loading = signal(false);
   protected readonly error = signal('');
   protected readonly busy = signal(false);
@@ -204,7 +209,7 @@ export class OrganizationPage {
     { key: 'expiresAt', label: this.t('org.expires'), value: (i) => this.i18n.date(i.expiresAt) }, { key: 'actions', label: '' },
   ]);
   protected readonly limitRows = computed(() => {
-    const l = this.detail()?.plan?.limits ?? {};
+    const l = this.effectiveLimits() ?? this.detail()?.plan?.limits ?? {};
     const keys = ['projects', 'events_per_month', 'replay_sessions_per_month', 'replay_bytes_per_month', 'ingest_rps'] as const;
     return keys.map((key) => ({ key, value: l[key] === undefined ? this.t('org.usage.noLimit') : this.i18n.number(l[key]!) }));
   });
@@ -252,11 +257,18 @@ export class OrganizationPage {
     const stale = () => this.ws.org()?.id !== o.id;
     try {
       firstValueFrom(this.api.get(o.id)).then((d) => { if (!stale()) this.detail.set(d); }, () => { if (!stale()) this.detail.set(null); });
+      void this.loadLimits(o.id, stale);
       if (this.isAdmin()) {
         const [m, i] = await Promise.all([firstValueFrom(this.api.members(o.id)), firstValueFrom(this.api.invitations(o.id))]);
         if (!stale()) { this.members.set(m); this.invitations.set(i); }
       }
     } catch { if (!stale()) this.error.set(this.t('keys.loadFailed')); } finally { if (!stale()) this.loading.set(false); }
+  }
+
+  /** The limits the server really applies; without them the page falls back on the plan row. */
+  private async loadLimits(id: string, stale: () => boolean): Promise<void> {
+    this.effectiveLimits.set(null);
+    try { const u = await firstValueFrom(this.api.usage(id)); if (!stale()) this.effectiveLimits.set(u.limits ?? null); } catch { /* the plan row stays */ }
   }
 
   protected openNewOrg(): void { this.orgName.set(''); this.nameError.set(''); this.newOrg.set(true); }
@@ -279,6 +291,15 @@ export class OrganizationPage {
     if (!o) return;
     try { await firstValueFrom(this.api.resendInvitation(o.id, i.id)); this.toasts.show(this.t('org.resent'), 'success'); await this.load(); }
     catch (err) { this.toasts.show(this.inviteError(err), 'error'); }
+  }
+
+  /** Why a member change was refused: the last owner cannot leave (409), only an owner touches ownership (403), anything else is generic. */
+  private memberError(err: unknown, fallback: string): string {
+    if (err instanceof HttpErrorResponse) {
+      if (err.status === 409) return this.t('org.lastOwner');
+      if (err.status === 403 && /owner/i.test(String(err.error?.message ?? ''))) return this.t('org.ownerOnly');
+    }
+    return this.t(fallback);
   }
 
   /** No seat left on the Enterprise plan (402 seats_exhausted): say so, the generic failure would hide why. */
@@ -310,9 +331,9 @@ export class OrganizationPage {
     this.pendingRoles.set(m.userId, role as Role);
     patch(role as Role); // optimistic
     try { await firstValueFrom(this.api.setRole(o.id, m.userId, role as Role)); this.toasts.show(this.t('settings.saved'), 'success'); }
-    catch {
+    catch (err) {
       this.pendingRoles.delete(m.userId);
-      this.toasts.show(this.t('org.roleFailed'), 'error');
+      this.toasts.show(this.memberError(err, 'org.roleFailed'), 'error');
       if (!stale()) {
         // What the server holds is the truth: reload it rather than restore a snapshot. Changes of other members still in flight are shown
         // as they were chosen (their own outcome comes later). If even that fails, put this row's role back.
@@ -329,7 +350,7 @@ export class OrganizationPage {
     const o = this.ws.org(), m = this.removing();
     if (!o || !m) return;
     try { await firstValueFrom(this.api.removeMember(o.id, m.userId)); this.members.update((a) => a.filter((x) => x.userId !== m.userId)); this.toasts.show(this.t('org.removed'), 'success'); }
-    catch { this.toasts.show(this.t('org.removeFailed'), 'error'); }
+    catch (err) { this.toasts.show(this.memberError(err, 'org.removeFailed'), 'error'); }
   }
 
   protected async leave(): Promise<void> {
