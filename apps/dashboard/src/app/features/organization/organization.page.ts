@@ -94,7 +94,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
           }
           @case ('usage') { <st-organization-usage [orgId]="ws.org()!.id" /> }
           @case ('ai') { @if (isAdmin()) { <st-premium-gate module="ai_replay"><st-organization-ai [orgId]="ws.org()!.id" /></st-premium-gate> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
-          @case ('audit') { @if (isAdmin()) { <st-premium-gate module="audit_log_advanced"><st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /></st-premium-gate> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
+          @case ('audit') { @if (isAdmin()) { <st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
           @case ('plan') {
             <section class="card stack">
               <div class="row"><h2>{{ t('org.plan') }}</h2><st-badge tone="primary">{{ detail()?.plan?.name ?? t('org.plan.default') }}</st-badge></div>

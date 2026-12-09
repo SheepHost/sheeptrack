@@ -75,6 +75,11 @@ export const config = {
   /** Organization exports running at once, per replica: each holds a database connection for up to ten minutes (one per organization at most). */
   exportConcurrency: positiveInt('EXPORT_CONCURRENCY', e.EXPORT_CONCURRENCY, 2),
   consentLogRetentionDays: positiveInt('CONSENT_LOG_RETENTION_DAYS', e.CONSENT_LOG_RETENTION_DAYS, 395),
+  /** Audit log retention in days; 0 keeps entries forever. `advancedRetentionDays` applies to organizations that have the `audit_log_advanced` module. */
+  auditLog: {
+    retentionDays: positiveInt('AUDIT_LOG_RETENTION_DAYS', e.AUDIT_LOG_RETENTION_DAYS, 365, 0),
+    advancedRetentionDays: positiveInt('AUDIT_LOG_ADVANCED_RETENTION_DAYS', e.AUDIT_LOG_ADVANCED_RETENTION_DAYS, 1825, 0),
+  },
   s3: {
     endpoint: e.S3_ENDPOINT || undefined,
     region: e.S3_REGION ?? 'us-east-1',
