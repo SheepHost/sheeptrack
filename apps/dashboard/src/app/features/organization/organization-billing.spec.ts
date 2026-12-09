@@ -57,6 +57,12 @@ const card = (el: HTMLElement, plan: string) => el.querySelector<HTMLElement>(`[
 const choose = (el: HTMLElement, plan: string) => el.querySelector<HTMLButtonElement>(`[data-test="choose-${plan}"]`)!;
 const seatsInput = (el: HTMLElement) => el.querySelector<HTMLInputElement>('[data-test="seats"]')!;
 async function click(f: ComponentFixture<OrganizationBilling>, b: HTMLElement) { b.click(); await settle(f); }
+/** A change that is invoiced at once asks first: press the confirmation button of the sheet. */
+async function confirmCharge(f: ComponentFixture<OrganizationBilling>, el: HTMLElement) {
+  const ok = [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => /Change and pay now|Changer et payer/.test(b.textContent ?? ''));
+  expect(ok).toBeDefined();
+  await click(f, ok!);
+}
 async function typeSeats(f: ComponentFixture<OrganizationBilling>, el: HTMLElement, v: string) {
   const i = seatsInput(el); i.value = v; i.dispatchEvent(new Event('change')); await settle(f);
 }
@@ -160,7 +166,7 @@ describe('OrganizationBilling', () => {
     const err = { status: 409, error: { message: 'This organization has 4 members: it needs at least 4 seats' } };
     const { f, el } = await render({ status: 'active', billingPlan: 'premium', hasCustomer: true }, true, { updateSubscription: vi.fn(() => throwError(() => err)) });
     const toast = vi.spyOn(TestBed.inject(Toasts), 'show');
-    await click(f, choose(el, 'enterprise'));
+    await click(f, choose(el, 'enterprise')); await confirmCharge(f, el);
     expect(toast).toHaveBeenCalledWith('This organization has 4 members: it needs at least 4 seats', 'error');
     expect(choose(el, 'enterprise').disabled).toBe(false);
   });
@@ -171,6 +177,9 @@ describe('OrganizationBilling', () => {
     expect(text(choose(el, 'premium'))).toMatch(/Current plan|Plan actuel/);
     expect(text(choose(el, 'enterprise'))).toMatch(/Upgrade to Enterprise|Passer à Entreprise/);
     await click(f, choose(el, 'enterprise'));
+    expect(stub.updateSubscription).not.toHaveBeenCalled(); // billed at once: nothing is sent before the owner confirms
+    expect(text(el)).toMatch(/invoiced at once|facturée immédiatement/);
+    await confirmCharge(f, el);
     expect(stub.updateSubscription).toHaveBeenCalledWith('o1', { plan: 'enterprise', currency: 'eur', seats: 3 });
     expect(stub.checkout).not.toHaveBeenCalled();
     expect(go).not.toHaveBeenCalled();
@@ -187,9 +196,33 @@ describe('OrganizationBilling', () => {
     expect(choose(el, 'enterprise').disabled).toBe(false);
     expect(text(choose(el, 'enterprise'))).toMatch(/Change seats|Modifier les sièges/);
     await click(f, choose(el, 'enterprise'));
+    expect(stub.updateSubscription).not.toHaveBeenCalled();
+    await confirmCharge(f, el);
     expect(stub.updateSubscription).toHaveBeenCalledWith('o1', { plan: 'enterprise', currency: 'eur', seats: 8 });
     await click(f, choose(el, 'premium'));
     expect(stub.updateSubscription).toHaveBeenLastCalledWith('o1', { plan: 'premium', currency: 'eur' });
+  });
+
+  it('fewer seats and a downgrade are not invoiced at once: no confirmation, sent straight away', async () => {
+    const { f, el, stub } = await render({ status: 'active', billingPlan: 'enterprise', seats: 8, members: 2, hasCustomer: true });
+    await typeSeats(f, el, '5');
+    await click(f, choose(el, 'enterprise'));
+    expect(stub.updateSubscription).toHaveBeenCalledWith('o1', { plan: 'enterprise', currency: 'eur', seats: 5 });
+  });
+
+  it('cancelling the confirmation sends nothing', async () => {
+    const { f, el, stub } = await render({ status: 'active', billingPlan: 'premium', hasCustomer: true });
+    await click(f, choose(el, 'enterprise'));
+    const cancel = [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => /^\s*(Cancel|Annuler)\s*$/.test(b.textContent ?? ''));
+    await click(f, cancel!);
+    expect(stub.updateSubscription).not.toHaveBeenCalled();
+  });
+
+  it('the currency is fixed once subscribed (no selector), and chosen before', async () => {
+    const paid = await render({ status: 'active', billingPlan: 'premium', hasCustomer: true });
+    expect(paid.el.querySelector('[data-test="currency-fixed"]')?.textContent).toContain('EUR');
+    const free = await render({});
+    expect(free.el.querySelector('[data-test="currency-fixed"]')).toBeNull();
   });
 
   it('seats cannot go under the members even when the subscription has fewer paid seats', async () => {

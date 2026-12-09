@@ -4,7 +4,7 @@ SheepTrack follows an "open core" model: the core is under open licenses, and th
 
 - **Server, dashboard and replay player** (`apps/server`, `apps/dashboard`, `packages/player`): GNU AGPL v3 (`LICENSE`, the official text from gnu.org).
   A modified instance that is open to users over the network must give them access to its source code.
-- **SDKs and tools installed on customers' side** (`packages/sdk-web`, `packages/cli`, `packages/protocol`, `sdks/android`): MIT.
+- **SDKs and tools installed on customers' side** (`packages/sdk-web`, `packages/cli`, `packages/action`, `packages/protocol`, `sdks/android`): MIT.
   They can be built into closed-source sites and applications with no license constraint.
 - **`ee/` folder**: SheepTrack commercial license (`ee/LICENSE`). Production use is reserved for subscribers.
 - **Who pays for what.**
