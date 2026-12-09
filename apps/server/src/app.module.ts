@@ -5,6 +5,7 @@ import { LoggerModule } from 'nestjs-pino';
 import type { IncomingMessage } from 'node:http';
 import { config } from './config.js';
 import { CoreModule } from './core/core.module.js';
+import { DbErrorFilter } from './core/db-errors.filter.js';
 import { TooManyRequestsFilter } from './core/too-many-requests.js';
 import { UnstorableTextInterceptor } from './core/text.js';
 import { AuthModule } from './auth/auth.module.js';
@@ -76,6 +77,7 @@ import { GithubModule } from './github/github.module.js';
   providers: [
     { provide: APP_PIPE, useValue: new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }) },
     { provide: APP_FILTER, useClass: TooManyRequestsFilter },
+    { provide: APP_FILTER, useClass: DbErrorFilter },
     { provide: APP_INTERCEPTOR, useClass: UnstorableTextInterceptor },
   ],
 })

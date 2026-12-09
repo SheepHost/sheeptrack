@@ -83,13 +83,6 @@ export interface SuspectCommit {
   pausedUntil?: string | null;
 }
 export interface IssueDetail { issue: Issue; occurrences: Occurrence[]; sessions: IssueSession[] }
-export type SegmentTone = 'good' | 'bad' | 'neutral';
-export interface AiSummary {
-  sessionId: string; summary: string; intent: string; outcome: 'success' | 'failure' | 'unclear';
-  frictions: { t: number; text: string }[]; reproSteps: string[]; segments: { startMs: number; endMs: number; tone: SegmentTone; label: string }[];
-  model: string; createdAt: string;
-}
-export type AiSummaryState = { status: 'not_configured' } | { status: 'none' } | { status: 'ready'; summary: AiSummary };
 export interface Page<T> { items: T[]; nextCursor: string | null }
 export interface ShareInfo { kind: 'replay' | 'project'; projectId: string; expiresAt: string | null; session?: SessionRow; events?: TimelineEvent[] }
 export interface ShareLink { id: string; token: string; url: string; expiresAt: string | null }
@@ -131,8 +124,6 @@ export class ObserveApi {
   session(project: string, id: string) { return this.get<SessionDetail>(`${this.p(project)}/sessions/${seg(id)}`); }
   chunks(project: string, id: string) { return this.get<ChunkInfo[]>(`${this.p(project)}/sessions/${seg(id)}/replay`); }
   chunk(project: string, id: string, seq: number) { return this.get<unknown>(`${this.p(project)}/sessions/${seg(id)}/replay/${seq}`); }
-  aiSummary(project: string, id: string) { return this.get<AiSummaryState>(`${this.p(project)}/sessions/${seg(id)}/ai-summary`); }
-  generateAiSummary(project: string, id: string, lang: 'fr' | 'en') { return this.post<AiSummaryState>(`${this.p(project)}/sessions/${seg(id)}/ai-summary`, { lang }); }
   deleteSession(project: string, id: string) { return this.del(`${this.p(project)}/sessions/${seg(id)}`); }
   markViewed(project: string, id: string) { return this.post<void>(`${this.p(project)}/sessions/${seg(id)}/view`, {}); }
   comments(project: string, id: string) { return this.get<SessionComment[]>(`${this.p(project)}/sessions/${seg(id)}/comments`); }

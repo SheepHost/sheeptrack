@@ -12,8 +12,8 @@ export class UpdateConsentDto {
 }
 
 export class LogsQuery {
-  @ApiPropertyOptional() @IsOptional() @IsISO8601() from?: string;
-  @ApiPropertyOptional() @IsOptional() @IsISO8601() to?: string;
+  @ApiPropertyOptional() @IsOptional() @IsISO8601({ strict: true }) from?: string;
+  @ApiPropertyOptional() @IsOptional() @IsISO8601({ strict: true }) to?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @Length(1, 100) consentId?: string;
   @ApiPropertyOptional({ enum: ['banner', 'api', 'sheet', 'withdraw'] }) @IsOptional() @IsIn(['banner', 'api', 'sheet', 'withdraw']) source?: string;
   @ApiPropertyOptional({ description: 'ISO country code' }) @IsOptional() @IsString() @Length(2, 2) country?: string;

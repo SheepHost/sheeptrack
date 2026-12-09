@@ -10,8 +10,8 @@ const apply = (...d: PropertyDecorator[]): PropertyDecorator => (t, k) => d.forE
 
 /** Filters of the session list (FR-RPW-07/14/16). Every filter is optional and they combine with AND. */
 export class SessionsQuery {
-  @ApiPropertyOptional({ description: 'Started after (ISO 8601)' }) @IsOptional() @IsISO8601() from?: string;
-  @ApiPropertyOptional({ description: 'Started before (ISO 8601)' }) @IsOptional() @IsISO8601() to?: string;
+  @ApiPropertyOptional({ description: 'Started after (ISO 8601)' }) @IsOptional() @IsISO8601({ strict: true }) from?: string;
+  @ApiPropertyOptional({ description: 'Started before (ISO 8601)' }) @IsOptional() @IsISO8601({ strict: true }) to?: string;
   @ApiPropertyOptional({ description: 'Minimum duration, ms' }) @IsOptional() @Type(() => Number) @IsInt() @Min(0) durationMin?: number;
   @ApiPropertyOptional({ description: 'Maximum duration, ms' }) @IsOptional() @Type(() => Number) @IsInt() @Min(0) durationMax?: number;
   @ApiPropertyOptional({ description: 'ISO country codes, comma-separated (at most 50)' }) @IsOptional() @Matches(/^[A-Za-z]{2}(,[A-Za-z]{2}){0,49}$/) country?: string;
