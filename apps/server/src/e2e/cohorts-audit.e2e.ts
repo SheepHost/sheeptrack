@@ -105,3 +105,28 @@ test('a stored rule that cannot be evaluated (no operand) is a 400 on recompute,
   assert.equal(r.status, 400, r.text);
   assert.match(r.text, /needs a string, number or boolean/);
 });
+
+test('cohort writes are audited, and a refused update leaves the cohort as it was', async () => {
+  const audit = async (action: string, id: string) => (await h.owner.query(`SELECT metadata FROM audit_log WHERE organization_id = $1 AND action = $2 AND target = $3`, [A.orgId, action, id])).rows;
+  const c = (await A.client.req('POST', api('/cohorts'), { name: 'audited', kind: 'dynamic', definition: { match: 'all', rules: [{ type: 'person', key: 'plan', op: 'eq', value: 'pro' }] } })).json;
+  assert.equal((await audit('cohort.create', c.id)).length, 1);
+  const members = async () => (await A.client.req('GET', api(`/cohorts/${c.id}/members`))).json.members as string[];
+  assert.deepEqual((await members()).sort(), ['u1', 'u3']);
+  const upd = await A.client.req('PATCH', api(`/cohorts/${c.id}`), { name: 'audited 2', definition: { match: 'all', rules: [{ type: 'person', key: 'plan', op: 'eq', value: 'free' }] } });
+  assert.equal(upd.status, 200, upd.text);
+  assert.deepEqual((await members()).sort(), ['u2', 'u4']);
+  assert.equal((await audit('cohort.update', c.id)).length, 1);
+  // a refused definition (400 from the DTO) changes neither the rules nor the members
+  const refused = await A.client.req('PATCH', api(`/cohorts/${c.id}`), { name: 'nope', definition: { match: 'all', rules: [{ type: 'person', key: 'plan', op: 'nope', value: 1 }] } });
+  assert.equal(refused.status, 400);
+  const after = (await A.client.req('GET', api(`/cohorts/${c.id}`))).json;
+  assert.equal(after.name, 'audited 2');
+  assert.deepEqual((await members()).sort(), ['u2', 'u4']);
+  assert.equal((await A.client.req('POST', api(`/cohorts/${c.id}/recompute`))).status, 201);
+  assert.equal((await audit('cohort.recompute', c.id)).length, 1);
+  const st = (await A.client.req('POST', api('/cohorts'), { name: 'static', kind: 'static', distinctIds: ['x'] })).json;
+  assert.equal((await A.client.req('PUT', api(`/cohorts/${st.id}/members`), { distinctIds: ['x', 'y'] })).status, 200);
+  assert.deepEqual((await audit('cohort.members', st.id)).map((r) => r.metadata.count), [2]);
+  assert.equal((await A.client.req('DELETE', api(`/cohorts/${c.id}`))).status, 204);
+  assert.equal((await audit('cohort.delete', c.id)).length, 1);
+});

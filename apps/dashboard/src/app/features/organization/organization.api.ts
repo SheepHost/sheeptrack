@@ -37,6 +37,9 @@ export interface BillingCatalog { enabled: boolean; defaultCurrency: string; cur
 /** Order sent to checkout and to the subscription change. `seats` only for Enterprise. */
 export interface BillingOrder { plan: SoldPlan; currency: string; seats?: number }
 
+/** GET /organizations/:id/modules: which premium modules the organization can use (hosted plan or instance licence) and the licence state. */
+export interface ModulesInfo { modules: Record<string, boolean>; license: { status: 'not_yet_valid' | 'active' | 'grace' | 'expired'; expiresAt: string | null } | null }
+
 /** Organization > AI: where the replay AI summaries get their Anthropic key. The key itself is never sent back. */
 export interface AiSettings { source: 'organization' | 'instance' | null; keyHint: string | null; setAt: string | null; model: string; checked?: boolean }
 
@@ -52,8 +55,6 @@ export interface S3ExportInput {
   includeSessions?: boolean; enabled?: boolean; backfillDays?: number;
 }
 export type S3TestResult = { ok: true } | { ok: false; reason: string; field?: string };
-/** `GET /organizations/:id/modules`: which premium modules this organization can use (licence or subscription). */
-export interface OrgModules { modules: Record<string, boolean>; license: { status: string; expiresAt: string | null } | null }
 
 @Injectable({ providedIn: 'root' })
 export class OrganizationApi {
@@ -64,12 +65,14 @@ export class OrganizationApi {
   rename(id: string, name: string) { return this.http.patch(this.u(id), { name }); }
   members(id: string) { return this.http.get<Member[]>(this.u(id, '/members')); }
   setRole(id: string, userId: string, role: Role) { return this.http.patch(this.u(id, `/members/${seg(userId)}`), { role }); }
+  leave(id: string) { return this.http.post<void>(this.u(id, '/leave'), {}); }
   removeMember(id: string, userId: string) { return this.http.delete<void>(this.u(id, `/members/${seg(userId)}`)); }
   invitations(id: string) { return this.http.get<Invitation[]>(this.u(id, '/invitations')); }
   invite(id: string, email: string, role: Role) { return this.http.post<Invitation>(this.u(id, '/invitations'), { email, role }); }
   revokeInvitation(id: string, invId: string) { return this.http.delete<void>(this.u(id, `/invitations/${seg(invId)}`)); }
   resendInvitation(id: string, invId: string) { return this.http.post<void>(this.u(id, `/invitations/${seg(invId)}/resend`), {}); }
   usage(id: string) { return this.http.get<Usage>(this.u(id, '/usage')); }
+  modules(id: string) { return this.http.get<ModulesInfo>(this.u(id, '/modules')); }
   billing(id: string) { return this.http.get<Billing>(this.u(id, '/billing')); }
   billingCatalog() { return this.http.get<BillingCatalog>(apiUrl('/billing/catalog')); }
   checkout(id: string, order: BillingOrder) { return this.http.post<{ url: string }>(this.u(id, '/billing/checkout'), order); }
@@ -78,7 +81,6 @@ export class OrganizationApi {
   ai(id: string) { return this.http.get<AiSettings>(this.u(id, '/ai')); }
   setAiKey(id: string, apiKey: string) { return this.http.put<AiSettings>(this.u(id, '/ai/key'), { apiKey }); }
   removeAiKey(id: string) { return this.http.delete<AiSettings>(this.u(id, '/ai/key')); }
-  modules(id: string) { return this.http.get<OrgModules>(this.u(id, '/modules')); }
   s3Export(id: string) { return this.http.get<S3ExportView>(this.u(id, '/s3-export')); }
   saveS3Export(id: string, body: S3ExportInput) { return this.http.put<S3ExportView>(this.u(id, '/s3-export'), body); }
   testS3Export(id: string, body: S3ExportInput) { return this.http.post<S3TestResult>(this.u(id, '/s3-export/test'), body); }

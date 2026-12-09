@@ -3,8 +3,8 @@ import { Interval } from '@nestjs/schedule';
 import type { Request } from 'express';
 import { gzipSync } from 'node:zlib';
 import {
-  CONSENT_CATEGORIES, LIMITS, evaluateFlag,
-  type ConsentCategory, type ConsentRecord, type ConsentState, type FlagDefinition, type FlagsResponse, type RemoteConfig,
+  LIMITS, evaluateFlag,
+  type ConsentCategory, type ConsentState, type FlagDefinition, type FlagsResponse, type RemoteConfig,
 } from '@sheeptrack/protocol';
 import { Prisma, type ConsentConfig } from '../generated/prisma/client.js';
 import { FRUSTRATION_SQL } from '../replay/replay-workflow.lib.js';
@@ -23,8 +23,8 @@ import { ipBucket, sniffApiKey } from './guard.lib.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import { effectiveActive, toFlagDefinition } from '../flags/flags.lib.js';
 import {
-  SESSION_ID_RE, TtlCache, MAX_SEQ, parseSeq, clampTs, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
-  type CleanEvent, type ConsentLogLite, type ConsentPolicy, type parseBatch,
+  SESSION_ID_RE, TtlCache, MAX_SEQ, parseSeq, clampTs, cohortIds, consoleLevels, consentAllows, errorFingerprint, parseConsentReceipt, withdrawChoices, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, parseUA, resolveCohorts,
+  type CleanEvent, type ConsentChoices, type ConsentLogLite, type ConsentPolicy, type parseBatch,
 } from './ingest.lib.js';
 
 export interface DoctorCheck { id: string; ok: boolean; message: string; fix?: string }
@@ -273,23 +273,20 @@ export class IngestService {
   }
 
   async recordConsent(p: ProjectCtx, body: unknown, ip: string | undefined) {
-    if (!isObject(body)) throw new BadRequestException('Invalid body');
-    const r = body as unknown as ConsentRecord;
-    if (typeof r.consent_id !== 'string' || !r.consent_id || r.consent_id.length > 100 || !isStorableText(r.consent_id)) throw new BadRequestException('consent_id required');
-    if (!Number.isInteger(r.policy_version) || r.policy_version < 0 || r.policy_version > 2_147_483_647) throw new BadRequestException('policy_version must be an integer from 0 to 2147483647'); // an int column
-    if (!['banner', 'api', 'sheet', 'withdraw'].includes(r.source)) throw new BadRequestException('Invalid source');
-    if (!isObject(r.choices) || Object.entries(r.choices).some(([k, v]) => !CONSENT_CATEGORIES.includes(k as ConsentCategory) || typeof v !== 'boolean')) {
-      throw new BadRequestException('choices must map categories to booleans');
-    }
-    // A withdrawal cannot grant anything: a receipt that claims it does would be read as a valid consent by consentAllows.
-    if (r.source === 'withdraw' && Object.values(r.choices).includes(true)) throw new BadRequestException('A withdraw receipt cannot grant a category');
+    const r = parseConsentReceipt(body);
     // A receipt can only cite a published policy version: an inflated number would satisfy every future re-consent.
     const policy = await this.policy(p);
-    if (policy && r.policy_version > policy.version) throw new BadRequestException('policy_version is newer than the published policy');
-    const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.create({
-      data: { projectId: p.id, organizationId: p.orgId, consentId: r.consent_id, policyVersion: r.policy_version, choices: r.choices, source: r.source, country: this.geo.country(ip) },
-    }));
-    this.consentLogs.set(`${p.id}|${r.consent_id}`, { choices: r.choices, ts: row.ts, policyVersion: r.policy_version });
+    if (policy && r.policyVersion > policy.version) throw new BadRequestException('policy_version is newer than the published policy');
+    // A withdrawal is always recorded; it can keep what the previous receipt granted, never add a grant.
+    const row = await this.prisma.withOrg(p.orgId, async (tx) => {
+      let choices = r.choices;
+      if (r.source === 'withdraw') { // read in the same transaction, not from the cache: another instance may have recorded the grant
+        const prev = await tx.consentLog.findFirst({ where: { projectId: p.id, consentId: r.consentId }, orderBy: { ts: 'desc' }, select: { choices: true } });
+        choices = withdrawChoices(r.choices, prev?.choices as ConsentChoices | undefined);
+      }
+      return tx.consentLog.create({ data: { projectId: p.id, organizationId: p.orgId, consentId: r.consentId, policyVersion: r.policyVersion, choices, source: r.source, country: this.geo.country(ip) } });
+    });
+    this.consentLogs.set(`${p.id}|${r.consentId}`, { choices: row.choices as ConsentLogLite['choices'], ts: row.ts, policyVersion: r.policyVersion });
     return { id: row.id };
   }
 
@@ -479,6 +476,17 @@ export class IngestService {
     const seq = parseSeq(seqRaw);
     if (seq === null) throw new BadRequestException(`X-Seq (or ?seq=) must be an integer from 0 to ${MAX_SEQ}`);
     if (body.length > LIMITS.replayChunkBytes) throw new PayloadTooLargeException();
+    // Everything that needs only the URL and the key comes before the body is inflated and parsed (up to MAX_INFLATED of JSON):
+    // a retry of a stored chunk, and an org over its storage quota (cached in memory), are answered without reading the body.
+    // Consent sits in the body, so it can only be judged after the parse.
+    const where = { projectId_sessionId_seq: { projectId: p.id, sessionId, seq } };
+    const [existing, anyChunk] = await this.prisma.withOrg(p.orgId, (tx) => Promise.all([
+      tx.replayChunk.findUnique({ where, select: { seq: true } }),
+      tx.replayChunk.findFirst({ where: { projectId: p.id, sessionId }, select: { seq: true } }),
+    ]));
+    if (existing) return { duplicate: true };
+    // Storage is checked on every chunk, session counts on the first one (below, once the chunk is known to be valid and consented).
+    if (await this.usage.overQuota(p.orgId, 'replay_bytes', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay storage quota reached');
     const chunk = parseJson(await inflate(body, MAX_INFLATED));
     if (!isObject(chunk) || typeof chunk.distinct_id !== 'string' || !isObject(chunk.consent) || !Array.isArray(chunk.events)
       || !Number.isFinite(chunk.first_ts) || !Number.isFinite(chunk.last_ts) || (kind === 'frames' && !Array.isArray(chunk.frames))) {
@@ -487,14 +495,6 @@ export class IngestService {
     if (!isStorableText(chunk.distinct_id)) throw new BadRequestException('Invalid replay chunk'); // a NUL would fail the sessions upsert
     if (!(await this.allows(p, 'replay', chunk.consent as unknown as ConsentState))) throw new ForbiddenException('Replay consent missing'); // FR-CMP-08
 
-    const where = { projectId_sessionId_seq: { projectId: p.id, sessionId, seq } };
-    const [existing, anyChunk] = await this.prisma.withOrg(p.orgId, (tx) => Promise.all([
-      tx.replayChunk.findUnique({ where, select: { seq: true } }),
-      tx.replayChunk.findFirst({ where: { projectId: p.id, sessionId }, select: { seq: true } }),
-    ]));
-    if (existing) return { duplicate: true };
-    // Storage is checked on every chunk (overQuota is cached in memory), session counts on the first one.
-    if (await this.usage.overQuota(p.orgId, 'replay_bytes', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay storage quota reached');
     if (!anyChunk) await this.checkReplayQuotas(p);
 
     const stored = isGzip(body) ? body : gzipSync(body);
