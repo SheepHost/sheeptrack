@@ -15,8 +15,8 @@ const SETTINGS = { defaultCurrency: 'eur', freeLimits: FREE, premiumLimits: PREM
 
 test('plans: Premium has the three modules, Enterprise adds sso and audit_log_advanced, free has none', () => {
   assert.deepEqual(PLAN_MODULES.free, []);
-  assert.deepEqual(PLAN_MODULES.premium, ['ai_replay', 'extended_replay', 's3_export']);
-  assert.deepEqual(PLAN_MODULES.enterprise, ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced']);
+  assert.deepEqual(PLAN_MODULES.premium, ['extended_replay', 's3_export']);
+  assert.deepEqual(PLAN_MODULES.enterprise, ['extended_replay', 's3_export', 'sso', 'audit_log_advanced']);
 });
 
 test('entitlementsOf: nothing outside a paid status, whatever the stored values say', () => {
@@ -123,7 +123,8 @@ test('hasModule: hosted = the modules of the plan, only while the subscription i
   const row = org({ billingPlan: 'premium', billingStatus: 'active' });
   const { svc, restore } = service('multi', true, row);
   try {
-    assert.equal(await svc.hasModule('o', 'ai_replay'), true);
+    assert.equal(await svc.hasModule('o', 'extended_replay'), true);
+    assert.equal(await svc.hasModule('o', 'ai_replay'), false, 'in no plan: the feature does not exist, a subscription made when it was listed gets nothing');
     assert.equal(await svc.hasModule('o', 's3_export'), true);
     assert.equal(await svc.hasModule('o', 'sso'), false, 'sso is Enterprise only');
     assert.equal(await svc.hasModule('o', 'nope'), false);

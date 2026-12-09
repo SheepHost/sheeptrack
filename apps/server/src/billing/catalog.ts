@@ -15,12 +15,19 @@ export const isSoldPlan = (k: unknown): k is SoldPlan => typeof k === 'string' &
 const RANK: Record<PlanKey, number> = { free: 0, premium: 1, enterprise: 2 };
 export const planRank = (p: PlanKey) => RANK[p];
 
-/** Modules included in each plan. Enterprise = Premium + sso + audit_log_advanced. */
+/**
+ * Modules included in each plan. Enterprise = Premium + sso + audit_log_advanced. `ai_replay` is in no plan: the feature does not exist yet
+ * (the key stays valid for licences already issued, see keys.ts). A subscription created while it was listed simply stops getting it: the
+ * lists are read at request time, nothing is stored per subscription.
+ */
 export const PLAN_MODULES: Record<PlanKey, readonly BillingModuleKey[]> = {
   free: [],
-  premium: ['ai_replay', 'extended_replay', 's3_export'],
-  enterprise: ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'],
+  premium: ['extended_replay', 's3_export'],
+  enterprise: ['extended_replay', 's3_export', 'sso', 'audit_log_advanced'],
 };
+
+/** Old per-module products that were part of Premium. They keep mapping to Premium on old subscriptions, whatever the plan lists say now. */
+export const LEGACY_PREMIUM_MODULES: readonly string[] = ['ai_replay', 'extended_replay', 's3_export'];
 
 /** Enterprise is billed per seat (= member of the organization), never below this. Enforced by the server, not by the Stripe price. */
 export const MIN_SEATS = 3;

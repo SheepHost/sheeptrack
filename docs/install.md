@@ -128,7 +128,7 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 
 | Module | What it enables |
 |---|---|
-| `ai_replay` | AI session summaries: coming soon (the key is valid, no feature behind it yet) |
+| `ai_replay` | AI session summaries: coming soon, in no hosted plan (the key is valid, no feature behind it yet) |
 | `sso` | Per-organization OIDC SSO configuration (SSO login that is already configured never stops working) |
 | `s3_export` | Daily export of the organization's events (and optionally sessions) to its own S3-compatible bucket (code in `ee/`, see docs/ops.md "S3 export") |
 | `audit_log_advanced` | Audit log filters, CSV/NDJSON export and a longer retention (commercial edition) |

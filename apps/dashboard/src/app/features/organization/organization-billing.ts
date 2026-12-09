@@ -115,6 +115,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
             </article>
           }
         </div>
+        <p class="muted small" data-test="planned-modules">{{ t('org.billing.plannedNote', { names: plannedNames() }) }}</p>
         @if (paid()) { <p class="muted small">{{ t('org.billing.freeNote') }}</p> }
 
         @if (owner()) {
@@ -235,6 +236,7 @@ export class OrganizationBilling {
   protected action(plan: SoldPlan): PlanAction { return planAction(plan, this.current(), this.paid(), this.data()?.seats ?? null, this.seats()); }
   protected priced(p: CatalogPlan) { return p.prices[this.currency()] != null; }
   protected moduleLabel(m: string) { const name = this.t('premium.module.' + m); return PLANNED_MODULES.includes(m) ? this.t('org.billing.feat.planned', { name }) : name; }
+  protected plannedNames() { return PLANNED_MODULES.map((m) => this.t('premium.module.' + m)).join(', '); }
   protected moduleList(key: PlanKey) { return extraModules(this.catalog(), key); }
   protected priceLabel(p: CatalogPlan) {
     if (p.key === 'free') return this.t('org.billing.free');
