@@ -37,6 +37,10 @@ Areas: `analytics` (events, analyses, heatmaps, real time), `flags`, `experiment
 - A route's area comes from `@Resource('…')` on its controller (`apps/server/src/auth/decorators.ts`); the scope table is in `apps/server/src/auth/scopes.ts`. A route without `@Resource` is not open to per-area scopes.
 - A missing scope returns 403: `API key lacks scope "flags:write" (or "write")`.
 
+## Funnel period
+
+`POST /analytics/funnel` (and `funnel/dropped`, `correlation`) read the first step inside the selected period only. The later steps of a conversion may happen after the end of the period, as long as they fall inside the conversion window (`windowSeconds`, 14 days by default), like retention. They are never read past now. So a user who starts on the last day of a closed period still converts if they finish within the window. With `compare`, the previous period follows the same rule, so its last conversions may complete during the current period. In loose order, users need a first-step event inside the period, and a breakdown takes the property of that event.
+
 ## Rate limit
 
 Token bucket per key (in memory, single process): `API_RATE_PER_SECOND` (10) and `API_RATE_BURST` (50). Dashboard sessions (cookie) are not limited here.

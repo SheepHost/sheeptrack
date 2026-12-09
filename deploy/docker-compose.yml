@@ -95,7 +95,7 @@ services:
       SITE_DIR: /app/site
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
-    # Domains: Dokploy's Domains tab (app service, port 3000, HTTPS off: TLS is terminated upstream by Caddy).
+    # Domains: Dokploy's Domains tab (app service, port 3000, HTTPS off in Dokploy when a reverse proxy in front of Traefik terminates TLS).
     networks: [internal, dokploy-network]
 
   db:

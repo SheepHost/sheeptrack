@@ -12,8 +12,8 @@ const catalog = {
   enabled: true, defaultCurrency: 'eur', currencies: ['eur', 'usd'],
   plans: [
     { key: 'free', name: 'Free', prices: {}, limits: { events_per_month: 10000 }, modules: [], projects: 1 },
-    { key: 'premium', name: 'Premium', prices: { eur: { unitAmount: 1999, interval: 'month' } }, limits: { events_per_month: 1_000_000 }, modules: ['ai_replay'], projects: null },
-    { key: 'enterprise', name: 'Enterprise', prices: { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 } }, limits: { replay_bytes_per_month: 100 * GB }, modules: ['ai_replay', 'sso'], projects: null },
+    { key: 'premium', name: 'Premium', prices: { eur: { unitAmount: 1999, interval: 'month' } }, limits: { events_per_month: 1_000_000 }, modules: [], projects: null },
+    { key: 'enterprise', name: 'Enterprise', prices: { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 } }, limits: { replay_bytes_per_month: 100 * GB }, modules: ['sso'], projects: null },
   ],
 };
 

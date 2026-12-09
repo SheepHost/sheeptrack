@@ -18,9 +18,9 @@ const catalog = {
   plans: [
     { key: 'free', name: 'Free', prices: {}, limits: { events_per_month: 10000, replay_sessions_per_month: 100, replay_bytes_per_month: 512 * 1024 ** 2 }, modules: [], projects: 1 },
     { key: 'premium', name: 'Premium', prices: { eur: { unitAmount: 1999, interval: 'month' } },
-      limits: { events_per_month: 1_000_000, replay_sessions_per_month: 2000, replay_bytes_per_month: 20 * GB }, modules: ['ai_replay', 'extended_replay', 's3_export'], projects: null },
+      limits: { events_per_month: 1_000_000, replay_sessions_per_month: 2000, replay_bytes_per_month: 20 * GB }, modules: ['extended_replay', 's3_export'], projects: null },
     { key: 'enterprise', name: 'Enterprise', prices: { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 }, usd: { unitAmount: 1599, interval: 'month', perSeat: true, minSeats: 3 } },
-      limits: { events_per_month: 5_000_000, replay_sessions_per_month: 10_000, replay_bytes_per_month: 100 * GB }, modules: ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'], projects: null },
+      limits: { events_per_month: 5_000_000, replay_sessions_per_month: 10_000, replay_bytes_per_month: 100 * GB }, modules: ['extended_replay', 's3_export', 'sso', 'audit_log_advanced'], projects: null },
   ],
 };
 
@@ -36,7 +36,7 @@ const fresh = (): Fake => ({
   catalogStatus: 200, billingStatus: 200, checkoutStatus: 200, patchStatus: 200, checkoutDelay: 0, role: 'owner', calls: { checkout: [], patch: [], portal: 0 },
 });
 const live = (s: Fake, plan: 'premium' | 'enterprise', seats: number | null, extra: Record<string, unknown> = {}) =>
-  Object.assign(s.billing, { status: 'active', hasCustomer: true, billingPlan: plan, seats, currentPeriodEnd: '2027-01-01T00:00:00Z', modules: plan === 'premium' ? ['ai_replay'] : ['ai_replay', 'sso', 'audit_log_advanced'], ...extra });
+  Object.assign(s.billing, { status: 'active', hasCustomer: true, billingPlan: plan, seats, currentPeriodEnd: '2027-01-01T00:00:00Z', modules: plan === 'premium' ? ['extended_replay', 's3_export'] : ['extended_replay', 's3_export', 'sso', 'audit_log_advanced'], ...extra });
 
 async function mockApi(page: Page, s: Fake): Promise<void> {
   await page.route('**/stripe-fake**', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Fake Stripe</h1>' }));
@@ -295,17 +295,19 @@ test('premium gate: a module outside the plan shows a locked card next to the ba
   await expect(page.locator('[data-test="audit-locked"]')).toHaveCount(0);
 });
 
-test('plan cards label the modules without a feature as coming soon, and keep the ones that exist plain', async ({ page }) => {
+test('plan cards list only the modules that exist; the one without a feature is announced as coming soon, outside the plans', async ({ page }) => {
   const s = fresh();
   await mockApi(page, s);
   await page.goto('/organization?tab=plan');
   await expect(page.getByText('Extended replay', { exact: true })).toBeVisible();
   await expect(page.getByText('Extended replay (coming soon)')).toHaveCount(0);
-  await expect(page.getByText('S3 export (coming soon)')).toHaveCount(0); // implemented since the export module landed
-  await expect(page.getByText('S3 export').first()).toBeVisible();
+  await expect(page.getByText('S3 export (coming soon)')).toHaveCount(0);
+  await expect(page.getByText('S3 export', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('Advanced audit log (coming soon)')).toHaveCount(0);
   await expect(page.getByText('Advanced audit log').first()).toBeVisible();
-  await expect(page.getByText('Replay AI summaries (coming soon)')).toBeVisible(); // removed, to come back on the Anthropic API
+  await expect(page.locator('[data-test="plan-premium"]').getByText('Replay AI summaries')).toHaveCount(0); // in no plan: removed, to come back on the Anthropic API
+  await expect(page.locator('[data-test="plan-enterprise"]').getByText('Replay AI summaries')).toHaveCount(0);
+  await expect(page.locator('[data-test="planned-modules"]')).toContainText('Replay AI summaries (coming soon)');
   await expect(page.getByText('Organization SSO', { exact: true })).toBeVisible();
   await expect(page.getByText('Organization SSO (coming soon)')).toHaveCount(0);
 });

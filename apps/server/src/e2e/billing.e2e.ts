@@ -314,7 +314,7 @@ const checkout = (o: Org, body: object) => o.c.req('POST', `${o.url}/checkout`, 
 const updatesOf = (sub: string) => calls.filter((c) => c.method === 'POST' && c.path === `/v1/subscriptions/${sub}`);
 const makeProject = (o: Org, name: string, extra: object = {}) => o.c.req('POST', '/api/v1/projects', { name, ...extra });
 const invite = (o: Org, email: string) => o.c.req('POST', `/api/v1/organizations/${o.id}/invitations`, { email, role: 'member' });
-const PREMIUM_MODULES = ['ai_replay', 'extended_replay', 's3_export'];
+const PREMIUM_MODULES = ['extended_replay', 's3_export'];
 const ALL_MODULES = [...PREMIUM_MODULES, 'sso', 'audit_log_advanced'];
 const FREE_LIMITS = { events_per_month: 50_000, replay_sessions_per_month: 100, replay_bytes_per_month: 524_288_000 };
 const PREMIUM_LIMITS = { events_per_month: 1_000_000, replay_sessions_per_month: 2000, replay_bytes_per_month: 21_474_836_480 };
@@ -723,7 +723,8 @@ test('an old subscription (paid projects and modules) keeps what it had: Premium
   for (const [k, p] of [['project', P.projectEur], ['sso', P.ssoEur], ['ai_replay', P.aiEur]] as const) await register(k, p); // the old products, off for sale, keep their prices
   await subscribe(o, [[P.projectEur, 3], [P.aiEur, 1]]);
   let b = await bill(o);
-  assert.deepEqual([b.billingPlan, b.seats], ['premium', null]);
+  assert.deepEqual([b.billingPlan, b.seats], ['premium', null], 'the old ai_replay line is Premium, not Enterprise, though no plan lists the key any more');
+  assert.deepEqual(b.modules, PREMIUM_MODULES, 'and it grants nothing for ai_replay');
   await subscribe(o, [[P.projectEur, 3], [P.ssoEur, 1]]);
   b = await bill(o);
   assert.deepEqual([b.billingPlan, b.seats], ['enterprise', null], 'sso = Enterprise, no seat cap on an old subscription');
@@ -825,7 +826,7 @@ test('organization deletion cancels a subscription at Stripe first, whatever its
   assert.equal((await h.owner.query('SELECT 1 FROM organizations WHERE id = $1', [o.id])).rowCount, 0);
 });
 
-test('modules: the gate answers 402 module_required through HTTP; Premium opens ai_replay but not sso; Enterprise opens sso; it follows past_due, cancel and a downgrade', async () => {
+test('modules: the gate answers 402 module_required through HTTP; Premium opens extended_replay and s3_export but neither sso nor ai_replay; Enterprise opens sso; it follows past_due, cancel and a downgrade', async () => {
   const o = await hostedOrg('mod');
   const { MODULE_GATE } = await import('../modules/gate.js');
   const gate = h.app.get<import('../modules/gate.js').ModuleGate>(MODULE_GATE);
@@ -837,7 +838,8 @@ test('modules: the gate answers 402 module_required through HTTP; Premium opens 
   assert.deepEqual(none.json, refused);
   await subscribe(o, [[P.premiumEur, 1]]);
   assert.deepEqual((await sso()).json, refused, 'Premium has no sso');
-  assert.equal(await gate.has(o.id, 'ai_replay'), true);
+  assert.equal(await gate.has(o.id, 'extended_replay'), true);
+  assert.equal(await gate.has(o.id, 'ai_replay'), false, 'ai_replay is in no plan');
   assert.equal(await gate.has(o.id, 's3_export'), true);
   assert.equal(await gate.has(o.id, 'audit_log_advanced'), false);
   await assert.rejects(gate.assert(o.id, 'sso'), (e: any) => e.getStatus() === 402 && e.getResponse().error === 'module_required' && e.getResponse().module === 'sso');
