@@ -105,6 +105,66 @@ jobs:
             if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
           '
 
+  # Browser tests against a real server, a real OpenID Connect provider (dex) and a mail catcher (Mailpit): sign-up with e-mail
+  # verification, login with TOTP, invitations, SSO. Needs the Docker daemon and Chromium, so it runs on the GitHub runners
+  # only, on pull requests and in the merge queue (not on main or tags: the queue already tested the same commit).
+  live-login-e2e:
+    name: Login e2e (real OIDC provider and mail capture)
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - run: pnpm install --frozen-lockfile
+      # The dev compose is the single definition of the services: Postgres, RustFS, Mailpit and dex, with dex's accounts and
+      # redirect URIs from deploy/dev/dex.yaml. --wait returns once the health checks pass, or fails after the timeout.
+      - name: start Postgres, S3, Mailpit and dex
+        run: docker compose -f deploy/docker-compose.dev.yml up -d --wait --wait-timeout 120
+        timeout-minutes: 5
+      - name: wait for dex to answer
+        run: |
+          for i in $(seq 1 60); do
+            curl -fsS http://localhost:5556/dex/.well-known/openid-configuration > /dev/null && exit 0
+            sleep 1
+          done
+          echo "dex did not answer on http://localhost:5556/dex" >&2
+          docker compose -f deploy/docker-compose.dev.yml logs dex
+          exit 1
+        timeout-minutes: 3
+      - run: pnpm -r build
+      - name: bucket and migrations
+        working-directory: apps/server
+        run: |
+          cp .env.example .env
+          node --env-file=.env scripts/s3-init.mjs
+          node --env-file=.env scripts/migrate.mjs
+      - name: install Chromium
+        working-directory: apps/dashboard
+        run: pnpm exec playwright install --with-deps chromium
+        timeout-minutes: 5
+      - name: Playwright against the real server
+        run: pnpm --filter @sheeptrack/dashboard test:e2e:live
+        timeout-minutes: 10
+      - name: keep the Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-live-results
+          path: apps/dashboard/test-results
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: service logs
+        if: failure()
+        run: docker compose -f deploy/docker-compose.dev.yml logs --no-color --tail 200
+
   semgrep:
     name: Semgrep (p/default, p/typescript)
     runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'ubuntu-latest' || 'pitlane' }}

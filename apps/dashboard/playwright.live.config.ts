@@ -39,7 +39,7 @@ export default defineConfig({
   retries: 0,
   reporter: 'list',
   timeout: 90_000,
-  use: { locale: 'en-US', trace: 'on-first-retry' },
+  use: { locale: 'en-US', trace: 'retain-on-failure' },
   webServer: [server(LIVE.verifyPort, true), server(LIVE.openPort, false)],
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
 });
