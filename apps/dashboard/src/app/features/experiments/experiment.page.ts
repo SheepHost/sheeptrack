@@ -36,7 +36,7 @@ import { statusTone } from './experiments.page';
             </div>
             <div class="row">
               <button st-button type="button" (click)="refresh()" [loading]="refreshing()">{{ t('exp.refresh') }}</button>
-              @if (e.status === 'draft') { <button st-button variant="primary" type="button" [loading]="acting()" (click)="start()">{{ t('exp.start') }}</button> }
+              @if (e.status === 'draft' && canWrite()) { <button st-button variant="primary" type="button" [loading]="acting()" (click)="start()">{{ t('exp.start') }}</button> }
               @if (e.status === 'running') {
                 <button st-button variant="danger" type="button" [disabled]="!isAdmin()" [title]="isAdmin() ? '' : t('exp.adminOnly')" (click)="stopping.set(true)">{{ t('exp.stop') }}</button>
               }
@@ -136,6 +136,7 @@ export class ExperimentPage {
   protected readonly confirmStop = signal(false);
   protected readonly winner = signal('');
   protected readonly isAdmin = this.ws.isAdmin;
+  protected readonly canWrite = this.ws.canWrite;
   protected readonly exposed = computed(() => this.res()?.analysis?.variants.reduce((n, v) => n + v.exposed, 0) ?? 0);
   protected readonly converted = computed(() => this.res()?.analysis?.variants.reduce((n, v) => n + v.converted, 0) ?? 0);
   protected readonly progress = computed(() => { const a = this.res()?.analysis; return a ? sampleProgress(a) : null; });
@@ -156,19 +157,20 @@ export class ExperimentPage {
   /** Bumped on every load: an answer for an experiment that is no longer on screen is dropped. */
   private gen = 0;
 
-  protected async load(): Promise<void> {
+  /** `quiet`: a reload after an action keeps the page on screen (no skeleton, no error screen: the toast says it) instead of redrawing it. */
+  protected async load(quiet = false): Promise<void> {
     const p = this.filters.value().project, id = this.id();
     if (!p) return;
     const gen = ++this.gen;
-    this.loading.set(true); this.failed.set(false);
+    if (!quiet) { this.loading.set(true); this.failed.set(false); }
     try {
       const list = await firstValueFrom(this.api.list(p));
       if (gen !== this.gen) return;
       const exp = list.find((e) => e.id === id) ?? null;
       const res = await firstValueFrom(this.api.results(p, id));
       if (gen !== this.gen) return;
-      this.exp.set(exp); this.res.set(res);
-    } catch { if (gen === this.gen) this.failed.set(true); } finally { if (gen === this.gen) this.loading.set(false); }
+      this.exp.set(exp); this.res.set(res); this.failed.set(false);
+    } catch { if (gen === this.gen) { if (quiet) this.toasts.show(this.t('exp.loadError'), 'error'); else this.failed.set(true); } } finally { if (gen === this.gen) this.loading.set(false); }
   }
 
   protected async refresh(): Promise<void> {
@@ -187,7 +189,7 @@ export class ExperimentPage {
 
   private async act(call: () => import('rxjs').Observable<Experiment>, done: string): Promise<void> {
     this.acting.set(true);
-    try { await firstValueFrom(call()); this.toasts.show(this.t(done), 'success'); await this.load(); }
+    try { await firstValueFrom(call()); this.toasts.show(this.t(done), 'success'); await this.load(true); }
     catch { this.toasts.show(this.t('exp.actionFailed'), 'error'); } finally { this.acting.set(false); }
   }
 }

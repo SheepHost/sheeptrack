@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GithubClient, GithubError, rateLimitReset, REPO_RE } from './github.client.js';
-import { buildIssue, issueMarker, MAX_BODY, normalizeSourceRoot, parseWebhookBody, releaseAnnotation, signGithubPayload, stateComment, verifyGithubSignature, wantedState } from './github.lib.js';
+import { buildIssue, issueMarker, MAX_BODY, normalizeSourceRoot, parseWebhookBody, releaseAnnotation, signGithubPayload, stateComment, suspectTarget, repoPath, verifyGithubSignature, wantedState } from './github.lib.js';
 
 test('webhook signature: valid, tampered, wrong secret, malformed, missing, empty secret', () => {
   const body = Buffer.from('{"action":"closed"}'), secret = 'whsec';
@@ -115,4 +115,58 @@ test('rate limit reset: retry-after seconds, else x-ratelimit-reset epoch second
   assert.equal(rateLimitReset(new Headers({ 'x-ratelimit-remaining': '0' }), now)?.getTime(), now + 60_000);
   assert.equal(rateLimitReset(new Headers({ 'x-ratelimit-remaining': '12' }), now), undefined, 'a plain 403 is a permission error');
   assert.equal(rateLimitReset(new Headers(), now), undefined);
+});
+
+test('suspect target: first in-app frame, source folder and tag prefix, sha release, refusals', () => {
+  const gh = { sourceRoot: 'web/', tagPrefix: 'v' };
+  const stack = (...f: string[]) => f.map((x) => `    at ${x}`).join('\n');
+  assert.deepEqual(suspectTarget(stack('a (node_modules/x/i.js:1:1)', 'b (https://cdn/x.js:1:1)', 'c (webpack:///./src/app.ts:12:3)'), '1.2.0', gh), { ref: 'v1.2.0', path: 'web/src/app.ts', line: 12 });
+  assert.deepEqual(suspectTarget('    at f (src/a.ts:7:1)', 'abcdef1', { sourceRoot: '', tagPrefix: 'v' }), { ref: 'abcdef1', path: 'src/a.ts', line: 7 }, 'a sha is a ref as it is');
+  assert.deepEqual(suspectTarget('    at f (src/a.ts:7:1)', '20261206', { sourceRoot: '', tagPrefix: 'v' }), { ref: 'v20261206', path: 'src/a.ts', line: 7 }, 'all digits: a version');
+  assert.deepEqual(suspectTarget('f@src/a.ts:3:9', '1.0', { sourceRoot: '', tagPrefix: '' }), { ref: '1.0', path: 'src/a.ts', line: 3 }, 'Firefox style');
+  assert.equal(suspectTarget('    at f (src/a.ts:0:1)', '1.0', gh), null, 'line 0 is not a line');
+  assert.equal(suspectTarget('    at f (src/a.ts:1:1)', '', gh), null);
+  assert.equal(suspectTarget('    at f (src/a.ts:1:1)', 12, gh), null, 'release from the client may not be a string');
+  assert.equal(suspectTarget('    at f (src/a.ts:1:1)', '1.0~2', gh), null, 'revision syntax');
+  assert.equal(suspectTarget('    at f (src/a.ts:1:1)', 'a:b', gh), null);
+  assert.equal(suspectTarget('    at f (src/a.ts:1:1)', '../x', { sourceRoot: '', tagPrefix: '' }), null);
+  assert.equal(suspectTarget('    at f (src/a.ts:1:1)', '-x', { sourceRoot: '', tagPrefix: '' }), null, 'leading dash');
+  assert.equal(suspectTarget('    at f (src/a.ts:1:1)', 'x'.repeat(201), { sourceRoot: '', tagPrefix: '' }), null, 'ref too long');
+  assert.ok(suspectTarget('    at f (src/a.ts:1:1)', 'x'.repeat(200), { sourceRoot: '', tagPrefix: '' }), 'ref at the limit');
+  assert.equal(suspectTarget('', '1.0', gh), null, 'empty stack');
+  assert.equal(suspectTarget('Error: boom\n    at com.x.Y.z(Y.kt:12)', '1.0', gh), null, 'no JS frame');
+  assert.equal(suspectTarget('    at f (src/a\x01b.ts:1:1)', '1.0', gh), null, 'control character in a path');
+  assert.deepEqual([repoPath('../../src/a.ts'), repoPath('/abs/a.ts'), repoPath('C:/a.ts'), repoPath('src/../a.ts'), repoPath('webpack://app/src/a.ts')], ['src/a.ts', null, null, null, 'src/a.ts']);
+});
+
+test('blame: GraphQL endpoint next to the REST base, range lookup, no e-mail kept, RATE_LIMITED mapped, refusals', async () => {
+  const real = globalThis.fetch;
+  const seen: string[] = [];
+  let answer: unknown;
+  globalThis.fetch = (async (url: string) => { seen.push(String(url)); return new Response(JSON.stringify(answer), { status: 200 }); }) as typeof fetch;
+  const commit = (oid: string, login: string | null) => ({ oid, messageHeadline: 'fix: x', committedDate: '2026-11-20T10:00:00Z', url: 'https://h/c/' + oid, author: { user: login ? { login } : null, email: 'a@b.c', name: 'Real Name' } });
+  const ranges = [{ startingLine: 1, endingLine: 3, commit: commit('a1b2c3d', 'alice') }, { startingLine: 4, endingLine: 4, commit: commit('b1b2c3d', null) }];
+  try {
+    answer = { data: { repository: { object: { blame: { ranges } } } } };
+    const gh = new GithubClient('t', 'acme/shop', 'https://api.github.com');
+    assert.deepEqual(await gh.blameLine('v1', 'a.ts', 3), { sha: 'a1b2c3d', authorLogin: 'alice', message: 'fix: x', committedAt: '2026-11-20T10:00:00Z', url: 'https://h/c/a1b2c3d' });
+    assert.equal((await gh.blameLine('v1', 'a.ts', 4))?.authorLogin, null, 'no GitHub account: no login, and the git name or e-mail are not used');
+    assert.equal(await gh.blameLine('v1', 'a.ts', 5), null, 'line past the last range');
+    assert.equal(await gh.blameLine('v1', 'a.ts', 0), null);
+    assert.ok(!JSON.stringify(await gh.blameLine('v1', 'a.ts', 1)).includes('a@b.c'));
+    await new GithubClient('t', 'acme/shop', 'https://ghe.example.com/api/v3').blameLine('v1', 'a.ts', 1);
+    await new GithubClient('t', 'acme/shop', 'http://127.0.0.1:4010').blameLine('v1', 'a.ts', 1);
+    assert.deepEqual(seen.slice(-2), ['https://ghe.example.com/api/graphql', 'http://127.0.0.1:4010/graphql']);
+    assert.equal(seen[0], 'https://api.github.com/graphql');
+    answer = { data: { repository: { object: null } } };
+    assert.equal(await gh.blameLine('nope', 'a.ts', 1), null, 'unknown ref');
+    answer = { data: null, errors: [{ type: 'RATE_LIMITED', message: 'x' }] };
+    await assert.rejects(gh.blameLine('v1', 'a.ts', 1), (e: GithubError) => e.rateLimited && e.status === 429 && !!e.resetAt);
+    answer = { data: null, errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible' }] };
+    await assert.rejects(gh.blameLine('v1', 'a.ts', 1), (e: GithubError) => e.status === 403 && !e.rateLimited);
+    answer = { data: { repository: { object: { blame: { ranges: [{ startingLine: 1, endingLine: 9, commit: { oid: 'not a sha' } }] } } } } };
+    assert.equal(await gh.blameLine('v1', 'a.ts', 1), null, 'a malformed answer is no answer');
+    answer = undefined;
+    assert.equal(await gh.blameLine('v1', 'a.ts', 1), null, 'an empty body is no answer');
+  } finally { globalThis.fetch = real; }
 });

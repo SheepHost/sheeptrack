@@ -283,6 +283,7 @@ model Project {
   shareLinks          ShareLink[]
   sessionPlaylists    SessionPlaylist[]
   githubLink           GithubLink?
+  githubBlameCache     GithubBlameCache[]
 
   @@index([organizationId])
   @@map("projects")
@@ -306,6 +307,29 @@ model GithubLink {
   project          Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@map("github_links")
+}
+
+/// Suspect-commit lookups (blame of a file and line at a release ref), kept so the error page does not ask GitHub each time
+model GithubBlameCache {
+  projectId      String    @map("project_id") @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  repo           String
+  ref            String
+  path           String
+  line           Int
+  /// false: GitHub had no answer (file or ref missing); remembered for a short while
+  found          Boolean
+  sha            String?
+  authorLogin    String?   @map("author_login")
+  message        String?
+  committedAt    DateTime? @map("committed_at") @db.Timestamptz
+  url            String?
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz
+  project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, repo, ref, path, line])
+  @@index([expiresAt])
+  @@map("github_blame_cache")
 }
 
 model ApiKey {
