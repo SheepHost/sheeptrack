@@ -21,7 +21,7 @@ ${fence}
 - \`data-host\`: your instance address. Without it, the SDK uses the script origin.
 - \`data-env="dev"\`: sends events to the \`dev\` environment (default: the project "Default environment").
 
-The script loads \`replay.js\`, \`consent.js\` and \`fingerprint.js\` on demand, from the same folder. Serve the four files together: the instance already does under \`/sdk/\`.
+The script loads \`replay.js\`, \`consent.js\`, \`fingerprint.js\` and \`hints.js\` on demand, from the same folder. Serve the five files together: the instance already does under \`/sdk/\`.
 
 The script defines \`window.SheepTrack\`. Because it loads deferred, call it with \`?.\` or from an event handler:
 

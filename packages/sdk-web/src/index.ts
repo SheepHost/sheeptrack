@@ -24,6 +24,8 @@ export interface InitOptions {
   /** Extra query params stripped from every URL we record. */
   sensitiveParams?: string[];
   batchInterval?: number; batchSize?: number; flagsPollMs?: number;
+  /** Logs, once each, what keeps events from arriving and how to fix it (missing key or host, refused key or origin, no consent banner published). */
+  debug?: boolean;
 }
 /** p: source of a consent proof the server has not acknowledged yet (re-sent on the next load). */
 type Stored = { id: string; v: number; t: number; c: Choices; p?: ConsentRecord['source'] };
@@ -130,7 +132,7 @@ async function req(url: string, init: RequestInit, tries = Infinity, ok?: () => 
     if (ok && !ok()) return null;
     let r: Response | null = null;
     try { r = await fetch(url, { credentials: 'omit', ...init }); } catch { /* offline */ }
-    if (r && r.status !== 429 && r.status < 500) return r;
+    if (r && r.status !== 429 && r.status < 500) return hint(r), r;
     if (i + 1 >= tries) return r;
     await sleep(Math.min(3e5, Math.max((Number(r?.headers.get('retry-after')) || 0) * 1000, Math.min(3e5, 1000 * 2 ** i) * (0.5 + Math.random() / 2)))); // Retry-After: 86400 would block the queue for a day
   }
@@ -214,6 +216,11 @@ const batchBody = (batch: IngestEvent[]) => JSON.stringify({ api_key: key, sent_
 const canSend = () => { const m = mode(); return m === 'mem' || m === 'full'; };
 let wgen = 0; // bumped by every withdrawal: a batch prepared before it is never (re)sent after it, even when the exempt measurement goes on
 
+/** Debug mode: explains a refusal or a setup gap, once. The text lives in a lazy chunk (hints.ts), so the core stays small. */
+const hint = (a: unknown) => o?.debug && import('./hints.js').then((m) => m.explain(a, host, key), () => {});
+
+const ack = (batch: IngestEvent[]) => { const sent = new Set(batch); q = q.filter((e) => !sent.has(e)); mark(batch); };
+
 async function flush() {
   if (busy || !q.length || !canSend()) return;
   busy = true;
@@ -224,9 +231,7 @@ async function flush() {
       const batch = q.slice(0, 100);
       const r = await req(host + '/i/v1/events', { method: 'POST', body: await pack(batchBody(batch)) }, Infinity, live);
       if (!r) break; // consent withdrawn while it was being retried: nothing more is sent
-      const sent = new Set(batch);
-      q = q.filter((e) => !sent.has(e));
-      mark(batch);
+      ack(batch);
       saveQ();
     }
   } catch { /* a timer calls this: it must not reject */ } finally { busy = false; }
@@ -240,9 +245,7 @@ function onHide() {
     while (q.length && canSend() && !(ck?.p && mode() === 'full')) {
       const batch = q.slice(0, 25);
       if (!navigator.sendBeacon?.(host + '/i/v1/events', new Blob([batchBody(batch)], { type: 'text/plain' }))) break;
-      const sent = new Set(batch);
-      q = q.filter((e) => !sent.has(e));
-      mark(batch);
+      ack(batch);
     }
   });
   sf(saveQ);
@@ -276,6 +279,7 @@ async function loadCfg(n = 0) {
     const r = await req(`${host}/i/v1/config?key=${encodeURIComponent(key)}`, {}, 5);
     const fresh = r?.ok ? await r.json().catch(() => null) : null;
     if (isCfg(fresh)) {
+      hint(fresh);
       cfg = fresh; confirmed = true; w('pt_cfg', { t: Date.now(), c: fresh });
       if (!valid(ck)) { rp?.stop(); rp = null; } // the policy changed: the cached choice no longer holds
       onConfig(); onReady();
@@ -449,10 +453,11 @@ function watchNavigation() {
 // ---- public API ----
 export const init = g((publicKey: string, options: InitOptions) => {
   // Refused before anything is installed: a missing host would otherwise throw half-way, leaving listeners and patches in place.
-  if (inited || typeof window === 'undefined' || !publicKey || typeof publicKey !== 'string' || typeof options?.host !== 'string' || !options.host.trim()) return;
+  if (inited || typeof window === 'undefined') return;
+  o = { batchInterval: 5000, batchSize: 20, ...options };
+  if (!publicKey || typeof publicKey !== 'string' || typeof o.host !== 'string' || !o.host.trim()) return hint(publicKey);
   inited = true;
   key = publicKey;
-  o = { batchInterval: 5000, batchSize: 20, ...options };
   host = o.host.replace(/\/$/, '');
   env = o.environment;
   ck = rd('pt_consent');

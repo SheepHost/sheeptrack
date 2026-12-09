@@ -11,7 +11,7 @@ In the other direction, `ee/` can use the core: it does so through the package n
 
 | Folder | Role |
 |---|---|
-| `server/` | Package `@sheeptrack/ee-server`: Nest modules loaded at startup. Today: `sso` (organization SSO, `server/src/sso`), `audit_log_advanced` (`server/src/audit-advanced`), `extended_replay` (per-project replay retention route, `server/src/extended-replay`) and `s3_export` (daily event files to the customer's own bucket, `server/src/s3-export`). The AI session summaries were removed; the `ai_replay` key stays, see below. |
+| `server/` | Package `@sheeptrack/ee-server`: Nest modules loaded at startup. Today: `sso` (organization SSO, `server/src/sso`), `audit_log_advanced` (`server/src/audit-advanced`), `extended_replay` (per-project replay retention route, `server/src/extended-replay`) and `s3_export` (daily event files to the customer's own bucket, `server/src/s3-export`). The `ai_replay` key stays valid but has no code yet, see below. |
 | `tools/` | Publisher tools: issuing license keys. Never installed on a customer's side. |
 
 ## How the server finds `ee/`
@@ -37,7 +37,7 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 
 | Key | Status |
 |---|---|
-| `ai_replay` | Coming soon. No code today: the first version used the Claude Agent SDK and was removed; the next one will call the Anthropic API directly. The key stays valid for licences already issued. |
+| `ai_replay` | Coming soon. No code today; a future version will call the Anthropic API directly. The key stays valid for licences already issued. |
 | `sso` | In `ee/server/src/sso`. Routes `/organizations/:orgId/sso*` and `/auth/sso/login`, `/auth/sso/callback`. Without the module: setup is refused (402: save connection, add or verify a domain, switch enforcement on); reading, removal and switching enforcement off stay open; sign-in and enforcement keep working, so a lapsed module never turns password login back on. `GET` returns `moduleActive`. Enforcement is provided to the core through the `SSO_ENFORCEMENT` token. Without `ee/` (or with `SHEEPTRACK_EE=off`) the code is absent: nothing is enforced and password login works again. The tables (`sso_connections`, `org_domains`) stay in the core schema. |
 | `extended_replay` | In `ee/server`: `PUT`/`DELETE /projects/:projectId/extended-replay` set the duration (91 to 730 days) behind the guard; removing it stays open. The daily retention job in the core (`apps/server/src/retention`) honours it only while `gate.has(orgId, 'extended_replay')`; otherwise the base duration (at most 90 days for new settings) applies. |
 | `audit_log_advanced` | In `ee/server/src/audit-advanced`. Search with filters, streamed CSV/NDJSON export and the long retention are behind the guard; the base log stays free. The core retention job reads the duration through the `AUDIT_RETENTION` token. |
@@ -62,4 +62,6 @@ node ee/tools/issue-license.mjs --key ~/.config/sheeptrack/license-signing-key.p
 
 Replacing the signing key: `--gen-key`, then paste the public key into `LICENSE_PUBLIC_KEY` (`apps/server/src/modules/license.ts`). Keys already issued then stop being valid.
 
-No dependency under Anthropic's commercial terms (Claude Agent SDK, Claude Code binary) is used anywhere in the repository.
+## Distribution
+
+The official Docker image includes `ee/`. Without a license key or a hosted subscription its modules stay locked. `SHEEPTRACK_EE=off`, or an image built without `ee/`, gives a core-only instance. What users of the image may and may not do with this code: `LICENSING.md`, "The official Docker image".
