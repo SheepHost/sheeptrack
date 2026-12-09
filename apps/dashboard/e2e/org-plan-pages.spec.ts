@@ -18,11 +18,11 @@ const catalog = {
 };
 
 interface Fake {
-  session: string; billingOn: boolean; modules: Record<string, boolean>; license: unknown; aiStatus: number; plan: 'free' | 'premium' | 'enterprise'; seats: number | null;
+  session: string; billingOn: boolean; modules: Record<string, boolean>; license: unknown; plan: 'free' | 'premium' | 'enterprise'; seats: number | null;
   roleStatus: number; inviteStatus: number; projectStatus: number; calls: { patch: unknown[]; switched: string[] };
 }
 const fresh = (): Fake => ({
-  session: 'org-1', billingOn: false, modules: { ai_replay: false, audit_log_advanced: false }, license: null, aiStatus: 200, plan: 'free', seats: null,
+  session: 'org-1', billingOn: false, modules: { ai_replay: false, audit_log_advanced: false }, license: null, plan: 'free', seats: null,
   roleStatus: 200, inviteStatus: 201, projectStatus: 201, calls: { patch: [], switched: [] },
 });
 
@@ -47,7 +47,6 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
         currentPeriodEnd: '2027-01-01T00:00:00Z', cancelAtPeriodEnd: false, hasCustomer: true, plans: [], modules: [], currency: 'eur', usage: { events: 1 }, limits: { events_per_month: 1000 } });
     }
     if (path.endsWith('/audit')) return reply(200, [{ id: 'a1', actor: 'user:user-1', action: 'member.role', target: 'u2', metadata: {}, ts: '2026-12-05T10:00:00Z' }]);
-    if (path.endsWith('/ai') && req.method() === 'GET') return s.aiStatus === 200 ? reply(200, { source: null, keyHint: null, setAt: null, model: 'm' }) : reply(402, { statusCode: 402, error: 'module_required', module: 'ai_replay', message: 'no' });
     if (/\/members\/[^/]+$/.test(path) && req.method() === 'PATCH') return s.roleStatus === 200 ? reply(200, {}) : reply(409, { statusCode: 409, message: 'An organization keeps at least one owner' });
     if (path.endsWith('/members')) return reply(200, [{ userId: 'user-1', email: 'me@x.io', name: 'Me', role: 'owner', createdAt: '2026-01-01T00:00:00Z' }, { userId: 'u2', email: 'two@x.io', name: 'Two', role: 'admin', createdAt: '2026-01-01T00:00:00Z' }]);
     if (path.endsWith('/invitations') && req.method() === 'POST') return reply(402, { statusCode: 402, error: 'seats_exhausted', seats: 3, message: 'seats' });
@@ -94,37 +93,6 @@ test.describe('modules and audit log', () => {
     await page.getByRole('radio', { name: 'Audit log' }).click();
     await expect(page.getByRole('cell', { name: 'member.role' })).toBeVisible();
     await expect(page.locator('st-premium-gate')).toHaveCount(0);
-  });
-
-  test('self-hosted without a licence: the AI tab explains it is a licence matter, with no link to a plan', async ({ page }) => {
-    const s = fresh(); await mockApi(page, s);
-    await page.goto('/organization');
-    await page.getByRole('radio', { name: 'AI' }).click();
-    await expect(page.locator('[data-test="gate-licence"]')).toContainText('licence key');
-    await expect(page.getByRole('link', { name: /plans/i })).toHaveCount(0);
-    s.license = { status: 'expired', expiresAt: '2026-01-01T00:00:00Z' };
-    await page.reload();
-    await page.getByRole('radio', { name: 'AI' }).click();
-    await expect(page.locator('[data-test="gate-licence"]')).toContainText('expired');
-  });
-
-  test('hosted: the lock points to the plan; a module that is on shows its content', async ({ page }) => {
-    const s = fresh(); s.billingOn = true; await mockApi(page, s);
-    await page.goto('/organization');
-    await page.getByRole('radio', { name: 'AI' }).click();
-    await expect(page.getByRole('link', { name: /plans/i })).toBeVisible();
-    s.modules.ai_replay = true;
-    await page.reload();
-    await page.getByRole('radio', { name: 'AI' }).click();
-    await expect(page.getByLabel('Anthropic API key').or(page.getByPlaceholder('sk-ant-…')).first()).toBeVisible();
-    await expect(page.locator('st-premium-gate section.gate')).toHaveCount(0);
-  });
-
-  test('a 402 module_required from the server locks the module even if the list said it was on', async ({ page }) => {
-    const s = fresh(); s.modules.ai_replay = true; s.aiStatus = 402; await mockApi(page, s);
-    await page.goto('/organization');
-    await page.getByRole('radio', { name: 'AI' }).click();
-    await expect(page.locator('st-premium-gate section.gate')).toBeVisible();
   });
 });
 

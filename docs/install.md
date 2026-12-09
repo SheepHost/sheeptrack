@@ -52,8 +52,6 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 | `REQUIRE_EMAIL_VERIFICATION`, `SIGNUP_RATE_PER_HOUR`, `ORG_DELETION_GRACE_DAYS`, `DEFAULT_PLAN` | no | `multi` mode: default to `true`, 5, 14, no plan |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | no | self-service billing (both or neither), webhook `POST /api/v1/billing/webhook` |
 | `GITHUB_API_URL` | no | GitHub API of the per-project integration (*Settings > Project > GitHub*), defaults to `https://api.github.com`; GitHub Enterprise Server: `https://<host>/api/v3`. Webhook to add in the repository: `POST /api/v1/github/webhook/<project id>` |
-| `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` | no | AI session summaries (Claude Agent SDK). Either a Claude Console key, or a subscription token obtained with `claude setup-token`. Optional: each organization can also enter its own Anthropic API key in *Organization > AI* (encrypted with `ENCRYPTION_KEY`, takes priority over the instance key). With no key at all, the feature is disabled (the dashboard says so) |
-| `REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR` | no | default to `claude-sonnet-5-5`, `low`, 20 summaries per project per hour |
 | `API_RATE_PER_SECOND`, `API_RATE_BURST` | no | REST API limit per private `sk_…` key (defaults: 10 requests per second, burst of 50); the MCP has its own limit. `API_UPLOAD_RATE_PER_SECOND`, `API_UPLOAD_RATE_BURST`: separate bucket for source map uploads (50 and 500); `SOURCEMAP_UPLOAD_CONCURRENCY`, `SOURCEMAP_UPLOAD_PER_KEY`, `SOURCEMAP_UPLOAD_TIMEOUT_MS`: source map uploads processed at the same time (8, at most 4 per key; each keeps its file in memory, up to 50 MB) and the delay (120 s) after which a too-slow upload is cut off |
 
 3. Check that the `dokploy-network` network exists (created by Dokploy).
@@ -110,7 +108,7 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 
 | Module | What it enables |
 |---|---|
-| `ai_replay` | AI session summaries (code in `ee/`, absent from an AGPL instance) |
+| `ai_replay` | AI session summaries: coming soon (the key is valid, no feature behind it yet) |
 | `sso` | Per-organization OIDC SSO configuration (SSO login that is already configured never stops working) |
 | `audit_log_advanced` | Audit log filters, CSV/NDJSON export and a longer retention (commercial edition) |
 | `extended_replay` | Per-project replay retention from 91 to 730 days (the base maximum is 90). Without the module the base duration applies |
