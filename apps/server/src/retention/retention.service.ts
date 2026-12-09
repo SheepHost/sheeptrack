@@ -85,8 +85,9 @@ export class RetentionService {
   private async *projects<S extends { [K in keyof ProjectRow]?: true }>(select: S): AsyncGenerator<Pick<ProjectRow, (keyof S & keyof ProjectRow) | 'id'>> {
     let after: string | undefined;
     for (;;) {
-      const page = await this.prisma.project.findMany({ select: { ...select, id: true }, orderBy: { id: 'asc' }, take: PROJECT_PAGE, ...(after ? { where: { id: { gt: after } } } : {}) });
-      for (const p of page) yield p as Pick<ProjectRow, (keyof S & keyof ProjectRow) | 'id'>;
+      // The select is widened to a plain object: Prisma's result type over a generic select cannot be resolved, so the page is typed by hand.
+      const page = (await this.prisma.project.findMany({ select: { ...select, id: true } as Prisma.ProjectSelect, orderBy: { id: 'asc' }, take: PROJECT_PAGE, ...(after ? { where: { id: { gt: after } } } : {}) })) as unknown as { id: string }[];
+      for (const p of page) yield p as unknown as Pick<ProjectRow, (keyof S & keyof ProjectRow) | 'id'>;
       if (page.length < PROJECT_PAGE) return;
       after = page[page.length - 1].id;
     }
