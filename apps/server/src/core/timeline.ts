@@ -47,6 +47,12 @@ export function redact(text: string): string {
     .replace(IPV6, '[ip]').replace(IPV4, '[ip]').replace(DIGITS, '[number]');
 }
 
+/** Identifiers that are code names (event names, flag keys, variant keys, versions): only what cannot be a name is replaced (e-mails,
+ *  UUIDs, long hex strings, IPv6). Version numbers such as 1.2.3.4 look like IPv4 and stay. Long snake_case names and digits stay, since agents pass these names back to other tools. */
+export function redactName(text: string): string {
+  return text.replace(LONG_RUN, '[redacted]').replace(EMAIL, '[email]').replace(UUID, '[id]').replace(LONG_HEX, '[id]').replace(IPV6, '[ip]');
+}
+
 /** Short free text (screen and event names, labels): personal data replaced by placeholders, length bounded. */
 export function scrub(text: unknown, max = 160): string {
   if (typeof text !== 'string') return '';
