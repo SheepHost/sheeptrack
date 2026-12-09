@@ -106,13 +106,15 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 |---|---|
 | `ai_replay` | AI session summaries (code in `ee/`, absent from an AGPL instance) |
 | `sso` | Per-organization OIDC SSO configuration (SSO login that is already configured never stops working) |
-| `extended_replay`, `s3_export`, `audit_log_advanced` | Reserved: no feature yet (see docs/TODO.md) |
+| `extended_replay`, `s3_export`, `audit_log_advanced` | Planned (coming soon): the keys exist and licences may list them, but there is no feature yet (see docs/TODO.md) |
 
 **Self-hosted instance**: without a key, the whole core works and the paid modules are off (402 `module_required` on their routes). To enable them, put the key you received from the vendor in the environment:
 
 ```
 SHEEPTRACK_LICENSE_KEY=STL1.…
 ```
+
+With the production compose (`deploy/docker-compose.yml`), set this variable (and optionally `SHEEPTRACK_EE=off`) in the Dokploy environment: the compose passes both to the app.
 
 - The key is bound to the host of `PUBLIC_URL` (or valid anywhere if issued for `*`), lists the allowed modules and an end date. It is verified offline (Ed25519 signature): no network call, no data sent.
 - At startup, one log line gives the status: license valid until a given date, key rejected (with the reason: signature, host, clock), or no key.
