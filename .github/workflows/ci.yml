@@ -261,7 +261,7 @@ jobs:
         env:
           DIGEST: ${{ needs.publish.outputs.digest }}
           OWNER: ${{ github.repository_owner }}
-        run: echo "Published image: ghcr.io/$OWNER/sheeptrack@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "Published image ghcr.io/$OWNER/sheeptrack@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
       - name: trigger the Dokploy webhook
         env:
           DOKPLOY_WEBHOOK_URL: ${{ secrets.DOKPLOY_WEBHOOK_URL }}
