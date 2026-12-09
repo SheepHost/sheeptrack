@@ -161,3 +161,54 @@ test('replay purge: when the blob store fails, no row is removed (the next run r
   assert.equal(await broken.hasReplay(), false);
   assert.equal(await broken.blob(), false);
 });
+
+test('personal data: persons, their links and cohort memberships, stale issues and replay summaries go with the retention; active ones stay', async () => {
+  const pid = await project('pd');
+  await h.owner.query(`UPDATE projects SET retention_events_days = 30, retention_replay_days = 10 WHERE id = $1`, [pid]);
+  const person = (id: string, days: number) => h.owner.query(
+    `INSERT INTO persons (project_id, organization_id, distinct_id, traits, first_seen, last_seen) VALUES ($1, $2, $3, '{"email":"a@b.c"}', $4, $4)`, [pid, A.orgId, id, ago(days)]);
+  const link = (anon: string, id: string, days: number) => h.owner.query(
+    `INSERT INTO identity_links (project_id, organization_id, anonymous_id, distinct_id, linked_at) VALUES ($1, $2, $3, $4, $5)`, [pid, A.orgId, anon, id, ago(days)]);
+  await person('old', 31); await person('fresh', 29); await person('long-lived', 1);
+  await person('anon-old', 40);
+  await link('anon-old', 'old', 40);          // both sides gone: removed with the person
+  await link('anon-x', 'old', 5);             // recent link to a purged person: removed with it
+  await link('anon-y', 'ghost', 45);          // old link, unified id without any person: orphan, removed
+  await link('anon-z', 'long-lived', 100);    // old link of an active person: kept
+  await link('anon-f', 'fresh', 2);           // kept
+  const cohort = (await h.owner.query(`INSERT INTO cohorts (project_id, organization_id, name, kind) VALUES ($1, $2, 'vip', 'static') RETURNING id`, [pid, A.orgId])).rows[0].id as string;
+  for (const d of ['old', 'fresh', 'never-seen']) await h.owner.query(`INSERT INTO cohort_members (cohort_id, organization_id, distinct_id) VALUES ($1, $2, $3)`, [cohort, A.orgId, d]);
+  const issue = (fp: string, days: number) => h.owner.query(
+    `INSERT INTO issues (project_id, organization_id, fingerprint, title, first_seen, last_seen) VALUES ($1, $2, $3, 'Error for jean@x.fr', $4, $4)`, [pid, A.orgId, fp, ago(days)]);
+  await issue('old', 31); await issue('fresh', 29);
+  const summary = async (sid: string, days: number) => {
+    await h.owner.query(`INSERT INTO sessions (project_id, organization_id, id, distinct_id, started_at, ended_at) VALUES ($1, $2, $3, 'u', now(), now())`, [pid, A.orgId, sid]);
+    await h.owner.query(`INSERT INTO replay_ai_summaries (project_id, organization_id, session_id, summary, intent, outcome, model, created_at) VALUES ($1, $2, $3, 's', 'i', 'unclear', 'm', $4)`, [pid, A.orgId, sid, ago(days)]);
+  };
+  await summary('s-old', 11); await summary('s-new', 9);
+
+  await retention.purgePersonalData();
+  const col = async (sql: string) => (await h.owner.query(sql, [pid])).rows.map((r) => Object.values(r)[0] as string).sort();
+  assert.deepEqual(await col(`SELECT distinct_id FROM persons WHERE project_id = $1`), ['fresh', 'long-lived']);
+  assert.deepEqual(await col(`SELECT anonymous_id FROM identity_links WHERE project_id = $1`), ['anon-f', 'anon-z']);
+  assert.deepEqual((await h.owner.query(`SELECT distinct_id FROM cohort_members WHERE cohort_id = $1 ORDER BY 1`, [cohort])).rows.map((r) => r.distinct_id), ['fresh', 'never-seen'], 'a member that was never a person is not a purged person: it stays');
+  assert.deepEqual(await col(`SELECT fingerprint FROM issues WHERE project_id = $1`), ['fresh']);
+  assert.deepEqual(await col(`SELECT session_id FROM replay_ai_summaries WHERE project_id = $1`), ['s-new']);
+  await retention.purgePersonalData(); // second run: nothing left to do, nothing breaks
+  assert.deepEqual(await col(`SELECT distinct_id FROM persons WHERE project_id = $1`), ['fresh', 'long-lived']);
+});
+
+test('personal data: more rows than one batch are all purged, and another project is left alone', async () => {
+  const [a, b] = await Promise.all([project('pd-big'), project('pd-other')]);
+  for (const pid of [a, b]) await h.owner.query(`UPDATE projects SET retention_events_days = 30 WHERE id = $1`, [pid]);
+  for (const pid of [a, b]) {
+    await h.owner.query(
+      `INSERT INTO persons (project_id, organization_id, distinct_id, traits, first_seen, last_seen)
+       SELECT $1, $2, 'p' || g, '{}', now() - interval '60 days', now() - interval '60 days' FROM generate_series(1, $3::int) g`, [pid, A.orgId, pid === a ? 10_001 : 3]);
+  }
+  await h.owner.query(`UPDATE projects SET retention_events_days = 90 WHERE id = $1`, [b]); // 60 days old is inside its retention
+  await retention.purgePersonalData();
+  const n = async (pid: string) => (await h.owner.query(`SELECT count(*)::int n FROM persons WHERE project_id = $1`, [pid])).rows[0].n as number;
+  assert.equal(await n(a), 0, '10 001 rows: one full batch and one more');
+  assert.equal(await n(b), 3, 'its own retention (90 days) applies');
+});
