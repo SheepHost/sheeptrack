@@ -17,17 +17,17 @@ dependencies {
     implementation("androidx.compose.ui:ui")
 }
 
-// Published through JitPack (see ../../jitpack.yml): com.github.TuroYT.sheeptrack:sheeptrack-compose:<tag>
+// Published through JitPack (see ../../jitpack.yml): com.github.SheepHost.sheeptrack:sheeptrack-compose:<tag>
 afterEvaluate {
     publishing.publications.create<MavenPublication>("release") {
         from(components["release"])
-        groupId = System.getenv("GROUP") ?: "com.github.TuroYT.sheeptrack"
+        groupId = System.getenv("GROUP") ?: "com.github.SheepHost.sheeptrack"
         artifactId = "sheeptrack-compose"
         version = System.getenv("VERSION") ?: property("sheeptrackVersion") as String
         pom {
             name.set("SheepTrack Android SDK, Compose")
             description.set("Compose helpers (Modifier.sheepMask()) for the SheepTrack Android SDK.")
-            url.set("https://github.com/TuroYT/sheeptrack")
+            url.set("https://github.com/SheepHost/sheeptrack")
             licenses { license { name.set("MIT") } }
         }
     }

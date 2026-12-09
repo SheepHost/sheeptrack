@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, HttpException, Inject, Logger, Optional, Param, Post, Put, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpException, Inject, Logger, Optional, Param, Post, Put, Req, Res } from '@nestjs/common';
 import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -25,6 +25,10 @@ import { registerGuide } from './guide.js';
 import { allowedTools, TOOLS, type ToolCtx } from './tools.js';
 
 const MCP_RPS = 5; // per key, burst 20: an agent loop, not a crawler
+const MCP_BURST = 20;
+
+/** What one HTTP request costs: one token per JSON-RPC message (a batch of 10 tool calls costs 10), at least 1. */
+export const mcpCost = (body: unknown): number => (Array.isArray(body) ? Math.max(1, body.length) : 1);
 const mcpSelect = { mcpEnabled: true, mcpTools: true, mcpWrite: true } as const;
 
 /**
@@ -51,7 +55,9 @@ export class McpController {
   async handle(@Tenant() t: TenantStore, @Req() req: Request, @Res() res: Response) {
     const p = t.principal!;
     if (p.kind !== 'api_key' || !t.projectId) throw new ForbiddenException('The MCP endpoint accepts private project API keys only (Authorization: Bearer sk_…)');
-    const wait = this.limiter.take(`mcp:${p.id}`, MCP_RPS, 20);
+    const cost = mcpCost(req.body);
+    if (cost > MCP_BURST) throw new BadRequestException(`Too many calls in one request (${cost}): send at most ${MCP_BURST} JSON-RPC messages per request`);
+    const wait = this.limiter.take(`mcp:${p.id}`, MCP_RPS, MCP_BURST, Date.now(), cost);
     if (wait) throw new TooManyRequestsException(wait);
     const project = await this.prisma.project.findUniqueOrThrow({ where: { id: t.projectId }, select: { ...mcpSelect, publicKey: true } });
     if (!project.mcpEnabled) throw new ForbiddenException('MCP is disabled for this project: an admin can enable it in Settings > AI agents (MCP)');
