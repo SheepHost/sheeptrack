@@ -32,8 +32,6 @@ Projects that still had the original default list received the three cohort, das
 
 Three more tools are checked by default: **get_dashboard_results** (the results of the widgets of a dashboard, with page paths masked; a widget that splits by a property is only answered for browser, country, system and platform, and the correlation and attribution widgets are not available), **list_heatmap_pages** and **get_heatmap** (click and scroll counts of a page, no element and no visitor). Untick them in the same page if you do not want an agent to run these analyses.
 
-The **summarize_session** tool is not checked by default: it asks for an AI summary of a session (intent, outcome, friction points, steps to reproduce and phases of the session), and each new summary costs one model call. Generating a summary needs a Claude key: the organization's own key, set in **Organization > AI**, is used first; otherwise the instance credentials (\`ANTHROPIC_API_KEY\` or \`CLAUDE_CODE_OAUTH_TOKEN\`), if set. The summary is built from the events of the session, never from the video: no user identifier, e-mail, typed value or URL parameter is sent to the model or returned to the assistant. A summary already generated is returned as is, unless the assistant asks for \`regenerate\`.
-
 Write tools also need the **Allow writes** switch and a key with the \`write\` scope (or the write scope of one area, such as \`flags:write\`):
 
 - **toggle_flag** and **set_flag_rollout** only change development flags: production flags stay reserved to admins, in the dashboard. **toggle_flag** needs the state to reach (\`active\` true or false) rather than inverting the flag, so an assistant that retries a call after a timeout does not undo its own action;

@@ -1,5 +1,5 @@
 import { BadGatewayException, Body, Controller, Delete, ForbiddenException, Get, HttpCode, HttpException, HttpStatus, Logger, NotFoundException, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
@@ -7,12 +7,14 @@ import { randomToken, sha256 } from '../core/crypto.js';
 import { MailerService } from '../core/mailer.service.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
+import { UuidParamPipe } from '../core/uuid-param.js';
 import { dailySeries } from '../core/usage-daily.js';
 import { UsageService, defaultPlanId, usagePeriod, type UsageMetric } from '../core/usage.service.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { AuthService, normalizeEmail } from '../auth/auth.service.js';
 import { MinRole, NoTenant, Public, Tenant } from '../auth/decorators.js';
 import { dropMembership, keepAnOwner } from './membership.js';
+import { auditPage } from './audit-page.js';
 import { revokeAboveRole } from './revocation.js';
 import { AcceptInvitationDto, AuditQueryDto, CreateOrgDto, InviteDto, RoleDto, UpdateOrgDto } from './dto.js';
 
@@ -87,7 +89,7 @@ export class OrgsController {
 
   @MinRole('admin')
   @Patch('organizations/:orgId/members/:userId')
-  async setRole(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('userId') userId: string, @Body() dto: RoleDto) {
+  async setRole(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('userId', UuidParamPipe) userId: string, @Body() dto: RoleDto) {
     const m = await this.member(orgId, userId);
     if ((dto.role === 'owner' || m.role === 'owner') && t.role !== 'owner') throw new ForbiddenException('Only an owner can grant or revoke ownership');
     const { updated, revoked } = await this.prisma.$transaction(async (tx) => {
@@ -103,7 +105,7 @@ export class OrgsController {
   @MinRole('admin')
   @Delete('organizations/:orgId/members/:userId')
   @HttpCode(204)
-  async removeMember(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('userId') userId: string) {
+  async removeMember(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('userId', UuidParamPipe) userId: string) {
     const m = await this.member(orgId, userId);
     if (m.role === 'owner' && t.role !== 'owner') throw new ForbiddenException('Only an owner can remove an owner');
     const revoked = await this.prisma.$transaction(async (tx) => {
@@ -199,7 +201,7 @@ export class OrgsController {
   @MinRole('admin')
   @Post('organizations/:orgId/invitations/:invitationId/resend')
   @HttpCode(200)
-  async resendInvitation(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('invitationId') id: string) {
+  async resendInvitation(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('invitationId', UuidParamPipe) id: string) {
     this.auth.throttle(`inv-resend:${orgId}`, 10 / 3600, 10);
     this.auth.throttle(`inv-resend:${id}`, 3 / 3600, 3);
     const found = await this.prisma.invitation.findFirst({ where: { id, organizationId: orgId, acceptedAt: null }, include: { organization: true } });
@@ -222,7 +224,7 @@ export class OrgsController {
   @MinRole('admin')
   @Delete('organizations/:orgId/invitations/:invitationId')
   @HttpCode(204)
-  async revokeInvitation(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('invitationId') id: string) {
+  async revokeInvitation(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('invitationId', UuidParamPipe) id: string) {
     const { count } = await this.prisma.invitation.deleteMany({ where: { id, organizationId: orgId, acceptedAt: null } });
     if (!count) throw new NotFoundException();
     await this.audit.log(orgId, t.principal, 'invitation.revoke', id);
@@ -283,12 +285,12 @@ export class OrgsController {
 
   @MinRole('admin')
   @Get('organizations/:orgId/audit')
-  auditLog(@Param('orgId') orgId: string, @Query() q: AuditQueryDto) {
-    const before = q.before ? new Date(q.before) : undefined;
-    return this.prisma.withOrg(orgId, (tx) => tx.auditLog.findMany({
-      where: { organizationId: orgId, ...(before && !Number.isNaN(+before) ? { ts: { lt: before } } : {}) },
-      orderBy: { ts: 'desc' }, take: q.limit ?? 100,
-    }));
+  @ApiOperation({ summary: 'Audit log, newest first. More pages are announced by the X-Next-Cursor header' })
+  @ApiResponse({ status: 200, headers: { 'X-Next-Cursor': { description: 'Present when older entries follow: pass it as `cursor`. Absent on the last page.', schema: { type: 'string' } } } })
+  async auditLog(@Param('orgId') orgId: string, @Query() q: AuditQueryDto, @Res({ passthrough: true }) res: Response) {
+    const { items, nextCursor } = await auditPage(this.prisma, orgId, q);
+    if (nextCursor) res.setHeader('X-Next-Cursor', nextCursor); // the body stays an array: existing clients keep working
+    return items;
   }
 }
 

@@ -257,6 +257,18 @@ test('GET /i/v1/config: defaults, project settings and the published consent blo
   });
 });
 
+test('a first-party proxy forwards no Origin on GETs: config and flag definitions are served on the Referer, the allowed list still applies', async () => {
+  const p = (await A.client.req('POST', '/api/v1/projects', { name: `proxy-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'] })).json;
+  const proxied = new Client(h.base);
+  for (const path of ['/i/v1/config', '/i/v1/flags/definitions']) {
+    const url = `${path}?key=${p.publicKey}`;
+    assert.equal((await proxied.req('GET', url, undefined, { referer: 'https://shop.example.com/cart?x=1' })).status, 200, `${path} with the page as Referer`);
+    assert.equal((await proxied.req('GET', url, undefined, { referer: 'https://evil.example.net/' })).status, 403, `${path} with another page`);
+    assert.equal((await proxied.req('GET', url)).status, 403, `${path} with neither header`);
+    assert.equal((await proxied.req('GET', url, undefined, { origin: 'https://evil.example.net', referer: 'https://shop.example.com/' })).status, 403, `${path}: Origin wins over Referer`);
+  }
+});
+
 test('rotating the public key with no overlap revokes the old key at once, the 30 s project cache included', async () => {
   const p = (await A.client.req('POST', '/api/v1/projects', { name: `rotate-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'] })).json;
   const probe = async (key: string) => (await sdk().req('GET', `/i/v1/config?key=${key}`)).status;

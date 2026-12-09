@@ -129,7 +129,7 @@ model Organization {
   retainedPlan         String?   @map("retained_plan")
   retainedSeats        Int       @default(0) @map("retained_seats")
   retainedUntil        DateTime? @map("retained_until") @db.Timestamptz
-  /// Anthropic API key for the replay AI summaries, AES-256-GCM with ENCRYPTION_KEY (never returned by the API); null = instance key
+  /// Unused since the AI summaries were removed (kept: no destructive migration). Formerly an Anthropic API key, AES-256-GCM with ENCRYPTION_KEY, never returned by the API
   aiApiKey             String?   @map("ai_api_key")
   /// Last 4 characters of that key, shown in the dashboard
   aiApiKeyHint         String?   @map("ai_api_key_hint")
@@ -245,6 +245,10 @@ model Project {
   replaySampleRate    Float              @default(1) @map("replay_sample_rate")
   retentionEventsDays Int                @default(395) @map("retention_events_days")
   retentionReplayDays Int                @default(30) @map("retention_replay_days")
+  /// Paid module extended_replay: replay kept this long instead of retention_replay_days (null = not set). Written only by the ee route.
+  retentionReplayExtendedDays Int?       @map("retention_replay_extended_days")
+  /// When the retention job first saw the organization without extended_replay (null = module available or no extended value). Starts the grace period.
+  retentionReplayExtendedLostAt DateTime? @map("retention_replay_extended_lost_at") @db.Timestamptz(6)
   /// Max replay sessions per calendar month (null = unlimited)
   replayQuotaMonth    Int?               @map("replay_quota_month")
   /// RemoteConfig.replay overrides: { enabled, triggers, mask, wifi_only, canvas, cross_origin_iframes }
@@ -483,6 +487,7 @@ model Person {
   project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@id([projectId, distinctId])
+  @@index([projectId, lastSeen])
   @@map("persons")
 }
 
@@ -599,7 +604,7 @@ model S3ExportConfig {
   @@map("s3_export_configs")
 }
 
-/// AI summary of a session, built from its timestamped events (no video, no personal data). Regenerable: one row per session.
+/// Unused since the AI summaries were removed (no code reads or writes it; kept, no destructive migration). One row per session, deleted with it.
 model ReplayAiSummary {
   projectId      String   @map("project_id") @db.Uuid
   organizationId String   @map("organization_id") @db.Uuid
@@ -813,6 +818,7 @@ model IdentityLink {
 
   @@id([projectId, anonymousId])
   @@index([projectId, distinctId])
+  @@index([projectId, linkedAt])
   @@map("identity_links")
 }
 

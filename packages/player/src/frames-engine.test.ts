@@ -7,6 +7,16 @@ const chunk = (first: number, last: number, frames: unknown[], events: unknown[]
 let stage: HTMLElement;
 beforeEach(() => { document.body.innerHTML = '<div id="s"></div>'; stage = document.getElementById('s')!; });
 
+describe('FramesEngine: very large chunks', () => {
+  it('takes 300k events in one chunk (spreading them as arguments overflows the stack)', () => {
+    const e = new FramesEngine(stage);
+    const events = Array.from({ length: 300_000 }, (_, i) => ({ ts: 1000 + i, type: 'touch', data: { x: 1, y: 1 } }));
+    expect(() => e.addChunk(0, chunk(1000, 301_000, [frame(1000)], events))).not.toThrow();
+    expect(() => e.addChunk(1, chunk(301_000, 302_000, [frame(301_000)]))).not.toThrow();
+    expect(e.loadedEnd()).toBe(301_000);
+  });
+});
+
 describe('FramesEngine', () => {
   it('shows the right frame at the right time, at any speed', () => {
     const e = new FramesEngine(stage);

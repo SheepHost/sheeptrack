@@ -24,11 +24,13 @@ export class UpdateDashboardDto {
 }
 
 export class AnnotationDto {
-  @ApiProperty({ format: 'date-time' }) @IsDateString() ts: string;
+  @ApiProperty({ format: 'date-time' }) @IsDateString({ strict: true }) ts: string;
   @ApiProperty() @IsString() @Length(1, 500) text: string;
 }
 export class UpdateAnnotationDto {
-  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString() ts?: string;
+  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString({ strict: true }) ts?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @Length(1, 500) text?: string;
 }
-export class AnnotationsQueryDto extends DateRangeQueryDto {}
+export class AnnotationsQueryDto extends DateRangeQueryDto {
+  @ApiPropertyOptional({ description: 'Value of the X-Next-Cursor header of the previous page (opaque; 400 when it is not one). Same dateFrom and dateTo as that page' }) @IsOptional() @IsString() @Length(1, 300) cursor?: string;
+}

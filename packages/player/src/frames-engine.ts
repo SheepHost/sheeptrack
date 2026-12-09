@@ -3,6 +3,7 @@ import { fit, type Engine } from './engine.js';
 import { framesMarkers } from './markers.js';
 import { framesActivity, framesContext, type Context } from './activity.js';
 import type { Marker } from './messages.js';
+import { pushAll } from './push.js';
 
 type Frame = FramesChunk['frames'][number];
 type Ev = FramesChunk['events'][number];
@@ -56,13 +57,13 @@ export class FramesEngine implements Engine {
     if (seq === 0 && !this.hasOrigin) this.origin = c.first_ts;
     const frames = (Array.isArray(c.frames) ? c.frames : []).filter(validFrame);
     const events = (Array.isArray(c.events) ? c.events : []).filter((e) => Number.isFinite(e?.ts) && typeof e.data === 'object' && e.data !== null);
-    this.frames.push(...frames); // chunks arrive in order, so the arrays stay sorted
-    this.events.push(...events);
+    pushAll(this.frames, frames); // chunks arrive in order, so the arrays stay sorted
+    pushAll(this.events, events);
     this.end = Math.max(this.end, (Number.isFinite(c.last_ts) ? c.last_ts : 0) - this.origin);
-    this.acts.push(...framesActivity(events, this.origin));
+    pushAll(this.acts, framesActivity(events, this.origin));
     // Frame size changes give the viewport (rotation, split screen).
     for (const f of frames) if (!this.size || this.size.w !== f.w || this.size.h !== f.h) { this.size = { t: f.ts - this.origin, w: f.w, h: f.h }; this.ctx.push(this.size); }
-    this.ctx.push(...framesContext(events, this.origin));
+    pushAll(this.ctx, framesContext(events, this.origin));
     this.ctx.sort((a, b) => a.t - b.t);
     if (this.shown < 0) this.render();
     return framesMarkers(events, this.origin);

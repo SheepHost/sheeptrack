@@ -114,7 +114,7 @@ test('delete account: re-authentication, last owner, audit, sessions and rows', 
 test('delete account: a sole-member organization goes with it on request (grace period), unless a subscription renews', async () => {
   const u = await signup(h.base, 'del-solo');
   const paid = await signup(h.base, 'del-paid');
-  await h.owner.query("UPDATE organizations SET stripe_subscription_id = 'sub_x', billing_status = 'active', cancel_at_period_end = false WHERE id = $1", [paid.orgId]);
+  await h.owner.query("UPDATE organizations SET stripe_subscription_id = $2, billing_status = 'active', cancel_at_period_end = false WHERE id = $1", [paid.orgId, `sub_${paid.orgId}`]); // unique per run: the e2e database is reused
   const blocked = await paid.client.req('POST', `${API}/auth/delete-account`, { password: PASSWORD, deleteOwnedOrganizations: true });
   assert.equal(blocked.status, 409, blocked.text);
   assert.equal(blocked.json.organizations[0].subscriptionActive, true);
