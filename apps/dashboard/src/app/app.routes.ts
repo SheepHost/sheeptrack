@@ -1,4 +1,4 @@
-import { inject } from '@angular/core';
+import { inject, isDevMode } from '@angular/core';
 import { Router, Routes } from '@angular/router';
 import { authGuard, operatorGuard } from './core/auth';
 
@@ -16,9 +16,8 @@ export const routes: Routes = [
   // Link written by the server in invitation e-mails (`/invitations/accept?token=`), public whether or not a session exists.
   { path: 'invitations/accept', redirectTo: ({ queryParams }) => `/invitation/${encodeURIComponent(queryParams['token'] ?? '')}` },
   { path: 'share/:token', title: 'title.share', loadChildren: () => import('./features/share/share.routes') },
-  // Component gallery: behind the login, kept in prod builds (no build config change needed). It calls no protected API (demo data and
-  // local state only), so there is nothing to hide: do not wire a real API into it without gating the route with isDevMode().
-  { path: 'dev/kit', title: 'title.devKit', canActivate: [authGuard], loadChildren: () => import('./features/dev-kit/dev-kit.routes') },
+  // Component gallery: only served by the dev server. In a production build the path falls through to the not-found page.
+  ...(isDevMode() ? [{ path: 'dev/kit', title: 'title.devKit', canActivate: [authGuard], loadChildren: () => import('./features/dev-kit/dev-kit.routes') }] : []),
   {
     path: '',
     loadComponent: () => import('./shell/shell').then((m) => m.Shell),

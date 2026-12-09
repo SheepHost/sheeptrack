@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { baseCfg, load, mockFetch, restoreHistory, tick, useTimers } from './helpers.js';
+import { baseCfg, isolateListeners, load, mockFetch, restoreHistory, tick, useTimers } from './helpers.js';
 
+isolateListeners();
 beforeEach(() => { restoreHistory(); useTimers(); localStorage.clear(); document.body.innerHTML = '<button id="go" class="btn">Secret label</button>'; });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -9,6 +10,26 @@ const click = (el: Element, x = 10, y = 10) => {
   Object.defineProperty(e, 'isTrusted', { value: true });
   el.dispatchEvent(e);
 };
+
+it('network URLs lose the identifiers and tokens of their path, not the words', async () => {
+  const be = mockFetch(baseCfg());
+  const sdk = await load();
+  (globalThis as any).fetch = new Proxy((globalThis as any).fetch, { apply: (t, th, a: any[]) => (String(a[0]).includes('/api/') ? Promise.resolve(new Response('x')) : Reflect.apply(t, th, a)) });
+  sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, errors: false, console: false });
+  await tick(10);
+  const urls = [
+    '/api/users/42/orders', '/api/users/550e8400-e29b-41d4-a716-446655440000', '/api/files/5f1d7f3e9b1c2a0012345678', // number, uuid, ObjectId
+    '/api/reset/Zk3Pq9xT2mLw', '/api/invite/eyJhbGciOi.eyJzdWIi.sig', '/api/users/jane.doe%40mail.test/profile', '/api/users/jane@mail.test',
+    '/api/keys/sk_live_abcdefghijklmnopqrstuv', '/api/v2/user-settings/profile', '/api/orders?id=7',
+  ];
+  for (const u of urls) await fetch('https://app.test' + u);
+  await tick(6000);
+  const got = be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$network').map((e: any) => new URL(e.props.url).pathname + new URL(e.props.url).search);
+  expect(got).toEqual([
+    '/api/users/:id/orders', '/api/users/:id', '/api/files/:id', '/api/reset/:id', '/api/invite/:id', '/api/users/:id/profile', '/api/users/:id',
+    '/api/keys/:id', '/api/v2/user-settings/profile', '/api/orders?id=7',
+  ]);
+});
 
 it('captures errors, network (no body/headers), clicks without text, rage and dead clicks', async () => {
   const be = mockFetch(baseCfg());
