@@ -19,6 +19,7 @@ Generate the secrets (alphanumeric for passwords, since they end up in a URL):
 ```bash
 openssl rand -hex 32   # POSTGRES_PASSWORD
 openssl rand -hex 32   # APP_DB_PASSWORD
+openssl rand -hex 32   # BACKUP_DB_PASSWORD (optional, recommended)
 openssl rand -hex 32   # JWT_SECRET
 openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts the TOTP/SSO secrets)
 ```
@@ -30,8 +31,9 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `POSTGRES_PASSWORD` | yes | password of the `postgres` superuser (migrations) |
+| `POSTGRES_PASSWORD` | yes | password of the `postgres` superuser (startup migrations only: the server process does not receive it) |
 | `APP_DB_PASSWORD` | yes | password of the `sheeptrack_app` role (application, RLS) |
+| `BACKUP_DB_PASSWORD` | no (recommended) | password of the `sheeptrack_backup` role (read-only, used by the daily `pg_dump`). Created and synced at startup. When set, the server process runs without the owner credentials; when unset, the backup keeps using the owner connection as before, so an existing install still starts |
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | yes | object storage |
 | `PUBLIC_URL` | yes | public URL of the instance, e.g. `https://analytics.example.com` |
 | `S3_BUCKET`, `S3_REGION` | no | default to `sheeptrack`, `us-east-1` |
@@ -82,7 +84,7 @@ These options do not widen any sandbox: the player's internal iframe stays `allo
 
 ## 5. Backup and restore
 
-The server runs its own daily backup at 04:15: `pg_dump` (custom format, compressed) uploaded to the S3 bucket under `backups/`, with 14 days of retention (older dumps are deleted). `DATABASE_MIGRATE_URL` must be set, otherwise the backup is skipped and a warning is written to the logs. The dump is held in memory before upload: on a very large database, plan for the matching amount of RAM.
+The server runs its own daily backup at 04:15: `pg_dump` (custom format, compressed) uploaded to the S3 bucket under `backups/`, with 14 days of retention (older dumps are deleted). `DATABASE_BACKUP_URL` should be set (role `sheeptrack_backup`: read-only, bypasses RLS, cannot write; the production compose sets it when `BACKUP_DB_PASSWORD` is set), otherwise the backup falls back to `DATABASE_MIGRATE_URL` if present and is skipped if neither is set and a warning is written to the logs. The dump is held in memory before upload: on a very large database, plan for the matching amount of RAM.
 
 Manual backup (before an update, for example):
 
