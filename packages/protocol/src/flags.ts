@@ -110,23 +110,37 @@ export function semverCmp(a: string, b: string): number {
   return pa.pre.length === pb.pre.length ? 0 : pa.pre.length < pb.pre.length ? -1 : 1;
 }
 
+const valueList = (value: unknown): string[] => ([] as unknown[]).concat(value).map(String);
+
+/** Compiled patterns, so a pattern is built once and not once per condition per evaluation. Bounded: emptied at 500 entries. Patterns have no g/y flag, so test() keeps no state. */
+const regexCache = new Map<string, RegExp>();
+function compiled(pattern: string): RegExp {
+  let re = regexCache.get(pattern);
+  if (!re) {
+    if (regexCache.size > 499) regexCache.clear();
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- same vetted, length-capped pattern as the caller
+    try { re = new RegExp(pattern); } catch { re = /(?!)/; } // an invalid pattern never matches
+    regexCache.set(pattern, re);
+  }
+  return re;
+}
+
 export function matchCondition(c: Condition, props: Record<string, unknown>): boolean {
   const v = props[c.property];
   if (c.operator === 'is_set') return v !== undefined && v !== null;
   if (c.operator === 'is_not_set') return v === undefined || v === null;
   if (v === undefined || v === null) return false;
   const s = String(v);
-  const list = Array.isArray(c.value) ? c.value.map(String) : [String(c.value)];
   switch (c.operator) {
     case 'eq': return s === String(c.value);
     case 'neq': return s !== String(c.value);
-    case 'in': return list.includes(s);
-    case 'nin': return !list.includes(s);
+    case 'in': return valueList(c.value).includes(s);
+    case 'nin': return !valueList(c.value).includes(s);
     case 'contains': return s.toLowerCase().includes(String(c.value).toLowerCase());
     case 'ncontains': return !s.toLowerCase().includes(String(c.value).toLowerCase());
     // Fail closed on long inputs (anti-ReDoS, no truncation differential). Patterns MUST be validated (safe-regex) when a flag is saved.
     // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- pattern is admin-defined and vetted at save time by the server (regexProblem); input capped at 1024, pattern capped at 200 here
-    case 'regex': if (s.length > 1024 || String(c.value).length > 200) return false; try { return new RegExp(String(c.value)).test(s); } catch { return false; }
+    case 'regex': if (s.length > 1024 || String(c.value).length > 200) return false; return compiled(String(c.value)).test(s);
     case 'gt': return Number(v) > Number(c.value);
     case 'gte': return Number(v) >= Number(c.value);
     case 'lt': return Number(v) < Number(c.value);

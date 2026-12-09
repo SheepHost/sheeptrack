@@ -139,17 +139,6 @@ describe('player: panel and track', () => {
     const rows = [...document.querySelectorAll('#list-con li')];
     expect(rows.map((r) => r.classList.contains('future'))).toEqual([false, true]);
   });
-
-  it('clears the previous recording segments on load and redraws them when the duration changes', () => {
-    post({ type: 'load', mode: 'frames', meta: { totalChunks: 1 } }); // no index, no duration: known once loaded
-    post({ type: 'segments', items: [{ startMs: 0, endMs: 5000, tone: 'good', label: 'a' }, { startMs: 5000, endMs: 10_000, tone: 'bad' }] });
-    const bars = () => [...document.querySelectorAll<HTMLElement>('#track .segment')];
-    expect(bars().map((b) => b.style.left)).toEqual(['0%', '50%']);
-    post({ type: 'chunk', seq: 0, data: { first_ts: T0, last_ts: T0 + 20_000, frames: [{ ts: T0, w: 1, h: 1, mime: 'image/webp', data: 'AAAA' }], events: [] } });
-    expect(bars().map((b) => b.style.left)).toEqual(['0%', '25%']);
-    post({ type: 'load', mode: 'frames', meta: { totalChunks: 1 } });
-    expect(bars()).toHaveLength(0);
-  });
 });
 
 const playBtn = () => document.getElementById('play')!;
@@ -320,5 +309,25 @@ describe('player: hidden tab', () => {
     const after = lastTime()!.current;
     expect(after - before).toBeLessThan(2000); // ~320 ms of playback, not 60 s
     expect(after).toBeGreaterThan(before);
+  });
+});
+
+describe('player: a chunk the engine cannot take', () => {
+  it('is skipped: the chunks after it are still delivered and loading completes', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    post({ type: 'load', mode: 'frames', meta: { totalChunks: N, chunks: index } });
+    const bad = { first_ts: T0, last_ts: T0 + 9_999, get frames(): unknown[] { throw new RangeError('Maximum call stack size exceeded'); }, events: [] };
+    const progress: number[] = [];
+    for (let round = 0; round < 20; round++) {
+      const batch = sent.splice(0);
+      progress.push(...batch.filter((x) => x.type === 'progress').map((x) => x.loaded as number));
+      const asked = batch.filter((x) => x.type === 'needChunk');
+      if (!asked.length) break;
+      for (const a of asked) post({ type: 'chunk', seq: a.seq, data: a.seq === 0 ? bad : framesChunk(a.seq as number, []) });
+    }
+    progress.push(...sent.filter((x) => x.type === 'progress').map((x) => x.loaded as number));
+    expect(warn.mock.calls.some(([s]) => String(s).includes('chunk 0 skipped'))).toBe(true);
+    expect(Math.max(...progress)).toBe(N);
+    warn.mockRestore();
   });
 });

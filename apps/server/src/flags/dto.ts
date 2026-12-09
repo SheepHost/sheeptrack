@@ -16,8 +16,8 @@ export class CreateFlagDto {
   @IsOptional() @IsArray() variants?: unknown[] | null;
   @ApiPropertyOptional({ nullable: true, type: 'object', additionalProperties: true, description: 'JSON payload by variant key, or "true" for boolean flags' })
   @IsOptional() @IsObject() payloads?: Record<string, unknown> | null;
-  @ApiPropertyOptional({ nullable: true, description: 'Activation date (FR-FLG-13)' }) @IsOptional() @IsISO8601() scheduleOn?: string | null;
-  @ApiPropertyOptional({ nullable: true, description: 'Deactivation date (FR-FLG-13)' }) @IsOptional() @IsISO8601() scheduleOff?: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Activation date (FR-FLG-13)' }) @IsOptional() @IsISO8601({ strict: true }) scheduleOn?: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Deactivation date (FR-FLG-13)' }) @IsOptional() @IsISO8601({ strict: true }) scheduleOff?: string | null;
   @ApiPropertyOptional({ nullable: true, description: 'Key of a flag of the same environment that must be active' }) @IsOptional() @IsString() @Length(1, 100) dependsOn?: string | null;
 }
 
@@ -41,8 +41,8 @@ export class ListFlagsQuery {
   @ApiPropertyOptional({ enum: ['prod', 'dev'] }) @IsOptional() @IsIn(['prod', 'dev']) environment?: 'prod' | 'dev';
   @ApiPropertyOptional({ enum: ['true', 'false'] }) @IsOptional() @IsIn(['true', 'false']) active?: 'true' | 'false';
   @ApiPropertyOptional({ description: 'Substring of key or name' }) @IsOptional() @IsString() @Length(1, 100) q?: string;
-  @ApiPropertyOptional() @IsOptional() @IsISO8601() updatedAfter?: string;
-  @ApiPropertyOptional() @IsOptional() @IsISO8601() updatedBefore?: string;
+  @ApiPropertyOptional() @IsOptional() @IsISO8601({ strict: true }) updatedAfter?: string;
+  @ApiPropertyOptional() @IsOptional() @IsISO8601({ strict: true }) updatedBefore?: string;
   @ApiPropertyOptional({ default: 500, maximum: 500, description: 'Flags per page' }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(500) limit?: number;
   @ApiPropertyOptional({ description: 'Value of the X-Next-Cursor header of the previous page (opaque; 400 when it is not one). Same filters as that page' }) @IsOptional() @IsString() @Length(1, 300) cursor?: string;
 }

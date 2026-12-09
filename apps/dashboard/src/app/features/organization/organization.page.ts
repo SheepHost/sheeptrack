@@ -15,8 +15,6 @@ import { OrganizationAudit } from './organization-audit';
 import { OrganizationUsage } from './organization-usage';
 import { OrganizationBilling } from './organization-billing';
 import { Entitlements } from './entitlements';
-import { PremiumGate } from './premium-gate';
-import { OrganizationAi } from './organization-ai';
 import { OrganizationSso } from './organization-sso';
 import { HelpLink } from '../help/help-link';
 import { ProjectMember, SettingsApi } from '../settings/settings.api';
@@ -26,7 +24,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 @Component({
   selector: 'st-organization-page',
-  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAi, OrganizationAudit, OrganizationBilling, OrganizationSso, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
+  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationBilling, OrganizationSso, OrganizationUsage, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -104,7 +102,6 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
             }
           }
           @case ('usage') { <st-organization-usage [orgId]="ws.org()!.id" /> }
-          @case ('ai') { @if (isAdmin()) { <st-premium-gate module="ai_replay"><st-organization-ai [orgId]="ws.org()!.id" /></st-premium-gate> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
           @case ('audit') { @if (isAdmin()) { <st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
           @case ('sso') { @if (isAdmin()) { <st-organization-sso [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" /> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
           @case ('plan') {
@@ -204,7 +201,7 @@ export class OrganizationPage {
   protected readonly isAdmin = computed(() => this.myRole() === 'owner' || this.myRole() === 'admin');
   protected readonly orgOptions = computed(() => this.ws.orgs().map((o) => ({ value: o.id, label: o.name })));
   protected readonly roleOptions = computed(() => ROLES.filter((r) => r !== 'owner' || this.myRole() === 'owner').map((r) => ({ value: r, label: this.t('role.' + r) })));
-  protected readonly tabs = computed(() => ['members', 'usage', 'audit', 'sso', 'ai', 'plan'].map((v) => ({ value: v, label: this.t('org.tab.' + v) })));
+  protected readonly tabs = computed(() => ['members', 'usage', 'audit', 'sso', 'plan'].map((v) => ({ value: v, label: this.t('org.tab.' + v) })));
   protected readonly memberCols = computed<Column<Member>[]>(() => [
     { key: 'member', label: this.t('team.member') }, { key: 'role', label: this.t('org.role') },
     ...(this.projectHere() ? [{ key: 'project', label: this.t('team.override') }] : []), { key: 'actions', label: '' },

@@ -11,8 +11,6 @@ import type { FlagsService } from '../flags/flags.service.js';
 import type { HeatmapsService } from '../heatmaps/heatmaps.service.js';
 import type { IngestService } from '../ingest/ingest.service.js';
 import type { IssuesService } from '../issues/issues.service.js';
-import type { ModuleGate } from '../modules/gate.js';
-import type { SessionSummarizer } from '../modules/session-summarizer.js';
 import { redact, redactName } from '../core/timeline.js';
 import { PATHS_DEFAULT_LIMIT, PATHS_MAX_LIMIT } from '../analytics/sql/paths.js';
 import { checkValueProperty, maskPathsResult, maskWebResult, pathPattern, scrubFields, suppressSmallGroups } from './mask.js';
@@ -28,9 +26,6 @@ export interface ToolCtx {
   experiments: ExperimentsService;
   issues: IssuesService;
   ingest: IngestService;
-  /** Provided by the commercial edition (ai_replay); undefined in the community edition. */
-  summarizer?: SessionSummarizer;
-  gate: ModuleGate;
   cohorts: CohortsService;
   dashboards: DashboardsService;
   heatmaps: HeatmapsService;
@@ -43,7 +38,7 @@ export interface Tool {
   resource: Resource;
   /** Off in the default allow-list (cost, or data closer to a person): an admin ticks it in Settings > AI agents. */
   optIn?: boolean;
-  /** Not a write (no write scope needed, gated by optIn) but not read-only either: it can store data and spend budget.
+  /** Not a write (no write scope needed, gated by optIn) but not read-only either: it can store data or spend budget.
    *  Advertised to clients with readOnlyHint false. */
   sideEffects?: boolean;
   description: string;
@@ -92,16 +87,6 @@ const text = (v: unknown) => (typeof v === 'string' ? redact(v) : '');
 const code = (v: unknown) => (typeof v === 'string' ? redactName(v) : '');
 const CODE_FIELDS: ReadonlySet<string> = new Set(['event', 'name', 'key', 'flagKey', 'variant', 'control', 'breakdown', 'label', 'goalEvent']);
 const codeFields = <T>(v: T): T => scrubFields(v, CODE_FIELDS, redactName);
-
-/** Session summary for agents: texts, outcome and segments only (no distinct id, no URL with parameters: the summary is
- *  built from anonymised events). Model text is redacted again on the way out, for rows stored before the guard existed. */
-export const summaryView = (s: { summary: string; intent: string; outcome: string; frictions: unknown; reproSteps: unknown; segments: unknown; createdAt: Date }) => ({
-  summary: text(s.summary), intent: text(s.intent), outcome: s.outcome,
-  frictions: list(s.frictions).map((f) => ({ t: (f as { t?: unknown }).t, text: text((f as { text?: unknown }).text) })),
-  reproSteps: list(s.reproSteps).map(text),
-  segments: list(s.segments).map((g) => { const x = g as Record<string, unknown>; return { startMs: x.startMs, endMs: x.endMs, tone: x.tone, label: text(x.label) }; }),
-  generatedAt: s.createdAt,
-});
 
 // ---- input schemas (the DTOs stay authoritative: validateParams runs on every analysis) ----
 
@@ -250,23 +235,6 @@ export const TOOLS: Tool[] = [
     },
   },
   ...RESULT_TOOLS,
-  {
-    name: 'summarize_session', write: false, resource: 'sessions', optIn: true, sideEffects: true,
-    description: 'AI summary of one session replay, built from its events (not the video): summary, user intent, outcome (success/failure/unclear), friction points, steps to reproduce when a bug was seen, and timeline segments (ms, good/bad/neutral). Returns the stored summary unless regenerate is true. No user identifier is returned or sent to the model.',
-    input: {
-      sessionId: z.string().min(1).max(200).describe('Session id, as in the dashboard URL /sessions/<id>'),
-      regenerate: z.boolean().optional().describe('Generate again even if a summary exists (counts against the per-project AI limit)'),
-      lang: z.enum(['fr', 'en']).optional().describe('Language of a newly generated summary (default en)'),
-    },
-    run: async (ctx, a) => {
-      if (!ctx.summarizer) return { status: 'not_available', message: 'AI session summaries are part of the ai_replay module, which this instance does not have' };
-      await ctx.gate.assert(ctx.t.orgId, 'ai_replay');
-      const cur = await ctx.summarizer.get(ctx.t.orgId, ctx.t.projectId, a.sessionId);
-      const state = cur.status === 'ready' && !a.regenerate ? cur : await ctx.summarizer.generate(ctx.t.orgId, ctx.t.projectId, a.sessionId, a.lang ?? 'en');
-      if (state.status !== 'ready') return { status: 'not_configured', message: 'AI summaries are not configured: add an Anthropic API key in Organization > AI (or ANTHROPIC_API_KEY on the instance)' };
-      return summaryView(state.summary);
-    },
-  },
   {
     name: 'toggle_flag', write: true, resource: 'flags',
     description: 'Sets a feature flag on (active: true) or off (active: false). "active" is required: the call is idempotent, so repeating it after a timeout cannot undo it. Production flags stay reserved to admins in the dashboard.',

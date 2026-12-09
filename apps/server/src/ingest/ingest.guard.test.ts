@@ -196,6 +196,32 @@ test('ingest guard: end to end through the controller, valid batch and query key
   assert.equal(await status(ctrl.events(req('203.0.113.14', '{"batch":[]}'), 'pk_nope')), 'UnauthorizedException');
 });
 
+const reqGet = (ip: string, headers: Record<string, string>) => ({ ip, method: 'GET', headers }) as never;
+
+test('ingest guard: a same-origin GET without Origin is judged on its Referer; a browser that sends Origin keeps that origin', async () => {
+  const { svc } = setup({}, { keys: { pk_a: ['https://a.test'], pk_w: ['https://*.w.test'] } });
+  const get = (key: string, h: Record<string, string>, n: number) => status(svc.gate(reqGet(`203.0.113.${n}`, h), key, false));
+  assert.equal(await get('pk_a', { referer: 'https://a.test/page?x=1#y' }, 60), 'ok');
+  assert.equal(await get('pk_a', { referer: 'https://a.test' }, 60), 'ok', 'bare origin');
+  assert.equal(await get('pk_a', { referer: 'https://evil.test/https://a.test/' }, 60), 'ForbiddenException', 'listed origin only in the path');
+  assert.equal(await get('pk_a', { referer: 'https://a.test.evil.test/' }, 60), 'ForbiddenException');
+  assert.equal(await get('pk_a', { referer: 'http://a.test/' }, 60), 'ForbiddenException', 'other scheme');
+  assert.equal(await get('pk_a', { referer: 'https://a.test:8443/' }, 60), 'ForbiddenException', 'other port');
+  assert.equal(await get('pk_a', { referer: 'not a url' }, 60), 'ForbiddenException');
+  assert.equal(await get('pk_a', { referer: 'javascript:alert(1)' }, 60), 'ForbiddenException');
+  assert.equal(await get('pk_a', { referer: 'https://a.test/' + 'x'.repeat(3000) }, 60), 'ForbiddenException', 'oversized header');
+  assert.equal(await get('pk_a', {}, 60), 'ForbiddenException', 'neither header');
+  assert.equal(await get('pk_w', { referer: 'https://shop.w.test/p' }, 60), 'ok', 'wildcard');
+  // Origin present: it wins, a matching Referer does not rescue it
+  assert.equal(await get('pk_a', { origin: 'https://evil.test', referer: 'https://a.test/' }, 60), 'ForbiddenException');
+  assert.equal(await get('pk_a', { origin: 'null', referer: 'https://a.test/' }, 60), 'ForbiddenException', 'sandboxed frame');
+  assert.equal(await get('pk_a', { origin: 'https://a.test' }, 60), 'ok');
+  // an X-App-Id request (mobile) is judged on the app id only
+  assert.equal(await get('pk_a', { 'x-app-id': 'other.app', referer: 'https://a.test/' }, 60), 'ForbiddenException');
+  // POST: no Referer fallback
+  assert.equal(await status(svc.gate({ ip: '203.0.113.61', method: 'POST', headers: { referer: 'https://a.test/' } } as never, 'pk_a', false)), 'ForbiddenException');
+});
+
 const reqO = (ip: string, body: string, origin: string) => ({ ip, headers: { origin }, body: Buffer.from(body) }) as never;
 
 test('ingest guard: the hinted key refused (origin) does not turn away the real key of the body, and the real key stays judged on its own', async () => {

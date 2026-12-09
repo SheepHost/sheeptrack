@@ -1,6 +1,7 @@
 import { HttpException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { config } from '../config.js';
 import { AbortedWhileWaiting, BusyError, fairLimiter, limiter } from '../core/limit.js';
+import { httpFromDbError, isStatementTimeout, isTransactionTimeout } from '../core/db-errors.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { RequestSignal } from '../core/request-signal.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
@@ -26,6 +27,10 @@ class ClientGone extends HttpException { constructor() { super('Client closed re
 /** Queue refusals become answers the dashboard can show (and retry): 429 when one organization has too many queries waiting, 503 otherwise. */
 function translate(e: unknown): unknown {
   if (e instanceof AbortedWhileWaiting) return new ClientGone();
+  // A statement cancelled because the client left (pg_cancel_backend) looks like a timeout: nobody reads that answer.
+  if (RequestSignal.get()?.aborted && (isStatementTimeout(e) || isTransactionTimeout(e))) return new ClientGone();
+  const db = httpFromDbError(e);
+  if (db) return db;
   if (e instanceof BusyError) {
     const retryAfter = Math.max(1, Math.ceil(config.analyticsQueueWaitMs / 2000));
     if (e.reason === 'key_queue_full') return new TooManyRequestsException(retryAfter, 'Too many analyses are already waiting for this organization. Try again in a few seconds.');
