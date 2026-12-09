@@ -32,8 +32,8 @@ const NEW = '__new', MANAGE = '__manage';
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'helpKey($event)', '(document:keydown.escape)': 'closeDrawer()', '(document:keydown.tab)': 'trapTab($event)', '(document:keydown.shift.tab)': 'trapTab($event)' },
   template: `
+    <a class="skip" href="#main" (click)="skipToContent($event)">{{ t('shell.skip') }}</a>
     <st-support-banner />
-    <a class="skip" href="#main">{{ t('shell.skip') }}</a>
     <header class="appbar" [attr.inert]="modal() ? '' : null">
       <a class="brand" routerLink="/overview" [queryParams]="filters.params()" aria-label="SheepTrack"><st-logo [size]="28" /> <strong>SheepTrack</strong></a>
       <button class="search" type="button" (click)="cmds.open.set(true)" [attr.aria-label]="t('palette.open')">
@@ -90,10 +90,16 @@ const NEW = '__new', MANAGE = '__manage';
             }
           </ng-container>
         </st-toolbar>
+        @if (ws.linkMiss(); as m) {
+          <div class="row small miss" role="status" data-test="link-miss">
+            <span>{{ missText(m) }}</span>
+            <button st-button variant="ghost" size="sm" type="button" (click)="ws.clearMiss()">{{ t('common.close') }}</button>
+          </div>
+        }
         @if (tabs(); as tb) {
           <div class="tabs"><st-view-tabs [tabs]="tb" [queryParams]="filters.params()" [label]="t('shell.tabs')" /></div>
         }
-        <main id="main" tabindex="-1"><router-outlet /></main>
+        <main #main id="main" tabindex="-1"><router-outlet /></main>
       </div>
     </div>
     <nav class="quick" [attr.aria-label]="t('shell.quick')" [attr.inert]="modal() ? '' : null">
@@ -136,6 +142,8 @@ const NEW = '__new', MANAGE = '__manage';
     .body { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); align-content: start; flex: 1; min-width: 0; }
     .main { min-width: 0; }
     main { outline: none; }
+    .miss { max-width: 1120px; margin: var(--sp-2) auto 0; padding: var(--sp-2) var(--sp-4); background: var(--surface-2); border-radius: var(--r-control); }
+    .miss span { flex: 1 1 16rem; }
     .tabs { max-width: 1120px; margin-inline: auto; padding-inline: var(--sp-5); }
     .more { anchor-name: --st-filters; }
     .ghchip { anchor-name: --st-github; max-width: 14rem; } .ghchip .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -186,6 +194,7 @@ export class Shell {
   protected readonly t = this.i18n.t;
   protected readonly navOpen = signal(false);
   private readonly menuBtn = viewChild<ElementRef<HTMLButtonElement>>('menuBtn');
+  private readonly mainEl = viewChild<ElementRef<HTMLElement>>('main');
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly narrow = signal(typeof matchMedia === 'function' && matchMedia('(max-width: 900px)').matches);
   /** The drawer is a modal only on phones and tablets: there the page behind it is inert, focus moves in and Escape closes it. */
@@ -291,6 +300,14 @@ export class Shell {
     });
   }
 
+  /** The page has a <base href="/">, so a bare #main link would reload the app at the root: move the focus to the content instead. */
+  protected skipToContent(e: Event): void {
+    e.preventDefault();
+    const m = this.mainEl()?.nativeElement;
+    m?.focus();
+    m?.scrollIntoView({ block: 'start' });
+  }
+
   protected closeDrawer(): void { if (this.modal()) this.navOpen.set(false); }
 
   /** Focus trap of the phone drawer: Tab wraps from its last link to its first (Shift+Tab the other way), and focus that got out comes back. */
@@ -315,7 +332,16 @@ export class Shell {
   }
 
   /** The two trailing entries of the project menu are actions: run them and put the menu back on the current project. */
+  /** The link named an organization or a project this user cannot reach: say what is shown instead. */
+  protected missText(m: { kind: 'org' | 'project'; org: string | null }): string {
+    const org = this.ws.orgs().find((o) => o.id === m.org)?.name ?? '';
+    const project = this.ws.project()?.name;
+    if (m.kind === 'org') return this.t('workspace.missOrg', { org });
+    return project ? this.t('workspace.missProject', { org, project }) : this.t('workspace.missProjectNone', { org });
+  }
+
   protected pickProject(value: string, menu: Select): void {
+    this.ws.clearMiss();
     if (value !== NEW && value !== MANAGE) { void this.filters.set({ project: value || null }); return; }
     menu.value.set(this.filters.value().project ?? '');
     void this.router.navigate(['/projects'], { queryParams: { ...this.filters.params(), ...(value === NEW ? { new: 1 } : {}) } });

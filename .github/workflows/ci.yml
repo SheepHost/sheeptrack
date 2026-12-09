@@ -27,7 +27,7 @@ jobs:
       contents: read
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -74,6 +74,8 @@ jobs:
           retention-days: 3
       - name: SDK size budget (NFR-06)
         run: pnpm --filter @sheeptrack/web size
+      - name: npm tarballs contain only what they should
+        run: node .github/scripts/check-pack.mjs
       - name: publish the sizes in the summary
         if: always()
         run: cat packages/sdk-web/SIZES.md >> "$GITHUB_STEP_SUMMARY"
@@ -81,7 +83,10 @@ jobs:
         run: pnpm audit --prod --audit-level high
       - name: permissive licenses only (NFR-14)
         run: |
-          for f in @sheeptrack/server @sheeptrack/web @sheeptrack/dashboard; do
+          # Every published or deployed package: the server, the dashboard, the player and the SDKs, plus the commercial edition when it is checked out.
+          pkgs="@sheeptrack/server @sheeptrack/web @sheeptrack/dashboard @sheeptrack/player @sheeptrack/cli"
+          if [ -d ee/server ]; then pkgs="$pkgs @sheeptrack/ee-server"; fi
+          for f in $pkgs; do
             pnpm --filter "$f" licenses list --prod --json > "licenses-$(echo $f | tr '/@' '--').json"
           done
           node -e '
@@ -93,12 +98,7 @@ jobs:
               for (const [lic, pkgs] of Object.entries(data)) {
                 if (allowed.has(lic)) continue;
                 // elkjs is EPL-2.0 (weak copyleft): accepted as an unmodified library dependency.
-                // @anthropic-ai/claude-agent-sdk (and its per-platform Claude Code binaries) ships under the Anthropic commercial
-                // terms, reported as "Unknown": accepted by the maintainer for the replay AI summaries (ee/server, module ai_replay).
-                // Named one by one: a new package needs a review before it joins this list.
-                const sdk = new Set(["@anthropic-ai/claude-agent-sdk", ...["darwin-arm64", "darwin-x64", "linux-arm64", "linux-arm64-musl", "linux-x64",
-                  "linux-x64-musl", "win32-arm64", "win32-x64"].map((p) => "@anthropic-ai/claude-agent-sdk-" + p)]);
-                const exempt = (n, l) => (n === "elkjs" && l === "EPL-2.0") || (l === "Unknown" && sdk.has(n));
+                const exempt = (n, l) => n === "elkjs" && l === "EPL-2.0";
                 for (const p of pkgs) if (!exempt(p.name, lic)) bad.push(`${f}: ${p.name}@${p.versions} (${lic})`);
               }
             }
@@ -193,8 +193,7 @@ jobs:
   docker-build:
     name: linux/amd64 image build (no publication)
     needs: [node, semgrep]
-    # Disabled: the image build is no longer checked on PRs.
-    if: false
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v')
     runs-on: pitlane
     permissions:
       contents: read

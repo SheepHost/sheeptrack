@@ -40,6 +40,16 @@ services:
       S3_BUCKET: ${S3_BUCKET:-sheeptrack}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
       S3_SECRET_KEY: ${S3_SECRET_KEY:?}
+      # Database dumps: separate bucket (and keys) recommended; empty = the live bucket under backups/.
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION:-}
+      BACKUP_S3_ACCESS_KEY: ${BACKUP_S3_ACCESS_KEY:-}
+      BACKUP_S3_SECRET_KEY: ${BACKUP_S3_SECRET_KEY:-}
+
+      S3_CONNECT_TIMEOUT_MS: ${S3_CONNECT_TIMEOUT_MS:-5000}
+      S3_REQUEST_TIMEOUT_MS: ${S3_REQUEST_TIMEOUT_MS:-30000}
+      S3_MAX_SOCKETS: ${S3_MAX_SOCKETS:-64}
       JWT_SECRET: ${JWT_SECRET:?}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
       PUBLIC_URL: ${PUBLIC_URL:?public URL of the instance, e.g. https://analytics.example.com}
@@ -69,14 +79,6 @@ services:
       DEFAULT_PLAN: ${DEFAULT_PLAN:-}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
-      # AI session summaries (Claude Agent SDK): the instance's fallback credential; without it, only organizations that have
-      # saved their own key get summaries. CLAUDE_CODE_OAUTH_TOKEN: reserved for an instance used by the subscription holder.
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
-      REPLAY_AI_MODEL: ${REPLAY_AI_MODEL:-claude-sonnet-5-5}
-      REPLAY_AI_EFFORT: ${REPLAY_AI_EFFORT:-low}
-      REPLAY_AI_RATE_PER_HOUR: ${REPLAY_AI_RATE_PER_HOUR:-20}
-      REPLAY_AI_TIMEOUT_MS: ${REPLAY_AI_TIMEOUT_MS:-90000}
       API_RATE_PER_SECOND: ${API_RATE_PER_SECOND:-10}
       API_RATE_BURST: ${API_RATE_BURST:-50}
       API_UPLOAD_RATE_PER_SECOND: ${API_UPLOAD_RATE_PER_SECOND:-50}

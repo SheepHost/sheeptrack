@@ -2,10 +2,10 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { ActivatedRoute, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
-import { Badge, Button, Skeleton, Toasts } from '../../ui';
+import { Badge, Button, ConfirmSheet, Skeleton, Toasts } from '../../ui';
 import { Select } from '../../ui/select';
 import { LoadError } from '../observe/load-error';
-import { PLANNED_MODULES, GB, MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, seatFloor, usageRows } from './billing.logic';
+import { PLANNED_MODULES, GB, MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, chargesNow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, seatFloor, usageRows } from './billing.logic';
 import { Entitlements } from './entitlements';
 import { BillingCatalog, Billing, BillingOrder, CatalogPlan, Limits, OrganizationApi, PlanKey, SoldPlan } from './organization.api';
 
@@ -21,7 +21,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
  */
 @Component({
   selector: 'st-organization-billing',
-  imports: [Badge, Button, LoadError, Select, Skeleton],
+  imports: [Badge, Button, ConfirmSheet, LoadError, Select, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (failed()) {
@@ -65,8 +65,12 @@ export const billingTone = (status: string) => (status === 'active' || status ==
         </ul>
 
         <h3>{{ t('org.billing.plans') }}</h3>
-        <st-select [label]="t('org.billing.currency')" [options]="currencyOptions()" [value]="currency()" (valueChange)="currency.set($event)" />
-        @if (paid()) { <p class="muted small">{{ t('org.billing.currencyLocked') }}</p> }
+        @if (paid()) {
+          <p data-test="currency-fixed"><span class="muted">{{ t('org.billing.currency') }}</span> <strong>{{ currency().toUpperCase() }}</strong></p>
+          <p class="muted small">{{ t('org.billing.currencyLocked') }}</p>
+        } @else {
+          <st-select [label]="t('org.billing.currency')" [options]="currencyOptions()" [value]="currency()" (valueChange)="currency.set($event)" />
+        }
 
         <div class="plans">
           @for (p of plans(); track p.key) {
@@ -124,6 +128,9 @@ export const billingTone = (status: string) => (status === 'active' || status ==
           </div>
         }
       </section>
+      <st-confirm-sheet [open]="!!confirming()" (openChange)="$event || confirming.set(null)" [title]="t('org.billing.confirm.title')"
+        [message]="confirming() ? t('org.billing.confirm.charge', { plan: planName(confirming()!), price: confirmPrice(confirming()!) }) : ''"
+        [confirmLabel]="t('org.billing.confirm.ok')" (confirmed)="confirmed()" />
     }
   `,
   styles: `
@@ -160,6 +167,8 @@ export class OrganizationBilling {
   protected readonly failed = signal(false);
   protected readonly busy = signal<SoldPlan | 'portal' | 'resume' | null>(null);
   protected readonly currency = signal('');
+  /** A change that is invoiced at once, waiting for the owner's confirmation. */
+  protected readonly confirming = signal<SoldPlan | null>(null);
   protected readonly seats = signal(3);
   protected readonly maxSeats = MAX_SEATS;
   protected readonly tone = billingTone;
@@ -255,7 +264,27 @@ export class OrganizationBilling {
 
   /** Subscribe (Stripe Checkout) or change the live subscription (no new payment page). */
   protected async choose(plan: SoldPlan) {
-    if (this.busy() || this.action(plan) === 'current') return;
+    const act = this.action(plan);
+    if (this.busy() || act === 'current') return;
+    // Money moves right away: say so first. Checkout (Stripe's own page) and changes that wait for the period end need no extra step.
+    if (this.paid() && chargesNow(act, this.data()?.seats ?? null, this.seats())) { this.confirming.set(plan); return; }
+    await this.apply(plan);
+  }
+
+  protected async confirmed() {
+    const plan = this.confirming();
+    this.confirming.set(null);
+    if (plan) await this.apply(plan);
+  }
+
+  /** Monthly price the owner is about to pay, for the confirmation text. */
+  protected confirmPrice(plan: SoldPlan): string {
+    const total = planTotal(planOf(this.catalog(), plan), this.currency(), plan === 'enterprise' ? this.seats() : 1);
+    return total == null ? '—' : this.t('org.billing.perMonth', { price: formatMoney(this.i18n.lang(), this.currency(), total) });
+  }
+
+  private async apply(plan: SoldPlan) {
+    if (this.busy()) return;
     const order = this.orderFor(plan);
     await this.run(plan, async () => {
       if (this.paid()) return this.change(order);

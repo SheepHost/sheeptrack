@@ -4,10 +4,11 @@
 
 | Time (server) | Task | Role |
 |---|---|---|
-| 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of `consent_logs`, deletion of organizations whose grace period has elapsed |
+| 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of persons (with their identity links and cohort memberships), orphaned identity links, issues not seen within the event retention and replay AI summaries older than the replay retention (all per project, in batches), purge of `consent_logs`, purge of `audit_log` (`AUDIT_LOG_RETENTION_DAYS`, longer with the `audit_log_advanced` module; an organization whose module check fails is skipped until the next run), deletion of organizations whose grace period has elapsed |
+
 | 03:00 | `reconcile` | S3 blobs without a row / rows without a blob (objects younger than 24 h are ignored) |
 | 03:45 | `metering` | compares `org_usage` with the stored data; a gap > 1 % = warning + metrics `sheeptrack_usage_drift_ratio_max`, `sheeptrack_usage_drift_organizations` |
-| 04:15 | `backup` | `pg_dump` (custom format, compressed) to `s3://<bucket>/backups/`, 14 days of retention |
+| 04:15 | `backup` | `pg_dump` (custom format, compressed) to `s3://<backup bucket>/backups/` (`BACKUP_S3_BUCKET`, the live bucket if unset), 14 days of retention |
 
 Several replicas: only one runs each task (PostgreSQL session lock).
 
@@ -16,8 +17,9 @@ Several replicas: only one runs each task (PostgreSQL session lock).
 `DATABASE_MIGRATE_URL` (startup migrations; also the backup connection when `DATABASE_BACKUP_URL` is not set), `DATABASE_BACKUP_URL` (read-only role `sheeptrack_backup` for the backup: the application role is subject to RLS and would see nothing; when set, `entrypoint.sh` starts the server without `DATABASE_MIGRATE_URL`), `METRICS_TOKEN`,
 `OPERATOR_EMAILS` (comma-separated list, verified email required), `REQUIRE_EMAIL_VERIFICATION` (default `true` in multi mode;
 do not set it to `false` in multi-tenant production), `SIGNUP_RATE_PER_HOUR` (default 5 per IP), `ORG_DELETION_GRACE_DAYS` (default 14),
-`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`,
-`REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR`, `REPLAY_AI_TIMEOUT_MS` (see AI session summaries).
+`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing).
+Object storage client: `S3_CONNECT_TIMEOUT_MS` (default 5000), `S3_REQUEST_TIMEOUT_MS` (default 30000, an idle-socket timeout: a transfer
+that keeps moving is not cut) and `S3_MAX_SOCKETS` (default 64, per replica). Raise the pool if replay reads queue behind exports.
 The image must contain the `pg_dump` client (same major version as PostgreSQL).
 
 ## Analytics concurrency and queue
@@ -46,36 +48,14 @@ a URL the same way, so their clicks do not share the same grid. An event is `mob
 - `GET .../heatmaps/clicks|scroll|snapshot` accept `device=desktop|mobile`. Without this parameter, devices are added together (previous
   behavior); the `clicks` response also gives `devices` (clicks per device).
 
-## AI session summaries (Claude Agent SDK)
+## AI session summaries (not available yet)
 
-An organization can register its own Anthropic API key in *Organization > AI* (admins; verified with Anthropic before saving, encrypted with `ENCRYPTION_KEY`, never returned by the API, audit actions `organization.ai_key.set`/`remove`): it takes precedence over the instance key. Without an organization key, the feature is disabled as long as neither `ANTHROPIC_API_KEY` nor `CLAUDE_CODE_OAUTH_TOKEN` is set: `GET`/`POST /api/v1/projects/:id/sessions/:sid/ai-summary`
-answer `{ "status": "not_configured" }` and no process is started. The API key wins if both are set.
-On a shared instance, use `ANTHROPIC_API_KEY`: `CLAUDE_CODE_OAUTH_TOKEN` (Claude subscription) is reserved for an instance whose
-users are the subscription holder; Anthropic's terms forbid serving other people with it.
+The summaries were removed: SheepTrack does not use the Claude Agent SDK and does not ship the Claude Code binary. The `ai_replay` module key still exists (licences already issued stay valid) and is shown as "coming soon"; a future version will call the Anthropic API directly.
 
-- **What goes to the model**: a text timeline of a few KB built from the session's events (pages, clicks with
-  selector, fields touched without their value, errors, failed requests, rage/dead/error clicks, `console.warn`/`error`, idle periods).
-  Never the video, nor `distinct_id`, nor email, nor typed value, nor URL parameter, nor custom event property
-  (`apps/server/src/core/timeline.ts`). Everything goes through allow-lists: a path segment is kept only if it
-  appears in a list of common route words (`/alice/settings` becomes `/:param/settings`), and only http(s) or relative URLs
-  pass (`mailto:`, `tel:`, `data:` become `(url)`); a selector is reduced to its tags and the `role`, `type` and
-  `data-pt-*` attributes, with a value only for known `type`/`role` values; an error or console message only passes on its type
-  (`TypeError`), its level and a fixed category ("network failure", "not a function"…), never its words. The text produced by the model goes through
-  the same filter for identifying patterns (emails, identifiers, tokens, IPs, long numbers) before being stored and returned by MCP. This is what makes a summary cheap (about 1 to 3k input tokens).
-- **Execution**: the server launches Claude Code through the Agent SDK (native binary embedded in the image, package `…-linux-x64-musl` or
-  `…-linux-arm64-musl`, libraries `libgcc`/`libstdc++`). No tools (`tools: []`, `allowedTools: []`, tool requests denied), one turn,
-  no settings, MCP or `CLAUDE.md` read from disk, no session kept, subprocess environment reduced to the key: the database, S3
-  and the server's secrets are not passed to it. Temporary files in `$TMPDIR/sheeptrack-claude`.
-- **Cost and rate**: `REPLAY_AI_RATE_PER_HOUR` summaries per project and per hour (default 20, 429 with `Retry-After` beyond that), effort
-  `REPLAY_AI_EFFORT` (default `low`), maximum delay `REPLAY_AI_TIMEOUT_MS` (default 90 s, 503 afterwards). Each summary logs its tokens and
-  cost; they are also stored in `replay_ai_summaries` (`input_tokens`, `output_tokens`, `cost_usd`).
-- **Storage**: table `replay_ai_summaries` (RLS by organization), one row per session, replaced on regeneration and deleted with the
-  session (cascading foreign key: deletion, GDPR erasure, retention).
-- **MCP**: tool `summarize_session`, absent from the default list; an admin ticks it in Settings > AI agents (MCP).
-- **License**: `@anthropic-ai/claude-agent-sdk` is not under an open-source license (Anthropic's commercial terms, `pnpm licenses`
-  reports it as "Unknown"). It is no longer a dependency of the AGPL server: only `ee/server` (module `ai_replay`, commercial license) pulls
-  it in, and the image published without `ee/` does not embed it. The summary code is in `ee/server/src/replay-ai/`; the anonymized
-  timeline (`apps/server/src/core/timeline.ts`) stays in the core because the MCP filter depends on it.
+- The variables `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `REPLAY_AI_*` are no longer read. They can be deleted from the environment of existing deployments.
+- The routes `.../sessions/:sid/ai-summary`, the *Organization > AI* tab (organization key) and the MCP tool `summarize_session` are gone.
+- The tables and columns they used are kept, unused: `replay_ai_summaries` and `organizations.ai_api_key`, `ai_api_key_hint`, `ai_api_key_set_at`. Existing rows stay in the organization export and are deleted with their session or organization as before. A key saved earlier stays encrypted in the database and is never returned by the API.
+- The anonymized timeline (`apps/server/src/core/timeline.ts`) stays in the core: the MCP filters use it, and the future summaries will build on it.
 
 ## Billing (Stripe, multi mode)
 
@@ -92,8 +72,12 @@ The hosted offer sells two plans, **Premium** and **Enterprise**; an organizatio
    unless you need a special plan (see point 4 below).
 4. **Webhook**: endpoint `https://<domain>/api/v1/billing/webhook`, events `checkout.session.completed` and
    `customer.subscription.created|updated|deleted`. Copy the signing secret into `STRIPE_WEBHOOK_SECRET`.
-5. **Customer portal**: enable the Customer Portal in Stripe (payment method, invoices, cancellation). Plan and seat changes are made on the Plan page
-   of the dashboard, not in the portal.
+5. **Customer portal**: enable the Customer Portal in Stripe for the payment method, invoices and cancellation only. Leave
+   "Customers can switch plans" and "Customers can change quantity" off: plan and seats are changed from the Plan page of the
+   dashboard (`PATCH …/billing/subscription`), where the server checks them. A subscribed organization does not go through Checkout again.
+   If a portal change gets through anyway (a setting left on), the server does not trust it: on the next webhook it brings the
+   subscription back to a valid order (one plan line, Premium with quantity 1, Enterprise with at least 3 seats and at least the
+   current members, at most 10 000), without proration, and unknown prices grant nothing.
 
 Behavior: only the organization owner subscribes or opens the portal (no API key or support session). On each event
 the server re-reads the subscription from Stripe, which makes replayed or out-of-order events harmless. Statuses `active`, `trialing`
@@ -108,7 +92,7 @@ Model: self-hosted is 100 % free with no limit (`TENANCY_MODE` ≠ `multi`: neve
 | | Free | Premium | Enterprise |
 |---|---|---|---|
 | Projects | 1 | unlimited | unlimited |
-| Modules | none | `ai_replay`, plus `extended_replay` and `s3_export` (planned) | Premium + `sso`, plus `audit_log_advanced` (planned) |
+| Modules | none | `ai_replay`, plus `extended_replay` and `s3_export` (planned) | Premium + `sso` and `audit_log_advanced` |
 | Monthly quotas | 50,000 events, 100 replays, 500 MB | 1,000,000 events, 2,000 replays, 20 GB | 5,000,000 events, 10,000 replays, 100 GB |
 | Billing | – | one subscription, quantity 1 | per seat, quantity = seats, **minimum 3** |
 
@@ -175,7 +159,7 @@ API (used by the dashboard and the pricing page):
   `currency`, `usage`, `limits`, `pendingChange: { plan, seats, effectiveAt } | null`. The `paidProjects` fields no longer exist.
 - `POST …/billing/checkout` and `PATCH …/billing/subscription` with `{ plan: "premium" | "enterprise", currency?, seats? }` → `{ url }`.
   `seats` only applies to Enterprise (default: the current members, at least 3). The `{ planId }` body of the old checkout (operator
-  plans) is still accepted. The Stripe portal is used for the card, invoices and cancellation.
+  plans) is still accepted. The Stripe portal is used for the card, invoices and cancellation only.
 
 Mid-month changes: an increase (Premium to Enterprise, more seats) is invoiced immediately on a pro-rata basis
 (`always_invoice`) and granted at once. A decrease (Enterprise to Premium, fewer seats) is neither refunded nor credited
@@ -183,7 +167,12 @@ Mid-month changes: an increase (Premium to Enterprise, more seats) is invoiced i
 modules, quotas) until `currentPeriodEnd` (`pendingChange` announces them). No project or member is deleted: beyond the cap
 you simply can no longer create more. A cancellation at the end of the period (Stripe portal) keeps all rights until the end; the Plan page
 offers to resume it (`PATCH` with the current plan). A Stripe customer is tied to a single currency: it is kept after cancellation
-(409 if another one is requested). Organization deletion: the subscription is canceled in Stripe before the purge, whatever it contains.
+(409 if another one is requested). One paid Checkout per organization: starting a Checkout is serialized per organization,
+expires the unpaid sessions started earlier, and is refused (409) while a subscription is active or pending, or while the
+deletion of the organization is scheduled. If a second subscription of the same customer is paid anyway, the webhook cancels
+it at Stripe (prorated) and does not mirror it (audit `billing.subscription.duplicate_cancel`). Organization deletion: every live
+subscription of the customer is canceled in Stripe and open Checkout sessions are expired before the purge, whatever they contain;
+a Stripe failure keeps the organization for the next run.
 
 **Migration of existing organizations** (migration `20261207000000_two_plans`, no intervention needed): an organization whose
 subscription is paid (`active`, `trialing`, `past_due`) and which has paid projects or modules becomes **Premium**, or
@@ -199,7 +188,7 @@ reads `error` and `module`). The decision:
 - valid instance license key (active or in grace period) that lists the module: granted, for all organizations;
 - otherwise, hosted offer (`multi` mode with Stripe): the organization's subscription (`EntitlementsService.hasModule`, read from the database on
   each request, no cache: a webhook takes effect on the next request). The module counts as long as the subscription is `active`,
-  `trialing` or `past_due`, according to its plan (Premium: 3 module keys, Enterprise: 5; `extended_replay`, `s3_export` and `audit_log_advanced` have no feature yet and are labelled "planned" wherever they are shown); after a plan decrease, the modules stay until
+  `trialing` or `past_due`, according to its plan (Premium: 3 module keys, Enterprise: 5; `extended_replay` and `s3_export` have no feature yet and are labelled "planned" wherever they are shown); after a plan decrease, the modules stay until
   the due date (`retainedUntil`); ended subscription: denied;
 - otherwise (self-hosted, or `multi` without Stripe): denied. An organization with no plan or subscription has no modules.
 Without an organization (instance task), only the license can grant. If reading the subscription fails, the error propagates (500):
@@ -211,6 +200,13 @@ the module never opens by default. The `features.sso = false` field of a plan re
 - Not set: accessible only for a direct connection from a private network (127/8, 10/8, 172.16/12, 192.168/16, ::1, fc00::/7)
   **and** without an `X-Forwarded-For`/`Forwarded`/`X-Real-IP` header; traffic that went through Traefik gets 404. Prometheus therefore scrapes the app
   directly on the internal network (`app:3000/metrics`), never through the public domain.
+
+## Ingestion: clock correction, ids, consent receipts
+
+- The `sent_at` of an event batch is the client clock when it built the batch. When it is ahead of the server clock by more than 2 minutes (and by less than 400 days), the batch's event timestamps are shifted back by that gap, so a device with a fast clock lands at the right time instead of being clamped to "now". A `sent_at` behind the server is ignored (SDKs resend a batch with its original `sent_at`, so it may only mean "retried later"). A missing, empty or malformed `sent_at` changes nothing. Event `ts` and `sent_at` are ISO 8601 only; a time without a zone is read as UTC, whatever the server's time zone. A shifted event is deduplicated on its id (like a clamped one), over a 24-hour window. Replay chunks carry no `sent_at`: their timestamps are only clamped (not in the future, not before 2000).
+- Distinct, session, anonymous and consent ids: 1 to 200 characters (consent id: 100), with no control character (line breaks, NUL, DEL, C1, U+2028/9). An event with a bad id is refused alone; the rest of the batch is stored.
+- Consent receipts are stored rows kept for `CONSENT_LOG_RETENTION_DAYS`; they are not part of the plan usage. Their write rate is bounded instead: 20 per second per IP (burst 100) and, per project, 50 per second (burst 200) for consent ids the project has not stored before. A change for a consent id already stored skips that project limit; it meets a project-wide backstop (150 per second, burst 600) and then a budget of its own consent id (burst 5, then one more every 10 seconds); a change refused by the backstop does not use a token of its consent id. A withdrawal that takes back a stored grant (a `withdraw` receipt that turns off a category, other than `necessary`, granted by the newest stored row of its consent id) is always stored: it meets none of these limits, and over the per-IP limit it gets through on a separate per-IP budget for its database read (5 per second, burst 25). It needs no other bound: each one turns off at least one category of a stored grant, so their number is at most the number of categories granted, and grants are limited. Receipts of one consent id are handled one at a time (a database lock), so concurrent withdrawals of the same grant store one row. A withdrawal that takes nothing back (an unknown consent id, a grant already withdrawn) is limited like any other receipt; when it meets the budget of its consent id and the newest stored row is already a withdrawal, it is answered like a repeat (202 with that row). A withdrawal refused by the per-IP read budget, or whose write failed, is not stored and nothing is held in memory: the old grant stays valid until the SDK retries it and it is stored. Only a client that floods from the same IP (or /64) can cause that refusal. Over a limit the answer is 429 with `Retry-After` (the SDKs retry it). A receipt identical to the newest stored row of the same consent id (same policy version, source and choices), less than 60 seconds old, is answered 202 with the id of that row and is not stored again; this is decided from the database, so every instance agrees. Any other content (a withdrawal, another choice, going back to an earlier choice) is stored. The rate limits are per instance (in memory).
+- Deleting a project (or an organization) makes its public keys, the current one and the rotation overlap one, stop working at once on that instance; other replicas honour them until their own 30-second cache expires.
 
 ## Restoring a backup
 
@@ -238,6 +234,8 @@ Restoring a single organization is not tooled in v1 (backups are global).
 
 - Request: `POST /api/v1/organizations/:orgId/deletion` (owner); can be canceled (`DELETE`) until the grace period has elapsed. Do the export beforehand
   (`POST .../export`, download `GET .../exports/:id`): exports are deleted with the organization.
+  An export leaves out rows already past their project's retention (events, sessions, replay chunks, heatmaps, consent receipts), as the daily job would delete them. It reads page by page and holds no long transaction, so a big organization takes as long as it needs; it is not one snapshot.
+  An archive is a copy: erasing a person or letting retention run later does not change an archive already made.
 - Support access: the owner grants it (`POST .../support-access`, 1 to 168 h), the operator uses `POST /api/v1/operator/support/impersonate`.
   `GET /api/v1/me` returns `support: { expiresAt }` during a support session (banner to be displayed by the dashboard).
 
@@ -266,6 +264,11 @@ change server settings). With 2 to 4 cores, keep `max_parallel_workers` equal to
   `CREATE INDEX CONCURRENTLY events_202610_cover ON events_202610 (project_id, name, ts) INCLUDE (organization_id, distinct_id, session_id, environment);`
   then `CREATE INDEX ... ON ONLY events (...)` and `ALTER INDEX ... ATTACH PARTITION`; the migration then finds equivalent indexes. The migration also fills
   `pageview_facts` from the existing events (one pass, write lock on `events` for the duration of the transaction).
+- **Migration `20261210130000_issues_explorer_indexes`** (session filter, issue occurrences, issues by first seen): same procedure as the covering indexes above.
+  Build per partition without locking, then attach to the parent indexes created with `ON ONLY`; the migration then finds them. Definitions:
+  `CREATE INDEX CONCURRENTLY events_202612_session ON events_202612 (project_id, session_id, ts) WHERE session_id IS NOT NULL;` and
+  `CREATE INDEX CONCURRENTLY events_202612_fingerprint ON events_202612 (project_id, (props ->> 'fingerprint'), ts) WHERE name = '$error';`
+  (parent names: `events_project_id_session_id_ts_idx`, `events_error_fingerprint_idx`). The `issues` index is small: no special step.
 - **Migration `20261209000000_utm_dimensions` (utm medium, term, content)**: `prisma migrate deploy` runs the file in a single transaction.
   Its `ALTER TABLE pageview_facts` takes an exclusive lock and holds it while `rebuild_pageview_facts()` rewrites every page view fact:
   ingestion batches that hold a `$pageview` / `$screen` wait during that time (the insert trigger writes into `pageview_facts`), and so do
@@ -298,7 +301,22 @@ change server settings). With 2 to 4 cores, keep `max_parallel_workers` equal to
 - **`pageview_facts`**: derived table, ~200 bytes per page view, deleted with the events (GDPR erasure, retention, organization purge). Repair:
   `SELECT rebuild_pageview_facts('<project_id>');` with the owner role (`DATABASE_MIGRATE_URL`). Without an argument: all projects.
 
-## Marketing site: generated `/sitemap.xml` and `/robots.txt` (`FRONT_OFFICE=true`)
+## Removing or demoting a member
+
+Access must not outlive the right to grant it, so what a person created is revoked when they leave or their role drops
+(`apps/server/src/orgs/revocation.ts`, same transaction as the change, counts in the audit log entry):
+
+| Created | Needs | Revoked when the role (in that project for keys and links) is below |
+|---|---|---|
+| API key | admin | admin |
+| Project-wide share link | admin | admin |
+| Replay share link | member | member |
+| Pending invitation | admin (owner for an owner invitation) | admin; an owner invitation when below owner |
+
+A per-project role override counts for keys and links of that project; invitations only follow the organization role.
+Setting or removing an override re-checks the person. A removed member loses all of it. A raise never revokes anything,
+and revoked keys and links are not restored by a later promotion.
+ generated `/sitemap.xml` and `/robots.txt` (`FRONT_OFFICE=true`)
 
 With `FRONT_OFFICE=true` the server serves the site build found in `SITE_DIR`. Two files are **not** served from the build but generated on each request, so they always match the instance:
 

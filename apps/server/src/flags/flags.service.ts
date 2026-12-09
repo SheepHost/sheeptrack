@@ -14,7 +14,7 @@ import { UUID_RE } from '../auth/auth.guard.js';
 import { cohortIds, flagProps, isServerOnly, resolveCohorts } from '../ingest/ingest.lib.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import type { CreateFlagDto, EvaluateFlagDto, ListFlagsQuery, UpdateFlagDto } from './dto.js';
-import { effectiveActive, toFlagDefinition, validateRules } from './flags.lib.js';
+import { MAX_FLAGS_PER_PROJECT, effectiveActive, toFlagDefinition, validateRules } from './flags.lib.js';
 
 /** Longest chain of `dependsOn` from a flag up to its root: evaluation walks it, and the check stops there. */
 export const MAX_DEPENDENCY_CHAIN = 20;
@@ -31,6 +31,13 @@ export interface FlagSnapshot {
   scheduleOn: string | null;
   scheduleOff: string | null;
   dependsOn: string | null;
+}
+
+/** JSON text with object keys sorted: Postgres jsonb stores keys in its own order, so the same rules can read back in a different key order than they were sent. */
+export function canonicalJson(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) => (x && typeof x === 'object' && !Array.isArray(x)
+    ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => Number(a > b) - Number(a < b)))
+    : x));
 }
 
 export const snapshot = (f: FeatureFlag): FlagSnapshot => ({
@@ -157,6 +164,7 @@ export class FlagsService {
       if (await tx.featureFlag.findUnique({ where: { projectId_key_environment: { projectId, key: dto.key, environment: env } }, select: { id: true } })) {
         throw new ConflictException(`Flag "${dto.key}" already exists in ${env}`);
       }
+      if (await tx.featureFlag.count({ where: { projectId } }) >= MAX_FLAGS_PER_PROJECT) throw new BadRequestException(`A project holds at most ${MAX_FLAGS_PER_PROJECT} flags`);
       await this.checkDependency(tx, projectId, env, dto.key, next.dependsOn);
       const created = await tx.featureFlag.create({
         data: { projectId, organizationId: t.orgId!, key: dto.key, environment: env, ...this.data(next), updatedBy: userId(t.principal) },
@@ -201,7 +209,7 @@ export class FlagsService {
       const before = snapshot(cur);
       const after = withServerOnly(next(before));
       this.validate(after, cur.key);
-      if (JSON.stringify(before) === JSON.stringify(after)) return { row: cur, changed: false };
+      if (canonicalJson(before) === canonicalJson(after)) return { row: cur, changed: false };
       await this.checkDependency(tx, projectId, cur.environment, cur.key, after.dependsOn);
       const { count } = await tx.featureFlag.updateMany({ where: { id: cur.id, version: cur.version }, data: { ...this.data(after), version: cur.version + 1, updatedBy: userId(t.principal) } });
       if (!count) throw new ConflictException('The flag was modified concurrently, reload it');

@@ -37,21 +37,21 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | yes | object storage |
 | `PUBLIC_URL` | yes | public URL of the instance, e.g. `https://analytics.example.com` |
 | `S3_BUCKET`, `S3_REGION` | no | default to `sheeptrack`, `us-east-1` |
+| `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY` | no | where the daily database dumps go, see section 5. Default: the live bucket under `backups/` |
 | `JWT_SECRET`, `ENCRYPTION_KEY` | yes | sessions and secret encryption; with an https `PUBLIC_URL`, the server refuses to start if either is shorter than 32 characters or contains `change-me` |
-| `TRUST_PROXY` | **yes** | IP of the Traefik container only (`docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}" dokploy-traefik`). Never a whole subnet: any container on the network could then spoof the client IP via `X-Forwarded-For`. |
+| `TRUST_PROXY` | **yes** (production compose) | Unset or empty (the server's default): `X-Forwarded-For` is ignored and the proxy's own address is taken as the client. Set it to the IP of the Traefik container only (`docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}" dokploy-traefik`). Never a whole subnet: any container on the network could then spoof the client IP via `X-Forwarded-For`. |
 | `PLAYER_ORIGIN` | no | absolute URL of a **second domain** serving the same app (e.g. `https://player.analytics.example.com`). Without it, the replay stays blank (see below). |
 | `TENANCY_MODE` | no | `single` (default) or `multi` |
 | `SIGNUP_ENABLED` | no | open sign-up, `multi` only |
 | `SMTP_URL`, `SMTP_FROM` | no (**yes** in `multi`) | invitation, verification and password-reset emails ("Forgot your password?"). In `multi`, email verification is on by default: without SMTP, new accounts never receive their link (without SMTP, the logs contain only the recipient and the subject; the link is written there only outside production, i.e. `NODE_ENV` ≠ `production`) |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | no | SSO |
 | `CONSENT_LOG_RETENTION_DAYS`, `LOG_LEVEL` | no | default to 395 and `info` |
+| `AUDIT_LOG_RETENTION_DAYS`, `AUDIT_LOG_ADVANCED_RETENTION_DAYS` | no | days the audit log is kept: 365 for everyone, 1825 for organizations with the `audit_log_advanced` module. `0` keeps entries forever |
 | `OPERATOR_EMAILS` | no | instance operators (plans, organizations, support); verified email required |
 | `METRICS_TOKEN` | no | Bearer token for `/metrics`; empty = internal network only |
 | `REQUIRE_EMAIL_VERIFICATION`, `SIGNUP_RATE_PER_HOUR`, `ORG_DELETION_GRACE_DAYS`, `DEFAULT_PLAN` | no | `multi` mode: default to `true`, 5, 14, no plan |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | no | self-service billing (both or neither), webhook `POST /api/v1/billing/webhook` |
 | `GITHUB_API_URL` | no | GitHub API of the per-project integration (*Settings > Project > GitHub*), defaults to `https://api.github.com`; GitHub Enterprise Server: `https://<host>/api/v3`. Webhook to add in the repository: `POST /api/v1/github/webhook/<project id>` |
-| `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` | no | AI session summaries (Claude Agent SDK). Either a Claude Console key, or a subscription token obtained with `claude setup-token`. Optional: each organization can also enter its own Anthropic API key in *Organization > AI* (encrypted with `ENCRYPTION_KEY`, takes priority over the instance key). With no key at all, the feature is disabled (the dashboard says so) |
-| `REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR` | no | default to `claude-sonnet-5-5`, `low`, 20 summaries per project per hour |
 | `API_RATE_PER_SECOND`, `API_RATE_BURST` | no | REST API limit per private `sk_…` key (defaults: 10 requests per second, burst of 50); the MCP has its own limit. `API_UPLOAD_RATE_PER_SECOND`, `API_UPLOAD_RATE_BURST`: separate bucket for source map uploads (50 and 500); `SOURCEMAP_UPLOAD_CONCURRENCY`, `SOURCEMAP_UPLOAD_PER_KEY`, `SOURCEMAP_UPLOAD_TIMEOUT_MS`: source map uploads processed at the same time (8, at most 4 per key; each keeps its file in memory, up to 50 MB) and the delay (120 s) after which a too-slow upload is cut off |
 
 3. Check that the `dokploy-network` network exists (created by Dokploy).
@@ -84,7 +84,9 @@ These options do not widen any sandbox: the player's internal iframe stays `allo
 
 ## 5. Backup and restore
 
-The server runs its own daily backup at 04:15: `pg_dump` (custom format, compressed) uploaded to the S3 bucket under `backups/`, with 14 days of retention (older dumps are deleted). `DATABASE_BACKUP_URL` should be set (role `sheeptrack_backup`: read-only, bypasses RLS, cannot write; the production compose sets it when `BACKUP_DB_PASSWORD` is set), otherwise the backup falls back to `DATABASE_MIGRATE_URL` if present and is skipped if neither is set and a warning is written to the logs. The dump is held in memory before upload: on a very large database, plan for the matching amount of RAM.
+The server runs its own daily backup at 04:15: `pg_dump` (custom format, compressed) uploaded to S3 under `backups/`, with 14 days of retention (older dumps are deleted). `DATABASE_BACKUP_URL` should be set (role `sheeptrack_backup`: read-only, bypasses RLS, cannot write; the production compose sets it when `BACKUP_DB_PASSWORD` is set), otherwise the backup falls back to `DATABASE_MIGRATE_URL` if present and is skipped if neither is set and a warning is written to the logs. The dump is held in memory before upload: on a very large database, plan for the matching amount of RAM.
+
+Keep the dumps apart from the live data: create a second bucket, ideally with its own access keys, and set `BACKUP_S3_BUCKET` (plus `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY` together; `BACKUP_S3_ENDPOINT` and `BACKUP_S3_REGION` default to the live ones). Without `BACKUP_S3_BUCKET`, the dumps go to the live bucket and a warning is logged on the first backup after each start. The backup keys need to write, list and delete in their bucket only.
 
 Manual backup (before an update, for example):
 
@@ -106,9 +108,10 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 
 | Module | What it enables |
 |---|---|
-| `ai_replay` | AI session summaries (code in `ee/`, absent from an AGPL instance) |
+| `ai_replay` | AI session summaries: coming soon (the key is valid, no feature behind it yet) |
 | `sso` | Per-organization OIDC SSO configuration (SSO login that is already configured never stops working) |
-| `extended_replay`, `s3_export`, `audit_log_advanced` | Planned (coming soon): the keys exist and licences may list them, but there is no feature yet (see docs/TODO.md) |
+| `audit_log_advanced` | Audit log filters, CSV/NDJSON export and a longer retention (commercial edition) |
+| `extended_replay`, `s3_export` | Planned (coming soon): the keys exist and licences may list them, but there is no feature yet (see docs/TODO.md) |
 
 **Self-hosted instance**: without a key, the whole core works and the paid modules are off (402 `module_required` on their routes). To enable them, put the key you received from the vendor in the environment:
 

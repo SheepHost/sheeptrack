@@ -1,11 +1,16 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
 import { apiUrl, seg } from '../../core/api';
 import { Role } from '../../core/models';
 
 export interface Member { userId: string; email: string; name: string | null; role: Role; createdAt: string }
 export interface Invitation { id: string; email: string; role: Role; expiresAt: string; createdAt: string }
 export interface AuditEntry { id: string; actor: string; action: string; target: string | null; metadata: Record<string, unknown>; ts: string }
+export interface AuditFilters { actor?: string; action?: string; q?: string; from?: string; to?: string }
+export interface AuditSearchPage { items: AuditEntry[]; nextCursor: string | null }
+export interface AuditRetention { days: number; baseDays: number }
+export type AuditExportFormat = 'csv' | 'ndjson';
 export interface Limits { ingest_rps?: number; events_per_month?: number; replay_sessions_per_month?: number; replay_bytes_per_month?: number; projects?: number }
 export type UsageCounters = Record<'events' | 'replay_sessions' | 'replay_bytes' | 'flag_evaluations' | 'projects', number>;
 /** `daily` is optional: older servers do not return it. */
@@ -37,8 +42,16 @@ export interface BillingCatalog { enabled: boolean; defaultCurrency: string; cur
 /** Order sent to checkout and to the subscription change. `seats` only for Enterprise. */
 export interface BillingOrder { plan: SoldPlan; currency: string; seats?: number }
 
-/** Organization > AI: where the replay AI summaries get their Anthropic key. The key itself is never sent back. */
-export interface AiSettings { source: 'organization' | 'instance' | null; keyHint: string | null; setAt: string | null; model: string; checked?: boolean }
+/** GET /organizations/:id/modules: which premium modules the organization can use (hosted plan or instance licence) and the licence state. */
+export interface ModulesInfo { modules: Record<string, boolean>; license: { status: 'not_yet_valid' | 'active' | 'grace' | 'expired'; expiresAt: string | null } | null }
+
+
+/** Only the filters that are set: an empty field must not become `actor=`. */
+export function auditParams(f: AuditFilters, extra: Record<string, string | number> = {}): URLSearchParams {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries({ ...f, ...extra })) if (v !== undefined && v !== '') p.set(k, String(v));
+  return p;
+}
 
 @Injectable({ providedIn: 'root' })
 export class OrganizationApi {
@@ -56,13 +69,20 @@ export class OrganizationApi {
   revokeInvitation(id: string, invId: string) { return this.http.delete<void>(this.u(id, `/invitations/${seg(invId)}`)); }
   resendInvitation(id: string, invId: string) { return this.http.post<void>(this.u(id, `/invitations/${seg(invId)}/resend`), {}); }
   usage(id: string) { return this.http.get<Usage>(this.u(id, '/usage')); }
+  modules(id: string) { return this.http.get<ModulesInfo>(this.u(id, '/modules')); }
   billing(id: string) { return this.http.get<Billing>(this.u(id, '/billing')); }
   billingCatalog() { return this.http.get<BillingCatalog>(apiUrl('/billing/catalog')); }
   checkout(id: string, order: BillingOrder) { return this.http.post<{ url: string }>(this.u(id, '/billing/checkout'), order); }
   updateSubscription(id: string, order: BillingOrder) { return this.http.patch<{ url?: string }>(this.u(id, '/billing/subscription'), order); }
   billingPortal(id: string) { return this.http.post<{ url: string }>(this.u(id, '/billing/portal'), {}); }
-  ai(id: string) { return this.http.get<AiSettings>(this.u(id, '/ai')); }
-  setAiKey(id: string, apiKey: string) { return this.http.put<AiSettings>(this.u(id, '/ai/key'), { apiKey }); }
-  removeAiKey(id: string) { return this.http.delete<AiSettings>(this.u(id, '/ai/key')); }
-  audit(id: string, limit = 200, before?: string) { return this.http.get<AuditEntry[]>(this.u(id, '/audit'), { params: { limit, ...(before ? { before } : {}) } }); }
+  /** Advanced audit log (module `audit_log_advanced`). */
+  auditSearch(id: string, f: AuditFilters, cursor?: string, limit = 100) { return this.http.get<AuditSearchPage>(this.u(id, '/audit/search'), { params: Object.fromEntries(auditParams(f, { limit, ...(cursor ? { cursor } : {}) })) }); }
+  auditRetention(id: string) { return this.http.get<AuditRetention>(this.u(id, '/audit/retention')); }
+  /** A plain link: the browser downloads the stream with the session cookie. */
+  auditExportUrl(id: string, f: AuditFilters, format: AuditExportFormat) { return this.u(id, `/audit/export?${auditParams(f, { format }).toString()}`); }
+  /** One page of the audit log; `nextCursor` (the X-Next-Cursor header) is null on the last page. */
+  async audit(id: string, limit = 200, cursor?: string | null): Promise<{ items: AuditEntry[]; nextCursor: string | null }> {
+    const res = await firstValueFrom(this.http.get<AuditEntry[]>(this.u(id, '/audit'), { params: { limit, ...(cursor ? { cursor } : {}) }, observe: 'response' }));
+    return { items: res.body ?? [], nextCursor: res.headers.get('X-Next-Cursor') };
+  }
 }

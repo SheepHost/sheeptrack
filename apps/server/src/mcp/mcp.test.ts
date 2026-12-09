@@ -7,7 +7,7 @@ import { ANNOTATIONS_LIMIT as SERVICE_ANNOTATIONS_LIMIT } from '../dashboards/da
 import { RateLimiter } from '../core/rate-limiter.js';
 import { mcpCost } from './mcp.controller.js';
 import { APPROXIMATE_NOTE, MIN_GROUP, SUPPRESSED_NOTE, checkValueProperty, scrubFields, suppressSmallGroups, maskPath, maskPathsResult, maskWebResult, pathPattern } from './mask.js';
-import { allowedTools, ANNOTATIONS_LIMIT, annotationView, cohortView, dashboardView, flagView, issueView, summaryView, TOOLS, type ToolCtx } from './tools.js';
+import { allowedTools, ANNOTATIONS_LIMIT, annotationView, cohortView, dashboardView, flagView, issueView, TOOLS, type ToolCtx } from './tools.js';
 
 const READ = TOOLS.filter((t) => !t.write).map((t) => t.name);
 /** The column default: read tools minus the opt-in ones (AI summaries cost a model call). */
@@ -36,13 +36,13 @@ test('resource scopes: a key sees the tools of its areas only, wildcards unchang
 
 test('the column default (schema + migration) allows exactly the read tools that are not opt-in', () => {
   const schema = readFileSync(new URL('../../prisma/schema.prisma', import.meta.url), 'utf8');
-  // The newest migration that sets the default wins: each change of the catalog adds one that redefines it.
+  // The newest migration that sets the default wins: each change of the catalog adds one that redefines it (a data migration that only updates lists does not count).
   const dir = new URL('../../prisma/migrations/', import.meta.url);
-  const migration = readdirSync(dir).filter((d) => /^\d+_/.test(d)).sort().reverse().map((d) => readFileSync(new URL(`${d}/migration.sql`, dir), 'utf8')).find((sql) => /mcp_tools/.test(sql) && /ARRAY\[/.test(sql))!;
+  const migration = readdirSync(dir).filter((d) => /^\d+_/.test(d)).sort().reverse().map((d) => readFileSync(new URL(`${d}/migration.sql`, dir), 'utf8')).find((sql) => /mcp_tools/.test(sql) && /DEFAULT ARRAY\[/.test(sql))!;
 
   assert.equal(schema.match(/mcpTools .*@default\(\[(.*?)\]\)/)![1], DEFAULT_READ.map((n) => `"${n}"`).join(', '));
   assert.equal(migration.match(/ARRAY\[(.*?)\]/)![1], DEFAULT_READ.map((n) => `'${n}'`).join(', '));
-  assert.ok(!DEFAULT_READ.includes('summarize_session'), 'AI summaries stay off until an admin enables them');
+  for (const n of ['get_dashboard_results', 'list_heatmap_pages', 'get_heatmap']) assert.ok(DEFAULT_READ.includes(n), `${n} is on by default`);
 });
 
 test('shaping: flags lose targeting rules and payloads, issues keep counts only', () => {
@@ -64,21 +64,8 @@ test('shaping: flags lose targeting rules and payloads, issues keep counts only'
   assert.equal(issueView({ ...issue, title: 'TypeError: x is undefined' }).title, 'TypeError: x is undefined', 'ordinary titles are untouched');
 });
 
-test('shaping: a session summary carries texts, outcome and segments only', () => {
-  const row = {
-    sessionId: 's1', projectId: 'p', organizationId: 'o', distinctId: 'jane@example.com', summary: 'Paid', intent: 'Buy', outcome: 'success',
-    frictions: [], reproSteps: [], segments: [{ startMs: 0, endMs: 10, tone: 'good', label: 'Checkout' }], model: 'm', costUsd: 0.01, createdAt: new Date(0),
-  };
-  const v = summaryView(row);
-  assert.deepEqual(Object.keys(v).sort(), ['frictions', 'generatedAt', 'intent', 'outcome', 'reproSteps', 'segments', 'summary']);
-  assert.ok(!JSON.stringify(v).includes('jane@'));
-  const leaky = summaryView({ ...row, summary: 'Paid as jane@example.com', reproSteps: ['Open /u/3f2b8c1e-1d2a-4c3b-9a8b-0123456789ab'], frictions: [{ t: 1, text: 'ip 10.0.0.12' }] });
-  for (const leak of ['jane@', '3f2b8c1e', '10.0.0.12']) assert.ok(!JSON.stringify(leaky).includes(leak), `${leak} returned`);
-});
-
-test('summarize_session is not advertised as read-only: it can spend budget and store a summary', () => {
-  const t = TOOLS.find((x) => x.name === 'summarize_session')!;
-  assert.equal(!t.write && !t.sideEffects, false);
+test('the summarize_session tool is gone (the Agent SDK is not used); no tool is opt-in or has side effects today', () => {
+  assert.ok(!TOOLS.some((t) => t.name === 'summarize_session'));
 });
 
 test('shaping: cohorts lose rules and members, dashboards lose widget queries, annotation text is redacted', () => {

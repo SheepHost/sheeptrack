@@ -107,3 +107,21 @@ test('mcp: toggle_flag without "active" is refused and the flag is left as it wa
   assert.equal(seen.length, (await A.client.req('GET', `${base()}/flags`)).json.length, 'none missing');
   assert.equal((await call('list_flags', { cursor: 'nope' })).isError, true, 'a forged cursor is an error, not an empty list');
 });
+
+test('limits: too many conditions or list values are a 400 on save; the public route ignores oversized properties', async () => {
+  const create = (key: string, filters: unknown) => A.client.req('POST', `${base()}/flags`, { key, environment: 'dev', active: true, rolloutPercent: 100, filters });
+  const conds = (n: number) => Array.from({ length: n }, (_, i) => ({ property: `p${i}`, operator: 'is_set' }));
+  assert.equal((await create('bounds-ok', [{ conditions: conds(50) }, { conditions: conds(50) }, { conditions: conds(50) }, { conditions: conds(50) }])).status, 201);
+  assert.equal((await create('bounds-many', [{ conditions: conds(50) }, { conditions: conds(50) }, { conditions: conds(50) }, { conditions: conds(50) }, { conditions: conds(1) }])).status, 400);
+  assert.equal((await create('bounds-list', [{ conditions: [{ property: 'plan', operator: 'in', value: Array.from({ length: 501 }, (_, i) => String(i)) }] }])).status, 400);
+  assert.equal((await create('bounds-long', [{ conditions: [{ property: 'plan', operator: 'contains', value: 'x'.repeat(1025) }] }])).status, 400);
+  const big = await create('bounds-big', [{ conditions: [{ property: 'plan', operator: 'contains', value: 'pro' }] }]);
+  assert.equal(big.status, 201);
+  // public route: a huge or non-scalar property reads as "not set", no error
+  const sdk = new Client(h.base);
+  const pub = (await A.client.req('GET', `/api/v1/projects/${project.id}`)).json.publicKey as string;
+  const r = await sdk.req('POST', '/i/v1/flags', { api_key: pub, distinct_id: 'bounds-user', properties: { plan: 'pro'.repeat(2000) } });
+  assert.equal(r.status, 200, r.text);
+  const ok = await sdk.req('POST', '/i/v1/flags', { api_key: pub, distinct_id: 'bounds-user2', environment: 'dev', properties: { plan: 'pro' } });
+  assert.equal(ok.json.flags['bounds-big'].enabled, true);
+});

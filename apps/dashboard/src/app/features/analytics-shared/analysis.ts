@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, WritableSignal, effect, inject, signal, untracked } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Observable, Subscription } from 'rxjs';
-import { AnalyticsApi, PropFilter, QueryFilters, toQueryFilters } from '../../core/api-analytics';
+import { AnalyticsApi, PROP_OPS, PropFilter, QueryFilters, toQueryFilters } from '../../core/api-analytics';
 import { GlobalFilters } from '../../core/filters';
 import { Workspace } from '../../core/workspace';
 
@@ -76,6 +76,18 @@ function sameShape(fb: unknown, v: unknown): boolean {
   if (isObject(fb)) return isObject(v);
   return typeof v === typeof fb;
 }
+/** Plain objects only (not null, not an array). */
+export const isRecord = isObject;
+/** `v` when it is one of `allowed`, else `fallback`: a hand-edited link or an old draft may hold any string. */
+export const oneOf = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T => (allowed as readonly unknown[]).includes(v) ? (v as T) : fallback;
+/** `v` when it is a string, else `fallback`. */
+export const text = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
+/** The usable filters of a draft read from a link or localStorage: objects with a text key and a known operator; the rest is dropped. */
+export function sanitizeFilters(v: unknown): PropFilter[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((f): f is PropFilter => isObject(f) && typeof f['key'] === 'string' && (PROP_OPS as readonly unknown[]).includes(f['op']));
+}
+
 /** A draft read back from a link or localStorage is untrusted: keep only the fields that have the right shape, the defaults for the rest. */
 export function mergeDraft<T>(fallback: T, parsed: unknown): T {
   const fb = fallback as Record<string, unknown>;
@@ -91,8 +103,10 @@ export function mergeDraft<T>(fallback: T, parsed: unknown): T {
 /**
  * Editor state kept in a JSON query parameter, so a link reproduces the analysis. Global filters stay in their own keys.
  * With `store`, the last draft is also kept per project in localStorage and restored when the URL carries none (back from another view).
+ * `normalize` checks what was read (nested rows, allowed values): it returns the cleaned draft, or throws to fall back to the defaults.
+ * A malformed link or draft never breaks the page: the defaults are used, and the next write replaces the bad value in the URL and in localStorage.
  */
-export function persisted<T>(key: string, fallback: T, store?: string): WritableSignal<T> {
+export function persisted<T>(key: string, fallback: T, store?: string, normalize?: (v: T) => T): WritableSignal<T> {
   const router = inject(Router), route = inject(ActivatedRoute);
   let init = fallback;
   const isStr = typeof fallback === 'string'; // plain strings (tabs) are stored raw, objects as JSON
@@ -100,7 +114,8 @@ export function persisted<T>(key: string, fallback: T, store?: string): Writable
   try {
     const raw = route.snapshot.queryParamMap.get(key) ?? (store ? local((l) => l.getItem(slot())) : null);
     if (raw) init = isStr ? (raw as T) : (mergeDraft(fallback, JSON.parse(raw)) as T);
-  } catch { /* malformed link or draft: use defaults */ }
+    if (raw && normalize) init = normalize(init);
+  } catch { init = fallback; /* malformed link or draft: use defaults */ }
   const s = signal(init);
   effect((onCleanup) => {
     const v = isStr ? (s() as string) : JSON.stringify(s());
