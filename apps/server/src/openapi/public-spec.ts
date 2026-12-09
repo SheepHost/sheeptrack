@@ -2,9 +2,10 @@ import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
 import { RequestMethod, type INestApplication } from '@nestjs/common';
 import { ModulesContainer } from '@nestjs/core';
 import type { OpenAPIObject, OperationObject, PathItemObject } from '@nestjs/swagger';
-import { IS_PUBLIC, MIN_ROLE, NO_TENANT, RESOURCE, SCOPE } from '../auth/decorators.js';
+import { ALSO_SCOPES, IS_PUBLIC, MIN_ROLE, NO_TENANT, RESOURCE, SCOPE } from '../auth/decorators.js';
 import { API_KEY_SCOPES } from '../auth/scopes.js';
 import { config } from '../config.js';
+import { RESPONSES, RESPONSE_COMPONENTS } from './responses.js';
 import { SUMMARIES } from './summaries.js';
 
 /** Stable operation id: `flagsList` for FlagsController.list. Renaming a method renames the id, which the snapshot test catches. */
@@ -13,7 +14,7 @@ export const operationId = (controller: string, method: string) => {
   return c.charAt(0).toLowerCase() + c.slice(1) + method.charAt(0).toUpperCase() + method.slice(1);
 };
 
-export interface RouteInfo { scope: string; resource?: string }
+export interface RouteInfo { scope: string; resource?: string; also?: string[] }
 
 /** Reachable by a key but not part of the contract: MCP is documented apart, the replay-opened marker does nothing for a key, the rest is not project-scoped. */
 const EXCLUDED = new Set(['mcpHandle', 'mcpSettingsGet', 'sessionWorkflowView']);
@@ -43,7 +44,7 @@ export function keyReachableRoutes(app: INestApplication): Map<string, RouteInfo
         if (meta<boolean>(IS_PUBLIC) || meta<boolean>(NO_TENANT)) continue;
         const min = meta<string>(MIN_ROLE);
         if (min === 'admin' || min === 'owner') continue; // keys never reach admin routes
-        out.set(operationId(cls.name, name), { scope: meta<string>(SCOPE) ?? (verb === 'get' || verb === 'head' ? 'read' : 'write'), resource: meta<string>(RESOURCE) });
+        out.set(operationId(cls.name, name), { scope: meta<string>(SCOPE) ?? (verb === 'get' || verb === 'head' ? 'read' : 'write'), resource: meta<string>(RESOURCE), also: meta<string[]>(ALSO_SCOPES) });
       }
     }
   }
@@ -65,16 +66,18 @@ const RATE_HEADERS = {
 };
 
 /** Scopes accepted by an operation, narrowest first: ['flags:write', 'write']. */
-export const acceptedScopes = ({ scope, resource }: RouteInfo): string[] => (resource && (scope === 'read' || scope === 'write') ? [`${resource}:${scope}`, scope] : [scope]);
+export const acceptedScopes = ({ scope, resource, also = [] }: RouteInfo): string[] => [...(resource && (scope === 'read' || scope === 'write') ? [`${resource}:${scope}`, scope] : [scope]), ...also];
 
 /**
  * The public document: only operations a key can reach, each with an operationId, a summary, the scopes it needs
- * (x-required-scopes: any of) and the shared error responses. Request bodies come from the DTOs; response bodies are not typed yet.
+ * (x-required-scopes: any of) and the shared error responses. Request bodies come from the DTOs, response bodies from ./responses.ts
+ * (an operation whose controller already declares a body, as the ee/ ones do, keeps its own).
  */
 export function buildPublicSpec(app: INestApplication, full: OpenAPIObject): OpenAPIObject {
   const reachable = keyReachableRoutes(app);
   const paths: Record<string, PathItemObject> = {};
   const used = new Set<string>();
+  const components = withResponseComponents(full.components?.schemas ?? {});
   for (const [path, item] of Object.entries(full.paths)) {
     if (!PUBLIC_PREFIXES.some((x) => path === x || path.startsWith(`${x}/`))) continue;
     for (const verb of HTTP) {
@@ -89,13 +92,13 @@ export function buildPublicSpec(app: INestApplication, full: OpenAPIObject): Ope
         security: [{ apiKey: [] }],
         'x-required-scopes': acceptedScopes(route),
         responses: {
-          ...Object.fromEntries(Object.entries(op.responses ?? {}).map(([code, r]) => [code, { ...r, description: (r as { description?: string }).description || (code === '204' ? 'No content' : 'Success'), headers: { ...RATE_HEADERS, ...(r as { headers?: object }).headers } }])),
+          ...Object.fromEntries(Object.entries(op.responses ?? {}).map(([code, r]) => [code, { ...withBody(op.operationId!, code, r as ResponseLike), headers: { ...RATE_HEADERS, ...(r as { headers?: object }).headers } }])),
           ...Object.fromEntries(Object.entries(ERRORS).map(([code, description]) => [code, { description, content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' } } } }])),
         },
       } as OperationObject;
     }
   }
-  const schemas = pruneSchemas(full.components?.schemas ?? {}, paths);
+  const schemas = pruneSchemas(components, paths);
   const tags = [...new Set(Object.values(paths).flatMap((p) => Object.values(p as Record<string, OperationObject>).flatMap((o) => o?.tags ?? [])))].sort((a, b) => Number(a > b) - Number(a < b));
   return {
     ...full,
@@ -108,7 +111,7 @@ export function buildPublicSpec(app: INestApplication, full: OpenAPIObject): Ope
         'Every key is bound to one project and holds scopes: `read` / `write` for every area, or `<area>:read` / `<area>:write` for one (see `x-required-scopes` on each operation: any of them is enough).',
         `Requests are limited per key (${config.apiRate.perSecond}/s, burst ${config.apiRate.burst} by default); every answer carries RateLimit-* headers.`,
         'Compatibility: `/api/v1` only changes in ways that keep existing clients working (new routes, optional fields, new response fields). A breaking change ships as `/api/v2`, and the old route announces its end with `Deprecation` and `Sunset` headers at least 6 months ahead.',
-        'Response bodies are described in the guide (docs/api.md), not yet typed here.',
+        'Responses carry the fields listed here; new fields can appear at any time, so clients ignore the ones they do not know.',
       ].join('\n\n'),
     },
     servers: [{ url: config.publicUrl }],
@@ -121,6 +124,25 @@ export function buildPublicSpec(app: INestApplication, full: OpenAPIObject): Ope
         ApiError: { type: 'object', required: ['statusCode', 'message'], properties: { statusCode: { type: 'integer' }, message: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, error: { type: 'string' }, retryAfter: { type: 'integer', description: 'Seconds, on 429 only' } } },
       },
     },
+  };
+}
+
+type ResponseLike = { description?: string; content?: Record<string, unknown> };
+
+/** The named response schemas, added to the ones the DTOs produced. A name clash is a bug in responses.ts, not something to merge silently. */
+function withResponseComponents(dtoSchemas: Record<string, unknown>): Record<string, unknown> {
+  for (const name of Object.keys(RESPONSE_COMPONENTS)) if (name in dtoSchemas) throw new Error(`OpenAPI: response schema "${name}" clashes with a DTO of the same name`);
+  return { ...dtoSchemas, ...RESPONSE_COMPONENTS };
+}
+
+/** Success answers (2xx except 204) get the body declared in RESPONSES, unless the controller declared one itself. */
+function withBody(id: string, code: string, r: ResponseLike): ResponseLike {
+  const doc = RESPONSES[id];
+  const body = code.startsWith('2') && code !== '204' && !r.content && doc;
+  return {
+    ...r,
+    description: (body && doc.description) || r.description || (code === '204' ? 'No content' : 'Success'),
+    ...(body ? { content: { [doc.contentType ?? 'application/json']: { schema: doc.schema } } } : {}),
   };
 }
 

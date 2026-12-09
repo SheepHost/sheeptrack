@@ -6,7 +6,7 @@ import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
 import { isStorableText } from '../core/text.js';
 import {
   MAX_FRAME_LINE, MAX_SEQ, MAX_STACK_LINES, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls,
-  MAX_UA_CHARS, normalizeErrorMessage, normalizeStackFrame, originAllowed, parseBatch, parseConsentReceipt, parseSeq, parseUA, resolveCohorts, splitStackFrame, stackFrames, withdrawChoices,
+  MAX_UA_CHARS, clockOffset, isId, parseIsoTs, normalizeErrorMessage, normalizeStackFrame, originAllowed, parseBatch, parseConsentReceipt, parseSeq, parseUA, resolveCohorts, splitStackFrame, stackFrames, withdrawChoices,
 } from './ingest.lib.js';
 
 const ev = (over: Record<string, unknown> = {}) => ({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b11', event: '$pageview', ts: '2026-10-20T10:12:03.120Z', distinct_id: 'anon_1', ...over });
@@ -493,6 +493,82 @@ test('TtlCache: a load that was running when the key was deleted is not kept, an
   const e = new TtlCache<string>(1000);
   await e.get('k', async () => 'v');
   assert.equal(e.has('k'), true);
+});
+
+test('clockOffset: only a plausible sent_at AHEAD of the server by more than the margin counts', () => {
+  const now = Date.parse('2026-10-20T12:00:00Z');
+  const at = (ms: number) => new Date(now - ms).toISOString();
+  assert.equal(clockOffset(at(0), now), 0);
+  assert.equal(clockOffset(at(-60_000), now), 0, 'a minute ahead: ordinary skew');
+  assert.equal(clockOffset(at(-60_001), now), -60_001, 'marked from half the margin (the id check on a retry)');
+  assert.equal(clockOffset(at(-3_600_000 * 5), now), -3_600_000 * 5);
+  assert.equal(clockOffset(at(3_600_000), now), 0, 'behind: may be a retry of an older batch, never shifted');
+  assert.equal(clockOffset(at(399 * 86_400_000), now), 0);
+  assert.equal(clockOffset(at(-399 * 86_400_000), now), -399 * 86_400_000);
+  assert.equal(clockOffset(at(-401 * 86_400_000), now), 0, 'more than a year ahead: not a clock reading we trust');
+  for (const bad of ['', '1', 'yesterday', '2026-13-45T00:00:00Z', undefined, null, 12, {}, 'x'.repeat(41), '1970-01-01T00:00:00Z', '1999-12-31T23:59:59Z', 'Tue, 20 Oct 2026 23:00:00 GMT', '12/31/2026']) assert.equal(clockOffset(bad, now), 0, String(bad));
+});
+
+test('parseIsoTs: ISO 8601 only, a time without a zone is UTC (not the zone of the server)', () => {
+  const utc = Date.UTC(2026, 9, 20, 10, 12, 3, 120);
+  for (const ok of ['2026-10-20T10:12:03.120Z', '2026-10-20T10:12:03.120', '2026-10-20 10:12:03.120', '2026-10-20T10:12:03,120', '2026-10-20T12:12:03.120+02:00', '2026-10-20T12:12:03.120+0200', '2026-10-20T12:12:03.120+02', '2026-10-20T05:12:03.120-05:00', '2026-10-20T10:12:03.120000Z']) assert.equal(parseIsoTs(ok), utc, ok);
+  assert.equal(parseIsoTs('2026-10-20'), Date.UTC(2026, 9, 20));
+  assert.equal(parseIsoTs('2026-10-20T10:12'), Date.UTC(2026, 9, 20, 10, 12));
+  assert.equal(parseIsoTs('2026-10-20T10:12:03z'), Date.UTC(2026, 9, 20, 10, 12, 3));
+  for (const bad of ['', 'yesterday', '2026-13-45T00:00:00Z', 'Oct 20 2026 10:12', '10/20/2026', '2026-10-20T10', '1', '2026-10-20T10:12:03.Z', '2026-10-20T10:12:03+25:00x']) assert.ok(Number.isNaN(parseIsoTs(bad)), bad);
+});
+
+test('parseBatch: a client clock ahead of the server is corrected from sent_at, a correct or slow one is left untouched', () => {
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString();
+  // Client two hours ahead: its events are timestamped in the future (ts > now + 1 h would be clamped to now without correction).
+  const ahead = parseBatch({ sent_at: iso(now + 2 * 3_600_000), batch: [ev({ ts: iso(now + 2 * 3_600_000 - 5000) })] }).events[0];
+  assert.ok(Math.abs(ahead.at.getTime() - (now - 5000)) < 2000, 'shifted back by two hours');
+  assert.equal(ahead.clamped, true, 'a retry shifts differently: deduped on the id');
+  // Between the half margin and the margin: ts kept, but marked for the id check (a retry may fall on either side of the margin).
+  const near = parseBatch({ sent_at: iso(now + 90_000), batch: [ev({ ts: iso(now - 1000) })] }).events[0];
+  assert.equal(near.at.getTime(), now - 1000);
+  assert.equal(near.clamped, true);
+  // A slow clock or a retried batch (sent_at old): never moved.
+  for (const lag of [1000, 3 * 86_400_000]) {
+    const e = parseBatch({ sent_at: iso(now - lag), batch: [ev({ ts: iso(now - lag - 60_000) })] }).events[0];
+    assert.equal(e.at.getTime(), now - lag - 60_000);
+    assert.equal(e.clamped, undefined);
+  }
+  for (const sent_at of ['', undefined, 'garbage', iso(now)]) {
+    const e = parseBatch({ sent_at, batch: [ev({ ts: iso(now - 60_000) })] }).events[0];
+    assert.equal(e.at.getTime(), now - 60_000);
+    assert.equal(e.clamped, undefined);
+  }
+  // A corrected ts that still lands in the future is clamped like any other.
+  const still = parseBatch({ sent_at: iso(now + 3_600_000), batch: [ev({ ts: iso(now + 4 * 3_600_000) })] }).events[0];
+  assert.ok(still.at.getTime() <= Date.now() + 1);
+  assert.equal(still.clamped, true);
+});
+
+test('cleanEvent: a ts that is not ISO 8601 is refused, a ts without a zone means UTC', () => {
+  const now = Date.parse('2026-10-20T12:00:00Z');
+  assert.equal(cleanEvent(ev({ ts: '2026-10-20T10:12:03' }), now)!.at.toISOString(), '2026-10-20T10:12:03.000Z');
+  assert.equal(cleanEvent(ev({ ts: 'Oct 20 2026 10:12' }), now), null);
+  assert.equal(cleanEvent(ev({ ts: '1760954400000' }), now), null);
+});
+
+test('ids: no control character, 1 to 200 characters', () => {
+  const now = Date.parse('2026-10-20T12:00:00Z');
+  const ls = String.fromCharCode(0x2028);
+  const ps = String.fromCharCode(0x2029);
+  assert.ok(isId('a'.repeat(200)));
+  assert.ok(!isId('a'.repeat(201)));
+  assert.ok(!isId(''));
+  assert.ok(isId('user@example.com') && isId('Zoë 北京') && isId('a b:c/d'));
+  for (const bad of ['a\nb', 'a\rb', 'a\tb', 'a\x00b', 'a\x7fb', 'a\x85b', `a${ls}b`, `a${ps}b`]) assert.ok(!isId(bad), JSON.stringify(bad));
+  assert.ok(isId('x'.repeat(100), 100) && !isId('x'.repeat(101), 100));
+  for (const field of ['distinct_id', 'session_id', 'anonymous_id']) {
+    assert.ok(cleanEvent(ev({ [field]: 'ok_1' }), now), field);
+    assert.equal(cleanEvent(ev({ [field]: 'a\nb' }), now), null, field);
+    assert.equal(cleanEvent(ev({ [field]: 'a'.repeat(201) }), now), null, field);
+    assert.ok(cleanEvent(ev({ [field]: 'a'.repeat(200) }), now), field);
+  }
 });
 
 // Shared with the web and Android SDK tests: the receipts they really send must be accepted and recorded by the server rules.
