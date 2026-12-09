@@ -64,17 +64,23 @@ export class OrganizationAudit {
     return m ? m.email : actor.length > 20 ? actor.slice(0, 13) + '…' : actor;
   }
 
+  private gen = 0;
+
   protected async load(older: boolean): Promise<void> {
+    // Another organization (or a reload) starts a new generation: an answer for the previous one is dropped, never shown.
+    const gen = older ? this.gen : ++this.gen;
     this.loading.set(true); this.forbidden.set(false); this.failed.set(false); this.older.set(older);
     try {
       const before = older ? this.rows().at(-1)?.ts : undefined;
       const page = await firstValueFrom(this.api.audit(this.orgId(), PAGE, before));
+      if (gen !== this.gen) return;
       this.rows.set(older ? [...this.rows(), ...page] : page); this.more.set(page.length === PAGE);
     } catch (e) {
+      if (gen !== this.gen) return;
       const forbidden = (e as { status?: number }).status === 403;
       // A failed refresh of the first page must not leave stale rows of another organisation; a failed older page keeps what is shown.
       if (!older) { this.rows.set([]); this.more.set(false); }
       this.forbidden.set(forbidden); this.failed.set(!forbidden);
-    } finally { this.loading.set(false); }
+    } finally { if (gen === this.gen) this.loading.set(false); }
   }
 }

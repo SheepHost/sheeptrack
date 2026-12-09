@@ -2,11 +2,12 @@ import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/c
 import { AttributionResult } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
 import { Select, SourceIcon, Table } from '../../ui';
-import { persisted, runAnalysis } from '../analytics-shared/analysis';
+import { oneOf, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { AnalysisState, EventInput } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
 
-type Dim = 'source' | 'medium' | 'campaign' | 'source_medium_campaign';
+const DIMS = ['source', 'medium', 'campaign', 'source_medium_campaign'] as const;
+type Dim = (typeof DIMS)[number];
 interface Draft { conversionEvent: string; dimension: Dim; lookbackDays: number }
 
 /** Attribution: conversions credited to the first or the last touch per acquisition dimension (FR-ADV attribution). */
@@ -36,8 +37,8 @@ export class AttributionView {
   protected readonly t = inject(I18n).t;
   private readonly i18n = inject(I18n);
   protected readonly lookbacks = computed(() => [7, 14, 30, 90].map((n) => ({ value: '' + n, label: this.t('paths.days', { n }) })));
-  protected readonly draft = persisted<Draft>('aq', { conversionEvent: 'purchase', dimension: 'source', lookbackDays: 30 });
-  protected readonly dims = computed(() => (['source', 'medium', 'campaign', 'source_medium_campaign'] as Dim[]).map((v) => ({ value: v, label: this.t('paths.dim.' + v) })));
+  protected readonly draft = persisted<Draft>('aq', { conversionEvent: 'purchase', dimension: 'source', lookbackDays: 30 }, undefined, (d) => ({ ...d, dimension: oneOf(d.dimension, DIMS, 'source') }));
+  protected readonly dims = computed(() => DIMS.map((v) => ({ value: v, label: this.t('paths.dim.' + v) })));
   protected readonly a = runAnalysis<AttributionResult>('attribution', (filters) => { const d = this.draft(); return d.conversionEvent.trim() ? { ...d, conversionEvent: d.conversionEvent.trim(), filters } : null; });
   protected readonly res = this.a.data;
   protected readonly labels = computed(() => (this.res()?.rows ?? []).map((r) => r.label));
