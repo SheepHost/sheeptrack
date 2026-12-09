@@ -25,7 +25,7 @@ curl -H "Authorization: Bearer sk_…" https://your-instance/api/v1/projects
 | `sourcemaps` | `POST /api/v1/sourcemaps` |
 | `export` | defined, but no route requires it today |
 
-Areas: `analytics` (events, analyses, heatmaps, real time), `flags`, `experiments`, `errors`, `sessions` (replays, comments, AI summaries), `cohorts`, `dashboards` (with annotations).
+Areas: `analytics` (events, analyses, heatmaps, real time), `flags`, `experiments`, `errors`, `sessions` (replays, comments), `cohorts`, `dashboards` (with annotations).
 
 - `write` does not imply `read`, and `<area>:write` does not imply `<area>:read`.
 - A route with no area (the project, share links) accepts only `read` and `write`.
@@ -118,7 +118,6 @@ What a key sees depends on three things: the project's ticked tool list, the "Al
 | `get_experiment_results` | experiments | no | yes |
 | `list_cohorts` | cohorts | no | yes (new projects) |
 | `list_dashboards`, `list_annotations` | dashboards | no | yes (new projects) |
-| `summarize_session` | sessions | no (costs a model call) | no |
 | `toggle_flag`, `set_flag_rollout` | flags | yes | no |
 | `set_issue_status` | errors | yes | no |
 | `create_annotation` | dashboards | yes | no |
@@ -139,11 +138,10 @@ The three new read tools are in the default for projects created after the `2026
 
 Nothing SheepTrack measures leaves through MCP at the level of an individual person: only aggregates and configuration. Free text that the team entered itself (cohort, dashboard and flag names, widget titles, annotations) is returned as written, after removing identifier-like patterns (emails, UUIDs, tokens, IPs, long numbers). Other identifiers (`CUST-48217`, `user_123456`) and people's names are not detected: do not put them in these texts.
 
-Page paths (`get_project_overview`: `pages` and `entryPages`; `query_paths`: entries, exits, transitions, nodes and links) are masked before they leave: only common route words are kept (`/pricing`, `/products/:param`); every other segment, the first one included, becomes `:param` (`/u/jane-doe` gives `/:param/:param`), with no query parameters. Same rule as the session summaries (`cleanUrl` in `core/timeline.ts`, applied by `mcp/mask.ts`). Rows that become identical are summed (the visitors of a merged row may count someone who saw several of their pages twice, without exceeding the project total). Mobile screen names are kept, minus identifier-like patterns. The REST API always returns paths as measured.
+Page paths (`get_project_overview`: `pages` and `entryPages`; `query_paths`: entries, exits, transitions, nodes and links) are masked before they leave: only common route words are kept (`/pricing`, `/products/:param`); every other segment, the first one included, becomes `:param` (`/u/jane-doe` gives `/:param/:param`), with no query parameters. Same rule as the anonymized session timeline (`cleanUrl` in `core/timeline.ts`, applied by `mcp/mask.ts`). Rows that become identical are summed (the visitors of a merged row may count someone who saw several of their pages twice, without exceeding the project total). Mobile screen names are kept, minus identifier-like patterns. The REST API always returns paths as measured.
 
 Event names (`list_events`, `sheeptrack://events`) are returned as the application sent them, with no filter: they serve as keys in the other tools, and a filtered name would no longer match anything. An event name must therefore not contain a person's name or an identifier (this is also the SDK's rule: `event.name` describes an action, values go in the properties).
 
-Exception: `summarize_session` (off by default, must be ticked) returns content that describes one specific session (intent, outcome, friction points, reproduction steps). It is built from already-anonymized events and goes through the same identifier-pattern filter, but it remains specific to one session.
 
 - cohorts: name, type, size (neither rules, which contain property values, nor members);
 - dashboards: title and type of each widget, never the parameters (filters on property values);

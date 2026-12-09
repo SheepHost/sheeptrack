@@ -95,17 +95,6 @@ export const config = {
   /** Marketing site (build of the sheeptrack-site repository, in SITE_DIR) on /fr and /en, with `/` sent there when signed out. Off by default: self-hosted instances keep the dashboard on `/`. */
   frontOffice: e.FRONT_OFFICE === 'true',
   siteDir: e.SITE_DIR || undefined,
-  /** AI session summaries through the Claude Agent SDK: on when a credential is set (API key preferred over the Claude subscription token). */
-  replayAi: {
-    apiKey: e.ANTHROPIC_API_KEY || undefined,
-    oauthToken: e.CLAUDE_CODE_OAUTH_TOKEN || undefined,
-    model: e.REPLAY_AI_MODEL || 'claude-sonnet-5-5',
-    effort: (['low', 'medium', 'high'].includes(e.REPLAY_AI_EFFORT ?? '') ? e.REPLAY_AI_EFFORT : 'low') as 'low' | 'medium' | 'high',
-    /** Summaries generated per project and per hour (regenerations included). */
-    ratePerHour: positiveInt('REPLAY_AI_RATE_PER_HOUR', e.REPLAY_AI_RATE_PER_HOUR, 20),
-    /** Milliseconds; a bare "90s" or NaN would make setTimeout fire after 1 ms and abort every run. */
-    timeoutMs: positiveInt('REPLAY_AI_TIMEOUT_MS', e.REPLAY_AI_TIMEOUT_MS, 90_000, 1000),
-  },
 };
 
 /** Optional absolute URL of a second host serving /player (SEC-07): the dashboard then embeds the player with allow-same-origin, which is only safe on another origin. */

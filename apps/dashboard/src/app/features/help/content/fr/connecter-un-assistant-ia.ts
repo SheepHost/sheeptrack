@@ -30,8 +30,6 @@ Une fois activé, un assistant peut par exemple répondre à « combien d'inscri
 
 Les projets qui avaient déjà réglé cette liste ne reçoivent pas les trois nouveaux outils d'office : un administrateur les coche dans [Paramètres > Agents IA (MCP)](/settings/mcp).
 
-L'outil **summarize_session** n'est pas coché par défaut : il demande un résumé IA d'une session (intention, issue, points de friction, étapes de reproduction et phases de la session) et chaque nouveau résumé coûte un appel au modèle. Générer un résumé demande une clé Claude : la clé propre à l'organisation, configurée dans **Organisation > IA**, est utilisée en priorité ; sinon, les identifiants de l'instance (\`ANTHROPIC_API_KEY\` ou \`CLAUDE_CODE_OAUTH_TOKEN\`), s'ils sont configurés. Le résumé est construit à partir des événements de la session, jamais de la vidéo : ni identifiant d'utilisateur, ni e-mail, ni valeur saisie, ni paramètre d'URL n'est envoyé au modèle ni renvoyé à l'assistant. Un résumé déjà généré est renvoyé tel quel, sauf si l'assistant demande \`regenerate\`.
-
 Les outils d'écriture demandent en plus l'interrupteur **Autoriser les écritures** et une clé de portée \`write\` (ou la portée d'écriture du domaine, par exemple \`flags:write\`) :
 
 - **toggle_flag** et **set_flag_rollout** ne touchent que les flags de développement : les flags de production restent réservés aux administrateurs, dans le dashboard. **toggle_flag** demande l'état à atteindre (\`active\` à vrai ou faux) au lieu d'inverser le flag : un assistant qui relance l'appel après un délai d'attente n'annule donc pas sa propre action ;

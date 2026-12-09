@@ -27,7 +27,7 @@ Admin routes (keys, members, project settings, consent, billing, organization) a
       body: `A key holds one or more scopes:
 
 - \`read\` reads every area, \`write\` writes to it (without reading: give both to a script that does both);
-- \`analytics:read\`, \`flags:write\`… limit the key to one area: \`analytics\` (events, analyses, heatmaps, live), \`flags\`, \`experiments\`, \`errors\`, \`sessions\` (replays, comments, AI summaries), \`cohorts\` and \`dashboards\` (with annotations);
+- \`analytics:read\`, \`flags:write\`… limit the key to one area: \`analytics\` (events, analyses, heatmaps, live), \`flags\`, \`experiments\`, \`errors\`, \`sessions\` (replays, comments), \`cohorts\` and \`dashboards\` (with annotations);
 - \`sourcemaps\` uploads source maps, \`export\` exports data.
 
 A key with \`flags:write\` alone can create and toggle flags, but neither read them nor touch analytics: it gets 403 naming the scope it lacks. Routes without an area (the project itself, share links) only accept \`read\` and \`write\`.

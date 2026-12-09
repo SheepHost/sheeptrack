@@ -117,7 +117,7 @@ export class SettingsMcpPage {
   protected readonly client = signal<string>('claude-code');
   protected readonly clients = computed(() => MCP_CLIENTS.map((c) => ({ value: c, label: this.t('mcp.client.' + c) })));
   protected readonly readTools = computed(() => this.s()?.catalog.filter((x) => !x.write).map((x) => x.name) ?? []);
-  /** Tools off by default (AI summaries: one model call per new summary). */
+  /** Tools off by default (none today; kept for tools with a cost or a side effect). */
   protected readonly optIn = computed(() => new Set(this.s()?.catalog.filter((x) => x.optIn).map((x) => x.name) ?? []));
   protected readonly writeTools = computed(() => this.s()?.catalog.filter((x) => x.write).map((x) => x.name) ?? []);
   protected readonly snippet = computed(() => mcpSnippet(this.client() as McpClient, this.s()?.url ?? '', this.secret()?.secret ?? 'sk_…'));

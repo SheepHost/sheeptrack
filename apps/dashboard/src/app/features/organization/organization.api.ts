@@ -37,9 +37,6 @@ export interface BillingCatalog { enabled: boolean; defaultCurrency: string; cur
 /** Order sent to checkout and to the subscription change. `seats` only for Enterprise. */
 export interface BillingOrder { plan: SoldPlan; currency: string; seats?: number }
 
-/** Organization > AI: where the replay AI summaries get their Anthropic key. The key itself is never sent back. */
-export interface AiSettings { source: 'organization' | 'instance' | null; keyHint: string | null; setAt: string | null; model: string; checked?: boolean }
-
 @Injectable({ providedIn: 'root' })
 export class OrganizationApi {
   private readonly http = inject(HttpClient);
@@ -60,8 +57,5 @@ export class OrganizationApi {
   checkout(id: string, order: BillingOrder) { return this.http.post<{ url: string }>(this.u(id, '/billing/checkout'), order); }
   updateSubscription(id: string, order: BillingOrder) { return this.http.patch<{ url?: string }>(this.u(id, '/billing/subscription'), order); }
   billingPortal(id: string) { return this.http.post<{ url: string }>(this.u(id, '/billing/portal'), {}); }
-  ai(id: string) { return this.http.get<AiSettings>(this.u(id, '/ai')); }
-  setAiKey(id: string, apiKey: string) { return this.http.put<AiSettings>(this.u(id, '/ai/key'), { apiKey }); }
-  removeAiKey(id: string) { return this.http.delete<AiSettings>(this.u(id, '/ai/key')); }
   audit(id: string, limit = 200, before?: string) { return this.http.get<AuditEntry[]>(this.u(id, '/audit'), { params: { limit, ...(before ? { before } : {}) } }); }
 }

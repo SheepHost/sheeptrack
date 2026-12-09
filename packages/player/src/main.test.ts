@@ -139,17 +139,6 @@ describe('player: panel and track', () => {
     const rows = [...document.querySelectorAll('#list-con li')];
     expect(rows.map((r) => r.classList.contains('future'))).toEqual([false, true]);
   });
-
-  it('clears the previous recording segments on load and redraws them when the duration changes', () => {
-    post({ type: 'load', mode: 'frames', meta: { totalChunks: 1 } }); // no index, no duration: known once loaded
-    post({ type: 'segments', items: [{ startMs: 0, endMs: 5000, tone: 'good', label: 'a' }, { startMs: 5000, endMs: 10_000, tone: 'bad' }] });
-    const bars = () => [...document.querySelectorAll<HTMLElement>('#track .segment')];
-    expect(bars().map((b) => b.style.left)).toEqual(['0%', '50%']);
-    post({ type: 'chunk', seq: 0, data: { first_ts: T0, last_ts: T0 + 20_000, frames: [{ ts: T0, w: 1, h: 1, mime: 'image/webp', data: 'AAAA' }], events: [] } });
-    expect(bars().map((b) => b.style.left)).toEqual(['0%', '25%']);
-    post({ type: 'load', mode: 'frames', meta: { totalChunks: 1 } });
-    expect(bars()).toHaveLength(0);
-  });
 });
 
 const playBtn = () => document.getElementById('play')!;

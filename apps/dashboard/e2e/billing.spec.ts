@@ -36,7 +36,7 @@ const fresh = (): Fake => ({
   catalogStatus: 200, billingStatus: 200, checkoutStatus: 200, patchStatus: 200, checkoutDelay: 0, role: 'owner', calls: { checkout: [], patch: [], portal: 0 },
 });
 const live = (s: Fake, plan: 'premium' | 'enterprise', seats: number | null, extra: Record<string, unknown> = {}) =>
-  Object.assign(s.billing, { status: 'active', hasCustomer: true, billingPlan: plan, seats, currentPeriodEnd: '2027-01-01T00:00:00Z', modules: plan === 'premium' ? ['ai_replay'] : ['ai_replay', 'sso'], ...extra });
+  Object.assign(s.billing, { status: 'active', hasCustomer: true, billingPlan: plan, seats, currentPeriodEnd: '2027-01-01T00:00:00Z', modules: plan === 'premium' ? ['ai_replay'] : ['ai_replay', 'sso', 'audit_log_advanced'], ...extra });
 
 async function mockApi(page: Page, s: Fake): Promise<void> {
   await page.route('**/stripe-fake**', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Fake Stripe</h1>' }));
@@ -63,7 +63,6 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
       return reply(200, {});
     }
     if (path.endsWith('/billing/portal')) { s.calls.portal++; return reply(200, { url: '/stripe-fake?portal=1' }); }
-    if (path.endsWith('/ai')) return reply(200, { source: null, keyHint: null, setAt: null, model: 'm' });
     return reply(200, []);
   });
 }
@@ -277,26 +276,26 @@ test('premium gate: a module outside the plan shows a card linking to the plans,
   const s = fresh();
   await mockApi(page, s);
   await page.goto('/organization');
-  await page.getByRole('radio', { name: 'AI' }).click();
-  await expect(page.getByRole('heading', { name: 'Replay AI summaries' })).toBeVisible();
+  await page.getByRole('radio', { name: 'Audit log' }).click();
+  await expect(page.getByRole('heading', { name: 'Advanced audit log' })).toBeVisible();
   await expect(page.getByText('Premium module')).toBeVisible();
   await page.getByRole('link', { name: 'See the plans in Organization, Plan' }).click();
   await expect(page.getByRole('heading', { name: 'Subscription' })).toBeVisible();
-  await page.getByRole('radio', { name: 'AI' }).click(); // the link must work a second time
+  await page.getByRole('radio', { name: 'Audit log' }).click(); // the link must work a second time
   await page.getByRole('link', { name: 'See the plans in Organization, Plan' }).click();
   await expect(page.getByRole('heading', { name: 'Subscription' })).toBeVisible();
 
-  live(s, 'premium', null);
+  live(s, 'enterprise', 3);
   await page.goto('/organization');
-  await page.getByRole('radio', { name: 'AI' }).click();
+  await page.getByRole('radio', { name: 'Audit log' }).click();
   await expect(page.getByText('Premium module')).toHaveCount(0);
-  await expect(page.getByText('Replay AI summaries').first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Advanced audit log' })).toHaveCount(0);
 });
 
 test('premium gate does not lock anything when billing is off (self-hosted)', async ({ page }) => {
   const s = fresh(); s.billing.enabled = false;
   await mockApi(page, s);
   await page.goto('/organization');
-  await page.getByRole('radio', { name: 'AI' }).click();
+  await page.getByRole('radio', { name: 'Audit log' }).click();
   await expect(page.getByText('Premium module')).toHaveCount(0);
 });

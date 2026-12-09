@@ -57,7 +57,7 @@ A plan can also switch features on or off. For example, without the SSO feature,
       body: `When the instance offers online billing, the **Plan** tab of [Organization](/organization) shows a **Subscription** card under the limits, with three plans:
 
 - **Free**: 1 project, the free quotas, no premium module.
-- **Premium**: unlimited projects, the replay AI summaries, extended replay and S3 export modules, with larger quotas. One fixed price per month.
+- **Premium**: unlimited projects, the replay AI summaries (coming soon), extended replay and S3 export modules, with larger quotas. One fixed price per month.
 - **Enterprise**: everything in Premium, plus SSO and the advanced audit log, with the largest quotas. The price is **per seat** per month.
 
 Each card shows the price, the quotas, the included modules and one button.
@@ -71,7 +71,7 @@ Each card shows the price, the quotas, the included modules and one button.
 - **Cancelling** is done in the Stripe portal (**Manage subscription and invoices**, which also holds payment methods and invoices). The plan stays active until the end of the paid period, then the organization returns to the free plan. Until that date, **Resume the subscription** takes the cancellation back.
 - **Status**: Active, Trial, Payment overdue (the plan stays active while Stripe retries), Cancelled.
 
-A module outside your plan is not hidden: the screen that needs it (AI summaries, audit log) shows a **Premium module** card with a link to this tab.
+A module outside your plan is not hidden: the screen that needs it (audit log) shows a **Premium module** card with a link to this tab.
 
 Only the organization **owner** subscribes or manages the subscription; other members see the plan and the status. On a self-hosted instance without billing, the card says billing is not enabled, and plans are assigned by the operator.`,
     },

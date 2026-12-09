@@ -9,7 +9,7 @@ import { fmtDuration, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { ChunkLoader } from './chunk-loader';
 import { ReadyWatchdog } from './ready-watchdog';
-import { ParentMessage, Segment, parsePlayerMessage } from './player-protocol';
+import { ParentMessage, parsePlayerMessage } from './player-protocol';
 import { ItemKind, TimelineItem, buildConsole, buildNetwork, buildTimeline, commentMarkers, jumpTarget, loadMeta, pageBase, reachedEnd, replayOrigin, saveSkipInactivePref, skipInactivePref, toMarkers } from './player.logic';
 import { store } from '../../core/storage';
 
@@ -116,8 +116,6 @@ export class SessionReplay {
   readonly autoplay = input(false);
   /** The replay played to its end. */
   readonly ended = output<void>();
-  /** Phases drawn under the player track (AI summary); [] clears them. */
-  readonly segments = input<Segment[]>([]);
 
   private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
   protected readonly filter = signal<string>('all');
@@ -184,7 +182,6 @@ export class SessionReplay {
 
     effect(() => { const d = valueOf(this.data); if (d) untracked(() => { this.loaded.emit(d.detail); this.reset(); }); });
     effect(() => { const c = this.comments(); untracked(() => { if (valueOf(this.data)) this.post({ type: 'markers', items: this.markers(c) }); }); });
-    effect(() => { const items = this.segments(); untracked(() => this.post({ type: 'segments', items })); });
     effect(() => { const th = this.theme(); const rm = this.settings.reducedMotion(); untracked(() => { this.post({ type: 'theme', value: th }); this.post({ type: 'reducedMotion', value: rm }); }); });
   }
 
@@ -214,7 +211,6 @@ export class SessionReplay {
     this.post({ type: 'markers', items: this.markers() });
     this.post({ type: 'network', items: buildNetwork(d.detail.events, d.origin) });
     this.post({ type: 'console', items: buildConsole(d.detail.events, d.origin) });
-    this.post({ type: 'segments', items: this.segments() });
     const to = jumpTarget(this.at(), d.origin);
     if (to !== null) this.post({ type: 'seek', ms: Math.max(0, to - LEAD_MS) });
     if (this.pendingSeek !== null) { this.post({ type: 'seek', ms: this.pendingSeek }); this.pendingSeek = null; }
