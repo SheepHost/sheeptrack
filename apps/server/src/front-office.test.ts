@@ -43,7 +43,9 @@ async function serve(opts: Partial<Parameters<typeof frontOffice>[1]> = {}, { si
   /** node:http sends the path as written: fetch would collapse `%2e%2e` before the server sees it. */
   const get = (path: string, headers: Record<string, string> = {}, method = 'GET') =>
     new Promise<{ status: number; headers: { get(name: string): string | null }; text(): Promise<string> }>((resolve, reject) => {
-      request({ host: '127.0.0.1', port, path, headers, method }, (res) => {
+      // agent: false opens a fresh socket per request. With the keep-alive default agent, a slow runner
+      // can reuse a socket the server is closing, and the request fails with ECONNRESET.
+      request({ host: '127.0.0.1', port, path, headers, method, agent: false }, (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (c: Buffer) => chunks.push(c));
         res.on('end', () => {
