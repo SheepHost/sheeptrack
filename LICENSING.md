@@ -48,9 +48,11 @@ For an instance or an image with no commercial code:
 
 - *Free and open* (AGPL or MIT): the whole core, self-hosted or not. Analytics, replay, flags, experiments, cohorts, dashboards, API, MCP, SDKs. No license key is required to use any of it.
 - *Paid*: the `ai_replay`, `extended_replay`, `s3_export`, `sso` and `audit_log_advanced` modules. On our hosted offer, a module is added to an organization's subscription. When self-hosted, it is enabled with a signed license key (`SHEEPTRACK_LICENSE_KEY`), verified offline (`docs/install.md`).
-- The code of `extended_replay`, `s3_export` and `audit_log_advanced` is in `ee/` (commercial license). The `sso` configuration screen and its check are in the AGPL core today, and that code is under the AGPL like the rest of the core; SSO configuration remains a feature for subscribers. In the publisher's builds, a module is turned on by the subscription or the key; this does not add any term to the AGPL.
+- The code of `sso` (organization SSO: connection settings, verified domains, enforcement and sign-in through the organization's identity provider), `extended_replay`, `s3_export` and `audit_log_advanced` is in `ee/` (commercial license). The core sign-in options stay free: password, TOTP and the instance-wide OIDC provider (`OIDC_ISSUER`). In the publisher's builds, a module is turned on by the subscription or the key; this does not add any term to the AGPL.
 - `ai_replay` is coming soon: the key is valid, but no code or feature stands behind it yet.
 - Never behind a key: user sign-in (including through an SSO that is already configured), export of an organization's data (GDPR), and the basic audit log.
+  - An organization that lost the `sso` module (licence over, subscription ended) keeps SSO sign-in and the enforcement that was on. Only setup changes are refused (402); owners can still read and remove the configuration and switch enforcement off.
+  - Without the commercial code (community edition, no `ee/` folder, or `SHEEPTRACK_EE=off`) the SSO code is absent: nothing is enforced and members of a formerly enforced domain sign in with their password again. Treat that as a deliberate step.
 
 ## Name and logo
 

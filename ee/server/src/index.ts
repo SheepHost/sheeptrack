@@ -5,9 +5,10 @@ import type { Edition } from '@sheeptrack/server/modules/ee-loader.js';
 import { AuditAdvancedModule } from './audit-advanced/audit-advanced.module.js';
 import { ExtendedReplayModule } from './extended-replay/extended-replay.module.js';
 import { S3ExportModule } from './s3-export/s3-export.module.js';
+import { SsoModule } from './sso/sso.module.js';
 
 export const edition: Edition = {
   apiVersion: 1,
-  modules: [AuditAdvancedModule, ExtendedReplayModule, S3ExportModule],
-  provides: ['audit_log_advanced', 'extended_replay', 's3_export'],
+  modules: [AuditAdvancedModule, ExtendedReplayModule, S3ExportModule, SsoModule],
+  provides: ['audit_log_advanced', 'extended_replay', 's3_export', 'sso'],
 };

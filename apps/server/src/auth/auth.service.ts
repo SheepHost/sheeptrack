@@ -1,4 +1,4 @@
-import { ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, HttpException, HttpStatus, Inject, Injectable, Logger, NotFoundException, Optional, UnauthorizedException } from '@nestjs/common';
 import { ipBucket } from '../ingest/guard.lib.js';
 import type { BeforeApplicationShutdown } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -16,6 +16,7 @@ import { PrismaService, type Tx } from '../core/prisma.service.js';
 import { RateLimiter } from '../core/rate-limiter.js';
 import type { Principal } from '../core/tenant-context.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
+import { SSO_ENFORCEMENT, type SsoEnforcement } from './sso-enforcement.js';
 import { renewing } from '../billing/billing.service.js';
 import { dropMembership, lockOwners } from '../orgs/membership.js';
 
@@ -74,7 +75,10 @@ export class AuthService implements BeforeApplicationShutdown {
   /** Detached work (mails of the "generic answer" endpoints) still running: see {@link detach} and {@link drain}. */
   private readonly detached = new Set<Promise<void>>();
 
-  constructor(private readonly prisma: PrismaService, private readonly jwt: JwtService, private readonly audit: AuditService, private readonly mailer: MailerService) {}
+  constructor(
+    private readonly prisma: PrismaService, private readonly jwt: JwtService, private readonly audit: AuditService, private readonly mailer: MailerService,
+    @Optional() @Inject(SSO_ENFORCEMENT) private readonly ssoEnforcement?: SsoEnforcement,
+  ) {}
 
   hashPassword(password: string) {
     return argon2.hash(password, { type: argon2.argon2id });
@@ -353,12 +357,12 @@ export class AuthService implements BeforeApplicationShutdown {
     res.cookie(this.deviceCookieName(user.id), this.signDevice(user), { httpOnly: true, secure: secureCookies, sameSite: 'lax', path: DEVICE_COOKIE_PATH, maxAge: DEVICE_DAYS * 86_400_000 });
   }
 
-  /** FR-ORG-09: a verified domain with SSO enforced (and a live connection) forbids password login for its addresses. */
+  /**
+   * FR-ORG-09: a verified domain with SSO enforced (and a live connection) forbids password login for its addresses.
+   * The organization SSO is a paid module provided by ee/: without ee/ nothing is enforced (the provider is absent) and password login always works.
+   */
   async ssoEnforcedFor(email: string): Promise<boolean> {
-    const domain = email.slice(email.lastIndexOf('@') + 1); // the domain follows the last @ (a quoted local part may hold one)
-    return !!domain && !!(await this.prisma.orgDomain.findFirst({
-      where: { domain, verifiedAt: { not: null }, ssoEnforced: true, organization: { ssoConnections: { some: { enabled: true } } } },
-    }));
+    return (await this.ssoEnforcement?.enforcedFor(email)) ?? false;
   }
 
   /** 403 `ssoRequired` for an address under enforced SSO: only the organization's SSO callback may open its session. */

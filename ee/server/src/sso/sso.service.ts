@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { resolveTxt } from 'node:dns/promises';
-import { decrypt } from '../core/crypto.js';
-import { PrismaService } from '../core/prisma.service.js';
-import type { OidcClientConfig } from './oidc.service.js';
+import { decrypt } from '@sheeptrack/server/core/crypto.js';
+import { PrismaService } from '@sheeptrack/server/core/prisma.service.js';
+import type { OidcClientConfig } from '@sheeptrack/server/auth/oidc.service.js';
 
 export const DNS_PREFIX = '_sheeptrack-verify.';
 export const dnsRecordValue = (token: string) => `sheeptrack-verification=${token}`;

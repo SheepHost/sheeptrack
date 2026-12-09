@@ -27,13 +27,19 @@ export const ssoErrorKey = (e: unknown, action: SsoAction): string => {
   imports: [Badge, Button, ConfirmSheet, EmptyState, Input, RouterLink, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (failed()) {
+    @if (unavailable()) {
+      <section class="card stack" role="region" [attr.aria-label]="t('premium.module.sso')" data-test="sso-unavailable">
+        <div class="row"><st-badge tone="primary">{{ t('premium.badge') }}</st-badge><h2>{{ t('premium.module.sso') }}</h2></div>
+        <p class="muted">{{ t('premium.module.sso.hint') }}</p>
+        <p><a class="cta" [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a></p>
+      </section>
+    } @else if (failed()) {
       <st-empty-state [title]="t('org.sso.loadFailed')" />
     } @else {
       <st-skeleton [loading]="!state()" [lines]="6">
         @if (state(); as s) {
           @if (locked()) {
-            <p class="card muted" role="status">{{ t('premium.module.sso.hint') }} <a [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a></p>
+            <p class="card muted" role="status" data-test="sso-inactive">{{ t('org.sso.inactive') }} <a [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a></p>
           }
           @if (!owner()) { <p class="muted small" role="status">{{ t('org.sso.ownerOnly') }}</p> }
 
@@ -121,8 +127,10 @@ export class OrganizationSso {
   protected readonly t = inject(I18n).t;
   protected readonly state = signal<SsoState | null>(null);
   protected readonly failed = signal(false);
-  /** Without the module the setup actions are off; reading, removing and switching enforcement off stay open (like the server). */
-  protected readonly locked = computed(() => this.ent.locked('sso'));
+  /** The server has no SSO for this organization: the module is not part of the edition (route absent, 404) or of the plan (402). */
+  protected readonly unavailable = signal(false);
+  /** Without the module SSO keeps working as configured; the setup actions are off. Reading, removing and switching enforcement off stay open (like the server). */
+  protected readonly locked = computed(() => this.state()?.moduleActive === false || this.ent.locked('sso'));
   protected readonly issuer = signal('');
   protected readonly clientId = signal('');
   protected readonly clientSecret = signal('');
@@ -155,13 +163,17 @@ export class OrganizationSso {
   private clearErrors(): void { this.issuerError.set(''); this.clientIdError.set(''); this.secretError.set(''); this.formError.set(''); this.domainError.set(''); }
 
   private async load(id: string, keepForm = false): Promise<void> {
-    if (!keepForm) { this.state.set(null); this.failed.set(false); }
+    if (!keepForm) { this.state.set(null); this.failed.set(false); this.unavailable.set(false); }
     try {
       const s = await firstValueFrom(this.api.sso(id));
       if (!this.current(id)) return;
       this.state.set(s);
       if (!keepForm) { this.issuer.set(s.connection?.issuer ?? ''); this.clientId.set(s.connection?.clientId ?? ''); this.enabled.set(s.connection?.enabled ?? true); }
-    } catch { if (this.current(id) && !keepForm) this.failed.set(true); }
+    } catch (e) {
+      if (!this.current(id) || keepForm) return;
+      if (e instanceof HttpErrorResponse && (e.status === 404 || e.status === 402)) this.unavailable.set(true);
+      else this.failed.set(true);
+    }
   }
 
   /** Runs one mutation under the single-flight guard. True when it went through; false when it failed (message shown) or another call was in flight. */

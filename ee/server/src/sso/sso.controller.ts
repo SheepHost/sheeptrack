@@ -1,23 +1,24 @@
 import { Body, Controller, Inject, Delete, ForbiddenException, Get, HttpCode, HttpException, HttpStatus, NotFoundException, Param, Post, Put, Patch } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { MinRole, Tenant } from '../auth/decorators.js';
-import { MODULE_GATE, type ModuleGate } from '../modules/gate.js';
-import { RequireModule } from '../modules/require-module.js';
-import { ssoRedirectUri } from '../auth/oidc.service.js';
-import { DNS_PREFIX, dnsRecordValue, txtMatches } from '../auth/sso.service.js';
-import { AuditService } from '../core/audit.service.js';
-import { decrypt, encrypt, randomToken } from '../core/crypto.js';
-import { assertPublicUrl } from '../core/ssrf.js';
-import { PrismaService } from '../core/prisma.service.js';
-import type { TenantStore } from '../core/tenant-context.js';
-import { DomainDto, DomainEnforceDto, SsoConnectionDto } from './lifecycle.dto.js';
+import { MinRole, Tenant } from '@sheeptrack/server/auth/decorators.js';
+import { MODULE_GATE, type ModuleGate } from '@sheeptrack/server/modules/gate.js';
+import { RequireModule } from '@sheeptrack/server/modules/require-module.js';
+import { ssoRedirectUri } from '@sheeptrack/server/auth/oidc.service.js';
+import { AuditService } from '@sheeptrack/server/core/audit.service.js';
+import { decrypt, encrypt, randomToken } from '@sheeptrack/server/core/crypto.js';
+import { assertPublicUrl } from '@sheeptrack/server/core/ssrf.js';
+import { PrismaService } from '@sheeptrack/server/core/prisma.service.js';
+import type { TenantStore } from '@sheeptrack/server/core/tenant-context.js';
+import { DNS_PREFIX, dnsRecordValue, txtMatches } from './sso.service.js';
+import { DomainDto, DomainEnforceDto, SsoConnectionDto } from './sso.dto.js';
 
 const dnsRecord = (domain: string, token: string) => ({ type: 'TXT', name: `${DNS_PREFIX}${domain}`, value: dnsRecordValue(token) });
 
 /**
- * Per-organization OIDC SSO (FR-ORG-09), module `sso`. Setting it up needs the module (PUT, adding or verifying a domain, turning enforcement on);
- * reading it, removing it and turning enforcement off stay open so an organization that lost the module can always get out,
- * and the login itself (auth.controller) is never behind the gate: an expired licence must not lock an enforced organization out.
+ * Per-organization OIDC SSO (FR-ORG-09), module `sso` (commercial edition). Setting it up needs the module (PUT, adding or verifying a domain,
+ * turning enforcement on); reading it, removing it and turning enforcement off stay open so an organization that lost the module can always
+ * unlock itself. Enforcement that was already on stays on without the module (sso-enforcement.provider.ts), and so does SSO sign-in.
+ * `moduleActive` in the GET answer tells the dashboard that the setup is frozen.
  * The client secret is AES-256-GCM encrypted at rest (SEC-20) and never returned.
  */
 @ApiTags('sso')
@@ -44,6 +45,7 @@ export class SsoController {
       this.prisma.orgDomain.findMany({ where: { organizationId: orgId }, orderBy: { domain: 'asc' } }),
     ]);
     return {
+      moduleActive: await this.gate.has(orgId, 'sso'), // false: SSO still works as configured, but the setup cannot be changed until the module is back
       redirectUri: ssoRedirectUri(), // what the administrator registers at the identity provider
       connection: c && { issuer: c.issuer, clientId: c.clientId, enabled: c.enabled, hasSecret: true },
       domains: domains.map((d) => ({ domain: d.domain, verified: !!d.verifiedAt, ssoEnforced: d.ssoEnforced, dnsRecord: d.verifiedAt ? null : dnsRecord(d.domain, d.verificationToken) })),

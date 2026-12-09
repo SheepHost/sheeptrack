@@ -41,6 +41,12 @@ export async function grantModules(h: Harness, only?: (orgId: string, key: strin
   gate.subscription = { hosted: true, hasModule: async (orgId: string, key: string) => only?.(orgId, key) ?? true };
 }
 
+/** True when the commercial edition, with its SSO module, is loaded by the app (the app and this call read the same environment). */
+export async function ssoLoaded(): Promise<boolean> {
+  const { loadEdition } = await import('../modules/ee-loader.js');
+  return !!(await loadEdition()).edition?.provides?.includes('sso');
+}
+
 /** Cookie-jar client that echoes the CSRF cookie like the dashboard does. */
 export class Client {
   cookies = new Map<string, string>();

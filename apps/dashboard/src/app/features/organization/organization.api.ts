@@ -62,7 +62,7 @@ export type S3TestResult = { ok: true } | { ok: false; reason: string; field?: s
 export interface SsoDnsRecord { type: 'TXT'; name: string; value: string }
 export interface SsoDomain { domain: string; verified: boolean; ssoEnforced: boolean; dnsRecord: SsoDnsRecord | null }
 export interface SsoConnection { issuer: string; clientId: string; enabled: boolean; hasSecret: boolean }
-export interface SsoState { redirectUri?: string; connection: SsoConnection | null; domains: SsoDomain[] }
+export interface SsoState { /** False: the module is not available; SSO still works as configured but its setup cannot be changed. Absent on an older server. */ moduleActive?: boolean; redirectUri?: string; connection: SsoConnection | null; domains: SsoDomain[] }
 export interface SsoConnectionInput { issuer: string; clientId: string; clientSecret?: string; enabled: boolean }
 /** Only the filters that are set: an empty field must not become `actor=`. */
 export function auditParams(f: AuditFilters, extra: Record<string, string | number> = {}): URLSearchParams {

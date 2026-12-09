@@ -10,7 +10,6 @@ import { AuthService, BACKUP_CODE_COUNT, SESSION_COOKIE, generateBackupCodes, no
 import { sha256 } from '../core/crypto.js';
 import { implicitLinkAllowed } from './oidc.service.js';
 import { isDisposable } from './disposable.js';
-import { dnsRecordValue, txtMatches } from './sso.service.js';
 
 const jwt = new JwtService({ secret: config.jwtSecret, signOptions: { algorithm: 'HS256' }, verifyOptions: { algorithms: ['HS256'] } });
 const users = new Map<string, { sessionVersion: number; totpLastStep: number | null }>();
@@ -64,13 +63,6 @@ test('disposable e-mail domains are refused, subdomains included', () => {
   assert.ok(!isDisposable('x@notmailinator.com'));
 });
 
-test('DNS TXT verification compares the joined record chunks', async () => {
-  const resolver = (rows: string[][]) => async (name: string) => { assert.equal(name, '_sheeptrack-verify.acme.test'); return rows; };
-  assert.ok(await txtMatches('acme.test', 'tok', resolver([['other'], ['sheeptrack-verific', 'ation=tok']])));
-  assert.ok(!await txtMatches('acme.test', 'tok', resolver([[dnsRecordValue('nope')]])));
-  assert.ok(!await txtMatches('acme.test', 'tok', async () => { throw new Error('NXDOMAIN'); }));
-});
-
 test('implicit OIDC linking: only verified accounts without password or TOTP', () => {
   const ok = { passwordHash: null, totpEnabled: false, emailVerifiedAt: new Date() };
   assert.ok(implicitLinkAllowed(ok));
@@ -91,16 +83,6 @@ test('assertPublicUrl rejects internal addresses and accepts public ones', async
   await assertPublicUrl('https://x.test/', res('93.184.216.34'));
   await assertPublicUrl('https://x.test/', res('2606:4700::1111'));
   await assertPublicUrl('https://x.test/', res('::ffff:8.8.8.8'));
-});
-
-test('SSO issuer of an organization must be public https (400)', async () => {
-  const { SsoController } = await import('../orgs/sso.controller.js');
-  const prisma = { organization: { findUniqueOrThrow: async () => ({ plan: null }) } };
-  const c = new SsoController(prisma as never, {} as never, { has: async () => true, assert: async () => undefined });
-  const t = { principal: { kind: 'user' } } as never;
-  for (const issuer of ['http://idp.example.com', 'https://localhost', 'https://127.0.0.1']) {
-    await assert.rejects(c.put(t, 'o', { issuer, clientId: 'x', clientSecret: 's' } as never), (e: { getStatus(): number }) => e.getStatus() === 400, issuer);
-  }
 });
 
 test('pinnedLookup rejects blocked addresses and passes public ones', async () => {

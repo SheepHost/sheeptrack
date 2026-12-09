@@ -46,7 +46,9 @@ function setup() {
   const mailer = { send: async (to: string, _s: string, text: string) => { if (mailGate) await mailGate; if (mailFails) throw new Error('smtp down'); mails.push({ to, text }); } };
   const audit = { log: async (_o: string, _a: string, action: string) => { audits.push(action); } };
   const jwt = new JwtService({ secret: config.jwtSecret });
-  const auth = new AuthService(prisma as never, jwt, audit as never, mailer as never);
+  // Stands for the enforcement ee/ provides: it reads the organization domains the test controls.
+  const enforcement = { enforcedFor: async (email: string) => !!(await prisma.orgDomain.findFirst({ where: { domain: email.slice(email.lastIndexOf('@') + 1) } })) };
+  const auth = new AuthService(prisma as never, jwt, audit as never, mailer as never, enforcement);
   const tokenOf = (i: number) => new URL(/https?:\S+/.exec(mails[i].text)![0]).searchParams.get('token')!;
   /** The mail is sent after the answer: waits for the detached work. */
   const request = async (email: string, ip: string) => { await auth.requestPasswordReset(email, ip); await auth.drain(); };
@@ -257,6 +259,15 @@ test('SSO enforced: verify-email refuses to open a session for such an address a
   await s.auth.verifyEmail('tok');
   assert.equal(updates, 1);
   assert.ok(s.user.emailVerifiedAt);
+});
+
+test('community edition: nothing provides SSO enforcement, so a domain left enforced in the database never blocks the password paths', async () => {
+  const s = setup();
+  const prisma = (s.auth as unknown as { prisma: Record<string, any> }).prisma;
+  prisma.orgDomain.findFirst = async () => ({ id: 'd1' }); // would read as enforced if anything looked
+  const community = new AuthService(prisma as never, (s.auth as any).jwt, (s.auth as any).audit, (s.auth as any).mailer);
+  assert.equal(await community.ssoEnforcedFor('new@corp.example'), false);
+  await community.assertNoSsoEnforced('new@corp.example'); // does not throw
 });
 
 test('totpVerify: throttled like the login step (5 tries per window, then 429 with Retry-After), per user', async () => {
