@@ -182,14 +182,15 @@ export class ExperimentPage {
 
   protected async start(): Promise<void> { const p = this.filters.value().project!, id = this.id(); await this.act(() => this.api.start(p, id), 'exp.started'); }
   protected async stop(): Promise<void> {
-    const p = this.filters.value().project!, id = this.id(), winner = this.winner() || undefined, gen = this.gen;
-    await this.act(() => this.api.stop(p, id, winner), 'exp.stopped');
-    if (gen === this.gen) this.stopping.set(false);
+    const p = this.filters.value().project!, id = this.id(), winner = this.winner() || undefined;
+    const ok = await this.act(() => this.api.stop(p, id, winner), 'exp.stopped');
+    // Closed once the experiment is stopped; left open on a failure, so the choice of winner can be retried. Not touched if another experiment is on screen.
+    if (ok && this.id() === id) { this.stopping.set(false); this.confirmStop.set(false); }
   }
 
-  private async act(call: () => import('rxjs').Observable<Experiment>, done: string): Promise<void> {
+  private async act(call: () => import('rxjs').Observable<Experiment>, done: string): Promise<boolean> {
     this.acting.set(true);
-    try { await firstValueFrom(call()); this.toasts.show(this.t(done), 'success'); await this.load(true); }
-    catch { this.toasts.show(this.t('exp.actionFailed'), 'error'); } finally { this.acting.set(false); }
+    try { await firstValueFrom(call()); this.toasts.show(this.t(done), 'success'); await this.load(true); return true; }
+    catch { this.toasts.show(this.t('exp.actionFailed'), 'error'); return false; } finally { this.acting.set(false); }
   }
 }
