@@ -305,6 +305,19 @@ test('password reset: clears the per-account failed-login bucket of the address'
   assert.equal(await login('11.0.1.2'), 200, 'the bucket is empty again');
 });
 
+test('password reset with TOTP: keeps the failed-login bucket and the TOTP bucket', async () => {
+  const s = setup();
+  (s.user as { totpEnabled?: boolean }).totpEnabled = true;
+  const login = (ip: string) => s.auth.login('owner@example.com', 'a-brand-new-password', undefined, ip).then(() => 200, (e: any) => e.getStatus());
+  for (let i = 0; i < 50; i++) assert.equal(await login(`12.0.0.${i}`), 401);
+  for (let i = 0; i < 5; i++) s.auth.throttleTotp(s.user.id);
+  await s.request('owner@example.com', '1.1.1.1');
+  const done = await s.auth.resetPassword(s.tokenOf(0), 'a-brand-new-password', '1.1.1.1');
+  assert.equal(done?.totpEnabled, true);
+  assert.equal(await login('12.0.1.1'), 429, 'the failed-login bucket was not cleared');
+  assert.throws(() => s.auth.throttleTotp(s.user.id), (e: any) => e.getStatus() === 429, 'the TOTP bucket was not cleared');
+});
+
 test('mail ceiling: one bucket per address shared by reset and verification resend', async () => {
   const s = setup();
   const sent: string[] = [];

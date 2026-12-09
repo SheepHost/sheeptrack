@@ -116,6 +116,40 @@ test('recovery: a reset clears the account bucket and sets a device cookie; olde
   assert.equal(mailsTo().length, 7, 'new cookie: mailed');
 });
 
+test('recovery with TOTP: a reset sets no device cookie, keeps the account bucket and the TOTP bucket', async () => {
+  const { Secret, TOTP } = await import('otpauth');
+  const enable = async (label: string) => {
+    const u = await signup(h.base, label);
+    const enroll = await u.client.req('POST', '/api/v1/auth/totp/enroll');
+    const totp = new TOTP({ secret: Secret.fromBase32(enroll.json.secret), digits: 6, period: 30, algorithm: 'SHA1' });
+    assert.equal((await u.client.req('POST', '/api/v1/auth/totp/verify', { code: totp.generate() })).status, 200);
+    return u;
+  };
+  const reset = async (u: { email: string }, ip: string, password: string) => {
+    const { AuthService } = await import('../auth/auth.service.js');
+    const before = mails.filter((m) => m.to === u.email).length;
+    await from(ip).req('POST', '/api/v1/auth/forgot-password', { email: u.email });
+    await h.app.get(AuthService, { strict: false }).drain();
+    const mail = mails.filter((m) => m.to === u.email)[before];
+    const token = new URL(/https?:\S+/.exec(mail.text)![0]).searchParams.get('token')!;
+    const c = from(ip.replace(/\d+$/, (n) => String(Number(n) + 1)));
+    assert.equal((await c.req('POST', '/api/v1/auth/reset-password', { token, password })).status, 204);
+    return c;
+  };
+  const NEW = 'a brand new password 43';
+  const a = await enable('totp-reset-a');
+  for (let i = 0; i < 50; i++) await from(v6(i, 70 + (i % 5))).req('POST', '/api/v1/auth/login', { email: a.email, password: 'wrong password 123' });
+  const ca = await reset(a, '203.0.113.200', NEW);
+  assert.ok(![...ca.cookies.keys()].some((k) => k.startsWith('st_dev_')), 'no device cookie after a reset with TOTP');
+  assert.equal((await from('203.0.113.210').req('POST', '/api/v1/auth/login', { email: a.email, password: NEW })).status, 429, 'failed-login bucket kept');
+  const b = await enable('totp-reset-b');
+  const codes: number[] = [];
+  for (let i = 0; i < 6; i++) codes.push((await from(`203.0.113.${220 + i}`).req('POST', '/api/v1/auth/login', { email: b.email, password: PASSWORD, totp: '000000' })).status);
+  assert.ok(codes.includes(429), 'the TOTP bucket fills up');
+  await reset(b, '203.0.113.230', NEW);
+  assert.equal((await from('203.0.113.240').req('POST', '/api/v1/auth/login', { email: b.email, password: NEW, totp: '000000' })).status, 429, 'TOTP bucket kept');
+});
+
 test('forgot-password: at most 5 mails per hour to one address, whatever the clients; the answer stays 204', async () => {
   const u = await signup(h.base, 'mailcap');
   const codes: number[] = [];

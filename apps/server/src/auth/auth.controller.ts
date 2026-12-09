@@ -78,7 +78,8 @@ export class AuthController {
   @HttpCode(204)
   async resetPassword(@Body() dto: ResetPasswordDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const user = await this.auth.resetPassword(dto.token, dto.password, req.ip ?? '');
-    this.auth.issueDeviceCookie(res, user); // the owner proved the address: this browser is known from now on (no session is opened)
+    // The owner proved the address: this browser is known from now on (no session is opened). Not with TOTP: the cookie only follows a full login.
+    if (!user.totpEnabled) this.auth.issueDeviceCookie(res, user);
   }
 
   @Public()

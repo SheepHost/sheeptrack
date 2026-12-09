@@ -250,7 +250,9 @@ export class AuthService implements BeforeApplicationShutdown {
     for (const m of user.memberships) {
       await this.audit.log(m.organizationId, `user:${user.id}`, 'user.password_reset', user.id).catch((e: Error) => this.log.error(`audit user.password_reset for ${user.id}: ${e.message}`));
     }
-    this.attempts.clear(`fails:${user.email}`); // recovery path: the owner who just proved the address is not left behind a bucket filled by others
+    // Recovery path for accounts protected by a password only: the owner who just proved the address is not left behind a bucket filled by
+    // others. With TOTP the mailbox alone must not lift anything: the bucket stays, and so does the TOTP bucket (never cleared here).
+    if (!user.totpEnabled) this.attempts.clear(`fails:${user.email}`);
     return user;
   }
 
@@ -286,6 +288,7 @@ export class AuthService implements BeforeApplicationShutdown {
     await this.assertNoSsoEnforced(user.email);
     if (user.totpEnabled) {
       if (!totpCode) throw new UnauthorizedException({ statusCode: 401, message: 'TOTP code required', totpRequired: true });
+      this.throttleTotp(user.id); // own per-account bucket, shared with the other TOTP checks and never cleared by a reset
       if (!(await this.useTotp(user, totpCode))) { countFailure(); throw new UnauthorizedException('Invalid TOTP code'); }
     }
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });

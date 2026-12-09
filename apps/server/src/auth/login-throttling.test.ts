@@ -69,6 +69,15 @@ test('login: parallel guesses cannot slip past a nearly full account bucket (tok
   assert.equal(codes.filter((c) => c === 429).length, 10);
 });
 
+test('login: the TOTP step has its own per-account bucket (5 per 5 minutes), whatever the client', async () => {
+  const { auth, user, ip } = await setup();
+  Object.assign(user, { totpEnabled: true, totpSecret: null }); // no usable secret: every code is wrong
+  const codes: number[] = [];
+  for (let i = 0; i < 7; i++) codes.push(await auth.login(user.email, PASSWORD, '000000', ip()).then(() => 200, (e: any) => e.getStatus()));
+  assert.deepEqual(codes, [401, 401, 401, 401, 401, 429, 429]);
+  assert.equal(await auth.login(user.email, PASSWORD, undefined, ip()).then(() => 200, (e: any) => e.getStatus()), 401, 'asking for the code is not counted');
+});
+
 test('device cookie: a password change or a TOTP change ends it', async () => {
   const { auth, user } = await setup();
   const c = auth.signDevice(user);
