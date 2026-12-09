@@ -22,6 +22,14 @@ export class S3Service {
     endpoint: config.s3.endpoint,
     region: config.s3.region,
     forcePathStyle: true, // RustFS / MinIO
+    // Without these the SDK waits forever on a store that accepts the connection and then stalls.
+    requestHandler: {
+      connectionTimeout: config.s3.connectTimeoutMs,
+      requestTimeout: config.s3.requestTimeoutMs,
+      throwOnRequestTimeout: true, // the default only logs a warning and keeps waiting
+      httpAgent: { maxSockets: config.s3.maxSockets, keepAlive: true },
+      httpsAgent: { maxSockets: config.s3.maxSockets, keepAlive: true },
+    },
     // A proxy in front of the store (Caddy) may inflate objects stored with Content-Encoding: gzip; their stored CRC then never matches.
     // Readers of such objects accept both forms (ReplayService.chunkGzip, HeatmapsService.hasFullSnapshot).
     responseChecksumValidation: 'WHEN_REQUIRED',

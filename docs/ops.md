@@ -18,6 +18,8 @@ Several replicas: only one runs each task (PostgreSQL session lock).
 do not set it to `false` in multi-tenant production), `SIGNUP_RATE_PER_HOUR` (default 5 per IP), `ORG_DELETION_GRACE_DAYS` (default 14),
 `DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`,
 `REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR`, `REPLAY_AI_TIMEOUT_MS` (see AI session summaries).
+Object storage client: `S3_CONNECT_TIMEOUT_MS` (default 5000), `S3_REQUEST_TIMEOUT_MS` (default 30000, an idle-socket timeout: a transfer
+that keeps moving is not cut) and `S3_MAX_SOCKETS` (default 64, per replica). Raise the pool if replay reads queue behind exports.
 The image must contain the `pg_dump` client (same major version as PostgreSQL).
 
 ## Analytics concurrency and queue
