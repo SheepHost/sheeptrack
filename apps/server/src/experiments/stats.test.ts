@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { analyze, bayesian, chiSquare, minSampleSize, normCdf, normInv, twoProportion } from './stats.js';
+import { analyze, bayesian, effectiveWeights, sampleRatio, chiSquare, minSampleSize, normCdf, normInv, twoProportion } from './stats.js';
 
 const close = (a: number, b: number, tol: number, msg?: string) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} ${a} vs ${b}`);
 
@@ -156,4 +156,29 @@ test('twoProportion: the interval is (1 - alpha) at the level it is given, 97.5 
   assert.ok(at025.ci[0] < at05.ci[0] && at025.ci[1] > at05.ci[1], 'wider at the adjusted level');
   const three = analyze([c, t, { variant: 'b', exposed: 10000, converted: 1000 }]);
   assert.deepEqual(three.variants.find((v) => v.variant === 'a')!.frequentist!.ci, at025.ci);
+});
+
+test('sample ratio mismatch: weights as the evaluator applies them, strict threshold, unexpected variants', () => {
+  assert.deepEqual(effectiveWeights([{ key: 'a', weight: 50 }, { key: 'b', weight: 50 }]), { a: 0.5, b: 0.5 });
+  const short = effectiveWeights([{ key: 'a', weight: 30 }, { key: 'b', weight: 30 }]);
+  close(short.a, 0.3, 1e-12); close(short.b, 0.7, 1e-12); // the last variant takes what is left, like evaluateFlag
+  assert.deepEqual(effectiveWeights([{ key: 'a', weight: 100 }, { key: 'b', weight: 100 }]), { a: 1, b: 0 });
+  const half = [{ key: 'a', weight: 50 }, { key: 'b', weight: 50 }];
+  const arms = (x: number, y: number) => [{ variant: 'a', exposed: x, converted: 0 }, { variant: 'b', exposed: y, converted: 0 }];
+  const even = sampleRatio(arms(5000, 5000), half)!;
+  assert.equal(even.pValue, 1);
+  assert.equal(even.mismatch, false);
+  // 10 000 exposures: a gap of 164 is p = 0.00104 (not flagged), 165 is p = 0.00097 (flagged)
+  assert.equal(sampleRatio(arms(5164, 4836), half)!.mismatch, false);
+  assert.equal(sampleRatio(arms(5165, 4835), half)!.mismatch, true);
+  assert.equal(sampleRatio(arms(5200, 4800), half)!.mismatch, true);
+  // nobody exposed: nothing to test; a variant that should get nobody but did: flagged at once
+  assert.equal(sampleRatio(arms(0, 0), half), null);
+  const stray = sampleRatio(arms(100, 3), [{ key: 'a', weight: 100 }, { key: 'b', weight: 0 }])!;
+  assert.equal(stray.mismatch, true);
+  assert.equal(stray.pValue, 0);
+  // a single variant that is expected and exposed: no test; no weights: no field
+  assert.equal(sampleRatio([{ variant: 'a', exposed: 10, converted: 0 }], [{ key: 'a', weight: 100 }]), null);
+  assert.equal(analyze(arms(10, 10)).sampleRatio, null);
+  assert.equal(analyze(arms(5200, 4800), { weights: half }).sampleRatio!.mismatch, true);
 });

@@ -155,3 +155,57 @@ test('prompts: offered only when the tools they use are allowed, arguments reach
   assert.equal((await settings({ mcpTools: ['list_events'] })).status, 200);
   assert.equal((await rpc(readKey, 'prompts/list')).json.error?.code, -32601, 'no prompt registered: the server does not offer prompts at all');
 });
+
+test('trends: value statistics need enough events, refuse identifier properties, redact event names', async () => {
+  assert.equal((await settings({ mcpEnabled: true, mcpTools: ['query_trends', 'list_events'] })).status, 200);
+  const put = (name: string, props: object) => h.owner.query(`INSERT INTO events (id, project_id, organization_id, name, ts, distinct_id, props) VALUES ($1, $2, $3, $4, now(), $5, $6)`, [uuid7(), project.id, A.orgId, name, 'person_x', JSON.stringify(props)]);
+  for (let i = 1; i <= 5; i++) await put('purchase', { amount: i * 10, user_id: 1000 + i });
+  for (let i = 1; i <= 4; i++) await put('refund', { amount: 7 * i });
+  await put('refund', { amount: 'n/a' }); // an event of the name without a numeric amount does not count as a data point
+  await put('viewed jane@example.com', {});
+
+  const key = (await A.client.req('POST', `/api/v1/projects/${project.id}/api-keys`, { name: 'trends', scopes: ['read'] })).json.secret as string;
+  const q = async (series: object[], extra: object = {}) => call(key, 'query_trends', { interval: 'day', series, ...extra });
+  const exact = JSON.parse((await q([{ event: 'purchase', math: 'max', property: 'amount' }])).content[0].text);
+  assert.equal(exact.series[0].total, 50, 'five events: the figure is given');
+  assert.equal(exact.note, undefined);
+
+  const few = JSON.parse((await q([{ event: 'refund', math: 'max', property: 'amount' }, { event: 'refund' }], { compare: true })).content[0].text);
+  assert.equal(few.series[0].total, null, 'four numeric events: withheld');
+  assert.ok(few.series[0].data.every((v: unknown) => v === null));
+  assert.equal(few.series[1].total, 5, 'the plain count of the same event is untouched');
+  assert.match(few.note, /fewer than 5 events/);
+  assert.equal(few.previous.series[0].total, null);
+
+  for (const p of ['user_id', 'userId', 'email']) {
+    const r = await q([{ event: 'purchase', math: 'min', property: p }]);
+    assert.equal(r.isError, true, p);
+    assert.match(r.content[0].text, /identifier/);
+  }
+  const f = await q([{ event: 'purchase', math: 'sum', property: 'amount' }, { event: 'purchase' }], { formula: 'A/B' });
+  assert.equal(f.isError, true);
+  assert.match(f.content[0].text, /formula/);
+  const plain = await q([{ event: 'purchase' }, { event: 'purchase', math: 'unique' }], { formula: 'A/B' });
+  assert.ok(!plain.isError, 'formulas still work on counts');
+
+  const names = JSON.parse((await call(key, 'list_events', { lastDays: 1 })).content[0].text).map((n: { name: string }) => n.name);
+  assert.ok(names.includes('viewed [email]') && !names.some((n: string) => n.includes('jane@')), names.join(','));
+});
+
+test('rate limit: one token per JSON-RPC message, a batch cannot go round it', async () => {
+  const key = (await A.client.req('POST', `/api/v1/projects/${project.id}/api-keys`, { name: 'rate', scopes: ['read'] })).json.secret as string;
+  const post = (body: unknown) => new Client(h.base, { authorization: `Bearer ${key}`, accept: 'application/json, text/event-stream' }).req('POST', '/mcp', body);
+  const msg = (n: number) => ({ jsonrpc: '2.0', id: n, method: 'tools/list' });
+  const batch = (n: number) => Array.from({ length: n }, (_, i) => msg(i + 1));
+  const tooBig = await post(batch(21));
+  assert.equal(tooBig.status, 400, 'more messages than the bucket can ever hold');
+  assert.match(tooBig.json.message, /at most 20/);
+  const drained = await post(batch(20)); // the whole bucket in one request
+  assert.notEqual(drained.status, 429);
+  const next = await post(msg(99));
+  assert.equal(next.status, 429, 'the bucket is empty: the next call waits');
+  assert.ok(Number(next.headers.get('retry-after')) >= 1);
+  await new Promise((r) => setTimeout(r, 1500)); // 5 tokens per second: about 7 back
+  assert.notEqual((await post(batch(6))).status, 429, 'six tokens are there');
+  assert.equal((await post(batch(6))).status, 429, 'a second batch of six does not fit');
+});

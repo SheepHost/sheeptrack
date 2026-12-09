@@ -105,6 +105,53 @@ export function chiSquare(arms: Arm[]): { chi2: number; df: number; pValue: numb
   return { chi2, df, pValue: df > 0 && N > 0 ? gammaQ(df / 2, chi2 / 2) : 1 };
 }
 
+export interface SampleRatio {
+  /** Share of the exposures each variant should get (0..1), from the flag weights as the evaluator applies them. */
+  expected: Record<string, number>;
+  chi2: number;
+  df: number;
+  pValue: number;
+  /** The exposures do not follow the configured weights (p < 0.001): the assignment or the exposure tracking is broken, results cannot be trusted. */
+  mismatch: boolean;
+}
+/** SRM is a strict test: at 0.001 a healthy experiment is flagged once in a thousand, a broken split almost always. */
+export const SRM_ALPHA = 0.001;
+
+/**
+ * Share of users each variant gets, following evaluateFlag: weights are cumulative over the variant order, the cumulative sum is capped at
+ * 100 and the last variant takes whatever is left up to 100.
+ */
+export function effectiveWeights(variants: { key: string; weight: number }[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  let acc = 0;
+  variants.forEach((v, i) => {
+    const from = Math.min(acc, 100);
+    acc += Math.max(0, v.weight);
+    const to = i === variants.length - 1 ? 100 : Math.min(acc, 100);
+    out[v.key] = (out[v.key] ?? 0) + Math.max(0, to - from) / 100;
+  });
+  return out;
+}
+
+/** Chi-square goodness of fit of the exposures per variant against the configured split (sample ratio mismatch). Null when there is nothing to test. */
+export function sampleRatio(arms: Arm[], variants: { key: string; weight: number }[]): SampleRatio | null {
+  const expected = effectiveWeights(variants);
+  const N = arms.reduce((a, x) => a + x.exposed, 0);
+  if (N === 0) return null;
+  // Exposures in a variant that should get none: no test needed.
+  const stray = arms.some((a) => a.exposed > 0 && !((expected[a.variant] ?? 0) > 0));
+  const tested = arms.filter((a) => (expected[a.variant] ?? 0) > 0);
+  const df = tested.length - 1;
+  if (!stray && df < 1) return null;
+  let chi2 = 0;
+  for (const a of tested) {
+    const exp = N * expected[a.variant];
+    chi2 += (a.exposed - exp) ** 2 / exp;
+  }
+  const pValue = stray ? 0 : gammaQ(df / 2, chi2 / 2);
+  return { expected, chi2, df: Math.max(df, 0), pValue, mismatch: pValue < SRM_ALPHA };
+}
+
 /** Users needed per variant to detect a relative lift `mde` over `baseline` (two-sided, normal approximation). */
 export function minSampleSize(baseline: number, mde: number, alpha = 0.05, power = 0.8): number | null {
   const p2 = baseline * (1 + mde);
@@ -200,6 +247,8 @@ export interface ExperimentAnalysis {
    * is null whatever the rates say: it is what "Stop & ship" must wait for.
    */
   reliable: boolean;
+  /** Exposures against the configured split; null when the flag weights are not known or nobody was exposed. */
+  sampleRatio: SampleRatio | null;
   /** Variant with the best rate among the significant (or Bayesian P(best) > 95 %); null while undecided or not `reliable`. */
   leader: string | null;
 }
@@ -207,7 +256,7 @@ export interface ExperimentAnalysis {
 /** What an arm with no exposure gets: the prior alone, no claim of being best. */
 const UNEXPOSED_BAYES: Bayes = { probBest: 0, probBeatControl: null, expectedLoss: 0, credible95: [0, 1], mean: 0.5 };
 
-export function analyze(arms: Arm[], o: { control?: string; alpha?: number; mde?: number; seed?: number } = {}): ExperimentAnalysis {
+export function analyze(arms: Arm[], o: { control?: string; alpha?: number; mde?: number; seed?: number; weights?: { key: string; weight: number }[] } = {}): ExperimentAnalysis {
   const alpha = o.alpha ?? 0.05, mde = o.mde ?? 0.1;
   const sorted = [...arms].sort((a, b) => a.variant.localeCompare(b.variant));
   const ci = Math.max(0, sorted.findIndex((a) => a.variant === (o.control ?? 'control')));
@@ -231,7 +280,7 @@ export function analyze(arms: Arm[], o: { control?: string; alpha?: number; mde?
   return {
     control: sorted[ci]?.variant ?? '', alpha, alphaPerComparison: alphaAdj, variants, chiSquare: chiSquare(liveArms),
     minSampleSizePerVariant: n, mde, sampleSizeReached: n !== null && live.length >= 2 && liveArms.every((a) => a.exposed >= n),
-    significant: sig, reliable,
+    significant: sig, reliable, sampleRatio: o.weights?.length ? sampleRatio(arms, o.weights) : null,
     leader: best && reliable && (best.frequentist?.significant || best.bayesian.probBest > 0.95) ? best.variant : null,
   };
 }

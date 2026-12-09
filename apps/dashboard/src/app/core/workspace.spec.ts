@@ -120,6 +120,66 @@ describe('Workspace loading', () => {
     expect(ws.orgs().map((o) => o.id)).toEqual(['X']);
     expect(ws.loading()).toBe(false);
   });
+
+  describe('silent refresh (after a write)', () => {
+    let orgCalls: number, projectCalls: number, projects: ReturnType<typeof project>[], projectAnswer: () => unknown;
+    beforeEach(async () => {
+      orgCalls = 0; projectCalls = 0; projects = [project('x1', 'X')]; projectAnswer = () => of(projects);
+      TestBed.configureTestingModule({
+        providers: [
+          provideRouter([{ path: 'overview', children: [] }]),
+          { provide: OrganizationsApi, useValue: { list: () => { orgCalls++; return of(orgs); } } },
+          { provide: ProjectsApi, useValue: { list: () => { projectCalls++; return projectAnswer(); } } },
+          { provide: AuthApi, useValue: { switchOrg: (org: string) => of(me(org)) } },
+        ],
+      });
+      await TestBed.inject(Router).navigateByUrl('/overview?org=X');
+      TestBed.inject(Auth).setMe(me('X'));
+      TestBed.inject(Workspace);
+      await settle();
+    });
+
+    it('fetches the projects only and never shows the loading state', async () => {
+      const ws = TestBed.inject(Workspace);
+      const orgsBefore = orgCalls, projectsBefore = projectCalls;
+      projects = [project('x1', 'X'), project('x2', 'X')];
+      const p = ws.refresh({ silent: true });
+      expect(ws.loading()).toBe(false);
+      await p;
+      expect(orgCalls).toBe(orgsBefore);
+      expect(projectCalls).toBe(projectsBefore + 1);
+      expect(ws.projects().map((x) => x.id)).toEqual(['x1', 'x2']);
+      expect(ws.loading()).toBe(false);
+    });
+
+    it('a failure keeps the lists on screen and raises no load error', async () => {
+      const ws = TestBed.inject(Workspace);
+      projectAnswer = () => throwError(() => new Error('500'));
+      await ws.refresh({ silent: true });
+      expect(ws.projects().map((x) => x.id)).toEqual(['x1']);
+      expect(ws.loadError()).toBe(false);
+    });
+
+    it('a full refresh started meanwhile wins over a late silent answer', async () => {
+      const ws = TestBed.inject(Workspace);
+      const late = new Subject<ReturnType<typeof project>[]>();
+      projectAnswer = () => late;
+      const quiet = ws.refresh({ silent: true });
+      projectAnswer = () => of([project('x9', 'X')]);
+      await ws.refresh(); await settle();
+      late.next([project('stale', 'X')]); late.complete(); await quiet; await settle();
+      expect(ws.projects().map((x) => x.id)).toEqual(['x9']);
+      expect(ws.loading()).toBe(false);
+    });
+
+    it('is a full refresh when nothing is loaded yet', async () => {
+      const ws = TestBed.inject(Workspace);
+      ws.orgs.set([]);
+      const before = orgCalls;
+      await ws.refresh({ silent: true });
+      expect(orgCalls).toBe(before + 1);
+    });
+  });
 });
 
 describe('Workspace deep links', () => {

@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { DeleteObjectsCommand } from '@aws-sdk/client-s3';
-import { gzipSync } from 'node:zlib';
+import { gunzip, gzip } from 'node:zlib';
+import { promisify } from 'node:util';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
@@ -39,6 +40,15 @@ const toSession = (r: Row) => ({
 });
 
 /** Read side of replay (FR-RPW-07/08/16). Every method takes the organization explicitly: the share-link module calls them without a session. */
+const gzipAsync = promisify(gzip);
+const gunzipAsync = promisify(gunzip);
+
+/** Chunk bytes shaped for a client: gzip when it accepts it, plain JSON otherwise. Stored gzip is passed through; conversion only when the shapes differ. */
+export async function chunkForClient(blob: { data: Buffer; gzipped: boolean }, acceptsGzip: boolean): Promise<{ data: Buffer; gzipped: boolean }> {
+  if (blob.gzipped === acceptsGzip) return blob;
+  return { data: acceptsGzip ? await gzipAsync(blob.data) : await gunzipAsync(blob.data), gzipped: acceptsGzip };
+}
+
 @Injectable()
 export class ReplayService {
   private readonly log = new Logger('ReplayService');
@@ -176,10 +186,11 @@ export class ReplayService {
   }
 
   /**
-   * The gzip blob of one chunk, read from S3 by the API (no signed URL leaves the server). Some stores (RustFS) hand back an object written with
-   * Content-Encoding: gzip already inflated: it is gzipped again so the response always matches its Content-Encoding. Bounded by LIMITS.replayChunkBytes.
+   * One chunk blob, read from S3 by the API (no signed URL leaves the server), with whether the bytes are gzip. Chunks are stored gzipped, so the
+   * stored bytes are returned untouched; some stores (RustFS) hand back an object written with Content-Encoding: gzip already inflated, then
+   * `gzipped` is false. Bounded by LIMITS.replayChunkBytes.
    */
-  async chunkGzip(orgId: string, projectId: string, id: string, seq: number): Promise<Buffer> {
+  async chunkBlob(orgId: string, projectId: string, id: string, seq: number): Promise<{ data: Buffer; gzipped: boolean }> {
     const chunk = await this.prisma.withOrg(orgId, (tx) => tx.replayChunk.findUnique({ where: { projectId_sessionId_seq: { projectId, sessionId: id, seq } }, select: { s3Key: true } }));
     if (!chunk) throw new NotFoundException('Chunk not found');
     let blob: Buffer;
@@ -192,7 +203,13 @@ export class ReplayService {
       this.log.error(`replay chunk ${chunk.s3Key}: storage error: ${(err as Error).message}`);
       throw new ServiceUnavailableException('Replay storage unavailable');
     }
-    return isGzip(blob) ? blob : gzipSync(blob);
+    return { data: blob, gzipped: isGzip(blob) };
+  }
+
+  /** The chunk as gzip bytes, whatever the store returned. */
+  async chunkGzip(orgId: string, projectId: string, id: string, seq: number): Promise<Buffer> {
+    const { data, gzipped } = await this.chunkBlob(orgId, projectId, id, seq);
+    return gzipped ? data : gzipAsync(data);
   }
 
   /** Deletes the session, its chunks (rows then blobs) and its events. */

@@ -9,6 +9,7 @@ import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Project } from '../../core/models';
 import { Workspace } from '../../core/workspace';
+import { LoadError } from '../observe/load-error';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Sheet } from '../../ui/sheet';
@@ -27,7 +28,7 @@ export const createErrorKey = (err: unknown): string =>
 
 @Component({
   selector: 'st-projects-page',
-  imports: [HelpLink, Table, Button, Sheet, Input, NgTemplateOutlet, RouterLink],
+  imports: [HelpLink, LoadError, Table, Button, Sheet, Input, NgTemplateOutlet, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <ng-template #form>
@@ -41,7 +42,9 @@ export const createErrorKey = (err: unknown): string =>
     </ng-template>
 
     <div class="page">
-      @if (!ws.loading() && !rows().length) {
+      @if (ws.loadError() && !rows().length) {
+        <st-load-error (retry)="ws.refresh()" />
+      } @else if (!ws.loading() && !rows().length) {
         <section class="card stack welcome" aria-labelledby="welcome-title">
           <h1 id="welcome-title">{{ t('welcome.title') }}</h1>
           <p class="muted">{{ t('welcome.lede') }}</p>
@@ -145,7 +148,7 @@ export class ProjectsPage {
       await firstValueFrom(this.analytics.createDashboard(p.id, starterDashboard(this.t))).catch(() => undefined);
       // refresh() swallows its own errors: the only way to know it worked is to find the new project in the list. Without it, opening the
       // project would send `project=<id>` of something the selection does not know, and the page would fall back on ANOTHER project's install page.
-      await this.ws.refresh();
+      await this.ws.refresh({ silent: true });
       if (!this.ws.projects().some((x) => x.id === p.id)) { this.toasts.show(this.t('projects.created.stale'), 'error'); return; }
       this.toasts.show(this.t('projects.created.toast'), 'success');
       await this.open(p).catch(() => undefined); // UC1: straight to the snippet

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsOptional, IsString, IsUUID, Length, MaxLength } from 'class-validator';
+import { IsBoolean, IsEmail, IsOptional, IsString, IsUUID, Length, MaxLength } from 'class-validator';
 
 export class SignupDto {
   @ApiProperty() @IsEmail() @MaxLength(254) email: string;
@@ -16,6 +16,13 @@ export class LoginDto {
 
 export class TotpCodeDto {
   @ApiProperty() @IsString() @Length(6, 10) code: string;
+}
+
+export class DeleteAccountDto {
+  @ApiPropertyOptional({ description: 'Current password; required when the account has one' }) @IsOptional() @IsString() @MaxLength(256) password?: string;
+  @ApiPropertyOptional({ description: 'Current TOTP code; required when two-factor is on' }) @IsOptional() @IsString() @MaxLength(10) code?: string;
+  @ApiPropertyOptional({ description: 'The account e-mail typed again; required when the account has no password (SSO only)' }) @IsOptional() @IsString() @MaxLength(254) email?: string;
+  @ApiPropertyOptional({ description: 'Also schedule the deletion (with the usual grace period) of the organizations the user owns and is the only member of' }) @IsOptional() @IsBoolean() deleteOwnedOrganizations?: boolean;
 }
 
 export class SwitchOrgDto {

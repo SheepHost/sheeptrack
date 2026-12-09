@@ -38,6 +38,11 @@ export const config = {
   databasePoolMax: positiveInt('DATABASE_POOL_MAX', e.DATABASE_POOL_MAX, 20),
   /** Analytics queries running at once, per replica: their forks must leave pool connections for everything else. */
   analyticsConcurrency: positiveInt('ANALYTICS_CONCURRENCY', e.ANALYTICS_CONCURRENCY, 5),
+  /** Analytics queries allowed to wait for a slot, in total and per organization; beyond that the request is refused (503 / 429). */
+  analyticsQueueMax: positiveInt('ANALYTICS_QUEUE_MAX', e.ANALYTICS_QUEUE_MAX, 256),
+  analyticsQueuePerOrg: positiveInt('ANALYTICS_QUEUE_PER_ORG', e.ANALYTICS_QUEUE_PER_ORG, 64),
+  /** Longest an analytics query waits for a slot (ms) before the request is refused with a 503. */
+  analyticsQueueWaitMs: positiveInt('ANALYTICS_QUEUE_WAIT_MS', e.ANALYTICS_QUEUE_WAIT_MS, 20_000),
   publicUrl: (e.PUBLIC_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
   /** express "trust proxy" value: false or a list of addresses/subnets. */
   trustProxy: e.TRUST_PROXY ? e.TRUST_PROXY.split(',').map((s) => s.trim()) : false,
@@ -50,6 +55,8 @@ export const config = {
   smtpFrom: e.SMTP_FROM ?? 'SheepTrack <no-reply@localhost>',
   oidc: e.OIDC_ISSUER ? { issuer: e.OIDC_ISSUER, clientId: required('OIDC_CLIENT_ID'), clientSecret: e.OIDC_CLIENT_SECRET ?? '' } : undefined,
   databaseMigrateUrl: e.DATABASE_MIGRATE_URL || undefined,
+  /** Read-only connection used by the daily backup (role sheeptrack_backup). Without it the backup falls back to databaseMigrateUrl. */
+  databaseBackupUrl: e.DATABASE_BACKUP_URL || undefined,
   /** Instance operators (superadmin): plans, organizations, support access. Needs a verified e-mail. */
   operatorEmails: (e.OPERATOR_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
   /** Multi mode: e-mail verification before first login (FR-ORG-11). */
@@ -72,13 +79,19 @@ export const config = {
     /** Milliseconds a slot can be held; the request is cut after that. */
     timeoutMs: positiveInt('SOURCEMAP_UPLOAD_TIMEOUT_MS', e.SOURCEMAP_UPLOAD_TIMEOUT_MS, 120_000, 1000),
   },
-  /** Organization exports running at once, per replica: each holds a database connection for up to ten minutes (one per organization at most). */
+  /** Organization exports running at once, per replica: each reads the database page by page for as long as it runs (one per organization at most). */
   exportConcurrency: positiveInt('EXPORT_CONCURRENCY', e.EXPORT_CONCURRENCY, 2),
   consentLogRetentionDays: positiveInt('CONSENT_LOG_RETENTION_DAYS', e.CONSENT_LOG_RETENTION_DAYS, 395),
   s3: {
     endpoint: e.S3_ENDPOINT || undefined,
     region: e.S3_REGION ?? 'us-east-1',
     bucket: e.S3_BUCKET ?? 'sheeptrack',
+    /** Milliseconds to open a connection to the store. */
+    connectTimeoutMs: positiveInt('S3_CONNECT_TIMEOUT_MS', e.S3_CONNECT_TIMEOUT_MS, 5_000, 100),
+    /** Milliseconds a request socket may stay idle before the request fails (the SDK's requestTimeout). */
+    requestTimeoutMs: positiveInt('S3_REQUEST_TIMEOUT_MS', e.S3_REQUEST_TIMEOUT_MS, 30_000, 100),
+    /** Sockets kept per replica towards the store (reads, writes and exports share them). */
+    maxSockets: positiveInt('S3_MAX_SOCKETS', e.S3_MAX_SOCKETS, 64),
     accessKeyId: requireInProduction('S3_ACCESS_KEY', e.S3_ACCESS_KEY, production, 'session replays, exports and blobs are written to the bucket with it (no default credential chain)'),
     secretAccessKey: requireInProduction('S3_SECRET_KEY', e.S3_SECRET_KEY, production, 'session replays, exports and blobs are written to the bucket with it (no default credential chain)'),
   },
