@@ -3,6 +3,7 @@ import { ApiTags } from '@nestjs/swagger';
 import { MinRole, Tenant } from '../auth/decorators.js';
 import { MODULE_GATE, type ModuleGate } from '../modules/gate.js';
 import { RequireModule } from '../modules/require-module.js';
+import { ssoRedirectUri } from '../auth/oidc.service.js';
 import { DNS_PREFIX, dnsRecordValue, txtMatches } from '../auth/sso.service.js';
 import { AuditService } from '../core/audit.service.js';
 import { decrypt, encrypt, randomToken } from '../core/crypto.js';
@@ -43,6 +44,7 @@ export class SsoController {
       this.prisma.orgDomain.findMany({ where: { organizationId: orgId }, orderBy: { domain: 'asc' } }),
     ]);
     return {
+      redirectUri: ssoRedirectUri(), // what the administrator registers at the identity provider
       connection: c && { issuer: c.issuer, clientId: c.clientId, enabled: c.enabled, hasSecret: true },
       domains: domains.map((d) => ({ domain: d.domain, verified: !!d.verifiedAt, ssoEnforced: d.ssoEnforced, dnsRecord: d.verifiedAt ? null : dnsRecord(d.domain, d.verificationToken) })),
     };

@@ -18,6 +18,11 @@ export interface GithubSettings {
   lastError: string | null; pausedUntil: string | null; lastWebhookAt: string | null;
 }
 export interface GithubSettingsInput { repo: string; token?: string; sourceRoot?: string; tagPrefix?: string; autoIssues?: boolean; autoThreshold?: number }
+/** GET /projects/:id/share-links: never the token (it is shown once, at creation). `mine`: created by the caller. */
+export interface ShareLink {
+  id: string; targetKind: 'replay' | 'project'; targetId: string | null; createdAt: string; expiresAt: string | null; revokedAt: string | null;
+  status: 'active' | 'expired' | 'revoked'; mine: boolean;
+}
 export interface ProjectMember { userId: string; email: string; name: string | null; role: Exclude<Role, 'owner'> }
 
 @Injectable({ providedIn: 'root' })
@@ -30,6 +35,8 @@ export class SettingsApi {
   createKey(id: string, name: string, scopes: Scope[]) { return this.http.post<NewApiKey>(this.p(id, '/api-keys'), { name, scopes }); }
   rotateKey(id: string, keyId: string) { return this.http.post<NewApiKey>(this.p(id, `/api-keys/${seg(keyId)}/rotate`), {}); }
   revokeKey(id: string, keyId: string) { return this.http.delete<void>(this.p(id, `/api-keys/${seg(keyId)}`)); }
+  shareLinks(id: string) { return this.http.get<ShareLink[]>(this.p(id, '/share-links')); }
+  revokeShareLink(id: string, linkId: string) { return this.http.delete<void>(this.p(id, `/share-links/${seg(linkId)}`)); }
   members(id: string) { return this.http.get<ProjectMember[]>(this.p(id, '/members')); }
   setMember(id: string, userId: string, role: ProjectMember['role']) { return this.http.put<void>(this.p(id, `/members/${seg(userId)}`), { role }); }
   removeMember(id: string, userId: string) { return this.http.delete<void>(this.p(id, `/members/${seg(userId)}`)); }

@@ -40,6 +40,13 @@ export interface BillingOrder { plan: SoldPlan; currency: string; seats?: number
 /** Organization > AI: where the replay AI summaries get their Anthropic key. The key itself is never sent back. */
 export interface AiSettings { source: 'organization' | 'instance' | null; keyHint: string | null; setAt: string | null; model: string; checked?: boolean }
 
+/** Organization > SSO (admins read, owners change). The client secret is never sent back: only `hasSecret`. */
+export interface SsoDnsRecord { type: 'TXT'; name: string; value: string }
+export interface SsoDomain { domain: string; verified: boolean; ssoEnforced: boolean; dnsRecord: SsoDnsRecord | null }
+export interface SsoConnection { issuer: string; clientId: string; enabled: boolean; hasSecret: boolean }
+export interface SsoState { redirectUri?: string; connection: SsoConnection | null; domains: SsoDomain[] }
+export interface SsoConnectionInput { issuer: string; clientId: string; clientSecret?: string; enabled: boolean }
+
 @Injectable({ providedIn: 'root' })
 export class OrganizationApi {
   private readonly http = inject(HttpClient);
@@ -63,5 +70,12 @@ export class OrganizationApi {
   ai(id: string) { return this.http.get<AiSettings>(this.u(id, '/ai')); }
   setAiKey(id: string, apiKey: string) { return this.http.put<AiSettings>(this.u(id, '/ai/key'), { apiKey }); }
   removeAiKey(id: string) { return this.http.delete<AiSettings>(this.u(id, '/ai/key')); }
+  sso(id: string) { return this.http.get<SsoState>(this.u(id, '/sso')); }
+  setSso(id: string, body: SsoConnectionInput) { return this.http.put<SsoConnection>(this.u(id, '/sso'), body); }
+  removeSso(id: string) { return this.http.delete<void>(this.u(id, '/sso')); }
+  addSsoDomain(id: string, domain: string) { return this.http.post<{ domain: string; verified: boolean; dnsRecord: SsoDnsRecord }>(this.u(id, '/sso/domains'), { domain }); }
+  verifySsoDomain(id: string, domain: string) { return this.http.post<{ domain: string; verified: boolean }>(this.u(id, `/sso/domains/${seg(domain)}/verify`), {}); }
+  enforceSsoDomain(id: string, domain: string, ssoEnforced: boolean) { return this.http.patch<{ domain: string; ssoEnforced: boolean }>(this.u(id, `/sso/domains/${seg(domain)}`), { ssoEnforced }); }
+  removeSsoDomain(id: string, domain: string) { return this.http.delete<void>(this.u(id, `/sso/domains/${seg(domain)}`)); }
   audit(id: string, limit = 200, before?: string) { return this.http.get<AuditEntry[]>(this.u(id, '/audit'), { params: { limit, ...(before ? { before } : {}) } }); }
 }

@@ -29,5 +29,5 @@ import { I18n } from '../../core/i18n';
 export class SettingsPage {
   protected readonly t = inject(I18n).t;
   protected readonly filters = inject(GlobalFilters);
-  protected readonly tabs = ['project', 'install', 'keys', 'consent', 'mcp'];
+  protected readonly tabs = ['project', 'install', 'keys', 'share', 'consent', 'mcp'];
 }

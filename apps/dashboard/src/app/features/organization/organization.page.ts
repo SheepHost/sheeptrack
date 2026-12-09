@@ -15,6 +15,7 @@ import { OrganizationUsage } from './organization-usage';
 import { OrganizationBilling } from './organization-billing';
 import { PremiumGate } from './premium-gate';
 import { OrganizationAi } from './organization-ai';
+import { OrganizationSso } from './organization-sso';
 import { HelpLink } from '../help/help-link';
 import { ProjectMember, SettingsApi } from '../settings/settings.api';
 
@@ -23,7 +24,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 @Component({
   selector: 'st-organization-page',
-  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAi, OrganizationAudit, OrganizationBilling, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
+  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAi, OrganizationAudit, OrganizationBilling, OrganizationSso, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -95,6 +96,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
           @case ('usage') { <st-organization-usage [orgId]="ws.org()!.id" /> }
           @case ('ai') { @if (isAdmin()) { <st-premium-gate module="ai_replay"><st-organization-ai [orgId]="ws.org()!.id" /></st-premium-gate> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
           @case ('audit') { @if (isAdmin()) { <st-premium-gate module="audit_log_advanced"><st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /></st-premium-gate> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
+          @case ('sso') { @if (isAdmin()) { <st-organization-sso [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" /> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
           @case ('plan') {
             <section class="card stack">
               <div class="row"><h2>{{ t('org.plan') }}</h2><st-badge tone="primary">{{ detail()?.plan?.name ?? t('org.plan.default') }}</st-badge></div>
@@ -153,7 +155,7 @@ export class OrganizationPage {
   protected readonly overrides = signal<Record<string, ProjectMember['role']>>({});
   protected readonly projectHere = computed(() => { const p = this.ws.project(); return !!p && p.organizationId === this.ws.org()?.id; });
   // Back from Stripe Checkout (?billing=…): open the Plan tab, whose billing card confirms the outcome.
-  protected readonly tab = signal((() => { const q = inject(ActivatedRoute).snapshot.queryParamMap; return q.has('billing') || q.get('tab') === 'plan' ? 'plan' : 'members'; })());
+  protected readonly tab = signal((() => { const q = inject(ActivatedRoute).snapshot.queryParamMap; return q.has('billing') || q.get('tab') === 'plan' ? 'plan' : q.get('tab') === 'sso' ? 'sso' : 'members'; })());
   protected readonly members = signal<Member[]>([]);
   /**
    * Members whose role change is in flight: their select is marked busy (aria-disabled, not `disabled`: a focused select that gets `disabled`
@@ -182,7 +184,7 @@ export class OrganizationPage {
   protected readonly isAdmin = computed(() => this.myRole() === 'owner' || this.myRole() === 'admin');
   protected readonly orgOptions = computed(() => this.ws.orgs().map((o) => ({ value: o.id, label: o.name })));
   protected readonly roleOptions = computed(() => ROLES.filter((r) => r !== 'owner' || this.myRole() === 'owner').map((r) => ({ value: r, label: this.t('role.' + r) })));
-  protected readonly tabs = computed(() => ['members', 'usage', 'audit', 'ai', 'plan'].map((v) => ({ value: v, label: this.t('org.tab.' + v) })));
+  protected readonly tabs = computed(() => ['members', 'usage', 'audit', 'sso', 'ai', 'plan'].map((v) => ({ value: v, label: this.t('org.tab.' + v) })));
   protected readonly memberCols = computed<Column<Member>[]>(() => [
     { key: 'member', label: this.t('team.member') }, { key: 'role', label: this.t('org.role') },
     ...(this.projectHere() ? [{ key: 'project', label: this.t('team.override') }] : []), { key: 'actions', label: '' },
