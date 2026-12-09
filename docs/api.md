@@ -79,7 +79,7 @@ Request bodies come from the DTOs (`@ApiProperty`). Response bodies are describe
 
 ### Safeguards
 
-`apps/server/src/e2e/openapi.e2e.ts` fails if an operation has no summary, if an ID is not unique or not camelCase, if an admin route appears, if an advertised scope does not exist, if a listed GET is rejected by the guard for a `read` key, if a success answer has no body schema, or if the list differs from `apps/server/openapi/operations.txt`. `apps/server/src/e2e/openapi-responses.e2e.ts` seeds a project, calls the operations with a key and checks each real answer against its documented schema (types, required fields and undeclared fields), and that the documented status code is the real one.
+`apps/server/src/e2e/openapi.e2e.ts` fails if an operation has no summary, if an ID is not unique or not camelCase, if an admin route appears, if an advertised scope does not exist, if a listed GET is rejected by the guard for a `read` key, or if the list differs from `apps/server/openapi/operations.txt`. `apps/server/src/e2e/openapi-responses.e2e.ts` fails if a success answer has no body schema (the AI summary ones included). It seeds a project, calls the operations with a key and checks each real answer against its documented schema (types, required fields and undeclared fields), and that the documented status code is the real one.
 
 That file is a snapshot of the contract: renaming a controller method changes its `operationId`, which breaks generated clients. After an intentional change, review the diff and rewrite it:
 

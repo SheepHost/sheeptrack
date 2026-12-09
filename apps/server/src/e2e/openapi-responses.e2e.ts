@@ -2,14 +2,14 @@
 // and each answer must match the schema the OpenAPI document gives it (types, required fields, no undeclared field, documented status).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { Client, signup, start, uuid7, type Harness } from './harness.js';
 
 /** Operations of the document that need ee/ (module ai_replay) or an external service this test does not run. */
 const NOT_EXERCISED: Record<string, string> = {
-  replayAiGet: 'ee/ module, covered by the ee tests',
-  replayAiGenerate: 'ee/ module, needs an AI credential',
+  replayAiGet: 'ee/ module: its body schema is declared there and checked to exist, not against a live answer',
+  replayAiGenerate: 'ee/ module, needs an AI credential: same as above',
   githubCreateIssue: 'needs a GitHub repository (see github.e2e.ts)',
 };
 
@@ -57,6 +57,7 @@ let A: Awaited<ReturnType<typeof signup>>;
 let project: { id: string; publicKey: string };
 let key: Client;
 let exportKey: Client;
+let flagId = '';
 const exercised = new Set<string>();
 const problems: string[] = [];
 const sdk = () => new Client(h.base, { origin: 'https://shop.example.com' });
@@ -74,7 +75,7 @@ function find(id: string) {
 }
 
 /** Calls an operation by id and records what does not match its documentation. */
-async function call(id: string, o: { params?: Record<string, string>; query?: string; body?: unknown; client?: Client; status?: number } = {}) {
+async function call(id: string, o: { params?: Record<string, string>; query?: string; body?: unknown; client?: Client; } = {}) {
   const { path, method, op } = find(id);
   let url = path.replace('{projectId}', project.id);
   for (const [k, v] of Object.entries(o.params ?? {})) url = url.replace('{' + k + '}', encodeURIComponent(v));
@@ -82,7 +83,7 @@ async function call(id: string, o: { params?: Record<string, string>; query?: st
   const r = await (o.client ?? key).req(method, url + (o.query ? '?' + o.query : ''), o.body);
   const status = String(r.status);
   const documented = Object.keys(op.responses).filter((c) => c.startsWith('2'));
-  if (o.status === undefined && !documented.includes(status)) problems.push(id + ': answered ' + status + ' but documents ' + documented.join('/') + ' (' + r.text.slice(0, 160) + ')');
+  if (!documented.includes(status)) problems.push(id + ': answered ' + status + ' but documents ' + documented.join('/') + ' (' + r.text.slice(0, 160) + ')');
   else if (r.status < 300) {
     exercised.add(id);
     const content = op.responses[status]?.content;
@@ -92,7 +93,6 @@ async function call(id: string, o: { params?: Record<string, string>; query?: st
       if (!media) problems.push(id + ': ' + status + ' has no documented body');
       else if (ct === 'application/json') {
         for (const p of check(media.schema, r.json)) problems.push(id + ' ' + p);
-        if (process.env.OAR_EMPTY && JSON.stringify(r.json).match(/^(\[\]|\{"(items|events)":\[\].*)$/)) console.error('EMPTY', id);
       }
       else if (ct === 'text/csv' && !r.text.startsWith('distinct_id')) problems.push(id + ': not CSV');
     }
@@ -148,9 +148,9 @@ test('project, flags and their history', async () => {
   await call('flagsRollback', { params: { flagId: id }, body: { version: 1 } });
   await call('flagsHistory', { params: { flagId: id } });
   await call('flagsEvaluate', { params: { flagId: id }, body: { distinctId: 'u1', properties: {} } });
-  const flagId = (await call('flagsCreate', { body: { key: 'tmp', environment: 'dev' } })).json.id;
-  await call('flagsRemove', { params: { flagId } });
-  (globalThis as any).__flag = id;
+  const tmp = (await call('flagsCreate', { body: { key: 'tmp', environment: 'dev' } })).json.id;
+  await call('flagsRemove', { params: { flagId: tmp } });
+  flagId = id;
 });
 
 test('cohorts, dashboards and annotations', async () => {
@@ -187,7 +187,6 @@ test('cohorts, dashboards and annotations', async () => {
 });
 
 test('experiments: draft, running and stopped (frozen) results', async () => {
-  const flagId = (globalThis as any).__flag as string;
   const goal = { kind: 'event', event: 'purchase' };
   const e1 = await call('experimentsCreate', { body: { name: 'exp', flagId, goal, hypothesis: 'more' } });
   assert.equal(e1.status, 201, e1.text);
@@ -307,11 +306,10 @@ test('the checker reports what does not match', () => {
 
 test('every success answer of the document has a body schema, and every operation was exercised', () => {
   for (const [path, item] of Object.entries<any>(spec.paths)) for (const [method, op] of Object.entries<any>(item)) {
-    if (NOT_EXERCISED[op.operationId]) continue;
     for (const [code, r] of Object.entries<any>(op.responses)) if (code.startsWith('2') && code !== '204') assert.ok(r.content, method.toUpperCase() + ' ' + path + ' ' + code + ' has no body schema');
+    if (NOT_EXERCISED[op.operationId]) continue;
     assert.ok(exercised.has(op.operationId), op.operationId + ' was not called by this test: add it, or list it in NOT_EXERCISED with the reason');
   }
-  assert.deepEqual(problems, []);
 });
 
 test('the export scope opens the CSV and nothing else', async () => {
@@ -326,7 +324,6 @@ test('the export scope opens the CSV and nothing else', async () => {
   const other = await call('cohortsCreate', { body: { name: 'y', kind: 'static' } });
   assert.equal((await exportKey.req('GET', '/api/v1/projects/' + project.id + '/cohorts/' + other.json.id + '/members.csv')).status, 200);
   assert.equal(find('cohortsCsv').op['x-required-scopes'].at(-1), 'export');
-  void createHash;
 });
 
 test('sharing and project scopes: each opens its own routes only', async () => {
@@ -356,4 +353,8 @@ test('sharing and project scopes: each opens its own routes only', async () => {
   assert.equal((await proj.req('PATCH', base, { name: 'nope' })).status, 403, 'a key never changes the project');
   const bad = await A.client.req('POST', base + '/api-keys', { name: 'w', scopes: ['project:write'] });
   assert.equal(bad.status, 400, 'project:write does not exist');
+});
+
+test('every real answer of this file matched its schema', () => {
+  assert.deepEqual(problems, []);
 });
