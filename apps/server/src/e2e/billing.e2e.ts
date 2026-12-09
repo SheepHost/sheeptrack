@@ -577,6 +577,71 @@ test('seats: eight invitations sent at once for the two free seats create exactl
   } finally { await holder.end(); }
 });
 
+test('invitations: a mail failure leaves no row and holds no seat; inviting the same address again refreshes the invitation', async () => {
+  const { MailerService } = await import('../core/mailer.service.js');
+  const mailer = h.app.get(MailerService, { strict: false });
+  const orig = mailer.send;
+  const o = await hostedOrg('mailfail');
+  await subscribe(o, [[P.enterpriseEur, 3]]);
+  await addMembers(o, 1); // 2 of 3 seats
+  const count = async () => (await h.owner.query('SELECT 1 FROM invitations WHERE organization_id = $1', [o.id])).rowCount;
+  const sent: string[] = [];
+  try {
+    mailer.send = async () => { throw new Error('smtp down'); };
+    const failed = await invite(o, `mf-${run}@e2e.test`);
+    assert.equal(failed.status, 502, failed.text);
+    assert.equal(await count(), 0, 'the row is removed');
+    assert.equal((await bill(o)).invitations, 0, 'no seat is held');
+    mailer.send = async (_to: string, _s: string, text: string) => { sent.push(text); };
+    const ok = await invite(o, `mf-${run}@e2e.test`);
+    assert.equal(ok.status, 201, ok.text);
+    // Same address again (and in another case): one row, a new link, even though the organization is full.
+    const again = await invite(o, `MF-${run}@e2e.test`);
+    assert.equal(again.status, 201, again.text);
+    assert.equal(again.json.id, ok.json.id);
+    assert.equal(await count(), 1);
+    assert.notEqual(sent[0], sent[1]);
+    // A mail failure on a refresh restores the previous link.
+    const before = (await h.owner.query('SELECT token_hash, expires_at FROM invitations WHERE id = $1', [ok.json.id])).rows[0];
+    mailer.send = async () => { throw new Error('smtp down'); };
+    assert.equal((await invite(o, `mf-${run}@e2e.test`)).status, 502);
+    assert.deepEqual((await h.owner.query('SELECT token_hash, expires_at FROM invitations WHERE id = $1', [ok.json.id])).rows[0], before);
+    // Resend: failure restores, success replaces.
+    assert.equal((await o.c.req('POST', `/api/v1/organizations/${o.id}/invitations/${ok.json.id}/resend`)).status, 502);
+    assert.deepEqual((await h.owner.query('SELECT token_hash, expires_at FROM invitations WHERE id = $1', [ok.json.id])).rows[0], before);
+  } finally { mailer.send = orig; }
+});
+
+test('invitations: resending an expired invitation needs a free seat (402 before any mail); an open one is resent without a new seat', async () => {
+  const { MailerService } = await import('../core/mailer.service.js');
+  const mailer = h.app.get(MailerService, { strict: false });
+  const orig = mailer.send;
+  let mails = 0;
+  mailer.send = async () => { mails++; };
+  try {
+    const o = await hostedOrg('resendseat');
+    await subscribe(o, [[P.enterpriseEur, 3]]);
+    await addMembers(o, 1);
+    const inv = await invite(o, `rs-${run}@e2e.test`);
+    assert.equal(inv.status, 201, inv.text);
+    const resend = () => o.c.req('POST', `/api/v1/organizations/${o.id}/invitations/${inv.json.id}/resend`);
+    assert.equal((await resend()).status, 200, 'open invitation: its own seat');
+    // It expires, another member takes the seat: reviving it is refused.
+    await h.owner.query("UPDATE invitations SET expires_at = now() - interval '1 day' WHERE id = $1", [inv.json.id]);
+    await addMembers(o, 1);
+    mails = 0;
+    const refused = await resend();
+    assert.equal(refused.status, 402, refused.text);
+    assert.equal(refused.json.error, 'seats_exhausted');
+    assert.equal(mails, 0);
+    assert.equal((await h.owner.query('SELECT expires_at < now() AS expired FROM invitations WHERE id = $1', [inv.json.id])).rows[0].expired, true, 'still expired');
+    // More seats: it can be revived.
+    assert.equal((await patch(o, { plan: 'enterprise', seats: 4 })).status, 200);
+    assert.equal((await resend()).status, 200);
+    assert.equal(mails, 1);
+  } finally { mailer.send = orig; }
+});
+
 test('seats: Enterprise refuses a new member (invitation, acceptance, SSO) beyond the paid seats with a 402 seats_exhausted; raising the seats lifts it; Premium and free have no seat cap', async () => {
   const o = await hostedOrg('cap');
   await subscribe(o, [[P.enterpriseEur, 3]]);
