@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, u
 import { firstValueFrom } from 'rxjs';
 import { ProjectsApi } from '../../core/api';
 import { I18n } from '../../core/i18n';
+import { warnOnUnsaved } from '../../core/unsaved';
 import { Project, ProjectPatch } from '../../core/models';
 import { Workspace } from '../../core/workspace';
 import { Button, Input, Toasts } from '../../ui';
@@ -55,7 +56,9 @@ export class SettingsRetention {
   });
   protected readonly dirty = computed(() => !!this.patch() && Object.keys(this.patch()!).length > 0);
 
-  constructor() { // Both sections of the page refresh the project on save: keep the other section's unsaved edits.
+  constructor() {
+    warnOnUnsaved(() => this.dirty());
+    // Both sections of the page refresh the project on save: keep the other section's unsaved edits.
     let shown = '';
     effect(() => { const p = this.project(); if (p) untracked(() => { if (p.id !== shown || !this.dirty()) this.load(p); shown = p.id; }); }); }
 
