@@ -12,7 +12,7 @@ import { join, extname } from 'node:path';
 import assert from 'node:assert/strict';
 const { chromium } = createRequire(join(process.env.PLAYWRIGHT_DIR ?? '.', '/'))('playwright');
 const dist = new URL('../dist/', import.meta.url).pathname, out = process.argv[2];
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' http: https:; img-src * data: blob:; font-src * data:; frame-src 'self'";
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' http: https:; img-src * data: blob:; font-src * data:; base-uri 'none'; form-action 'none'; frame-src 'self'";
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 
 const node = (id, tagName, attributes, childNodes = []) => ({ type: 2, id, tagName, attributes, childNodes });
