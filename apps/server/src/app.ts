@@ -86,7 +86,7 @@ export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = [])
     const skip = /^\/(api|i|player|sdk|mcp)(\/|$)|^\/(healthz|readyz|metrics|llms\.txt)$/;
     app.use((req: Request, res: Response, next: NextFunction) => {
       if (req.method !== 'GET' || skip.test(req.path) || !req.accepts('html')) return next();
-      res.sendFile(join(dash, 'index.html'));
+      res.sendFile('index.html', { root: dash }); // with a root, a dot folder above it (an install under ~/.local, say) does not turn into a 404
     });
   }
 
