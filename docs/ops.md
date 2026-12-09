@@ -18,6 +18,8 @@ Several replicas: only one runs each task (PostgreSQL session lock).
 do not set it to `false` in multi-tenant production), `SIGNUP_RATE_PER_HOUR` (default 5 per IP), `ORG_DELETION_GRACE_DAYS` (default 14),
 `DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`,
 `REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR`, `REPLAY_AI_TIMEOUT_MS` (see AI session summaries).
+Object storage client: `S3_CONNECT_TIMEOUT_MS` (default 5000), `S3_REQUEST_TIMEOUT_MS` (default 30000, an idle-socket timeout: a transfer
+that keeps moving is not cut) and `S3_MAX_SOCKETS` (default 64, per replica). Raise the pool if replay reads queue behind exports.
 The image must contain the `pg_dump` client (same major version as PostgreSQL).
 
 ## Analytics concurrency and queue
@@ -238,6 +240,8 @@ Restoring a single organization is not tooled in v1 (backups are global).
 
 - Request: `POST /api/v1/organizations/:orgId/deletion` (owner); can be canceled (`DELETE`) until the grace period has elapsed. Do the export beforehand
   (`POST .../export`, download `GET .../exports/:id`): exports are deleted with the organization.
+  An export leaves out rows already past their project's retention (events, sessions, replay chunks, heatmaps, consent receipts), as the daily job would delete them. It reads page by page and holds no long transaction, so a big organization takes as long as it needs; it is not one snapshot.
+  An archive is a copy: erasing a person or letting retention run later does not change an archive already made.
 - Support access: the owner grants it (`POST .../support-access`, 1 to 168 h), the operator uses `POST /api/v1/operator/support/impersonate`.
   `GET /api/v1/me` returns `support: { expiresAt }` during a support session (banner to be displayed by the dashboard).
 
@@ -266,6 +270,11 @@ change server settings). With 2 to 4 cores, keep `max_parallel_workers` equal to
   `CREATE INDEX CONCURRENTLY events_202610_cover ON events_202610 (project_id, name, ts) INCLUDE (organization_id, distinct_id, session_id, environment);`
   then `CREATE INDEX ... ON ONLY events (...)` and `ALTER INDEX ... ATTACH PARTITION`; the migration then finds equivalent indexes. The migration also fills
   `pageview_facts` from the existing events (one pass, write lock on `events` for the duration of the transaction).
+- **Migration `20261210130000_issues_explorer_indexes`** (session filter, issue occurrences, issues by first seen): same procedure as the covering indexes above.
+  Build per partition without locking, then attach to the parent indexes created with `ON ONLY`; the migration then finds them. Definitions:
+  `CREATE INDEX CONCURRENTLY events_202612_session ON events_202612 (project_id, session_id, ts) WHERE session_id IS NOT NULL;` and
+  `CREATE INDEX CONCURRENTLY events_202612_fingerprint ON events_202612 (project_id, (props ->> 'fingerprint'), ts) WHERE name = '$error';`
+  (parent names: `events_project_id_session_id_ts_idx`, `events_error_fingerprint_idx`). The `issues` index is small: no special step.
 - **Migration `20261209000000_utm_dimensions` (utm medium, term, content)**: `prisma migrate deploy` runs the file in a single transaction.
   Its `ALTER TABLE pageview_facts` takes an exclusive lock and holds it while `rebuild_pageview_facts()` rewrites every page view fact:
   ingestion batches that hold a `$pageview` / `$screen` wait during that time (the insert trigger writes into `pageview_facts`), and so do

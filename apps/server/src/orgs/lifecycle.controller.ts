@@ -12,7 +12,7 @@ import { AuditService } from '../core/audit.service.js';
 import { randomToken } from '../core/crypto.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { S3Service, exportKey, orgPrefix } from '../core/s3.service.js';
-import { archiveChunks, txExportSource, type ExportStats } from '../gdpr/org-export.js';
+import { archiveChunks, dbExportSource, exportCutoffs, type ExportStats } from '../gdpr/org-export.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { ExportGate } from './export-gate.js';
 import { GrantSupportDto, RequestDeletionDto } from './lifecycle.dto.js';
@@ -24,7 +24,7 @@ const EXPORT_ID_RE = /^[A-Za-z0-9_-]{8,60}$/;
 @ApiTags('organizations')
 @Controller('api/v1/organizations/:orgId')
 export class OrgLifecycleController {
-  /** Exports hold a pooled connection for minutes: capped per instance (config.exportConcurrency) and one per organization. */
+  /** Exports run for minutes and read the database continuously: capped per instance (config.exportConcurrency) and one per organization. */
   private readonly exports = new ExportGate(config.exportConcurrency);
 
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly s3: S3Service) {}
@@ -37,8 +37,9 @@ export class OrgLifecycleController {
   // ---- export ----
   /**
    * Full export: one gzipped JSON archive in S3 (all tenant tables, members, projects, key metadata, events) plus the
-   * list of every blob the organization owns in the bucket. Streamed end to end (DB cursors -> gzip -> multipart upload):
-   * memory is one batch plus one upload part whatever the volume. Events are capped at 1M rows (flagged in the archive).
+   * list of every blob the organization owns in the bucket. Streamed end to end (paged reads -> gzip -> multipart upload):
+   * memory is one batch plus one upload part whatever the volume, and no database transaction stays open during the upload. Rows past their
+   * project's retention are left out. Events are capped at 1M rows (flagged in the archive).
    * 409 while another export of the organization runs (on any replica), 429 + Retry-After when this instance is at its limit.
    */
   @MinRole('owner')
@@ -72,10 +73,10 @@ export class OrgLifecycleController {
     };
     const id = `${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}-${randomToken(6)}`;
     const stats: ExportStats = { tables: {}, blobs: 0, eventsTruncated: false };
-    const bytes = await this.prisma.withOrg(orgId, (tx) => {
-      const source = txExportSource(tx, orgId, () => this.s3.list(orgPrefix(orgId)));
-      return pipeline(Readable.from(archiveChunks(head, source, stats)), createGzip(), (gz) => this.s3.putStream(exportKey(orgId, `${id}.json.gz`), gz, 'application/gzip'));
-    }, { timeout: 600_000 });
+    // No transaction spans the upload: every page of rows is read in its own short one, so the export may last as long as the volume needs.
+    const cutoffs = await this.prisma.withOrg(orgId, (tx) => exportCutoffs(tx, projects, new Date()));
+    const source = dbExportSource(this.prisma, orgId, cutoffs, () => this.s3.list(orgPrefix(orgId)));
+    const bytes = await pipeline(Readable.from(archiveChunks(head, source, stats)), createGzip(), (gz) => this.s3.putStream(exportKey(orgId, `${id}.json.gz`), gz, 'application/gzip'));
     await this.audit.log(orgId, t.principal, 'organization.export', id, { bytes, blobs: stats.blobs });
     return { id, bytes, blobs: stats.blobs, eventsTruncated: stats.eventsTruncated, tables: stats.tables };
   }
