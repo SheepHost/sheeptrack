@@ -10,7 +10,6 @@ export interface AuditFilters { actor?: string; action?: string; q?: string; fro
 export interface AuditSearchPage { items: AuditEntry[]; nextCursor: string | null }
 export interface AuditRetention { days: number; baseDays: number }
 export type AuditExportFormat = 'csv' | 'ndjson';
-export interface OrgModules { modules: Record<string, boolean> }
 export interface Limits { ingest_rps?: number; events_per_month?: number; replay_sessions_per_month?: number; replay_bytes_per_month?: number; projects?: number }
 export type UsageCounters = Record<'events' | 'replay_sessions' | 'replay_bytes' | 'flag_evaluations' | 'projects', number>;
 /** `daily` is optional: older servers do not return it. */
@@ -80,7 +79,6 @@ export class OrganizationApi {
   ai(id: string) { return this.http.get<AiSettings>(this.u(id, '/ai')); }
   setAiKey(id: string, apiKey: string) { return this.http.put<AiSettings>(this.u(id, '/ai/key'), { apiKey }); }
   removeAiKey(id: string) { return this.http.delete<AiSettings>(this.u(id, '/ai/key')); }
-  modules(id: string) { return this.http.get<OrgModules>(this.u(id, '/modules')); }
   /** Advanced audit log (module `audit_log_advanced`). */
   auditSearch(id: string, f: AuditFilters, cursor?: string, limit = 100) { return this.http.get<AuditSearchPage>(this.u(id, '/audit/search'), { params: Object.fromEntries(auditParams(f, { limit, ...(cursor ? { cursor } : {}) })) }); }
   auditRetention(id: string) { return this.http.get<AuditRetention>(this.u(id, '/audit/retention')); }
