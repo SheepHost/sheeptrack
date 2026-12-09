@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { normalizeErrorMessage, normalizeStackFrame, stackFrames } from '../src/debug.js';
+import { normalizeErrorMessage, normalizeStackFrame, stackFrames } from '../src/fingerprint.js';
 import { baseCfg, load, mockFetch, restoreHistory, tick, useTimers } from './helpers.js';
 
 beforeEach(() => { restoreHistory(); useTimers(); localStorage.clear(); });
