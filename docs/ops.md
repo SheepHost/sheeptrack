@@ -13,12 +13,24 @@ Several replicas: only one runs each task (PostgreSQL session lock).
 
 ## Added environment variables
 
-`DATABASE_MIGRATE_URL` (also used by the backup: the application role is subject to RLS and would see nothing), `METRICS_TOKEN`,
+`DATABASE_MIGRATE_URL` (startup migrations; also the backup connection when `DATABASE_BACKUP_URL` is not set), `DATABASE_BACKUP_URL` (read-only role `sheeptrack_backup` for the backup: the application role is subject to RLS and would see nothing; when set, `entrypoint.sh` starts the server without `DATABASE_MIGRATE_URL`), `METRICS_TOKEN`,
 `OPERATOR_EMAILS` (comma-separated list, verified email required), `REQUIRE_EMAIL_VERIFICATION` (default `true` in multi mode;
 do not set it to `false` in multi-tenant production), `SIGNUP_RATE_PER_HOUR` (default 5 per IP), `ORG_DELETION_GRACE_DAYS` (default 14),
 `DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`,
 `REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR`, `REPLAY_AI_TIMEOUT_MS` (see AI session summaries).
+Object storage client: `S3_CONNECT_TIMEOUT_MS` (default 5000), `S3_REQUEST_TIMEOUT_MS` (default 30000, an idle-socket timeout: a transfer
+that keeps moving is not cut) and `S3_MAX_SOCKETS` (default 64, per replica). Raise the pool if replay reads queue behind exports.
 The image must contain the `pg_dump` client (same major version as PostgreSQL).
+
+## Analytics concurrency and queue
+
+`ANALYTICS_CONCURRENCY` (default 5) is the number of analytics queries a replica runs at once. The others wait in a bounded queue and the
+slots are handed out in turn between organizations, so one organization with many dashboards cannot make the others wait behind all of its
+queries. A query waits at most `ANALYTICS_QUEUE_WAIT_MS` (default 20000): after that the request gets a 503 with a message the dashboard
+shows (with a Retry button). When `ANALYTICS_QUEUE_PER_ORG` queries of one organization are already waiting (default 64), the next gets a
+429 with `Retry-After`; `ANALYTICS_QUEUE_MAX` (default 256) bounds the queue of the whole replica (503). When the client closes the
+connection, its query leaves the queue or, if it already runs, is cancelled in PostgreSQL. Applies to the analysis endpoints and dashboard
+widgets, not to the live feed (which has its own small limit).
 
 ## Heatmaps by device (migration `heatmap_device`)
 
@@ -71,20 +83,23 @@ users are the subscription holder; Anthropic's terms forbid serving other people
 
 Disabled as long as `STRIPE_SECRET_KEY` is not set; a self-hosted instance does not need it.
 
-1. **Free plan**: create a plan without a Stripe price (for example `Free`, `{"events_per_month": 100000, "replay_sessions_per_month": 500, "projects": 2}`)
-   and designate it with `DEFAULT_PLAN=Free`. New organizations receive it, and those whose subscription ends go back to it.
-   Existing organizations without a plan keep the default limits: assign them a plan from the operator API.
-2. **Paid plans**: in Stripe, create a product and a monthly recurring price per plan, then set `stripePriceId` (`price_…`)
-   and `monthlyPriceCents` (display only) on the plan via `PATCH /api/v1/operator/plans/:id`. Only plans with a Stripe price
-   are offered for self-service (`GET /api/v1/billing/plans`, public).
-3. **Webhook**: endpoint `https://<domain>/api/v1/billing/webhook`, events `checkout.session.completed` and
+The hosted offer sells two plans, **Premium** and **Enterprise**; an organization without a subscription is on the free tier (see
+"Hosted offer" below for what each includes). Setup, in this order:
+
+1. **Stripe prices**: in Stripe, create one product per plan with a monthly recurring price (Premium: one unit per organization; Enterprise: one unit
+   per seat). Use test mode first.
+2. **Register the prices** with the operator API (details and example below): `POST /api/v1/operator/billing/prices` once for `premium`, once for `enterprise`.
+   Only plans with a registered price are offered for self-service (`GET /api/v1/billing/catalog`, public).
+3. **Allowances**: the free, Premium and Enterprise quotas are set with `PATCH /api/v1/operator/billing/settings`. Leave `DEFAULT_PLAN` empty
+   unless you need a special plan (see point 4 below).
+4. **Webhook**: endpoint `https://<domain>/api/v1/billing/webhook`, events `checkout.session.completed` and
    `customer.subscription.created|updated|deleted`. Copy the signing secret into `STRIPE_WEBHOOK_SECRET`.
-4. **Customer portal**: enable the Customer Portal in Stripe (payment method, invoices, cancellation and, if wanted, plan change
-   between the prices above). A subscribed organization does not go through Checkout again: changes are made in the portal.
+5. **Customer portal**: enable the Customer Portal in Stripe (payment method, invoices, cancellation). Plan and seat changes are made on the Plan page
+   of the dashboard, not in the portal.
 
 Behavior: only the organization owner subscribes or opens the portal (no API key or support session). On each event
 the server re-reads the subscription from Stripe, which makes replayed or out-of-order events harmless. Statuses `active`, `trialing`
-and `past_due`: the price's plan applies. The other statuses (`canceled`, `unpaid`, …) apply `DEFAULT_PLAN`. Each change
+and `past_due`: the price's plan applies. The other statuses (`canceled`, `unpaid`, …) return the organization to the free tier. Each change
 is recorded in the audit log (`billing.*`). Pinned Stripe API version: `2025-06-30.basil`.
 
 ### Hosted offer: two plans, Premium and Enterprise
@@ -95,7 +110,7 @@ Model: self-hosted is 100 % free with no limit (`TENANCY_MODE` ≠ `multi`: neve
 | | Free | Premium | Enterprise |
 |---|---|---|---|
 | Projects | 1 | unlimited | unlimited |
-| Modules | none | `ai_replay`, `extended_replay`, `s3_export` | Premium + `sso`, `audit_log_advanced` |
+| Modules | none | `ai_replay` and `extended_replay`, plus `s3_export` (planned) | Premium + `sso`, plus `audit_log_advanced` (planned) |
 | Monthly quotas | 50,000 events, 100 replays, 500 MB | 1,000,000 events, 2,000 replays, 20 GB | 5,000,000 events, 10,000 replays, 100 GB |
 | Billing | – | one subscription, quantity 1 | per seat, quantity = seats, **minimum 3** |
 
@@ -186,7 +201,7 @@ reads `error` and `module`). The decision:
 - valid instance license key (active or in grace period) that lists the module: granted, for all organizations;
 - otherwise, hosted offer (`multi` mode with Stripe): the organization's subscription (`EntitlementsService.hasModule`, read from the database on
   each request, no cache: a webhook takes effect on the next request). The module counts as long as the subscription is `active`,
-  `trialing` or `past_due`, according to its plan (Premium: 3 modules, Enterprise: 5); after a plan decrease, the modules stay until
+  `trialing` or `past_due`, according to its plan (Premium: 3 module keys, Enterprise: 5; `s3_export` and `audit_log_advanced` have no feature yet and are labelled "planned" wherever they are shown); after a plan decrease, the modules stay until
   the due date (`retainedUntil`); ended subscription: denied;
 - otherwise (self-hosted, or `multi` without Stripe): denied. An organization with no plan or subscription has no modules.
 Without an organization (instance task), only the license can grant. If reading the subscription fails, the error propagates (500):
@@ -227,6 +242,8 @@ Restoring a single organization is not tooled in v1 (backups are global).
 
 - Request: `POST /api/v1/organizations/:orgId/deletion` (owner); can be canceled (`DELETE`) until the grace period has elapsed. Do the export beforehand
   (`POST .../export`, download `GET .../exports/:id`): exports are deleted with the organization.
+  An export leaves out rows already past their project's retention (events, sessions, replay chunks, heatmaps, consent receipts), as the daily job would delete them. It reads page by page and holds no long transaction, so a big organization takes as long as it needs; it is not one snapshot.
+  An archive is a copy: erasing a person or letting retention run later does not change an archive already made.
 - Support access: the owner grants it (`POST .../support-access`, 1 to 168 h), the operator uses `POST /api/v1/operator/support/impersonate`.
   `GET /api/v1/me` returns `support: { expiresAt }` during a support session (banner to be displayed by the dashboard).
 
@@ -255,6 +272,11 @@ change server settings). With 2 to 4 cores, keep `max_parallel_workers` equal to
   `CREATE INDEX CONCURRENTLY events_202610_cover ON events_202610 (project_id, name, ts) INCLUDE (organization_id, distinct_id, session_id, environment);`
   then `CREATE INDEX ... ON ONLY events (...)` and `ALTER INDEX ... ATTACH PARTITION`; the migration then finds equivalent indexes. The migration also fills
   `pageview_facts` from the existing events (one pass, write lock on `events` for the duration of the transaction).
+- **Migration `20261210130000_issues_explorer_indexes`** (session filter, issue occurrences, issues by first seen): same procedure as the covering indexes above.
+  Build per partition without locking, then attach to the parent indexes created with `ON ONLY`; the migration then finds them. Definitions:
+  `CREATE INDEX CONCURRENTLY events_202612_session ON events_202612 (project_id, session_id, ts) WHERE session_id IS NOT NULL;` and
+  `CREATE INDEX CONCURRENTLY events_202612_fingerprint ON events_202612 (project_id, (props ->> 'fingerprint'), ts) WHERE name = '$error';`
+  (parent names: `events_project_id_session_id_ts_idx`, `events_error_fingerprint_idx`). The `issues` index is small: no special step.
 - **Migration `20261209000000_utm_dimensions` (utm medium, term, content)**: `prisma migrate deploy` runs the file in a single transaction.
   Its `ALTER TABLE pageview_facts` takes an exclusive lock and holds it while `rebuild_pageview_facts()` rewrites every page view fact:
   ingestion batches that hold a `$pageview` / `$screen` wait during that time (the insert trigger writes into `pageview_facts`), and so do

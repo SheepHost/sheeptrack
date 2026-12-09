@@ -78,6 +78,8 @@ export class AuthApi {
   totpEnroll() { return this.http.post<{ secret: string; otpauthUrl: string }>(apiUrl('/auth/totp/enroll'), {}); }
   totpVerify(code: string) { return this.http.post<{ totpEnabled: boolean }>(apiUrl('/auth/totp/verify'), { code }); }
   totpDisable(code: string) { return this.http.post<{ totpEnabled: boolean }>(apiUrl('/auth/totp/disable'), { code }); }
+  /** 401 = wrong password/e-mail/code (or `totpRequired`), 409 `last_owner` = `organizations` lists what blocks the deletion. */
+  deleteAccount(b: { password?: string; code?: string; email?: string; deleteOwnedOrganizations?: boolean }) { return this.http.post<void>(apiUrl('/auth/delete-account'), b); }
   acceptInvitation(b: { token: string; password?: string; name?: string }) { return this.http.post<Me>(apiUrl('/invitations/accept'), b); }
   /** Full-page redirect: the server performs the OIDC dance and sets the session cookie. */
   oidcUrl() { return apiUrl('/auth/oidc/login'); }

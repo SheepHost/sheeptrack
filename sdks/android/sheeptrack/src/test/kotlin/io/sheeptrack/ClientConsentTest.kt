@@ -293,4 +293,88 @@ class ClientConsentTest {
         assertTrue(seen.toString(), seen.none { it.message == "disk full" })
         assertEquals(listOf("x"), backend.events().map { it.getString("event") }.filter { it == "x" })
     }
+
+    // ---- choice made before the config, and choices that lapse -----------------------------------------------------------
+
+    @Test fun aChoiceMadeBeforeTheConfigTakesItsVersionAndSendsItsReceiptWithIt() {
+        backend.configGate = java.util.concurrent.CountDownLatch(1)
+        val s = Sdk(tmp, backend, null)
+        s.client.applyChoice(all, "sheet") // the io thread is blocked on the config until the gate opens
+        backend.configGate!!.countDown(); s.idle()
+        assertEquals(1, JSONObject(File(s.dir, "consent.json").readText()).getInt("version"))
+        assertTrue(s.client.hasValidChoice()); assertTrue(s.client.allowed("analytics")); assertEquals(1, s.client.consentState().version)
+        s.client.flush(); s.idle()
+        val receipts = backend.requests.filter { it.path == OfflineQueue.CONSENT_PATH }
+        assertEquals(1, receipts.size) // no receipt with version 0 went out first
+        assertEquals(1, receipts[0].json!!.getInt("policy_version")); assertEquals("sheet", receipts[0].json!!.getString("source"))
+    }
+
+    @Test fun aPendingChoiceSurvivesARestartBeforeTheConfigArrives() {
+        backend.statuses = mapOf("/i/v1/config" to 503)
+        val s = Sdk(tmp, backend, null)
+        s.client.applyChoice(all, "api"); s.idle()
+        assertEquals(0, JSONObject(File(s.dir, "consent.json").readText()).getInt("version"))
+        assertEquals(emptyList<String>(), s.queued()) // nothing is queued with an unknown version
+        backend.statuses = emptyMap()
+        val again = Client(FakeApp(s.files), "pk", Options(host = backend.host, environment = "dev", flushAt = 10_000, flushIntervalMs = 3_600_000), FakeDevice(FakeApp(s.files)))
+        again.idle()
+        assertTrue(again.hasValidChoice()); assertEquals(1, again.consentState().version)
+        again.flush(); again.idle()
+        assertEquals(listOf(1), backend.requests.filter { it.path == OfflineQueue.CONSENT_PATH }.map { it.json!!.getInt("policy_version") })
+    }
+
+    @Test fun anExpiredPendingChoiceIsNotAdopted() {
+        val old = System.currentTimeMillis() - 200L * 86_400_000L
+        val s = Sdk(tmp, backend, null, seed = { d -> seedConsent(d, all, version = 0, ts = old) }); s.idle()
+        assertFalse(s.client.hasValidChoice()); assertFalse(File(s.dir, "consent.json").exists())
+    }
+
+    private fun seedQueue(d: File) { OfflineQueue(File(d, "queue"), 1_000_000).apply { add("/i/v1/events", byteArrayOf(1)); add("/i/v1/replay/chunk", byteArrayOf(2)); add(OfflineQueue.CONSENT_PATH, byteArrayOf(3)) } }
+
+    @Test fun anExpiredOrOutdatedChoiceDropsWhatWasQueuedUnderIt() {
+        val old = System.currentTimeMillis() - 200L * 86_400_000L
+        backend.statuses = mapOf("/i/v1" to 503) // nothing leaves the queue by itself
+        for ((label, seedC) in listOf<Pair<String, (File) -> Unit>>("expired" to { d -> seedConsent(d, all, ts = old) }, "other version" to { d -> seedConsent(d, all, version = 7) })) {
+            val s = sdk(ClientHarness.config()) { d -> seedConsent(d, all, version = 1); seedC(d); seedQueue(d); File(d, "state.json").writeText("{}"); File(d, "crash").mkdirs(); File(d, "crash/c.json").writeText("{}") }
+            s.idle()
+            assertEquals(label, listOf(OfflineQueue.CONSENT_PATH), s.queued())
+            assertFalse(label, File(s.dir, "state.json").exists()); assertFalse(label, File(s.dir, "crash").exists())
+            assertNull(label, s.client.consentState().id)
+        }
+    }
+
+    @Test fun aNewPolicyVersionFetchedLaterDropsTheQueueAndTheLoadedIdentity() {
+        backend.statuses = mapOf("/i/v1/events" to 503, "/i/v1/replay" to 503, "/i/v1/consent" to 503)
+        val s = Sdk(tmp, backend, null, seed = { d -> seedConsent(d, all, version = 7); seedQueue(d); File(d, "state.json").writeText("""{"anon":"anon_old","sid":"","last":0,"seq":0,"user":"u1","traits":{}}""") })
+        s.idle()
+        assertEquals(listOf(OfflineQueue.CONSENT_PATH), s.queued())
+        assertNotEquals("anon_old", s.client.distinctId)
+        assertFalse(s.client.hasValidChoice())
+    }
+
+    @Test fun aValidChoiceKeepsItsQueue() {
+        backend.statuses = mapOf("/i/v1" to 503)
+        val s = sdk(ClientHarness.config()) { d -> seedConsent(d, all); seedQueue(d) }
+        s.idle()
+        assertEquals(3, s.queued().size)
+    }
+
+    @Test fun errorMessagesAndStackTracesAreRedactedLikeOnTheWeb() {
+        val s = sdk(ClientHarness.config(enabled = false))
+        val jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJl"
+        val p = s.client.errorProps(IllegalStateException("fail for jane.doe+x@example.co.uk with Bearer abc.DEF-123= and $jwt"))
+        val m = p["message"] as String; val st = p["stack"] as String
+        assertEquals("fail for [email] with Bearer [redacted] and [jwt]", m)
+        assertFalse(st.contains("jane.doe")); assertFalse(st.contains("eyJ")); assertTrue(st.contains("[email]"))
+        assertEquals("type is kept", "java.lang.IllegalStateException", p["type"])
+    }
+
+    @Test fun redactionStaysLinearOnLongInputAndKeepsPlainText() {
+        assertEquals("", redactText("")); assertEquals("a@b", redactText("a@b")); assertEquals("[email]", redactText("a@b.c"))
+        val long = "a".repeat(200_000) + "@" + "b".repeat(200_000)
+        val t0 = System.nanoTime(); redactText(long); assertTrue(System.nanoTime() - t0 < 2_000_000_000L)
+        val err = s0().client.errorProps(RuntimeException("x".repeat(100_000)))
+        assertTrue((err["message"] as String).length <= 4096); assertTrue((err["stack"] as String).length <= 8192)
+    }
+    private fun s0() = sdk(ClientHarness.config(enabled = false))
 }

@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ProjectsApi } from '../../core/api';
 import { I18n } from '../../core/i18n';
+import { warnOnUnsaved } from '../../core/unsaved';
 import { Project, ProjectPatch } from '../../core/models';
 import { Workspace } from '../../core/workspace';
 import { OrganizationApi } from '../organization/organization.api';
@@ -89,7 +90,9 @@ export class SettingsRetention {
   private readonly valid = computed(() => !!this.patch() && (this.extOwned() !== true || this.extValue() !== undefined));
   protected readonly dirty = computed(() => this.valid() && (this.patchDirty() || this.extDirty()));
 
-  constructor() { // Both sections of the page refresh the project on save: keep the other section's unsaved edits.
+  constructor() {
+    warnOnUnsaved(() => this.dirty());
+    // Both sections of the page refresh the project on save: keep the other section's unsaved edits.
     let shown = '';
     effect(() => { const p = this.project(); if (p) untracked(() => { if (p.id !== shown || !this.dirty()) this.load(p); shown = p.id; }); });
     let orgShown: string | null = null;
@@ -122,9 +125,9 @@ export class SettingsRetention {
     try {
       if (Object.keys(patch).length) await firstValueFrom(this.api.update(p.id, patch));
       if (ext !== undefined) await firstValueFrom(this.api.setExtendedReplay(p.id, ext));
-      await this.ws.refresh(); this.toasts.show(this.t('settings.saved'), 'success');
+      await this.ws.refresh({ silent: true }); this.toasts.show(this.t('settings.saved'), 'success');
     } catch (err) {
-      if (ext !== undefined) await this.ws.refresh().catch(() => undefined); // the first call may have gone through
+      if (ext !== undefined) await this.ws.refresh({ silent: true }).catch(() => undefined); // the first call may have gone through
       this.toasts.show(this.t(err instanceof HttpErrorResponse && err.status === 402 ? 'settings.retExtendedRefused' : 'settings.saveFailed'), 'error');
     } finally { this.busy.set(false); }
   }

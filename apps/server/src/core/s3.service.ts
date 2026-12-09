@@ -22,14 +22,23 @@ export class S3Service {
     endpoint: config.s3.endpoint,
     region: config.s3.region,
     forcePathStyle: true, // RustFS / MinIO
+    // Without these the SDK waits forever on a store that accepts the connection and then stalls.
+    requestHandler: {
+      connectionTimeout: config.s3.connectTimeoutMs,
+      requestTimeout: config.s3.requestTimeoutMs,
+      throwOnRequestTimeout: true, // the default only logs a warning and keeps waiting
+      httpAgent: { maxSockets: config.s3.maxSockets, keepAlive: true },
+      httpsAgent: { maxSockets: config.s3.maxSockets, keepAlive: true },
+    },
     // A proxy in front of the store (Caddy) may inflate objects stored with Content-Encoding: gzip; their stored CRC then never matches.
     // Readers of such objects accept both forms (ReplayService.chunkGzip, HeatmapsService.hasFullSnapshot).
     responseChecksumValidation: 'WHEN_REQUIRED',
     credentials: { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey },
   });
 
-  put(key: string, body: Buffer, contentType: string, contentEncoding?: string) {
-    return this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType, ContentEncoding: contentEncoding }));
+  /** `signal`: aborting it cancels the request (the promise rejects; the object may or may not have been written). */
+  put(key: string, body: Buffer, contentType: string, contentEncoding?: string, signal?: AbortSignal) {
+    return this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType, ContentEncoding: contentEncoding }), { abortSignal: signal });
   }
 
   async get(key: string): Promise<Buffer> {

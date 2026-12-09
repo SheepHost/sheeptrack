@@ -7,13 +7,19 @@ import { randomToken, sha256 } from '../core/crypto.js';
 import { MailerService } from '../core/mailer.service.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
+import { dailySeries } from '../core/usage-daily.js';
 import { UsageService, defaultPlanId, usagePeriod, type UsageMetric } from '../core/usage.service.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { AuthService, normalizeEmail } from '../auth/auth.service.js';
 import { MinRole, NoTenant, Public, Tenant } from '../auth/decorators.js';
+import { dropMembership, keepAnOwner } from './membership.js';
 import { AcceptInvitationDto, AuditQueryDto, CreateOrgDto, InviteDto, RoleDto, UpdateOrgDto } from './dto.js';
 
 const INVITATION_DAYS = 7;
+/** Per hour: invitations created per organization and per acting user or API key, and organizations created per user. */
+const INVITE_PER_ORG_HOUR = 30;
+const INVITE_PER_PRINCIPAL_HOUR = 20;
+const ORG_CREATE_PER_HOUR = 5;
 /** Dashboard route that consumes the token (`/invitation/:token`). */
 export const invitationLink = (token: string) => `${config.publicUrl}/invitation/${encodeURIComponent(token)}`;
 const METRICS: UsageMetric[] = ['events', 'replay_sessions', 'replay_bytes', 'flag_evaluations'];
@@ -45,6 +51,7 @@ export class OrgsController {
     const p = t.principal!;
     if (config.tenancyMode !== 'multi') throw new ForbiddenException('Single-organization instance');
     if (p.kind !== 'user') throw new ForbiddenException('Sessions only');
+    this.auth.throttle(`org-create:${p.id}`, ORG_CREATE_PER_HOUR / 3600, ORG_CREATE_PER_HOUR);
     const org = await this.prisma.organization.create({ data: { name: dto.name, planId: await defaultPlanId(this.prisma), memberships: { create: { userId: p.id, role: 'owner' } } }, omit: { aiApiKey: true } });
     await this.audit.log(org.id, p, 'organization.create', org.id);
     return org;
@@ -81,7 +88,7 @@ export class OrgsController {
     const m = await this.member(orgId, userId);
     if ((dto.role === 'owner' || m.role === 'owner') && t.role !== 'owner') throw new ForbiddenException('Only an owner can grant or revoke ownership');
     const updated = await this.prisma.$transaction(async (tx) => {
-      if (m.role === 'owner' && dto.role !== 'owner') await this.keepAnOwner(tx, orgId);
+      if (m.role === 'owner' && dto.role !== 'owner') await keepAnOwner(tx, orgId);
       return tx.membership.update({ where: { userId_organizationId: { userId, organizationId: orgId } }, data: { role: dto.role } });
     });
     await this.audit.log(orgId, t.principal, 'member.role', userId, { from: m.role, to: dto.role });
@@ -95,30 +102,34 @@ export class OrgsController {
     const m = await this.member(orgId, userId);
     if (m.role === 'owner' && t.role !== 'owner') throw new ForbiddenException('Only an owner can remove an owner');
     const revokedApiKeys = await this.prisma.$transaction(async (tx) => {
-      if (m.role === 'owner') await this.keepAnOwner(tx, orgId);
-      await tx.projectMember.deleteMany({ where: { organizationId: orgId, userId } });
-      await tx.membership.delete({ where: { userId_organizationId: { userId, organizationId: orgId } } });
-      // A former member's share links stop working with their access.
-      await tx.shareLink.updateMany({ where: { organizationId: orgId, createdBy: userId, revokedAt: null }, data: { revokedAt: new Date() } });
-      // Same for the API keys they created: a key must not outlive the access of the person who issued it.
-      const { count } = await tx.apiKey.updateMany({ where: { organizationId: orgId, createdBy: userId, revokedAt: null }, data: { revokedAt: new Date() } });
-      return count;
+      if (m.role === 'owner') await keepAnOwner(tx, orgId);
+      return dropMembership(tx, orgId, userId);
     });
     await this.audit.log(orgId, t.principal, 'member.remove', userId, { revokedApiKeys });
+  }
+
+  /** The caller leaves the organization (any role). The last owner cannot: they hand over ownership or delete the organization first. */
+  @MinRole('viewer')
+  @Post('organizations/:orgId/leave')
+  @HttpCode(204)
+  async leave(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Res({ passthrough: true }) res: Response) {
+    const p = t.principal!;
+    if (p.kind !== 'user' || p.support) throw new ForbiddenException('Sessions only');
+    if (config.tenancyMode !== 'multi') throw new ForbiddenException('A single-organization instance has no organization to leave');
+    const m = await this.member(orgId, p.id);
+    const revokedApiKeys = await this.prisma.$transaction(async (tx) => {
+      if (m.role === 'owner') await keepAnOwner(tx, orgId);
+      return dropMembership(tx, orgId, p.id);
+    });
+    await this.audit.log(orgId, p, 'member.leave', p.id, { revokedApiKeys });
+    // The session may be bound to the organization just left: move it to another one the user still belongs to.
+    if (p.orgId === orgId) await this.auth.issueSession(res, p.id, await this.auth.defaultOrg(p.id));
   }
 
   private async member(orgId: string, userId: string) {
     const m = await this.prisma.membership.findFirst({ where: { organizationId: orgId, userId } });
     if (!m) throw new NotFoundException();
     return m;
-  }
-
-  /** Inside the transaction that demotes/removes an owner: the lock serializes two concurrent demotions of the last two owners. */
-  private async keepAnOwner(tx: Tx, orgId: string) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.owners:${orgId}`}))`;
-    if ((await tx.membership.count({ where: { organizationId: orgId, role: 'owner' } })) <= 1) {
-      throw new HttpException('An organization keeps at least one owner', HttpStatus.CONFLICT);
-    }
   }
 
   // ---- invitations (FR-ORG-08) ----
@@ -135,6 +146,8 @@ export class OrgsController {
   @Post('organizations/:orgId/invitations')
   async invite(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: InviteDto) {
     if (dto.role === 'owner' && t.role !== 'owner') throw new ForbiddenException('Only an owner can invite an owner');
+    this.auth.throttle(`inv-create:${orgId}`, INVITE_PER_ORG_HOUR / 3600, INVITE_PER_ORG_HOUR);
+    this.auth.throttle(`inv-create-by:${t.principal!.id}`, INVITE_PER_PRINCIPAL_HOUR / 3600, INVITE_PER_PRINCIPAL_HOUR);
     const token = randomToken();
     const email = normalizeEmail(dto.email);
     // Enterprise: a member or open invitation per paid seat. The check and the insert share one lock, so the last seat is given once.
@@ -230,41 +243,7 @@ export class OrgsController {
     const usage: Record<string, number> = {};
     for (const m of METRICS) usage[m] = await this.usage.current(orgId, m);
     const projects = await this.prisma.project.count({ where: { organizationId: orgId } });
-    return { period: usagePeriod(), usage: { ...usage, projects }, limits: await this.entitlements.limitsFor(org), daily: await this.dailyUsage(orgId) };
-  }
-
-  /**
-   * Per-day counters of the current UTC month up to today, recomputed from stored data (same sources as the nightly metering).
-   * shortcut: flag_evaluations are only counted in org_usage per month, so the daily series is 0; `projects` = created that day.
-   * Revisit (store a per-day flag_evaluations counter) when the usage page charts flag evaluations per day or they are billed per day.
-   */
-  private async dailyUsage(orgId: string) {
-    const from = new Date(`${usagePeriod()}-01T00:00:00Z`);
-    const now = new Date();
-    const to = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
-    type Row = { d: string; n: bigint | null };
-    const [events, sessions, bytes, projects] = await this.prisma.withOrg(orgId, async (tx) => [
-      await tx.$queryRaw<Row[]>`SELECT to_char(received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, count(*) AS n FROM events WHERE organization_id = ${orgId}::uuid AND received_at >= ${from} AND received_at < ${to} GROUP BY 1`,
-      // A replay session counts on the day of its first chunk. replay_chunks has no index starting with organization_id (primary key
-      // (project_id, session_id, seq), indexes (project_id, created_at) and (project_id, s3_key)), so the `project_id IN (the organization's
-      // projects)` predicate is what lets (project_id, created_at) serve the month range; organization_id stays for row-level security.
-      // Then keep the sessions with no earlier chunk (primary-key prefix lookup): the whole history is never aggregated. Not checked with EXPLAIN.
-      await tx.$queryRaw<Row[]>`SELECT to_char(s.m AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, count(*) AS n FROM (
-        SELECT project_id, session_id, min(created_at) AS m FROM replay_chunks
-        WHERE organization_id = ${orgId}::uuid AND project_id IN (SELECT id FROM projects WHERE organization_id = ${orgId}::uuid)
-          AND created_at >= ${from} AND created_at < ${to} GROUP BY project_id, session_id) s
-        WHERE NOT EXISTS (SELECT 1 FROM replay_chunks o WHERE o.organization_id = ${orgId}::uuid AND o.project_id = s.project_id AND o.session_id = s.session_id AND o.created_at < ${from})
-        GROUP BY 1`,
-      await tx.$queryRaw<Row[]>`SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, sum(bytes) AS n FROM replay_chunks WHERE organization_id = ${orgId}::uuid AND project_id IN (SELECT id FROM projects WHERE organization_id = ${orgId}::uuid) AND created_at >= ${from} AND created_at < ${to} GROUP BY 1`,
-      await tx.$queryRaw<Row[]>`SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, count(*) AS n FROM projects WHERE organization_id = ${orgId}::uuid AND created_at >= ${from} AND created_at < ${to} GROUP BY 1`,
-    ]);
-    const at = (rows: Row[], day: string) => Number(rows.find((r) => r.d === day)?.n ?? 0);
-    const daily = [];
-    for (let t = from.getTime(); t < to.getTime(); t += 86_400_000) {
-      const day = new Date(t).toISOString().slice(0, 10);
-      daily.push({ day, events: at(events, day), replay_sessions: at(sessions, day), replay_bytes: at(bytes, day), flag_evaluations: 0, projects: at(projects, day) });
-    }
-    return daily;
+    return { period: usagePeriod(), usage: { ...usage, projects }, limits: await this.entitlements.limitsFor(org), daily: await dailySeries(this.prisma, orgId) };
   }
 
   @MinRole('admin')
