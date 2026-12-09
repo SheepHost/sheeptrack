@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, si
 import { firstValueFrom } from 'rxjs';
 import { BannerText, ConsentApi, ConsentCategory, ConsentContent, ConsentSettings, ConsentState } from '../../core/api-product';
 import { I18n } from '../../core/i18n';
+import { warnOnUnsaved } from '../../core/unsaved';
 import { Badge, Button, ConfirmSheet, EmptyState, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
 import { ConsentPreview } from './consent-preview';
 import { CATEGORY_KEYS, contrast, isHex6, normalized, validateContent, withCategory } from './consent.model';
@@ -163,7 +164,10 @@ export class ConsentEditor {
     return r !== null && r < 4.5 ? r.toFixed(1) : null;
   });
 
-  constructor() { effect(() => { this.projectId(); untracked(() => void this.load()); }); }
+  constructor() {
+    warnOnUnsaved(() => this.dirty());
+    effect(() => { this.projectId(); untracked(() => void this.load()); });
+  }
 
   protected async load(): Promise<void> {
     const id = this.projectId(), stale = () => id !== this.projectId(); // a late answer for project A must never be saved into B
