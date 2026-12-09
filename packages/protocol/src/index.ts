@@ -3,6 +3,10 @@
 
 export * from './flags.js';
 
+/** Values of the reserved `platform` property. */
+export const PLATFORMS = ['web', 'android', 'ios', 'capacitor', 'flutter'] as const;
+export type Platform = (typeof PLATFORMS)[number];
+
 export const CONSENT_CATEGORIES = ['necessary', 'analytics', 'replay', 'personalization', 'marketing'] as const;
 export type ConsentCategory = (typeof CONSENT_CATEGORIES)[number];
 

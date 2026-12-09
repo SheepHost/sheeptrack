@@ -5,8 +5,6 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { API_KEY_SCOPES } from '../auth/scopes.js';
 import { Client, signup, start, type Harness } from './harness.js';
 
-/** Operations that exist only with ee/ (module ai_replay). */
-const EE_OPERATIONS = ['replayAiGet', 'replayAiGenerate'];
 const SNAPSHOT = new URL('../../openapi/operations.txt', import.meta.url);
 
 let h: Harness;
@@ -77,13 +75,10 @@ test('what the document promises is what the guard allows: a read key is never r
 test('operation ids and scopes match the snapshot: a rename or a scope change is deliberate (UPDATE_OPENAPI=1 rewrites it)', () => {
   const lines = ops.map((o) => `${o.method} ${o.path} ${o.id} [${o.op['x-required-scopes'].join('|')}]`).sort();
   const text = `${lines.join('\n')}\n`;
-  // The snapshot is taken with the commercial edition. Without it (community edition) its operations are absent, and only they.
-  const edition = ops.some((o) => o.id === EE_OPERATIONS[0]);
   if (process.env.UPDATE_OPENAPI) {
-    assert.ok(edition, 'regenerate the snapshot with the commercial edition loaded (ee/ present, SHEEPTRACK_EE not off)');
     writeFileSync(SNAPSHOT, text);
     return;
   }
-  const expected = readFileSync(SNAPSHOT, 'utf8').split('\n').filter((l) => edition || !EE_OPERATIONS.some((id) => l.includes(` ${id} [`))).join('\n');
+  const expected = readFileSync(SNAPSHOT, 'utf8');
   assert.equal(text, expected, 'public operations changed: review the diff, then run the e2e with UPDATE_OPENAPI=1');
 });

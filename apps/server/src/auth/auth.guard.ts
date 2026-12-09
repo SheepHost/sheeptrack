@@ -8,7 +8,7 @@ import { RateLimiter } from '../core/rate-limiter.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { TenantContext, type Principal } from '../core/tenant-context.js';
 import { AuthService } from './auth.service.js';
-import { IS_PUBLIC, MIN_ROLE, NO_TENANT, RATE_TIER, SKIP_RATE_LIMIT, RESOURCE, ROLE_RANK, SCOPE } from './decorators.js';
+import { IS_PUBLIC, MIN_ROLE, NO_TENANT, OPERATOR, RATE_TIER, SKIP_RATE_LIMIT, RESOURCE, ROLE_RANK, SCOPE, ALSO_SCOPES } from './decorators.js';
 import { canWrite, hasScope, missingScope } from './scopes.js';
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -47,13 +47,15 @@ export class AuthGuard implements CanActivate {
     if (principal.support && !read && meta<string>(SCOPE) !== 'read') throw new ForbiddenException('Not available during a support session');
     TenantContext.set({ principal });
     if (principal.kind === 'api_key' && !meta<boolean>(SKIP_RATE_LIMIT)) this.rateLimit(ctx, principal, meta<string>(RATE_TIER));
+    if (meta<boolean>(OPERATOR) && (principal.kind !== 'user' || principal.support || !(await this.auth.isOperator(principal.id)))) throw new ForbiddenException();
     if (meta<boolean>(NO_TENANT)) return true;
 
     const tenant = await this.resolve(principal, (req.params ?? {}) as Record<string, string>);
     if (principal.kind === 'api_key') {
       const scope = meta<string>(SCOPE) ?? (read ? 'read' : 'write');
       const resource = meta<string>(RESOURCE);
-      if (!hasScope(principal.scopes, scope, resource)) throw new ForbiddenException(`API key lacks scope ${missingScope(scope, resource)}`);
+      const also = meta<string[]>(ALSO_SCOPES) ?? [];
+      if (!hasScope(principal.scopes, scope, resource) && !also.some((s) => principal.scopes?.includes(s))) throw new ForbiddenException(`API key lacks scope ${missingScope(scope, resource)}`);
     }
     const min = meta<Role>(MIN_ROLE) ?? (read ? 'viewer' : 'member');
     if (ROLE_RANK[tenant.role] < ROLE_RANK[min]) throw new ForbiddenException('Insufficient role');

@@ -6,7 +6,7 @@ import { I18n } from '../../core/i18n';
 import { RouterLink } from '@angular/router';
 import { Workspace } from '../../core/workspace';
 import { Button, SegmentedControl, Stat, Table } from '../../ui';
-import { analysis, persisted } from '../analytics-shared/analysis';
+import { analysis, oneOf, persisted } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { HeatCanvas } from './heat-canvas';
@@ -15,6 +15,8 @@ import { MOBILE_SHEET_WIDTH, blobs, reachedAt, snapshotKey } from './heatmaps.lo
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
 import { everReceived } from '../observe/ever-received';
+
+const HEAT_TABS = ['clicks', 'scroll', 'frustration'] as const;
 
 /**
  * Heatmaps (FR-ADV): clicks on the page, scroll depth, rage / dead clicks.
@@ -107,9 +109,9 @@ export class HeatmapsPage {
   private readonly api = inject(AnalyticsApi);
   protected readonly project = computed(() => this.ws.project()?.id ?? null);
   protected readonly pattern = persisted<string>('p', '');
-  protected readonly tab = persisted<string>('tab', 'clicks');
+  protected readonly tab = persisted<string>('tab', 'clicks', undefined, (v) => oneOf(v, HEAT_TABS, 'clicks'));
   /** Layout the clicks and the page behind them are for: a phone and a desktop lay the same URL out differently. */
-  protected readonly device = persisted<string>('device', 'desktop');
+  protected readonly device = persisted<string>('device', 'desktop', undefined, (v) => oneOf(v, ['desktop', 'mobile'], 'desktop'));
   /** `device` comes from the URL: anything but 'mobile' reads as desktop. */
   protected readonly dev = computed<HeatmapDevice>(() => (this.device() === 'mobile' ? 'mobile' : 'desktop'));
   protected readonly showSnapshot = signal(true);
@@ -118,7 +120,7 @@ export class HeatmapsPage {
   protected readonly failedKey = signal('');
   protected readonly pctFmt = (v: number) => `${Math.round(v)}%`;
   protected readonly round = (n: number) => Math.round(n * 10) / 10;
-  protected readonly tabs = computed(() => ['clicks', 'scroll', 'frustration'].map((v) => ({ value: v, label: this.t('heatmaps.tab.' + v) })));
+  protected readonly tabs = computed(() => HEAT_TABS.map((v) => ({ value: v, label: this.t('heatmaps.tab.' + v) })));
   /** Without a page behind it, a phone's heatmap is drawn on a phone-wide sheet rather than stretched to the stage. */
   protected readonly blankWidth = computed(() => (this.dev() === 'mobile' ? MOBILE_SHEET_WIDTH : null));
   /** Nothing for this device but clicks on the other one: say so rather than the generic "check the pattern and period". */

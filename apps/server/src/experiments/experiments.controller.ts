@@ -12,12 +12,12 @@ export class ExperimentsController {
   constructor(private readonly svc: ExperimentsService) {}
 
   @Get() list(@Tenant() t: TenantStore, @Param('projectId') pid: string) { return this.svc.list(t.orgId!, pid); }
-  @Post() create(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Body() d: CreateExperimentDto) { return this.svc.create(t.orgId!, pid, d); }
+  @Post() create(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Body() d: CreateExperimentDto) { return this.svc.create(t.orgId!, pid, d, t.principal); }
   @Get(':id') get(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string) { return this.svc.get(t.orgId!, pid, id); }
-  @Patch(':id') update(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string, @Body() d: UpdateExperimentDto) { return this.svc.update(t.orgId!, pid, id, d); }
+  @Patch(':id') update(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string, @Body() d: UpdateExperimentDto) { return this.svc.update(t.orgId!, pid, id, d, t.principal); }
 
   @Delete(':id') @HttpCode(204)
-  async remove(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string) { await this.svc.remove(t.orgId!, pid, id); }
+  async remove(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string) { await this.svc.remove(t.orgId!, pid, id, t.principal); }
 
   @Post(':id/start') start(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string) { return this.svc.start(t.orgId!, pid, id, t.principal); }
 

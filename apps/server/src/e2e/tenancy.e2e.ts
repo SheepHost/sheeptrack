@@ -157,6 +157,9 @@ test('RLS: without org context the app role sees 0 rows; with context only its o
 /** Public routes keyed by project but authenticated by a per-project HMAC signature, not by the session (github.e2e: a bad signature changes nothing). */
 const SIGNED_WEBHOOKS = /^\/api\/v1\/github\/webhook\//;
 
+/** Open to every role on purpose: a member leaves an organization whatever their role. Covered in account.e2e.ts. */
+const LEAVE = /^\/api\/v1\/organizations\/:orgId\/leave$/;
+
 /** Tenant-bound write routes (:orgId or :projectId) of the router, every method but GET/HEAD. */
 function writeRoutes(): { method: string; path: string }[] {
   const express = h.app.getHttpAdapter().getInstance();
@@ -186,6 +189,7 @@ test('every tenant-bound write refuses a foreign organization (403/404) and a vi
     const url = fill(path, values);
     const b = await B.client.req(method, url, {});
     if (![403, 404].includes(b.status)) foreign.push(`${method} ${path} → ${b.status}`);
+    if (LEAVE.test(path)) continue;
     const v = await V.client.req(method, url, {});
     if (VIEWER_WRITES.test(path)) viewerAllowed++;
     else if (v.status !== 403) viewer.push(`${method} ${path} → ${v.status}`);

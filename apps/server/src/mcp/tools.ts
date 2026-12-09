@@ -8,13 +8,13 @@ import type { TenantStore } from '../core/tenant-context.js';
 import { ANNOTATIONS_LIMIT, type DashboardsService } from '../dashboards/dashboards.service.js';
 import type { ExperimentsService } from '../experiments/experiments.service.js';
 import type { FlagsService } from '../flags/flags.service.js';
+import type { HeatmapsService } from '../heatmaps/heatmaps.service.js';
 import type { IngestService } from '../ingest/ingest.service.js';
 import type { IssuesService } from '../issues/issues.service.js';
-import type { ModuleGate } from '../modules/gate.js';
-import type { SessionSummarizer } from '../modules/session-summarizer.js';
-import { redact } from '../core/timeline.js';
+import { redact, redactName } from '../core/timeline.js';
 import { PATHS_DEFAULT_LIMIT, PATHS_MAX_LIMIT } from '../analytics/sql/paths.js';
-import { maskPathsResult, maskWebResult, pathPattern } from './mask.js';
+import { checkValueProperty, maskPathsResult, maskWebResult, pathPattern, scrubFields, suppressSmallGroups } from './mask.js';
+import { RESULT_TOOLS } from './results.js';
 
 /** What a tool may touch: the existing services, scoped to the key's tenant. */
 export interface ToolCtx {
@@ -26,11 +26,9 @@ export interface ToolCtx {
   experiments: ExperimentsService;
   issues: IssuesService;
   ingest: IngestService;
-  /** Provided by the commercial edition (ai_replay); undefined in the community edition. */
-  summarizer?: SessionSummarizer;
-  gate: ModuleGate;
   cohorts: CohortsService;
   dashboards: DashboardsService;
+  heatmaps: HeatmapsService;
 }
 
 export interface Tool {
@@ -40,7 +38,7 @@ export interface Tool {
   resource: Resource;
   /** Off in the default allow-list (cost, or data closer to a person): an admin ticks it in Settings > AI agents. */
   optIn?: boolean;
-  /** Not a write (no write scope needed, gated by optIn) but not read-only either: it can store data and spend budget.
+  /** Not a write (no write scope needed, gated by optIn) but not read-only either: it can store data or spend budget.
    *  Advertised to clients with readOnlyHint false. */
   sideEffects?: boolean;
   description: string;
@@ -52,16 +50,16 @@ export interface Tool {
 
 /** Flag rules (filters) and payloads can hold e-mails or id lists: only the switch, rollout and variant weights leave. */
 export const flagView = (f: { id: string; key: string; name: string; environment: string; active: boolean; effectiveActive?: boolean; rolloutPercent: number; variants: unknown; updatedAt: Date }) => ({
-  id: f.id, key: f.key, name: f.name, environment: f.environment, active: f.active, effectiveActive: f.effectiveActive ?? f.active,
+  id: f.id, key: code(f.key), name: text(f.name), environment: f.environment, active: f.active, effectiveActive: f.effectiveActive ?? f.active,
   rolloutPercent: f.rolloutPercent,
-  variants: Array.isArray(f.variants) ? f.variants.map((v: { key?: unknown; weight?: unknown }) => ({ key: v.key, weight: v.weight })) : null,
+  variants: Array.isArray(f.variants) ? f.variants.map((v: { key?: unknown; weight?: unknown }) => ({ key: code(v.key), weight: v.weight })) : null,
   updatedAt: f.updatedAt,
 });
 
 /** Issue groups carry counts and versions; occurrences (distinct ids, sessions, stacks) are left out. */
 export const issueView = (i: { id: string; title: string; status: string; count: bigint | number; firstSeen: Date; lastSeen: Date; lastVersion: string | null }) => ({
   // The title is built from the client's error message ('Invalid token for jane@example.com'): redacted like every other free text.
-  id: i.id, title: text(i.title), status: i.status, count: Number(i.count), firstSeen: i.firstSeen, lastSeen: i.lastSeen, lastVersion: i.lastVersion,
+  id: i.id, title: text(i.title), status: i.status, count: Number(i.count), firstSeen: i.firstSeen, lastSeen: i.lastSeen, lastVersion: i.lastVersion === null ? null : code(i.lastVersion),
 });
 
 /** Cohort rules hold person-property values (an e-mail, an id list) and members are people: name, kind and size only. */
@@ -85,16 +83,10 @@ export { ANNOTATIONS_LIMIT };
 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const text = (v: unknown) => (typeof v === 'string' ? redact(v) : '');
-
-/** Session summary for agents: texts, outcome and segments only (no distinct id, no URL with parameters: the summary is
- *  built from anonymised events). Model text is redacted again on the way out, for rows stored before the guard existed. */
-export const summaryView = (s: { summary: string; intent: string; outcome: string; frictions: unknown; reproSteps: unknown; segments: unknown; createdAt: Date }) => ({
-  summary: text(s.summary), intent: text(s.intent), outcome: s.outcome,
-  frictions: list(s.frictions).map((f) => ({ t: (f as { t?: unknown }).t, text: text((f as { text?: unknown }).text) })),
-  reproSteps: list(s.reproSteps).map(text),
-  segments: list(s.segments).map((g) => { const x = g as Record<string, unknown>; return { startMs: x.startMs, endMs: x.endMs, tone: x.tone, label: text(x.label) }; }),
-  generatedAt: s.createdAt,
-});
+/** Code names (event names, flag and variant keys, versions): see redactName. */
+const code = (v: unknown) => (typeof v === 'string' ? redactName(v) : '');
+const CODE_FIELDS: ReadonlySet<string> = new Set(['event', 'name', 'key', 'flagKey', 'variant', 'control', 'breakdown', 'label', 'goalEvent']);
+const codeFields = <T>(v: T): T => scrubFields(v, CODE_FIELDS, redactName);
 
 // ---- input schemas (the DTOs stay authoritative: validateParams runs on every analysis) ----
 
@@ -124,7 +116,7 @@ export const TOOLS: Tool[] = [
     name: 'list_events', write: false, resource: 'analytics',
     description: 'Event names received in the period with their counts (default: last 7 days). Use these names in the other tools.',
     input: { lastDays: z.number().int().min(1).max(400).optional(), search: z.string().max(200).optional() },
-    run: async (ctx, a) => ctx.analytics.store.names(await ctx.analytics.scope(ctx.t.projectId, ctx.t.orgId), resolveFilters({ lastDays: a.lastDays ?? 7 }), a.search, 200),
+    run: async (ctx, a) => codeFields(await ctx.analytics.store.names(await ctx.analytics.scope(ctx.t.projectId, ctx.t.orgId), resolveFilters({ lastDays: a.lastDays ?? 7 }), a.search, 200)),
   },
   {
     name: 'query_trends', write: false, resource: 'analytics',
@@ -136,7 +128,21 @@ export const TOOLS: Tool[] = [
       })).min(1).max(5),
       formula: z.string().max(100).optional(), compare: z.boolean().optional().describe('Also return the previous period'), filters,
     },
-    run: (ctx, a) => analysis(ctx, 'trends', { ...a, series: a.series.map((s: object, i: number) => ({ id: String.fromCharCode(65 + i), ...s })) }),
+    run: async (ctx, a) => {
+      const series: { id: string; event: string; math?: string; property?: string }[] = a.series.map((s: object, i: number) => ({ id: String.fromCharCode(65 + i), ...s }));
+      const valued = series.filter((s) => s.math && s.math !== 'total' && s.math !== 'unique');
+      for (const s of valued) checkValueProperty(s.property);
+      // A formula would combine the raw values of the series before any suppression: not offered next to value statistics.
+      if (valued.length && a.formula) throw new BadRequestException('formula cannot be combined with sum / avg / min / max / percentile series: use it with total and unique series');
+      const res = await analysis(ctx, 'trends', { ...a, series });
+      if (!valued.length) return codeFields(res);
+      // Same query counting the events that carry the property: a point resting on fewer than MIN_GROUP of them is withheld.
+      const counts = await analysis(ctx, 'trends', {
+        interval: a.interval, filters: a.filters, compare: a.compare,
+        series: series.map((s) => ({ id: s.id, event: s.event, math: 'total', ...(valued.includes(s) ? { properties: [{ key: s.property, op: 'gte', value: -1e300 }] } : {}) })),
+      });
+      return codeFields(suppressSmallGroups(res, counts, new Set(valued.map((s) => s.id))));
+    },
   },
   {
     name: 'query_funnel', write: false, resource: 'analytics',
@@ -146,13 +152,13 @@ export const TOOLS: Tool[] = [
       windowSeconds: z.number().int().min(1).max(90 * 86400).optional().describe('Conversion window from the first step (default 14 days)'),
       order: z.enum(['strict', 'loose']).optional(), filters,
     },
-    run: (ctx, a) => analysis(ctx, 'funnel', a),
+    run: async (ctx, a) => codeFields(await analysis(ctx, 'funnel', a)),
   },
   {
     name: 'query_retention', write: false, resource: 'analytics',
     description: 'Cohorts of users by their first startEvent, and the share doing returnEvent in each following day or week.',
     input: { startEvent: event, returnEvent: event, period: z.enum(['day', 'week']), periods: z.number().int().min(1).max(52).optional(), filters },
-    run: (ctx, a) => analysis(ctx, 'retention', a),
+    run: async (ctx, a) => codeFields(await analysis(ctx, 'retention', a)),
   },
   {
     name: 'query_paths', write: false, resource: 'analytics',
@@ -198,8 +204,8 @@ export const TOOLS: Tool[] = [
     description: 'Without experimentId: the experiments of the project. With it: per-variant exposures, conversions, significance and probability of being best.',
     input: { experimentId: z.uuid().optional() },
     run: async (ctx, a) => a.experimentId
-      ? ctx.experiments.results(ctx.t.orgId, ctx.t.projectId, a.experimentId)
-      : (await ctx.experiments.list(ctx.t.orgId, ctx.t.projectId)).map((e) => ({ id: e.id, name: e.name, status: e.status, flagKey: e.flag?.key ?? null, startedAt: e.startedAt, endedAt: e.endedAt })),
+      ? codeFields(await ctx.experiments.results(ctx.t.orgId, ctx.t.projectId, a.experimentId))
+      : (await ctx.experiments.list(ctx.t.orgId, ctx.t.projectId)).map((e) => ({ id: e.id, name: text(e.name), status: e.status, flagKey: e.flag?.key ? code(e.flag.key) : null, startedAt: e.startedAt, endedAt: e.endedAt })),
   },
   {
     name: 'install_check', write: false, resource: 'analytics',
@@ -228,23 +234,7 @@ export const TOOLS: Tool[] = [
       return { items: rows.map(annotationView), truncated: rows.length >= ANNOTATIONS_LIMIT };
     },
   },
-  {
-    name: 'summarize_session', write: false, resource: 'sessions', optIn: true, sideEffects: true,
-    description: 'AI summary of one session replay, built from its events (not the video): summary, user intent, outcome (success/failure/unclear), friction points, steps to reproduce when a bug was seen, and timeline segments (ms, good/bad/neutral). Returns the stored summary unless regenerate is true. No user identifier is returned or sent to the model.',
-    input: {
-      sessionId: z.string().min(1).max(200).describe('Session id, as in the dashboard URL /sessions/<id>'),
-      regenerate: z.boolean().optional().describe('Generate again even if a summary exists (counts against the per-project AI limit)'),
-      lang: z.enum(['fr', 'en']).optional().describe('Language of a newly generated summary (default en)'),
-    },
-    run: async (ctx, a) => {
-      if (!ctx.summarizer) return { status: 'not_available', message: 'AI session summaries are part of the ai_replay module, which this instance does not have' };
-      await ctx.gate.assert(ctx.t.orgId, 'ai_replay');
-      const cur = await ctx.summarizer.get(ctx.t.orgId, ctx.t.projectId, a.sessionId);
-      const state = cur.status === 'ready' && !a.regenerate ? cur : await ctx.summarizer.generate(ctx.t.orgId, ctx.t.projectId, a.sessionId, a.lang ?? 'en');
-      if (state.status !== 'ready') return { status: 'not_configured', message: 'AI summaries are not configured: add an Anthropic API key in Organization > AI (or ANTHROPIC_API_KEY on the instance)' };
-      return summaryView(state.summary);
-    },
-  },
+  ...RESULT_TOOLS,
   {
     name: 'toggle_flag', write: true, resource: 'flags',
     description: 'Sets a feature flag on (active: true) or off (active: false). "active" is required: the call is idempotent, so repeating it after a timeout cannot undo it. Production flags stay reserved to admins in the dashboard.',

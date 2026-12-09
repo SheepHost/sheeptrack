@@ -143,3 +143,15 @@ it('no full snapshot is requested after the recorder is stopped', async () => {
   await new Promise((r) => setTimeout(r, 5));
   expect(record.takeFullSnapshot).not.toHaveBeenCalled();
 });
+
+it('masks every form field by default; with all_inputs off only the non-text types are shown, and page text is masked only on request', () => {
+  start(ctx());
+  expect(opts()).toMatchObject({ maskAllInputs: true });
+  expect(opts().maskTextSelector).toBe('[data-pt-mask],option,[contenteditable]:not([contenteditable=false])');
+  start(ctx({ mask: { all_inputs: false, block_selector: '', ignore_url_params: [] } }));
+  const o = opts(1);
+  expect(o.maskAllInputs).toBe(false);
+  for (const t of ['password', 'email', 'tel', 'text', 'search', 'url', 'number', 'textarea', 'select']) expect(o.maskInputOptions[t]).toBe(true);
+  expect(o.maskInputOptions.checkbox).toBeUndefined();
+  expect(o.blockSelector).toBe('[data-pt-block]');
+});

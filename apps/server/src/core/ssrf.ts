@@ -53,10 +53,76 @@ export const pinnedLookup = (resolve: Resolver = (h) => lookup(h, { all: true })
 
 const agent = new Agent({ connect: { lookup: pinnedLookup() as never } });
 
-/** fetch that validates every URL, pins validated IPs for the connection and refuses redirects. */
-export async function safeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+/** Largest body accepted from a tenant-configured identity provider (discovery document, JWKS, token, userinfo). */
+export const IDP_MAX_BODY_BYTES = 1024 * 1024;
+/** Deadline for one request to a tenant-configured identity provider, from the start of the request to the last body byte. */
+export const IDP_TIMEOUT_MS = 10_000;
+
+export interface FetchLimits { maxBytes: number; timeoutMs: number }
+type FetchFn = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
+/**
+ * Wraps a fetch so that one call has a single deadline covering connection, headers and the whole body, and the body
+ * is cut off once it exceeds maxBytes (checked on content-length and while streaming). Failures reject with an Error.
+ */
+export function boundedFetch(doFetch: FetchFn, { maxBytes, timeoutMs }: FetchLimits): FetchFn {
+  return async (input, init) => {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(new Error(`Request timed out after ${timeoutMs} ms`)), timeoutMs);
+    const signal = init?.signal ? AbortSignal.any([init.signal, ac.signal]) : ac.signal;
+    const done = () => clearTimeout(timer);
+    try {
+      const aborted = new Promise<never>((_, rej) => signal.addEventListener('abort', () => rej(signal.reason ?? new Error('Aborted')), { once: true }));
+      aborted.catch(() => undefined); // never an unhandled rejection when nobody is racing it
+      const pending = doFetch(input, { ...init, signal });
+      pending.catch(() => undefined); // the race below may settle first
+      const res = await Promise.race([pending, aborted]);
+      const declared = Number(res.headers.get('content-length'));
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        void res.body?.cancel().catch(() => undefined);
+        throw new Error(`Response body exceeds ${maxBytes} bytes`);
+      }
+      if (!res.body) { done(); return res; }
+      const reader = res.body.getReader();
+      let seen = 0;
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const chunk = await Promise.race([reader.read(), aborted]);
+            if (chunk.done) { done(); controller.close(); return; }
+            seen += chunk.value.byteLength;
+            if (seen > maxBytes) throw new Error(`Response body exceeds ${maxBytes} bytes`);
+            controller.enqueue(chunk.value);
+          } catch (e) {
+            done();
+            ac.abort(e);
+            reader.cancel().catch(() => undefined);
+            controller.error(e);
+          }
+        },
+        cancel(reason) { done(); ac.abort(reason); return reader.cancel(reason).catch(() => undefined); },
+      });
+      return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    } catch (e) {
+      done();
+      ac.abort(e);
+      throw e;
+    }
+  };
+}
+
+const rawSafeFetch: FetchFn = async (input, init) => {
   await assertPublicUrl(input instanceof Request ? input.url : input);
   const res = (await undiciFetch(input as never, { ...init, redirect: 'manual', dispatcher: agent } as never)) as unknown as Response;
-  if (res.status >= 300 && res.status < 400) throw new Error('Redirects are not allowed');
+  if (res.status >= 300 && res.status < 400) {
+    void res.body?.cancel().catch(() => undefined);
+    throw new Error('Redirects are not allowed');
+  }
   return res;
-}
+};
+
+/**
+ * fetch for tenant-supplied URLs: validates every URL, pins validated IPs for the connection, refuses redirects,
+ * and bounds both the time (IDP_TIMEOUT_MS) and the body size (IDP_MAX_BODY_BYTES) of each call.
+ */
+export const safeFetch: FetchFn = boundedFetch(rawSafeFetch, { maxBytes: IDP_MAX_BODY_BYTES, timeoutMs: IDP_TIMEOUT_MS });
