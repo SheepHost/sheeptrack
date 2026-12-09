@@ -92,6 +92,8 @@ const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'p
     .player { width: 100%; height: min(70vh, 640px); min-height: 320px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); display: block; }
     .side { display: grid; gap: var(--sp-3); max-height: min(70vh, 640px); grid-template-rows: auto minmax(0, 1fr) auto; }
     .items { list-style: none; margin: 0; padding: 0; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); }
+    /* Long sessions have thousands of entries: rows outside the scroll area skip layout and paint (the size hint keeps the scrollbar stable). */
+    .items li { content-visibility: auto; contain-intrinsic-block-size: auto var(--hit); }
     .item { display: grid; grid-template-columns: 3.5rem auto minmax(0, 1fr); gap: var(--sp-2); align-items: center; width: 100%; text-align: left; border: 0; background: none; padding: var(--sp-2) var(--sp-3); min-height: var(--hit); cursor: pointer; border-bottom: 1px solid var(--border); }
     .item:hover:not(:disabled), .item:focus-visible { background: var(--surface-2); } .item.now { background: var(--primary-tint); }
     .t { color: var(--text-2); font-size: var(--fs-13); } .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-13); }
