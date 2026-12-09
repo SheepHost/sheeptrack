@@ -3,7 +3,7 @@ import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Badge, Button, Column, ConfirmSheet, Input, Sheet, Table, Toasts } from '../../ui';
-import { ApiKey, NewApiKey, SCOPES, SCOPE_AREAS, Scope, SettingsApi } from './settings.api';
+import { ApiKey, NewApiKey, READ_ONLY_AREAS, SCOPES, SCOPE_AREAS, Scope, SettingsApi } from './settings.api';
 import { HelpLink } from '../help/help-link';
 import { SettingsNoProject } from './no-project';
 
@@ -61,7 +61,9 @@ import { SettingsNoProject } from './no-project';
           @for (a of areas; track a) {
             <fieldset class="row area"><legend class="small"><strong>{{ t('keys.area.' + a) }}</strong></legend>
               <label class="row tight"><input type="checkbox" [checked]="picked().includes(scopeOf(a, 'read'))" (change)="toggle(scopeOf(a, 'read'))" /> <span class="small">{{ t('keys.areaRead') }}</span></label>
-              <label class="row tight"><input type="checkbox" [checked]="picked().includes(scopeOf(a, 'write'))" (change)="toggle(scopeOf(a, 'write'))" /> <span class="small">{{ t('keys.areaWrite') }}</span></label>
+              @if (!readOnly(a)) {
+                <label class="row tight"><input type="checkbox" [checked]="picked().includes(scopeOf(a, 'write'))" (change)="toggle(scopeOf(a, 'write'))" /> <span class="small">{{ t('keys.areaWrite') }}</span></label>
+              }
             </fieldset>
           }
         </details>
@@ -132,7 +134,8 @@ export class SettingsKeysPage {
   }
 
   protected openCreate(): void { this.name.set(''); this.nameError.set(''); this.picked.set(['read']); this.creating.set(true); }
-  protected scopeOf(area: (typeof SCOPE_AREAS)[number], mode: 'read' | 'write'): Scope { return `${area}:${mode}`; }
+  protected scopeOf(area: (typeof SCOPE_AREAS)[number], mode: 'read' | 'write'): Scope { return `${area}:${mode}` as Scope; }
+  protected readOnly(area: (typeof SCOPE_AREAS)[number]): boolean { return READ_ONLY_AREAS.includes(area); }
   protected hasAreaScope(): boolean { return this.picked().some((s) => s.includes(':')); }
   /** `read` or `write` ticked next to an area scope: the wildcard still opens every area. Kept (it may be intended), but said. */
   protected areaOverridden(): boolean { const p = this.picked(); return this.hasAreaScope() && (p.includes('read') || p.includes('write')); }

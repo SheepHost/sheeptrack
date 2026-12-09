@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { API_KEY_SCOPES, canWrite, hasScope, missingScope, RESOURCES } from './scopes.js';
+import { API_KEY_SCOPES, canWrite, hasScope, missingScope, READ_ONLY_RESOURCES, RESOURCES } from './scopes.js';
 
 test('wildcards keep their old meaning, resource scopes narrow to one area', () => {
   assert.equal(hasScope(['read'], 'read', 'flags'), true);
@@ -58,7 +58,9 @@ test('a key that can write anywhere acts as a member', () => {
 
 test('scope catalog: wildcards, standalone scopes, then read and write per resource, without duplicates', () => {
   assert.deepEqual(API_KEY_SCOPES.slice(0, 4), ['read', 'write', 'export', 'sourcemaps']);
-  assert.equal(API_KEY_SCOPES.length, 4 + RESOURCES.length * 2);
+  assert.equal(API_KEY_SCOPES.length, 4 + RESOURCES.length * 2 + READ_ONLY_RESOURCES.length);
+  assert.ok(API_KEY_SCOPES.includes('sharing:write') && API_KEY_SCOPES.includes('project:read'));
+  assert.ok(!API_KEY_SCOPES.includes('project:write'), 'the project settings have no write route for a key');
   assert.equal(new Set(API_KEY_SCOPES).size, API_KEY_SCOPES.length);
 });
 

@@ -8,7 +8,7 @@ import { RateLimiter } from '../core/rate-limiter.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { TenantContext, type Principal } from '../core/tenant-context.js';
 import { AuthService } from './auth.service.js';
-import { IS_PUBLIC, MIN_ROLE, NO_TENANT, RATE_TIER, SKIP_RATE_LIMIT, RESOURCE, ROLE_RANK, SCOPE } from './decorators.js';
+import { IS_PUBLIC, MIN_ROLE, NO_TENANT, RATE_TIER, SKIP_RATE_LIMIT, RESOURCE, ROLE_RANK, SCOPE, ALSO_SCOPES } from './decorators.js';
 import { canWrite, hasScope, missingScope } from './scopes.js';
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -53,7 +53,8 @@ export class AuthGuard implements CanActivate {
     if (principal.kind === 'api_key') {
       const scope = meta<string>(SCOPE) ?? (read ? 'read' : 'write');
       const resource = meta<string>(RESOURCE);
-      if (!hasScope(principal.scopes, scope, resource)) throw new ForbiddenException(`API key lacks scope ${missingScope(scope, resource)}`);
+      const also = meta<string[]>(ALSO_SCOPES) ?? [];
+      if (!hasScope(principal.scopes, scope, resource) && !also.some((s) => principal.scopes?.includes(s))) throw new ForbiddenException(`API key lacks scope ${missingScope(scope, resource)}`);
     }
     const min = meta<Role>(MIN_ROLE) ?? (read ? 'viewer' : 'member');
     if (ROLE_RANK[tenant.role] < ROLE_RANK[min]) throw new ForbiddenException('Insufficient role');

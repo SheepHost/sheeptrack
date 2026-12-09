@@ -2,7 +2,7 @@ import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
 import { RequestMethod, type INestApplication } from '@nestjs/common';
 import { ModulesContainer } from '@nestjs/core';
 import type { OpenAPIObject, OperationObject, PathItemObject } from '@nestjs/swagger';
-import { IS_PUBLIC, MIN_ROLE, NO_TENANT, RESOURCE, SCOPE } from '../auth/decorators.js';
+import { ALSO_SCOPES, IS_PUBLIC, MIN_ROLE, NO_TENANT, RESOURCE, SCOPE } from '../auth/decorators.js';
 import { API_KEY_SCOPES } from '../auth/scopes.js';
 import { config } from '../config.js';
 import { SUMMARIES } from './summaries.js';
@@ -13,7 +13,7 @@ export const operationId = (controller: string, method: string) => {
   return c.charAt(0).toLowerCase() + c.slice(1) + method.charAt(0).toUpperCase() + method.slice(1);
 };
 
-export interface RouteInfo { scope: string; resource?: string }
+export interface RouteInfo { scope: string; resource?: string; also?: string[] }
 
 /** Reachable by a key but not part of the contract: MCP is documented apart, the replay-opened marker does nothing for a key, the rest is not project-scoped. */
 const EXCLUDED = new Set(['mcpHandle', 'mcpSettingsGet', 'sessionWorkflowView']);
@@ -43,7 +43,7 @@ export function keyReachableRoutes(app: INestApplication): Map<string, RouteInfo
         if (meta<boolean>(IS_PUBLIC) || meta<boolean>(NO_TENANT)) continue;
         const min = meta<string>(MIN_ROLE);
         if (min === 'admin' || min === 'owner') continue; // keys never reach admin routes
-        out.set(operationId(cls.name, name), { scope: meta<string>(SCOPE) ?? (verb === 'get' || verb === 'head' ? 'read' : 'write'), resource: meta<string>(RESOURCE) });
+        out.set(operationId(cls.name, name), { scope: meta<string>(SCOPE) ?? (verb === 'get' || verb === 'head' ? 'read' : 'write'), resource: meta<string>(RESOURCE), also: meta<string[]>(ALSO_SCOPES) });
       }
     }
   }
@@ -65,11 +65,12 @@ const RATE_HEADERS = {
 };
 
 /** Scopes accepted by an operation, narrowest first: ['flags:write', 'write']. */
-export const acceptedScopes = ({ scope, resource }: RouteInfo): string[] => (resource && (scope === 'read' || scope === 'write') ? [`${resource}:${scope}`, scope] : [scope]);
+export const acceptedScopes = ({ scope, resource, also = [] }: RouteInfo): string[] => [...(resource && (scope === 'read' || scope === 'write') ? [`${resource}:${scope}`, scope] : [scope]), ...also];
 
 /**
  * The public document: only operations a key can reach, each with an operationId, a summary, the scopes it needs
- * (x-required-scopes: any of) and the shared error responses. Request bodies come from the DTOs; response bodies are not typed yet.
+ * (x-required-scopes: any of) and the shared error responses. Request bodies come from the DTOs, response bodies from ./responses.ts
+ * (an operation whose controller already declares a body, as the ee/ ones do, keeps its own).
  */
 export function buildPublicSpec(app: INestApplication, full: OpenAPIObject): OpenAPIObject {
   const reachable = keyReachableRoutes(app);

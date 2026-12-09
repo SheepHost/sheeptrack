@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Header, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { Resource, Tenant } from '../auth/decorators.js';
+import { AlsoScope, Resource, Tenant } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { CohortsService } from './cohorts.service.js';
 import { CreateCohortDto, MembersQueryDto, SetMembersDto, UpdateCohortDto } from './dto.js';
@@ -26,7 +26,8 @@ export class CohortsController {
     return this.svc.members(t.orgId!, pid, id, q.limit ?? 100, q.offset ?? 0);
   }
 
-  @Get(':id/members.csv') @Header('Content-Type', 'text/csv; charset=utf-8')
+  /** Also opened by the standalone `export` scope: a key that may only download member lists. */
+  @Get(':id/members.csv') @AlsoScope('export') @Header('Content-Type', 'text/csv; charset=utf-8')
   csv(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string) { return this.svc.csv(t.orgId!, pid, id); }
 
   /** Static cohorts: replaces the member list (JSON ids and/or CSV text). */
