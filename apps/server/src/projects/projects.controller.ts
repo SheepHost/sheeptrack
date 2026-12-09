@@ -11,6 +11,7 @@ import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { MinRole, Tenant } from '../auth/decorators.js';
 import { IngestService } from '../ingest/ingest.service.js';
 import { PurgeService } from '../retention/purge.service.js';
+import { revokeAboveRole } from '../orgs/revocation.js';
 import { CreateApiKeyDto, CreateProjectDto, ProjectRoleDto, RotatePublicKeyDto, UpdateProjectDto } from './dto.js';
 
 const keySelect = { id: true, name: true, prefix: true, scopes: true, createdAt: true, lastUsedAt: true, revokedAt: true } as const;
@@ -194,11 +195,15 @@ export class ProjectsController {
     const m = await this.prisma.membership.findFirst({ where: { organizationId: t.orgId, userId } });
     if (!m) throw new NotFoundException('Not a member of the organization');
     if (m.role === 'owner') throw new ForbiddenException('Owners cannot be overridden per project');
-    const row = await this.prisma.projectMember.upsert({
-      where: { projectId_userId: { projectId, userId } },
-      create: { projectId, userId, organizationId: t.orgId!, role: dto.role }, update: { role: dto.role },
+    const { row, revoked } = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.projectMember.upsert({
+        where: { projectId_userId: { projectId, userId } },
+        create: { projectId, userId, organizationId: t.orgId!, role: dto.role }, update: { role: dto.role },
+      });
+      // A lower role in this project revokes the keys and links the person made that it no longer allows (see revokeAboveRole).
+      return { row, revoked: await revokeAboveRole(tx, t.orgId!, userId) };
     });
-    await this.audit.log(t.orgId!, t.principal, 'project.member.role', `${projectId}:${userId}`, { role: dto.role });
+    await this.audit.log(t.orgId!, t.principal, 'project.member.role', `${projectId}:${userId}`, { role: dto.role, revoked });
     return row;
   }
 
@@ -206,8 +211,12 @@ export class ProjectsController {
   @Delete(':projectId/members/:userId')
   @HttpCode(204)
   async removeMember(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('userId') userId: string) {
-    const { count } = await this.prisma.projectMember.deleteMany({ where: { projectId, userId } });
-    if (!count) throw new NotFoundException();
-    await this.audit.log(t.orgId!, t.principal, 'project.member.remove', `${projectId}:${userId}`);
+    // Without the override the person falls back to their organization role, which can be lower than the override was.
+    const revoked = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.projectMember.deleteMany({ where: { projectId, userId } });
+      return count ? revokeAboveRole(tx, t.orgId!, userId) : null;
+    });
+    if (!revoked) throw new NotFoundException();
+    await this.audit.log(t.orgId!, t.principal, 'project.member.remove', `${projectId}:${userId}`, { revoked });
   }
 }

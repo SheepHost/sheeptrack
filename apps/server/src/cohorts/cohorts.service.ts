@@ -3,8 +3,10 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { AnalyticsService } from '../analytics/analytics.service.js';
 import type { CohortDefinition, CohortRule } from '../analytics/sql/cohort.js';
 import { QueryError } from '../analytics/sql/common.js';
+import { AuditService } from '../core/audit.service.js';
 import { runLocked } from '../core/lock.js';
-import { PrismaService } from '../core/prisma.service.js';
+import { PrismaService, type Tx } from '../core/prisma.service.js';
+import type { Principal } from '../core/tenant-context.js';
 import { isObject } from '../ingest/ingest.lib.js';
 import type { CohortDefinitionDto } from './dto.js';
 
@@ -55,7 +57,7 @@ export function parseIds(csv: string): string[] {
 export class CohortsService {
   private readonly log = new Logger('CohortsService');
 
-  constructor(private readonly prisma: PrismaService, private readonly analytics: AnalyticsService) {}
+  constructor(private readonly prisma: PrismaService, private readonly analytics: AnalyticsService, private readonly audit: AuditService) {}
 
   list(orgId: string, projectId: string) {
     return this.prisma.withOrg(orgId, async (tx) => {
@@ -71,7 +73,7 @@ export class CohortsService {
     return c;
   }
 
-  async create(orgId: string, projectId: string, d: { name: string; kind: 'dynamic' | 'static'; definition?: CohortDefinitionDto; distinctIds?: string[] }) {
+  async create(orgId: string, projectId: string, d: { name: string; kind: 'dynamic' | 'static'; definition?: CohortDefinitionDto; distinctIds?: string[] }, actor?: Principal) {
     if (d.kind === 'dynamic' && !d.definition) throw new BadRequestException('definition is required for a dynamic cohort');
     const c = await this.prisma.withOrg(orgId, (tx) => tx.cohort.create({
       data: { projectId, organizationId: orgId, name: d.name, kind: d.kind, definition: d.definition ? (toDefinition(d.definition) as object) : {} },
@@ -84,49 +86,70 @@ export class CohortsService {
       await this.prisma.withOrg(orgId, (tx) => tx.cohort.delete({ where: { id: c.id } })).catch(() => undefined);
       throw err;
     }
+    await this.audit.log(orgId, actor, 'cohort.create', c.id, { name: d.name, kind: d.kind });
     return this.get(orgId, projectId, c.id);
   }
 
-  async update(orgId: string, projectId: string, id: string, d: { name?: string; definition?: CohortDefinitionDto }) {
+  /**
+   * A new definition is evaluated before anything is written: a rule that cannot be evaluated, or a result that is too large, is refused
+   * with the cohort (definition and members) unchanged. Saving the definition first left a cohort whose rules and members disagreed.
+   */
+  async update(orgId: string, projectId: string, id: string, d: { name?: string; definition?: CohortDefinitionDto }, actor?: Principal) {
     const c = await this.get(orgId, projectId, id);
     if (d.definition && c.kind !== 'dynamic') throw new BadRequestException('Only dynamic cohorts have a definition');
-    await this.prisma.withOrg(orgId, (tx) => tx.cohort.update({ where: { id }, data: { name: d.name, definition: d.definition ? (toDefinition(d.definition) as object) : undefined } }));
-    if (d.definition) await this.recompute(orgId, projectId, id);
+    const definition = d.definition ? toDefinition(d.definition) : undefined;
+    const uids = definition ? await this.evaluate(orgId, projectId, definition) : undefined;
+    await this.prisma.withOrg(orgId, async (tx) => {
+      await tx.cohort.update({ where: { id }, data: { name: d.name, definition: definition as object | undefined } });
+      if (uids) await this.writeMembers(tx, orgId, id, uids);
+    });
+    await this.audit.log(orgId, actor, 'cohort.update', id, { name: d.name ?? c.name, definitionChanged: !!definition });
     return this.get(orgId, projectId, id);
   }
 
-  async remove(orgId: string, projectId: string, id: string) {
-    await this.get(orgId, projectId, id);
+  async remove(orgId: string, projectId: string, id: string, actor?: Principal) {
+    const c = await this.get(orgId, projectId, id);
     await this.prisma.withOrg(orgId, (tx) => tx.cohort.delete({ where: { id } })); // members cascade
+    await this.audit.log(orgId, actor, 'cohort.delete', id, { name: c.name, kind: c.kind });
   }
 
-  /** Re-evaluates a dynamic cohort now and materializes it in cohort_members. */
-  async recompute(orgId: string, projectId: string, id: string) {
-    const c = await this.get(orgId, projectId, id);
-    if (c.kind !== 'dynamic') throw new BadRequestException('Static cohorts are not recomputed');
+  /** Members of a dynamic cohort definition, or a 400 when a rule cannot be evaluated or the result is too large. */
+  private async evaluate(orgId: string, projectId: string, definition: CohortDefinition): Promise<string[]> {
     const scope = await this.analytics.scope(projectId, orgId);
-    const uids = await this.analytics.store.cohortUids(scope, c.definition as unknown as CohortDefinition, MAX_MEMBERS + 1) // one more: "too large" without loading them all
+    const uids = await this.analytics.store.cohortUids(scope, definition, MAX_MEMBERS + 1) // one more: "too large" without loading them all
       .catch((e: unknown) => { throw e instanceof QueryError ? new BadRequestException(e.message) : e; }); // a rule that cannot be evaluated is the caller's mistake
     if (uids.length > MAX_MEMBERS) throw new BadRequestException(`Cohort too large (> ${MAX_MEMBERS} members)`);
-    await this.replaceMembers(orgId, id, uids);
+    return uids;
+  }
+
+  /** Re-evaluates a dynamic cohort now and materializes it in cohort_members. `actor`: set by a user's request (audited), not by the hourly job. */
+  async recompute(orgId: string, projectId: string, id: string, actor?: Principal) {
+    const c = await this.get(orgId, projectId, id);
+    if (c.kind !== 'dynamic') throw new BadRequestException('Static cohorts are not recomputed');
+    await this.replaceMembers(orgId, id, await this.evaluate(orgId, projectId, c.definition as unknown as CohortDefinition));
+    if (actor) await this.audit.log(orgId, actor, 'cohort.recompute', id, { name: c.name });
     return this.get(orgId, projectId, id);
   }
 
   /** Makes cohort_members equal to `ids` (diff: unchanged members are not rewritten). */
   async replaceMembers(orgId: string, id: string, ids: string[]) {
     if (ids.length > MAX_MEMBERS) throw new BadRequestException(`At most ${MAX_MEMBERS} members`);
-    await this.prisma.withOrg(orgId, async (tx) => {
-      await tx.$executeRaw`DELETE FROM cohort_members WHERE cohort_id = ${id}::uuid AND distinct_id <> ALL(${ids}::text[])`;
-      await tx.$executeRaw`INSERT INTO cohort_members (cohort_id, organization_id, distinct_id)
-        SELECT ${id}::uuid, ${orgId}::uuid, x FROM unnest(${ids}::text[]) AS x ON CONFLICT DO NOTHING`;
-      await tx.cohort.update({ where: { id }, data: { lastComputedAt: new Date() } });
-    });
+    await this.prisma.withOrg(orgId, (tx) => this.writeMembers(tx, orgId, id, ids));
   }
 
-  async setStaticMembers(orgId: string, projectId: string, id: string, d: { distinctIds?: string[]; csv?: string }) {
+  private async writeMembers(tx: Tx, orgId: string, id: string, ids: string[]) {
+    await tx.$executeRaw`DELETE FROM cohort_members WHERE cohort_id = ${id}::uuid AND distinct_id <> ALL(${ids}::text[])`;
+    await tx.$executeRaw`INSERT INTO cohort_members (cohort_id, organization_id, distinct_id)
+      SELECT ${id}::uuid, ${orgId}::uuid, x FROM unnest(${ids}::text[]) AS x ON CONFLICT DO NOTHING`;
+    await tx.cohort.update({ where: { id }, data: { lastComputedAt: new Date() } });
+  }
+
+  async setStaticMembers(orgId: string, projectId: string, id: string, d: { distinctIds?: string[]; csv?: string }, actor?: Principal) {
     const c = await this.get(orgId, projectId, id);
     if (c.kind !== 'static') throw new BadRequestException('Members of a dynamic cohort are computed from its rules');
-    await this.replaceMembers(orgId, id, [...new Set([...(d.distinctIds ?? []), ...(d.csv ? parseIds(d.csv) : [])])]);
+    const ids = [...new Set([...(d.distinctIds ?? []), ...(d.csv ? parseIds(d.csv) : [])])];
+    await this.replaceMembers(orgId, id, ids);
+    await this.audit.log(orgId, actor, 'cohort.members', id, { name: c.name, count: ids.length });
     return this.get(orgId, projectId, id);
   }
 

@@ -26,6 +26,7 @@ function setup(opts: { serialize?: boolean } = {}) {
     organization: {
       findUnique: async ({ where }: any) => (where.id === org.id || where.stripeCustomerId === org.stripeCustomerId ? { ...org } : null),
       update: async ({ data }: any) => { Object.assign(org, data); return org; },
+      findUniqueOrThrow: async () => ({ deletionRequestedAt: null, ...org }),
     },
     plan: { findUnique: async ({ where }: any) => (where.stripePriceId === 'price_paid' ? { id: 'paid' } : null) },
     billingPrice: { findMany: async () => [] },
@@ -44,7 +45,10 @@ function setup(opts: { serialize?: boolean } = {}) {
   const audit = { log: async (_o: string, _a: string, action: string) => { audits.push(action); } };
   const svc = new BillingService(prisma as never, audit as never, {} as never, {} as never);
   const realFetch = globalThis.fetch;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (url: string) => {
+    if (String(url).endsWith('/subscriptions/sub_current')) { // the organization's own, still paid subscription
+      return new Response(JSON.stringify({ id: 'sub_current', customer: 'cus_1', status: 'active', cancel_at_period_end: false, items: { data: [] } }), { status: 200 });
+    }
     const n = ++stripe.gets;
     const lockedNow = inTx;
     if (lockedNow) { stripe.inLock++; stripe.maxInLock = Math.max(stripe.maxInLock, stripe.inLock); }
