@@ -14,6 +14,7 @@ export default [
       { path: 'project', canDeactivate: [unsavedGuard], loadComponent: () => import('./settings-project.page').then((m) => m.SettingsProjectPage) },
       { path: 'install', loadComponent: () => import('./settings-install.page').then((m) => m.SettingsInstallPage) },
       { path: 'keys', loadComponent: () => import('./settings-keys.page').then((m) => m.SettingsKeysPage) },
+      { path: 'share', loadComponent: () => import('./settings-share.page').then((m) => m.SettingsSharePage) },
       { path: 'consent', canDeactivate: [unsavedGuard], loadComponent: () => import('../consent/consent.page').then((m) => m.ConsentPage) },
       { path: 'persons', loadComponent: () => import('./settings-persons.page').then((m) => m.SettingsPersonsPage) },
       { path: 'mcp', loadComponent: () => import('./settings-mcp.page').then((m) => m.SettingsMcpPage) },

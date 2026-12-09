@@ -34,7 +34,7 @@ const projectProps: Record<string, S> = {
   previousPublicKey: nul(str), previousKeyExpiresAt: nul(dt),
   allowedOrigins: arr(str), allowedAppIds: arr(str), timezone: str, environmentDefault: str,
   eventSampleRate: num, sessionSampleRate: num, replaySampleRate: num,
-  retentionEventsDays: int, retentionReplayDays: int, replayQuotaMonth: nul(int),
+  retentionEventsDays: int, retentionReplayDays: int, retentionReplayExtendedDays: nul(int), retentionReplayExtendedLostAt: nul(dt), replayQuotaMonth: nul(int),
   settings: free, mcpEnabled: bool, mcpTools: arr(str), mcpWrite: bool,
   githubRepo: nul(str), githubRepoId: nul(int), githubHtmlUrl: nul(str), githubSourceRoot: str, githubTagPrefix: str,
   githubAutoIssues: bool, githubAutoThreshold: int, githubAutoSince: nul(dt), createdAt: dt,
@@ -161,7 +161,7 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
     sessionCount: nul(int), contains: { ...bool, description: 'Only when the list was asked for one session: is it in the collection' },
   }, ['contains']),
 
-  ShareLink: obj(shareLinkProps),
+  ShareLink: obj({ ...shareLinkProps, mine: { ...bool, description: 'Created by the caller (always false for an API key); only these links can be revoked by a member' } }),
   ShareLinkCreated: obj({ ...shareLinkProps, token: { ...str, description: 'Returned once: only its hash is stored' }, url: str }),
   SourcemapRelease: obj({ release: str, files: arr(str), uploadedAt: dt }),
   SourcemapUpload: obj({ id: str, release: str, file: str, createdAt: dt }),

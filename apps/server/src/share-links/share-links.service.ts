@@ -54,11 +54,20 @@ export class ShareLinksService {
     return { ...view(row), token, url: `${config.publicUrl}/share/${token}` };
   }
 
-  async list(projectId: string) {
-    return (await this.prisma.shareLink.findMany({ where: { projectId }, orderBy: { createdAt: 'desc' }, take: 500 })).map(view);
+  /** `mine` tells the caller which links they created, so the dashboard offers the revoke button only where it will work. */
+  async list(t: TenantStore, projectId: string) {
+    const me = t.principal?.kind === 'user' ? t.principal.id : null;
+    return (await this.prisma.shareLink.findMany({ where: { projectId }, orderBy: { createdAt: 'desc' }, take: 500 }))
+      .map((l) => ({ ...view(l), mine: !!me && l.createdBy === me }));
   }
 
   async revoke(t: TenantStore, projectId: string, id: string) {
+    const link = await this.prisma.shareLink.findFirst({ where: { id, projectId, revokedAt: null }, select: { createdBy: true } });
+    if (!link) throw new NotFoundException();
+    // A member revokes the links they made; revoking someone else's link takes an admin.
+    // API keys passed their write scope already and have no personal links, so only people are checked.
+    const mine = t.principal?.kind !== 'user' || link.createdBy === t.principal.id;
+    if (!mine && ROLE_RANK[t.role ?? 'viewer'] < ROLE_RANK.admin) throw new ForbiddenException('Only an admin can revoke a link created by someone else');
     const { count } = await this.prisma.shareLink.updateMany({ where: { id, projectId, revokedAt: null }, data: { revokedAt: new Date() } });
     if (!count) throw new NotFoundException();
     await this.audit.log(t.orgId!, t.principal, 'share_link.revoke', id);

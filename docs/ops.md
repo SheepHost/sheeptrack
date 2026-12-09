@@ -17,7 +17,10 @@ Several replicas: only one runs each task (PostgreSQL session lock).
 `DATABASE_MIGRATE_URL` (startup migrations; also the backup connection when `DATABASE_BACKUP_URL` is not set), `DATABASE_BACKUP_URL` (read-only role `sheeptrack_backup` for the backup: the application role is subject to RLS and would see nothing; when set, `entrypoint.sh` starts the server without `DATABASE_MIGRATE_URL`), `METRICS_TOKEN`,
 `OPERATOR_EMAILS` (comma-separated list, verified email required), `REQUIRE_EMAIL_VERIFICATION` (default `true` in multi mode;
 do not set it to `false` in multi-tenant production), `SIGNUP_RATE_PER_HOUR` (default 5 per IP), `ORG_DELETION_GRACE_DAYS` (default 14),
-`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing).
+`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing),
+`EXPORT_CONCURRENCY` (default 2: data exports running at once; each holds a database connection for up to 10 minutes).
+
+Backup health on `/metrics`: `sheeptrack_backup_last_success_timestamp_seconds` (0 until a backup succeeds since the process started) and `sheeptrack_backup_failures_total`. Alert when the first is older than about 26 hours or the second grows.
 Object storage client: `S3_CONNECT_TIMEOUT_MS` (default 5000), `S3_REQUEST_TIMEOUT_MS` (default 30000, an idle-socket timeout: a transfer
 that keeps moving is not cut) and `S3_MAX_SOCKETS` (default 64, per replica). Raise the pool if replay reads queue behind exports.
 The image must contain the `pg_dump` client (same major version as PostgreSQL).
@@ -92,7 +95,7 @@ Model: self-hosted is 100 % free with no limit (`TENANCY_MODE` ≠ `multi`: neve
 | | Free | Premium | Enterprise |
 |---|---|---|---|
 | Projects | 1 | unlimited | unlimited |
-| Modules | none | `ai_replay`, plus `extended_replay` and `s3_export` (planned) | Premium + `sso` and `audit_log_advanced` |
+| Modules | none | `ai_replay` and `extended_replay`, plus `s3_export` (planned) | Premium + `sso` and `audit_log_advanced` |
 | Monthly quotas | 50,000 events, 100 replays, 500 MB | 1,000,000 events, 2,000 replays, 20 GB | 5,000,000 events, 10,000 replays, 100 GB |
 | Billing | – | one subscription, quantity 1 | per seat, quantity = seats, **minimum 3** |
 
@@ -188,11 +191,13 @@ reads `error` and `module`). The decision:
 - valid instance license key (active or in grace period) that lists the module: granted, for all organizations;
 - otherwise, hosted offer (`multi` mode with Stripe): the organization's subscription (`EntitlementsService.hasModule`, read from the database on
   each request, no cache: a webhook takes effect on the next request). The module counts as long as the subscription is `active`,
-  `trialing` or `past_due`, according to its plan (Premium: 3 module keys, Enterprise: 5; `extended_replay` and `s3_export` have no feature yet and are labelled "planned" wherever they are shown); after a plan decrease, the modules stay until
+  `trialing` or `past_due`, according to its plan (Premium: 3 module keys, Enterprise: 5; `s3_export` has no feature yet and are labelled "planned" wherever they are shown); after a plan decrease, the modules stay until
   the due date (`retainedUntil`); ended subscription: denied;
 - otherwise (self-hosted, or `multi` without Stripe): denied. An organization with no plan or subscription has no modules.
 Without an organization (instance task), only the license can grant. If reading the subscription fails, the error propagates (500):
 the module never opens by default. The `features.sso = false` field of a plan remains an operator switch: it refuses (403) the entire SSO configuration (sign-in, domains, verification, application) even if the module is available. SSO sign-in and deletion stay open.
+
+Extended replay (`extended_replay`): the replay duration of a project is `retention_replay_days` (at most 90 for new settings), or `retention_replay_extended_days` (91 to 730) while the organization has the module. The daily `retention` task asks the gate for each project that has an extended value. When the module is lost (subscription ended, license expired), replays older than the base duration are not deleted at once: the retention job stores the date it first saw the loss (`projects.retention_replay_extended_lost_at`), keeps them for a 30-day grace period (`EXTENDED_REPLAY_GRACE_DAYS`), then applies the base duration and purges them. If the module comes back during the grace period, the date is cleared and nothing is lost. The date is also cleared when the extended value is set or removed through the route. If the gate cannot answer (for example the subscription cannot be read), the replay purge skips that project and retries at the next run; the purge of session rows keeps them.
 
 ## /metrics
 

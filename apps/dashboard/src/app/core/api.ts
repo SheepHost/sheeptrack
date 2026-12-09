@@ -106,4 +106,10 @@ export class ProjectsApi {
   list() { return this.http.get<Project[]>(apiUrl('/projects')); }
   create(p: NewProject) { return this.http.post<Project>(apiUrl('/projects'), p); }
   update(id: string, p: ProjectPatch) { return this.http.patch<Project>(apiUrl(`/projects/${seg(id)}`), p); }
+  /** Paid module extended_replay: days of replay kept beyond the base 90 (91..730), or null to remove the setting. */
+  setExtendedReplay(id: string, days: number | null) {
+    const url = apiUrl(`/projects/${seg(id)}/extended-replay`);
+    return days === null ? this.http.delete<ExtendedReplay>(url) : this.http.put<ExtendedReplay>(url, { days });
+  }
 }
+export interface ExtendedReplay { id: string; retentionReplayDays: number; retentionReplayExtendedDays: number | null }

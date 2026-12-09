@@ -11,7 +11,7 @@ In the other direction, `ee/` can use the core: it does so through the package n
 
 | Folder | Role |
 |---|---|
-| `server/` | Package `@sheeptrack/ee-server`: Nest modules loaded at startup. Today: none (the AI session summaries were removed; the `ai_replay` key stays, see below). |
+| `server/` | Package `@sheeptrack/ee-server`: Nest modules loaded at startup. Today: `audit_log_advanced` (`server/src/audit-advanced`) and `extended_replay` (per-project replay retention route, `server/src/extended-replay`). The AI session summaries were removed; the `ai_replay` key stays, see below. |
 | `tools/` | Publisher tools: issuing license keys. Never installed on a customer's side. |
 
 ## How the server finds `ee/`
@@ -39,8 +39,9 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 |---|---|
 | `ai_replay` | Coming soon. No code today: the first version used the Claude Agent SDK and was removed; the next one will call the Anthropic API directly. The key stays valid for licences already issued. |
 | `sso` | Code in the core (`apps/server/src/orgs/sso.controller.ts`), guard placed on the configuration. SSO sign-in itself is never blocked. |
+| `extended_replay` | In `ee/server`: `PUT`/`DELETE /projects/:projectId/extended-replay` set the duration (91 to 730 days) behind the guard; removing it stays open. The daily retention job in the core (`apps/server/src/retention`) honours it only while `gate.has(orgId, 'extended_replay')`; otherwise the base duration (at most 90 days for new settings) applies. |
 | `audit_log_advanced` | In `ee/server/src/audit-advanced`. Search with filters, streamed CSV/NDJSON export and the long retention are behind the guard; the base log stays free. The core retention job reads the duration through the `AUDIT_RETENTION` token. |
-| `extended_replay`, `s3_export` | Planned (coming soon): the key is reserved and there is no functionality yet, see `docs/TODO.md`. |
+| `s3_export` | Planned (coming soon): the key is reserved and there is no functionality yet, see `docs/TODO.md`. |
 
 ## Who decides whether a module is available
 
