@@ -32,6 +32,7 @@ Script tag. The file defines `window.SheepTrack` (the same functions as the npm 
 | `data-key` | Project public key (`pk_...`). Without it the script does nothing: call `SheepTrack.init` yourself. |
 | `data-host` | Instance address. Default: the origin of the script's `src`. If neither gives a host, the script stays inert. |
 | `data-env` | `prod` or `dev`. Any other value is ignored (the project's default environment applies). |
+| `data-debug` | Present (any value, even empty): same as `debug: true`. |
 
 npm package: `npm install @sheeptrack/web`, then `import { init, track } from '@sheeptrack/web'`. The package is ESM only and has no side effect on import. The consent banner (`consent.js`) and the replay recorder (`replay.js`) are separate chunks loaded on demand; with the script tag, serve the three files from the same folder (the instance does so under `/sdk/`).
 
@@ -57,6 +58,7 @@ Exported types: `InitOptions`, `ConsentCategory` (`'necessary' | 'analytics' | '
 | `batchInterval` | `number` (ms) | `5000` | Delay before a queued event is sent. |
 | `batchSize` | `number` | `20` | Queue length that triggers an immediate send. It is a trigger, not a cap: one request carries up to 100 events. |
 | `flagsPollMs` | `number` (ms) | `30000` | How often feature flag definitions are refreshed (only while the tab is visible). |
+| `debug` | `boolean` | `false` | Logs to the console, once each, what keeps events from arriving and the fix: missing key or host, key refused (401), origin refused (403), no consent banner published. The messages are loaded only in debug mode. On the script tag: `data-debug`. |
 
 Options are read once: a second call to `init` is ignored, with its options. Nothing validates the numeric options; pass sensible values.
 
