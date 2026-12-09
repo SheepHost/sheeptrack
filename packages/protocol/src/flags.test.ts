@@ -52,3 +52,17 @@ test('payloads: a variant named like an Object.prototype member has no payload u
   assert.equal('payload' in evaluateFlag(bool, 'u1'), false);
   assert.deepEqual(evaluateFlag({ ...bool, payloads: { true: 'on' } }, 'u1'), { enabled: true, payload: 'on' });
 });
+
+test('regex conditions: cached patterns give the same answers, invalid and over-long ones never match', () => {
+  const f = (value: string): Parameters<typeof evaluateFlag>[0] => ({ key: 'k', active: true, rollout_percent: 100, groups: [{ conditions: [{ property: 'p', operator: 'regex', value }] }] });
+  for (let i = 0; i < 3; i++) {
+    assert.equal(evaluateFlag(f('^a+$'), 'u', { p: 'aaa' }).enabled, true);
+    assert.equal(evaluateFlag(f('^a+$'), 'u', { p: 'b' }).enabled, false);
+    assert.equal(evaluateFlag(f('('), 'u', { p: 'a' }).enabled, false);
+  }
+  assert.equal(evaluateFlag(f('a'), 'u', { p: 'a'.repeat(1025) }).enabled, false);
+  assert.equal(evaluateFlag(f('a'), 'u', { p: 'a'.repeat(1024) }).enabled, true);
+  assert.equal(evaluateFlag(f('a'.repeat(201)), 'u', { p: 'a'.repeat(201) }).enabled, false);
+  for (let i = 0; i < 600; i++) assert.equal(evaluateFlag(f(`^x${i}$`), 'u', { p: `x${i}` }).enabled, true); // cache turnover
+  assert.equal(evaluateFlag(f('^a+$'), 'u', { p: 'aa' }).enabled, true);
+});

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
 import { isStorableText } from '../core/text.js';
 import {
-  MAX_FRAME_LINE, MAX_SEQ, MAX_STACK_LINES, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls,
+  MAX_FRAME_LINE, MAX_SEQ, MAX_STACK_LINES, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, boundedProps, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls,
   MAX_UA_CHARS, clockOffset, isId, parseIsoTs, normalizeErrorMessage, normalizeStackFrame, originAllowed, parseBatch, parseConsentReceipt, parseSeq, parseUA, resolveCohorts, splitStackFrame, stackFrames, withdrawChoices,
 } from './ingest.lib.js';
 
@@ -493,6 +493,19 @@ test('TtlCache: a load that was running when the key was deleted is not kept, an
   const e = new TtlCache<string>(1000);
   await e.get('k', async () => 'v');
   assert.equal(e.has('k'), true);
+});
+
+test('boundedProps / flagProps: caps on count, key and value size, non-scalars read as not set', () => {
+  const many = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`k${i}`, 'v']));
+  assert.equal(Object.keys(boundedProps(many)).length, 100);
+  assert.equal(Object.keys(boundedProps(Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`k${i}`, 1])))).length, 100);
+  assert.deepEqual(boundedProps({ a: 'x'.repeat(1024), b: 'x'.repeat(1025), c: ['x'], d: { e: 1 }, f: null, g: NaN, h: Infinity, i: 3, j: false, ['k'.repeat(101)]: 'v' }), { a: 'x'.repeat(1024), i: 3, j: false });
+  assert.deepEqual(boundedProps(undefined), {});
+  assert.deepEqual(boundedProps({}), {});
+  const p = flagProps({ plan: 'pro', big: 'x'.repeat(5000) }, { trait: 't', blob: ['a'] }, 'me');
+  assert.deepEqual(p, { plan: 'pro', trait: 't', distinct_id: 'me', $distinct_id: 'me' });
+  const proto = JSON.parse('{"__proto__": "x", "a": 1}');
+  assert.equal(Object.getPrototypeOf(boundedProps(proto)), Object.prototype);
 });
 
 test('clockOffset: only a plausible sent_at AHEAD of the server by more than the margin counts', () => {

@@ -508,6 +508,26 @@ export function parseSeq(v: unknown): number | null {
 /** Client session ids end up in S3 keys: keep them to a safe charset. */
 export const SESSION_ID_RE = /^(?!\.{1,2}$)[A-Za-z0-9_.-]{1,200}$/;
 
+/** Caps on what a caller may send as flag properties: every condition of every active flag reads them. */
+export const MAX_FLAG_PROPS = 100;
+export const MAX_FLAG_PROP_KEY = 100;
+export const MAX_FLAG_PROP_VALUE = 1024;
+/** Keeps at most MAX_FLAG_PROPS scalar properties (string up to 1024 characters, finite number, boolean); anything else is dropped, i.e. reads as "not set". */
+export function boundedProps(src: Record<string, unknown> | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!src) return out;
+  let n = 0;
+  for (const k in src) {
+    if (!Object.hasOwn(src, k)) continue;
+    const v = src[k];
+    const ok = typeof v === 'string' ? v.length <= MAX_FLAG_PROP_VALUE : typeof v === 'number' ? Number.isFinite(v) : typeof v === 'boolean';
+    if (!ok || k.length > MAX_FLAG_PROP_KEY) continue;
+    if (++n > MAX_FLAG_PROPS) break;
+    out[k] = v;
+  }
+  return out;
+}
+
 const SPOOFABLE_PROPS = ['distinct_id', '$distinct_id', 'email', '$email'];
 /**
  * Properties of POST /i/v1/flags. The ids and e-mail of server_only conditions never come from the caller (else anyone
@@ -515,11 +535,11 @@ const SPOOFABLE_PROPS = ['distinct_id', '$distinct_id', 'email', '$email'];
  * country the GeoIP one.
  */
 export function flagProps(client: Record<string, unknown> | undefined, traits: Record<string, unknown>, distinctId: string, country?: string, trustTypedCountry = false): Record<string, unknown> {
-  const props: Record<string, unknown> = { ...client };
+  const props: Record<string, unknown> = boundedProps(client);
   for (const k of SPOOFABLE_PROPS) delete props[k];
   // `country` only ever comes from the GeoIP lookup (neither the caller nor a stored trait, both writable with the public key): none known = none at all.
   // The dashboard preview of a flag is the one caller that types a country on purpose, to see what a visitor from there would get.
-  const { country: typed, ...rest } = { ...props, ...traits };
+  const { country: typed, ...rest } = { ...props, ...boundedProps(traits) };
   return { ...rest, ...(country ? { country } : trustTypedCountry && typed !== undefined ? { country: typed } : {}), distinct_id: distinctId, $distinct_id: distinctId };
 }
 
