@@ -67,8 +67,8 @@ export class StepDto {
 }
 export class FunnelQueryDto extends WithFilters {
   @ApiProperty({ type: [StepDto] }) @IsArray() @ArrayMinSize(2) @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => StepDto) steps: StepDto[];
-  @ApiPropertyOptional({ description: 'Conversion window from the first step, seconds', default: 1209600 }) @IsOptional() @IsInt() @Min(1) @Max(90 * 86400) windowSeconds?: number;
-  @ApiPropertyOptional({ enum: ['strict', 'loose'], description: 'strict: steps in the given order; loose: all steps, any order' }) @IsOptional() @IsIn(['strict', 'loose']) order?: 'strict' | 'loose';
+  @ApiPropertyOptional({ description: 'Conversion window from the first step, seconds. First steps must fall inside the period; the later steps may happen after its end, within the window (never past now)', default: 1209600 }) @IsOptional() @IsInt() @Min(1) @Max(90 * 86400) windowSeconds?: number;
+  @ApiPropertyOptional({ enum: ['strict', 'loose'], description: 'strict: steps in the given order; loose: all steps, any order (users need a first-step event in the period)' }) @IsOptional() @IsIn(['strict', 'loose']) order?: 'strict' | 'loose';
   @ApiPropertyOptional({ type: BreakdownDto, description: 'Breakdown by the property of the first step event' }) @IsOptional() @ValidateNested() @Type(() => BreakdownDto) breakdown?: BreakdownDto;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() compare?: boolean;
 }

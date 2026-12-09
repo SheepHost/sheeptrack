@@ -37,15 +37,25 @@ export function checkSteps(steps: StepSpec[]) {
  * `se`: one row per (user, matching step, event). One index range scan per step (an event matching several steps yields several rows).
  * `eid` = the event id: with `ts` it is the total order of the strict chain (two events of the same millisecond are not tied).
  */
-export function seCte(s: Scope, q: FunnelSpec, withProps: boolean, withSession = false): Sql {
+export function seCte(s: Scope, q: FunnelSpec, withProps: boolean, withSession = false, extend = false): Sql {
   // Thin rows matter: se is materialized, and spilling it to disk dominates the cost of a month-long funnel.
   const cols = (bd: Sql) => sql`${UID} AS uid, e.ts, e.id AS eid${withSession ? sql`, e.session_id` : sql``}${q.breakdown ? sql`, ${bd} AS bd` : sql``}${withProps ? sql`, e.props` : sql``}`;
   const bdExpr = q.breakdown ? sql`COALESCE(e.props ->> ${q.breakdown.property}::text, '(none)')` : sql``;
+  // With `extend`, a conversion that starts inside the period may complete after its end, within the window (like retention):
+  // only the first step is bound to [from, to); the later steps are read up to `to` + window, never past now.
+  const later = extend ? { ...q.filters, to: funnelScanEnd(q) } : q.filters;
   const branches = q.steps.map((st, i) => sql`
     SELECT ${cols(bdExpr)}, ${i + 1}::int AS step
     FROM ${FROM_EVENTS}
-    WHERE ${whereSql(s, q.filters, [sql`e.name = ${st.event}::text`, ...(st.properties ?? []).map(propFilterSql)])}`);
+    WHERE ${whereSql(s, i === 0 ? q.filters : later, [sql`e.name = ${st.event}::text`, ...(st.properties ?? []).map(propFilterSql)])}`);
   return sql`se AS MATERIALIZED (${join(branches, ' UNION ALL ')})`;
+}
+
+/** End of the scan of the steps after the first: the end of the period plus the conversion window, capped at now (plus a day of clock skew). */
+export function funnelScanEnd(q: FunnelSpec): Date {
+  const to = q.filters.to.getTime();
+  const end = Math.min(to + (q.windowSeconds ?? DEFAULT_WINDOW_S) * 1000, Date.now() + 86400_000);
+  return new Date(Math.max(to, end));
 }
 
 const bdAgg = (q: FunnelSpec): Sql => (q.breakdown ? sql`(array_agg(bd ORDER BY ts, eid))[1]` : sql`''::text`);
@@ -119,11 +129,12 @@ function looseCalc(q: FunnelSpec): Sql {
   });
   return sql`calc AS (SELECT uid, bd, ${join(q.steps.map((_, i) => sql`${raw(`f${i + 1}`)}`), ', ')}, ${join(rcols, ', ')}
     FROM (${q.breakdown
-      // The breakdown value is the one of the user's earliest event: found with a hash join on that timestamp instead of sorting every event.
+      // The breakdown value is the one of the user's earliest first-step event (in any order, the first step is still the one that
+      // defines the group): found with a hash join on that timestamp instead of sorting every event.
       // Events of the same instant are told apart by id, like the strict chain (lowest id first): the sort only covers the few rows at that
       // instant, never every event, and the value no longer depends on the text order of the breakdown values.
-      ? sql`SELECT u.*, b.bd FROM (SELECT uid, min(ts) AS t0, ${fcols} FROM se GROUP BY uid) u
-            JOIN (SELECT s.uid, (array_agg(s.bd ORDER BY s.eid))[1] AS bd FROM se s JOIN (SELECT uid, min(ts) AS t0 FROM se GROUP BY uid) m ON m.uid = s.uid AND m.t0 = s.ts GROUP BY s.uid) b ON b.uid = u.uid`
+      ? sql`SELECT u.*, b.bd FROM (SELECT uid, ${fcols} FROM se GROUP BY uid) u
+            JOIN (SELECT s.uid, (array_agg(s.bd ORDER BY s.eid))[1] AS bd FROM se s JOIN (SELECT uid, min(ts) AS t0 FROM se WHERE step = 1 GROUP BY uid) m ON m.uid = s.uid AND m.t0 = s.ts WHERE s.step = 1 GROUP BY s.uid) b ON b.uid = u.uid`
       : sql`SELECT uid, ''::text AS bd, ${fcols} FROM se GROUP BY uid`}) u)`;
 }
 
@@ -181,7 +192,7 @@ function assemble(q: FunnelSpec, rows: Row[]): FunnelGroup[] {
 async function runFunnel(run: Run, s: Scope, q: FunnelSpec): Promise<FunnelGroup[]> {
   await preferHash(run);
   checkSteps(q.steps);
-  const body = q.order === 'loose' ? sql`WITH ${seCte(s, q, false)}, ${looseCalc(q)}${topCte(q, sql`calc`, sql`count(f1)`)} ${looseRows(q)}` : strictRowsFor(s, q);
+  const body = q.order === 'loose' ? sql`WITH ${seCte(s, q, false, false, true)}, ${looseCalc(q)}${topCte(q, sql`calc`, sql`count(f1)`)} ${looseRows(q)}` : strictRowsFor(s, q);
   return assemble(q, (await run<Row>(body)).map((r) => ({ ...r, k: num(r.k), n: num(r.n), did: num(r.did), med: r.med === null ? null : Number(r.med) })));
 }
 
@@ -191,7 +202,7 @@ function strictRowsFor(s: Scope, q: FunnelSpec): Sql {
     SELECT ${i + 1}::int AS k, bd, count(*)::int AS n, (count(*) FILTER (WHERE did))::int AS did,
            (percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM cur - t1)) FILTER (WHERE did))::float8 AS med
     FROM ${raw(`s${i + 1}`)}${inTop(q)} GROUP BY bd`);
-  return sql`WITH ${seCte(s, q, false)}, ${ctes}${topCte(q, sql`s1`, sql`count(*)`)} ${join(unions, ' UNION ALL ')}`;
+  return sql`WITH ${seCte(s, q, false, false, true)}, ${ctes}${topCte(q, sql`s1`, sql`count(*)`)} ${join(unions, ' UNION ALL ')}`;
 }
 
 export async function funnel(fork: <T>(fn: (run: Run) => Promise<T>) => Promise<T>, s: Scope, q: FunnelSpec): Promise<FunnelResult> {
@@ -208,8 +219,8 @@ export async function funnelDropped(run: Run, s: Scope, q: FunnelSpec, step: num
   if (!Number.isInteger(step) || step < 2 || step > q.steps.length) throw new QueryError('step must be between 2 and the number of steps');
   if (q.steps[step - 1].optional) throw new QueryError('Users cannot drop at an optional step');
   const pre = q.order === 'loose'
-    ? sql`WITH ${seCte(s, q, false, true)}, ${looseCalc(q)}, dropped AS (SELECT uid FROM calc WHERE ${raw(`r${step - 1}`)} AND NOT ${raw(`r${step}`)})`
-    : sql`WITH ${seCte(s, q, false, true)}, ${strictChain(q, false).ctes}, dropped AS (
+    ? sql`WITH ${seCte(s, q, false, true, true)}, ${looseCalc(q)}, dropped AS (SELECT uid FROM calc WHERE ${raw(`r${step - 1}`)} AND NOT ${raw(`r${step}`)})`
+    : sql`WITH ${seCte(s, q, false, true, true)}, ${strictChain(q, false).ctes}, dropped AS (
         SELECT p.uid FROM ${raw(`s${step - 1}`)} p LEFT JOIN ${raw(`s${step}`)} c ON c.uid = p.uid WHERE c.uid IS NULL)`;
   // The user's last event in the order of the strict chain, (ts, id): without the id, two events of the same instant in two sessions
   // would make the returned session depend on the plan.
@@ -231,5 +242,5 @@ export async function funnelDropped(run: Run, s: Scope, q: FunnelSpec, step: num
 /** Funnel users with a success flag, used by correlation (strict order). `fp` = properties of the first step event. */
 export function funnelOutcomeCtes(s: Scope, q: FunnelSpec): { ctes: Sql; last: number } {
   const { ctes, last } = strictChain(q, true);
-  return { ctes: sql`${seCte(s, q, true)}, ${ctes}`, last };
+  return { ctes: sql`${seCte(s, q, true, false, true)}, ${ctes}`, last };
 }
