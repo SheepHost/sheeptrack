@@ -12,10 +12,6 @@ const project = {
   environmentDefault: 'prod', eventSampleRate: 1, sessionSampleRate: 1, replaySampleRate: 1, retentionEventsDays: 30, retentionReplayDays: 7,
   replayQuotaMonth: null, settings: {},
 };
-const flag = (id: string, key: string) => ({
-  id, projectId: 'project-1', key, environment: 'dev', version: 1, updatedAt: '2026-11-24T10:00:00Z', updatedBy: null, effectiveActive: false,
-  name: `Name of ${key}`, description: '', active: false, filters: [], rolloutPercent: 100, variants: null, payloads: null, serverOnly: false, scheduleOn: null, scheduleOff: null, dependsOn: null,
-});
 const exp = (id: string, name: string) => ({
   id, projectId: 'project-1', flagId: `f-${id}`, name, goal: { kind: 'event', event: 'signup' }, status: 'running', startedAt: '2026-11-20T10:00:00Z', endedAt: null, createdAt: '2026-11-20T10:00:00Z',
   flag: { id: `f-${id}`, key: `flag_${id}`, environment: 'dev', variants: null },
