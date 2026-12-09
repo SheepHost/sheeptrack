@@ -134,3 +134,14 @@ test('securityHeaders: set on every response, HSTS only over https', () => {
   const https = run(true);
   assert.equal(https.headers.get('strict-transport-security'), HSTS);
 });
+
+test('redactText: long lines without an email take linear time (no backtracking over each start position)', () => {
+  const n = 200_000;
+  for (const s of ['a'.repeat(n), '%'.repeat(n), 'a@' + 'b.'.repeat(n / 2), 'a@'.repeat(n / 2), 'x.'.repeat(n / 2) + '@']) {
+    const t = performance.now();
+    redactText(s);
+    assert.ok(performance.now() - t < 1000, `${s.slice(0, 4)}… took ${Math.round(performance.now() - t)} ms`);
+  }
+  assert.equal(redactText('x'.repeat(5000) + ' bob.smith@example.com'), 'x'.repeat(5000) + ' [email]');
+  assert.equal(redactText('ab.cd+ef@mail.example.org'), '[email]');
+});
