@@ -168,7 +168,8 @@ test('replay quotas: concurrent first chunks count a session once and never over
 
   // Project quota of 2 sessions a month: six new sessions at once store exactly two, the others get 429.
   await A.client.req('PATCH', `/api/v1/projects/${q.id}`, { replayQuotaMonth: 2 });
-  await h.owner.query(`DELETE FROM sessions WHERE project_id = $1`, [q.id]); // the first session above does not count here
+  await h.owner.query(`DELETE FROM sessions WHERE project_id = $1`, [q.id]);
+  await h.owner.query(`DELETE FROM project_usage WHERE project_id = $1`, [q.id]); // the first session above does not count here
   await h.owner.query(`DELETE FROM replay_chunks WHERE project_id = $1`, [q.id]);
   const { IngestService } = await import('../ingest/ingest.service.js');
   const ing = h.app.get(IngestService);
