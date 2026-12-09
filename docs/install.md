@@ -19,6 +19,7 @@ Generate the secrets (alphanumeric for passwords, since they end up in a URL):
 ```bash
 openssl rand -hex 32   # POSTGRES_PASSWORD
 openssl rand -hex 32   # APP_DB_PASSWORD
+openssl rand -hex 32   # BACKUP_DB_PASSWORD (optional, recommended)
 openssl rand -hex 32   # JWT_SECRET
 openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts the TOTP/SSO secrets)
 ```
@@ -30,8 +31,9 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `POSTGRES_PASSWORD` | yes | password of the `postgres` superuser (migrations) |
+| `POSTGRES_PASSWORD` | yes | password of the `postgres` superuser (startup migrations only: the server process does not receive it) |
 | `APP_DB_PASSWORD` | yes | password of the `sheeptrack_app` role (application, RLS) |
+| `BACKUP_DB_PASSWORD` | no (recommended) | password of the `sheeptrack_backup` role (read-only, used by the daily `pg_dump`). Created and synced at startup. When set, the server process runs without the owner credentials; when unset, the backup keeps using the owner connection as before, so an existing install still starts |
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | yes | object storage |
 | `PUBLIC_URL` | yes | public URL of the instance, e.g. `https://analytics.example.com` |
 | `S3_BUCKET`, `S3_REGION` | no | default to `sheeptrack`, `us-east-1` |
@@ -83,9 +85,9 @@ These options do not widen any sandbox: the player's internal iframe stays `allo
 
 ## 5. Backup and restore
 
-The server runs its own daily backup at 04:15: `pg_dump` (custom format, compressed) uploaded to S3 under `backups/`, with 14 days of retention (older dumps are deleted). `DATABASE_MIGRATE_URL` must be set, otherwise the backup is skipped and a warning is written to the logs. The dump is held in memory before upload: on a very large database, plan for the matching amount of RAM.
+The server runs its own daily backup at 04:15: `pg_dump` (custom format, compressed) uploaded to S3 under `backups/`, with 14 days of retention (older dumps are deleted). `DATABASE_BACKUP_URL` should be set (role `sheeptrack_backup`: read-only, bypasses RLS, cannot write; the production compose sets it when `BACKUP_DB_PASSWORD` is set), otherwise the backup falls back to `DATABASE_MIGRATE_URL` if present and is skipped if neither is set and a warning is written to the logs. The dump is held in memory before upload: on a very large database, plan for the matching amount of RAM.
 
-Keep the dumps apart from the live data: create a second bucket, ideally with its own access keys, and set `BACKUP_S3_BUCKET` (plus `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY` together; `BACKUP_S3_ENDPOINT` and `BACKUP_S3_REGION` default to the live ones). Without `BACKUP_S3_BUCKET`, the dumps go to the live bucket and a warning is logged at each backup. The backup keys need to write, list and delete in their bucket only.
+Keep the dumps apart from the live data: create a second bucket, ideally with its own access keys, and set `BACKUP_S3_BUCKET` (plus `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY` together; `BACKUP_S3_ENDPOINT` and `BACKUP_S3_REGION` default to the live ones). Without `BACKUP_S3_BUCKET`, the dumps go to the live bucket and a warning is logged on the first backup after each start. The backup keys need to write, list and delete in their bucket only.
 
 Manual backup (before an update, for example):
 
@@ -109,13 +111,15 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 |---|---|
 | `ai_replay` | AI session summaries (code in `ee/`, absent from an AGPL instance) |
 | `sso` | Per-organization OIDC SSO configuration (SSO login that is already configured never stops working) |
-| `extended_replay`, `s3_export`, `audit_log_advanced` | Reserved: no feature yet (see docs/TODO.md) |
+| `extended_replay`, `s3_export`, `audit_log_advanced` | Planned (coming soon): the keys exist and licences may list them, but there is no feature yet (see docs/TODO.md) |
 
 **Self-hosted instance**: without a key, the whole core works and the paid modules are off (402 `module_required` on their routes). To enable them, put the key you received from the vendor in the environment:
 
 ```
 SHEEPTRACK_LICENSE_KEY=STL1.…
 ```
+
+With the production compose (`deploy/docker-compose.yml`), set this variable (and optionally `SHEEPTRACK_EE=off`) in the Dokploy environment: the compose passes both to the app.
 
 - The key is bound to the host of `PUBLIC_URL` (or valid anywhere if issued for `*`), lists the allowed modules and an end date. It is verified offline (Ed25519 signature): no network call, no data sent.
 - At startup, one log line gives the status: license valid until a given date, key rejected (with the reason: signature, host, clock), or no key.

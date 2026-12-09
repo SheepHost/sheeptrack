@@ -19,7 +19,8 @@ export function pgEnv(url: string): NodeJS.ProcessEnv {
 
 /**
  * NFR-10: daily pg_dump (custom format, compressed) uploaded to S3 `backups/`, kept `backupRetentionDays` days.
- * Dumps with the owner connection (DATABASE_MIGRATE_URL): the app role is subject to RLS and would dump nothing.
+ * Dumps with the read-only backup role (DATABASE_BACKUP_URL: sheeptrack_backup, bypasses RLS, cannot write). When it is not set it falls back to
+ * the owner connection (DATABASE_MIGRATE_URL), kept for existing installs: the app role is subject to RLS and would dump nothing.
  * shortcut: the dump is buffered in memory before upload; move to multipart streaming when the database outgrows RAM.
  */
 @Injectable()
@@ -39,15 +40,16 @@ export class BackupService {
   }
 
   async run(now = new Date()): Promise<{ key: string; bytes: number; pruned: number } | null> {
-    if (!config.databaseMigrateUrl) {
-      this.log.warn('DATABASE_MIGRATE_URL is not set: backup skipped');
+    const url = config.databaseBackupUrl ?? config.databaseMigrateUrl;
+    if (!url) {
+      this.log.warn('DATABASE_BACKUP_URL (or DATABASE_MIGRATE_URL) is not set: backup skipped');
       return null;
     }
     if (!config.backupS3 && !this.warned) {
       this.warned = true;
       this.log.warn(`dumps are stored in the live bucket "${this.store.bucket}" under ${BACKUP_PREFIX}; set BACKUP_S3_BUCKET (and its own keys) to keep them apart`);
     }
-    const dump = await this.dump(config.databaseMigrateUrl);
+    const dump = await this.dump(url);
     const key = `${BACKUP_PREFIX}sheeptrack-${now.toISOString().replace(/[-:]/g, '').replace(/\..*/, '')}.dump`;
     await this.store.put(key, dump, 'application/octet-stream');
     const pruned = await this.prune(now);

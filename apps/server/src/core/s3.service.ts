@@ -4,7 +4,7 @@ import {
   AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectsCommand, GetObjectCommand, HeadBucketCommand,
   ListObjectsV2Command, PutObjectCommand, S3Client, UploadPartCommand, type CompletedPart,
 } from '@aws-sdk/client-s3';
-import { config } from '../config.js';
+import { config, type S3Settings } from '../config.js';
 
 /** Bucket layout (FR-ORG-04), spelled only here: `o/{org}/p/{project}/{path}`, organization exports under `exports/{org}/`. */
 export const ORG_ROOT = 'o/';
@@ -20,12 +20,20 @@ export class S3Store {
   readonly bucket: string;
   readonly client: S3Client;
 
-  constructor(s: { endpoint?: string; region: string; bucket: string; accessKeyId: string; secretAccessKey: string }) {
+  constructor(s: S3Settings) {
     this.bucket = s.bucket;
     this.client = new S3Client({
       endpoint: s.endpoint,
       region: s.region,
       forcePathStyle: true, // RustFS / MinIO
+      // Without these the SDK waits forever on a store that accepts the connection and then stalls.
+      requestHandler: {
+        connectionTimeout: s.connectTimeoutMs,
+        requestTimeout: s.requestTimeoutMs,
+        throwOnRequestTimeout: true, // the default only logs a warning and keeps waiting
+        httpAgent: { maxSockets: s.maxSockets, keepAlive: true },
+        httpsAgent: { maxSockets: s.maxSockets, keepAlive: true },
+      },
       // A proxy in front of the store (Caddy) may inflate objects stored with Content-Encoding: gzip; their stored CRC then never matches.
       // Readers of such objects accept both forms (ReplayService.chunkGzip, HeatmapsService.hasFullSnapshot).
       responseChecksumValidation: 'WHEN_REQUIRED',
@@ -33,8 +41,9 @@ export class S3Store {
     });
   }
 
-  put(key: string, body: Buffer, contentType: string, contentEncoding?: string) {
-    return this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType, ContentEncoding: contentEncoding }));
+  /** `signal`: aborting it cancels the request (the promise rejects; the object may or may not have been written). */
+  put(key: string, body: Buffer, contentType: string, contentEncoding?: string, signal?: AbortSignal) {
+    return this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType, ContentEncoding: contentEncoding }), { abortSignal: signal });
   }
 
   async get(key: string): Promise<Buffer> {

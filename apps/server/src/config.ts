@@ -42,7 +42,15 @@ export function parseTrustProxy(raw: string | undefined): false | string[] {
   return list;
 }
 
-export type S3Settings = { endpoint?: string; region: string; bucket: string; accessKeyId: string; secretAccessKey: string };
+export type S3Settings = {
+  endpoint?: string; region: string; bucket: string; accessKeyId: string; secretAccessKey: string;
+  /** Milliseconds to open a connection to the store. */
+  connectTimeoutMs: number;
+  /** Milliseconds a request socket may stay idle before the request fails (the SDK's requestTimeout). */
+  requestTimeoutMs: number;
+  /** Sockets kept per replica towards the store (reads, writes and exports share them). */
+  maxSockets: number;
+};
 /**
  * Where the daily database dumps go. Unset (no BACKUP_S3_* variable): the live bucket, under `backups/`, which a warning in the logs flags.
  * BACKUP_S3_BUCKET set: a separate bucket; endpoint, region and keys default to the live ones unless BACKUP_S3_ENDPOINT, _REGION, _ACCESS_KEY, _SECRET_KEY say otherwise
@@ -59,13 +67,16 @@ export function backupS3Settings(env: NodeJS.ProcessEnv, live: S3Settings): S3Se
   // Keys are taken as a pair: one without the other would mix the backup account with the application's.
   const [ak, sk] = [pick('ACCESS_KEY'), pick('SECRET_KEY')];
   if (!ak !== !sk) throw new Error('BACKUP_S3_ACCESS_KEY and BACKUP_S3_SECRET_KEY must be set together');
-  return { endpoint: pick('ENDPOINT') ?? live.endpoint, region: pick('REGION') ?? live.region, bucket, accessKeyId: ak ?? live.accessKeyId, secretAccessKey: sk ?? live.secretAccessKey };
+  return { ...live, endpoint: pick('ENDPOINT') ?? live.endpoint, region: pick('REGION') ?? live.region, bucket, accessKeyId: ak ?? live.accessKeyId, secretAccessKey: sk ?? live.secretAccessKey };
 }
 
 const liveS3: S3Settings = {
   endpoint: e.S3_ENDPOINT || undefined,
   region: e.S3_REGION ?? 'us-east-1',
   bucket: e.S3_BUCKET ?? 'sheeptrack',
+  connectTimeoutMs: positiveInt('S3_CONNECT_TIMEOUT_MS', e.S3_CONNECT_TIMEOUT_MS, 5_000, 100),
+  requestTimeoutMs: positiveInt('S3_REQUEST_TIMEOUT_MS', e.S3_REQUEST_TIMEOUT_MS, 30_000, 100),
+  maxSockets: positiveInt('S3_MAX_SOCKETS', e.S3_MAX_SOCKETS, 64),
   accessKeyId: requireInProduction('S3_ACCESS_KEY', e.S3_ACCESS_KEY, production, 'session replays, exports and blobs are written to the bucket with it (no default credential chain)'),
   secretAccessKey: requireInProduction('S3_SECRET_KEY', e.S3_SECRET_KEY, production, 'session replays, exports and blobs are written to the bucket with it (no default credential chain)'),
 };
@@ -78,6 +89,11 @@ export const config = {
   databasePoolMax: positiveInt('DATABASE_POOL_MAX', e.DATABASE_POOL_MAX, 20),
   /** Analytics queries running at once, per replica: their forks must leave pool connections for everything else. */
   analyticsConcurrency: positiveInt('ANALYTICS_CONCURRENCY', e.ANALYTICS_CONCURRENCY, 5),
+  /** Analytics queries allowed to wait for a slot, in total and per organization; beyond that the request is refused (503 / 429). */
+  analyticsQueueMax: positiveInt('ANALYTICS_QUEUE_MAX', e.ANALYTICS_QUEUE_MAX, 256),
+  analyticsQueuePerOrg: positiveInt('ANALYTICS_QUEUE_PER_ORG', e.ANALYTICS_QUEUE_PER_ORG, 64),
+  /** Longest an analytics query waits for a slot (ms) before the request is refused with a 503. */
+  analyticsQueueWaitMs: positiveInt('ANALYTICS_QUEUE_WAIT_MS', e.ANALYTICS_QUEUE_WAIT_MS, 20_000),
   publicUrl: (e.PUBLIC_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
   /** express "trust proxy" value: false (default) or a list of proxy addresses/subnets. */
   trustProxy: parseTrustProxy(e.TRUST_PROXY),
@@ -90,6 +106,8 @@ export const config = {
   smtpFrom: e.SMTP_FROM ?? 'SheepTrack <no-reply@localhost>',
   oidc: e.OIDC_ISSUER ? { issuer: e.OIDC_ISSUER, clientId: required('OIDC_CLIENT_ID'), clientSecret: e.OIDC_CLIENT_SECRET ?? '' } : undefined,
   databaseMigrateUrl: e.DATABASE_MIGRATE_URL || undefined,
+  /** Read-only connection used by the daily backup (role sheeptrack_backup). Without it the backup falls back to databaseMigrateUrl. */
+  databaseBackupUrl: e.DATABASE_BACKUP_URL || undefined,
   /** Instance operators (superadmin): plans, organizations, support access. Needs a verified e-mail. */
   operatorEmails: (e.OPERATOR_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
   /** Multi mode: e-mail verification before first login (FR-ORG-11). */
@@ -112,7 +130,7 @@ export const config = {
     /** Milliseconds a slot can be held; the request is cut after that. */
     timeoutMs: positiveInt('SOURCEMAP_UPLOAD_TIMEOUT_MS', e.SOURCEMAP_UPLOAD_TIMEOUT_MS, 120_000, 1000),
   },
-  /** Organization exports running at once, per replica: each holds a database connection for up to ten minutes (one per organization at most). */
+  /** Organization exports running at once, per replica: each reads the database page by page for as long as it runs (one per organization at most). */
   exportConcurrency: positiveInt('EXPORT_CONCURRENCY', e.EXPORT_CONCURRENCY, 2),
   consentLogRetentionDays: positiveInt('CONSENT_LOG_RETENTION_DAYS', e.CONSENT_LOG_RETENTION_DAYS, 395),
   s3: liveS3,

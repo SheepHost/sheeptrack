@@ -39,9 +39,18 @@ test('config: production starts with both S3 keys; dev and test start without', 
   // The environment of the test run must not leak in: S3_ENDPOINT unset makes JSON.stringify drop the key.
   const dev = loadConfig({ PUBLIC_URL: 'http://localhost:3000', NODE_ENV: undefined, S3_ACCESS_KEY: undefined, S3_SECRET_KEY: undefined, S3_ENDPOINT: undefined, S3_REGION: undefined, S3_BUCKET: undefined });
   assert.equal(dev.status, 0, dev.stderr);
-  assert.deepEqual(JSON.parse(dev.stdout), { region: 'us-east-1', bucket: 'sheeptrack', accessKeyId: '', secretAccessKey: '' });
+  assert.deepEqual(JSON.parse(dev.stdout), { region: 'us-east-1', bucket: 'sheeptrack', connectTimeoutMs: 5000, requestTimeoutMs: 30000, maxSockets: 64, accessKeyId: '', secretAccessKey: '' });
   const custom = loadConfig({ PUBLIC_URL: 'http://localhost:3000', S3_ENDPOINT: 'http://s3:9000', S3_REGION: 'eu-west-1', S3_BUCKET: 'b', S3_ACCESS_KEY: undefined, S3_SECRET_KEY: undefined });
-  assert.deepEqual(JSON.parse(custom.stdout), { endpoint: 'http://s3:9000', region: 'eu-west-1', bucket: 'b', accessKeyId: '', secretAccessKey: '' });
+  assert.deepEqual(JSON.parse(custom.stdout), { endpoint: 'http://s3:9000', region: 'eu-west-1', bucket: 'b', connectTimeoutMs: 5000, requestTimeoutMs: 30000, maxSockets: 64, accessKeyId: '', secretAccessKey: '' });
+});
+
+test('config: S3 timeouts and pool size come from the environment and reject bad values', () => {
+  const ok = loadConfig({ PUBLIC_URL: 'http://localhost:3000', S3_CONNECT_TIMEOUT_MS: '100', S3_REQUEST_TIMEOUT_MS: '1000', S3_MAX_SOCKETS: '1' });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /"connectTimeoutMs":100,"requestTimeoutMs":1000,"maxSockets":1/);
+  for (const bad of [{ S3_CONNECT_TIMEOUT_MS: '99' }, { S3_REQUEST_TIMEOUT_MS: '0' }, { S3_MAX_SOCKETS: '0' }, { S3_MAX_SOCKETS: 'x' }]) {
+    assert.notEqual(loadConfig({ PUBLIC_URL: 'http://localhost:3000', ...bad }).status, 0, JSON.stringify(bad));
+  }
 });
 
 test('config: NODE_ENV=production alone does not switch on the strict checks (root docker-compose quickstart: http PUBLIC_URL, change-me secrets)', () => {
@@ -65,7 +74,7 @@ test('config: an https PUBLIC_URL still refuses change-me secrets, whatever NODE
   }
 });
 
-const live = { endpoint: 'http://s3:9000', region: 'eu-west-1', bucket: 'live', accessKeyId: 'app-key', secretAccessKey: 'app-secret' };
+const live = { endpoint: 'http://s3:9000', region: 'eu-west-1', bucket: 'live', accessKeyId: 'app-key', secretAccessKey: 'app-secret', connectTimeoutMs: 5000, requestTimeoutMs: 30000, maxSockets: 64 };
 
 test('backupS3Settings: no BACKUP_S3_* variable (or blank ones) keeps the dumps in the live bucket', () => {
   assert.equal(backupS3Settings({}, live), undefined);
@@ -78,7 +87,8 @@ test('backupS3Settings: a bucket alone reuses the live endpoint, region and keys
 
 test('backupS3Settings: its own endpoint, region and keys override the live ones', () => {
   const r = backupS3Settings({ BACKUP_S3_BUCKET: 'dumps', BACKUP_S3_ENDPOINT: 'https://other:9000', BACKUP_S3_REGION: 'auto', BACKUP_S3_ACCESS_KEY: 'bk', BACKUP_S3_SECRET_KEY: 'bs' }, live);
-  assert.deepEqual(r, { endpoint: 'https://other:9000', region: 'auto', bucket: 'dumps', accessKeyId: 'bk', secretAccessKey: 'bs' });
+  // The timeouts and the socket limit are the live store's: only the target changes.
+  assert.deepEqual(r, { ...live, endpoint: 'https://other:9000', region: 'auto', bucket: 'dumps', accessKeyId: 'bk', secretAccessKey: 'bs' });
 });
 
 test('backupS3Settings: a variable without the bucket, or one key without the other, stops startup', () => {
