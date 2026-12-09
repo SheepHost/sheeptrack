@@ -15,18 +15,23 @@ export const exportKey = (orgId: string, file = '') => `exports/${orgId}/${file}
 
 const PART_SIZE = 8 * 1024 * 1024;
 
-@Injectable()
-export class S3Service {
-  readonly bucket = config.s3.bucket;
-  readonly client = new S3Client({
-    endpoint: config.s3.endpoint,
-    region: config.s3.region,
-    forcePathStyle: true, // RustFS / MinIO
-    // A proxy in front of the store (Caddy) may inflate objects stored with Content-Encoding: gzip; their stored CRC then never matches.
-    // Readers of such objects accept both forms (ReplayService.chunkGzip, HeatmapsService.hasFullSnapshot).
-    responseChecksumValidation: 'WHEN_REQUIRED',
-    credentials: { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey },
-  });
+/** One bucket on one S3 endpoint. The live store is `S3Service`; the database dumps can use a second one (BACKUP_S3_*). */
+export class S3Store {
+  readonly bucket: string;
+  readonly client: S3Client;
+
+  constructor(s: { endpoint?: string; region: string; bucket: string; accessKeyId: string; secretAccessKey: string }) {
+    this.bucket = s.bucket;
+    this.client = new S3Client({
+      endpoint: s.endpoint,
+      region: s.region,
+      forcePathStyle: true, // RustFS / MinIO
+      // A proxy in front of the store (Caddy) may inflate objects stored with Content-Encoding: gzip; their stored CRC then never matches.
+      // Readers of such objects accept both forms (ReplayService.chunkGzip, HeatmapsService.hasFullSnapshot).
+      responseChecksumValidation: 'WHEN_REQUIRED',
+      credentials: { accessKeyId: s.accessKeyId, secretAccessKey: s.secretAccessKey },
+    });
+  }
 
   put(key: string, body: Buffer, contentType: string, contentEncoding?: string) {
     return this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType, ContentEncoding: contentEncoding }));
@@ -130,5 +135,13 @@ export class S3Service {
     } catch {
       return false;
     }
+  }
+}
+
+/** The live store (replays, blobs, exports), configured by S3_*. */
+@Injectable()
+export class S3Service extends S3Store {
+  constructor() {
+    super(config.s3);
   }
 }

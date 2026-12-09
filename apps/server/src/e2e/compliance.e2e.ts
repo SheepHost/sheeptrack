@@ -279,6 +279,22 @@ test('backup: pg_dump lands in S3 backups/ and old dumps are pruned', async () =
   assert.equal(await blob(r.key), false);
 });
 
+test('backup: with a separate store the dump and the pruning stay in that bucket, the live bucket is untouched', async () => {
+  const { S3Store } = await import('../core/s3.service.js');
+  const { BackupService } = await import('../retention/backup.service.js');
+  const { CreateBucketCommand } = await import('@aws-sdk/client-s3');
+  const dumps = new S3Store({ ...(await import('../config.js')).config.s3, bucket: `${s3.bucket}-dumps-${randomUUID().slice(0, 8)}` });
+  await dumps.client.send(new CreateBucketCommand({ Bucket: dumps.bucket }));
+  const backup = new BackupService(s3);
+  (backup as unknown as { store: unknown }).store = dumps; // what BACKUP_S3_BUCKET sets up at construction
+  const r = await backup.run();
+  assert.ok(r && r.bytes > 1000, JSON.stringify(r));
+  assert.equal((await dumps.get(r.key)).subarray(0, 5).toString(), 'PGDMP');
+  assert.equal(await blob(r.key), false, 'the dump must not be in the live bucket');
+  assert.equal(await backup.prune(new Date(Date.now() + 15 * DAY)) >= 1, true);
+  assert.equal(await dumps.get(r.key).then(() => true, () => false), false);
+});
+
 test('public key rotation: old key works during the overlap only', async () => {
   const A = await newOrg('rotate');
   const sdk = new Client(h.base);

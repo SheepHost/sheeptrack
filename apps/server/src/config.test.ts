@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { requireInProduction } from './config.js';
+import { backupS3Settings, parseTrustProxy, requireInProduction } from './config.js';
 
 test('requireInProduction: production refuses a missing, empty or blank value with a clear message', () => {
   for (const v of [undefined, '', '   ']) {
@@ -63,4 +63,45 @@ test('config: an https PUBLIC_URL still refuses change-me secrets, whatever NODE
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /JWT_SECRET must be a random string/);
   }
+});
+
+const live = { endpoint: 'http://s3:9000', region: 'eu-west-1', bucket: 'live', accessKeyId: 'app-key', secretAccessKey: 'app-secret' };
+
+test('backupS3Settings: no BACKUP_S3_* variable (or blank ones) keeps the dumps in the live bucket', () => {
+  assert.equal(backupS3Settings({}, live), undefined);
+  assert.equal(backupS3Settings({ BACKUP_S3_BUCKET: '', BACKUP_S3_ENDPOINT: '  ' }, live), undefined);
+});
+
+test('backupS3Settings: a bucket alone reuses the live endpoint, region and keys', () => {
+  assert.deepEqual(backupS3Settings({ BACKUP_S3_BUCKET: ' dumps ' }, live), { ...live, bucket: 'dumps' });
+});
+
+test('backupS3Settings: its own endpoint, region and keys override the live ones', () => {
+  const r = backupS3Settings({ BACKUP_S3_BUCKET: 'dumps', BACKUP_S3_ENDPOINT: 'https://other:9000', BACKUP_S3_REGION: 'auto', BACKUP_S3_ACCESS_KEY: 'bk', BACKUP_S3_SECRET_KEY: 'bs' }, live);
+  assert.deepEqual(r, { endpoint: 'https://other:9000', region: 'auto', bucket: 'dumps', accessKeyId: 'bk', secretAccessKey: 'bs' });
+});
+
+test('backupS3Settings: a variable without the bucket, or one key without the other, stops startup', () => {
+  assert.throws(() => backupS3Settings({ BACKUP_S3_ACCESS_KEY: 'k', BACKUP_S3_SECRET_KEY: 's' }, live), /BACKUP_S3_ACCESS_KEY, BACKUP_S3_SECRET_KEY set without BACKUP_S3_BUCKET/);
+  assert.throws(() => backupS3Settings({ BACKUP_S3_ENDPOINT: 'http://x' }, live), /BACKUP_S3_ENDPOINT set without BACKUP_S3_BUCKET/);
+  assert.throws(() => backupS3Settings({ BACKUP_S3_BUCKET: 'd', BACKUP_S3_ACCESS_KEY: 'k' }, live), /must be set together/);
+  assert.throws(() => backupS3Settings({ BACKUP_S3_BUCKET: 'd', BACKUP_S3_SECRET_KEY: 's' }, live), /must be set together/);
+});
+
+test('parseTrustProxy: empty, unset and blank mean no trusted proxy', () => {
+  for (const v of [undefined, '', '  ', ' , ']) assert.equal(parseTrustProxy(v), false);
+});
+
+test('parseTrustProxy: keeps a list of addresses and subnets, trimmed', () => {
+  assert.deepEqual(parseTrustProxy('172.18.0.2'), ['172.18.0.2']);
+  assert.deepEqual(parseTrustProxy(' 172.18.0.2 , loopback,10.0.0.0/8 '), ['172.18.0.2', 'loopback', '10.0.0.0/8']);
+  assert.deepEqual(parseTrustProxy('::1, 2001:db8::/32, 192.168.0.0/16'), ['::1', '2001:db8::/32', '192.168.0.0/16']);
+});
+
+test('parseTrustProxy: values that trust every sender are refused, alone or in a list', () => {
+  for (const v of ['true', 'TRUE', '*', 'all', '0.0.0.0/0', '::/0', '10.0.0.0/00', '172.18.0.2, 0.0.0.0/0']) {
+    assert.throws(() => parseTrustProxy(v), /would trust every sender/, v);
+  }
+  // A prefix that merely ends in 0 is not a /0 range.
+  assert.deepEqual(parseTrustProxy('10.0.0.0/10'), ['10.0.0.0/10']);
 });

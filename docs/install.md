@@ -35,8 +35,9 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | yes | object storage |
 | `PUBLIC_URL` | yes | public URL of the instance, e.g. `https://analytics.example.com` |
 | `S3_BUCKET`, `S3_REGION` | no | default to `sheeptrack`, `us-east-1` |
+| `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY` | no | where the daily database dumps go, see section 5. Default: the live bucket under `backups/` |
 | `JWT_SECRET`, `ENCRYPTION_KEY` | yes | sessions and secret encryption; with an https `PUBLIC_URL`, the server refuses to start if either is shorter than 32 characters or contains `change-me` |
-| `TRUST_PROXY` | **yes** | IP of the Traefik container only (`docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}" dokploy-traefik`). Never a whole subnet: any container on the network could then spoof the client IP via `X-Forwarded-For`. |
+| `TRUST_PROXY` | **yes** (production compose) | Unset or empty (the server's default): `X-Forwarded-For` is ignored and the proxy's own address is taken as the client. Set it to the IP of the Traefik container only (`docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}" dokploy-traefik`). Never a whole subnet: any container on the network could then spoof the client IP via `X-Forwarded-For`. |
 | `PLAYER_ORIGIN` | no | absolute URL of a **second domain** serving the same app (e.g. `https://player.analytics.example.com`). Without it, the replay stays blank (see below). |
 | `TENANCY_MODE` | no | `single` (default) or `multi` |
 | `SIGNUP_ENABLED` | no | open sign-up, `multi` only |
@@ -82,7 +83,9 @@ These options do not widen any sandbox: the player's internal iframe stays `allo
 
 ## 5. Backup and restore
 
-The server runs its own daily backup at 04:15: `pg_dump` (custom format, compressed) uploaded to the S3 bucket under `backups/`, with 14 days of retention (older dumps are deleted). `DATABASE_MIGRATE_URL` must be set, otherwise the backup is skipped and a warning is written to the logs. The dump is held in memory before upload: on a very large database, plan for the matching amount of RAM.
+The server runs its own daily backup at 04:15: `pg_dump` (custom format, compressed) uploaded to S3 under `backups/`, with 14 days of retention (older dumps are deleted). `DATABASE_MIGRATE_URL` must be set, otherwise the backup is skipped and a warning is written to the logs. The dump is held in memory before upload: on a very large database, plan for the matching amount of RAM.
+
+Keep the dumps apart from the live data: create a second bucket, ideally with its own access keys, and set `BACKUP_S3_BUCKET` (plus `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY` together; `BACKUP_S3_ENDPOINT` and `BACKUP_S3_REGION` default to the live ones). Without `BACKUP_S3_BUCKET`, the dumps go to the live bucket and a warning is logged at each backup. The backup keys need to write, list and delete in their bucket only.
 
 Manual backup (before an update, for example):
 

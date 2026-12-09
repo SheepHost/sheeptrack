@@ -30,6 +30,46 @@ export function positiveInt(name: string, raw: string | undefined, def: number, 
  */
 const production = (e.PUBLIC_URL ?? '').startsWith('https://');
 
+/**
+ * TRUST_PROXY: unset or blank = false (X-Forwarded-For ignored). Otherwise a comma-separated list of proxy addresses or subnets.
+ * Values that trust every sender (true, *, 0.0.0.0/0, ::/0, a /0 prefix) stop startup: any client could then choose its own address.
+ */
+export function parseTrustProxy(raw: string | undefined): false | string[] {
+  const list = (raw ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!list.length) return false;
+  const open = list.find((s) => /^(true|\*|all)$/i.test(s) || /\/0+$/.test(s));
+  if (open) throw new Error(`TRUST_PROXY "${open}" would trust every sender: list the address of your reverse proxy only`);
+  return list;
+}
+
+export type S3Settings = { endpoint?: string; region: string; bucket: string; accessKeyId: string; secretAccessKey: string };
+/**
+ * Where the daily database dumps go. Unset (no BACKUP_S3_* variable): the live bucket, under `backups/`, which a warning in the logs flags.
+ * BACKUP_S3_BUCKET set: a separate bucket; endpoint, region and keys default to the live ones unless BACKUP_S3_ENDPOINT, _REGION, _ACCESS_KEY, _SECRET_KEY say otherwise
+ * (give it its own keys so the application's keys cannot reach the dumps). Another BACKUP_S3_* variable without the bucket stops startup.
+ */
+export function backupS3Settings(env: NodeJS.ProcessEnv, live: S3Settings): S3Settings | undefined {
+  const bucket = env.BACKUP_S3_BUCKET?.trim();
+  if (!bucket) {
+    const stray = ['ENDPOINT', 'REGION', 'ACCESS_KEY', 'SECRET_KEY'].filter((k) => env[`BACKUP_S3_${k}`]?.trim()).map((k) => `BACKUP_S3_${k}`);
+    if (stray.length) throw new Error(`${stray.join(', ')} set without BACKUP_S3_BUCKET: the dumps would go to the live bucket`);
+    return undefined;
+  }
+  const pick = (k: string) => env[`BACKUP_S3_${k}`]?.trim() || undefined;
+  // Keys are taken as a pair: one without the other would mix the backup account with the application's.
+  const [ak, sk] = [pick('ACCESS_KEY'), pick('SECRET_KEY')];
+  if (!ak !== !sk) throw new Error('BACKUP_S3_ACCESS_KEY and BACKUP_S3_SECRET_KEY must be set together');
+  return { endpoint: pick('ENDPOINT') ?? live.endpoint, region: pick('REGION') ?? live.region, bucket, accessKeyId: ak ?? live.accessKeyId, secretAccessKey: sk ?? live.secretAccessKey };
+}
+
+const liveS3: S3Settings = {
+  endpoint: e.S3_ENDPOINT || undefined,
+  region: e.S3_REGION ?? 'us-east-1',
+  bucket: e.S3_BUCKET ?? 'sheeptrack',
+  accessKeyId: requireInProduction('S3_ACCESS_KEY', e.S3_ACCESS_KEY, production, 'session replays, exports and blobs are written to the bucket with it (no default credential chain)'),
+  secretAccessKey: requireInProduction('S3_SECRET_KEY', e.S3_SECRET_KEY, production, 'session replays, exports and blobs are written to the bucket with it (no default credential chain)'),
+};
+
 export const config = {
   port: positiveInt('PORT', e.PORT, 3000),
   logLevel: e.LOG_LEVEL ?? 'info',
@@ -39,8 +79,8 @@ export const config = {
   /** Analytics queries running at once, per replica: their forks must leave pool connections for everything else. */
   analyticsConcurrency: positiveInt('ANALYTICS_CONCURRENCY', e.ANALYTICS_CONCURRENCY, 5),
   publicUrl: (e.PUBLIC_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
-  /** express "trust proxy" value: false or a list of addresses/subnets. */
-  trustProxy: e.TRUST_PROXY ? e.TRUST_PROXY.split(',').map((s) => s.trim()) : false,
+  /** express "trust proxy" value: false (default) or a list of proxy addresses/subnets. */
+  trustProxy: parseTrustProxy(e.TRUST_PROXY),
   geoipDbPath: e.GEOIP_DB_PATH || undefined,
   jwtSecret: checkSecret('JWT_SECRET', required('JWT_SECRET'), production),
   encryptionKey: checkSecret('ENCRYPTION_KEY', required('ENCRYPTION_KEY'), production),
@@ -75,13 +115,9 @@ export const config = {
   /** Organization exports running at once, per replica: each holds a database connection for up to ten minutes (one per organization at most). */
   exportConcurrency: positiveInt('EXPORT_CONCURRENCY', e.EXPORT_CONCURRENCY, 2),
   consentLogRetentionDays: positiveInt('CONSENT_LOG_RETENTION_DAYS', e.CONSENT_LOG_RETENTION_DAYS, 395),
-  s3: {
-    endpoint: e.S3_ENDPOINT || undefined,
-    region: e.S3_REGION ?? 'us-east-1',
-    bucket: e.S3_BUCKET ?? 'sheeptrack',
-    accessKeyId: requireInProduction('S3_ACCESS_KEY', e.S3_ACCESS_KEY, production, 'session replays, exports and blobs are written to the bucket with it (no default credential chain)'),
-    secretAccessKey: requireInProduction('S3_SECRET_KEY', e.S3_SECRET_KEY, production, 'session replays, exports and blobs are written to the bucket with it (no default credential chain)'),
-  },
+  s3: liveS3,
+  /** Separate storage for the database dumps; undefined = the live bucket under `backups/`. */
+  backupS3: backupS3Settings(e, liveS3),
   /** Plan name given to new organizations and to those whose subscription ends (the free tier). Unset = no plan. */
   defaultPlan: e.DEFAULT_PLAN || undefined,
   /** FR-ORG-14: self-serve billing, enabled when both Stripe secrets are set (multi mode only). */
