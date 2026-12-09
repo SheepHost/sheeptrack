@@ -1,4 +1,4 @@
-# Dev only: PostgreSQL 17 + RustFS (S3-compatible). The bucket is created by apps/server/scripts/s3-init.mjs (pnpm db:up).
+# Dev only: PostgreSQL 17 + RustFS (S3-compatible) + Mailpit (SMTP catcher) + dex (test OIDC provider). The bucket is created by apps/server/scripts/s3-init.mjs (pnpm db:up).
 # Host ports 5433/9100 avoid clashing with a local postgres/minio; bound to 127.0.0.1 (dev credentials).
 name: sheeptrack-dev
 services:
@@ -26,6 +26,22 @@ services:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:9000/health || curl -fs http://localhost:9000/health"]
       interval: 2s
       retries: 30
+
+  # Mail catcher: the server's SMTP_URL points at 1025, read the messages in the UI (http://localhost:8025) or through its API.
+  mailpit:
+    image: axllent/mailpit:latest@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      retries: 30
+
+  # Test OpenID Connect provider (dex, in-memory, two fixed users). Config and accounts: deploy/dev/dex.yaml.
+  dex:
+    image: ghcr.io/dexidp/dex:latest@sha256:28be4e0bb5dbd277e225235f8236387ac0a56c3284a5eb23e816005b95d542ba
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    ports: ["127.0.0.1:5556:5556"]
+    volumes: ["./dev/dex.yaml:/etc/dex/config.yaml:ro"]
 
 volumes:
   db:

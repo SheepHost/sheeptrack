@@ -74,10 +74,8 @@ Phases A to C are done and merged into main (server, SDK, dashboard, infra). Bui
 - Option: asset proxy for the player (external img-src/font-src).
 
 ### Test and dev tooling (in order of usefulness)
-- Playwright browser tests in the repo: sign-up (with and without email verification), login with TOTP, logout then login again, invitation (new account and existing account), Overview rendering (KPIs), help. Reference screenshots in light and dark to catch visual regressions. The sign-up and negative KPI bugs were only found by hand.
+- Playwright browser tests in the repo: sign-up, TOTP login, logout and login, invitations and SSO are covered against a real server (`pnpm --filter @sheeptrack/dashboard test:e2e:live`, not in CI yet). Still missing: Overview rendering (KPIs), help. Reference screenshots in light and dark to catch visual regressions. The sign-up and negative KPI bugs were only found by hand.
 - Measurements in a real Chrome (Claude in Chrome extension connected): the built-in panel slows down `requestAnimationFrame`, animations look frozen there and the 2 to 5 s display delay cannot be verified.
-- Mailpit (email catcher) in `deploy/docker-compose.dev.yml` with a dev `SMTP_URL`: today no email is sent and the verification link has to be read from the server logs. It would allow testing sign-up, invitation and resend like a user.
-- A test OIDC provider (Keycloak or equivalent) in the dev compose, to verify OIDC linking, TOTP after OIDC and organization SSO other than through mocks.
 - Seed script: `seed-demo.mjs` covers events; flags, experiments, cohorts, dashboards, replays and known test accounts remain.
 - Automated accessibility (axe) in the Playwright tests: the dashboard aims for WCAG without continuous checking.
 - CI and review: authorize the GitHub connector, set up the remote and CI (build, tests, e2e, SDK size, licenses); set the SonarQube project key (`.sonarlint/connectedMode.json` or `sonar-project.properties`) for quality and security analysis.

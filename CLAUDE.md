@@ -11,7 +11,7 @@ SheepTrack is a self-hostable product analytics tool: event ingestion, session r
 | Path | What |
 |---|---|
 | `apps/server` | NestJS 11 monolith (`@sheeptrack/server`, AGPL). Ingestion `/i/v1`, admin API `/api/v1`, MCP `/mcp`. Prisma schema and migrations in `prisma/`, e2e tests in `src/e2e/` |
-| `apps/dashboard` | Angular 22 dashboard (standalone, signals, vitest unit tests, Playwright e2e in `e2e/`) |
+| `apps/dashboard` | Angular 22 dashboard (standalone, signals, vitest unit tests, Playwright e2e in `e2e/` with a mocked API, and `e2e-live/` against a real server) |
 | `packages/protocol` | `@sheeptrack/protocol` (MIT): ingestion types and flag evaluation, shared by server and SDKs. Consumed from `dist/` |
 | `packages/sdk-web` | `@sheeptrack/web` (MIT): browser SDK with a gzip size budget |
 | `packages/player` | Replay player, sandboxed in an iframe (AGPL) |
@@ -30,7 +30,7 @@ Requirements: Node >= 24.15 (CI uses 24), pnpm 12 (`corepack enable`), Docker. R
 ```bash
 pnpm install
 cp apps/server/.env.example apps/server/.env
-pnpm --filter @sheeptrack/server db:up        # Postgres 17 (:5433) + RustFS (:9100), bucket, migrations
+pnpm --filter @sheeptrack/server db:up        # Postgres 17 (:5433) + RustFS (:9100) + Mailpit (:1025 SMTP, :8025 inbox) + dex (:5556 OIDC), bucket, migrations
 pnpm -r build                                  # builds everything (protocol first, via workspace deps)
 pnpm --filter @sheeptrack/server start         # http://localhost:3000
 ```
@@ -40,7 +40,9 @@ pnpm --filter @sheeptrack/server start         # http://localhost:3000
 - Unit tests, all packages: `pnpm -r test` (server tests build first, then run `node --test` on `dist/**/*.test.js`).
 - Server e2e (needs `db:up` and `.env`): `pnpm --filter @sheeptrack/server test:e2e`. It builds, creates the bucket, migrates, then runs `dist/**/*.e2e.js` with concurrency 1. Without `ee/`: `SHEEPTRACK_EE=off pnpm --filter @sheeptrack/server test:e2e` (the OpenAPI snapshot test expects the edition to be loaded, so it needs `ee/`).
 - `ee/` tests: `pnpm --filter @sheeptrack/ee-server test`, `test:e2e`, and `pnpm --filter @sheeptrack/ee-tools test`.
-- Dashboard unit tests: `pnpm --filter @sheeptrack/dashboard test`. Playwright: `pnpm --filter @sheeptrack/dashboard test:e2e` (starts `ng serve` on port 4300 itself; needs `pnpm exec playwright install chromium` once).
+- Dashboard unit tests: `pnpm --filter @sheeptrack/dashboard test`. Playwright: `pnpm --filter @sheeptrack/dashboard test:e2e` (starts `ng serve` on port 4300 itself and mocks the API; needs `pnpm exec playwright install chromium` once).
+- Dev mail and SSO: to read the e-mails the server sends, set `SMTP_URL=smtp://localhost:1025` in `apps/server/.env` and open http://localhost:8025 (Mailpit). To try OIDC, set `OIDC_ISSUER=http://localhost:5556/dex`, `OIDC_CLIENT_ID=sheeptrack-dev`, `OIDC_CLIENT_SECRET=sheeptrack-dev-secret` (users `alice@example.com` and `bob@example.com`, password `password`; config in `deploy/dev/dex.yaml`, redirect URIs for ports 3000, 3101, 3102).
+- Playwright against a real server (sign-up with and without e-mail verification, login with TOTP, logout and login, invitations, SSO and TOTP after SSO): `pnpm --filter @sheeptrack/dashboard test:e2e:live`. Needs `db:up`, `apps/server/.env` and `pnpm -r build` first. It starts two multi-tenant servers itself (ports 3101 with e-mail verification, 3102 without), reads the messages through Mailpit's API and signs in at dex. The suite is not part of CI. Specs are in `apps/dashboard/e2e-live/`; the SSO spec deletes `alice@example.com` and `bob@example.com` from the database first.
 - SDK size budget (gzip, core must stay under 11.5 KB): `pnpm --filter @sheeptrack/web size` (writes `packages/sdk-web/SIZES.md`).
 - Android: `cd sdks/android && ./gradlew :sheeptrack:test` (JDK 17).
 - DB: `db:migrate` applies migrations, `db:generate` regenerates the Prisma client, `db:diff` prints SQL for schema changes, `db:down` stops the dev stack.
