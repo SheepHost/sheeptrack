@@ -44,8 +44,6 @@ export interface BillingOrder { plan: SoldPlan; currency: string; seats?: number
 /** GET /organizations/:id/modules: which premium modules the organization can use (hosted plan or instance licence) and the licence state. */
 export interface ModulesInfo { modules: Record<string, boolean>; license: { status: 'not_yet_valid' | 'active' | 'grace' | 'expired'; expiresAt: string | null } | null }
 
-/** Organization > AI: where the replay AI summaries get their Anthropic key. The key itself is never sent back. */
-export interface AiSettings { source: 'organization' | 'instance' | null; keyHint: string | null; setAt: string | null; model: string; checked?: boolean }
 
 /** Only the filters that are set: an empty field must not become `actor=`. */
 export function auditParams(f: AuditFilters, extra: Record<string, string | number> = {}): URLSearchParams {
@@ -76,9 +74,6 @@ export class OrganizationApi {
   checkout(id: string, order: BillingOrder) { return this.http.post<{ url: string }>(this.u(id, '/billing/checkout'), order); }
   updateSubscription(id: string, order: BillingOrder) { return this.http.patch<{ url?: string }>(this.u(id, '/billing/subscription'), order); }
   billingPortal(id: string) { return this.http.post<{ url: string }>(this.u(id, '/billing/portal'), {}); }
-  ai(id: string) { return this.http.get<AiSettings>(this.u(id, '/ai')); }
-  setAiKey(id: string, apiKey: string) { return this.http.put<AiSettings>(this.u(id, '/ai/key'), { apiKey }); }
-  removeAiKey(id: string) { return this.http.delete<AiSettings>(this.u(id, '/ai/key')); }
   /** Advanced audit log (module `audit_log_advanced`). */
   auditSearch(id: string, f: AuditFilters, cursor?: string, limit = 100) { return this.http.get<AuditSearchPage>(this.u(id, '/audit/search'), { params: Object.fromEntries(auditParams(f, { limit, ...(cursor ? { cursor } : {}) })) }); }
   auditRetention(id: string) { return this.http.get<AuditRetention>(this.u(id, '/audit/retention')); }

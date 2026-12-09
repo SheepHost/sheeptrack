@@ -11,7 +11,7 @@ In the other direction, `ee/` can use the core: it does so through the package n
 
 | Folder | Role |
 |---|---|
-| `server/` | Package `@sheeptrack/ee-server`: Nest modules loaded at startup. Today: `ai_replay` (AI session summaries, `server/src/replay-ai`). |
+| `server/` | Package `@sheeptrack/ee-server`: Nest modules loaded at startup. Today: none (the AI session summaries were removed; the `ai_replay` key stays, see below). |
 | `tools/` | Publisher tools: issuing license keys. Never installed on a customer's side. |
 
 ## How the server finds `ee/`
@@ -30,14 +30,14 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 
 1. Create the folder in `ee/server/src/<module>/` with its Nest module; put its routes there under `@RequireModule('<key>')` (`@sheeptrack/server/modules/require-module.js`).
 2. Add it to `edition.modules` and `edition.provides` in `ee/server/src/index.ts`.
-3. If the core needs to depend on it (an MCP tool, for example), define an optional injection token in `apps/server/src/modules/` and provide it from `ee/` (see `SESSION_SUMMARIZER` for `ai_replay`). The core checks whether it is present; it imports nothing.
+3. If the core needs to depend on it (an MCP tool, for example), define an optional injection token in `apps/server/src/modules/` and provide it from `ee/`. The core checks whether it is present; it imports nothing.
 4. The valid module keys are in `apps/server/src/modules/keys.ts` (and `MODULE_KEYS` in `ee/tools/license-lib.mjs`; a test checks that they are identical).
 
 ## Modules
 
 | Key | Status |
 |---|---|
-| `ai_replay` | In `ee/server`. The `ai-summary` routes and the organization AI key (write) are behind the guard. |
+| `ai_replay` | Coming soon. No code today: the first version used the Claude Agent SDK and was removed; the next one will call the Anthropic API directly. The key stays valid for licences already issued. |
 | `sso` | Code in the core (`apps/server/src/orgs/sso.controller.ts`), guard placed on the configuration. SSO sign-in itself is never blocked. |
 | `audit_log_advanced` | In `ee/server/src/audit-advanced`. Search with filters, streamed CSV/NDJSON export and the long retention are behind the guard; the base log stays free. The core retention job reads the duration through the `AUDIT_RETENTION` token. |
 | `extended_replay`, `s3_export` | Planned (coming soon): the key is reserved and there is no functionality yet, see `docs/TODO.md`. |
@@ -61,4 +61,4 @@ node ee/tools/issue-license.mjs --key ~/.config/sheeptrack/license-signing-key.p
 
 Replacing the signing key: `--gen-key`, then paste the public key into `LICENSE_PUBLIC_KEY` (`apps/server/src/modules/license.ts`). Keys already issued then stop being valid.
 
-Candidate spotted and left in the core: the Claude Agent SDK (Anthropic's commercial terms) is no longer a dependency of the AGPL server, only of `ee/server`.
+No dependency under Anthropic's commercial terms (Claude Agent SDK, Claude Code binary) is used anywhere in the repository.

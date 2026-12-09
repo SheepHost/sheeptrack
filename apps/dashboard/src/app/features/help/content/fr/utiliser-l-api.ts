@@ -27,7 +27,7 @@ Les routes d'administration (clés, membres, réglages du projet, consentement, 
       body: `Une clé a une ou plusieurs portées :
 
 - \`read\` lit tous les domaines, \`write\` y écrit (sans lire : donnez les deux à un script qui fait les deux) ;
-- \`analytics:read\`, \`flags:write\`… limitent la clé à un domaine : \`analytics\` (événements, analyses, heatmaps, temps réel), \`flags\`, \`experiments\`, \`errors\`, \`sessions\` (replays, commentaires, résumés IA), \`cohorts\` et \`dashboards\` (avec les annotations) ;
+- \`analytics:read\`, \`flags:write\`… limitent la clé à un domaine : \`analytics\` (événements, analyses, heatmaps, temps réel), \`flags\`, \`experiments\`, \`errors\`, \`sessions\` (replays, commentaires), \`cohorts\` et \`dashboards\` (avec les annotations) ;
 - \`sourcemaps\` téléverse des source maps, \`export\` exporte des données.
 
 Une clé \`flags:write\` seule peut créer et basculer des flags, mais ni les lire ni toucher aux analyses : elle reçoit 403 avec le nom de la portée qui lui manque. Les routes sans domaine (le projet lui-même, les liens de partage) n'acceptent que \`read\` et \`write\`.
