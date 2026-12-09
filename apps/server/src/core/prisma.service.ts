@@ -33,7 +33,7 @@ export class PrismaService extends PrismaClient implements OnApplicationShutdown
    * DELETE FROM table WHERE where, `batch` rows per transaction: one huge DELETE outlives any transaction timeout and rolls back every time.
    * Rows are picked by their primary key `key` (a ctid alone is not unique across the partitions of events). Returns the rows deleted.
    */
-  async deleteBatched(orgId: string, table: 'events' | 'sessions', key: string, where: Prisma.Sql, batch = 50_000): Promise<number> {
+  async deleteBatched(orgId: string, table: 'events' | 'sessions' | 'audit_log', key: string, where: Prisma.Sql, batch = 50_000): Promise<number> {
     const t = Prisma.raw(table), k = Prisma.raw(key);
     for (let total = 0; ;) {
       const n = await this.withOrg(orgId, (tx) => tx.$executeRaw(Prisma.sql`DELETE FROM ${t} WHERE (${k}) IN (SELECT ${k} FROM ${t} WHERE ${where} LIMIT ${batch}::int)`), { timeout: 300_000 });
