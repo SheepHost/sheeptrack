@@ -82,11 +82,15 @@ export class ProjectsController {
   @Delete(':projectId')
   @HttpCode(204)
   async remove(@Tenant() t: TenantStore, @Param('projectId') id: string) {
+    const keys = await this.prisma.project.findUniqueOrThrow({ where: { id }, select: { publicKey: true, previousPublicKey: true } });
     await this.prisma.deleteBatched(t.orgId!, 'events', 'project_id, ts, id', Prisma.sql`project_id = ${id}::uuid`);
     await this.prisma.withOrg(t.orgId!, async (tx) => {
       await tx.$executeRaw`DELETE FROM events WHERE project_id = ${id}::uuid`; // the few ingested while the batches ran
       await tx.project.delete({ where: { id } }); // the cascade (sessions, persons, ...) can take a while on a big project
     }, { timeout: 600_000 });
+    // The ingestion front door caches the key's project for 30 s: the deleted project's keys (current and overlap) must stop working now.
+    this.ingest.forgetKeys(keys.publicKey, keys.previousPublicKey);
+    this.ingest.invalidate(id);
     await this.purge.deleteProjectBlobs(t.orgId!, id).catch((err) => this.log.error(`S3 cleanup of project ${id} failed, left to reconciliation: ${(err as Error).message}`));
     await this.audit.log(t.orgId!, t.principal, 'project.delete', id);
   }
