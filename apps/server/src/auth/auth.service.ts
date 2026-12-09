@@ -11,10 +11,12 @@ import { MailerService } from '../core/mailer.service.js';
 import { isDisposable } from './disposable.js';
 import { AuditService } from '../core/audit.service.js';
 import { decrypt, encrypt, randomToken, sha256 } from '../core/crypto.js';
-import { PrismaService } from '../core/prisma.service.js';
+import { PrismaService, type Tx } from '../core/prisma.service.js';
 import { RateLimiter } from '../core/rate-limiter.js';
 import type { Principal } from '../core/tenant-context.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
+import { renewing } from '../billing/billing.service.js';
+import { dropMembership, lockOwners } from '../orgs/membership.js';
 
 export const SESSION_COOKIE = 'st_session';
 export const CSRF_COOKIE = 'st_csrf';
@@ -337,7 +339,7 @@ export class AuthService implements BeforeApplicationShutdown {
     if (!user) throw new NotFoundException();
     const organizations = user.memberships.map((m) => ({ id: m.organizationId, name: m.organization.name, role: m.role }));
     return {
-      user: { id: user.id, email: user.email, name: user.name, totpEnabled: user.totpEnabled },
+      user: { id: user.id, email: user.email, name: user.name, totpEnabled: user.totpEnabled, hasPassword: !!user.passwordHash },
       organizations,
       currentOrganizationId: organizations.some((o) => o.id === currentOrgId) ? currentOrgId : organizations[0]?.id ?? null,
       tenancyMode: config.tenancyMode,
@@ -403,5 +405,69 @@ export class AuthService implements BeforeApplicationShutdown {
     await this.prisma.user.update({ where: { id: userId }, data: { totpEnabled: false, totpSecret: null, totpLastStep: null, sessionVersion: { increment: 1 } } });
     for (const m of user.memberships) await this.audit.log(m.organizationId, `user:${userId}`, 'user.totp_disable', userId);
     return { totpEnabled: false };
+  }
+
+  /**
+   * The organizations the user owns alone. One where they are the only member too can go with the account (`scheduleOwned`): its deletion is
+   * scheduled with the usual grace period. Any other, or one with a renewing subscription, refuses the deletion (409 `last_owner`).
+   * Returns the organizations to schedule.
+   */
+  private async soleOwnerOf(db: Pick<Tx, 'membership' | 'organization'>, ms: Array<{ organizationId: string; role: string }>, opts: { lock: boolean; scheduleOwned: boolean }) {
+    const blocking: Array<{ id: string; name: string; soleMember: boolean; subscriptionActive?: boolean }> = [];
+    const toSchedule: string[] = [];
+    for (const m of ms.filter((x) => x.role === 'owner').sort((x, y) => (x.organizationId < y.organizationId ? -1 : 1))) {
+      if (opts.lock) await lockOwners(db as Tx, m.organizationId);
+      const [owners, members, org] = await Promise.all([
+        db.membership.count({ where: { organizationId: m.organizationId, role: 'owner' } }),
+        db.membership.count({ where: { organizationId: m.organizationId } }),
+        db.organization.findUniqueOrThrow({ where: { id: m.organizationId }, select: { name: true, deletionScheduledAt: true, stripeSubscriptionId: true, billingStatus: true, cancelAtPeriodEnd: true } }),
+      ]);
+      if (owners > 1 || org.deletionScheduledAt) continue;
+      const soleMember = members === 1;
+      if (soleMember && opts.scheduleOwned && !renewing(org)) toSchedule.push(m.organizationId);
+      else blocking.push({ id: m.organizationId, name: org.name, soleMember, ...(soleMember && renewing(org) ? { subscriptionActive: true } : {}) });
+    }
+    if (blocking.length) throw new HttpException({ statusCode: 409, message: 'Hand over ownership or delete these organizations first', code: 'last_owner', organizations: blocking }, HttpStatus.CONFLICT);
+    return toSchedule;
+  }
+
+  /**
+   * Deletes the account of `userId` after re-authentication: the password (or, for an account without one, its e-mail address typed again),
+   * plus a TOTP code when two-factor is on. Refused (409 `last_owner`) while the user is the only owner of an organization that is not
+   * already scheduled for deletion: they hand over ownership or request the organization's deletion first.
+   */
+  async deleteAccount(userId: string, input: { password?: string; code?: string; email?: string; deleteOwnedOrganizations?: boolean }) {
+    const scheduleOwned = input.deleteOwnedOrganizations === true;
+    const wait = this.attempts.take(`delete-account:${userId}`, 5 / 300, 5);
+    if (wait) throw new TooManyRequestsException(wait, 'Too many attempts');
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new UnauthorizedException();
+    if (user.passwordHash) {
+      const ok = !!input.password && (await argon2.verify(user.passwordHash, input.password).catch(() => false));
+      if (!ok) throw new UnauthorizedException('Invalid credentials');
+    } else if (normalizeEmail(input.email ?? '') !== user.email) {
+      throw new UnauthorizedException('Invalid confirmation');
+    }
+    // Checked before the TOTP step: a refusal here must not burn the one-time code.
+    await this.soleOwnerOf(this.prisma, await this.prisma.membership.findMany({ where: { userId }, select: { organizationId: true, role: true } }), { lock: false, scheduleOwned });
+    if (user.totpEnabled) {
+      if (!input.code) throw new UnauthorizedException({ statusCode: 401, message: 'TOTP code required', totpRequired: true });
+      if (!(await this.useTotp(user, input.code))) throw new UnauthorizedException('Invalid TOTP code');
+    }
+    const left = await this.prisma.$transaction(async (tx) => {
+      const ms = await tx.membership.findMany({ where: { userId }, select: { organizationId: true, role: true }, orderBy: { organizationId: 'asc' } });
+      // Same lock as demotions and removals, taken in a fixed order: a concurrent role change cannot leave an organization without owner.
+      const toSchedule = await this.soleOwnerOf(tx, ms, { lock: true, scheduleOwned });
+      const now = new Date(), scheduledAt = new Date(now.getTime() + config.orgDeletionGraceDays * 86_400_000);
+      if (toSchedule.length) await tx.organization.updateMany({ where: { id: { in: toSchedule } }, data: { deletionRequestedAt: now, deletionScheduledAt: scheduledAt } });
+      const revoked: Array<{ organizationId: string; revokedApiKeys: number; scheduledAt?: string }> = [];
+      for (const m of ms) revoked.push({ organizationId: m.organizationId, revokedApiKeys: await dropMembership(tx, m.organizationId, userId), ...(toSchedule.includes(m.organizationId) ? { scheduledAt: scheduledAt.toISOString() } : {}) });
+      await tx.user.delete({ where: { id: userId } }); // sessions, verification and reset tokens, comments and views go with it
+      return revoked;
+    });
+    for (const { organizationId, scheduledAt, revokedApiKeys } of left) {
+      if (scheduledAt) await this.audit.log(organizationId, `user:${userId}`, 'organization.deletion.request', organizationId, { scheduledAt, reason: 'last member deleted their account' });
+      await this.audit.log(organizationId, `user:${userId}`, 'user.delete', userId, { revokedApiKeys });
+    }
   }
 }

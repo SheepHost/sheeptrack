@@ -9,7 +9,7 @@ import { PrismaService, type Tx } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { AuthService, normalizeEmail } from './auth.service.js';
 import { NoTenant, Public, Tenant } from './decorators.js';
-import { EmailDto, LoginDto, ResetPasswordDto, SignupDto, SwitchOrgDto, TotpCodeDto, VerifyEmailDto } from './dto.js';
+import { DeleteAccountDto, EmailDto, LoginDto, ResetPasswordDto, SignupDto, SwitchOrgDto, TotpCodeDto, VerifyEmailDto } from './dto.js';
 import { OIDC_COOKIE, OIDC_TOTP_COOKIE, OidcService, canAutoLink, implicitLinkAllowed, ssoRedirectUri, type OidcChecks, type OidcClientConfig } from './oidc.service.js';
 import { SsoService } from './sso.service.js';
 import type { User } from '../generated/prisma/client.js';
@@ -129,6 +129,17 @@ export class AuthController {
     const out = await this.auth.totpDisable(t.principal!.id, dto.code);
     await this.auth.issueSession(res, t.principal!.id, t.principal!.orgId); // other sessions were revoked
     return out;
+  }
+
+  /** Under /auth/ so that a refused password or code answers 401 without signing the dashboard out. */
+  @NoTenant()
+  @Post('auth/delete-account')
+  @HttpCode(204)
+  async deleteAccount(@Tenant() t: TenantStore, @Body() dto: DeleteAccountDto, @Res({ passthrough: true }) res: Response) {
+    this.noSupport(t);
+    if (t.principal!.kind !== 'user') throw new ForbiddenException('Sessions only');
+    await this.auth.deleteAccount(t.principal!.id, dto);
+    this.auth.clearSession(res);
   }
 
   // ---- OIDC: instance-wide provider (FR-PRJ-06) ----
