@@ -38,7 +38,7 @@ export function planTotal(plan: CatalogPlan | undefined, currency: string, seats
 export const planOf = (catalog: BillingCatalog | null | undefined, key: PlanKey) => catalog?.plans.find((p) => p.key === key);
 
 /** Module keys that are sold in the plans but have no feature yet: shown as "coming soon". Keep in sync with `implemented: false` in apps/server/src/modules/keys.ts. */
-export const PLANNED_MODULES: readonly string[] = ['extended_replay', 's3_export'];
+export const PLANNED_MODULES: readonly string[] = [];
 
 /** Modules a plan adds to the cheaper one (Enterprise over Premium): shown as "everything in Premium, plus …". */
 export function extraModules(catalog: BillingCatalog | null | undefined, key: PlanKey): string[] {

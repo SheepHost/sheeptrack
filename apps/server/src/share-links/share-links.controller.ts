@@ -24,8 +24,8 @@ export class ShareLinksController {
 
   @ApiOperation({ summary: 'Links of the project (without tokens), with status active, expired or revoked' })
   @Get()
-  list(@Param('projectId') projectId: string) {
-    return this.links.list(projectId);
+  list(@Tenant() t: TenantStore, @Param('projectId') projectId: string) {
+    return this.links.list(t, projectId);
   }
 
   @ApiOperation({ summary: 'Revokes a link at once' })

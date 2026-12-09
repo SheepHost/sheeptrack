@@ -20,6 +20,11 @@ export interface GithubSettings {
   lastError: string | null; pausedUntil: string | null; lastWebhookAt: string | null;
 }
 export interface GithubSettingsInput { repo: string; token?: string; sourceRoot?: string; tagPrefix?: string; autoIssues?: boolean; autoThreshold?: number }
+/** GET /projects/:id/share-links: never the token (it is shown once, at creation). `mine`: created by the caller. */
+export interface ShareLink {
+  id: string; targetKind: 'replay' | 'project'; targetId: string | null; createdAt: string; expiresAt: string | null; revokedAt: string | null;
+  status: 'active' | 'expired' | 'revoked'; mine: boolean;
+}
 export interface PersonHit { distinctId: string; email: string | null; firstSeen: string; lastSeen: string }
 export interface PersonSearch { items: PersonHit[]; truncated: boolean }
 export interface PersonErasure { identities: number; events: number; sessions: number; replayChunks: number; persons: number; identityLinks: number; cohortMembers: number; blobs: number }
@@ -36,6 +41,8 @@ export class SettingsApi {
   createKey(id: string, name: string, scopes: Scope[]) { return this.http.post<NewApiKey>(this.p(id, '/api-keys'), { name, scopes }); }
   rotateKey(id: string, keyId: string) { return this.http.post<NewApiKey>(this.p(id, `/api-keys/${seg(keyId)}/rotate`), {}); }
   revokeKey(id: string, keyId: string) { return this.http.delete<void>(this.p(id, `/api-keys/${seg(keyId)}`)); }
+  shareLinks(id: string) { return this.http.get<ShareLink[]>(this.p(id, '/share-links')); }
+  revokeShareLink(id: string, linkId: string) { return this.http.delete<void>(this.p(id, `/share-links/${seg(linkId)}`)); }
   rotatePublicKey(id: string, overlapDays: number) { return this.http.post<PublicKeyRotation>(this.p(id, '/rotate-public-key'), { overlapDays }); }
   dropPreviousPublicKey(id: string) { return this.http.delete<void>(this.p(id, '/previous-public-key')); }
   searchPersons(id: string, q: string) { return this.http.get<PersonSearch>(this.p(id, '/persons'), { params: { q } }); }

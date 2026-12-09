@@ -11,8 +11,8 @@ export const isModuleKey = (v: unknown): v is ModuleKey => typeof v === 'string'
 export const MODULE_INFO: Record<ModuleKey, { label: string; implemented: boolean }> = {
   // The summaries are being rebuilt on the Anthropic API; the key stays so licences already issued remain valid.
   ai_replay: { label: 'AI session summaries (coming soon)', implemented: false },
-  extended_replay: { label: 'Extended replay retention', implemented: false },
-  s3_export: { label: 'Export to your own S3 bucket', implemented: false },
+  extended_replay: { label: 'Extended replay retention', implemented: true },
+  s3_export: { label: 'Export to your own S3 bucket', implemented: true },
   sso: { label: 'Single sign-on (OIDC) per organization', implemented: true },
   audit_log_advanced: { label: 'Advanced audit log', implemented: true },
 };
