@@ -604,7 +604,7 @@ export class AuthService implements BeforeApplicationShutdown {
       const now = new Date(), scheduledAt = new Date(now.getTime() + config.orgDeletionGraceDays * 86_400_000);
       if (toSchedule.length) await tx.organization.updateMany({ where: { id: { in: toSchedule } }, data: { deletionRequestedAt: now, deletionScheduledAt: scheduledAt } });
       const revoked: Array<{ organizationId: string; revokedApiKeys: number; scheduledAt?: string }> = [];
-      for (const m of ms) revoked.push({ organizationId: m.organizationId, revokedApiKeys: await dropMembership(tx, m.organizationId, userId), ...(toSchedule.includes(m.organizationId) ? { scheduledAt: scheduledAt.toISOString() } : {}) });
+      for (const m of ms) revoked.push({ organizationId: m.organizationId, revokedApiKeys: (await dropMembership(tx, m.organizationId, userId)).apiKeys, ...(toSchedule.includes(m.organizationId) ? { scheduledAt: scheduledAt.toISOString() } : {}) });
       await tx.user.delete({ where: { id: userId } }); // sessions, verification and reset tokens, comments and views go with it
       return revoked;
     });

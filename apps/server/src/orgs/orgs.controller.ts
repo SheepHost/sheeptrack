@@ -13,6 +13,7 @@ import { EntitlementsService } from '../billing/entitlements.service.js';
 import { AuthService, normalizeEmail } from '../auth/auth.service.js';
 import { MinRole, NoTenant, Public, Tenant } from '../auth/decorators.js';
 import { dropMembership, keepAnOwner } from './membership.js';
+import { revokeAboveRole } from './revocation.js';
 import { AcceptInvitationDto, AuditQueryDto, CreateOrgDto, InviteDto, RoleDto, UpdateOrgDto } from './dto.js';
 
 const INVITATION_DAYS = 7;
@@ -87,11 +88,13 @@ export class OrgsController {
   async setRole(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('userId') userId: string, @Body() dto: RoleDto) {
     const m = await this.member(orgId, userId);
     if ((dto.role === 'owner' || m.role === 'owner') && t.role !== 'owner') throw new ForbiddenException('Only an owner can grant or revoke ownership');
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const { updated, revoked } = await this.prisma.$transaction(async (tx) => {
       if (m.role === 'owner' && dto.role !== 'owner') await keepAnOwner(tx, orgId);
-      return tx.membership.update({ where: { userId_organizationId: { userId, organizationId: orgId } }, data: { role: dto.role } });
+      const updated = await tx.membership.update({ where: { userId_organizationId: { userId, organizationId: orgId } }, data: { role: dto.role } });
+      // What the new role no longer allows them to create is revoked (see revokeAboveRole).
+      return { updated, revoked: await revokeAboveRole(tx, orgId, userId) };
     });
-    await this.audit.log(orgId, t.principal, 'member.role', userId, { from: m.role, to: dto.role });
+    await this.audit.log(orgId, t.principal, 'member.role', userId, { from: m.role, to: dto.role, revoked });
     return updated;
   }
 
@@ -101,11 +104,11 @@ export class OrgsController {
   async removeMember(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('userId') userId: string) {
     const m = await this.member(orgId, userId);
     if (m.role === 'owner' && t.role !== 'owner') throw new ForbiddenException('Only an owner can remove an owner');
-    const revokedApiKeys = await this.prisma.$transaction(async (tx) => {
+    const revoked = await this.prisma.$transaction(async (tx) => {
       if (m.role === 'owner') await keepAnOwner(tx, orgId);
       return dropMembership(tx, orgId, userId);
     });
-    await this.audit.log(orgId, t.principal, 'member.remove', userId, { revokedApiKeys });
+    await this.audit.log(orgId, t.principal, 'member.remove', userId, { revokedApiKeys: revoked.apiKeys, revoked });
   }
 
   /** The caller leaves the organization (any role). The last owner cannot: they hand over ownership or delete the organization first. */
@@ -117,11 +120,11 @@ export class OrgsController {
     if (p.kind !== 'user' || p.support) throw new ForbiddenException('Sessions only');
     if (config.tenancyMode !== 'multi') throw new ForbiddenException('A single-organization instance has no organization to leave');
     const m = await this.member(orgId, p.id);
-    const revokedApiKeys = await this.prisma.$transaction(async (tx) => {
+    const revoked = await this.prisma.$transaction(async (tx) => {
       if (m.role === 'owner') await keepAnOwner(tx, orgId);
       return dropMembership(tx, orgId, p.id);
     });
-    await this.audit.log(orgId, p, 'member.leave', p.id, { revokedApiKeys });
+    await this.audit.log(orgId, p, 'member.leave', p.id, { revokedApiKeys: revoked.apiKeys });
     // The session may be bound to the organization just left: move it to another one the user still belongs to.
     if (p.orgId === orgId) await this.auth.issueSession(res, p.id, await this.auth.defaultOrg(p.id));
   }

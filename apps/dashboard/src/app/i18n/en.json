@@ -1125,7 +1125,7 @@
   "org.roleFailed": "Could not apply the change.",
   "org.remove": "Remove",
   "org.removed": "Member removed",
-  "org.removeConfirm": "{email} will lose access to the organization and its projects.",
+  "org.removeConfirm": "{email} will lose access to the organization and its projects. Their API keys, share links and pending invitations are revoked. Changing a role also revokes what the new role no longer allows them to create.",
   "org.invitations": "Pending invitations",
   "org.invitations.empty": "No pending invitation",
   "org.expires": "Expires",
