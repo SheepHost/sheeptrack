@@ -4,6 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { ProjectsApi } from '../../core/api';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
+import { warnOnUnsaved } from '../../core/unsaved';
 import { LOG_LEVELS, LogLevel, Project, ProjectPatch } from '../../core/models';
 import { Workspace } from '../../core/workspace';
 import { Button, ConfirmSheet, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
@@ -167,17 +168,23 @@ export class SettingsProjectPage {
     const rates = [fromPercent(this.eventRate()), fromPercent(this.sessionRate()), fromPercent(this.replayRate())];
     if (rates.includes(null)) return null;
     const saved = p.settings.replay, parents = parseParentOrigins(this.iframeParents()).origins;
-    const replay = { ...saved, enabled: this.replayOn(), canvas: optionalSetting(saved?.canvas, this.replayCanvas(), false), cross_origin_iframes: optionalSetting(saved?.cross_origin_iframes, this.replayIframes(), false), iframe_parent_origins: optionalSetting(saved?.iframe_parent_origins, parents, []), mask: { ...p.settings.replay?.mask, all_inputs: this.maskInputs(), block_selector: this.blockSelector().trim() || undefined }, console: consoleSetting(p.settings.replay?.console, this.consoleOn()) };
+    const savedMask = p.settings.replay?.mask;
+    const mask = { ...savedMask, all_inputs: optionalSetting(savedMask?.all_inputs, this.maskInputs(), true), block_selector: this.blockSelector().trim() || undefined };
+    // Nothing saved and everything at its default: leave the keys out, so an untouched form is not seen as a change.
+    const maskEmpty = savedMask === undefined && Object.values(mask).every((v) => v === undefined);
+    const replay = { ...saved, enabled: optionalSetting(saved?.enabled, this.replayOn(), true), canvas: optionalSetting(saved?.canvas, this.replayCanvas(), false), cross_origin_iframes: optionalSetting(saved?.cross_origin_iframes, this.replayIframes(), false), iframe_parent_origins: optionalSetting(saved?.iframe_parent_origins, parents, []), mask: maskEmpty ? undefined : mask, console: consoleSetting(p.settings.replay?.console, this.consoleOn()) };
+    const replayEmpty = saved === undefined && Object.values(replay).every((v) => v === undefined);
     return {
       name: this.name().trim(), allowedOrigins: parseOrigins(this.origins()).origins, allowedAppIds: parseLines(this.appIds()), timezone: this.timezone(),
       environmentDefault: this.env() as 'prod' | 'dev', eventSampleRate: rates[0]!, sessionSampleRate: rates[1]!, replaySampleRate: rates[2]!,
-      settings: { ...p.settings, replay },
+      settings: replayEmpty ? p.settings : { ...p.settings, replay },
     };
   });
   protected readonly patch = computed(() => { const p = this.project(), n = this.next(); return p && n ? diffPatch(p, n) : null; });
   protected readonly dirty = computed(() => !!this.patch() && Object.keys(this.patch()!).length > 0);
 
   constructor() {
+    warnOnUnsaved(() => this.dirty());
     // Both sections of the page refresh the project on save: keep the other section's unsaved edits.
     let shown = '';
     effect(() => { const p = this.project(); if (p) untracked(() => { if (p.id !== shown || !this.dirty()) this.load(p); shown = p.id; }); });
@@ -208,7 +215,7 @@ export class SettingsProjectPage {
     this.busy.set(true);
     try {
       await firstValueFrom(this.api.update(p.id, patch));
-      await this.ws.refresh();
+      await this.ws.refresh({ silent: true });
       this.toasts.show(this.t('settings.saved'), 'success');
     } catch { this.toasts.show(this.t('settings.saveFailed'), 'error'); } finally { this.busy.set(false); }
   }

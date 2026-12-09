@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useTimers, baseCfg, consentCfg, load, mockFetch, tick, until } from './helpers.js';
+import { useTimers, baseCfg, cfgCache, consentCfg, load, mockFetch, tick, until } from './helpers.js';
 
 const opts = { host: 'https://st.test', autocapture: false, errors: false, network: false, vitals: false, console: false as const, pageviews: false };
 let writes: string[];
@@ -276,6 +276,22 @@ describe('consent', () => {
       expect(evs[1].distinct_id).toBe(localStorage.getItem('pt_id')!.replace(/"/g, ''));
     });
 
+    it('a batch being retried when the persistent choice is withdrawn is not sent again, though the exempt measurement goes on', async () => {
+      const be = mockFetch(exempt(), { status: () => 503 });
+      const sdk = await load();
+      sdk.init('pk', opts);
+      await tick(10);
+      sdk.optIn();
+      await tick(10);
+      sdk.track('persisted');
+      await tick(6000); // first attempt: 503, now sleeping before the retry
+      const before = be.events().length;
+      expect(before).toBeGreaterThanOrEqual(1);
+      sdk.optOut();
+      await tick(10 * 60_000);
+      expect(be.events().slice(before).flatMap((c) => c.body.batch).filter((e: any) => e.event === 'persisted')).toHaveLength(0);
+    });
+
     it('withdrawing a persistent choice forgets the old id and queue, then goes on anonymously', async () => {
       const be = mockFetch(exempt(), { status: () => 503 });
       const sdk = await load();
@@ -348,10 +364,46 @@ describe('consent', () => {
     expect(f.mock.calls.every(([u]) => String(u).includes('/config'))).toBe(true);
   });
 
+  it.each([
+    ['older than a day', () => cfgCache(baseCfg({ consent: consentCfg() }), Date.now() - 864e5 - 1)],
+    ['dated in the future', () => cfgCache(baseCfg({ consent: consentCfg() }), Date.now() + 60_000)],
+    ['without a timestamp (an older SDK)', () => JSON.stringify(baseCfg({ consent: consentCfg() }))],
+    ['with a consent block of the wrong shape', () => cfgCache({ ...baseCfg(), consent: { version: 'x' } })],
+  ])('a cached config %s is not trusted: the stored choice waits for the fresh one', async (_n, make) => {
+    localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: true } }));
+    localStorage.setItem('pt_cfg', make());
+    vi.stubGlobal('fetch', vi.fn((_u: string) => new Promise<Response>(() => {}))); // the config never answers
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    expect(sdk.consent.get()).toBeNull(); // no config, no consent
+  });
+
+  it('a cached config fresher than a day is used at once', async () => {
+    localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: true } }));
+    localStorage.setItem('pt_cfg', cfgCache(baseCfg({ consent: consentCfg() }), Date.now() - 864e5 + 60_000));
+    vi.stubGlobal('fetch', vi.fn((_u: string) => new Promise<Response>(() => {})));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    expect(sdk.consent.get()).toMatchObject({ analytics: true });
+  });
+
+  it('the fresh config is stored with its fetch time', async () => {
+    localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: true } }));
+    mockFetch(baseCfg({ consent: consentCfg() }));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    const s = JSON.parse(localStorage.getItem('pt_cfg')!);
+    expect(typeof s.t).toBe('number');
+    expect(s.c.project_id).toBe('p');
+  });
+
   it.each([[1], [2]])('cached config is only a hint: version %i, script stays blocked until the fresh config confirms', async (fresh) => {
     const cached = baseCfg({ consent: consentCfg({ version: 1 }) });
     localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: true, marketing: true } }));
-    localStorage.setItem('pt_cfg', JSON.stringify(cached));
+    localStorage.setItem('pt_cfg', cfgCache(cached));
     document.body.innerHTML = '<script type="text/plain" data-pt-category="marketing">window.__m=1</script>';
     let answer!: (r: Response) => void;
     vi.stubGlobal('fetch', vi.fn(async (u: string) => (String(u).includes('/config') ? new Promise<Response>((r) => { answer = r; }) : new Response('', { status: 202 }))));

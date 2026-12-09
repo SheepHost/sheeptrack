@@ -60,6 +60,25 @@ const CLAIM_MS = 5 * 60_000;
               </div>
             </div>
 
+            @if (suspectState(); as s) {
+              <section class="stack" aria-labelledby="suspect-title">
+                <h2 id="suspect-title">{{ t('github.suspect.title') }}</h2>
+                @if (s.commit; as c) {
+                  <div class="card stack suspect">
+                    <p class="suspect-msg"><a [href]="c.url" target="_blank" rel="noopener noreferrer">{{ c.message || c.sha.slice(0, 7) }}</a></p>
+                    <p class="small muted suspect-meta">
+                      <code>{{ c.sha.slice(0, 7) }}</code>
+                      @if (c.authorLogin) { <span>{{ t('github.suspect.by', { login: c.authorLogin }) }}</span> }
+                      @if (c.committedAt) { <span>{{ i18n.date(c.committedAt) }}</span> }
+                    </p>
+                    @if (s.frame; as f) { <p class="small muted">{{ t('github.suspect.frame', { file: f.path + ':' + f.line, ref: f.ref }) }}</p> }
+                  </div>
+                } @else if (s.reason === 'paused') {
+                  <p class="small muted suspect-note">{{ t('github.suspect.paused') }}</p>
+                }
+              </section>
+            }
+
             <section class="stack">
               <h2>{{ t('errors.recent') }}</h2>
               @for (o of (valueOf(detail)?.occurrences ?? []); track o.id) {
@@ -107,6 +126,7 @@ const CLAIM_MS = 5 * 60_000;
     .meta { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; } .between { justify-content: space-between; }
     .actions { transition: opacity var(--dur-fast) var(--ease); } .actions.pending { opacity: 0.7; }
     .stack-trace { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow: auto; white-space: pre; max-height: 24rem; }
+    .suspect-msg { margin: 0; font-weight: 600; overflow-wrap: anywhere; } .suspect-meta { display: flex; gap: var(--sp-3); flex-wrap: wrap; margin: 0; }
     .url { overflow-wrap: anywhere; word-break: break-all; }
     .sess { display: flex; gap: var(--sp-4); align-items: center; flex-wrap: wrap; text-decoration: none; color: inherit; } .sess:hover { background: var(--surface-2); }
   `,
@@ -134,6 +154,18 @@ export class ErrorDetailPage {
   protected readonly ghIcon = Github;
   /** Linked repo: without one, no GitHub control and no source links on this page. */
   protected readonly gh = computed(() => githubOf(this.ws.project()));
+  /**
+   * Suspect commit (blame of the top in-app frame at the release), only with a linked repo. Any failure shows nothing: the page is complete without it.
+   * Shown only for the issue on screen, never the previous one while the next loads.
+   */
+  private readonly suspect = resource({
+    params: () => { const p = this.global.value().project, i = this.issue(); return p && i && this.gh() ? { p, id: i.id } : undefined; },
+    loader: ({ params }) => this.api.suspectCommit(params.p, params.id).then((r) => ({ id: params.id, r })),
+  });
+  protected readonly suspectState = computed(() => {
+    const d = this.suspect.hasValue() ? this.suspect.value() : null, i = this.issue();
+    return d && i && d.id === i.id && (d.r.commit || d.r.reason === 'paused') ? d.r : null;
+  });
   /** Stack of each occurrence as text and links to the code (R11), recomputed only when the stack shown, the repo or the data change. */
   private readonly stacks = computed(() => {
     const gh = this.gh(), raw = this.showRaw(), m = new Map<string, StackSegment[]>();

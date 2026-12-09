@@ -1,6 +1,6 @@
 // The SDK runs inside customers' sites: whatever it is given (hostile props, corrupted storage, a broken environment), it must never throw into the host.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { baseCfg, consentCfg, load, mockFetch, restoreHistory, tick, until, useTimers } from './helpers.js';
+import { baseCfg, cfgCache, consentCfg, load, mockFetch, restoreHistory, tick, until, useTimers } from './helpers.js';
 
 const opts = { host: 'https://st.test', autocapture: false, errors: false, network: false, vitals: false, console: false as const, pageviews: false };
 beforeEach(() => { restoreHistory(); useTimers(); localStorage.clear(); document.body.innerHTML = ''; });
@@ -202,7 +202,7 @@ describe('corrupted storage and bad input', () => {
       localStorage.clear();
       localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: true } }));
       localStorage.setItem('pt_flags', cached);
-      localStorage.setItem('pt_cfg', JSON.stringify(baseCfg({ consent: consentCfg() }))); // cached config: the flag cache is readable at init
+      localStorage.setItem('pt_cfg', cfgCache(baseCfg({ consent: consentCfg() }))); // cached config: the flag cache is readable at init
       mockFetch(baseCfg({ consent: consentCfg() }), { flags: { not: 'an array' } as any });
       const sdk = await load();
       sdk.init('pk', opts);

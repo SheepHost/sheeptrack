@@ -5,7 +5,13 @@ import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 export interface FakeIssue { number: number; title: string; body: string; state: 'open' | 'closed'; state_reason?: string | null; labels: string[]; html_url: string; deleted?: boolean }
-export interface FakeRepo { id: number; full_name: string; html_url: string; private: boolean; labels: Set<string>; issues: FakeIssue[]; releases: object[]; comments: { issue: number; body: string }[] }
+/** One blame range of a file at a ref, as the GraphQL blame returns it (`login: null`: the commit author has no GitHub account). */
+export interface FakeBlameRange { startingLine: number; endingLine: number; sha: string; message: string; date: string; login: string | null }
+export interface FakeRepo {
+  id: number; full_name: string; html_url: string; private: boolean; labels: Set<string>; issues: FakeIssue[]; releases: object[]; comments: { issue: number; body: string }[];
+  /** Blame by "ref:path" (a ref that is not a key, or a path without blame, answers like GitHub does: no object, or an error). */
+  blame: Map<string, FakeBlameRange[]>;
+}
 type Forced = { method?: string; path: RegExp; status?: number; headers?: Record<string, string>; drop?: boolean; once: boolean };
 
 export interface FakeGithub {
@@ -19,6 +25,8 @@ export interface FakeGithub {
   /** Next matching request answers `status` (with `headers`); `drop`: the request is handled, then the socket is cut before any answer. */
   force(f: Omit<Forced, 'once'> & { once?: boolean }): void;
   clearForced(): void;
+  /** The next GraphQL call answers 200 with an error of this type (RATE_LIMITED, FORBIDDEN, ...), as GitHub's GraphQL does. */
+  failGraphql(type: string): void;
   close(): Promise<void>;
 }
 
@@ -38,6 +46,24 @@ export async function startFakeGithub(port = 0, host = 'https://github.example.t
     req.on('end', () => { try { ok(s ? JSON.parse(s) : {}); } catch { ok({}); } });
   });
 
+  // The blame query of github.client.ts only: repository(owner, name).object(expression).blame(path).ranges.
+  const graphqlErrors: string[] = [];
+  const graphql = (res: ServerResponse, body: any) => {
+    const v = body?.variables ?? {};
+    const failing = graphqlErrors.shift();
+    if (failing) return send(res, 200, { data: null, errors: [{ type: failing, message: `forced ${failing}` }] });
+    const repo = repos.get(`${v.owner}/${v.name}`.toLowerCase());
+    if (!repo) return send(res, 200, { data: { repository: null }, errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to a Repository' }] });
+    const ranges = repo.blame.get(`${v.expr}:${v.path}`);
+    const refKnown = [...repo.blame.keys()].some((k) => k.startsWith(`${v.expr}:`));
+    if (!refKnown) return send(res, 200, { data: { repository: { object: null } } });
+    if (!ranges) return send(res, 200, { data: { repository: { object: { blame: null } } }, errors: [{ type: 'NOT_FOUND', message: 'Could not resolve file for path' }] });
+    return send(res, 200, { data: { repository: { object: { blame: { ranges: ranges.map((r) => ({
+      startingLine: r.startingLine, endingLine: r.endingLine,
+      commit: { oid: r.sha, messageHeadline: r.message.split('\n')[0], committedDate: r.date, url: `${repo.html_url}/commit/${r.sha}`, author: { user: r.login ? { login: r.login } : null } },
+    })) } } } } });
+  };
+
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const u = new URL(req.url ?? '/', 'http://x');
     const method = req.method ?? 'GET';
@@ -47,6 +73,7 @@ export async function startFakeGithub(port = 0, host = 'https://github.example.t
     if (f?.once) forced.splice(forced.indexOf(f), 1);
     if (f && !f.drop) return send(res, f.status ?? 500, { message: `forced ${f.status}` }, f.headers);
     if (!tokens.has((req.headers.authorization ?? '').replace(/^Bearer /, ''))) return send(res, 401, { message: 'Bad credentials' });
+    if (method === 'POST' && u.pathname === '/graphql') return graphql(res, body);
     const m = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(u.pathname);
     const repo = m && repos.get(`${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`.toLowerCase());
     if (!m || !repo) return send(res, 404, { message: 'Not Found' });
@@ -93,7 +120,7 @@ export async function startFakeGithub(port = 0, host = 'https://github.example.t
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     tokens, repos, calls,
     addRepo(fullName, opts = {}) {
-      const r: FakeRepo = { id: ++repoIds, full_name: fullName, html_url: `${host}/${fullName}`, private: opts.private ?? true, labels: new Set(), issues: [], releases: opts.releases ?? [], comments: [] };
+      const r: FakeRepo = { id: ++repoIds, full_name: fullName, html_url: `${host}/${fullName}`, private: opts.private ?? true, labels: new Set(), issues: [], releases: opts.releases ?? [], comments: [], blame: new Map() };
       repos.set(fullName.toLowerCase(), r);
       return r;
     },
@@ -106,6 +133,7 @@ export async function startFakeGithub(port = 0, host = 'https://github.example.t
     },
     force(f) { forced.push({ ...f, once: f.once ?? true }); },
     clearForced() { forced.length = 0; },
+    failGraphql(type) { graphqlErrors.push(type); },
     close: () => new Promise<void>((ok) => { server.closeAllConnections(); server.close(() => ok()); }),
   };
   return fake;
