@@ -28,7 +28,9 @@ Une fois activé, un assistant peut par exemple répondre à « combien d'inscri
 - **list_cohorts**, **list_dashboards**, **list_annotations** : nom et taille des cohortes (ni règles ni membres), titres des widgets des tableaux de bord (sans leurs requêtes) et notes datées posées sur les graphiques ;
 - **install_check** : le diagnostic d'installation, avec la correction de chaque problème.
 
-Les projets qui avaient déjà réglé cette liste ne reçoivent pas les trois nouveaux outils d'office : un administrateur les coche dans [Paramètres > Agents IA (MCP)](/settings/mcp).
+Les projets qui avaient encore la liste par défaut d'origine ont reçu les trois outils cohortes, tableaux de bord et notes, et les trois outils de résultats ci-dessous ; une liste modifiée par un administrateur reste telle quelle, il faut alors les cocher dans [Paramètres > Agents IA (MCP)](/settings/mcp).
+
+Trois autres outils sont cochés par défaut : **get_dashboard_results** (les résultats des widgets d'un tableau de bord, chemins de pages masqués ; un widget découpé par une propriété n'est servi que pour le navigateur, le pays, le système et la plateforme, et les widgets de corrélation et d'attribution ne sont pas disponibles), **list_heatmap_pages** et **get_heatmap** (comptages de clics et de défilement d'une page, sans élément ni visiteur). Décochez-les dans la même page si vous ne voulez pas qu'un agent lance ces analyses.
 
 Les outils d'écriture demandent en plus l'interrupteur **Autoriser les écritures** et une clé de portée \`write\` (ou la portée d'écriture du domaine, par exemple \`flags:write\`) :
 

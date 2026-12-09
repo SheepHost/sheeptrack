@@ -80,6 +80,12 @@ export class UsageService implements OnModuleDestroy {
     return (this.stored.get(k) ?? 0) + (this.inflight.get(k) ?? 0) + (this.pending.get(k) ?? 0);
   }
 
+  /** Records a value another writer just committed to org_usage (the replay session counter is bumped in the ingestion transaction): never lowers the cache. */
+  observe(orgId: string, metric: UsageMetric, value: number) {
+    const k = `${orgId}|${usagePeriod(this.now())}|${metric}`;
+    if (value > (this.stored.get(k) ?? -1)) this.stored.set(k, value);
+  }
+
   /** True when the monthly quota bound to `metric` is reached. */
   async overQuota(orgId: string, metric: UsageMetric, limits: OrgLimits): Promise<boolean> {
     const key = LIMIT_OF[metric];

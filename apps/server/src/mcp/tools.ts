@@ -8,11 +8,13 @@ import type { TenantStore } from '../core/tenant-context.js';
 import { ANNOTATIONS_LIMIT, type DashboardsService } from '../dashboards/dashboards.service.js';
 import type { ExperimentsService } from '../experiments/experiments.service.js';
 import type { FlagsService } from '../flags/flags.service.js';
+import type { HeatmapsService } from '../heatmaps/heatmaps.service.js';
 import type { IngestService } from '../ingest/ingest.service.js';
 import type { IssuesService } from '../issues/issues.service.js';
 import { redact, redactName } from '../core/timeline.js';
 import { PATHS_DEFAULT_LIMIT, PATHS_MAX_LIMIT } from '../analytics/sql/paths.js';
 import { checkValueProperty, maskPathsResult, maskWebResult, pathPattern, scrubFields, suppressSmallGroups } from './mask.js';
+import { RESULT_TOOLS } from './results.js';
 
 /** What a tool may touch: the existing services, scoped to the key's tenant. */
 export interface ToolCtx {
@@ -26,6 +28,7 @@ export interface ToolCtx {
   ingest: IngestService;
   cohorts: CohortsService;
   dashboards: DashboardsService;
+  heatmaps: HeatmapsService;
 }
 
 export interface Tool {
@@ -231,6 +234,7 @@ export const TOOLS: Tool[] = [
       return { items: rows.map(annotationView), truncated: rows.length >= ANNOTATIONS_LIMIT };
     },
   },
+  ...RESULT_TOOLS,
   {
     name: 'toggle_flag', write: true, resource: 'flags',
     description: 'Sets a feature flag on (active: true) or off (active: false). "active" is required: the call is idempotent, so repeating it after a timeout cannot undo it. Production flags stay reserved to admins in the dashboard.',

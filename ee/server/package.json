@@ -13,8 +13,10 @@
   },
   "devDependencies": {
     "@nestjs/common": "^11.2.7",
+    "@nestjs/swagger": "^11.4.7",
     "@sheeptrack/server": "workspace:*",
     "@types/node": "^24.19.2",
+    "class-validator": "^0.15.1",
     "typescript": "~5.9.3"
   }
 }

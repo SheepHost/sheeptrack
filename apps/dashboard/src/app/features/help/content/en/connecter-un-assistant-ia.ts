@@ -28,7 +28,9 @@ Once on, an assistant can answer questions such as "how many sign-ups this week 
 - **list_cohorts**, **list_dashboards**, **list_annotations**: cohort name and size (no rules, no members), dashboard widget titles (not their queries) and the dated notes pinned on the charts;
 - **install_check**: the installation check, with the fix for each problem.
 
-Projects that already saved their own list do not get the three new tools automatically: an admin ticks them in [Settings > AI agents (MCP)](/settings/mcp).
+Projects that still had the original default list received the three cohort, dashboard and note tools and the three result tools below; a list an admin changed is left as it was, so tick them in [Settings > AI agents (MCP)](/settings/mcp) if they are missing.
+
+Three more tools are checked by default: **get_dashboard_results** (the results of the widgets of a dashboard, with page paths masked; a widget that splits by a property is only answered for browser, country, system and platform, and the correlation and attribution widgets are not available), **list_heatmap_pages** and **get_heatmap** (click and scroll counts of a page, no element and no visitor). Untick them in the same page if you do not want an agent to run these analyses.
 
 Write tools also need the **Allow writes** switch and a key with the \`write\` scope (or the write scope of one area, such as \`flags:write\`):
 
