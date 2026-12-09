@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { AttributionResult, CorrelationResult, FunnelResult, LifecycleResult, PathsResult, RetentionResult, StickinessResult, TrendsResult, WidgetType } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
+import { Workspace } from '../../core/workspace';
 import { bucketLabel } from '../analytics-shared/analysis';
 import { ChartAnnotation, SeriesChart } from '../analytics-shared/series-chart';
 import { annotationIndex, toChartSeries } from '../insights/insights.logic';
@@ -48,9 +49,11 @@ export class WidgetView {
   protected readonly i18n = inject(I18n);
   protected readonly t = inject(I18n).t;
   protected readonly pct = inject(I18n).pct;
+  private readonly ws = inject(Workspace);
 
-  private readonly trends = computed(() => (this.type() === 'trends' ? (this.result() as TrendsResult) : null));
-  protected readonly funnel = computed(() => { const g = this.type() === 'funnel' ? (this.result() as FunnelResult).groups[0] : null; return g ? barRows(g) : []; });
+  /** A trends result that is not one (an answer from another version) draws an empty chart instead of breaking the whole dashboard. */
+  private readonly trends = computed(() => { const r = this.type() === 'trends' ? (this.result() as TrendsResult | null) : null; return r && Array.isArray(r.buckets) && Array.isArray(r.series) ? r : null; });
+  protected readonly funnel = computed(() => { const g = this.type() === 'funnel' ? (this.result() as FunnelResult | null)?.groups?.[0] : null; return g ? barRows(g) : []; });
   protected readonly topFlows = computed(() => {
     const r = this.type() === 'paths' ? (this.result() as PathsResult) : null;
     return (r?.links ?? []).slice().sort((a, b) => b.value - a.value).slice(0, 6).map((l) => ({ s: l.source.split(':').slice(1).join(':'), t: l.target.split(':').slice(1).join(':'), v: l.value }));
@@ -62,7 +65,7 @@ export class WidgetView {
   protected readonly labels = computed(() => {
     const r = this.result(), lang = this.i18n.lang();
     switch (this.type()) {
-      case 'trends': return (r as TrendsResult).buckets.map((b) => bucketLabel(b, (r as TrendsResult).interval, lang));
+      case 'trends': { const t = this.trends(); return t ? t.buckets.map((b) => bucketLabel(b, t.interval, lang)) : []; }
       case 'retention': return Array.from({ length: (r as RetentionResult).periods + 1 }, (_, k) => `${(r as RetentionResult).period === 'week' ? 'W' : 'D'}${k}`);
       case 'lifecycle': return (r as LifecycleResult).buckets.map((b) => bucketLabel(b, 'day', lang));
       case 'stickiness': return (r as StickinessResult).buckets.map((b) => '' + b.active);
@@ -74,7 +77,7 @@ export class WidgetView {
   protected readonly series = computed(() => {
     const r = this.result();
     switch (this.type()) {
-      case 'trends': return toChartSeries(r as TrendsResult, this.t('ana.previous'));
+      case 'trends': { const t = this.trends(); return t ? toChartSeries(t, this.t('ana.previous')) : []; }
       case 'retention': { const x = r as RetentionResult; return [{ name: this.t('retention.average'), values: average(x.cohorts, x.periods + 1).map((v) => (v ?? 0) * 100) }]; }
       case 'lifecycle': return (['new', 'returning', 'resurrecting', 'dormant'] as const).map((k) => ({ name: this.t('paths.lc.' + k), values: (r as LifecycleResult)[k] }));
       case 'stickiness': return [{ name: this.t('ana.users'), values: (r as StickinessResult).buckets.map((b) => b.users) }];
@@ -85,6 +88,6 @@ export class WidgetView {
   });
   protected readonly notes = computed<ChartAnnotation[]>(() => {
     const t = this.trends();
-    return t ? this.annotations().flatMap((n) => { const i = annotationIndex(t.buckets, n.ts); return i === null ? [] : [{ index: i, text: n.text }]; }) : [];
+    return t ? this.annotations().flatMap((n) => { const i = annotationIndex(t.buckets, n.ts, this.ws.project()?.timezone, t.interval); return i === null ? [] : [{ index: i, text: n.text }]; }) : [];
   });
 }

@@ -70,6 +70,10 @@ test('funnel: strict, loose, window, optional, dropped users and unified identit
   const opt = (await post(pid, 'funnel', { ...q, steps: [{ event: 'fa' }, { event: 'fb', optional: true }, { event: 'fc' }] })).groups[0];
   assert.deepEqual(opt.steps.map((s: any) => s.reached), [6, 6, 1]);
   assert.equal(opt.steps[1].count, 4);
+  assert.equal(opt.steps[2].dropOff, 5);
+  // the users dropped after an optional step are those who did not reach the next one, whether they did the optional step or skipped it
+  const optQ = { ...q, steps: [{ event: 'fa' }, { event: 'fb', optional: true }, { event: 'fc' }] };
+  assert.equal((await post(pid, 'funnel/dropped', { ...optQ, step: 3 })).total, 5);
   // dropped at step 2: u3 and u5, with the session of their last funnel event (replay link)
   const d2 = await post(pid, 'funnel/dropped', { ...q, step: 2 });
   assert.equal(d2.total, 2);
@@ -88,6 +92,15 @@ test('funnel: strict, loose, window, optional, dropped users and unified identit
   await insert(pid, [{ name: 'fa', did: 'u8', at: at(3), props: { plan: 'pro' } }, { name: 'fb', did: 'u8', at: at(3, 0, 1) }]);
   const bd = (await post(pid, 'funnel', { ...q, breakdown: { property: 'plan' } })).groups;
   assert.equal(bd.find((g: any) => g.breakdown === 'pro').steps[1].count, 1);
+  // the dropped list of one breakdown group holds that group's users only (strict and loose), and all of them without a value
+  const ids = (r: any) => r.users.map((u: any) => u.distinctId).sort();
+  for (const order of ['strict', 'loose'] as const) {
+    const g = { ...q, order, breakdown: { property: 'plan' }, step: 3 };
+    assert.deepEqual(ids(await post(pid, 'funnel/dropped', { ...g, breakdownValue: 'pro' })), ['u8'], order);
+    assert.deepEqual(ids(await post(pid, 'funnel/dropped', { ...g, breakdownValue: '(none)' })), order === 'strict' ? ['u2', 'u4', 'u6'] : ['u2', 'u6'], order);
+    assert.equal((await post(pid, 'funnel/dropped', { ...g, breakdownValue: 'nobody' })).total, 0, order);
+    assert.equal((await post(pid, 'funnel/dropped', g)).total, order === 'strict' ? 4 : 3, order);
+  }
 });
 
 test('retention: day cohorts (hand-computed)', async () => {

@@ -1,0 +1,46 @@
+name: SheepTrack source maps
+description: Upload the source maps (and Android R8 mapping files) of a build to a SheepTrack server, so error stacks are readable.
+author: SheepTrack
+branding:
+  icon: upload-cloud
+  color: green
+
+inputs:
+  host:
+    description: Base URL of your SheepTrack server (https; http is accepted for localhost only).
+    required: true
+  api-key:
+    description: Private key (sk_...) with the "Upload source maps" scope. Pass it from a repository secret.
+    required: true
+  path:
+    description: >-
+      What to upload, one entry per line: a folder searched for *.map files, a single .map or mapping.txt file, or a pattern such as
+      dist/**/*.map. Names are kept relative to the folder (or to the fixed part of the pattern).
+    required: false
+    default: dist
+  release:
+    description: Release the files belong to. It must be exactly the "release" your SDK sends. Default, the tag name on a tag build, else the commit SHA.
+    required: false
+    default: ''
+  cli-version:
+    description: Version of @sheeptrack/cli to run (npm tag or version).
+    required: false
+    default: latest
+
+outputs:
+  release:
+    description: The release the files were uploaded under.
+    value: ${{ steps.upload.outputs.release }}
+
+runs:
+  using: composite
+  steps:
+    - id: upload
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/run.mjs"
+      env:
+        INPUT_HOST: ${{ inputs.host }}
+        INPUT_API_KEY: ${{ inputs.api-key }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_RELEASE: ${{ inputs.release }}
+        INPUT_CLI_VERSION: ${{ inputs.cli-version }}

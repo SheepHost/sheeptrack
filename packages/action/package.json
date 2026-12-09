@@ -1,0 +1,14 @@
+{
+  "name": "@sheeptrack/action",
+  "version": "0.0.0",
+  "private": true,
+  "description": "GitHub Action that uploads source maps to SheepTrack",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/run.test.mjs"
+  }
+}
