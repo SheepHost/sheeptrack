@@ -1,7 +1,7 @@
 {
   "name": "@sheeptrack/cli",
   "version": "0.3.2",
-  "description": "SheepTrack command line: upload source maps and Android R8 mappings",
+  "description": "SheepTrack command line: install the web SDK (setup), upload source maps and Android R8 mappings",
   "type": "module",
   "license": "MIT",
   "bin": {
@@ -15,7 +15,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test test/cli.test.mjs",
-    "test:coverage": "node -e \"fs.mkdirSync('coverage',{recursive:true})\" && node --test --enable-source-maps --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info test/cli.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:coverage": "node -e \"fs.mkdirSync('coverage',{recursive:true})\" && node --test --enable-source-maps --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info test/*.test.mjs"
   }
 }
