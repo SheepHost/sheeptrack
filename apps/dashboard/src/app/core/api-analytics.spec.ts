@@ -11,8 +11,8 @@ describe('toQueryFilters', () => {
     expect(toQueryFilters({ ...f('30d'), env: 'prod', version: '1.2' }, NOW)).toEqual({ lastDays: 30, environment: 'prod', appVersion: '1.2' });
     expect(toQueryFilters(f('24h'), NOW)).toEqual({ lastDays: 1 });
   });
-  it('uses absolute bounds for 1h and makes custom dateTo exclusive', () => {
-    expect(toQueryFilters(f('1h'), NOW).dateFrom).toBe('2026-10-25T11:00:00.000Z');
+  it('keeps 1h relative (lastHours) and makes custom dateTo exclusive', () => {
+    expect(toQueryFilters(f('1h'), NOW)).toEqual({ lastHours: 1 });
     inTimezone('UTC', () => expect(toQueryFilters(f('custom', '2026-10-01', '2026-10-03'), NOW)).toEqual({ dateFrom: '2026-10-01T00:00:00.000Z', dateTo: '2026-10-04T00:00:00.000Z' }));
   });
   it('reads custom days as local days (the bounds the other views show), ends at the next local midnight', () => {
@@ -39,10 +39,10 @@ describe('toQueryFilters', () => {
     });
     expect(toQueryFilters(f('custom', 'nope', '2026-10-01'), NOW)).toEqual({ lastDays: 7 });
   });
-  it('builds the last hour from the clock it is given, so a refresh later gives later bounds', () => {
+  it('builds absolute bounds of the last hour for endpoints that need them from the clock it is given', () => {
     const later = new Date(NOW.getTime() + 90_000);
-    expect(toQueryFilters(f('1h'), NOW).dateFrom).toBe('2026-10-25T11:00:00.000Z');
-    expect(toQueryFilters(f('1h'), later).dateFrom).toBe('2026-10-25T11:01:30.000Z');
+    expect(rangeDates(f('1h'), NOW).dateFrom).toBe('2026-10-25T11:00:00.000Z');
+    expect(rangeDates(f('1h'), later).dateFrom).toBe('2026-10-25T11:01:30.000Z');
   });
   it('gives heatmap endpoints a dateFrom for relative ranges', () => {
     expect(rangeDates(f('7d'), NOW)).toEqual({ dateFrom: '2026-10-18T12:00:00.000Z' });
