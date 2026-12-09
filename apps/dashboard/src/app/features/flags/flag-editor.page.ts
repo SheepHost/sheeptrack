@@ -11,7 +11,7 @@ import { Workspace } from '../../core/workspace';
 import { Badge, Button, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl, Select, Skeleton, Toasts, Toggle } from '../../ui';
 import { FlagHistory } from './flag-history';
 import { FlagRules } from './flag-rules';
-import { FlagForm, FormErrors, canWriteFlag, emptyForm, formToWrite, reachPreview, rowToForm, serverErrorField } from './flag.model';
+import { FlagForm, FormErrors, canWriteFlag, emptyForm, formToWrite, reachPreview, rowToForm, serverErrorField, inUseDetails } from './flag.model';
 import { patchAt, removeAt } from '../../core/list';
 
 @Component({
@@ -294,11 +294,23 @@ export class FlagEditorPage {
   protected async remove(): Promise<void> {
     const p = this.project();
     if (!p) return;
+    this.errors.set({}); // a refusal of a previous attempt must not stay on screen next to the new outcome
     try {
       await firstValueFrom(this.api.remove(p, this.id()));
       this.toasts.show(this.t('flags.deleted'), 'success');
       await this.router.navigate(['/flags'], { queryParams: this.filters.params() });
-    } catch { this.toasts.show(this.t('flags.saveFailed'), 'error'); }
+    } catch (e) {
+      const inUse = e instanceof HttpErrorResponse && e.status === 409 ? inUseDetails(e.error) : null;
+      if (inUse) {
+        // Still referenced: say by what, so the user can fix it (the editor stays open, the message is at the top of the form).
+        const parts = [
+          inUse.flags.length ? this.t('flags.inUseFlags', { list: inUse.flags.join(', ') }) : '',
+          inUse.experiments.length ? this.t('flags.inUseExperiments', { list: inUse.experiments.join(', ') }) : '',
+        ].filter(Boolean);
+        this.errors.set({ '': `${this.t('flags.inUse', { key: this.form().key })} ${parts.join(' ')}` });
+        window.scrollTo({ top: 0 });
+      } else this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'flags.forbidden' : 'flags.saveFailed'), 'error');
+    }
   }
 
   protected async evaluate(): Promise<void> {
