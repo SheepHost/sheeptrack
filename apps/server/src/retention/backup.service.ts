@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { spawn } from 'node:child_process';
 import { config } from '../config.js';
-import { S3Service } from '../core/s3.service.js';
+import { S3Service, S3Store } from '../core/s3.service.js';
 import { runLocked } from '../core/lock.js';
 import { MetricsService } from '../core/metrics.service.js';
 import { Counter, Gauge } from 'prom-client';
@@ -30,14 +30,18 @@ export function pgEnv(url: string): NodeJS.ProcessEnv {
 @Injectable()
 export class BackupService {
   private readonly log = new Logger('Backup');
+  /** The dumps' own bucket when BACKUP_S3_BUCKET is set, otherwise the live one. */
+  private readonly store: S3Store;
+  private warned = false;
 
   private readonly failures: Counter;
   private readonly lastSuccess: Gauge;
 
-  constructor(private readonly s3: S3Service, metrics: MetricsService) {
+  constructor(live: S3Service, metrics: MetricsService) {
     this.failures = new Counter({ name: 'sheeptrack_backup_failures_total', help: 'Daily backups that failed', registers: [metrics.registry] });
     this.lastSuccess = new Gauge({ name: 'sheeptrack_backup_last_success_timestamp_seconds', help: 'Unix time of the last successful backup (0 until one succeeds since the process started)', registers: [metrics.registry] });
     this.lastSuccess.set(0);
+    this.store = config.backupS3 ? new S3Store(config.backupS3) : live;
   }
 
   @Cron('15 4 * * *')
@@ -58,9 +62,13 @@ export class BackupService {
       this.log.warn('DATABASE_BACKUP_URL (or DATABASE_MIGRATE_URL) is not set: backup skipped');
       return null;
     }
+    if (!config.backupS3 && !this.warned) {
+      this.warned = true;
+      this.log.warn(`dumps are stored in the live bucket "${this.store.bucket}" under ${BACKUP_PREFIX}; set BACKUP_S3_BUCKET (and its own keys) to keep them apart`);
+    }
     const dump = await this.dump(url);
     const key = `${BACKUP_PREFIX}sheeptrack-${now.toISOString().replace(/[-:]/g, '').replace(/\..*/, '')}.dump`;
-    await this.s3.put(key, dump, 'application/octet-stream');
+    await this.store.put(key, dump, 'application/octet-stream');
     const pruned = await this.prune(now);
     this.lastSuccess.set(Math.floor(Date.now() / 1000));
     this.log.log(`backup ${key} (${dump.length} bytes), ${pruned} old backup(s) removed`);
@@ -81,8 +89,8 @@ export class BackupService {
 
   async prune(now = new Date()): Promise<number> {
     const old: string[] = [];
-    for await (const o of this.s3.list(BACKUP_PREFIX)) if (now.getTime() - o.lastModified.getTime() > config.backupRetentionDays * DAY) old.push(o.key);
-    await this.s3.deleteKeys(old);
+    for await (const o of this.store.list(BACKUP_PREFIX)) if (now.getTime() - o.lastModified.getTime() > config.backupRetentionDays * DAY) old.push(o.key);
+    await this.store.deleteKeys(old);
     return old.length;
   }
 }

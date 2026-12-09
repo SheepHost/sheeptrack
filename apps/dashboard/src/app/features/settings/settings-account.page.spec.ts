@@ -42,6 +42,60 @@ describe('SettingsAccountPage', () => {
     expect(c.error()).not.toBe('');
   });
 
+  it('disables TOTP with a backup code typed with spaces and capitals', async () => {
+    const { c, http } = await setup();
+    c.code.set('ABCDE FGHJK');
+    const p = c.disable(new Event('submit'));
+    const req = http.expectOne('/api/v1/auth/totp/disable');
+    expect(req.request.body).toEqual({ code: 'ABCDEFGHJK' });
+    req.flush({ totpEnabled: false });
+    await p;
+  });
+
+  it('shows the backup codes returned by enabling, once, and keeps them out of the page after "saved"', async () => {
+    const { f, c, http, auth } = await setup();
+    auth.user.set({ id: 'u', email: 'a@b.c', totpEnabled: false });
+    c.code.set('123456');
+    const p = c.verify(new Event('submit'));
+    http.expectOne('/api/v1/auth/totp/verify').flush({ totpEnabled: true, backupCodes: ['abcde-fghjk', 'mnpqr-stuvw'] });
+    await p;
+    f.detectChanges();
+    expect(auth.user()?.backupCodesRemaining).toBe(2);
+    expect(f.nativeElement.textContent).toContain('abcde-fghjk');
+    c.backupCodes.set(null);
+    f.detectChanges();
+    expect(f.nativeElement.textContent).not.toContain('abcde-fghjk');
+    expect(f.nativeElement.textContent).toContain('2');
+  });
+
+  it('regenerates the backup codes with an app code only', async () => {
+    const { c, http, auth } = await setup();
+    c.regenCode.set('abcde-fghjk');
+    await c.regenerate(new Event('submit'));
+    http.expectNone('/api/v1/auth/totp/backup-codes');
+    expect(c.regenError()).not.toBe('');
+    c.regenCode.set('123 456');
+    const p = c.regenerate(new Event('submit'));
+    const req = http.expectOne('/api/v1/auth/totp/backup-codes');
+    expect(req.request.body).toEqual({ code: '123456' });
+    req.flush({ backupCodes: Array.from({ length: 10 }, (_, i) => 'aaaaa-bbbb' + i) });
+    await p;
+    expect(auth.user()?.backupCodesRemaining).toBe(10);
+    expect(c.backupCodes()?.length).toBe(10);
+  });
+
+  it('keeps the old codes on screen state untouched when the app code is refused', async () => {
+    const { c, http, auth } = await setup();
+    auth.user.set({ id: 'u', email: 'a@b.c', totpEnabled: true, backupCodesRemaining: 4 });
+    c.regenCode.set('123456');
+    const p = c.regenerate(new Event('submit'));
+    http.expectOne('/api/v1/auth/totp/backup-codes').flush({}, { status: 401, statusText: 'Unauthorized' });
+    await p;
+    expect(auth.user()?.backupCodesRemaining).toBe(4);
+    expect(c.backupCodes()).toBeNull();
+    expect(c.regenError()).not.toBe('');
+  });
+
   it('rejects a malformed code without calling the server', async () => {
     const { c, http } = await setup();
     c.code.set('12');

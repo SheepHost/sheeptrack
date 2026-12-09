@@ -1,0 +1,75 @@
+/** Pure geometry of the series chart (no DOM), so its edge cases are unit tested. A missing value is NaN: the line breaks there. */
+
+/** Round step so axes read 0, 50, 100... */
+export function niceStep(max: number, intervals = 4): number {
+  if (!(max > 0)) return 1;
+  const raw = max / intervals, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+}
+
+/** A value from the server (number, null for an empty bucket) as a plotted number: NaN when there is nothing to plot. */
+export const plotted = (v: number | null | undefined): number => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
+
+/** Axis of the values: always contains 0, extends below it for negative values, ticks on multiples of `step`. NaN values are ignored. */
+export function niceDomain(values: readonly number[], intervals = 4): { lo: number; hi: number; step: number } {
+  let min = 0, max = 0;
+  for (const v of values) if (Number.isFinite(v)) { if (v < min) min = v; if (v > max) max = v; }
+  const step = niceStep(max - min, intervals);
+  const lo = min < 0 ? Math.floor(min / step) * step : 0;
+  let hi = Math.ceil(max / step) * step;
+  if (hi <= lo) hi = lo + step;
+  return { lo, hi, step };
+}
+
+/** Tick values of a domain, rounded so that 0.1 steps do not print as 0.30000000000000004. */
+export function domainTicks(d: { lo: number; hi: number; step: number }): number[] {
+  const n = Math.round((d.hi - d.lo) / d.step);
+  return Array.from({ length: n + 1 }, (_, k) => Math.round((d.lo + k * d.step) * 1e9) / 1e9);
+}
+
+/** Linear resample of `a` onto `n` points (for interpolating between periods with different lengths). A gap (NaN) stays a gap. */
+export function resample(a: number[], n: number): number[] {
+  if (!a.length) return new Array(n).fill(0);
+  if (a.length === 1 || n === 1) return new Array(n).fill(a[0]);
+  return Array.from({ length: n }, (_, j) => {
+    const x = (j * (a.length - 1)) / (n - 1), i = Math.floor(x), f = x - i;
+    return a[i] + ((a[Math.min(i + 1, a.length - 1)] - a[i]) * f);
+  });
+}
+
+/** Tween between two plotted values; a gap on either side jumps to the target (NaN would otherwise last until the end of the tween). */
+export const lerp = (from: number, to: number, e: number): number => (Number.isNaN(from) || Number.isNaN(to) ? to : from + (to - from) * e);
+
+export interface Point { x: number; y: number }
+/** Runs of consecutive plotted points: a gap ends a run, so the line is not drawn through (or down to zero over) an empty bucket. */
+export function runs(xs: readonly number[], ys: readonly number[]): Point[][] {
+  const out: Point[][] = [];
+  let cur: Point[] = [];
+  ys.forEach((y, i) => {
+    if (Number.isNaN(y)) { if (cur.length) out.push(cur); cur = []; } else cur.push({ x: xs[i], y });
+  });
+  if (cur.length) out.push(cur);
+  return out;
+}
+/** SVG path of the lines of `runs` (a one-point run draws nothing: see `lonePoints`). */
+export const linePath = (rs: Point[][]): string => rs.map((r) => r.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('')).join('');
+/** SVG path of the area between the runs and the baseline `base`. */
+export const areaPath = (rs: Point[][], base: number): string =>
+  rs.filter((r) => r.length > 1).map((r) => `${r.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('')}L${r[r.length - 1].x.toFixed(1)} ${base.toFixed(1)}L${r[0].x.toFixed(1)} ${base.toFixed(1)}Z`).join('');
+/** Points with no neighbour: a line cannot show them, so they are drawn as dots. */
+export const lonePoints = (rs: Point[][]): Point[] => rs.filter((r) => r.length === 1).map((r) => r[0]);
+
+/** Bar from the zero line `base` to the value at `y`: up (rounded top) or down (rounded bottom); empty when it has no height. */
+export function barPath(x: number, y: number, w: number, base: number, r = 4): string {
+  const h = Math.abs(base - y);
+  if (!(h > 0) || !(w > 0)) return '';
+  const rr = Math.min(r, h, w / 2);
+  if (y > base) return `M${x} ${base}V${y - rr}Q${x} ${y} ${x + rr} ${y}H${x + w - rr}Q${x + w} ${y} ${x + w} ${y - rr}V${base}Z`;
+  return `M${x} ${base}V${y + rr}Q${x} ${y} ${x + rr} ${y}H${x + w - rr}Q${x + w} ${y} ${x + w} ${y + rr}V${base}Z`;
+}
+
+/** x of point `i` among `n`: a lone point sits in the middle of the plot, not against the axis. */
+export function pointX(i: number, n: number, left: number, width: number, band: boolean): number {
+  if (band) return left + ((i + 0.5) / n) * width;
+  return left + (n < 2 ? width / 2 : (i / (n - 1)) * width);
+}
