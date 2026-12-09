@@ -10,8 +10,10 @@ SheepTrack follows an "open core" model: the core is under open licenses, and th
 - **Who pays for what.**
   - *Free and open* (AGPL or MIT): the whole core, self-hosted or not. Analytics, replay, flags, experiments, cohorts, dashboards, API, MCP, SDKs. No license key is required to use any of it.
   - *Paid*: the `ai_replay`, `extended_replay`, `s3_export`, `sso` and `audit_log_advanced` modules. On our hosted offer, a module is added to an organization's subscription. When self-hosted, it is enabled with a signed license key (`SHEEPTRACK_LICENSE_KEY`), verified offline (`docs/install.md`).
-  - The `ai_replay` code is in `ee/` (commercial license). The guards for the other modules are in the AGPL core: the code stays readable and modifiable, but using the paid modules in production requires the subscription or the key. The `extended_replay`, `s3_export` and `audit_log_advanced` modules have no functionality yet.
-  - Never behind a key: user sign-in (including through an SSO that is already configured), export of an organization's data (GDPR), and the basic audit log.
+  - The code of `ai_replay` (AI session summaries) and `sso` (organization SSO: connection settings, verified domains, enforcement and sign-in through the organization's identity provider) is in `ee/` (commercial license). The guards for the other modules are in the AGPL core: the code stays readable and modifiable, but using the paid modules in production requires the subscription or the key. The `extended_replay`, `s3_export` and `audit_log_advanced` modules have no functionality yet.
+  - The sign-in options of the core stay free: password, TOTP and the instance-wide OIDC provider (`OIDC_ISSUER`). Only the per-organization SSO is paid.
+  - Never behind a key: password and TOTP sign-in, the instance-wide OIDC sign-in, export of an organization's data (GDPR), and the basic audit log.
+  - An organization that configured SSO and then loses the module (or runs the community edition) is never locked out: SSO enforcement is only applied while the module is available, so its members sign in with their password again. The stored configuration is kept and applies again when the module comes back.
 - **Name and logo**: "SheepTrack" and the logo are not covered by these licenses. A fork must change the name and the logo.
 
 Third-party dependencies remain under their own licenses. CI checks that they are permissive (the "permissive licenses only" job).

@@ -11,7 +11,7 @@ In the other direction, `ee/` can use the core: it does so through the package n
 
 | Folder | Role |
 |---|---|
-| `server/` | Package `@sheeptrack/ee-server`: Nest modules loaded at startup. Today: `ai_replay` (AI session summaries, `server/src/replay-ai`). |
+| `server/` | Package `@sheeptrack/ee-server`: Nest modules loaded at startup. Today: `ai_replay` (AI session summaries, `server/src/replay-ai`) and `sso` (organization SSO, `server/src/sso`). |
 | `tools/` | Publisher tools: issuing license keys. Never installed on a customer's side. |
 
 ## How the server finds `ee/`
@@ -30,7 +30,7 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 
 1. Create the folder in `ee/server/src/<module>/` with its Nest module; put its routes there under `@RequireModule('<key>')` (`@sheeptrack/server/modules/require-module.js`).
 2. Add it to `edition.modules` and `edition.provides` in `ee/server/src/index.ts`.
-3. If the core needs to depend on it (an MCP tool, for example), define an optional injection token in `apps/server/src/modules/` and provide it from `ee/` (see `SESSION_SUMMARIZER` for `ai_replay`). The core checks whether it is present; it imports nothing.
+3. If the core needs to depend on it (an MCP tool, for example), define an optional injection token in `apps/server/src/modules/` and provide it from `ee/` (see `SESSION_SUMMARIZER` for `ai_replay` and `SSO_ENFORCEMENT` for `sso`). The core checks whether it is present; it imports nothing.
 4. The valid module keys are in `apps/server/src/modules/keys.ts` (and `MODULE_KEYS` in `ee/tools/license-lib.mjs`; a test checks that they are identical).
 
 ## Modules
@@ -38,7 +38,7 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 | Key | Status |
 |---|---|
 | `ai_replay` | In `ee/server`. The `ai-summary` routes and the organization AI key (write) are behind the guard. |
-| `sso` | Code in the core (`apps/server/src/orgs/sso.controller.ts`), guard placed on the configuration. SSO sign-in itself is never blocked. |
+| `sso` | In `ee/server/src/sso`. Routes `/organizations/:orgId/sso*` (setup behind the guard; reading, removal and switching enforcement off stay open) and `/auth/sso/login`, `/auth/sso/callback` (402 without the module). Enforcement of SSO on a domain is provided to the core through the `SSO_ENFORCEMENT` token and only applies while the organization has the module. The tables (`sso_connections`, `org_domains`) stay in the core schema. |
 | `extended_replay`, `s3_export`, `audit_log_advanced` | Reserved key, no functionality yet: see `docs/TODO.md`. |
 
 ## Who decides whether a module is available

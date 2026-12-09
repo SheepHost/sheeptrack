@@ -2,9 +2,10 @@
 // (apps/server/src/modules/ee-loader.ts); nothing outside ee/ imports it.
 import type { Edition } from '@sheeptrack/server/modules/ee-loader.js';
 import { ReplayAiModule } from './replay-ai/replay-ai.module.js';
+import { SsoModule } from './sso/sso.module.js';
 
 export const edition: Edition = {
   apiVersion: 1,
-  modules: [ReplayAiModule],
-  provides: ['ai_replay'],
+  modules: [ReplayAiModule, SsoModule],
+  provides: ['ai_replay', 'sso'],
 };

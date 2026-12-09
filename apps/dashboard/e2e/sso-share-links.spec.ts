@@ -188,6 +188,30 @@ test('SSO: an admin reads but cannot change; without the module the setup is off
   await expect(p3.getByText('Could not load the SSO settings.')).toBeVisible();
 });
 
+test('SSO: without the commercial edition (404) or the module (402) the screen shows the paid-module state, not a load error', async ({ page }) => {
+  for (const status of [404, 402]) {
+    const p = await page.context().newPage();
+    const s = fresh(); s.ssoLoadStatus = status; s.modules = [];
+    await mockApi(p, s);
+    await p.goto('/organization?tab=sso');
+    const card = p.locator('[data-test="sso-unavailable"]');
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('Organization SSO');
+    await expect(card).toContainText('is not part of your plan');
+    await expect(card.getByRole('link', { name: /plans/i })).toBeVisible();
+    await expect(p.getByText('Could not load the SSO settings.')).toHaveCount(0);
+    await expect(p.getByRole('button', { name: 'Save connection' })).toHaveCount(0);
+    await p.close();
+  }
+  // Another failure stays a retryable load error.
+  const p = await page.context().newPage();
+  const s = fresh(); s.ssoLoadStatus = 500;
+  await mockApi(p, s);
+  await p.goto('/organization?tab=sso');
+  await expect(p.getByText('Could not load the SSO settings.')).toBeVisible();
+  await expect(p.locator('[data-test="sso-unavailable"]')).toHaveCount(0);
+});
+
 test('Share links: list, revoke own, others only for admins, rollback on refusal', async ({ page }) => {
   const s = fresh(); s.role = 'member';
   await mockApi(page, s);

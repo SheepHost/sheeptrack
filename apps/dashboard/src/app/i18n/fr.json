@@ -1209,7 +1209,7 @@
   "premium.module.s3_export": "Export vers S3",
   "premium.module.s3_export.hint": "Le module « Export vers S3 » n'est pas inclus dans votre plan. Il est inclus à partir du plan Premium.",
   "premium.module.sso": "SSO de l'organisation",
-  "premium.module.sso.hint": "Le module « SSO de l'organisation » n'est pas inclus dans votre plan. Il est inclus à partir du plan Entreprise.",
+  "premium.module.sso.hint": "Le module « SSO de l'organisation » n'est pas inclus dans votre plan ou votre licence. Il est inclus à partir du plan Entreprise, et avec une clé de licence sur une instance auto-hébergée. Sans lui, les membres de l'organisation se connectent avec leur mot de passe.",
   "premium.module.audit_log_advanced": "Journal d'audit avancé",
   "premium.module.audit_log_advanced.hint": "Le module « Journal d'audit avancé » n'est pas inclus dans votre plan. Il est inclus à partir du plan Entreprise.",
   "org.plan": "Plan",

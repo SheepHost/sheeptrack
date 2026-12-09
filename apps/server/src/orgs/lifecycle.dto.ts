@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsInt, IsObject, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsInt, IsObject, IsOptional, IsString, IsUUID, Length, Matches, Max, Min } from 'class-validator';
 
 export class RequestDeletionDto {
   @ApiPropertyOptional({ description: 'Grace period in days (default ORG_DELETION_GRACE_DAYS)', minimum: 0, maximum: 90 })
@@ -14,21 +14,6 @@ export class GrantSupportDto {
 export class ImpersonateDto {
   @ApiProperty() @IsUUID() organizationId: string;
   @ApiProperty() @IsUUID() userId: string;
-}
-
-export class SsoConnectionDto {
-  @ApiProperty({ example: 'https://id.example.com' }) @IsString() @MaxLength(300) issuer: string;
-  @ApiProperty() @IsString() @Length(1, 300) clientId: string;
-  @ApiPropertyOptional({ description: 'Required on creation; stored AES-256-GCM encrypted and never returned' }) @IsOptional() @IsString() @Length(1, 500) clientSecret?: string;
-  @ApiPropertyOptional() @IsOptional() @IsBoolean() enabled?: boolean;
-}
-
-export class DomainDto {
-  @ApiProperty({ example: 'acme.com' }) @IsString() @Matches(/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i) domain: string;
-}
-
-export class DomainEnforceDto {
-  @ApiProperty() @IsBoolean() ssoEnforced: boolean;
 }
 
 export class PlanDto {

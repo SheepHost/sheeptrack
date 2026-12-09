@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import pg from 'pg';
 import type { AddressInfo } from 'node:net';
-import { Client, start, uuid7, type Harness } from './harness.js';
+import { Client, ssoLoaded, start, uuid7, type Harness } from './harness.js';
 
 const run = randomUUID().slice(0, 8);
 const WHSEC = 'whsec_e2e';
@@ -274,6 +274,17 @@ async function hostedOrg(label: string) {
   return { c, id, url: `/api/v1/organizations/${id}/billing`, cus: `cus_${id}`, sub: `sub_${label}_${run}` };
 }
 type Org = Awaited<ReturnType<typeof hostedOrg>>;
+
+/**
+ * A premium route to probe the gate through. The organization SSO setup is one when the commercial edition is loaded (400 once past the
+ * guard, because the issuer is not https); the community edition has no premium route, so the gate's own answer stands in for it.
+ */
+async function ssoProbe(o: Org, body: unknown): Promise<{ status: number; json: any; text: string }> {
+  if (await ssoLoaded()) return o.c.req('PUT', `/api/v1/organizations/${o.id}/sso`, body);
+  const { MODULE_GATE } = await import('../modules/gate.js');
+  try { await h.app.get<import('../modules/gate.js').ModuleGate>(MODULE_GATE).assert(o.id, 'sso'); return { status: 400, json: {}, text: '' }; }
+  catch (e: any) { return { status: e.getStatus(), json: e.getResponse(), text: '' }; }
+}
 const evt = (sub: string, type = 'customer.subscription.updated') => ({ id: `evt_${randomUUID()}`, type, data: { object: { id: sub, object: 'subscription' } } });
 /** Puts a live subscription at the fake Stripe for the organization and delivers the webhook. */
 async function subscribe(o: Org, items: [string, number][], extra: Partial<FakeSub> = {}) {
@@ -739,7 +750,7 @@ test('modules: the gate answers 402 module_required through HTTP; Premium opens 
   const { MODULE_GATE } = await import('../modules/gate.js');
   const gate = h.app.get<import('../modules/gate.js').ModuleGate>(MODULE_GATE);
   const body = { issuer: 'http://idp.example.com', clientId: 'x', clientSecret: 'y' }; // refused later (https): 400 proves the guard let the call through
-  const sso = () => o.c.req('PUT', `/api/v1/organizations/${o.id}/sso`, body);
+  const sso = () => ssoProbe(o, body);
   const refused = { statusCode: 402, error: 'module_required', module: 'sso', message: 'The "sso" module is not part of this plan or licence' };
   const none = await sso();
   assert.equal(none.status, 402, none.text);
@@ -769,7 +780,7 @@ test('modules: the gate answers 402 module_required through HTTP; Premium opens 
 
 test('modules: sso stays after a downgrade to Premium until the period end, then answers 402; concurrent requests during a webhook never see a 5xx or a mix', async () => {
   const o = await hostedOrg('modrm');
-  const sso = () => o.c.req('PUT', `/api/v1/organizations/${o.id}/sso`, { issuer: 'http://idp.example.com', clientId: 'x', clientSecret: 'y' });
+  const sso = () => ssoProbe(o, { issuer: 'http://idp.example.com', clientId: 'x', clientSecret: 'y' });
   await subscribe(o, [[P.enterpriseEur, 3]]);
   subs.get(o.sub)!.items.data[0].price.id = P.premiumEur;
   subs.get(o.sub)!.items.data[0].quantity = 1;

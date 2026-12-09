@@ -1,34 +1,22 @@
-import { Body, Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Post, Query, Req, Res } from '@nestjs/common';
-import { EntitlementsService } from '../billing/entitlements.service.js';
-import { ipBucket } from '../ingest/guard.lib.js';
+import { Body, Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Post, Req, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
-import { config, secureCookies } from '../config.js';
-import { AuditService } from '../core/audit.service.js';
-import { PrismaService, type Tx } from '../core/prisma.service.js';
+import { config } from '../config.js';
+import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { AuthService, normalizeEmail } from './auth.service.js';
 import { NoTenant, Public, Tenant } from './decorators.js';
 import { EmailDto, LoginDto, ResetPasswordDto, SignupDto, SwitchOrgDto, TotpCodeDto, VerifyEmailDto } from './dto.js';
-import { OIDC_COOKIE, OIDC_TOTP_COOKIE, OidcService, canAutoLink, implicitLinkAllowed, ssoRedirectUri, type OidcChecks, type OidcClientConfig } from './oidc.service.js';
-import { SsoService } from './sso.service.js';
+import { OIDC_TOTP_COOKIE, OidcService, canAutoLink, implicitLinkAllowed, type OidcChecks } from './oidc.service.js';
+import { TOTP_PATH, finishOidc, finishOidcLogin, setOidcState, takeOidcState } from './oidc-flow.js';
 import type { User } from '../generated/prisma/client.js';
-
-const FLOW_PATH = '/api/v1/auth';
-const TOTP_PATH = '/api/v1/auth/oidc';
-const flowCookie = { httpOnly: true, sameSite: 'lax' as const, secure: secureCookies };
-
-interface OidcState extends OidcChecks { sso?: string; link?: string }
 
 @ApiTags('auth')
 @Controller('api/v1')
 export class AuthController {
   private readonly log = new Logger('OIDC');
 
-  constructor(
-    private readonly auth: AuthService, private readonly oidc: OidcService, private readonly sso: SsoService,
-    private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly entitlements: EntitlementsService,
-  ) {}
+  constructor(private readonly auth: AuthService, private readonly oidc: OidcService, private readonly prisma: PrismaService) {}
 
   @Public()
   @Get('auth/config')
@@ -200,51 +188,6 @@ export class AuthController {
     return this.auth.me(user.id, p.org);
   }
 
-  // ---- OIDC: per-organization SSO (FR-ORG-09) ----
-  @Public()
-  @Get('auth/sso/login')
-  async ssoLogin(@Query('email') email: string | undefined, @Req() req: Request, @Res() res: Response) {
-    this.auth.throttle(`sso:${ipBucket(req.ip)}`, 10 / 60, 10);
-    const conn = typeof email === 'string' && email.length <= 254 ? await this.sso.forEmail(email) : null;
-    if (!conn) throw new NotFoundException('No SSO for this address');
-    const { url, checks } = await this.oidc.start(conn.client, ssoRedirectUri());
-    await this.setState(res, checks, { sso: conn.orgId });
-    res.redirect(url);
-  }
-
-  @Public()
-  @Get('auth/sso/callback')
-  async ssoCallback(@Req() req: Request, @Res() res: Response) {
-    const state = await this.takeState(req, res);
-    const conn = state.sso && !state.link ? await this.sso.forOrg(state.sso) : null;
-    if (!conn) throw new ForbiddenException('SSO flow expired');
-    const info = await this.finish(req, state, conn.client);
-    if (!info.email || !info.emailVerified || !(await this.sso.domainVerified(conn.orgId, info.email))) {
-      throw new ForbiddenException('The identity provider did not vouch for an e-mail of a verified domain');
-    }
-    let user = await this.prisma.user.findUnique({ where: { oidcIssuer_oidcSubject: { oidcIssuer: info.issuer, oidcSubject: info.subject } } });
-    if (!user) {
-      const byEmail = await this.prisma.user.findUnique({ where: { email: normalizeEmail(info.email) } });
-      if (byEmail && !implicitLinkAllowed(byEmail) && !(await this.sso.mayLinkExisting(conn.orgId, byEmail.id, info.email))) {
-        throw new ForbiddenException('An account already exists for this e-mail: log in with your password, then link your SSO identity in your profile');
-      }
-      user = byEmail
-        ? await this.prisma.user.update({ where: { id: byEmail.id }, data: { oidcIssuer: info.issuer, oidcSubject: info.subject, emailVerifiedAt: byEmail.emailVerifiedAt ?? new Date() } })
-        : await this.prisma.user.create({ data: { email: normalizeEmail(info.email), name: info.name, oidcIssuer: info.issuer, oidcSubject: info.subject, emailVerifiedAt: new Date() } });
-    }
-    // Just-in-time membership; an existing role (e.g. owner) is never downgraded. A new member takes a paid seat (Enterprise).
-    const uid = user.id;
-    const isMember = async (tx: Tx) => !!(await tx.membership.findUnique({ where: { userId_organizationId: { userId: uid, organizationId: conn.orgId } }, select: { userId: true } }));
-    await this.entitlements.withSeat(conn.orgId, { alreadyMember: isMember }, async (tx) => {
-      await tx.membership.upsert({
-        where: { userId_organizationId: { userId: uid, organizationId: conn.orgId } },
-        create: { userId: uid, organizationId: conn.orgId, role: 'member' }, update: {},
-      });
-    });
-    await this.audit.log(conn.orgId, `user:${user.id}`, 'sso.login', user.id);
-    await this.finishLogin(res, user, conn.orgId);
-  }
-
   @NoTenant()
   @Get('me')
   me(@Tenant() t: TenantStore) {
@@ -269,26 +212,9 @@ export class AuthController {
     if (t.principal?.support) throw new ForbiddenException('Not available during a support session');
   }
 
-  private async setState(res: Response, checks: OidcChecks, extra: { sso?: string; link?: string }) {
-    const signed = await this.auth.signToken('oidc-state', { ...checks, ...extra }, 600);
-    res.cookie(OIDC_COOKIE, signed, { ...flowCookie, path: FLOW_PATH, maxAge: 600_000 });
-  }
-
-  /** Reads and clears the state cookie; only a token of type "oidc-state" is accepted (never a session). */
-  private async takeState(req: Request, res: Response): Promise<OidcState> {
-    const raw = req.cookies?.[OIDC_COOKIE];
-    res.clearCookie(OIDC_COOKIE, { path: FLOW_PATH });
-    const state = await this.auth.readToken<OidcState & Record<string, unknown>>('oidc-state', raw);
-    if (!state) throw new ForbiddenException('OIDC flow expired');
-    return state;
-  }
-
-  private finish(req: Request, checks: OidcChecks, client?: OidcClientConfig) {
-    return this.oidc.finish(new URL(req.originalUrl, config.publicUrl), checks, client).catch((err) => {
-      this.log.warn(`callback failed: ${(err as Error).message}`);
-      throw new ForbiddenException('OIDC authentication failed');
-    });
-  }
+  private setState(res: Response, checks: OidcChecks, extra: { sso?: string; link?: string }) { return setOidcState(this.auth, res, checks, extra); }
+  private takeState(req: Request, res: Response) { return takeOidcState(this.auth, req, res); }
+  private finish(req: Request, checks: OidcChecks) { return finishOidc(this.oidc, this.log, req, checks); }
 
   private async completeLink(req: Request, res: Response, userId: string, info: { issuer: string; subject: string }) {
     const p = await this.auth.authenticate(req);
@@ -299,15 +225,5 @@ export class AuthController {
     res.redirect('/');
   }
 
-  /** TOTP accounts do not get a session straight from the IdP: a short-lived pending token waits for the code. */
-  private async finishLogin(res: Response, user: User, orgId?: string) {
-    if (user.totpEnabled) {
-      const pending = await this.auth.signToken('oidc-totp', { sub: user.id, org: orgId }, 300);
-      res.cookie(OIDC_TOTP_COOKIE, pending, { ...flowCookie, path: TOTP_PATH, maxAge: 300_000 });
-      return res.redirect('/?totp=required');
-    }
-    await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-    await this.auth.issueSession(res, user.id, orgId);
-    res.redirect('/');
-  }
+  private finishLogin(res: Response, user: User, orgId?: string) { return finishOidcLogin(this.auth, this.prisma, res, user, orgId); }
 }

@@ -1,16 +1,9 @@
-// SaaS organization features: e-mail verification and sign-up abuse limits (FR-ORG-11), plans (FR-ORG-07), SSO secret at rest (FR-ORG-09),
-// support access (FR-ORG-13), session token confusion.
+// SaaS organization features: e-mail verification and sign-up abuse limits (FR-ORG-11), plans (FR-ORG-07),
+// support access (FR-ORG-13), session token confusion. The organization SSO (FR-ORG-09) is tested in ee/server/src/e2e/sso.e2e.ts.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import dns from 'node:dns/promises';
-import { syncBuiltinESMExports } from 'node:module';
-import { Client, grantModules, start, type Harness } from './harness.js';
-
-// The SSO issuer check resolves the host (SSRF guard): answer id.example.com with a public IP, keep the rest real.
-const realLookup = dns.lookup;
-(dns as { lookup: unknown }).lookup = (h: string, o: object) => (h === 'id.example.com' ? Promise.resolve([{ address: '93.184.216.34', family: 4 }]) : (realLookup as (...a: unknown[]) => unknown)(h, o));
-syncBuiltinESMExports();
+import { Client, start, type Harness } from './harness.js';
 
 const OPERATOR_EMAIL = `operator-${randomUUID()}@e2e.test`;
 process.env.REQUIRE_EMAIL_VERIFICATION = 'true';
@@ -118,7 +111,6 @@ test('plans: operator CRUD, limits applied to the organization without restart',
   assert.equal((await op.client.req('POST', '/api/v1/operator/plans', { name: `bad-${randomUUID()}`, limits: { bogus: 1 } })).status, 400);
   const plan = await op.client.req('POST', '/api/v1/operator/plans', { name: `tiny-${randomUUID()}`, limits: { projects: 1 }, features: { sso: false } });
   assert.equal(plan.status, 201, plan.text);
-  await grantModules(h); // the module is available: the plan still switches SSO off
   const set = await op.client.req('PATCH', `/api/v1/operator/organizations/${A.orgId}`, { planId: plan.json.id });
   assert.equal(set.status, 200, set.text);
 
@@ -127,61 +119,10 @@ test('plans: operator CRUD, limits applied to the organization without restart',
   assert.equal((await A.client.req('POST', '/api/v1/projects', { name: 'two' })).status, 429, 'plan limit');
   assert.equal((await op.client.req('DELETE', `/api/v1/operator/plans/${plan.json.id}`)).status, 409, 'plan in use');
 
-  assert.equal((await A.client.req('PUT', `/api/v1/organizations/${A.orgId}/sso`, { issuer: 'https://id.example.com', clientId: 'c', clientSecret: 's' })).status, 403, 'feature switched off by the plan');
-  assert.equal((await A.client.req('POST', `/api/v1/organizations/${A.orgId}/sso/domains`, { domain: 'plan-off.example.com' })).status, 403, 'domains too');
-  assert.equal((await A.client.req('POST', `/api/v1/organizations/${A.orgId}/sso/domains/plan-off.example.com/verify`)).status, 403, 'verify too');
   await op.client.req('PATCH', `/api/v1/operator/plans/${plan.json.id}`, { limits: { projects: 5 }, features: {} });
   assert.equal((await A.client.req('POST', '/api/v1/projects', { name: 'two' })).status, 201, 'raised limit seen at once');
   const orgs = await op.client.req('GET', '/api/v1/operator/organizations');
   assert.ok(orgs.json.items.some((o: { id: string }) => o.id === A.orgId));
-});
-
-test('SSO: client secret encrypted at rest and never returned, domain needs a DNS proof', async () => {
-  const { decrypt } = await import('../core/crypto.js');
-  const A = await verifiedUser('sso');
-  const base = `/api/v1/organizations/${A.orgId}/sso`;
-  await grantModules(h); // no licence or Stripe in this suite; the 402 itself is covered by modules.e2e.ts and billing.e2e.ts
-  const secret = `very-secret-${randomUUID()}`;
-  assert.equal((await A.client.req('PUT', base, { issuer: 'http://id.example.com', clientId: 'c', clientSecret: secret })).status, 400, 'https only');
-  const put = await A.client.req('PUT', base, { issuer: 'https://id.example.com/', clientId: 'client-1', clientSecret: secret });
-  assert.equal(put.status, 200, put.text);
-  assert.ok(!put.text.includes(secret));
-  const row = (await q(`SELECT client_secret_enc FROM sso_connections WHERE organization_id=$1`, [A.orgId])).rows[0].client_secret_enc as string;
-  assert.ok(!row.includes(secret) && !Buffer.from(row.split('.').at(-1)!, 'base64url').includes(secret), 'ciphertext at rest');
-  assert.equal(decrypt(row), secret);
-  const get = await A.client.req('GET', base);
-  assert.ok(!get.text.includes(secret) && !get.text.includes(row));
-  assert.equal(get.json.connection.hasSecret, true);
-  assert.match(get.json.redirectUri, /\/api\/v1\/auth\/sso\/callback$/);
-  const upd = await A.client.req('PUT', base, { issuer: 'https://id.example.com', clientId: 'client-2' });
-  assert.equal(upd.status, 200, 'secret kept when omitted');
-  assert.equal(decrypt((await q(`SELECT client_secret_enc FROM sso_connections WHERE organization_id=$1`, [A.orgId])).rows[0].client_secret_enc), secret);
-
-  const domain = `sso-${randomUUID().slice(0, 8)}.example.com`;
-  const add = await A.client.req('POST', `${base}/domains`, { domain });
-  assert.equal(add.status, 201, add.text);
-  assert.equal(add.json.dnsRecord.name, `_sheeptrack-verify.${domain}`);
-  assert.equal((await A.client.req('POST', `${base}/domains/${domain}/verify`)).status, 422, 'no TXT record');
-  assert.equal((await A.client.req('PATCH', `${base}/domains/${domain}`, { ssoEnforced: true })).status, 409, 'unverified domain cannot be enforced');
-  // Enforced SSO (DNS proof and connection forced in the DB): password login, invitation sign-up and old sessions all refused.
-  await q(`UPDATE org_domains SET verified_at = now() WHERE organization_id=$1 AND domain=$2`, [A.orgId, domain]);
-  await q(`UPDATE sso_connections SET enabled = true WHERE organization_id=$1`, [A.orgId]);
-  const domainUser = await verifiedUser('sso-member', `member-${randomUUID().slice(0, 8)}@${domain}`);
-  assert.equal((await A.client.req('PATCH', `${base}/domains/${domain}`, { ssoEnforced: true })).status, 200);
-  assert.equal((await domainUser.client.req('GET', '/api/v1/me')).status, 401, 'password session of the domain revoked');
-  assert.equal((await A.client.req('GET', '/api/v1/me')).status, 200, 'the enforcing owner keeps theirs');
-  const login = await new Client(h.base).req('POST', '/api/v1/auth/login', { email: domainUser.email, password: PASSWORD });
-  assert.equal(login.status, 403);
-  assert.equal(login.json.ssoRequired, true);
-  const invitee = `new-${randomUUID().slice(0, 8)}@${domain}`;
-  assert.equal((await A.client.req('POST', `/api/v1/organizations/${A.orgId}/invitations`, { email: invitee, role: 'member' })).status, 201);
-  const accept = await new Client(h.base).req('POST', '/api/v1/invitations/accept', { token: /invitation\/([\w-]+)/.exec([...mails].reverse().find((m) => m.to === invitee)!.text)![1], password: PASSWORD });
-  assert.equal(accept.status, 403, accept.text);
-  assert.equal(accept.json.ssoRequired, true);
-  assert.equal((await q(`SELECT 1 FROM users WHERE email=$1`, [invitee])).rowCount, 0, 'no password account created');
-  // Member of another organization cannot touch it.
-  const B = await verifiedUser('sso-b');
-  assert.equal((await B.client.req('GET', base)).status, 404);
 });
 
 test('support access flow', async () => {

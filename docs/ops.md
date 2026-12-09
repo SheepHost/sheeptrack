@@ -190,7 +190,9 @@ reads `error` and `module`). The decision:
   the due date (`retainedUntil`); ended subscription: denied;
 - otherwise (self-hosted, or `multi` without Stripe): denied. An organization with no plan or subscription has no modules.
 Without an organization (instance task), only the license can grant. If reading the subscription fails, the error propagates (500):
-the module never opens by default. The `features.sso = false` field of a plan remains an operator switch: it refuses (403) the entire SSO configuration (sign-in, domains, verification, application) even if the module is available. SSO sign-in and deletion stay open.
+the module never opens by default. The `features.sso = false` field of a plan remains an operator switch: it refuses (403) the entire SSO configuration (sign-in, domains, verification, application) even if the module is available. Reading and deleting the configuration stay open.
+
+SSO of an organization is a module of the commercial edition (`ee/`). Enforcement ("require SSO" on a verified domain) only applies while the organization has the module: in the community edition, with a licence that is over, or after the subscription ended, the members of an enforced domain sign in with their password again, and `/auth/sso/login` answers 402 (404 without `ee/`). The configuration stays in the database and enforcement applies again when the module comes back. Sessions of the domain that were revoked when enforcement was switched on are not restored.
 
 ## /metrics
 

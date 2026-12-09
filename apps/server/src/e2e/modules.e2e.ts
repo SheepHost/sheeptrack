@@ -3,7 +3,7 @@
 // Works with and without the commercial edition.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { grantModules, signup, start, type Harness } from './harness.js';
+import { Client, grantModules, signup, ssoLoaded, start, type Harness } from './harness.js';
 
 const denied = new Set<string>();
 
@@ -33,7 +33,17 @@ test('GET /modules tells each organization what it has; a stranger gets a 404', 
   assert.equal((await B.client.req('GET', `/api/v1/organizations/${A.orgId}/modules`)).status, 404);
 });
 
-test('sso: setting it up is a 402 for A with a stable body, B gets past the guard; reading and removing stay open for A', async () => {
+test('sso (commercial edition only): the routes are absent in the community edition', async (t) => {
+  if (await ssoLoaded()) return t.skip('edition loaded: covered by the test below and by ee/server/src/e2e/sso.e2e.ts');
+  const base = `/api/v1/organizations/${B.orgId}/sso`;
+  assert.equal((await B.client.req('GET', base)).status, 404);
+  assert.equal((await B.client.req('PUT', base, { issuer: 'https://idp.example.com', clientId: 'x', clientSecret: 'y' })).status, 404);
+  assert.equal((await B.client.req('DELETE', base)).status, 404);
+  assert.equal((await new Client(h.base).req('GET', '/api/v1/auth/sso/login?email=a@acme.example')).status, 404);
+});
+
+test('sso: setting it up is a 402 for A with a stable body, B gets past the guard; reading and removing stay open for A', async (t) => {
+  if (!(await ssoLoaded())) return t.skip('community edition: the routes are in ee/');
   const body = { issuer: 'http://idp.example.com', clientId: 'x', clientSecret: 'y' }; // refused later (https), which proves the guard let it through
   const a = await A.client.req('PUT', `/api/v1/organizations/${A.orgId}/sso`, body);
   assert.equal(a.status, 402, a.text);
