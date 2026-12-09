@@ -91,7 +91,7 @@ const NEW = '__new', MANAGE = '__manage';
           </ng-container>
         </st-toolbar>
         @if (ws.linkMiss(); as m) {
-          <div class="miss" role="status" data-test="link-miss">
+          <div class="row small miss" role="status" data-test="link-miss">
             <span>{{ missText(m) }}</span>
             <button st-button variant="ghost" size="sm" type="button" (click)="ws.clearMiss()">{{ t('common.close') }}</button>
           </div>
@@ -142,8 +142,8 @@ const NEW = '__new', MANAGE = '__manage';
     .body { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); align-content: start; flex: 1; min-width: 0; }
     .main { min-width: 0; }
     main { outline: none; }
-    .miss { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); max-width: 1120px; margin: var(--sp-2) auto 0; padding: var(--sp-2) var(--sp-4); background: var(--surface-2); border-radius: var(--r-control); font-size: var(--fs-13); }
-    .miss span { flex: 1 1 16rem; min-width: 0; }
+    .miss { max-width: 1120px; margin: var(--sp-2) auto 0; padding: var(--sp-2) var(--sp-4); background: var(--surface-2); border-radius: var(--r-control); }
+    .miss span { flex: 1 1 16rem; }
     .tabs { max-width: 1120px; margin-inline: auto; padding-inline: var(--sp-5); }
     .more { anchor-name: --st-filters; }
     .ghchip { anchor-name: --st-github; max-width: 14rem; } .ghchip .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
