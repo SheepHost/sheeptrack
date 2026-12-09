@@ -35,6 +35,7 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
     if (path === '/api/v1/projects') return reply(200, [project]);
     if (path === '/api/v1/organizations/org-1') return reply(200, { id: 'org-1', name: 'Test organization', plan: null });
     if (path === '/api/v1/organizations/org-1/billing') return reply(200, { enabled: true, status: 'active', plan: null, billingPlan: 'enterprise', modules: s.modules, plans: [] });
+    if (path === '/api/v1/organizations/org-1/modules') return reply(200, { modules: Object.fromEntries(['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'].map((k) => [k, s.modules.includes(k)])), license: null });
     if (path === '/api/v1/billing/catalog') return reply(200, { enabled: true, defaultCurrency: 'eur', currencies: ['eur'], plans: [] });
     if (path === '/api/v1/organizations/org-1/sso' && method === 'GET') {
       if (s.ssoLoadStatus !== 200) return reply(s.ssoLoadStatus, { message: 'boom' });
