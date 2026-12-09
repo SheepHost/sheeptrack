@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { baseCfg, load, mockFetch, restoreHistory, tick, useTimers } from './helpers.js';
+import { baseCfg, lazyLoad, load, mockFetch, restoreHistory, tick, useTimers } from './helpers.js';
 
 // One test, one init: the listeners of an SDK instance stay on `window` for the whole file.
 beforeEach(() => { restoreHistory(); useTimers(); localStorage.clear(); });
@@ -18,12 +18,14 @@ it('hostile 100 KB messages and stacks do not freeze the page (normalisation is 
   for (const h of hostile) {
     dispatchEvent(new ErrorEvent('error', { message: h, error: Object.assign(new TypeError(h), { stack: `TypeError: x\n    at ${h} (${h}.js:1:1)\n    at ${h}`.slice(0, 100_000) }) }));
   }
-  expect(performance.now() - t0).toBeLessThan(3000);
+  await lazyLoad(); // the fingerprint code loads on the first error, then handles the queued ones: the time below includes that work
+  expect(performance.now() - t0).toBeLessThan(3500);
 
   const reject = (reason: unknown) => dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason }));
   expect(() => { reject({ name: 'Odd', message: { a: 1 } }); reject(undefined); reject(null); reject(42); reject({ name: 'N'.repeat(300), message: 'm' }); }).not.toThrow();
   // differ only after the 500th character: the server, which caps the message at 500, cannot tell them apart either
   for (const tail of ['AAA', 'BBB']) dispatchEvent(new ErrorEvent('error', { message: 'x'.repeat(500) + tail, error: new Error('x'.repeat(500) + tail) }));
+  await lazyLoad();
   await tick(5000);
 
   const errs = be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$error');
