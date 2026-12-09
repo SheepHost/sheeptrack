@@ -29,6 +29,8 @@ Without consent nothing is written to storage (no cookie, localStorage or sessio
 
 Consent banner: once a choice exists, a floating "Manage my cookies" button lets visitors withdraw at any time. Put `data-pt-consent-open` on your own footer link to replace it (`<a href="#" data-pt-consent-open>Manage my cookies</a>`). The banner takes the page font and colours; set `--pt-primary`, `--pt-primary-text`, `--pt-bg`, `--pt-text`, `--pt-border`, `--pt-font`, `--pt-radius` on `:root` to match the brand exactly (dashboard colours win). The floating button, `data-pt-consent-open`, `--pt-*`, `consent.get` and `consent.onChange` need 0.2.0 or later.
 
+Full reference (every option, method, event, limit and framework recipe): [sdk-web.md](https://github.com/TuroYT/sheeptrack/blob/main/docs/sdk-web.md). HTTP format for your own client: [ingestion-protocol.md](https://github.com/TuroYT/sheeptrack/blob/main/docs/ingestion-protocol.md).
+
 ## Astro
 
 ```astro

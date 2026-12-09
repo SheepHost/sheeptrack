@@ -80,7 +80,9 @@ Replay captures screen images (2 per second during interaction, scaled to half s
 - views passed to \`SheepTrack.mask(view)\`;
 - whole screens marked with \`SheepTrack.noCapture(activity)\`.
 
-Windows with \`FLAG_SECURE\` and dialogs are not captured. In Compose, add \`Modifier.sheepMask()\` to each sensitive field: Compose fields are not detected automatically. \`SheepTrack.replay.pause()\` and \`resume()\` suspend recording on a sensitive screen. \`ReplayOptions(wifiOnly = true)\` holds uploads until an unmetered network.`,
+Windows with \`FLAG_SECURE\` and dialogs are not captured. In Compose, add \`Modifier.sheepMask()\` to each sensitive field: Compose fields are not detected automatically. \`SheepTrack.replay.pause()\` and \`resume()\` suspend recording on a sensitive screen. \`ReplayOptions(wifiOnly = true)\` holds uploads until an unmetered network.
+
+Every option, method, event and limit is listed in the [Android SDK reference](https://github.com/TuroYT/sheeptrack/blob/main/docs/sdk-android.md).`,
     },
   ],
   related: ['prise-en-main', 'installer-sdk-web', 'identifier-utilisateurs', 'evenements-personnalises', 'erreurs-et-sourcemaps'],
