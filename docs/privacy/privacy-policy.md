@@ -14,7 +14,7 @@ On behalf of its customers, SheepTrack collects the following data on the sites 
 
 - usage events (page views, clicks, errors, performance metrics);
 - a non-tracking anonymous identifier, generated in the browser (no cookie by default);
-- session recordings (replay): input fields and sensitive content are masked by default;
+- session recordings (replay): form fields are masked by default; other page content is recorded unless the site owner masks or blocks it;
 - identification data (user ID, traits) only if the visitor has given consent;
 - consent log (choices, timestamp, banner version);
 - IP address, used for country-level geolocation and then deleted or truncated.

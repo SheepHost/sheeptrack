@@ -55,7 +55,9 @@ export interface Playlist {
 }
 export interface SessionComment { id: string; sessionId: string; offsetMs: number; text: string; createdAt: string; author: { id: string; name: string } | null }
 export interface TimelineEvent { id: string; ts: string; name: string; distinctId: string; props: Record<string, unknown> }
-export interface SessionDetail { session: SessionRow; events: TimelineEvent[] }
+/** Events left out of a very long session: `count` of them, between `events[afterIndex]` and the next one (`from`/`to` bound the gap). */
+export interface TimelineOmitted { count: number; afterIndex: number; from: string; to: string }
+export interface SessionDetail { session: SessionRow; events: TimelineEvent[]; truncated?: boolean; totalEvents?: number; omitted?: TimelineOmitted | null }
 /** hasFullSnapshot: a checkpoint, playback can start from this chunk (absent from older servers). */
 export interface ChunkInfo { seq: number; kind: 'dom' | 'frames'; bytes: number; firstTs: string; lastTs: string; hasFullSnapshot?: boolean }
 export type IssueStatus = 'open' | 'resolved' | 'ignored' | 'regressed';
@@ -72,6 +74,13 @@ export interface IssueSession {
   id: string; distinctId: string; startedAt: string; durationMs: number; errorCount: number; hasReplay: boolean; platform: string | null; appVersion: string | null; country: string | null;
   /** First occurrence of the issue in this session, and how many times it happened there. */
   errorAt?: string; occurrences?: number;
+}
+/** Commit that last changed the line of the top in-app frame at the release (GitHub blame): login only, no e-mail. `reason` says why there is none. */
+export interface SuspectCommit {
+  commit: { sha: string; authorLogin: string | null; message: string; committedAt: string | null; url: string } | null;
+  reason: 'not_linked' | 'no_release' | 'no_frame' | 'not_found' | 'paused' | 'unavailable' | null;
+  frame: { path: string; line: number; ref: string } | null;
+  pausedUntil?: string | null;
 }
 export interface IssueDetail { issue: Issue; occurrences: Occurrence[]; sessions: IssueSession[] }
 export type SegmentTone = 'good' | 'bad' | 'neutral';
@@ -148,6 +157,8 @@ export class ObserveApi {
   setIssueStatus(project: string, id: string, status: 'open' | 'resolved' | 'ignored') {
     return this.patch<Issue>(`${this.p(project)}/issues/${seg(id)}`, { status });
   }
+  /** Commit that last changed the top in-app frame of an error, at its release (GitHub blame). */
+  suspectCommit(project: string, id: string) { return this.get<SuspectCommit>(`${this.p(project)}/issues/${seg(id)}/suspect-commit`); }
   /** Opens (or returns the existing) GitHub issue of an error in the project's linked repo. */
   createGithubIssue(project: string, id: string) { return this.post<Issue>(`${this.p(project)}/issues/${seg(id)}/github`, {}); }
 
