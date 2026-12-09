@@ -41,6 +41,7 @@ const fakePrices = new Map<string, Record<string, unknown>>([
   [P.extraEur, { id: P.extraEur, active: true, currency: 'eur', type: 'recurring', unit_amount: 3300, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1 } }],
 ]);
 const subs = new Map<string, FakeSub>();
+const sessions: { id: string; customer: string; status: string }[] = [];
 const subscription: FakeSub = { id: SUB, customer: CUS, status: 'active', cancel_at_period_end: false, items: { data: [{ id: 'si_legacy', price: { id: PRICE }, quantity: 1, current_period_end: PERIOD_END }] } };
 subs.set(SUB, subscription);
 let itemSeq = 0;
@@ -63,7 +64,21 @@ const fake = http.createServer((req, res) => {
     const forced = forcedStatus.get(`${req.method} ${path}`);
     if (forced) return send({ error: { message: 'forced failure' } }, forced);
     if (path === '/v1/customers') return send({ id: `cus_${body.get('metadata[org_id]')}` });
-    if (path === '/v1/checkout/sessions') return send({ url: 'https://checkout.stripe.test/s' });
+    if (path === '/v1/checkout/sessions' && req.method === 'GET') {
+      const q = new URL(req.url!, 'http://x').searchParams;
+      return send({ data: sessions.filter((x) => x.customer === q.get('customer') && x.status === q.get('status')), has_more: false });
+    }
+    if (path === '/v1/checkout/sessions') {
+      const id = `cs_${++itemSeq}_${run}`;
+      sessions.push({ id, customer: body.get('customer') ?? '', status: 'open' });
+      return send({ id, url: 'https://checkout.stripe.test/s' });
+    }
+    const expire = /^\/v1\/checkout\/sessions\/([^/]+)\/expire$/.exec(path);
+    if (expire) { const x = sessions.find((s) => s.id === expire[1]); if (x) x.status = 'expired'; return send({ id: expire[1], status: 'expired' }); }
+    if (path === '/v1/subscriptions' && req.method === 'GET') {
+      const q = new URL(req.url!, 'http://x').searchParams;
+      return send({ data: [...subs.values()].filter((x) => x.customer === q.get('customer')), has_more: false });
+    }
     if (path === '/v1/billing_portal/sessions') return send({ url: 'https://billing.stripe.test/p' });
     const price = /^\/v1\/prices\/(.+)$/.exec(path);
     if (price) return fakePrices.has(price[1]) ? send(fakePrices.get(price[1])) : send({ error: { message: 'No such price' } }, 404);
@@ -138,7 +153,7 @@ test('checkout creates the customer once and a subscription session for the plan
   const r = await owner.req('POST', `/api/v1/organizations/${orgId}/billing/checkout`, { planId: proId });
   assert.equal(r.status, 201, r.text);
   assert.equal(r.json.url, 'https://checkout.stripe.test/s');
-  const s = calls.find((c) => c.path === '/v1/checkout/sessions')!;
+  const s = calls.find((c) => c.method === 'POST' && c.path === '/v1/checkout/sessions')!;
   assert.equal(s.body.get('line_items[0][price]'), PRICE);
   assert.equal(s.body.get('client_reference_id'), orgId);
   assert.equal((await plan()).stripe_customer_id, CUS);
@@ -800,4 +815,123 @@ test('ingestion quotas follow the plan: free allowance, then the Premium allowan
     await h.owner.query(`UPDATE billing_settings SET free_limits = '${JSON.stringify(FREE_LIMITS)}', premium_limits = '${JSON.stringify(PREMIUM_LIMITS)}' WHERE id = 'default'`);
     h.app.get(EntitlementsService).invalidate();
   }
+});
+
+test('checkout: concurrent requests leave one open session; a later one expires the earlier ones; a pending or active subscription, or a scheduled deletion, refuses a new session', async () => {
+  const o = await hostedOrg('twice');
+  const open = () => sessions.filter((s) => s.customer === o.cus && s.status === 'open').length;
+  const before = calls.filter((c) => c.method === 'POST' && c.path === '/v1/checkout/sessions').length;
+  const burst = await Promise.all([1, 2, 3, 4].map(() => checkout(o, { plan: 'premium', currency: 'eur' })));
+  assert.ok(burst.every((r) => r.status === 201), burst.map((r) => r.text).join());
+  assert.equal(calls.filter((c) => c.method === 'POST' && c.path === '/v1/checkout/sessions').length - before, 4);
+  assert.equal(open(), 1, 'only the newest unpaid session can still be paid');
+  assert.equal((await checkout(o, { plan: 'enterprise', seats: 5 })).status, 201);
+  assert.equal(open(), 1);
+  // a pending payment and an active subscription refuse a new session
+  subs.set(o.sub, { id: o.sub, customer: o.cus, status: 'incomplete', currency: 'eur', cancel_at_period_end: false, items: { data: [{ id: `si_${++itemSeq}`, price: { id: P.premiumEur }, quantity: 1, current_period_end: PERIOD_END }] } });
+  assert.equal((await webhook(evt(o.sub))).status, 200);
+  assert.equal((await checkout(o, { plan: 'premium' })).status, 409);
+  subs.get(o.sub)!.status = 'active';
+  assert.equal((await webhook(evt(o.sub))).status, 200);
+  assert.equal((await checkout(o, { plan: 'premium' })).status, 409);
+  assert.equal((await checkout(o, { plan: 'enterprise', seats: 4 })).status, 409);
+  // a scheduled deletion refuses a new session (organization without a subscription)
+  const d = await hostedOrg('delcheckout');
+  assert.equal((await d.c.req('POST', `/api/v1/organizations/${d.id}/deletion`, { graceDays: 1 })).status, 200);
+  assert.equal((await checkout(d, { plan: 'premium' })).status, 409);
+});
+
+test('a second paid subscription of the same customer is ended at Stripe and never mirrored; a stale mirrored one gives way', async () => {
+  const o = await hostedOrg('dup');
+  await subscribe(o, [[P.premiumEur, 1]]);
+  const dup = `${o.sub}_dup`;
+  subs.set(dup, { id: dup, customer: o.cus, status: 'active', currency: 'eur', cancel_at_period_end: false, items: { data: [{ id: `si_${++itemSeq}`, price: { id: P.enterpriseEur }, quantity: 9, current_period_end: PERIOD_END }] } });
+  assert.equal((await webhook(evt(dup))).status, 200);
+  assert.equal(subs.get(dup)!.status, 'canceled');
+  assert.equal(subs.get(o.sub)!.status, 'active');
+  const b = await row(o);
+  assert.deepEqual([b.billing_plan, b.billing_seats], ['premium', 0]);
+  assert.equal((await h.owner.query('SELECT stripe_subscription_id FROM organizations WHERE id = $1', [o.id])).rows[0].stripe_subscription_id, o.sub);
+  // replaying the mirrored subscription's own event changes nothing and cancels nothing
+  assert.equal((await webhook(evt(o.sub))).status, 200);
+  assert.equal(subs.get(o.sub)!.status, 'active');
+  // the mirrored subscription is already ended at Stripe (its event is late): the new one is the real one
+  subs.get(o.sub)!.status = 'canceled';
+  const next = `${o.sub}_next`;
+  subs.set(next, { id: next, customer: o.cus, status: 'active', currency: 'eur', cancel_at_period_end: false, items: { data: [{ id: `si_${++itemSeq}`, price: { id: P.premiumEur }, quantity: 1, current_period_end: PERIOD_END }] } });
+  assert.equal((await webhook(evt(next))).status, 200);
+  assert.equal(subs.get(next)!.status, 'active');
+  assert.equal((await h.owner.query('SELECT stripe_subscription_id FROM organizations WHERE id = $1', [o.id])).rows[0].stripe_subscription_id, next);
+});
+
+test('portal changes are held to the same rules as checkout: seats within 3 and the members, one plan line, Premium quantity 1; corrections do not prorate', async () => {
+  const o = await hostedOrg('portal');
+  await subscribe(o, [[P.enterpriseEur, 5]]);
+  const item = () => subs.get(o.sub)!.items.data[0];
+  // seats lowered below the minimum
+  item().quantity = 1;
+  assert.equal((await webhook(evt(o.sub))).status, 200);
+  assert.equal(item().quantity, 3);
+  assert.equal(updatesOf(o.sub).at(-1)!.body.get('proration_behavior'), 'none');
+  assert.equal((await row(o)).billing_seats, 3);
+  // seats lowered below the members (owner + 4 = 5 members)
+  await addMembers(o, 4);
+  item().quantity = 4;
+  assert.equal((await webhook(evt(o.sub))).status, 200);
+  assert.equal(item().quantity, 5);
+  assert.equal((await row(o)).billing_seats, 5);
+  // seats above the cap
+  item().quantity = 50_000;
+  assert.equal((await webhook(evt(o.sub))).status, 200);
+  assert.equal(item().quantity, 10_000);
+  assert.equal((await row(o)).billing_seats, 10_000);
+  // inside the rules: nothing is sent back to Stripe
+  item().quantity = 8;
+  const n = updatesOf(o.sub).length;
+  assert.equal((await webhook(evt(o.sub))).status, 200);
+  assert.equal(updatesOf(o.sub).length, n);
+  assert.equal((await row(o)).billing_seats, 8);
+  // a second plan line added in the portal: the highest plan stays, the other goes
+  subs.get(o.sub)!.items.data.push({ id: `si_${++itemSeq}`, price: { id: P.premiumEur }, quantity: 2, current_period_end: PERIOD_END });
+  assert.equal((await webhook(evt(o.sub))).status, 200);
+  assert.deepEqual(subs.get(o.sub)!.items.data.map((i) => [i.price.id, i.quantity]), [[P.enterpriseEur, 8]]);
+  // Premium with a quantity of 3 is a quantity of 1
+  const p = await hostedOrg('portalprem');
+  await subscribe(p, [[P.premiumEur, 3]]);
+  assert.equal(subs.get(p.sub)!.items.data[0].quantity, 1);
+  assert.deepEqual([(await row(p)).billing_plan, (await row(p)).billing_seats], ['premium', 0]);
+  // Stripe refusing the correction: the webhook fails (Stripe retries), the mirror does not move
+  forcedStatus.set(`POST /v1/subscriptions/${p.sub}`, 500);
+  try {
+    subs.get(p.sub)!.items.data[0].quantity = 2;
+    assert.notEqual((await webhook(evt(p.sub))).status, 200);
+  } finally { forcedStatus.delete(`POST /v1/subscriptions/${p.sub}`); }
+  assert.equal((await webhook(evt(p.sub))).status, 200);
+  assert.equal(subs.get(p.sub)!.items.data[0].quantity, 1);
+});
+
+test('organization deletion ends every live subscription of the customer and expires open sessions, not only the mirrored one', async () => {
+  const o = await hostedOrg('delall');
+  await subscribe(o, [[P.premiumEur, 1]]);
+  const other = `${o.sub}_other`, gone = `${o.sub}_gone`;
+  const mk = (id: string, status: string) => subs.set(id, { id, customer: o.cus, status, currency: 'eur', cancel_at_period_end: false, items: { data: [{ id: `si_${++itemSeq}`, price: { id: P.premiumEur }, quantity: 1, current_period_end: PERIOD_END }] } });
+  mk(other, 'active'); mk(gone, 'canceled');
+  sessions.push({ id: `cs_open_${run}_delall`, customer: o.cus, status: 'open' });
+  const { PurgeService } = await import('../retention/purge.service.js');
+  const n = calls.length;
+  await h.app.get(PurgeService).deleteOrganization(o.id);
+  assert.equal(subs.get(o.sub)!.status, 'canceled');
+  assert.equal(subs.get(other)!.status, 'canceled');
+  const deleted = calls.slice(n).filter((c) => c.method === 'DELETE').map((c) => c.path);
+  assert.ok(deleted.includes(`/v1/subscriptions/${other}`) && !deleted.includes(`/v1/subscriptions/${gone}`), 'an already ended subscription is left alone');
+  assert.equal(sessions.find((s) => s.id === `cs_open_${run}_delall`)!.status, 'expired');
+  assert.equal((await h.owner.query('SELECT 1 FROM organizations WHERE id = $1', [o.id])).rowCount, 0);
+  // listing the subscriptions failing: the organization stays for the next run
+  const k = await hostedOrg('delfail');
+  await subscribe(k, [[P.premiumEur, 1]]);
+  forcedStatus.set('GET /v1/subscriptions', 500);
+  try { await assert.rejects(h.app.get(PurgeService).deleteOrganization(k.id)); } finally { forcedStatus.delete('GET /v1/subscriptions'); }
+  assert.equal((await h.owner.query('SELECT 1 FROM organizations WHERE id = $1', [k.id])).rowCount, 1);
+  await h.app.get(PurgeService).deleteOrganization(k.id);
+  assert.equal(subs.get(k.sub)!.status, 'canceled');
 });
