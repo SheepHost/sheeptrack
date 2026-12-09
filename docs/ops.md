@@ -13,12 +13,22 @@ Several replicas: only one runs each task (PostgreSQL session lock).
 
 ## Added environment variables
 
-`DATABASE_MIGRATE_URL` (also used by the backup: the application role is subject to RLS and would see nothing), `METRICS_TOKEN`,
+`DATABASE_MIGRATE_URL` (startup migrations; also the backup connection when `DATABASE_BACKUP_URL` is not set), `DATABASE_BACKUP_URL` (read-only role `sheeptrack_backup` for the backup: the application role is subject to RLS and would see nothing; when set, `entrypoint.sh` starts the server without `DATABASE_MIGRATE_URL`), `METRICS_TOKEN`,
 `OPERATOR_EMAILS` (comma-separated list, verified email required), `REQUIRE_EMAIL_VERIFICATION` (default `true` in multi mode;
 do not set it to `false` in multi-tenant production), `SIGNUP_RATE_PER_HOUR` (default 5 per IP), `ORG_DELETION_GRACE_DAYS` (default 14),
 `DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`,
 `REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR`, `REPLAY_AI_TIMEOUT_MS` (see AI session summaries).
 The image must contain the `pg_dump` client (same major version as PostgreSQL).
+
+## Analytics concurrency and queue
+
+`ANALYTICS_CONCURRENCY` (default 5) is the number of analytics queries a replica runs at once. The others wait in a bounded queue and the
+slots are handed out in turn between organizations, so one organization with many dashboards cannot make the others wait behind all of its
+queries. A query waits at most `ANALYTICS_QUEUE_WAIT_MS` (default 20000): after that the request gets a 503 with a message the dashboard
+shows (with a Retry button). When `ANALYTICS_QUEUE_PER_ORG` queries of one organization are already waiting (default 64), the next gets a
+429 with `Retry-After`; `ANALYTICS_QUEUE_MAX` (default 256) bounds the queue of the whole replica (503). When the client closes the
+connection, its query leaves the queue or, if it already runs, is cancelled in PostgreSQL. Applies to the analysis endpoints and dashboard
+widgets, not to the live feed (which has its own small limit).
 
 ## Heatmaps by device (migration `heatmap_device`)
 
@@ -71,24 +81,27 @@ users are the subscription holder; Anthropic's terms forbid serving other people
 
 Disabled as long as `STRIPE_SECRET_KEY` is not set; a self-hosted instance does not need it.
 
-1. **Free plan**: create a plan without a Stripe price (for example `Free`, `{"events_per_month": 100000, "replay_sessions_per_month": 500, "projects": 2}`)
-   and designate it with `DEFAULT_PLAN=Free`. New organizations receive it, and those whose subscription ends go back to it.
-   Existing organizations without a plan keep the default limits: assign them a plan from the operator API.
-2. **Paid plans**: in Stripe, create a product and a monthly recurring price per plan, then set `stripePriceId` (`price_…`)
-   and `monthlyPriceCents` (display only) on the plan via `PATCH /api/v1/operator/plans/:id`. Only plans with a Stripe price
-   are offered for self-service (`GET /api/v1/billing/plans`, public).
-3. **Webhook**: endpoint `https://<domain>/api/v1/billing/webhook`, events `checkout.session.completed` and
+The hosted offer sells two plans, **Premium** and **Enterprise**; an organization without a subscription is on the free tier (see
+"Hosted offer" below for what each includes). Setup, in this order:
+
+1. **Stripe prices**: in Stripe, create one product per plan with a monthly recurring price (Premium: one unit per organization; Enterprise: one unit
+   per seat). Use test mode first.
+2. **Register the prices** with the operator API (details and example below): `POST /api/v1/operator/billing/prices` once for `premium`, once for `enterprise`.
+   Only plans with a registered price are offered for self-service (`GET /api/v1/billing/catalog`, public).
+3. **Allowances**: the free, Premium and Enterprise quotas are set with `PATCH /api/v1/operator/billing/settings`. Leave `DEFAULT_PLAN` empty
+   unless you need a special plan (see point 4 below).
+4. **Webhook**: endpoint `https://<domain>/api/v1/billing/webhook`, events `checkout.session.completed` and
    `customer.subscription.created|updated|deleted`. Copy the signing secret into `STRIPE_WEBHOOK_SECRET`.
-4. **Customer portal**: enable the Customer Portal in Stripe for the payment method, invoices and cancellation only. Leave
-   "Customers can switch plans" and "Customers can change quantity" off: plan and seats are changed from the billing page
-   (`PATCH …/billing/subscription`), where the server checks them. A subscribed organization does not go through Checkout again.
+5. **Customer portal**: enable the Customer Portal in Stripe for the payment method, invoices and cancellation only. Leave
+   "Customers can switch plans" and "Customers can change quantity" off: plan and seats are changed from the Plan page of the
+   dashboard (`PATCH …/billing/subscription`), where the server checks them. A subscribed organization does not go through Checkout again.
    If a portal change gets through anyway (a setting left on), the server does not trust it: on the next webhook it brings the
    subscription back to a valid order (one plan line, Premium with quantity 1, Enterprise with at least 3 seats and at least the
    current members, at most 10 000), without proration, and unknown prices grant nothing.
 
 Behavior: only the organization owner subscribes or opens the portal (no API key or support session). On each event
 the server re-reads the subscription from Stripe, which makes replayed or out-of-order events harmless. Statuses `active`, `trialing`
-and `past_due`: the price's plan applies. The other statuses (`canceled`, `unpaid`, …) apply `DEFAULT_PLAN`. Each change
+and `past_due`: the price's plan applies. The other statuses (`canceled`, `unpaid`, …) return the organization to the free tier. Each change
 is recorded in the audit log (`billing.*`). Pinned Stripe API version: `2025-06-30.basil`.
 
 ### Hosted offer: two plans, Premium and Enterprise
@@ -99,7 +112,7 @@ Model: self-hosted is 100 % free with no limit (`TENANCY_MODE` ≠ `multi`: neve
 | | Free | Premium | Enterprise |
 |---|---|---|---|
 | Projects | 1 | unlimited | unlimited |
-| Modules | none | `ai_replay`, `extended_replay`, `s3_export` | Premium + `sso`, `audit_log_advanced` |
+| Modules | none | `ai_replay`, plus `extended_replay` and `s3_export` (planned) | Premium + `sso`, plus `audit_log_advanced` (planned) |
 | Monthly quotas | 50,000 events, 100 replays, 500 MB | 1,000,000 events, 2,000 replays, 20 GB | 5,000,000 events, 10,000 replays, 100 GB |
 | Billing | – | one subscription, quantity 1 | per seat, quantity = seats, **minimum 3** |
 
@@ -195,7 +208,7 @@ reads `error` and `module`). The decision:
 - valid instance license key (active or in grace period) that lists the module: granted, for all organizations;
 - otherwise, hosted offer (`multi` mode with Stripe): the organization's subscription (`EntitlementsService.hasModule`, read from the database on
   each request, no cache: a webhook takes effect on the next request). The module counts as long as the subscription is `active`,
-  `trialing` or `past_due`, according to its plan (Premium: 3 modules, Enterprise: 5); after a plan decrease, the modules stay until
+  `trialing` or `past_due`, according to its plan (Premium: 3 module keys, Enterprise: 5; `extended_replay`, `s3_export` and `audit_log_advanced` have no feature yet and are labelled "planned" wherever they are shown); after a plan decrease, the modules stay until
   the due date (`retainedUntil`); ended subscription: denied;
 - otherwise (self-hosted, or `multi` without Stripe): denied. An organization with no plan or subscription has no modules.
 Without an organization (instance task), only the license can grant. If reading the subscription fails, the error propagates (500):

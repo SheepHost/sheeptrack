@@ -209,7 +209,7 @@ export class SettingsInstallPage {
     this.saving.set(true);
     try {
       await firstValueFrom(this.projects.update(p.id, { allowedOrigins: [...new Set([...p.allowedOrigins, o])] }));
-      await this.ws.refresh();
+      await this.ws.refresh({ silent: true });
       this.site.set('');
       this.toasts.show(this.t('install.origins.added', { origin: o }), 'success');
     } catch { this.toasts.show(this.t('settings.saveFailed'), 'error'); } finally { this.saving.set(false); }
