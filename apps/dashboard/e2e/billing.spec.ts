@@ -292,6 +292,19 @@ test('premium gate: a module outside the plan shows a card linking to the plans,
   await expect(page.getByRole('heading', { name: 'Advanced audit log' })).toHaveCount(0);
 });
 
+test('plan cards label the modules without a feature as coming soon, and keep the ones that exist plain', async ({ page }) => {
+  const s = fresh();
+  await mockApi(page, s);
+  await page.goto('/organization?tab=plan');
+  await expect(page.getByText('Extended replay (coming soon)')).toBeVisible();
+  await expect(page.getByText('S3 export (coming soon)')).toBeVisible();
+  await expect(page.getByText('Advanced audit log (coming soon)')).toBeVisible();
+  await expect(page.getByText('Replay AI summaries', { exact: true })).toBeVisible();
+  await expect(page.getByText('Organization SSO', { exact: true })).toBeVisible();
+  await expect(page.getByText('Replay AI summaries (coming soon)')).toHaveCount(0);
+  await expect(page.getByText('Organization SSO (coming soon)')).toHaveCount(0);
+});
+
 test('premium gate does not lock anything when billing is off (self-hosted)', async ({ page }) => {
   const s = fresh(); s.billing.enabled = false;
   await mockApi(page, s);

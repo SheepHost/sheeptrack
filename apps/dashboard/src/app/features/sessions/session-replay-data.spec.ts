@@ -48,6 +48,26 @@ describe('SessionReplay: what a failed chunk list means', () => {
   });
 });
 
+describe('SessionReplay: a long session cut by the server', () => {
+  const ev = (i: number, s: number) => ({ id: 'e' + i, ts: new Date(Date.parse('2026-10-01T00:00:00Z') + s * 1000).toISOString(), name: '$error', distinctId: 'u', props: { message: 'x' } });
+  it('says that events are missing, how many and where', async () => {
+    const d = { ...(detail([ev(1, 5), ev(2, 600)]) as object), truncated: true, totalEvents: 5002, omitted: { count: 5000, afterIndex: 0, from: '2026-10-01T00:00:05Z', to: '2026-10-01T00:10:00Z' } } as never;
+    const f = await mount({ detail: async () => d });
+    const t = text(f);
+    expect(t).toContain('2 of 5002');
+    expect(t).toContain('5000 events');
+    expect(f.nativeElement.querySelector('[role=status]')).not.toBeNull();
+  });
+  it('says nothing for a session that fits, or an unparseable gap bound stays readable', async () => {
+    const f = await mount({ detail: async () => ({ ...(detail([ev(1, 5)]) as object), truncated: false, totalEvents: 1, omitted: null }) as never });
+    expect(f.nativeElement.querySelector('[role=status]')).toBeNull();
+    TestBed.resetTestingModule();
+    const g = await mount({ detail: async () => ({ ...(detail([ev(1, 5), ev(2, 9)]) as object), truncated: true, omitted: { count: 3, afterIndex: 0, from: 'bad', to: 'bad' } }) as never });
+    expect(text(g)).not.toContain('NaN');
+    expect(text(g)).toContain('2 of 5');
+  });
+});
+
 describe('SessionReplay: seeking before the player is ready', () => {
   it('jump() and seekTo() wait for `ready` and are sent then (they were dropped)', async () => {
     const f = await mount({ detail: async () => detail([{ id: 'e1', ts: '2026-10-01T00:00:30.000Z', name: '$error', distinctId: 'u', props: { message: 'x' } }]) });

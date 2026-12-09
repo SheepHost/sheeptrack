@@ -46,6 +46,7 @@ export class OrganizationApi {
   rename(id: string, name: string) { return this.http.patch(this.u(id), { name }); }
   members(id: string) { return this.http.get<Member[]>(this.u(id, '/members')); }
   setRole(id: string, userId: string, role: Role) { return this.http.patch(this.u(id, `/members/${seg(userId)}`), { role }); }
+  leave(id: string) { return this.http.post<void>(this.u(id, '/leave'), {}); }
   removeMember(id: string, userId: string) { return this.http.delete<void>(this.u(id, `/members/${seg(userId)}`)); }
   invitations(id: string) { return this.http.get<Invitation[]>(this.u(id, '/invitations')); }
   invite(id: string, email: string, role: Role) { return this.http.post<Invitation>(this.u(id, '/invitations'), { email, role }); }

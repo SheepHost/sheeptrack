@@ -39,7 +39,7 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 |---|---|
 | `ai_replay` | Coming soon. No code today: the first version used the Claude Agent SDK and was removed; the next one will call the Anthropic API directly. The key stays valid for licences already issued. |
 | `sso` | Code in the core (`apps/server/src/orgs/sso.controller.ts`), guard placed on the configuration. SSO sign-in itself is never blocked. |
-| `extended_replay`, `s3_export`, `audit_log_advanced` | Reserved key, no functionality yet: see `docs/TODO.md`. |
+| `extended_replay`, `s3_export`, `audit_log_advanced` | Planned (coming soon): the key is reserved and there is no functionality yet, see `docs/TODO.md`. |
 
 ## Who decides whether a module is available
 

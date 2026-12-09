@@ -3,6 +3,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { filter, firstValueFrom } from 'rxjs';
+import { AuthApi } from '../../core/api';
 import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
 import { Role } from '../../core/models';
@@ -90,6 +91,14 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
                 </st-table>
               </section>
             }
+            @if (auth.tenancy() === 'multi') {
+              <section class="card stack leave">
+                <h2>{{ t('org.leave') }}</h2>
+                <p class="muted small">{{ t('org.leave.hint') }}</p>
+                @if (leaveError()) { <p class="err" role="alert">{{ leaveError() }}</p> }
+                <div class="row"><button st-button variant="danger" type="button" (click)="leaveError.set(''); leaving.set(true)">{{ t('org.leave') }}</button></div>
+              </section>
+            }
           }
           @case ('usage') { <st-organization-usage [orgId]="ws.org()!.id" /> }
           @case ('audit') { @if (isAdmin()) { <st-premium-gate module="audit_log_advanced"><st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /></st-premium-gate> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
@@ -125,6 +134,8 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     <st-confirm-sheet [open]="!!removing()" (openChange)="$event || removing.set(null)" [title]="t('org.remove')" [message]="t('org.removeConfirm', { email: removing()?.email ?? '' })"
       [danger]="true" [confirmLabel]="t('org.remove')" (confirmed)="remove()" />
+    <st-confirm-sheet [open]="leaving()" (openChange)="$event || leaving.set(false)" [title]="t('org.leave')" [message]="t('org.leave.confirm', { name: ws.org()?.name ?? '' })"
+      [danger]="true" [confirmLabel]="t('org.leave')" (confirmed)="leave()" />
     <st-confirm-sheet [open]="!!revoking()" (openChange)="$event || revoking.set(null)" [title]="t('org.revoke')" [message]="t('org.revokeConfirm', { email: revoking()?.email ?? '' })"
       [danger]="true" [confirmLabel]="t('org.revoke')" (confirmed)="revoke()" />
   `,
@@ -141,6 +152,7 @@ export class OrganizationPage {
   protected readonly ws = inject(Workspace);
   protected readonly auth = inject(Auth);
   private readonly api = inject(OrganizationApi);
+  private readonly authApi = inject(AuthApi);
   private readonly settingsApi = inject(SettingsApi);
   private readonly toasts = inject(Toasts);
   private readonly i18n = inject(I18n);
@@ -168,6 +180,8 @@ export class OrganizationPage {
   protected readonly inviting = signal(false);
   protected readonly newOrg = signal(false);
   protected readonly removing = signal<Member | null>(null);
+  protected readonly leaving = signal(false);
+  protected readonly leaveError = signal('');
   protected readonly revoking = signal<Invitation | null>(null);
   protected readonly email = signal('');
   protected readonly orgName = signal('');
@@ -316,6 +330,23 @@ export class OrganizationPage {
     if (!o || !m) return;
     try { await firstValueFrom(this.api.removeMember(o.id, m.userId)); this.members.update((a) => a.filter((x) => x.userId !== m.userId)); this.toasts.show(this.t('org.removed'), 'success'); }
     catch { this.toasts.show(this.t('org.removeFailed'), 'error'); }
+  }
+
+  protected async leave(): Promise<void> {
+    const o = this.ws.org();
+    if (!o || this.busy()) return;
+    this.busy.set(true);
+    try {
+      await firstValueFrom(this.api.leave(o.id));
+      this.leaving.set(false);
+      this.toasts.show(this.t('org.leave.done'), 'success');
+      // The server moved the session to another organization; reload the list and the session, then the selection effect follows.
+      this.auth.setMe(await firstValueFrom(this.authApi.me()));
+      await this.ws.refresh();
+    } catch (err) {
+      this.leaving.set(false);
+      this.leaveError.set(this.t(err instanceof HttpErrorResponse && err.status === 409 ? 'org.leave.lastOwner' : 'org.leave.failed'));
+    } finally { this.busy.set(false); }
   }
 
   protected async createOrg(e: Event): Promise<void> {
