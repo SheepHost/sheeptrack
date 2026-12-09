@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsIn, IsInt, IsObject, IsOptional, IsString, Length, Max, MaxLength, Min } from 'class-validator';
+import { IsEmail, IsIn, IsInt, IsISO8601, IsObject, IsOptional, IsString, Length, Max, MaxLength, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export const ROLES = ['owner', 'admin', 'member', 'viewer'] as const;
@@ -31,5 +31,6 @@ export class AcceptInvitationDto {
 
 export class AuditQueryDto {
   @ApiPropertyOptional({ default: 100 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(1000) limit?: number;
-  @ApiPropertyOptional({ description: 'ISO date, returns entries strictly older' }) @IsOptional() @IsString() before?: string;
+  @ApiPropertyOptional({ description: 'ISO date, returns entries strictly older (400 when it is not a real date). Prefer `cursor`: entries written in the same instant can straddle two pages' }) @IsOptional() @IsISO8601({ strict: true }) before?: string;
+  @ApiPropertyOptional({ description: 'Value of the X-Next-Cursor header of the previous page (opaque; 400 when it is not one)' }) @IsOptional() @IsString() @Length(1, 300) cursor?: string;
 }

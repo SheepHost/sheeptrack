@@ -26,7 +26,7 @@ let uid = 0;
 export class Input {
   readonly label = input.required<string>();
   readonly value = model('');
-  readonly type = input<'text' | 'email' | 'password' | 'url' | 'search'>('text');
+  readonly type = input<'text' | 'email' | 'password' | 'url' | 'search' | 'date'>('text');
   readonly placeholder = input('');
   readonly error = input('');
   readonly required = input(false);

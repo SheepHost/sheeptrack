@@ -36,7 +36,7 @@ const fresh = (): Fake => ({
   catalogStatus: 200, billingStatus: 200, checkoutStatus: 200, patchStatus: 200, checkoutDelay: 0, role: 'owner', calls: { checkout: [], patch: [], portal: 0 },
 });
 const live = (s: Fake, plan: 'premium' | 'enterprise', seats: number | null, extra: Record<string, unknown> = {}) =>
-  Object.assign(s.billing, { status: 'active', hasCustomer: true, billingPlan: plan, seats, currentPeriodEnd: '2027-01-01T00:00:00Z', modules: plan === 'premium' ? ['ai_replay'] : ['ai_replay', 'sso'], ...extra });
+  Object.assign(s.billing, { status: 'active', hasCustomer: true, billingPlan: plan, seats, currentPeriodEnd: '2027-01-01T00:00:00Z', modules: plan === 'premium' ? ['ai_replay'] : ['ai_replay', 'sso', 'audit_log_advanced'], ...extra });
 
 async function mockApi(page: Page, s: Fake): Promise<void> {
   await page.route('**/stripe-fake**', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Fake Stripe</h1>' }));
@@ -65,9 +65,8 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
     if (path.endsWith('/billing/portal')) { s.calls.portal++; return reply(200, { url: '/stripe-fake?portal=1' }); }
     if (path.endsWith('/modules')) {
       const owned = (s.billing.modules as string[]) ?? [];
-      return reply(200, { modules: Object.fromEntries(['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'].map((k) => [k, !s.billing.enabled || owned.includes(k)])), info: {}, license: null });
+      return reply(200, { modules: Object.fromEntries(['extended_replay', 's3_export', 'sso', 'audit_log_advanced'].map((k) => [k, !s.billing.enabled || owned.includes(k)])), info: {}, license: null });
     }
-    if (path.endsWith('/ai')) return reply(200, { source: null, keyHint: null, setAt: null, model: 'm' });
     return reply(200, []);
   });
 }
@@ -280,36 +279,33 @@ test('non-owner: sees the state, cannot act', async ({ page }) => {
   await expect(seats(page)).toBeDisabled();
 });
 
-test('premium gate: a module outside the plan shows a card linking to the plans, a module of the plan shows the screen', async ({ page }) => {
+test('premium gate: a module outside the plan shows a locked card next to the basic log, a module of the plan shows the screen', async ({ page }) => {
   const s = fresh();
   await mockApi(page, s);
   await page.goto('/organization');
-  await page.getByRole('radio', { name: 'AI' }).click();
-  await expect(page.getByRole('heading', { name: 'Replay AI summaries' })).toBeVisible();
+  await page.getByRole('radio', { name: 'Audit log' }).click();
+  await expect(page.locator('[data-test="audit-locked"]')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Advanced audit log' })).toBeVisible();
   await expect(page.getByText('Premium module')).toBeVisible();
-  await page.getByRole('link', { name: 'See the plans in Organization, Plan' }).click();
-  await expect(page.getByRole('heading', { name: 'Subscription' })).toBeVisible();
-  await page.getByRole('radio', { name: 'AI' }).click(); // the link must work a second time
-  await page.getByRole('link', { name: 'See the plans in Organization, Plan' }).click();
-  await expect(page.getByRole('heading', { name: 'Subscription' })).toBeVisible();
 
-  live(s, 'premium', null);
+  live(s, 'enterprise', 3);
   await page.goto('/organization');
-  await page.getByRole('radio', { name: 'AI' }).click();
+  await page.getByRole('radio', { name: 'Audit log' }).click();
   await expect(page.getByText('Premium module')).toHaveCount(0);
-  await expect(page.getByText('Replay AI summaries').first()).toBeVisible();
+  await expect(page.locator('[data-test="audit-locked"]')).toHaveCount(0);
 });
 
 test('plan cards label the modules without a feature as coming soon, and keep the ones that exist plain', async ({ page }) => {
   const s = fresh();
   await mockApi(page, s);
   await page.goto('/organization?tab=plan');
-  await expect(page.getByText('Extended replay (coming soon)')).toBeVisible();
+  await expect(page.getByText('Extended replay', { exact: true })).toBeVisible();
+  await expect(page.getByText('Extended replay (coming soon)')).toHaveCount(0);
   await expect(page.getByText('S3 export (coming soon)')).toBeVisible();
-  await expect(page.getByText('Advanced audit log (coming soon)')).toBeVisible();
-  await expect(page.getByText('Replay AI summaries', { exact: true })).toBeVisible();
+  await expect(page.getByText('Advanced audit log (coming soon)')).toHaveCount(0);
+  await expect(page.getByText('Advanced audit log').first()).toBeVisible();
+  await expect(page.getByText('Replay AI summaries (coming soon)')).toBeVisible(); // removed, to come back on the Anthropic API
   await expect(page.getByText('Organization SSO', { exact: true })).toBeVisible();
-  await expect(page.getByText('Replay AI summaries (coming soon)')).toHaveCount(0);
   await expect(page.getByText('Organization SSO (coming soon)')).toHaveCount(0);
 });
 
@@ -317,6 +313,6 @@ test('premium gate does not lock anything when billing is off (self-hosted)', as
   const s = fresh(); s.billing.enabled = false;
   await mockApi(page, s);
   await page.goto('/organization');
-  await page.getByRole('radio', { name: 'AI' }).click();
+  await page.getByRole('radio', { name: 'Audit log' }).click();
   await expect(page.getByText('Premium module')).toHaveCount(0);
 });

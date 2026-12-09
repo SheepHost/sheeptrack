@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { randomUUID } from 'node:crypto';
 import { AnalyticsService, type QueryType } from '../analytics/analytics.service.js';
 import { AuditService } from '../core/audit.service.js';
+import { decodeKeyset, encodeKeyset, keysetOf } from '../core/keyset.js';
 import { limiter } from '../core/limit.js';
 import { PrismaService } from '../core/prisma.service.js';
 import type { Principal } from '../core/tenant-context.js';
@@ -68,6 +69,25 @@ export class DashboardsService {
     return this.prisma.withOrg(orgId, (tx) => tx.annotation.findMany({
       where: { projectId, ts: { gte: from ? new Date(from) : undefined, lt: to ? new Date(to) : undefined } }, orderBy: { ts: 'asc' }, take: ANNOTATIONS_LIMIT,
     }));
+  }
+
+  /**
+   * One page of ANNOTATIONS_LIMIT notes at most, oldest first (ts, id), from `from` included to `to` excluded. `nextCursor` is set when more
+   * follow: unlike `from`, it moves past notes that share one ts.
+   */
+  async annotationsPage(orgId: string, projectId: string, from?: string, to?: string, cursor?: string) {
+    const at = cursor ? decodeKeyset(cursor) : undefined;
+    const atDate = at && new Date(at.ts.slice(0, 23) + 'Z');
+    const rows = await this.prisma.withOrg(orgId, (tx) => tx.annotation.findMany({
+      where: {
+        projectId, ts: { gte: from ? new Date(from) : undefined, lt: to ? new Date(to) : undefined },
+        ...(at && atDate ? { OR: [{ ts: { gt: atDate } }, { ts: atDate, id: { gt: at.id } }] } : {}),
+      },
+      orderBy: [{ ts: 'asc' }, { id: 'asc' }], take: ANNOTATIONS_LIMIT + 1,
+    }));
+    const items = rows.slice(0, ANNOTATIONS_LIMIT);
+    const last = rows.length > ANNOTATIONS_LIMIT ? items[items.length - 1] : undefined;
+    return { items, nextCursor: last ? encodeKeyset(keysetOf(last.ts, last.id)) : null };
   }
 
   /** Annotation and its audit record commit together: a failing audit write leaves no annotation to duplicate on retry. */

@@ -25,8 +25,8 @@ export class PropFilterDto {
 export class FiltersDto {
   @ApiPropertyOptional({ description: 'Relative period ending now (days, 1..400)', default: 30 }) @IsOptional() @IsInt() @Min(1) @Max(400) lastDays?: number;
   @ApiPropertyOptional({ description: 'Relative period ending now, in hours (1..48), for ranges shorter than a day; ignored when lastDays or dateFrom is given' }) @IsOptional() @IsInt() @Min(1) @Max(48) lastHours?: number;
-  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString() dateFrom?: string;
-  @ApiPropertyOptional({ format: 'date-time', description: 'Exclusive upper bound (default: now)' }) @IsOptional() @IsDateString() dateTo?: string;
+  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString({ strict: true }) dateFrom?: string;
+  @ApiPropertyOptional({ format: 'date-time', description: 'Exclusive upper bound (default: now)' }) @IsOptional() @IsDateString({ strict: true }) dateTo?: string;
   @ApiPropertyOptional({ enum: ['prod', 'dev'] }) @IsOptional() @IsIn(['prod', 'dev']) environment?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) appVersion?: string;
   @ApiPropertyOptional({ type: [PropFilterDto], description: 'All must match (AND)' }) @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => PropFilterDto) properties?: PropFilterDto[];
@@ -120,8 +120,8 @@ export class WebQueryDto extends WithFilters {
 
 /** Optional period of a query-string endpoint; each endpoint picks its own default window. */
 export class DateRangeQueryDto {
-  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString() dateFrom?: string;
-  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString() dateTo?: string;
+  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString({ strict: true }) dateFrom?: string;
+  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString({ strict: true }) dateTo?: string;
 }
 
 // ---------- events list (query string) ----------

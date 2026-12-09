@@ -1,8 +1,11 @@
 import { PropFilter, QueryFilters, RetentionCohort, RetentionQuery } from '../../core/api-analytics';
-import { cleanFilters } from '../analytics-shared/analysis';
+import { cleanFilters, oneOf, sanitizeFilters } from '../analytics-shared/analysis';
 
 export interface RetentionDraft { startEvent: string; returnEvent: string; period: 'day' | 'week'; periods: number; startProperties: PropFilter[] }
 export const DEFAULT_DRAFT: RetentionDraft = { startEvent: '$pageview', returnEvent: '$pageview', period: 'day', periods: 8, startProperties: [] };
+
+/** A draft read from a link, a widget or localStorage may hold anything: keep known values and usable filters. */
+export const normalizeDraft = (d: RetentionDraft): RetentionDraft => ({ ...d, period: oneOf(d.period, ['day', 'week'], 'day'), startProperties: sanitizeFilters(d.startProperties) });
 
 /** A whole number in [min, max]; `fallback` when the value is not a finite number (a hand-edited link, an older widget). */
 export const clampInt = (v: unknown, min: number, max: number, fallback: number): number => {

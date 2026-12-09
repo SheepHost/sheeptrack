@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { effectiveActive, regexProblem, toFlagDefinition, validateRules } from './flags.lib.js';
+import { MAX_CONDITIONS_PER_FLAG, MAX_LIST_VALUES, MAX_VALUE_LENGTH, effectiveActive, regexProblem, toFlagDefinition, validateRules } from './flags.lib.js';
 
 test('regexProblem refuses nested quantifiers, backreferences, long and invalid patterns', () => {
   for (const p of ['(a+)+$', '(a*)*', '(.*)*x', '(a|b+){2,}', '((a+)b)+', '(?:a+)*', '(a{1,5}){1,5}', '(a+)(b)\\2', '^(a|a)+$', '(a|ab)*c', '(x|y){2,}', '(?<x>a)\\k<x>', 'a'.repeat(201), '(unclosed']) {
@@ -111,4 +111,29 @@ test('toFlagDefinition: non-array filters = no group, server_only and optional f
   assert.equal(full.server_only, true);
   assert.equal(full.groups.length, 1);
   assert.deepEqual(full.variants, [{ key: 'a', weight: 100 }]);
+});
+
+const cond = (n: number, operator = 'eq', value: unknown = 'x') => Array.from({ length: n }, (_, i) => ({ property: `p${i}`, operator, value }));
+
+test('validateRules: total conditions per flag, just below and above the limit', () => {
+  const groups = (total: number) => Array.from({ length: Math.ceil(total / 50) }, (_, g) => ({ conditions: cond(Math.min(50, total - g * 50)) }));
+  assert.doesNotThrow(() => validateRules(groups(MAX_CONDITIONS_PER_FLAG), undefined, undefined));
+  assert.throws(() => validateRules([...groups(MAX_CONDITIONS_PER_FLAG), { conditions: cond(1) }], undefined, undefined), /at most 200 conditions in total/);
+  assert.throws(() => validateRules([{ conditions: cond(51) }], undefined, undefined), /at most 50/);
+  assert.doesNotThrow(() => validateRules([{ conditions: [] }], undefined, undefined));
+  assert.doesNotThrow(() => validateRules([], undefined, undefined));
+});
+
+test('validateRules: list size, value length and value types of a condition', () => {
+  const one = (operator: string, value: unknown) => () => validateRules([{ conditions: [{ property: 'p', operator, value }] }], undefined, undefined);
+  assert.doesNotThrow(one('in', Array.from({ length: MAX_LIST_VALUES }, (_, i) => String(i))));
+  assert.throws(one('in', Array.from({ length: MAX_LIST_VALUES + 1 }, (_, i) => String(i))), /more than 500 values/);
+  assert.doesNotThrow(one('contains', 'a'.repeat(MAX_VALUE_LENGTH)));
+  assert.throws(one('contains', 'a'.repeat(MAX_VALUE_LENGTH + 1)), /at most 1024 characters/);
+  assert.throws(one('in', ['ok', 'a'.repeat(MAX_VALUE_LENGTH + 1)]), /at most 1024 characters/);
+  assert.throws(one('eq', { a: 1 }), /strings, numbers or booleans/);
+  assert.throws(one('in', [['nested']]), /strings, numbers or booleans/);
+  assert.doesNotThrow(one('gt', 5));
+  assert.doesNotThrow(one('is_set', undefined));
+  assert.doesNotThrow(one('eq', null));
 });

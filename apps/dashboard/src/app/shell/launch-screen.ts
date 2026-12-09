@@ -24,14 +24,14 @@ export class LaunchScreen {
   private drawn = signal(false);
 
   constructor() {
-    const reduced = inject(Settings).reducedMotion();
+    const reduced = inject(Settings).reducedMotion(), destroyRef = inject(DestroyRef);
     const t = setTimeout(() => this.drawn.set(true), reduced ? 120 : 900);
-    inject(DestroyRef).onDestroy(() => clearTimeout(t));
+    destroyRef.onDestroy(() => clearTimeout(t));
     effect(() => {
       if (this.ready() && this.drawn() && !this.leaving()) {
         this.leaving.set(true);
         const d = setTimeout(() => this.done.emit(), reduced ? 120 : 250);
-        inject(DestroyRef).onDestroy(() => clearTimeout(d));
+        destroyRef.onDestroy(() => clearTimeout(d));
       }
     });
   }

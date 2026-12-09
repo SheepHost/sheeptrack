@@ -4,7 +4,8 @@
 
 | Time (server) | Task | Role |
 |---|---|---|
-| 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of `consent_logs`, deletion of organizations whose grace period has elapsed |
+| 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of persons (with their identity links and cohort memberships), orphaned identity links, issues not seen within the event retention and replay AI summaries older than the replay retention (all per project, in batches), purge of `consent_logs`, purge of `audit_log` (`AUDIT_LOG_RETENTION_DAYS`, longer with the `audit_log_advanced` module; an organization whose module check fails is skipped until the next run), deletion of organizations whose grace period has elapsed |
+
 | 03:00 | `reconcile` | S3 blobs without a row / rows without a blob (objects younger than 24 h are ignored) |
 | 03:45 | `metering` | compares `org_usage` with the stored data; a gap > 1 % = warning + metrics `sheeptrack_usage_drift_ratio_max`, `sheeptrack_usage_drift_organizations` |
 | 04:15 | `backup` | `pg_dump` (custom format, compressed) to `s3://<backup bucket>/backups/` (`BACKUP_S3_BUCKET`, the live bucket if unset), 14 days of retention |
@@ -16,8 +17,10 @@ Several replicas: only one runs each task (PostgreSQL session lock).
 `DATABASE_MIGRATE_URL` (startup migrations; also the backup connection when `DATABASE_BACKUP_URL` is not set), `DATABASE_BACKUP_URL` (read-only role `sheeptrack_backup` for the backup: the application role is subject to RLS and would see nothing; when set, `entrypoint.sh` starts the server without `DATABASE_MIGRATE_URL`), `METRICS_TOKEN`,
 `OPERATOR_EMAILS` (comma-separated list, verified email required), `REQUIRE_EMAIL_VERIFICATION` (default `true` in multi mode;
 do not set it to `false` in multi-tenant production), `SIGNUP_RATE_PER_HOUR` (default 5 per IP), `ORG_DELETION_GRACE_DAYS` (default 14),
-`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`,
-`REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR`, `REPLAY_AI_TIMEOUT_MS` (see AI session summaries).
+`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS` (default `false`, see S3 export),
+`EXPORT_CONCURRENCY` (default 2: data exports running at once; each holds a database connection for up to 10 minutes).
+
+Backup health on `/metrics`: `sheeptrack_backup_last_success_timestamp_seconds` (0 until a backup succeeds since the process started) and `sheeptrack_backup_failures_total`. Alert when the first is older than about 26 hours or the second grows.
 Object storage client: `S3_CONNECT_TIMEOUT_MS` (default 5000), `S3_REQUEST_TIMEOUT_MS` (default 30000, an idle-socket timeout: a transfer
 that keeps moving is not cut) and `S3_MAX_SOCKETS` (default 64, per replica). Raise the pool if replay reads queue behind exports.
 The image must contain the `pg_dump` client (same major version as PostgreSQL).
@@ -48,36 +51,45 @@ a URL the same way, so their clicks do not share the same grid. An event is `mob
 - `GET .../heatmaps/clicks|scroll|snapshot` accept `device=desktop|mobile`. Without this parameter, devices are added together (previous
   behavior); the `clicks` response also gives `devices` (clicks per device).
 
-## AI session summaries (Claude Agent SDK)
+## AI session summaries (not available yet)
 
-An organization can register its own Anthropic API key in *Organization > AI* (admins; verified with Anthropic before saving, encrypted with `ENCRYPTION_KEY`, never returned by the API, audit actions `organization.ai_key.set`/`remove`): it takes precedence over the instance key. Without an organization key, the feature is disabled as long as neither `ANTHROPIC_API_KEY` nor `CLAUDE_CODE_OAUTH_TOKEN` is set: `GET`/`POST /api/v1/projects/:id/sessions/:sid/ai-summary`
-answer `{ "status": "not_configured" }` and no process is started. The API key wins if both are set.
-On a shared instance, use `ANTHROPIC_API_KEY`: `CLAUDE_CODE_OAUTH_TOKEN` (Claude subscription) is reserved for an instance whose
-users are the subscription holder; Anthropic's terms forbid serving other people with it.
+The summaries were removed: SheepTrack does not use the Claude Agent SDK and does not ship the Claude Code binary. The `ai_replay` module key still exists (licences already issued stay valid) and is shown as "coming soon"; a future version will call the Anthropic API directly.
 
-- **What goes to the model**: a text timeline of a few KB built from the session's events (pages, clicks with
-  selector, fields touched without their value, errors, failed requests, rage/dead/error clicks, `console.warn`/`error`, idle periods).
-  Never the video, nor `distinct_id`, nor email, nor typed value, nor URL parameter, nor custom event property
-  (`apps/server/src/core/timeline.ts`). Everything goes through allow-lists: a path segment is kept only if it
-  appears in a list of common route words (`/alice/settings` becomes `/:param/settings`), and only http(s) or relative URLs
-  pass (`mailto:`, `tel:`, `data:` become `(url)`); a selector is reduced to its tags and the `role`, `type` and
-  `data-pt-*` attributes, with a value only for known `type`/`role` values; an error or console message only passes on its type
-  (`TypeError`), its level and a fixed category ("network failure", "not a function"…), never its words. The text produced by the model goes through
-  the same filter for identifying patterns (emails, identifiers, tokens, IPs, long numbers) before being stored and returned by MCP. This is what makes a summary cheap (about 1 to 3k input tokens).
-- **Execution**: the server launches Claude Code through the Agent SDK (native binary embedded in the image, package `…-linux-x64-musl` or
-  `…-linux-arm64-musl`, libraries `libgcc`/`libstdc++`). No tools (`tools: []`, `allowedTools: []`, tool requests denied), one turn,
-  no settings, MCP or `CLAUDE.md` read from disk, no session kept, subprocess environment reduced to the key: the database, S3
-  and the server's secrets are not passed to it. Temporary files in `$TMPDIR/sheeptrack-claude`.
-- **Cost and rate**: `REPLAY_AI_RATE_PER_HOUR` summaries per project and per hour (default 20, 429 with `Retry-After` beyond that), effort
-  `REPLAY_AI_EFFORT` (default `low`), maximum delay `REPLAY_AI_TIMEOUT_MS` (default 90 s, 503 afterwards). Each summary logs its tokens and
-  cost; they are also stored in `replay_ai_summaries` (`input_tokens`, `output_tokens`, `cost_usd`).
-- **Storage**: table `replay_ai_summaries` (RLS by organization), one row per session, replaced on regeneration and deleted with the
-  session (cascading foreign key: deletion, GDPR erasure, retention).
-- **MCP**: tool `summarize_session`, absent from the default list; an admin ticks it in Settings > AI agents (MCP).
-- **License**: `@anthropic-ai/claude-agent-sdk` is not under an open-source license (Anthropic's commercial terms, `pnpm licenses`
-  reports it as "Unknown"). It is no longer a dependency of the AGPL server: only `ee/server` (module `ai_replay`, commercial license) pulls
-  it in, and the image published without `ee/` does not embed it. The summary code is in `ee/server/src/replay-ai/`; the anonymized
-  timeline (`apps/server/src/core/timeline.ts`) stays in the core because the MCP filter depends on it.
+- The variables `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `REPLAY_AI_*` are no longer read. They can be deleted from the environment of existing deployments.
+- The routes `.../sessions/:sid/ai-summary`, the *Organization > AI* tab (organization key) and the MCP tool `summarize_session` are gone.
+- The tables and columns they used are kept, unused: `replay_ai_summaries` and `organizations.ai_api_key`, `ai_api_key_hint`, `ai_api_key_set_at`. Existing rows stay in the organization export and are deleted with their session or organization as before. A key saved earlier stays encrypted in the database and is never returned by the API.
+- The anonymized timeline (`apps/server/src/core/timeline.ts`) stays in the core: the MCP filters use it, and the future summaries will build on it.
+
+## S3 export (module `s3_export`)
+
+An organization admin can send the organization's events to a bucket of their own (*Organization > S3 export*). Code: `ee/server/src/s3-export/`; the
+core only provides the table (`s3_export_configs`, RLS), the client for a tenant-supplied endpoint (`apps/server/src/core/external-s3.ts`) and the
+erasure hook (`apps/server/src/modules/person-erasure.ts`). The GDPR export of the whole organization (`POST /organizations/:orgId/export`) is not part of
+this module and stays free.
+
+- **Files**: once a day (checked every 15 minutes), for each UTC day that ended at least 10 minutes ago and is not exported yet, one file
+  `<prefix>events/dt=YYYY-MM-DD/events.ndjson.gz` (one JSON object per line: `project_id`, `id`, `ts`, `received_at`, `name`, `distinct_id`,
+  `session_id`, `environment`, `props`). A day is made of the events *received* that day, so an event that arrives late lands in the file of its arrival
+  day and is never lost. With *Also export session details*, `<prefix>sessions/dt=YYYY-MM-DD/sessions.ndjson.gz` holds the sessions that started that day
+  as they were when the day was closed. An empty day still produces an (empty) file. Replay chunks are not exported.
+- **Resuming**: the cursor (`cursor_date`) moves after each complete file, at most 31 days per run. After a failure, the next run restarts at the first
+  missing day and rewrites that day's file under the same key. A paused export (switch off) resumes the same way. Changing the bucket, endpoint,
+  region or folder starts a new history (cursor reset, optional backfill of up to 395 days, limited by the retention of the events).
+- **Retention and erasure**: the files are built from the database at export time, so events already purged by retention, or of a person already
+  erased, are not exported. Files already in the customer's bucket are theirs: when a person is erased, a note
+  `<prefix>erasures/<time>-<id>.json` with the SHA-256 of the erased identifiers is written next to them (best effort, 15 s limit, never blocks the erasure) so
+  that the customer can remove their copies.
+- **Credentials**: access key and secret are stored encrypted (AES-256-GCM, `ENCRYPTION_KEY`), never returned by the API (only the last 4 characters of
+  the key id). The stored keys only apply to the store they were saved for: changing the endpoint, region or bucket needs the key and secret to be sent
+  again (400 `credentials_required`, also on the connection test). Reading and removing the settings stay possible when the module is lost; saving, testing and running need it (402 `module_required`).
+- **Endpoint safety**: https only, host only (no path, query or credentials), every resolved address must be public (checked when saving and again at each
+  run, and pinned at connection time), redirects are not followed. `S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS=true` lifts the address rule and allows http, for a
+  self-hosted instance whose administrators are trusted (an internal MinIO). Leave it `false` on a shared instance.
+- **Rights the key needs**: `s3:PutObject` (and `s3:AbortMultipartUpload` for large days) on the prefix; `s3:DeleteObject` is optional (the connection test
+  deletes its small `.sheeptrack-connection-test` object when it can).
+- **Routes** (admin): `GET|PUT|DELETE /api/v1/organizations/:orgId/s3-export`, `POST .../test`, `POST .../run`. Audit actions `s3_export.configure` and
+  `s3_export.remove`. The last failure is a short code (`unreachable`, `access_denied`, `invalid_credentials`, `no_such_bucket`, `endpoint_rejected`,
+  `module_required`, `failed`), the raw error stays in the server log.
 
 ## Billing (Stripe, multi mode)
 
@@ -114,7 +126,7 @@ Model: self-hosted is 100 % free with no limit (`TENANCY_MODE` ≠ `multi`: neve
 | | Free | Premium | Enterprise |
 |---|---|---|---|
 | Projects | 1 | unlimited | unlimited |
-| Modules | none | `ai_replay`, plus `extended_replay` and `s3_export` (planned) | Premium + `sso`, plus `audit_log_advanced` (planned) |
+| Modules | none | `ai_replay` and `extended_replay`, plus `s3_export` (planned) | Premium + `sso` and `audit_log_advanced` |
 | Monthly quotas | 50,000 events, 100 replays, 500 MB | 1,000,000 events, 2,000 replays, 20 GB | 5,000,000 events, 10,000 replays, 100 GB |
 | Billing | – | one subscription, quantity 1 | per seat, quantity = seats, **minimum 3** |
 
@@ -210,11 +222,13 @@ reads `error` and `module`). The decision:
 - valid instance license key (active or in grace period) that lists the module: granted, for all organizations;
 - otherwise, hosted offer (`multi` mode with Stripe): the organization's subscription (`EntitlementsService.hasModule`, read from the database on
   each request, no cache: a webhook takes effect on the next request). The module counts as long as the subscription is `active`,
-  `trialing` or `past_due`, according to its plan (Premium: 3 module keys, Enterprise: 5; `extended_replay`, `s3_export` and `audit_log_advanced` have no feature yet and are labelled "planned" wherever they are shown); after a plan decrease, the modules stay until
+  `trialing` or `past_due`, according to its plan (Premium: 3 module keys, Enterprise: 5; `s3_export` has no feature yet and are labelled "planned" wherever they are shown); after a plan decrease, the modules stay until
   the due date (`retainedUntil`); ended subscription: denied;
 - otherwise (self-hosted, or `multi` without Stripe): denied. An organization with no plan or subscription has no modules.
 Without an organization (instance task), only the license can grant. If reading the subscription fails, the error propagates (500):
 the module never opens by default. The `features.sso = false` field of a plan remains an operator switch: it refuses (403) the entire SSO configuration (sign-in, domains, verification, application) even if the module is available. SSO sign-in and deletion stay open.
+
+Extended replay (`extended_replay`): the replay duration of a project is `retention_replay_days` (at most 90 for new settings), or `retention_replay_extended_days` (91 to 730) while the organization has the module. The daily `retention` task asks the gate for each project that has an extended value. When the module is lost (subscription ended, license expired), replays older than the base duration are not deleted at once: the retention job stores the date it first saw the loss (`projects.retention_replay_extended_lost_at`), keeps them for a 30-day grace period (`EXTENDED_REPLAY_GRACE_DAYS`), then applies the base duration and purges them. If the module comes back during the grace period, the date is cleared and nothing is lost. The date is also cleared when the extended value is set or removed through the route. If the gate cannot answer (for example the subscription cannot be read), the replay purge skips that project and retries at the next run; the purge of session rows keeps them.
 
 ## /metrics
 
@@ -222,6 +236,13 @@ the module never opens by default. The `features.sso = false` field of a plan re
 - Not set: accessible only for a direct connection from a private network (127/8, 10/8, 172.16/12, 192.168/16, ::1, fc00::/7)
   **and** without an `X-Forwarded-For`/`Forwarded`/`X-Real-IP` header; traffic that went through Traefik gets 404. Prometheus therefore scrapes the app
   directly on the internal network (`app:3000/metrics`), never through the public domain.
+
+## Ingestion: clock correction, ids, consent receipts
+
+- The `sent_at` of an event batch is the client clock when it built the batch. When it is ahead of the server clock by more than 2 minutes (and by less than 400 days), the batch's event timestamps are shifted back by that gap, so a device with a fast clock lands at the right time instead of being clamped to "now". A `sent_at` behind the server is ignored (SDKs resend a batch with its original `sent_at`, so it may only mean "retried later"). A missing, empty or malformed `sent_at` changes nothing. Event `ts` and `sent_at` are ISO 8601 only; a time without a zone is read as UTC, whatever the server's time zone. A shifted event is deduplicated on its id (like a clamped one), over a 24-hour window. Replay chunks carry no `sent_at`: their timestamps are only clamped (not in the future, not before 2000).
+- Distinct, session, anonymous and consent ids: 1 to 200 characters (consent id: 100), with no control character (line breaks, NUL, DEL, C1, U+2028/9). An event with a bad id is refused alone; the rest of the batch is stored.
+- Consent receipts are stored rows kept for `CONSENT_LOG_RETENTION_DAYS`; they are not part of the plan usage. Their write rate is bounded instead: 20 per second per IP (burst 100) and, per project, 50 per second (burst 200) for consent ids the project has not stored before. A change for a consent id already stored skips that project limit; it meets a project-wide backstop (150 per second, burst 600) and then a budget of its own consent id (burst 5, then one more every 10 seconds); a change refused by the backstop does not use a token of its consent id. A withdrawal that takes back a stored grant (a `withdraw` receipt that turns off a category, other than `necessary`, granted by the newest stored row of its consent id) is always stored: it meets none of these limits, and over the per-IP limit it gets through on a separate per-IP budget for its database read (5 per second, burst 25). It needs no other bound: each one turns off at least one category of a stored grant, so their number is at most the number of categories granted, and grants are limited. Receipts of one consent id are handled one at a time (a database lock), so concurrent withdrawals of the same grant store one row. A withdrawal that takes nothing back (an unknown consent id, a grant already withdrawn) is limited like any other receipt; when it meets the budget of its consent id and the newest stored row is already a withdrawal, it is answered like a repeat (202 with that row). A withdrawal refused by the per-IP read budget, or whose write failed, is not stored and nothing is held in memory: the old grant stays valid until the SDK retries it and it is stored. Only a client that floods from the same IP (or /64) can cause that refusal. Over a limit the answer is 429 with `Retry-After` (the SDKs retry it). A receipt identical to the newest stored row of the same consent id (same policy version, source and choices), less than 60 seconds old, is answered 202 with the id of that row and is not stored again; this is decided from the database, so every instance agrees. Any other content (a withdrawal, another choice, going back to an earlier choice) is stored. The rate limits are per instance (in memory).
+- Deleting a project (or an organization) makes its public keys, the current one and the rotation overlap one, stop working at once on that instance; other replicas honour them until their own 30-second cache expires.
 
 ## Restoring a backup
 

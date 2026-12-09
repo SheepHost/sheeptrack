@@ -129,11 +129,14 @@ model Organization {
   retainedPlan         String?   @map("retained_plan")
   retainedSeats        Int       @default(0) @map("retained_seats")
   retainedUntil        DateTime? @map("retained_until") @db.Timestamptz
-  /// Anthropic API key for the replay AI summaries, AES-256-GCM with ENCRYPTION_KEY (never returned by the API); null = instance key
+  /// Unused since the AI summaries were removed (kept: no destructive migration). Formerly an Anthropic API key, AES-256-GCM with ENCRYPTION_KEY, never returned by the API
   aiApiKey             String?   @map("ai_api_key")
   /// Last 4 characters of that key, shown in the dashboard
   aiApiKeyHint         String?   @map("ai_api_key_hint")
   aiApiKeySetAt        DateTime? @map("ai_api_key_set_at") @db.Timestamptz
+  /// `s3_export` module: an enabled export is configured (the scheduler finds organizations through this flag, the settings table is tenant-isolated)
+  s3ExportEnabled      Boolean   @default(false) @map("s3_export_enabled")
+  s3Export             S3ExportConfig?
   supportGrants  SupportAccessGrant[]
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
   memberships    Membership[]
@@ -141,6 +144,7 @@ model Organization {
   invitations    Invitation[]
   auditLogs      AuditLog[]
   usage          OrgUsage[]
+  projectUsage   ProjectUsage[]
   usageDaily     OrgUsageDaily[]
   meteringState  OrgMeteringState?
   domains        OrgDomain[]
@@ -241,13 +245,17 @@ model Project {
   replaySampleRate    Float              @default(1) @map("replay_sample_rate")
   retentionEventsDays Int                @default(395) @map("retention_events_days")
   retentionReplayDays Int                @default(30) @map("retention_replay_days")
+  /// Paid module extended_replay: replay kept this long instead of retention_replay_days (null = not set). Written only by the ee route.
+  retentionReplayExtendedDays Int?       @map("retention_replay_extended_days")
+  /// When the retention job first saw the organization without extended_replay (null = module available or no extended value). Starts the grace period.
+  retentionReplayExtendedLostAt DateTime? @map("retention_replay_extended_lost_at") @db.Timestamptz(6)
   /// Max replay sessions per calendar month (null = unlimited)
   replayQuotaMonth    Int?               @map("replay_quota_month")
   /// RemoteConfig.replay overrides: { enabled, triggers, mask, wifi_only, canvas, cross_origin_iframes }
   settings            Json               @default("{}")
   /// Hosted MCP server (/mcp): off by default; allow-list of tool names; write tools also need mcp_write and a write-scoped key
   mcpEnabled          Boolean            @default(false) @map("mcp_enabled")
-  mcpTools            String[]           @default(["get_project_overview", "list_events", "query_trends", "query_funnel", "query_retention", "query_paths", "list_errors", "list_flags", "get_experiment_results", "install_check", "list_cohorts", "list_dashboards", "list_annotations"]) @map("mcp_tools")
+  mcpTools            String[]           @default(["get_project_overview", "list_events", "query_trends", "query_funnel", "query_retention", "query_paths", "list_errors", "list_flags", "get_experiment_results", "install_check", "list_cohorts", "list_dashboards", "list_annotations", "get_dashboard_results", "list_heatmap_pages", "get_heatmap"]) @map("mcp_tools")
   mcpWrite            Boolean            @default(false) @map("mcp_write")
   /// GitHub integration, non-secret part (secrets and sync state: github_links). Written only by the /github routes, never by PATCH.
   /// owner/repo as GitHub spells it; null = not linked
@@ -270,6 +278,7 @@ model Project {
   members             ProjectMember[]
   persons             Person[]
   sessions            Session[]
+  usage               ProjectUsage[]
   replayChunks        ReplayChunk[]
   issues              Issue[]
   sourcemaps          Sourcemap[]
@@ -431,6 +440,21 @@ model OrgUsage {
   @@map("org_usage")
 }
 
+model ProjectUsage {
+  projectId      String       @map("project_id") @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  /// YYYY-MM (UTC)
+  period         String
+  /// replay_sessions
+  metric         String
+  value          BigInt       @default(0)
+  project        Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, period, metric])
+  @@map("project_usage")
+}
+
 /// Per-day usage (UTC day): rolled up by the nightly metering for closed days, flag_evaluations incremented as they are counted.
 model OrgUsageDaily {
   organizationId String       @map("organization_id") @db.Uuid
@@ -463,6 +487,7 @@ model Person {
   project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@id([projectId, distinctId])
+  @@index([projectId, lastSeen])
   @@map("persons")
 }
 
@@ -551,7 +576,35 @@ model Session {
   @@map("sessions")
 }
 
-/// AI summary of a session, built from its timestamped events (no video, no personal data). Regenerable: one row per session.
+/// `s3_export` module: where the organization's daily event files go (its own bucket). One row per organization, tenant-isolated.
+model S3ExportConfig {
+  organizationId String    @id @map("organization_id") @db.Uuid
+  /// null = Amazon S3 for `region`
+  endpoint       String?
+  region         String
+  bucket         String
+  /// Key prefix inside the bucket, '' or ending with '/'
+  prefix         String    @default("")
+  /// AES-256-GCM (ENCRYPTION_KEY) JSON {accessKeyId, secretAccessKey}; never returned by the API
+  credentialsEnc String    @map("credentials_enc")
+  accessKeyHint  String    @map("access_key_hint")
+  includeSessions Boolean  @default(false) @map("include_sessions")
+  /// First UTC day to export (events received that day)
+  startDate      DateTime  @map("start_date") @db.Date
+  /// Last UTC day fully exported; null = none yet. Moves forward only.
+  cursorDate     DateTime? @map("cursor_date") @db.Date
+  lastRunAt      DateTime? @map("last_run_at") @db.Timestamptz
+  lastSuccessAt  DateTime? @map("last_success_at") @db.Timestamptz
+  /// Short reason code of the last failure (see classifyExternalS3Error), null after a success
+  lastError      String?   @map("last_error")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("s3_export_configs")
+}
+
+/// Unused since the AI summaries were removed (no code reads or writes it; kept, no destructive migration). One row per session, deleted with it.
 model ReplayAiSummary {
   projectId      String   @map("project_id") @db.Uuid
   organizationId String   @map("organization_id") @db.Uuid
@@ -765,6 +818,7 @@ model IdentityLink {
 
   @@id([projectId, anonymousId])
   @@index([projectId, distinctId])
+  @@index([projectId, linkedAt])
   @@map("identity_links")
 }
 

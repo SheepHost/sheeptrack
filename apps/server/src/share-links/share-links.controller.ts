@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
-import { Public, Tenant } from '../auth/decorators.js';
+import { Public, Resource, Tenant } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { SessionsQuery } from '../replay/dto.js';
 import { sendChunk } from '../replay/replay.controller.js';
@@ -11,6 +11,7 @@ import { ShareLinksService } from './share-links.service.js';
 
 /** Link management (FR-PRJ-10, UC7). */
 @ApiTags('share-links')
+@Resource('sharing')
 @Controller('api/v1/projects/:projectId/share-links')
 export class ShareLinksController {
   constructor(private readonly links: ShareLinksService) {}
@@ -23,8 +24,8 @@ export class ShareLinksController {
 
   @ApiOperation({ summary: 'Links of the project (without tokens), with status active, expired or revoked' })
   @Get()
-  list(@Param('projectId') projectId: string) {
-    return this.links.list(projectId);
+  list(@Tenant() t: TenantStore, @Param('projectId') projectId: string) {
+    return this.links.list(t, projectId);
   }
 
   @ApiOperation({ summary: 'Revokes a link at once' })

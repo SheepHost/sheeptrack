@@ -133,9 +133,19 @@ export const config = {
   /** Organization exports running at once, per replica: each reads the database page by page for as long as it runs (one per organization at most). */
   exportConcurrency: positiveInt('EXPORT_CONCURRENCY', e.EXPORT_CONCURRENCY, 2),
   consentLogRetentionDays: positiveInt('CONSENT_LOG_RETENTION_DAYS', e.CONSENT_LOG_RETENTION_DAYS, 395),
+  /** Audit log retention in days; 0 keeps entries forever. `advancedRetentionDays` applies to organizations that have the `audit_log_advanced` module. */
+  auditLog: {
+    retentionDays: positiveInt('AUDIT_LOG_RETENTION_DAYS', e.AUDIT_LOG_RETENTION_DAYS, 365, 0),
+    advancedRetentionDays: positiveInt('AUDIT_LOG_ADVANCED_RETENTION_DAYS', e.AUDIT_LOG_ADVANCED_RETENTION_DAYS, 1825, 0),
+  },
   s3: liveS3,
   /** Separate storage for the database dumps; undefined = the live bucket under `backups/`. */
   backupS3: backupS3Settings(e, liveS3),
+  /**
+   * Organization S3 export (`s3_export` module): a customer bucket on a private or loopback address (an internal MinIO) is refused unless this is true.
+   * Leave it false on a shared (hosted) instance; a self-hosted operator that trusts its administrators can allow it.
+   */
+  s3Export: { allowPrivateEndpoints: e.S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS === 'true' },
   /** Plan name given to new organizations and to those whose subscription ends (the free tier). Unset = no plan. */
   defaultPlan: e.DEFAULT_PLAN || undefined,
   /** FR-ORG-14: self-serve billing, enabled when both Stripe secrets are set (multi mode only). */
@@ -149,17 +159,6 @@ export const config = {
   /** Marketing site (build of the sheeptrack-site repository, in SITE_DIR) on /fr and /en, with `/` sent there when signed out. Off by default: self-hosted instances keep the dashboard on `/`. */
   frontOffice: e.FRONT_OFFICE === 'true',
   siteDir: e.SITE_DIR || undefined,
-  /** AI session summaries through the Claude Agent SDK: on when a credential is set (API key preferred over the Claude subscription token). */
-  replayAi: {
-    apiKey: e.ANTHROPIC_API_KEY || undefined,
-    oauthToken: e.CLAUDE_CODE_OAUTH_TOKEN || undefined,
-    model: e.REPLAY_AI_MODEL || 'claude-sonnet-5-5',
-    effort: (['low', 'medium', 'high'].includes(e.REPLAY_AI_EFFORT ?? '') ? e.REPLAY_AI_EFFORT : 'low') as 'low' | 'medium' | 'high',
-    /** Summaries generated per project and per hour (regenerations included). */
-    ratePerHour: positiveInt('REPLAY_AI_RATE_PER_HOUR', e.REPLAY_AI_RATE_PER_HOUR, 20),
-    /** Milliseconds; a bare "90s" or NaN would make setTimeout fire after 1 ms and abort every run. */
-    timeoutMs: positiveInt('REPLAY_AI_TIMEOUT_MS', e.REPLAY_AI_TIMEOUT_MS, 90_000, 1000),
-  },
 };
 
 /** Optional absolute URL of a second host serving /player (SEC-07): the dashboard then embeds the player with allow-same-origin, which is only safe on another origin. */
