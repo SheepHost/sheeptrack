@@ -1,5 +1,4 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Button, Column, EmptyState, Input, Table } from '../../ui';
 import { LoadError } from '../observe/load-error';
@@ -46,6 +45,8 @@ export class OrganizationAudit {
   protected readonly failed = signal(false);
   /** True when the failed request was for an older page: retrying must ask for that page again, not restart the list. */
   protected readonly older = signal(false);
+  /** X-Next-Cursor of the last page loaded: where "older" continues (null on the last page). */
+  private cursor: string | null = null;
   protected readonly action = signal('');
   protected readonly query = signal('');
   protected readonly shown = computed(() => filterAudit(this.rows(), this.action(), this.query()));
@@ -67,9 +68,8 @@ export class OrganizationAudit {
   protected async load(older: boolean): Promise<void> {
     this.loading.set(true); this.forbidden.set(false); this.failed.set(false); this.older.set(older);
     try {
-      const before = older ? this.rows().at(-1)?.ts : undefined;
-      const page = await firstValueFrom(this.api.audit(this.orgId(), PAGE, before));
-      this.rows.set(older ? [...this.rows(), ...page] : page); this.more.set(page.length === PAGE);
+      const page = await this.api.audit(this.orgId(), PAGE, older ? this.cursor : null);
+      this.rows.set(older ? [...this.rows(), ...page.items] : page.items); this.cursor = page.nextCursor; this.more.set(page.nextCursor !== null);
     } catch (e) {
       const forbidden = (e as { status?: number }).status === 403;
       // A failed refresh of the first page must not leave stale rows of another organisation; a failed older page keeps what is shown.

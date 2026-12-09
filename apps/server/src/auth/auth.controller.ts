@@ -107,6 +107,7 @@ export class AuthController {
   @Post('auth/totp/enroll')
   totpEnroll(@Tenant() t: TenantStore) {
     this.noSupport(t);
+    if (t.principal!.kind !== 'user') throw new ForbiddenException('Sessions only');
     return this.auth.totpEnroll(t.principal!.id);
   }
 

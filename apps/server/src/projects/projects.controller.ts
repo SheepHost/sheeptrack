@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
 import { randomToken, sha256 } from '../core/crypto.js';
 import { PrismaService } from '../core/prisma.service.js';
+import { UuidParamPipe } from '../core/uuid-param.js';
 import { Prisma } from '../generated/prisma/client.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
@@ -141,7 +142,7 @@ export class ProjectsController {
   /** Rotation: a new secret with the same name/scopes, the old key is revoked at once. */
   @MinRole('admin')
   @Post(':projectId/api-keys/:keyId/rotate')
-  async rotateKey(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('keyId') keyId: string) {
+  async rotateKey(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('keyId', UuidParamPipe) keyId: string) {
     const old = await this.prisma.apiKey.findFirst({ where: { id: keyId, projectId, revokedAt: null } });
     if (!old) throw new NotFoundException();
     const { key, secret } = await this.newKey(t, projectId, old.name, old.scopes);
@@ -153,7 +154,7 @@ export class ProjectsController {
   @MinRole('admin')
   @Delete(':projectId/api-keys/:keyId')
   @HttpCode(204)
-  async revokeKey(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('keyId') keyId: string) {
+  async revokeKey(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('keyId', UuidParamPipe) keyId: string) {
     const { count } = await this.prisma.apiKey.updateMany({ where: { id: keyId, projectId, revokedAt: null }, data: { revokedAt: new Date() } });
     if (!count) throw new NotFoundException();
     await this.audit.log(t.orgId!, t.principal, 'api_key.revoke', keyId);
@@ -178,7 +179,7 @@ export class ProjectsController {
 
   @MinRole('admin')
   @Put(':projectId/members/:userId')
-  async setMember(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('userId') userId: string, @Body() dto: ProjectRoleDto) {
+  async setMember(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('userId', UuidParamPipe) userId: string, @Body() dto: ProjectRoleDto) {
     const m = await this.prisma.membership.findFirst({ where: { organizationId: t.orgId, userId } });
     if (!m) throw new NotFoundException('Not a member of the organization');
     if (m.role === 'owner') throw new ForbiddenException('Owners cannot be overridden per project');
@@ -193,7 +194,7 @@ export class ProjectsController {
   @MinRole('admin')
   @Delete(':projectId/members/:userId')
   @HttpCode(204)
-  async removeMember(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('userId') userId: string) {
+  async removeMember(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('userId', UuidParamPipe) userId: string) {
     const { count } = await this.prisma.projectMember.deleteMany({ where: { projectId, userId } });
     if (!count) throw new NotFoundException();
     await this.audit.log(t.orgId!, t.principal, 'project.member.remove', `${projectId}:${userId}`);

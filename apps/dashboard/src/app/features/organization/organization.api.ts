@@ -1,5 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
 import { apiUrl, seg } from '../../core/api';
 import { Role } from '../../core/models';
 
@@ -64,5 +65,9 @@ export class OrganizationApi {
   ai(id: string) { return this.http.get<AiSettings>(this.u(id, '/ai')); }
   setAiKey(id: string, apiKey: string) { return this.http.put<AiSettings>(this.u(id, '/ai/key'), { apiKey }); }
   removeAiKey(id: string) { return this.http.delete<AiSettings>(this.u(id, '/ai/key')); }
-  audit(id: string, limit = 200, before?: string) { return this.http.get<AuditEntry[]>(this.u(id, '/audit'), { params: { limit, ...(before ? { before } : {}) } }); }
+  /** One page of the audit log; `nextCursor` (the X-Next-Cursor header) is null on the last page. */
+  async audit(id: string, limit = 200, cursor?: string | null): Promise<{ items: AuditEntry[]; nextCursor: string | null }> {
+    const res = await firstValueFrom(this.http.get<AuditEntry[]>(this.u(id, '/audit'), { params: { limit, ...(cursor ? { cursor } : {}) }, observe: 'response' }));
+    return { items: res.body ?? [], nextCursor: res.headers.get('X-Next-Cursor') };
+  }
 }

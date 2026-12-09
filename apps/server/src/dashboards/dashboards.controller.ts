@@ -1,6 +1,7 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Res, UseInterceptors } from '@nestjs/common';
 import { RequestSignalInterceptor } from '../core/request-signal.js';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { Resource, Tenant } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { DashboardsService } from './dashboards.service.js';
@@ -34,7 +35,14 @@ export class DashboardsController {
 export class AnnotationsController {
   constructor(private readonly svc: DashboardsService) {}
 
-  @Get() list(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: AnnotationsQueryDto) { return this.svc.annotations(t.orgId!, pid, q.dateFrom, q.dateTo); }
+  @ApiOperation({ summary: 'List annotations, oldest first, 1000 per page: more pages are announced by the X-Next-Cursor header' })
+  @ApiResponse({ status: 200, headers: { 'X-Next-Cursor': { description: 'Present when more notes follow: pass it as `cursor` (same dateFrom and dateTo). Absent on the last page.', schema: { type: 'string' } } } })
+  @Get()
+  async list(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: AnnotationsQueryDto, @Res({ passthrough: true }) res: Response) {
+    const { items, nextCursor } = await this.svc.annotationsPage(t.orgId!, pid, q.dateFrom, q.dateTo, q.cursor);
+    if (nextCursor) res.setHeader('X-Next-Cursor', nextCursor); // the body stays an array: existing clients keep working
+    return items;
+  }
   @Post() add(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Body() d: AnnotationDto) { return this.svc.addAnnotationAudited(t.orgId!, pid, t.principal, d, 'api'); }
   @Patch(':id') update(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string, @Body() d: UpdateAnnotationDto) { return this.svc.updateAnnotation(t.orgId!, pid, id, d); }
 
