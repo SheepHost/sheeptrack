@@ -55,7 +55,9 @@ export interface Playlist {
 }
 export interface SessionComment { id: string; sessionId: string; offsetMs: number; text: string; createdAt: string; author: { id: string; name: string } | null }
 export interface TimelineEvent { id: string; ts: string; name: string; distinctId: string; props: Record<string, unknown> }
-export interface SessionDetail { session: SessionRow; events: TimelineEvent[] }
+/** Events left out of a very long session: `count` of them, between `events[afterIndex]` and the next one (`from`/`to` bound the gap). */
+export interface TimelineOmitted { count: number; afterIndex: number; from: string; to: string }
+export interface SessionDetail { session: SessionRow; events: TimelineEvent[]; truncated?: boolean; totalEvents?: number; omitted?: TimelineOmitted | null }
 /** hasFullSnapshot: a checkpoint, playback can start from this chunk (absent from older servers). */
 export interface ChunkInfo { seq: number; kind: 'dom' | 'frames'; bytes: number; firstTs: string; lastTs: string; hasFullSnapshot?: boolean }
 export type IssueStatus = 'open' | 'resolved' | 'ignored' | 'regressed';
