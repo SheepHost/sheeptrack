@@ -4,8 +4,10 @@ import { apiUrl, seg } from '../../core/api';
 import { Role } from '../../core/models';
 
 /** Mirrors apps/server/src/auth/scopes.ts: `read`/`write` cover every area, `<area>:read|write` one area only. */
-export const SCOPE_AREAS = ['analytics', 'flags', 'experiments', 'errors', 'sessions', 'cohorts', 'dashboards'] as const;
-export type Scope = 'read' | 'write' | 'export' | 'sourcemaps' | `${(typeof SCOPE_AREAS)[number]}:${'read' | 'write'}`;
+export const SCOPE_AREAS = ['analytics', 'flags', 'experiments', 'errors', 'sessions', 'cohorts', 'dashboards', 'sharing', 'project'] as const;
+/** Areas a key can only read (the project's settings change through an admin session, never through a key). */
+export const READ_ONLY_AREAS: readonly (typeof SCOPE_AREAS)[number][] = ['project'];
+export type Scope = 'read' | 'write' | 'export' | 'sourcemaps' | `${Exclude<(typeof SCOPE_AREAS)[number], 'project'>}:${'read' | 'write'}` | 'project:read';
 export const SCOPES: Scope[] = ['read', 'write', 'export', 'sourcemaps'];
 export interface ApiKey { id: string; name: string; prefix: string; scopes: Scope[]; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }
 export type NewApiKey = ApiKey & { secret: string };

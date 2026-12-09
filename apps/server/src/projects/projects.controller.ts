@@ -8,7 +8,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
-import { MinRole, Tenant } from '../auth/decorators.js';
+import { MinRole, Resource, Tenant } from '../auth/decorators.js';
 import { IngestService } from '../ingest/ingest.service.js';
 import { PurgeService } from '../retention/purge.service.js';
 import { revokeAboveRole } from '../orgs/revocation.js';
@@ -17,6 +17,7 @@ import { CreateApiKeyDto, CreateProjectDto, ProjectRoleDto, RotatePublicKeyDto, 
 const keySelect = { id: true, name: true, prefix: true, scopes: true, createdAt: true, lastUsedAt: true, revokedAt: true } as const;
 
 @ApiTags('projects')
+@Resource('project') // keys only reach the read routes (list, settings, snippet): the others need an admin
 @Controller('api/v1/projects')
 export class ProjectsController {
   private readonly log = new Logger('Projects');
