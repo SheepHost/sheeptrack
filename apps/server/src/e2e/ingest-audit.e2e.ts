@@ -438,6 +438,25 @@ test('sent_at corrects a client clock that is off; a correct clock keeps its tim
   assert.equal(((await h.owner.query('SELECT ts FROM events WHERE id = $1', [bare.id])).rows[0].ts as Date).toISOString(), '2026-10-20T10:12:03.000Z');
 });
 
+test('consent receipts: an identical repeat is answered with the same id and stored once; a withdrawal or another consent id is stored', async () => {
+  const id = `c_${randomUUID()}`;
+  const rec = (over: Record<string, unknown> = {}) => sdk().req('POST', '/i/v1/consent', { api_key: managed.publicKey, consent_id: id, policy_version: 1, choices: { replay: true }, source: 'banner', ...over });
+  const first = await rec();
+  assert.equal(first.status, 202, first.text);
+  const again = await rec();
+  assert.equal(again.status, 202);
+  assert.deepEqual(again.json, first.json, 'the client gets the same answer');
+  const count = async (cid: string) => (await h.owner.query('SELECT count(*)::int n FROM consent_logs WHERE project_id = $1 AND consent_id = $2', [managed.id, cid])).rows[0].n;
+  assert.equal(await count(id), 1);
+  assert.equal((await rec({ source: 'withdraw', choices: { replay: false } })).status, 202);
+  assert.equal(await count(id), 2, 'the withdrawal is stored');
+  assert.equal((await rec({ consent_id: `c_${randomUUID()}` })).status, 202);
+  // the stored withdrawal is what the replay check reads
+  const chunk = gzipSync(Buffer.from(JSON.stringify({ distinct_id: 'anon_1', consent: { id, categories: { replay: true } }, first_ts: Date.now() - 1000, last_ts: Date.now(), events: [{ type: 4 }] })));
+  const up = await sdk().req('POST', `/i/v1/replay/ses_${randomUUID()}/chunks?key=${managed.publicKey}&seq=1`, chunk, { 'content-type': 'text/plain' });
+  assert.equal(up.status, 403, up.text);
+});
+
 test('consent receipts are rate limited per IP: a burst is cut with a 429', async () => {
   const rec = () => sdk().req('POST', '/i/v1/consent', { api_key: open.publicKey, consent_id: `c_${randomUUID()}`, policy_version: 1, choices: { analytics: false }, source: 'banner' });
   const codes: number[] = [];

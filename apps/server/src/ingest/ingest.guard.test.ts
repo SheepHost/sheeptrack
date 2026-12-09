@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { LIMITS } from '@sheeptrack/protocol';
@@ -15,7 +15,7 @@ function setup(limits: Record<string, number> = {}, opts: { keys?: Record<string
   const consentCreates: unknown[] = [];
   const tx = {
     consentConfig: { findFirst: async () => (opts.consentVersion === undefined ? null : { version: opts.consentVersion, settings: { enabled: true } }) },
-    consentLog: { create: async ({ data }: { data: unknown }) => { consentCreates.push(data); return { id: 'c1', ts: new Date() }; } },
+    consentLog: { create: async ({ data }: { data: unknown }) => { consentCreates.push(data); return { id: `row${consentCreates.length}`, ts: new Date() }; } },
   };
   const prisma = {
     withOrg: async (_org: string, fn: (t: typeof tx) => unknown) => fn(tx),
@@ -227,5 +227,90 @@ test('ingest guard: without any published consent config, any policy_version is 
   const { svc, consentCreates } = setup();
   const p = await svc.gate(req('203.0.113.43'), GOOD, false);
   await svc.recordConsent(p, { consent_id: 'c1', policy_version: 99, source: 'api', choices: { analytics: false } }, undefined);
+  assert.equal(consentCreates.length, 1);
+});
+
+const ipN = (i: number) => `198.51.${100 + (i >> 8)}.${i & 255}`; // a different client IP each time: the per-IP limit never gets in the way
+const receipt = (consent_id: string, over: Record<string, unknown> = {}) => ({ consent_id, policy_version: 1, source: 'banner', choices: { analytics: true }, ...over });
+
+test('consent receipts: the per-project limit is 50 a second with a burst of 200; two projects do not share it', async () => {
+  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  try {
+    const { svc, consentCreates } = setup({}, { keys: { [GOOD]: [], pk_other: [] } });
+    const a = await svc.gate(req('203.0.113.50'), GOOD, false);
+    const b = await svc.gate(req('203.0.113.50'), 'pk_other', false);
+    for (let i = 0; i < 200; i++) await svc.recordConsent(a, receipt(`a${i}`), ipN(i));
+    assert.equal(consentCreates.length, 200, 'just under the limit: all stored');
+    await assert.rejects(svc.recordConsent(a, receipt('a200'), ipN(200)), (e: unknown) => e instanceof TooManyRequestsException);
+    assert.equal(consentCreates.length, 200, 'just above: refused, nothing stored');
+    await svc.recordConsent(b, receipt('b0'), ipN(201)); // the other project has its own budget
+    assert.equal(consentCreates.length, 201);
+    mock.timers.tick(20); // 1 token back at 50/s
+    await svc.recordConsent(a, receipt('a200'), ipN(202));
+    await assert.rejects(svc.recordConsent(a, receipt('a201'), ipN(203)), (e: unknown) => e instanceof TooManyRequestsException);
+    // a receipt refused by the project limit is not remembered: its retry is stored once there is room
+    mock.timers.tick(1000);
+    await svc.recordConsent(a, receipt('a201'), ipN(204));
+    assert.equal(consentCreates.length, 203);
+  } finally { mock.timers.reset(); }
+});
+
+test('consent receipts: an identical repeat for the same consent id is answered with the stored row, not stored again, not charged', async () => {
+  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  try {
+    const { svc, consentCreates } = setup();
+    const p = await svc.gate(req('203.0.113.51'), GOOD, false);
+    const first = await svc.recordConsent(p, receipt('c1', { choices: { analytics: true, replay: false } }), ipN(0));
+    assert.deepEqual(first, { id: 'row1' });
+    // same content, choices in another key order: a duplicate, with the answer the client expects
+    assert.deepEqual(await svc.recordConsent(p, receipt('c1', { choices: { replay: false, analytics: true } }), ipN(1)), { id: 'row1' });
+    assert.equal(consentCreates.length, 1);
+    // a different consent id, another policy version, source or choice is a new receipt
+    await svc.recordConsent(p, receipt('c2', { choices: { analytics: true, replay: false } }), ipN(2));
+    await svc.recordConsent(p, receipt('c1', { policy_version: 2, choices: { analytics: true, replay: false } }), ipN(3));
+    await svc.recordConsent(p, receipt('c1', { source: 'sheet', policy_version: 2, choices: { analytics: true, replay: false } }), ipN(4));
+    assert.equal(consentCreates.length, 4);
+    // withdrawal flow: consent, withdrawal, then the same consent again are three rows; a repeat of the withdrawal is not
+    await svc.recordConsent(p, receipt('w1'), ipN(5));
+    const out = await svc.recordConsent(p, receipt('w1', { source: 'withdraw', choices: { analytics: false } }), ipN(6));
+    assert.equal(consentCreates.length, 6);
+    assert.deepEqual(await svc.recordConsent(p, receipt('w1', { source: 'withdraw', choices: { analytics: false } }), ipN(7)), out);
+    await svc.recordConsent(p, receipt('w1'), ipN(8));
+    assert.equal(consentCreates.length, 7, 'consenting again after a withdrawal is stored');
+    // the window is 60 seconds
+    mock.timers.tick(59_000);
+    await svc.recordConsent(p, receipt('w1'), ipN(9));
+    assert.equal(consentCreates.length, 7);
+    mock.timers.tick(2000);
+    await svc.recordConsent(p, receipt('w1'), ipN(10));
+    assert.equal(consentCreates.length, 8);
+  } finally { mock.timers.reset(); }
+});
+
+test('consent receipts: repeats do not use the project budget, two simultaneous repeats store one row, a failed store is not remembered', async () => {
+  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  try {
+    const { svc, consentCreates } = setup();
+    const p = await svc.gate(req('203.0.113.52'), GOOD, false);
+    for (let i = 0; i < 200; i++) await svc.recordConsent(p, receipt(`d${i}`), ipN(i));
+    await assert.rejects(svc.recordConsent(p, receipt('new'), ipN(300)), { status: 429 });
+    assert.deepEqual(await svc.recordConsent(p, receipt('d7'), ipN(301)), { id: 'row8' }, 'a repeat is answered even with the budget empty');
+    assert.equal(consentCreates.length, 200);
+    mock.timers.tick(5000);
+    const [x, y] = await Promise.all([svc.recordConsent(p, receipt('sim'), ipN(302)), svc.recordConsent(p, receipt('sim'), ipN(303))]);
+    assert.deepEqual(x, y);
+    assert.equal(consentCreates.length, 201);
+  } finally { mock.timers.reset(); }
+});
+
+test('consent receipts: a receipt whose storage failed is stored on the retry', async () => {
+  const { svc, consentCreates } = setup();
+  const p = await svc.gate(req('203.0.113.53'), GOOD, false);
+  const prisma = (svc as unknown as { prisma: { withOrg: (o: string, f: unknown) => Promise<unknown> } }).prisma;
+  const ok = prisma.withOrg;
+  prisma.withOrg = async () => { throw new Error('db down'); };
+  await assert.rejects(svc.recordConsent(p, receipt('f1'), ipN(0)), /db down/);
+  prisma.withOrg = ok;
+  assert.deepEqual(await svc.recordConsent(p, receipt('f1'), ipN(1)), { id: 'row1' });
   assert.equal(consentCreates.length, 1);
 });

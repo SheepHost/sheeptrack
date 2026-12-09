@@ -70,6 +70,8 @@ export class TtlCache<T> {
     this.set(k, v, now);
     return v;
   }
+  /** The live value of `k` without loading anything, or undefined. */
+  peek(k: string, now = Date.now()): T | undefined { const c = this.m.get(k); return c && c.exp > now ? c.v : undefined; }
   /** True when a live entry exists (a cached null counts): a get() would not call its loader. */
   has(k: string, now = Date.now()): boolean { const c = this.m.get(k); return !!c && c.exp > now; }
   set(k: string, v: T, now = Date.now()) {
