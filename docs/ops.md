@@ -7,7 +7,7 @@
 | 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of `consent_logs`, purge of `audit_log` (`AUDIT_LOG_RETENTION_DAYS`, longer with the `audit_log_advanced` module; an organization whose module check fails is skipped until the next run), deletion of organizations whose grace period has elapsed |
 | 03:00 | `reconcile` | S3 blobs without a row / rows without a blob (objects younger than 24 h are ignored) |
 | 03:45 | `metering` | compares `org_usage` with the stored data; a gap > 1 % = warning + metrics `sheeptrack_usage_drift_ratio_max`, `sheeptrack_usage_drift_organizations` |
-| 04:15 | `backup` | `pg_dump` (custom format, compressed) to `s3://<bucket>/backups/`, 14 days of retention |
+| 04:15 | `backup` | `pg_dump` (custom format, compressed) to `s3://<backup bucket>/backups/` (`BACKUP_S3_BUCKET`, the live bucket if unset), 14 days of retention |
 
 Several replicas: only one runs each task (PostgreSQL session lock).
 
@@ -18,6 +18,8 @@ Several replicas: only one runs each task (PostgreSQL session lock).
 do not set it to `false` in multi-tenant production), `SIGNUP_RATE_PER_HOUR` (default 5 per IP), `ORG_DELETION_GRACE_DAYS` (default 14),
 `DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`,
 `REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR`, `REPLAY_AI_TIMEOUT_MS` (see AI session summaries).
+Object storage client: `S3_CONNECT_TIMEOUT_MS` (default 5000), `S3_REQUEST_TIMEOUT_MS` (default 30000, an idle-socket timeout: a transfer
+that keeps moving is not cut) and `S3_MAX_SOCKETS` (default 64, per replica). Raise the pool if replay reads queue behind exports.
 The image must contain the `pg_dump` client (same major version as PostgreSQL).
 
 ## Analytics concurrency and queue
@@ -92,8 +94,12 @@ The hosted offer sells two plans, **Premium** and **Enterprise**; an organizatio
    unless you need a special plan (see point 4 below).
 4. **Webhook**: endpoint `https://<domain>/api/v1/billing/webhook`, events `checkout.session.completed` and
    `customer.subscription.created|updated|deleted`. Copy the signing secret into `STRIPE_WEBHOOK_SECRET`.
-5. **Customer portal**: enable the Customer Portal in Stripe (payment method, invoices, cancellation). Plan and seat changes are made on the Plan page
-   of the dashboard, not in the portal.
+5. **Customer portal**: enable the Customer Portal in Stripe for the payment method, invoices and cancellation only. Leave
+   "Customers can switch plans" and "Customers can change quantity" off: plan and seats are changed from the Plan page of the
+   dashboard (`PATCH …/billing/subscription`), where the server checks them. A subscribed organization does not go through Checkout again.
+   If a portal change gets through anyway (a setting left on), the server does not trust it: on the next webhook it brings the
+   subscription back to a valid order (one plan line, Premium with quantity 1, Enterprise with at least 3 seats and at least the
+   current members, at most 10 000), without proration, and unknown prices grant nothing.
 
 Behavior: only the organization owner subscribes or opens the portal (no API key or support session). On each event
 the server re-reads the subscription from Stripe, which makes replayed or out-of-order events harmless. Statuses `active`, `trialing`
@@ -175,7 +181,7 @@ API (used by the dashboard and the pricing page):
   `currency`, `usage`, `limits`, `pendingChange: { plan, seats, effectiveAt } | null`. The `paidProjects` fields no longer exist.
 - `POST …/billing/checkout` and `PATCH …/billing/subscription` with `{ plan: "premium" | "enterprise", currency?, seats? }` → `{ url }`.
   `seats` only applies to Enterprise (default: the current members, at least 3). The `{ planId }` body of the old checkout (operator
-  plans) is still accepted. The Stripe portal is used for the card, invoices and cancellation.
+  plans) is still accepted. The Stripe portal is used for the card, invoices and cancellation only.
 
 Mid-month changes: an increase (Premium to Enterprise, more seats) is invoiced immediately on a pro-rata basis
 (`always_invoice`) and granted at once. A decrease (Enterprise to Premium, fewer seats) is neither refunded nor credited
@@ -183,7 +189,12 @@ Mid-month changes: an increase (Premium to Enterprise, more seats) is invoiced i
 modules, quotas) until `currentPeriodEnd` (`pendingChange` announces them). No project or member is deleted: beyond the cap
 you simply can no longer create more. A cancellation at the end of the period (Stripe portal) keeps all rights until the end; the Plan page
 offers to resume it (`PATCH` with the current plan). A Stripe customer is tied to a single currency: it is kept after cancellation
-(409 if another one is requested). Organization deletion: the subscription is canceled in Stripe before the purge, whatever it contains.
+(409 if another one is requested). One paid Checkout per organization: starting a Checkout is serialized per organization,
+expires the unpaid sessions started earlier, and is refused (409) while a subscription is active or pending, or while the
+deletion of the organization is scheduled. If a second subscription of the same customer is paid anyway, the webhook cancels
+it at Stripe (prorated) and does not mirror it (audit `billing.subscription.duplicate_cancel`). Organization deletion: every live
+subscription of the customer is canceled in Stripe and open Checkout sessions are expired before the purge, whatever they contain;
+a Stripe failure keeps the organization for the next run.
 
 **Migration of existing organizations** (migration `20261207000000_two_plans`, no intervention needed): an organization whose
 subscription is paid (`active`, `trialing`, `past_due`) and which has paid projects or modules becomes **Premium**, or
@@ -238,6 +249,8 @@ Restoring a single organization is not tooled in v1 (backups are global).
 
 - Request: `POST /api/v1/organizations/:orgId/deletion` (owner); can be canceled (`DELETE`) until the grace period has elapsed. Do the export beforehand
   (`POST .../export`, download `GET .../exports/:id`): exports are deleted with the organization.
+  An export leaves out rows already past their project's retention (events, sessions, replay chunks, heatmaps, consent receipts), as the daily job would delete them. It reads page by page and holds no long transaction, so a big organization takes as long as it needs; it is not one snapshot.
+  An archive is a copy: erasing a person or letting retention run later does not change an archive already made.
 - Support access: the owner grants it (`POST .../support-access`, 1 to 168 h), the operator uses `POST /api/v1/operator/support/impersonate`.
   `GET /api/v1/me` returns `support: { expiresAt }` during a support session (banner to be displayed by the dashboard).
 
@@ -266,6 +279,11 @@ change server settings). With 2 to 4 cores, keep `max_parallel_workers` equal to
   `CREATE INDEX CONCURRENTLY events_202610_cover ON events_202610 (project_id, name, ts) INCLUDE (organization_id, distinct_id, session_id, environment);`
   then `CREATE INDEX ... ON ONLY events (...)` and `ALTER INDEX ... ATTACH PARTITION`; the migration then finds equivalent indexes. The migration also fills
   `pageview_facts` from the existing events (one pass, write lock on `events` for the duration of the transaction).
+- **Migration `20261210130000_issues_explorer_indexes`** (session filter, issue occurrences, issues by first seen): same procedure as the covering indexes above.
+  Build per partition without locking, then attach to the parent indexes created with `ON ONLY`; the migration then finds them. Definitions:
+  `CREATE INDEX CONCURRENTLY events_202612_session ON events_202612 (project_id, session_id, ts) WHERE session_id IS NOT NULL;` and
+  `CREATE INDEX CONCURRENTLY events_202612_fingerprint ON events_202612 (project_id, (props ->> 'fingerprint'), ts) WHERE name = '$error';`
+  (parent names: `events_project_id_session_id_ts_idx`, `events_error_fingerprint_idx`). The `issues` index is small: no special step.
 - **Migration `20261209000000_utm_dimensions` (utm medium, term, content)**: `prisma migrate deploy` runs the file in a single transaction.
   Its `ALTER TABLE pageview_facts` takes an exclusive lock and holds it while `rebuild_pageview_facts()` rewrites every page view fact:
   ingestion batches that hold a `$pageview` / `$screen` wait during that time (the insert trigger writes into `pageview_facts`), and so do
@@ -298,7 +316,22 @@ change server settings). With 2 to 4 cores, keep `max_parallel_workers` equal to
 - **`pageview_facts`**: derived table, ~200 bytes per page view, deleted with the events (GDPR erasure, retention, organization purge). Repair:
   `SELECT rebuild_pageview_facts('<project_id>');` with the owner role (`DATABASE_MIGRATE_URL`). Without an argument: all projects.
 
-## Marketing site: generated `/sitemap.xml` and `/robots.txt` (`FRONT_OFFICE=true`)
+## Removing or demoting a member
+
+Access must not outlive the right to grant it, so what a person created is revoked when they leave or their role drops
+(`apps/server/src/orgs/revocation.ts`, same transaction as the change, counts in the audit log entry):
+
+| Created | Needs | Revoked when the role (in that project for keys and links) is below |
+|---|---|---|
+| API key | admin | admin |
+| Project-wide share link | admin | admin |
+| Replay share link | member | member |
+| Pending invitation | admin (owner for an owner invitation) | admin; an owner invitation when below owner |
+
+A per-project role override counts for keys and links of that project; invitations only follow the organization role.
+Setting or removing an override re-checks the person. A removed member loses all of it. A raise never revokes anything,
+and revoked keys and links are not restored by a later promotion.
+ generated `/sitemap.xml` and `/robots.txt` (`FRONT_OFFICE=true`)
 
 With `FRONT_OFFICE=true` the server serves the site build found in `SITE_DIR`. Two files are **not** served from the build but generated on each request, so they always match the instance:
 
