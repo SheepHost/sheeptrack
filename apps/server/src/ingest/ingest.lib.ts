@@ -114,7 +114,6 @@ export function refererOrigin(referer: unknown): string | undefined {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
-// eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\x00-\x1f\x7f-\x9f\u{2028}\u{2029}]/u;
 /** An identifier (distinct id, session id, anonymous id): 1 to `max` characters, no control character (line breaks, NUL, DEL, C1) that would corrupt logs, exports and CSV cells. */
 export const isId = (v: unknown, max = 200): v is string => str(v, max) && !CONTROL_CHARS.test(v);
