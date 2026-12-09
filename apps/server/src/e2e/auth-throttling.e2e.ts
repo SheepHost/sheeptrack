@@ -32,7 +32,7 @@ test('login: a client that used its attempts on an account does not lock the own
   assert.equal((await from('203.0.113.11').req('POST', '/api/v1/auth/login', { email: u.email, password: PASSWORD })).status, 200, 'the owner, from another client, logs in');
 });
 
-test('login: past 50 failures on an account, a known client (device cookie) still logs in; unknown, tampered-cookie clients get 429', async () => {
+test('login: past 50 attempts on an account, a known client (device cookie) still logs in; unknown, tampered-cookie clients get 429', async () => {
   const u = await signup(h.base, 'device');
   const owner = from('203.0.113.100');
   assert.equal((await owner.req('POST', '/api/v1/auth/login', { email: u.email, password: PASSWORD })).status, 200);
@@ -40,7 +40,7 @@ test('login: past 50 failures on an account, a known client (device cookie) stil
   assert.ok(cookieName, 'a device cookie was issued');
   const dev = owner.cookies.get(cookieName)!;
   assert.ok(!dev.includes(u.userId) && !dev.includes(u.email), 'nothing readable in the cookie');
-  for (let i = 0; i < 50; i++) assert.equal((await from(v6(i, 40 + (i % 5))).req('POST', '/api/v1/auth/login', { email: u.email, password: 'wrong password 123' })).status, 401, `failure ${i + 1}`);
+  for (let i = 0; i < 49; i++) assert.equal((await from(v6(i, 40 + (i % 5))).req('POST', '/api/v1/auth/login', { email: u.email, password: 'wrong password 123' })).status, 401, `failure ${i + 1}`);
   const stranger = from('203.0.113.101');
   assert.equal((await stranger.req('POST', '/api/v1/auth/login', { email: u.email, password: PASSWORD })).status, 429, 'unknown client, right password');
   // A known client from a new address logs in and does not refill the bucket for the others.
@@ -48,14 +48,72 @@ test('login: past 50 failures on an account, a known client (device cookie) stil
   back.cookies.set(cookieName, dev);
   assert.equal((await back.req('POST', '/api/v1/auth/login', { email: u.email, password: PASSWORD })).status, 200, 'owner with the cookie');
   assert.equal((await from('203.0.113.103').req('POST', '/api/v1/auth/login', { email: u.email, password: PASSWORD })).status, 429, 'still closed to unknown clients');
-  const [exp, id, mac] = dev.split('.');
-  for (const [label, value] of [['tampered signature', `${exp}.${id}.${mac.slice(0, -1)}${mac.endsWith('A') ? 'B' : 'A'}`], ['edited expiry', `${Number(exp) + 86_400_000}.${id}.${mac}`], ['expired', `${Date.now() - 1000}.${id}.${mac}`], ['garbage', 'x']]) {
+  const [exp, id, epoch, mac] = dev.split('.');
+  for (const [label, value] of [['tampered signature', `${exp}.${id}.${epoch}.${mac.slice(0, -1)}${mac.endsWith('A') ? 'B' : 'A'}`], ['edited expiry', `${Number(exp) + 86_400_000}.${id}.${epoch}.${mac}`], ['expired', `${Date.now() - 1000}.${id}.${epoch}.${mac}`], ['garbage', 'x']]) {
     const c = new Client(h.base, { 'x-forwarded-for': '203.0.113.104' });
     c.cookies.set(cookieName, value);
     assert.equal((await c.req('POST', '/api/v1/auth/login', { email: u.email, password: PASSWORD })).status, 429, label);
   }
   const other = await signup(h.base, 'device-other');
   assert.equal((await from('203.0.113.105').req('POST', '/api/v1/auth/login', { email: other.email, password: PASSWORD })).status, 200, 'another account is unaffected');
+});
+
+test('login: 60 parallel guesses from 60 clients let exactly 50 through, the rest get 429', async () => {
+  const u = await signup(h.base, 'race');
+  const codes = await Promise.all(Array.from({ length: 60 }, (_, i) => from(`198.51.100.${i + 1}`).req('POST', '/api/v1/auth/login', { email: u.email, password: 'wrong password 123' }).then((r) => r.status)));
+  assert.equal(codes.filter((c) => c === 401).length, 50);
+  assert.equal(codes.filter((c) => c === 429).length, 10);
+});
+
+test('login: a known device that fails 10 times loses its bypass', async () => {
+  const u = await signup(h.base, 'devfail');
+  const owner = from('203.0.113.120');
+  await owner.req('POST', '/api/v1/auth/login', { email: u.email, password: PASSWORD });
+  const name = [...owner.cookies.keys()].find((k) => k.startsWith('st_dev_'))!;
+  const dev = owner.cookies.get(name)!;
+  for (let i = 0; i < 50; i++) await from(v6(i, 50 + (i % 5))).req('POST', '/api/v1/auth/login', { email: u.email, password: 'wrong password 123' });
+  const attempt = (ip: string, password: string) => { const c = from(ip); c.cookies.set(name, dev); return c.req('POST', '/api/v1/auth/login', { email: u.email, password }).then((r) => r.status); };
+  for (let i = 0; i < 10; i++) assert.equal(await attempt(`203.0.113.${130 + i}`, 'wrong password 123'), 401, `failure ${i + 1}`);
+  assert.equal(await attempt('203.0.113.141', PASSWORD), 429, 'the cookie no longer opens the door');
+});
+
+test('recovery: a reset clears the account bucket and sets a device cookie; older cookies stop working; known browsers bypass the mail ceiling', async () => {
+  const u = await signup(h.base, 'recover');
+  const owner = from('203.0.113.160');
+  await owner.req('POST', '/api/v1/auth/login', { email: u.email, password: PASSWORD });
+  const name = [...owner.cookies.keys()].find((k) => k.startsWith('st_dev_'))!;
+  const oldDev = owner.cookies.get(name)!;
+  const withCookie = (ip: string, value = oldDev) => { const c = from(ip); c.cookies.set(name, value); return c; };
+  const { AuthService } = await import('../auth/auth.service.js'); // not a static import: the config is read on import, after TRUST_PROXY is set above
+  const drain = () => h.app.get(AuthService, { strict: false }).drain();
+  const mailsTo = () => mails.filter((m) => m.to === u.email);
+  for (let i = 0; i < 5; i++) await from(`203.0.113.${170 + i}`).req('POST', '/api/v1/auth/forgot-password', { email: u.email });
+  await drain();
+  assert.equal(mailsTo().length, 5);
+  await from('203.0.113.180').req('POST', '/api/v1/auth/forgot-password', { email: u.email });
+  await drain();
+  assert.equal(mailsTo().length, 5, 'ceiling reached for an unknown browser');
+  assert.equal((await withCookie('203.0.113.181').req('POST', '/api/v1/auth/forgot-password', { email: u.email })).status, 204);
+  await drain();
+  assert.equal(mailsTo().length, 6, 'known browser: mailed past the ceiling');
+  // Exhaust the account bucket, then reset with the last link.
+  for (let i = 0; i < 50; i++) await from(v6(i, 60 + (i % 5))).req('POST', '/api/v1/auth/login', { email: u.email, password: 'wrong password 123' });
+  assert.equal((await from('203.0.113.182').req('POST', '/api/v1/auth/login', { email: u.email, password: PASSWORD })).status, 429);
+  const token = new URL(/https?:\S+/.exec(mailsTo()[5].text)![0]).searchParams.get('token')!;
+  const fresh = from('203.0.113.183');
+  const NEW = 'a brand new password 42';
+  assert.equal((await fresh.req('POST', '/api/v1/auth/reset-password', { token, password: NEW })).status, 204);
+  assert.ok([...fresh.cookies.keys()].some((k) => k.startsWith('st_dev_')), 'the reset response sets a device cookie');
+  assert.equal((await from('203.0.113.184').req('POST', '/api/v1/auth/login', { email: u.email, password: NEW })).status, 200, 'bucket cleared: any client can log in');
+  // The cookie issued before the reset no longer counts; the one from the reset does.
+  await withCookie('203.0.113.185').req('POST', '/api/v1/auth/forgot-password', { email: u.email });
+  await drain();
+  assert.equal(mailsTo().length, 6, 'old cookie: held by the ceiling');
+  const nextClient = from('203.0.113.186');
+  nextClient.cookies.set(name, fresh.cookies.get(name)!);
+  await nextClient.req('POST', '/api/v1/auth/forgot-password', { email: u.email });
+  await drain();
+  assert.equal(mailsTo().length, 7, 'new cookie: mailed');
 });
 
 test('forgot-password: at most 5 mails per hour to one address, whatever the clients; the answer stays 204', async () => {

@@ -62,22 +62,23 @@ export class AuthController {
   @Post('auth/resend-verification')
   @HttpCode(204)
   async resend(@Body() dto: EmailDto, @Req() req: Request) {
-    await this.auth.resendVerification(dto.email, req.ip ?? '');
+    await this.auth.resendVerification(dto.email, req.ip ?? '', req.cookies);
   }
 
   @Public()
   @Post('auth/forgot-password')
   @HttpCode(204)
   async forgotPassword(@Body() dto: EmailDto, @Req() req: Request) {
-    await this.auth.requestPasswordReset(dto.email, req.ip ?? '');
+    await this.auth.requestPasswordReset(dto.email, req.ip ?? '', req.cookies);
   }
 
   /** No session is opened: the user logs in with the new password (and TOTP when enabled). */
   @Public()
   @Post('auth/reset-password')
   @HttpCode(204)
-  async resetPassword(@Body() dto: ResetPasswordDto, @Req() req: Request) {
-    await this.auth.resetPassword(dto.token, dto.password, req.ip ?? '');
+  async resetPassword(@Body() dto: ResetPasswordDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const user = await this.auth.resetPassword(dto.token, dto.password, req.ip ?? '');
+    this.auth.issueDeviceCookie(res, user); // the owner proved the address: this browser is known from now on (no session is opened)
   }
 
   @Public()
@@ -87,7 +88,7 @@ export class AuthController {
     const user = await this.auth.login(dto.email, dto.password, dto.totp, req.ip ?? '', req.cookies);
     const orgId = await this.auth.defaultOrg(user.id);
     await this.auth.issueSession(res, user.id, orgId);
-    this.auth.issueDeviceCookie(res, user.id);
+    this.auth.issueDeviceCookie(res, user);
     return this.auth.me(user.id, orgId);
   }
 
@@ -196,6 +197,7 @@ export class AuthController {
     res.clearCookie(OIDC_TOTP_COOKIE, { path: TOTP_PATH });
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     await this.auth.issueSession(res, user.id, p.org);
+    this.auth.issueDeviceCookie(res, user);
     return this.auth.me(user.id, p.org);
   }
 
@@ -307,6 +309,7 @@ export class AuthController {
     }
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     await this.auth.issueSession(res, user.id, orgId);
+    this.auth.issueDeviceCookie(res, user);
     res.redirect('/');
   }
 }

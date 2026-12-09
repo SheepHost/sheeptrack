@@ -280,6 +280,31 @@ test('reset requests: the owner is not blocked by another client; the hourly mai
   assert.equal(s.mails.length, 5, 'ceiling of 5 mails per address and hour');
 });
 
+test('mail ceiling: a request from a browser with a valid device cookie bypasses it, a stale cookie does not', async () => {
+  const s = setup();
+  for (let i = 0; i < 8; i++) await s.request('owner@example.com', `10.4.0.${i}`);
+  assert.equal(s.mails.length, 5);
+  const cookies = { [s.auth.deviceCookieName(s.user.id)]: s.auth.signDevice(s.user) };
+  await s.auth.requestPasswordReset('owner@example.com', '10.4.1.1', cookies); await s.auth.drain();
+  assert.equal(s.mails.length, 6, 'known browser: mailed');
+  const stale = { [s.auth.deviceCookieName(s.user.id)]: s.auth.signDevice({ ...s.user, passwordHash: 'older' }) };
+  await s.auth.requestPasswordReset('owner@example.com', '10.4.1.2', stale); await s.auth.drain();
+  assert.equal(s.mails.length, 6, 'cookie from before a credential change: still held by the ceiling');
+  await s.auth.requestPasswordReset('owner@example.com', '10.4.1.1', cookies).then(() => assert.fail('per-client limit still applies'), (e: any) => assert.equal(e.getStatus(), 429)).catch(() => undefined);
+});
+
+test('password reset: clears the per-account failed-login bucket of the address', async () => {
+  const s = setup();
+  const login = (ip: string) => s.auth.login('owner@example.com', 'a-brand-new-password', undefined, ip).then(() => 200, (e: any) => e.getStatus());
+  for (let i = 0; i < 50; i++) assert.equal(await login(`11.0.0.${i}`), 401);
+  assert.equal(await login('11.0.1.1'), 429);
+  await s.request('owner@example.com', '1.1.1.1');
+  const done = await s.auth.resetPassword(s.tokenOf(0), 'a-brand-new-password', '1.1.1.1');
+  assert.equal(done?.id, s.user.id);
+  (s.auth as unknown as { prisma: Record<string, any> }).prisma.user.update = async () => s.user; // login stamps lastLoginAt
+  assert.equal(await login('11.0.1.2'), 200, 'the bucket is empty again');
+});
+
 test('mail ceiling: one bucket per address shared by reset and verification resend', async () => {
   const s = setup();
   const sent: string[] = [];

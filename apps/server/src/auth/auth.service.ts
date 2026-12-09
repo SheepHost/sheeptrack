@@ -28,6 +28,10 @@ const LOGIN_FAILS_PER_ACCOUNT = 50;
 export const DEVICE_COOKIE_PREFIX = 'st_dev_';
 export const DEVICE_COOKIE_PATH = '/api/v1/auth';
 const DEVICE_DAYS = 90;
+/** Failed logins one device cookie absorbs per window before it stops counting as known. */
+const DEVICE_FAILS = 10;
+/** The fields of a user row a device cookie depends on. */
+type DeviceUser = { id: string; passwordHash: string | null; totpEnabled?: boolean | null; totpSecret?: string | null };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VERIFY_HOURS = 48;
@@ -146,13 +150,14 @@ export class AuthService implements BeforeApplicationShutdown {
   }
 
   /** Generic answer whatever the address: no account oracle, and no work before the answer (see {@link detach}). */
-  async resendVerification(emailRaw: string, ip: string) {
+  async resendVerification(emailRaw: string, ip: string, cookies?: Record<string, unknown>) {
     const email = normalizeEmail(emailRaw);
     this.throttleMailRequest('resend', email, ip);
     this.detach('verification mail not sent', async () => {
-      if (this.mailCapReached('resend', email)) return;
       const user = await this.prisma.user.findUnique({ where: { email } });
-      if (user && !user.emailVerifiedAt) await this.sendVerification(user.id, user.email);
+      if (!user) { this.mailCapReached('resend', email); return; }
+      if (!this.isKnownDevice(user, cookies?.[this.deviceCookieName(user.id)]) && this.mailCapReached('resend', email)) return; // a known browser of the owner is not held by the ceiling
+      if (!user.emailVerifiedAt) await this.sendVerification(user.id, user.email);
     });
   }
 
@@ -171,12 +176,14 @@ export class AuthService implements BeforeApplicationShutdown {
    * "Forgot password": generic answer whatever the address (no account oracle). Single-use token stored hashed, older pending
    * links of the user invalidated. Addresses under enforced SSO get nothing: a password could not be used to log in anyway.
    */
-  async requestPasswordReset(emailRaw: string, ip: string) {
+  async requestPasswordReset(emailRaw: string, ip: string, cookies?: Record<string, unknown>) {
     const email = normalizeEmail(emailRaw);
     this.throttleMailRequest('reset', email, ip);
     this.detach('password reset not sent', async () => {
-      if (this.mailCapReached('reset', email)) return;
-      await this.sendPasswordReset(email);
+      const user = await this.prisma.user.findUnique({ where: { email } });
+      if (!user) { this.mailCapReached('reset', email); return; }
+      if (!this.isKnownDevice(user, cookies?.[this.deviceCookieName(user.id)]) && this.mailCapReached('reset', email)) return; // a known browser of the owner is not held by the ceiling
+      await this.sendPasswordReset(email, user);
     });
   }
 
@@ -201,9 +208,8 @@ export class AuthService implements BeforeApplicationShutdown {
   }
 
   /** The work behind {@link requestPasswordReset}, run after the answer. */
-  private async sendPasswordReset(email: string) {
-    const user = await this.prisma.user.findUnique({ where: { email } });
-    if (!user || (await this.ssoEnforcedFor(email))) return;
+  private async sendPasswordReset(email: string, user: { id: string }) {
+    if (await this.ssoEnforcedFor(email)) return;
     const token = randomToken();
     const row = await this.prisma.passwordReset.create({ data: { userId: user.id, tokenHash: sha256(token), expiresAt: new Date(Date.now() + RESET_MINUTES * 60_000) } });
     try {
@@ -244,6 +250,8 @@ export class AuthService implements BeforeApplicationShutdown {
     for (const m of user.memberships) {
       await this.audit.log(m.organizationId, `user:${user.id}`, 'user.password_reset', user.id).catch((e: Error) => this.log.error(`audit user.password_reset for ${user.id}: ${e.message}`));
     }
+    this.attempts.clear(`fails:${user.email}`); // recovery path: the owner who just proved the address is not left behind a bucket filled by others
+    return user;
   }
 
   /**
@@ -257,24 +265,31 @@ export class AuthService implements BeforeApplicationShutdown {
     const wait = Math.max(this.attempts.take(`ip:${client}`, 30 / LOGIN_WINDOW_S, 30), this.attempts.take(`login:${client}|${email}`, 10 / LOGIN_WINDOW_S, 10));
     if (wait) throw new TooManyRequestsException(wait, 'Too many login attempts');
     const user = await this.prisma.user.findUnique({ where: { email } });
-    const known = !!user && this.isKnownDevice(user.id, cookies?.[this.deviceCookieName(user.id)]);
-    const accountWait = this.attempts.peek(`fails:${email}`, LOGIN_FAILS_PER_ACCOUNT / LOGIN_WINDOW_S, LOGIN_FAILS_PER_ACCOUNT);
-    if (accountWait && !known) throw new TooManyRequestsException(accountWait, 'Too many login attempts');
+    const raw = user ? cookies?.[this.deviceCookieName(user.id)] : undefined;
+    const devKey = `devfails:${sha256(String(raw)).slice(0, 16)}`;
+    // A known device that failed too often loses its bypass until the window passes.
+    const known = !!user && this.isKnownDevice(user, raw) && !this.attempts.peek(devKey, DEVICE_FAILS / LOGIN_WINDOW_S, DEVICE_FAILS);
+    if (!known) {
+      // Reserved before the slow password check, so parallel guesses cannot all slip through a nearly full bucket; not counted again on failure.
+      const accountWait = this.attempts.take(`fails:${email}`, LOGIN_FAILS_PER_ACCOUNT / LOGIN_WINDOW_S, LOGIN_FAILS_PER_ACCOUNT);
+      if (accountWait) throw new TooManyRequestsException(accountWait, 'Too many login attempts');
+    }
+    const countFailure = () => {
+      if (!known) return;
+      this.attempts.take(`fails:${email}`, LOGIN_FAILS_PER_ACCOUNT / LOGIN_WINDOW_S, LOGIN_FAILS_PER_ACCOUNT);
+      this.attempts.take(devKey, DEVICE_FAILS / LOGIN_WINDOW_S, DEVICE_FAILS);
+    };
     this.dummyHash ??= this.hashPassword(randomToken());
     const ok = await argon2.verify(user?.passwordHash ?? (await this.dummyHash), password).catch(() => false);
-    if (!user || !user.passwordHash || !ok) { this.countFailure(email); throw new UnauthorizedException('Invalid credentials'); }
+    if (!user || !user.passwordHash || !ok) { countFailure(); throw new UnauthorizedException('Invalid credentials'); }
     if (config.requireEmailVerification && !user.emailVerifiedAt) throw new ForbiddenException({ statusCode: 403, message: 'E-mail not verified', emailNotVerified: true });
     await this.assertNoSsoEnforced(user.email);
     if (user.totpEnabled) {
       if (!totpCode) throw new UnauthorizedException({ statusCode: 401, message: 'TOTP code required', totpRequired: true });
-      if (!(await this.useTotp(user, totpCode))) { this.countFailure(email); throw new UnauthorizedException('Invalid TOTP code'); }
+      if (!(await this.useTotp(user, totpCode))) { countFailure(); throw new UnauthorizedException('Invalid TOTP code'); }
     }
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     return user;
-  }
-
-  private countFailure(email: string) {
-    this.attempts.take(`fails:${email}`, LOGIN_FAILS_PER_ACCOUNT / LOGIN_WINDOW_S, LOGIN_FAILS_PER_ACCOUNT);
   }
 
   // ---- Device cookie: tells the owner's usual browsers from strangers when the account bucket is full ----
@@ -291,27 +306,32 @@ export class AuthService implements BeforeApplicationShutdown {
     return createHmac('sha256', `device-cookie:${config.jwtSecret}`).update(payload).digest('base64url');
   }
 
-  /** `<expiry ms>.<hash of the user id>.<HMAC>`: nothing readable about the account. */
-  signDevice(userId: string, now = Date.now()) {
-    const payload = `${now + DEVICE_DAYS * 86_400_000}.${this.deviceId(userId)}`;
+  /** Changes with the password and the second factor: a reset, a password change or a TOTP change ends every device cookie of the account. */
+  private credentialEpoch(u: DeviceUser) {
+    return sha256(`${u.passwordHash ?? ''}|${u.totpEnabled ? 1 : 0}|${u.totpSecret ?? ''}`).slice(0, 16);
+  }
+
+  /** `<expiry ms>.<hash of the user id>.<credential epoch>.<HMAC>`: nothing readable about the account. */
+  signDevice(user: DeviceUser, now = Date.now()) {
+    const payload = `${now + DEVICE_DAYS * 86_400_000}.${this.deviceId(user.id)}.${this.credentialEpoch(user)}`;
     return `${payload}.${this.deviceMac(payload)}`;
   }
 
   /** True only for an untampered, unexpired cookie issued for this very account. */
-  isKnownDevice(userId: string, raw: unknown, now = Date.now()): boolean {
-    if (typeof raw !== 'string' || raw.length > 200) return false;
+  isKnownDevice(user: DeviceUser, raw: unknown, now = Date.now()): boolean {
+    if (typeof raw !== 'string' || raw.length > 250) return false;
     const parts = raw.split('.');
-    if (parts.length !== 3) return false;
-    const [exp, id, mac] = parts;
-    const expected = Buffer.from(this.deviceMac(`${exp}.${id}`));
+    if (parts.length !== 4) return false;
+    const [exp, id, epoch, mac] = parts;
+    const expected = Buffer.from(this.deviceMac(`${exp}.${id}.${epoch}`));
     const given = Buffer.from(mac);
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) return false;
-    return /^\d+$/.test(exp) && Number(exp) > now && id === this.deviceId(userId);
+    return /^\d+$/.test(exp) && Number(exp) > now && id === this.deviceId(user.id) && epoch === this.credentialEpoch(user);
   }
 
   /** Marks this browser as known for the account (called after a complete login: password, then TOTP when enabled). */
-  issueDeviceCookie(res: Response, userId: string) {
-    res.cookie(this.deviceCookieName(userId), this.signDevice(userId), { httpOnly: true, secure: secureCookies, sameSite: 'lax', path: DEVICE_COOKIE_PATH, maxAge: DEVICE_DAYS * 86_400_000 });
+  issueDeviceCookie(res: Response, user: DeviceUser) {
+    res.cookie(this.deviceCookieName(user.id), this.signDevice(user), { httpOnly: true, secure: secureCookies, sameSite: 'lax', path: DEVICE_COOKIE_PATH, maxAge: DEVICE_DAYS * 86_400_000 });
   }
 
   /** FR-ORG-09: a verified domain with SSO enforced (and a live connection) forbids password login for its addresses. */

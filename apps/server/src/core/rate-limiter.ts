@@ -39,6 +39,11 @@ export class RateLimiter {
     return tokens >= 1 ? 0 : Math.max(1, Math.ceil((1 - tokens) / rate));
   }
 
+  /** Forgets a bucket (it starts full again). */
+  clear(key: string) {
+    this.buckets.delete(key);
+  }
+
   /** Drops buckets idle for `idleMs` (they would be full again anyway). */
   sweep(idleMs = 600_000, now = Date.now()) {
     for (const [k, b] of this.buckets) if (now - b.ts > idleMs) this.buckets.delete(k);
