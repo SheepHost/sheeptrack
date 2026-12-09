@@ -5,7 +5,7 @@ import { map } from 'rxjs';
 import { PathsResult } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
 import { SegmentedControl, Select, Table } from '../../ui';
-import { persisted, runAnalysis } from '../analytics-shared/analysis';
+import { oneOf, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
 import { AttributionView } from './attribution.view';
 import { CorrelationView } from './correlation.view';
@@ -61,7 +61,7 @@ import { ProjectGate } from '../observe/project-gate';
 export class PathsPage {
   protected readonly t = inject(I18n).t;
   protected readonly i18n = inject(I18n);
-  protected readonly tab = persisted<string>('tab', 'paths');
+  protected readonly tab = persisted<string>('tab', 'paths', undefined, (v) => oneOf(v, PATHS_TABS, 'paths'));
   protected readonly draft = persisted<PathsDraft>('q', DEFAULT_PATHS);
   protected readonly stepOptions = [2, 3, 4, 5, 6, 8, 10].map((n) => ({ value: '' + n, label: '' + n }));
   protected readonly limitOptions = [10, 20, 40, 80].map((n) => ({ value: '' + n, label: '' + n }));

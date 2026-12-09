@@ -1,10 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { config } from '../config.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
 import { runLocked } from '../core/lock.js';
+import { AUDIT_RETENTION, type AuditRetentionPolicy } from '../modules/audit-retention.js';
 import { PurgeService } from './purge.service.js';
 
 const DAY = 86_400_000;
@@ -28,7 +29,10 @@ type ProjectRow = { id: string; organizationId: string; retentionEventsDays: num
 export class RetentionService {
   private readonly log = new Logger('Retention');
 
-  constructor(private readonly prisma: PrismaService, private readonly s3: S3Service, private readonly purge: PurgeService) {}
+  constructor(
+    private readonly prisma: PrismaService, private readonly s3: S3Service, private readonly purge: PurgeService,
+    @Optional() @Inject(AUDIT_RETENTION) private readonly auditRetention?: AuditRetentionPolicy,
+  ) {}
 
   @Cron('30 2 * * *')
   tick() {
@@ -44,6 +48,7 @@ export class RetentionService {
       ['heatmaps', () => this.purgeHeatmaps(now)],
       ['personal data', () => this.purgePersonalData(now)],
       ['consent logs', () => this.purgeConsentLogs(now)],
+      ['audit log', () => this.purgeAuditLog(now)],
       ['organization deletions', () => this.deleteDueOrganizations(now)],
     ];
     for (const [name, fn] of steps) {
@@ -246,6 +251,27 @@ export class RetentionService {
     if (total.persons || total.links || total.issues || total.summaries) {
       this.log.log(`purged ${total.persons} person(s), ${total.links} identity link(s), ${total.issues} issue(s), ${total.summaries} replay summary(ies)`);
     }
+    return total;
+  }
+
+  /**
+   * Audit entries past the retention of their organization: `AUDIT_LOG_RETENTION_DAYS`, or the longer duration of the
+   * `audit_log_advanced` module when the edition provides one (0 = forever). An organization whose duration cannot be
+   * decided (the module check failed) is skipped and retried at the next run, never cut to the base duration.
+   */
+  async purgeAuditLog(now = new Date()): Promise<number> {
+    let total = 0;
+    for (const { id } of await this.prisma.organization.findMany({ select: { id: true } })) {
+      try {
+        const days = this.auditRetention ? await this.auditRetention.daysFor(id) : config.auditLog.retentionDays;
+        if (days <= 0) continue;
+        const cutoff = new Date(now.getTime() - days * DAY);
+        total += await this.prisma.deleteBatched(id, 'audit_log', 'id', Prisma.sql`organization_id = ${id}::uuid AND ts < ${cutoff}`, 5_000);
+      } catch (err) {
+        this.log.error(`audit log purge of organization ${id} failed, retried at the next run: ${(err as Error).message}`);
+      }
+    }
+    if (total) this.log.log(`purged ${total} audit log entr${total === 1 ? 'y' : 'ies'}`);
     return total;
   }
 
