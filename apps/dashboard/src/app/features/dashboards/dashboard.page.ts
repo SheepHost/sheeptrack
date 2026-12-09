@@ -1,14 +1,15 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { firstValueFrom } from 'rxjs';
-import { AnalyticsApi, Annotation, Widget, WidgetResult } from '../../core/api-analytics';
+import { Observable, catchError, firstValueFrom, from, map, mergeMap, of, toArray } from 'rxjs';
+import { AnalyticsApi, Annotation, Widget, WidgetResult, toQueryFilters } from '../../core/api-analytics';
 import { GlobalFilters, localDay } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Button, ConfirmSheet, IconButton, Toasts } from '../../ui';
 import { analysis, errorMessage } from '../analytics-shared/analysis';
+import { dayInZone, dayStartIso } from '../insights/insights.logic';
 import { AnalysisState } from '../analytics-shared/parts';
-import { moveItem, widgetQuery, widgetRoute } from './widget.logic';
+import { moveItem, widgetQuery, widgetRoute, withToolbar } from './widget.logic';
 import { WidgetView } from './widget-view';
 import { patchAt, removeAt } from '../../core/list';
 
@@ -36,7 +37,7 @@ import { patchAt, removeAt } from '../../core/list';
             <label class="field grow"><span>{{ t('dashboards.noteText') }}</span><input class="f" [value]="noteText()" maxlength="500" (input)="noteText.set($any($event.target).value)" /></label>
             <button st-button variant="primary" type="submit" [disabled]="!noteText().trim() || !noteDate()">{{ t('ana.save') }}</button>
           </form>
-          <ul>@for (n of notes(); track n.id) { <li><span class="num muted">{{ n.ts.slice(0, 10) }}</span><span>{{ n.text }}</span><st-icon-button icon="delete" [label]="t('ana.delete')" (pressed)="removeNote(n)" /></li> }</ul>
+          <ul>@for (n of notes(); track n.id) { <li><span class="num muted">{{ noteDay(n) }}</span><span>{{ n.text }}</span><st-icon-button icon="delete" [label]="t('ana.delete')" (pressed)="removeNote(n)" /></li> }</ul>
         </section>
       }
 
@@ -82,8 +83,15 @@ export class DashboardPage {
   private readonly toasts = inject(Toasts);
 
   protected readonly d = analysis(() => { const p = this.ws.project()?.id; return p ? { p, id: this.id() } : null; }, (q) => this.api.dashboard(q.p, q.id), 0);
-  /** Results are computed server side for all widgets in one call; reloaded after any change to the widget list. */
-  protected readonly r = analysis(() => { const p = this.ws.project()?.id, d = this.d.data(); return p && d ? { p, id: this.id(), k: d.updatedAt } : null; }, (q) => this.api.dashboardResults(q.p, q.id), 0);
+  /**
+   * Every widget runs under the period, environment and version of the toolbar (what the chips show), two at a time; a failing widget reports
+   * its error without breaking the others. Reloaded after any change to the widget list or to the chips; the clock is read at each run.
+   */
+  protected readonly r = analysis(() => {
+    const p = this.ws.project()?.id, d = this.d.data(), f = this.filters.value();
+    // Only what a run depends on (not the layout): the request is serialised to tell two runs apart.
+    return p && d ? { p, widgets: d.widgets.map((w) => ({ id: w.id, type: w.type, params: w.params })), k: d.updatedAt, range: f.range, from: f.from, to: f.to, env: f.env, version: f.version } : null;
+  }, (q) => this.runWidgets(q.p, q.widgets), 0);
   protected readonly widgets = computed<Widget[]>(() => this.d.data()?.widgets ?? []);
   protected readonly byId = computed(() => new Map((this.r.data() ?? []).map((x) => [x.id, x])));
   protected readonly name = signal('');
@@ -105,6 +113,18 @@ export class DashboardPage {
       if (d && !this.nameEdited) this.name.set(d.name);
     });
     effect(() => { const p = this.ws.project()?.id; if (p) untracked(() => { this.notes.set([]); void this.loadNotes(p); }); });
+  }
+
+  private runWidgets(p: string, widgets: Pick<Widget, 'id' | 'type' | 'params'>[]): Observable<WidgetResult[]> {
+    const bar = toQueryFilters(this.filters.value());
+    return from(widgets.map((w, i) => ({ w, i }))).pipe(
+      mergeMap(({ w, i }) => this.api.run<unknown>(p, w.type, withToolbar(w.params ?? {}, bar)).pipe(
+        map((result) => ({ i, r: { id: w.id ?? '', type: w.type, result } as WidgetResult })),
+        catchError((e) => of({ i, r: { id: w.id ?? '', type: w.type, error: errorMessage(e) } as WidgetResult })),
+      ), 2),
+      toArray(),
+      map((rows) => rows.sort((a, b) => a.i - b.i).map((x) => x.r)),
+    );
   }
 
   protected result = (w: Widget): WidgetResult | undefined => this.byId().get(w.id ?? '');
@@ -187,11 +207,14 @@ export class DashboardPage {
     if (!p) return;
     try { await firstValueFrom(this.api.deleteDashboard(p, this.id())); void this.router.navigate(['/dashboards'], { queryParams: this.filters.params() }); } catch (e) { this.toasts.show(errorMessage(e), 'error'); }
   }
+  /** The day a note is drawn on: its instant read in the project's zone, like the chart buckets. */
+  protected noteDay(n: Annotation): string { return dayInZone(n.ts, this.ws.project()?.timezone ?? 'UTC'); }
   protected async addNote() {
     const p = this.ws.project()?.id, text = this.noteText().trim(), date = this.noteDate();
-    if (!p || !text || !date || this.noteBusy) return; // empty text or date, or a second click while the first is being saved
+    const ts = date ? dayStartIso(date, this.ws.project()?.timezone ?? 'UTC') : null; // start of that day in the project's zone, not midnight UTC (which is the evening before west of Greenwich)
+    if (!p || !text || !ts || this.noteBusy) return; // empty text or date, or a second click while the first is being saved
     this.noteBusy = true;
-    try { await firstValueFrom(this.api.addAnnotation(p, { ts: `${date}T00:00:00Z`, text })); if (this.ws.project()?.id === p) this.noteText.set(''); await this.loadNotes(p); } catch (e) { this.toasts.show(errorMessage(e), 'error'); } finally { this.noteBusy = false; }
+    try { await firstValueFrom(this.api.addAnnotation(p, { ts, text })); if (this.ws.project()?.id === p) this.noteText.set(''); await this.loadNotes(p); } catch (e) { this.toasts.show(errorMessage(e), 'error'); } finally { this.noteBusy = false; }
   }
   protected async removeNote(n: Annotation) {
     const p = this.ws.project()?.id;

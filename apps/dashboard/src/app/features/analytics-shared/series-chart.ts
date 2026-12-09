@@ -1,40 +1,18 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { I18n } from '../../core/i18n';
 import { Settings } from '../../core/settings';
+import { areaPath, barPath, domainTicks, lerp, linePath, lonePoints, niceDomain, niceStep, plotted, pointX, resample, runs } from './series-chart.logic';
+
+export { barPath, niceStep, resample };
 
 /** `total`: the server's figure for the whole period (unique visitors, an average...), which is not the sum of the buckets. */
-export interface Serie { name: string; values: number[]; dashed?: boolean; total?: number | null }
+export interface Serie { name: string; values: (number | null)[]; dashed?: boolean; total?: number | null }
 export interface ChartAnnotation { index: number; text: string }
 
 const PAD = { l: 44, r: 12, t: 12, b: 26 }, TWEEN_MS = 250;
 
-/** Round step so axes read 0, 50, 100... */
-export function niceStep(max: number, intervals = 4): number {
-  if (max <= 0) return 1;
-  const raw = max / intervals, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p;
-  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
-}
-
-/** Linear resample of `a` onto `n` points (for interpolating between periods with different lengths). */
-export function resample(a: number[], n: number): number[] {
-  if (!a.length) return new Array(n).fill(0);
-  if (a.length === 1 || n === 1) return new Array(n).fill(a[0]);
-  return Array.from({ length: n }, (_, j) => {
-    const x = (j * (a.length - 1)) / (n - 1), i = Math.floor(x), f = x - i;
-    return a[i] + ((a[Math.min(i + 1, a.length - 1)] - a[i]) * f);
-  });
-}
-
 /** Colour of series `i` when the view's accent is palette slot `accent` (1-6): order is fixed, never cycled by data. */
 export const seriesColor = (i: number, accent = 1) => `var(--series-${((accent - 1 + i) % 6) + 1})`;
-
-/** Top-rounded bar path anchored on the baseline (4px data end, flat at the axis). */
-export function barPath(x: number, y: number, w: number, base: number, r = 4): string {
-  const h = base - y;
-  if (h <= 0 || w <= 0) return '';
-  const rr = Math.min(r, h, w / 2);
-  return `M${x} ${base}V${y + rr}Q${x} ${y} ${x + rr} ${y}H${x + w - rr}Q${x + w} ${y} ${x + w} ${y + rr}V${base}Z`;
-}
 
 /**
  * Generic chart (line / area / bar) in hand-rolled SVG. Frame and axes render immediately; a thin bar runs while
@@ -70,23 +48,24 @@ export function barPath(x: number, y: number, w: number, base: number, r = 4): s
           @for (p of paths(); track $index; let i = $index) {
             <path [attr.d]="p" [attr.pathLength]="series()[i]?.dashed ? null : 1" [style.stroke]="color(i)" [class.draw]="drawing() && !series()[i]?.dashed" [class.dashed]="series()[i]?.dashed" class="line" />
           }
+          @for (l of lone(); track $index) { <circle [attr.cx]="l.x" [attr.cy]="l.y" r="3.5" [style.fill]="color(l.s)" class="lone" /> }
         }
         @if (active() !== null) {
           <line [attr.x1]="ax()" [attr.x2]="ax()" [attr.y1]="pad.t" [attr.y2]="height() - pad.b" class="guide" />
-          @if (kind() !== 'bar') { @for (d of dots(); track $index; let i = $index) { <circle [attr.cx]="ax()" [attr.cy]="d" r="4" [style.fill]="color(i)" class="dot" /> } }
+          @if (kind() !== 'bar') { @for (d of dots(); track $index; let i = $index) { @if (d !== null) { <circle [attr.cx]="ax()" [attr.cy]="d" r="4" [style.fill]="color(i)" class="dot" /> } } }
         }
       </svg>
       <div class="tip small" [class.show]="active() !== null" [style.transform]="'translate(' + tipX() + 'px, 8px)'" aria-hidden="true">
         @if (active() !== null) {
           <strong>{{ labels()[active()!] }}</strong>
-          @for (s of series(); track $index; let i = $index) { <div class="num"><i [style.background]="color(i)" [class.dashed]="s.dashed"></i>{{ s.name }} <b>{{ fmt()(s.values[active()!] ?? 0) }}</b></div> }
+          @for (s of series(); track $index; let i = $index) { <div class="num"><i [style.background]="color(i)" [class.dashed]="s.dashed"></i>{{ s.name }} <b>{{ show(s.values[active()!]) }}</b></div> }
           @for (a of notesAt(); track $index) { <div class="note-text">{{ a.text }}</div> }
         }
       </div>
       <span class="sr-only" aria-live="polite">{{ announce() }}</span>
       <div class="sr-only"><table><caption>{{ label() }}</caption>
         <thead><tr><th></th>@for (s of series(); track $index) { <th>{{ s.name }}</th> }</tr></thead>
-        <tbody>@for (l of labels(); track $index; let j = $index) { <tr><th>{{ l }}</th>@for (s of series(); track $index) { <td>{{ fmt()(s.values[j] ?? 0) }}</td> }</tr> }</tbody>
+        <tbody>@for (l of labels(); track $index; let j = $index) { <tr><th>{{ l }}</th>@for (s of series(); track $index) { <td>{{ show(s.values[j]) }}</td> }</tr> }</tbody>
       </table></div>
     </div>
   `,
@@ -109,6 +88,7 @@ export function barPath(x: number, y: number, w: number, base: number, r = 4): s
     .area { opacity: .12; stroke: none; }
     .bar { stroke: none; transition: opacity var(--dur-instant) linear; } .bar.dim { opacity: .45; }
     .draw { animation: st-draw var(--dur-slow) var(--ease) backwards; }
+    .lone { stroke: none; }
     .dot { stroke: var(--surface); stroke-width: 2; }
     .tip { position: absolute; top: 0; left: 0; pointer-events: none; opacity: 0; transition: opacity 100ms linear; min-width: 120px; max-width: 240px; padding: var(--sp-2) var(--sp-3); z-index: 2;
       background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-control); box-shadow: var(--elev-2); }
@@ -140,39 +120,36 @@ export class SeriesChart {
   private raf = 0;
 
   protected readonly fmt = computed(() => this.formatter() ?? this.i18n.number);
-  private readonly max = computed(() => Math.max(0, ...this.shown().flat()));
-  private readonly step = computed(() => niceStep(this.max()));
-  private readonly top = computed(() => Math.max(this.step(), Math.ceil(this.max() / this.step()) * this.step()));
-  private y = (v: number) => PAD.t + (1 - v / this.top()) * (this.height() - PAD.t - PAD.b);
+  /** A value as shown to the reader: a dash for an empty bucket (an average of nothing is not 0). */
+  protected show(v: number | null | undefined): string { return Number.isFinite(v) ? this.fmt()(v as number) : '–'; }
+  /** The axis holds 0 and every value, negative ones included. */
+  private readonly domain = computed(() => niceDomain(this.shown().flat()));
+  private y = (v: number) => { const d = this.domain(); return PAD.t + ((d.hi - v) / (d.hi - d.lo)) * (this.height() - PAD.t - PAD.b); };
   private readonly n = computed(() => Math.max(1, ...this.shown().map((s) => s.length), this.labels().length));
   private readonly band = computed(() => this.kind() === 'bar');
-  protected x = (i: number) => {
-    const w = this.width() - PAD.l - PAD.r, n = this.n();
-    return this.band() ? PAD.l + ((i + 0.5) / n) * w : PAD.l + (n < 2 ? 0 : (i / (n - 1)) * w);
-  };
+  protected x = (i: number) => pointX(i, this.n(), PAD.l, this.width() - PAD.l - PAD.r, this.band());
 
-  protected readonly ticks = computed(() => Array.from({ length: Math.round(this.top() / this.step()) + 1 }, (_, k) => ({ v: k * this.step(), y: this.y(k * this.step()) })));
+  protected readonly ticks = computed(() => domainTicks(this.domain()).map((v) => ({ v, y: this.y(v) })));
   protected readonly xLabels = computed(() => {
     const L = this.labels(), want = Math.max(2, Math.floor(this.width() / 90)), every = Math.max(1, Math.ceil(L.length / want));
     return L.flatMap((text, i) => (i % every === 0 ? [{ i, text, x: this.x(i) }] : []));
   });
-  protected readonly paths = computed(() => this.shown().map((v) => v.map((val, i) => `${i ? 'L' : 'M'}${this.x(i).toFixed(1)} ${this.y(val).toFixed(1)}`).join('')));
-  protected readonly areas = computed(() => {
-    const base = this.height() - PAD.b;
-    return this.shown().map((v, k) => (v.length ? `${this.paths()[k]}L${this.x(v.length - 1).toFixed(1)} ${base}L${this.x(0).toFixed(1)} ${base}Z` : ''));
-  });
+  private readonly runs = computed(() => this.shown().map((v) => runs(v.map((_, i) => this.x(i)), v.map((val) => (Number.isNaN(val) ? val : this.y(val))))));
+  protected readonly paths = computed(() => this.runs().map((r) => linePath(r)));
+  protected readonly lone = computed(() => this.runs().flatMap((r, s) => lonePoints(r).map((p) => ({ ...p, s }))));
+  protected readonly areas = computed(() => this.runs().map((r) => areaPath(r, this.y(0))));
   protected readonly bars = computed(() => {
-    const S = this.shown(), n = this.n(), base = this.height() - PAD.b, slot = (this.width() - PAD.l - PAD.r) / n;
+    const S = this.shown(), n = this.n(), base = this.y(0), slot = (this.width() - PAD.l - PAD.r) / n;
     const group = Math.max(2, slot - Math.min(8, slot * 0.25)), bw = Math.max(1, (group - 2 * (S.length - 1)) / S.length);
     return S.flatMap((v, s) => v.map((val, i) => ({ s, i, d: barPath(PAD.l + i * slot + (slot - group) / 2 + s * (bw + 2), this.y(val), bw, base) })));
   });
   protected readonly ax = computed(() => this.x(this.active() ?? 0));
-  protected readonly dots = computed(() => this.shown().map((v) => this.y(v[this.active() ?? 0] ?? 0)));
+  protected readonly dots = computed(() => this.shown().map((v) => { const val = v[this.active() ?? 0]; return val === undefined || Number.isNaN(val) ? null : this.y(val); }));
   protected readonly tipX = computed(() => Math.min(Math.max(this.ax() + 12, 0), this.width() - 150));
   protected readonly notesAt = computed(() => this.annotations().filter((a) => a.index === this.active()));
   protected readonly announce = computed(() => {
     const i = this.active();
-    return i === null ? '' : `${this.labels()[i] ?? i}: ${this.series().map((s) => `${s.name} ${this.fmt()(s.values[i] ?? 0)}`).join(', ')}`;
+    return i === null ? '' : `${this.labels()[i] ?? i}: ${this.series().map((s) => `${s.name} ${this.show(s.values[i])}`).join(', ')}`;
   });
 
   constructor() {
@@ -187,7 +164,7 @@ export class SeriesChart {
 
     let first = true;
     effect(() => {
-      const target = this.series().map((s) => s.values);
+      const target = this.series().map((s) => s.values.map(plotted));
       untracked(() => {
         cancelAnimationFrame(this.raf);
         const had = this.shown().some((s) => s.length), has = target.some((s) => s.length);
@@ -197,7 +174,7 @@ export class SeriesChart {
         const t0 = performance.now();
         const tick = (now: number) => {
           const p = Math.min(1, (now - t0) / TWEEN_MS), e = 1 - (1 - p) ** 3;
-          this.shown.set(target.map((t, i) => t.map((v, j) => from[i][j] + (v - from[i][j]) * e)));
+          this.shown.set(target.map((t, i) => t.map((v, j) => lerp(from[i][j], v, e))));
           if (p < 1) this.raf = requestAnimationFrame(tick);
         };
         this.raf = requestAnimationFrame(tick);
