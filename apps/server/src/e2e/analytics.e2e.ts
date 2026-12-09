@@ -195,6 +195,33 @@ test('lifecycle and stickiness (hand-computed)', async () => {
   assert.deepEqual(s.buckets.map((b: any) => b.users), [2, 2, 1, 0, 0]);
 });
 
+test('lifecycle: a period that starts mid-bucket still sees the whole previous bucket', async () => {
+  const pid = await project('life-mid');
+  const act = (did: string, ...times: Date[]) => times.map((t) => ({ name: 'act', did, at: t }));
+  // day interval: the period starts at 15:00 on day 1; "x" was active on day 0 at 10:00, before the old lookback start (day 0, 15:00)
+  await insert(pid, [...act('x', at(0, 10), at(1, 12)), ...act('y', at(1, 18))]);
+  const d = await post(pid, 'lifecycle', { filters: range(at(1, 15), at(3)), interval: 'day' });
+  assert.deepEqual(d.buckets, [1, 2].map(day));
+  assert.deepEqual(d.new, [1, 0]); // y
+  assert.deepEqual(d.returning, [1, 0]); // x was active the day before (it used to read as resurrecting)
+  assert.deepEqual(d.resurrecting, [0, 0]);
+  assert.deepEqual(d.dormant, [0, 2]);
+  // week interval: the period starts on a Thursday; "u" was active on the Monday of the week before
+  const monday = new Date(D0 - ((new Date(D0).getUTCDay() + 6) % 7) * DAY);
+  const wk = (days: number, hh = 0) => new Date(monday.getTime() + days * DAY + hh * 3600_000);
+  const wpid = await project('life-mid-week');
+  await insert(wpid, [...act('u', wk(-7, 1), wk(2, 12))]);
+  const w = await post(wpid, 'lifecycle', { filters: range(wk(3, 9), wk(10)), interval: 'week' });
+  assert.deepEqual(w.buckets, [wk(0), wk(7)].map((d2) => d2.toISOString().slice(0, 10)));
+  assert.deepEqual(w.new, [0, 0]);
+  assert.deepEqual(w.returning, [1, 0]);
+  assert.deepEqual(w.resurrecting, [0, 0]);
+  assert.deepEqual(w.dormant, [0, 1]);
+  // a period that starts exactly on a bucket boundary gives the same answer as before
+  const edge = await post(pid, 'lifecycle', { filters: range(at(1), at(3)), interval: 'day' });
+  assert.deepEqual(edge.returning, [1, 0]);
+});
+
 test('correlation: odds ratios of properties and events (hand-computed)', async () => {
   const pid = await project('corr');
   const rows: Row[] = [];
