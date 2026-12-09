@@ -120,6 +120,16 @@ export class AuthController {
     return out;
   }
 
+  /** Replaces the backup codes; no session change. */
+  @NoTenant()
+  @Post('auth/totp/backup-codes')
+  @HttpCode(200)
+  totpBackupCodes(@Tenant() t: TenantStore, @Body() dto: TotpCodeDto) {
+    this.noSupport(t);
+    if (t.principal!.kind !== 'user') throw new ForbiddenException('Sessions only');
+    return this.auth.totpRegenerateBackupCodes(t.principal!.id, dto.code);
+  }
+
   @NoTenant()
   @Post('auth/totp/disable')
   @HttpCode(200)
@@ -193,7 +203,7 @@ export class AuthController {
     if (!p?.sub) throw new ForbiddenException('OIDC login expired');
     this.auth.throttleTotp(p.sub);
     const user = await this.prisma.user.findUnique({ where: { id: p.sub } });
-    if (!user?.totpEnabled || !(await this.auth.useTotp(user, dto.code))) throw new ForbiddenException('Invalid TOTP code');
+    if (!user?.totpEnabled || !(await this.auth.useSecondFactor(user, dto.code))) throw new ForbiddenException('Invalid TOTP code');
     res.clearCookie(OIDC_TOTP_COOKIE, { path: TOTP_PATH });
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     await this.auth.issueSession(res, user.id, p.org);

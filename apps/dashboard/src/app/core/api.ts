@@ -76,7 +76,10 @@ export class AuthApi {
   me() { return this.http.get<Me>(apiUrl('/me')); }
   switchOrg(organizationId: string) { return this.http.post<Me>(apiUrl('/me/switch-org'), { organizationId }); }
   totpEnroll() { return this.http.post<{ secret: string; otpauthUrl: string }>(apiUrl('/auth/totp/enroll'), {}); }
-  totpVerify(code: string) { return this.http.post<{ totpEnabled: boolean }>(apiUrl('/auth/totp/verify'), { code }); }
+  /** The backup codes come back once, with the confirmation. */
+  totpVerify(code: string) { return this.http.post<{ totpEnabled: boolean; backupCodes: string[] }>(apiUrl('/auth/totp/verify'), { code }); }
+  /** Replaces the backup codes; needs a current code from the authenticator app. */
+  totpBackupCodes(code: string) { return this.http.post<{ backupCodes: string[] }>(apiUrl('/auth/totp/backup-codes'), { code }); }
   totpDisable(code: string) { return this.http.post<{ totpEnabled: boolean }>(apiUrl('/auth/totp/disable'), { code }); }
   acceptInvitation(b: { token: string; password?: string; name?: string }) { return this.http.post<Me>(apiUrl('/invitations/accept'), b); }
   /** Full-page redirect: the server performs the OIDC dance and sets the session cookie. */
