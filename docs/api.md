@@ -23,12 +23,14 @@ curl -H "Authorization: Bearer sk_…" https://your-instance/api/v1/projects
 | `write` | write access to all areas (without read) |
 | `<area>:read`, `<area>:write` | a single area |
 | `sourcemaps` | `POST /api/v1/sourcemaps` |
-| `export` | defined, but no route requires it today |
+| `sharing:read`, `sharing:write` | share links (list, create, revoke) |
+| `project:read` | the project's settings and install snippet (read only: changing the project needs an admin, never a key) |
+| `export` | `GET …/cohorts/{id}/members.csv` only, alone or next to other scopes. It does not open the JSON members route or `/mcp` |
 
-Areas: `analytics` (events, analyses, heatmaps, real time), `flags`, `experiments`, `errors`, `sessions` (replays, comments, AI summaries), `cohorts`, `dashboards` (with annotations).
+Areas: `analytics` (events, analyses, heatmaps, real time), `flags`, `experiments`, `errors`, `sessions` (replays, comments, AI summaries), `cohorts`, `dashboards` (with annotations), `sharing` (share links), `project` (read only).
 
 - `write` does not imply `read`, and `<area>:write` does not imply `<area>:read`.
-- A route with no area (the project, share links) accepts only `read` and `write`.
+- A route with no area (the source map releases list, `POST /sourcemaps`) accepts only `read`, `write` or its own scope.
 - A key that can write anywhere acts as a `member`; a read-only key acts as a `viewer`. Production flags stay reserved for admins.
 - A route's area comes from `@Resource('…')` on its controller (`apps/server/src/auth/decorators.ts`); the scope table is in `apps/server/src/auth/scopes.ts`. A route without `@Resource` is not open to per-area scopes.
 - A missing scope returns 403: `API key lacks scope "flags:write" (or "write")`.
@@ -73,11 +75,11 @@ It is built at startup (`apps/server/src/openapi/public-spec.ts`) from the Nest 
 - `x-required-scopes`: the list of accepted scopes, any one is enough;
 - the common 400, 401, 403, 404 and 429 responses (`ApiError` schema) and the `RateLimit-*` headers.
 
-Request bodies come from the DTOs (`@ApiProperty`). **Response bodies are not typed**: the build is a plain `tsc`, without the Nest CLI's Swagger plugin, which would infer them from return types. To type a response, add `@ApiOkResponse({ type: … })` on the route.
+Request bodies come from the DTOs (`@ApiProperty`). Response bodies are described in `apps/server/src/openapi/responses.ts`, by `operationId`: named schemas (`Flag`, `Session`, `TrendsResult`…) under `components.schemas`, attached to the success code of each operation. The build is a plain `tsc` (no Nest CLI Swagger plugin), and most handlers return database rows or plain objects, so the shapes are written there by hand; the e2e test below keeps them true. An operation whose controller declares its own body (the AI summary, from `ee/`) keeps it. Free-form JSON that the server stores as sent (flag conditions, widget parameters, event properties) is an open object. Dates are ISO 8601 strings and large counters are numbers. The schemas never forbid extra fields: new response fields are not a breaking change, so clients ignore the ones they do not know.
 
 ### Safeguards
 
-`apps/server/src/e2e/openapi.e2e.ts` fails if an operation has no summary, if an ID is not unique or not camelCase, if an admin route appears, if an advertised scope does not exist, if a listed GET is rejected by the guard for a `read` key, or if the list differs from `apps/server/openapi/operations.txt`.
+`apps/server/src/e2e/openapi.e2e.ts` fails if an operation has no summary, if an ID is not unique or not camelCase, if an admin route appears, if an advertised scope does not exist, if a listed GET is rejected by the guard for a `read` key, if a success answer has no body schema, or if the list differs from `apps/server/openapi/operations.txt`. `apps/server/src/e2e/openapi-responses.e2e.ts` seeds a project, calls the operations with a key and checks each real answer against its documented schema (types, required fields and undeclared fields), and that the documented status code is the real one.
 
 That file is a snapshot of the contract: renaming a controller method changes its `operationId`, which breaks generated clients. After an intentional change, review the diff and rewrite it:
 
@@ -91,7 +93,7 @@ UPDATE_OPENAPI=1 pnpm --filter @sheeptrack/server test:e2e
 npx openapi-typescript https://your-instance/api/v1/openapi.json -o sheeptrack.d.ts
 ```
 
-This command only produces type declarations, not a client: make calls with `fetch` or a runtime client of your choice (for example `openapi-fetch`, which reads these types). No SheepTrack client is published.
+The types of each operation's answer are under `operations["flagsList"]["responses"][200]["content"]["application/json"]`. This command only produces type declarations, not a client: make calls with `fetch` or a runtime client of your choice (for example `openapi-fetch`, which reads these types). No SheepTrack client is published.
 
 ## Compatibility
 

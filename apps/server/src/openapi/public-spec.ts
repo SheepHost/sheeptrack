@@ -5,6 +5,7 @@ import type { OpenAPIObject, OperationObject, PathItemObject } from '@nestjs/swa
 import { ALSO_SCOPES, IS_PUBLIC, MIN_ROLE, NO_TENANT, RESOURCE, SCOPE } from '../auth/decorators.js';
 import { API_KEY_SCOPES } from '../auth/scopes.js';
 import { config } from '../config.js';
+import { RESPONSES, RESPONSE_COMPONENTS } from './responses.js';
 import { SUMMARIES } from './summaries.js';
 
 /** Stable operation id: `flagsList` for FlagsController.list. Renaming a method renames the id, which the snapshot test catches. */
@@ -76,6 +77,7 @@ export function buildPublicSpec(app: INestApplication, full: OpenAPIObject): Ope
   const reachable = keyReachableRoutes(app);
   const paths: Record<string, PathItemObject> = {};
   const used = new Set<string>();
+  const components = withResponseComponents(full.components?.schemas ?? {});
   for (const [path, item] of Object.entries(full.paths)) {
     if (!PUBLIC_PREFIXES.some((x) => path === x || path.startsWith(`${x}/`))) continue;
     for (const verb of HTTP) {
@@ -90,13 +92,13 @@ export function buildPublicSpec(app: INestApplication, full: OpenAPIObject): Ope
         security: [{ apiKey: [] }],
         'x-required-scopes': acceptedScopes(route),
         responses: {
-          ...Object.fromEntries(Object.entries(op.responses ?? {}).map(([code, r]) => [code, { ...r, description: (r as { description?: string }).description || (code === '204' ? 'No content' : 'Success'), headers: { ...RATE_HEADERS, ...(r as { headers?: object }).headers } }])),
+          ...Object.fromEntries(Object.entries(op.responses ?? {}).map(([code, r]) => [code, { ...withBody(op.operationId!, code, r as ResponseLike), headers: { ...RATE_HEADERS, ...(r as { headers?: object }).headers } }])),
           ...Object.fromEntries(Object.entries(ERRORS).map(([code, description]) => [code, { description, content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' } } } }])),
         },
       } as OperationObject;
     }
   }
-  const schemas = pruneSchemas(full.components?.schemas ?? {}, paths);
+  const schemas = pruneSchemas(components, paths);
   const tags = [...new Set(Object.values(paths).flatMap((p) => Object.values(p as Record<string, OperationObject>).flatMap((o) => o?.tags ?? [])))].sort((a, b) => Number(a > b) - Number(a < b));
   return {
     ...full,
@@ -109,7 +111,7 @@ export function buildPublicSpec(app: INestApplication, full: OpenAPIObject): Ope
         'Every key is bound to one project and holds scopes: `read` / `write` for every area, or `<area>:read` / `<area>:write` for one (see `x-required-scopes` on each operation: any of them is enough).',
         `Requests are limited per key (${config.apiRate.perSecond}/s, burst ${config.apiRate.burst} by default); every answer carries RateLimit-* headers.`,
         'Compatibility: `/api/v1` only changes in ways that keep existing clients working (new routes, optional fields, new response fields). A breaking change ships as `/api/v2`, and the old route announces its end with `Deprecation` and `Sunset` headers at least 6 months ahead.',
-        'Response bodies are described in the guide (docs/api.md), not yet typed here.',
+        'Responses carry the fields listed here; new fields can appear at any time, so clients ignore the ones they do not know.',
       ].join('\n\n'),
     },
     servers: [{ url: config.publicUrl }],
@@ -122,6 +124,25 @@ export function buildPublicSpec(app: INestApplication, full: OpenAPIObject): Ope
         ApiError: { type: 'object', required: ['statusCode', 'message'], properties: { statusCode: { type: 'integer' }, message: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, error: { type: 'string' }, retryAfter: { type: 'integer', description: 'Seconds, on 429 only' } } },
       },
     },
+  };
+}
+
+type ResponseLike = { description?: string; content?: Record<string, unknown> };
+
+/** The named response schemas, added to the ones the DTOs produced. A name clash is a bug in responses.ts, not something to merge silently. */
+function withResponseComponents(dtoSchemas: Record<string, unknown>): Record<string, unknown> {
+  for (const name of Object.keys(RESPONSE_COMPONENTS)) if (name in dtoSchemas) throw new Error(`OpenAPI: response schema "${name}" clashes with a DTO of the same name`);
+  return { ...dtoSchemas, ...RESPONSE_COMPONENTS };
+}
+
+/** Success answers (2xx except 204) get the body declared in RESPONSES, unless the controller declared one itself. */
+function withBody(id: string, code: string, r: ResponseLike): ResponseLike {
+  const doc = RESPONSES[id];
+  const body = code.startsWith('2') && code !== '204' && !r.content && doc;
+  return {
+    ...r,
+    description: (body && doc.description) || r.description || (code === '204' ? 'No content' : 'Success'),
+    ...(body ? { content: { [doc.contentType ?? 'application/json']: { schema: doc.schema } } } : {}),
   };
 }
 
