@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmod, mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -236,7 +236,7 @@ test('a terminal answer decides: no keeps the files, yes applies', async () => {
 test('--yes applies, runs the install command first, and a second run changes nothing', async () => {
   const d = await project(FIXTURES.vite);
   const calls = [];
-  const r = await run(d, ['--key', KEY, '--host', HOST, '--yes'], { exec: (c, a, cwd) => { calls.push([c, ...a]); return { status: 0 }; } });
+  const r = await run(d, ['--key', KEY, '--host', HOST, '--yes'], { exec: (c, a, _cwd) => { calls.push([c, ...a]); return { status: 0 }; } });
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(calls, [['yarn', 'add', '@sheeptrack/web']]);
   assert.match(await readFile(join(d, 'src/main.tsx'), 'utf8'), /@sheeptrack\/web/);

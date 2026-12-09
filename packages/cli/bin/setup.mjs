@@ -324,6 +324,9 @@ export async function apply(root, p, { exec = defaultExec } = {}) {
   return done.map((c) => c.file);
 }
 
+// Windows needs a shell to run npm.cmd / pnpm.cmd. The command is always installCommand(pm): pm matched /^(pnpm|yarn|bun|npm)@/ and the
+// arguments are fixed strings, so nothing from the project reaches the shell.
+// nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true
 const defaultExec = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
 
 const render = (p) => [
