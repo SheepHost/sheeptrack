@@ -137,11 +137,26 @@ test('securityHeaders: set on every response, HSTS only over https', () => {
 
 test('redactText: long lines without an email take linear time (no backtracking over each start position)', () => {
   const n = 200_000;
-  for (const s of ['a'.repeat(n), '%'.repeat(n), 'a@' + 'b.'.repeat(n / 2), 'a@'.repeat(n / 2), 'x.'.repeat(n / 2) + '@']) {
+  for (const s of ['a'.repeat(n), '%'.repeat(n), 'a@' + 'b.'.repeat(n / 2), 'a@'.repeat(n / 2), 'x.'.repeat(n / 2) + '@', ('a@b.c' + 'x'.repeat(50)).repeat(n / 55)]) {
     const t = performance.now();
     redactText(s);
     assert.ok(performance.now() - t < 1000, `${s.slice(0, 4)}… took ${Math.round(performance.now() - t)} ms`);
   }
   assert.equal(redactText('x'.repeat(5000) + ' bob.smith@example.com'), 'x'.repeat(5000) + ' [email]');
-  assert.equal(redactText('ab.cd+ef@mail.example.org'), '[email]');
+});
+
+test('redactText: emails right after another one are still found, same matches as the plain regex', () => {
+  assert.equal(redactText('a@x.com+b@y.com'), '[email][email]');
+  assert.equal(redactText('a@x.com%2Cb@y.com'), '[email][email]');
+  assert.equal(redactText('to a@x.com, b@y.com.'), 'to [email], [email].');
+  assert.equal(redactText('a@b@c.io'), 'a@[email]');
+  assert.equal(redactText('@x.com x@ @'), '@x.com x@ @');
+  // every string up to 6 characters over a small alphabet: same output as the regex it replaces
+  const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+  const alphabet = ['a', '@', '.', '+', '-'];
+  let level = [''];
+  for (let len = 1; len <= 6; len++) {
+    level = level.flatMap((p) => alphabet.map((c) => p + c));
+    for (const s of level) assert.equal(redactText(s), s.replace(EMAIL, '[email]'), JSON.stringify(s));
+  }
 });

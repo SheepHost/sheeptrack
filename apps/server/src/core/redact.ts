@@ -3,7 +3,31 @@
  * and usable on its own where a value is logged on purpose (mask an address rather than print it).
  */
 
-const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g; // starts only where a run starts: linear time
+const EMAIL_LOCAL = /[A-Za-z0-9._%+-]/;
+const EMAIL_DOMAIN = /[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/y;
+
+/**
+ * Same matches as /[A-Za-z0-9._%+-]+@domain/g, found from each "@" instead of from every character: a regex scan would
+ * retry the local part from each start in a long run and take quadratic time on a long log line.
+ */
+function redactEmails(s: string): string {
+  let out = '', last = 0, at = s.indexOf('@');
+  while (at !== -1) {
+    let start = at;
+    while (start > last && EMAIL_LOCAL.test(s[start - 1])) start--; // "@" is not a local char: each walk stops at the previous one
+    if (start < at) {
+      EMAIL_DOMAIN.lastIndex = at + 1;
+      if (EMAIL_DOMAIN.exec(s)) {
+        out += s.slice(last, start) + '[email]';
+        last = EMAIL_DOMAIN.lastIndex;
+        at = s.indexOf('@', last);
+        continue;
+      }
+    }
+    at = s.indexOf('@', at + 1);
+  }
+  return last ? out + s.slice(last) : s;
+}
 const JWT = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/g;
 const BEARER = /\b(Bearer|Basic)\s+[\w.~+/=-]+/gi;
 /** SheepTrack keys (sk_ private, pk_ public) and Stripe-style secrets. */
@@ -20,11 +44,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Replaces emails, JWTs, bearer credentials, API keys, secrets in query strings, IP addresses and long random tokens. */
 export function redactText(s: string): string {
   if (!s) return s;
-  return s
+  return redactEmails(s
     .replace(JWT, '[jwt]')
     .replace(BEARER, '$1 [redacted]')
-    .replace(QUERY_SECRET, '$1[redacted]')
-    .replace(EMAIL, '[email]')
+    .replace(QUERY_SECRET, '$1[redacted]'))
     .replace(KEY, '[key]')
     .replace(LONG_HEX, '[token]')
     .replace(LONG_B64, (m) => (UUID.test(m) ? m : '[token]'))
