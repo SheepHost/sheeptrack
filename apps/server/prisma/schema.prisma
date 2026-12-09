@@ -134,6 +134,9 @@ model Organization {
   /// Last 4 characters of that key, shown in the dashboard
   aiApiKeyHint         String?   @map("ai_api_key_hint")
   aiApiKeySetAt        DateTime? @map("ai_api_key_set_at") @db.Timestamptz
+  /// `s3_export` module: an enabled export is configured (the scheduler finds organizations through this flag, the settings table is tenant-isolated)
+  s3ExportEnabled      Boolean   @default(false) @map("s3_export_enabled")
+  s3Export             S3ExportConfig?
   supportGrants  SupportAccessGrant[]
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
   memberships    Membership[]
@@ -497,6 +500,34 @@ model Session {
   @@index([projectId, distinctId])
   @@index([projectId, frustrationScore(sort: Desc), id(sort: Desc)])
   @@map("sessions")
+}
+
+/// `s3_export` module: where the organization's daily event files go (its own bucket). One row per organization, tenant-isolated.
+model S3ExportConfig {
+  organizationId String    @id @map("organization_id") @db.Uuid
+  /// null = Amazon S3 for `region`
+  endpoint       String?
+  region         String
+  bucket         String
+  /// Key prefix inside the bucket, '' or ending with '/'
+  prefix         String    @default("")
+  /// AES-256-GCM (ENCRYPTION_KEY) JSON {accessKeyId, secretAccessKey}; never returned by the API
+  credentialsEnc String    @map("credentials_enc")
+  accessKeyHint  String    @map("access_key_hint")
+  includeSessions Boolean  @default(false) @map("include_sessions")
+  /// First UTC day to export (events received that day)
+  startDate      DateTime  @map("start_date") @db.Date
+  /// Last UTC day fully exported; null = none yet. Moves forward only.
+  cursorDate     DateTime? @map("cursor_date") @db.Date
+  lastRunAt      DateTime? @map("last_run_at") @db.Timestamptz
+  lastSuccessAt  DateTime? @map("last_success_at") @db.Timestamptz
+  /// Short reason code of the last failure (see classifyExternalS3Error), null after a success
+  lastError      String?   @map("last_error")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("s3_export_configs")
 }
 
 /// AI summary of a session, built from its timestamped events (no video, no personal data). Regenerable: one row per session.

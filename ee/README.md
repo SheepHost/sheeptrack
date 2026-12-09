@@ -11,7 +11,7 @@ In the other direction, `ee/` can use the core: it does so through the package n
 
 | Folder | Role |
 |---|---|
-| `server/` | Package `@sheeptrack/ee-server`: Nest modules loaded at startup. Today: `ai_replay` (AI session summaries, `server/src/replay-ai`). |
+| `server/` | Package `@sheeptrack/ee-server`: Nest modules loaded at startup. Today: `ai_replay` (AI session summaries, `server/src/replay-ai`) and `s3_export` (daily event files to the customer's own bucket, `server/src/s3-export`). |
 | `tools/` | Publisher tools: issuing license keys. Never installed on a customer's side. |
 
 ## How the server finds `ee/`
@@ -39,7 +39,8 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 |---|---|
 | `ai_replay` | In `ee/server`. The `ai-summary` routes and the organization AI key (write) are behind the guard. |
 | `sso` | Code in the core (`apps/server/src/orgs/sso.controller.ts`), guard placed on the configuration. SSO sign-in itself is never blocked. |
-| `extended_replay`, `s3_export`, `audit_log_advanced` | Reserved key, no functionality yet: see `docs/TODO.md`. |
+| `s3_export` | In `ee/server`. Settings, test, run and schedule behind the guard (reading and removing stay open). Core hooks: the `s3_export_configs` table, `external-s3.ts` (SSRF-safe client for a customer bucket) and the `PERSON_ERASURE_HOOK` token. See `docs/ops.md`, "S3 export". |
+| `extended_replay`, `audit_log_advanced` | Reserved key, no functionality yet: see `docs/TODO.md`. |
 
 ## Who decides whether a module is available
 

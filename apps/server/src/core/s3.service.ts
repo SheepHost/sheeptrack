@@ -15,6 +15,46 @@ export const exportKey = (orgId: string, file = '') => `exports/${orgId}/${file}
 
 const PART_SIZE = 8 * 1024 * 1024;
 
+/**
+ * Streaming write: memory is bounded by one part (`partSize` + one chunk) whatever the body size. A body that fits in one part is a plain PUT,
+ * otherwise a multipart upload (aborted on failure). Returns the bytes written.
+ * shortcut: S3 allows 10 000 parts, so 8 MiB parts cap an object at ~80 GB; raise `partSize` beyond that.
+ */
+export async function multipartPut(client: S3Client, Bucket: string, key: string, body: AsyncIterable<Buffer | string>, contentType: string, partSize = PART_SIZE): Promise<number> {
+  let chunks: Buffer[] = [];
+  let held = 0;
+  let total = 0;
+  let uploadId: string | undefined;
+  const parts: CompletedPart[] = [];
+  const flush = async () => {
+    uploadId ??= (await client.send(new CreateMultipartUploadCommand({ Bucket, Key: key, ContentType: contentType }))).UploadId!;
+    const part = Buffer.concat(chunks, held);
+    chunks = [];
+    held = 0;
+    const PartNumber = parts.length + 1;
+    parts.push({ PartNumber, ETag: (await client.send(new UploadPartCommand({ Bucket, Key: key, UploadId: uploadId, PartNumber, Body: part }))).ETag });
+  };
+  try {
+    for await (const c of body) {
+      const b = Buffer.from(c);
+      chunks.push(b);
+      held += b.length;
+      total += b.length;
+      if (held >= partSize) await flush();
+    }
+    if (!uploadId) {
+      await client.send(new PutObjectCommand({ Bucket, Key: key, Body: Buffer.concat(chunks, held), ContentType: contentType }));
+      return total;
+    }
+    if (held) await flush();
+    await client.send(new CompleteMultipartUploadCommand({ Bucket, Key: key, UploadId: uploadId, MultipartUpload: { Parts: parts } }));
+    return total;
+  } catch (e) {
+    if (uploadId) await client.send(new AbortMultipartUploadCommand({ Bucket, Key: key, UploadId: uploadId })).catch(() => undefined);
+    throw e;
+  }
+}
+
 @Injectable()
 export class S3Service {
   readonly bucket = config.s3.bucket;
@@ -43,45 +83,9 @@ export class S3Service {
     return { body: r.Body as Readable, size: r.ContentLength };
   }
 
-  /**
-   * Streaming write: memory is bounded by one part (`partSize` + one chunk) whatever the body size. A body that fits in one part is a plain PUT,
-   * otherwise a multipart upload (aborted on failure). Returns the bytes written.
-   * shortcut: S3 allows 10 000 parts, so 8 MiB parts cap an object at ~80 GB; raise `partSize` beyond that.
-   */
+  /** Streaming write to the instance bucket, see multipartPut. */
   async putStream(key: string, body: AsyncIterable<Buffer | string>, contentType: string, partSize = PART_SIZE): Promise<number> {
-    const Bucket = this.bucket;
-    let chunks: Buffer[] = [];
-    let held = 0;
-    let total = 0;
-    let uploadId: string | undefined;
-    const parts: CompletedPart[] = [];
-    const flush = async () => {
-      uploadId ??= (await this.client.send(new CreateMultipartUploadCommand({ Bucket, Key: key, ContentType: contentType }))).UploadId!;
-      const part = Buffer.concat(chunks, held);
-      chunks = [];
-      held = 0;
-      const PartNumber = parts.length + 1;
-      parts.push({ PartNumber, ETag: (await this.client.send(new UploadPartCommand({ Bucket, Key: key, UploadId: uploadId, PartNumber, Body: part }))).ETag });
-    };
-    try {
-      for await (const c of body) {
-        const b = Buffer.from(c);
-        chunks.push(b);
-        held += b.length;
-        total += b.length;
-        if (held >= partSize) await flush();
-      }
-      if (!uploadId) {
-        await this.put(key, Buffer.concat(chunks, held), contentType);
-        return total;
-      }
-      if (held) await flush();
-      await this.client.send(new CompleteMultipartUploadCommand({ Bucket, Key: key, UploadId: uploadId, MultipartUpload: { Parts: parts } }));
-      return total;
-    } catch (e) {
-      if (uploadId) await this.client.send(new AbortMultipartUploadCommand({ Bucket, Key: key, UploadId: uploadId })).catch(() => undefined);
-      throw e;
-    }
+    return multipartPut(this.client, this.bucket, key, body, contentType, partSize);
   }
 
   /** Immediate "sub-directories" of `prefix` (keys cut at the next `/`, trailing slash kept), page by page. */

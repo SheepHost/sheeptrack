@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client.js';
 import { AuditService } from '../core/audit.service.js';
 import { sha256 } from '../core/crypto.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
 import type { Principal } from '../core/tenant-context.js';
+import { PERSON_ERASURE_HOOK, type PersonErasureHook } from '../modules/person-erasure.js';
 
 const MAX_EXPORT_EVENTS = 100_000;
 /** Export and erasure read / delete a whole person: far beyond the 10 s default transaction timeout for a heavy user. */
@@ -13,7 +14,12 @@ const LONG = { timeout: 300_000 };
 /** SEC-05 / UC5: right of access and erasure for one distinct_id and every identity linked to it. */
 @Injectable()
 export class GdprService {
-  constructor(private readonly prisma: PrismaService, private readonly s3: S3Service, private readonly audit: AuditService) {}
+  private readonly log = new Logger('Gdpr');
+
+  constructor(
+    private readonly prisma: PrismaService, private readonly s3: S3Service, private readonly audit: AuditService,
+    @Optional() @Inject(PERSON_ERASURE_HOOK) private readonly erasureHook?: PersonErasureHook,
+  ) {}
 
   /** The distinct_id plus transitive identity_links in both directions (anonymous ids merged into it, ids it was merged into), to the fixpoint. */
   private async identities(tx: Tx, projectId: string, distinctId: string): Promise<string[]> {
@@ -78,6 +84,8 @@ export class GdprService {
       const cohorts = await tx.cohortMember.deleteMany({ where: { distinctId: { in: all }, cohort: { projectId } } });
       return { identities: all.length, events: batched + events, sessions, replayChunks: chunks, persons: persons.count, identityLinks: links.count, cohortMembers: cohorts.count };
     }, LONG);
+    // Copies outside this instance (a module's export bucket) cannot be edited from here: the hook tells the module, and its failure never undoes the erasure.
+    await this.erasureHook?.onErased(orgId, projectId, all).catch((e: Error) => this.log.warn(`erasure hook failed: ${e.message}`));
     // The audit trail records that an erasure happened, never the identifier itself.
     await this.audit.log(orgId, actor, 'person.erase', `${projectId}:${sha256(distinctId).slice(0, 16)}`, { ...deleted, blobs: keys.length } as Prisma.InputJsonValue);
     return { ...deleted, blobs: keys.length };

@@ -40,6 +40,21 @@ export interface BillingOrder { plan: SoldPlan; currency: string; seats?: number
 /** Organization > AI: where the replay AI summaries get their Anthropic key. The key itself is never sent back. */
 export interface AiSettings { source: 'organization' | 'instance' | null; keyHint: string | null; setAt: string | null; model: string; checked?: boolean }
 
+/** Organization > Export (module `s3_export`): the daily files sent to the organization's own bucket. The secret key is never sent back. */
+export interface S3ExportView {
+  configured: boolean; enabled?: boolean; endpoint?: string | null; region?: string; bucket?: string; prefix?: string; accessKeyHint?: string;
+  includeSessions?: boolean; startDate?: string; cursorDate?: string | null; lastRunAt?: string | null; lastSuccessAt?: string | null;
+  /** Short reason code of the last failure (endpoint_rejected, unreachable, access_denied, invalid_credentials, no_such_bucket, module_required, failed). */
+  lastError?: string | null; running?: boolean;
+}
+export interface S3ExportInput {
+  endpoint?: string; region: string; bucket: string; prefix?: string; accessKeyId?: string; secretAccessKey?: string;
+  includeSessions?: boolean; enabled?: boolean; backfillDays?: number;
+}
+export type S3TestResult = { ok: true } | { ok: false; reason: string; field?: string };
+/** `GET /organizations/:id/modules`: which premium modules this organization can use (licence or subscription). */
+export interface OrgModules { modules: Record<string, boolean>; license: { status: string; expiresAt: string | null } | null }
+
 @Injectable({ providedIn: 'root' })
 export class OrganizationApi {
   private readonly http = inject(HttpClient);
@@ -63,5 +78,11 @@ export class OrganizationApi {
   ai(id: string) { return this.http.get<AiSettings>(this.u(id, '/ai')); }
   setAiKey(id: string, apiKey: string) { return this.http.put<AiSettings>(this.u(id, '/ai/key'), { apiKey }); }
   removeAiKey(id: string) { return this.http.delete<AiSettings>(this.u(id, '/ai/key')); }
+  modules(id: string) { return this.http.get<OrgModules>(this.u(id, '/modules')); }
+  s3Export(id: string) { return this.http.get<S3ExportView>(this.u(id, '/s3-export')); }
+  saveS3Export(id: string, body: S3ExportInput) { return this.http.put<S3ExportView>(this.u(id, '/s3-export'), body); }
+  testS3Export(id: string, body: S3ExportInput) { return this.http.post<S3TestResult>(this.u(id, '/s3-export/test'), body); }
+  runS3Export(id: string) { return this.http.post<{ started: boolean }>(this.u(id, '/s3-export/run'), {}); }
+  removeS3Export(id: string) { return this.http.delete<S3ExportView>(this.u(id, '/s3-export')); }
   audit(id: string, limit = 200, before?: string) { return this.http.get<AuditEntry[]>(this.u(id, '/audit'), { params: { limit, ...(before ? { before } : {}) } }); }
 }
