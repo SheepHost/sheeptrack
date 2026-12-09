@@ -447,8 +447,7 @@ test('consent receipts are rate limited per IP: a burst is cut with a 429', asyn
   const ok = codes.filter((c) => c === 202).length;
   assert.ok(codes.slice(0, 50).every((c) => c === 202), 'a visitor (or an office behind one IP) is not cut early');
   assert.ok(ok <= 100 + 20 * (seconds + 1), `burst of 100 then 20 a second: ${ok} accepted in ${seconds} s`); // earlier tests of this file already drew from the same IP bucket
-  assert.ok(codes.includes(429), 'a flood from one IP is cut');
-});
+  assert.ok(codes.includes(429), 'a flood from one IP is cut');});
 
 test('an id with a line break is refused for that event (events and flags)', async () => {
   const good = ev();

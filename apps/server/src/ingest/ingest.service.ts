@@ -52,7 +52,7 @@ const FLAGS_KEY_RPS = 100;
 // Callers that have not shown a valid key cost the server a key lookup and, on body endpoints, a decompression + JSON parse:
 // they share a small budget per IP (IPv6: per /64), apart from the budget of valid keys.
 const CONSENT_IP_RPS = 20; // consent receipts per IP, sustained (burst 5x): an office or a CGNAT address shares it between many visitors
-const CONSENT_KEY_RPS = 50; // consent receipts per project, sustained (burst 4x)
+const CONSENT_PROJECT_RPS = 2000; // project-wide ceiling on stored receipts, sustained (burst 2x): a backstop against a distributed flood, far above any real banner traffic
 const ANON_RPS = 20; // sustained, burst 50
 const ANON_BURST = 50;
 const MAX_PROVEN_KEYS = 10_000;
@@ -281,11 +281,17 @@ export class IngestService {
    * the plan's usage: the writes are bounded by rate instead. A visitor needs a handful of receipts; the budgets are far above what
    * a busy site's banner produces. A refused receipt is not lost: the SDKs keep it and send it again (429 is retried).
    */
-  private consentThrottle(p: ProjectCtx, ip: string | undefined) {
-    const wait = Math.max(
-      this.consentLimiter.take(`ip:${ipBucket(ip)}`, CONSENT_IP_RPS, CONSENT_IP_RPS * 5),
-      this.consentLimiter.take(`key:${p.id}`, CONSENT_KEY_RPS, CONSENT_KEY_RPS * 4),
-    );
+  private consentThrottle(ip: string | undefined) {
+    const wait = this.consentLimiter.take(`ip:${ipBucket(ip)}`, CONSENT_IP_RPS, CONSENT_IP_RPS * 5);
+    if (wait) throw new TooManyRequestsException(wait);
+  }
+
+  /**
+   * Project-wide backstop, charged only once the per-IP check passed and the receipt is fully validated. It is deliberately high: a
+   * low per-project bucket would let a few sources starve every visitor of the project.
+   */
+  private consentProjectGuard(p: ProjectCtx) {
+    const wait = this.consentLimiter.take(`project:${p.id}`, CONSENT_PROJECT_RPS, CONSENT_PROJECT_RPS * 2);
     if (wait) throw new TooManyRequestsException(wait);
   }
 
@@ -293,7 +299,7 @@ export class IngestService {
     if (!isObject(body)) throw new BadRequestException('Invalid body');
     const r = body as unknown as ConsentRecord;
     if (!isId(r.consent_id, 100)) throw new BadRequestException('consent_id required');
-    this.consentThrottle(p, ip);
+    this.consentThrottle(ip);
     if (!Number.isInteger(r.policy_version) || r.policy_version < 0 || r.policy_version > 2_147_483_647) throw new BadRequestException('policy_version must be an integer from 0 to 2147483647'); // an int column
     if (!['banner', 'api', 'sheet', 'withdraw'].includes(r.source)) throw new BadRequestException('Invalid source');
     if (!isObject(r.choices) || Object.entries(r.choices).some(([k, v]) => !CONSENT_CATEGORIES.includes(k as ConsentCategory) || typeof v !== 'boolean')) {
@@ -304,6 +310,7 @@ export class IngestService {
     // A receipt can only cite a published policy version: an inflated number would satisfy every future re-consent.
     const policy = await this.policy(p);
     if (policy && r.policy_version > policy.version) throw new BadRequestException('policy_version is newer than the published policy');
+    this.consentProjectGuard(p);
     const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.create({
       data: { projectId: p.id, organizationId: p.orgId, consentId: r.consent_id, policyVersion: r.policy_version, choices: r.choices, source: r.source, country: this.geo.country(ip) },
     }));
