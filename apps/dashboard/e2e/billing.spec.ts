@@ -306,7 +306,8 @@ test('plan cards label the modules without a feature as coming soon, and keep th
   await page.goto('/organization?tab=plan');
   await expect(page.getByText('Extended replay (coming soon)')).toBeVisible();
   await expect(page.getByText('S3 export (coming soon)')).toBeVisible();
-  await expect(page.getByText('Advanced audit log (coming soon)')).toBeVisible();
+  await expect(page.getByText('Advanced audit log (coming soon)')).toHaveCount(0);
+  await expect(page.getByText('Advanced audit log').first()).toBeVisible();
   await expect(page.getByText('Replay AI summaries', { exact: true })).toBeVisible();
   await expect(page.getByText('Organization SSO', { exact: true })).toBeVisible();
   await expect(page.getByText('Replay AI summaries (coming soon)')).toHaveCount(0);

@@ -30,6 +30,27 @@ export class GdprService {
   }
 
   /**
+   * Finds persons of a project by part of the distinct_id or of an email-like trait (any trait whose name contains "mail").
+   * `%`, `_` and `\` in the text are matched literally. Returns at most `limit` rows, most recently seen first.
+   */
+  async searchPersons(orgId: string, projectId: string, q: string, limit = 20) {
+    const pattern = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+    return this.prisma.withOrg(orgId, async (tx) => {
+      const rows = await tx.$queryRaw<{ distinct_id: string; email: string | null; first_seen: Date; last_seen: Date }[]>`
+        SELECT p.distinct_id, p.first_seen, p.last_seen,
+          (SELECT e.value FROM jsonb_each_text(CASE WHEN jsonb_typeof(p.traits) = 'object' THEN p.traits ELSE '{}'::jsonb END) e WHERE e.key ILIKE '%mail%' ORDER BY e.key LIMIT 1) AS email
+        FROM persons p
+        WHERE p.project_id = ${projectId}::uuid AND (p.distinct_id ILIKE ${pattern}::text OR EXISTS (
+          SELECT 1 FROM jsonb_each_text(CASE WHEN jsonb_typeof(p.traits) = 'object' THEN p.traits ELSE '{}'::jsonb END) e WHERE e.key ILIKE '%mail%' AND e.value ILIKE ${pattern}::text))
+        ORDER BY p.last_seen DESC, p.distinct_id LIMIT ${limit + 1}`;
+      return {
+        items: rows.slice(0, limit).map((r) => ({ distinctId: r.distinct_id, email: r.email, firstSeen: r.first_seen, lastSeen: r.last_seen })),
+        truncated: rows.length > limit,
+      };
+    });
+  }
+
+  /**
    * Right of access. The identities and the small tables are read here (one short transaction); the result is the rest of the JSON document,
    * produced lazily: sessions, replay chunks, AI summaries, comments and events are read page by page, each page in its own short transaction,
    * so memory stays at one page whatever the volume and nothing is held open while the client downloads. Not one snapshot: a row written

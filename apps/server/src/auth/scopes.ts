@@ -2,14 +2,17 @@
  * Scopes of a private API key (sk_…).
  *  - `read` / `write` are wildcards: every resource, as before resource scopes existed.
  *  - `<resource>:read` / `<resource>:write` grant one area only. Neither implies the other.
- *  - `export` and `sourcemaps` are standalone and exact.
+ *  - `export` and `sourcemaps` are standalone and exact. A route opts in to a standalone scope with @AlsoScope (cohort members CSV: `export`).
+ *  - `project` is read only: the project's own settings can be changed by admins only, never by a key.
  * The resource of a route comes from @Resource(); routes without one (project settings, keys, members…) only accept the wildcards.
  */
-export const RESOURCES = ['analytics', 'flags', 'experiments', 'errors', 'sessions', 'cohorts', 'dashboards'] as const;
-export type Resource = (typeof RESOURCES)[number];
+export const RESOURCES = ['analytics', 'flags', 'experiments', 'errors', 'sessions', 'cohorts', 'dashboards', 'sharing'] as const;
+/** Areas a key can only read. */
+export const READ_ONLY_RESOURCES = ['project'] as const;
+export type Resource = (typeof RESOURCES)[number] | (typeof READ_ONLY_RESOURCES)[number];
 
 export const BASE_SCOPES = ['read', 'write', 'export', 'sourcemaps'] as const;
-export const RESOURCE_SCOPES = RESOURCES.flatMap((r) => [`${r}:read`, `${r}:write`]);
+export const RESOURCE_SCOPES = [...RESOURCES.flatMap((r) => [`${r}:read`, `${r}:write`]), ...READ_ONLY_RESOURCES.map((r) => `${r}:read`)];
 export const API_KEY_SCOPES: readonly string[] = [...BASE_SCOPES, ...RESOURCE_SCOPES];
 
 /** '*' as resource: the route accepts a key holding a read or write scope for any area (the MCP endpoint, which filters tools itself). */

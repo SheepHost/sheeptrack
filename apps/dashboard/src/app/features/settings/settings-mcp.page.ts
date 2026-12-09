@@ -128,14 +128,15 @@ export class SettingsMcpPage {
     const p = this.ws.project();
     if (!p) return;
     this.s.set(null); this.error.set(false); this.secret.set(null);
-    try { this.s.set(await firstValueFrom(this.api.mcp(p.id))); } catch { this.error.set(true); }
+    const stale = () => this.ws.project()?.id !== p.id; // an answer for the previous project must never be shown (or edited) under the new one
+    try { const s = await firstValueFrom(this.api.mcp(p.id)); if (!stale()) this.s.set(s); } catch { if (!stale()) this.error.set(true); }
   }
 
   protected async save(patch: McpPatch): Promise<void> {
     const p = this.ws.project();
     if (!p || this.busy()) return;
     this.busy.set(true);
-    try { this.s.set(await firstValueFrom(this.api.setMcp(p.id, patch))); this.toasts.show(this.t('settings.saved'), 'success'); }
+    try { const s = await firstValueFrom(this.api.setMcp(p.id, patch)); if (this.ws.project()?.id === p.id) this.s.set(s); this.toasts.show(this.t('settings.saved'), 'success'); }
     catch { this.toasts.show(this.t('settings.saveFailed'), 'error'); }
     finally { this.busy.set(false); }
   }
