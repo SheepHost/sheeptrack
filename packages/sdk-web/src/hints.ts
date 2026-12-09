@@ -7,11 +7,25 @@ export type HintCode = 'key' | 'host' | 'unauthorized' | 'origin' | 'consent';
 const told = new Set<string>();
 
 /** The server's own reason (Nest answers `{ message }`), when the body is readable. */
-async function reason(r: Response | undefined): Promise<string> {
+async function reason(r: Response | null | undefined): Promise<string> {
   try { const j = await r?.clone().json(); return typeof j?.message === 'string' ? ` Server says: "${j.message.slice(0, 200)}".` : ''; } catch { return ''; }
 }
 
-export async function explain(code: HintCode, c: { host?: string; key?: string; res?: Response } = {}): Promise<void> {
+/**
+ * What the core hands over, as one value (it keeps the call sites small):
+ * - a Response the server answered with: a 401 or a 403 is explained;
+ * - a valid config: explained when it carries no consent banner;
+ * - anything else is what init was given as the public key, when it refused its arguments (a usable key means the host is the problem).
+ */
+export async function explain(a: unknown, host?: string, key?: string): Promise<void> {
+  if (a instanceof Response) {
+    if (a.status === 401 || a.status === 403) await say(a.status === 401 ? 'unauthorized' : 'origin', { host, key, res: a });
+  } else if (a && typeof a === 'object') {
+    if ((a as { consent?: unknown }).consent == null) await say('consent', {});
+  } else await say(a && typeof a === 'string' ? 'host' : 'key', {});
+}
+
+async function say(code: HintCode, c: { host?: string; key?: string; res?: Response }): Promise<void> {
   if (told.has(code)) return;
   told.add(code);
   const origin = typeof location === 'undefined' ? '' : location.origin;

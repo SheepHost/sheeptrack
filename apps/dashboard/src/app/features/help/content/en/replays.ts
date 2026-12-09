@@ -53,8 +53,10 @@ From an [error](/errors) ("Watch replay") or from an event ("Open the session"),
 
 In [Settings](/settings/project), "Session replay" section:
 - **Enable replay** and **Sessions recorded (%)**: share of sessions recorded. It combines with the project's session sampling.
-- **Mask all form inputs**: on by default. Typed values never leave the browser.
+- **Mask all form inputs**: on by default. Typed values never leave the browser. Turned off, checkboxes, radio buttons and the other non-text fields are recorded as they are; text, password, email, phone, search, URL, number, text area and drop-down fields stay masked.
 - **Blocked elements (CSS selector)**: these elements are never recorded, like with the \`data-pt-block\` attribute set in your code.
+
+What is recorded without any setting: the visible text of the page, the addresses of images (not their pixels) and the page structure. Only form fields are masked by default. Mask or block anything else that is sensitive (account pages, names, addresses, messages) with the two attributes below or the blocked selector.
 
 In your code, \`data-pt-mask\` replaces an element's text with asterisks while keeping it in the layout. \`data-pt-block\` keeps the element from being recorded (an empty frame replaces it) and its clicks from being captured.
 
@@ -64,7 +66,7 @@ The SDK also strips from snapshots: field values, attributes whose name suggests
 
 **Iframes**: same-origin iframes are recorded. For an iframe on another origin (another domain, but also another port or scheme of the same host), turn on **Record cross-origin iframes**, load the SDK in the iframe's page with the same project key (the visitor must have accepted replay there), and list the parent page's origin, for example \`https://www.example.com\`. The iframe's SDK then sends its events to the parent page, which adds them to its session. With no origin listed, a page shown in an iframe records its own session. The iframe's origin must also be in the project's **Allowed origins**: the parent origin list only lets the iframe forward its events, it does not authorize its requests to the server. The SDK checks the parent page's origin with \`location.ancestorOrigins\`. Browsers that do not expose it (Firefox) forward nothing: there the iframe records its own session.
 
-Replay is recorded only if the visitor accepted the "Session replay" category of the [consent banner](/settings/consent); the server rejects the data otherwise. On Android, \`EditText\` fields are always masked; \`SheepTrack.mask(view)\` masks a view, \`SheepTrack.noCapture(activity)\` a whole screen.`,
+Replay is recorded only if the visitor accepted the "Session replay" category of the [consent banner](/settings/consent); the server rejects the data otherwise. On Android, the screen is recorded as images. \`EditText\` fields, password fields, \`WebView\`s and masked views are blacked out; all other text and images are visible. Jetpack Compose fields are not detected automatically: add \`Modifier.sheepMask()\` to each sensitive one. \`SheepTrack.mask(view)\` masks a view, \`SheepTrack.noCapture(activity)\` a whole screen.`,
     },
     {
       id: 'share',

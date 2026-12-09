@@ -33,6 +33,7 @@ type Sess = { id: string; t: number; u: number; v: number; n: number };
 type Mode = 'wait' | 'off' | 'mem' | 'full';
 
 const CATS: ConsentCategory[] = ['necessary', 'analytics', 'replay', 'personalization', 'marketing'];
+const CFG_TTL = 864e5; // a cached remote config is a hint for one day at most
 const SESSION_MS = 30 * 60e3, QUEUE_MAX = 2000, QUEUE_BYTES = 1.5e6, PRE_MAX = 100;
 
 let o: Required<Pick<InitOptions, 'batchInterval' | 'batchSize'>> & InitOptions;
@@ -82,7 +83,7 @@ const saveUtm = () => { if (mode() !== 'full' || !Object.keys(utm).length) retur
 const isObj = (v: any): boolean => !!v && typeof v === 'object' && !Array.isArray(v);
 const isCk = (s: any): s is Stored => isObj(s) && isObj(s.c) && typeof s.id === 'string' && typeof s.v === 'number' && typeof s.t === 'number';
 const isSess = (s: any): s is Sess => isObj(s) && typeof s.id === 'string' && typeof s.t === 'number';
-const isCfg = (c: any): c is RemoteConfig => isObj(c) && isObj(c.sampling) && isObj(c.replay);
+const isCfg = (c: any): c is RemoteConfig => isObj(c) && isObj(c.sampling) && isObj(c.replay) && (c.consent == null || (isObj(c.consent) && typeof c.consent.version === 'number'));
 const sf = (f: () => void) => { try { f(); } catch { /* the SDK must not break the host */ } };
 /** Public API: whatever happens inside, the host's call returns. */
 const g = <F extends (...a: any[]) => any>(f: F): F => ((...a: unknown[]) => { try { return f(...a); } catch { return undefined; } }) as F;
@@ -131,7 +132,7 @@ async function req(url: string, init: RequestInit, tries = Infinity, ok?: () => 
     if (ok && !ok()) return null;
     let r: Response | null = null;
     try { r = await fetch(url, { credentials: 'omit', ...init }); } catch { /* offline */ }
-    if (r && r.status !== 429 && r.status < 500) return r;
+    if (r && r.status !== 429 && r.status < 500) return hint(r), r;
     if (i + 1 >= tries) return r;
     await sleep(Math.min(3e5, Math.max((Number(r?.headers.get('retry-after')) || 0) * 1000, Math.min(3e5, 1000 * 2 ** i) * (0.5 + Math.random() / 2)))); // Retry-After: 86400 would block the queue for a day
   }
@@ -212,27 +213,25 @@ function saveSess(take = 0): number {
   return n;
 }
 const batchBody = (batch: IngestEvent[]) => JSON.stringify({ api_key: key, sent_at: new Date().toISOString(), consent: cs(), batch });
-const canSend = () => mode() === 'mem' || mode() === 'full';
+const canSend = () => { const m = mode(); return m === 'mem' || m === 'full'; };
+let wgen = 0; // bumped by every withdrawal: a batch prepared before it is never (re)sent after it, even when the exempt measurement goes on
 
 /** Debug mode: explains a refusal or a setup gap, once. The text lives in a lazy chunk (hints.ts), so the core stays small. */
-const hint = (code: 'key' | 'host' | 'unauthorized' | 'origin' | 'consent', res?: Response, d = o?.debug) => {
-  if (d) import('./hints.js').then((m) => m.explain(code, { host, key, res }), () => {});
-};
-const refused = (r: Response | null) => { if (r?.status === 401 || r?.status === 403) hint(r.status === 401 ? 'unauthorized' : 'origin', r); };
+const hint = (a: unknown) => o?.debug && import('./hints.js').then((m) => m.explain(a, host, key), () => {});
+
+const ack = (batch: IngestEvent[]) => { const sent = new Set(batch); q = q.filter((e) => !sent.has(e)); mark(batch); };
 
 async function flush() {
   if (busy || !q.length || !canSend()) return;
   busy = true;
+  const gen = wgen, live = () => gen === wgen && canSend();
   try {
     await proof; // the consent proof must reach the server before the events that rely on it
-    while (q.length && canSend()) {
+    while (q.length && live()) {
       const batch = q.slice(0, 100);
-      const r = await req(host + '/i/v1/events', { method: 'POST', body: await pack(batchBody(batch)) }, Infinity, canSend);
+      const r = await req(host + '/i/v1/events', { method: 'POST', body: await pack(batchBody(batch)) }, Infinity, live);
       if (!r) break; // consent withdrawn while it was being retried: nothing more is sent
-      refused(r);
-      const sent = new Set(batch);
-      q = q.filter((e) => !sent.has(e));
-      mark(batch);
+      ack(batch);
       saveQ();
     }
   } catch { /* a timer calls this: it must not reject */ } finally { busy = false; }
@@ -246,9 +245,7 @@ function onHide() {
     while (q.length && canSend() && !(ck?.p && mode() === 'full')) {
       const batch = q.slice(0, 25);
       if (!navigator.sendBeacon?.(host + '/i/v1/events', new Blob([batchBody(batch)], { type: 'text/plain' }))) break;
-      const sent = new Set(batch);
-      q = q.filter((e) => !sent.has(e));
-      mark(batch);
+      ack(batch);
     }
   });
   sf(saveQ);
@@ -281,10 +278,9 @@ async function loadCfg(n = 0) {
   try {
     const r = await req(`${host}/i/v1/config?key=${encodeURIComponent(key)}`, {}, 5);
     const fresh = r?.ok ? await r.json().catch(() => null) : null;
-    refused(r);
     if (isCfg(fresh)) {
-      if (!fresh.consent) hint('consent');
-      cfg = fresh; confirmed = true; w('pt_cfg', fresh);
+      hint(fresh);
+      cfg = fresh; confirmed = true; w('pt_cfg', { t: Date.now(), c: fresh });
       if (!valid(ck)) { rp?.stop(); rp = null; } // the policy changed: the cached choice no longer holds
       onConfig(); onReady();
     }
@@ -294,6 +290,7 @@ async function loadCfg(n = 0) {
 /** Withdrawal (FR-CMP-07): persistent identifier gone, send queues emptied. The consent record itself stays: it remembers the refusal. */
 const forget = () => { ['pt_id', 'pt_s', 'pt_q', 'pt_u', 'pt_cfg', 'pt_flags'].forEach((k) => wr(k, null)); dropUtm(); };
 function wipe() {
+  wgen++;
   forget();
   userId = null; traits = {}; utm = {}; // the campaign goes with the rest: a later opt-in must not write it back
   // A page that never persisted anything has nothing to forget: when the exempt measurement goes on, it keeps its in-memory id, session and queue.
@@ -456,19 +453,17 @@ function watchNavigation() {
 // ---- public API ----
 export const init = g((publicKey: string, options: InitOptions) => {
   // Refused before anything is installed: a missing host would otherwise throw half-way, leaving listeners and patches in place.
-  if (inited || typeof window === 'undefined' || !publicKey || typeof publicKey !== 'string' || typeof options?.host !== 'string' || !options.host.trim()) {
-    if (!inited && typeof window !== 'undefined') hint(!publicKey || typeof publicKey !== 'string' ? 'key' : 'host', undefined, options?.debug);
-    return;
-  }
+  if (inited || typeof window === 'undefined') return;
+  o = { batchInterval: 5000, batchSize: 20, ...options };
+  if (!publicKey || typeof publicKey !== 'string' || typeof o.host !== 'string' || !o.host.trim()) return hint(publicKey);
   inited = true;
   key = publicKey;
-  o = { batchInterval: 5000, batchSize: 20, ...options };
   host = o.host.replace(/\/$/, '');
   env = o.environment;
   ck = rd('pt_consent');
   if (!isCk(ck)) ck = null;
   utmAt = Date.now();
-  const cached = ck?.c.analytics ? rd('pt_cfg') : null;
+  const stored = ck?.c.analytics ? rd('pt_cfg') : null, age = Date.now() - stored?.t, cached = isObj(stored) && age >= 0 && age < CFG_TTL ? stored.c : null; // {t, c}: older, future-dated or unstamped copies are ignored
   if (isCfg(cached) && cached.consent?.version === ck!.v) { cfg = cached; onConfig(); utm = loadUtm(); } // same policy version: safe to trust the stored choice
   fl = createFlags({ // after the cached config: its cache is only readable once mode() can be 'full'
     key, env, pollMs: o.flagsPollMs ?? 30000, capture, json: getJson, id: () => userId ?? anonId,

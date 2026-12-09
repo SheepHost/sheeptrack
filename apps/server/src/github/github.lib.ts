@@ -1,6 +1,7 @@
 // Pure helpers of the GitHub integration (unit-tested in github.lib.test.ts): webhook signature and body, issue text, wanted state, releases.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { redact } from '../core/timeline.js';
+import { parseFrame } from '../sourcemaps/sourcemaps.lib.js';
 import type { GithubRelease } from './github.client.js';
 
 /** GitHub caps an issue body at 65 536 characters: stay well under it. */
@@ -104,4 +105,49 @@ export function releaseAnnotation(r: Pick<GithubRelease, 'id' | 'tag_name' | 'dr
 export function normalizeSourceRoot(s: string | undefined): string {
   const t = (s ?? '').trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
   return t ? `${t}/` : '';
+}
+
+// ---------- suspect commit ----------
+
+/** A commit (short or full sha) is a ref as it is; anything else is a version, turned into its tag with the prefix (same rule as the dashboard's source links). */
+const isSha = (r: string) => /^[0-9a-f]{40}$/i.test(r) || (/^[0-9a-f]{7,39}$/i.test(r) && /[a-f]/i.test(r));
+
+/**
+ * Source path of a resolved frame inside the repo, or null when it cannot be one: dependencies (node_modules), URLs, absolute paths,
+ * `..` in the middle. `webpack://app/src/a.ts`, `webpack:///./src/a.ts` and `../../src/a.ts` give `src/a.ts`.
+ */
+export function repoPath(source: string): string | null {
+  let s = source.trim().replace(/\\/g, '/');
+  if (/(^|\/)node_modules\//.test(s)) return null;
+  s = s.replace(/^webpack:\/\/[^/]*\//, '');
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s) || s.startsWith('/')) return null;
+  s = s.replace(/^(\.\.?\/)+/, '');
+  if (!s || s.split('/').some((x) => x === '..' || x === '.' || x === '')) return null;
+  return s;
+}
+
+/** Characters a ref or a path may hold when sent to GitHub: no revision syntax (`~`, `^`, `:`, `@{`), no leading dash. */
+const SAFE_REF = /^[A-Za-z0-9_][A-Za-z0-9._\-/+]{0,199}$/;
+const SAFE_PATH = /^[^\x00-\x1f\x7f]{1,500}$/;
+
+export interface SuspectTarget { ref: string; path: string; line: number }
+
+/**
+ * File and line to blame: the first frame of the (resolved) stack that lies inside the app (not a dependency, not a URL), at the ref of
+ * the release (commit, or tag prefix + version). Null without such a frame or with a release that cannot be a ref.
+ */
+export function suspectTarget(stack: string, release: unknown, gh: { sourceRoot: string; tagPrefix: string }): SuspectTarget | null {
+  const r = typeof release === 'string' ? release.trim() : '';
+  if (!r) return null;
+  const ref = isSha(r) ? r : `${gh.tagPrefix}${r}`;
+  if (!SAFE_REF.test(ref) || ref.split('/').some((x) => x === '.' || x === '..' || x === '') || ref.endsWith('.lock')) return null;
+  for (const text of stack.split('\n')) {
+    const f = parseFrame(text);
+    const p = f && repoPath(f.url);
+    if (!f || !p) continue;
+    const path = `${gh.sourceRoot}${p}`;
+    if (!SAFE_PATH.test(path) || path.split('/').some((x) => x === '.' || x === '..' || x === '') || !Number.isSafeInteger(f.line) || f.line < 1) return null;
+    return { ref, path, line: f.line };
+  }
+  return null;
 }

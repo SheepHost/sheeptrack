@@ -53,8 +53,10 @@ Depuis une [erreur](/errors) (« Voir le replay ») ou depuis un événement («
 
 Dans [Paramètres](/settings/project), section « Replay de session » :
 - **Activer le replay** et **Sessions enregistrées (%)** : part des sessions enregistrées. Elle se combine avec l'échantillonnage des sessions du projet.
-- **Masquer tous les champs de formulaire** : activé par défaut. Les valeurs saisies ne quittent pas le navigateur.
+- **Masquer tous les champs de formulaire** : activé par défaut. Les valeurs saisies ne quittent pas le navigateur. Désactivé, les cases à cocher, les boutons radio et les autres champs non textuels sont enregistrés tels quels ; les champs texte, mot de passe, e-mail, téléphone, recherche, URL, nombre, zone de texte et liste déroulante restent masqués.
 - **Éléments bloqués (sélecteur CSS)** : ces éléments ne sont jamais enregistrés, comme avec l'attribut \`data-pt-block\` posé dans votre code.
+
+Sans aucun réglage, le replay enregistre le texte visible de la page, les adresses des images (pas leurs pixels) et la structure de la page. Seuls les champs de formulaire sont masqués par défaut. Masquez ou bloquez tout le reste de ce qui est sensible (pages de compte, noms, adresses, messages) avec les deux attributs ci-dessous ou le sélecteur bloqué.
 
 Dans votre code, \`data-pt-mask\` remplace le texte d'un élément par des astérisques sans le retirer de la mise en page. \`data-pt-block\` empêche d'enregistrer l'élément (un cadre vide le remplace) et de capturer ses clics.
 
@@ -64,7 +66,7 @@ Le SDK retire aussi des instantanés : les valeurs des champs, les attributs don
 
 **Iframes** : celles de même origine que la page sont enregistrées. Pour une iframe d'une autre origine (autre domaine, mais aussi autre port ou autre protocole du même hôte), activez **Enregistrer les iframes d'autres origines**, chargez le SDK dans la page de l'iframe avec la même clé de projet (le visiteur doit y avoir accepté le replay), et listez l'origine de la page parente, par exemple \`https://www.example.com\`. Le SDK de l'iframe envoie alors ses événements à la page parente, qui les ajoute à sa session. Sans origine listée, une page affichée dans une iframe enregistre sa propre session. L'origine de l'iframe doit aussi figurer dans les **Origines autorisées** du projet : la liste des pages parentes permet seulement à l'iframe de transmettre ses événements, elle n'autorise pas ses requêtes vers le serveur. Le SDK vérifie l'origine de la page parente avec \`location.ancestorOrigins\`. Les navigateurs qui ne l'exposent pas (Firefox) ne transmettent rien : l'iframe y enregistre sa propre session.
 
-Le replay n'est enregistré que si le visiteur a accepté la catégorie « Relecture de sessions » de la [bannière de consentement](/settings/consent) ; le serveur refuse les données sinon. Sur Android, les \`EditText\` sont toujours masqués ; \`SheepTrack.mask(view)\` masque une vue, \`SheepTrack.noCapture(activity)\` un écran entier.`,
+Le replay n'est enregistré que si le visiteur a accepté la catégorie « Relecture de sessions » de la [bannière de consentement](/settings/consent) ; le serveur refuse les données sinon. Sur Android, l'écran est enregistré en images. Les \`EditText\`, les champs de mot de passe, les \`WebView\` et les vues masquées sont noircis ; tout autre texte et toute autre image restent visibles. Les champs Jetpack Compose ne sont pas détectés automatiquement : ajoutez \`Modifier.sheepMask()\` à chacun de ceux qui sont sensibles. \`SheepTrack.mask(view)\` masque une vue, \`SheepTrack.noCapture(activity)\` un écran entier.`,
     },
     {
       id: 'share',

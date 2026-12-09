@@ -19,7 +19,15 @@ export class GithubError extends Error {
 
 export interface GithubRepo { id: number; full_name: string; html_url: string; private: boolean }
 export interface GithubIssue { number: number; html_url: string; state: 'open' | 'closed'; body?: string | null; pull_request?: unknown }
+/** The commit that last touched a line, as GitHub shows it publicly: the author's login (null when the commit author has no GitHub account), never an e-mail. */
+export interface GithubBlameCommit { sha: string; authorLogin: string | null; message: string; committedAt: string; url: string }
+
 export interface GithubRelease { id: number; tag_name: string; name?: string | null; draft: boolean; prerelease?: boolean; published_at: string | null; html_url?: string }
+
+interface GraphqlBlame {
+  errors?: { type?: string; message?: string }[];
+  data?: { repository?: { object?: { blame?: { ranges?: { startingLine: number; endingLine: number; commit?: { oid?: string; messageHeadline?: string; committedDate?: string; url?: string; author?: { user?: { login?: string } | null } | null } }[] } } | null } | null };
+}
 
 /** When to try again after a rate-limited answer: retry-after (seconds), else x-ratelimit-reset (UTC epoch seconds), else one minute. */
 export function rateLimitReset(h: Headers, now = Date.now()): Date | undefined {
@@ -44,10 +52,13 @@ export class GithubClient {
 
   private path(rest = '') { return `/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.name)}${rest}`; }
 
-  private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  /** GraphQL endpoint next to the REST base: `<host>/api/v3` (GitHub Enterprise) answers on `<host>/api/graphql`, api.github.com on `/graphql`. */
+  private graphqlPath() { return this.base.endsWith('/api/v3') ? `${this.base.slice(0, -'/v3'.length)}/graphql` : `${this.base}/graphql`; }
+
+  private async call<T>(method: string, path: string, body?: unknown, absolute = false): Promise<T> {
     let res: Response;
     try {
-      res = await fetch(this.base + path, {
+      res = await fetch(absolute ? path : this.base + path, {
         method,
         headers: {
           accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'SheepTrack',
@@ -94,6 +105,30 @@ export class GithubClient {
   async listLabelled(label: string, perPage = 100): Promise<GithubIssue[]> {
     const q = new URLSearchParams({ labels: label, state: 'all', sort: 'created', direction: 'desc', per_page: String(perPage) });
     return (await this.call<GithubIssue[]>('GET', this.path(`/issues?${q}`))).filter((i) => !i.pull_request);
+  }
+
+  /**
+   * The commit that last changed `line` of `path` at `ref` (a tag or a commit), from GitHub's blame (GraphQL only: REST has none).
+   * `null` when the ref, the file or the line does not exist. Needs Contents: read, like the releases.
+   */
+  async blameLine(ref: string, path: string, line: number): Promise<GithubBlameCommit | null> {
+    const query = `query($owner: String!, $name: String!, $expr: String!, $path: String!) {
+      repository(owner: $owner, name: $name) { object(expression: $expr) { ... on Commit { blame(path: $path) { ranges {
+        startingLine endingLine commit { oid messageHeadline committedDate url author { user { login } } }
+      } } } } }
+    }`;
+    const res = await this.call<GraphqlBlame>('POST', this.graphqlPath(), { query, variables: { owner: this.owner, name: this.name, expr: ref, path } }, true);
+    const errors = res?.errors ?? [];
+    // GraphQL answers 200 even when it refuses: a rate limit is told apart so the caller pauses; the other errors are an unreadable file.
+    if (errors.some((e) => e.type === 'RATE_LIMITED')) throw new GithubError(429, 'GitHub rate limit reached', true, new Date(Date.now() + 60_000));
+    if (errors.some((e) => e.type === 'FORBIDDEN' || e.type === 'INSUFFICIENT_SCOPES')) throw new GithubError(403, String(errors[0].message ?? 'Forbidden').slice(0, MAX_ERROR_TEXT));
+    const range = res?.data?.repository?.object?.blame?.ranges?.find((r) => r.startingLine <= line && line <= r.endingLine);
+    const c = range?.commit;
+    if (!c || typeof c.oid !== 'string' || !/^[0-9a-f]{7,64}$/i.test(c.oid)) return null;
+    return {
+      sha: c.oid, authorLogin: typeof c.author?.user?.login === 'string' ? c.author.user.login : null,
+      message: String(c.messageHeadline ?? '').slice(0, 300), committedAt: String(c.committedDate ?? ''), url: String(c.url ?? ''),
+    };
   }
 
   listReleases(perPage = 20) { return this.call<GithubRelease[]>('GET', this.path(`/releases?per_page=${perPage}`)); }

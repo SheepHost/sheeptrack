@@ -128,3 +128,58 @@ export function pathPattern(raw: unknown, field: string): string | undefined {
     throw bad(`segment "${seg}" is not a route word`);
   }).join('/');
 }
+
+// ---- numeric aggregations and free text ----
+
+/** Fewest events a value statistic (sum, avg, min, max, percentiles) may rest on: with fewer, the figure is one person's value. */
+export const MIN_GROUP = 5;
+
+/** Property names that hold an identifier or a contact detail: id, user_id, userId, email, phone, token, ip, session, name... */
+const IDENTIFIER_WORD = /(^|[^a-z0-9])(id|ids|uid|uuid|guid|email|e-?mail|phone|tel|mobile|token|secret|password|passwd|ip|ssn|iban|card|distinct)([^a-z0-9]|$)|(user|account|customer|member|visitor|session|device|person)(id|uid)$/i;
+/** camelCase: case matters here ('userId' ends with a word, 'paid' does not). */
+const IDENTIFIER_CAMEL = /[a-z0-9](Id|Ids|Uid|Uuid|Guid|Email|Phone|Token|Ip)([A-Z_.-]|$)/;
+
+/** sum / avg / min / max / percentiles of a property that is an identifier would hand out identifiers (min of user_id is a user id). */
+export function checkValueProperty(property: unknown): void {
+  if (typeof property === 'string' && (IDENTIFIER_WORD.test(property) || IDENTIFIER_CAMEL.test(property))) {
+    throw new BadRequestException(`property "${property.slice(0, 60)}" looks like an identifier or a personal detail: numeric statistics are not available on it. Use a measure property (amount, duration, count...).`);
+  }
+}
+
+export const SUPPRESSED_NOTE = `Values computed from fewer than ${MIN_GROUP} events are returned as null: a statistic on so few events is one person's value.`;
+
+/**
+ * query_trends: sum / avg / min / max / percentile points that rest on fewer than MIN_GROUP events become null.
+ * `counts` is the same query with math 'total' (one series per series, same ids, filtered to events that carry the property).
+ */
+export function suppressSmallGroups<T>(res: T, counts: unknown, valued: ReadonlySet<string>): T {
+  if (!rec(res)) return res;
+  let hit = false;
+  const cut = (group: unknown, ref: unknown): unknown => {
+    if (!rec(group)) return group;
+    const by = new Map(arr(rec(ref) ? ref.series : []).filter(rec).map((s) => [String(s.id), s]));
+    const series = arr(group.series).map((s) => {
+      if (!rec(s) || !valued.has(String(s.id))) return s;
+      const c = by.get(String(s.id));
+      const few = (x: unknown) => !(typeof x === 'number' && x >= MIN_GROUP); // a missing count counts as too few
+      const data = arr(s.data).map((v, i) => {
+        if (v === null || !few(arr(c?.data)[i])) return v;
+        hit = true; return null;
+      });
+      const total = s.total === null || !few(c?.total) ? s.total : (hit = true, null);
+      return { ...s, data, total };
+    });
+    return { ...group, series };
+  };
+  const out: Record<string, unknown> = { ...(cut(res, counts) as object) };
+  if (rec(res.previous)) out.previous = cut(res.previous, rec(counts) ? counts.previous : undefined);
+  if (hit) out.note = SUPPRESSED_NOTE;
+  return out as T;
+}
+
+/** Free text under the given keys (event names, labels, variant keys...) redacted, wherever they sit in the answer; other values untouched. */
+export function scrubFields<T>(value: T, keys: ReadonlySet<string>, clean: (s: string) => string = scrub): T {
+  if (Array.isArray(value)) return value.map((v) => scrubFields(v, keys, clean)) as T;
+  if (!rec(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, typeof v === 'string' && keys.has(k) ? clean(v) : scrubFields(v, keys, clean)])) as T;
+}
