@@ -6,8 +6,9 @@ import { Entitlements } from './entitlements';
 import { PremiumModule } from './organization.api';
 
 /**
- * Wraps a screen that needs a premium module. Bought (or billing off, or check unavailable): the content shows as is.
- * Not bought: a "premium module" card that links to Organization > Plan, where the module is switched on.
+ * Wraps a screen that needs a premium module. Available (or the check is unavailable): the content shows as is.
+ * Not available: a "premium module" card. Hosted, it links to Organization > Plan, where the module is switched on; self-hosted, it says
+ * the module comes with the instance licence (and when that licence has expired).
  */
 @Component({
   selector: 'st-premium-gate',
@@ -18,7 +19,11 @@ import { PremiumModule } from './organization.api';
       <section class="card gate stack" role="region" [attr.aria-label]="name()">
         <div class="row"><st-badge tone="primary">{{ t('premium.badge') }}</st-badge><h2>{{ name() }}</h2></div>
         <p class="muted">{{ t('premium.module.' + module() + '.hint') }}</p>
-        <p><a class="cta" [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a></p>
+        @if (ent.hosted()) {
+          <p><a class="cta" [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a></p>
+        } @else {
+          <p class="muted small" data-test="gate-licence">{{ t(expired() ? 'premium.licenceExpired' : 'premium.licence') }}</p>
+        }
       </section>
     } @else if (!pending()) {
       <ng-content />
@@ -30,9 +35,10 @@ import { PremiumModule } from './organization.api';
 })
 export class PremiumGate {
   readonly module = input.required<PremiumModule>();
-  private readonly ent = inject(Entitlements);
+  protected readonly ent = inject(Entitlements);
   protected readonly t = inject(I18n).t;
   protected readonly locked = () => this.ent.locked(this.module());
+  protected readonly expired = () => this.ent.license()?.status === 'expired';
   /** The first check is still running: show nothing rather than flash content that then locks. */
   protected readonly pending = () => this.ent.state() === 'loading';
   protected readonly name = () => this.t('premium.module.' + this.module());

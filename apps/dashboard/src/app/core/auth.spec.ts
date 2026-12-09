@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { Connectivity } from './api';
 import { Auth, authGuard } from './auth';
 
@@ -15,6 +15,16 @@ describe('Auth', () => {
     auth.setMe(me); TestBed.tick();
     net.unauthorized.update((n) => n + 1); TestBed.tick();
     expect(auth.user()).toBeNull();
+  });
+
+  it('a 401 mid-use goes to the login form with the page to come back to and the expiry flag', async () => {
+    const auth = TestBed.inject(Auth), net = TestBed.inject(Connectivity), router = TestBed.inject(Router);
+    await router.navigateByUrl('/login'); // any known route: the router url is what is kept
+    const spy = vi.spyOn(router, 'navigate');
+    Object.defineProperty(router, 'url', { get: () => '/flags?project=p1&range=7d' });
+    auth.setMe(me); TestBed.tick();
+    net.unauthorized.update((n) => n + 1); TestBed.tick();
+    expect(spy).toHaveBeenCalledWith(['/login'], { queryParams: { redirect: '/flags?project=p1&range=7d', expired: 1 } });
   });
 
   it('a 401 drops the cached session so the guard does not reopen the shell', async () => {

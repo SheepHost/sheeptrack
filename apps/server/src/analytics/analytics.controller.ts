@@ -1,6 +1,7 @@
-import { BadRequestException, Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Query, UseInterceptors } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { MinRole, Resource, Scope } from '../auth/decorators.js';
+import { RequestSignalInterceptor } from '../core/request-signal.js';
 import { AnalyticsService, resolveFilters, validationErrors } from './analytics.service.js';
 import * as D from './dto.js';
 import { QueryError } from './sql/common.js';
@@ -15,6 +16,7 @@ const parseJson = <T>(s: string | undefined, what: string): T | undefined => {
 @MinRole('viewer')
 @Scope('read')
 @Resource('analytics')
+@UseInterceptors(RequestSignalInterceptor)
 @Controller('api/v1/projects/:projectId')
 export class AnalyticsController {
   constructor(private readonly svc: AnalyticsService) {}

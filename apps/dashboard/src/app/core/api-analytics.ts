@@ -9,7 +9,7 @@ export const PROP_OPS = ['eq', 'neq', 'contains', 'gt', 'gte', 'lt', 'lte', 'in'
 export type PropOp = (typeof PROP_OPS)[number];
 export interface PropFilter { key: string; op: PropOp; value?: unknown }
 export interface QueryFilters {
-  lastDays?: number; dateFrom?: string; dateTo?: string; environment?: string; appVersion?: string;
+  lastDays?: number; lastHours?: number; dateFrom?: string; dateTo?: string; environment?: string; appVersion?: string;
   properties?: PropFilter[]; cohortIds?: string[]; excludeCohortIds?: string[];
 }
 export interface Breakdown { property: string; limit?: number }
@@ -31,7 +31,7 @@ export interface FunnelGroup { breakdown?: string; steps: FunnelStep[]; conversi
 export interface FunnelResult { order: 'strict' | 'loose'; windowSeconds: number; groups: FunnelGroup[]; previous?: { groups: FunnelGroup[] } }
 export interface DroppedUser { distinctId: string; sessionId: string | null; lastEventAt: string }
 export interface DroppedResult { total: number; users: DroppedUser[] }
-export interface TrendSeries { id: string; label: string; breakdown?: string; data: number[]; total: number }
+export interface TrendSeries { id: string; label: string; breakdown?: string; /** null: an empty bucket (an average of nothing) */ data: (number | null)[]; total: number | null }
 export interface TrendsResult { interval: Interval; buckets: string[]; series: TrendSeries[]; formula?: TrendSeries; previous?: { buckets: string[]; series: TrendSeries[]; formula?: TrendSeries } }
 export interface RetentionCohort { date: string; size: number; retained: (number | null)[]; rates: (number | null)[] }
 export interface RetentionResult { period: 'day' | 'week'; periods: number; cohorts: RetentionCohort[] }
@@ -62,7 +62,7 @@ export interface Frustration { path: string; rageClicks: number; deadClicks: num
 export interface HeatmapSnapshot { sessionId: string; seq: number; showSeq: number; showAt: string; url: string; href: string; pageViewAt: string }
 
 /** Global filters -> server FiltersDto. 1h is the only sub-day range, so it needs absolute bounds. */
-export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' | 'version'>, now = new Date()): QueryFilters {
+export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' | 'version'>): QueryFilters {
   const out: QueryFilters = {};
   const [from, to] = orderedDates(f.from, f.to);
   const start = f.range === 'custom' ? dayStart(from) : null;
@@ -70,7 +70,7 @@ export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' 
     out.dateFrom = start.toISOString(); // local days, like the bounds the other views show
     const end = dayEnd(to);
     if (end) out.dateTo = end.toISOString(); // dateTo is exclusive
-  } else if (f.range === '1h') out.dateFrom = new Date(now.getTime() - 3600_000).toISOString();
+  } else if (f.range === '1h') out.lastHours = 1; // relative on the server, so a saved widget stays "the last hour" instead of freezing the bounds
   else out.lastDays = ({ '24h': 1, '7d': 7, '30d': 30, '90d': 90 } as Record<string, number>)[f.range] ?? 7;
   if (f.env) out.environment = f.env;
   if (f.version) out.appVersion = f.version;
@@ -128,6 +128,6 @@ export class AnalyticsApi {
 
 /** Absolute bounds for the endpoints that take dateFrom/dateTo only (heatmaps). */
 export function rangeDates(f: Pick<Filters, 'range' | 'from' | 'to'>, now = new Date()): { dateFrom: string; dateTo?: string } {
-  const q = toQueryFilters({ ...f, env: null, version: null }, now);
-  return { dateFrom: q.dateFrom ?? new Date(now.getTime() - (q.lastDays ?? 7) * 86400_000).toISOString(), ...(q.dateTo ? { dateTo: q.dateTo } : {}) };
+  const q = toQueryFilters({ ...f, env: null, version: null });
+  return { dateFrom: q.dateFrom ?? new Date(now.getTime() - (q.lastHours !== undefined ? q.lastHours * 3600_000 : (q.lastDays ?? 7) * 86400_000)).toISOString(), ...(q.dateTo ? { dateTo: q.dateTo } : {}) };
 }

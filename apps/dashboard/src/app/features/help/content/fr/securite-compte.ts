@@ -18,7 +18,9 @@ const guide: Guide = {
 
 Le badge passe à « Activée ». Le secret est stocké chiffré sur le serveur. Le serveur accepte le code de la période courante, de la précédente et de la suivante, ce qui absorbe un léger décalage d'horloge.
 
-**Il n'existe pas de codes de secours.** Si vous perdez l'application, vous ne pouvez plus vous connecter par vous-même. Conservez la clé manuelle dans un gestionnaire de mots de passe, ou enregistrez le compte dans deux appareils au moment de l'activation.`,
+**Codes de secours.** À l'activation du TOTP, SheepTrack affiche 10 codes de secours, une seule fois. Chacun fonctionne une seule fois à la place du code à 6 chiffres, à la connexion et pour désactiver le TOTP. Copiez-les ou téléchargez-les et gardez-les en lieu sûr, par exemple dans un gestionnaire de mots de passe. Les tirets, les espaces et les majuscules n'ont pas d'importance à la saisie.
+
+La page du compte indique combien il en reste. **Générer de nouveaux codes** (avec un code actuel de votre application) remplace tout le jeu : les anciens codes cessent de fonctionner. Désactiver le TOTP les supprime.`,
     },
     {
       id: 'desactiver',
@@ -26,15 +28,15 @@ Le badge passe à « Activée ». Le secret est stocké chiffré sur le serveur.
       body: `- 1. Dans [Mon compte](/account), saisissez un **code actuel** de votre application.
 - 2. Cliquez sur **Désactiver**.
 
-Le secret est supprimé. Un code faux est refusé et les essais sont limités (5 par tranche de 5 minutes environ).
+Le secret et les codes de secours sont supprimés. Vous pouvez aussi confirmer avec un code de secours non utilisé. Un code faux est refusé et les essais sont limités (5 par tranche de 5 minutes environ).
 
-Activer ou désactiver le TOTP ne déconnecte pas vos autres appareils : une session reste valable 7 jours. Si vous suspectez un accès non autorisé, changez aussi votre mot de passe.`,
+Activer ou désactiver le TOTP déconnecte vos autres appareils ; celui que vous utilisez reste ouvert. Réinitialiser votre mot de passe fait de même.`,
     },
     {
       id: 'connexion',
       title: 'Se connecter',
       body: `- 1. Saisissez l'e-mail et le mot de passe sur la page de [connexion](/login).
-- 2. Avec le TOTP activé, le dashboard demande le code à 6 chiffres (« Authentification à deux facteurs »).
+- 2. Avec le TOTP activé, le dashboard demande le code à 6 chiffres ou un code de secours (« Authentification à deux facteurs »).
 - 3. Une session de 7 jours est ouverte dans un cookie protégé.
 
 Le mot de passe fait 10 caractères au minimum. Après trop d'essais, la connexion répond « Trop de tentatives. Réessayez plus tard. » : la limite est de 10 essais par adresse et de 30 par adresse IP sur 15 minutes.

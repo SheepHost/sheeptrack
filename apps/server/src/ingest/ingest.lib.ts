@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
 import { hasUnstorableText, isStorableText } from '../core/text.js';
-import type { ConsentCategory, ConsentState, FlagDefinition, IngestEvent } from '@sheeptrack/protocol';
+import { CONSENT_CATEGORIES, type ConsentCategory, type ConsentRecord, type ConsentState, type FlagDefinition, type IngestEvent } from '@sheeptrack/protocol';
 
 export const isGzip = (b: Buffer) => b.length > 2 && b[0] === 0x1f && b[1] === 0x8b;
 
@@ -56,13 +56,12 @@ export const isObject = (v: unknown): v is Record<string, unknown> => typeof v =
 /**
  * In-memory TTL cache (one process): get() loads on a miss or once expired; null results are cached like any value.
  * `maxSize` bounds the entries (a flood of distinct keys): at the limit, expired entries are dropped first, and a new key
- * that still does not fit is simply not cached (its loader runs again next time), unless `evictOldest` is set: then the oldest
- * entry makes room (for entries that must not be silently refused, such as consent holds).
+ * that still does not fit is simply not cached (its loader runs again next time).
  */
 export class TtlCache<T> {
   private readonly m = new Map<string, { v: T; exp: number }>();
   private fullSweepAt = -Infinity;
-  constructor(private readonly ttlMs: number, private readonly maxSize = Infinity, private readonly evictOldest = false) {}
+  constructor(private readonly ttlMs: number, private readonly maxSize = Infinity) {}
 
   async get(k: string, load: () => Promise<T>, now = Date.now()): Promise<T> {
     const c = this.m.get(k);
@@ -71,17 +70,12 @@ export class TtlCache<T> {
     this.set(k, v, now);
     return v;
   }
-  /** The live value of `k` without loading anything, or undefined. */
-  peek(k: string, now = Date.now()): T | undefined { const c = this.m.get(k); return c && c.exp > now ? c.v : undefined; }
   /** True when a live entry exists (a cached null counts): a get() would not call its loader. */
   has(k: string, now = Date.now()): boolean { const c = this.m.get(k); return !!c && c.exp > now; }
   set(k: string, v: T, now = Date.now()) {
     if (this.m.size >= this.maxSize && !this.m.has(k)) {
       if (now - this.fullSweepAt >= 1000) { this.fullSweepAt = now; this.sweep(now); } // at most once a second: a flood must not make every set() scan the map
-      if (this.m.size >= this.maxSize) {
-        if (!this.evictOldest) return;
-        this.m.delete(this.m.keys().next().value!);
-      }
+      if (this.m.size >= this.maxSize) return;
     }
     this.m.set(k, { v, exp: now + this.ttlMs });
   }
@@ -207,8 +201,12 @@ export function parseBatch(body: unknown): { apiKey?: string; consent?: ConsentS
   };
 }
 
-/** Light user-agent parsing, only used to fill props the SDK did not send. */
-export function parseUA(ua: string): { browser?: string; browser_version?: string; os?: string; os_version?: string } {
+/** Longest User-Agent read: real ones are under 300 characters, and the patterns below rescan the text on each candidate match. */
+export const MAX_UA_CHARS = 512;
+
+/** Light user-agent parsing, only used to fill props the SDK did not send. Reads at most MAX_UA_CHARS characters. */
+export function parseUA(header: string): { browser?: string; browser_version?: string; os?: string; os_version?: string } {
+  const ua = header.length > MAX_UA_CHARS ? header.slice(0, MAX_UA_CHARS) : header;
   const r: ReturnType<typeof parseUA> = {};
   const b = [['Edge', /Edg(?:e|A|iOS)?\/([\d.]+)/], ['Opera', /OPR\/([\d.]+)/], ['Firefox', /(?:Firefox|FxiOS)\/([\d.]+)/],
     ['Chrome', /(?:Chrome|CriOS)\/([\d.]+)/], ['Safari', /Version\/([\d.]+).*Safari/]] as const;
@@ -398,6 +396,34 @@ export function errorFingerprint(props: Record<string, unknown>): { fingerprint:
   if (typeof props.fingerprint === 'string' && props.fingerprint) return { fingerprint: cut(props.fingerprint, 128), title };
   const frame = stackFrames(String(props.stack ?? ''), 1)[0] ?? '';
   return { fingerprint: createHash('sha256').update(`${type}|${normalizeErrorMessage(message)}|${frame}`).digest('hex').slice(0, 32), title };
+}
+
+export type ConsentChoices = Partial<Record<ConsentCategory, boolean>>;
+
+/**
+ * Choices stored for a withdrawal receipt. A withdrawal never grants anything new: "necessary" is always on (both SDKs send it),
+ * and another category stays true only when the previous receipt of the same consent id already granted it (a partial withdrawal
+ * keeps the categories the visitor still allows). Anything else is stored as refused, so the receipt is recorded and cannot be
+ * read as a consent that was never given.
+ */
+export function withdrawChoices(sent: ConsentChoices, previous: ConsentChoices | null | undefined): ConsentChoices {
+  const out: ConsentChoices = {};
+  for (const [k, v] of Object.entries(sent) as [ConsentCategory, boolean][]) out[k] = v === true && (k === 'necessary' || previous?.[k] === true);
+  return out;
+}
+
+/** Validates the body of POST /i/v1/consent (shared with the SDK fixtures, see test-vectors/consent-receipts.json). Throws 400. */
+export function parseConsentReceipt(body: unknown): { consentId: string; policyVersion: number; choices: ConsentChoices; source: 'banner' | 'api' | 'sheet' | 'withdraw' } {
+  if (!isObject(body)) throw new BadRequestException('Invalid body');
+  const r = body as unknown as ConsentRecord;
+  // No control character either (logs, exports, CSV cells), like the other ids.
+  if (!isId(r.consent_id, 100) || !isStorableText(r.consent_id)) throw new BadRequestException('consent_id required');
+  if (!Number.isInteger(r.policy_version) || r.policy_version < 0 || r.policy_version > 2_147_483_647) throw new BadRequestException('policy_version must be an integer from 0 to 2147483647'); // an int column
+  if (!['banner', 'api', 'sheet', 'withdraw'].includes(r.source)) throw new BadRequestException('Invalid source');
+  if (!isObject(r.choices) || Object.entries(r.choices).some(([k, v]) => !CONSENT_CATEGORIES.includes(k as ConsentCategory) || typeof v !== 'boolean')) {
+    throw new BadRequestException('choices must map categories to booleans');
+  }
+  return { consentId: r.consent_id, policyVersion: r.policy_version, choices: r.choices, source: r.source };
 }
 
 export interface ConsentPolicy {

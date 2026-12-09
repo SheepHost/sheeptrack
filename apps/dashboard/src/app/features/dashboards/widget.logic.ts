@@ -1,4 +1,4 @@
-import { FunnelQuery, RetentionQuery, TrendsQuery, Widget } from '../../core/api-analytics';
+import { FunnelQuery, QueryFilters, RetentionQuery, TrendsQuery, Widget } from '../../core/api-analytics';
 import { UNIT_SECONDS, FunnelDraft, WindowUnit } from '../funnels/funnels.logic';
 import { InsightDraft, emptySeries } from '../insights/insights.logic';
 import { RetentionDraft } from '../retention/retention.logic';
@@ -45,6 +45,17 @@ export function widgetQuery(w: Widget): Record<string, string> {
     else if (w.type === 'retention') out['q'] = JSON.stringify(retentionToDraft(p as unknown as RetentionQuery));
   } catch { /* unreadable params: no query */ }
   return out;
+}
+
+/**
+ * Params of a widget run under the toolbar of the dashboard: the period, environment and version shown there replace the ones saved with the
+ * widget (a window saved as a relative one, "last 7 days", is then recomputed from the clock at every run, and "all environments" really means
+ * all). What the widget filters on (properties, cohorts) is kept.
+ */
+export function withToolbar(params: Record<string, unknown>, bar: QueryFilters): Record<string, unknown> {
+  const saved = (params['filters'] && typeof params['filters'] === 'object' ? params['filters'] : {}) as QueryFilters;
+  const { lastDays: _d, lastHours: _h, dateFrom: _f, dateTo: _t, environment: _e, appVersion: _v, ...kept } = saved;
+  return { ...params, filters: { ...kept, ...bar } };
 }
 
 /** Moves item `i` by `by` positions; null when nothing would change (at the ends, out of range), so no save is made for it. */

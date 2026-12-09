@@ -278,13 +278,23 @@ test('rotating the public key with no overlap revokes the old key at once, the 3
   assert.deepEqual([await probe(k2), await probe(k3), await probe(k4)], [401, 401, 200]);
 });
 
-test('consent receipts: a withdrawal cannot grant, policy_version must fit an int (were a stored grant and a 500)', async () => {
+test('consent receipts: a withdrawal is always recorded and never grants, policy_version must fit an int (were a stored grant and a 500)', async () => {
   const rec = (over: object) => sdk().req('POST', '/i/v1/consent', { api_key: open.publicKey, consent_id: `c_${randomUUID()}`, policy_version: 1, choices: { analytics: false }, source: 'banner', ...over });
-  assert.equal((await rec({ source: 'withdraw', choices: { analytics: true } })).status, 400);
-  assert.equal((await rec({ source: 'withdraw', choices: { analytics: false, replay: true } })).status, 400);
+  const stored = async (id: string) => (await h.owner.query('SELECT choices, source FROM consent_logs WHERE consent_id = $1 ORDER BY ts DESC, id DESC LIMIT 1', [id])).rows[0];
+  // No earlier grant for this id: a grant in a withdrawal is recorded as refused, not rejected (the SDKs also send "necessary": true).
+  const fresh = `c_${randomUUID()}`;
+  assert.equal((await rec({ consent_id: fresh, source: 'withdraw', choices: { necessary: true, analytics: true, replay: true } })).status, 202);
+  assert.deepEqual((await stored(fresh)).choices, { necessary: true, analytics: false, replay: false });
   assert.equal((await rec({ source: 'withdraw', choices: { analytics: false } })).status, 202);
   assert.equal((await rec({ source: 'withdraw', choices: {} })).status, 202, 'withdrawing everything');
+  assert.equal((await rec({ source: 'withdraw', choices: { necessary: true } })).status, 202, 'what both SDKs send for a full refusal');
+  assert.equal((await rec({ source: 'withdraw', choices: { ads: false } })).status, 400, 'unknown category');
   assert.equal((await rec({ source: 'banner', choices: { analytics: true } })).status, 202, 'a banner receipt may grant');
+  // Partial withdrawal: what the previous receipt granted stays, the rest is off, and a grant it did not have is not added.
+  const id = `c_${randomUUID()}`;
+  assert.equal((await rec({ consent_id: id, choices: { necessary: true, analytics: true, replay: true } })).status, 202);
+  assert.equal((await rec({ consent_id: id, source: 'withdraw', choices: { necessary: true, analytics: true, replay: false, marketing: true } })).status, 202);
+  assert.deepEqual(await stored(id), { choices: { necessary: true, analytics: true, replay: false, marketing: false }, source: 'withdraw' });
   for (const v of [2147483648, 99999999999, -1, 1.5, '1', null]) assert.equal((await rec({ policy_version: v })).status, 400, String(v));
   assert.equal((await rec({ policy_version: 2147483647 })).status, 202, 'the largest int');
   assert.equal((await rec({ policy_version: 0 })).status, 202);
@@ -471,6 +481,23 @@ test('consent receipts are rate limited per IP: a burst is cut with a 429', asyn
   assert.ok(codes.slice(0, 50).every((c) => c === 202), 'a visitor (or an office behind one IP) is not cut early');
   assert.ok(ok <= 100 + 20 * (seconds + 1), `burst of 100 then 20 a second: ${ok} accepted in ${seconds} s`); // earlier tests of this file already drew from the same IP bucket
   assert.ok(codes.includes(429), 'a flood from one IP is cut');
+});
+
+test('consent receipts: concurrent withdrawals of one grant store one row (one receipt of a consent id at a time, on the database)', async () => {
+  await new Promise((r) => setTimeout(r, 5000)); // the per-IP bucket of this client refills after the tests above
+  const id = `c_${randomUUID()}`;
+  const rec = (over: Record<string, unknown> = {}) => sdk().req('POST', '/i/v1/consent', { api_key: managed.publicKey, consent_id: id, policy_version: 1, choices: { replay: true }, source: 'banner', ...over });
+  const count = async () => (await h.owner.query('SELECT count(*)::int n FROM consent_logs WHERE project_id = $1 AND consent_id = $2', [managed.id, id])).rows[0].n;
+  assert.equal((await rec()).status, 202);
+  // 40 identical withdrawals at once: each one is checked against the newest row once the previous one is stored
+  const same = await Promise.all(Array.from({ length: 40 }, () => rec({ source: 'withdraw', choices: { necessary: true, replay: false } })));
+  assert.deepEqual([...new Set(same.map((r) => r.status))], [202]);
+  assert.equal(new Set(same.map((r) => JSON.stringify(r.json))).size, 1, 'all answered with the same row');
+  assert.equal(await count(), 2, 'the grant and one withdrawal');
+  // 20 more withdrawals that differ: none takes anything back, so they meet the budget of the consent id (a burst of 5)
+  const other = await Promise.all(Array.from({ length: 20 }, (_, i) => rec({ source: 'withdraw', choices: { replay: false, analytics: i % 2 === 0 } })));
+  assert.ok(other.every((r) => r.status === 202 || r.status === 429), other.map((r) => r.status).join());
+  assert.ok((await count()) <= 2 + 5, String(await count()));
 });
 
 test('an id with a line break is refused for that event (events and flags)', async () => {

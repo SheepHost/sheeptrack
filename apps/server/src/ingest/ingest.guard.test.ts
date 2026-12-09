@@ -15,13 +15,14 @@ function setup(limits: Record<string, number> = {}, opts: { keys?: Record<string
   const consentCreates: { consentId: string; choices: unknown; source: string }[] = [];
   const consentRows: { id: string; ts: Date; data: { projectId: string; consentId: string; policyVersion: number; source: string; choices: unknown } }[] = [];
   const tx = {
+    $executeRaw: async () => 0, // the advisory lock: calls are already serialized here
     consentConfig: { findFirst: async () => (opts.consentVersion === undefined ? null : { version: opts.consentVersion, settings: { enabled: true } }) },
     consentLog: {
-      create: async ({ data }: { data: never }) => {
+      create: async ({ data }: { data: { projectId: string; consentId: string; policyVersion: number; source: string; choices: unknown } }) => {
         consentCreates.push(data);
         const row = { id: `row${consentCreates.length}`, ts: new Date(), data };
         consentRows.push(row);
-        return { id: row.id, ts: row.ts };
+        return { id: row.id, ts: row.ts, policyVersion: row.data.policyVersion, source: row.data.source, choices: row.data.choices };
       },
       // the newest row of a consent id, like the real query (ties: the last one stored)
       findFirst: async ({ where }: { where: { projectId: string; consentId: string } }) => {
@@ -318,9 +319,9 @@ test('consent receipts: a withdrawal or a change for a known consent id is store
     // a repeat is answered even then, and is not stored
     assert.deepEqual(await svc.recordConsent(p, receipt('d7', { source: 'withdraw', choices: { analytics: false } }), ipN(304)), { id: 'row201' });
     assert.equal(consentCreates.length, 202);
-    // the per-IP limit still applies to withdrawals
+    // the per-IP limit still applies to a withdrawal that takes nothing back
     for (let i = 0; i < 100; i++) await svc.recordConsent(p, receipt('d9', { choices: { analytics: i % 2 === 0 ? false : true } }), '203.0.113.99').catch(() => {});
-    await assert.rejects(svc.recordConsent(p, receipt('d1', { source: 'withdraw', choices: { analytics: false } }), '203.0.113.99'), { status: 429 });
+    await assert.rejects(svc.recordConsent(p, receipt('unknown', { source: 'withdraw', choices: { analytics: false } }), '203.0.113.99'), { status: 429 });
   } finally { mock.timers.reset(); }
 });
 
@@ -382,7 +383,7 @@ test('consent receipts: one consent id may change 5 times in a burst, then once 
   } finally { mock.timers.reset(); }
 });
 
-test('consent receipts: a withdrawal over the per-id budget is a repeat when the newest row is a withdrawal, else a 429; the project budget never stops it', async () => {
+test('consent receipts: a withdrawal of a stored grant is stored past the per-id budget; one that takes nothing back is a repeat or a 429', async () => {
   mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   try {
     const { svc, consentCreates } = setup();
@@ -392,77 +393,88 @@ test('consent receipts: a withdrawal over the per-id budget is a repeat when the
     // new ids drain the project budget for new ids
     for (let i = 0; i < 200; i++) await svc.recordConsent(p, receipt(`d${i}`), ipN(n++));
     await assert.rejects(svc.recordConsent(p, receipt('fresh'), ipN(n++)), { status: 429 });
-    // still stored: a withdrawal of a known id
+    await assert.rejects(withdraw('fresh'), { status: 429 }, 'a withdrawal for an id never stored takes nothing back: new-id budget');
+    // still stored: a withdrawal of a known grant
     await withdraw('d1');
     assert.equal(consentCreates.length, 201);
-    // exhaust d2's own budget with changes, the newest row being a grant: the withdrawal is refused
+    // exhaust d2's own budget with changes, the newest row being a grant (analytics on, replay off)
     for (let i = 0; i < 5; i++) await svc.recordConsent(p, receipt('d2', { choices: { analytics: true, replay: i % 2 === 1 } }), ipN(n++));
     assert.equal(consentCreates.length, 206);
-    await assert.rejects(withdraw('d2', { analytics: false, replay: false }), { status: 429 });
-    assert.equal(consentCreates.length, 206);
-    // after 10 s the withdrawal is stored; then, over budget again, a further withdrawal is answered with that row
-    mock.timers.tick(10_000);
-    const stored = await withdraw('d2', { analytics: false, replay: false });
+    await assert.rejects(svc.recordConsent(p, receipt('d2', { choices: { analytics: true, replay: true } }), ipN(n++)), { status: 429 }, 'a change: over budget');
+    // the withdrawal takes the grant back: stored anyway
+    const stored = await withdraw('d2', { necessary: true, analytics: false, replay: false });
     assert.deepEqual(stored, { id: 'row207' });
+    // the next withdrawals take nothing back: over budget they are answered with the newest row, never stored
     assert.deepEqual(await withdraw('d2', { analytics: false }), stored, 'over budget, newest is a withdrawal: answered like a repeat');
+    assert.deepEqual(await withdraw('d2', { analytics: true }), stored, 'a grant inside a withdrawal is not a grant: still nothing taken back');
     assert.equal(consentCreates.length, 207);
   } finally { mock.timers.reset(); }
 });
 
-test('consent receipts: a refused withdrawal stops ingestion from accepting events under the old grant, until it is stored', async () => {
+test('consent receipts: a partial withdrawal keeps what it keeps and is stored; one that only repeats "necessary" takes nothing back', async () => {
   mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   try {
-    const { svc, consentCreates } = setup({}, { consentVersion: 1 });
-    const p = await svc.gate(req('203.0.113.60'), GOOD, false);
-    const state = (id: string) => ({ id, categories: { analytics: true } }) as never;
+    const { svc, consentCreates } = setup();
+    const p = await svc.gate(req('203.0.113.59'), GOOD, false);
     let n = 0;
-    const flip = (id: string, on: boolean) => svc.recordConsent(p, receipt(id, { choices: { analytics: true, replay: on } }), ipN(n++));
-    // refused by the budget of the consent id
-    await flip('a1', true);
-    for (let i = 1; i <= 5; i++) await flip('a1', i % 2 === 0);
-    assert.equal(await svc.allows(p, 'analytics', state('a1')), true, 'the grant is valid before the withdrawal');
-    await assert.rejects(svc.recordConsent(p, receipt('a1', { source: 'withdraw', choices: { analytics: false } }), ipN(n++)), { status: 429 });
-    assert.equal(await svc.allows(p, 'analytics', state('a1')), false, 'refused withdrawal: events are no longer accepted');
-    mock.timers.tick(60_000); // the 30 s cache of the consent state has expired: the hold still applies
-    assert.equal(await svc.allows(p, 'analytics', state('a1')), false);
-    assert.equal(await svc.allows(p, 'analytics', state('other')), false, 'an unrelated consent id has no stored grant');
-    // the retry is stored; the state then comes from the stored withdrawal
-    const before = consentCreates.length;
-    await svc.recordConsent(p, receipt('a1', { source: 'withdraw', choices: { analytics: false } }), ipN(n++));
-    assert.equal(consentCreates.length, before + 1);
-    assert.equal(await svc.allows(p, 'analytics', state('a1')), false);
-    // a grant stored afterwards is honoured again (the hold is gone)
-    mock.timers.tick(10_000);
-    await flip('a1', true);
-    assert.equal(await svc.allows(p, 'analytics', state('a1')), true);
-    // another consent id is not touched by the hold of a1
-    await flip('b1', true);
-    assert.equal(await svc.allows(p, 'analytics', state('b1')), true);
+    await svc.recordConsent(p, receipt('q1', { choices: { necessary: true, analytics: true, replay: false } }), ipN(n++));
+    for (let i = 1; i <= 5; i++) await svc.recordConsent(p, receipt('q1', { choices: { necessary: true, analytics: true, replay: i % 2 === 1 } }), ipN(n++));
+    assert.equal(consentCreates.length, 6, 'the creation and 5 changes: the budget of q1 is spent');
+    // budget spent, newest grants analytics and replay: withdrawing replay only is stored, analytics is kept
+    await svc.recordConsent(p, receipt('q1', { source: 'withdraw', choices: { necessary: true, analytics: true, replay: false } }), ipN(n++));
+    assert.deepEqual(consentCreates.at(-1)!.choices, { necessary: true, analytics: true, replay: false });
+    // then analytics: stored too (each one takes back a category)
+    await svc.recordConsent(p, receipt('q1', { source: 'withdraw', choices: { necessary: true, analytics: false } }), ipN(n++));
+    assert.deepEqual(consentCreates.at(-1)!.choices, { necessary: true, analytics: false });
+    const count = consentCreates.length;
+    // nothing left to take back ("necessary" does not count): over budget, refused
+    await assert.rejects(svc.recordConsent(p, receipt('q1', { source: 'banner', choices: { necessary: true } }), ipN(n++)), { status: 429 });
+    assert.equal(consentCreates.length, count);
   } finally { mock.timers.reset(); }
 });
 
-test('consent receipts: a withdrawal refused by the per-IP limit also stops ingestion from using the old grant', async () => {
+test('consent receipts: over the per-IP limit, a withdrawal of a stored grant is still stored, read from the database (cold instance too)', async () => {
   mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   try {
     const { svc, consentCreates } = setup({}, { consentVersion: 1 });
     const p = await svc.gate(req('203.0.113.61'), GOOD, false);
-    const state = { id: 'v1', categories: { analytics: true } } as never;
     await svc.recordConsent(p, receipt('v1'), ipN(0));
-    assert.equal(await svc.allows(p, 'analytics', state), true);
+    await svc.recordConsent(p, receipt('v2'), ipN(1));
+    // another instance on the same database: nothing of v1 or v2 in its cache
+    const priv = svc as never as { prisma: never; entitlements: never };
+    const cold = new IngestService(priv.prisma, {} as never, {} as never, { country: () => undefined } as never, {} as never, {} as never, priv.entitlements);
+    const pc = await cold.gate(req('203.0.113.62'), GOOD, false);
     const ip = '203.0.113.99';
-    for (let i = 0; i < 100; i++) await svc.recordConsent(p, receipt(`f${i}`), ip); // the whole burst of the IP (new ids, within the project budget)
-    await assert.rejects(svc.recordConsent(p, receipt('v1', { source: 'withdraw', choices: { analytics: false } }), ip), { status: 429 });
-    const stored = consentCreates.length;
-    assert.equal(await svc.allows(p, 'analytics', state), false);
-    // a refused grant (not a withdrawal) changes nothing for another id
-    const g = { id: 'g9', categories: { analytics: true } } as never;
-    await svc.recordConsent(p, receipt('g9'), ipN(1));
-    assert.equal(await svc.allows(p, 'analytics', g), true);
-    await assert.rejects(svc.recordConsent(p, receipt('g9', { choices: { analytics: true, replay: true } }), ip), { status: 429 });
-    assert.equal(await svc.allows(p, 'analytics', g), true, 'a refused grant leaves the stored state alone');
-    // a withdrawal-shaped body without a valid consent id is refused before anything is held
-    await assert.rejects(svc.recordConsent(p, { consent_id: '', choices: {} }, ip), { status: 400 });
-    assert.equal(consentCreates.length, stored + 1);
+    for (let i = 0; i < 100; i++) await cold.recordConsent(pc, receipt(`f${i}`), ip); // the whole burst of the IP (new ids, within the project budget)
+    await assert.rejects(cold.recordConsent(pc, receipt('f100'), ip), { status: 429 }, 'just above: a grant is refused');
+    const before = consentCreates.length;
+    await cold.recordConsent(pc, receipt('v1', { source: 'withdraw', choices: { analytics: false } }), ip);
+    assert.equal(consentCreates.length, before + 1, 'the withdrawal of a stored grant is stored');
+    const state = (id: string) => ({ id, categories: { analytics: true } }) as never;
+    assert.equal(await cold.allows(pc, 'analytics', state('v1')), false);
+    assert.equal(await cold.allows(pc, 'analytics', state('v2')), true, 'another consent id is not touched');
+    // a withdrawal that takes nothing back (v1 again, an unknown id) is refused by the per-IP limit
+    await assert.rejects(cold.recordConsent(pc, receipt('v1', { source: 'withdraw', choices: { replay: false } }), ip), { status: 429 });
+    await assert.rejects(cold.recordConsent(pc, receipt('nope', { source: 'withdraw', choices: { analytics: false } }), ip), { status: 429 });
+    assert.equal(consentCreates.length, before + 1);
+    // the database reads of these withdrawals have their own per-IP budget (5 a second, burst 25): 3 used above
+    for (let i = 0; i < 22; i++) await assert.rejects(cold.recordConsent(pc, receipt(`x${i}`, { source: 'withdraw', choices: { analytics: false } }), ip), { status: 429 });
+    const reads = (cold as never as { prisma: { withOrg: unknown } }).prisma;
+    let calls = 0;
+    const real = (reads as { withOrg: (o: string, f: unknown) => Promise<unknown> }).withOrg;
+    (reads as { withOrg: unknown }).withOrg = (o: string, f: unknown) => { calls++; return real(o, f); };
+    try {
+      await assert.rejects(cold.recordConsent(pc, receipt('v2', { source: 'withdraw', choices: { analytics: false } }), ip), { status: 429 }, 'read budget spent: refused before any read');
+      assert.equal(calls, 0);
+    } finally { (reads as { withOrg: unknown }).withOrg = real; }
+    assert.equal(await cold.allows(pc, 'analytics', state('v2')), true, 'nothing is held in memory: the grant stays until the retry is stored');
+    mock.timers.tick(200); // room comes back with time: the retry is stored
+    await cold.recordConsent(pc, receipt('v2', { source: 'withdraw', choices: { analytics: false } }), ip);
+    assert.equal(consentCreates.length, before + 2);
+    assert.equal(await cold.allows(pc, 'analytics', state('v2')), false);
+    // a withdrawal-shaped body without a valid consent id is refused with a 400
+    await assert.rejects(cold.recordConsent(pc, { consent_id: '', choices: {} }, ipN(2)), { status: 400 });
+    await assert.rejects(cold.recordConsent(pc, { consent_id: 'a\nb', policy_version: 1, source: 'withdraw', choices: {} }, ipN(3)), { status: 400 }, 'a control character');
   } finally { mock.timers.reset(); }
 });
 
