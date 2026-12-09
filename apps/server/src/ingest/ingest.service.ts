@@ -52,9 +52,14 @@ const FLAGS_KEY_RPS = 100;
 // Callers that have not shown a valid key cost the server a key lookup and, on body endpoints, a decompression + JSON parse:
 // they share a small budget per IP (IPv6: per /64), apart from the budget of valid keys.
 const isWithdrawal = (choices: unknown) => isObject(choices) && !Object.values(choices).includes(true);
+const grantsSomething = (choices: unknown) => isObject(choices) && Object.values(choices).includes(true);
+/** A well-formed withdrawal receipt: known categories, boolean values, none granted. */
+const validWithdrawal = (choices: unknown) => isWithdrawal(choices)
+  && Object.entries(choices as Record<string, unknown>).every(([k, v]) => CONSENT_CATEGORIES.includes(k as ConsentCategory) && typeof v === 'boolean');
 const CONSENT_IP_RPS = 20; // consent receipts per IP, sustained (burst 5x): an office or a CGNAT address shares it between many visitors
 const CONSENT_PROJECT_RPS = 50; // receipts per project for consent ids not seen before, sustained (burst 4x): 4 million a day, above any real banner traffic
-const CONSENT_BACKSTOP_RPS = CONSENT_PROJECT_RPS * 3; // every stored change of a project (withdrawals excluded), sustained (burst 4x): 150 a second, a safety net above real traffic
+const CONSENT_BACKSTOP_RPS = CONSENT_PROJECT_RPS * 3; // every stored change of a project (withdrawals of a granted consent excluded), sustained (burst 4x): 150 a second, a safety net above real traffic
+const CONSENT_WITHDRAW_BACKSTOP_RPS = CONSENT_BACKSTOP_RPS * 10; // withdrawals of a granted consent, per project (burst 4x): their own, much higher net, so a flood of other changes never blocks them
 const CONSENT_ID_BURST = 5; // changes stored for one consent id: a visitor changes their mind a few times, not hundreds
 const CONSENT_ID_RPS = 0.1; // ...and then one more every 10 seconds
 const CONSENT_HOLD_MS = 3_600_000; // a withdrawal that was refused (rate limit) is held in memory this long, so events stop being accepted under the old grant until the withdrawal is stored
@@ -86,7 +91,7 @@ export class IngestService {
   private readonly projects = new TtlCache<ProjectCtx | null>(CACHE_MS, MAX_CACHED_PROJECTS); // null cached too: an unknown key costs one query per 30 s
   private readonly consentConfigs = new TtlCache<ConsentConfig | null>(CACHE_MS);
   private readonly consentLogs = new TtlCache<ConsentLogLite | null>(CACHE_MS);
-  private readonly heldWithdrawals = new TtlCache<ConsentLogLite>(CONSENT_HOLD_MS, 100_000);
+  private readonly heldWithdrawals = new TtlCache<ConsentLogLite>(CONSENT_HOLD_MS, 100_000, true); // full: the oldest hold makes room, a new one is never dropped
   private readonly flagSets = new TtlCache<{ all: FlagDefinition[]; pub: FlagDefinition[]; etag: string }>(FLAGS_CACHE_MS);
 
   constructor(
@@ -293,7 +298,8 @@ export class IngestService {
   private consentThrottle(p: ProjectCtx, r: ConsentRecord, ip: string | undefined) {
     const wait = this.consentLimiter.take(`ip:${ipBucket(ip)}`, CONSENT_IP_RPS, CONSENT_IP_RPS * 5);
     if (!wait) return;
-    this.holdWithdrawal(p, r);
+    // Refused before any database read: hold only a well-formed withdrawal of a grant this instance already knows.
+    if (grantsSomething(this.consentLogs.peek(`${p.id}|${r.consent_id}`)?.choices)) this.holdWithdrawal(p, r);
     throw new TooManyRequestsException(wait);
   }
 
@@ -302,7 +308,7 @@ export class IngestService {
    * withdrawal is stored (the SDKs retry it), this instance reads the consent id as non-granting. The hold is in memory, like the limits.
    */
   private holdWithdrawal(p: ProjectCtx, r: ConsentRecord) {
-    if (!isWithdrawal(r.choices)) return;
+    if (!validWithdrawal(r.choices)) return;
     const key = `${p.id}|${r.consent_id}`;
     this.consentLogs.delete(key);
     const choices = Object.fromEntries(Object.keys(r.choices).map((k) => [k, false])) as ConsentLogLite['choices'];
@@ -350,22 +356,34 @@ export class IngestService {
     if (newest && Date.now() - newest.ts.getTime() < CONSENT_DEDUP_MS && newest.policyVersion === r.policy_version && newest.source === r.source && same(newest.choices) === same(r.choices)) {
       return { id: newest.id };
     }
-    // A withdrawal is limited by the per-IP limit (above) and the budget of its own consent id, never by a project-level limit.
-    // Any other receipt meets the project limits first, so one refused there does not use a token of its consent id.
+    // A withdrawal of a stored grant is limited by the per-IP limit (above), its own high project net and the budget of its consent id,
+    // never by the limits other receipts share. Any other receipt (a withdrawal for an unknown id or of nothing granted included) meets
+    // the shared project limits first, so one refused there does not use a token of its consent id.
     const withdrawal = isWithdrawal(r.choices);
-    if (!withdrawal) this.consentProjectGuard(p, !!newest);
+    const revokes = withdrawal && !!newest && grantsSomething(newest.choices);
+    if (!revokes) this.consentProjectGuard(p, !!newest);
+    else {
+      const wait = this.consentLimiter.take(`withdraw:${p.id}`, CONSENT_WITHDRAW_BACKSTOP_RPS, CONSENT_WITHDRAW_BACKSTOP_RPS * 4);
+      if (wait) { this.holdWithdrawal(p, r); throw new TooManyRequestsException(wait); }
+    }
     if (newest || withdrawal) {
       const idWait = this.consentLimiter.take(`id:${p.id}|${r.consent_id}`, CONSENT_ID_RPS, CONSENT_ID_BURST);
       if (idWait) {
         // Over budget while the newest stored row is already a withdrawal: the receipt is a repeat.
         if (withdrawal && newest?.source === 'withdraw') return { id: newest.id };
-        this.holdWithdrawal(p, r);
+        if (revokes) this.holdWithdrawal(p, r);
         throw new TooManyRequestsException(idWait);
       }
     }
-    const stored = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.create({
-      data: { projectId: p.id, organizationId: p.orgId, consentId: r.consent_id, policyVersion: r.policy_version, choices: r.choices, source: r.source, country: this.geo.country(ip) },
-    }));
+    let stored;
+    try {
+      stored = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.create({
+        data: { projectId: p.id, organizationId: p.orgId, consentId: r.consent_id, policyVersion: r.policy_version, choices: r.choices, source: r.source, country: this.geo.country(ip) },
+      }));
+    } catch (e) {
+      if (revokes) this.holdWithdrawal(p, r); // not stored: the old grant must not stay valid while the SDK retries
+      throw e;
+    }
     this.heldWithdrawals.delete(`${p.id}|${r.consent_id}`);
     this.consentLogs.set(`${p.id}|${r.consent_id}`, { choices: r.choices, ts: stored.ts, policyVersion: r.policy_version });
     return { id: stored.id };

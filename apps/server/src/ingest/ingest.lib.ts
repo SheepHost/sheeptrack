@@ -56,12 +56,13 @@ export const isObject = (v: unknown): v is Record<string, unknown> => typeof v =
 /**
  * In-memory TTL cache (one process): get() loads on a miss or once expired; null results are cached like any value.
  * `maxSize` bounds the entries (a flood of distinct keys): at the limit, expired entries are dropped first, and a new key
- * that still does not fit is simply not cached (its loader runs again next time).
+ * that still does not fit is simply not cached (its loader runs again next time), unless `evictOldest` is set: then the oldest
+ * entry makes room (for entries that must not be silently refused, such as consent holds).
  */
 export class TtlCache<T> {
   private readonly m = new Map<string, { v: T; exp: number }>();
   private fullSweepAt = -Infinity;
-  constructor(private readonly ttlMs: number, private readonly maxSize = Infinity) {}
+  constructor(private readonly ttlMs: number, private readonly maxSize = Infinity, private readonly evictOldest = false) {}
 
   async get(k: string, load: () => Promise<T>, now = Date.now()): Promise<T> {
     const c = this.m.get(k);
@@ -77,7 +78,10 @@ export class TtlCache<T> {
   set(k: string, v: T, now = Date.now()) {
     if (this.m.size >= this.maxSize && !this.m.has(k)) {
       if (now - this.fullSweepAt >= 1000) { this.fullSweepAt = now; this.sweep(now); } // at most once a second: a flood must not make every set() scan the map
-      if (this.m.size >= this.maxSize) return;
+      if (this.m.size >= this.maxSize) {
+        if (!this.evictOldest) return;
+        this.m.delete(this.m.keys().next().value!);
+      }
     }
     this.m.set(k, { v, exp: now + this.ttlMs });
   }

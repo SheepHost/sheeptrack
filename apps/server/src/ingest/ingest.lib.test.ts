@@ -512,3 +512,15 @@ test('ids: no control character, 1 to 200 characters', () => {
     assert.ok(cleanEvent(ev({ [field]: 'a'.repeat(200) }), now), field);
   }
 });
+
+test('TtlCache: evictOldest makes room with the oldest entry instead of refusing a new key', () => {
+  const keep = new TtlCache<number>(60_000, 2);
+  keep.set('a', 1, 0); keep.set('b', 2, 0); keep.set('c', 3, 0);
+  assert.equal(keep.peek('c', 1), undefined, 'default: a new key that does not fit is not cached');
+  const evict = new TtlCache<number>(60_000, 2, true);
+  evict.set('a', 1, 0); evict.set('b', 2, 0); evict.set('c', 3, 0);
+  assert.equal(evict.peek('a', 1), undefined, 'the oldest entry made room');
+  assert.equal(evict.peek('b', 1), 2);
+  assert.equal(evict.peek('c', 1), 3);
+  assert.equal(evict.size, 2);
+});

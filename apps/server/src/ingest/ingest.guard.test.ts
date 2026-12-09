@@ -308,16 +308,16 @@ test('consent receipts: a withdrawal or a change for a known consent id is store
     for (let i = 0; i < 200; i++) await svc.recordConsent(p, receipt(`d${i}`), ipN(i));
     await assert.rejects(svc.recordConsent(p, receipt('new'), ipN(300)), { status: 429 });
     assert.equal(consentCreates.length, 200);
-    // a withdrawal is never charged to the new-id budget, even for an id never stored
-    await svc.recordConsent(p, receipt('unknown', { source: 'withdraw', choices: { analytics: false } }), ipN(301));
-    assert.equal(consentCreates.length, 201);
-    // known ids: the withdrawal and a change are stored, a flood of new ids cannot hold them back
+    // a withdrawal for an id never stored revokes nothing: it is charged to the new-id budget like any new receipt
+    await assert.rejects(svc.recordConsent(p, receipt('unknown', { source: 'withdraw', choices: { analytics: false } }), ipN(301)), { status: 429 });
+    assert.equal(consentCreates.length, 200);
+    // known ids: the withdrawal of a grant and a change are stored, a flood of new ids cannot hold them back
     await svc.recordConsent(p, receipt('d7', { source: 'withdraw', choices: { analytics: false } }), ipN(302));
     await svc.recordConsent(p, receipt('d8', { choices: { analytics: true, replay: true } }), ipN(303));
-    assert.equal(consentCreates.length, 203);
+    assert.equal(consentCreates.length, 202);
     // a repeat is answered even then, and is not stored
-    assert.deepEqual(await svc.recordConsent(p, receipt('d7', { source: 'withdraw', choices: { analytics: false } }), ipN(304)), { id: 'row202' });
-    assert.equal(consentCreates.length, 203);
+    assert.deepEqual(await svc.recordConsent(p, receipt('d7', { source: 'withdraw', choices: { analytics: false } }), ipN(304)), { id: 'row201' });
+    assert.equal(consentCreates.length, 202);
     // the per-IP limit still applies to withdrawals
     for (let i = 0; i < 100; i++) await svc.recordConsent(p, receipt('d9', { choices: { analytics: i % 2 === 0 ? false : true } }), '203.0.113.99').catch(() => {});
     await assert.rejects(svc.recordConsent(p, receipt('d1', { source: 'withdraw', choices: { analytics: false } }), '203.0.113.99'), { status: 429 });
