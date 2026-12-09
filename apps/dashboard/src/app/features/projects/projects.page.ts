@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { firstValueFrom, map } from 'rxjs';
@@ -8,6 +9,7 @@ import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Project } from '../../core/models';
 import { Workspace } from '../../core/workspace';
+import { LoadError } from '../observe/load-error';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Sheet } from '../../ui/sheet';
@@ -20,9 +22,13 @@ import { SettingsApi } from '../settings/settings.api';
 import { starterDashboard } from '../dashboards/widget.logic';
 import { HelpLink } from '../help/help-link';
 
+/** i18n key of a refused project creation: the plan's project limit (429 "Project limit…") says so, anything else is generic. */
+export const createErrorKey = (err: unknown): string =>
+  err instanceof HttpErrorResponse && err.status === 429 && /project limit/i.test(String(err.error?.message ?? '')) ? 'projects.limitReached' : 'projects.failed';
+
 @Component({
   selector: 'st-projects-page',
-  imports: [HelpLink, Table, Button, Sheet, Input, NgTemplateOutlet, RouterLink],
+  imports: [HelpLink, LoadError, Table, Button, Sheet, Input, NgTemplateOutlet, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <ng-template #form>
@@ -36,7 +42,9 @@ import { HelpLink } from '../help/help-link';
     </ng-template>
 
     <div class="page">
-      @if (!ws.loading() && !rows().length) {
+      @if (ws.loadError() && !rows().length) {
+        <st-load-error (retry)="ws.refresh()" />
+      } @else if (!ws.loading() && !rows().length) {
         <section class="card stack welcome" aria-labelledby="welcome-title">
           <h1 id="welcome-title">{{ t('welcome.title') }}</h1>
           <p class="muted">{{ t('welcome.lede') }}</p>
@@ -140,10 +148,10 @@ export class ProjectsPage {
       await firstValueFrom(this.analytics.createDashboard(p.id, starterDashboard(this.t))).catch(() => undefined);
       // refresh() swallows its own errors: the only way to know it worked is to find the new project in the list. Without it, opening the
       // project would send `project=<id>` of something the selection does not know, and the page would fall back on ANOTHER project's install page.
-      await this.ws.refresh();
+      await this.ws.refresh({ silent: true });
       if (!this.ws.projects().some((x) => x.id === p.id)) { this.toasts.show(this.t('projects.created.stale'), 'error'); return; }
       this.toasts.show(this.t('projects.created.toast'), 'success');
       await this.open(p).catch(() => undefined); // UC1: straight to the snippet
-    } catch { this.error.set(this.t('projects.failed')); } finally { this.busy.set(false); }
+    } catch (err) { this.error.set(this.t(createErrorKey(err))); } finally { this.busy.set(false); }
   }
 }

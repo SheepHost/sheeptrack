@@ -6,7 +6,7 @@ import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { AuthService, normalizeEmail } from './auth.service.js';
 import { NoTenant, Public, Tenant } from './decorators.js';
-import { EmailDto, LoginDto, ResetPasswordDto, SignupDto, SwitchOrgDto, TotpCodeDto, VerifyEmailDto } from './dto.js';
+import { DeleteAccountDto, EmailDto, LoginDto, ResetPasswordDto, SignupDto, SwitchOrgDto, TotpCodeDto, VerifyEmailDto } from './dto.js';
 import { OIDC_TOTP_COOKIE, OidcService, canAutoLink, implicitLinkAllowed, type OidcChecks } from './oidc.service.js';
 import { TOTP_PATH, finishOidc, finishOidcLogin, setOidcState, takeOidcState } from './oidc-flow.js';
 import type { User } from '../generated/prisma/client.js';
@@ -24,7 +24,7 @@ export class AuthController {
     return { signupAllowed: await this.auth.signupAllowed(), oidcEnabled: !!config.oidc, tenancyMode: config.tenancyMode, emailVerificationRequired: config.requireEmailVerification, playerOrigin: config.playerOrigin ?? null };
   }
 
-  /** Multi mode with verification: no session until the e-mail link is used (202-like body, 201 status kept for the SPA). */
+  /** Multi mode with verification: no session at sign-up. The e-mail link only confirms the address; the user signs in afterwards (201 status kept for the SPA). */
   @Public()
   @Post('auth/signup')
   async signup(@Body() dto: SignupDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
@@ -41,42 +41,43 @@ export class AuthController {
   @Public()
   @Post('auth/verify-email')
   @HttpCode(200)
-  async verifyEmail(@Body() dto: VerifyEmailDto, @Res({ passthrough: true }) res: Response) {
-    const user = await this.auth.verifyEmail(dto.token);
-    const orgId = await this.auth.defaultOrg(user.id);
-    await this.auth.issueSession(res, user.id, orgId);
-    return this.auth.me(user.id, orgId);
+  async verifyEmail(@Body() dto: VerifyEmailDto) {
+    await this.auth.verifyEmail(dto.token);
+    return { verified: true }; // no session: the link proves the address, signing in stays a separate step
   }
 
   @Public()
   @Post('auth/resend-verification')
   @HttpCode(204)
   async resend(@Body() dto: EmailDto, @Req() req: Request) {
-    await this.auth.resendVerification(dto.email, req.ip ?? '');
+    await this.auth.resendVerification(dto.email, req.ip ?? '', req.cookies);
   }
 
   @Public()
   @Post('auth/forgot-password')
   @HttpCode(204)
   async forgotPassword(@Body() dto: EmailDto, @Req() req: Request) {
-    await this.auth.requestPasswordReset(dto.email, req.ip ?? '');
+    await this.auth.requestPasswordReset(dto.email, req.ip ?? '', req.cookies);
   }
 
   /** No session is opened: the user logs in with the new password (and TOTP when enabled). */
   @Public()
   @Post('auth/reset-password')
   @HttpCode(204)
-  async resetPassword(@Body() dto: ResetPasswordDto, @Req() req: Request) {
-    await this.auth.resetPassword(dto.token, dto.password, req.ip ?? '');
+  async resetPassword(@Body() dto: ResetPasswordDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const user = await this.auth.resetPassword(dto.token, dto.password, req.ip ?? '');
+    // The owner proved the address: this browser is known from now on (no session is opened). Not with TOTP: the cookie only follows a full login.
+    if (!user.totpEnabled) this.auth.issueDeviceCookie(res, user);
   }
 
   @Public()
   @Post('auth/login')
   @HttpCode(200)
   async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const user = await this.auth.login(dto.email, dto.password, dto.totp, req.ip ?? '');
+    const user = await this.auth.login(dto.email, dto.password, dto.totp, req.ip ?? '', req.cookies);
     const orgId = await this.auth.defaultOrg(user.id);
     await this.auth.issueSession(res, user.id, orgId);
+    this.auth.issueDeviceCookie(res, user);
     return this.auth.me(user.id, orgId);
   }
 
@@ -94,6 +95,7 @@ export class AuthController {
   @Post('auth/totp/enroll')
   totpEnroll(@Tenant() t: TenantStore) {
     this.noSupport(t);
+    if (t.principal!.kind !== 'user') throw new ForbiddenException('Sessions only');
     return this.auth.totpEnroll(t.principal!.id);
   }
 
@@ -108,6 +110,16 @@ export class AuthController {
     return out;
   }
 
+  /** Replaces the backup codes; no session change. */
+  @NoTenant()
+  @Post('auth/totp/backup-codes')
+  @HttpCode(200)
+  totpBackupCodes(@Tenant() t: TenantStore, @Body() dto: TotpCodeDto) {
+    this.noSupport(t);
+    if (t.principal!.kind !== 'user') throw new ForbiddenException('Sessions only');
+    return this.auth.totpRegenerateBackupCodes(t.principal!.id, dto.code);
+  }
+
   @NoTenant()
   @Post('auth/totp/disable')
   @HttpCode(200)
@@ -117,6 +129,17 @@ export class AuthController {
     const out = await this.auth.totpDisable(t.principal!.id, dto.code);
     await this.auth.issueSession(res, t.principal!.id, t.principal!.orgId); // other sessions were revoked
     return out;
+  }
+
+  /** Under /auth/ so that a refused password or code answers 401 without signing the dashboard out. */
+  @NoTenant()
+  @Post('auth/delete-account')
+  @HttpCode(204)
+  async deleteAccount(@Tenant() t: TenantStore, @Body() dto: DeleteAccountDto, @Res({ passthrough: true }) res: Response) {
+    this.noSupport(t);
+    if (t.principal!.kind !== 'user') throw new ForbiddenException('Sessions only');
+    await this.auth.deleteAccount(t.principal!.id, dto);
+    this.auth.clearSession(res);
   }
 
   // ---- OIDC: instance-wide provider (FR-PRJ-06) ----
@@ -181,10 +204,11 @@ export class AuthController {
     if (!p?.sub) throw new ForbiddenException('OIDC login expired');
     this.auth.throttleTotp(p.sub);
     const user = await this.prisma.user.findUnique({ where: { id: p.sub } });
-    if (!user?.totpEnabled || !(await this.auth.useTotp(user, dto.code))) throw new ForbiddenException('Invalid TOTP code');
+    if (!user?.totpEnabled || !(await this.auth.useSecondFactor(user, dto.code))) throw new ForbiddenException('Invalid TOTP code');
     res.clearCookie(OIDC_TOTP_COOKIE, { path: TOTP_PATH });
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     await this.auth.issueSession(res, user.id, p.org);
+    this.auth.issueDeviceCookie(res, user);
     return this.auth.me(user.id, p.org);
   }
 

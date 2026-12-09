@@ -24,8 +24,9 @@ export class PropFilterDto {
 /** Global filters, identical for every analysis. Period: dateFrom/dateTo, else the last `lastDays` days (default 30). */
 export class FiltersDto {
   @ApiPropertyOptional({ description: 'Relative period ending now (days, 1..400)', default: 30 }) @IsOptional() @IsInt() @Min(1) @Max(400) lastDays?: number;
-  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString() dateFrom?: string;
-  @ApiPropertyOptional({ format: 'date-time', description: 'Exclusive upper bound (default: now)' }) @IsOptional() @IsDateString() dateTo?: string;
+  @ApiPropertyOptional({ description: 'Relative period ending now, in hours (1..48), for ranges shorter than a day; ignored when lastDays or dateFrom is given' }) @IsOptional() @IsInt() @Min(1) @Max(48) lastHours?: number;
+  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString({ strict: true }) dateFrom?: string;
+  @ApiPropertyOptional({ format: 'date-time', description: 'Exclusive upper bound (default: now)' }) @IsOptional() @IsDateString({ strict: true }) dateTo?: string;
   @ApiPropertyOptional({ enum: ['prod', 'dev'] }) @IsOptional() @IsIn(['prod', 'dev']) environment?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) appVersion?: string;
   @ApiPropertyOptional({ type: [PropFilterDto], description: 'All must match (AND)' }) @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => PropFilterDto) properties?: PropFilterDto[];
@@ -76,6 +77,7 @@ export class FunnelDroppedQueryDto extends FunnelQueryDto {
   @ApiProperty({ description: '1-based step users did not reach (2..n)' }) @IsInt() @Min(2) @Max(10) step: number;
   @ApiPropertyOptional({ default: 100 }) @IsOptional() @IsInt() @Min(1) @Max(1000) limit?: number;
   @ApiPropertyOptional({ default: 0 }) @IsOptional() @IsInt() @Min(0) offset?: number;
+  @ApiPropertyOptional({ description: 'With a breakdown: only the users of this breakdown value (the group shown in the funnel result)' }) @IsOptional() @IsString() @MaxLength(500) breakdownValue?: string;
 }
 export class CorrelationQueryDto extends WithFilters {
   @ApiProperty({ type: [StepDto] }) @IsArray() @ArrayMinSize(2) @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => StepDto) steps: StepDto[];
@@ -118,8 +120,8 @@ export class WebQueryDto extends WithFilters {
 
 /** Optional period of a query-string endpoint; each endpoint picks its own default window. */
 export class DateRangeQueryDto {
-  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString() dateFrom?: string;
-  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString() dateTo?: string;
+  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString({ strict: true }) dateFrom?: string;
+  @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString({ strict: true }) dateTo?: string;
 }
 
 // ---------- events list (query string) ----------

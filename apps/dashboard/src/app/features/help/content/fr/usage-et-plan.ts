@@ -57,7 +57,7 @@ Un plan peut aussi activer ou non des fonctions. Par exemple, sans la fonction S
       body: `Quand l'instance propose la facturation en ligne, l'onglet **Plan** d'[Organisation](/organization) affiche une carte **Abonnement** sous les limites, avec trois plans :
 
 - **Gratuit** : 1 projet, les quotas gratuits, aucun module premium.
-- **Premium** : projets illimités, les modules résumés IA des replays, replays longue durée et export vers S3, avec des quotas plus larges. Un prix fixe par mois.
+- **Premium** : projets illimités, les résumés IA des replays (bientôt), replays longue durée et export vers S3 (prévus, bientôt disponibles), avec des quotas plus larges. Un prix fixe par mois.
 - **Entreprise** : tout Premium, plus le SSO et le journal d'audit avancé, avec les quotas les plus larges. Le prix est **par siège** et par mois.
 
 Sur chaque carte : le prix, les quotas, les modules inclus et un bouton.
@@ -71,7 +71,7 @@ Sur chaque carte : le prix, les quotas, les modules inclus et un bouton.
 - **Résilier** se fait dans le portail Stripe (**Gérer l'abonnement et les factures**, qui sert aussi aux moyens de paiement et aux factures). Le plan reste actif jusqu'à la fin de la période payée, puis l'organisation revient au plan gratuit. Tant que la date n'est pas passée, le bouton **Reprendre l'abonnement** annule la résiliation.
 - **Statut** : Actif, Essai, Paiement en retard (le plan reste actif pendant que Stripe réessaie), Résilié.
 
-Un module hors de votre plan n'est pas caché : l'écran qui en a besoin (résumés IA, journal d'audit) affiche une carte **Module premium** avec un lien vers cet onglet.
+Un module hors de votre plan n'est pas caché : l'écran qui en a besoin (journal d'audit) affiche une carte **Module premium** avec un lien vers cet onglet.
 
 Seul le **propriétaire** de l'organisation souscrit ou gère l'abonnement ; les autres membres voient le plan et le statut. Sur une instance auto-hébergée sans facturation, la carte indique que la facturation n'est pas activée, et les plans sont attribués par l'opérateur.`,
     },

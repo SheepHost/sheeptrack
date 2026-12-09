@@ -10,7 +10,6 @@ const denied = new Set<string>();
 let h: Harness;
 let A: Awaited<ReturnType<typeof signup>>;
 let B: Awaited<ReturnType<typeof signup>>;
-let hasEdition = false;
 
 before(async () => {
   h = await start();
@@ -18,8 +17,6 @@ before(async () => {
   A = await signup(h.base, 'mod-a');
   B = await signup(h.base, 'mod-b');
   denied.add(`${A.orgId}:sso`).add(`${A.orgId}:ai_replay`);
-  // The public spec lists the ai-summary routes only when the commercial edition is loaded.
-  hasEdition = JSON.stringify((await A.client.req('GET', '/api/v1/openapi.json')).json.paths).includes('ai-summary');
 });
 after(() => h?.close());
 
@@ -58,12 +55,18 @@ test('sso: setting it up is a 402 for A with a stable body, B gets past the guar
   assert.equal((await A.client.req('DELETE', `/api/v1/organizations/${A.orgId}/sso`)).status, 204);
 });
 
-test('ai_replay: 402 for A when the edition is installed, 404 (route absent) in the community edition; B is served', async () => {
+test('ai_replay: the module key stays, but its routes are gone (A and B alike get a plain "Cannot ..." 404)', async () => {
   const p = (await A.client.req('POST', '/api/v1/projects', { name: 'm' })).json;
-  const q = (await B.client.req('POST', '/api/v1/projects', { name: 'm' })).json;
-  const a = await A.client.req('GET', `/api/v1/projects/${p.id}/sessions/ses_none/ai-summary`);
-  const b = await B.client.req('GET', `/api/v1/projects/${q.id}/sessions/ses_none/ai-summary`);
-  assert.equal(a.status, hasEdition ? 402 : 404, a.text);
-  assert.equal(b.status, 404, b.text); // B passes the guard: the session itself does not exist
-  if (hasEdition) assert.equal(a.json.module, 'ai_replay');
+  for (const c of [A, B]) {
+    for (const [method, path] of [
+      ['GET', `/api/v1/projects/${p.id}/sessions/ses_none/ai-summary`], ['POST', `/api/v1/projects/${p.id}/sessions/ses_none/ai-summary`],
+      ['GET', `/api/v1/organizations/${c.orgId}/ai`], ['PUT', `/api/v1/organizations/${c.orgId}/ai/key`], ['DELETE', `/api/v1/organizations/${c.orgId}/ai/key`],
+    ] as const) {
+      const r = await c.client.req(method, path, method === 'GET' || method === 'DELETE' ? undefined : {});
+      assert.equal(r.status, 404, `${method} ${path}: ${r.text}`);
+      assert.match(String(r.json?.message), /^Cannot /, `${method} ${path}: ${r.text}`);
+    }
+  }
+  const mods = (await A.client.req('GET', `/api/v1/organizations/${A.orgId}/modules`)).json.modules;
+  assert.ok('ai_replay' in mods, 'the key is still reported: licences already issued name it');
 });

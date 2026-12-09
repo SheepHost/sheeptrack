@@ -16,8 +16,18 @@ type FlagLite = { id: string; key: string; environment: string; variants: unknow
 const variantKeys = (flag: { variants: unknown }): string[] =>
   Array.isArray(flag.variants) ? (flag.variants as { key: string }[]).map((v) => v.key) : [];
 
+/**
+ * The goal as stored. A new goal replaces the previous one as a whole: merging would keep the old goal's steps, event or properties
+ * (a funnel turned into an event goal would still carry its steps). The settings next to it (alpha, mde, hypothesis, duration) are kept
+ * unless the request sets them.
+ */
 function storedGoal(g: GoalDto | undefined, f: { alpha?: number; mde?: number; hypothesis?: string; durationDays?: number }, prev?: StoredGoal): StoredGoal {
-  return { ...(prev ?? {}), ...(g ?? {}), ...Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined)) } as StoredGoal;
+  const { alpha, mde, hypothesis, durationDays } = prev ?? {};
+  const kept = Object.fromEntries(Object.entries({ alpha, mde, hypothesis, durationDays }).filter(([, v]) => v !== undefined));
+  const base = g ? kept : (prev ?? {});
+  // Only the four settings of `f`: it is the whole request body, and its name, flagId and goal do not belong in the stored goal.
+  const set = { alpha: f.alpha, mde: f.mde, hypothesis: f.hypothesis, durationDays: f.durationDays };
+  return { ...base, ...(g ?? {}), ...Object.fromEntries(Object.entries(set).filter(([, v]) => v !== undefined)) } as StoredGoal;
 }
 
 @Injectable()
@@ -43,25 +53,36 @@ export class ExperimentsService {
 
   get(orgId: string, projectId: string, id: string) { return this.load(orgId, projectId, id); }
 
-  async create(orgId: string, projectId: string, d: CreateExperimentDto) {
+  async create(orgId: string, projectId: string, d: CreateExperimentDto, actor?: Principal) {
     await this.checkFlag(orgId, projectId, d.flagId);
-    return this.prisma.withOrg(orgId, (tx) => tx.experiment.create({
+    const created = await this.prisma.withOrg(orgId, (tx) => tx.experiment.create({
       data: { projectId, organizationId: orgId, flagId: d.flagId, name: d.name, goal: storedGoal(d.goal, d) as object },
     }));
+    await this.audit.log(orgId, actor, 'experiment.create', created.id, { name: created.name, flagId: d.flagId });
+    return created;
   }
 
-  async update(orgId: string, projectId: string, id: string, d: UpdateExperimentDto) {
+  async update(orgId: string, projectId: string, id: string, d: UpdateExperimentDto, actor?: Principal) {
     const e = await this.load(orgId, projectId, id);
     if (e.status !== 'draft') throw new ConflictException('Only a draft experiment can be edited');
-    return this.prisma.withOrg(orgId, (tx) => tx.experiment.update({
-      where: { id }, data: { name: d.name, goal: storedGoal(d.goal, d, e.goal as unknown as StoredGoal) as object },
-    }));
+    // Conditional on the status: a start that lands between the read above and this write must not have its goal edited under it.
+    const updated = await this.prisma.withOrg(orgId, async (tx) => {
+      const { count } = await tx.experiment.updateMany({
+        where: { id, status: 'draft' }, data: { name: d.name, goal: storedGoal(d.goal, d, e.goal as unknown as StoredGoal) as object },
+      });
+      if (!count) throw new ConflictException('Only a draft experiment can be edited');
+      return tx.experiment.findUniqueOrThrow({ where: { id } });
+    });
+    await this.audit.log(orgId, actor, 'experiment.update', id, { name: updated.name });
+    return updated;
   }
 
-  async remove(orgId: string, projectId: string, id: string) {
+  async remove(orgId: string, projectId: string, id: string, actor?: Principal) {
     const e = await this.load(orgId, projectId, id);
-    if (e.status === 'running') throw new ConflictException('Stop the experiment first');
+    // A running experiment whose flag is gone has nothing left to stop (no variants to ship, no exposures to read): it can be deleted.
+    if (e.status === 'running' && e.flag) throw new ConflictException('Stop the experiment first');
     await this.prisma.withOrg(orgId, (tx) => tx.experiment.delete({ where: { id } }));
+    await this.audit.log(orgId, actor, 'experiment.delete', id, { name: e.name, status: e.status });
   }
 
   async start(orgId: string, projectId: string, id: string, actor?: Principal) {
@@ -89,7 +110,9 @@ export class ExperimentsService {
 
   private async compute(orgId: string, projectId: string, e: Awaited<ReturnType<ExperimentsService['load']>>) {
     const g = e.goal as unknown as StoredGoal;
-    const flag = e.flag!;
+    const flag = e.flag;
+    // The flag was deleted while the experiment ran: its exposures cannot be attributed to variants any more.
+    if (!flag) return { flagKey: null, from: e.startedAt, to: e.endedAt ?? new Date(), computedAt: new Date(), analysis: null, note: 'Flag deleted' };
     const goal: ExperimentGoal = g.kind === 'event'
       ? { kind: 'event', event: g.event!, properties: g.properties as PropFilter[] | undefined }
       : { kind: 'funnel', steps: g.steps! };
@@ -100,7 +123,7 @@ export class ExperimentsService {
     }).catch((err: unknown) => { throw err instanceof QueryError ? new BadRequestException(err.message) : err; }); // a stored goal that cannot be evaluated is not a server fault
     const keys = variantKeys(flag);
     const arms: Arm[] = keys.map((k) => outcomes.find((o) => o.variant === k) ?? { variant: k, exposed: 0, converted: 0 });
-    const analysis: ExperimentAnalysis = analyze(arms, { control: keys.includes('control') ? 'control' : keys[0], alpha: g.alpha, mde: g.mde, seed: seedOf(e.id) });
+    const analysis: ExperimentAnalysis = analyze(arms, { control: keys.includes('control') ? 'control' : keys[0], alpha: g.alpha, mde: g.mde, seed: seedOf(e.id), weights: Array.isArray(flag.variants) ? (flag.variants as { key: string; weight: number }[]) : undefined });
     return { flagKey: flag.key, from: e.startedAt, to, computedAt: new Date(), analysis };
   }
 
@@ -109,6 +132,7 @@ export class ExperimentsService {
     const e = await this.load(orgId, projectId, id);
     if (e.status !== 'running') throw new ConflictException('Not running');
     const keys = e.flag ? variantKeys(e.flag) : [];
+    if (d.winner && !e.flag) throw new BadRequestException('The experiment flag was deleted: there is no variant to ship');
     if (d.winner && !keys.includes(d.winner)) throw new BadRequestException(`winner must be one of: ${keys.join(', ')}`);
     const endedAt = new Date();
     const frozen = await this.compute(orgId, projectId, { ...e, endedAt });
@@ -129,7 +153,13 @@ export class ExperimentsService {
         if ([...now].sort((a, b) => Number(a > b) - Number(a < b)).join('\u0000') !== [...keys].sort((a, b) => Number(a > b) - Number(a < b)).join('\u0000')) throw new ConflictException('The variants of the flag changed while the experiment was stopping, retry');
         const before = snapshot(flag);
         // Group-level rollout/variant overrides take precedence over the flag's: drop them, or a "50 %" group would stay at 50 %.
-        const filters = before.filters.map((g) => { const { rollout_percent: _r, variant: _v, ...rest } = g as Record<string, unknown>; return rest; });
+        // A group at 0 % is an exclusion (people kept out of the flag on purpose): it keeps its 0 %, or shipping would switch the feature on for them.
+        const filters = before.filters.map((g) => {
+          const group = g as Record<string, unknown>;
+          if (group.rollout_percent === 0) return group;
+          const { rollout_percent: _r, variant: _v, ...rest } = group;
+          return rest;
+        });
         const after: FlagSnapshot = { ...before, active: true, rolloutPercent: 100, filters, variants: now.map((k) => ({ key: k, weight: k === d.winner ? 100 : 0 })) };
         // Optimistic lock on the flag version, as FlagsService.mutate does.
         const { count } = await tx.featureFlag.updateMany({

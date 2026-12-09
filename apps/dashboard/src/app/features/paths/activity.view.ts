@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, HostAttributeToken, computed, injec
 import { LifecycleResult, StickinessResult } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
 import { SegmentedControl } from '../../ui';
-import { bucketLabel, persisted, runAnalysis } from '../analytics-shared/analysis';
+import { bucketLabel, oneOf, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { AnalysisState, EventInput } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
 
@@ -38,7 +38,7 @@ export class ActivityView {
   protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly pct = inject(I18n).pct;
-  protected readonly draft = persisted<Draft>(this.kind === 'lifecycle' ? 'lq' : 'sq', { interval: 'day', event: '' });
+  protected readonly draft = persisted<Draft>(this.kind === 'lifecycle' ? 'lq' : 'sq', { interval: 'day', event: '' }, undefined, (d) => ({ ...d, interval: oneOf(d.interval, ['day', 'week'], 'day') }));
   protected readonly intervals = computed(() => (['day', 'week'] as const).map((v) => ({ value: v, label: this.t('ana.period.' + v) })));
   protected readonly a = runAnalysis<LifecycleResult | StickinessResult>(this.kind, (filters) => {
     const d = this.draft();

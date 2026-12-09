@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { I18n } from '../../core/i18n';
 import { Button, Toasts } from '../../ui';
 
-const ISSUE = 'node ee/tools/issue-license.mjs --key ~/.config/sheeptrack/license-signing-key.pem \\\n  --licensee "Acme SAS" --instance analytics.acme.com --modules sso,ai_replay --days 365';
+const ISSUE = 'node ee/tools/issue-license.mjs --key ~/.config/sheeptrack/license-signing-key.pem \\\n  --licensee "Acme SAS" --instance analytics.acme.com --modules sso --days 365';
 const TEST = 'node ee/tools/issue-license.mjs --test --licensee "Test" --instance localhost --modules sso --days 7';
 
 /**

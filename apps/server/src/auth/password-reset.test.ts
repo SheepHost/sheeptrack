@@ -84,16 +84,16 @@ test('password reset: unknown address answers the same and sends nothing; a new 
   await s.auth.resetPassword(s.tokenOf(1), 'a-brand-new-password', '2.2.2.2');
 });
 
-test('password reset: expired link refused, requests throttled per address', async () => {
+test('password reset: expired link refused, requests throttled per client and address', async () => {
   const s = setup();
   await s.request('owner@example.com', '3.3.3.3');
   s.rows()[0].expiresAt = new Date(Date.now() - 1000);
   await assert.rejects(s.auth.resetPassword(s.tokenOf(0), 'a-brand-new-password', '3.3.3.3'), /invalid or expired/);
   assert.equal(s.user.passwordHash, 'old');
 
-  await s.request('owner@example.com', '4.4.4.4');
-  await s.request('owner@example.com', '5.5.5.5');
-  await assert.rejects(s.auth.requestPasswordReset('owner@example.com', '6.6.6.6'), /Too many/);
+  for (let i = 0; i < 3; i++) await s.request('owner@example.com', '4.4.4.4');
+  await assert.rejects(s.auth.requestPasswordReset('owner@example.com', '4.4.4.4'), /Too many/); // 3 per client and address
+  await s.request('owner@example.com', '6.6.6.6'); // another client is not affected
 });
 
 test('password reset: a mail outage answers like an unknown address and keeps the previous link working', async () => {
@@ -278,4 +278,68 @@ test('totpVerify: throttled like the login step (5 tries per window, then 429 wi
   await assert.rejects(s.auth.totpVerify('u1', '000000'), (e: any) => e.getStatus() === 429 && e.retryAfter > 0);
   await assert.rejects(s.auth.totpVerify('u2', '000000'), (e: any) => e.getStatus() === 403, 'another user has a bucket of their own');
   await assert.rejects(s.auth.totpDisable('u1', '000000'), (e: any) => e.getStatus() === 429, 'totpDisable shares the bucket');
+});
+
+test('reset requests: the owner is not blocked by another client; the hourly mail ceiling per address skips silently', async () => {
+  const s = setup();
+  for (let i = 0; i < 3; i++) await s.request('owner@example.com', '9.9.9.9');
+  await assert.rejects(s.auth.requestPasswordReset('owner@example.com', '9.9.9.9'), (e: any) => e.getStatus() === 429);
+  await s.request('owner@example.com', '8.8.8.8'); // another client: served
+  assert.equal(s.mails.length, 4);
+  // Many clients, one address: the 5 mails of the hour go out, the rest is dropped with the same (generic) answer.
+  for (let i = 0; i < 20; i++) await s.request('owner@example.com', `10.0.0.${i}`);
+  assert.equal(s.mails.length, 5, 'ceiling of 5 mails per address and hour');
+});
+
+test('mail ceiling: a request from a browser with a valid device cookie bypasses it, a stale cookie does not', async () => {
+  const s = setup();
+  for (let i = 0; i < 8; i++) await s.request('owner@example.com', `10.4.0.${i}`);
+  assert.equal(s.mails.length, 5);
+  const cookies = { [s.auth.deviceCookieName(s.user.id)]: s.auth.signDevice(s.user) };
+  await s.auth.requestPasswordReset('owner@example.com', '10.4.1.1', cookies); await s.auth.drain();
+  assert.equal(s.mails.length, 6, 'known browser: mailed');
+  const stale = { [s.auth.deviceCookieName(s.user.id)]: s.auth.signDevice({ ...s.user, passwordHash: 'older' }) };
+  await s.auth.requestPasswordReset('owner@example.com', '10.4.1.2', stale); await s.auth.drain();
+  assert.equal(s.mails.length, 6, 'cookie from before a credential change: still held by the ceiling');
+  await s.auth.requestPasswordReset('owner@example.com', '10.4.1.1', cookies).then(() => assert.fail('per-client limit still applies'), (e: any) => assert.equal(e.getStatus(), 429)).catch(() => undefined);
+});
+
+test('password reset: clears the per-account failed-login bucket of the address', async () => {
+  const s = setup();
+  const login = (ip: string) => s.auth.login('owner@example.com', 'a-brand-new-password', undefined, ip).then(() => 200, (e: any) => e.getStatus());
+  for (let i = 0; i < 50; i++) assert.equal(await login(`11.0.0.${i}`), 401);
+  assert.equal(await login('11.0.1.1'), 429);
+  await s.request('owner@example.com', '1.1.1.1');
+  const done = await s.auth.resetPassword(s.tokenOf(0), 'a-brand-new-password', '1.1.1.1');
+  assert.equal(done?.id, s.user.id);
+  (s.auth as unknown as { prisma: Record<string, any> }).prisma.user.update = async () => s.user; // login stamps lastLoginAt
+  assert.equal(await login('11.0.1.2'), 200, 'the bucket is empty again');
+});
+
+test('password reset with TOTP: keeps the failed-login bucket and the TOTP bucket', async () => {
+  const s = setup();
+  (s.user as { totpEnabled?: boolean }).totpEnabled = true;
+  const login = (ip: string) => s.auth.login('owner@example.com', 'a-brand-new-password', undefined, ip).then(() => 200, (e: any) => e.getStatus());
+  for (let i = 0; i < 50; i++) assert.equal(await login(`12.0.0.${i}`), 401);
+  for (let i = 0; i < 5; i++) s.auth.throttleTotp(s.user.id);
+  await s.request('owner@example.com', '1.1.1.1');
+  const done = await s.auth.resetPassword(s.tokenOf(0), 'a-brand-new-password', '1.1.1.1');
+  assert.equal(done?.totpEnabled, true);
+  assert.equal(await login('12.0.1.1'), 429, 'the failed-login bucket was not cleared');
+  assert.throws(() => s.auth.throttleTotp(s.user.id), (e: any) => e.getStatus() === 429, 'the TOTP bucket was not cleared');
+});
+
+test('mail ceiling: one bucket per address shared by reset and verification resend', async () => {
+  const s = setup();
+  const sent: string[] = [];
+  (s.auth as unknown as { mailer: { send: (to: string, subject: string) => Promise<void> } }).mailer.send = async (_to: string, subject: string) => { sent.push(subject); };
+  (s.user as { emailVerifiedAt: Date | null }).emailVerifiedAt = null;
+  (s.auth as unknown as { prisma: Record<string, any> }).prisma.emailVerification = { deleteMany: async () => ({ count: 0 }), create: async () => ({}) };
+  for (let i = 0; i < 3; i++) { await s.auth.requestPasswordReset('owner@example.com', `10.1.0.${i}`); await s.auth.drain(); }
+  for (let i = 0; i < 6; i++) { await s.auth.resendVerification('owner@example.com', `10.2.0.${i}`); await s.auth.drain(); }
+  assert.equal(sent.length, 5, '3 reset + 2 verification, then nothing');
+  assert.equal(sent.filter((x) => /Reset/.test(x)).length, 3);
+  assert.equal(sent.filter((x) => /Confirm/.test(x)).length, 2);
+  await s.auth.requestPasswordReset('owner@example.com', '10.3.0.1'); await s.auth.drain();
+  assert.equal(sent.length, 5, 'the other kind is refused too');
 });

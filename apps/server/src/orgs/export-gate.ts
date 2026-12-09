@@ -5,8 +5,8 @@ import { TooManyRequestsException } from '../core/too-many-requests.js';
 export const EXPORT_RETRY_AFTER_S = 60;
 
 /**
- * Admission control for organization exports: each one holds a database connection (and a transaction) for up to ten minutes,
- * so unbounded exports would drain the pool for every tenant. At most one per organization (409) and `max` at once on this
+ * Admission control for organization exports: each one reads the database page by page for as long as it runs (minutes for a big organization),
+ * so unbounded exports would load the pool and the database for every tenant. At most one per organization (409) and `max` at once on this
  * instance (429 + Retry-After). Across replicas the per-organization rule is enforced by an advisory lock in the controller.
  */
 export class ExportGate {

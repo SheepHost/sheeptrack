@@ -55,7 +55,9 @@ export interface Playlist {
 }
 export interface SessionComment { id: string; sessionId: string; offsetMs: number; text: string; createdAt: string; author: { id: string; name: string } | null }
 export interface TimelineEvent { id: string; ts: string; name: string; distinctId: string; props: Record<string, unknown> }
-export interface SessionDetail { session: SessionRow; events: TimelineEvent[] }
+/** Events left out of a very long session: `count` of them, between `events[afterIndex]` and the next one (`from`/`to` bound the gap). */
+export interface TimelineOmitted { count: number; afterIndex: number; from: string; to: string }
+export interface SessionDetail { session: SessionRow; events: TimelineEvent[]; truncated?: boolean; totalEvents?: number; omitted?: TimelineOmitted | null }
 /** hasFullSnapshot: a checkpoint, playback can start from this chunk (absent from older servers). */
 export interface ChunkInfo { seq: number; kind: 'dom' | 'frames'; bytes: number; firstTs: string; lastTs: string; hasFullSnapshot?: boolean }
 export type IssueStatus = 'open' | 'resolved' | 'ignored' | 'regressed';
@@ -73,14 +75,14 @@ export interface IssueSession {
   /** First occurrence of the issue in this session, and how many times it happened there. */
   errorAt?: string; occurrences?: number;
 }
-export interface IssueDetail { issue: Issue; occurrences: Occurrence[]; sessions: IssueSession[] }
-export type SegmentTone = 'good' | 'bad' | 'neutral';
-export interface AiSummary {
-  sessionId: string; summary: string; intent: string; outcome: 'success' | 'failure' | 'unclear';
-  frictions: { t: number; text: string }[]; reproSteps: string[]; segments: { startMs: number; endMs: number; tone: SegmentTone; label: string }[];
-  model: string; createdAt: string;
+/** Commit that last changed the line of the top in-app frame at the release (GitHub blame): login only, no e-mail. `reason` says why there is none. */
+export interface SuspectCommit {
+  commit: { sha: string; authorLogin: string | null; message: string; committedAt: string | null; url: string } | null;
+  reason: 'not_linked' | 'no_release' | 'no_frame' | 'not_found' | 'paused' | 'unavailable' | null;
+  frame: { path: string; line: number; ref: string } | null;
+  pausedUntil?: string | null;
 }
-export type AiSummaryState = { status: 'not_configured' } | { status: 'none' } | { status: 'ready'; summary: AiSummary };
+export interface IssueDetail { issue: Issue; occurrences: Occurrence[]; sessions: IssueSession[] }
 export interface Page<T> { items: T[]; nextCursor: string | null }
 export interface ShareInfo { kind: 'replay' | 'project'; projectId: string; expiresAt: string | null; session?: SessionRow; events?: TimelineEvent[] }
 export interface ShareLink { id: string; token: string; url: string; expiresAt: string | null }
@@ -122,8 +124,6 @@ export class ObserveApi {
   session(project: string, id: string) { return this.get<SessionDetail>(`${this.p(project)}/sessions/${seg(id)}`); }
   chunks(project: string, id: string) { return this.get<ChunkInfo[]>(`${this.p(project)}/sessions/${seg(id)}/replay`); }
   chunk(project: string, id: string, seq: number) { return this.get<unknown>(`${this.p(project)}/sessions/${seg(id)}/replay/${seq}`); }
-  aiSummary(project: string, id: string) { return this.get<AiSummaryState>(`${this.p(project)}/sessions/${seg(id)}/ai-summary`); }
-  generateAiSummary(project: string, id: string, lang: 'fr' | 'en') { return this.post<AiSummaryState>(`${this.p(project)}/sessions/${seg(id)}/ai-summary`, { lang }); }
   deleteSession(project: string, id: string) { return this.del(`${this.p(project)}/sessions/${seg(id)}`); }
   markViewed(project: string, id: string) { return this.post<void>(`${this.p(project)}/sessions/${seg(id)}/view`, {}); }
   comments(project: string, id: string) { return this.get<SessionComment[]>(`${this.p(project)}/sessions/${seg(id)}/comments`); }
@@ -148,6 +148,8 @@ export class ObserveApi {
   setIssueStatus(project: string, id: string, status: 'open' | 'resolved' | 'ignored') {
     return this.patch<Issue>(`${this.p(project)}/issues/${seg(id)}`, { status });
   }
+  /** Commit that last changed the top in-app frame of an error, at its release (GitHub blame). */
+  suspectCommit(project: string, id: string) { return this.get<SuspectCommit>(`${this.p(project)}/issues/${seg(id)}/suspect-commit`); }
   /** Opens (or returns the existing) GitHub issue of an error in the project's linked repo. */
   createGithubIssue(project: string, id: string) { return this.post<Issue>(`${this.p(project)}/issues/${seg(id)}/github`, {}); }
 

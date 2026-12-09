@@ -47,5 +47,6 @@ export async function finishOidcLogin(auth: AuthService, prisma: PrismaService, 
   }
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   await auth.issueSession(res, user.id, orgId);
+  auth.issueDeviceCookie(res, user);
   res.redirect('/');
 }

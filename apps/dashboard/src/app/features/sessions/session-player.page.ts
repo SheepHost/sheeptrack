@@ -13,15 +13,12 @@ import { QUEUE_NAV_STATE, ReplayQueue, isQueueNavigation } from './replay-queue'
 import { SessionComments } from './session-comments';
 import { frustrationTone } from './sessions.logic';
 import { ReplaySource, SessionReplay } from './session-replay';
-import { SessionAiSummary } from './session-ai-summary';
-import { Segment } from './player-protocol';
 import { ProjectGate } from '../observe/project-gate';
-import { PremiumGate } from '../organization/premium-gate';
 
 /** Session page: header, sandboxed player with timeline, share link and deletion. */
 @Component({
   selector: 'st-session-player-page',
-  imports: [PremiumGate, ProjectGate, Badge, Button, ConfirmSheet, Input, RouterLink, Select, SessionAiSummary, SessionComments, SessionReplay, Sheet, Toggle],
+  imports: [ProjectGate, Badge, Button, ConfirmSheet, Input, RouterLink, Select, SessionComments, SessionReplay, Sheet, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -53,13 +50,10 @@ import { PremiumGate } from '../organization/premium-gate';
           @if (ws.isAdmin()) { <button st-button variant="danger" type="button" (click)="deleteOpen.set(true)" [disabled]="!detail()">{{ t('sessions.delete') }}</button> }
         </div>
       </div>
-      <st-session-replay #replay [source]="source()" [at]="at() ?? null" [comments]="comments()" [segments]="segments()" [autoplay]="chained()" (loaded)="onLoaded($event)" (ended)="onEnded()">
+      <st-session-replay #replay [source]="source()" [at]="at() ?? null" [comments]="comments()" [autoplay]="chained()" (loaded)="onLoaded($event)" (ended)="onEnded()">
         <st-session-comments replay-side [comments]="comments()" [time]="replay.time()" [canWrite]="ws.canWrite()" [isAdmin]="ws.isAdmin()" [userId]="auth.user()?.id ?? null"
           [busy]="commentBusy()" (seek)="replay.seek($event)" (add)="addComment($event)" (remove)="removeComment($event)" />
       </st-session-replay>
-      <st-premium-gate module="ai_replay">
-        <st-session-ai-summary [project]="filters.value().project" [sessionId]="id()" [canGenerate]="ws.canWrite()" (seek)="replay.seekTo($event)" (segments)="segments.set($event)" />
-      </st-premium-gate>
     </div></st-project-gate>
 
     <st-sheet [(open)]="shareOpen" [title]="t('sessions.share')">
@@ -130,8 +124,6 @@ export class SessionPlayerPage {
   protected readonly chained = computed(() => { const c = this.chainTarget(); return !!c && c.project === this.filters.value().project && c.id === this.id(); });
   /** Bumped when the replay or the project changes (or the page goes away): a pending "next" lookup is then dropped. */
   private advance = 0;
-  /** Phases of the AI summary, drawn on the player track. */
-  protected readonly segments = signal<Segment[]>([]);
   protected readonly source = computed<ReplaySource | null>(() => {
     const p = this.filters.value().project, id = this.id();
     return p ? { detail: () => this.api.session(p, id), chunks: () => this.api.chunks(p, id), chunk: (seq) => this.api.chunk(p, id, seq) } : null;

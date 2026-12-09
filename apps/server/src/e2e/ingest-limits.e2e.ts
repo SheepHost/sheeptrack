@@ -82,6 +82,59 @@ test('project replay quota (replayQuotaMonth): the Nth+1 new session of the mont
   assert.equal((await upload(other.publicKey, uuid7(), 0)).status, 202);
 });
 
+const counter = async (table: 'org_usage' | 'project_usage', col: string, id: string) =>
+  Number((await h.owner.query(`SELECT value FROM ${table} WHERE ${col} = $1 AND metric = 'replay_sessions'`, [id])).rows[0]?.value ?? 0);
+const statuses = (rs: { status: number }[]) => rs.map((r) => r.status).sort((a, b) => a - b);
+
+test('replay session quotas hold under concurrency: parallel new sessions never pass the org limit, the counter is the stored truth', async () => {
+  const T = await tenant({ replay_sessions_per_month: 5 });
+  const rs = await Promise.all(Array.from({ length: 14 }, () => upload(T.p.publicKey, uuid7(), 0)));
+  assert.deepEqual(statuses(rs), [...Array(5).fill(202), ...Array(9).fill(429)]);
+  assert.equal(await counter('org_usage', 'organization_id', T.orgId), 5);
+  assert.equal((await h.owner.query('SELECT count(DISTINCT session_id)::int n FROM replay_chunks WHERE project_id = $1', [T.p.id])).rows[0].n, 5, 'refused sessions leave no chunk behind');
+});
+
+test('replay session quotas hold under concurrency: two projects of one org share the org limit, each keeps its own project quota', async () => {
+  const T = await tenant({ replay_sessions_per_month: 6 }, { replayQuotaMonth: 4 });
+  const other = (await T.client.req('POST', '/api/v1/projects', { name: `other-${randomUUID()}`, allowedOrigins: [ORIGIN], replayQuotaMonth: 4 })).json as { id: string; publicKey: string };
+  const rs = await Promise.all(Array.from({ length: 16 }, (_, i) => upload(i % 2 ? other.publicKey : T.p.publicKey, uuid7(), 0)));
+  assert.equal(rs.filter((r) => r.status === 202).length, 6, 'org limit');
+  assert.equal(await counter('org_usage', 'organization_id', T.orgId), 6);
+  const a = await counter('project_usage', 'project_id', T.p.id), b = await counter('project_usage', 'project_id', other.id);
+  assert.equal(a + b, 6);
+  assert.ok(a <= 4 && b <= 4);
+});
+
+test('replay project quota under concurrency: exactly the quota of new sessions is accepted, with a 429 for the rest', async () => {
+  const T = await tenant({}, { replayQuotaMonth: 3 });
+  const rs = await Promise.all(Array.from({ length: 10 }, () => upload(T.p.publicKey, uuid7(), 0)));
+  assert.deepEqual(statuses(rs), [...Array(3).fill(202), ...Array(7).fill(429)]);
+  assert.ok(rs.filter((r) => r.status === 429).every((r) => /Project replay quota/.test(r.text)));
+  assert.equal(await counter('project_usage', 'project_id', T.p.id), 3);
+});
+
+test('replay session quota: concurrent chunks of ONE new session count it once', async () => {
+  const T = await tenant({ replay_sessions_per_month: 1 }, { replayQuotaMonth: 1 });
+  const sid = uuid7();
+  const rs = await Promise.all(Array.from({ length: 8 }, (_, seq) => upload(T.p.publicKey, sid, seq)));
+  assert.deepEqual(statuses(rs), Array(8).fill(202));
+  assert.equal(await counter('org_usage', 'organization_id', T.orgId), 1);
+  assert.equal(await counter('project_usage', 'project_id', T.p.id), 1);
+  assert.equal((await upload(T.p.publicKey, uuid7(), 0)).status, 429, 'the one allowed session was used');
+});
+
+test('replay quotas are durable counters: deleting stored sessions does not give quota back; a limit of 0 refuses every new session', async () => {
+  const T = await tenant({ replay_sessions_per_month: 2 }, { replayQuotaMonth: 2 });
+  assert.equal((await upload(T.p.publicKey, uuid7(), 0)).status, 202);
+  assert.equal((await upload(T.p.publicKey, uuid7(), 0)).status, 202);
+  await h.owner.query('DELETE FROM replay_chunks WHERE project_id = $1', [T.p.id]);
+  await h.owner.query('DELETE FROM sessions WHERE project_id = $1', [T.p.id]);
+  assert.equal((await upload(T.p.publicKey, uuid7(), 0)).status, 429);
+  const Z = await tenant({ replay_sessions_per_month: 0 });
+  const z = await upload(Z.p.publicKey, uuid7(), 0);
+  assert.equal(z.status, 429, z.text);
+});
+
 test('a suspended organization: 403 on every ingestion route, and the doctor says why', async () => {
   const T = await tenant({});
   await h.owner.query(`UPDATE organizations SET status = 'suspended' WHERE id = $1`, [T.orgId]);

@@ -36,7 +36,7 @@ const fresh = (): Fake => ({
   catalogStatus: 200, billingStatus: 200, checkoutStatus: 200, patchStatus: 200, checkoutDelay: 0, role: 'owner', calls: { checkout: [], patch: [], portal: 0 },
 });
 const live = (s: Fake, plan: 'premium' | 'enterprise', seats: number | null, extra: Record<string, unknown> = {}) =>
-  Object.assign(s.billing, { status: 'active', hasCustomer: true, billingPlan: plan, seats, currentPeriodEnd: '2027-01-01T00:00:00Z', modules: plan === 'premium' ? ['ai_replay'] : ['ai_replay', 'sso'], ...extra });
+  Object.assign(s.billing, { status: 'active', hasCustomer: true, billingPlan: plan, seats, currentPeriodEnd: '2027-01-01T00:00:00Z', modules: plan === 'premium' ? ['ai_replay'] : ['ai_replay', 'sso', 'audit_log_advanced'], ...extra });
 
 async function mockApi(page: Page, s: Fake): Promise<void> {
   await page.route('**/stripe-fake**', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Fake Stripe</h1>' }));
@@ -63,7 +63,10 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
       return reply(200, {});
     }
     if (path.endsWith('/billing/portal')) { s.calls.portal++; return reply(200, { url: '/stripe-fake?portal=1' }); }
-    if (path.endsWith('/ai')) return reply(200, { source: null, keyHint: null, setAt: null, model: 'm' });
+    if (path.endsWith('/modules')) {
+      const owned = (s.billing.modules as string[]) ?? [];
+      return reply(200, { modules: Object.fromEntries(['extended_replay', 's3_export', 'sso', 'audit_log_advanced'].map((k) => [k, !s.billing.enabled || owned.includes(k)])), info: {}, license: null });
+    }
     return reply(200, []);
   });
 }
@@ -71,6 +74,7 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
 const total = (page: Page) => page.locator('[data-test="total"]');
 const seats = (page: Page) => page.locator('[data-test="seats"]');
 const choose = (page: Page, plan: 'premium' | 'enterprise') => page.locator(`[data-test="choose-${plan}"]`);
+const payNow = (page: Page) => page.getByRole('dialog').getByRole('button', { name: 'Change and pay now' }).click();
 const current = (page: Page) => page.locator('[data-test="current-plan"]');
 
 test('full journey: three plans, usage bars, seat total, checkout, back from Stripe, change', async ({ page }) => {
@@ -122,6 +126,7 @@ test('full journey: three plans, usage bars, seat total, checkout, back from Str
   await page.getByRole('button', { name: 'One seat more' }).click();
   await expect(choose(page, 'enterprise')).toHaveText('Change seats');
   await choose(page, 'enterprise').click();
+  await payNow(page); // more seats are invoiced at once
   await expect(page.getByText('Subscription updated.')).toBeVisible();
   expect(s.calls.patch).toEqual([{ plan: 'enterprise', currency: 'eur', seats: 11 }]);
   await expect(current(page)).toContainText('11 paid seats');
@@ -139,6 +144,7 @@ test('Premium subscriber: sees Premium as current and can upgrade to Enterprise 
   await expect(choose(page, 'premium')).toBeDisabled();
   await expect(choose(page, 'enterprise')).toHaveText('Upgrade to Enterprise');
   await choose(page, 'enterprise').click();
+  await payNow(page); // an upgrade is invoiced at once: the owner confirms first
   await expect(page.getByText('Subscription updated.')).toBeVisible();
   expect(s.calls.patch).toEqual([{ plan: 'enterprise', currency: 'eur', seats: 3 }]);
   await expect(current(page)).toContainText('Enterprise');
@@ -273,30 +279,41 @@ test('non-owner: sees the state, cannot act', async ({ page }) => {
   await expect(seats(page)).toBeDisabled();
 });
 
-test('premium gate: a module outside the plan shows a card linking to the plans, a module of the plan shows the screen', async ({ page }) => {
+test('premium gate: a module outside the plan shows a locked card next to the basic log, a module of the plan shows the screen', async ({ page }) => {
   const s = fresh();
   await mockApi(page, s);
   await page.goto('/organization');
-  await page.getByRole('radio', { name: 'AI' }).click();
-  await expect(page.getByRole('heading', { name: 'Replay AI summaries' })).toBeVisible();
+  await page.getByRole('radio', { name: 'Audit log' }).click();
+  await expect(page.locator('[data-test="audit-locked"]')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Advanced audit log' })).toBeVisible();
   await expect(page.getByText('Premium module')).toBeVisible();
-  await page.getByRole('link', { name: 'See the plans in Organization, Plan' }).click();
-  await expect(page.getByRole('heading', { name: 'Subscription' })).toBeVisible();
-  await page.getByRole('radio', { name: 'AI' }).click(); // the link must work a second time
-  await page.getByRole('link', { name: 'See the plans in Organization, Plan' }).click();
-  await expect(page.getByRole('heading', { name: 'Subscription' })).toBeVisible();
 
-  live(s, 'premium', null);
+  live(s, 'enterprise', 3);
   await page.goto('/organization');
-  await page.getByRole('radio', { name: 'AI' }).click();
+  await page.getByRole('radio', { name: 'Audit log' }).click();
   await expect(page.getByText('Premium module')).toHaveCount(0);
-  await expect(page.getByText('Replay AI summaries').first()).toBeVisible();
+  await expect(page.locator('[data-test="audit-locked"]')).toHaveCount(0);
+});
+
+test('plan cards label the modules without a feature as coming soon, and keep the ones that exist plain', async ({ page }) => {
+  const s = fresh();
+  await mockApi(page, s);
+  await page.goto('/organization?tab=plan');
+  await expect(page.getByText('Extended replay', { exact: true })).toBeVisible();
+  await expect(page.getByText('Extended replay (coming soon)')).toHaveCount(0);
+  await expect(page.getByText('S3 export (coming soon)')).toHaveCount(0); // implemented since the export module landed
+  await expect(page.getByText('S3 export').first()).toBeVisible();
+  await expect(page.getByText('Advanced audit log (coming soon)')).toHaveCount(0);
+  await expect(page.getByText('Advanced audit log').first()).toBeVisible();
+  await expect(page.getByText('Replay AI summaries (coming soon)')).toBeVisible(); // removed, to come back on the Anthropic API
+  await expect(page.getByText('Organization SSO', { exact: true })).toBeVisible();
+  await expect(page.getByText('Organization SSO (coming soon)')).toHaveCount(0);
 });
 
 test('premium gate does not lock anything when billing is off (self-hosted)', async ({ page }) => {
   const s = fresh(); s.billing.enabled = false;
   await mockApi(page, s);
   await page.goto('/organization');
-  await page.getByRole('radio', { name: 'AI' }).click();
+  await page.getByRole('radio', { name: 'Audit log' }).click();
   await expect(page.getByText('Premium module')).toHaveCount(0);
 });
