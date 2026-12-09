@@ -84,7 +84,12 @@ function onChunk(seq: number, data: unknown) {
 function deliver() {
   if (!engine) return;
   while (pending.has(next)) {
-    addMarkers(engine.addChunk(next, pending.get(next)));
+    try {
+      addMarkers(engine.addChunk(next, pending.get(next)));
+    } catch (e) {
+      // A chunk the engine cannot take is skipped: the ones after it still play.
+      console.warn(`[sheeptrack player] chunk ${next} skipped: ${e instanceof Error ? e.message : String(e)}`);
+    }
     cover(next);
     pending.delete(next++);
   }

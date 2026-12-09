@@ -100,6 +100,18 @@ export function originAllowed(p: { allowedOrigins: string[]; allowedAppIds: stri
   return p.allowedOrigins.length === 0 && p.allowedAppIds.length === 0;
 }
 
+/**
+ * Origin of a Referer header (http or https only), or undefined. Browsers send no Origin on a same-origin GET, which is
+ * what a first-party proxy of /i/v1 serves; the Referer then names the page's origin.
+ */
+export function refererOrigin(referer: unknown): string | undefined {
+  if (typeof referer !== 'string' || referer.length > 2048) return undefined;
+  try {
+    const u = new URL(referer);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : undefined;
+  } catch { return undefined; }
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
 // eslint-disable-next-line no-control-regex

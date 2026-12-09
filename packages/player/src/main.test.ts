@@ -311,3 +311,23 @@ describe('player: hidden tab', () => {
     expect(after).toBeGreaterThan(before);
   });
 });
+
+describe('player: a chunk the engine cannot take', () => {
+  it('is skipped: the chunks after it are still delivered and loading completes', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    post({ type: 'load', mode: 'frames', meta: { totalChunks: N, chunks: index } });
+    const bad = { first_ts: T0, last_ts: T0 + 9_999, get frames(): unknown[] { throw new RangeError('Maximum call stack size exceeded'); }, events: [] };
+    const progress: number[] = [];
+    for (let round = 0; round < 20; round++) {
+      const batch = sent.splice(0);
+      progress.push(...batch.filter((x) => x.type === 'progress').map((x) => x.loaded as number));
+      const asked = batch.filter((x) => x.type === 'needChunk');
+      if (!asked.length) break;
+      for (const a of asked) post({ type: 'chunk', seq: a.seq, data: a.seq === 0 ? bad : framesChunk(a.seq as number, []) });
+    }
+    progress.push(...sent.filter((x) => x.type === 'progress').map((x) => x.loaded as number));
+    expect(warn.mock.calls.some(([s]) => String(s).includes('chunk 0 skipped'))).toBe(true);
+    expect(Math.max(...progress)).toBe(N);
+    warn.mockRestore();
+  });
+});
