@@ -32,7 +32,7 @@ The application connects to the database with the \`sheeptrack_app\` role, which
       body: `Set them in Dokploy.
 
 Required:
-- \`SHEEPTRACK_IMAGE\`: \`ghcr.io/<owner>/sheeptrack@sha256:...\`, the digest published by CI;
+- \`PUBLIC_URL\`: the public address of the instance, for example \`https://analytics.example.com\`;
 - \`POSTGRES_PASSWORD\` (migrations) and \`APP_DB_PASSWORD\` (application);
 - \`S3_ENDPOINT\`, \`S3_ACCESS_KEY\`, \`S3_SECRET_KEY\`;
 - \`JWT_SECRET\`, \`ENCRYPTION_KEY\`;
@@ -42,8 +42,8 @@ Optional:
 - \`S3_BUCKET\` (\`sheeptrack\`) and \`S3_REGION\` (\`us-east-1\`);
 - \`PLAYER_ORIGIN\`: second domain for replay (see the next section);
 - \`TENANCY_MODE\`: \`single\` (default) or \`multi\`;
-- \`SIGNUP_ENABLED\`: open sign-up, in \`multi\` mode only;
-- \`SMTP_URL\` and \`SMTP_FROM\`: invitation and verification emails. When empty, links are written in the logs;
+- \`SIGNUP_ENABLED\`: open sign-up, in \`multi\` mode only (\`false\` by default, so in \`multi\` mode nobody can create an account until you turn it on);
+- \`SMTP_URL\` and \`SMTP_FROM\`: invitation, verification and password-reset emails. Without it nothing is sent, and in production the logs do not contain the links either;
 - \`OIDC_ISSUER\`, \`OIDC_CLIENT_ID\`, \`OIDC_CLIENT_SECRET\`: instance-wide SSO;
 - \`CONSENT_LOG_RETENTION_DAYS\` (395) and \`LOG_LEVEL\` (\`info\`).
 
@@ -55,7 +55,7 @@ Added for operations (\`docs/ops.md\`):
 - \`ORG_DELETION_GRACE_DAYS\`: grace period before an organization is deleted, 14 by default;
 - \`DATABASE_MIGRATE_URL\`: owner connection, already set by the compose. The backup uses it too.
 
-In the compose, \`PUBLIC_URL\` and the Traefik \`Host(...)\` rule are written for \`analytics.example.com\`: replace them with your domain.`,
+The domain itself is set in the Domains tab of the compose service in Dokploy (service \`app\`, port 3000), not in the compose file.`,
     },
     {
       id: 'proxy',
@@ -70,7 +70,7 @@ Never a whole subnet: any container on the network could then forge the client I
 
 **\`PLAYER_ORIGIN\`** makes replays viewable. The player replays the recorded page in an iframe, and it can only do so from an origin different from the dashboard's, otherwise the recorded content could read the dashboard cookies. So:
 
-- 1. Create a second domain, for example \`player.analytics.example.com\`, pointing to the same container: add \`|| Host(...)\` to the Traefik rule \`sheeptrack.rule\`.
+- 1. Create a second domain, for example \`player.analytics.example.com\`, pointing to the same container: add it in the same Domains tab.
 - 2. Set \`PLAYER_ORIGIN=https://player.analytics.example.com\`. The server refuses to start if it is the same origin as \`PUBLIC_URL\`.
 - 3. Never set a \`Domain=\` cookie on the parent domain, and do not sign in to the dashboard through this second domain.
 
@@ -81,13 +81,21 @@ Without \`PLAYER_ORIGIN\`, the replay stays blank: safe but unusable. In develop
       title: 'First start and updates',
       body: `- 1. Deploy. The container runs the migrations (under a PostgreSQL lock, so replicas do not conflict) then the server. A failed migration stops the container.
 - 2. Check \`https://your-domain/healthz\` (OK) and \`/readyz\` (checks the database and S3 storage).
-- 3. Create the first account from the interface. In \`single\` mode, sign-up closes after that first account.
+- 3. Create the first account from the interface, right away (see "Who gets the first account" below).
 - 4. Create the first project, fill in its allowed origins, copy the snippet from the installation screen.
 
-**Update:**
-- 1. Publish a release (tag \`vX.Y.Z\`): CI builds the multi-architecture image and pushes it to GHCR.
-- 2. Copy the digest shown in the \`deploy\` job summary into \`SHEEPTRACK_IMAGE\`, then redeploy.
-- 3. Migrations are additive: to roll back, put the previous digest back.`,
+**Who gets the first account.** Nothing checks who creates it: whoever completes the sign-up first owns the instance. Do it yourself as soon as the address answers, before you share it.
+- In \`single\` mode (default), the sign-up form is open only while there is no user. The first sign-up creates the account, its organization and the owner role, with the email marked as verified (no email needed). \`SIGNUP_ENABLED\` has no effect here. Two sign-ups at the same instant: one wins, the other gets "Sign-up is closed". After that, others join by invitation.
+- In \`multi\` mode, sign-up is closed by default: set \`SIGNUP_ENABLED=true\` and redeploy before creating your account. Each sign-up gets its own organization. With email verification on (the default), configure \`SMTP_URL\` first, otherwise the account cannot sign in. Add your address to \`OPERATOR_EMAILS\` to get the operator screens.
+- If someone else claimed a \`single\` instance first, there is no way to take it back from the interface: delete the database volume and redeploy, or restore a backup.
+
+**Update:** the compose builds the image from the repository, so there is no image variable to change.
+- 1. Take a manual backup first (see the backups section): the daily one can be 24 h old.
+- 2. Redeploy the compose service in Dokploy. It fetches the Git ref set on the service (a branch, or a \`vX.Y.Z\` tag to pin a version) and rebuilds the image.
+- 3. At startup the container runs the migrations again, under a PostgreSQL lock. A failed migration stops the container: read its logs, fix the cause, redeploy.
+- 4. Check \`/healthz\` and \`/readyz\`.
+- Rolling back: migrations are not reversed, and some drop columns, so older code may not work on the newer schema. Redeploy the previous ref **and** restore the backup taken in step 1.
+- The images CI publishes on GHCR (\`X.Y.Z\` and \`X.Y\` tags) are not used by the compose. To use one, replace the \`build:\` block of the \`app\` service with an \`image:\` line.`,
     },
     {
       id: 'sauvegardes',

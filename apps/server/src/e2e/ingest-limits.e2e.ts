@@ -188,7 +188,9 @@ test('security headers on every response, the framework banner off', async () =>
     const r = await new Client(h.base).req('GET', path);
     assert.equal(r.headers.get('x-content-type-options'), 'nosniff', path);
     assert.equal(r.headers.get('referrer-policy'), 'strict-origin-when-cross-origin', path);
-    assert.equal(r.headers.get('content-security-policy'), "frame-ancestors 'self'", path);
+    assert.equal(r.headers.get('content-security-policy'), "frame-ancestors 'self'; base-uri 'self'; object-src 'none'", path);
+    assert.match(r.headers.get('permissions-policy') ?? '', /camera=\(\), microphone=\(\), geolocation=\(\)/, path);
+    assert.equal(r.headers.get('strict-transport-security'), null, `${path}: the e2e instance is plain http`);
     assert.equal(r.headers.get('x-powered-by'), null, path);
   }
 });

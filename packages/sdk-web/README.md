@@ -1,6 +1,6 @@
 # @sheeptrack/web
 
-Browser SDK for SheepTrack. Core under 11.5 KB gzip (see `SIZES.md`); the consent banner (`consent.js`) and session replay (`replay.js`) load on demand.
+Browser SDK for SheepTrack. Core under 11.5 KB gzip (see `SIZES.md`); the consent banner (`consent.js`), session replay (`replay.js`) and error fingerprinting (`fingerprint.js`) load on demand.
 
 ## Snippet
 
@@ -8,7 +8,7 @@ Browser SDK for SheepTrack. Core under 11.5 KB gzip (see `SIZES.md`); the consen
 <script src="https://YOUR-HOST/sdk/sheeptrack.js" data-key="pk_xxx" data-host="https://YOUR-HOST" async></script>
 <script>window.SheepTrack?.track('signup_clicked')</script>
 ```
-Serve `sheeptrack.js`, `replay.js` and `consent.js` from the same folder. Without `data-key`, call `SheepTrack.init('pk_xxx', { host })` yourself.
+Serve `sheeptrack.js`, `replay.js`, `consent.js`, `fingerprint.js` and `hints.js` from the same folder. Without `data-key`, call `SheepTrack.init('pk_xxx', { host })` yourself.
 
 ## npm
 

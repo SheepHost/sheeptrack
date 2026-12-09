@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { baseCfg, isolateListeners, load, mockFetch, restoreHistory, tick, useTimers } from './helpers.js';
+import { baseCfg, isolateListeners, lazyLoad, load, mockFetch, restoreHistory, tick, useTimers } from './helpers.js';
 
 isolateListeners();
 beforeEach(() => { restoreHistory(); useTimers(); localStorage.clear(); document.body.innerHTML = '<button id="go" class="btn">Secret label</button>'; });
@@ -75,6 +75,22 @@ it('a click followed by a DOM mutation is not a dead click', async () => {
   expect(be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$deadclick')).toHaveLength(0);
 });
 
+it('an error is still sent, without a fingerprint, when the fingerprint file cannot be loaded', async () => {
+  vi.doMock('../src/fingerprint.js', () => { throw new Error('blocked'); });
+  try {
+    const be = mockFetch(baseCfg());
+    const sdk = await load();
+    sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, network: false, console: false });
+    await tick(10);
+    dispatchEvent(new ErrorEvent('error', { message: 'boom', error: new TypeError('boom') }));
+    await lazyLoad();
+    await tick(6000);
+    const e = be.events().flatMap((c) => c.body.batch).find((x: any) => x.event === '$error');
+    expect(e.props).toMatchObject({ type: 'TypeError', message: 'boom' });
+    expect(e.props.fingerprint).toBeUndefined();
+  } finally { vi.doUnmock('../src/fingerprint.js'); }
+});
+
 it('an error within 1 s of a click yields one $errorclick (position + fingerprint, no text); a late error does not', async () => {
   const be = mockFetch(baseCfg());
   const sdk = await load();
@@ -85,9 +101,11 @@ it('an error within 1 s of a click yields one $errorclick (position + fingerprin
   click(b, 12, 34);
   await tick(300);
   boom('first'); boom('second');
+  await lazyLoad();
   click(b);
   await tick(1500);
   boom('too late');
+  await lazyLoad();
   await tick(5000);
   const evs = be.events().flatMap((c) => c.body.batch);
   const ec = evs.filter((e: any) => e.event === '$errorclick');

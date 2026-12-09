@@ -12,10 +12,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LIMITS } from '@sheeptrack/protocol';
 import { AppModule } from './app.module.js';
-import { config } from './config.js';
+import { config, secureCookies } from './config.js';
 import { TenantContext } from './core/tenant-context.js';
 import { buildPublicSpec, operationId } from './openapi/public-spec.js';
 import { frontOffice } from './front-office.js';
+import { securityHeaders } from './core/security-headers.js';
 import { loadEdition } from './modules/ee-loader.js';
 
 // BigInt columns (bytes, counts) serialize as numbers in JSON responses.
@@ -57,13 +58,8 @@ export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = [])
   for (const r of report) new Logger('Edition')[r.level](r.message);
   app.set('trust proxy', config.trustProxy); // X-Forwarded-For only from TRUST_PROXY
   app.disable('x-powered-by');
-  app.use((_req: Request, res: Response, next: NextFunction) => {
-    // Anti-clickjacking; /player overrides the CSP below so the dashboard can embed it.
-    res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    next();
-  });
+  // CSP (no embedding, no plugins, no <base>), nosniff, referrer and permissions policies, HSTS on https. /player replaces the CSP below so the dashboard can embed it.
+  app.use(securityHeaders({ https: secureCookies }));
   app.use('/i/v1', ingestCors, express.raw({ type: () => true, limit: LIMITS.replayChunkBytes }));
   app.use('/api/v1/billing/webhook', express.raw({ type: () => true, limit: '1mb' })); // signature covers the exact bytes
   app.use('/api/v1/github/webhook', express.raw({ type: () => true, limit: '1mb' })); // same: HMAC over the raw body, JSON or form-encoded

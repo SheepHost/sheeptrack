@@ -6,8 +6,8 @@ const catalog: BillingCatalog = {
   enabled: true, defaultCurrency: 'eur', currencies: ['eur', 'usd'],
   plans: [
     { key: 'free', name: 'Free', prices: {}, limits: { events_per_month: 50_000 }, modules: [], projects: 1 },
-    { key: 'premium', name: 'Premium', prices: { eur: { unitAmount: 1999, interval: 'month' }, usd: { unitAmount: 2199, interval: 'month' } }, limits: {}, modules: ['ai_replay', 'extended_replay', 's3_export'], projects: null },
-    { key: 'enterprise', name: 'Enterprise', prices: { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 } }, limits: {}, modules: ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'], projects: null },
+    { key: 'premium', name: 'Premium', prices: { eur: { unitAmount: 1999, interval: 'month' }, usd: { unitAmount: 2199, interval: 'month' } }, limits: {}, modules: ['extended_replay', 's3_export'], projects: null },
+    { key: 'enterprise', name: 'Enterprise', prices: { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 } }, limits: {}, modules: ['extended_replay', 's3_export', 'sso', 'audit_log_advanced'], projects: null },
   ],
 };
 
@@ -56,9 +56,9 @@ describe('planTotal', () => {
 });
 
 describe('extraModules', () => {
-  it('Enterprise adds sso and the audit log to Premium; Premium shows its own three', () => {
+  it('Enterprise adds sso and the audit log to Premium; Premium shows its own two', () => {
     expect(extraModules(catalog, 'enterprise')).toEqual(['sso', 'audit_log_advanced']);
-    expect(extraModules(catalog, 'premium')).toEqual(['ai_replay', 'extended_replay', 's3_export']);
+    expect(extraModules(catalog, 'premium')).toEqual(['extended_replay', 's3_export']);
     expect(extraModules(catalog, 'free')).toEqual([]);
     expect(extraModules(null, 'enterprise')).toEqual([]);
   });

@@ -34,7 +34,7 @@ Script tag. The file defines `window.SheepTrack` (the same functions as the npm 
 | `data-env` | `prod` or `dev`. Any other value is ignored (the project's default environment applies). |
 | `data-debug` | Present (any value, even empty): same as `debug: true`. |
 
-npm package: `npm install @sheeptrack/web`, then `import { init, track } from '@sheeptrack/web'`. The package is ESM only and has no side effect on import. The consent banner (`consent.js`) and the replay recorder (`replay.js`) are separate chunks loaded on demand; with the script tag, serve the three files from the same folder (the instance does so under `/sdk/`).
+npm package: `npm install @sheeptrack/web`, then `import { init, track } from '@sheeptrack/web'`. The package is ESM only and has no side effect on import. The consent banner (`consent.js`), the replay recorder (`replay.js`) and the error fingerprint code (`fingerprint.js`, loaded on the first error; without it errors are sent with no fingerprint and the server computes one) and the setup error hints (`hints.js`) are separate chunks loaded on demand; with the script tag, serve the five files from the same folder (the instance does so under `/sdk/`).
 
 Exported types: `InitOptions`, `ConsentCategory` (`'necessary' | 'analytics' | 'replay' | 'personalization' | 'marketing'`) and `ConsentChoices` (`Partial<Record<ConsentCategory, boolean>>`).
 
