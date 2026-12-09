@@ -62,7 +62,7 @@ export interface Frustration { path: string; rageClicks: number; deadClicks: num
 export interface HeatmapSnapshot { sessionId: string; seq: number; showSeq: number; showAt: string; url: string; href: string; pageViewAt: string }
 
 /** Global filters -> server FiltersDto. 1h is the only sub-day range, so it needs absolute bounds. */
-export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' | 'version'>, now = new Date()): QueryFilters {
+export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' | 'version'>): QueryFilters {
   const out: QueryFilters = {};
   const [from, to] = orderedDates(f.from, f.to);
   const start = f.range === 'custom' ? dayStart(from) : null;
@@ -128,6 +128,6 @@ export class AnalyticsApi {
 
 /** Absolute bounds for the endpoints that take dateFrom/dateTo only (heatmaps). */
 export function rangeDates(f: Pick<Filters, 'range' | 'from' | 'to'>, now = new Date()): { dateFrom: string; dateTo?: string } {
-  const q = toQueryFilters({ ...f, env: null, version: null }, now);
+  const q = toQueryFilters({ ...f, env: null, version: null });
   return { dateFrom: q.dateFrom ?? new Date(now.getTime() - (q.lastHours !== undefined ? q.lastHours * 3600_000 : (q.lastDays ?? 7) * 86400_000)).toISOString(), ...(q.dateTo ? { dateTo: q.dateTo } : {}) };
 }
