@@ -49,6 +49,8 @@ export class UsageService implements OnModuleDestroy {
   private pending = new Map<string, number>();
   private readonly inflight = new Map<string, number>();
   private readonly stored = new Map<string, number>();
+  /** flag_evaluations per organization and UTC day (`org|YYYY-MM-DD`), flushed into org_usage_daily. */
+  private pendingDays = new Map<string, number>();
   private readonly locks = new Map<string, Promise<unknown>>();
 
   /** Overridable clock (tests). */
@@ -58,6 +60,10 @@ export class UsageService implements OnModuleDestroy {
     if (n <= 0) return;
     const k = `${orgId}|${usagePeriod(this.now())}|${metric}`;
     this.pending.set(k, (this.pending.get(k) ?? 0) + n);
+    if (metric === 'flag_evaluations') {
+      const dk = `${orgId}|${this.now().toISOString().slice(0, 10)}`;
+      this.pendingDays.set(dk, (this.pendingDays.get(dk) ?? 0) + n);
+    }
   }
 
   async current(orgId: string, metric: UsageMetric): Promise<number> {
@@ -72,6 +78,12 @@ export class UsageService implements OnModuleDestroy {
       });
     }
     return (this.stored.get(k) ?? 0) + (this.inflight.get(k) ?? 0) + (this.pending.get(k) ?? 0);
+  }
+
+  /** Records a value another writer just committed to org_usage (the replay session counter is bumped in the ingestion transaction): never lowers the cache. */
+  observe(orgId: string, metric: UsageMetric, value: number) {
+    const k = `${orgId}|${usagePeriod(this.now())}|${metric}`;
+    if (value > (this.stored.get(k) ?? -1)) this.stored.set(k, value);
   }
 
   /** True when the monthly quota bound to `metric` is reached. */
@@ -116,6 +128,26 @@ export class UsageService implements OnModuleDestroy {
         this.settle(k, n);
         this.pending.set(k, (this.pending.get(k) ?? 0) + n); // retry next tick, never drop counts
         this.log.warn(`usage flush failed: ${(err as Error).message}`);
+      }
+    }
+    await this.flushDays();
+  }
+
+  /** Per-day flag_evaluations. Reads of the daily series come from the database, so they lag by at most one flush interval. */
+  private async flushDays() {
+    const batch = this.pendingDays;
+    this.pendingDays = new Map();
+    for (const [k, n] of batch) {
+      const [organizationId, day] = k.split('|');
+      try {
+        await this.prisma.withOrg(organizationId, (tx) => tx.orgUsageDaily.upsert({
+          where: { organizationId_day_metric: { organizationId, day: new Date(`${day}T00:00:00Z`), metric: 'flag_evaluations' } },
+          create: { organizationId, day: new Date(`${day}T00:00:00Z`), metric: 'flag_evaluations', value: n },
+          update: { value: { increment: n } },
+        }));
+      } catch (err) {
+        this.pendingDays.set(k, (this.pendingDays.get(k) ?? 0) + n); // retry next tick, never drop counts
+        this.log.warn(`daily usage flush failed: ${(err as Error).message}`);
       }
     }
   }

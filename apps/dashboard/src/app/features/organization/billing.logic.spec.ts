@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GB, MAX_SEATS, clampSeats, extraModules, formatMoney, minorDigits, planAction, planTotal, seatFloor, usageRows } from './billing.logic';
+import { GB, MAX_SEATS, chargesNow, clampSeats, extraModules, formatMoney, minorDigits, planAction, planTotal, seatFloor, usageRows } from './billing.logic';
 import { BillingCatalog } from './organization.api';
 
 const catalog: BillingCatalog = {
@@ -93,5 +93,20 @@ describe('usageRows', () => {
   it('a limit of 0 is full as soon as something is used', () => {
     expect(usageRows({ events: 0 }, { events_per_month: 0 })[0].pct).toBe(0);
     expect(usageRows({ events: 1 }, { events_per_month: 0 })[0].pct).toBe(100);
+  });
+});
+
+describe('chargesNow', () => {
+  it('an upgrade is invoiced at once', () => expect(chargesNow('upgrade', null, 3)).toBe(true));
+  it('more seats are invoiced at once, fewer or the same are not', () => {
+    expect(chargesNow('seats', 5, 6)).toBe(true);
+    expect(chargesNow('seats', 5, 4)).toBe(false);
+    expect(chargesNow('seats', 5, 5)).toBe(false);
+  });
+  it('capping seats on a plan that had none counts as more seats', () => expect(chargesNow('seats', null, 3)).toBe(true));
+  it('a downgrade, a first subscription and the current plan are not', () => {
+    expect(chargesNow('downgrade', 5, 3)).toBe(false);
+    expect(chargesNow('subscribe', null, 3)).toBe(false);
+    expect(chargesNow('current', 5, 5)).toBe(false);
   });
 });

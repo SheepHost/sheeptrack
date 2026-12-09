@@ -1,5 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthApi } from '../../core/api';
 import { Auth } from '../../core/auth';
@@ -7,6 +8,10 @@ import { I18n } from '../../core/i18n';
 import { Badge, Button, Input, Toasts } from '../../ui';
 import { HelpLink } from '../help/help-link';
 import { authErrorKey } from '../login/login.page';
+import { cleanSecondFactor, isSecondFactor } from '../login/second-factor';
+
+/** An organization the user owns alone, as listed by the 409 `last_owner` answer of the account deletion. */
+interface BlockingOrg { id: string; name: string; soleMember: boolean; subscriptionActive?: boolean }
 
 /** My account (/account, from the user menu): TOTP enrolment (FR-PRJ-05). Theme, motion, transparency and language live in the Preferences sheet of the shell. */
 @Component({
@@ -26,12 +31,38 @@ import { authErrorKey } from '../login/login.page';
         <p class="muted small">{{ t('account.totpHint') }}</p>
         @if (auth.user()?.totpEnabled) {
           <p class="small">{{ t('account.disableHint') }}</p>
+          <h3>{{ t('account.backupTitle') }}</h3>
+          @if (backupCodes(); as codes) {
+            <p class="small">{{ t('account.backupHint') }}</p>
+            <ul class="codes" data-testid="backup-codes">
+              @for (c of codes; track c) { <li><code>{{ c }}</code></li> }
+            </ul>
+            <div class="row">
+              <button st-button type="button" (click)="copyCodes(codes)">{{ t('account.backupCopy') }}</button>
+              <button st-button type="button" (click)="downloadCodes(codes)">{{ t('account.backupDownload') }}</button>
+              <button st-button variant="primary" type="button" (click)="backupCodes.set(null)">{{ t('account.backupDone') }}</button>
+            </div>
+          } @else {
+            <p class="small" data-testid="backup-left">{{ (auth.user()?.backupCodesRemaining ?? 0) > 0 ? t('account.backupLeft', { n: auth.user()?.backupCodesRemaining ?? 0 }) : t('account.backupNone') }}</p>
+            @if (!regenerating()) {
+              <div class="row"><button st-button type="button" (click)="regenerating.set(true); regenCode.set(''); regenError.set('')">{{ t('account.backupRegenerate') }}</button></div>
+            } @else {
+              <form class="stack" (submit)="regenerate($event)" novalidate>
+                <p class="small">{{ t('account.backupRegenerateHint') }}</p>
+                <st-input [label]="t('auth.2fa.code')" inputmode="numeric" autocomplete="one-time-code" [(value)]="regenCode" [error]="regenError()" />
+                <div class="row">
+                  <button st-button type="button" (click)="regenerating.set(false)">{{ t('common.cancel') }}</button>
+                  <button st-button variant="primary" type="submit" [loading]="busy()">{{ t('account.backupRegenerateConfirm') }}</button>
+                </div>
+              </form>
+            }
+          }
           @if (!disabling()) {
             <div class="row"><button st-button variant="danger" type="button" (click)="disabling.set(true); code.set(''); error.set('')">{{ t('account.disable') }}</button></div>
           } @else {
             <form class="stack" (submit)="disable($event)" novalidate>
               <p class="small">{{ t('account.disableCode') }}</p>
-              <st-input [label]="t('auth.2fa.code')" inputmode="numeric" autocomplete="one-time-code" [(value)]="code" [error]="error()" />
+              <st-input [label]="t('auth.2fa.code')" autocomplete="one-time-code" [(value)]="code" [error]="error()" />
               <div class="row">
                 <button st-button type="button" (click)="disabling.set(false)">{{ t('common.cancel') }}</button>
                 <button st-button variant="danger" type="submit" [loading]="busy()">{{ t('account.disableConfirm') }}</button>
@@ -53,6 +84,33 @@ import { authErrorKey } from '../login/login.page';
           </form>
         }
       </section>
+      <section class="card stack">
+        <h2>{{ t('account.delete.title') }}</h2>
+        <p class="muted small">{{ t('account.delete.hint') }}</p>
+        @if (!deleting()) {
+          <div class="row"><button st-button variant="danger" type="button" (click)="openDelete()">{{ t('account.delete.open') }}</button></div>
+        } @else {
+          <form class="stack" (submit)="deleteAccount($event)" novalidate>
+            @if (hasPassword()) {
+              <st-input [label]="t('account.delete.password')" type="password" autocomplete="current-password" [(value)]="password" [error]="deleteError()" />
+            } @else {
+              <st-input [label]="t('account.delete.email')" type="email" autocomplete="off" [(value)]="confirmEmail" [error]="deleteError()" />
+            }
+            @if (auth.user()?.totpEnabled) {
+              <st-input [label]="t('account.delete.code')" inputmode="numeric" autocomplete="one-time-code" [(value)]="deleteCode" />
+            }
+            @if (shared().length) { <p class="err" role="alert">{{ t('account.delete.lastOwner', { names: names(shared()) }) }}</p> }
+            @if (alone().length) {
+              <label class="chk"><input type="checkbox" [checked]="deleteOwned()" (change)="deleteOwned.set($any($event.target).checked)" />{{ t('account.delete.ownOrgs', { names: names(alone()), days: graceDays }) }}</label>
+            }
+            @if (stuck().length) { <p class="err" role="alert">{{ t('account.delete.subscription', { names: names(stuck()) }) }}</p> }
+            <div class="row">
+              <button st-button type="button" (click)="deleting.set(false)">{{ t('common.cancel') }}</button>
+              <button st-button variant="danger" type="submit" [loading]="busy()">{{ t('account.delete.confirm') }}</button>
+            </div>
+          </form>
+        }
+      </section>
       @if (oidcEnabled()) {
         <section class="card stack">
           <h2>{{ t('account.oidc') }}</h2>
@@ -62,12 +120,13 @@ import { authErrorKey } from '../login/login.page';
       }
     </div>
   `,
-  styles: `.qr { background: #fff; padding: var(--sp-2); border-radius: var(--r-control); border: 1px solid var(--border); } .secret { word-break: break-all; user-select: all; }`,
+  styles: `.qr { background: #fff; padding: var(--sp-2); border-radius: var(--r-control); border: 1px solid var(--border); } .secret { word-break: break-all; user-select: all; } .err { color: var(--danger-text); } .chk { display: flex; gap: var(--sp-2); align-items: flex-start; } .codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: var(--sp-2); list-style: none; padding: 0; margin: 0; } .codes code { user-select: all; }`,
 })
 export class SettingsAccountPage {
   protected readonly auth = inject(Auth);
   private readonly api = inject(AuthApi);
   private readonly toasts = inject(Toasts);
+  private readonly router = inject(Router);
   protected readonly t = inject(I18n).t;
   protected readonly enrol = signal<{ secret: string; otpauthUrl: string } | null>(null);
   protected readonly qr = signal('');
@@ -76,6 +135,29 @@ export class SettingsAccountPage {
   protected readonly busy = signal(false);
   protected readonly disabling = signal(false);
   protected readonly oidcEnabled = signal(false);
+  /** Backup codes on screen: shown once, right after enabling or regenerating. */
+  protected readonly backupCodes = signal<string[] | null>(null);
+  protected readonly regenerating = signal(false);
+  protected readonly regenCode = signal('');
+  protected readonly regenError = signal('');
+  protected readonly deleting = signal(false);
+  protected readonly password = signal('');
+  protected readonly confirmEmail = signal('');
+  protected readonly deleteCode = signal('');
+  protected readonly deleteError = signal('');
+  /** Names of the organizations of which the user is the only owner (the server refuses the deletion until they are handed over). */
+  protected readonly blocking = signal<BlockingOrg[]>([]);
+  protected readonly deleteOwned = signal(false);
+  /** Default grace period of ORG_DELETION_GRACE_DAYS, shown as information: the server applies its own value. */
+  protected readonly graceDays = 14;
+  /** Shared with other members: ownership must change hands first. */
+  protected readonly shared = computed(() => this.blocking().filter((o) => !o.soleMember));
+  /** Only the user is in them: they can be scheduled for deletion with the account. */
+  protected readonly alone = computed(() => this.blocking().filter((o) => o.soleMember && !o.subscriptionActive));
+  /** Still billed: the subscription must be cancelled first. */
+  protected readonly stuck = computed(() => this.blocking().filter((o) => o.subscriptionActive));
+  protected readonly names = (l: BlockingOrg[]) => l.map((o) => o.name).join(', ');
+  protected readonly hasPassword = computed(() => this.auth.user()?.hasPassword !== false);
 
   constructor() { firstValueFrom(this.api.config()).then((c) => this.oidcEnabled.set(c.oidcEnabled), () => undefined); }
 
@@ -83,8 +165,9 @@ export class SettingsAccountPage {
     this.busy.set(true); this.error.set(''); this.code.set('');
     try {
       const e = await firstValueFrom(this.api.totpEnroll());
-      const { toDataURL } = await import('qrcode');
-      this.qr.set(await toDataURL(e.otpauthUrl, { margin: 1, width: 192 }));
+      // qrcode is CommonJS: the production bundle exposes its API as the default export only, so the named import came back undefined there.
+      const { default: qrcode } = await import('qrcode');
+      this.qr.set(await qrcode.toDataURL(e.otpauthUrl, { margin: 1, width: 192 }));
       this.enrol.set(e);
     } catch { this.toasts.show(this.t('settings.saveFailed'), 'error'); } finally { this.busy.set(false); }
   }
@@ -96,9 +179,10 @@ export class SettingsAccountPage {
     if (!/^\d{6}$/.test(code)) { this.error.set(this.t('auth.2fa.format')); return; }
     this.busy.set(true); this.error.set('');
     try {
-      await firstValueFrom(this.api.totpVerify(code));
+      const out = await firstValueFrom(this.api.totpVerify(code));
       const u = this.auth.user();
-      if (u) this.auth.user.set({ ...u, totpEnabled: true });
+      if (u) this.auth.user.set({ ...u, totpEnabled: true, backupCodesRemaining: out.backupCodes.length });
+      this.backupCodes.set(out.backupCodes);
       this.enrol.set(null); this.toasts.show(this.t('account.enabled'), 'success');
     } catch (err) { this.error.set(this.t(err instanceof HttpErrorResponse && err.status === 401 ? 'auth.2fa.invalid' : authErrorKey(err))); } finally { this.busy.set(false); }
   }
@@ -106,15 +190,69 @@ export class SettingsAccountPage {
   protected async disable(e: Event): Promise<void> {
     e.preventDefault();
     if (this.busy()) return;
-    const code = this.code().replace(/\s/g, '');
-    if (!/^\d{6}$/.test(code)) { this.error.set(this.t('auth.2fa.format')); return; }
+    const code = cleanSecondFactor(this.code());
+    if (!isSecondFactor(code)) { this.error.set(this.t('auth.2fa.format')); return; }
     this.busy.set(true); this.error.set('');
     try {
       await firstValueFrom(this.api.totpDisable(code));
       const u = this.auth.user();
-      if (u) this.auth.user.set({ ...u, totpEnabled: false });
-      this.disabling.set(false); this.toasts.show(this.t('account.disabled'), 'success');
+      if (u) this.auth.user.set({ ...u, totpEnabled: false, backupCodesRemaining: undefined });
+      this.disabling.set(false); this.backupCodes.set(null); this.regenerating.set(false); this.toasts.show(this.t('account.disabled'), 'success');
     } catch (err) { this.error.set(this.t(err instanceof HttpErrorResponse && (err.status === 401 || err.status === 403) ? 'auth.2fa.invalid' : authErrorKey(err))); } finally { this.busy.set(false); }
+  }
+
+  protected async regenerate(e: Event): Promise<void> {
+    e.preventDefault();
+    if (this.busy()) return;
+    const code = this.regenCode().replace(/\s/g, '');
+    if (!/^\d{6}$/.test(code)) { this.regenError.set(this.t('auth.2fa.formatApp')); return; }
+    this.busy.set(true); this.regenError.set('');
+    try {
+      const out = await firstValueFrom(this.api.totpBackupCodes(code));
+      const u = this.auth.user();
+      if (u) this.auth.user.set({ ...u, backupCodesRemaining: out.backupCodes.length });
+      this.backupCodes.set(out.backupCodes); this.regenerating.set(false);
+      this.toasts.show(this.t('account.backupRegenerated'), 'success');
+    } catch (err) { this.regenError.set(this.t(err instanceof HttpErrorResponse && (err.status === 401 || err.status === 403) ? 'auth.2fa.invalid' : authErrorKey(err))); } finally { this.busy.set(false); }
+  }
+
+  protected async copyCodes(codes: string[]): Promise<void> {
+    try { await navigator.clipboard.writeText(codes.join('\n')); this.toasts.show(this.t('account.backupCopied'), 'success'); }
+    catch { this.toasts.show(this.t('account.backupCopyFailed'), 'error'); }
+  }
+
+  protected downloadCodes(codes: string[]): void {
+    const url = URL.createObjectURL(new Blob([codes.join('\n') + '\n'], { type: 'text/plain' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = 'sheeptrack-backup-codes.txt'; a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  protected openDelete(): void {
+    this.password.set(''); this.confirmEmail.set(''); this.deleteCode.set(''); this.deleteError.set(''); this.blocking.set([]); this.deleteOwned.set(false); this.deleting.set(true);
+  }
+
+  protected async deleteAccount(e: Event): Promise<void> {
+    e.preventDefault();
+    if (this.busy()) return;
+    const code = this.deleteCode().replace(/\s/g, '');
+    if (this.hasPassword() ? !this.password() : !this.confirmEmail().trim()) { this.deleteError.set(this.t('auth.required')); return; }
+    if (this.auth.user()?.totpEnabled && !/^\d{6}$/.test(code)) { this.deleteError.set(this.t('auth.2fa.format')); return; }
+    this.busy.set(true); this.deleteError.set(''); this.blocking.set([]);
+    try {
+      await firstValueFrom(this.api.deleteAccount({
+        ...(this.hasPassword() ? { password: this.password() } : { email: this.confirmEmail().trim() }),
+        ...(this.auth.user()?.totpEnabled ? { code } : {}),
+        ...(this.deleteOwned() ? { deleteOwnedOrganizations: true } : {}),
+      }));
+      this.auth.setMe(null);
+      this.toasts.show(this.t('account.delete.done'), 'success');
+      await this.router.navigate(['/login']);
+    } catch (err) {
+      const body = err instanceof HttpErrorResponse ? err.error as { code?: string; organizations?: BlockingOrg[] } | null : null;
+      if (err instanceof HttpErrorResponse && err.status === 409 && body?.code === 'last_owner') { this.blocking.set(body.organizations ?? []); this.deleteOwned.set(false); }
+      else this.deleteError.set(this.t(err instanceof HttpErrorResponse && (err.status === 401 || err.status === 403) ? 'account.delete.invalid' : err instanceof HttpErrorResponse && err.status === 429 ? authErrorKey(err) : 'account.delete.failed'));
+    } finally { this.busy.set(false); }
   }
 
   /** The server returns the IdP URL; the callback links the identity to this session and redirects to `/`. */

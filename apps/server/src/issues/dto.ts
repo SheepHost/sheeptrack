@@ -9,8 +9,8 @@ export class IssuesQuery {
   @ApiPropertyOptional({ description: `Comma-separated: ${ISSUE_STATUSES.join(', ')} (regressed: reopened by a newer version)` })
   @IsOptional() @Matches(new RegExp(`^(${STATUS})(,(${STATUS}))*$`)) status?: string;
   @ApiPropertyOptional({ description: 'Only issues seen on this app version / release' }) @IsOptional() @IsString() @Length(1, 100) version?: string;
-  @ApiPropertyOptional({ description: 'Last seen after' }) @IsOptional() @IsISO8601() from?: string;
-  @ApiPropertyOptional({ description: 'Last seen before' }) @IsOptional() @IsISO8601() to?: string;
+  @ApiPropertyOptional({ description: 'Last seen after' }) @IsOptional() @IsISO8601({ strict: true }) from?: string;
+  @ApiPropertyOptional({ description: 'Last seen before' }) @IsOptional() @IsISO8601({ strict: true }) to?: string;
   @ApiPropertyOptional({ description: 'Substring of the title' }) @IsOptional() @IsString() @Length(1, 200) q?: string;
   @ApiPropertyOptional({ enum: ['lastSeen', 'firstSeen', 'count'], default: 'lastSeen' }) @IsOptional() @IsIn(['lastSeen', 'firstSeen', 'count']) sort?: 'lastSeen' | 'firstSeen' | 'count';
   @ApiPropertyOptional({ default: 50, maximum: 200 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;

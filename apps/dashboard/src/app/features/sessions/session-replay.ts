@@ -9,7 +9,7 @@ import { fmtDuration, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { ChunkLoader } from './chunk-loader';
 import { ReadyWatchdog } from './ready-watchdog';
-import { ParentMessage, Segment, parsePlayerMessage } from './player-protocol';
+import { ParentMessage, parsePlayerMessage } from './player-protocol';
 import { ItemKind, TimelineItem, buildConsole, buildNetwork, buildTimeline, commentMarkers, jumpTarget, loadMeta, pageBase, reachedEnd, replayOrigin, saveSkipInactivePref, skipInactivePref, toMarkers } from './player.logic';
 import { store } from '../../core/storage';
 
@@ -19,6 +19,9 @@ export interface ReplaySource {
   chunks(): Promise<ChunkInfo[]>;
   chunk(seq: number): Promise<unknown>;
 }
+
+/** ms from the replay origin, 0 for a date that does not parse. */
+const offsetOf = (iso: string, origin: number): number => { const t = Date.parse(iso) - origin; return Number.isFinite(t) ? Math.max(0, t) : 0; };
 
 const LEAD_MS = 2000; // context shown before an event when jumping to it
 const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'page'] as const;
@@ -64,6 +67,9 @@ const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'p
             </div>
             <aside class="side" [attr.aria-label]="t('sessions.timeline')">
               <st-select [options]="filterOptions()" [(value)]="filter" [label]="t('sessions.timeline')" [hideLabel]="true" />
+              @if (gap(); as g) {
+                <p class="notice small" role="status">{{ t('sessions.timelineTruncated', { shown: g.shown, total: g.total, count: g.count, from: clock(g.from), to: clock(g.to) }) }}</p>
+              }
               @if (visible().length) {
                 <ol class="items">
                   @for (i of visible(); track $index) {
@@ -92,8 +98,11 @@ const FILTERS = ['all', 'click', 'error', 'network', 'custom', 'frustration', 'p
     .player { width: 100%; height: min(70vh, 640px); min-height: 320px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); display: block; }
     .side { display: grid; gap: var(--sp-3); max-height: min(70vh, 640px); grid-template-rows: auto minmax(0, 1fr) auto; }
     .items { list-style: none; margin: 0; padding: 0; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); }
+    /* Long sessions have thousands of entries: rows outside the scroll area skip layout and paint (the size hint keeps the scrollbar stable). */
+    .items li { content-visibility: auto; contain-intrinsic-block-size: auto var(--hit); }
     .item { display: grid; grid-template-columns: 3.5rem auto minmax(0, 1fr); gap: var(--sp-2); align-items: center; width: 100%; text-align: left; border: 0; background: none; padding: var(--sp-2) var(--sp-3); min-height: var(--hit); cursor: pointer; border-bottom: 1px solid var(--border); }
     .item:hover:not(:disabled), .item:focus-visible { background: var(--surface-2); } .item.now { background: var(--primary-tint); }
+    .notice { margin: 0; padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); }
     .t { color: var(--text-2); font-size: var(--fs-13); } .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-13); }
     @container (max-width: 820px) { .layout { grid-template-columns: minmax(0, 1fr); } .side { max-height: 360px; } .player { height: 60vh; } }
   `,
@@ -116,8 +125,6 @@ export class SessionReplay {
   readonly autoplay = input(false);
   /** The replay played to its end. */
   readonly ended = output<void>();
-  /** Phases drawn under the player track (AI summary); [] clears them. */
-  readonly segments = input<Segment[]>([]);
 
   private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
   protected readonly filter = signal<string>('all');
@@ -159,6 +166,13 @@ export class SessionReplay {
     const f = this.filter();
     return this.items().filter((i) => f === 'all' || i.kind === f || (f === 'frustration' && (i.kind === 'rage' || i.kind === 'dead' || i.kind === 'errorclick')));
   });
+  /** Set when the server left events out of a very long session: the list is not the whole session and must say so. */
+  protected readonly gap = computed(() => {
+    const d = valueOf(this.data), o = d?.detail.omitted;
+    if (!d || !d.detail.truncated || !o) return null;
+    const total = d.detail.totalEvents ?? d.detail.events.length + o.count;
+    return { shown: d.detail.events.length, total, count: o.count, from: offsetOf(o.from, d.origin), to: offsetOf(o.to, d.origin) };
+  });
   protected readonly filterOptions = computed(() => FILTERS.map((v) => ({ value: v, label: this.t('sessions.filter.' + v) })));
   protected readonly current = computed(() => { const now = this.time(); let cur: TimelineItem | undefined; for (const i of this.items()) if (i.t <= now) cur = i; return cur; });
 
@@ -184,7 +198,6 @@ export class SessionReplay {
 
     effect(() => { const d = valueOf(this.data); if (d) untracked(() => { this.loaded.emit(d.detail); this.reset(); }); });
     effect(() => { const c = this.comments(); untracked(() => { if (valueOf(this.data)) this.post({ type: 'markers', items: this.markers(c) }); }); });
-    effect(() => { const items = this.segments(); untracked(() => this.post({ type: 'segments', items })); });
     effect(() => { const th = this.theme(); const rm = this.settings.reducedMotion(); untracked(() => { this.post({ type: 'theme', value: th }); this.post({ type: 'reducedMotion', value: rm }); }); });
   }
 
@@ -214,7 +227,6 @@ export class SessionReplay {
     this.post({ type: 'markers', items: this.markers() });
     this.post({ type: 'network', items: buildNetwork(d.detail.events, d.origin) });
     this.post({ type: 'console', items: buildConsole(d.detail.events, d.origin) });
-    this.post({ type: 'segments', items: this.segments() });
     const to = jumpTarget(this.at(), d.origin);
     if (to !== null) this.post({ type: 'seek', ms: Math.max(0, to - LEAD_MS) });
     if (this.pendingSeek !== null) { this.post({ type: 'seek', ms: this.pendingSeek }); this.pendingSeek = null; }

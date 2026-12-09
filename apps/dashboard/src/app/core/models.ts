@@ -1,7 +1,7 @@
 // Hand-written from /api/docs-json (Prisma entities are returned as-is, hence camelCase).
 export type Role = 'owner' | 'admin' | 'member' | 'viewer';
 export const ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
-export interface User { id: string; email: string; name?: string | null; totpEnabled?: boolean }
+export interface User { id: string; email: string; name?: string | null; totpEnabled?: boolean; /** False for an SSO-only account (absent on older servers: treated as true). */ hasPassword?: boolean; /** Unused backup codes; only present while TOTP is on. */ backupCodesRemaining?: number }
 export interface Organization { id: string; name: string; role?: Role }
 /** GET /me, POST /auth/login|signup, POST /me/switch-org. */
 export interface Me { user: User; organizations: Organization[]; currentOrganizationId: string | null; tenancyMode: 'single' | 'multi';
@@ -17,6 +17,8 @@ export const LOG_LEVELS: LogLevel[] = ['log', 'info', 'warn', 'error', 'debug'];
 export interface ReplaySettings { enabled?: boolean; mask?: { all_inputs?: boolean; block_selector?: string; text_selector?: string }; wifi_only?: boolean; console?: LogLevel[] | false; canvas?: boolean; cross_origin_iframes?: boolean; iframe_parent_origins?: string[] }
 export interface Project {
   id: string; organizationId: string; name: string; publicKey: string;
+  /** Rotated-out public key, still accepted until previousKeyExpiresAt (null when no overlap is running). */
+  previousPublicKey?: string | null; previousKeyExpiresAt?: string | null;
   allowedOrigins: string[]; allowedAppIds: string[]; timezone: string; environmentDefault: 'prod' | 'dev';
   eventSampleRate: number; sessionSampleRate: number; replaySampleRate: number;
   retentionEventsDays: number; retentionReplayDays: number; replayQuotaMonth: number | null;
@@ -26,10 +28,12 @@ export interface Project {
   /** Linked GitHub repo (owner/repo) and its browser URL; null or absent = no GitHub control anywhere. Written only by the /github routes. */
   githubRepo?: string | null; githubRepoId?: number | null; githubHtmlUrl?: string | null; githubSourceRoot?: string; githubTagPrefix?: string;
   githubAutoIssues?: boolean; githubAutoThreshold?: number; githubAutoSince?: string | null;
+  /** Paid module extended_replay: replay days kept instead of retentionReplayDays (91..730); null or absent = not set. Written only by its own route. */
+  retentionReplayExtendedDays?: number | null;
 }
 type GithubFields = 'githubRepo' | 'githubRepoId' | 'githubHtmlUrl' | 'githubSourceRoot' | 'githubTagPrefix' | 'githubAutoIssues' | 'githubAutoThreshold' | 'githubAutoSince';
 /** PATCH /projects/:id refuses the github* columns (400): they are left out of the type so the settings form can never send them. */
-export type ProjectPatch = Partial<Omit<Project, 'id' | 'organizationId' | 'publicKey' | 'createdAt' | GithubFields>>;
+export type ProjectPatch = Partial<Omit<Project, 'id' | 'organizationId' | 'publicKey' | 'previousPublicKey' | 'previousKeyExpiresAt' | 'createdAt' | 'retentionReplayExtendedDays' | GithubFields>>;
 /** Repo link of a project, or null when it has none. */
 export const githubOf = (p: Project | null | undefined): { repo: string; htmlUrl: string; sourceRoot: string; tagPrefix: string } | null =>
   p?.githubRepo && p.githubHtmlUrl ? { repo: p.githubRepo, htmlUrl: p.githubHtmlUrl, sourceRoot: p.githubSourceRoot ?? '', tagPrefix: p.githubTagPrefix ?? '' } : null;

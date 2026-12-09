@@ -29,13 +29,13 @@ The official image contains:
 
 1. the AGPL core (server, dashboard, player) and the MIT web SDK;
 2. the commercial `ee/` code (package `@sheeptrack/ee-server`), under `ee/LICENSE`;
-3. third-party dependencies under their own licenses. Among them is Anthropic's Claude Agent SDK with its native Claude Code binary, used for AI session summaries (`ai_replay`). It is not open source: Anthropic's terms apply to it.
+3. third-party dependencies under their own licenses.
 
-Without a license key or a hosted subscription, the `ee/` modules stay locked: the AI summary routes and setting an organization's AI key answer 402 `module_required`, and the Claude Code binary is only started to write an AI summary, which needs the `ai_replay` module.
+Without a license key or a hosted subscription, the `ee/` modules stay locked: their routes answer 402 `module_required`.
 
 Clause 3 of `ee/LICENSE` lets you run the official image in production without a subscription, with the `ee/` code present but locked, as long as you do not modify that code and use it only as far as a key or subscription unlocks it. You may also copy the unmodified image to your own internal registries or mirrors.
 
-`ee/` imports the core and runs in the same Node.js process as the core. The publisher ships them together, each under its own license, as the holder of the rights in the core and in `ee/` (this is also why outside contributions wait for a CLA). The Claude Code binary runs as a separate process.
+`ee/` imports the core and runs in the same Node.js process as the core. The publisher ships them together, each under its own license, as the holder of the rights in the core and in `ee/` (this is also why outside contributions wait for a CLA).
 
 What `ee/LICENSE` does not allow without the publisher's written agreement: distributing the `ee/` code on its own or giving the image to third parties, and bypassing or removing the license checks located in `ee/`. Checks located in AGPL code are not covered by this restriction.
 
@@ -48,7 +48,8 @@ For an instance or an image with no commercial code:
 
 - *Free and open* (AGPL or MIT): the whole core, self-hosted or not. Analytics, replay, flags, experiments, cohorts, dashboards, API, MCP, SDKs. No license key is required to use any of it.
 - *Paid*: the `ai_replay`, `extended_replay`, `s3_export`, `sso` and `audit_log_advanced` modules. On our hosted offer, a module is added to an organization's subscription. When self-hosted, it is enabled with a signed license key (`SHEEPTRACK_LICENSE_KEY`), verified offline (`docs/install.md`).
-- The `ai_replay` code is in `ee/` (commercial license). The checks for the other modules are in the AGPL core, and that code is under the AGPL like the rest of the core. In the publisher's builds, a module is turned on by the subscription or the key; this does not add any term to the AGPL. The `extended_replay`, `s3_export` and `audit_log_advanced` modules have no functionality yet.
+- The code of `extended_replay`, `s3_export` and `audit_log_advanced` is in `ee/` (commercial license). The `sso` configuration screen and its check are in the AGPL core today, and that code is under the AGPL like the rest of the core; SSO configuration remains a feature for subscribers. In the publisher's builds, a module is turned on by the subscription or the key; this does not add any term to the AGPL.
+- `ai_replay` is coming soon: the key is valid, but no code or feature stands behind it yet.
 - Never behind a key: user sign-in (including through an SSO that is already configured), export of an organization's data (GDPR), and the basic audit log.
 
 ## Name and logo
@@ -57,7 +58,7 @@ For an instance or an image with no commercial code:
 
 ## Third-party dependencies
 
-Third-party dependencies remain under their own licenses. CI checks the production dependencies of the server, the dashboard and the web SDK against a list of permissive licenses. One exception was reviewed and accepted: `elkjs` (EPL-2.0, used unmodified). The dependencies of `ee/server`, including the Claude Agent SDK (Anthropic's terms), are outside this check.
+Third-party dependencies remain under their own licenses. CI checks the production dependencies of the server, the dashboard and the web SDK against a list of permissive licenses. One exception was reviewed and accepted: `elkjs` (EPL-2.0, used unmodified). The dependencies of `ee/server` are outside this check.
 
 ## Contributions
 

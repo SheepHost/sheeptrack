@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, HttpException, Inject, Logger, Optional, Param, Post, Put, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpException, Logger, Param, Post, Put, Req, Res } from '@nestjs/common';
 import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -16,15 +16,18 @@ import { CohortsService } from '../cohorts/cohorts.service.js';
 import { DashboardsService } from '../dashboards/dashboards.service.js';
 import { ExperimentsService } from '../experiments/experiments.service.js';
 import { FlagsService } from '../flags/flags.service.js';
+import { HeatmapsService } from '../heatmaps/heatmaps.service.js';
 import { IngestService } from '../ingest/ingest.service.js';
 import { IssuesService } from '../issues/issues.service.js';
-import { MODULE_GATE, type ModuleGate } from '../modules/gate.js';
-import { SESSION_SUMMARIZER, type SessionSummarizer } from '../modules/session-summarizer.js';
 import { UpdateMcpSettingsDto } from './dto.js';
 import { registerGuide } from './guide.js';
 import { allowedTools, TOOLS, type ToolCtx } from './tools.js';
 
 const MCP_RPS = 5; // per key, burst 20: an agent loop, not a crawler
+const MCP_BURST = 20;
+
+/** What one HTTP request costs: one token per JSON-RPC message (a batch of 10 tool calls costs 10), at least 1. */
+export const mcpCost = (body: unknown): number => (Array.isArray(body) ? Math.max(1, body.length) : 1);
 const mcpSelect = { mcpEnabled: true, mcpTools: true, mcpWrite: true } as const;
 
 /**
@@ -41,8 +44,8 @@ export class McpController {
   constructor(
     private readonly prisma: PrismaService, private readonly analytics: AnalyticsService, private readonly flags: FlagsService,
     private readonly experiments: ExperimentsService, private readonly issues: IssuesService, private readonly ingest: IngestService,
-    @Optional() @Inject(SESSION_SUMMARIZER) private readonly summarizer: SessionSummarizer | undefined, @Inject(MODULE_GATE) private readonly gate: ModuleGate,
     private readonly cohorts: CohortsService, private readonly dashboards: DashboardsService,
+    private readonly heatmaps: HeatmapsService,
   ) {}
 
   @Post()
@@ -51,18 +54,20 @@ export class McpController {
   async handle(@Tenant() t: TenantStore, @Req() req: Request, @Res() res: Response) {
     const p = t.principal!;
     if (p.kind !== 'api_key' || !t.projectId) throw new ForbiddenException('The MCP endpoint accepts private project API keys only (Authorization: Bearer sk_…)');
-    const wait = this.limiter.take(`mcp:${p.id}`, MCP_RPS, 20);
+    const cost = mcpCost(req.body);
+    if (cost > MCP_BURST) throw new BadRequestException(`Too many calls in one request (${cost}): send at most ${MCP_BURST} JSON-RPC messages per request`);
+    const wait = this.limiter.take(`mcp:${p.id}`, MCP_RPS, MCP_BURST, Date.now(), cost);
     if (wait) throw new TooManyRequestsException(wait);
     const project = await this.prisma.project.findUniqueOrThrow({ where: { id: t.projectId }, select: { ...mcpSelect, publicKey: true } });
     if (!project.mcpEnabled) throw new ForbiddenException('MCP is disabled for this project: an admin can enable it in Settings > AI agents (MCP)');
 
     const ctx: ToolCtx = {
       t: { ...t, orgId: t.orgId!, projectId: t.projectId }, publicKey: project.publicKey, req,
-      analytics: this.analytics, flags: this.flags, experiments: this.experiments, issues: this.issues, ingest: this.ingest, summarizer: this.summarizer, gate: this.gate,
-      cohorts: this.cohorts, dashboards: this.dashboards,
+      analytics: this.analytics, flags: this.flags, experiments: this.experiments, issues: this.issues, ingest: this.ingest,
+      cohorts: this.cohorts, dashboards: this.dashboards, heatmaps: this.heatmaps,
     };
     const server = new McpServer({ name: 'sheeptrack', version: '1.0.0' });
-    const tools = allowedTools(project, p.scopes).filter((x) => x.name !== 'summarize_session' || this.summarizer); // ai_replay lives in the commercial edition
+    const tools = allowedTools(project, p.scopes);
     registerGuide(server, ctx, p.scopes ?? [], tools);
     for (const tool of tools) {
       server.registerTool(tool.name, { description: tool.description, inputSchema: tool.input, annotations: { readOnlyHint: !tool.write && !tool.sideEffects } }, async (args: unknown) => {

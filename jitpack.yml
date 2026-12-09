@@ -1,4 +1,4 @@
-# JitPack builds the Android SDK from a Git tag: implementation("com.github.TuroYT.sheeptrack:sheeptrack:<tag>")
+# JitPack builds the Android SDK from a Git tag: implementation("com.github.SheepHost.sheeptrack:sheeptrack:<tag>")
 jdk:
   - openjdk21
 install:

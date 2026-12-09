@@ -32,6 +32,8 @@ export class Connectivity {
   readonly offline = signal(typeof navigator !== 'undefined' && !navigator.onLine);
   /** Emitted on 401 so the auth service can drop the session without a circular import. */
   readonly unauthorized = signal(0);
+  /** Last 402 `module_required` answer: the premium module the organization does not have. Read by the entitlements. */
+  readonly moduleRequired = signal<{ module: string; n: number } | null>(null);
   constructor() {
     addEventListener('offline', () => this.offline.set(true));
     addEventListener('online', () => this.offline.set(false));
@@ -56,6 +58,7 @@ export const apiInterceptor: HttpInterceptorFn = (req, next) => {
       if (e.status === 0) net.offline.set(true);
       // Under /auth a 401 is an answer (wrong password, TOTP needed, and also "Invalid TOTP code" on the authenticated verify/disable calls): it must not sign the user out.
       if (e.status === 401 && !req.url.includes('/auth/')) net.unauthorized.update((n) => n + 1);
+      if (e.status === 402 && e.error?.error === 'module_required' && typeof e.error.module === 'string') net.moduleRequired.update((p) => ({ module: e.error.module, n: (p?.n ?? 0) + 1 }));
       return throwError(() => e);
     }),
   );
@@ -76,8 +79,13 @@ export class AuthApi {
   me() { return this.http.get<Me>(apiUrl('/me')); }
   switchOrg(organizationId: string) { return this.http.post<Me>(apiUrl('/me/switch-org'), { organizationId }); }
   totpEnroll() { return this.http.post<{ secret: string; otpauthUrl: string }>(apiUrl('/auth/totp/enroll'), {}); }
-  totpVerify(code: string) { return this.http.post<{ totpEnabled: boolean }>(apiUrl('/auth/totp/verify'), { code }); }
+  /** The backup codes come back once, with the confirmation. */
+  totpVerify(code: string) { return this.http.post<{ totpEnabled: boolean; backupCodes: string[] }>(apiUrl('/auth/totp/verify'), { code }); }
+  /** Replaces the backup codes; needs a current code from the authenticator app. */
+  totpBackupCodes(code: string) { return this.http.post<{ backupCodes: string[] }>(apiUrl('/auth/totp/backup-codes'), { code }); }
   totpDisable(code: string) { return this.http.post<{ totpEnabled: boolean }>(apiUrl('/auth/totp/disable'), { code }); }
+  /** 401 = wrong password/e-mail/code (or `totpRequired`), 409 `last_owner` = `organizations` lists what blocks the deletion. */
+  deleteAccount(b: { password?: string; code?: string; email?: string; deleteOwnedOrganizations?: boolean }) { return this.http.post<void>(apiUrl('/auth/delete-account'), b); }
   acceptInvitation(b: { token: string; password?: string; name?: string }) { return this.http.post<Me>(apiUrl('/invitations/accept'), b); }
   /** Full-page redirect: the server performs the OIDC dance and sets the session cookie. */
   oidcUrl() { return apiUrl('/auth/oidc/login'); }
@@ -98,4 +106,10 @@ export class ProjectsApi {
   list() { return this.http.get<Project[]>(apiUrl('/projects')); }
   create(p: NewProject) { return this.http.post<Project>(apiUrl('/projects'), p); }
   update(id: string, p: ProjectPatch) { return this.http.patch<Project>(apiUrl(`/projects/${seg(id)}`), p); }
+  /** Paid module extended_replay: days of replay kept beyond the base 90 (91..730), or null to remove the setting. */
+  setExtendedReplay(id: string, days: number | null) {
+    const url = apiUrl(`/projects/${seg(id)}/extended-replay`);
+    return days === null ? this.http.delete<ExtendedReplay>(url) : this.http.put<ExtendedReplay>(url, { days });
+  }
 }
+export interface ExtendedReplay { id: string; retentionReplayDays: number; retentionReplayExtendedDays: number | null }

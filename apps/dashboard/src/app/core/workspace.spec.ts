@@ -120,4 +120,128 @@ describe('Workspace loading', () => {
     expect(ws.orgs().map((o) => o.id)).toEqual(['X']);
     expect(ws.loading()).toBe(false);
   });
+
+  describe('silent refresh (after a write)', () => {
+    let orgCalls: number, projectCalls: number, projects: ReturnType<typeof project>[], projectAnswer: () => unknown;
+    beforeEach(async () => {
+      orgCalls = 0; projectCalls = 0; projects = [project('x1', 'X')]; projectAnswer = () => of(projects);
+      TestBed.configureTestingModule({
+        providers: [
+          provideRouter([{ path: 'overview', children: [] }]),
+          { provide: OrganizationsApi, useValue: { list: () => { orgCalls++; return of(orgs); } } },
+          { provide: ProjectsApi, useValue: { list: () => { projectCalls++; return projectAnswer(); } } },
+          { provide: AuthApi, useValue: { switchOrg: (org: string) => of(me(org)) } },
+        ],
+      });
+      await TestBed.inject(Router).navigateByUrl('/overview?org=X');
+      TestBed.inject(Auth).setMe(me('X'));
+      TestBed.inject(Workspace);
+      await settle();
+    });
+
+    it('fetches the projects only and never shows the loading state', async () => {
+      const ws = TestBed.inject(Workspace);
+      const orgsBefore = orgCalls, projectsBefore = projectCalls;
+      projects = [project('x1', 'X'), project('x2', 'X')];
+      const p = ws.refresh({ silent: true });
+      expect(ws.loading()).toBe(false);
+      await p;
+      expect(orgCalls).toBe(orgsBefore);
+      expect(projectCalls).toBe(projectsBefore + 1);
+      expect(ws.projects().map((x) => x.id)).toEqual(['x1', 'x2']);
+      expect(ws.loading()).toBe(false);
+    });
+
+    it('a failure keeps the lists on screen and raises no load error', async () => {
+      const ws = TestBed.inject(Workspace);
+      projectAnswer = () => throwError(() => new Error('500'));
+      await ws.refresh({ silent: true });
+      expect(ws.projects().map((x) => x.id)).toEqual(['x1']);
+      expect(ws.loadError()).toBe(false);
+    });
+
+    it('a full refresh started meanwhile wins over a late silent answer', async () => {
+      const ws = TestBed.inject(Workspace);
+      const late = new Subject<ReturnType<typeof project>[]>();
+      projectAnswer = () => late;
+      const quiet = ws.refresh({ silent: true });
+      projectAnswer = () => of([project('x9', 'X')]);
+      await ws.refresh(); await settle();
+      late.next([project('stale', 'X')]); late.complete(); await quiet; await settle();
+      expect(ws.projects().map((x) => x.id)).toEqual(['x9']);
+      expect(ws.loading()).toBe(false);
+    });
+
+    it('is a full refresh when nothing is loaded yet', async () => {
+      const ws = TestBed.inject(Workspace);
+      ws.orgs.set([]);
+      const before = orgCalls;
+      await ws.refresh({ silent: true });
+      expect(orgCalls).toBe(before + 1);
+    });
+  });
+});
+
+describe('Workspace deep links', () => {
+  const settle = async () => { for (let i = 0; i < 8; i++) { TestBed.tick(); await new Promise((r) => setTimeout(r)); } };
+  const project = (id: string, organizationId: string) => ({ id, organizationId, name: id });
+  const all = [project('x1', 'X'), project('y1', 'Y'), project('y2', 'Y')];
+
+  /** The server lists the projects of the session organization only, and the session starts on X. */
+  async function open(url: string) {
+    let session = 'X';
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([{ path: 'overview', children: [] }]),
+        { provide: OrganizationsApi, useValue: { list: () => of(orgs) } },
+        { provide: ProjectsApi, useValue: { list: () => of(all.filter((p) => p.organizationId === session)) } },
+        { provide: AuthApi, useValue: { switchOrg: (org: string) => { session = org; return of(me(org)); } } },
+      ],
+    });
+    await TestBed.inject(Router).navigateByUrl(url);
+    TestBed.inject(Auth).setMe(me('X'));
+    const ws = TestBed.inject(Workspace), filters = TestBed.inject(GlobalFilters);
+    await settle();
+    return { ws, filters };
+  }
+
+  it('a link to a project of another organization opens that organization and keeps the project', async () => {
+    const { ws, filters } = await open('/overview?org=Y&project=y2');
+    expect(filters.value()).toMatchObject({ org: 'Y', project: 'y2' });
+    expect(TestBed.inject(Auth).sessionOrg()).toBe('Y');
+    expect(ws.linkMiss()).toBeNull();
+  });
+
+  it('a link with a project of the session organization and no org opens that project', async () => {
+    const { ws, filters } = await open('/overview?project=x1');
+    expect(filters.value()).toMatchObject({ org: 'X', project: 'x1' });
+    expect(ws.linkMiss()).toBeNull();
+  });
+
+  it('a project that is not in the named organization falls back to its first project and says so', async () => {
+    const { ws, filters } = await open('/overview?org=X&project=y1');
+    // y1 is not in X's list: the answer is "not found" (the first project of X is shown), never a mix of org X and project y1.
+    expect(filters.value()).toMatchObject({ org: 'X', project: 'x1' });
+    expect(ws.linkMiss()).toEqual({ kind: 'project', org: 'X' });
+    ws.clearMiss();
+    expect(ws.linkMiss()).toBeNull();
+  });
+
+  it('after the switch, a project that does not exist in the named organization is a not-found, not a mixed state', async () => {
+    const { ws, filters } = await open('/overview?org=Y&project=nope');
+    expect(filters.value()).toMatchObject({ org: 'Y', project: 'y1' });
+    expect(ws.linkMiss()).toEqual({ kind: 'project', org: 'Y' });
+  });
+
+  it('an organization the user is not in falls back to theirs and says so', async () => {
+    const { ws, filters } = await open('/overview?org=ghost');
+    expect(filters.value().org).toBe('X');
+    expect(ws.linkMiss()).toMatchObject({ kind: 'org', org: 'X' });
+  });
+
+  it('choosing an organization yourself clears the notice', async () => {
+    const { ws } = await open('/overview?org=ghost');
+    ws.selectOrg('Y'); await settle();
+    expect(ws.linkMiss()).toBeNull();
+  });
 });

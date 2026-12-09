@@ -9,7 +9,7 @@ import { persisted, runAnalysis } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
-import { DEFAULT_DRAFT, RetentionDraft, average, buildQuery, intensity } from './retention.logic';
+import { DEFAULT_DRAFT, RetentionDraft, normalizeDraft, average, buildQuery, intensity } from './retention.logic';
 import { Rgb, mixSrgb, parseCssColor, pickText } from './cell-color';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
@@ -84,7 +84,7 @@ export class RetentionPage {
   private readonly filters = inject(GlobalFilters);
   protected readonly ws = inject(Workspace);
 
-  protected readonly draft = persisted<RetentionDraft>('q', DEFAULT_DRAFT);
+  protected readonly draft = persisted<RetentionDraft>('q', DEFAULT_DRAFT, undefined, normalizeDraft);
   protected readonly saveOpen = signal(false);
   protected readonly pct = inject(I18n).pct;
   protected readonly pctFmt = (v: number) => `${Math.round(v)}%`;
