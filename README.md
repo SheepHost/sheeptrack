@@ -87,6 +87,7 @@ For an AI assistant (Claude, Cursor…): MCP server `POST /mcp` with the same ke
 - [Installing on Dokploy](docs/install.md): going to production in under 15 minutes.
 - [API and MCP](docs/api.md): authentication, scopes, rate limits, pagination, OpenAPI, compatibility policy, MCP tools.
 - [Operations](docs/ops.md): scheduled tasks, backups, metrics, Stripe billing (SaaS mode).
+- SDK references: [web SDK](docs/sdk-web.md) (options, methods, events, limits, framework recipes), [Android SDK](docs/sdk-android.md) and the [ingestion protocol](docs/ingestion-protocol.md) (`/i/v1`, for third-party clients).
 - User guides: in the application at `/help` (sources in `apps/dashboard/src/app/features/help/content/`).
 - [Specification](docs/specification.md) and [architecture](docs/ARCHITECTURE.md).
 - GDPR templates: [docs/privacy/](docs/privacy/).
