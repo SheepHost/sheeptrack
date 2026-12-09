@@ -100,7 +100,7 @@ const DEVICES = z.enum(['desktop', 'mobile']);
 
 export const RESULT_TOOLS: Tool[] = [
   {
-    name: 'get_dashboard_results', write: false, resource: 'dashboards', optIn: true,
+    name: 'get_dashboard_results', write: false, resource: 'dashboards',
     description: 'Runs the widgets of one dashboard (ids from list_dashboards) and returns each result: { id, title, type, result }. Same masking as the analysis tools: page paths keep only route words, no identifiers. A widget that splits by a property is answered only for browser, country, os and platform, and only with known values (other values show as "(other)"); any other widget of that kind, and the correlation and attribution analyses, come back as { withheld: true, reason } instead of a result. A widget that fails reports its error and the others still run.',
     input: { dashboardId: z.uuid() },
     run: async (ctx, a) => {
@@ -119,13 +119,13 @@ export const RESULT_TOOLS: Tool[] = [
     },
   },
   {
-    name: 'list_heatmap_pages', write: false, resource: 'analytics', optIn: true,
+    name: 'list_heatmap_pages', write: false, resource: 'analytics',
     description: 'Pages that have heatmap data in the period (default last 30 days) with their click count and the number of page views that recorded a scroll, busiest first. Paths are masked: only common route words are kept (/products/:param).',
     input: period,
     run: async (ctx, a) => maskHeatmapPages(await ctx.heatmaps.pages(ctx.t.orgId, ctx.t.projectId, { dateFrom: a.dateFrom, dateTo: a.dateTo })),
   },
   {
-    name: 'get_heatmap', write: false, resource: 'analytics', optIn: true,
+    name: 'get_heatmap', write: false, resource: 'analytics',
     description: `Click heatmap and scroll depth of a page (default last 30 days): total clicks, clicks per device, the busiest click bins on a normalized grid ({ x, y, count }, at most ${HEATMAP_BINS_MAX}, default ${HEATMAP_BINS_DEFAULT}) and the share of page views that scrolled to each depth. page is a pattern made of whole route segments: a route word (/pricing, /checkout...), :param or * for any one segment, ** for any number, e.g. /products/*. A segment that is a name or an id is refused (the counts would reveal what the answers mask). Counts only, no element, text or visitor.`,
     input: { page: z.string().min(1).max(300), device: DEVICES.optional(), maxBins: z.number().int().min(1).max(HEATMAP_BINS_MAX).optional(), ...period },
     run: async (ctx, a) => {

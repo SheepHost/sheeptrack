@@ -41,6 +41,7 @@ test('the column default (schema + migration) allows exactly the read tools that
   assert.equal(schema.match(/mcpTools .*@default\(\[(.*?)\]\)/)![1], DEFAULT_READ.map((n) => `"${n}"`).join(', '));
   assert.equal(migration.match(/ARRAY\[(.*?)\]/)![1], DEFAULT_READ.map((n) => `'${n}'`).join(', '));
   assert.ok(!DEFAULT_READ.includes('summarize_session'), 'AI summaries stay off until an admin enables them');
+  for (const n of ['get_dashboard_results', 'list_heatmap_pages', 'get_heatmap']) assert.ok(DEFAULT_READ.includes(n), `${n} is on by default`);
 });
 
 test('shaping: flags lose targeting rules and payloads, issues keep counts only', () => {

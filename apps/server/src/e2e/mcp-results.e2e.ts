@@ -131,3 +131,40 @@ test('mcp_tools_backfill: only a list that is still the original default gets th
     assert.deepEqual(await get(), after_, `${label} (second run)`);
   }
 });
+
+// ---- results tools on by default ----
+
+test('mcp_results_tools_default: a new project has the three tools; only a list that is still an earlier default gets them', async () => {
+  const sql = readFileSync(new URL('../../prisma/migrations/20261209110800_mcp_results_tools_default/migration.sql', import.meta.url), 'utf8');
+  const OLD = ['get_project_overview', 'list_events', 'query_trends', 'query_funnel', 'query_retention', 'query_paths', 'list_errors', 'list_flags', 'get_experiment_results', 'install_check'];
+  const MID = ['list_cohorts', 'list_dashboards', 'list_annotations'];
+  const NEW = ['get_dashboard_results', 'list_heatmap_pages', 'get_heatmap'];
+  const fresh = (await A.client.req('POST', '/api/v1/projects', { name: 'mcp-fresh' })).json;
+  const settings = (await A.client.req('GET', `/api/v1/projects/${fresh.id}/mcp`)).json;
+  for (const n of NEW) assert.ok(settings.mcpTools.includes(n), `${n} is in a new project's list`);
+  assert.equal(settings.mcpEnabled, false, 'the server itself stays off');
+  assert.ok(!settings.mcpTools.includes('summarize_session'));
+
+  const set = (tools: string[]) => h.owner.query('UPDATE projects SET mcp_tools = $2::text[] WHERE id = $1', [project.id, tools]);
+  const get = async () => (await h.owner.query('SELECT mcp_tools FROM projects WHERE id = $1', [project.id])).rows[0].mcp_tools as string[];
+  const sorted = (a: string[]) => [...a].sort();
+  const cases: [string, string[], string[]][] = [
+    ['10-tool default', OLD, [...OLD, ...MID, ...NEW]],
+    ['13-tool default', [...OLD, ...MID], [...OLD, ...MID, ...NEW]],
+    ['13-tool default, other order', [...OLD, ...MID].reverse(), [...[...OLD, ...MID].reverse(), ...NEW]],
+    ['13 tools, one removed', [...OLD, ...MID].slice(1), [...OLD, ...MID].slice(1)],
+    ['13 tools, one swapped', [...OLD, ...MID].slice(1).concat('toggle_flag'), [...OLD, ...MID].slice(1).concat('toggle_flag')],
+    ['10 tools, one added', [...OLD, 'toggle_flag'], [...OLD, 'toggle_flag']],
+    ['14 tools: default plus one', [...OLD, ...MID, 'summarize_session'], [...OLD, ...MID, 'summarize_session']],
+    ['one of the new tools already ticked on a customised list', ['list_events', 'get_heatmap'], ['list_events', 'get_heatmap']],
+    ['empty (admin unticked everything)', [], []],
+    ['already 16', [...OLD, ...MID, ...NEW], [...OLD, ...MID, ...NEW]],
+  ];
+  for (const [label, before_, after_] of cases) {
+    await set(before_);
+    await h.owner.query(sql);
+    assert.deepEqual(sorted(await get()), sorted(after_), label);
+    await h.owner.query(sql);
+    assert.deepEqual(sorted(await get()), sorted(after_), `${label} (second run)`);
+  }
+});

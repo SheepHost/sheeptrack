@@ -9,8 +9,8 @@ const MAIL = 'jane.doe@example.com';
 const tool = (n: string) => RESULT_TOOLS.find((t) => t.name === n)!;
 const fakeCtx = (parts: Record<string, unknown>) => ({ t: { projectId: 'p', orgId: 'o' }, ...parts }) as unknown as ToolCtx;
 
-test('the new tools are registered, read-only and opt-in (off in the column default)', () => {
-  for (const t of RESULT_TOOLS) { assert.ok(TOOLS.includes(t)); assert.equal(t.write, false); assert.equal(t.optIn, true); }
+test('the new tools are registered, read-only and in the column default', () => {
+  for (const t of RESULT_TOOLS) { assert.ok(TOOLS.includes(t)); assert.equal(t.write, false); assert.ok(!t.optIn); }
   assert.deepEqual(RESULT_TOOLS.map((t) => t.name), ['get_dashboard_results', 'list_heatmap_pages', 'get_heatmap']);
 });
 
