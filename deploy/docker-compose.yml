@@ -25,9 +25,16 @@ services:
       # Non-owner application role (RLS applied). The password is set by scripts/migrate.mjs.
       # APP_DB_PASSWORD and POSTGRES_PASSWORD: alphanumeric (no characters to encode in the URL).
       DATABASE_URL: postgresql://sheeptrack_app:${APP_DB_PASSWORD:?}@db:5432/sheeptrack
+      # Owner connection: used only by the startup migrations. entrypoint.sh drops it from the server process when DATABASE_BACKUP_URL is set (BACKUP_DB_PASSWORD set).
       DATABASE_MIGRATE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?}@db:5432/sheeptrack
+      # Read-only role for the daily pg_dump (created by scripts/migrate.mjs, password set from this URL). Alphanumeric password.
+      # Optional: when BACKUP_DB_PASSWORD is unset this stays empty and the backup keeps using the owner URL above.
+      DATABASE_BACKUP_URL: ${BACKUP_DB_PASSWORD:+postgresql://sheeptrack_backup:${BACKUP_DB_PASSWORD}@db:5432/sheeptrack}
       DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-20}
       ANALYTICS_CONCURRENCY: ${ANALYTICS_CONCURRENCY:-5}
+      ANALYTICS_QUEUE_MAX: ${ANALYTICS_QUEUE_MAX:-256}
+      ANALYTICS_QUEUE_PER_ORG: ${ANALYTICS_QUEUE_PER_ORG:-64}
+      ANALYTICS_QUEUE_WAIT_MS: ${ANALYTICS_QUEUE_WAIT_MS:-20000}
       S3_ENDPOINT: ${S3_ENDPOINT:?}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_BUCKET: ${S3_BUCKET:-sheeptrack}
@@ -41,6 +48,10 @@ services:
       PLAYER_ORIGIN: ${PLAYER_ORIGIN:-}
       # GeoIP (country of visitors, used by flag rules): path of a MaxMind-format .mmdb file inside the container (mount it with a volume). Empty = off.
       GEOIP_DB_PATH: ${GEOIP_DB_PATH:-}
+      # Self-hosted licence key for the paid modules (bound to the host of PUBLIC_URL), verified offline. Empty = community edition, paid modules off.
+      SHEEPTRACK_LICENSE_KEY: ${SHEEPTRACK_LICENSE_KEY:-}
+      # Commercial edition (ee/) switch: "off" ignores it even when the image embeds it. Empty = load it if present.
+      SHEEPTRACK_EE: ${SHEEPTRACK_EE:-}
       TENANCY_MODE: ${TENANCY_MODE:-single}
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
       SMTP_URL: ${SMTP_URL:-}

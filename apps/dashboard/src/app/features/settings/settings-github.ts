@@ -174,7 +174,7 @@ export class SettingsGithub {
     try {
       this.fill(await firstValueFrom(this.api.setGithub(p.id, b)));
       this.toasts.show(this.t(first ? 'github.connectedToast' : 'settings.saved'), 'success');
-      await this.ws.refresh().catch(() => undefined); // the chip and the error pages read the repo from the project
+      await this.ws.refresh({ silent: true }).catch(() => undefined); // the chip and the error pages read the repo from the project
     } catch (err) { this.formError.set(reason(err, this.t('settings.saveFailed'))); } finally { this.busy.set(false); }
   }
 
@@ -185,7 +185,7 @@ export class SettingsGithub {
     try {
       await firstValueFrom(this.api.deleteGithub(p.id));
       this.toasts.show(this.t('github.disconnected'), 'success');
-      await this.ws.refresh().catch(() => undefined);
+      await this.ws.refresh({ silent: true }).catch(() => undefined);
       await this.load();
     } catch (err) { this.toasts.show(reason(err, this.t('settings.saveFailed')), 'error'); } finally { this.busy.set(false); }
   }

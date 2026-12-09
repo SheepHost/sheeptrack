@@ -5,7 +5,7 @@ import { I18n } from '../../core/i18n';
 import { Badge, Button, Skeleton, Toasts } from '../../ui';
 import { Select } from '../../ui/select';
 import { LoadError } from '../observe/load-error';
-import { GB, MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, seatFloor, usageRows } from './billing.logic';
+import { PLANNED_MODULES, GB, MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, seatFloor, usageRows } from './billing.logic';
 import { Entitlements } from './entitlements';
 import { BillingCatalog, Billing, BillingOrder, CatalogPlan, Limits, OrganizationApi, PlanKey, SoldPlan } from './organization.api';
 
@@ -84,7 +84,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
                 @if (p.key === 'free') { <li>{{ t('org.billing.feat.noModule') }}</li> }
                 @else {
                   @if (p.key === 'enterprise') { <li>{{ t('org.billing.feat.everythingPremium') }}</li> }
-                  @for (m of moduleList(p.key); track m) { <li>{{ t('premium.module.' + m) }}</li> }
+                  @for (m of moduleList(p.key); track m) { <li>{{ moduleLabel(m) }}</li> }
                 }
               </ul>
               @if (p.key === 'enterprise') {
@@ -225,6 +225,7 @@ export class OrganizationBilling {
   protected planName(key: PlanKey) { return this.t('org.billing.plan.' + key); }
   protected action(plan: SoldPlan): PlanAction { return planAction(plan, this.current(), this.paid(), this.data()?.seats ?? null, this.seats()); }
   protected priced(p: CatalogPlan) { return p.prices[this.currency()] != null; }
+  protected moduleLabel(m: string) { const name = this.t('premium.module.' + m); return PLANNED_MODULES.includes(m) ? this.t('org.billing.feat.planned', { name }) : name; }
   protected moduleList(key: PlanKey) { return extraModules(this.catalog(), key); }
   protected priceLabel(p: CatalogPlan) {
     if (p.key === 'free') return this.t('org.billing.free');

@@ -499,3 +499,155 @@ test('R10 repo changed: every issue link cleared and autoSince reset; disconnect
   const actions = (await h.owner.query(`SELECT action FROM audit_log WHERE target = $1 AND action LIKE 'github.%' ORDER BY ts`, [p.id])).rows.map((x) => x.action);
   assert.deepEqual(actions, ['github.connect', 'github.connect', 'github.disconnect']);
 });
+
+// ---------- suspect commit ----------
+
+const sha = (n: number) => n.toString(16).padStart(40, '0');
+const range = (startingLine: number, endingLine: number, n: number, login: string | null = 'octocat', message = `fix: change ${n}\n\nlong body`) =>
+  ({ startingLine, endingLine, sha: sha(n), message, date: '2026-11-20T10:00:00Z', login });
+const graphqlCalls = () => gh.calls.filter((c) => c.path === '/graphql').length;
+const ingestStack = (p: { publicKey: string }, message: string, stack: string | undefined, release: string | undefined) => new Client(h.base).req('POST', '/i/v1/events', {
+  api_key: p.publicKey, sent_at: '',
+  batch: [{ id: uuid7(), event: '$error', ts: new Date().toISOString(), distinct_id: 'u1', session_id: `ses_${randomUUID()}`,
+    props: { type: 'TypeError', message, fingerprint: `fp-${message}`, ...(stack ? { stack } : {}), ...(release ? { release } : {}) } }],
+});
+const suspect = (pid: string, id: string) => A.client.req('GET', `/api/v1/projects/${pid}/issues/${id}/suspect-commit`);
+const frames = (...f: string[]) => `TypeError: boom\n${f.map((x) => `    at ${x}`).join('\n')}`;
+
+test('suspect commit: blame of the top in-app frame at the release tag, public data only, cached, one GitHub call for concurrent reads', async () => {
+  const p = await newProject('gh-suspect');
+  const repo = gh.addRepo('acme/suspect', { private: false });
+  repo.blame.set('v1.0.0:web/src/app/checkout.ts', [range(1, 9, 1), range(10, 20, 2, 'alice'), range(21, 30, 3, null)]);
+  await connect(p.id, { repo: 'acme/suspect', token: 'good-token', sourceRoot: 'web', tagPrefix: 'v' });
+  // node_modules and URL frames are skipped: the first frame inside the app is blamed.
+  await ingestStack(p, 'suspect one', frames('a (node_modules/lib/index.js:5:5)', 'b (https://cdn.example.com/x.js:1:1)', 'c (src/app/checkout.ts:10:3)', 'd (src/app/other.ts:1:1)'), '1.0.0');
+  const i = await issueOf(p.id, 'suspect one');
+  const before = graphqlCalls();
+  const rs = await Promise.all([1, 2, 3, 4, 5].map(() => suspect(p.id, i.id)));
+  assert.equal(graphqlCalls() - before, 1, 'five readers at once make one GitHub call');
+  for (const r of rs) assert.deepEqual(r.json, {
+    commit: { sha: sha(2), authorLogin: 'alice', message: 'fix: change 2', committedAt: '2026-11-20T10:00:00.000Z', url: `https://github.example.test/acme/suspect/commit/${sha(2)}` },
+    reason: null, frame: { path: 'web/src/app/checkout.ts', line: 10, ref: 'v1.0.0' },
+  });
+  assert.doesNotMatch(JSON.stringify(rs[0].json), /@[a-z]+\./i, 'no e-mail anywhere');
+  const again = await suspect(p.id, i.id);
+  assert.equal(again.json.commit.sha, sha(2));
+  assert.equal(graphqlCalls() - before, 1, 'second read served from the cache');
+  const row = (await h.owner.query('SELECT found, expires_at FROM github_blame_cache WHERE project_id = $1', [p.id])).rows;
+  assert.equal(row.length, 1);
+  assert.ok(row[0].found);
+
+  // An expired row is read again from GitHub.
+  await h.owner.query(`UPDATE github_blame_cache SET expires_at = now() - interval '1 second' WHERE project_id = $1`, [p.id]);
+  repo.blame.set('v1.0.0:web/src/app/checkout.ts', [range(1, 30, 4)]);
+  assert.equal((await suspect(p.id, i.id)).json.commit.sha, sha(4));
+  assert.equal(graphqlCalls() - before, 2);
+  assert.equal((await h.owner.query('SELECT count(*)::int AS n FROM github_blame_cache WHERE project_id = $1', [p.id])).rows[0].n, 1, 'the row is replaced, not doubled');
+});
+
+test('suspect commit: author without a GitHub login, first and last line of a range, a line past the file, a missing file or tag', async () => {
+  const p = await newProject('gh-suspect-edges');
+  const repo = gh.addRepo('acme/suspect-edges', { private: false });
+  repo.blame.set('v2.0.0:src/a.ts', [range(1, 5, 5, null), range(6, 8, 6, 'bob')]);
+  await connect(p.id, { repo: 'acme/suspect-edges', token: 'good-token', tagPrefix: 'v' });
+  const check = async (msg: string, stack: string | undefined, release: string | undefined) => {
+    await ingestStack(p, msg, stack, release);
+    return (await suspect(p.id, (await issueOf(p.id, msg)).id)).json;
+  };
+  const first = await check('edge first', frames('f (src/a.ts:1:1)'), '2.0.0');
+  assert.equal(first.commit.sha, sha(5)); assert.equal(first.commit.authorLogin, null);
+  assert.equal((await check('edge last range end', frames('f (src/a.ts:5:1)'), '2.0.0')).commit.sha, sha(5));
+  assert.equal((await check('edge next range start', frames('f (src/a.ts:6:1)'), '2.0.0')).commit.sha, sha(6));
+  assert.equal((await check('edge last line', frames('f (src/a.ts:8:1)'), '2.0.0')).commit.sha, sha(6));
+  const past = await check('edge past end', frames('f (src/a.ts:9:1)'), '2.0.0');
+  assert.deepEqual([past.commit, past.reason], [null, 'not_found']);
+  assert.equal((await check('edge no file', frames('f (src/missing.ts:1:1)'), '2.0.0')).reason, 'not_found');
+  assert.equal((await check('edge no tag', frames('f (src/a.ts:1:1)'), '9.9.9')).reason, 'not_found');
+  assert.equal((await check('edge only deps', frames('f (node_modules/x/y.js:1:1)', 'g (https://cdn.example.com/a.js:1:1)'), '2.0.0')).reason, 'no_frame');
+  assert.equal((await check('edge no release', frames('f (src/a.ts:1:1)'), undefined)).reason, 'no_release');
+  assert.equal((await check('edge no stack', undefined, '2.0.0')).reason, 'no_release');
+  assert.equal((await check('edge odd release', frames('f (src/a.ts:1:1)'), '2.0.0~1')).reason, 'no_frame', 'revision syntax in a release is never sent to GitHub');
+  assert.equal((await check('edge dotdot', frames('f (src/../etc/passwd:1:1)'), '2.0.0')).reason, 'no_frame', 'a path climbing in the middle is no repo path');
+  assert.equal((await check('edge relative', frames('f (../../src/missing2.ts:1:1)'), '2.0.0')).reason, 'not_found', 'leading ../ is the build output folder: the repo path follows');
+  // A miss is remembered for a short while only.
+  const msg = 'edge past end', n = graphqlCalls();
+  await suspect(p.id, (await issueOf(p.id, msg)).id);
+  assert.equal(graphqlCalls(), n, 'a miss is cached');
+  const miss = (await h.owner.query('SELECT expires_at - now() AS left FROM github_blame_cache WHERE project_id = $1 AND NOT found LIMIT 1', [p.id])).rows[0];
+  assert.ok(miss.left.minutes <= 10 && !miss.left.hours && !miss.left.days, 'short expiry for a miss');
+  // The sha release is used as it is.
+  repo.blame.set(`${sha(7)}:src/a.ts`, [range(1, 3, 8)]);
+  assert.equal((await check('edge sha release', frames('f (src/a.ts:2:1)'), sha(7))).commit.sha, sha(8));
+});
+
+test('suspect commit: not linked, unknown issue, role and tenant checks', async () => {
+  const p = await newProject('gh-suspect-roles');
+  await ingestStack(p, 'roles boom', frames('f (src/a.ts:1:1)'), '1.0.0');
+  const i = await issueOf(p.id, 'roles boom');
+  assert.equal((await suspect(p.id, i.id)).json.reason, 'not_linked');
+  assert.equal((await suspect(p.id, randomUUID())).status, 404);
+  assert.equal((await suspect(p.id, 'nope')).status, 404);
+  const B = await signup(h.base, 'github-foreign');
+  assert.equal((await B.client.req('GET', `/api/v1/projects/${p.id}/issues/${i.id}/suspect-commit`)).status, 404, 'another organization sees nothing');
+});
+
+test('suspect commit: rate limit and refused token pause the project; cached answers still served, GitHub not asked while paused', async () => {
+  const p = await newProject('gh-suspect-pause');
+  const repo = gh.addRepo('acme/suspect-pause', { private: false });
+  repo.blame.set('v1.0.0:src/a.ts', [range(1, 9, 9)]);
+  await connect(p.id, { repo: 'acme/suspect-pause', token: 'good-token', tagPrefix: 'v' });
+  await ingestStack(p, 'pause cached', frames('f (src/a.ts:1:1)'), '1.0.0');
+  await ingestStack(p, 'pause fresh', frames('f (src/a.ts:2:1)'), '1.0.0');
+  const cached = await issueOf(p.id, 'pause cached'), fresh = await issueOf(p.id, 'pause fresh');
+  assert.equal((await suspect(p.id, cached.id)).json.commit.sha, sha(9));
+
+  const reset = Math.floor(Date.now() / 1000) + 3600;
+  gh.force({ path: /^\/graphql$/, status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) } });
+  const limited = await suspect(p.id, fresh.id);
+  assert.equal(limited.status, 200);
+  assert.deepEqual([limited.json.commit, limited.json.reason], [null, 'paused']);
+  assert.equal(new Date((await link(p.id)).paused_until).getTime(), reset * 1000, 'paused until the reset');
+  const n = graphqlCalls();
+  assert.equal((await suspect(p.id, fresh.id)).json.reason, 'paused');
+  assert.equal(graphqlCalls(), n, 'no call while paused');
+  assert.equal((await suspect(p.id, cached.id)).json.commit.sha, sha(9), 'a cached answer is still served');
+
+  await h.owner.query('UPDATE github_links SET paused_until = NULL WHERE project_id = $1', [p.id]);
+  gh.force({ path: /^\/graphql$/, status: 401 });
+  assert.equal((await suspect(p.id, fresh.id)).json.reason, 'paused');
+  const l = await link(p.id);
+  assert.match(l.last_error, /refused the token/);
+  assert.ok(new Date(l.paused_until) > new Date(), 'auth failure pause');
+
+  await h.owner.query('UPDATE github_links SET paused_until = NULL, last_error = NULL WHERE project_id = $1', [p.id]);
+  gh.force({ path: /^\/graphql$/, status: 502 });
+  const down = await suspect(p.id, fresh.id);
+  assert.deepEqual([down.status, down.json.reason], [200, 'unavailable']);
+  assert.equal((await link(p.id)).paused_until, null, 'a 5xx does not pause the project');
+  assert.equal((await suspect(p.id, fresh.id)).json.commit.sha, sha(9), 'and the next read works; nothing was cached for the failure');
+});
+
+test('suspect commit: a GraphQL rate limit (answered 200) pauses the project; disconnecting and changing repo drop the cache', async () => {
+  const p = await newProject('gh-suspect-gql');
+  const repo = gh.addRepo('acme/suspect-gql', { private: false });
+  repo.blame.set('v1.0.0:src/a.ts', [range(1, 9, 10)]);
+  await connect(p.id, { repo: 'acme/suspect-gql', token: 'good-token', tagPrefix: 'v' });
+  await ingestStack(p, 'gql boom', frames('f (src/a.ts:1:1)'), '1.0.0');
+  const i = await issueOf(p.id, 'gql boom');
+  gh.failGraphql('RATE_LIMITED');
+  assert.equal((await suspect(p.id, i.id)).json.reason, 'paused');
+  assert.ok(new Date((await link(p.id)).paused_until) > new Date());
+  await h.owner.query('UPDATE github_links SET paused_until = NULL WHERE project_id = $1', [p.id]);
+  assert.equal((await suspect(p.id, i.id)).json.commit.sha, sha(10));
+  const cached = async () => (await h.owner.query('SELECT count(*)::int AS n FROM github_blame_cache WHERE project_id = $1', [p.id])).rows[0].n;
+  assert.equal(await cached(), 1);
+  const other2 = gh.addRepo('acme/suspect-gql2', { private: false });
+  other2.blame.set('v1.0.0:src/a.ts', [range(1, 9, 11)]);
+  assert.equal((await connect(p.id, { repo: 'acme/suspect-gql2', token: 'good-token' })).status, 200);
+  assert.equal(await cached(), 0, 'another repo: nothing of the old one is kept');
+  assert.equal((await suspect(p.id, i.id)).json.commit.sha, sha(11));
+  assert.equal(await cached(), 1);
+  assert.equal((await A.client.req('DELETE', `/api/v1/projects/${p.id}/github`)).status, 204);
+  assert.equal(await cached(), 0, 'disconnect clears it');
+  assert.equal((await suspect(p.id, i.id)).json.reason, 'not_linked');
+});
