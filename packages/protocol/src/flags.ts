@@ -110,17 +110,16 @@ export function semverCmp(a: string, b: string): number {
   return pa.pre.length === pb.pre.length ? 0 : pa.pre.length < pb.pre.length ? -1 : 1;
 }
 
-const valueList = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : [String(value)]);
+const valueList = (value: unknown): string[] => ([] as unknown[]).concat(value).map(String);
 
-/** Compiled patterns, so a pattern is built once and not once per condition per evaluation. Bounded: emptied when full. Patterns have no g/y flag, so test() keeps no state. */
-const regexCache = new Map<string, RegExp | null>();
-const REGEX_CACHE_MAX = 500;
-function compiled(pattern: string): RegExp | null {
+/** Compiled patterns, so a pattern is built once and not once per condition per evaluation. Bounded: emptied at 500 entries. Patterns have no g/y flag, so test() keeps no state. */
+const regexCache = new Map<string, RegExp>();
+function compiled(pattern: string): RegExp {
   let re = regexCache.get(pattern);
-  if (re === undefined) {
-    if (regexCache.size >= REGEX_CACHE_MAX) regexCache.clear();
+  if (!re) {
+    if (regexCache.size > 499) regexCache.clear();
     // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- same vetted, length-capped pattern as the caller
-    try { re = new RegExp(pattern); } catch { re = null; }
+    try { re = new RegExp(pattern); } catch { re = /(?!)/; } // an invalid pattern never matches
     regexCache.set(pattern, re);
   }
   return re;
@@ -141,7 +140,7 @@ export function matchCondition(c: Condition, props: Record<string, unknown>): bo
     case 'ncontains': return !s.toLowerCase().includes(String(c.value).toLowerCase());
     // Fail closed on long inputs (anti-ReDoS, no truncation differential). Patterns MUST be validated (safe-regex) when a flag is saved.
     // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- pattern is admin-defined and vetted at save time by the server (regexProblem); input capped at 1024, pattern capped at 200 here
-    case 'regex': if (s.length > 1024 || String(c.value).length > 200) return false; try { return compiled(String(c.value))?.test(s) ?? false; } catch { return false; }
+    case 'regex': if (s.length > 1024 || String(c.value).length > 200) return false; return compiled(String(c.value)).test(s);
     case 'gt': return Number(v) > Number(c.value);
     case 'gte': return Number(v) >= Number(c.value);
     case 'lt': return Number(v) < Number(c.value);
