@@ -30,6 +30,20 @@ export class RateLimiter {
     };
   }
 
+  /** Seconds to wait before one token would be available, without taking any (0 when one is). */
+  peek(key: string, rate: number, burst = rate * 2, now = Date.now()): number {
+    burst = Math.max(1, burst);
+    const b = this.buckets.get(key);
+    if (!b) return 0;
+    const tokens = Math.min(burst, b.tokens + ((now - b.ts) / 1000) * rate);
+    return tokens >= 1 ? 0 : Math.max(1, Math.ceil((1 - tokens) / rate));
+  }
+
+  /** Forgets a bucket (it starts full again). */
+  clear(key: string) {
+    this.buckets.delete(key);
+  }
+
   /** Drops buckets idle for `idleMs` (they would be full again anyway). */
   sweep(idleMs = 600_000, now = Date.now()) {
     for (const [k, b] of this.buckets) if (now - b.ts > idleMs) this.buckets.delete(k);
