@@ -34,9 +34,9 @@ test('resource scopes: a key sees the tools of its areas only, wildcards unchang
 
 test('the column default (schema + migration) allows exactly the read tools that are not opt-in', () => {
   const schema = readFileSync(new URL('../../prisma/schema.prisma', import.meta.url), 'utf8');
-  // The newest migration that sets the default wins: each change of the catalog adds one that redefines it.
+  // The newest migration that sets the default wins: each change of the catalog adds one that redefines it (a data migration that only updates lists does not count).
   const dir = new URL('../../prisma/migrations/', import.meta.url);
-  const migration = readdirSync(dir).filter((d) => /^\d+_/.test(d)).sort().reverse().map((d) => readFileSync(new URL(`${d}/migration.sql`, dir), 'utf8')).find((sql) => /mcp_tools/.test(sql) && /ARRAY\[/.test(sql))!;
+  const migration = readdirSync(dir).filter((d) => /^\d+_/.test(d)).sort().reverse().map((d) => readFileSync(new URL(`${d}/migration.sql`, dir), 'utf8')).find((sql) => /mcp_tools/.test(sql) && /DEFAULT ARRAY\[/.test(sql))!;
 
   assert.equal(schema.match(/mcpTools .*@default\(\[(.*?)\]\)/)![1], DEFAULT_READ.map((n) => `"${n}"`).join(', '));
   assert.equal(migration.match(/ARRAY\[(.*?)\]/)![1], DEFAULT_READ.map((n) => `'${n}'`).join(', '));

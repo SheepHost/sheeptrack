@@ -28,7 +28,9 @@ Une fois activé, un assistant peut par exemple répondre à « combien d'inscri
 - **list_cohorts**, **list_dashboards**, **list_annotations** : nom et taille des cohortes (ni règles ni membres), titres des widgets des tableaux de bord (sans leurs requêtes) et notes datées posées sur les graphiques ;
 - **install_check** : le diagnostic d'installation, avec la correction de chaque problème.
 
-Les projets qui avaient déjà réglé cette liste ne reçoivent pas les trois nouveaux outils d'office : un administrateur les coche dans [Paramètres > Agents IA (MCP)](/settings/mcp).
+Les projets qui avaient encore la liste par défaut d'origine ont reçu les trois outils cohortes, tableaux de bord et notes ; une liste modifiée par un administrateur reste telle quelle, il faut alors les cocher dans [Paramètres > Agents IA (MCP)](/settings/mcp).
+
+Trois autres outils ne sont pas cochés par défaut, car ils lancent des analyses : **get_dashboard_results** (les résultats des widgets d'un tableau de bord, chemins de pages masqués ; un widget découpé par une propriété n'est servi que pour le navigateur, le pays, le système et la plateforme, et les widgets de corrélation et d'attribution ne sont pas disponibles), **list_heatmap_pages** et **get_heatmap** (comptages de clics et de défilement d'une page, sans élément ni visiteur).
 
 L'outil **summarize_session** n'est pas coché par défaut : il demande un résumé IA d'une session (intention, issue, points de friction, étapes de reproduction et phases de la session) et chaque nouveau résumé coûte un appel au modèle. Générer un résumé demande une clé Claude : la clé propre à l'organisation, configurée dans **Organisation > IA**, est utilisée en priorité ; sinon, les identifiants de l'instance (\`ANTHROPIC_API_KEY\` ou \`CLAUDE_CODE_OAUTH_TOKEN\`), s'ils sont configurés. Le résumé est construit à partir des événements de la session, jamais de la vidéo : ni identifiant d'utilisateur, ni e-mail, ni valeur saisie, ni paramètre d'URL n'est envoyé au modèle ni renvoyé à l'assistant. Un résumé déjà généré est renvoyé tel quel, sauf si l'assistant demande \`regenerate\`.
 

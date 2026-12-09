@@ -16,6 +16,7 @@ import { CohortsService } from '../cohorts/cohorts.service.js';
 import { DashboardsService } from '../dashboards/dashboards.service.js';
 import { ExperimentsService } from '../experiments/experiments.service.js';
 import { FlagsService } from '../flags/flags.service.js';
+import { HeatmapsService } from '../heatmaps/heatmaps.service.js';
 import { IngestService } from '../ingest/ingest.service.js';
 import { IssuesService } from '../issues/issues.service.js';
 import { MODULE_GATE, type ModuleGate } from '../modules/gate.js';
@@ -43,6 +44,7 @@ export class McpController {
     private readonly experiments: ExperimentsService, private readonly issues: IssuesService, private readonly ingest: IngestService,
     @Optional() @Inject(SESSION_SUMMARIZER) private readonly summarizer: SessionSummarizer | undefined, @Inject(MODULE_GATE) private readonly gate: ModuleGate,
     private readonly cohorts: CohortsService, private readonly dashboards: DashboardsService,
+    private readonly heatmaps: HeatmapsService,
   ) {}
 
   @Post()
@@ -59,7 +61,7 @@ export class McpController {
     const ctx: ToolCtx = {
       t: { ...t, orgId: t.orgId!, projectId: t.projectId }, publicKey: project.publicKey, req,
       analytics: this.analytics, flags: this.flags, experiments: this.experiments, issues: this.issues, ingest: this.ingest, summarizer: this.summarizer, gate: this.gate,
-      cohorts: this.cohorts, dashboards: this.dashboards,
+      cohorts: this.cohorts, dashboards: this.dashboards, heatmaps: this.heatmaps,
     };
     const server = new McpServer({ name: 'sheeptrack', version: '1.0.0' });
     const tools = allowedTools(project, p.scopes).filter((x) => x.name !== 'summarize_session' || this.summarizer); // ai_replay lives in the commercial edition
