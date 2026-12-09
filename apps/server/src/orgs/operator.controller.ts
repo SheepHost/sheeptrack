@@ -2,7 +2,7 @@ import { Body, ConflictException, Controller, Delete, ForbiddenException, Get, H
 import { ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { AuthService } from '../auth/auth.service.js';
-import { NoTenant, Tenant } from '../auth/decorators.js';
+import { NoTenant, Operator, Tenant } from '../auth/decorators.js';
 import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
@@ -32,6 +32,7 @@ export function validatePlanJson(limits?: Record<string, unknown>, features?: Re
 /** Instance operator (OPERATOR_EMAILS): plans, organizations, support "log in as". */
 @ApiTags('operator')
 @NoTenant()
+@Operator()
 @Controller('api/v1/operator')
 export class OperatorController {
   constructor(
@@ -39,22 +40,22 @@ export class OperatorController {
     private readonly billing: BillingService, private readonly entitlements: EntitlementsService, private readonly admin: OperatorAdminService,
   ) {}
 
-  private async op(t: TenantStore) {
+  /** The caller was already checked by the global guard (@Operator() on the class): this only narrows the principal type. */
+  private operator(t: TenantStore) {
     const p = t.principal;
-    if (p?.kind !== 'user' || p.support || !(await this.auth.isOperator(p.id))) throw new ForbiddenException();
+    if (p?.kind !== 'user') throw new ForbiddenException();
     return p;
   }
 
   // ---- plans (FR-ORG-07); changes reach ingestion within its 30 s cache, no restart ----
   @Get('plans')
-  async plans(@Tenant() t: TenantStore) {
-    await this.op(t);
+  async plans() {
     return this.prisma.plan.findMany({ orderBy: { name: 'asc' }, include: { _count: { select: { organizations: true } } } });
   }
 
   @Post('plans')
   async createPlan(@Tenant() t: TenantStore, @Body() dto: PlanDto) {
-    const p = await this.op(t);
+    const p = this.operator(t);
     validatePlanJson(dto.limits, dto.features);
     const plan = await this.prisma.plan.create({ data: { name: dto.name, limits: (dto.limits ?? {}) as object, features: (dto.features ?? {}) as object, stripePriceId: dto.stripePriceId, monthlyPriceCents: dto.monthlyPriceCents } })
       .catch(() => { throw new HttpException('Plan name or Stripe price already used', HttpStatus.CONFLICT); });
@@ -64,7 +65,7 @@ export class OperatorController {
 
   @Patch('plans/:id')
   async updatePlan(@Tenant() t: TenantStore, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdatePlanDto) {
-    const p = await this.op(t);
+    const p = this.operator(t);
     validatePlanJson(dto.limits, dto.features);
     const plan = await this.prisma.plan.update({ where: { id }, data: { name: dto.name, limits: dto.limits as object | undefined, features: dto.features as object | undefined, stripePriceId: dto.stripePriceId, monthlyPriceCents: dto.monthlyPriceCents } })
       .catch((e) => { throw dbCode(e) === 'P2002' ? new HttpException('Plan name or Stripe price already used', HttpStatus.CONFLICT) : new NotFoundException(); });
@@ -76,7 +77,7 @@ export class OperatorController {
   @Delete('plans/:id')
   @HttpCode(204)
   async deletePlan(@Tenant() t: TenantStore, @Param('id', ParseUUIDPipe) id: string) {
-    const p = await this.op(t);
+    const p = this.operator(t);
     const inUse = (n: number) => new HttpException({ statusCode: 409, message: 'Plan is still used by organizations', organizations: n }, HttpStatus.CONFLICT);
     const used = await this.prisma.organization.count({ where: { planId: id } });
     if (used) throw inUse(used);
@@ -87,8 +88,7 @@ export class OperatorController {
 
   // ---- hosted-offer catalog (Premium and Enterprise plans): allowances, products, Stripe prices ----
   @Get('billing')
-  async billingCatalog(@Tenant() t: TenantStore) {
-    await this.op(t);
+  async billingCatalog() {
     return {
       settings: await this.prisma.billingSettings.findUnique({ where: { id: 'default' } }),
       products: await this.prisma.billingProduct.findMany({ orderBy: [{ sortOrder: 'asc' }, { key: 'asc' }], include: { prices: { orderBy: { createdAt: 'asc' } } } }),
@@ -98,14 +98,13 @@ export class OperatorController {
   /** Allowances are validated as the plan limits are: known keys, non-negative integers. */
   /** Stripe configuration as the server sees it (keys present or not, test or live mode, prices read): never the keys themselves. */
   @Get('billing/status')
-  async billingConfig(@Tenant() t: TenantStore) {
-    await this.op(t);
+  async billingConfig() {
     return this.admin.billingStatus();
   }
 
   @Patch('billing/settings')
   async updateBillingSettings(@Tenant() t: TenantStore, @Body() dto: BillingSettingsDto) {
-    const p = await this.op(t);
+    const p = this.operator(t);
     for (const limits of [dto.freeLimits, dto.premiumLimits, dto.enterpriseLimits]) {
       for (const [k, v] of Object.entries(limits ?? {})) {
         if (!QUOTA_KEYS.includes(k as never)) throw new HttpException(`unknown limit "${k}"`, HttpStatus.BAD_REQUEST);
@@ -123,7 +122,7 @@ export class OperatorController {
 
   @Patch('billing/products/:key')
   async updateBillingProduct(@Tenant() t: TenantStore, @Param('key') key: string, @Body() dto: BillingProductDto) {
-    const p = await this.op(t);
+    const p = this.operator(t);
     const row = await this.prisma.billingProduct.update({ where: { key }, data: dto }).catch(() => { throw new NotFoundException(); });
     await this.admin.log(p.id, 'operator.billing.product', key, { fields: Object.keys(dto).filter((k) => (dto as Record<string, unknown>)[k] !== undefined) });
     return row;
@@ -132,7 +131,7 @@ export class OperatorController {
   /** Registers a Stripe price for a product; its currency and amount are read from Stripe at once (never typed in). */
   @Post('billing/prices')
   async addBillingPrice(@Tenant() t: TenantStore, @Body() dto: BillingPriceDto) {
-    const p = await this.op(t);
+    const p = this.operator(t);
     if (!isSoldPlan(dto.productKey) || !(await this.prisma.billingProduct.findUnique({ where: { key: dto.productKey } }))) throw new HttpException(`unknown product "${dto.productKey}" (premium or enterprise)`, HttpStatus.BAD_REQUEST);
     await this.prisma.billingPrice.create({ data: { stripePriceId: dto.stripePriceId, productKey: dto.productKey } })
       .catch(() => { throw new HttpException('Stripe price already registered', HttpStatus.CONFLICT); });
@@ -144,22 +143,20 @@ export class OperatorController {
   @Delete('billing/prices/:id')
   @HttpCode(204)
   async removeBillingPrice(@Tenant() t: TenantStore, @Param('id') id: string) {
-    const p = await this.op(t);
+    const p = this.operator(t);
     const row = await this.prisma.billingPrice.delete({ where: { stripePriceId: id } }).catch(() => { throw new NotFoundException(); });
     await this.admin.log(p.id, 'operator.billing.price.remove', id, { productKey: row.productKey });
   }
 
   // ---- overview and journal ----
   @Get('overview')
-  async overview(@Tenant() t: TenantStore) {
-    await this.op(t);
+  async overview() {
     return this.admin.overview();
   }
 
   /** The operator's own journal (newest first); `before` is the `nextBefore` of the previous page. */
   @Get('audit')
-  async journal(@Tenant() t: TenantStore, @Query() q: Record<string, unknown>) {
-    await this.op(t);
+  async journal(@Query() q: Record<string, unknown>) {
     const limit = q.limit === undefined ? 25 : Number(q.limit);
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new HttpException('"limit" must be an integer between 1 and 100', HttpStatus.BAD_REQUEST);
     let before: string | undefined;
@@ -173,20 +170,18 @@ export class OperatorController {
   // ---- organizations ----
   /** Paginated, searchable (name, id, member e-mail), sortable; usage of the month and effective limits for the rows of the page. */
   @Get('organizations')
-  async orgs(@Tenant() t: TenantStore, @Query() q: Record<string, unknown>) {
-    await this.op(t);
+  async orgs(@Query() q: Record<string, unknown>) {
     return this.admin.list(parseOrgListQuery(q));
   }
 
   @Get('organizations/:id')
-  async org(@Tenant() t: TenantStore, @Param('id', ParseUUIDPipe) id: string) {
-    await this.op(t);
+  async org(@Param('id', ParseUUIDPipe) id: string) {
     return this.admin.detail(id);
   }
 
   @Patch('organizations/:id')
   async updateOrg(@Tenant() t: TenantStore, @Param('id', ParseUUIDPipe) id: string, @Body() dto: OperatorOrgDto) {
-    const p = await this.op(t);
+    const p = this.operator(t);
     if (dto.planId === undefined && dto.status === undefined) throw new HttpException('Nothing to change: send planId and/or status', HttpStatus.BAD_REQUEST);
     if (dto.planId && !(await this.prisma.plan.findUnique({ where: { id: dto.planId }, select: { id: true } }))) throw new HttpException('Unknown plan', HttpStatus.BAD_REQUEST);
     const before = await this.prisma.organization.findUnique({ where: { id }, select: { planId: true, status: true } });
@@ -202,7 +197,7 @@ export class OperatorController {
   @Post('organizations/:id/deletion')
   @HttpCode(200)
   async scheduleDeletion(@Tenant() t: TenantStore, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RequestDeletionDto) {
-    const p = await this.op(t);
+    const p = this.operator(t);
     const org = await this.prisma.organization.findUnique({ where: { id }, select: { stripeSubscriptionId: true, billingStatus: true, cancelAtPeriodEnd: true } });
     if (!org) throw new NotFoundException();
     if (renewing(org)) throw new ConflictException({ statusCode: 409, message: 'Cancel the subscription in Stripe first, then schedule the deletion', subscriptionActive: true });
@@ -217,7 +212,7 @@ export class OperatorController {
   @Delete('organizations/:id/deletion')
   @HttpCode(204)
   async cancelDeletion(@Tenant() t: TenantStore, @Param('id', ParseUUIDPipe) id: string) {
-    const p = await this.op(t);
+    const p = this.operator(t);
     await this.prisma.organization.update({ where: { id }, data: { deletionRequestedAt: null, deletionScheduledAt: null } }).catch(() => { throw new NotFoundException(); });
     await this.audit.log(id, p, 'operator.organization.deletion.cancel', id);
     await this.admin.log(p.id, 'operator.organization.deletion.cancel', id, {}, id);
@@ -228,7 +223,7 @@ export class OperatorController {
   @Post('support/impersonate')
   @HttpCode(200)
   async impersonate(@Tenant() t: TenantStore, @Body() dto: ImpersonateDto, @Res({ passthrough: true }) res: Response) {
-    const p = await this.op(t);
+    const p = this.operator(t);
     const grant = await this.prisma.supportAccessGrant.findFirst({
       where: { organizationId: dto.organizationId, revokedAt: null, expiresAt: { gt: new Date() } }, orderBy: { expiresAt: 'desc' },
     });
