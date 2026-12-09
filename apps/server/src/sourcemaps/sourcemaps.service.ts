@@ -7,6 +7,14 @@ import { S3Service, objectKey } from '../core/s3.service.js';
 import { Lru, clampStack, frameUrls, mapStack, parseR8, pickMapFile, retrace, safeFileName, safeRelease, type PositionLookup, type R8Mapping } from './sourcemaps.lib.js';
 
 type Consumer = SourceMapConsumer & PositionLookup & { destroy?: () => void };
+/** A cached parsed map and who is using it: a map leaves the cache at once when evicted but is destroyed only when its last user is done. */
+type MapEntry = { p: Promise<Consumer | null>; refs: number; evicted: boolean };
+/** Distinct source maps one stack may load (a stack has at most 200 lines, each could name another script). The frames beyond stay as they are. */
+export const MAX_MAPS_PER_STACK = 8;
+/** Distinct source maps one request (an issue page: up to 20 stacks) may load, shared through `MapBudget`. */
+export const MAX_MAPS_PER_REQUEST = 20;
+/** Keys of the maps one request has used so far. */
+export type MapBudget = Set<string>;
 export const R8_FILE = 'mapping.txt';
 /** Concurrent uploads of the same file race on the unique row: the loser retries as an update (twice is already a stretch). */
 const UPSERT_ATTEMPTS = 3;
@@ -22,7 +30,8 @@ export type SourcemapFile = { file: string; s3Key: string };
 @Injectable()
 export class SourcemapsService {
   // Parsed maps by S3 key (invalidated on re-upload). Promises are cached so concurrent stacks load a map once.
-  private readonly maps = new Lru<string, Promise<Consumer | null>>(30, (p) => void p.then((c) => c?.destroy?.()));
+  // A map that is evicted while a stack is still reading it is destroyed when that stack is done (see lease/release), never under its feet.
+  private readonly maps = new Lru<string, MapEntry>(30, (e) => { e.evicted = true; if (!e.refs) this.destroy(e); });
   private readonly r8 = new Lru<string, Promise<R8Mapping | null>>(5);
   /** S3 key -> instant until which a failed load is not retried (see NEGATIVE_TTL_MS). Keys are never reused (one per upload), so a new upload is never masked by it. */
   private readonly missed = new Lru<string, number>(500);
@@ -33,7 +42,7 @@ export class SourcemapsService {
 
   constructor(private readonly prisma: PrismaService, private readonly s3: S3Service) {}
 
-  async upload(orgId: string, projectId: string, release: string, file: string, body: Buffer) {
+  async upload(orgId: string, projectId: string, release: string, file: string, body: Buffer, signal?: AbortSignal) {
     if (!safeRelease(release)) throw new BadRequestException('release must be 1..100 characters of A-Z a-z 0-9 _ . + @ -');
     if (!safeFileName(file)) throw new BadRequestException('Invalid file name');
     if (file === R8_FILE) {
@@ -54,7 +63,13 @@ export class SourcemapsService {
     // Orphans (an upload that fails after the put, an S3 delete that fails) are cleaned below when possible; what escapes stays in `sourcemaps/`,
     // a prefix that the daily reconciliation (gdpr/reconcile.service.ts, `s/` only) does not walk: wasted space, never a wrong answer.
     const s3Key = objectKey(orgId, projectId, `sourcemaps/${release}/${randomUUID()}/${file}`);
-    await this.s3.put(s3Key, body, file.endsWith('.map') ? 'application/json' : 'text/plain');
+    try {
+      await this.s3.put(s3Key, body, file.endsWith('.map') ? 'application/json' : 'text/plain', undefined, signal);
+    } catch (e) {
+      // A cancelled write may still have landed: nothing points at the key, so it is removed (best effort).
+      if (signal?.aborted) await this.drop(s3Key);
+      throw e;
+    }
     const where = { projectId_release_file: { projectId, release, file } };
     let saved: { prev: string | undefined; row: { id: string; release: string; file: string; createdAt: Date } } | undefined;
     for (let attempt = 1; !saved; attempt++) {
@@ -144,24 +159,35 @@ export class SourcemapsService {
   }
 
   /** A failed load leaves the cache (so a later stack asks again) but is remembered for NEGATIVE_TTL_MS, so that "later" is not "every stack". */
-  private forgetFailure<T>(cache: Lru<string, Promise<T | null>>, s3Key: string, p: Promise<T | null>) {
+  private forgetFailure<T>(isCurrent: () => boolean, remove: () => void, s3Key: string, p: Promise<T | null>) {
     const forget = () => {
-      if (cache.get(s3Key) !== p) return;
-      cache.delete(s3Key);
+      if (!isCurrent()) return;
+      remove();
       this.missed.set(s3Key, this.clock() + NEGATIVE_TTL_MS);
     };
     void p.then((v) => { if (!v) forget(); }, forget);
   }
 
-  private consumer(s3Key: string): Promise<Consumer | null> {
-    let p = this.maps.get(s3Key);
-    if (!p) {
-      if (this.recentlyMissed(s3Key)) return Promise.resolve(null);
-      p = this.load(s3Key).then((b) => (b ? (new SourceMapConsumer(JSON.parse(b.toString('utf8')) as RawSourceMap) as unknown as Promise<Consumer>) : null)).catch(() => null);
-      this.maps.set(s3Key, p);
-      this.forgetFailure(this.maps, s3Key, p);
+  private destroy(e: MapEntry) {
+    void e.p.then((c) => c?.destroy?.(), () => undefined);
+  }
+
+  /** Takes a map for the duration of one stack: it cannot be destroyed before `release`. */
+  private lease(s3Key: string): MapEntry | null {
+    let e = this.maps.get(s3Key);
+    if (!e) {
+      if (this.recentlyMissed(s3Key)) return null;
+      const p: Promise<Consumer | null> = this.load(s3Key).then((b) => (b ? (new SourceMapConsumer(JSON.parse(b.toString('utf8')) as RawSourceMap) as unknown as Promise<Consumer>) : null)).catch(() => null);
+      e = { p, refs: 0, evicted: false };
+      this.maps.set(s3Key, e);
+      this.forgetFailure(() => this.maps.get(s3Key)?.p === p, () => this.maps.delete(s3Key), s3Key, p);
     }
-    return p;
+    e.refs++;
+    return e;
+  }
+
+  private release(e: MapEntry) {
+    if (--e.refs === 0 && e.evicted) this.destroy(e);
   }
 
   private mapping(s3Key: string): Promise<R8Mapping | null> {
@@ -170,7 +196,7 @@ export class SourcemapsService {
       if (this.recentlyMissed(s3Key)) return Promise.resolve(null);
       p = this.load(s3Key).then((b) => (b ? parseR8(b.toString('utf8')) : null)).catch(() => null); // like consumer(): a mapping that cannot be read is no mapping, never a failed issue page
       this.r8.set(s3Key, p);
-      this.forgetFailure(this.r8, s3Key, p);
+      this.forgetFailure(() => this.r8.get(s3Key) === p, () => this.r8.delete(s3Key), s3Key, p);
     }
     return p;
   }
@@ -189,8 +215,10 @@ export class SourcemapsService {
    * De-obfuscates a stack of `release` with what was uploaded for it: R8 mapping.txt for Android-looking stacks
    * (`at a.b.c(SourceFile:12)`), source maps for JS ones. Returns null when nothing could be resolved.
    * `filesByRelease`: optional memo shared by the calls of one request (one query per release instead of one per stack).
+   * `budget`: optional, shared by the calls of one request: at most MAX_MAPS_PER_REQUEST distinct maps are loaded for all of them
+   * (and at most MAX_MAPS_PER_STACK for one stack); frames whose map is over the limit are left as they are.
    */
-  async deobfuscate(orgId: string, projectId: string, release: unknown, stack: unknown, filesByRelease?: Map<string, Promise<SourcemapFile[]>>): Promise<string | null> {
+  async deobfuscate(orgId: string, projectId: string, release: unknown, stack: unknown, filesByRelease?: Map<string, Promise<SourcemapFile[]>>, budget?: MapBudget): Promise<string | null> {
     if (typeof release !== 'string' || typeof stack !== 'string' || !release || !stack) return null;
     const rows = await this.files(orgId, projectId, release, filesByRelease);
     if (!rows.length) return null;
@@ -205,13 +233,27 @@ export class SourcemapsService {
     const urls = frameUrls(input);
     if (urls.length) {
       const loaded = new Map<string, Consumer>();
-      for (const url of urls) {
-        const f = pickMapFile(url, rows.map((r) => r.file));
-        const row = f && rows.find((r) => r.file === f);
-        const c = row && (await this.consumer(row.s3Key));
-        if (c) loaded.set(url, c);
+      const leases: MapEntry[] = [];
+      const mine = new Set<string>();
+      try {
+        for (const url of urls) {
+          const f = pickMapFile(url, rows.map((r) => r.file));
+          const row = f && rows.find((r) => r.file === f);
+          if (!row) continue;
+          const known = mine.has(row.s3Key);
+          if (!known && (mine.size >= MAX_MAPS_PER_STACK || (budget && !budget.has(row.s3Key) && budget.size >= MAX_MAPS_PER_REQUEST))) continue;
+          mine.add(row.s3Key);
+          budget?.add(row.s3Key);
+          const e = this.lease(row.s3Key);
+          if (!e) continue;
+          leases.push(e);
+          const c = await e.p;
+          if (c) loaded.set(url, c);
+        }
+        if (loaded.size) out = mapStack(out, (u) => loaded.get(u));
+      } finally {
+        for (const e of leases) this.release(e);
       }
-      if (loaded.size) out = mapStack(out, (u) => loaded.get(u));
     }
     return out === input ? null : out;
   }

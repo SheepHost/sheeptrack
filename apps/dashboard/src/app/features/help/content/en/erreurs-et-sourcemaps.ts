@@ -66,7 +66,19 @@ npx @sheeptrack/cli sourcemaps upload --release 1.4.2 --dir dist
 
 When an issue loads, its stack is rewritten with the original files, lines and function names. The "Show raw stack" button shows the captured stack. If no source map exists for that version, a message says so.
 
-De-obfuscation happens at display time: you can upload maps **after** the errors, and they apply to occurrences of that version already received. Uploading a file with the same name replaces it.`,
+De-obfuscation happens at display time: you can upload maps **after** the errors, and they apply to occurrences of that version already received. Uploading a file with the same name replaces it.
+
+**In a GitHub workflow**, the SheepTrack action runs the same upload after your build, with the release set to the tag name (or the commit SHA when there is no tag):
+
+\`\`\`
+- uses: SheepHost/sheeptrack/packages/action@action-v1
+  with:
+    host: https://your-server
+    api-key: \${{ secrets.SHEEPTRACK_API_KEY }}
+    path: dist
+\`\`\`
+
+\`path\` takes a folder, a file or a pattern such as \`dist/**/*.map\`, one per line. If your SDK \`release\` is not the tag as is (no \`v\`, for example), set the \`release\` input to the same value. Store the key in a repository secret; workflows from forks do not receive it.`,
     },
     {
       id: 'limits',

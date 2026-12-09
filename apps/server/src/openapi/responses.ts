@@ -121,6 +121,10 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
     control: str, alpha: num, alphaPerComparison: num, variants: arr(ref('VariantResult')),
     chiSquare: obj({ chi2: nul(num), df: int, pValue: nul(num) }),
     minSampleSizePerVariant: nul(num), mde: num, sampleSizeReached: bool, significant: bool, reliable: bool, leader: nul(str),
+    sampleRatio: nul(obj({
+      expected: { ...free, description: 'Share (0..1) of the exposures each variant should get, by variant key' },
+      chi2: num, df: int, pValue: num, mismatch: bool,
+    })),
   }),
   ExperimentResults: obj({
     status: str, frozen: { ...bool, description: 'True once the experiment is stopped: the results no longer change' },

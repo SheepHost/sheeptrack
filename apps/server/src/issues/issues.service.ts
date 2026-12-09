@@ -3,7 +3,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
-import { SourcemapsService, type SourcemapFile } from '../sourcemaps/sourcemaps.service.js';
+import { SourcemapsService, type MapBudget, type SourcemapFile } from '../sourcemaps/sourcemaps.service.js';
 import type { IssueDetailQuery, IssuesQuery, UpdateIssueDto } from './dto.js';
 import { afterCursor, decodeCursor, encodeCursor } from './issues.cursor.js';
 
@@ -87,12 +87,13 @@ export class IssuesService {
       ORDER BY ts DESC LIMIT ${limit}`);
     const resolved = new Map<string, Promise<string | null>>();
     const filesByRelease = new Map<string, Promise<SourcemapFile[]>>(); // one sourcemaps query per release for the whole page, not per stack
+    const mapBudget: MapBudget = new Set(); // distinct source maps the whole page may load
     const resolve = (release: unknown, stack: unknown): Promise<string | null> => {
       if (typeof release !== 'string' || !release || typeof stack !== 'string' || !stack) return Promise.resolve(null);
       const key = `${release}\n${stack}`;
       let p = resolved.get(key);
       if (!p) {
-        p = resolved.size < MAX_RESOLVED_STACKS ? this.maps.deobfuscate(orgId, projectId, release, stack, filesByRelease).catch(() => null) : Promise.resolve(null);
+        p = resolved.size < MAX_RESOLVED_STACKS ? this.maps.deobfuscate(orgId, projectId, release, stack, filesByRelease, mapBudget).catch(() => null) : Promise.resolve(null);
         resolved.set(key, p);
       }
       return p;
