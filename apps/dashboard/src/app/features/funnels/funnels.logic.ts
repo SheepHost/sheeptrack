@@ -1,11 +1,21 @@
 import { FunnelGroup, FunnelQuery, PropFilter, QueryFilters } from '../../core/api-analytics';
-import { cleanFilters } from '../analytics-shared/analysis';
+import { cleanFilters, isRecord, oneOf, sanitizeFilters, text } from '../analytics-shared/analysis';
 
 export type WindowUnit = 'minute' | 'hour' | 'day';
 export interface StepDraft { event: string; optional?: boolean; properties?: PropFilter[] }
 export interface FunnelDraft { steps: StepDraft[]; windowValue: number; windowUnit: WindowUnit; order: 'strict' | 'loose'; breakdown: string; compare: boolean }
 
 export const UNIT_SECONDS: Record<WindowUnit, number> = { minute: 60, hour: 3600, day: 86400 };
+/** A draft read from a link, a widget or localStorage may hold anything: keep the usable steps (at most 10) and known values, else the defaults. */
+export function normalizeDraft(d: FunnelDraft): FunnelDraft {
+  const steps = (Array.isArray(d.steps) ? d.steps : []).filter(isRecord).slice(0, 10).map((s): StepDraft => ({
+    event: text(s['event']),
+    ...(s['optional'] === true ? { optional: true } : {}),
+    ...(Array.isArray(s['properties']) ? { properties: sanitizeFilters(s['properties']) } : {}),
+  }));
+  return { ...d, steps: steps.length ? steps : DEFAULT_DRAFT.steps, windowUnit: oneOf(d.windowUnit, ['minute', 'hour', 'day'], 'day'), order: oneOf(d.order, ['strict', 'loose'], 'strict') };
+}
+
 export const DEFAULT_DRAFT: FunnelDraft = { steps: [{ event: '$pageview' }, { event: '' }], windowValue: 14, windowUnit: 'day', order: 'strict', breakdown: '', compare: false };
 const MAX_WINDOW = 90 * 86400;
 
