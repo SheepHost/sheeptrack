@@ -22,7 +22,7 @@ import { loadEdition } from './modules/ee-loader.js';
 (BigInt.prototype as unknown as { toJSON(): number }).toJSON = function (this: bigint) { return Number(this); };
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
-const PLAYER_CSP = `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' http: https:; img-src * data: blob:; font-src * data:; frame-src 'self'; frame-ancestors ${new URL(config.publicUrl).origin}`;
+const PLAYER_CSP = `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' http: https:; img-src * data: blob:; font-src * data:; base-uri 'none'; form-action 'none'; frame-src 'self'; frame-ancestors ${new URL(config.publicUrl).origin}`;
 
 function dashboardDir(): string | undefined {
   if (config.dashboardDir) return config.dashboardDir;
