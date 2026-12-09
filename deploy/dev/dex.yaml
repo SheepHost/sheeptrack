@@ -20,10 +20,12 @@ staticClients:
 # Both passwords are "password". dex reports these e-mail addresses as verified.
 staticPasswords:
   - email: alice@example.com
+    # nosemgrep: generic.secrets.security.detected-bcrypt-hash.detected-bcrypt-hash -- bcrypt of the public dev password "password" for the local test provider only.
     hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
     username: alice
     userID: 08a8684b-db88-4b73-90a9-3cd1661f5466
   - email: bob@example.com
+    # nosemgrep: generic.secrets.security.detected-bcrypt-hash.detected-bcrypt-hash -- bcrypt of the public dev password "password" for the local test provider only.
     hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
     username: bob
     userID: 3d6b0a0e-6f5d-4a52-9d5c-0d3a7c2f6a11
