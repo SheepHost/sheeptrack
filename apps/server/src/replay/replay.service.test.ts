@@ -5,7 +5,7 @@ import type { PrismaService } from '../core/prisma.service.js';
 import type { S3Service } from '../core/s3.service.js';
 import { validationErrors } from '../analytics/analytics.service.js';
 import { SessionsQuery } from './dto.js';
-import { LIST_STATEMENT_TIMEOUT_MS, MAX_TIMELINE_EVENTS, ReplayService } from './replay.service.js';
+import { chunkForClient, LIST_STATEMENT_TIMEOUT_MS, MAX_TIMELINE_EVENTS, ReplayService } from './replay.service.js';
 
 const json = Buffer.from('{"distinct_id":"u1","events":[]}');
 const service = (blob: Buffer) => new ReplayService(
@@ -18,6 +18,27 @@ test('chunkGzip returns valid gzip whether the store hands back the gzip blob or
     const gz = await service(blob).chunkGzip('o', 'p', 's', 0);
     assert.deepEqual(gunzipSync(gz), json);
   }
+});
+
+test('chunkBlob reports whether the stored bytes are gzip and returns them untouched', async () => {
+  const gz = gzipSync(json);
+  const a = await service(gz).chunkBlob('o', 'p', 's', 0);
+  assert.equal(a.gzipped, true);
+  assert.equal(a.data, gz);
+  assert.equal((await service(json).chunkBlob('o', 'p', 's', 0)).gzipped, false);
+});
+
+test('chunkForClient passes stored gzip through for a gzip client and only converts when the shapes differ', async () => {
+  const gz = gzipSync(json);
+  const same = { data: gz, gzipped: true };
+  assert.equal(await chunkForClient(same, true), same);
+  const plain = await chunkForClient(same, false);
+  assert.equal(plain.gzipped, false);
+  assert.deepEqual(plain.data, json);
+  const inflated = await chunkForClient({ data: json, gzipped: false }, true);
+  assert.equal(inflated.gzipped, true);
+  assert.deepEqual(gunzipSync(inflated.data), json);
+  assert.deepEqual((await chunkForClient({ data: Buffer.alloc(0), gzipped: false }, false)).data, Buffer.alloc(0));
 });
 
 test('list: a numeric cursor above the int range is an Invalid cursor, not a database error', async () => {

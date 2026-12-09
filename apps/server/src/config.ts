@@ -79,13 +79,19 @@ export const config = {
     /** Milliseconds a slot can be held; the request is cut after that. */
     timeoutMs: positiveInt('SOURCEMAP_UPLOAD_TIMEOUT_MS', e.SOURCEMAP_UPLOAD_TIMEOUT_MS, 120_000, 1000),
   },
-  /** Organization exports running at once, per replica: each holds a database connection for up to ten minutes (one per organization at most). */
+  /** Organization exports running at once, per replica: each reads the database page by page for as long as it runs (one per organization at most). */
   exportConcurrency: positiveInt('EXPORT_CONCURRENCY', e.EXPORT_CONCURRENCY, 2),
   consentLogRetentionDays: positiveInt('CONSENT_LOG_RETENTION_DAYS', e.CONSENT_LOG_RETENTION_DAYS, 395),
   s3: {
     endpoint: e.S3_ENDPOINT || undefined,
     region: e.S3_REGION ?? 'us-east-1',
     bucket: e.S3_BUCKET ?? 'sheeptrack',
+    /** Milliseconds to open a connection to the store. */
+    connectTimeoutMs: positiveInt('S3_CONNECT_TIMEOUT_MS', e.S3_CONNECT_TIMEOUT_MS, 5_000, 100),
+    /** Milliseconds a request socket may stay idle before the request fails (the SDK's requestTimeout). */
+    requestTimeoutMs: positiveInt('S3_REQUEST_TIMEOUT_MS', e.S3_REQUEST_TIMEOUT_MS, 30_000, 100),
+    /** Sockets kept per replica towards the store (reads, writes and exports share them). */
+    maxSockets: positiveInt('S3_MAX_SOCKETS', e.S3_MAX_SOCKETS, 64),
     accessKeyId: requireInProduction('S3_ACCESS_KEY', e.S3_ACCESS_KEY, production, 'session replays, exports and blobs are written to the bucket with it (no default credential chain)'),
     secretAccessKey: requireInProduction('S3_SECRET_KEY', e.S3_SECRET_KEY, production, 'session replays, exports and blobs are written to the bucket with it (no default credential chain)'),
   },

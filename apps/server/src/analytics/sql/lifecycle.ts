@@ -48,12 +48,17 @@ export async function lifecycle(run: Run, s: Scope, q: LifecycleSpec): Promise<L
   const step = q.interval === 'week' ? 7 : 1;
   const f = q.filters;
   const name = q.event ? [sql`e.name = ${q.event}::text`] : [];
-  const cutoff = new Date(f.from.getTime() - step * 86400_000);
   await preferHash(run);
   const labels = await run<{ d: string }>(sql`
     SELECT g::date::text AS d FROM generate_series(${edge(q.interval, s.tz, f.from)}, ${edge(q.interval, s.tz, f.to, 1)}, ${step}::int * interval '1 day') g`);
   const buckets = labels.map((l) => l.d);
-  const [{ d0 }] = await run<{ d0: string }>(sql`SELECT ${edge(q.interval, s.tz, cutoff)}::text AS d0`);
+  // The lookback starts at the beginning of the bucket before the first one, not at `from` minus one step: when the period starts
+  // mid-bucket, the previous bucket would otherwise be cut short and users active only in its first part would read as resurrecting
+  // instead of returning (and be missing from dormant).
+  const [{ d0, c0 }] = await run<{ d0: string; c0: Date | string }>(sql`
+    SELECT (${edge(q.interval, s.tz, f.from)} - ${step}::int)::text AS d0,
+      ((${edge(q.interval, s.tz, f.from)} - ${step}::int)::timestamp AT TIME ZONE ${s.tz}::text) AS c0`);
+  const cutoff = new Date(c0);
   // Bucket 0 is the one holding the start of the lookback window; the period's buckets follow.
   const bit = (d: string) => (dayNumber(d) - dayNumber(d0)) / step;
   const last = buckets.length ? bit(buckets[buckets.length - 1]) : -1;
