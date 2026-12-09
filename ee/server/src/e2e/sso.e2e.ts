@@ -1,5 +1,5 @@
 // Organization SSO (module `sso`, FR-ORG-09): secret at rest, DNS proof, enforcement, and what happens to an enforced organization
-// that loses the module (password login of its members keeps working).
+// that loses the module (enforcement and SSO sign-in stay, the setup is frozen, owners can still switch enforcement off or remove SSO).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -69,7 +69,7 @@ test('client secret encrypted at rest and never returned, domain needs a DNS pro
   assert.equal((await B.client.req('GET', base)).status, 404, 'another organization cannot touch it');
 });
 
-test('enforced SSO: password login, invitation sign-up and old sessions refused; losing the module gives password login back', async () => {
+test('enforced SSO: password login, invitation sign-up and old sessions refused; losing the module keeps enforcement, owners can still unlock', async () => {
   const owner = await memberOn('e2e.test', 'sso-owner');
   const base = `/api/v1/organizations/${owner.orgId}/sso`;
   const domain = `enf-${randomUUID().slice(0, 8)}.example.com`;
@@ -98,27 +98,47 @@ test('enforced SSO: password login, invitation sign-up and old sessions refused;
   // The identity provider is not reachable here: with the module, the SSO login route starts the flow (a redirect), it does not 402.
   assert.equal((await new Client(h.base).req('GET', `/api/v1/auth/sso/login?email=${encodeURIComponent(member.email)}`)).status === 402, false);
 
-  // The organization loses the module (licence over, subscription ended): nobody is locked out, SSO sign-in answers 402.
-  denied.add(owner.orgId);
-  const back = await login(member.email);
-  assert.equal(back.status, 200, back.text);
-  const sso = await new Client(h.base).req('GET', `/api/v1/auth/sso/login?email=${encodeURIComponent(member.email)}`);
-  assert.equal(sso.status, 402, sso.text);
-  assert.equal(sso.json.module, 'sso');
-  assert.equal((await new Client(h.base).req('POST', '/api/v1/auth/signup', { email: `again-${randomUUID().slice(0, 8)}@${domain}`, password: PASSWORD })).status, 201, 'password sign-up works again too');
-  const stillThere = await owner.client.req('GET', base);
-  assert.equal(stillThere.status, 200, 'the configuration is read-only but kept');
-  assert.equal((await owner.client.req('PUT', base, { issuer: 'https://id.example.com', clientId: 'c2' })).status, 402);
-  assert.equal((await owner.client.req('PATCH', `${base}/domains/${domain}`, { ssoEnforced: false })).status, 200, 'enforcement can still be switched off');
+  assert.equal((await owner.client.req('GET', base)).json.moduleActive, true);
 
-  // The module comes back: enforcement is live again (the switch above was turned off, so it stays off).
+  // The organization loses the module (licence over, subscription ended): enforcement and SSO sign-in stay, the setup is frozen.
+  denied.add(owner.orgId);
+  const still = await login(member.email);
+  assert.equal(still.status, 403, 'password login stays refused');
+  assert.equal(still.json.ssoRequired, true);
+  assert.equal((await new Client(h.base).req('POST', '/api/v1/auth/signup', { email: `again-${randomUUID().slice(0, 8)}@${domain}`, password: PASSWORD })).status, 403, 'password sign-up stays refused');
+  const sso = await new Client(h.base).req('GET', `/api/v1/auth/sso/login?email=${encodeURIComponent(member.email)}`);
+  assert.notEqual(sso.status, 402, 'SSO sign-in is not gated');
+  assert.notEqual(sso.status, 404, sso.text);
+  const frozen = await owner.client.req('GET', base);
+  assert.equal(frozen.status, 200, 'the configuration can be read');
+  assert.equal(frozen.json.moduleActive, false);
+  assert.equal(frozen.json.connection.clientId, 'c');
+  assert.equal(frozen.json.domains.find((d: { domain: string }) => d.domain === domain).ssoEnforced, true);
+  const put402 = await owner.client.req('PUT', base, { issuer: 'https://id.example.com', clientId: 'c2' });
+  assert.equal(put402.status, 402);
+  assert.equal(put402.json.module, 'sso');
+  assert.equal((await owner.client.req('POST', `${base}/domains`, { domain: `other-${randomUUID().slice(0, 8)}.example.com` })).status, 402, 'adding a domain is gated');
+  assert.equal((await owner.client.req('POST', `${base}/domains/${domain}/verify`)).status, 402, 'verify is gated');
+  assert.equal((await owner.client.req('PATCH', `${base}/domains/${domain}`, { ssoEnforced: true })).status, 402, 'switching enforcement on is gated');
+  assert.equal((await q(`SELECT client_id FROM sso_connections WHERE organization_id=$1`, [owner.orgId])).rows[0].client_id, 'c', 'nothing changed');
+  assert.equal((await login(member.email)).status, 403, 'still enforced after the refused calls');
+
+  // Owners can always unlock their organization: switching enforcement off stays open.
+  assert.equal((await owner.client.req('PATCH', `${base}/domains/${domain}`, { ssoEnforced: false })).status, 200, 'enforcement can be switched off');
+  assert.equal((await login(member.email)).status, 200, 'password login is back');
+  assert.equal((await owner.client.req('PATCH', `${base}/domains/${domain}`, { ssoEnforced: true })).status, 402, 'and cannot be switched back on without the module');
+
+  // The module comes back: setup works again, enforcement can be switched on again.
   denied.delete(owner.orgId);
-  assert.equal((await login(member.email)).status, 200);
+  assert.equal((await owner.client.req('GET', base)).json.moduleActive, true);
   assert.equal((await owner.client.req('PATCH', `${base}/domains/${domain}`, { ssoEnforced: true })).status, 200);
   assert.equal((await login(member.email)).json.ssoRequired, true);
-  // Deleting the connection never leaves password login locked.
+  // Without the module, removing the connection unlocks too, and never leaves password login locked.
+  denied.add(owner.orgId);
+  assert.equal((await login(member.email)).json.ssoRequired, true);
   assert.equal((await owner.client.req('DELETE', base)).status, 204);
   assert.equal((await login(member.email)).status, 200);
+  denied.delete(owner.orgId);
 });
 
 test('the SSO login route: unknown address 404, no address 404, overlong address 404', async () => {

@@ -238,7 +238,7 @@ export class AuthService implements BeforeApplicationShutdown {
 
   /**
    * FR-ORG-09: a verified domain with SSO enforced (and a live connection) forbids password login for its addresses.
-   * The organization SSO is a paid module provided by ee/: without it nothing is enforced and password login always works.
+   * The organization SSO is a paid module provided by ee/: without ee/ nothing is enforced (the provider is absent) and password login always works.
    */
   async ssoEnforcedFor(email: string): Promise<boolean> {
     return (await this.ssoEnforcement?.enforcedFor(email)) ?? false;

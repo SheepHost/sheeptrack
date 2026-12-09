@@ -7,8 +7,9 @@ export const SSO_ENFORCEMENT = Symbol.for('sheeptrack.sso-enforcement');
 
 export interface SsoEnforcement {
   /**
-   * True when the address belongs to a verified domain whose organization requires SSO, has a live connection, and still has the
-   * `sso` module. An organization that lost the module (licence expired, subscription ended) is not enforced.
+   * True when the address belongs to a verified domain whose organization requires SSO and has a live connection. The provider does
+   * not look at the `sso` module: an organization that lost it (licence expired, subscription ended) stays enforced until an owner
+   * switches enforcement off or removes the connection.
    */
   enforcedFor(email: string): Promise<boolean>;
 }

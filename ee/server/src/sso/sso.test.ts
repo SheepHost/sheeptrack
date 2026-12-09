@@ -22,24 +22,36 @@ test('SSO issuer of an organization must be public https (400)', async () => {
   }
 });
 
-/** A table of organization domains; `granted` lists the organizations that still have the module. */
-function provider(rows: { domain: string; orgId: string }[], granted: string[]) {
+/** A table of organization domains. The provider does not look at modules: a lapsed module keeps enforcement on. */
+function provider(rows: { domain: string; orgId: string }[]) {
   const asked: unknown[] = [];
   const prisma = { orgDomain: { findFirst: async (q: { where: { domain: string } }) => { asked.push(q.where); const r = rows.find((x) => x.domain === q.where.domain); return r ? { organizationId: r.orgId } : null; } } };
-  const gate = { has: async (orgId: string | null, key: ModuleKey) => key === 'sso' && !!orgId && granted.includes(orgId), assert: async () => undefined };
-  return { p: new SsoEnforcementProvider(prisma as unknown as PrismaService, gate), asked };
+  return { p: new SsoEnforcementProvider(prisma as unknown as PrismaService), asked };
 }
 
-test('enforcement applies while the organization has the module, and stops when it does not', async () => {
+test('enforcement does not depend on the module: it stays on for a domain whose organization lost it', async () => {
   const rows = [{ domain: 'corp.example', orgId: 'o1' }];
-  assert.equal(await provider(rows, ['o1']).p.enforcedFor('a@corp.example'), true);
-  assert.equal(await provider(rows, []).p.enforcedFor('a@corp.example'), false, 'module lost: password login works again');
-  assert.equal(await provider(rows, ['o2']).p.enforcedFor('a@corp.example'), false, 'another organization\'s module does not count');
+  assert.equal(await provider(rows).p.enforcedFor('a@corp.example'), true);
+  assert.equal(await provider(rows).p.enforcedFor('A@other.example'), false);
+});
+
+test('GET reports whether the module is active, and stays readable without it', async () => {
+  const prisma = {
+    ssoConnection: { findUnique: async () => ({ issuer: 'https://idp.example.com', clientId: 'c', enabled: true }) },
+    orgDomain: { findMany: async () => [{ domain: 'corp.example', verifiedAt: new Date(), ssoEnforced: true, verificationToken: 't' }] },
+  };
+  for (const active of [true, false]) {
+    const c = new SsoController(prisma as never, {} as never, { has: async (_o: string | null, k: ModuleKey) => k === 'sso' && active, assert: async () => undefined });
+    const r = await c.get('o1');
+    assert.equal(r.moduleActive, active);
+    assert.equal(r.connection?.clientId, 'c');
+    assert.equal(r.domains[0].ssoEnforced, true);
+  }
 });
 
 test('enforcement: the domain follows the last @, unknown or empty domains are not enforced', async () => {
   const rows = [{ domain: 'corp.example', orgId: 'o1' }];
-  const { p, asked } = provider(rows, ['o1']);
+  const { p, asked } = provider(rows);
   assert.equal(await p.enforcedFor('"a@b"@corp.example'), true);
   assert.deepEqual(asked.at(-1), { domain: 'corp.example', verifiedAt: { not: null }, ssoEnforced: true, organization: { ssoConnections: { some: { enabled: true } } } });
   assert.equal(await p.enforcedFor('a@other.example'), false);

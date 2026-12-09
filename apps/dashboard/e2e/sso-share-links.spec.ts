@@ -9,7 +9,7 @@ const project = {
 
 interface Link { id: string; targetKind: 'replay' | 'project'; targetId: string | null; createdAt: string; expiresAt: string | null; revokedAt: string | null; status: string; mine: boolean }
 interface Fake {
-  role: string; modules: string[]; txtVisible: boolean; revokeStatus: number; ssoLoadStatus: number;
+  role: string; modules: string[]; txtVisible: boolean; revokeStatus: number; ssoLoadStatus: number; moduleActive: boolean;
   connection: { issuer: string; clientId: string; enabled: boolean; hasSecret: boolean } | null;
   domains: { domain: string; verified: boolean; ssoEnforced: boolean }[];
   links: Link[]; calls: { put: unknown[]; patch: unknown[]; revoked: string[] };
@@ -18,7 +18,7 @@ const link = (id: string, over: Partial<Link> = {}): Link => ({
   id, targetKind: 'replay', targetId: 'ses_' + id, createdAt: '2026-12-01T10:00:00Z', expiresAt: '2099-01-01T00:00:00Z', revokedAt: null, status: 'active', mine: false, ...over,
 });
 const fresh = (): Fake => ({
-  role: 'owner', modules: ['sso'], txtVisible: false, revokeStatus: 204, ssoLoadStatus: 200, connection: null, domains: [],
+  role: 'owner', modules: ['sso'], txtVisible: false, revokeStatus: 204, ssoLoadStatus: 200, moduleActive: true, connection: null, domains: [],
   links: [link('a', { mine: true }), link('b'), link('c', { targetKind: 'project', targetId: null, mine: true }), link('d', { status: 'expired', expiresAt: '2020-01-01T00:00:00Z' })],
   calls: { put: [], patch: [], revoked: [] },
 });
@@ -39,7 +39,7 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
     if (path === '/api/v1/organizations/org-1/sso' && method === 'GET') {
       if (s.ssoLoadStatus !== 200) return reply(s.ssoLoadStatus, { message: 'boom' });
       return reply(200, {
-        redirectUri: 'https://app.example.com/api/v1/auth/sso/callback', connection: s.connection,
+        moduleActive: s.moduleActive, redirectUri: 'https://app.example.com/api/v1/auth/sso/callback', connection: s.connection,
         domains: s.domains.map((d) => ({ ...d, dnsRecord: d.verified ? null : dns(d.domain) })),
       });
     }
@@ -173,13 +173,29 @@ test('SSO: an admin reads but cannot change; without the module the setup is off
   await expect(page.getByRole('button', { name: 'Check DNS record' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Add domain' })).toBeDisabled();
 
-  const s2 = fresh(); s2.modules = []; s2.connection = { issuer: 'https://id.example.com', clientId: 'c', enabled: true, hasSecret: true };
+  const s2 = fresh(); s2.modules = []; s2.moduleActive = false; s2.connection = { issuer: 'https://id.example.com', clientId: 'c', enabled: true, hasSecret: true };
+  s2.domains = [{ domain: 'acme.com', verified: true, ssoEnforced: true }, { domain: 'beta.com', verified: true, ssoEnforced: false }];
   const p2 = await page.context().newPage();
   await mockApi(p2, s2);
   await p2.goto('/organization?tab=sso');
-  await expect(p2.getByText('is not part of your plan')).toBeVisible();
+  const banner = p2.locator('[data-test="sso-inactive"]');
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText('SSO sign-in still works and enforcement stays on');
+  await expect(banner).toContainText('cannot be changed until the module is back');
   await expect(p2.getByRole('button', { name: 'Save connection' })).toBeDisabled();
+  await expect(p2.getByRole('button', { name: 'Add domain' })).toBeDisabled();
   await expect(p2.getByRole('button', { name: 'Remove SSO' })).toBeEnabled(); // getting out stays possible
+  await expect(row(p2, 'acme.com').getByRole('button', { name: 'Stop requiring SSO' })).toBeEnabled(); // so does switching enforcement off
+  await expect(row(p2, 'beta.com').getByRole('button', { name: 'Require SSO' })).toBeDisabled(); // switching it on needs the module
+
+  // The module is active: no banner, setup is on.
+  const s4 = fresh(); s4.connection = { issuer: 'https://id.example.com', clientId: 'c', enabled: true, hasSecret: true };
+  const p4 = await page.context().newPage();
+  await mockApi(p4, s4);
+  await p4.goto('/organization?tab=sso');
+  await expect(p4.getByLabel('Issuer URL')).toHaveValue('https://id.example.com');
+  await expect(p4.locator('[data-test="sso-inactive"]')).toHaveCount(0);
+  await expect(p4.getByRole('button', { name: 'Save connection' })).toBeEnabled();
 
   const p3 = await page.context().newPage();
   const s3 = fresh(); s3.ssoLoadStatus = 500;

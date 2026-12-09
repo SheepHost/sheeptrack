@@ -38,7 +38,7 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 | Key | Status |
 |---|---|
 | `ai_replay` | In `ee/server`. The `ai-summary` routes and the organization AI key (write) are behind the guard. |
-| `sso` | In `ee/server/src/sso`. Routes `/organizations/:orgId/sso*` (setup behind the guard; reading, removal and switching enforcement off stay open) and `/auth/sso/login`, `/auth/sso/callback` (402 without the module). Enforcement of SSO on a domain is provided to the core through the `SSO_ENFORCEMENT` token and only applies while the organization has the module. The tables (`sso_connections`, `org_domains`) stay in the core schema. |
+| `sso` | In `ee/server/src/sso`. Routes `/organizations/:orgId/sso*` and `/auth/sso/login`, `/auth/sso/callback`. Without the module: setup is refused (402: save connection, add or verify a domain, switch enforcement on); reading, removal and switching enforcement off stay open; sign-in and enforcement keep working, so a lapsed module never turns password login back on. `GET` returns `moduleActive`. Enforcement is provided to the core through the `SSO_ENFORCEMENT` token. Without `ee/` (or with `SHEEPTRACK_EE=off`) the code is absent: nothing is enforced and password login works again. The tables (`sso_connections`, `org_domains`) stay in the core schema. |
 | `extended_replay`, `s3_export`, `audit_log_advanced` | Reserved key, no functionality yet: see `docs/TODO.md`. |
 
 ## Who decides whether a module is available

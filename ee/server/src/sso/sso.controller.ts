@@ -17,8 +17,8 @@ const dnsRecord = (domain: string, token: string) => ({ type: 'TXT', name: `${DN
 /**
  * Per-organization OIDC SSO (FR-ORG-09), module `sso` (commercial edition). Setting it up needs the module (PUT, adding or verifying a domain,
  * turning enforcement on); reading it, removing it and turning enforcement off stay open so an organization that lost the module can always
- * get out. Enforcement itself only applies while the module is available (sso-enforcement.provider.ts): an organization without it keeps
- * password login for all its members.
+ * unlock itself. Enforcement that was already on stays on without the module (sso-enforcement.provider.ts), and so does SSO sign-in.
+ * `moduleActive` in the GET answer tells the dashboard that the setup is frozen.
  * The client secret is AES-256-GCM encrypted at rest (SEC-20) and never returned.
  */
 @ApiTags('sso')
@@ -45,6 +45,7 @@ export class SsoController {
       this.prisma.orgDomain.findMany({ where: { organizationId: orgId }, orderBy: { domain: 'asc' } }),
     ]);
     return {
+      moduleActive: await this.gate.has(orgId, 'sso'), // false: SSO still works as configured, but the setup cannot be changed until the module is back
       redirectUri: ssoRedirectUri(), // what the administrator registers at the identity provider
       connection: c && { issuer: c.issuer, clientId: c.clientId, enabled: c.enabled, hasSecret: true },
       domains: domains.map((d) => ({ domain: d.domain, verified: !!d.verifiedAt, ssoEnforced: d.ssoEnforced, dnsRecord: d.verifiedAt ? null : dnsRecord(d.domain, d.verificationToken) })),

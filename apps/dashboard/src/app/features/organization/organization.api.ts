@@ -44,7 +44,7 @@ export interface AiSettings { source: 'organization' | 'instance' | null; keyHin
 export interface SsoDnsRecord { type: 'TXT'; name: string; value: string }
 export interface SsoDomain { domain: string; verified: boolean; ssoEnforced: boolean; dnsRecord: SsoDnsRecord | null }
 export interface SsoConnection { issuer: string; clientId: string; enabled: boolean; hasSecret: boolean }
-export interface SsoState { redirectUri?: string; connection: SsoConnection | null; domains: SsoDomain[] }
+export interface SsoState { /** False: the module is not available; SSO still works as configured but its setup cannot be changed. Absent on an older server. */ moduleActive?: boolean; redirectUri?: string; connection: SsoConnection | null; domains: SsoDomain[] }
 export interface SsoConnectionInput { issuer: string; clientId: string; clientSecret?: string; enabled: boolean }
 
 @Injectable({ providedIn: 'root' })

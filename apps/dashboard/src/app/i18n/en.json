@@ -1793,6 +1793,7 @@
   "org.sso.removeDomain": "Remove domain",
   "org.sso.removeDomainConfirm": "Remove {domain}? SSO is no longer offered for its addresses.",
   "org.sso.moduleRequired": "The SSO module is not part of your plan.",
+  "org.sso.inactive": "The SSO module is not active for this organization. SSO sign-in still works and enforcement stays on, but the settings cannot be changed until the module is back. You can still remove SSO or switch enforcement off.",
   "org.sso.forbidden": "Only the owner can do this, and SSO must be allowed for this organization.",
   "org.sso.invalidConnection": "The identity provider address was refused. Use a public https address.",
   "org.sso.invalidDomain": "This is not a valid domain name.",

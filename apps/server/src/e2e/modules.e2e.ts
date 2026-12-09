@@ -50,7 +50,11 @@ test('sso: setting it up is a 402 for A with a stable body, B gets past the guar
   assert.deepEqual(a.json, { statusCode: 402, error: 'module_required', module: 'sso', message: 'The "sso" module is not part of this plan or licence' });
   assert.equal((await A.client.req('POST', `/api/v1/organizations/${A.orgId}/sso/domains`, { domain: 'acme.example.com' })).status, 402);
   assert.equal((await B.client.req('PUT', `/api/v1/organizations/${B.orgId}/sso`, body)).status, 400);
-  assert.equal((await A.client.req('GET', `/api/v1/organizations/${A.orgId}/sso`)).status, 200);
+  const read = await A.client.req('GET', `/api/v1/organizations/${A.orgId}/sso`);
+  assert.equal(read.status, 200);
+  assert.equal(read.json.moduleActive, false, 'the dashboard is told the setup is frozen');
+  assert.equal((await B.client.req('GET', `/api/v1/organizations/${B.orgId}/sso`)).json.moduleActive, true);
+  assert.notEqual((await new Client(h.base).req('GET', '/api/v1/auth/sso/login?email=nobody@acme.example')).status, 402, 'sign-in is not gated');
   assert.equal((await A.client.req('DELETE', `/api/v1/organizations/${A.orgId}/sso`)).status, 204);
 });
 

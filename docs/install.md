@@ -105,7 +105,7 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 | Module | What it enables |
 |---|---|
 | `ai_replay` | AI session summaries (code in `ee/`, absent from an AGPL instance) |
-| `sso` | Per-organization OIDC SSO: configuration, verified domains, enforcement and sign-in (code in `ee/`, absent from an AGPL instance). The instance-wide `OIDC_ISSUER` sign-in is core and free |
+| `sso` | Per-organization OIDC SSO: configuration, verified domains, enforcement and sign-in (code in `ee/`, absent from an AGPL instance). The instance-wide `OIDC_ISSUER` sign-in is core and free. If the module lapses, SSO sign-in and enforcement stay on and only setup changes are refused; if the code is absent (no `ee/`, `SHEEPTRACK_EE=off`), password login comes back (docs/ops.md "Modules") |
 | `extended_replay`, `s3_export`, `audit_log_advanced` | Reserved: no feature yet (see docs/TODO.md) |
 
 **Self-hosted instance**: without a key, the whole core works and the paid modules are off (402 `module_required` on their routes). To enable them, put the key you received from the vendor in the environment:

@@ -39,7 +39,7 @@ export const ssoErrorKey = (e: unknown, action: SsoAction): string => {
       <st-skeleton [loading]="!state()" [lines]="6">
         @if (state(); as s) {
           @if (locked()) {
-            <p class="card muted" role="status">{{ t('premium.module.sso.hint') }} <a [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a></p>
+            <p class="card muted" role="status" data-test="sso-inactive">{{ t('org.sso.inactive') }} <a [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a></p>
           }
           @if (!owner()) { <p class="muted small" role="status">{{ t('org.sso.ownerOnly') }}</p> }
 
@@ -129,8 +129,8 @@ export class OrganizationSso {
   protected readonly failed = signal(false);
   /** The server has no SSO for this organization: the module is not part of the edition (route absent, 404) or of the plan (402). */
   protected readonly unavailable = signal(false);
-  /** Without the module the setup actions are off; reading, removing and switching enforcement off stay open (like the server). */
-  protected readonly locked = computed(() => this.ent.locked('sso'));
+  /** Without the module SSO keeps working as configured; the setup actions are off. Reading, removing and switching enforcement off stay open (like the server). */
+  protected readonly locked = computed(() => this.state()?.moduleActive === false || this.ent.locked('sso'));
   protected readonly issuer = signal('');
   protected readonly clientId = signal('');
   protected readonly clientSecret = signal('');

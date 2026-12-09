@@ -1,4 +1,4 @@
-import { Controller, ForbiddenException, Get, Inject, Logger, NotFoundException, Query, Req, Res } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Logger, NotFoundException, Query, Req, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { EntitlementsService } from '@sheeptrack/server/billing/entitlements.service.js';
 import { AuditService } from '@sheeptrack/server/core/audit.service.js';
@@ -8,12 +8,11 @@ import { Public } from '@sheeptrack/server/auth/decorators.js';
 import { AuthService, normalizeEmail } from '@sheeptrack/server/auth/auth.service.js';
 import { OidcService, implicitLinkAllowed, ssoRedirectUri } from '@sheeptrack/server/auth/oidc.service.js';
 import { finishOidc, finishOidcLogin, setOidcState, takeOidcState, type OidcRequest as Request, type OidcResponse as Response } from '@sheeptrack/server/auth/oidc-flow.js';
-import { MODULE_GATE, type ModuleGate } from '@sheeptrack/server/modules/gate.js';
 import { SsoService } from './sso.service.js';
 
 /**
- * Sign-in through an organization's identity provider (FR-ORG-09), module `sso`. Both routes are refused with 402 `module_required`
- * once the organization no longer has the module; its members sign in with their password then (see sso-enforcement.provider.ts).
+ * Sign-in through an organization's identity provider (FR-ORG-09), module `sso`. Both routes keep working when the organization
+ * no longer has the module: enforcement stays on for it (see sso-enforcement.provider.ts), so its members must still be able to sign in.
  */
 @ApiTags('auth')
 @Controller('api/v1')
@@ -22,7 +21,7 @@ export class SsoAuthController {
 
   constructor(
     private readonly auth: AuthService, private readonly oidc: OidcService, private readonly sso: SsoService, private readonly prisma: PrismaService,
-    private readonly audit: AuditService, private readonly entitlements: EntitlementsService, @Inject(MODULE_GATE) private readonly gate: ModuleGate,
+    private readonly audit: AuditService, private readonly entitlements: EntitlementsService,
   ) {}
 
   @Public()
@@ -31,7 +30,6 @@ export class SsoAuthController {
     this.auth.throttle(`sso:${ipBucket(req.ip)}`, 10 / 60, 10);
     const conn = typeof email === 'string' && email.length <= 254 ? await this.sso.forEmail(email) : null;
     if (!conn) throw new NotFoundException('No SSO for this address');
-    await this.gate.assert(conn.orgId, 'sso');
     const { url, checks } = await this.oidc.start(conn.client, ssoRedirectUri());
     await setOidcState(this.auth, res, checks, { sso: conn.orgId });
     res.redirect(url);
@@ -43,7 +41,6 @@ export class SsoAuthController {
     const state = await takeOidcState(this.auth, req, res);
     const conn = state.sso && !state.link ? await this.sso.forOrg(state.sso) : null;
     if (!conn) throw new ForbiddenException('SSO flow expired');
-    await this.gate.assert(conn.orgId, 'sso');
     const info = await finishOidc(this.oidc, this.log, req, state, conn.client);
     if (!info.email || !info.emailVerified || !(await this.sso.domainVerified(conn.orgId, info.email))) {
       throw new ForbiddenException('The identity provider did not vouch for an e-mail of a verified domain');
