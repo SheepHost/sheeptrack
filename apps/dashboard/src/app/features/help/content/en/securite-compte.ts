@@ -18,7 +18,9 @@ const guide: Guide = {
 
 The badge turns to "On". The secret is stored encrypted on the server. The server accepts the code of the current period, the previous one and the next one, which absorbs a small clock offset.
 
-**There are no backup codes.** If you lose the app, you cannot sign in on your own. Keep the manual key in a password manager, or add the account to two devices when you turn it on.`,
+**Backup codes.** When you turn TOTP on, SheepTrack shows 10 backup codes, once. Each works a single time in place of the 6-digit code, at sign-in and to turn TOTP off. Copy or download them and keep them somewhere safe, such as a password manager. Dashes, spaces and capitals do not matter when you type one.
+
+The account page shows how many are left. **Generate new codes** (with a current code from your app) replaces the whole set: the old codes stop working. Turning TOTP off deletes them.`,
     },
     {
       id: 'desactiver',
@@ -26,15 +28,15 @@ The badge turns to "On". The secret is stored encrypted on the server. The serve
       body: `- 1. In [My account](/account), enter a **current code** from your app.
 - 2. Click **Disable**.
 
-The secret is deleted. A wrong code is refused and attempts are limited (about 5 per 5 minutes).
+The secret and the backup codes are deleted. You can also confirm with an unused backup code. A wrong code is refused and attempts are limited (about 5 per 5 minutes).
 
-Turning TOTP on or off does not sign out your other devices: a session stays valid for 7 days. If you suspect unauthorised access, change your password too.`,
+Turning TOTP on or off signs out your other devices; the one you are using stays open. Resetting your password does the same.`,
     },
     {
       id: 'connexion',
       title: 'Sign in',
       body: `- 1. Enter the email and password on the [sign-in](/login) page.
-- 2. With TOTP on, the dashboard asks for the 6-digit code ("Two-factor authentication").
+- 2. With TOTP on, the dashboard asks for the 6-digit code or a backup code ("Two-factor authentication").
 - 3. A 7-day session is opened in a protected cookie.
 
 The password is at least 10 characters long. After too many attempts, sign-in answers "Too many attempts. Try again later.": the limit is 10 attempts per address and 30 per IP address over 15 minutes.

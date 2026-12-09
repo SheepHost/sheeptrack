@@ -11,7 +11,21 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Toasts } from '../../ui/toast';
 import { SettingsApi } from '../settings/settings.api';
-import { ProjectsPage } from './projects.page';
+import { HttpErrorResponse } from '@angular/common/http';
+import { ProjectsPage, createErrorKey } from './projects.page';
+
+describe('createErrorKey', () => {
+  const err = (status: number, message: string) => new HttpErrorResponse({ status, error: { message } });
+  it('the plan project limit (429 Project limit…) is named', () => {
+    expect(createErrorKey(err(429, 'Project limit reached (1): upgrade to Premium from the billing page'))).toBe('projects.limitReached');
+    expect(createErrorKey(err(429, 'Project limit of the plan reached'))).toBe('projects.limitReached');
+  });
+  it('another 429 (rate limit), another status, or a non-HTTP error stay generic', () => {
+    expect(createErrorKey(err(429, 'Too many requests'))).toBe('projects.failed');
+    expect(createErrorKey(err(500, 'Project limit'))).toBe('projects.failed');
+    expect(createErrorKey(new Error('x'))).toBe('projects.failed');
+  });
+});
 
 async function setup(listedAfterRefresh: boolean) {
   const projects = signal<{ id: string; organizationId: string }[]>([{ id: 'old', organizationId: 'o1' }]);

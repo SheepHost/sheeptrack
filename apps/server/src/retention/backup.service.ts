@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { spawn } from 'node:child_process';
 import { config } from '../config.js';
-import { S3Service } from '../core/s3.service.js';
+import { S3Service, S3Store } from '../core/s3.service.js';
 import { runLocked } from '../core/lock.js';
 
 export const BACKUP_PREFIX = 'backups/';
@@ -19,14 +19,20 @@ export function pgEnv(url: string): NodeJS.ProcessEnv {
 
 /**
  * NFR-10: daily pg_dump (custom format, compressed) uploaded to S3 `backups/`, kept `backupRetentionDays` days.
- * Dumps with the owner connection (DATABASE_MIGRATE_URL): the app role is subject to RLS and would dump nothing.
+ * Dumps with the read-only backup role (DATABASE_BACKUP_URL: sheeptrack_backup, bypasses RLS, cannot write). When it is not set it falls back to
+ * the owner connection (DATABASE_MIGRATE_URL), kept for existing installs: the app role is subject to RLS and would dump nothing.
  * shortcut: the dump is buffered in memory before upload; move to multipart streaming when the database outgrows RAM.
  */
 @Injectable()
 export class BackupService {
   private readonly log = new Logger('Backup');
+  /** The dumps' own bucket when BACKUP_S3_BUCKET is set, otherwise the live one. */
+  private readonly store: S3Store;
+  private warned = false;
 
-  constructor(private readonly s3: S3Service) {}
+  constructor(live: S3Service) {
+    this.store = config.backupS3 ? new S3Store(config.backupS3) : live;
+  }
 
   @Cron('15 4 * * *')
   tick() {
@@ -34,13 +40,18 @@ export class BackupService {
   }
 
   async run(now = new Date()): Promise<{ key: string; bytes: number; pruned: number } | null> {
-    if (!config.databaseMigrateUrl) {
-      this.log.warn('DATABASE_MIGRATE_URL is not set: backup skipped');
+    const url = config.databaseBackupUrl ?? config.databaseMigrateUrl;
+    if (!url) {
+      this.log.warn('DATABASE_BACKUP_URL (or DATABASE_MIGRATE_URL) is not set: backup skipped');
       return null;
     }
-    const dump = await this.dump(config.databaseMigrateUrl);
+    if (!config.backupS3 && !this.warned) {
+      this.warned = true;
+      this.log.warn(`dumps are stored in the live bucket "${this.store.bucket}" under ${BACKUP_PREFIX}; set BACKUP_S3_BUCKET (and its own keys) to keep them apart`);
+    }
+    const dump = await this.dump(url);
     const key = `${BACKUP_PREFIX}sheeptrack-${now.toISOString().replace(/[-:]/g, '').replace(/\..*/, '')}.dump`;
-    await this.s3.put(key, dump, 'application/octet-stream');
+    await this.store.put(key, dump, 'application/octet-stream');
     const pruned = await this.prune(now);
     this.log.log(`backup ${key} (${dump.length} bytes), ${pruned} old backup(s) removed`);
     return { key, bytes: dump.length, pruned };
@@ -60,8 +71,8 @@ export class BackupService {
 
   async prune(now = new Date()): Promise<number> {
     const old: string[] = [];
-    for await (const o of this.s3.list(BACKUP_PREFIX)) if (now.getTime() - o.lastModified.getTime() > config.backupRetentionDays * DAY) old.push(o.key);
-    await this.s3.deleteKeys(old);
+    for await (const o of this.store.list(BACKUP_PREFIX)) if (now.getTime() - o.lastModified.getTime() > config.backupRetentionDays * DAY) old.push(o.key);
+    await this.store.deleteKeys(old);
     return old.length;
   }
 }

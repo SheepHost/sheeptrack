@@ -4,7 +4,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { guideText } from './guide.js';
 import * as z from 'zod/v4';
 import { ANNOTATIONS_LIMIT as SERVICE_ANNOTATIONS_LIMIT } from '../dashboards/dashboards.service.js';
-import { APPROXIMATE_NOTE, maskPath, maskPathsResult, maskWebResult, pathPattern } from './mask.js';
+import { RateLimiter } from '../core/rate-limiter.js';
+import { mcpCost } from './mcp.controller.js';
+import { APPROXIMATE_NOTE, MIN_GROUP, SUPPRESSED_NOTE, checkValueProperty, scrubFields, suppressSmallGroups, maskPath, maskPathsResult, maskWebResult, pathPattern } from './mask.js';
 import { allowedTools, ANNOTATIONS_LIMIT, annotationView, cohortView, dashboardView, flagView, issueView, summaryView, TOOLS, type ToolCtx } from './tools.js';
 
 const READ = TOOLS.filter((t) => !t.write).map((t) => t.name);
@@ -359,4 +361,67 @@ test('list_annotations: one limit for the tool and the service, and the boundary
   assert.match(tool('list_annotations').description, /comes back first|comes back again/);
   assert.match(tool('list_annotations').description, /cannot be paged/);
   assert.match(tool('list_annotations').description, /inclusive/);
+});
+
+test('rate limit: a request costs one token per JSON-RPC message, a refused request takes none', () => {
+  assert.equal(mcpCost({ jsonrpc: '2.0', id: 1, method: 'tools/call' }), 1);
+  assert.equal(mcpCost(undefined), 1);
+  assert.equal(mcpCost([]), 1, 'an empty batch still costs a token');
+  assert.equal(mcpCost(Array.from({ length: 7 }, (_, i) => ({ jsonrpc: '2.0', id: i, method: 'tools/call' }))), 7);
+  const l = new RateLimiter();
+  const t0 = 1_000_000;
+  assert.equal(l.take('k', 5, 20, t0, 20), 0, 'a batch of 20 empties the bucket');
+  assert.ok(l.take('k', 5, 20, t0, 1) > 0, 'nothing left for a single call');
+  assert.ok(l.take('k', 5, 20, t0 + 1000, 6) > 0, '5 tokens back after 1 s: a batch of 6 waits');
+  assert.equal(l.take('k', 5, 20, t0 + 1000, 5), 0, 'the refused batch took no token: 5 are still there');
+  assert.equal(l.take('k', 5, 20, t0 + 1000, 1) > 0, true);
+  const wait = new RateLimiter();
+  wait.take('w', 5, 20, t0, 20);
+  assert.equal(wait.take('w', 5, 20, t0, 10), 2, 'Retry-After for a batch of 10 on an empty bucket at 5/s');
+});
+
+test('trends: value statistics refuse identifier-like properties, keep measures', () => {
+  for (const p of ['user_id', 'userId', 'userid', 'id', 'email', 'customer-email', 'phone', 'auth_token', 'ip', 'distinct_id', 'sessionId', 'order_uuid', 'userIds', 'ID', 'Email']) assert.throws(() => checkValueProperty(p), /identifier/, p);
+  for (const p of ['amount', 'duration_ms', 'session_duration', 'cart_total', 'identity_score', 'video', 'paid', 'price_eur', 'valid', 'width', 'tip', 'hidden_count', 'Android']) assert.doesNotThrow(() => checkValueProperty(p), p);
+});
+
+test('trends: points on fewer than MIN_GROUP events are withheld, totals and other series untouched', () => {
+  const res = {
+    interval: 'day', buckets: ['a', 'b', 'c'],
+    series: [{ id: 'A', label: 'buy (max amount)', data: [10, 20, 30], total: 30 }, { id: 'B', label: 'buy', data: [1, 2, 3], total: 6 }],
+    previous: { buckets: ['p'], series: [{ id: 'A', label: 'x', data: [99], total: 99 }, { id: 'B', label: 'y', data: [1], total: 1 }] },
+  };
+  const counts = {
+    series: [{ id: 'A', data: [1, MIN_GROUP, MIN_GROUP - 1], total: MIN_GROUP * 2 }, { id: 'B', data: [1, 1, 1], total: 3 }],
+    previous: { series: [{ id: 'A', data: [2], total: 2 }, { id: 'B', data: [1], total: 1 }] },
+  };
+  const out = suppressSmallGroups(res, counts, new Set(['A'])) as typeof res & { note?: string };
+  assert.deepEqual(out.series[0].data, [null, 20, null]);
+  assert.equal(out.series[0].total, 30);
+  assert.deepEqual(out.series[1], res.series[1], 'a total series is not a value statistic');
+  assert.deepEqual(out.previous.series[0], { id: 'A', label: 'x', data: [null], total: null });
+  assert.equal(out.note, SUPPRESSED_NOTE);
+  // missing count = too few; nothing to hide = no note
+  assert.deepEqual((suppressSmallGroups(res, {}, new Set(['A'])) as typeof res).series[0].data, [null, null, null]);
+  const ok = suppressSmallGroups({ series: [{ id: 'A', data: [5, null], total: 5 }] }, { series: [{ id: 'A', data: [9, 0], total: 9 }] }, new Set(['A'])) as { note?: string; series: { data: unknown[] }[] };
+  assert.equal(ok.note, undefined);
+  assert.deepEqual(ok.series[0].data, [5, null]);
+});
+
+test('free text: named fields are redacted wherever they sit, other strings stay', () => {
+  const v = scrubFields({ items: [{ name: 'buy jane@example.com', count: 2, date: '2026-12-08' }], analysis: { variant: 'v-3f2b8c1d-aaaa-bbbb-cccc-1234567890ab' } }, new Set(['name', 'variant']), (s) => s.replace(/@\S+/, '@x'));
+  assert.equal(v.items[0].name, 'buy jane@x');
+  assert.equal(v.items[0].date, '2026-12-08');
+  assert.equal(v.analysis.variant, 'v-3f2b8c1d-aaaa-bbbb-cccc-1234567890ab'.replace(/@\S+/, '@x'));
+  assert.equal(scrubFields('plain', new Set(['name'])), 'plain');
+  assert.equal(scrubFields(null, new Set(['name'])), null);
+});
+
+test('free text: flag names and keys, issue versions leave without e-mails or ids', () => {
+  const f = flagView({ id: 'f', key: 'beta-2026-checkout', name: 'For jane@example.com', environment: 'dev', active: true, rolloutPercent: 1, updatedAt: new Date(0), variants: [{ key: 'v a@b.co', weight: 1 }] });
+  assert.equal(f.name, 'For [email]');
+  assert.equal(f.key, 'beta-2026-checkout', 'code names keep their digits: agents pass them back');
+  assert.equal(f.variants![0].key, 'v [email]');
+  assert.equal(issueView({ id: 'i', title: 't', status: 'open', count: 1, firstSeen: new Date(0), lastSeen: new Date(0), lastVersion: '1.2.3.4' }).lastVersion, '1.2.3.4');
+  assert.equal(issueView({ id: 'i', title: 't', status: 'open', count: 1, firstSeen: new Date(0), lastSeen: new Date(0), lastVersion: 'a@b.co' }).lastVersion, '[email]');
 });

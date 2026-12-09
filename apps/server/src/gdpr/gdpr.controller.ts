@@ -1,4 +1,5 @@
-import { Controller, Delete, Get, Param } from '@nestjs/common';
+import { Controller, Delete, Get, Param, StreamableFile } from '@nestjs/common';
+import { Readable } from 'node:stream';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { MinRole, Tenant } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
@@ -13,8 +14,8 @@ export class GdprController {
   @ApiOperation({ summary: 'Right of access: JSON export of everything stored for a person and the identities linked to it' })
   @MinRole('admin')
   @Get(':distinctId/export')
-  export(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('distinctId') distinctId: string) {
-    return this.gdpr.exportPerson(t.orgId!, projectId, distinctId);
+  async export(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('distinctId') distinctId: string) {
+    return new StreamableFile(Readable.from(await this.gdpr.exportPerson(t.orgId!, projectId, distinctId)), { type: 'application/json' });
   }
 
   @ApiOperation({ summary: 'Right of erasure: events, sessions, replay chunks (S3 included), person, identity links and cohort memberships' })

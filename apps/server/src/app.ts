@@ -22,7 +22,7 @@ import { loadEdition } from './modules/ee-loader.js';
 (BigInt.prototype as unknown as { toJSON(): number }).toJSON = function (this: bigint) { return Number(this); };
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
-const PLAYER_CSP = `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' http: https:; img-src * data: blob:; font-src * data:; frame-src 'self'; frame-ancestors ${new URL(config.publicUrl).origin}`;
+const PLAYER_CSP = `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' http: https:; img-src * data: blob:; font-src * data:; base-uri 'none'; form-action 'none'; frame-src 'self'; frame-ancestors ${new URL(config.publicUrl).origin}`;
 
 function dashboardDir(): string | undefined {
   if (config.dashboardDir) return config.dashboardDir;
@@ -86,7 +86,7 @@ export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = [])
     const skip = /^\/(api|i|player|sdk|mcp)(\/|$)|^\/(healthz|readyz|metrics|llms\.txt)$/;
     app.use((req: Request, res: Response, next: NextFunction) => {
       if (req.method !== 'GET' || skip.test(req.path) || !req.accepts('html')) return next();
-      res.sendFile(join(dash, 'index.html'));
+      res.sendFile('index.html', { root: dash }); // with a root, a dot folder above it (an install under ~/.local, say) does not turn into a 404
     });
   }
 

@@ -37,6 +37,9 @@ export function planTotal(plan: CatalogPlan | undefined, currency: string, seats
 
 export const planOf = (catalog: BillingCatalog | null | undefined, key: PlanKey) => catalog?.plans.find((p) => p.key === key);
 
+/** Module keys that are sold in the plans but have no feature yet: shown as "coming soon". Keep in sync with `implemented: false` in apps/server/src/modules/keys.ts. */
+export const PLANNED_MODULES: readonly string[] = ['extended_replay', 's3_export', 'audit_log_advanced'];
+
 /** Modules a plan adds to the cheaper one (Enterprise over Premium): shown as "everything in Premium, plus …". */
 export function extraModules(catalog: BillingCatalog | null | undefined, key: PlanKey): string[] {
   const i = PLAN_ORDER.indexOf(key);
@@ -57,6 +60,13 @@ export function planAction(target: SoldPlan, current: PlanKey, paid: boolean, se
   if (target === current) return target === 'enterprise' && seatsNow !== seatsWanted ? 'seats' : 'current';
   return PLAN_ORDER.indexOf(target) > PLAN_ORDER.indexOf(current) ? 'upgrade' : 'downgrade';
 }
+
+/**
+ * Is the change invoiced at once? An upgrade, or more seats on the same plan: Stripe bills the prorated difference now. A downgrade or fewer
+ * seats waits for the next invoice. `seatsNow` null (no cap yet) counts as 0, so capping seats asks for confirmation too.
+ */
+export const chargesNow = (act: PlanAction, seatsNow: number | null, seatsWanted: number): boolean =>
+  act === 'upgrade' || (act === 'seats' && seatsWanted > (seatsNow ?? 0));
 
 export interface UsageRow { key: 'events' | 'replay_sessions' | 'replay_bytes'; used: number; limit: number | null; pct: number | null; tone: 'ok' | 'warn' | 'danger' }
 const ROWS: { key: UsageRow['key']; limit: keyof Limits }[] = [

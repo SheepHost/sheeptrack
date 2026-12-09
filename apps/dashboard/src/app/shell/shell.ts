@@ -77,7 +77,7 @@ const NEW = '__new', MANAGE = '__manage';
             }
             @if (analysisView()) {
               <st-date-range [chip]="true" [value]="range()" (valueChange)="setRange($event)" />
-              <button class="chipbtn more" type="button" popovertarget="st-filters" [attr.aria-label]="t('filters.moreLabel', { n: moreCount() })">
+              <button class="chipbtn more" type="button" popovertarget="st-filters" [attr.aria-label]="moreCount() ? t('filters.moreLabel', { n: moreCount() }) : null">
                 <st-icon [icon]="icons.filter" [size]="16" /> <span class="lbl">{{ t('filters.more') }}</span>
                 @if (moreCount()) { <st-badge tone="primary">{{ moreCount() }}</st-badge> }
               </button>
@@ -90,6 +90,12 @@ const NEW = '__new', MANAGE = '__manage';
             }
           </ng-container>
         </st-toolbar>
+        @if (ws.linkMiss(); as m) {
+          <div class="row small miss" role="status" data-test="link-miss">
+            <span>{{ missText(m) }}</span>
+            <button st-button variant="ghost" size="sm" type="button" (click)="ws.clearMiss()">{{ t('common.close') }}</button>
+          </div>
+        }
         @if (tabs(); as tb) {
           <div class="tabs"><st-view-tabs [tabs]="tb" [queryParams]="filters.params()" [label]="t('shell.tabs')" /></div>
         }
@@ -136,6 +142,8 @@ const NEW = '__new', MANAGE = '__manage';
     .body { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); align-content: start; flex: 1; min-width: 0; }
     .main { min-width: 0; }
     main { outline: none; }
+    .miss { max-width: 1120px; margin: var(--sp-2) auto 0; padding: var(--sp-2) var(--sp-4); background: var(--surface-2); border-radius: var(--r-control); }
+    .miss span { flex: 1 1 16rem; }
     .tabs { max-width: 1120px; margin-inline: auto; padding-inline: var(--sp-5); }
     .more { anchor-name: --st-filters; }
     .ghchip { anchor-name: --st-github; max-width: 14rem; } .ghchip .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -315,7 +323,16 @@ export class Shell {
   }
 
   /** The two trailing entries of the project menu are actions: run them and put the menu back on the current project. */
+  /** The link named an organization or a project this user cannot reach: say what is shown instead. */
+  protected missText(m: { kind: 'org' | 'project'; org: string | null }): string {
+    const org = this.ws.orgs().find((o) => o.id === m.org)?.name ?? '';
+    const project = this.ws.project()?.name;
+    if (m.kind === 'org') return this.t('workspace.missOrg', { org });
+    return project ? this.t('workspace.missProject', { org, project }) : this.t('workspace.missProjectNone', { org });
+  }
+
   protected pickProject(value: string, menu: Select): void {
+    this.ws.clearMiss();
     if (value !== NEW && value !== MANAGE) { void this.filters.set({ project: value || null }); return; }
     menu.value.set(this.filters.value().project ?? '');
     void this.router.navigate(['/projects'], { queryParams: { ...this.filters.params(), ...(value === NEW ? { new: 1 } : {}) } });

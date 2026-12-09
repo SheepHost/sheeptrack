@@ -110,12 +110,12 @@ export class InsightsPage {
   protected readonly chartSeries = computed(() => (this.res() ? toChartSeries(this.res()!, this.t('ana.previous')) : []));
   protected readonly notes = computed(() => {
     const b = this.res()?.buckets ?? [];
-    return this.annotations().flatMap((n) => { const i = annotationIndex(b, n.ts, this.ws.project()?.timezone); return i === null ? [] : [{ index: i, text: n.text }]; });
+    return this.annotations().flatMap((n) => { const i = annotationIndex(b, n.ts, this.ws.project()?.timezone, this.res()?.interval); return i === null ? [] : [{ index: i, text: n.text }]; });
   });
   protected readonly cols = computed(() => [{ key: 'name', label: this.t('insights.series') }, { key: 'total', label: this.t('insights.total'), num: true }]);
   // The server's total of the period (unique visitors over 7 days is not the sum of 7 daily counts; averages and formulas neither); the sum only when it is missing.
   protected readonly totals = computed(() => this.chartSeries().map((s) => {
-    const sum = Math.round(s.values.reduce((x, y) => x + (y ?? 0), 0) * 100) / 100;
+    const sum = Math.round(s.values.reduce<number>((x, y) => x + (y ?? 0), 0) * 100) / 100;
     const total = s.total === undefined ? sum : s.total;
     return { name: s.name, total: total === null ? '-' : this.i18n.number(Math.round(total * 100) / 100) };
   }));

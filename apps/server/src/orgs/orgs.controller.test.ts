@@ -12,9 +12,10 @@ function setup(opts: { session?: unknown } = {}) {
   let revoked = 0;
   const tx = {
     projectMember: { deleteMany: async () => ({ count: 0 }) },
-    membership: { delete: async () => { written.push('membership.delete'); } },
-    shareLink: { updateMany: async () => ({ count: 0 }) },
-    apiKey: { updateMany: async () => { apiKeyUpdates.push(revoked); return { count: revoked }; } },
+    membership: { delete: async () => { written.push('membership.delete'); }, findUnique: async () => null },
+    shareLink: { findMany: async () => [], updateMany: async () => ({ count: 0 }) },
+    apiKey: { findMany: async () => Array.from({ length: revoked }, (_, i) => ({ id: `k${i}`, projectId: 'p1' })), updateMany: async () => { apiKeyUpdates.push(revoked); return { count: revoked }; } },
+    invitation: { deleteMany: async () => ({ count: 0 }) },
   };
   const prisma = {
     invitation: {
@@ -65,6 +66,6 @@ test('member.remove audit carries the number of API keys revoked with the member
     assert.equal(s.audits.length, 1);
     assert.equal(s.audits[0].action, 'member.remove');
     assert.equal(s.audits[0].target, 'u2');
-    assert.deepEqual(s.audits[0].metadata, { revokedApiKeys: n });
+    assert.deepEqual(s.audits[0].metadata, { revokedApiKeys: n, revoked: { apiKeys: n, shareLinks: 0, invitations: 0 } });
   }
 });
