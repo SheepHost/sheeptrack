@@ -161,7 +161,7 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
     sessionCount: nul(int), contains: { ...bool, description: 'Only when the list was asked for one session: is it in the collection' },
   }, ['contains']),
 
-  ShareLink: obj(shareLinkProps),
+  ShareLink: obj({ ...shareLinkProps, mine: { ...bool, description: 'Created by the caller (always false for an API key); only these links can be revoked by a member' } }),
   ShareLinkCreated: obj({ ...shareLinkProps, token: { ...str, description: 'Returned once: only its hash is stored' }, url: str }),
   SourcemapRelease: obj({ release: str, files: arr(str), uploadedAt: dt }),
   SourcemapUpload: obj({ id: str, release: str, file: str, createdAt: dt }),
