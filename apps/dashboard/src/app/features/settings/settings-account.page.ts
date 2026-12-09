@@ -83,8 +83,9 @@ export class SettingsAccountPage {
     this.busy.set(true); this.error.set(''); this.code.set('');
     try {
       const e = await firstValueFrom(this.api.totpEnroll());
-      const { toDataURL } = await import('qrcode');
-      this.qr.set(await toDataURL(e.otpauthUrl, { margin: 1, width: 192 }));
+      // qrcode is CommonJS: the production bundle exposes its API as the default export only, so the named import came back undefined there.
+      const { default: qrcode } = await import('qrcode');
+      this.qr.set(await qrcode.toDataURL(e.otpauthUrl, { margin: 1, width: 192 }));
       this.enrol.set(e);
     } catch { this.toasts.show(this.t('settings.saveFailed'), 'error'); } finally { this.busy.set(false); }
   }
