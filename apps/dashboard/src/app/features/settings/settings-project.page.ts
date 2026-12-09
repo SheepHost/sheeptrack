@@ -208,7 +208,7 @@ export class SettingsProjectPage {
     this.busy.set(true);
     try {
       await firstValueFrom(this.api.update(p.id, patch));
-      await this.ws.refresh();
+      await this.ws.refresh({ silent: true });
       this.toasts.show(this.t('settings.saved'), 'success');
     } catch { this.toasts.show(this.t('settings.saveFailed'), 'error'); } finally { this.busy.set(false); }
   }

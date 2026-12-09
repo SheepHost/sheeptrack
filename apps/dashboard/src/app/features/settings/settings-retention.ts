@@ -68,7 +68,7 @@ export class SettingsRetention {
     const p = this.project(), patch = this.patch();
     if (!p || !patch || !this.dirty() || this.busy()) return;
     this.busy.set(true);
-    try { await firstValueFrom(this.api.update(p.id, patch)); await this.ws.refresh(); this.toasts.show(this.t('settings.saved'), 'success'); }
+    try { await firstValueFrom(this.api.update(p.id, patch)); await this.ws.refresh({ silent: true }); this.toasts.show(this.t('settings.saved'), 'success'); }
     catch { this.toasts.show(this.t('settings.saveFailed'), 'error'); } finally { this.busy.set(false); }
   }
 }
