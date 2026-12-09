@@ -3,20 +3,22 @@ import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Badge, Button, Column, ConfirmSheet, Input, Sheet, Table, Toasts } from '../../ui';
-import { ApiKey, NewApiKey, SCOPES, SCOPE_AREAS, Scope, SettingsApi } from './settings.api';
+import { ApiKey, NewApiKey, READ_ONLY_AREAS, SCOPES, SCOPE_AREAS, Scope, SettingsApi } from './settings.api';
 import { HelpLink } from '../help/help-link';
 import { SettingsNoProject } from './no-project';
+import { SettingsPublicKey } from './settings-public-key';
 
 /** Private API keys (FR-PRJ-08): the secret is shown once, at creation or rotation. */
 @Component({
   selector: 'st-settings-keys-page',
-  imports: [HelpLink, SettingsNoProject, Badge, Button, ConfirmSheet, Input, Sheet, Table],
+  imports: [HelpLink, SettingsNoProject, SettingsPublicKey, Badge, Button, ConfirmSheet, Input, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       @if (!ws.project() && !ws.loading()) {
         <st-settings-no-project />
       } @else {
+        <st-settings-public-key />
         <section class="card stack">
         <header class="card-head">
           <div><div class="row tight"><h2>{{ t('settings.keys') }}</h2><st-help-link view="settings/keys" /></div><p class="muted small">{{ t('keys.hint') }}</p></div>
@@ -61,7 +63,9 @@ import { SettingsNoProject } from './no-project';
           @for (a of areas; track a) {
             <fieldset class="row area"><legend class="small"><strong>{{ t('keys.area.' + a) }}</strong></legend>
               <label class="row tight"><input type="checkbox" [checked]="picked().includes(scopeOf(a, 'read'))" (change)="toggle(scopeOf(a, 'read'))" /> <span class="small">{{ t('keys.areaRead') }}</span></label>
-              <label class="row tight"><input type="checkbox" [checked]="picked().includes(scopeOf(a, 'write'))" (change)="toggle(scopeOf(a, 'write'))" /> <span class="small">{{ t('keys.areaWrite') }}</span></label>
+              @if (!readOnly(a)) {
+                <label class="row tight"><input type="checkbox" [checked]="picked().includes(scopeOf(a, 'write'))" (change)="toggle(scopeOf(a, 'write'))" /> <span class="small">{{ t('keys.areaWrite') }}</span></label>
+              }
             </fieldset>
           }
         </details>
@@ -132,7 +136,8 @@ export class SettingsKeysPage {
   }
 
   protected openCreate(): void { this.name.set(''); this.nameError.set(''); this.picked.set(['read']); this.creating.set(true); }
-  protected scopeOf(area: (typeof SCOPE_AREAS)[number], mode: 'read' | 'write'): Scope { return `${area}:${mode}`; }
+  protected scopeOf(area: (typeof SCOPE_AREAS)[number], mode: 'read' | 'write'): Scope { return `${area}:${mode}` as Scope; }
+  protected readOnly(area: (typeof SCOPE_AREAS)[number]): boolean { return READ_ONLY_AREAS.includes(area); }
   protected hasAreaScope(): boolean { return this.picked().some((s) => s.includes(':')); }
   /** `read` or `write` ticked next to an area scope: the wildcard still opens every area. Kept (it may be intended), but said. */
   protected areaOverridden(): boolean { const p = this.picked(); return this.hasAreaScope() && (p.includes('read') || p.includes('write')); }

@@ -4,8 +4,10 @@ import { apiUrl, seg } from '../../core/api';
 import { Role } from '../../core/models';
 
 /** Mirrors apps/server/src/auth/scopes.ts: `read`/`write` cover every area, `<area>:read|write` one area only. */
-export const SCOPE_AREAS = ['analytics', 'flags', 'experiments', 'errors', 'sessions', 'cohorts', 'dashboards'] as const;
-export type Scope = 'read' | 'write' | 'export' | 'sourcemaps' | `${(typeof SCOPE_AREAS)[number]}:${'read' | 'write'}`;
+export const SCOPE_AREAS = ['analytics', 'flags', 'experiments', 'errors', 'sessions', 'cohorts', 'dashboards', 'sharing', 'project'] as const;
+/** Areas a key can only read (the project's settings change through an admin session, never through a key). */
+export const READ_ONLY_AREAS: readonly (typeof SCOPE_AREAS)[number][] = ['project'];
+export type Scope = 'read' | 'write' | 'export' | 'sourcemaps' | `${Exclude<(typeof SCOPE_AREAS)[number], 'project'>}:${'read' | 'write'}` | 'project:read';
 export const SCOPES: Scope[] = ['read', 'write', 'export', 'sourcemaps'];
 export interface ApiKey { id: string; name: string; prefix: string; scopes: Scope[]; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }
 export type NewApiKey = ApiKey & { secret: string };
@@ -23,6 +25,10 @@ export interface ShareLink {
   id: string; targetKind: 'replay' | 'project'; targetId: string | null; createdAt: string; expiresAt: string | null; revokedAt: string | null;
   status: 'active' | 'expired' | 'revoked'; mine: boolean;
 }
+export interface PersonHit { distinctId: string; email: string | null; firstSeen: string; lastSeen: string }
+export interface PersonSearch { items: PersonHit[]; truncated: boolean }
+export interface PersonErasure { identities: number; events: number; sessions: number; replayChunks: number; persons: number; identityLinks: number; cohortMembers: number; blobs: number }
+export interface PublicKeyRotation { publicKey: string; previousPublicKey: string | null; previousKeyExpiresAt: string | null }
 export interface ProjectMember { userId: string; email: string; name: string | null; role: Exclude<Role, 'owner'> }
 
 @Injectable({ providedIn: 'root' })
@@ -37,6 +43,11 @@ export class SettingsApi {
   revokeKey(id: string, keyId: string) { return this.http.delete<void>(this.p(id, `/api-keys/${seg(keyId)}`)); }
   shareLinks(id: string) { return this.http.get<ShareLink[]>(this.p(id, '/share-links')); }
   revokeShareLink(id: string, linkId: string) { return this.http.delete<void>(this.p(id, `/share-links/${seg(linkId)}`)); }
+  rotatePublicKey(id: string, overlapDays: number) { return this.http.post<PublicKeyRotation>(this.p(id, '/rotate-public-key'), { overlapDays }); }
+  dropPreviousPublicKey(id: string) { return this.http.delete<void>(this.p(id, '/previous-public-key')); }
+  searchPersons(id: string, q: string) { return this.http.get<PersonSearch>(this.p(id, '/persons'), { params: { q } }); }
+  exportPerson(id: string, distinctId: string) { return this.http.get<unknown>(this.p(id, '/persons/' + seg(distinctId) + '/export')); }
+  erasePerson(id: string, distinctId: string) { return this.http.delete<PersonErasure>(this.p(id, '/persons/' + seg(distinctId))); }
   members(id: string) { return this.http.get<ProjectMember[]>(this.p(id, '/members')); }
   setMember(id: string, userId: string, role: ProjectMember['role']) { return this.http.put<void>(this.p(id, `/members/${seg(userId)}`), { role }); }
   removeMember(id: string, userId: string) { return this.http.delete<void>(this.p(id, `/members/${seg(userId)}`)); }
