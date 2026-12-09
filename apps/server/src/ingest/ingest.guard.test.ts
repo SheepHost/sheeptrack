@@ -12,10 +12,23 @@ const GOOD = 'pk_good';
 function setup(limits: Record<string, number> = {}, opts: { keys?: Record<string, string[]>; consentVersion?: number } = {}) {
   const keys = opts.keys ?? { [GOOD]: [] };
   const lookups: string[] = [];
-  const consentCreates: unknown[] = [];
+  const consentCreates: { consentId: string; choices: unknown; source: string }[] = [];
+  const consentRows: { id: string; ts: Date; data: { projectId: string; consentId: string; policyVersion: number; source: string; choices: unknown } }[] = [];
   const tx = {
     consentConfig: { findFirst: async () => (opts.consentVersion === undefined ? null : { version: opts.consentVersion, settings: { enabled: true } }) },
-    consentLog: { create: async ({ data }: { data: unknown }) => { consentCreates.push(data); return { id: `row${consentCreates.length}`, ts: new Date() }; } },
+    consentLog: {
+      create: async ({ data }: { data: never }) => {
+        consentCreates.push(data);
+        const row = { id: `row${consentCreates.length}`, ts: new Date(), data };
+        consentRows.push(row);
+        return { id: row.id, ts: row.ts };
+      },
+      // the newest row of a consent id, like the real query (ties: the last one stored)
+      findFirst: async ({ where }: { where: { projectId: string; consentId: string } }) => {
+        const row = consentRows.filter((x) => x.data.projectId === where.projectId && x.data.consentId === where.consentId).pop();
+        return row && { id: row.id, ts: row.ts, policyVersion: row.data.policyVersion, source: row.data.source, choices: row.data.choices };
+      },
+    },
   };
   const prisma = {
     withOrg: async (_org: string, fn: (t: typeof tx) => unknown) => fn(tx),
@@ -287,19 +300,67 @@ test('consent receipts: an identical repeat for the same consent id is answered 
   } finally { mock.timers.reset(); }
 });
 
-test('consent receipts: repeats do not use the project budget, two simultaneous repeats store one row, a failed store is not remembered', async () => {
+test('consent receipts: a withdrawal or a change for a known consent id is stored while the project budget for new ids is empty', async () => {
   mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   try {
     const { svc, consentCreates } = setup();
     const p = await svc.gate(req('203.0.113.52'), GOOD, false);
     for (let i = 0; i < 200; i++) await svc.recordConsent(p, receipt(`d${i}`), ipN(i));
     await assert.rejects(svc.recordConsent(p, receipt('new'), ipN(300)), { status: 429 });
-    assert.deepEqual(await svc.recordConsent(p, receipt('d7'), ipN(301)), { id: 'row8' }, 'a repeat is answered even with the budget empty');
+    await assert.rejects(svc.recordConsent(p, receipt('unknown', { source: 'withdraw', choices: { analytics: false } }), ipN(301)), { status: 429 }, 'a withdrawal for an id never stored is a new id');
     assert.equal(consentCreates.length, 200);
-    mock.timers.tick(5000);
-    const [x, y] = await Promise.all([svc.recordConsent(p, receipt('sim'), ipN(302)), svc.recordConsent(p, receipt('sim'), ipN(303))]);
-    assert.deepEqual(x, y);
-    assert.equal(consentCreates.length, 201);
+    // known ids: the withdrawal and a change are stored, a flood of new ids cannot hold them back
+    await svc.recordConsent(p, receipt('d7', { source: 'withdraw', choices: { analytics: false } }), ipN(302));
+    await svc.recordConsent(p, receipt('d8', { choices: { analytics: true, replay: true } }), ipN(303));
+    assert.equal(consentCreates.length, 202);
+    // a repeat is answered even then, and is not stored
+    assert.deepEqual(await svc.recordConsent(p, receipt('d7', { source: 'withdraw', choices: { analytics: false } }), ipN(304)), { id: 'row201' });
+    assert.equal(consentCreates.length, 202);
+    // the per-IP limit still applies to withdrawals
+    for (let i = 0; i < 100; i++) await svc.recordConsent(p, receipt('d9', { choices: { analytics: i % 2 === 0 ? false : true } }), '203.0.113.99').catch(() => {});
+    await assert.rejects(svc.recordConsent(p, receipt('d1', { source: 'withdraw', choices: { analytics: false } }), '203.0.113.99'), { status: 429 });
+  } finally { mock.timers.reset(); }
+});
+
+test('consent receipts: the high project backstop also stops withdrawals and changes (4x burst), and gives room back', async () => {
+  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  try {
+    const { svc, consentCreates } = setup();
+    const p = await svc.gate(req('203.0.113.54'), GOOD, false);
+    await svc.recordConsent(p, receipt('k'), ipN(0));
+    let n = 1;
+    const flip = async (i: number) => svc.recordConsent(p, receipt('k', { choices: { analytics: i % 2 === 0 } }), ipN(i + 1));
+    for (; n < 8000; n++) await flip(n);
+    assert.equal(consentCreates.length, 8000, 'just under the backstop');
+    await assert.rejects(flip(n), { status: 429 });
+    assert.equal(consentCreates.length, 8000);
+    mock.timers.tick(5);
+    await flip(n);
+    assert.equal(consentCreates.length, 8001);
+  } finally { mock.timers.reset(); }
+});
+
+test('consent receipts: grant, withdraw, grant again are all stored, and a repeat is judged against the newest stored row only', async () => {
+  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  try {
+    const { svc, consentCreates } = setup();
+    const p = await svc.gate(req('203.0.113.55'), GOOD, false);
+    const grant = receipt('g1');
+    const withdraw = receipt('g1', { source: 'withdraw', choices: { analytics: false } });
+    assert.deepEqual(await svc.recordConsent(p, grant, ipN(0)), { id: 'row1' });
+    assert.deepEqual(await svc.recordConsent(p, withdraw, ipN(1)), { id: 'row2' });
+    assert.deepEqual(await svc.recordConsent(p, grant, ipN(2)), { id: 'row3' }, 'the same grant as the first receipt is new: the newest row is the withdrawal');
+    assert.equal(consentCreates.length, 3);
+    // identical to the newest row: answered with it, stored once
+    assert.deepEqual(await svc.recordConsent(p, grant, ipN(3)), { id: 'row3' });
+    assert.equal(consentCreates.length, 3);
+    // another server instance on the same database, with no memory of the above
+    const priv = svc as never as { prisma: never; entitlements: never };
+    const other = new IngestService(priv.prisma, {} as never, {} as never, { country: () => undefined } as never, {} as never, {} as never, priv.entitlements);
+    const p2 = await other.gate(req('203.0.113.56'), GOOD, false);
+    assert.deepEqual(await other.recordConsent(p2, withdraw, ipN(4)), { id: 'row4' }, 'a withdrawal is stored by the other instance');
+    assert.deepEqual(await svc.recordConsent(p, grant, ipN(5)), { id: 'row5' }, 'the first instance saw the grant, but the newest stored row is the withdrawal');
+    assert.equal(consentCreates.length, 5);
   } finally { mock.timers.reset(); }
 });
 

@@ -455,18 +455,23 @@ test('consent receipts: an identical repeat is answered with the same id and sto
   const chunk = gzipSync(Buffer.from(JSON.stringify({ distinct_id: 'anon_1', consent: { id, categories: { replay: true } }, first_ts: Date.now() - 1000, last_ts: Date.now(), events: [{ type: 4 }] })));
   const up = await sdk().req('POST', `/i/v1/replay/ses_${randomUUID()}/chunks?key=${managed.publicKey}&seq=1`, chunk, { 'content-type': 'text/plain' });
   assert.equal(up.status, 403, up.text);
+  // granting again after the withdrawal is a new receipt, not a repeat of the first one
+  assert.equal((await rec()).status, 202);
+  assert.equal(await count(id), 3, 'grant, withdrawal and the second grant are all stored');
+  const rows = (await h.owner.query('SELECT source FROM consent_logs WHERE project_id = $1 AND consent_id = $2 ORDER BY ts', [managed.id, id])).rows.map((x: { source: string }) => x.source);
+  assert.deepEqual(rows, ['banner', 'withdraw', 'banner']);
 });
 
 test('consent receipts are rate limited per IP: a burst is cut with a 429', async () => {
   const rec = () => sdk().req('POST', '/i/v1/consent', { api_key: open.publicKey, consent_id: `c_${randomUUID()}`, policy_version: 1, choices: { analytics: false }, source: 'banner' });
-  const codes: number[] = [];
   const t0 = Date.now();
-  for (let i = 0; i < 160; i++) codes.push((await rec()).status);
+  const codes = (await Promise.all(Array.from({ length: 160 }, rec))).map((r) => r.status); // together, so a slow machine cannot refill the bucket meanwhile
   const seconds = (Date.now() - t0) / 1000;
   const ok = codes.filter((c) => c === 202).length;
   assert.ok(codes.slice(0, 50).every((c) => c === 202), 'a visitor (or an office behind one IP) is not cut early');
   assert.ok(ok <= 100 + 20 * (seconds + 1), `burst of 100 then 20 a second: ${ok} accepted in ${seconds} s`); // earlier tests of this file already drew from the same IP bucket
-  assert.ok(codes.includes(429), 'a flood from one IP is cut');});
+  assert.ok(codes.includes(429), 'a flood from one IP is cut');
+});
 
 test('an id with a line break is refused for that event (events and flags)', async () => {
   const good = ev();

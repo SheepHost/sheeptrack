@@ -52,9 +52,9 @@ const FLAGS_KEY_RPS = 100;
 // Callers that have not shown a valid key cost the server a key lookup and, on body endpoints, a decompression + JSON parse:
 // they share a small budget per IP (IPv6: per /64), apart from the budget of valid keys.
 const CONSENT_IP_RPS = 20; // consent receipts per IP, sustained (burst 5x): an office or a CGNAT address shares it between many visitors
-const CONSENT_PROJECT_RPS = 50; // stored receipts per project, sustained (burst 4x): 4 million a day, above any real banner traffic; repeats of a receipt are not charged
-const CONSENT_DEDUP_MS = 60_000; // an identical receipt for the same consent id inside this window is answered with the stored one, not stored again
-const CONSENT_DEDUP_MAX = 50_000; // entries kept for that (beyond it a receipt is simply not remembered, and the project limit still applies)
+const CONSENT_PROJECT_RPS = 50; // receipts per project for consent ids not seen before, sustained (burst 4x): 4 million a day, above any real banner traffic
+const CONSENT_BACKSTOP_RPS = 2000; // every stored receipt of a project, withdrawals and changes included, sustained (burst 4x): a safety net far above real traffic
+const CONSENT_DEDUP_MS = 60_000; // a receipt identical to the newest one stored for the same consent id, less than this long ago, is answered with that row and not stored again
 const ANON_RPS = 20; // sustained, burst 50
 const ANON_BURST = 50;
 const MAX_PROVEN_KEYS = 10_000;
@@ -82,8 +82,6 @@ export class IngestService {
   private readonly projects = new TtlCache<ProjectCtx | null>(CACHE_MS, MAX_CACHED_PROJECTS); // null cached too: an unknown key costs one query per 30 s
   private readonly consentConfigs = new TtlCache<ConsentConfig | null>(CACHE_MS);
   private readonly consentLogs = new TtlCache<ConsentLogLite | null>(CACHE_MS);
-  /** Last receipt stored per project and consent id: its content and the id of its row (a promise, so two simultaneous repeats store one row). */
-  private readonly consentRecent = new TtlCache<{ fp: string; row: Promise<string> }>(CONSENT_DEDUP_MS, CONSENT_DEDUP_MAX);
   private readonly flagSets = new TtlCache<{ all: FlagDefinition[]; pub: FlagDefinition[]; etag: string }>(FLAGS_CACHE_MS);
 
   constructor(
@@ -104,7 +102,7 @@ export class IngestService {
     this.consentLimiter.sweep();
     const now = Date.now();
     for (const [k, exp] of this.proven) if (exp <= now) this.proven.delete(k);
-    for (const c of [this.projects, this.consentConfigs, this.consentLogs, this.consentRecent, this.flagSets]) c.sweep();
+    for (const c of [this.projects, this.consentConfigs, this.consentLogs, this.flagSets]) c.sweep();
   }
 
   /**
@@ -291,11 +289,17 @@ export class IngestService {
   }
 
   /**
-   * Per-project limit on stored receipts, charged only once the per-IP check passed, the receipt is fully validated and it is not a
-   * repeat of the last one stored for its consent id. Beyond it the answer is a 429 (the SDKs keep the receipt and retry).
+   * Project-wide limits on stored receipts, charged only once the per-IP check passed and the receipt is fully validated.
+   * A receipt for a consent id the project has not stored before uses the narrow budget, so a flood of new ids cannot fill the table.
+   * A withdrawal or a change for a known consent id skips it and only meets the high backstop. Beyond a limit the answer is a 429
+   * (the SDKs keep the receipt and retry).
    */
-  private consentProjectGuard(p: ProjectCtx) {
-    const wait = this.consentLimiter.take(`project:${p.id}`, CONSENT_PROJECT_RPS, CONSENT_PROJECT_RPS * 4);
+  private consentProjectGuard(p: ProjectCtx, knownConsentId: boolean) {
+    if (!knownConsentId) {
+      const wait = this.consentLimiter.take(`project:${p.id}`, CONSENT_PROJECT_RPS, CONSENT_PROJECT_RPS * 4);
+      if (wait) throw new TooManyRequestsException(wait);
+    }
+    const wait = this.consentLimiter.take(`backstop:${p.id}`, CONSENT_BACKSTOP_RPS, CONSENT_BACKSTOP_RPS * 4);
     if (wait) throw new TooManyRequestsException(wait);
   }
 
@@ -314,23 +318,21 @@ export class IngestService {
     // A receipt can only cite a published policy version: an inflated number would satisfy every future re-consent.
     const policy = await this.policy(p);
     if (policy && r.policy_version > policy.version) throw new BadRequestException('policy_version is newer than the published policy');
-    // A repeat of the last receipt stored for this consent id (a retry, a double click) answers with that one. A different content
-    // (a withdrawal, a changed choice, going back to an earlier choice) is a new receipt.
-    const memo = `${p.id}|${r.consent_id}`;
-    const fp = JSON.stringify([r.policy_version, r.source, Object.entries(r.choices).sort(([a], [b]) => (a < b ? -1 : 1))]);
-    const prev = this.consentRecent.peek(memo);
-    if (prev && prev.fp === fp) {
-      try { return { id: await prev.row }; } catch { /* that attempt failed: this one stores */ }
+    // The newest stored row for this consent id decides, read from the database (every instance sees the same one). A repeat of it
+    // (a retry, a double click) answers with that row. Any other content (a withdrawal, a changed choice, going back to an earlier
+    // choice) is a new receipt, whatever this instance has seen before.
+    const newest = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.findFirst({
+      where: { projectId: p.id, consentId: r.consent_id }, orderBy: { ts: 'desc' }, select: { id: true, ts: true, policyVersion: true, source: true, choices: true },
+    }));
+    const same = (c: unknown) => JSON.stringify(Object.entries(c as Record<string, boolean>).sort(([a], [b]) => (a < b ? -1 : 1)));
+    if (newest && Date.now() - newest.ts.getTime() < CONSENT_DEDUP_MS && newest.policyVersion === r.policy_version && newest.source === r.source && same(newest.choices) === same(r.choices)) {
+      return { id: newest.id };
     }
-    this.consentProjectGuard(p);
-    const row = this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.create({
+    this.consentProjectGuard(p, !!newest);
+    const stored = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.create({
       data: { projectId: p.id, organizationId: p.orgId, consentId: r.consent_id, policyVersion: r.policy_version, choices: r.choices, source: r.source, country: this.geo.country(ip) },
     }));
-    const entry = { fp, row: row.then((x) => x.id) };
-    entry.row.catch(() => { if (this.consentRecent.peek(memo) === entry) this.consentRecent.delete(memo); });
-    this.consentRecent.set(memo, entry);
-    const stored = await row;
-    this.consentLogs.set(memo, { choices: r.choices, ts: stored.ts, policyVersion: r.policy_version });
+    this.consentLogs.set(`${p.id}|${r.consent_id}`, { choices: r.choices, ts: stored.ts, policyVersion: r.policy_version });
     return { id: stored.id };
   }
 
