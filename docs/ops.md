@@ -126,13 +126,13 @@ Model: self-hosted is 100 % free with no limit (`TENANCY_MODE` ≠ `multi`: neve
 | | Free | Premium | Enterprise |
 |---|---|---|---|
 | Projects | 1 | unlimited | unlimited |
-| Modules | none | `ai_replay` and `extended_replay`, plus `s3_export` (planned) | Premium + `sso` and `audit_log_advanced` |
+| Modules | none | `extended_replay` and `s3_export` | Premium + `sso` and `audit_log_advanced` |
 | Monthly quotas | 50,000 events, 100 replays, 500 MB | 1,000,000 events, 2,000 replays, 20 GB | 5,000,000 events, 10,000 replays, 100 GB |
 | Billing | – | one subscription, quantity 1 | per seat, quantity = seats, **minimum 3** |
 
 The quotas (a column per plan) are in the `billing_settings` table and can be changed without redeploying (see 3). An organization has **a single
 Stripe subscription** with a single line (the plan's price). Without Stripe (multi without `STRIPE_SECRET_KEY`), only the plans assigned by the
-operator apply, as before. The plan is derived from the subscription's price, never from user input.
+operator apply, as before. The plan is derived from the subscription's price, never from user input. `ai_replay` is in no plan (the feature does not exist yet); the plan page shows it as coming soon. The module lists are read at request time, so a subscription created while `ai_replay` was listed just stops getting it.
 
 **Seat = organization member.** The 3-seat minimum is enforced by the server (400 when creating the payment and on each
 change), not by the Stripe price. The server also refuses to go below the current number of members (409). When an Enterprise

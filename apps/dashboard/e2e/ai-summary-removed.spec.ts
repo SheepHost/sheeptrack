@@ -21,8 +21,8 @@ const catalog = {
   enabled: true, defaultCurrency: 'eur', currencies: ['eur'],
   plans: [
     { key: 'free', name: 'Free', prices: {}, limits: { events_per_month: 10000 }, modules: [], projects: 1 },
-    { key: 'premium', name: 'Premium', prices: { eur: { unitAmount: 1999, interval: 'month' } }, limits: { events_per_month: 1_000_000 }, modules: ['ai_replay', 'extended_replay', 's3_export'], projects: null },
-    { key: 'enterprise', name: 'Enterprise', prices: { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 } }, limits: {}, modules: ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'], projects: null },
+    { key: 'premium', name: 'Premium', prices: { eur: { unitAmount: 1999, interval: 'month' } }, limits: { events_per_month: 1_000_000 }, modules: ['extended_replay', 's3_export'], projects: null },
+    { key: 'enterprise', name: 'Enterprise', prices: { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 } }, limits: {}, modules: ['extended_replay', 's3_export', 'sso', 'audit_log_advanced'], projects: null },
   ],
 };
 const billing = { enabled: true, status: 'none', plan: null, billingPlan: 'free', seats: null, members: 1, invitations: 0, minSeats: 3, pendingChange: null, currentPeriodEnd: null,
