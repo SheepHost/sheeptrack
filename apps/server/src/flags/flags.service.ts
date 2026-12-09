@@ -231,6 +231,23 @@ export class FlagsService {
     const row = await this.prisma.tenant(async (tx) => {
       const cur = await this.find(projectId, flagId, tx);
       this.assertCanWrite(t.role, cur.environment);
+      // Flags depend on each other by key only (no foreign key), and an experiment keeps its flag by id: deleting a flag that is still
+      // referenced would silently switch off its dependents and leave a running experiment without a flag. Both are listed in the 409.
+      const [dependents, experiments] = await Promise.all([
+        tx.featureFlag.findMany({ where: { projectId, environment: cur.environment, dependsOn: cur.key }, select: { id: true, key: true }, orderBy: { key: 'asc' }, take: 50 }),
+        tx.experiment.findMany({ where: { projectId, flagId: cur.id, status: 'running' }, select: { id: true, name: true }, orderBy: { createdAt: 'asc' }, take: 50 }),
+      ]);
+      if (dependents.length || experiments.length) {
+        const parts = [
+          dependents.length ? `flags that depend on it: ${dependents.map((d) => d.key).join(', ')}` : '',
+          experiments.length ? `running experiments: ${experiments.map((e) => e.name).join(', ')}` : '',
+        ].filter(Boolean);
+        throw new ConflictException({
+          statusCode: 409, error: 'Conflict', code: 'flag_in_use',
+          message: `Flag "${cur.key}" is still in use (${parts.join('; ')}). Remove those dependencies first.`,
+          dependentFlags: dependents, runningExperiments: experiments,
+        });
+      }
       await tx.featureFlag.delete({ where: { id: cur.id } });
       return cur;
     });

@@ -1,4 +1,4 @@
-import { evaluateFlag, type FlagDefinition, type FlagResult } from '@sheeptrack/protocol';
+import { evaluateFlag, ownValue, type FlagDefinition, type FlagResult } from '@sheeptrack/protocol';
 
 export interface FlagsCtx {
   json(path: string, body?: unknown): Promise<any>;
@@ -11,12 +11,16 @@ export interface FlagsCtx {
   key: string; env?: string; pollMs: number; canPost(): boolean;
 }
 
+/** The server evaluation is redone once every this many polls of the definitions. */
+const SERVER_EVERY = 5;
+
 export function createFlags(c: FlagsCtx) {
   let defs: FlagDefinition[] = [], server: Record<string, FlagResult> = {}, timer = 0;
   const subs = new Set<() => void>(), called = new Set<string>();
   const list = (v: unknown): FlagDefinition[] => (Array.isArray(v) ? v.filter((f) => f && typeof f === 'object') : []); // a corrupt cache or answer is never trusted
   try { const s = c.load(); if (s) defs = list(JSON.parse(s)); } catch { /* corrupt cache */ }
 
+  let ticks = 0;
   let seq = 0; // reloads overlap (poll, reset, reload()): only the answer of the latest one is applied, a slow older one must not overwrite it
   async function reload(withServer = true) {
     const me = ++seq;
@@ -34,12 +38,14 @@ export function createFlags(c: FlagsCtx) {
   function start() {
     if (timer || typeof setInterval === 'undefined') return;
     reload().catch(() => {});
-    timer = setInterval(() => document.visibilityState !== 'hidden' && reload(false).catch(() => {}), c.pollMs) as unknown as number;
+    // The definitions come at every tick; the server evaluation (server_only flags: cohorts, ids, e-mail, country) every SERVER_EVERY ticks, so a
+    // switched-off flag or a changed membership reaches an open page too without the 3 requests a second the endpoint allows per IP being at risk.
+    timer = setInterval(() => document.visibilityState !== 'hidden' && reload(++ticks % SERVER_EVERY === 0).catch(() => {}), c.pollMs) as unknown as number;
   }
   function get(key: string): FlagResult {
     start();
     const d = defs.find((f) => f.key === key);
-    const r = d ? evaluateFlag(d, c.id(), c.props()) : server[key];
+    const r = d ? evaluateFlag(d, c.id(), c.props()) : ownValue(server, key); // not `server.constructor`
     if (!r) return { enabled: false };
     if (!called.has(key)) { called.add(key); c.capture('$feature_flag_called', { flag: key, enabled: r.enabled, variant: r.variant }); }
     return r;

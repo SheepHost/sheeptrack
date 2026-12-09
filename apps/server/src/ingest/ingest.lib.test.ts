@@ -463,6 +463,48 @@ test('parseSeq: decimal digits from 0 to 1 000 000, nothing Number() would let t
   }
 });
 
+test('TtlCache: concurrent misses share one load; a failed load is not cached and the next get retries', async () => {
+  const c = new TtlCache<number>(1000);
+  let calls = 0;
+  let release!: (n: number) => void;
+  const load = () => { calls++; return new Promise<number>((r) => { release = r; }); };
+  const a = c.get('k', load), b = c.get('k', load), d = c.get('k', load);
+  assert.equal(calls, 1);
+  release(7);
+  assert.deepEqual(await Promise.all([a, b, d]), [7, 7, 7]);
+  assert.equal(await c.get('k', () => { throw new Error('cached: not called'); }), 7);
+  // failure: everybody waiting gets it, nothing is kept
+  const f = new TtlCache<number>(1000);
+  const bad = () => { calls++; return Promise.reject(new Error('db down')); };
+  calls = 0;
+  const r = await Promise.allSettled([f.get('k', bad), f.get('k', bad)]);
+  assert.deepEqual([calls, r.map((x) => x.status)], [1, ['rejected', 'rejected']]);
+  assert.equal(await f.get('k', async () => 9), 9);
+});
+
+test('TtlCache: a load that was running when the key was deleted is not kept, and a get after the delete does not join it', async () => {
+  const c = new TtlCache<string>(1000);
+  let release!: (v: string) => void;
+  const old = c.get('k', () => new Promise<string>((r) => { release = r; }));
+  c.delete('k'); // an admin saved: the rows the loader already read may be older than that
+  assert.equal(await c.get('k', async () => 'new'), 'new', 'a fresh load, not the one in flight');
+  release('old');
+  assert.equal(await old, 'old', 'its own callers still get what they asked for');
+  assert.equal(await c.get('k', async () => { throw new Error('cached: not called'); }), 'new', 'the stale answer did not overwrite the fresh one');
+  // delete with a load running and nobody else after: nothing is cached at all
+  const d = new TtlCache<string>(1000);
+  let rel2!: (v: string) => void;
+  const p = d.get('k', () => new Promise<string>((r) => { rel2 = r; }));
+  d.delete('k');
+  rel2('stale');
+  await p;
+  assert.equal(d.has('k'), false);
+  // an entry that is not being deleted is cached as before
+  const e = new TtlCache<string>(1000);
+  await e.get('k', async () => 'v');
+  assert.equal(e.has('k'), true);
+});
+
 test('boundedProps / flagProps: caps on count, key and value size, non-scalars read as not set', () => {
   const many = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`k${i}`, 'v']));
   assert.equal(Object.keys(boundedProps(many)).length, 100);

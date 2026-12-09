@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffSnapshots, emptyForm, formToWrite, fromLocalInput, toLocalInput, parseValue, reachPreview, rowToForm, serverErrorField } from './flag.model';
+import { diffSnapshots, emptyForm, formToWrite, fromLocalInput, toLocalInput, parseValue, reachPreview, rowToForm, serverErrorField, inUseDetails } from './flag.model';
 import type { FlagRow } from '../../core/api-product';
 
 const row: FlagRow = {
@@ -100,5 +100,17 @@ describe('flag form edge cases', () => {
     const f = emptyForm(); f.key = 'k'; f.scheduleOn = 'nope';
     expect(() => formToWrite(f)).not.toThrow();
     expect(formToWrite(f).write.scheduleOn).toBeNull();
+  });
+});
+
+describe('inUseDetails', () => {
+  it('reads the dependents and the running experiments of a refused delete', () => {
+    expect(inUseDetails({ code: 'flag_in_use', message: 'x', dependentFlags: [{ id: '1', key: 'b' }, { id: '2', key: 'c' }], runningExperiments: [{ id: '3', name: 'Checkout test' }] }))
+      .toEqual({ flags: ['b', 'c'], experiments: ['Checkout test'] });
+    expect(inUseDetails({ code: 'flag_in_use' })).toEqual({ flags: [], experiments: [] });
+    expect(inUseDetails({ code: 'flag_in_use', dependentFlags: 'nope', runningExperiments: [null, { name: 3 }, { name: 'ok' }] })).toEqual({ flags: [], experiments: ['ok'] });
+  });
+  it('is null for any other body, so another conflict keeps its own message', () => {
+    for (const b of [null, undefined, 'conflict', 3, [], {}, { code: 'other' }, { message: 'The flag was modified concurrently' }]) expect(inUseDetails(b)).toBeNull();
   });
 });

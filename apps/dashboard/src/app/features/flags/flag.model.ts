@@ -162,3 +162,14 @@ export function diffSnapshots(before: FlagSnapshot | null, after: FlagSnapshot |
 /** FR-FLG-09: dev flags need member, production flags owner/admin. */
 export const canWriteFlag = (role: Role | undefined, env: 'prod' | 'dev'): boolean =>
   role === 'owner' || role === 'admin' || (env === 'dev' && role === 'member');
+
+/**
+ * What the 409 of a flag delete says is still using the flag: the keys of the flags that depend on it and the names of its running
+ * experiments. Null when the body is not that answer (any other conflict).
+ */
+export function inUseDetails(body: unknown): { flags: string[]; experiments: string[] } | null {
+  if (typeof body !== 'object' || body === null || (body as { code?: unknown }).code !== 'flag_in_use') return null;
+  const names = (v: unknown, k: string): string[] => (Array.isArray(v) ? v.map((x) => (x as Record<string, unknown> | null)?.[k]).filter((s): s is string => typeof s === 'string') : []);
+  const b = body as { dependentFlags?: unknown; runningExperiments?: unknown };
+  return { flags: names(b.dependentFlags, 'key'), experiments: names(b.runningExperiments, 'name') };
+}
