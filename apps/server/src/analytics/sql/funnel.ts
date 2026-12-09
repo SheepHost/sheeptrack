@@ -134,15 +134,29 @@ function looseRows(q: FunnelSpec): Sql {
     return sql`SELECT ${k}::int AS k, bd, (count(*) FILTER (WHERE ${i === 0 ? sql`f1 IS NOT NULL` : sql`${raw(`r${k}`)}`}))::int AS n,
         (count(*) FILTER (WHERE ${did}))::int AS did,
         (percentile_cont(0.5) WITHIN GROUP (ORDER BY ${raw(`t${k}`)}) FILTER (WHERE ${i === 0 ? sql`f1 IS NOT NULL` : sql`${raw(`r${k}`)}`}))::float8 AS med
-      FROM calc GROUP BY bd`;
+      FROM calc${inTop(q)} GROUP BY bd`;
   });
   return join(unions, ' UNION ALL ');
 }
 
+/** Breakdown values kept (the ones with the most users at step 1), default 10, at most 50. */
+export const breakdownLimit = (q: FunnelSpec): number => Math.min(q.breakdown?.limit ?? 10, 50);
+/**
+ * The `top` CTE: the breakdown values with the most users at step 1 (ties by value, byte order), cut in SQL so that a property with
+ * thousands of distinct values never leaves the database. `from` is the relation holding one row per user; `rank` counts the users
+ * who did step 1 (as the JS ordering of `assemble` does). The step queries filter on it. Absent without a breakdown.
+ */
+function topCte(q: FunnelSpec, from: Sql, rank: Sql): Sql {
+  return q.breakdown
+    ? sql`, top AS MATERIALIZED (SELECT bd FROM ${from} GROUP BY bd ORDER BY ${rank} DESC, bd COLLATE "C" LIMIT ${breakdownLimit(q)}::int)`
+    : sql``;
+}
+const inTop = (q: FunnelSpec): Sql => (q.breakdown ? sql` WHERE bd IN (SELECT bd FROM top)` : sql``);
+
 function assemble(q: FunnelSpec, rows: Row[]): FunnelGroup[] {
   const bds = new Map<string, Row[]>();
   for (const r of rows) bds.set(r.bd, [...(bds.get(r.bd) ?? []), r]);
-  const limit = Math.min(q.breakdown?.limit ?? 10, 50);
+  const limit = breakdownLimit(q); // already applied in SQL; kept as the display order's bound
   const ranked = [...bds.entries()].sort((a, b) => num(b[1].find((r) => r.k === 1)?.n) - num(a[1].find((r) => r.k === 1)?.n) || a[0].localeCompare(b[0])).slice(0, q.breakdown ? limit : 1);
   if (!ranked.length) ranked.push(['', []]);
   return ranked.map(([bd, rs]) => {
@@ -167,7 +181,7 @@ function assemble(q: FunnelSpec, rows: Row[]): FunnelGroup[] {
 async function runFunnel(run: Run, s: Scope, q: FunnelSpec): Promise<FunnelGroup[]> {
   await preferHash(run);
   checkSteps(q.steps);
-  const body = q.order === 'loose' ? sql`WITH ${seCte(s, q, false)}, ${looseCalc(q)} ${looseRows(q)}` : strictRowsFor(s, q);
+  const body = q.order === 'loose' ? sql`WITH ${seCte(s, q, false)}, ${looseCalc(q)}${topCte(q, sql`calc`, sql`count(f1)`)} ${looseRows(q)}` : strictRowsFor(s, q);
   return assemble(q, (await run<Row>(body)).map((r) => ({ ...r, k: num(r.k), n: num(r.n), did: num(r.did), med: r.med === null ? null : Number(r.med) })));
 }
 
@@ -176,8 +190,8 @@ function strictRowsFor(s: Scope, q: FunnelSpec): Sql {
   const unions = Array.from({ length: last }, (_, i) => sql`
     SELECT ${i + 1}::int AS k, bd, count(*)::int AS n, (count(*) FILTER (WHERE did))::int AS did,
            (percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM cur - t1)) FILTER (WHERE did))::float8 AS med
-    FROM ${raw(`s${i + 1}`)} GROUP BY bd`);
-  return sql`WITH ${seCte(s, q, false)}, ${ctes} ${join(unions, ' UNION ALL ')}`;
+    FROM ${raw(`s${i + 1}`)}${inTop(q)} GROUP BY bd`);
+  return sql`WITH ${seCte(s, q, false)}, ${ctes}${topCte(q, sql`s1`, sql`count(*)`)} ${join(unions, ' UNION ALL ')}`;
 }
 
 export async function funnel(fork: <T>(fn: (run: Run) => Promise<T>) => Promise<T>, s: Scope, q: FunnelSpec): Promise<FunnelResult> {

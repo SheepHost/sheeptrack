@@ -135,6 +135,12 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
     id: str, distinctId: str, startedAt: dt, durationMs: int, errorCount: int, hasReplay: bool, platform: nul(str), appVersion: nul(str), country: nul(str),
     errorAt: dt, occurrences: int,
   }),
+  SuspectCommit: obj({ sha: str, authorLogin: nul(str), message: { ...str, description: 'First line of the commit message' }, committedAt: nul(dt), url: str }),
+  SuspectResult: obj({
+    commit: nref('SuspectCommit'),
+    reason: nul(en('not_linked', 'no_release', 'no_frame', 'not_found', 'paused', 'unavailable')),
+    frame: nul(obj({ path: str, line: int, ref: str })),
+  }),
   IssueDetail: obj({ issue: ref('Issue'), occurrences: arr(ref('IssueOccurrence')), sessions: arr(ref('IssueSession')) }),
 
   Session: obj(sessionProps, ['viewed']),
@@ -266,6 +272,7 @@ export const RESPONSES: Record<string, ResponseDoc> = {
   issuesList: json(ref('IssuePage')),
   issuesDetail: json(ref('IssueDetail')),
   issuesSetStatus: json(ref('Issue')),
+  githubSuspectCommit: json(ref('SuspectResult'), 'The commit that last changed the top in-app frame of the error at the release ref, or why there is none'),
   githubCreateIssue: json(ref('Issue'), 'The issue, with githubIssueNumber and githubIssueUrl'),
 
   replayList: json(ref('SessionPage')),

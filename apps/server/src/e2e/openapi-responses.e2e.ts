@@ -246,6 +246,7 @@ test('sessions, replay, comments, playlists, issues, share links', async () => {
   assert.ok(issues.json.items.length >= 1, 'an issue was created by the $error event');
   const issueId = issues.json.items[0].id;
   await call('issuesDetail', { params: { issueId } });
+  await call('githubSuspectCommit', { params: { issueId } }); // the project is not linked to a repository here: { commit: null, reason: 'not_linked' } (the linked case is in github.e2e.ts)
   await call('issuesSetStatus', { params: { issueId }, body: { status: 'resolved' } });
 
   const link = await call('shareLinksCreate', { body: { targetKind: 'replay', targetId: sid, expiresInDays: 2 } });

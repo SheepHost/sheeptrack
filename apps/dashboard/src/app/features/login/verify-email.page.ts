@@ -1,15 +1,14 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, inject, input, type OnInit, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ProductAuthApi } from '../../core/api-product';
-import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
 import { AuthCard } from '../../shell/auth-card';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 
-/** Target of the confirmation e-mail: POST /auth/verify-email signs the user in, otherwise offers a new link. */
+/** Target of the confirmation e-mail: POST /auth/verify-email confirms the address (no session), then points to the sign-in page; otherwise offers a new link. */
 @Component({
   selector: 'st-verify-email-page',
   imports: [AuthCard, Button, Input, RouterLink],
@@ -18,7 +17,10 @@ import { Input } from '../../ui/input';
     <st-auth-card [title]="t('verify.title')">
       @switch (state()) {
         @case ('checking') { <p class="muted" role="status">{{ t('verify.checking') }}</p> }
-        @case ('ok') { <p role="status">{{ t('verify.ok') }}</p> }
+        @case ('ok') {
+          <p role="status">{{ t('verify.ok') }}</p>
+          <a st-button variant="primary" routerLink="/login">{{ t('verify.signin') }}</a>
+        }
         @case ('error') {
           <p role="alert">{{ t(network() ? 'auth.network' : 'verify.invalid') }}</p>
           @if (sent()) { <p class="muted small" role="status">{{ t('verify.sent') }}</p> }
@@ -38,8 +40,6 @@ export class VerifyEmailPage implements OnInit {
   /** `?token=` query param (bound by withComponentInputBinding). */
   readonly token = input<string>();
   private readonly api = inject(ProductAuthApi);
-  private readonly auth = inject(Auth);
-  private readonly router = inject(Router);
   protected readonly t = inject(I18n).t;
   protected readonly state = signal<'checking' | 'ok' | 'error'>('checking');
   protected readonly network = signal(false);
@@ -55,9 +55,8 @@ export class VerifyEmailPage implements OnInit {
     const token = this.token();
     if (!token) { this.state.set('error'); return; }
     try {
-      this.auth.setMe(await firstValueFrom(this.api.verifyEmail(token)));
+      await firstValueFrom(this.api.verifyEmail(token));
       this.state.set('ok');
-      setTimeout(() => void this.router.navigateByUrl('/'), 1200);
     } catch (e) {
       this.network.set(!(e instanceof HttpErrorResponse) || e.status === 0 || e.status >= 500);
       this.state.set('error');
