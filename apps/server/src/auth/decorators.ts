@@ -7,6 +7,8 @@ export const NO_TENANT = 'st:no-tenant';
 export const MIN_ROLE = 'st:min-role';
 export const SCOPE = 'st:scope';
 export const RESOURCE = 'st:resource';
+export const ALSO_SCOPES = 'st:also-scopes';
+export const OPERATOR = 'st:operator';
 export const SKIP_RATE_LIMIT = 'st:skip-rate-limit';
 export const RATE_TIER = 'st:rate-tier';
 
@@ -14,12 +16,16 @@ export const RATE_TIER = 'st:rate-tier';
 export const Public = () => SetMetadata(IS_PUBLIC, true);
 /** Authenticated, but the route is not bound to an organization (/me, org list, ...). */
 export const NoTenant = () => SetMetadata(NO_TENANT, true);
+/** Instance operator only (OPERATOR_EMAILS, verified e-mail, no support session). Enforced by the global guard; put it on the controller class so every route is covered. */
+export const Operator = () => SetMetadata(OPERATOR, true);
 /** Minimum role in the resolved organization/project. Default: viewer for GET/HEAD, member otherwise. */
 export const MinRole = (role: Role) => SetMetadata(MIN_ROLE, role);
 /** API key scope required. Default: read for GET/HEAD, write otherwise. */
 export const Scope = (scope: string) => SetMetadata(SCOPE, scope);
 /** Area of the API the route belongs to: a key holding `<resource>:read|write` (not only the `read`/`write` wildcards) may use it. */
 export const Resource = (resource: string) => SetMetadata(RESOURCE, resource);
+/** Standalone scopes (`export`) that open this route in addition to the read/write scopes of its area. */
+export const AlsoScope = (...scopes: string[]) => SetMetadata(ALSO_SCOPES, scopes);
 /** Outside the REST per-key bucket because the route enforces its own limit (MCP): no double throttling. */
 export const SkipRateLimit = () => SetMetadata(SKIP_RATE_LIMIT, true);
 

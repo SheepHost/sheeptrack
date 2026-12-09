@@ -45,7 +45,10 @@ async function verifiedUser(label: string, email = `${label}-${randomUUID()}@e2e
   assert.equal(s.status, 201, s.text);
   const v = await c.req('POST', '/api/v1/auth/verify-email', { token: tokenFor(email) });
   assert.equal(v.status, 200, v.text);
-  return { client: c, email, userId: v.json.user.id as string, orgId: v.json.currentOrganizationId as string };
+  assert.equal(c.cookies.size, 0, 'the link opens no session');
+  const l = await c.req('POST', '/api/v1/auth/login', { email, password: PASSWORD });
+  assert.equal(l.status, 200, l.text);
+  return { client: c, email, userId: l.json.user.id as string, orgId: l.json.currentOrganizationId as string };
 }
 type U = Awaited<ReturnType<typeof verifiedUser>>;
 let opUser: U | undefined;
@@ -69,8 +72,11 @@ test('e-mail verification: no session before the link, single-use token, expiry'
   assert.ok(token);
   const stored = (await q(`SELECT token_hash FROM email_verifications v JOIN users u ON u.id = v.user_id WHERE u.email=$1`, [email])).rows[0].token_hash;
   assert.notEqual(stored, token, 'token stored hashed');
-  assert.equal((await c.req('POST', '/api/v1/auth/verify-email', { token })).status, 200);
-  assert.equal((await c.req('GET', '/api/v1/me')).status, 200, 'session issued by the link');
+  const verified = await c.req('POST', '/api/v1/auth/verify-email', { token });
+  assert.equal(verified.status, 200);
+  assert.deepEqual(verified.json, { verified: true });
+  assert.equal(c.cookies.size, 0, 'the link opens no session');
+  assert.equal((await c.req('GET', '/api/v1/me')).status, 401, 'still signed out after the link');
   assert.equal((await new Client(h.base).req('POST', '/api/v1/auth/verify-email', { token })).status, 404, 'single use');
   assert.equal((await new Client(h.base).req('POST', '/api/v1/auth/login', { email, password: PASSWORD })).status, 200);
   const dup = await new Client(h.base).req('POST', '/api/v1/auth/signup', { email: email.toUpperCase(), password: 'another password 123' });
@@ -152,6 +158,7 @@ test('SSO: client secret encrypted at rest and never returned, domain needs a DN
   const get = await A.client.req('GET', base);
   assert.ok(!get.text.includes(secret) && !get.text.includes(row));
   assert.equal(get.json.connection.hasSecret, true);
+  assert.match(get.json.redirectUri, /\/api\/v1\/auth\/sso\/callback$/);
   const upd = await A.client.req('PUT', base, { issuer: 'https://id.example.com', clientId: 'client-2' });
   assert.equal(upd.status, 200, 'secret kept when omitted');
   assert.equal(decrypt((await q(`SELECT client_secret_enc FROM sso_connections WHERE organization_id=$1`, [A.orgId])).rows[0].client_secret_enc), secret);

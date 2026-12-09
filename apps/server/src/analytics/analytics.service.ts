@@ -19,7 +19,8 @@ export type QueryType = keyof typeof QUERY_TYPES;
 /** Turns the request filters into absolute bounds. */
 export function resolveFilters(d: D.FiltersDto | undefined, now = new Date()): Filters {
   const to = d?.dateTo ? new Date(d.dateTo) : now;
-  const from = d?.dateFrom ? new Date(d.dateFrom) : new Date(to.getTime() - (d?.lastDays ?? 30) * 86400_000);
+  const span = d?.lastDays !== undefined ? d.lastDays * 86400_000 : d?.lastHours !== undefined ? d.lastHours * 3600_000 : 30 * 86400_000;
+  const from = d?.dateFrom ? new Date(d.dateFrom) : new Date(to.getTime() - span);
   if (!(from < to)) throw new BadRequestException('dateFrom must be before dateTo');
   if (to.getTime() - from.getTime() > 400 * 86400_000) throw new BadRequestException('Period is limited to 400 days');
   return { from, to, environment: d?.environment, appVersion: d?.appVersion, properties: d?.properties as PropFilter[] | undefined, cohortIds: d?.cohortIds, excludeCohortIds: d?.excludeCohortIds };

@@ -70,6 +70,10 @@ test('funnel: strict, loose, window, optional, dropped users and unified identit
   const opt = (await post(pid, 'funnel', { ...q, steps: [{ event: 'fa' }, { event: 'fb', optional: true }, { event: 'fc' }] })).groups[0];
   assert.deepEqual(opt.steps.map((s: any) => s.reached), [6, 6, 1]);
   assert.equal(opt.steps[1].count, 4);
+  assert.equal(opt.steps[2].dropOff, 5);
+  // the users dropped after an optional step are those who did not reach the next one, whether they did the optional step or skipped it
+  const optQ = { ...q, steps: [{ event: 'fa' }, { event: 'fb', optional: true }, { event: 'fc' }] };
+  assert.equal((await post(pid, 'funnel/dropped', { ...optQ, step: 3 })).total, 5);
   // dropped at step 2: u3 and u5, with the session of their last funnel event (replay link)
   const d2 = await post(pid, 'funnel/dropped', { ...q, step: 2 });
   assert.equal(d2.total, 2);
@@ -88,6 +92,15 @@ test('funnel: strict, loose, window, optional, dropped users and unified identit
   await insert(pid, [{ name: 'fa', did: 'u8', at: at(3), props: { plan: 'pro' } }, { name: 'fb', did: 'u8', at: at(3, 0, 1) }]);
   const bd = (await post(pid, 'funnel', { ...q, breakdown: { property: 'plan' } })).groups;
   assert.equal(bd.find((g: any) => g.breakdown === 'pro').steps[1].count, 1);
+  // the dropped list of one breakdown group holds that group's users only (strict and loose), and all of them without a value
+  const ids = (r: any) => r.users.map((u: any) => u.distinctId).sort();
+  for (const order of ['strict', 'loose'] as const) {
+    const g = { ...q, order, breakdown: { property: 'plan' }, step: 3 };
+    assert.deepEqual(ids(await post(pid, 'funnel/dropped', { ...g, breakdownValue: 'pro' })), ['u8'], order);
+    assert.deepEqual(ids(await post(pid, 'funnel/dropped', { ...g, breakdownValue: '(none)' })), order === 'strict' ? ['u2', 'u4', 'u6'] : ['u2', 'u6'], order);
+    assert.equal((await post(pid, 'funnel/dropped', { ...g, breakdownValue: 'nobody' })).total, 0, order);
+    assert.equal((await post(pid, 'funnel/dropped', g)).total, order === 'strict' ? 4 : 3, order);
+  }
 });
 
 test('retention: day cohorts (hand-computed)', async () => {
@@ -193,6 +206,33 @@ test('lifecycle and stickiness (hand-computed)', async () => {
   assert.equal(s.periodLength, 5);
   assert.equal(s.totalUsers, 5);
   assert.deepEqual(s.buckets.map((b: any) => b.users), [2, 2, 1, 0, 0]);
+});
+
+test('lifecycle: a period that starts mid-bucket still sees the whole previous bucket', async () => {
+  const pid = await project('life-mid');
+  const act = (did: string, ...times: Date[]) => times.map((t) => ({ name: 'act', did, at: t }));
+  // day interval: the period starts at 15:00 on day 1; "x" was active on day 0 at 10:00, before the old lookback start (day 0, 15:00)
+  await insert(pid, [...act('x', at(0, 10), at(1, 12)), ...act('y', at(1, 18))]);
+  const d = await post(pid, 'lifecycle', { filters: range(at(1, 15), at(3)), interval: 'day' });
+  assert.deepEqual(d.buckets, [1, 2].map(day));
+  assert.deepEqual(d.new, [1, 0]); // y
+  assert.deepEqual(d.returning, [1, 0]); // x was active the day before (it used to read as resurrecting)
+  assert.deepEqual(d.resurrecting, [0, 0]);
+  assert.deepEqual(d.dormant, [0, 2]);
+  // week interval: the period starts on a Thursday; "u" was active on the Monday of the week before
+  const monday = new Date(D0 - ((new Date(D0).getUTCDay() + 6) % 7) * DAY);
+  const wk = (days: number, hh = 0) => new Date(monday.getTime() + days * DAY + hh * 3600_000);
+  const wpid = await project('life-mid-week');
+  await insert(wpid, [...act('u', wk(-7, 1), wk(2, 12))]);
+  const w = await post(wpid, 'lifecycle', { filters: range(wk(3, 9), wk(10)), interval: 'week' });
+  assert.deepEqual(w.buckets, [wk(0), wk(7)].map((d2) => d2.toISOString().slice(0, 10)));
+  assert.deepEqual(w.new, [0, 0]);
+  assert.deepEqual(w.returning, [1, 0]);
+  assert.deepEqual(w.resurrecting, [0, 0]);
+  assert.deepEqual(w.dormant, [0, 1]);
+  // a period that starts exactly on a bucket boundary gives the same answer as before
+  const edge = await post(pid, 'lifecycle', { filters: range(at(1), at(3)), interval: 'day' });
+  assert.deepEqual(edge.returning, [1, 0]);
 });
 
 test('correlation: odds ratios of properties and events (hand-computed)', async () => {

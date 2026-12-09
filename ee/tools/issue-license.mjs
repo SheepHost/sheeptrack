@@ -2,7 +2,7 @@
 // Issues a self-hosted licence key. Not part of the public repository (ee/).
 //
 //   node ee/tools/issue-license.mjs --key ~/.config/sheeptrack/license-signing-key.pem \
-//        --licensee "Acme SAS" --instance analytics.acme.com --modules sso,ai_replay --days 365
+//        --licensee "Acme SAS" --instance analytics.acme.com --modules sso --days 365
 //   node ee/tools/issue-license.mjs --gen-key ./my-signing-key.pem      (new key pair; prints the public key to embed)
 //
 // Options: --exp 2027-12-31 (instead of --days), --allow-unknown (module keys a newer server knows), --key falls back to

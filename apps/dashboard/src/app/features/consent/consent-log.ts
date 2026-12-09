@@ -107,12 +107,17 @@ export class ConsentLog {
     };
   }
 
+  private gen = 0;
+
   protected async load(reset: boolean): Promise<void> {
+    // A project switch (or a new filter) starts a new generation: an answer for the previous one is dropped, never shown.
+    const gen = reset ? ++this.gen : this.gen;
     (reset ? this.loading : this.more).set(true); this.failed.set(false);
     try {
       const r = await firstValueFrom(this.api.logs(this.projectId(), { ...this.query(), limit: 100, cursor: reset ? undefined : this.next() ?? undefined }));
+      if (gen !== this.gen) return;
       this.items.update((l) => (reset ? r.items : [...l, ...r.items])); this.next.set(r.nextCursor);
-    } catch { this.failed.set(true); } finally { this.loading.set(false); this.more.set(false); }
+    } catch { if (gen === this.gen) this.failed.set(true); } finally { if (gen === this.gen) { this.loading.set(false); this.more.set(false); } }
   }
 
   protected async exportCsv(): Promise<void> {

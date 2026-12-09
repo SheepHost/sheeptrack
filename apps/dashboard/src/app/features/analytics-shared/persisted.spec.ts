@@ -10,6 +10,9 @@ class Host { readonly q = persisted('q', { a: 1 }); }
 @Component({ template: '' })
 class Stored { readonly q = persisted('q', { a: 1 }, 'test'); }
 
+@Component({ template: '' })
+class Checked { readonly q = persisted('q', { a: 1 }, 'test', (v) => { if (v.a > 100) throw new Error('bad'); return { a: Math.min(v.a, 10) }; }); }
+
 describe('persisted()', () => {
   let router: Router, nav: ReturnType<typeof vi.spyOn>;
   beforeEach(async () => {
@@ -45,6 +48,13 @@ describe('persisted()', () => {
     expect(nav).not.toHaveBeenCalled();
     current.set(null); vi.advanceTimersByTime(100);
     expect(nav).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the defaults for a malformed link, and normalizes or rejects what it reads', async () => {
+    for (const [raw, want] of [['{oops', { a: 1 }], ['[]', { a: 1 }], ['{"a":"x"}', { a: 1 }], ['{"a":50}', { a: 10 }], ['{"a":500}', { a: 1 }]] as const) {
+      await router.navigateByUrl(`/y?q=${encodeURIComponent(raw)}`);
+      expect(TestBed.createComponent(Checked).componentInstance.q()).toEqual(want);
+    }
   });
 
   it('keeps the draft per project in localStorage and restores it when the URL has none', async () => {

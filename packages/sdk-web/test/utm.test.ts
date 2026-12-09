@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { restoreHistory, useTimers, baseCfg, consentCfg, load, mockFetch, tick, until } from './helpers.js';
+import { restoreHistory, useTimers, baseCfg, cfgCache, consentCfg, load, mockFetch, tick, until } from './helpers.js';
 
 const opts = { host: 'https://st.test', autocapture: false, errors: false, network: false, vitals: false, console: false as const };
 const KEY = 'pt_utm';
@@ -11,7 +11,7 @@ afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals()
 const full = () => {
   const cfg = baseCfg({ consent: consentCfg() });
   localStorage.setItem('pt_consent', JSON.stringify({ c: { necessary: true, analytics: true }, id: 'c1', v: 1, t: Date.now() }));
-  localStorage.setItem('pt_cfg', JSON.stringify(cfg));
+  localStorage.setItem('pt_cfg', cfgCache(cfg));
   return cfg;
 };
 /** Starts a page load at `url` and returns the props of the first $pageview it sends. */
@@ -58,7 +58,7 @@ describe('utm_* across page loads', () => {
 
   it('UTM-3b: a refusal does not write it either', async () => {
     localStorage.setItem('pt_consent', JSON.stringify({ c: { necessary: true }, id: 'c1', v: 1, t: Date.now() }));
-    localStorage.setItem('pt_cfg', JSON.stringify(baseCfg({ consent: consentCfg() })));
+    localStorage.setItem('pt_cfg', cfgCache(baseCfg({ consent: consentCfg() })));
     history.replaceState(null, '', '/a?utm_source=nl');
     mockFetch(baseCfg({ consent: consentCfg() }));
     const sdk = await load();

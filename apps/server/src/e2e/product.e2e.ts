@@ -205,6 +205,11 @@ test('sessions: replay chunks relayed (gzip), share links (expiry, revocation, s
   const raw = await fetch(`${h.base}${base()}/sessions/${sid}/replay/0`, { headers: { cookie: `st_session=${A.client.cookies.get('st_session')}` }});
   assert.equal(raw.headers.get('content-encoding'), 'gzip');
   assert.equal(((await raw.json()) as any).events[0].marker, 'hello');
+  // A client that refuses gzip gets plain JSON, and caches are told the body depends on Accept-Encoding.
+  const plain = await fetch(`${h.base}${base()}/sessions/${sid}/replay/0`, { headers: { cookie: `st_session=${A.client.cookies.get('st_session')}`, 'accept-encoding': 'identity' }});
+  assert.equal(plain.headers.get('content-encoding'), null);
+  assert.match(plain.headers.get('vary') ?? '', /Accept-Encoding/i);
+  assert.equal(((await plain.json()) as any).events[0].marker, 'hello');
   assert.equal((await A.client.req('GET', `${base()}/sessions/${sid}/replay/abc`)).status, 400);
 
   const link = await A.client.req('POST', `${base()}/share-links`, { targetKind: 'replay', targetId: sid, expiresInDays: 1 });
@@ -219,6 +224,16 @@ test('sessions: replay chunks relayed (gzip), share links (expiry, revocation, s
   assert.ok(!JSON.stringify((await A.client.req('GET', `${base()}/share-links`)).json).includes(link.json.token), 'token stored hashed, never listed');
 
   assert.equal((await M.client.req('POST', `${base()}/share-links`, { targetKind: 'project' })).status, 403, 'whole-project links need an admin');
+  // Revocation: a member revokes their own links only; the list says which are theirs.
+  const ml = await M.client.req('POST', `${base()}/share-links`, { targetKind: 'replay', targetId: sid, expiresInDays: 1 });
+  assert.equal(ml.status, 201, ml.text);
+  assert.equal((await M.client.req('DELETE', `${base()}/share-links/${link.json.id}`)).status, 403, 'not their link');
+  assert.equal((await sdk().req('GET', `/api/v1/share/${link.json.token}`)).status, 200, 'still live after the refused revoke');
+  const listed = (await M.client.req('GET', `${base()}/share-links`)).json as { id: string; mine: boolean }[];
+  assert.deepEqual([link.json.id, ml.json.id].map((id) => listed.find((l) => l.id === id)?.mine), [false, true]);
+  assert.equal((await M.client.req('DELETE', `${base()}/share-links/${ml.json.id}`)).status, 204);
+  assert.equal((await M.client.req('DELETE', `${base()}/share-links/${ml.json.id}`)).status, 404, 'already revoked');
+  assert.equal((await sdk().req('GET', `/api/v1/share/${ml.json.token}`)).status, 404);
   // A removed member's links die with the membership.
   const X = await signup(h.base, 'prod-x');
   await h.owner.query(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'member')`, [X.userId, A.orgId]);

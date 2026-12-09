@@ -2,6 +2,8 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { DiscoveryModule, DiscoveryService } from '@nestjs/core';
+import { OPERATOR } from '../auth/decorators.js';
 import { Client, start, type Harness } from './harness.js';
 
 const run = randomUUID().slice(0, 8);
@@ -49,6 +51,50 @@ test('access: anonymous 401, ordinary user 403, operator with an unverified e-ma
   assert.equal((await q('SELECT status FROM organizations WHERE id = $1', [plain.orgId])).rows[0].status, 'active', 'nothing was changed');
   assert.equal((await q(`SELECT count(*)::int AS n FROM plans WHERE name = $1`, [`x-${run}`])).rows[0].n, 0);
   assert.equal((await operator.req('GET', `${OP}/overview`)).status, 200);
+});
+
+/** Every route of the router that lives under /operator, read at runtime: a new operator route is covered without touching this test. */
+function operatorRoutes(): { method: string; path: string }[] {
+  const express = h.app.getHttpAdapter().getInstance();
+  const stack: any[] = (express.router ?? express._router).stack;
+  return stack.flatMap((l) => {
+    const path = l.route?.path;
+    if (typeof path !== 'string' || !/^\/api\/v1\/operator(\/|$)/.test(path)) return [];
+    return Object.keys(l.route.methods).filter((m) => !['head', '_all'].includes(m)).map((m) => ({ method: m.toUpperCase(), path }));
+  });
+}
+
+test('operator routes, listed from the router: each one refuses anonymous (401), an ordinary user, a viewer and an organization owner (403)', async () => {
+  const routes = operatorRoutes();
+  assert.ok(routes.length >= 15, `only ${routes.length} operator routes found`);
+  const plain = await user('sweep-plain');
+  const viewer = await user('sweep-viewer');
+  const host = await user('sweep-host');
+  await q(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'viewer')`, [viewer.userId, host.orgId]);
+  const failures: string[] = [];
+  for (const { method, path } of routes) {
+    const url = path.replace(/:(\w+)/g, () => randomUUID());
+    for (const [who, c, status] of [['anonymous', new Client(h.base), 401], ['ordinary user', plain.client, 403], ['viewer', viewer.client, 403], ['owner', host.client, 403]] as const) {
+      const r = await c.req(method, url, method === 'GET' ? undefined : {});
+      if (r.status !== status) failures.push(`${who} ${method} ${path} -> ${r.status}`);
+    }
+  }
+  assert.deepEqual(failures, []);
+});
+
+test('operator routes carry @Operator(): a controller under /operator without it fails here', () => {
+  const discovery = h.app.select(DiscoveryModule).get(DiscoveryService);
+  const bare: string[] = [];
+  let seen = 0;
+  for (const { metatype } of discovery.getControllers()) {
+    if (!metatype) continue;
+    const prefix = String(Reflect.getMetadata('path', metatype) ?? '');
+    if (!/(^|\/)operator(\/|$)/.test(prefix)) continue;
+    seen++;
+    if (!Reflect.getMetadata(OPERATOR, metatype)) bare.push(metatype.name);
+  }
+  assert.ok(seen >= 1, 'operator controller not found');
+  assert.deepEqual(bare, []);
 });
 
 test('/me tells whether the user is the operator: not for others, not with an unverified e-mail, not during a support session', async () => {

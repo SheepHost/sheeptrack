@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/TuroYT/sheeptrack/actions/workflows/ci.yml"><img src="https://github.com/TuroYT/sheeptrack/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/SheepHost/sheeptrack/actions/workflows/ci.yml"><img src="https://github.com/SheepHost/sheeptrack/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSING.md"><img src="https://img.shields.io/badge/license-AGPL--3.0%20%2B%20MIT-004d40" alt="License: AGPL-3.0 core, MIT SDKs"></a>
   <a href="https://www.npmjs.com/package/@sheeptrack/web"><img src="https://img.shields.io/npm/v/@sheeptrack/web?label=%40sheeptrack%2Fweb&color=004d40" alt="npm version"></a>
 </p>
@@ -55,7 +55,7 @@ Requirements: Node 24.15 or later, Docker, pnpm 12 (via corepack).
 ```bash
 corepack enable && pnpm install
 cp apps/server/.env.example apps/server/.env
-pnpm --filter @sheeptrack/server db:up      # PostgreSQL 17 + RustFS, bucket, migrations
+pnpm --filter @sheeptrack/server db:up      # PostgreSQL 17 + RustFS (+ Mailpit and a test OIDC provider), bucket, migrations
 pnpm -r build
 pnpm --filter @sheeptrack/server start      # http://localhost:3000
 ```
@@ -89,6 +89,7 @@ For an AI assistant (Claude, Cursor…): MCP server `POST /mcp` with the same ke
 - [Installing on Dokploy](docs/install.md): going to production in under 15 minutes.
 - [API and MCP](docs/api.md): authentication, scopes, rate limits, pagination, OpenAPI, compatibility policy, MCP tools.
 - [Operations](docs/ops.md): scheduled tasks, backups, metrics, Stripe billing (SaaS mode).
+- SDK references: [web SDK](docs/sdk-web.md) (options, methods, events, limits, framework recipes), [Android SDK](docs/sdk-android.md) and the [ingestion protocol](docs/ingestion-protocol.md) (`/i/v1`, for third-party clients).
 - User guides: in the application at `/help` (sources in `apps/dashboard/src/app/features/help/content/`).
 - [Specification](docs/specification.md) and [architecture](docs/ARCHITECTURE.md).
 - GDPR templates: [docs/privacy/](docs/privacy/).
