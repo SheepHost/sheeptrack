@@ -8,7 +8,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
-import { MinRole, Tenant } from '../auth/decorators.js';
+import { MinRole, Resource, Tenant } from '../auth/decorators.js';
 import { IngestService } from '../ingest/ingest.service.js';
 import { PurgeService } from '../retention/purge.service.js';
 import { revokeAboveRole } from '../orgs/revocation.js';
@@ -17,6 +17,7 @@ import { CreateApiKeyDto, CreateProjectDto, ProjectRoleDto, RotatePublicKeyDto, 
 const keySelect = { id: true, name: true, prefix: true, scopes: true, createdAt: true, lastUsedAt: true, revokedAt: true } as const;
 
 @ApiTags('projects')
+@Resource('project') // keys only reach the read routes (list, settings, snippet): the others need an admin
 @Controller('api/v1/projects')
 export class ProjectsController {
   private readonly log = new Logger('Projects');
@@ -82,11 +83,15 @@ export class ProjectsController {
   @Delete(':projectId')
   @HttpCode(204)
   async remove(@Tenant() t: TenantStore, @Param('projectId') id: string) {
+    const keys = await this.prisma.project.findUniqueOrThrow({ where: { id }, select: { publicKey: true, previousPublicKey: true } });
     await this.prisma.deleteBatched(t.orgId!, 'events', 'project_id, ts, id', Prisma.sql`project_id = ${id}::uuid`);
     await this.prisma.withOrg(t.orgId!, async (tx) => {
       await tx.$executeRaw`DELETE FROM events WHERE project_id = ${id}::uuid`; // the few ingested while the batches ran
       await tx.project.delete({ where: { id } }); // the cascade (sessions, persons, ...) can take a while on a big project
     }, { timeout: 600_000 });
+    // The ingestion front door caches the key's project for 30 s: the deleted project's keys (current and overlap) must stop working now.
+    this.ingest.forgetKeys(keys.publicKey, keys.previousPublicKey);
+    this.ingest.invalidate(id);
     await this.purge.deleteProjectBlobs(t.orgId!, id).catch((err) => this.log.error(`S3 cleanup of project ${id} failed, left to reconciliation: ${(err as Error).message}`));
     await this.audit.log(t.orgId!, t.principal, 'project.delete', id);
   }
@@ -109,6 +114,18 @@ export class ProjectsController {
     this.ingest.forgetKeys(old.publicKey, old.previousPublicKey, project.publicKey);
     await this.audit.log(t.orgId!, t.principal, 'project.public_key.rotate', id, { overlapDays: days });
     return { publicKey: project.publicKey, previousPublicKey: project.previousPublicKey, previousKeyExpiresAt: project.previousKeyExpiresAt };
+  }
+
+  /** Ends the overlap of a rotated public key now: the previous pk_ key stops being accepted. */
+  @MinRole('admin')
+  @Delete(':projectId/previous-public-key')
+  @HttpCode(204)
+  async dropPreviousPublicKey(@Tenant() t: TenantStore, @Param('projectId') id: string) {
+    const old = await this.prisma.project.findUniqueOrThrow({ where: { id }, select: { previousPublicKey: true } });
+    if (!old.previousPublicKey) return;
+    await this.prisma.project.update({ where: { id }, data: { previousPublicKey: null, previousKeyExpiresAt: null } });
+    this.ingest.forgetKeys(old.previousPublicKey);
+    await this.audit.log(t.orgId!, t.principal, 'project.public_key.drop_previous', id);
   }
 
   @Get(':projectId/snippet')

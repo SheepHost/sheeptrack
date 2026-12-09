@@ -13,5 +13,5 @@ export const MODULE_INFO: Record<ModuleKey, { label: string; implemented: boolea
   extended_replay: { label: 'Extended replay retention', implemented: true },
   s3_export: { label: 'Export to your own S3 bucket', implemented: false },
   sso: { label: 'Single sign-on (OIDC) per organization', implemented: true },
-  audit_log_advanced: { label: 'Advanced audit log', implemented: false },
+  audit_log_advanced: { label: 'Advanced audit log', implemented: true },
 };

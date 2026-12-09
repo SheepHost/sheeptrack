@@ -47,3 +47,30 @@ test('purgeConsentLogs: a project whose purge fails does not stop the ones after
   await svc.purgeConsentLogs();
   assert.deepEqual(calls, ['withOrg:o-bad', 'withOrg:o-good', 'exec:DELETE FROM consent_logs']);
 });
+
+/** purgeAuditLog with a fake database: which organizations are cut, and to which date. */
+function auditFixture(policy?: { daysFor(orgId: string): Promise<number> }) {
+  const deletes: { org: string; table: string; cutoffDays: number }[] = [];
+  const now = new Date('2026-12-10T00:00:00Z');
+  const prisma = {
+    organization: { findMany: async () => [{ id: 'o-a' }, { id: 'o-b' }, { id: 'o-c' }] },
+    deleteBatched: async (org: string, table: string, _key: string, where: { values: unknown[] }) => {
+      const cutoff = where.values.find((v) => v instanceof Date) as Date;
+      deletes.push({ org, table, cutoffDays: Math.round((now.getTime() - cutoff.getTime()) / 86_400_000) });
+      return 3;
+    },
+  };
+  return { deletes, now, svc: new RetentionService(prisma as never, {} as never, {} as never, {} as never, policy) };
+}
+
+test('purgeAuditLog: without an edition every organization gets the base duration', async () => {
+  const { deletes, svc, now } = auditFixture();
+  assert.equal(await svc.purgeAuditLog(now), 9);
+  assert.deepEqual(deletes.map((d) => [d.org, d.table, d.cutoffDays]), [['o-a', 'audit_log', 365], ['o-b', 'audit_log', 365], ['o-c', 'audit_log', 365]]);
+});
+
+test('purgeAuditLog: the policy decides per organization, 0 keeps everything, a failing check skips only that organization', async () => {
+  const { deletes, svc, now } = auditFixture({ daysFor: async (o) => { if (o === 'o-b') throw new Error('billing down'); return o === 'o-a' ? 1825 : 0; } });
+  assert.equal(await svc.purgeAuditLog(now), 3);
+  assert.deepEqual(deletes.map((d) => [d.org, d.cutoffDays]), [['o-a', 1825]]);
+});

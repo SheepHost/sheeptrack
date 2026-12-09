@@ -17,6 +17,8 @@ export const LOG_LEVELS: LogLevel[] = ['log', 'info', 'warn', 'error', 'debug'];
 export interface ReplaySettings { enabled?: boolean; mask?: { all_inputs?: boolean; block_selector?: string; text_selector?: string }; wifi_only?: boolean; console?: LogLevel[] | false; canvas?: boolean; cross_origin_iframes?: boolean; iframe_parent_origins?: string[] }
 export interface Project {
   id: string; organizationId: string; name: string; publicKey: string;
+  /** Rotated-out public key, still accepted until previousKeyExpiresAt (null when no overlap is running). */
+  previousPublicKey?: string | null; previousKeyExpiresAt?: string | null;
   allowedOrigins: string[]; allowedAppIds: string[]; timezone: string; environmentDefault: 'prod' | 'dev';
   eventSampleRate: number; sessionSampleRate: number; replaySampleRate: number;
   retentionEventsDays: number; retentionReplayDays: number; replayQuotaMonth: number | null;
@@ -31,7 +33,7 @@ export interface Project {
 }
 type GithubFields = 'githubRepo' | 'githubRepoId' | 'githubHtmlUrl' | 'githubSourceRoot' | 'githubTagPrefix' | 'githubAutoIssues' | 'githubAutoThreshold' | 'githubAutoSince';
 /** PATCH /projects/:id refuses the github* columns (400): they are left out of the type so the settings form can never send them. */
-export type ProjectPatch = Partial<Omit<Project, 'id' | 'organizationId' | 'publicKey' | 'createdAt' | 'retentionReplayExtendedDays' | GithubFields>>;
+export type ProjectPatch = Partial<Omit<Project, 'id' | 'organizationId' | 'publicKey' | 'previousPublicKey' | 'previousKeyExpiresAt' | 'createdAt' | 'retentionReplayExtendedDays' | GithubFields>>;
 /** Repo link of a project, or null when it has none. */
 export const githubOf = (p: Project | null | undefined): { repo: string; htmlUrl: string; sourceRoot: string; tagPrefix: string } | null =>
   p?.githubRepo && p.githubHtmlUrl ? { repo: p.githubRepo, htmlUrl: p.githubHtmlUrl, sourceRoot: p.githubSourceRoot ?? '', tagPrefix: p.githubTagPrefix ?? '' } : null;

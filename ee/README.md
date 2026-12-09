@@ -40,7 +40,8 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 | `ai_replay` | In `ee/server`. The `ai-summary` routes and the organization AI key (write) are behind the guard. |
 | `sso` | Code in the core (`apps/server/src/orgs/sso.controller.ts`), guard placed on the configuration. SSO sign-in itself is never blocked. |
 | `extended_replay` | In `ee/server`: `PUT`/`DELETE /projects/:projectId/extended-replay` set the duration (91 to 730 days) behind the guard; removing it stays open. The daily retention job in the core (`apps/server/src/retention`) honours it only while `gate.has(orgId, 'extended_replay')`; otherwise the base duration (at most 90 days for new settings) applies. |
-| `s3_export`, `audit_log_advanced` | Planned (coming soon): the key is reserved and there is no functionality yet, see `docs/TODO.md`. |
+| `audit_log_advanced` | In `ee/server/src/audit-advanced`. Search with filters, streamed CSV/NDJSON export and the long retention are behind the guard; the base log stays free. The core retention job reads the duration through the `AUDIT_RETENTION` token. |
+| `s3_export` | Planned (coming soon): the key is reserved and there is no functionality yet, see `docs/TODO.md`. |
 
 ## Who decides whether a module is available
 
