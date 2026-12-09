@@ -6,7 +6,8 @@ import type { Request } from 'express';
 import { Secret, TOTP } from 'otpauth';
 import { config } from '../config.js';
 import { encrypt } from '../core/crypto.js';
-import { AuthService, SESSION_COOKIE } from './auth.service.js';
+import { AuthService, BACKUP_CODE_COUNT, SESSION_COOKIE, generateBackupCodes, normalizeSecondFactor } from './auth.service.js';
+import { sha256 } from '../core/crypto.js';
 import { implicitLinkAllowed } from './oidc.service.js';
 import { isDisposable } from './disposable.js';
 import { dnsRecordValue, txtMatches } from './sso.service.js';
@@ -132,4 +133,20 @@ test('TOTP: a valid code is accepted once (no replay)', async () => {
   const code = new TOTP({ secret: Secret.fromBase32(secret), digits: 6, period: 30 }).generate();
   assert.equal(await auth.useTotp(user, code), true);
   assert.equal(await auth.useTotp(user, code), false, 'same code replayed');
+});
+
+test('backup codes: 10 distinct codes in xxxxx-xxxxx form, stored only as hashes of the normalised code', () => {
+  for (let i = 0; i < 200; i++) {
+    const { codes, hashes } = generateBackupCodes();
+    assert.equal(codes.length, BACKUP_CODE_COUNT);
+    assert.equal(new Set(codes).size, BACKUP_CODE_COUNT);
+    for (const c of codes) assert.match(c, /^[abcdefghjkmnpqrstuvwxyz2-9]{5}-[abcdefghjkmnpqrstuvwxyz2-9]{5}$/);
+    assert.deepEqual(hashes, codes.map((c) => sha256(normalizeSecondFactor(c))));
+  }
+});
+
+test('second factor input: spaces, dashes and case are ignored', () => {
+  assert.equal(normalizeSecondFactor(' ABCDE - fghjk '), 'abcdefghjk');
+  assert.equal(normalizeSecondFactor('123 456'), '123456');
+  assert.equal(normalizeSecondFactor(''), '');
 });
