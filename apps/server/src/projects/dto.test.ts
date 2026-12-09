@@ -42,12 +42,14 @@ test('timezone, environment and the sampling rates', async () => {
   }
 });
 
-test('retention days (1..3650), replay quota (>= 0, or null for none) and settings (an object)', async () => {
-  await ok(UpdateProjectDto, { retentionEventsDays: 1, retentionReplayDays: 3650, replayQuotaMonth: 0 });
+test('retention days (events 1..3650, replay 1..90), replay quota (>= 0, or null for none) and settings (an object)', async () => {
+  await ok(UpdateProjectDto, { retentionEventsDays: 1, retentionReplayDays: 90, replayQuotaMonth: 0 });
+  await ok(UpdateProjectDto, { retentionEventsDays: 3650, retentionReplayDays: 1 });
+  assert.deepEqual(await bad(UpdateProjectDto, { retentionReplayDays: 91 }), ['retentionReplayDays'], 'beyond 90 days is the extended_replay module');
   await ok(UpdateProjectDto, { replayQuotaMonth: null }, 'null removes the quota');
   await ok(UpdateProjectDto, { replayQuotaMonth: 100000 });
   for (const k of ['retentionEventsDays', 'retentionReplayDays']) {
-    for (const v of [0, -1, 3651, 1.5, '30', null]) assert.deepEqual(await bad(UpdateProjectDto, { [k]: v }), [k], `${k}=${String(v)}`);
+    for (const v of [0, -1, k === 'retentionEventsDays' ? 3651 : 91, 1.5, '30', null]) assert.deepEqual(await bad(UpdateProjectDto, { [k]: v }), [k], `${k}=${String(v)}`);
   }
   for (const v of [-1, 1.5, '5']) assert.deepEqual(await bad(UpdateProjectDto, { replayQuotaMonth: v }), ['replayQuotaMonth'], `replayQuotaMonth=${String(v)}`);
   await ok(UpdateProjectDto, { settings: { replay: { enabled: false } } });

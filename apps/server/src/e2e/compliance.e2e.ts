@@ -458,10 +458,11 @@ test('backup: pg_dump lands in S3 backups/ and old dumps are pruned', async () =
 test('backup: with a separate store the dump and the pruning stay in that bucket, the live bucket is untouched', async () => {
   const { S3Store } = await import('../core/s3.service.js');
   const { BackupService } = await import('../retention/backup.service.js');
+  const { MetricsService } = await import('../core/metrics.service.js');
   const { CreateBucketCommand } = await import('@aws-sdk/client-s3');
   const dumps = new S3Store({ ...(await import('../config.js')).config.s3, bucket: `${s3.bucket}-dumps-${randomUUID().slice(0, 8)}` });
   await dumps.client.send(new CreateBucketCommand({ Bucket: dumps.bucket }));
-  const backup = new BackupService(s3);
+  const backup = new BackupService(s3, new MetricsService());
   (backup as unknown as { store: unknown }).store = dumps; // what BACKUP_S3_BUCKET sets up at construction
   const r = await backup.run();
   assert.ok(r && r.bytes > 1000, JSON.stringify(r));

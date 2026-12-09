@@ -6,6 +6,7 @@ import { CanvasPainter, parseCanvasFrame, parseImageDataUrl } from './canvas.js'
 import { domMarkers } from './markers.js';
 import { domActivity, domContext, type Context } from './activity.js';
 import type { Marker } from './messages.js';
+import { pushAll } from './push.js';
 
 type Ev = { timestamp: number; type: number; data?: unknown };
 
@@ -49,12 +50,12 @@ export class DomEngine implements Engine {
     });
     if (this.replayer) for (const e of evs) this.replayer.addEvent(e as never);
     else {
-      this.events.push(...(this.events.length ? evs : fromSnapshot(evs)));
+      pushAll(this.events, this.events.length ? evs : fromSnapshot(evs));
       if (this.events.length >= 2) this.start();
     }
     if (evs.length) this.end = Math.max(this.end, evs[evs.length - 1].timestamp - this.origin);
-    this.acts.push(...domActivity(evs, this.origin));
-    this.ctx.push(...domContext(evs, this.origin, this.base));
+    pushAll(this.acts, domActivity(evs, this.origin));
+    pushAll(this.ctx, domContext(evs, this.origin, this.base));
     return domMarkers(evs, this.origin);
   }
 

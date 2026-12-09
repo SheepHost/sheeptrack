@@ -1,5 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
 import { apiUrl, seg } from '../../core/api';
 import { Role } from '../../core/models';
 
@@ -44,9 +45,25 @@ export interface BillingOrder { plan: SoldPlan; currency: string; seats?: number
 /** GET /organizations/:id/modules: which premium modules the organization can use (hosted plan or instance licence) and the licence state. */
 export interface ModulesInfo { modules: Record<string, boolean>; license: { status: 'not_yet_valid' | 'active' | 'grace' | 'expired'; expiresAt: string | null } | null }
 
-/** Organization > AI: where the replay AI summaries get their Anthropic key. The key itself is never sent back. */
-export interface AiSettings { source: 'organization' | 'instance' | null; keyHint: string | null; setAt: string | null; model: string; checked?: boolean }
 
+/** Organization > Export (module `s3_export`): the daily files sent to the organization's own bucket. The secret key is never sent back. */
+export interface S3ExportView {
+  configured: boolean; enabled?: boolean; endpoint?: string | null; region?: string; bucket?: string; prefix?: string; accessKeyHint?: string;
+  includeSessions?: boolean; startDate?: string; cursorDate?: string | null; lastRunAt?: string | null; lastSuccessAt?: string | null;
+  /** Short reason code of the last failure (endpoint_rejected, unreachable, access_denied, invalid_credentials, no_such_bucket, module_required, failed). */
+  lastError?: string | null; running?: boolean;
+}
+export interface S3ExportInput {
+  endpoint?: string; region: string; bucket: string; prefix?: string; accessKeyId?: string; secretAccessKey?: string;
+  includeSessions?: boolean; enabled?: boolean; backfillDays?: number;
+}
+export type S3TestResult = { ok: true } | { ok: false; reason: string; field?: string };
+/** Organization > SSO (admins read, owners change). The client secret is never sent back: only `hasSecret`. */
+export interface SsoDnsRecord { type: 'TXT'; name: string; value: string }
+export interface SsoDomain { domain: string; verified: boolean; ssoEnforced: boolean; dnsRecord: SsoDnsRecord | null }
+export interface SsoConnection { issuer: string; clientId: string; enabled: boolean; hasSecret: boolean }
+export interface SsoState { redirectUri?: string; connection: SsoConnection | null; domains: SsoDomain[] }
+export interface SsoConnectionInput { issuer: string; clientId: string; clientSecret?: string; enabled: boolean }
 /** Only the filters that are set: an empty field must not become `actor=`. */
 export function auditParams(f: AuditFilters, extra: Record<string, string | number> = {}): URLSearchParams {
   const p = new URLSearchParams();
@@ -70,19 +87,33 @@ export class OrganizationApi {
   revokeInvitation(id: string, invId: string) { return this.http.delete<void>(this.u(id, `/invitations/${seg(invId)}`)); }
   resendInvitation(id: string, invId: string) { return this.http.post<void>(this.u(id, `/invitations/${seg(invId)}/resend`), {}); }
   usage(id: string) { return this.http.get<Usage>(this.u(id, '/usage')); }
+  /** Which premium modules this organization has (the same answer the server's guards use), and the licence state. */
   modules(id: string) { return this.http.get<ModulesInfo>(this.u(id, '/modules')); }
   billing(id: string) { return this.http.get<Billing>(this.u(id, '/billing')); }
   billingCatalog() { return this.http.get<BillingCatalog>(apiUrl('/billing/catalog')); }
   checkout(id: string, order: BillingOrder) { return this.http.post<{ url: string }>(this.u(id, '/billing/checkout'), order); }
   updateSubscription(id: string, order: BillingOrder) { return this.http.patch<{ url?: string }>(this.u(id, '/billing/subscription'), order); }
   billingPortal(id: string) { return this.http.post<{ url: string }>(this.u(id, '/billing/portal'), {}); }
-  ai(id: string) { return this.http.get<AiSettings>(this.u(id, '/ai')); }
-  setAiKey(id: string, apiKey: string) { return this.http.put<AiSettings>(this.u(id, '/ai/key'), { apiKey }); }
-  removeAiKey(id: string) { return this.http.delete<AiSettings>(this.u(id, '/ai/key')); }
+  s3Export(id: string) { return this.http.get<S3ExportView>(this.u(id, '/s3-export')); }
+  saveS3Export(id: string, body: S3ExportInput) { return this.http.put<S3ExportView>(this.u(id, '/s3-export'), body); }
+  testS3Export(id: string, body: S3ExportInput) { return this.http.post<S3TestResult>(this.u(id, '/s3-export/test'), body); }
+  runS3Export(id: string) { return this.http.post<{ started: boolean }>(this.u(id, '/s3-export/run'), {}); }
+  removeS3Export(id: string) { return this.http.delete<S3ExportView>(this.u(id, '/s3-export')); }
+  sso(id: string) { return this.http.get<SsoState>(this.u(id, '/sso')); }
+  setSso(id: string, body: SsoConnectionInput) { return this.http.put<SsoConnection>(this.u(id, '/sso'), body); }
+  removeSso(id: string) { return this.http.delete<void>(this.u(id, '/sso')); }
+  addSsoDomain(id: string, domain: string) { return this.http.post<{ domain: string; verified: boolean; dnsRecord: SsoDnsRecord }>(this.u(id, '/sso/domains'), { domain }); }
+  verifySsoDomain(id: string, domain: string) { return this.http.post<{ domain: string; verified: boolean }>(this.u(id, `/sso/domains/${seg(domain)}/verify`), {}); }
+  enforceSsoDomain(id: string, domain: string, ssoEnforced: boolean) { return this.http.patch<{ domain: string; ssoEnforced: boolean }>(this.u(id, `/sso/domains/${seg(domain)}`), { ssoEnforced }); }
+  removeSsoDomain(id: string, domain: string) { return this.http.delete<void>(this.u(id, `/sso/domains/${seg(domain)}`)); }
   /** Advanced audit log (module `audit_log_advanced`). */
   auditSearch(id: string, f: AuditFilters, cursor?: string, limit = 100) { return this.http.get<AuditSearchPage>(this.u(id, '/audit/search'), { params: Object.fromEntries(auditParams(f, { limit, ...(cursor ? { cursor } : {}) })) }); }
   auditRetention(id: string) { return this.http.get<AuditRetention>(this.u(id, '/audit/retention')); }
   /** A plain link: the browser downloads the stream with the session cookie. */
   auditExportUrl(id: string, f: AuditFilters, format: AuditExportFormat) { return this.u(id, `/audit/export?${auditParams(f, { format }).toString()}`); }
-  audit(id: string, limit = 200, before?: string) { return this.http.get<AuditEntry[]>(this.u(id, '/audit'), { params: { limit, ...(before ? { before } : {}) } }); }
+  /** One page of the audit log; `nextCursor` (the X-Next-Cursor header) is null on the last page. */
+  async audit(id: string, limit = 200, cursor?: string | null): Promise<{ items: AuditEntry[]; nextCursor: string | null }> {
+    const res = await firstValueFrom(this.http.get<AuditEntry[]>(this.u(id, '/audit'), { params: { limit, ...(cursor ? { cursor } : {}) }, observe: 'response' }));
+    return { items: res.body ?? [], nextCursor: res.headers.get('X-Next-Cursor') };
+  }
 }

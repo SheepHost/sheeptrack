@@ -70,6 +70,7 @@ services:
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       CONSENT_LOG_RETENTION_DAYS: ${CONSENT_LOG_RETENTION_DAYS:-395}
+      EXPORT_CONCURRENCY: ${EXPORT_CONCURRENCY:-2}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       METRICS_TOKEN: ${METRICS_TOKEN:-}
       OPERATOR_EMAILS: ${OPERATOR_EMAILS:-}
@@ -79,14 +80,6 @@ services:
       DEFAULT_PLAN: ${DEFAULT_PLAN:-}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
-      # AI session summaries (Claude Agent SDK): the instance's fallback credential; without it, only organizations that have
-      # saved their own key get summaries. CLAUDE_CODE_OAUTH_TOKEN: reserved for an instance used by the subscription holder.
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
-      REPLAY_AI_MODEL: ${REPLAY_AI_MODEL:-claude-sonnet-5-5}
-      REPLAY_AI_EFFORT: ${REPLAY_AI_EFFORT:-low}
-      REPLAY_AI_RATE_PER_HOUR: ${REPLAY_AI_RATE_PER_HOUR:-20}
-      REPLAY_AI_TIMEOUT_MS: ${REPLAY_AI_TIMEOUT_MS:-90000}
       API_RATE_PER_SECOND: ${API_RATE_PER_SECOND:-10}
       API_RATE_BURST: ${API_RATE_BURST:-50}
       API_UPLOAD_RATE_PER_SECOND: ${API_UPLOAD_RATE_PER_SECOND:-50}

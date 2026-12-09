@@ -38,6 +38,13 @@ describe('DomEngine', () => {
     expect(frame.style.height).toBe('800px');
   });
 
+  it('takes 300k events in one chunk (spreading them as arguments overflows the stack)', () => {
+    engine = new DomEngine(document.body.appendChild(document.createElement('div')));
+    const events = Array.from({ length: 300_000 }, (_, i) => ({ timestamp: 1000 + i, type: 3, data: { source: 1, positions: [] } }));
+    expect(() => engine!.addChunk(0, { first_ts: 1000, last_ts: 301_000, events })).not.toThrow();
+    expect(engine.loadedEnd()).toBe(299_999);
+  });
+
   it('starts playing when play was requested before the first chunk built the replayer', () => {
     const stage = document.body.appendChild(document.createElement('div'));
     engine = new DomEngine(stage);

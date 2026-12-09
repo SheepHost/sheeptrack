@@ -6,8 +6,6 @@ export const MARKER_KINDS: readonly MarkerKind[] = ['click', 'error', 'network',
 export interface Marker { t: number; kind: MarkerKind; label?: string }
 export interface NetworkEntry { t: number; method: string; url: string; status: number; durationMs?: number; size?: number }
 export interface ConsoleEntry { t: number; level: 'log' | 'info' | 'warn' | 'error' | 'debug'; text: string }
-/** Phase of the session drawn under the player track (AI summary). */
-export interface Segment { startMs: number; endMs: number; tone: 'good' | 'bad' | 'neutral'; label?: string }
 /** chunks[].checkpoint: playback can start from that chunk (the player seeks from the last one before the target). */
 export interface LoadMeta { totalChunks: number; durationMs?: number; chunks?: { seq: number; first_ts: number; last_ts: number; checkpoint?: boolean }[]; base?: string }
 
@@ -24,8 +22,8 @@ export type ParentMessage =
   | { type: 'markers'; items: Marker[] }
   | { type: 'network'; items: NetworkEntry[] }
   | { type: 'console'; items: ConsoleEntry[] }
-  | { type: 'view'; value: 'player' | 'page' } // 'page' = whole recorded document at the frame width, no controls (heatmaps)
-  | { type: 'segments'; items: Segment[] }; // replaces the drawn segments, [] clears them
+  | { type: 'view'; value: 'player' | 'page' }; // 'page' = whole recorded document at the frame width, no controls (heatmaps)
+
 
 export type PlayerMessage =
   | { type: 'ready'; version: 1 }

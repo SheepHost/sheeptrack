@@ -98,12 +98,7 @@ jobs:
               for (const [lic, pkgs] of Object.entries(data)) {
                 if (allowed.has(lic)) continue;
                 // elkjs is EPL-2.0 (weak copyleft): accepted as an unmodified library dependency.
-                // @anthropic-ai/claude-agent-sdk (and its per-platform Claude Code binaries) ships under the Anthropic commercial
-                // terms, reported as "Unknown": accepted by the maintainer for the replay AI summaries (ee/server, module ai_replay).
-                // Named one by one: a new package needs a review before it joins this list.
-                const sdk = new Set(["@anthropic-ai/claude-agent-sdk", ...["darwin-arm64", "darwin-x64", "linux-arm64", "linux-arm64-musl", "linux-x64",
-                  "linux-x64-musl", "win32-arm64", "win32-x64"].map((p) => "@anthropic-ai/claude-agent-sdk-" + p)]);
-                const exempt = (n, l) => (n === "elkjs" && l === "EPL-2.0") || (l === "Unknown" && sdk.has(n));
+                const exempt = (n, l) => n === "elkjs" && l === "EPL-2.0";
                 for (const p of pkgs) if (!exempt(p.name, lic)) bad.push(`${f}: ${p.name}@${p.versions} (${lic})`);
               }
             }
@@ -191,15 +186,17 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
 
-  # On Pitlane: QEMU/binfmt is not available there (unprivileged LXC;
-  # tested, arm64 fails with "exec format error"). So we validate the native
-  # linux/amd64 build. The multi-arch build (arm64 included) is still checked at
-  # publication, on the GitHub runners.
+  # Validates the native linux/amd64 build before a release tag, so a broken
+  # Dockerfile is seen on the pull request and not at publication. Pull requests and
+  # the merge queue use GitHub-hosted runners (see the note at the top); QEMU/binfmt
+  # is not available on Pitlane (unprivileged LXC), so the multi-arch build (arm64
+  # included) is still checked at publication only. Tags are skipped here: the
+  # publish job builds the image.
   docker-build:
     name: linux/amd64 image build (no publication)
     needs: [node, semgrep]
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v')
-    runs-on: pitlane
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'ubuntu-latest' || 'pitlane' }}
     permissions:
       contents: read
     steps:

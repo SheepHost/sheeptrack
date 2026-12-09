@@ -158,6 +158,7 @@ test('SSO: client secret encrypted at rest and never returned, domain needs a DN
   const get = await A.client.req('GET', base);
   assert.ok(!get.text.includes(secret) && !get.text.includes(row));
   assert.equal(get.json.connection.hasSecret, true);
+  assert.match(get.json.redirectUri, /\/api\/v1\/auth\/sso\/callback$/);
   const upd = await A.client.req('PUT', base, { issuer: 'https://id.example.com', clientId: 'client-2' });
   assert.equal(upd.status, 200, 'secret kept when omitted');
   assert.equal(decrypt((await q(`SELECT client_secret_enc FROM sso_connections WHERE organization_id=$1`, [A.orgId])).rows[0].client_secret_enc), secret);
