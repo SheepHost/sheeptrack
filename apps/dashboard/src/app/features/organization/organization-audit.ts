@@ -58,6 +58,8 @@ export class OrganizationAudit {
   protected readonly failed = signal(false);
   /** True when the failed request was for an older page: retrying must ask for that page again, not restart the list. */
   protected readonly older = signal(false);
+  /** X-Next-Cursor of the last page loaded: where "older" continues (null on the last page). */
+  private cursor: string | null = null;
   protected readonly action = signal('');
   protected readonly query = signal('');
   protected readonly shown = computed(() => filterAudit(this.rows(), this.action(), this.query()));
@@ -94,10 +96,9 @@ export class OrganizationAudit {
     const gen = older ? this.gen : ++this.gen;
     this.loading.set(true); this.forbidden.set(false); this.failed.set(false); this.older.set(older);
     try {
-      const before = older ? this.rows().at(-1)?.ts : undefined;
-      const page = await firstValueFrom(this.api.audit(this.orgId(), PAGE, before));
+      const page = await this.api.audit(this.orgId(), PAGE, older ? this.cursor : null);
       if (gen !== this.gen) return;
-      this.rows.set(older ? [...this.rows(), ...page] : page); this.more.set(page.length === PAGE);
+      this.rows.set(older ? [...this.rows(), ...page.items] : page.items); this.cursor = page.nextCursor; this.more.set(page.nextCursor !== null);
     } catch (e) {
       if (gen !== this.gen) return;
       const forbidden = (e as { status?: number }).status === 403;
