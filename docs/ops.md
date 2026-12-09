@@ -4,7 +4,8 @@
 
 | Time (server) | Task | Role |
 |---|---|---|
-| 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of `consent_logs`, purge of `audit_log` (`AUDIT_LOG_RETENTION_DAYS`, longer with the `audit_log_advanced` module; an organization whose module check fails is skipped until the next run), deletion of organizations whose grace period has elapsed |
+| 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of persons (with their identity links and cohort memberships), orphaned identity links, issues not seen within the event retention and replay AI summaries older than the replay retention (all per project, in batches), purge of `consent_logs`, purge of `audit_log` (`AUDIT_LOG_RETENTION_DAYS`, longer with the `audit_log_advanced` module; an organization whose module check fails is skipped until the next run), deletion of organizations whose grace period has elapsed |
+
 | 03:00 | `reconcile` | S3 blobs without a row / rows without a blob (objects younger than 24 h are ignored) |
 | 03:45 | `metering` | compares `org_usage` with the stored data; a gap > 1 % = warning + metrics `sheeptrack_usage_drift_ratio_max`, `sheeptrack_usage_drift_organizations` |
 | 04:15 | `backup` | `pg_dump` (custom format, compressed) to `s3://<backup bucket>/backups/` (`BACKUP_S3_BUCKET`, the live bucket if unset), 14 days of retention |
@@ -16,8 +17,7 @@ Several replicas: only one runs each task (PostgreSQL session lock).
 `DATABASE_MIGRATE_URL` (startup migrations; also the backup connection when `DATABASE_BACKUP_URL` is not set), `DATABASE_BACKUP_URL` (read-only role `sheeptrack_backup` for the backup: the application role is subject to RLS and would see nothing; when set, `entrypoint.sh` starts the server without `DATABASE_MIGRATE_URL`), `METRICS_TOKEN`,
 `OPERATOR_EMAILS` (comma-separated list, verified email required), `REQUIRE_EMAIL_VERIFICATION` (default `true` in multi mode;
 do not set it to `false` in multi-tenant production), `SIGNUP_RATE_PER_HOUR` (default 5 per IP), `ORG_DELETION_GRACE_DAYS` (default 14),
-`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`,
-`REPLAY_AI_MODEL`, `REPLAY_AI_EFFORT`, `REPLAY_AI_RATE_PER_HOUR`, `REPLAY_AI_TIMEOUT_MS` (see AI session summaries),
+`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing),
 `EXPORT_CONCURRENCY` (default 2: data exports running at once; each holds a database connection for up to 10 minutes).
 
 Backup health on `/metrics`: `sheeptrack_backup_last_success_timestamp_seconds` (0 until a backup succeeds since the process started) and `sheeptrack_backup_failures_total`. Alert when the first is older than about 26 hours or the second grows.
@@ -51,36 +51,14 @@ a URL the same way, so their clicks do not share the same grid. An event is `mob
 - `GET .../heatmaps/clicks|scroll|snapshot` accept `device=desktop|mobile`. Without this parameter, devices are added together (previous
   behavior); the `clicks` response also gives `devices` (clicks per device).
 
-## AI session summaries (Claude Agent SDK)
+## AI session summaries (not available yet)
 
-An organization can register its own Anthropic API key in *Organization > AI* (admins; verified with Anthropic before saving, encrypted with `ENCRYPTION_KEY`, never returned by the API, audit actions `organization.ai_key.set`/`remove`): it takes precedence over the instance key. Without an organization key, the feature is disabled as long as neither `ANTHROPIC_API_KEY` nor `CLAUDE_CODE_OAUTH_TOKEN` is set: `GET`/`POST /api/v1/projects/:id/sessions/:sid/ai-summary`
-answer `{ "status": "not_configured" }` and no process is started. The API key wins if both are set.
-On a shared instance, use `ANTHROPIC_API_KEY`: `CLAUDE_CODE_OAUTH_TOKEN` (Claude subscription) is reserved for an instance whose
-users are the subscription holder; Anthropic's terms forbid serving other people with it.
+The summaries were removed: SheepTrack does not use the Claude Agent SDK and does not ship the Claude Code binary. The `ai_replay` module key still exists (licences already issued stay valid) and is shown as "coming soon"; a future version will call the Anthropic API directly.
 
-- **What goes to the model**: a text timeline of a few KB built from the session's events (pages, clicks with
-  selector, fields touched without their value, errors, failed requests, rage/dead/error clicks, `console.warn`/`error`, idle periods).
-  Never the video, nor `distinct_id`, nor email, nor typed value, nor URL parameter, nor custom event property
-  (`apps/server/src/core/timeline.ts`). Everything goes through allow-lists: a path segment is kept only if it
-  appears in a list of common route words (`/alice/settings` becomes `/:param/settings`), and only http(s) or relative URLs
-  pass (`mailto:`, `tel:`, `data:` become `(url)`); a selector is reduced to its tags and the `role`, `type` and
-  `data-pt-*` attributes, with a value only for known `type`/`role` values; an error or console message only passes on its type
-  (`TypeError`), its level and a fixed category ("network failure", "not a function"…), never its words. The text produced by the model goes through
-  the same filter for identifying patterns (emails, identifiers, tokens, IPs, long numbers) before being stored and returned by MCP. This is what makes a summary cheap (about 1 to 3k input tokens).
-- **Execution**: the server launches Claude Code through the Agent SDK (native binary embedded in the image, package `…-linux-x64-musl` or
-  `…-linux-arm64-musl`, libraries `libgcc`/`libstdc++`). No tools (`tools: []`, `allowedTools: []`, tool requests denied), one turn,
-  no settings, MCP or `CLAUDE.md` read from disk, no session kept, subprocess environment reduced to the key: the database, S3
-  and the server's secrets are not passed to it. Temporary files in `$TMPDIR/sheeptrack-claude`.
-- **Cost and rate**: `REPLAY_AI_RATE_PER_HOUR` summaries per project and per hour (default 20, 429 with `Retry-After` beyond that), effort
-  `REPLAY_AI_EFFORT` (default `low`), maximum delay `REPLAY_AI_TIMEOUT_MS` (default 90 s, 503 afterwards). Each summary logs its tokens and
-  cost; they are also stored in `replay_ai_summaries` (`input_tokens`, `output_tokens`, `cost_usd`).
-- **Storage**: table `replay_ai_summaries` (RLS by organization), one row per session, replaced on regeneration and deleted with the
-  session (cascading foreign key: deletion, GDPR erasure, retention).
-- **MCP**: tool `summarize_session`, absent from the default list; an admin ticks it in Settings > AI agents (MCP).
-- **License**: `@anthropic-ai/claude-agent-sdk` is not under an open-source license (Anthropic's commercial terms, `pnpm licenses`
-  reports it as "Unknown"). It is no longer a dependency of the AGPL server: only `ee/server` (module `ai_replay`, commercial license) pulls
-  it in, and the image published without `ee/` does not embed it. The summary code is in `ee/server/src/replay-ai/`; the anonymized
-  timeline (`apps/server/src/core/timeline.ts`) stays in the core because the MCP filter depends on it.
+- The variables `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `REPLAY_AI_*` are no longer read. They can be deleted from the environment of existing deployments.
+- The routes `.../sessions/:sid/ai-summary`, the *Organization > AI* tab (organization key) and the MCP tool `summarize_session` are gone.
+- The tables and columns they used are kept, unused: `replay_ai_summaries` and `organizations.ai_api_key`, `ai_api_key_hint`, `ai_api_key_set_at`. Existing rows stay in the organization export and are deleted with their session or organization as before. A key saved earlier stays encrypted in the database and is never returned by the API.
+- The anonymized timeline (`apps/server/src/core/timeline.ts`) stays in the core: the MCP filters use it, and the future summaries will build on it.
 
 ## Billing (Stripe, multi mode)
 

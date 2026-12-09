@@ -3,9 +3,8 @@ import './player.css';
 import type { Engine } from './engine.js';
 import { DomEngine } from './dom-engine.js';
 import { FramesEngine } from './frames-engine.js';
-import { drawSegments } from './segments.js';
 import { restartAt } from './checkpoints.js';
-import { parseParentMessage, LOG_LEVELS, PROTOCOL_VERSION, SPEEDS, type ConsoleEntry, type LoadMeta, type Marker, type NetworkEntry, type PlayerMessage, type PlayerMode, type Segment } from './messages.js';
+import { parseParentMessage, LOG_LEVELS, PROTOCOL_VERSION, SPEEDS, type ConsoleEntry, type LoadMeta, type Marker, type NetworkEntry, type PlayerMessage, type PlayerMode } from './messages.js';
 import { addRange, contextAt, density, loadedInactiveRanges, skipTarget, type Range } from './activity.js';
 import { filterConsole, filterNetwork, fmtMs, fmtSize, isFailed, reqStart, waterfall, type Level } from './panels.js';
 
@@ -85,7 +84,12 @@ function onChunk(seq: number, data: unknown) {
 function deliver() {
   if (!engine) return;
   while (pending.has(next)) {
-    addMarkers(engine.addChunk(next, pending.get(next)));
+    try {
+      addMarkers(engine.addChunk(next, pending.get(next)));
+    } catch (e) {
+      // A chunk the engine cannot take is skipped: the ones after it still play.
+      console.warn(`[sheeptrack player] chunk ${next} skipped: ${e instanceof Error ? e.message : String(e)}`);
+    }
     cover(next);
     pending.delete(next++);
   }
@@ -144,15 +148,6 @@ function addMarkers(items: Marker[]) {
 function placeMarkers() {
   const t = total() || 1;
   for (const b of $('markers').children as HTMLCollectionOf<HTMLElement>) b.style.left = `${Math.min(100, (Number(b.dataset.t) / t) * 100)}%`;
-}
-
-// ---- AI summary segments: drawn again whenever the duration changes, so they line up with the track ----
-let segItems: Segment[] = [], segTotal = Number.NaN;
-function placeSegments() {
-  const t = total();
-  if (t === segTotal) return;
-  segTotal = t;
-  drawSegments(track, segItems, t);
 }
 
 // ---- network / console panel (text only, via textContent) ----
@@ -436,7 +431,6 @@ window.addEventListener('message', (e) => { // NOSONAR S2819: the origin is opaq
       for (const id of ['list-net', 'list-con', 'density', 'idle', 'url', 'vp']) $(id).replaceChildren();
       markers = []; seen.clear(); pending.clear(); requested.clear(); pendingSeek = undefined; wantPlay = false; resumeAfterSeek = false;
       netItems = []; conItems = []; ranges = []; actKey = ''; infoText = ''; shownRows = []; actTimes.clear(); actList = []; actEngine = undefined; covered = []; finalCovered = false;
-      segItems = []; segTotal = Number.NaN; // placeSegments() below clears the previous recording's bars
       mode = m.mode; meta = m.meta;
       startEngine(0);
       labels();
@@ -459,9 +453,8 @@ window.addEventListener('message', (e) => { // NOSONAR S2819: the origin is opaq
     case 'markers': addMarkers(m.items); break;
     case 'network': netItems = m.items; renderPanel(); addMarkers(m.items.filter(isFailed).map((n) => ({ t: n.t, kind: 'network' as const, label: `${n.method} ${n.url}` }))); break;
     case 'console': conItems = m.items; renderPanel(); break;
-    case 'segments': segItems = m.items; segTotal = Number.NaN; placeSegments(); break;
   }
-  if (m.type === 'load' || m.type === 'chunk') { placeMarkers(); placeSegments(); }
+  if (m.type === 'load' || m.type === 'chunk') { placeMarkers(); }
 });
 
 labels();

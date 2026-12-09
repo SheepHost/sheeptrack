@@ -5,6 +5,13 @@ import type { FeatureFlag } from '../generated/prisma/client.js';
 import { isObject as isObj } from '../ingest/ingest.lib.js';
 
 export const MAX_REGEX_LENGTH = 200;
+/** Limits checked when a flag is saved: the public flags route evaluates every active flag of the project on each call. */
+export const MAX_GROUPS = 20;
+export const MAX_CONDITIONS_PER_GROUP = 50;
+export const MAX_CONDITIONS_PER_FLAG = 200;
+export const MAX_LIST_VALUES = 500;
+export const MAX_VALUE_LENGTH = 1024;
+export const MAX_FLAGS_PER_PROJECT = 1000;
 
 /** Budget of choices (log2 of the number of ways the alternations and optional parts of a pattern can be tried): 2^12 = 4096 paths at most. */
 const MAX_ALT_BITS = 12;
@@ -119,9 +126,12 @@ const bad = (msg: string) => new BadRequestException(msg);
 /** Validates FlagDefinition.groups / variants / payloads as stored in feature_flags. Throws 400. */
 export function validateRules(filters: unknown, variants: unknown, payloads: unknown): void {
   if (filters !== undefined) {
-    if (!Array.isArray(filters) || filters.length > 20) throw bad('filters must be an array of at most 20 condition groups');
+    if (!Array.isArray(filters) || filters.length > MAX_GROUPS) throw bad(`filters must be an array of at most ${MAX_GROUPS} condition groups`);
+    let total = 0;
     (filters as unknown[]).forEach((g, gi) => {
-      if (!isObj(g) || !Array.isArray(g.conditions) || g.conditions.length > 50) throw bad(`filters[${gi}].conditions must be an array`);
+      if (!isObj(g) || !Array.isArray(g.conditions) || g.conditions.length > MAX_CONDITIONS_PER_GROUP) throw bad(`filters[${gi}].conditions must be an array of at most ${MAX_CONDITIONS_PER_GROUP} conditions`);
+      total += g.conditions.length;
+      if (total > MAX_CONDITIONS_PER_FLAG) throw bad(`a flag holds at most ${MAX_CONDITIONS_PER_FLAG} conditions in total`);
       for (const [k, v] of Object.entries(g)) {
         if (k === 'rollout_percent' && !(typeof v === 'number' && v >= 0 && v <= 100)) throw bad(`filters[${gi}].rollout_percent must be 0..100`);
         if (k === 'variant' && typeof v !== 'string') throw bad(`filters[${gi}].variant must be a string`);
@@ -139,6 +149,12 @@ export function validateRules(filters: unknown, variants: unknown, payloads: unk
           if (problem) throw bad(`${where}: unsafe regex (${problem})`);
         }
         if (JSON.stringify(c.value ?? null).length > 20_000) throw bad(`${where}.value is too large`);
+        const items: unknown[] = Array.isArray(c.value) ? c.value : [c.value];
+        if (items.length > MAX_LIST_VALUES) throw bad(`${where}.value holds more than ${MAX_LIST_VALUES} values`);
+        for (const x of items) {
+          if (x !== null && x !== undefined && !['string', 'number', 'boolean'].includes(typeof x)) throw bad(`${where}.value must hold strings, numbers or booleans`);
+          if (typeof x === 'string' && x.length > MAX_VALUE_LENGTH) throw bad(`${where}.value: each value is at most ${MAX_VALUE_LENGTH} characters`);
+        }
       });
     });
   }
