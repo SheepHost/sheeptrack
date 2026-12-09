@@ -4,7 +4,7 @@
 
 | Time (server) | Task | Role |
 |---|---|---|
-| 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of `consent_logs`, deletion of organizations whose grace period has elapsed |
+| 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of `consent_logs`, purge of `audit_log` (`AUDIT_LOG_RETENTION_DAYS`, longer with the `audit_log_advanced` module; an organization whose module check fails is skipped until the next run), deletion of organizations whose grace period has elapsed |
 | 03:00 | `reconcile` | S3 blobs without a row / rows without a blob (objects younger than 24 h are ignored) |
 | 03:45 | `metering` | compares `org_usage` with the stored data; a gap > 1 % = warning + metrics `sheeptrack_usage_drift_ratio_max`, `sheeptrack_usage_drift_organizations` |
 | 04:15 | `backup` | `pg_dump` (custom format, compressed) to `s3://<backup bucket>/backups/` (`BACKUP_S3_BUCKET`, the live bucket if unset), 14 days of retention |
@@ -117,7 +117,7 @@ Model: self-hosted is 100 % free with no limit (`TENANCY_MODE` ≠ `multi`: neve
 | | Free | Premium | Enterprise |
 |---|---|---|---|
 | Projects | 1 | unlimited | unlimited |
-| Modules | none | `ai_replay`, plus `extended_replay` and `s3_export` (planned) | Premium + `sso`, plus `audit_log_advanced` (planned) |
+| Modules | none | `ai_replay`, plus `extended_replay` and `s3_export` (planned) | Premium + `sso` and `audit_log_advanced` |
 | Monthly quotas | 50,000 events, 100 replays, 500 MB | 1,000,000 events, 2,000 replays, 20 GB | 5,000,000 events, 10,000 replays, 100 GB |
 | Billing | – | one subscription, quantity 1 | per seat, quantity = seats, **minimum 3** |
 
@@ -213,7 +213,7 @@ reads `error` and `module`). The decision:
 - valid instance license key (active or in grace period) that lists the module: granted, for all organizations;
 - otherwise, hosted offer (`multi` mode with Stripe): the organization's subscription (`EntitlementsService.hasModule`, read from the database on
   each request, no cache: a webhook takes effect on the next request). The module counts as long as the subscription is `active`,
-  `trialing` or `past_due`, according to its plan (Premium: 3 module keys, Enterprise: 5; `extended_replay`, `s3_export` and `audit_log_advanced` have no feature yet and are labelled "planned" wherever they are shown); after a plan decrease, the modules stay until
+  `trialing` or `past_due`, according to its plan (Premium: 3 module keys, Enterprise: 5; `extended_replay` and `s3_export` have no feature yet and are labelled "planned" wherever they are shown); after a plan decrease, the modules stay until
   the due date (`retainedUntil`); ended subscription: denied;
 - otherwise (self-hosted, or `multi` without Stripe): denied. An organization with no plan or subscription has no modules.
 Without an organization (instance task), only the license can grant. If reading the subscription fails, the error propagates (500):
@@ -225,6 +225,13 @@ the module never opens by default. The `features.sso = false` field of a plan re
 - Not set: accessible only for a direct connection from a private network (127/8, 10/8, 172.16/12, 192.168/16, ::1, fc00::/7)
   **and** without an `X-Forwarded-For`/`Forwarded`/`X-Real-IP` header; traffic that went through Traefik gets 404. Prometheus therefore scrapes the app
   directly on the internal network (`app:3000/metrics`), never through the public domain.
+
+## Ingestion: clock correction, ids, consent receipts
+
+- The `sent_at` of an event batch is the client clock when it built the batch. When it is ahead of the server clock by more than 2 minutes (and by less than 400 days), the batch's event timestamps are shifted back by that gap, so a device with a fast clock lands at the right time instead of being clamped to "now". A `sent_at` behind the server is ignored (SDKs resend a batch with its original `sent_at`, so it may only mean "retried later"). A missing, empty or malformed `sent_at` changes nothing. Event `ts` and `sent_at` are ISO 8601 only; a time without a zone is read as UTC, whatever the server's time zone. A shifted event is deduplicated on its id (like a clamped one), over a 24-hour window. Replay chunks carry no `sent_at`: their timestamps are only clamped (not in the future, not before 2000).
+- Distinct, session, anonymous and consent ids: 1 to 200 characters (consent id: 100), with no control character (line breaks, NUL, DEL, C1, U+2028/9). An event with a bad id is refused alone; the rest of the batch is stored.
+- Consent receipts are stored rows kept for `CONSENT_LOG_RETENTION_DAYS`; they are not part of the plan usage. Their write rate is bounded instead: 20 per second per IP (burst 100) and, per project, 50 per second (burst 200) for consent ids the project has not stored before. A change for a consent id already stored skips that project limit; it meets a project-wide backstop (150 per second, burst 600) and then a budget of its own consent id (burst 5, then one more every 10 seconds); a change refused by the backstop does not use a token of its consent id. A withdrawal that takes back a stored grant (a `withdraw` receipt that turns off a category, other than `necessary`, granted by the newest stored row of its consent id) is always stored: it meets none of these limits, and over the per-IP limit it gets through on a separate per-IP budget for its database read (5 per second, burst 25). It needs no other bound: each one turns off at least one category of a stored grant, so their number is at most the number of categories granted, and grants are limited. Receipts of one consent id are handled one at a time (a database lock), so concurrent withdrawals of the same grant store one row. A withdrawal that takes nothing back (an unknown consent id, a grant already withdrawn) is limited like any other receipt; when it meets the budget of its consent id and the newest stored row is already a withdrawal, it is answered like a repeat (202 with that row). A withdrawal refused by the per-IP read budget, or whose write failed, is not stored and nothing is held in memory: the old grant stays valid until the SDK retries it and it is stored. Only a client that floods from the same IP (or /64) can cause that refusal. Over a limit the answer is 429 with `Retry-After` (the SDKs retry it). A receipt identical to the newest stored row of the same consent id (same policy version, source and choices), less than 60 seconds old, is answered 202 with the id of that row and is not stored again; this is decided from the database, so every instance agrees. Any other content (a withdrawal, another choice, going back to an earlier choice) is stored. The rate limits are per instance (in memory).
+- Deleting a project (or an organization) makes its public keys, the current one and the rotation overlap one, stop working at once on that instance; other replicas honour them until their own 30-second cache expires.
 
 ## Restoring a backup
 

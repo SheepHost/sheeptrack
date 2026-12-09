@@ -495,6 +495,74 @@ test('public key rotation: old key works during the overlap only', async () => {
   assert.equal((await probe(C.project.publicKey)).status, 401);
 });
 
+test('GDPR person search: by distinct_id or email-like trait, literal wildcards, limit, admin only, tenant isolated', async () => {
+  const A = await newOrg('gdpr-search');
+  const B = await newOrg('gdpr-search-other');
+  const pid = A.project.id;
+  const add = (id: string, traits: object, lastSeenDaysAgo: number) =>
+    q(`INSERT INTO persons (project_id, organization_id, distinct_id, traits, first_seen, last_seen) VALUES ($1,$2,$3,$4::jsonb,now(),$5)`, [pid, A.orgId, id, JSON.stringify(traits), ago(lastSeenDaysAgo)]);
+  await add('ada_1', { email: 'Ada@Example.com' }, 1);
+  await add('bob_2', { work_email: 'bob@corp.test', plan: 'ada' }, 2);
+  await add('100%_user', {}, 3);
+  await add('100xuser', {}, 4);
+  await add('weird', { traits_list: [1] }, 5);
+  await q(`INSERT INTO persons (project_id, organization_id, distinct_id, traits, first_seen, last_seen) VALUES ($1,$2,'foreign_ada',$3::jsonb,now(),now())`, [B.project.id, B.orgId, JSON.stringify({ email: 'ada@other.test' })]);
+  const base = `/api/v1/projects/${pid}/persons`;
+  const find = async (text: string) => (await A.client.req('GET', `${base}?q=${encodeURIComponent(text)}`)).json;
+
+  const byEmail = await find('ada@example');
+  assert.deepEqual(byEmail.items.map((i: { distinctId: string }) => i.distinctId), ['ada_1']);
+  assert.equal(byEmail.items[0].email, 'Ada@Example.com');
+  assert.equal(byEmail.truncated, false);
+  assert.deepEqual((await find('BOB')).items.map((i: { distinctId: string }) => i.distinctId), ['bob_2'], 'case-insensitive; a non-email trait named plan is not searched');
+  assert.deepEqual((await find('bob@corp')).items.map((i: { distinctId: string }) => i.distinctId), ['bob_2'], 'any trait whose name contains mail');
+  assert.deepEqual((await find('0%')).items.map((i: { distinctId: string }) => i.distinctId), ['100%_user'], 'percent is literal');
+  assert.deepEqual((await find('0_u')).items.map((i: { distinctId: string }) => i.distinctId), [], 'underscore is literal: 100xuser does not match 0_u');
+  assert.deepEqual((await find('ada')).items.map((i: { distinctId: string }) => i.distinctId), ['ada_1'], 'other project is not searched');
+  assert.deepEqual((await find('nobody')).items, []);
+
+  assert.equal((await A.client.req('GET', base)).status, 400, 'q is required');
+  assert.equal((await A.client.req('GET', `${base}?q=a`)).status, 400, 'one character is too short');
+  assert.equal((await A.client.req('GET', `${base}?q=${'a'.repeat(200)}`)).status, 200, '200 characters');
+  assert.equal((await A.client.req('GET', `${base}?q=${'a'.repeat(201)}`)).status, 400, '201 characters');
+  assert.equal((await B.client.req('GET', `${base}?q=ada`)).status, 404, 'foreign organization');
+  assert.equal((await new Client(h.base).req('GET', `${base}?q=ada`)).status, 401);
+
+  const many = `many_${randomUUID().slice(0, 6)}`;
+  for (let i = 0; i < 21; i++) await add(`${many}_${String(i).padStart(2, '0')}`, {}, 10 + i);
+  const r = await find(many);
+  assert.equal(r.items.length, 20, '20 is the cap');
+  assert.equal(r.truncated, true);
+  assert.equal(r.items[0].distinctId, `${many}_00`, 'most recently seen first');
+  assert.equal((await find(`${many}_0`)).truncated, false, '10 matches, not truncated');
+});
+
+test('public key: ending the overlap now revokes the previous key at once; no overlap running is a no-op; admin only', async () => {
+  const A = await newOrg('drop-prev');
+  const B = await newOrg('drop-prev-other');
+  const sdk = new Client(h.base);
+  const probe = (key: string) => sdk.req('POST', '/i/v1/flags', { api_key: key, distinct_id: `d_${randomUUID()}` });
+  const url = `/api/v1/projects/${A.project.id}/previous-public-key`;
+
+  assert.equal((await A.client.req('DELETE', url)).status, 204, 'nothing to drop: still fine');
+  const oldKey = A.project.publicKey;
+  const rot = await A.client.req('POST', `/api/v1/projects/${A.project.id}/rotate-public-key`, { overlapDays: 30 });
+  assert.equal(rot.status, 200, rot.text);
+  assert.equal((await probe(oldKey)).status, 200, 'warms the key cache: the drop must clear it');
+
+  assert.equal((await B.client.req('DELETE', url)).status, 404, 'foreign organization');
+  assert.equal((await new Client(h.base).req('DELETE', url)).status, 401);
+  assert.equal((await A.client.req('DELETE', url)).status, 204);
+  assert.equal((await probe(oldKey)).status, 401, 'previous key revoked at once');
+  assert.equal((await probe(rot.json.publicKey)).status, 200, 'current key untouched');
+  const row = (await q('SELECT previous_public_key, previous_key_expires_at FROM projects WHERE id=$1', [A.project.id])).rows[0];
+  assert.equal(row.previous_public_key, null);
+  assert.equal(row.previous_key_expires_at, null);
+  assert.equal(await count('audit_log', `organization_id=$1 AND action='project.public_key.drop_previous'`, [A.orgId]), 1);
+  assert.equal((await A.client.req('DELETE', url)).status, 204, 'a second call is a no-op');
+  assert.equal(await count('audit_log', `organization_id=$1 AND action='project.public_key.drop_previous'`, [A.orgId]), 1, 'and is not audited again');
+});
+
 test('POST /i/v1/flags: only active flags, dedicated throttle on probing', async () => {
   const A = await newOrg('flags');
   const mk = (key: string, active: boolean) => q(`INSERT INTO feature_flags (project_id, organization_id, key, environment, active, rollout_percent, filters) VALUES ($1,$2,$3,'prod',$4,100,'[]')`, [A.project.id, A.orgId, key, active]);

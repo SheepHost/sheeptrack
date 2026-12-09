@@ -47,6 +47,7 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | no | SSO |
 | `CONSENT_LOG_RETENTION_DAYS`, `LOG_LEVEL` | no | default to 395 and `info` |
 | `EXPORT_CONCURRENCY` | no | data exports running at the same time (default 2); each holds a database connection for up to 10 minutes |
+| `AUDIT_LOG_RETENTION_DAYS`, `AUDIT_LOG_ADVANCED_RETENTION_DAYS` | no | days the audit log is kept: 365 for everyone, 1825 for organizations with the `audit_log_advanced` module. `0` keeps entries forever |
 | `OPERATOR_EMAILS` | no | instance operators (plans, organizations, support); verified email required |
 | `METRICS_TOKEN` | no | Bearer token for `/metrics`; empty = internal network only |
 | `REQUIRE_EMAIL_VERIFICATION`, `SIGNUP_RATE_PER_HOUR`, `ORG_DELETION_GRACE_DAYS`, `DEFAULT_PLAN` | no | `multi` mode: default to `true`, 5, 14, no plan |
@@ -112,7 +113,8 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 |---|---|
 | `ai_replay` | AI session summaries (code in `ee/`, absent from an AGPL instance) |
 | `sso` | Per-organization OIDC SSO configuration (SSO login that is already configured never stops working) |
-| `extended_replay`, `s3_export`, `audit_log_advanced` | Planned (coming soon): the keys exist and licences may list them, but there is no feature yet (see docs/TODO.md) |
+| `audit_log_advanced` | Audit log filters, CSV/NDJSON export and a longer retention (commercial edition) |
+| `extended_replay`, `s3_export` | Planned (coming soon): the keys exist and licences may list them, but there is no feature yet (see docs/TODO.md) |
 
 **Self-hosted instance**: without a key, the whole core works and the paid modules are off (402 `module_required` on their routes). To enable them, put the key you received from the vendor in the environment:
 
