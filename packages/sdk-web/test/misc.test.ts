@@ -3,7 +3,7 @@ import type { FlagDefinition } from '@sheeptrack/protocol';
 import { cleanUrl, glob, redactText, SENSITIVE_PARAMS } from '../src/util.js';
 import { createFlags } from '../src/flags.js';
 import { show } from '../src/consent.js';
-import { baseCfg, consentCfg, isolateListeners, load, mockFetch, tick, until, useTimers } from './helpers.js';
+import { baseCfg, consentCfg, isolateListeners, lazyLoad, load, mockFetch, tick, until, useTimers } from './helpers.js';
 
 const opts = { host: 'https://st.test', autocapture: false, errors: false, network: false, vitals: false, console: false as const, pageviews: false, batchSize: 1000 };
 isolateListeners();
@@ -20,11 +20,13 @@ describe('capture quotas refill (a single-page app is not a single page load)', 
     sdk.init('pk', { ...opts, errors: true });
     await tick(10);
     for (let i = 0; i < 25; i++) dispatchEvent(new ErrorEvent('error', { message: 'e', error: new Error('e' + i) }));
+    await lazyLoad();
     await tick(6000);
     await until(() => count(be, '$error') >= 20);
     expect(count(be, '$error')).toBe(20);
     await tick(10 * 60_000);
     dispatchEvent(new ErrorEvent('error', { message: 'later', error: new Error('later') }));
+    await lazyLoad();
     await tick(6000);
     await until(() => count(be, '$error') >= 21);
     expect(count(be, '$error')).toBe(21);

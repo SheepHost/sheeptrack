@@ -51,7 +51,7 @@ export async function loadEdition(env: NodeJS.ProcessEnv = process.env, checkout
     try { entry = fileURLToPath(import.meta.resolve('@sheeptrack/ee-server')); } catch { entry = null; }
   }
   if (!entry) {
-    report.push({ level: 'log', message: 'Commercial edition not installed: community edition (all core features, no premium module)' });
+    report.push({ level: 'log', message: 'Commercial edition not installed (checkout without ee/, or image built with WITH_EE=0): community edition, all core features, no premium module' });
     return { edition: null, report };
   }
 
