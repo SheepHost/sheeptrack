@@ -38,7 +38,6 @@ Phases A to C are done and merged into main (server, SDK, dashboard, infra). Bui
 ## To do
 
 ### GitHub integration, next steps
-- GitHub Action that uploads source maps to SheepTrack on each build (wraps the CLI upload, with the release set to the tag or commit).
 - Suspect commit behind an error: blame of the top in-app frame at the release ref, through the project's linked repo.
 
 ### Paid modules and license (plan 2)
@@ -59,25 +58,22 @@ Phases A to C are done and merged into main (server, SDK, dashboard, infra). Bui
 - Perf measurements to confirm on the target hardware.
 
 ### Product
-- Hosted billing with two plans, Premium and Enterprise (server and Organization > Plan page done, see docs/ops.md "Hosted offer: two plans"): remaining are the site's pricing page (`GET /billing/catalog`), the seat check on first SSO sign-in (`auth.controller.ts`, not covered by e2e), Stripe Tax (`automatic_tax`) to add when creating the Checkout, and locking the remaining module routes: only `sso` (configuration) and `ai_replay` are gated, not S3 export, extended replay or advanced audit log. The Stripe portal must not allow changing the quantity (otherwise a decrease would be refunded pro rata): configure it for cancellation and payment method only. Annual prices are not handled. Legacy per-project and per-module lines are read as Premium or Enterprise (`two_plans` migration).
+- Hosted billing with two plans, Premium and Enterprise (server and Organization > Plan page done, see docs/ops.md "Hosted offer: two plans"): remaining are the site's pricing page (`GET /billing/catalog`), the seat check on first SSO sign-in (`auth.controller.ts`, not covered by e2e), Stripe Tax (`automatic_tax`) to add when creating the Checkout, and locking the remaining module routes: only `sso` (configuration) and `ai_replay` are gated, not S3 export, extended replay or advanced audit log. The Stripe portal should still be configured for cancellation and payment method only (see docs/ops.md); the server brings any other change back to a valid order. Annual prices are not handled. Legacy per-project and per-module lines are read as Premium or Enterprise (`two_plans` migration).
 - Billing, next: test with a real Stripe account (test mode) and the `stripe listen` CLI; public pricing page; usage-based billing of overages (today quotas block); VAT (Stripe Tax); payment failure emails (Stripe sends them if enabled). Existing organizations without a plan keep the default limits.
 - SDK documentation: what exists covers installation (README of `packages/sdk-web` and `sdks/android`, help guides `installer-sdk-web`, `installer-android`, `identifier-utilisateurs`, `evenements-personnalises`, `consentement`) but not a full reference. To do: an exhaustive API reference for web and Android (every `init` option with defaults, each method with signature and example, `data-pt-*` attributes, consent categories and their effect), the list of reserved events and properties (`$pageview`, `$autocapture`, `$rageclick`, `$deadclick`, `$errorclick`, `$error`, `$identify`, `$scroll_depth`…), caps and limits (queue size, lengths, quotas), offline and page-close behavior, the `/i/v1` ingestion protocol format (batches, compression, ids, errors) for writing a third-party SDK or a server-side sender, per-framework recipes (Angular, React, Astro, Next, Vue, SSR), a migration guide from another tool, troubleshooting (nothing arrives: key, allowed origin, unpublished consent, ad blockers), and a check that the examples compile and the docs stay in sync with `index.ts`. The iOS SDK does not exist yet: to be decided.
 - Public API, next: type the response bodies (`@ApiOkResponse`, or the Nest CLI's Swagger plugin); `Deprecation`/`Sunset` to be set the day a v2 ships (the policy is in docs/api.md, nothing enforces it yet); cursor pagination for lists that could grow (flags, cohorts) if clients hit it; a published TypeScript runtime client (today `openapi-typescript` only gives the types); the `export` scope has no route; scopes for share links and the project itself (today `read`/`write` only).
-- Source map uploads: the 120 s timeout only cuts the body read; the S3 write and the database are not cancellable (a propagated cancellation would free the slot sooner).
+- Source map uploads: the 120 s timeout cuts the body read, and the S3 write has its own abort (client gone or same timeout). The database calls after it are not cancellable.
 - MCP, next: stdio bridge in `@sheeptrack/cli` (ruled out: Claude Code and Cursor speak HTTP, Claude Desktop goes through `mcp-remote`); dashboard and heatmap results through MCP (require an allow-list of property values, see the personal data rule); existing projects did not get `list_cohorts`, `list_dashboards`, `list_annotations` in their list.
 - Perf: web analytics still at 2 to 2.5 s (p95 up to 3.6 s under load). Options: a per-session facts table, or ClickHouse (gate G2).
 - Color accents per view (Cohorts, Dashboards, Paths, Heatmaps, Retention): decide to keep only one.
 - Missing screens: per-person GDPR export and erasure, public key rotation, organization SSO configuration (DNS domains), list and revocation of share links (the `sessions.shareHint` text promises "project settings").
 - Long `aria-label` for the toolbar's "Version" field (touches `shell.ts`).
-- TOTP: disabling it does not invalidate other sessions (stateless JWT); no backup codes.
 - `daily.flag_evaluations` is always 0 (monthly counter only); `daily` is recomputed on every request.
 - Option: asset proxy for the player (external img-src/font-src).
 
 ### Test and dev tooling (in order of usefulness)
-- Playwright browser tests in the repo: sign-up (with and without email verification), login with TOTP, logout then login again, invitation (new account and existing account), Overview rendering (KPIs), help. Reference screenshots in light and dark to catch visual regressions. The sign-up and negative KPI bugs were only found by hand.
+- Playwright browser tests in the repo: sign-up, TOTP login, logout and login, invitations and SSO are covered against a real server (`pnpm --filter @sheeptrack/dashboard test:e2e:live`, not in CI yet). Still missing: Overview rendering (KPIs), help. Reference screenshots in light and dark to catch visual regressions. The sign-up and negative KPI bugs were only found by hand.
 - Measurements in a real Chrome (Claude in Chrome extension connected): the built-in panel slows down `requestAnimationFrame`, animations look frozen there and the 2 to 5 s display delay cannot be verified.
-- Mailpit (email catcher) in `deploy/docker-compose.dev.yml` with a dev `SMTP_URL`: today no email is sent and the verification link has to be read from the server logs. It would allow testing sign-up, invitation and resend like a user.
-- A test OIDC provider (Keycloak or equivalent) in the dev compose, to verify OIDC linking, TOTP after OIDC and organization SSO other than through mocks.
 - Seed script: `seed-demo.mjs` covers events; flags, experiments, cohorts, dashboards, replays and known test accounts remain.
 - Automated accessibility (axe) in the Playwright tests: the dashboard aims for WCAG without continuous checking.
 - CI and review: authorize the GitHub connector, set up the remote and CI (build, tests, e2e, SDK size, licenses); set the SonarQube project key (`.sonarlint/connectedMode.json` or `sonar-project.properties`) for quality and security analysis.
@@ -85,8 +81,8 @@ Phases A to C are done and merged into main (server, SDK, dashboard, infra). Bui
 
 ### Server and operations
 - Android SDK: `release = 1.0(1)` is rejected by the sourcemap upload (`safeRelease`); Android deobfuscation cannot work as is (the curl in the Android README would fail too).
-- Per-person GDPR export (`gdpr.service.ts`) still in memory; `retention.service` and `purge.service` load all projects.
-- Organization export: transaction held open during the upload (600 s timeout); an export longer than 10 minutes fails.
+- `retention.service` and `purge.service` load all projects.
+- Exports (organization and per person) read page by page, each page in its own transaction: they are not one snapshot (a row written during the export may or may not be in it). An archive already stored in S3 (`exports/`) keeps what it held until the organization is deleted: it is not rewritten by later retention or erasure (decision: expiry of stored exports).
 - `analytics_perf` and `replay_chunks_s3_key_idx` migrations: write lock while the indexes are created; on a large database, create the indexes with `CONCURRENTLY` beforehand (procedure in docs/ops.md, untested).
 - The `pageview_facts` triggers are on the ingestion path (measured overhead ≈ 1.2 ms per batch of 100): to monitor. Paths and web analytics open up to 4 connections per call: watch the pool.
 - Analyses are POSTs: the leak test (GET only) does not cover them; isolation is verified in analytics.e2e.

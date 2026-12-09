@@ -64,6 +64,6 @@ test.describe('notes', () => {
     await page.waitForTimeout(900);
     expect(posted).toHaveLength(1);
     expect(posted[0].body['text']).toBe('Launch');
-    expect(posted[0].body['ts']).toBe(`${local}T00:00:00Z`);
+    expect(posted[0].body['ts']).toBe(`${local}T00:00:00.000Z`); // the project zone here is UTC
   });
 });

@@ -33,6 +33,13 @@ export interface FlagSnapshot {
   dependsOn: string | null;
 }
 
+/** JSON text with object keys sorted: Postgres jsonb stores keys in its own order, so the same rules can read back in a different key order than they were sent. */
+export function canonicalJson(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) => (x && typeof x === 'object' && !Array.isArray(x)
+    ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => Number(a > b) - Number(a < b)))
+    : x));
+}
+
 export const snapshot = (f: FeatureFlag): FlagSnapshot => ({
   name: f.name, description: f.description, active: f.active, filters: (f.filters as unknown[]) ?? [], rolloutPercent: f.rolloutPercent,
   variants: (f.variants as unknown[] | null) ?? null, payloads: (f.payloads as Record<string, unknown> | null) ?? null, serverOnly: f.serverOnly,
@@ -201,7 +208,7 @@ export class FlagsService {
       const before = snapshot(cur);
       const after = withServerOnly(next(before));
       this.validate(after, cur.key);
-      if (JSON.stringify(before) === JSON.stringify(after)) return { row: cur, changed: false };
+      if (canonicalJson(before) === canonicalJson(after)) return { row: cur, changed: false };
       await this.checkDependency(tx, projectId, cur.environment, cur.key, after.dependsOn);
       const { count } = await tx.featureFlag.updateMany({ where: { id: cur.id, version: cur.version }, data: { ...this.data(after), version: cur.version + 1, updatedBy: userId(t.principal) } });
       if (!count) throw new ConflictException('The flag was modified concurrently, reload it');

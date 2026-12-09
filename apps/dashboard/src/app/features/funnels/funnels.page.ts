@@ -9,7 +9,7 @@ import { Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, T
 import { analysis, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
-import { DEFAULT_DRAFT, FunnelDraft, StepDraft, WindowUnit, barRows, buildQuery, stepUrl, withStepUrl } from './funnels.logic';
+import { DEFAULT_DRAFT, FunnelDraft, StepDraft, WindowUnit, barRows, buildQuery, droppedBody, stepUrl, withStepUrl } from './funnels.logic';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
 import { patchAt, removeAt, toggleIn } from '../../core/list';
@@ -87,7 +87,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
               <ul class="bars">
                 @for (r of rows(); track r.index) {
                   <li>
-                    <button type="button" class="bar" [class.sel]="selected() === r.index" [disabled]="r.index < 2" (click)="select(r.index)" [attr.aria-pressed]="selected() === r.index"
+                    <button type="button" class="bar" [class.sel]="selected() === r.index" [disabled]="!r.selectable" (click)="select(r.index)" [attr.aria-pressed]="selected() === r.index"
                       [attr.aria-label]="r.event + ': ' + fmt(r.count) + ', ' + pct(r.fromFirst)">
                       <span class="lbl"><span class="num idx">{{ r.index }}</span>{{ r.event }}@if (r.optional) { <em class="muted small"> {{ t('funnels.optional') }}</em> }</span>
                       <span class="track">
@@ -97,7 +97,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
                       </span>
                       <span class="val num"><b>{{ fmt(r.count) }}</b> <span class="muted">{{ pct(r.fromFirst) }}</span></span>
                     </button>
-                    @if (r.index > 1) {
+                    @if (r.selectable) {
                       <p class="small muted drop num">−{{ fmt(r.dropped) }} ({{ pct(r.fromPrev === null ? null : 1 - r.fromPrev) }}) · {{ dur(r.median) }}</p>
                     }
                   </li>
@@ -212,11 +212,15 @@ export class FunnelsPage {
   protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: x.breakdown ?? '-', entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: this.pct(x.conversionRate), median: this.dur(x.medianConversionSeconds) })));
 
   // Not a computed: read again on reload, so a "last hour" range starts from the current time.
-  private readonly dreq = () => { const p = this.ws.project()?.id, q = buildQuery(this.draft(), toQueryFilters(this.filters.value())), s = this.selected(); return p && q && s ? { p, body: { ...q, step: s, limit: this.dropLimit() } } : null; };
+  private readonly dreq = () => {
+    const p = this.ws.project()?.id, q = buildQuery(this.draft(), toQueryFilters(this.filters.value())), s = this.selected();
+    const body = q && s ? droppedBody(q, s, this.dropLimit(), this.g()) : null;
+    return p && body ? { p, body } : null;
+  };
   protected readonly d = analysis(this.dreq, (r) => this.api.dropped(r.p, r.body), 0);
   protected readonly dropCols = computed(() => [{ key: 'distinctId', label: this.t('funnels.user') }, { key: 'lastEventAt', label: this.t('funnels.lastEvent') }, { key: 'sessionId', label: this.t('funnels.session') }]);
 
-  protected patch(p: Partial<FunnelDraft>) { this.draft.update((d) => ({ ...d, ...p })); this.selected.set(null); }
+  protected patch(p: Partial<FunnelDraft>) { this.draft.update((d) => ({ ...d, ...p })); this.selected.set(null); if ('breakdown' in p) this.group.set(0); }
   protected patchStep(i: number, p: Partial<StepDraft>) { this.draft.update((d) => ({ ...d, steps: patchAt(d.steps, i, p) })); this.selected.set(null); }
   protected addStep() { this.draft.update((d) => ({ ...d, steps: [...d.steps, { event: '' }] })); }
   protected removeStep(i: number) { this.draft.update((d) => ({ ...d, steps: removeAt(d.steps, i) })); this.selected.set(null); }

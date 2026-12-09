@@ -63,6 +63,10 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
       return reply(200, {});
     }
     if (path.endsWith('/billing/portal')) { s.calls.portal++; return reply(200, { url: '/stripe-fake?portal=1' }); }
+    if (path.endsWith('/modules')) {
+      const owned = (s.billing.modules as string[]) ?? [];
+      return reply(200, { modules: Object.fromEntries(['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'].map((k) => [k, !s.billing.enabled || owned.includes(k)])), info: {}, license: null });
+    }
     if (path.endsWith('/ai')) return reply(200, { source: null, keyHint: null, setAt: null, model: 'm' });
     return reply(200, []);
   });
@@ -71,6 +75,7 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
 const total = (page: Page) => page.locator('[data-test="total"]');
 const seats = (page: Page) => page.locator('[data-test="seats"]');
 const choose = (page: Page, plan: 'premium' | 'enterprise') => page.locator(`[data-test="choose-${plan}"]`);
+const payNow = (page: Page) => page.getByRole('dialog').getByRole('button', { name: 'Change and pay now' }).click();
 const current = (page: Page) => page.locator('[data-test="current-plan"]');
 
 test('full journey: three plans, usage bars, seat total, checkout, back from Stripe, change', async ({ page }) => {
@@ -122,6 +127,7 @@ test('full journey: three plans, usage bars, seat total, checkout, back from Str
   await page.getByRole('button', { name: 'One seat more' }).click();
   await expect(choose(page, 'enterprise')).toHaveText('Change seats');
   await choose(page, 'enterprise').click();
+  await payNow(page); // more seats are invoiced at once
   await expect(page.getByText('Subscription updated.')).toBeVisible();
   expect(s.calls.patch).toEqual([{ plan: 'enterprise', currency: 'eur', seats: 11 }]);
   await expect(current(page)).toContainText('11 paid seats');
@@ -139,6 +145,7 @@ test('Premium subscriber: sees Premium as current and can upgrade to Enterprise 
   await expect(choose(page, 'premium')).toBeDisabled();
   await expect(choose(page, 'enterprise')).toHaveText('Upgrade to Enterprise');
   await choose(page, 'enterprise').click();
+  await payNow(page); // an upgrade is invoiced at once: the owner confirms first
   await expect(page.getByText('Subscription updated.')).toBeVisible();
   expect(s.calls.patch).toEqual([{ plan: 'enterprise', currency: 'eur', seats: 3 }]);
   await expect(current(page)).toContainText('Enterprise');
