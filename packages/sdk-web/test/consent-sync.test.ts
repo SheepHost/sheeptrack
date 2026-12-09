@@ -2,7 +2,7 @@
 // Consent withdrawal must be immediate and complete: persisted before the config is known, followed by the other tabs, honoured by retries,
 // and it must reach what is already queued. Each test seeds the storage a previous page would have left.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { baseCfg, consentCfg, isolateListeners, load, mockFetch, tick, until, useTimers } from './helpers.js';
+import { baseCfg, cfgCache, consentCfg, isolateListeners, load, mockFetch, tick, until, useTimers } from './helpers.js';
 
 const opts = { host: 'https://st.test', autocapture: false, errors: false, network: false, vitals: false, console: false as const, pageviews: false };
 isolateListeners();
@@ -14,7 +14,7 @@ const granted = { necessary: true, analytics: true, replay: false, personalizati
 /** What a previous visit left: a consent (valid for the policy version 1), its id, session and queue. */
 function seed(c: Record<string, boolean> = granted, extra: { t?: number; v?: number; cached?: boolean } = {}) {
   localStorage.setItem('pt_consent', JSON.stringify({ id: 'c1', v: extra.v ?? 1, t: extra.t ?? Date.now(), c }));
-  if (extra.cached !== false) localStorage.setItem('pt_cfg', JSON.stringify(cfg()));
+  if (extra.cached !== false) localStorage.setItem('pt_cfg', cfgCache(cfg()));
   localStorage.setItem('pt_id', JSON.stringify('anon_stored'));
   localStorage.setItem('pt_s', JSON.stringify({ id: 'S', t: Date.now(), u: 0, v: 0, n: 0 }));
   localStorage.setItem('pt_q', JSON.stringify([{ id: 'q1', event: 'queued', ts: new Date().toISOString(), distinct_id: 'anon_stored', session_id: 'S', props: {} }]));

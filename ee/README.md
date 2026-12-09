@@ -39,7 +39,7 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 |---|---|
 | `ai_replay` | In `ee/server`. The `ai-summary` routes and the organization AI key (write) are behind the guard. |
 | `sso` | Code in the core (`apps/server/src/orgs/sso.controller.ts`), guard placed on the configuration. SSO sign-in itself is never blocked. |
-| `extended_replay`, `s3_export`, `audit_log_advanced` | Reserved key, no functionality yet: see `docs/TODO.md`. |
+| `extended_replay`, `s3_export`, `audit_log_advanced` | Planned (coming soon): the key is reserved and there is no functionality yet, see `docs/TODO.md`. |
 
 ## Who decides whether a module is available
 

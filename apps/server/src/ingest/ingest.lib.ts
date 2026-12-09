@@ -156,8 +156,12 @@ export function parseBatch(body: unknown): { apiKey?: string; consent?: ConsentS
   };
 }
 
-/** Light user-agent parsing, only used to fill props the SDK did not send. */
-export function parseUA(ua: string): { browser?: string; browser_version?: string; os?: string; os_version?: string } {
+/** Longest User-Agent read: real ones are under 300 characters, and the patterns below rescan the text on each candidate match. */
+export const MAX_UA_CHARS = 512;
+
+/** Light user-agent parsing, only used to fill props the SDK did not send. Reads at most MAX_UA_CHARS characters. */
+export function parseUA(header: string): { browser?: string; browser_version?: string; os?: string; os_version?: string } {
+  const ua = header.length > MAX_UA_CHARS ? header.slice(0, MAX_UA_CHARS) : header;
   const r: ReturnType<typeof parseUA> = {};
   const b = [['Edge', /Edg(?:e|A|iOS)?\/([\d.]+)/], ['Opera', /OPR\/([\d.]+)/], ['Firefox', /(?:Firefox|FxiOS)\/([\d.]+)/],
     ['Chrome', /(?:Chrome|CriOS)\/([\d.]+)/], ['Safari', /Version\/([\d.]+).*Safari/]] as const;

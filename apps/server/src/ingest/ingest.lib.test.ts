@@ -6,7 +6,7 @@ import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
 import { isStorableText } from '../core/text.js';
 import {
   MAX_FRAME_LINE, MAX_SEQ, MAX_STACK_LINES, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls,
-  normalizeErrorMessage, normalizeStackFrame, originAllowed, parseBatch, parseConsentReceipt, parseSeq, parseUA, resolveCohorts, splitStackFrame, stackFrames, withdrawChoices,
+  MAX_UA_CHARS, normalizeErrorMessage, normalizeStackFrame, originAllowed, parseBatch, parseConsentReceipt, parseSeq, parseUA, resolveCohorts, splitStackFrame, stackFrames, withdrawChoices,
 } from './ingest.lib.js';
 
 const ev = (over: Record<string, unknown> = {}) => ({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b11', event: '$pageview', ts: '2026-10-20T10:12:03.120Z', distinct_id: 'anon_1', ...over });
@@ -62,6 +62,21 @@ test('parseUA', () => {
     { browser: 'Safari', browser_version: '17.4', os: 'iOS', os_version: '17.4' });
   assert.equal(parseUA('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36').os, 'Android');
   assert.equal(parseUA('Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0').browser, 'Firefox');
+});
+
+test('parseUA: reads a bounded prefix, so a huge header stays cheap and edge cases hold', () => {
+  const ok = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0.0.0 Safari/537.36';
+  assert.deepEqual(parseUA(''), {});
+  // Exactly at the limit: the token ends on the last character read, one past it is cut.
+  const atLimit = 'x'.repeat(MAX_UA_CHARS - 'Firefox/9'.length) + 'Firefox/9';
+  assert.equal(parseUA(atLimit).browser_version, '9');
+  assert.equal(parseUA(atLimit + 'Firefox/1').browser_version, '9');
+  assert.equal(parseUA('x'.repeat(MAX_UA_CHARS) + ok).browser, undefined);
+  for (const hostile of ['iPhone'.repeat(3000), 'Version/1.'.repeat(1600), 'Version/1 '.repeat(1600)]) {
+    const t0 = performance.now();
+    parseUA(hostile);
+    assert.ok(performance.now() - t0 < 20, 'bounded');
+  }
 });
 
 test('errorFingerprint: stable across numbers, explicit fingerprint wins', () => {

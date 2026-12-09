@@ -476,6 +476,17 @@ export class IngestService {
     const seq = parseSeq(seqRaw);
     if (seq === null) throw new BadRequestException(`X-Seq (or ?seq=) must be an integer from 0 to ${MAX_SEQ}`);
     if (body.length > LIMITS.replayChunkBytes) throw new PayloadTooLargeException();
+    // Everything that needs only the URL and the key comes before the body is inflated and parsed (up to MAX_INFLATED of JSON):
+    // a retry of a stored chunk, and an org over its storage quota (cached in memory), are answered without reading the body.
+    // Consent sits in the body, so it can only be judged after the parse.
+    const where = { projectId_sessionId_seq: { projectId: p.id, sessionId, seq } };
+    const [existing, anyChunk] = await this.prisma.withOrg(p.orgId, (tx) => Promise.all([
+      tx.replayChunk.findUnique({ where, select: { seq: true } }),
+      tx.replayChunk.findFirst({ where: { projectId: p.id, sessionId }, select: { seq: true } }),
+    ]));
+    if (existing) return { duplicate: true };
+    // Storage is checked on every chunk, session counts on the first one (below, once the chunk is known to be valid and consented).
+    if (await this.usage.overQuota(p.orgId, 'replay_bytes', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay storage quota reached');
     const chunk = parseJson(await inflate(body, MAX_INFLATED));
     if (!isObject(chunk) || typeof chunk.distinct_id !== 'string' || !isObject(chunk.consent) || !Array.isArray(chunk.events)
       || !Number.isFinite(chunk.first_ts) || !Number.isFinite(chunk.last_ts) || (kind === 'frames' && !Array.isArray(chunk.frames))) {
@@ -484,14 +495,6 @@ export class IngestService {
     if (!isStorableText(chunk.distinct_id)) throw new BadRequestException('Invalid replay chunk'); // a NUL would fail the sessions upsert
     if (!(await this.allows(p, 'replay', chunk.consent as unknown as ConsentState))) throw new ForbiddenException('Replay consent missing'); // FR-CMP-08
 
-    const where = { projectId_sessionId_seq: { projectId: p.id, sessionId, seq } };
-    const [existing, anyChunk] = await this.prisma.withOrg(p.orgId, (tx) => Promise.all([
-      tx.replayChunk.findUnique({ where, select: { seq: true } }),
-      tx.replayChunk.findFirst({ where: { projectId: p.id, sessionId }, select: { seq: true } }),
-    ]));
-    if (existing) return { duplicate: true };
-    // Storage is checked on every chunk (overQuota is cached in memory), session counts on the first one.
-    if (await this.usage.overQuota(p.orgId, 'replay_bytes', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay storage quota reached');
     if (!anyChunk) await this.checkReplayQuotas(p);
 
     const stored = isGzip(body) ? body : gzipSync(body);
