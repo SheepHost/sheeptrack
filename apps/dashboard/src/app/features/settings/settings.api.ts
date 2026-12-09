@@ -18,6 +18,10 @@ export interface GithubSettings {
   lastError: string | null; pausedUntil: string | null; lastWebhookAt: string | null;
 }
 export interface GithubSettingsInput { repo: string; token?: string; sourceRoot?: string; tagPrefix?: string; autoIssues?: boolean; autoThreshold?: number }
+export interface PersonHit { distinctId: string; email: string | null; firstSeen: string; lastSeen: string }
+export interface PersonSearch { items: PersonHit[]; truncated: boolean }
+export interface PersonErasure { identities: number; events: number; sessions: number; replayChunks: number; persons: number; identityLinks: number; cohortMembers: number; blobs: number }
+export interface PublicKeyRotation { publicKey: string; previousPublicKey: string | null; previousKeyExpiresAt: string | null }
 export interface ProjectMember { userId: string; email: string; name: string | null; role: Exclude<Role, 'owner'> }
 
 @Injectable({ providedIn: 'root' })
@@ -30,6 +34,11 @@ export class SettingsApi {
   createKey(id: string, name: string, scopes: Scope[]) { return this.http.post<NewApiKey>(this.p(id, '/api-keys'), { name, scopes }); }
   rotateKey(id: string, keyId: string) { return this.http.post<NewApiKey>(this.p(id, `/api-keys/${seg(keyId)}/rotate`), {}); }
   revokeKey(id: string, keyId: string) { return this.http.delete<void>(this.p(id, `/api-keys/${seg(keyId)}`)); }
+  rotatePublicKey(id: string, overlapDays: number) { return this.http.post<PublicKeyRotation>(this.p(id, '/rotate-public-key'), { overlapDays }); }
+  dropPreviousPublicKey(id: string) { return this.http.delete<void>(this.p(id, '/previous-public-key')); }
+  searchPersons(id: string, q: string) { return this.http.get<PersonSearch>(this.p(id, '/persons'), { params: { q } }); }
+  exportPerson(id: string, distinctId: string) { return this.http.get<unknown>(this.p(id, '/persons/' + seg(distinctId) + '/export')); }
+  erasePerson(id: string, distinctId: string) { return this.http.delete<PersonErasure>(this.p(id, '/persons/' + seg(distinctId))); }
   members(id: string) { return this.http.get<ProjectMember[]>(this.p(id, '/members')); }
   setMember(id: string, userId: string, role: ProjectMember['role']) { return this.http.put<void>(this.p(id, `/members/${seg(userId)}`), { role }); }
   removeMember(id: string, userId: string) { return this.http.delete<void>(this.p(id, `/members/${seg(userId)}`)); }

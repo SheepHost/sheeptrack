@@ -115,6 +115,18 @@ export class ProjectsController {
     return { publicKey: project.publicKey, previousPublicKey: project.previousPublicKey, previousKeyExpiresAt: project.previousKeyExpiresAt };
   }
 
+  /** Ends the overlap of a rotated public key now: the previous pk_ key stops being accepted. */
+  @MinRole('admin')
+  @Delete(':projectId/previous-public-key')
+  @HttpCode(204)
+  async dropPreviousPublicKey(@Tenant() t: TenantStore, @Param('projectId') id: string) {
+    const old = await this.prisma.project.findUniqueOrThrow({ where: { id }, select: { previousPublicKey: true } });
+    if (!old.previousPublicKey) return;
+    await this.prisma.project.update({ where: { id }, data: { previousPublicKey: null, previousKeyExpiresAt: null } });
+    this.ingest.forgetKeys(old.previousPublicKey);
+    await this.audit.log(t.orgId!, t.principal, 'project.public_key.drop_previous', id);
+  }
+
   @Get(':projectId/snippet')
   async snippet(@Param('projectId') id: string) {
     const { publicKey } = await this.prisma.project.findUniqueOrThrow({ where: { id }, select: { publicKey: true } });

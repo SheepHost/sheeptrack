@@ -6,17 +6,19 @@ import { Badge, Button, Column, ConfirmSheet, Input, Sheet, Table, Toasts } from
 import { ApiKey, NewApiKey, SCOPES, SCOPE_AREAS, Scope, SettingsApi } from './settings.api';
 import { HelpLink } from '../help/help-link';
 import { SettingsNoProject } from './no-project';
+import { SettingsPublicKey } from './settings-public-key';
 
 /** Private API keys (FR-PRJ-08): the secret is shown once, at creation or rotation. */
 @Component({
   selector: 'st-settings-keys-page',
-  imports: [HelpLink, SettingsNoProject, Badge, Button, ConfirmSheet, Input, Sheet, Table],
+  imports: [HelpLink, SettingsNoProject, SettingsPublicKey, Badge, Button, ConfirmSheet, Input, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       @if (!ws.project() && !ws.loading()) {
         <st-settings-no-project />
       } @else {
+        <st-settings-public-key />
         <section class="card stack">
         <header class="card-head">
           <div><div class="row tight"><h2>{{ t('settings.keys') }}</h2><st-help-link view="settings/keys" /></div><p class="muted small">{{ t('keys.hint') }}</p></div>
