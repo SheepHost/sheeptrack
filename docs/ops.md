@@ -88,7 +88,8 @@ this module and stays free.
   `<prefix>erasures/<time>-<id>.json` with the SHA-256 of the erased identifiers is written next to them (best effort, 15 s limit, never blocks the erasure) so
   that the customer can remove their copies.
 - **Credentials**: access key and secret are stored encrypted (AES-256-GCM, `ENCRYPTION_KEY`), never returned by the API (only the last 4 characters of
-  the key id). Reading and removing the settings stay possible when the module is lost; saving, testing and running need it (402 `module_required`).
+  the key id). The stored keys only apply to the store they were saved for: changing the endpoint, region or bucket needs the key and secret to be sent
+  again (400 `credentials_required`, also on the connection test). Reading and removing the settings stay possible when the module is lost; saving, testing and running need it (402 `module_required`).
 - **Endpoint safety**: https only, host only (no path, query or credentials), every resolved address must be public (checked when saving and again at each
   run, and pinned at connection time), redirects are not followed. `S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS=true` lifts the address rule and allows http, for a
   self-hosted instance whose administrators are trusted (an internal MinIO). Leave it `false` on a shared instance.

@@ -15,7 +15,7 @@ import { Prisma } from '@sheeptrack/server/generated/prisma/client.js';
 import { MODULE_GATE, type ModuleGate } from '@sheeptrack/server/modules/gate.js';
 import type { PersonErasureHook } from '@sheeptrack/server/modules/person-erasure.js';
 import {
-  addDays, connectionTestKey, dayStart, erasureKey, eventLine, eventsKey, normalizePrefix, pendingDays, sessionLine, sessionsKey, utcDay,
+  addDays, connectionTestKey, dayStart, erasureKey, eventLine, eventsKey, normalizePrefix, pendingDays, sameStore, sessionLine, sessionsKey, utcDay,
   type EventRow, type SessionRow,
 } from './export-format.js';
 
@@ -65,7 +65,7 @@ export class S3ExportService implements PersonErasureHook, OnModuleInit, OnModul
     return JSON.parse(decrypt(enc)) as { accessKeyId: string; secretAccessKey: string };
   }
 
-  /** Validated target for a request: the body's fields over the stored ones, the stored secret when none is sent. */
+  /** Validated target for a request: the body's fields over the stored ones, the stored secret when none is sent and the store is unchanged. */
   private async resolve(orgId: string, dto: S3ExportInput) {
     const existing = await this.load(orgId);
     const region = dto.region?.trim(), bucket = dto.bucket?.trim();
@@ -74,16 +74,18 @@ export class S3ExportService implements PersonErasureHook, OnModuleInit, OnModul
     try { prefix = normalizePrefix(dto.prefix); } catch (e) { throw bad((e as Error).message, 'invalid', 'prefix'); }
     const hasId = !!dto.accessKeyId?.trim(), hasSecret = !!dto.secretAccessKey?.trim();
     if (hasId !== hasSecret) throw bad('Send the access key and its secret together', 'invalid', hasId ? 'secretAccessKey' : 'accessKeyId');
-    let creds: Pick<ExternalS3Target, 'accessKeyId' | 'secretAccessKey'>;
-    if (hasId) creds = { accessKeyId: dto.accessKeyId!.trim(), secretAccessKey: dto.secretAccessKey!.trim() };
-    else if (existing) creds = this.credentials(existing.credentialsEnc);
-    else throw bad('Access key and secret are required', 'invalid', 'accessKeyId');
     let endpoint: string | null;
     try { endpoint = await assertExternalEndpoint({ endpoint: dto.endpoint, region, bucket }, this.allowPrivate()); }
     catch (e) {
       if (e instanceof ExternalS3ConfigError) throw bad(e.message, 'invalid', e.field);
       throw e;
     }
+    let creds: Pick<ExternalS3Target, 'accessKeyId' | 'secretAccessKey'>;
+    if (hasId) creds = { accessKeyId: dto.accessKeyId!.trim(), secretAccessKey: dto.secretAccessKey!.trim() };
+    else if (!existing) throw bad('Access key and secret are required', 'invalid', 'accessKeyId');
+    // The stored keys only follow the destination they were saved for: a new endpoint, region or bucket needs the keys sent again.
+    else if (!sameStore(existing, { endpoint, region, bucket })) throw bad('Enter the access key and its secret again when the endpoint, region or bucket changes', 'credentials_required', 'accessKeyId');
+    else creds = this.credentials(existing.credentialsEnc);
     return { existing, target: { endpoint, region, bucket, ...creds } satisfies ExternalS3Target, prefix, newCredentials: hasId };
   }
 
@@ -122,12 +124,13 @@ export class S3ExportService implements PersonErasureHook, OnModuleInit, OnModul
   }
 
   /** Writes and deletes a small object in the bucket: proves the endpoint is allowed, the credentials work and they may write. Never relays the raw error. */
-  async test(orgId: string, dto: S3ExportInput): Promise<{ ok: true } | { ok: false; reason: ExternalS3Reason | 'invalid'; field?: string }> {
+  async test(orgId: string, dto: S3ExportInput): Promise<{ ok: true } | { ok: false; reason: ExternalS3Reason | 'invalid' | 'credentials_required'; field?: string }> {
     let resolved;
     try { resolved = await this.resolve(orgId, dto); }
     catch (e) {
       if (e instanceof BadRequestException) {
-        const body = e.getResponse() as { field?: string };
+        const body = e.getResponse() as { field?: string; reason?: string };
+        if (body.reason === 'credentials_required') return { ok: false, reason: 'credentials_required', field: body.field };
         return { ok: false, reason: body.field === 'endpoint' ? 'endpoint_rejected' : 'invalid', field: body.field };
       }
       throw e;

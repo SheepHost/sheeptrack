@@ -156,6 +156,44 @@ test('a failed last export shows its reason; a refused field is shown under the 
   await expect(page.getByText('Could not save the settings.')).toBeVisible();
 });
 
+test('changing the endpoint, region or bucket asks for the keys again; changing it back does not', async ({ page }) => {
+  const s = fresh(); s.view = configured();
+  await open(page, s);
+  const save = page.getByRole('button', { name: 'Save' }), test_ = page.getByRole('button', { name: 'Test the connection' });
+  await expect(save).toBeEnabled();
+  await expect(page.getByTestId('s3-keys-required')).toHaveCount(0);
+  await expect(page.getByText('Replace the access key ID (…ABCD)')).toBeVisible();
+
+  for (const [label, other, original] of [['Endpoint (optional)', 'https://other.example.com', 'https://s3.example.com'], ['Region', 'eu-west-1', 'eu-west-3'], ['Bucket', 'other-bucket', 'my-bucket']]) {
+    await field(page, label).fill(other);
+    await expect(page.getByTestId('s3-keys-required')).toContainText('enter the access key ID and its secret again');
+    await expect(save).toBeDisabled();
+    await expect(test_).toBeDisabled();
+    await field(page, label).fill(original);
+    await expect(page.getByTestId('s3-keys-required')).toHaveCount(0);
+    await expect(save).toBeEnabled();
+  }
+
+  // Changed bucket with both keys: sent with the keys.
+  await field(page, 'Bucket').fill('other-bucket');
+  await field(page, 'Access key ID').fill('AKIA9999WXYZ');
+  await expect(save).toBeDisabled(); // the secret is still missing
+  await field(page, 'Secret access key').fill('n3w-s3cr3t');
+  await save.click();
+  await expect(page.getByText('Export settings saved.')).toBeVisible();
+  expect(s.calls.save).toHaveLength(1);
+  expect(s.calls.save[0]).toMatchObject({ bucket: 'other-bucket', accessKeyId: 'AKIA9999WXYZ', secretAccessKey: 'n3w-s3cr3t' });
+  await expect(page.getByTestId('s3-keys-required')).toHaveCount(0);
+
+  // The server refusing it shows the message under the key field.
+  await field(page, 'Region').fill('eu-west-1');
+  await field(page, 'Access key ID').fill('AKIA0000AAAA');
+  await field(page, 'Secret access key').fill('x');
+  s.saveStatus = 400; s.saveError = { statusCode: 400, reason: 'credentials_required', field: 'accessKeyId', message: 'x' };
+  await save.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'enter the access key ID and its secret again' })).toBeVisible();
+});
+
 test('module lost but settings exist: shown with a warning, writes disabled, removal possible', async ({ page }) => {
   const s = fresh(); s.hasModule = false; s.view = configured({ lastError: 'module_required' });
   await open(page, s);

@@ -1,8 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GRACE_MS, MAX_DAYS_PER_RUN, addDays, erasureKey, eventLine, eventsKey, normalizePrefix, pendingDays, sessionLine, sessionsKey, utcDay } from './export-format.js';
+import { GRACE_MS, MAX_DAYS_PER_RUN, addDays, erasureKey, eventLine, eventsKey, normalizePrefix, pendingDays, sameStore, sessionLine, sessionsKey, utcDay } from './export-format.js';
 
 const at = (iso: string) => new Date(iso);
+
+test('sameStore compares endpoint, region and bucket, with Amazon (null) as its own endpoint', () => {
+  const s = { endpoint: 'https://s3.example.com', region: 'eu-west-1', bucket: 'b-one' };
+  assert.equal(sameStore(s, { ...s }), true);
+  assert.equal(sameStore(s, { ...s, endpoint: 'https://other.example.com' }), false);
+  assert.equal(sameStore(s, { ...s, endpoint: null }), false);
+  assert.equal(sameStore(s, { ...s, region: 'eu-west-2' }), false);
+  assert.equal(sameStore(s, { ...s, bucket: 'b-two' }), false);
+  assert.equal(sameStore({ ...s, endpoint: null }, { ...s, endpoint: null }), true);
+  assert.equal(sameStore({ ...s, endpoint: null }, { ...s, endpoint: 'https://s3.example.com' }), false);
+});
 
 test('addDays crosses month, year and leap day boundaries', () => {
   assert.equal(addDays('2026-12-31', 1), '2027-01-01');

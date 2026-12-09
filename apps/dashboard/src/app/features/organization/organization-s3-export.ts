@@ -14,6 +14,7 @@ const MAX_POLLS = 150;
 export const s3SaveErrorKey = (e: unknown): string => {
   if (e instanceof HttpErrorResponse) {
     if (e.status === 402) return 'org.s3.locked';
+    if (e.status === 400 && e.error?.reason === 'credentials_required') return 'org.s3.invalid.credentialsRequired';
     if (e.status === 400 && e.error?.reason === 'invalid') return ['endpoint', 'region', 'bucket', 'prefix', 'accessKeyId', 'secretAccessKey'].includes(e.error?.field) ? 'org.s3.invalid.' + e.error.field : 'org.s3.saveFailed';
   }
   return 'org.s3.saveFailed';
@@ -21,7 +22,7 @@ export const s3SaveErrorKey = (e: unknown): string => {
 
 /** Message key of a failed connection test or export run (reason codes of the server). */
 export const s3ReasonKey = (reason: string | null | undefined): string =>
-  ['endpoint_rejected', 'unreachable', 'access_denied', 'invalid_credentials', 'no_such_bucket', 'module_required', 'invalid'].includes(reason ?? '') ? 'org.s3.reason.' + reason : 'org.s3.reason.failed';
+  ['endpoint_rejected', 'unreachable', 'access_denied', 'invalid_credentials', 'no_such_bucket', 'module_required', 'invalid', 'credentials_required'].includes(reason ?? '') ? 'org.s3.reason.' + reason : 'org.s3.reason.failed';
 
 /** Organization > Export: send the daily event files to the organization's own S3-compatible bucket (admins only, `s3_export` module). */
 @Component({
@@ -66,9 +67,10 @@ export const s3ReasonKey = (reason: string | null | undefined): string =>
                 </div>
                 <st-input [label]="t('org.s3.prefix')" placeholder="sheeptrack/" [(value)]="prefix" [error]="errors()['prefix'] ?? ''" />
                 <div class="grid2">
-                  <st-input [label]="s.configured ? t('org.s3.keyIdReplace', { hint: s.accessKeyHint ?? '' }) : t('org.s3.keyId')" autocomplete="off" [(value)]="accessKeyId" [error]="errors()['accessKeyId'] ?? ''" />
+                  <st-input [label]="s.configured && !destinationChanged(s) ? t('org.s3.keyIdReplace', { hint: s.accessKeyHint ?? '' }) : t('org.s3.keyId')" autocomplete="off" [(value)]="accessKeyId" [error]="errors()['accessKeyId'] ?? ''" />
                   <st-input [label]="t('org.s3.secret')" type="password" autocomplete="new-password" [(value)]="secretAccessKey" [error]="errors()['secretAccessKey'] ?? ''" />
                 </div>
+                @if (destinationChanged(s)) { <p class="warn small" role="status" data-testid="s3-keys-required">{{ t('org.s3.keysRequired') }}</p> }
                 @if (!s.configured) {
                   <st-input [label]="t('org.s3.backfill')" inputmode="numeric" placeholder="0" [(value)]="backfill" [error]="errors()['backfillDays'] ?? ''" />
                   <p class="muted small">{{ t('org.s3.backfillHint') }}</p>
@@ -175,11 +177,16 @@ export class OrganizationS3Export {
     } catch { if (this.current(id)) this.failed.set(true); }
   }
 
-  /** The secret is only needed the first time (and when replaced); blank fields keep the stored ones. */
+  /** True when the form no longer points at the stored store (endpoint, region or bucket): the stored keys do not follow it. */
+  protected destinationChanged(s: S3ExportView): boolean {
+    return !!s.configured && (this.endpoint().trim() !== (s.endpoint ?? '') || this.region().trim() !== (s.region ?? '') || this.bucket().trim() !== (s.bucket ?? ''));
+  }
+
+  /** The keys are needed the first time, when replaced, and again whenever the endpoint, region or bucket changes; otherwise blank fields keep the stored ones. */
   protected canSubmit(s: S3ExportView): boolean {
     if (!this.region().trim() || !this.bucket().trim()) return false;
     const id = !!this.accessKeyId().trim(), secret = !!this.secretAccessKey().trim();
-    return s.configured ? id === secret : id && secret;
+    return s.configured && !this.destinationChanged(s) ? id === secret : id && secret;
   }
 
   private body(s: S3ExportView): S3ExportInput | null {

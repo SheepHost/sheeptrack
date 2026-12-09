@@ -39,6 +39,10 @@ export function normalizePrefix(raw: string | undefined | null): string {
   return segments.length ? `${segments.join('/')}/` : '';
 }
 
+/** True when both point at the same store: same endpoint (null = Amazon S3), region and bucket. */
+export const sameStore = (a: { endpoint: string | null; region: string; bucket: string }, b: { endpoint: string | null; region: string; bucket: string }): boolean =>
+  (a.endpoint ?? null) === (b.endpoint ?? null) && a.region === b.region && a.bucket === b.bucket;
+
 export const eventsKey = (prefix: string, day: string) => `${prefix}events/dt=${day}/events.ndjson.gz`;
 export const sessionsKey = (prefix: string, day: string) => `${prefix}sessions/dt=${day}/sessions.ndjson.gz`;
 export const erasureKey = (prefix: string, at: Date, id: string) => `${prefix}erasures/${at.toISOString().replace(/[:.]/g, '-')}-${id}.json`;

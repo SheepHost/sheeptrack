@@ -224,6 +224,39 @@ test('a lost module pauses the export with its own code; concurrent runs write o
   assert.equal((await A.client.req('GET', url(A.orgId))).json.running, false);
 });
 
+test('the stored keys follow their destination: endpoint, region or bucket changed without keys is refused, with keys or unchanged it is accepted', async () => {
+  const noKeys = { accessKeyId: undefined, secretAccessKey: undefined };
+  const stored = async () => (await h.owner.query('SELECT endpoint, region, bucket, prefix, credentials_enc FROM s3_export_configs WHERE organization_id = $1', [A.orgId])).rows[0];
+  const before = await stored();
+  for (const [what, over] of [['endpoint', { endpoint: 'http://localhost:9199' }], ['endpoint to Amazon', { endpoint: '' }], ['region', { region: 'eu-west-3' }], ['bucket', { bucket: 'st-other-bucket' }]] as const) {
+    const put = await A.client.req('PUT', url(A.orgId), body({ ...noKeys, ...over }));
+    assert.equal(put.status, 400, `save with ${what} changed: ${put.text}`);
+    assert.equal(put.json.reason, 'credentials_required');
+    assert.equal(put.json.field, 'accessKeyId');
+    const t = await A.client.req('POST', url(A.orgId, '/test'), body({ ...noKeys, ...over }));
+    assert.deepEqual(t.json, { ok: false, reason: 'credentials_required', field: 'accessKeyId' }, `test with ${what} changed`);
+  }
+  // A key without its secret stays the usual validation error, not the new one.
+  assert.equal((await A.client.req('PUT', url(A.orgId), body({ secretAccessKey: undefined, region: 'eu-west-3' }))).json.reason, 'invalid');
+  const after = await stored();
+  assert.equal(after.credentials_enc, before.credentials_enc, 'a refused save changes nothing');
+  assert.equal(after.region, before.region);
+  assert.equal(after.bucket, before.bucket);
+  assert.equal(after.endpoint, before.endpoint);
+  // Same destination, no keys: accepted and the stored keys are kept (a different folder is not a different store).
+  const same = await A.client.req('PUT', url(A.orgId), body({ ...noKeys }));
+  assert.equal(same.status, 200, same.text);
+  assert.equal((await stored()).credentials_enc, before.credentials_enc);
+  // Changed destination with keys: accepted and the keys are replaced.
+  const moved = await A.client.req('PUT', url(A.orgId), body({ region: 'eu-west-3' }));
+  assert.equal(moved.status, 200, moved.text);
+  assert.equal(moved.json.region, 'eu-west-3');
+  assert.notEqual((await stored()).credentials_enc, before.credentials_enc);
+  const back = await A.client.req('PUT', url(A.orgId), body({ ...noKeys }));
+  assert.equal(back.status, 400, 'region back to the first one is a change again');
+  assert.equal((await A.client.req('PUT', url(A.orgId), body({ backfillDays: 2 }))).status, 200);
+});
+
 test('changing the destination starts a new history; pausing and removing clear the scheduler flag', async () => {
   const r = await A.client.req('PUT', url(A.orgId), body({ prefix: 'other', backfillDays: 2, accessKeyId: undefined, secretAccessKey: undefined }));
   assert.equal(r.status, 200, r.text);

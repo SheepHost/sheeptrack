@@ -10,6 +10,7 @@ describe('s3SaveErrorKey', () => {
     expect(s3SaveErrorKey(new HttpErrorResponse({ status: 400, error: { reason: 'invalid', field: 'endpoint' } }))).toBe('org.s3.invalid.endpoint');
     expect(s3SaveErrorKey(new HttpErrorResponse({ status: 400, error: { reason: 'invalid', field: 'accessKeyId' } }))).toBe('org.s3.invalid.accessKeyId');
     expect(s3SaveErrorKey(new HttpErrorResponse({ status: 400, error: { reason: 'invalid', field: 'unknown' } }))).toBe('org.s3.saveFailed');
+    expect(s3SaveErrorKey(new HttpErrorResponse({ status: 400, error: { reason: 'credentials_required', field: 'accessKeyId' } }))).toBe('org.s3.invalid.credentialsRequired');
     expect(s3SaveErrorKey(new HttpErrorResponse({ status: 400, error: { message: 'validation' } }))).toBe('org.s3.saveFailed');
     expect(s3SaveErrorKey(new HttpErrorResponse({ status: 402, error: { error: 'module_required' } }))).toBe('org.s3.locked');
     expect(s3SaveErrorKey(new HttpErrorResponse({ status: 500 }))).toBe('org.s3.saveFailed');
@@ -19,7 +20,7 @@ describe('s3SaveErrorKey', () => {
 
 describe('s3ReasonKey', () => {
   it('maps the server reason codes and never shows an unknown one', () => {
-    for (const r of ['endpoint_rejected', 'unreachable', 'access_denied', 'invalid_credentials', 'no_such_bucket', 'module_required', 'invalid']) expect(s3ReasonKey(r)).toBe('org.s3.reason.' + r);
+    for (const r of ['endpoint_rejected', 'unreachable', 'access_denied', 'invalid_credentials', 'no_such_bucket', 'module_required', 'invalid', 'credentials_required']) expect(s3ReasonKey(r)).toBe('org.s3.reason.' + r);
     expect(s3ReasonKey('failed')).toBe('org.s3.reason.failed');
     expect(s3ReasonKey('ECONNREFUSED 10.0.0.1')).toBe('org.s3.reason.failed');
     expect(s3ReasonKey(null)).toBe('org.s3.reason.failed');
@@ -91,17 +92,40 @@ describe('OrganizationS3Export', () => {
   it('the first save needs both keys; a later one needs neither or both', () => {
     const { c } = setup();
     c.region.set('r'); c.bucket.set('b');
+    const cfg = { configured: true as const, endpoint: null, region: 'r', bucket: 'b' };
     expect(c.canSubmit({ configured: false })).toBe(false);
     c.accessKeyId.set('id');
     expect(c.canSubmit({ configured: false })).toBe(false);
     c.secretAccessKey.set('s');
     expect(c.canSubmit({ configured: false })).toBe(true);
     c.accessKeyId.set('');
-    expect(c.canSubmit({ configured: true })).toBe(false); // a secret alone
+    expect(c.canSubmit(cfg)).toBe(false); // a secret alone
     c.secretAccessKey.set('');
-    expect(c.canSubmit({ configured: true })).toBe(true);
+    expect(c.canSubmit(cfg)).toBe(true);
     c.bucket.set(' ');
-    expect(c.canSubmit({ configured: true })).toBe(false);
+    expect(c.canSubmit(cfg)).toBe(false);
+  });
+
+  it('a changed endpoint, region or bucket needs both keys again; changing it back drops the requirement', () => {
+    const { c } = setup();
+    const cfg = { configured: true as const, endpoint: 'https://s3.example.com', region: 'eu-west-1', bucket: 'b-one' };
+    c.endpoint.set(cfg.endpoint); c.region.set(cfg.region); c.bucket.set(cfg.bucket);
+    expect(c.destinationChanged(cfg)).toBe(false);
+    expect(c.canSubmit(cfg)).toBe(true);
+    for (const [signal, other, back] of [[c.endpoint, 'https://evil.example.com', cfg.endpoint], [c.endpoint, '', cfg.endpoint], [c.region, 'eu-west-2', cfg.region], [c.bucket, 'b-two', cfg.bucket]] as const) {
+      signal.set(other);
+      expect(c.destinationChanged(cfg)).toBe(true);
+      expect(c.canSubmit(cfg)).toBe(false); // no keys
+      c.accessKeyId.set('id');
+      expect(c.canSubmit(cfg)).toBe(false); // key without secret
+      c.secretAccessKey.set('s');
+      expect(c.canSubmit(cfg)).toBe(true);
+      c.accessKeyId.set(''); c.secretAccessKey.set('');
+      signal.set(back);
+      expect(c.destinationChanged(cfg)).toBe(false);
+      expect(c.canSubmit(cfg)).toBe(true);
+    }
+    expect(c.destinationChanged({ configured: false })).toBe(false);
   });
 
   it('drops the key drafts on an organization switch', async () => {
