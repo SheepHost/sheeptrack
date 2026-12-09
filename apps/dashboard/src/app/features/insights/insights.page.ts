@@ -12,7 +12,7 @@ import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/part
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { HelpLink } from '../help/help-link';
-import { DEFAULT_DRAFT, InsightDraft, LETTERS, NEEDS_PROPERTY, SeriesDraft, annotationIndex, buildQuery, emptySeries, toChartSeries } from './insights.logic';
+import { DEFAULT_DRAFT, InsightDraft, normalizeDraft, LETTERS, NEEDS_PROPERTY, SeriesDraft, annotationIndex, buildQuery, emptySeries, toChartSeries } from './insights.logic';
 import { ProjectGate } from '../observe/project-gate';
 import { patchAt, removeAt, toggleIn } from '../../core/list';
 
@@ -93,7 +93,7 @@ export class InsightsPage {
   protected readonly ws = inject(Workspace);
   private readonly api = inject(AnalyticsApi);
   protected readonly letters = LETTERS;
-  protected readonly draft = persisted<InsightDraft>('q', DEFAULT_DRAFT, 'insights');
+  protected readonly draft = persisted<InsightDraft>('q', DEFAULT_DRAFT, 'insights', normalizeDraft);
   protected readonly open = signal(new Set<number>());
   protected readonly saveOpen = signal(false);
   protected readonly annotations = signal<Annotation[]>([]);

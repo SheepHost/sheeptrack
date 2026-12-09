@@ -25,12 +25,14 @@ curl -H "Authorization: Bearer sk_…" https://your-instance/api/v1/projects
 | `write` | write access to all areas (without read) |
 | `<area>:read`, `<area>:write` | a single area |
 | `sourcemaps` | `POST /api/v1/sourcemaps` |
-| `export` | defined, but no route requires it today |
+| `sharing:read`, `sharing:write` | share links (list, create, revoke) |
+| `project:read` | the project's settings and install snippet (read only: changing the project needs an admin, never a key) |
+| `export` | `GET …/cohorts/{id}/members.csv` only, alone or next to other scopes. It does not open the JSON members route or `/mcp` |
 
-Areas: `analytics` (events, analyses, heatmaps, real time), `flags`, `experiments`, `errors`, `sessions` (replays, comments, AI summaries), `cohorts`, `dashboards` (with annotations).
+Areas: `analytics` (events, analyses, heatmaps, real time), `flags`, `experiments`, `errors`, `sessions` (replays, comments, AI summaries), `cohorts`, `dashboards` (with annotations), `sharing` (share links), `project` (read only).
 
 - `write` does not imply `read`, and `<area>:write` does not imply `<area>:read`.
-- A route with no area (the project, share links) accepts only `read` and `write`.
+- A route with no area (the source map releases list, `POST /sourcemaps`) accepts only `read`, `write` or its own scope.
 - A key that can write anywhere acts as a `member`; a read-only key acts as a `viewer`. Production flags stay reserved for admins.
 - A route's area comes from `@Resource('…')` on its controller (`apps/server/src/auth/decorators.ts`); the scope table is in `apps/server/src/auth/scopes.ts`. A route without `@Resource` is not open to per-area scopes.
 - A missing scope returns 403: `API key lacks scope "flags:write" (or "write")`.
@@ -75,11 +77,11 @@ It is built at startup (`apps/server/src/openapi/public-spec.ts`) from the Nest 
 - `x-required-scopes`: the list of accepted scopes, any one is enough;
 - the common 400, 401, 403, 404 and 429 responses (`ApiError` schema) and the `RateLimit-*` headers.
 
-Request bodies come from the DTOs (`@ApiProperty`). **Response bodies are not typed**: the build is a plain `tsc`, without the Nest CLI's Swagger plugin, which would infer them from return types. To type a response, add `@ApiOkResponse({ type: … })` on the route.
+Request bodies come from the DTOs (`@ApiProperty`). Response bodies are described in `apps/server/src/openapi/responses.ts`, by `operationId`: named schemas (`Flag`, `Session`, `TrendsResult`…) under `components.schemas`, attached to the success code of each operation. The build is a plain `tsc` (no Nest CLI Swagger plugin), and most handlers return database rows or plain objects, so the shapes are written there by hand; the e2e test below keeps them true. An operation whose controller declares its own body (the AI summary, from `ee/`) keeps it. Free-form JSON that the server stores as sent (flag conditions, widget parameters, event properties) is an open object. Dates are ISO 8601 strings and large counters are numbers. The schemas never forbid extra fields: new response fields are not a breaking change, so clients ignore the ones they do not know.
 
 ### Safeguards
 
-`apps/server/src/e2e/openapi.e2e.ts` fails if an operation has no summary, if an ID is not unique or not camelCase, if an admin route appears, if an advertised scope does not exist, if a listed GET is rejected by the guard for a `read` key, or if the list differs from `apps/server/openapi/operations.txt`.
+`apps/server/src/e2e/openapi.e2e.ts` fails if an operation has no summary, if an ID is not unique or not camelCase, if an admin route appears, if an advertised scope does not exist, if a listed GET is rejected by the guard for a `read` key, or if the list differs from `apps/server/openapi/operations.txt`. `apps/server/src/e2e/openapi-responses.e2e.ts` fails if a success answer has no body schema (the AI summary ones included). It seeds a project, calls the operations with a key and checks each real answer against its documented schema (types, required fields and undeclared fields), and that the documented status code is the real one.
 
 That file is a snapshot of the contract: renaming a controller method changes its `operationId`, which breaks generated clients. After an intentional change, review the diff and rewrite it:
 
@@ -93,7 +95,7 @@ UPDATE_OPENAPI=1 pnpm --filter @sheeptrack/server test:e2e
 npx openapi-typescript https://your-instance/api/v1/openapi.json -o sheeptrack.d.ts
 ```
 
-This command only produces type declarations, not a client: make calls with `fetch` or a runtime client of your choice (for example `openapi-fetch`, which reads these types). No SheepTrack client is published.
+The types of each operation's answer are under `operations["flagsList"]["responses"][200]["content"]["application/json"]`. This command only produces type declarations, not a client: make calls with `fetch` or a runtime client of your choice (for example `openapi-fetch`, which reads these types). No SheepTrack client is published.
 
 ## Compatibility
 
@@ -120,6 +122,8 @@ What a key sees depends on three things: the project's ticked tool list, the "Al
 | `get_experiment_results` | experiments | no | yes |
 | `list_cohorts` | cohorts | no | yes (new projects) |
 | `list_dashboards`, `list_annotations` | dashboards | no | yes (new projects) |
+| `get_dashboard_results` | dashboards | no | yes |
+| `list_heatmap_pages`, `get_heatmap` | analytics | no | yes |
 | `summarize_session` | sessions | no (costs a model call) | no |
 | `toggle_flag`, `set_flag_rollout` | flags | yes | no |
 | `set_issue_status` | errors | yes | no |
@@ -129,9 +133,11 @@ What a key sees depends on three things: the project's ticked tool list, the "Al
 
 Lists that can be cut off return `{ items, truncated }` instead of a bare array, so the agent knows something is missing: `list_errors` (25 by default, 100 at most) and `list_flags` (500 per page) add `nextCursor`, to pass back as `cursor`; `list_annotations` (1000 notes at most) sets `truncated` to `true` as soon as the response is full, and you read it again with `dateFrom` set to the `ts` of the last note.
 
+`get_dashboard_results` runs the widgets of one dashboard and returns their results, shaped like the analysis tools: page paths keep only route words, a widget that splits by a property is answered only for `country`, `browser`, `os` and `platform` (only known values: browser and OS names, ISO country codes and the platform list; any other value shows as `(other)` and is counted in `replacedGroups`), and the `correlation` and `attribution` widgets come back as `{ withheld: true, reason }`. `get_heatmap` takes a page pattern made of route words, `:param` or `*` (same rule as `query_paths`) and returns click and scroll counts only; `list_heatmap_pages` masks the paths. These three are in the default list; untick them in Settings > AI agents (MCP) to keep an agent from running these analyses.
+
 A read tool is offered if the key has `read` or `<area>:read`, and a write tool if the project's switch is on and the key has `write` or `<area>:write`. The `/mcp` entry point accepts a key that has a read or write scope on any area (`flags:write` alone is enough: it gets that area's write tools if the project allows them); `export` or `sourcemaps` alone are rejected.
 
-The three new read tools are in the default for projects created after the `20261123000000_mcp_more_tools` migration. **Existing projects keep their list**: an admin ticks the new tools.
+The cohort, dashboard and note tools joined the default for projects created after the `20261123000000_mcp_more_tools` migration, and the three result tools after `20261209110800_mcp_results_tools_default`. That second migration also adds the missing tools to every project whose list is still exactly one of the earlier defaults (10 or 13 tools, in any order). **A list an admin customised is kept as it is**: tick the new tools there. The MCP server itself stays off until an admin turns it on.
 
 **Resources**: `sheeptrack://guide` (what the data contains, what is never returned, the key's tools) and `sheeptrack://events` (event names from the last 7 days: same data as `list_events`, so offered only if that tool is ticked and the key has `analytics:read` or `read`).
 

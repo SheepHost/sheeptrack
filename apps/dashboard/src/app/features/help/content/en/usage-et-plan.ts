@@ -58,7 +58,7 @@ A plan can also switch features on or off. For example, without the SSO feature,
 
 - **Free**: 1 project, the free quotas, no premium module.
 - **Premium**: unlimited projects, the replay AI summaries module (extended replay and S3 export are planned, coming soon), with larger quotas. One fixed price per month.
-- **Enterprise**: everything in Premium, plus SSO (the advanced audit log is planned, coming soon), with the largest quotas. The price is **per seat** per month.
+- **Enterprise**: everything in Premium, plus SSO and the advanced audit log, with the largest quotas. The price is **per seat** per month.
 
 Each card shows the price, the quotas, the included modules and one button.
 
