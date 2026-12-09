@@ -63,12 +63,21 @@ export class TtlCache<T> {
   private fullSweepAt = -Infinity;
   constructor(private readonly ttlMs: number, private readonly maxSize = Infinity) {}
 
+  /** Loads in flight, by key: concurrent misses share one loader run instead of each querying. */
+  private readonly loading = new Map<string, Promise<T>>();
+
   async get(k: string, load: () => Promise<T>, now = Date.now()): Promise<T> {
     const c = this.m.get(k);
     if (c && c.exp > now) return c.v;
-    const v = await load();
-    this.set(k, v, now);
-    return v;
+    const running = this.loading.get(k);
+    if (running) return running;
+    const p: Promise<T> = load().then((v) => {
+      // delete(k) while this load ran means its rows may predate the change: the caller still gets them, but they are not kept.
+      if (this.loading.get(k) === p) this.set(k, v, now);
+      return v;
+    }).finally(() => { if (this.loading.get(k) === p) this.loading.delete(k); });
+    this.loading.set(k, p);
+    return p;
   }
   /** True when a live entry exists (a cached null counts): a get() would not call its loader. */
   has(k: string, now = Date.now()): boolean { const c = this.m.get(k); return !!c && c.exp > now; }
@@ -79,7 +88,7 @@ export class TtlCache<T> {
     }
     this.m.set(k, { v, exp: now + this.ttlMs });
   }
-  delete(k: string) { this.m.delete(k); }
+  delete(k: string) { this.m.delete(k); this.loading.delete(k); }
   sweep(now = Date.now()) { for (const [k, c] of this.m) if (c.exp <= now) this.m.delete(k); }
   get size() { return this.m.size; }
 }
