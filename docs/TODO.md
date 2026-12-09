@@ -68,7 +68,6 @@ Phases A to C are done and merged into main (server, SDK, dashboard, infra). Bui
 - Color accents per view (Cohorts, Dashboards, Paths, Heatmaps, Retention): decide to keep only one.
 - Missing screens: per-person GDPR export and erasure, public key rotation, organization SSO configuration (DNS domains), list and revocation of share links (the `sessions.shareHint` text promises "project settings").
 - Long `aria-label` for the toolbar's "Version" field (touches `shell.ts`).
-- TOTP: disabling it does not invalidate other sessions (stateless JWT); no backup codes.
 - `daily.flag_evaluations` is always 0 (monthly counter only); `daily` is recomputed on every request.
 - Option: asset proxy for the player (external img-src/font-src).
 

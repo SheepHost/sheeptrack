@@ -79,7 +79,10 @@ export class AuthApi {
   me() { return this.http.get<Me>(apiUrl('/me')); }
   switchOrg(organizationId: string) { return this.http.post<Me>(apiUrl('/me/switch-org'), { organizationId }); }
   totpEnroll() { return this.http.post<{ secret: string; otpauthUrl: string }>(apiUrl('/auth/totp/enroll'), {}); }
-  totpVerify(code: string) { return this.http.post<{ totpEnabled: boolean }>(apiUrl('/auth/totp/verify'), { code }); }
+  /** The backup codes come back once, with the confirmation. */
+  totpVerify(code: string) { return this.http.post<{ totpEnabled: boolean; backupCodes: string[] }>(apiUrl('/auth/totp/verify'), { code }); }
+  /** Replaces the backup codes; needs a current code from the authenticator app. */
+  totpBackupCodes(code: string) { return this.http.post<{ backupCodes: string[] }>(apiUrl('/auth/totp/backup-codes'), { code }); }
   totpDisable(code: string) { return this.http.post<{ totpEnabled: boolean }>(apiUrl('/auth/totp/disable'), { code }); }
   /** 401 = wrong password/e-mail/code (or `totpRequired`), 409 `last_owner` = `organizations` lists what blocks the deletion. */
   deleteAccount(b: { password?: string; code?: string; email?: string; deleteOwnedOrganizations?: boolean }) { return this.http.post<void>(apiUrl('/auth/delete-account'), b); }

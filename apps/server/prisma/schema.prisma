@@ -160,6 +160,8 @@ model User {
   totpEnabled    Boolean         @default(false) @map("totp_enabled")
   /// Last accepted TOTP time step (30 s counter): a code is never accepted twice
   totpLastStep   Int?            @map("totp_last_step")
+  /// SHA-256 of each unused TOTP backup code; a code is removed when used
+  totpBackupHashes String[]      @default([]) @map("totp_backup_hashes")
   /// Bumped to revoke every session (JWT claim `sv`)
   sessionVersion Int             @default(0) @map("session_version")
   oidcIssuer     String?         @map("oidc_issuer")

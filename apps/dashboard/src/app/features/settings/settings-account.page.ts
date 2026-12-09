@@ -8,6 +8,7 @@ import { I18n } from '../../core/i18n';
 import { Badge, Button, Input, Toasts } from '../../ui';
 import { HelpLink } from '../help/help-link';
 import { authErrorKey } from '../login/login.page';
+import { cleanSecondFactor, isSecondFactor } from '../login/second-factor';
 
 /** An organization the user owns alone, as listed by the 409 `last_owner` answer of the account deletion. */
 interface BlockingOrg { id: string; name: string; soleMember: boolean; subscriptionActive?: boolean }
@@ -30,12 +31,38 @@ interface BlockingOrg { id: string; name: string; soleMember: boolean; subscript
         <p class="muted small">{{ t('account.totpHint') }}</p>
         @if (auth.user()?.totpEnabled) {
           <p class="small">{{ t('account.disableHint') }}</p>
+          <h3>{{ t('account.backupTitle') }}</h3>
+          @if (backupCodes(); as codes) {
+            <p class="small">{{ t('account.backupHint') }}</p>
+            <ul class="codes" data-testid="backup-codes">
+              @for (c of codes; track c) { <li><code>{{ c }}</code></li> }
+            </ul>
+            <div class="row">
+              <button st-button type="button" (click)="copyCodes(codes)">{{ t('account.backupCopy') }}</button>
+              <button st-button type="button" (click)="downloadCodes(codes)">{{ t('account.backupDownload') }}</button>
+              <button st-button variant="primary" type="button" (click)="backupCodes.set(null)">{{ t('account.backupDone') }}</button>
+            </div>
+          } @else {
+            <p class="small" data-testid="backup-left">{{ (auth.user()?.backupCodesRemaining ?? 0) > 0 ? t('account.backupLeft', { n: auth.user()?.backupCodesRemaining ?? 0 }) : t('account.backupNone') }}</p>
+            @if (!regenerating()) {
+              <div class="row"><button st-button type="button" (click)="regenerating.set(true); regenCode.set(''); regenError.set('')">{{ t('account.backupRegenerate') }}</button></div>
+            } @else {
+              <form class="stack" (submit)="regenerate($event)" novalidate>
+                <p class="small">{{ t('account.backupRegenerateHint') }}</p>
+                <st-input [label]="t('auth.2fa.code')" inputmode="numeric" autocomplete="one-time-code" [(value)]="regenCode" [error]="regenError()" />
+                <div class="row">
+                  <button st-button type="button" (click)="regenerating.set(false)">{{ t('common.cancel') }}</button>
+                  <button st-button variant="primary" type="submit" [loading]="busy()">{{ t('account.backupRegenerateConfirm') }}</button>
+                </div>
+              </form>
+            }
+          }
           @if (!disabling()) {
             <div class="row"><button st-button variant="danger" type="button" (click)="disabling.set(true); code.set(''); error.set('')">{{ t('account.disable') }}</button></div>
           } @else {
             <form class="stack" (submit)="disable($event)" novalidate>
               <p class="small">{{ t('account.disableCode') }}</p>
-              <st-input [label]="t('auth.2fa.code')" inputmode="numeric" autocomplete="one-time-code" [(value)]="code" [error]="error()" />
+              <st-input [label]="t('auth.2fa.code')" autocomplete="one-time-code" [(value)]="code" [error]="error()" />
               <div class="row">
                 <button st-button type="button" (click)="disabling.set(false)">{{ t('common.cancel') }}</button>
                 <button st-button variant="danger" type="submit" [loading]="busy()">{{ t('account.disableConfirm') }}</button>
@@ -93,7 +120,7 @@ interface BlockingOrg { id: string; name: string; soleMember: boolean; subscript
       }
     </div>
   `,
-  styles: `.qr { background: #fff; padding: var(--sp-2); border-radius: var(--r-control); border: 1px solid var(--border); } .secret { word-break: break-all; user-select: all; } .err { color: var(--danger-text); } .chk { display: flex; gap: var(--sp-2); align-items: flex-start; }`,
+  styles: `.qr { background: #fff; padding: var(--sp-2); border-radius: var(--r-control); border: 1px solid var(--border); } .secret { word-break: break-all; user-select: all; } .err { color: var(--danger-text); } .chk { display: flex; gap: var(--sp-2); align-items: flex-start; } .codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: var(--sp-2); list-style: none; padding: 0; margin: 0; } .codes code { user-select: all; }`,
 })
 export class SettingsAccountPage {
   protected readonly auth = inject(Auth);
@@ -108,6 +135,11 @@ export class SettingsAccountPage {
   protected readonly busy = signal(false);
   protected readonly disabling = signal(false);
   protected readonly oidcEnabled = signal(false);
+  /** Backup codes on screen: shown once, right after enabling or regenerating. */
+  protected readonly backupCodes = signal<string[] | null>(null);
+  protected readonly regenerating = signal(false);
+  protected readonly regenCode = signal('');
+  protected readonly regenError = signal('');
   protected readonly deleting = signal(false);
   protected readonly password = signal('');
   protected readonly confirmEmail = signal('');
@@ -147,9 +179,10 @@ export class SettingsAccountPage {
     if (!/^\d{6}$/.test(code)) { this.error.set(this.t('auth.2fa.format')); return; }
     this.busy.set(true); this.error.set('');
     try {
-      await firstValueFrom(this.api.totpVerify(code));
+      const out = await firstValueFrom(this.api.totpVerify(code));
       const u = this.auth.user();
-      if (u) this.auth.user.set({ ...u, totpEnabled: true });
+      if (u) this.auth.user.set({ ...u, totpEnabled: true, backupCodesRemaining: out.backupCodes.length });
+      this.backupCodes.set(out.backupCodes);
       this.enrol.set(null); this.toasts.show(this.t('account.enabled'), 'success');
     } catch (err) { this.error.set(this.t(err instanceof HttpErrorResponse && err.status === 401 ? 'auth.2fa.invalid' : authErrorKey(err))); } finally { this.busy.set(false); }
   }
@@ -157,15 +190,42 @@ export class SettingsAccountPage {
   protected async disable(e: Event): Promise<void> {
     e.preventDefault();
     if (this.busy()) return;
-    const code = this.code().replace(/\s/g, '');
-    if (!/^\d{6}$/.test(code)) { this.error.set(this.t('auth.2fa.format')); return; }
+    const code = cleanSecondFactor(this.code());
+    if (!isSecondFactor(code)) { this.error.set(this.t('auth.2fa.format')); return; }
     this.busy.set(true); this.error.set('');
     try {
       await firstValueFrom(this.api.totpDisable(code));
       const u = this.auth.user();
-      if (u) this.auth.user.set({ ...u, totpEnabled: false });
-      this.disabling.set(false); this.toasts.show(this.t('account.disabled'), 'success');
+      if (u) this.auth.user.set({ ...u, totpEnabled: false, backupCodesRemaining: undefined });
+      this.disabling.set(false); this.backupCodes.set(null); this.regenerating.set(false); this.toasts.show(this.t('account.disabled'), 'success');
     } catch (err) { this.error.set(this.t(err instanceof HttpErrorResponse && (err.status === 401 || err.status === 403) ? 'auth.2fa.invalid' : authErrorKey(err))); } finally { this.busy.set(false); }
+  }
+
+  protected async regenerate(e: Event): Promise<void> {
+    e.preventDefault();
+    if (this.busy()) return;
+    const code = this.regenCode().replace(/\s/g, '');
+    if (!/^\d{6}$/.test(code)) { this.regenError.set(this.t('auth.2fa.formatApp')); return; }
+    this.busy.set(true); this.regenError.set('');
+    try {
+      const out = await firstValueFrom(this.api.totpBackupCodes(code));
+      const u = this.auth.user();
+      if (u) this.auth.user.set({ ...u, backupCodesRemaining: out.backupCodes.length });
+      this.backupCodes.set(out.backupCodes); this.regenerating.set(false);
+      this.toasts.show(this.t('account.backupRegenerated'), 'success');
+    } catch (err) { this.regenError.set(this.t(err instanceof HttpErrorResponse && (err.status === 401 || err.status === 403) ? 'auth.2fa.invalid' : authErrorKey(err))); } finally { this.busy.set(false); }
+  }
+
+  protected async copyCodes(codes: string[]): Promise<void> {
+    try { await navigator.clipboard.writeText(codes.join('\n')); this.toasts.show(this.t('account.backupCopied'), 'success'); }
+    catch { this.toasts.show(this.t('account.backupCopyFailed'), 'error'); }
+  }
+
+  protected downloadCodes(codes: string[]): void {
+    const url = URL.createObjectURL(new Blob([codes.join('\n') + '\n'], { type: 'text/plain' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = 'sheeptrack-backup-codes.txt'; a.click();
+    URL.revokeObjectURL(url);
   }
 
   protected openDelete(): void {
