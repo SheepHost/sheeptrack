@@ -61,6 +61,13 @@ export function planAction(target: SoldPlan, current: PlanKey, paid: boolean, se
   return PLAN_ORDER.indexOf(target) > PLAN_ORDER.indexOf(current) ? 'upgrade' : 'downgrade';
 }
 
+/**
+ * Is the change invoiced at once? An upgrade, or more seats on the same plan: Stripe bills the prorated difference now. A downgrade or fewer
+ * seats waits for the next invoice. `seatsNow` null (no cap yet) counts as 0, so capping seats asks for confirmation too.
+ */
+export const chargesNow = (act: PlanAction, seatsNow: number | null, seatsWanted: number): boolean =>
+  act === 'upgrade' || (act === 'seats' && seatsWanted > (seatsNow ?? 0));
+
 export interface UsageRow { key: 'events' | 'replay_sessions' | 'replay_bytes'; used: number; limit: number | null; pct: number | null; tone: 'ok' | 'warn' | 'danger' }
 const ROWS: { key: UsageRow['key']; limit: keyof Limits }[] = [
   { key: 'events', limit: 'events_per_month' }, { key: 'replay_sessions', limit: 'replay_sessions_per_month' }, { key: 'replay_bytes', limit: 'replay_bytes_per_month' },

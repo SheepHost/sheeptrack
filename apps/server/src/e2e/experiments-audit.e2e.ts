@@ -112,3 +112,63 @@ test('a stored goal that cannot be evaluated (property filter without operand) i
   assert.equal(stop.status, 400, stop.text);
   assert.equal((await A.client.req('GET', api(`/experiments/${e.id}`))).json.status, 'running', 'not stopped by a failed analysis');
 });
+
+const auditRows = async (action: string, target: string) => (await h.owner.query(`SELECT metadata FROM audit_log WHERE organization_id = $1 AND action = $2 AND target = $3`, [A.orgId, action, target])).rows;
+
+test('experiment writes are audited; a new goal replaces the old one', async () => {
+  const f = await flag(`aud-${randomUUID()}`, 'prod', TWO);
+  const created = await A.client.req('POST', api('/experiments'), { name: 'audited', flagId: f, alpha: 0.01, goal: { kind: 'funnel', steps: [{ event: 'a' }, { event: 'b' }], windowSeconds: 600 } });
+  assert.equal(created.status, 201, created.text);
+  const id = created.json.id as string;
+  assert.equal((await auditRows('experiment.create', id)).length, 1);
+  const patched = await A.client.req('PATCH', api(`/experiments/${id}`), { goal: { kind: 'event', event: 'purchase' } });
+  assert.equal(patched.status, 200, patched.text);
+  assert.deepEqual(patched.json.goal, { kind: 'event', event: 'purchase', alpha: 0.01 }, 'no leftover steps or window of the funnel goal');
+  assert.equal((await auditRows('experiment.update', id)).length, 1);
+  const renamed = await A.client.req('PATCH', api(`/experiments/${id}`), { name: 'renamed' });
+  assert.deepEqual(renamed.json.goal, patched.json.goal, 'a rename leaves the goal alone');
+  assert.equal((await A.client.req('DELETE', api(`/experiments/${id}`))).status, 204);
+  assert.equal((await auditRows('experiment.delete', id)).length, 1);
+});
+
+test('a running experiment whose flag was deleted can be stopped, or deleted', async () => {
+  const run = async () => {
+    const f = await flag(`gone-${randomUUID()}`, 'prod', TWO);
+    const e = (await experiment(f)).json;
+    assert.equal((await A.client.req('POST', api(`/experiments/${e.id}/start`))).status, 201);
+    await h.owner.query(`DELETE FROM feature_flags WHERE id = $1`, [f]);
+    return e.id as string;
+  };
+  const a = await run();
+  const results = (await A.client.req('GET', api(`/experiments/${a}/results`))).json;
+  assert.deepEqual([results.status, results.analysis, results.note], ['running', null, 'Flag deleted']);
+  const shipGone = await A.client.req('POST', api(`/experiments/${a}/stop`), { winner: 'test' });
+  assert.equal(shipGone.status, 400, shipGone.text);
+  const stop = await A.client.req('POST', api(`/experiments/${a}/stop`), {});
+  assert.equal(stop.status, 201, stop.text);
+  assert.equal(stop.json.status, 'stopped');
+  assert.equal((await A.client.req('GET', api(`/experiments/${a}/results`))).json.frozen, true);
+  const b = await run();
+  assert.equal((await A.client.req('DELETE', api(`/experiments/${b}`))).status, 204);
+  // with its flag still there, a running experiment is still protected
+  const live = (await experiment(await flag(`live-${randomUUID()}`, 'prod', TWO))).json;
+  await A.client.req('POST', api(`/experiments/${live.id}/start`));
+  assert.equal((await A.client.req('DELETE', api(`/experiments/${live.id}`))).status, 409);
+});
+
+test('results flag a sample ratio mismatch against the flag weights', async () => {
+  const key = `srm-${randomUUID()}`;
+  const e = (await experiment(await flag(key, 'prod', TWO))).json;
+  await A.client.req('POST', api(`/experiments/${e.id}/start`));
+  const expose = (variant: string, n: number, tag = '') => h.owner.query(
+    `INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id, environment, props)
+     SELECT $1, $2, gen_random_uuid(), now(), '$feature_flag_called', $3 || i, 'prod', $4::jsonb FROM generate_series(1, $5::int) i`,
+    [pid, A.orgId, `s${tag}-${variant}-`, JSON.stringify({ flag: key, variant }), n]);
+  await expose('control', 520); await expose('test', 480);
+  const ok = (await A.client.req('GET', api(`/experiments/${e.id}/results`))).json.analysis.sampleRatio;
+  assert.equal(ok.mismatch, false, 'a 52/48 split of 1000 is within chance');
+  assert.deepEqual(ok.expected, { control: 0.5, test: 0.5 });
+  await expose('control', 400, 'x'); // more distinct users, not the same ones again
+  const bad = (await A.client.req('GET', api(`/experiments/${e.id}/results`))).json.analysis.sampleRatio;
+  assert.equal(bad.mismatch, true);
+});

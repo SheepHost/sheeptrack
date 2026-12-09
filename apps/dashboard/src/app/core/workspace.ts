@@ -29,6 +29,8 @@ export class Workspace {
 
   readonly orgs = signal<Organization[]>([]);
   readonly projects = signal<Project[]>([]);
+  /** Session organization the `projects` list was loaded for (the server lists the projects of the session's organization only). */
+  private readonly projectsOrg = signal<string | null>(null);
   readonly loading = signal(false);
   /** The last load of organizations / projects failed: an empty list then means "unknown", never "no project". */
   readonly loadError = signal(false);
@@ -37,6 +39,11 @@ export class Workspace {
   /** Organization whose session switch failed (the header fell back to the session org); shown with a Retry. */
   readonly failed = signal<string | null>(null);
   private tried: string | null = null; // avoids retry loops when a switch fails
+  /**
+   * What a link named that this user cannot reach: an organization they are not in, or a project that is not in the organization shown.
+   * The selection then falls back to what exists, and this says so (the shell shows it) instead of silently opening something else.
+   */
+  readonly linkMiss = signal<{ kind: 'org' | 'project'; org: string | null } | null>(null);
   readonly org = computed(() => this.orgs().find((o) => o.id === this.filters.value().org) ?? null);
   readonly project = computed(() => this.projects().find((p) => p.id === this.filters.value().project) ?? null);
   /** Effective role for the current project (what the server checks), else the organization role. */
@@ -48,18 +55,32 @@ export class Workspace {
 
   constructor() {
     // Signed out: forget the previous account's organizations so nothing is requested (or shown) on its behalf.
-    effect(() => { if (this.auth.user()) untracked(() => void this.refresh()); else untracked(() => { this.seq++; this.orgs.set([]); this.projects.set([]); this.tried = null; this.loading.set(false); this.loadError.set(false); }); });
+    effect(() => { if (this.auth.user()) untracked(() => void this.refresh()); else untracked(() => { this.seq++; this.orgs.set([]); this.projects.set([]); this.projectsOrg.set(null); this.linkMiss.set(null); this.tried = null; this.loading.set(false); this.loadError.set(false); }); });
     // Persistent selection: when the URL carries no org/project, restore the last one (or the first available).
     effect(() => {
       const f = this.filters.value(); const orgs = this.orgs(); const projects = this.projects();
       // Never fight an in-flight navigation (e.g. "create project -> open its install page"): re-run once it settles.
       if (!orgs.length || this.router.currentNavigation()) return;
       const last = readLast();
-      const org = orgs.find((o) => o.id === (f.org ?? last.org))?.id ?? orgs[0].id;
+      const session = this.auth.sessionOrg();
+      // The projects loaded are those of one organization (`projectsOrg`): a project of that list names its organization, so a link that
+      // carries only a project, or an organization that disagrees with it, opens the organization the project belongs to.
+      const named = f.project ? projects.find((p) => p.id === f.project) : undefined;
+      const ofProject = named && orgs.some((o) => o.id === named.organizationId) ? named.organizationId : undefined;
+      const org = ofProject ?? orgs.find((o) => o.id === (f.org ?? last.org))?.id ?? orgs[0].id;
+      if (!ofProject && f.org && org !== f.org) untracked(() => this.linkMiss.set({ kind: 'org', org }));
+      if (org !== session) {
+        // This organization's projects are not loaded yet: keep the project the link names, bind the session, and resolve it once they are.
+        if (org !== f.org) untracked(() => void this.filters.set({ org, project: f.project }));
+        else if (org !== this.tried) untracked(() => void this.switchSession(org));
+        return;
+      }
+      if (this.projectsOrg() !== org) return; // the session is bound, the list of that organization is on its way
       const inOrg = projects.filter((p) => p.organizationId === org);
-      const project = inOrg.find((p) => p.id === (f.project ?? last.project))?.id ?? inOrg[0]?.id ?? null;
+      const found = inOrg.find((p) => p.id === (f.project ?? last.project))?.id;
+      if (f.project && !found) untracked(() => this.linkMiss.set({ kind: 'project', org }));
+      const project = found ?? inOrg[0]?.id ?? null;
       if (org !== f.org || project !== f.project) untracked(() => void this.filters.set({ org, project }));
-      else if (org !== this.auth.sessionOrg() && org !== this.tried) untracked(() => void this.switchSession(org));
       else store.set(LAST, JSON.stringify({ org, project }));
     });
   }
@@ -80,10 +101,11 @@ export class Workspace {
     }
     const n = ++this.seq; // the latest call wins: a slow earlier answer must not overwrite a newer list (or a sign-out)
     this.loading.set(true); this.loadError.set(false);
+    const asked = this.auth.sessionOrg();
     try {
       const [orgs, projects] = await Promise.all([firstValueFrom(this.orgApi.list()), firstValueFrom(this.projectApi.list())]);
       if (n !== this.seq) return;
-      this.orgs.set(orgs); this.projects.set(projects);
+      this.orgs.set(orgs); this.projects.set(projects); this.projectsOrg.set(asked);
     } catch { if (n === this.seq) this.loadError.set(true); } finally { if (n === this.seq) this.loading.set(false); }
   }
 
@@ -110,7 +132,11 @@ export class Workspace {
     if (org) this.selectOrg(org);
   }
 
+  /** The person chose an organization or a project themselves: a "link not found" notice no longer applies. */
+  clearMiss(): void { this.linkMiss.set(null); }
+
   selectOrg(org: string): void {
+    this.linkMiss.set(null);
     const project = this.projects().find((p) => p.organizationId === org)?.id ?? null;
     void this.filters.set({ org, project });
   }

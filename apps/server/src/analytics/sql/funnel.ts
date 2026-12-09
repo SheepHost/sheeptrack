@@ -10,6 +10,8 @@ export interface FunnelSpec {
   order?: 'strict' | 'loose';
   breakdown?: { property: string; limit?: number };
   compare?: boolean;
+  /** Dropped-users list only: keep the users of this breakdown group (the value of their first-step event), as the group on screen. */
+  breakdownValue?: string;
 }
 export interface FunnelStep {
   index: number; event: string; optional: boolean;
@@ -202,15 +204,18 @@ export async function funnel(fork: <T>(fn: (run: Run) => Promise<T>) => Promise<
   return { order: q.order ?? 'strict', windowSeconds: q.windowSeconds ?? DEFAULT_WINDOW_S, groups, ...(previous ? { previous: { groups: previous } } : {}) };
 }
 
+/** ` AND <bd> = value` when the list is narrowed to one breakdown group (only meaningful with a breakdown); nothing otherwise. */
+const inGroup = (q: FunnelSpec, bd: Sql): Sql => (q.breakdown && q.breakdownValue !== undefined ? sql` AND ${bd} = ${q.breakdownValue}::text` : sql``);
+
 /** Users who reached step `step - 1` but not `step` (1-based), with the session of their last funnel event (UC2: replay link). */
 export async function funnelDropped(run: Run, s: Scope, q: FunnelSpec, step: number, limit: number, offset: number): Promise<{ total: number; users: DroppedUser[] }> {
   checkSteps(q.steps);
   if (!Number.isInteger(step) || step < 2 || step > q.steps.length) throw new QueryError('step must be between 2 and the number of steps');
   if (q.steps[step - 1].optional) throw new QueryError('Users cannot drop at an optional step');
   const pre = q.order === 'loose'
-    ? sql`WITH ${seCte(s, q, false, true)}, ${looseCalc(q)}, dropped AS (SELECT uid FROM calc WHERE ${raw(`r${step - 1}`)} AND NOT ${raw(`r${step}`)})`
+    ? sql`WITH ${seCte(s, q, false, true)}, ${looseCalc(q)}, dropped AS (SELECT uid FROM calc WHERE ${raw(`r${step - 1}`)} AND NOT ${raw(`r${step}`)}${inGroup(q, sql`bd`)})`
     : sql`WITH ${seCte(s, q, false, true)}, ${strictChain(q, false).ctes}, dropped AS (
-        SELECT p.uid FROM ${raw(`s${step - 1}`)} p LEFT JOIN ${raw(`s${step}`)} c ON c.uid = p.uid WHERE c.uid IS NULL)`;
+        SELECT p.uid FROM ${raw(`s${step - 1}`)} p LEFT JOIN ${raw(`s${step}`)} c ON c.uid = p.uid WHERE c.uid IS NULL${inGroup(q, sql`p.bd`)})`;
   // The user's last event in the order of the strict chain, (ts, id): without the id, two events of the same instant in two sessions
   // would make the returned session depend on the plan.
   const lastCte = sql`last AS (

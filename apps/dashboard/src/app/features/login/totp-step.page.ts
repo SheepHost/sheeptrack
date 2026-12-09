@@ -8,6 +8,7 @@ import { I18n } from '../../core/i18n';
 import { AuthCard } from '../../shell/auth-card';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
+import { cleanSecondFactor, isSecondFactor } from './second-factor';
 
 /** Second factor after an OIDC login (`/?totp=required`): the pending login lives in a short-lived httpOnly cookie. */
 @Component({
@@ -18,7 +19,7 @@ import { Input } from '../../ui/input';
     <st-auth-card [title]="t('auth.2fa.title')">
       <form class="stack" (submit)="submit($event)" novalidate>
         <p class="muted small">{{ t('totp.hint') }}</p>
-        <st-input [label]="t('auth.2fa.code')" inputmode="numeric" autocomplete="one-time-code" [required]="true" [(value)]="code" [error]="error()" />
+        <st-input [label]="t('auth.2fa.code')" autocomplete="one-time-code" [required]="true" [(value)]="code" [error]="error()" />
         <button st-button variant="primary" type="submit" [loading]="busy()">{{ t('auth.2fa.submit') }}</button>
         @if (expired()) { <a st-button routerLink="/login">{{ t('totp.again') }}</a> }
       </form>
@@ -38,8 +39,8 @@ export class TotpStepPage {
   protected async submit(ev: Event): Promise<void> {
     ev.preventDefault();
     if (this.busy()) return;
-    const code = this.code().replace(/\s/g, '');
-    if (!/^\d{6}$/.test(code)) { this.error.set(this.t('auth.2fa.format')); return; }
+    const code = cleanSecondFactor(this.code());
+    if (!isSecondFactor(code)) { this.error.set(this.t('auth.2fa.format')); return; }
     this.error.set(''); this.busy.set(true);
     try {
       this.auth.setMe(await firstValueFrom(this.api.oidcTotp(code)));

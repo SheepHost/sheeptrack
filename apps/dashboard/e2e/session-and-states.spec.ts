@@ -27,6 +27,7 @@ async function mockApi(page: Page, s: State): Promise<void> {
     if (path === '/api/v1/organizations') return reply(200, meFor(s.role).organizations);
     if (path === '/api/v1/projects') return s.projectsDown ? reply(500, { message: 'boom' }) : reply(200, [project]);
     if (path.endsWith('/analytics/web')) return reply(200, web);
+    if (path.endsWith('/analytics/trends')) return reply(200, { buckets: [], series: [] });
     if (path.endsWith('/experiments/exp-1/start')) { s.starts++; s.expStatus = 'running'; return reply(200, experiment('running')); }
     if (path.endsWith('/experiments/exp-1/results')) return reply(200, { status: s.expStatus, frozen: false, analysis: null });
     if (path.endsWith('/experiments')) return reply(200, [experiment(s.expStatus)]);
@@ -41,6 +42,8 @@ test('session ends while the app is open: a clear message on the login form, and
   await page.goto('/overview');
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
   await expect(nav).toBeVisible();
+  // Let the overview finish loading first: its own requests must not meet the expired session before the click does.
+  await expect(page.getByRole('region', { name: 'Key figures' })).toBeVisible();
   s.expired = true; // the server forgets the session
   await nav.getByRole('link', { name: 'Flags and experiments' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Your session has expired' })).toBeVisible();

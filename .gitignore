@@ -1,6 +1,21 @@
 node_modules/
 dist/
 .env
+.env.*
+!.env.example
+
+# Keys and certificates: private keys, and the licence signing key of ee/tools (never committed)
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.p8
+*.age
+license-signing*
+licence-signing*
+*private-key*
 *.log
 .angular/
 coverage/

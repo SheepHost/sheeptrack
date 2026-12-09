@@ -10,7 +10,7 @@ import { defaultPlanId } from '../core/usage.service.js';
 import { MailerService } from '../core/mailer.service.js';
 import { isDisposable } from './disposable.js';
 import { AuditService } from '../core/audit.service.js';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { decrypt, encrypt, randomToken, sha256 } from '../core/crypto.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
 import { RateLimiter } from '../core/rate-limiter.js';
@@ -49,6 +49,20 @@ const DRAIN_TIMEOUT_MS = 8000;
 export type TokenType = 'session' | 'oidc-state' | 'oidc-totp';
 
 export const normalizeEmail = (e: string) => e.trim().toLowerCase();
+
+/** Backup codes: 10 characters from an alphabet without look-alikes, shown as `xxxxx-xxxxx`. */
+const BACKUP_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+export const BACKUP_CODE_COUNT = 10;
+const BACKUP_SHAPE = /^[abcdefghjkmnpqrstuvwxyz2-9]{10}$/;
+/** Spaces and dashes are ignored and case does not matter, so a code typed from a printout still matches. */
+export const normalizeSecondFactor = (c: string) => c.replace(/[\s-]/g, '').toLowerCase();
+
+export function generateBackupCodes(): { codes: string[]; hashes: string[] } {
+  const raw = new Set<string>();
+  while (raw.size < BACKUP_CODE_COUNT) raw.add(Array.from({ length: 10 }, () => BACKUP_ALPHABET[randomInt(BACKUP_ALPHABET.length)]).join(''));
+  const list = [...raw];
+  return { codes: list.map((c) => `${c.slice(0, 5)}-${c.slice(5)}`), hashes: list.map(sha256) };
+}
 
 @Injectable()
 export class AuthService implements BeforeApplicationShutdown {
@@ -291,7 +305,7 @@ export class AuthService implements BeforeApplicationShutdown {
     if (user.totpEnabled) {
       if (!totpCode) throw new UnauthorizedException({ statusCode: 401, message: 'TOTP code required', totpRequired: true });
       this.throttleTotp(user.id); // own per-account bucket, shared with the other TOTP checks and never cleared by a reset
-      if (!(await this.useTotp(user, totpCode))) { countFailure(); throw new UnauthorizedException('Invalid TOTP code'); }
+      if (!(await this.useSecondFactor(user, totpCode))) { countFailure(); throw new UnauthorizedException('Invalid TOTP code'); }
     }
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     return user;
@@ -444,7 +458,7 @@ export class AuthService implements BeforeApplicationShutdown {
     if (!user) throw new NotFoundException();
     const organizations = user.memberships.map((m) => ({ id: m.organizationId, name: m.organization.name, role: m.role }));
     return {
-      user: { id: user.id, email: user.email, name: user.name, totpEnabled: user.totpEnabled, hasPassword: !!user.passwordHash },
+      user: { id: user.id, email: user.email, name: user.name, totpEnabled: user.totpEnabled, hasPassword: !!user.passwordHash, ...(user.totpEnabled ? { backupCodesRemaining: user.totpBackupHashes.length } : {}) },
       organizations,
       currentOrganizationId: organizations.some((o) => o.id === currentOrgId) ? currentOrgId : organizations[0]?.id ?? null,
       tenancyMode: config.tenancyMode,
@@ -484,6 +498,16 @@ export class AuthService implements BeforeApplicationShutdown {
     return count === 1;
   }
 
+  /** A current TOTP code (6 digits) or one unused backup code; a backup code is spent atomically, so two requests cannot use it twice. */
+  async useSecondFactor(user: { id: string; email: string; totpSecret: string | null }, code: string): Promise<boolean> {
+    const n = normalizeSecondFactor(code);
+    if (/^\d{6}$/.test(n)) return this.useTotp(user, n);
+    if (!BACKUP_SHAPE.test(n)) return false;
+    const h = sha256(n);
+    const count = await this.prisma.$executeRaw`UPDATE users SET totp_backup_hashes = array_remove(totp_backup_hashes, ${h}) WHERE id = ${user.id}::uuid AND ${h} = ANY(totp_backup_hashes)`;
+    return count === 1;
+  }
+
   async totpEnroll(userId: string) {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
     if (user.totpEnabled) throw new HttpException('TOTP already enabled', HttpStatus.CONFLICT);
@@ -497,17 +521,31 @@ export class AuthService implements BeforeApplicationShutdown {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
     if (!user.totpSecret) throw new ForbiddenException('Call /auth/totp/enroll first');
     if (!(await this.useTotp(user, code))) throw new UnauthorizedException('Invalid TOTP code');
-    await this.prisma.user.update({ where: { id: userId }, data: { totpEnabled: true, sessionVersion: { increment: 1 } } });
-    return { totpEnabled: true };
+    const { codes, hashes } = generateBackupCodes();
+    await this.prisma.user.update({ where: { id: userId }, data: { totpEnabled: true, totpBackupHashes: hashes, sessionVersion: { increment: 1 } } });
+    return { totpEnabled: true, backupCodes: codes }; // the only time these are shown unless regenerated
   }
 
-  /** Needs a current code (no backup codes exist); clears the secret. Like enabling, revokes every session (the caller re-issues its own). */
+  /** New set of backup codes, replacing the old one (unused old codes stop working). Needs a current TOTP code from the app, not a backup code. */
+  async totpRegenerateBackupCodes(userId: string, code: string) {
+    this.throttleTotp(userId);
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, include: { memberships: { select: { organizationId: true } } } });
+    if (!user.totpEnabled || !user.totpSecret) throw new HttpException('TOTP is not enabled', HttpStatus.CONFLICT);
+    const n = normalizeSecondFactor(code);
+    if (!/^\d{6}$/.test(n) || !(await this.useTotp(user, n))) throw new UnauthorizedException('Invalid TOTP code');
+    const { codes, hashes } = generateBackupCodes();
+    await this.prisma.user.update({ where: { id: userId }, data: { totpBackupHashes: hashes } });
+    for (const m of user.memberships) await this.audit.log(m.organizationId, `user:${userId}`, 'user.totp_backup_codes_regenerate', userId);
+    return { backupCodes: codes };
+  }
+
+  /** Needs a current code or a backup code; clears the secret and the backup codes. Like enabling, revokes every session (the caller re-issues its own). */
   async totpDisable(userId: string, code: string) {
     this.throttleTotp(userId);
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, include: { memberships: { select: { organizationId: true } } } });
     if (!user.totpEnabled || !user.totpSecret) throw new HttpException('TOTP is not enabled', HttpStatus.CONFLICT);
-    if (!(await this.useTotp(user, code))) throw new UnauthorizedException('Invalid TOTP code');
-    await this.prisma.user.update({ where: { id: userId }, data: { totpEnabled: false, totpSecret: null, totpLastStep: null, sessionVersion: { increment: 1 } } });
+    if (!(await this.useSecondFactor(user, code))) throw new UnauthorizedException('Invalid TOTP code');
+    await this.prisma.user.update({ where: { id: userId }, data: { totpEnabled: false, totpSecret: null, totpLastStep: null, totpBackupHashes: [], sessionVersion: { increment: 1 } } });
     for (const m of user.memberships) await this.audit.log(m.organizationId, `user:${userId}`, 'user.totp_disable', userId);
     return { totpEnabled: false };
   }
@@ -566,7 +604,7 @@ export class AuthService implements BeforeApplicationShutdown {
       const now = new Date(), scheduledAt = new Date(now.getTime() + config.orgDeletionGraceDays * 86_400_000);
       if (toSchedule.length) await tx.organization.updateMany({ where: { id: { in: toSchedule } }, data: { deletionRequestedAt: now, deletionScheduledAt: scheduledAt } });
       const revoked: Array<{ organizationId: string; revokedApiKeys: number; scheduledAt?: string }> = [];
-      for (const m of ms) revoked.push({ organizationId: m.organizationId, revokedApiKeys: await dropMembership(tx, m.organizationId, userId), ...(toSchedule.includes(m.organizationId) ? { scheduledAt: scheduledAt.toISOString() } : {}) });
+      for (const m of ms) revoked.push({ organizationId: m.organizationId, revokedApiKeys: (await dropMembership(tx, m.organizationId, userId)).apiKeys, ...(toSchedule.includes(m.organizationId) ? { scheduledAt: scheduledAt.toISOString() } : {}) });
       await tx.user.delete({ where: { id: userId } }); // sessions, verification and reset tokens, comments and views go with it
       return revoked;
     });

@@ -111,7 +111,9 @@ The SDK listens to the History API: route changes in a single-page app (includin
 - \`batchInterval\` (default 5000 ms) and \`batchSize\` (default 20): how often events are sent.
 - \`flagsPollMs\` (default 30000 ms): how often feature flags are refreshed.
 
-The SDK already strips common parameters such as \`token\`, \`password\`, \`email\` or \`code\` from URLs.`,
+The SDK already strips common parameters such as \`token\`, \`password\`, \`email\` or \`code\` from URLs.
+
+The complete reference (every method, reserved event, limit, offline behaviour and framework recipe) is in the [web SDK reference](https://github.com/SheepHost/sheeptrack/blob/main/docs/sdk-web.md). To send events from your own code, see the [ingestion protocol](https://github.com/SheepHost/sheeptrack/blob/main/docs/ingestion-protocol.md).`,
     },
     {
       id: 'check-and-mark',

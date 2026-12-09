@@ -3,6 +3,8 @@
 Kotlin, minSdk 24, no third-party dependency (HttpURLConnection + org.json from the platform). Modules:
 `sheeptrack` (the SDK), `sheeptrack-compose` (optional, `Modifier.sheepMask()`), `sample` (login form with a password field).
 
+Full reference (options, methods, events, limits, troubleshooting): [docs/sdk-android.md](../../docs/sdk-android.md). HTTP format: [docs/ingestion-protocol.md](../../docs/ingestion-protocol.md).
+
 ## Install
 
 The SDK is published through [JitPack](https://jitpack.io), built from the Git tags of this repository.
