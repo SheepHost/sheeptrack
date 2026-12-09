@@ -122,6 +122,8 @@ What a key sees depends on three things: the project's ticked tool list, the "Al
 | `get_experiment_results` | experiments | no | yes |
 | `list_cohorts` | cohorts | no | yes (new projects) |
 | `list_dashboards`, `list_annotations` | dashboards | no | yes (new projects) |
+| `get_dashboard_results` | dashboards | no | yes |
+| `list_heatmap_pages`, `get_heatmap` | analytics | no | yes |
 | `summarize_session` | sessions | no (costs a model call) | no |
 | `toggle_flag`, `set_flag_rollout` | flags | yes | no |
 | `set_issue_status` | errors | yes | no |
@@ -131,9 +133,11 @@ What a key sees depends on three things: the project's ticked tool list, the "Al
 
 Lists that can be cut off return `{ items, truncated }` instead of a bare array, so the agent knows something is missing: `list_errors` (25 by default, 100 at most) and `list_flags` (500 per page) add `nextCursor`, to pass back as `cursor`; `list_annotations` (1000 notes at most) sets `truncated` to `true` as soon as the response is full, and you read it again with `dateFrom` set to the `ts` of the last note.
 
+`get_dashboard_results` runs the widgets of one dashboard and returns their results, shaped like the analysis tools: page paths keep only route words, a widget that splits by a property is answered only for `country`, `browser`, `os` and `platform` (only known values: browser and OS names, ISO country codes and the platform list; any other value shows as `(other)` and is counted in `replacedGroups`), and the `correlation` and `attribution` widgets come back as `{ withheld: true, reason }`. `get_heatmap` takes a page pattern made of route words, `:param` or `*` (same rule as `query_paths`) and returns click and scroll counts only; `list_heatmap_pages` masks the paths. These three are in the default list; untick them in Settings > AI agents (MCP) to keep an agent from running these analyses.
+
 A read tool is offered if the key has `read` or `<area>:read`, and a write tool if the project's switch is on and the key has `write` or `<area>:write`. The `/mcp` entry point accepts a key that has a read or write scope on any area (`flags:write` alone is enough: it gets that area's write tools if the project allows them); `export` or `sourcemaps` alone are rejected.
 
-The three new read tools are in the default for projects created after the `20261123000000_mcp_more_tools` migration. **Existing projects keep their list**: an admin ticks the new tools.
+The cohort, dashboard and note tools joined the default for projects created after the `20261123000000_mcp_more_tools` migration, and the three result tools after `20261209110800_mcp_results_tools_default`. That second migration also adds the missing tools to every project whose list is still exactly one of the earlier defaults (10 or 13 tools, in any order). **A list an admin customised is kept as it is**: tick the new tools there. The MCP server itself stays off until an admin turns it on.
 
 **Resources**: `sheeptrack://guide` (what the data contains, what is never returned, the key's tools) and `sheeptrack://events` (event names from the last 7 days: same data as `list_events`, so offered only if that tool is ticked and the key has `analytics:read` or `read`).
 
