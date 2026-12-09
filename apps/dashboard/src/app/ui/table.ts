@@ -7,6 +7,7 @@ import { Button } from './button';
 import { EmptyState } from './empty-state';
 import { Icon } from './icon';
 import { Skeleton } from './skeleton';
+import { Toasts } from './toast';
 
 /** `hideLabel`: header text stays for screen readers only (the card title already names the column, e.g. Pays / Pays). */
 /** `actions`: row shortcuts, shown on hover and keyboard focus (always visible on touch screens, which cannot hover). */
@@ -128,6 +129,7 @@ export class Table<T = any> {
   readonly rowClick = output<T>();
   protected readonly cell = contentChild<TemplateRef<unknown>>('stCell');
   private readonly i18n = inject(I18n);
+  private readonly toasts = inject(Toasts);
   protected readonly t = this.i18n.t;
   protected readonly dl = Download;
   protected readonly max = CASCADE_ROWS;
@@ -163,11 +165,12 @@ export class Table<T = any> {
 
   protected exportCsv(): void {
     // BOM: without it Excel reads the UTF-8 accents as Windows-1252 (é -> Ã©).
-    const csv = toCsv(this.columns(), this.rows(), this.i18n.lang() === 'fr' ? ';' : ',');
-    const url = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
-    const a = Object.assign(document.createElement('a'), { href: url, download: `${this.csvName()}.csv`, hidden: true });
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000); // not at once: the download may not have read the blob yet
-
+    try {
+      const csv = toCsv(this.columns(), this.rows(), this.i18n.lang() === 'fr' ? ';' : ',');
+      const url = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
+      const a = Object.assign(document.createElement('a'), { href: url, download: `${this.csvName()}.csv`, hidden: true });
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000); // not at once: the download may not have read the blob yet
+    } catch { this.toasts.show(this.i18n.t('table.exportFailed'), 'error'); }
   }
 }

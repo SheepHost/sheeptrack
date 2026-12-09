@@ -6,6 +6,7 @@ import { firstValueFrom } from 'rxjs';
 import { CohortLite, FlagResult, FlagRow, FlagsApi } from '../../core/api-product';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
+import { warnOnUnsaved } from '../../core/unsaved';
 import { Workspace } from '../../core/workspace';
 import { Badge, Button, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl, Select, Skeleton, Toasts, Toggle } from '../../ui';
 import { FlagHistory } from './flag-history';
@@ -196,6 +197,7 @@ export class FlagEditorPage {
   ]);
 
   constructor() {
+    warnOnUnsaved(() => JSON.stringify(this.form()) !== this.baseline);
     effect(() => { this.id(); const p = this.project(); if (p) untracked(() => void this.load()); });
   }
 
