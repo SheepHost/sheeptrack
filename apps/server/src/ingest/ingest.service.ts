@@ -53,7 +53,9 @@ const FLAGS_KEY_RPS = 100;
 // they share a small budget per IP (IPv6: per /64), apart from the budget of valid keys.
 const CONSENT_IP_RPS = 20; // consent receipts per IP, sustained (burst 5x): an office or a CGNAT address shares it between many visitors
 const CONSENT_PROJECT_RPS = 50; // receipts per project for consent ids not seen before, sustained (burst 4x): 4 million a day, above any real banner traffic
-const CONSENT_BACKSTOP_RPS = 2000; // every stored receipt of a project, withdrawals and changes included, sustained (burst 4x): a safety net far above real traffic
+const CONSENT_BACKSTOP_RPS = CONSENT_PROJECT_RPS * 3; // every stored receipt of a project, withdrawals and changes included, sustained (burst 4x): 150 a second, a safety net above real traffic
+const CONSENT_ID_BURST = 5; // changes stored for one consent id: a visitor changes their mind a few times, not hundreds
+const CONSENT_ID_RPS = 0.1; // ...and then one more every 10 seconds
 const CONSENT_DEDUP_MS = 60_000; // a receipt identical to the newest one stored for the same consent id, less than this long ago, is answered with that row and not stored again
 const ANON_RPS = 20; // sustained, burst 50
 const ANON_BURST = 50;
@@ -291,8 +293,8 @@ export class IngestService {
   /**
    * Project-wide limits on stored receipts, charged only once the per-IP check passed and the receipt is fully validated.
    * A receipt for a consent id the project has not stored before uses the narrow budget, so a flood of new ids cannot fill the table.
-   * A withdrawal or a change for a known consent id skips it and only meets the high backstop. Beyond a limit the answer is a 429
-   * (the SDKs keep the receipt and retry).
+   * A withdrawal or a change for a known consent id skips it; it meets the budget of its own consent id (a burst of 5, then one
+   * every 10 seconds) and the project-wide backstop. Beyond a limit the answer is a 429 (the SDKs keep the receipt and retry).
    */
   private consentProjectGuard(p: ProjectCtx, knownConsentId: boolean) {
     if (!knownConsentId) {
@@ -327,6 +329,14 @@ export class IngestService {
     const same = (c: unknown) => JSON.stringify(Object.entries(c as Record<string, boolean>).sort(([a], [b]) => (a < b ? -1 : 1)));
     if (newest && Date.now() - newest.ts.getTime() < CONSENT_DEDUP_MS && newest.policyVersion === r.policy_version && newest.source === r.source && same(newest.choices) === same(r.choices)) {
       return { id: newest.id };
+    }
+    // A known consent id has its own small budget; a withdrawal that meets it while the newest row is already a withdrawal is a repeat.
+    if (newest) {
+      const idWait = this.consentLimiter.take(`id:${p.id}|${r.consent_id}`, CONSENT_ID_RPS, CONSENT_ID_BURST);
+      if (idWait) {
+        if (r.source === 'withdraw' && newest.source === 'withdraw') return { id: newest.id };
+        throw new TooManyRequestsException(idWait);
+      }
     }
     this.consentProjectGuard(p, !!newest);
     const stored = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.create({

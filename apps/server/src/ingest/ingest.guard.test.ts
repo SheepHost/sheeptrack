@@ -322,21 +322,79 @@ test('consent receipts: a withdrawal or a change for a known consent id is store
   } finally { mock.timers.reset(); }
 });
 
-test('consent receipts: the high project backstop also stops withdrawals and changes (4x burst), and gives room back', async () => {
+test('consent receipts: the project backstop (150 a second, burst 600) also stops withdrawals and changes, and gives room back', async () => {
   mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   try {
     const { svc, consentCreates } = setup();
     const p = await svc.gate(req('203.0.113.54'), GOOD, false);
-    await svc.recordConsent(p, receipt('k'), ipN(0));
-    let n = 1;
-    const flip = async (i: number) => svc.recordConsent(p, receipt('k', { choices: { analytics: i % 2 === 0 } }), ipN(i + 1));
-    for (; n < 8000; n++) await flip(n);
-    assert.equal(consentCreates.length, 8000, 'just under the backstop');
-    await assert.rejects(flip(n), { status: 429 });
-    assert.equal(consentCreates.length, 8000);
-    mock.timers.tick(5);
-    await flip(n);
-    assert.equal(consentCreates.length, 8001);
+    // 120 ids, each stored once, then 4 changes each (under the per-id burst of 5): 120 + 480 = 600 stored receipts
+    for (let i = 0; i < 120; i++) await svc.recordConsent(p, receipt(`k${i}`), ipN(i));
+    let n = 0;
+    const flip = (id: number, round: number) => svc.recordConsent(p, receipt(`k${id}`, { choices: { analytics: round % 2 === 0 } }), ipN(1000 + n++));
+    for (let round = 1; round <= 4; round++) for (let id = 0; id < 120; id++) await flip(id, round);
+    assert.equal(consentCreates.length, 600, 'just under the backstop');
+    await assert.rejects(flip(0, 5), { status: 429 });
+    await assert.rejects(svc.recordConsent(p, receipt('k1', { source: 'withdraw', choices: { analytics: false } }), ipN(3000)), { status: 429 }, 'a withdrawal is stopped too');
+    assert.equal(consentCreates.length, 600);
+    mock.timers.tick(7); // 1 token back at 150/s
+    await flip(2, 5); // 4 changes so far: one token of its own budget left
+    assert.equal(consentCreates.length, 601);
+  } finally { mock.timers.reset(); }
+});
+
+test('consent receipts: one consent id may change 5 times in a burst, then once every 10 seconds; other ids are not affected', async () => {
+  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  try {
+    const { svc, consentCreates } = setup();
+    const p = await svc.gate(req('203.0.113.57'), GOOD, false);
+    let n = 0;
+    const flip = (id: string, i: number) => svc.recordConsent(p, receipt(id, { choices: { analytics: i % 2 === 0 } }), ipN(n++));
+    await flip('x', 0); // a new id is stored and not charged to its own budget
+    for (let i = 1; i <= 5; i++) await flip('x', i);
+    assert.equal(consentCreates.length, 6, 'just under: the creation and 5 changes');
+    await assert.rejects(flip('x', 6), { status: 429 });
+    assert.equal(consentCreates.length, 6, 'just above: refused, nothing stored');
+    // a second id has its own budget
+    await flip('y', 0);
+    for (let i = 1; i <= 5; i++) await flip('y', i);
+    assert.equal(consentCreates.length, 12);
+    await assert.rejects(flip('y', 6), { status: 429 });
+    // 10 seconds give one change back (9.9 s do not)
+    mock.timers.tick(9_900);
+    await assert.rejects(flip('x', 6), { status: 429 });
+    mock.timers.tick(100);
+    await flip('x', 6);
+    assert.equal(consentCreates.length, 13);
+    await assert.rejects(flip('x', 7), { status: 429 });
+    // an identical repeat is answered without using the budget
+    assert.deepEqual(await flip('x', 6), { id: 'row13' });
+  } finally { mock.timers.reset(); }
+});
+
+test('consent receipts: a withdrawal over the per-id budget is a repeat when the newest row is a withdrawal, else a 429; the project budget never stops it', async () => {
+  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  try {
+    const { svc, consentCreates } = setup();
+    const p = await svc.gate(req('203.0.113.58'), GOOD, false);
+    let n = 0;
+    const withdraw = (id: string, choices: Record<string, boolean> = { analytics: false }) => svc.recordConsent(p, receipt(id, { source: 'withdraw', choices }), ipN(n++));
+    // new ids drain the project budget for new ids
+    for (let i = 0; i < 200; i++) await svc.recordConsent(p, receipt(`d${i}`), ipN(n++));
+    await assert.rejects(svc.recordConsent(p, receipt('fresh'), ipN(n++)), { status: 429 });
+    // still stored: a withdrawal of a known id
+    await withdraw('d1');
+    assert.equal(consentCreates.length, 201);
+    // exhaust d2's own budget with changes, the newest row being a grant: the withdrawal is refused
+    for (let i = 0; i < 5; i++) await svc.recordConsent(p, receipt('d2', { choices: { analytics: i % 2 === 1 } }), ipN(n++)); // ends on analytics:false, source banner
+    assert.equal(consentCreates.length, 206);
+    await assert.rejects(withdraw('d2', { analytics: false, replay: false }), { status: 429 });
+    assert.equal(consentCreates.length, 206);
+    // after 10 s the withdrawal is stored; then, over budget again, a further withdrawal is answered with that row
+    mock.timers.tick(10_000);
+    const stored = await withdraw('d2', { analytics: false, replay: false });
+    assert.deepEqual(stored, { id: 'row207' });
+    assert.deepEqual(await withdraw('d2', { analytics: false }), stored, 'over budget, newest is a withdrawal: answered like a repeat');
+    assert.equal(consentCreates.length, 207);
   } finally { mock.timers.reset(); }
 });
 
