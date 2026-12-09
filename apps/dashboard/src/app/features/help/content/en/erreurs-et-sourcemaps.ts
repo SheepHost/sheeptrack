@@ -71,7 +71,7 @@ De-obfuscation happens at display time: you can upload maps **after** the errors
 **In a GitHub workflow**, the SheepTrack action runs the same upload after your build, with the release set to the tag name (or the commit SHA when there is no tag):
 
 \`\`\`
-- uses: TuroYT/sheeptrack/packages/action@main
+- uses: SheepHost/sheeptrack/packages/action@action-v1
   with:
     host: https://your-server
     api-key: \${{ secrets.SHEEPTRACK_API_KEY }}

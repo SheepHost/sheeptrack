@@ -71,7 +71,7 @@ La désobfuscation se fait à l'affichage : vous pouvez téléverser les cartes 
 **Dans un workflow GitHub**, l'action SheepTrack fait le même téléversement après votre build, avec la version réglée sur le nom du tag (ou le SHA du commit s'il n'y a pas de tag) :
 
 \`\`\`
-- uses: TuroYT/sheeptrack/packages/action@main
+- uses: SheepHost/sheeptrack/packages/action@action-v1
   with:
     host: https://votre-serveur
     api-key: \${{ secrets.SHEEPTRACK_API_KEY }}

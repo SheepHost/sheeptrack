@@ -10,14 +10,14 @@
 ```yaml
 - uses: actions/checkout@v4
 - run: npm ci && npm run build
-- uses: TuroYT/sheeptrack/packages/action@main
+- uses: SheepHost/sheeptrack/packages/action@action-v1
   with:
     host: https://sheeptrack.example.com
     api-key: ${{ secrets.SHEEPTRACK_API_KEY }}
     path: dist
 ```
 
-Pin the action to a tag or a commit SHA once you have chosen a version, as for any third-party action.
+The `action-v1` tag will be created by the maintainer; until it exists, use a commit SHA. Pin the action to a tag or a commit SHA once you have chosen a version, as for any third-party action.
 
 ## Inputs
 
