@@ -39,6 +39,30 @@ it('#79: every copy of the player CSP is the same policy, and it lets the replay
   for (const [name, text] of Object.entries({ sandboxE2e, readme, serverApp })) expect(policy(text), name).toBe(meta);
 });
 
+it('drops resource hints, meta refresh and ping from recorded data (snapshot and attribute changes)', () => {
+  const link = (rel: string) => ({ type: 2, id: 2, tagName: 'link', attributes: { rel, href: 'https://t.example/x' }, childNodes: [] });
+  const [pre, dns, pf, ss, ico] = [link('preconnect'), link('DNS-Prefetch'), link('stylesheet preload'), link('stylesheet'), link('icon')];
+  const meta = { type: 2, id: 9, tagName: 'meta', attributes: { 'http-equiv': 'refresh', content: '0; url=https://t.example/' }, childNodes: [] };
+  const metaPlain = { type: 2, id: 10, tagName: 'meta', attributes: { name: 'description', content: 'about url=x' }, childNodes: [] };
+  const a = { type: 2, id: 11, tagName: 'a', attributes: { href: '/x', ping: 'https://t.example/p' }, childNodes: [] };
+  const change: Record<string, unknown> = { rel: 'prefetch', content: '5;URL=https://t.example/' };
+  sanitizeEvents([
+    { type: 2, data: { node: { type: 0, id: 1, childNodes: [pre, dns, pf, ss, ico, meta, metaPlain, a] } } },
+    { type: 3, data: { source: 0, adds: [], attributes: [{ id: 2, attributes: change }] } },
+  ], 'https://site.example/');
+  for (const l of [pre, dns, pf]) expect(l.attributes.rel).toBeUndefined();
+  expect(ss.attributes.rel).toBe('stylesheet');
+  expect(ico.attributes.rel).toBe('icon');
+  expect(meta.attributes).toEqual({});
+  expect(metaPlain.attributes).toEqual({ name: 'description', content: 'about url=x' });
+  expect(a.attributes).toEqual({ href: 'https://site.example/x' });
+  expect(change).toEqual({});
+});
+
+it('the player CSP forbids base elements and form posts', () => {
+  expect(indexHtml).toContain("base-uri 'none'; form-action 'none'");
+});
+
 /** A chain of `depth` nested nodes, built without recursion; each carries an onclick, and the last one is returned too. */
 const chain = (depth: number) => {
   const root: any = { tagName: 'div', attributes: { onclick: 'x()' }, childNodes: [] };

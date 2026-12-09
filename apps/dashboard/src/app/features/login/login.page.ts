@@ -35,6 +35,7 @@ export const authErrorKey = (err: unknown): string =>
           <button st-button variant="ghost" type="button" (click)="verify.set(null); resent.set(false); error.set('')">{{ t('verify.back') }}</button>
         </div>
       } @else {
+      @if (expired() && !signup()) { <p class="notice small" role="status">{{ t('auth.expired') }}</p> }
       <form class="stack" (submit)="submit($event)" novalidate>
         @if (signup()) {
           <st-input [label]="t('auth.name')" autocomplete="name" [(value)]="name" />
@@ -53,11 +54,13 @@ export const authErrorKey = (err: unknown): string =>
       }
     </st-auth-card>
   `,
-  styles: `.wide { width: 100%; } .err { color: var(--danger-text); } .forgot { justify-self: end; }`,
+  styles: `.notice { margin: 0; padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); } .wide { width: 100%; } .err { color: var(--danger-text); } .forgot { justify-self: end; }`,
 })
 export class LoginPage implements OnInit {
   /** `?redirect=` query param, bound by withComponentInputBinding. */
   readonly redirect = input<string>();
+  /** `?expired=1`: the session ended while the app was open (a 401 on an API call), so say why the login form is back. */
+  readonly expired = input<string | number>();
   private readonly api = inject(AuthApi);
   private readonly auth = inject(Auth);
   private readonly router = inject(Router);

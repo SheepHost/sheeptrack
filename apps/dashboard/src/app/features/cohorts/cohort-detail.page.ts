@@ -4,6 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { AnalyticsApi, Cohort } from '../../core/api-analytics';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
+import { warnOnUnsaved } from '../../core/unsaved';
 import { Workspace } from '../../core/workspace';
 import { Badge, Button, ConfirmSheet, Table, Toasts } from '../../ui';
 import { analysis, errorMessage } from '../analytics-shared/analysis';
@@ -88,6 +89,7 @@ export class CohortDetailPage {
   private synced = '';
 
   constructor() {
+    warnOnUnsaved(() => this.dirty());
     // The draft follows what the server holds, but only when that changed (another cohort, a saved edit): a recompute reloads the cohort
     // with the same name and rules, and must not throw away rules being edited.
     effect(() => {

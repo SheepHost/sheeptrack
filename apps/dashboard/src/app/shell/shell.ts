@@ -77,7 +77,7 @@ const NEW = '__new', MANAGE = '__manage';
             }
             @if (analysisView()) {
               <st-date-range [chip]="true" [value]="range()" (valueChange)="setRange($event)" />
-              <button class="chipbtn more" type="button" popovertarget="st-filters" [attr.aria-label]="t('filters.moreLabel', { n: moreCount() })">
+              <button class="chipbtn more" type="button" popovertarget="st-filters" [attr.aria-label]="moreCount() ? t('filters.moreLabel', { n: moreCount() }) : null">
                 <st-icon [icon]="icons.filter" [size]="16" /> <span class="lbl">{{ t('filters.more') }}</span>
                 @if (moreCount()) { <st-badge tone="primary">{{ moreCount() }}</st-badge> }
               </button>

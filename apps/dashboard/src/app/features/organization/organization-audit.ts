@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, si
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, EmptyState, Input, Table } from '../../ui';
+import { LoadError } from '../observe/load-error';
 import { Select } from '../../ui/select';
 import { AuditEntry, Member, OrganizationApi } from './organization.api';
 import { OrganizationAuditAdvanced } from './organization-audit-advanced';
@@ -16,7 +17,7 @@ const PAGE = 200;
 
 @Component({
   selector: 'st-organization-audit',
-  imports: [Badge, Button, EmptyState, Input, OrganizationAuditAdvanced, Select, Table],
+  imports: [Badge, Button, EmptyState, Input, LoadError, OrganizationAuditAdvanced, Select, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (forbidden()) {
@@ -35,6 +36,7 @@ const PAGE = 200;
         <st-select [label]="t('org.audit.action')" [options]="actionOptions()" [(value)]="action" />
         <st-input [label]="t('org.audit.search')" type="search" [(value)]="query" />
       </div>
+      @if (failed()) { <st-load-error [message]="t('org.audit.failed')" (retry)="load(older())" /> }
       <st-table [columns]="columns()" [rows]="shown()" [loading]="loading()" [caption]="t('org.audit')" [emptyTitle]="t('org.audit.empty')" csvName="audit-log" />
       @if (more()) { <div class="row"><button st-button type="button" [loading]="loading()" (click)="load(true)">{{ t('org.audit.older') }}</button></div> }
     }
@@ -53,6 +55,9 @@ export class OrganizationAudit {
   /** Does the organization have the advanced audit log? Asked to the server (GET /modules), which is the one that enforces it. */
   protected readonly advanced = signal<'loading' | 'yes' | 'no'>('loading');
   protected readonly more = signal(false);
+  protected readonly failed = signal(false);
+  /** True when the failed request was for an older page: retrying must ask for that page again, not restart the list. */
+  protected readonly older = signal(false);
   protected readonly action = signal('');
   protected readonly query = signal('');
   protected readonly shown = computed(() => filterAudit(this.rows(), this.action(), this.query()));
@@ -83,11 +88,16 @@ export class OrganizationAudit {
   }
 
   protected async load(older: boolean): Promise<void> {
-    this.loading.set(true); this.forbidden.set(false);
+    this.loading.set(true); this.forbidden.set(false); this.failed.set(false); this.older.set(older);
     try {
       const before = older ? this.rows().at(-1)?.ts : undefined;
       const page = await firstValueFrom(this.api.audit(this.orgId(), PAGE, before));
       this.rows.set(older ? [...this.rows(), ...page] : page); this.more.set(page.length === PAGE);
-    } catch (e) { this.rows.set([]); this.forbidden.set((e as { status?: number }).status === 403); } finally { this.loading.set(false); }
+    } catch (e) {
+      const forbidden = (e as { status?: number }).status === 403;
+      // A failed refresh of the first page must not leave stale rows of another organisation; a failed older page keeps what is shown.
+      if (!older) { this.rows.set([]); this.more.set(false); }
+      this.forbidden.set(forbidden); this.failed.set(!forbidden);
+    } finally { this.loading.set(false); }
   }
 }
