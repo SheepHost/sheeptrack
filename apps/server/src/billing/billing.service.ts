@@ -5,7 +5,7 @@ import { PrismaService } from '../core/prisma.service.js';
 import { defaultPlanId, UsageService, usagePeriod } from '../core/usage.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import {
-  entitlementsOf, isModuleKey, isSoldPlan, LEGACY_PROJECT_PRODUCT, MAX_SEATS, MIN_SEATS, PAID, pickLimits, PLAN_KEYS, PLAN_MODULES, planRank, SOLD_PLANS,
+  entitlementsOf, isModuleKey, isSoldPlan, LEGACY_PROJECT_PRODUCT, MAX_SEATS, MIN_SEATS, PAID, pickLimits, PLAN_KEYS, LEGACY_PREMIUM_MODULES, PLAN_MODULES, planRank, SOLD_PLANS,
   type PlanKey, type SoldPlan,
 } from './catalog.js';
 import { billingLockKey, EntitlementsService } from './entitlements.service.js';
@@ -454,7 +454,7 @@ export class BillingService {
       if (product === 'premium') { if (qty > 0) raise('premium'); }
       else if (product === 'enterprise') { if (qty > 0) { raise('enterprise'); seats += qty; } }
       else if (product === LEGACY_PROJECT_PRODUCT) { if (qty > 0) raise('premium'); }
-      else if (product && isModuleKey(product)) { if (qty > 0) raise(PLAN_MODULES.premium.includes(product) ? 'premium' : 'enterprise'); }
+      else if (product && isModuleKey(product)) { if (qty > 0) raise(LEGACY_PREMIUM_MODULES.includes(product) ? 'premium' : 'enterprise'); }
       else {
         const plan = await tx.plan.findUnique({ where: { stripePriceId: it.price.id }, select: { id: true } });
         if (plan) legacy ??= plan; else if (paid) this.log.error(`subscription ${sub.id}: price ${it.price.id} matches no plan or product, nothing granted for it`);

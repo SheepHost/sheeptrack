@@ -60,6 +60,8 @@ pnpm -r build
 pnpm --filter @sheeptrack/server start      # http://localhost:3000
 ```
 
+The published Docker image includes the commercial `ee/` modules; they stay inactive without a licence key. Set `SHEEPTRACK_EE=off` to run without that code.
+
 Quick trial without Node: `docker compose up --build` (full stack, http://localhost:3000). The port only listens on `127.0.0.1` and the secrets are dev values: for production, see [docs/install.md](docs/install.md).
 
 Demo data (optional): add `http://localhost:3000` to a project's allowed origins, then

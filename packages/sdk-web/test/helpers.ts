@@ -73,6 +73,8 @@ export const tick = async (ms = 0) => {
 export async function until(ok: () => boolean, ms = 5000) {
   for (const end = performance.now() + ms; !ok() && performance.now() < end;) { await new Promise((r) => realTimeout(r, 20)); await vi.advanceTimersByTimeAsync(0); }
 }
+/** Real-time pause for the fingerprint file that the first `$error` imports on demand (it is the same module for the rest of the test). */
+export const lazyLoad = () => until(() => false, 300);
 export const useTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 
 /**

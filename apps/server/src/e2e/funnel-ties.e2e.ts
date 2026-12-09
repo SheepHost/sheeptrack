@@ -106,3 +106,38 @@ test('loose funnel breakdown: events of the same instant take the value of the l
     assert.deepEqual(r.groups.map((g: any) => [g.breakdown, g.steps[0].count]).sort(), [['aaa', 1], ['zzz', 1]], order);
   }
 });
+
+test('loose funnel breakdown: the group is the property of the first step event, even when another step happens earlier', async () => {
+  const pid = await setup();
+  await insert(pid, [
+    { n: 1, name: 'ft_b', did: 'l1', ms: -1000 }, { n: 2, name: 'ft_a', did: 'l1', props: { plan: 'pro' } },    // b before a: still 'pro'
+    { n: 3, name: 'ft_b', did: 'l2', ms: -1000, props: { plan: 'wrong' } }, { n: 4, name: 'ft_a', did: 'l2', props: { plan: 'free' } },
+    { n: 5, name: 'ft_a', did: 'l3', props: { plan: 'pro' } }, { n: 6, name: 'ft_b', did: 'l3', ms: 1000 },    // a first
+    { n: 7, name: 'ft_b', did: 'l4', props: { plan: 'pro' } },                                                   // no step 1: in no group
+  ]);
+  const r = await post(pid, 'funnel', { filters, windowSeconds: 3600, steps: [{ event: 'ft_a' }, { event: 'ft_b' }], breakdown: { property: 'plan' }, order: 'loose' });
+  assert.deepEqual(r.groups.map((g: any) => [g.breakdown, g.steps.map((s: any) => s.count)]).sort(), [['free', [1, 1]], ['pro', [2, 2]]]);
+});
+
+test('funnel: a conversion that starts inside the period completes inside the window, past the end of the period', async () => {
+  const pid = await setup();
+  const H = 3600_000;
+  await insert(pid, [
+    { n: 1, name: 'ft_a', did: 'p1', ms: -1000 }, { n: 2, name: 'ft_b', did: 'p1', ms: 2 * H },          // starts in the period, ends 2 h after it
+    { n: 3, name: 'ft_a', did: 'p2', ms: -1000 }, { n: 4, name: 'ft_b', did: 'p2', ms: 4 * H },          // past the window (3 h)
+    { n: 5, name: 'ft_a', did: 'p3', ms: 10 * H }, { n: 6, name: 'ft_b', did: 'p3', ms: 11 * H },        // starts after the period: not counted
+    { n: 7, name: 'ft_a', did: 'p4', ms: -1000 }, { n: 8, name: 'ft_b', did: 'p4', ms: 3 * H - 1000 },   // exactly on the window edge
+  ]);
+  const edge = { dateFrom: new Date(T.getTime() - H).toISOString(), dateTo: T.toISOString() };
+  const steps = [{ event: 'ft_a' }, { event: 'ft_b' }];
+  for (const order of ['strict', 'loose']) {
+    const r = await post(pid, 'funnel', { filters: edge, windowSeconds: 3 * 3600, steps, order });
+    assert.deepEqual(counts(r), [3, 2], order);
+    const d = await post(pid, 'funnel/dropped', { filters: edge, windowSeconds: 3 * 3600, steps, step: 2, order });
+    assert.deepEqual(d.users.map((u: any) => u.distinctId), ['p2'], order);
+  }
+  // a funnel breakdown and the previous period follow the same rule
+  const cmp = await post(pid, 'funnel', { filters: { dateFrom: T.toISOString(), dateTo: new Date(T.getTime() + 12 * H).toISOString() }, windowSeconds: 3 * 3600, steps, compare: true });
+  assert.deepEqual(counts(cmp), [1, 1]);
+  assert.deepEqual(counts(cmp.previous), [3, 2]);
+});

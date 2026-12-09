@@ -4,7 +4,7 @@ This folder contains SheepTrack's paid modules. They are under a commercial lice
 
 ## Rule
 
-Code outside `ee/` must not import code from `ee/`. It may only load it if it is present, so that an AGPL instance works without it.
+Code outside `ee/` must not import code from `ee/`. It may only load it if it is present, so that an AGPL instance works without it. The published Docker image does include `ee/`; it is inactive without a licence key.
 In the other direction, `ee/` can use the core: it does so through the package name `@sheeptrack/server/<path>.js` (the server's `dist`), never through a relative path. This way `ee/` and the server share the same classes (Nest injection, request context).
 
 ## Contents
@@ -18,7 +18,7 @@ In the other direction, `ee/` can use the core: it does so through the package n
 
 `apps/server/src/modules/ee-loader.ts` runs an `import()` whose path is computed at startup. In order:
 
-1. `SHEEPTRACK_EE=off`: nothing is loaded (community instance, even if `ee/` is there).
+1. `SHEEPTRACK_EE=off`: nothing is loaded (community instance, even if `ee/` is there, as in the published image).
 2. `SHEEPTRACK_EE_DIR`: explicit path (a folder with `dist/index.js`, or a file). A wrong path stops startup.
 3. `<repo>/ee/server/dist/index.js`, then the `@sheeptrack/ee-server` package installed next to the server (Docker image).
 

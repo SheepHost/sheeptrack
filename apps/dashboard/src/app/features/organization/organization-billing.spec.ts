@@ -12,8 +12,8 @@ const catalog: BillingCatalog = {
   enabled: true, defaultCurrency: 'eur', currencies: ['eur', 'usd'],
   plans: [
     { key: 'free', name: 'Free', prices: {}, limits: { events_per_month: 50_000, replay_sessions_per_month: 100, replay_bytes_per_month: 500 * 1024 ** 2 }, modules: [], projects: 1 },
-    { key: 'premium', name: 'Premium', prices: { eur: { unitAmount: 1999, interval: 'month' }, usd: { unitAmount: 2199, interval: 'month' } }, limits: { events_per_month: 1_000_000, replay_sessions_per_month: 2000, replay_bytes_per_month: 20 * 1024 ** 3 }, modules: ['ai_replay', 'extended_replay', 's3_export'], projects: null },
-    { key: 'enterprise', name: 'Enterprise', prices: { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 } }, limits: { events_per_month: 5_000_000 }, modules: ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'], projects: null },
+    { key: 'premium', name: 'Premium', prices: { eur: { unitAmount: 1999, interval: 'month' }, usd: { unitAmount: 2199, interval: 'month' } }, limits: { events_per_month: 1_000_000, replay_sessions_per_month: 2000, replay_bytes_per_month: 20 * 1024 ** 3 }, modules: ['extended_replay', 's3_export'], projects: null },
+    { key: 'enterprise', name: 'Enterprise', prices: { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 } }, limits: { events_per_month: 5_000_000 }, modules: ['extended_replay', 's3_export', 'sso', 'audit_log_advanced'], projects: null },
   ],
 };
 const base: Billing = {
@@ -97,7 +97,9 @@ describe('OrganizationBilling', () => {
     expect(text(card(el, 'premium'))).toMatch(/1[,\s\u202f\u00a0]?000[,\s\u202f\u00a0]?000/);
     expect(text(card(el, 'premium'))).toMatch(/20[.,]00 (GB|Go)/);
     expect(text(card(el, 'free'))).toMatch(/500 (MB|Mo)/);
-    expect(text(card(el, 'premium'))).toMatch(/AI summaries|Résumés IA/);
+    expect(text(card(el, 'premium'))).not.toMatch(/AI summaries|Résumés IA/);
+    expect(text(card(el, 'premium'))).toMatch(/Extended replay|Replays longue durée/);
+    expect(el.querySelector('[data-test="planned-modules"]')?.textContent).toMatch(/(AI summaries|Résumés IA).*(coming soon|bientôt)/);
     expect(text(card(el, 'enterprise'))).toMatch(/Everything in Premium|Tout Premium/);
     expect(text(card(el, 'enterprise'))).toMatch(/SSO/);
     expect(card(el, 'free').querySelector('button')).toBeNull(); // nothing to buy on the free plan
@@ -172,7 +174,7 @@ describe('OrganizationBilling', () => {
   });
 
   it('Premium subscribed: the card is current and disabled, Enterprise is an upgrade through PATCH (no Stripe page)', async () => {
-    const { f, el, stub, go } = await render({ status: 'active', billingPlan: 'premium', hasCustomer: true, modules: ['ai_replay'] });
+    const { f, el, stub, go } = await render({ status: 'active', billingPlan: 'premium', hasCustomer: true, modules: ['extended_replay', 's3_export'] });
     expect(choose(el, 'premium').disabled).toBe(true);
     expect(text(choose(el, 'premium'))).toMatch(/Current plan|Plan actuel/);
     expect(text(choose(el, 'enterprise'))).toMatch(/Upgrade to Enterprise|Passer à Entreprise/);
