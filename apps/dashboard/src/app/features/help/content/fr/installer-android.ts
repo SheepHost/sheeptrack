@@ -80,7 +80,9 @@ Le replay capture des images de l'écran (2 images par seconde pendant l'interac
 - les vues passées à \`SheepTrack.mask(view)\` ;
 - les écrans entiers désignés par \`SheepTrack.noCapture(activity)\`.
 
-Les autres textes et images sont enregistrés tels qu'ils s'affichent. Les fenêtres avec \`FLAG_SECURE\` et les boîtes de dialogue ne sont pas capturées. En Compose, ajoutez \`Modifier.sheepMask()\` à chaque champ sensible : les champs Compose ne sont pas détectés automatiquement. \`SheepTrack.replay.pause()\` et \`resume()\` suspendent l'enregistrement sur un écran sensible. \`ReplayOptions(wifiOnly = true)\` retient l'envoi jusqu'à un réseau non facturé au volume.`,
+Les autres textes et images sont enregistrés tels qu'ils s'affichent. Les fenêtres avec \`FLAG_SECURE\` et les boîtes de dialogue ne sont pas capturées. En Compose, ajoutez \`Modifier.sheepMask()\` à chaque champ sensible : les champs Compose ne sont pas détectés automatiquement. \`SheepTrack.replay.pause()\` et \`resume()\` suspendent l'enregistrement sur un écran sensible. \`ReplayOptions(wifiOnly = true)\` retient l'envoi jusqu'à un réseau non facturé au volume.
+
+Chaque option, méthode, événement et limite est listé dans la [référence du SDK Android](https://github.com/SheepHost/sheeptrack/blob/main/docs/sdk-android.md) (en anglais).`,
     },
   ],
   related: ['prise-en-main', 'installer-sdk-web', 'identifier-utilisateurs', 'evenements-personnalises', 'erreurs-et-sourcemaps'],

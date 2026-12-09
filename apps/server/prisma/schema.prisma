@@ -142,6 +142,8 @@ model Organization {
   auditLogs      AuditLog[]
   usage          OrgUsage[]
   projectUsage   ProjectUsage[]
+  usageDaily     OrgUsageDaily[]
+  meteringState  OrgMeteringState?
   domains        OrgDomain[]
   ssoConnections SsoConnection[]
 
@@ -159,6 +161,8 @@ model User {
   totpEnabled    Boolean         @default(false) @map("totp_enabled")
   /// Last accepted TOTP time step (30 s counter): a code is never accepted twice
   totpLastStep   Int?            @map("totp_last_step")
+  /// SHA-256 of each unused TOTP backup code; a code is removed when used
+  totpBackupHashes String[]      @default([]) @map("totp_backup_hashes")
   /// Bumped to revoke every session (JWT claim `sv`)
   sessionVersion Int             @default(0) @map("session_version")
   oidcIssuer     String?         @map("oidc_issuer")
@@ -444,6 +448,28 @@ model ProjectUsage {
   @@map("project_usage")
 }
 
+/// Per-day usage (UTC day): rolled up by the nightly metering for closed days, flag_evaluations incremented as they are counted.
+model OrgUsageDaily {
+  organizationId String       @map("organization_id") @db.Uuid
+  day            DateTime     @db.Date
+  /// events | replay_sessions | replay_bytes | projects | flag_evaluations
+  metric         String
+  value          BigInt       @default(0)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, day, metric])
+  @@map("org_usage_daily")
+}
+
+/// Last UTC day whose rollup in org_usage_daily is complete; the nightly metering resumes the day after.
+model OrgMeteringState {
+  organizationId String       @id @map("organization_id") @db.Uuid
+  rolledThrough  DateTime     @map("rolled_through") @db.Date
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("org_metering_state")
+}
+
 model Person {
   projectId      String   @map("project_id") @db.Uuid
   organizationId String   @map("organization_id") @db.Uuid
@@ -475,6 +501,8 @@ model Event {
   // Also in the database, not expressible here: covering indexes (project_id, name, ts) INCLUDE (...) and (project_id, ts) INCLUDE (...)
   // for index-only scans (migration analytics_perf), which replace the plain (project_id, name, ts) index.
   @@index([projectId, distinctId, ts])
+  // Also in the database only (migration issues_explorer_indexes): partial (project_id, session_id, ts) WHERE session_id IS NOT NULL, and
+  // (project_id, (props ->> 'fingerprint'), ts) WHERE name = '$error' for the occurrences of an issue.
   @@index([projectId, receivedAt])
   @@map("events")
 }
@@ -614,6 +642,7 @@ model Issue {
 
   @@unique([projectId, fingerprint])
   @@index([projectId, lastSeen(sort: Desc)])
+  @@index([projectId, firstSeen(sort: Desc)])
   @@index([projectId, githubState])
   @@map("issues")
 }

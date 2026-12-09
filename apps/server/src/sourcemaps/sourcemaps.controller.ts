@@ -1,8 +1,10 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Param, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Param, Post, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBody, ApiConsumes, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import type { Request } from 'express';
 import { IsOptional, IsString, Length } from 'class-validator';
 import { MinRole, Scope, RateTier, Tenant } from '../auth/decorators.js';
+import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { SourcemapsService } from './sourcemaps.service.js';
@@ -16,6 +18,19 @@ export class UploadSourcemapDto {
 }
 
 const MAX_BYTES = 50 * 1_048_576;
+
+/** Cancels the S3 write when the client is gone or the write alone takes longer than the upload timeout (the body read has its own timer, see UploadGate). */
+export function writeSignal(req: Request, timeoutMs: number): AbortSignal {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(new Error('Source map write timed out')), timeoutMs);
+  timer.unref?.();
+  const res = req.res;
+  const onClose = () => { if (!res?.writableFinished) ctl.abort(new Error('Client closed the connection')); };
+  res?.once('close', onClose);
+  ctl.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+  res?.once('finish', () => { clearTimeout(timer); res.off('close', onClose); });
+  return ctl.signal;
+}
 
 /** FR-DBG-03. Private key with the "sourcemaps" scope (one project per key); used by the CLI. */
 @ApiTags('sourcemaps')
@@ -31,10 +46,10 @@ export class SourcemapsController {
   @Post()
   @HttpCode(201)
   @UseInterceptors(UploadGate, FileInterceptor('file', { limits: { fileSize: MAX_BYTES, files: 1 } }))
-  async upload(@Tenant() t: TenantStore, @UploadedFile() file: Express.Multer.File | undefined, @Body() dto: UploadSourcemapDto) {
+  async upload(@Req() req: Request, @Tenant() t: TenantStore, @UploadedFile() file: Express.Multer.File | undefined, @Body() dto: UploadSourcemapDto) {
     if (!t.projectId) throw new ForbiddenException('Use a project API key with the "sourcemaps" scope');
     if (!file) throw new BadRequestException('Multipart field "file" is required');
-    const row = await this.maps.upload(t.orgId!, t.projectId, dto.release, dto.name ?? file.originalname, file.buffer);
+    const row = await this.maps.upload(t.orgId!, t.projectId, dto.release, dto.name ?? file.originalname, file.buffer, writeSignal(req, config.sourcemapUpload.timeoutMs));
     await this.audit.log(t.orgId!, t.principal, 'sourcemap.upload', row.id, { release: row.release, file: row.file });
     return row;
   }
