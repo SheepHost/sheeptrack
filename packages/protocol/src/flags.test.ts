@@ -39,3 +39,16 @@ test('semver vectors', () => {
   assert.ok(v.semver.length > 20);
   for (const c of v.semver) assert.equal(semverCmp(c.a, c.b), c.cmp, `${c.a} vs ${c.b}`);
 });
+
+test('payloads: a variant named like an Object.prototype member has no payload unless it declares one', () => {
+  for (const k of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+    const flag = { key: 'f', active: true, rollout_percent: 100, groups: [{ conditions: [], variant: k }], variants: [{ key: k, weight: 100 }] };
+    const r = evaluateFlag(flag, 'u1');
+    assert.deepEqual(r, { enabled: true, variant: k }, k);
+    assert.equal('payload' in r, false, k);
+    assert.deepEqual(evaluateFlag({ ...flag, payloads: { [k]: { a: 1 } } }, 'u1'), { enabled: true, variant: k, payload: { a: 1 } }, k);
+  }
+  const bool = { key: 'f', active: true, rollout_percent: 100, groups: [] };
+  assert.equal('payload' in evaluateFlag(bool, 'u1'), false);
+  assert.deepEqual(evaluateFlag({ ...bool, payloads: { true: 'on' } }, 'u1'), { enabled: true, payload: 'on' });
+});

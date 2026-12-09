@@ -144,7 +144,7 @@ export function evaluateFlag(flag: FlagDefinition, distinctId: string, props: Re
   if (!group) return { enabled: false };
   const rollout = group.rollout_percent ?? flag.rollout_percent;
   if (bucket(flag.key, distinctId) * 100 >= rollout) return { enabled: false };
-  if (!flag.variants?.length) return withPayload({ enabled: true }, flag.payloads?.['true']);
+  if (!flag.variants?.length) return withPayload({ enabled: true }, ownValue(flag.payloads, 'true'));
   let variant = group.variant;
   if (!variant) {
     const b = bucket(flag.key, distinctId, '.variant') * 100;
@@ -152,7 +152,12 @@ export function evaluateFlag(flag: FlagDefinition, distinctId: string, props: Re
     variant = flag.variants[flag.variants.length - 1].key;
     for (const v of flag.variants) { acc += v.weight; if (b < acc) { variant = v.key; break; } }
   }
-  return withPayload({ enabled: true, variant }, flag.payloads?.[variant]);
+  return withPayload({ enabled: true, variant }, ownValue(flag.payloads, variant));
+}
+
+/** A property of a plain object, only if the object has it itself: `constructor` or `toString` are not payloads. */
+export function ownValue<T>(o: Record<string, T> | undefined, k: string): T | undefined {
+  return o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined;
 }
 
 // Omit absent payloads so results compare equal across languages (no undefined/null ambiguity).

@@ -659,11 +659,11 @@ export class IngestService {
     const ids = cohortIds(all).filter((id) => UUID_RE.test(id));
     const { traits, memberOf } = await this.cohorts.flagContext(p.orgId, p.id, distinctId, ids);
     const props = flagProps(body.properties as Record<string, unknown> | undefined, traits, distinctId, this.geo.country(ip));
-    const flags: FlagsResponse['flags'] = {};
-    for (const f of all) {
+    // fromEntries defines own properties: a flag keyed `__proto__` is an entry like any other, not an assignment to the prototype.
+    const flags: FlagsResponse['flags'] = Object.fromEntries(all.map((f) => {
       const r = resolveCohorts(f, memberOf);
-      flags[f.key] = evaluateFlag(r.flag, distinctId, { ...props, ...r.props });
-    }
+      return [f.key, evaluateFlag(r.flag, distinctId, { ...props, ...r.props })] as const;
+    }));
     this.usage.add(p.orgId, 'flag_evaluations', all.length);
     return { flags };
   }
