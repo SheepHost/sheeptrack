@@ -113,7 +113,7 @@ Le SDK écoute l'API History : les changements de route d'une application monopa
 
 Le SDK retire déjà des URL les paramètres courants comme \`token\`, \`password\`, \`email\` ou \`code\`.
 
-La référence complète (chaque méthode, événement réservé, limite, comportement hors ligne et recette par framework) est dans la [référence du SDK web](https://github.com/TuroYT/sheeptrack/blob/main/docs/sdk-web.md) (en anglais). Pour envoyer des événements depuis votre propre code, voir le [protocole d'ingestion](https://github.com/TuroYT/sheeptrack/blob/main/docs/ingestion-protocol.md).`,
+La référence complète (chaque méthode, événement réservé, limite, comportement hors ligne et recette par framework) est dans la [référence du SDK web](https://github.com/SheepHost/sheeptrack/blob/main/docs/sdk-web.md) (en anglais). Pour envoyer des événements depuis votre propre code, voir le [protocole d'ingestion](https://github.com/SheepHost/sheeptrack/blob/main/docs/ingestion-protocol.md).`,
     },
     {
       id: 'verifier-et-marquer',

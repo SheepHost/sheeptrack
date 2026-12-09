@@ -108,7 +108,7 @@ Sends the buffered events and the offline queue now, on the SDK's background thr
 fun captureException(t: Throwable)
 ```
 
-Sends a handled error as `$error` (`message`, `stack` cut at 8192 characters, `type` = class name, `fingerprint`, `release`).
+Sends a handled error as `$error` (`message`, `stack` cut at 8192 characters, `type` = class name, `fingerprint`, `release`). E-mail addresses, Bearer tokens and JWTs are replaced in the message and the stack.
 
 ### `SheepTrack.mask(view)`
 
@@ -250,7 +250,7 @@ Nothing is collected until the project configuration has been downloaded (a cach
 | `personalization` | `identify` works (and needs `analytics` too). |
 | `marketing` | No effect inside the SDK; it is stored and reported as proof. |
 
-A choice is valid for `validity_days` (default 180) and for one policy version. Each choice sends a receipt to `POST /i/v1/consent` through the offline queue. Withdrawing `analytics` deletes the stored id, session, flags cache and crash files, purges the queued events, and starts a new anonymous id; withdrawing `replay` purges queued replay chunks and discards the one being built.
+A choice is valid for `validity_days` (default 180) and for one policy version. A choice made before any configuration is known is kept as pending: it takes the policy version of the configuration when it arrives (if still within its validity) and its receipt is sent then, never with version 0. A stored choice that has expired or belongs to another policy version no longer holds: the queued events and replay chunks, the stored id, session, flags cache and crash files are deleted (consent receipts are kept) and a new anonymous id is started. Each choice sends a receipt to `POST /i/v1/consent` through the offline queue. Withdrawing `analytics` deletes the stored id, session, flags cache and crash files, purges the queued events, and starts a new anonymous id; withdrawing `replay` purges queued replay chunks and discards the one being built.
 
 ## Events
 
@@ -259,7 +259,7 @@ A choice is valid for `validity_days` (default 180) and for one policy version. 
 | `$screen` | Each Activity resume (`autoScreens`) and each `screen()` call. | `screen`, `name`, plus the context below. |
 | `$session_end` | A session expired and the next activity starts a new one. Dated at the last activity of the old session. | Context. |
 | `$identify` | `identify`. | Top level `anonymous_id`, `traits`. |
-| `$error` | An uncaught crash (sent at the next launch) or `captureException`. | `message`, `stack` (8192), `type`, `fingerprint`, `release`. |
+| `$error` | An uncaught crash (sent at the next launch) or `captureException`. | `message`, `stack` (8192), `type`, `fingerprint`, `release`. E-mail addresses, Bearer tokens and JWTs are replaced in text. |
 | `$feature_flag_called` | First evaluation of a flag per session. | `flag`, `enabled`, `variant`. |
 | your events | `track`. | Context plus yours. |
 
@@ -304,7 +304,7 @@ The `release` of an error is `versionName+versionCode`, restricted to letters, d
 
 Frames are captured with `PixelCopy` (API 26 and above; a software draw below), scaled, masked, encoded as WebP and gzipped off the main thread, then sent as `POST /i/v1/replay/{sessionId}/frames`. Replay starts only when the project enables it, the `replay` and `analytics` consent are granted, `ReplayOptions.enabled` is true, the session falls inside the project's replay sample rate (or a trigger fires: an error, a named event, or a screen name matching a pattern), and the window is not `FLAG_SECURE` or marked `noCapture`.
 
-Before encoding, the SDK blacks out every `EditText`, password field, `WebView`, view passed to `mask` and Compose `sheepMask` area. A touch inside a masked area is recorded without coordinates. Dialogs are not captured.
+Before encoding, the SDK blacks out every `EditText`, password field, `WebView`, view passed to `mask` and Compose `sheepMask` area. A touch inside a masked area is recorded without coordinates. Other text and images are recorded as they appear. Dialogs are not captured.
 
 ## De-obfuscating stack traces
 

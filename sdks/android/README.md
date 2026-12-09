@@ -17,12 +17,12 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.github.TuroYT.sheeptrack:sheeptrack:<tag>")
-    implementation("com.github.TuroYT.sheeptrack:sheeptrack-compose:<tag>")  // optional
+    implementation("com.github.SheepHost.sheeptrack:sheeptrack:<tag>")
+    implementation("com.github.SheepHost.sheeptrack:sheeptrack-compose:<tag>")  // optional
 }
 ```
 
-Replace `<tag>` with a release tag (for example `android-v0.1.0`). Build status: `https://jitpack.io/#TuroYT/sheeptrack`.
+Replace `<tag>` with a release tag (for example `android-v0.1.0`). Build status: `https://jitpack.io/#SheepHost/sheeptrack`.
 
 ## Integration
 
@@ -62,10 +62,10 @@ Permissions added by the manifest merger: `INTERNET`, `ACCESS_NETWORK_STATE`. Ev
   touch. Bitmap is scaled (`ReplayOptions.scale`, default 0.5), masked, then WebP-encoded on a background thread (never on main).
   Chunks of 5 s or 1 MB -> `POST /i/v1/replay/{sid}/frames?key=&seq=`. `ReplayOptions(wifiOnly = true)` holds chunks until unmetered.
   Windows with `FLAG_SECURE` and dialogs are not captured.
-- **Masking** (before encoding, always on): every `EditText`, any view passed to `SheepTrack.mask(view)` (or with `tag = "sheeptrack-mask"`),
+- **Masking** (before encoding, always on): every `EditText`, password `TextView`, every `WebView` (blacked out whole), any view passed to `SheepTrack.mask(view)` (or with `tag = "sheeptrack-mask"`),
   whole screens via `SheepTrack.noCapture(activity)`. Rectangles are computed before and after the copy and both are blacked out.
   Compose: add `implementation(project(":sheeptrack-compose"))` and use `Modifier.sheepMask()`; Compose text fields are not detected
-  automatically, mask each sensitive one. Views mapped through custom `WebView` content are not inspected.
+  automatically, mask each sensitive one. Other text and images are not masked.
 - **Errors**: a chained `Thread.setDefaultUncaughtExceptionHandler` writes a `$error` event (message, stack, type, fingerprint,
   release=`versionName+versionCode`) to disk; it is sent at the next launch. `SheepTrack.captureException(t)` for handled ones.
 

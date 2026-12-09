@@ -128,3 +128,17 @@ test('rollback to a version whose dependency was deleted is refused, nothing cha
   assert.match(r.text, /not found/);
   assert.equal((await get(child.id)).version, 2);
 });
+
+test('an update that changes nothing (rules sent in another key order than they are stored) adds no version and no audit entry', async () => {
+  const f = await make({ filters: [{ rollout_percent: 30, conditions: [] }] });
+  const v = (await get(f.id)).version;
+  const audit = async () => (await h.owner.query(`SELECT 1 FROM audit_log WHERE organization_id = $1 AND action = 'flag.update' AND target = $2`, [A.orgId, f.id])).rows.length;
+  const same = await A.client.req('PATCH', `${base()}/flags/${f.id}`, { filters: [{ rollout_percent: 30, conditions: [] }], name: f.name, rolloutPercent: 100 });
+  assert.equal(same.status, 200, same.text);
+  assert.equal(same.json.version, v);
+  assert.equal(await audit(), 0);
+  assert.equal((await A.client.req('POST', `${base()}/flags/${f.id}/toggle`, { active: true })).json.version, v, 'toggle to the current state');
+  const real = await A.client.req('PATCH', `${base()}/flags/${f.id}`, { filters: [{ rollout_percent: 31, conditions: [] }] });
+  assert.equal(real.json.version, v + 1);
+  assert.equal(await audit(), 1);
+});

@@ -76,13 +76,13 @@ De-obfuscating Android stack traces (the R8 or ProGuard \`mapping.txt\` file) is
 
 Replay captures screen images (2 per second during interaction, scaled to half size). Before sending, the SDK blacks out:
 
-- every \`EditText\`;
+- every \`EditText\`, password field (also a \`TextView\` with a password input type) and \`WebView\`;
 - views passed to \`SheepTrack.mask(view)\`;
 - whole screens marked with \`SheepTrack.noCapture(activity)\`.
 
-Windows with \`FLAG_SECURE\` and dialogs are not captured. In Compose, add \`Modifier.sheepMask()\` to each sensitive field: Compose fields are not detected automatically. \`SheepTrack.replay.pause()\` and \`resume()\` suspend recording on a sensitive screen. \`ReplayOptions(wifiOnly = true)\` holds uploads until an unmetered network.
+Other text and images are recorded as they appear. Windows with \`FLAG_SECURE\` and dialogs are not captured. In Compose, add \`Modifier.sheepMask()\` to each sensitive field: Compose fields are not detected automatically. \`SheepTrack.replay.pause()\` and \`resume()\` suspend recording on a sensitive screen. \`ReplayOptions(wifiOnly = true)\` holds uploads until an unmetered network.
 
-Every option, method, event and limit is listed in the [Android SDK reference](https://github.com/TuroYT/sheeptrack/blob/main/docs/sdk-android.md).`,
+Every option, method, event and limit is listed in the [Android SDK reference](https://github.com/SheepHost/sheeptrack/blob/main/docs/sdk-android.md).`,
     },
   ],
   related: ['prise-en-main', 'installer-sdk-web', 'identifier-utilisateurs', 'evenements-personnalises', 'erreurs-et-sourcemaps'],

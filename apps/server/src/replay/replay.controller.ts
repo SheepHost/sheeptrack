@@ -5,17 +5,20 @@ import { MinRole, Resource, Tenant } from '../auth/decorators.js';
 import { AuditService } from '../core/audit.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { SessionsQuery } from './dto.js';
-import { ReplayService } from './replay.service.js';
+import { chunkForClient, ReplayService } from './replay.service.js';
 
-/** Relays one gzip chunk blob (shared with the public share-link routes, which pass their own `no-store`: a revoked link must stop working at once). */
+/** Relays one stored chunk, gzip as stored when the client accepts it (shared with the public share-link routes, which pass their own `no-store`: a revoked link must stop working at once). */
 export async function sendChunk(replay: ReplayService, res: Response, orgId: string, projectId: string, sessionId: string, seqRaw: string, cacheControl = 'private, max-age=300') {
   if (!/^\d{1,7}$/.test(seqRaw)) throw new BadRequestException('seq must be a non-negative integer');
-  const gz = await replay.chunkGzip(orgId, projectId, sessionId, Number(seqRaw));
+  const stored = await replay.chunkBlob(orgId, projectId, sessionId, Number(seqRaw));
+  // The stored gzip bytes go out as they are; they are only converted for a client that refuses gzip (or when the store inflated them).
+  const { data, gzipped } = await chunkForClient(stored, Boolean(res.req.acceptsEncodings('gzip')));
   res.setHeader('Content-Type', 'application/json');
-  res.setHeader('Content-Encoding', 'gzip');
-  res.setHeader('Content-Length', String(gz.length));
+  if (gzipped) res.setHeader('Content-Encoding', 'gzip');
+  res.setHeader('Vary', 'Accept-Encoding');
+  res.setHeader('Content-Length', String(data.length));
   res.setHeader('Cache-Control', cacheControl);
-  res.end(gz);
+  res.end(data);
 }
 
 /** Session list, detail and replay chunks (FR-RPW-07/08/16). */

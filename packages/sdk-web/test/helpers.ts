@@ -6,6 +6,8 @@ export const baseCfg = (over: Partial<RemoteConfig> = {}): RemoteConfig => ({
   replay: { enabled: true, sample_rate: 1, mask: { all_inputs: true, block_selector: '', ignore_url_params: [] } },
   consent: null, flags_etag: 'e', ...over,
 });
+/** What the SDK keeps in localStorage under pt_cfg: the config and the time it was fetched. */
+export const cfgCache = (cfg: unknown, t = Date.now()) => JSON.stringify({ t, c: cfg });
 export const consentCfg = (over: object = {}): RemoteConfig['consent'] => ({
   enabled: true, version: 1, exempt_analytics: false, respect_gpc: true, validity_days: 180, regions: 'always',
   categories: [{ key: 'necessary', required: true }, { key: 'analytics', required: false }, { key: 'replay', required: false }, { key: 'personalization', required: false }],

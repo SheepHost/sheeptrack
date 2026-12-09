@@ -124,5 +124,14 @@ internal fun uuid7(nowMs: Long = System.currentTimeMillis()): String {
 internal fun isoTs(ms: Long = System.currentTimeMillis()): String =
     java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(ms))
 
+/**
+ * Free text without e-mail addresses, Bearer tokens and JWTs (error messages and stack traces), same replacements as redactText in the web SDK.
+ * Lengths are bounded in the patterns so a long run of word characters stays linear.
+ */
+private val BEARER = Regex("\\bBearer\\s+[\\w.~+/=-]+", RegexOption.IGNORE_CASE)
+private val JWT = Regex("\\beyJ[\\w-]{5,}\\.[\\w-]{5,}\\.[\\w-]*")
+private val EMAIL = Regex("[\\w.+%-]{1,64}@[\\w-]{1,63}(?:\\.[\\w-]{1,63})+")
+internal fun redactText(t: String): String = t.replace(BEARER, "Bearer [redacted]").replace(JWT, "[jwt]").replace(EMAIL, "[email]")
+
 /** "versionName+versionCode", restricted to what the source-map upload accepts (server safeRelease). */
 internal fun release(version: String, build: String): String = "$version+$build".replace(Regex("[^A-Za-z0-9_.+@-]"), "_").take(100)
