@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
+import { readFileSync } from 'node:fs';
 import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
 import { isStorableText } from '../core/text.js';
 import {
   MAX_FRAME_LINE, MAX_SEQ, MAX_STACK_LINES, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls,
-  MAX_UA_CHARS, normalizeErrorMessage, normalizeStackFrame, originAllowed, refererOrigin, parseBatch, parseSeq, parseUA, resolveCohorts, splitStackFrame, stackFrames,
+  MAX_UA_CHARS, normalizeErrorMessage, normalizeStackFrame, originAllowed, refererOrigin, parseBatch, parseConsentReceipt, parseSeq, parseUA, resolveCohorts, splitStackFrame, stackFrames, withdrawChoices,
 } from './ingest.lib.js';
 
 const ev = (over: Record<string, unknown> = {}) => ({ id: '0192f1c2-7b1e-7c3a-9a55-3f1d2c0e8b11', event: '$pageview', ts: '2026-10-20T10:12:03.120Z', distinct_id: 'anon_1', ...over });
@@ -460,4 +461,24 @@ test('parseSeq: decimal digits from 0 to 1 000 000, nothing Number() would let t
   for (const bad of ['', ' ', ' 5', '5 ', '0x10', '1e3', '1e0', '-1', '+1', '1.5', '1,5', '1000001', '99999999', '00000000', 'Infinity', 'NaN', '٣', '5\n', null, undefined, 5, ['5'], {}]) {
     assert.equal(parseSeq(bad), null, JSON.stringify(bad));
   }
+});
+
+// Shared with the web and Android SDK tests: the receipts they really send must be accepted and recorded by the server rules.
+const RECEIPTS = JSON.parse(readFileSync(new URL('../../../../packages/protocol/test-vectors/consent-receipts.json', import.meta.url), 'utf8')) as {
+  cases: { name: string; receipt: unknown; previous: Record<string, boolean> | null; stored: Record<string, boolean> | null }[];
+};
+for (const c of RECEIPTS.cases) {
+  test(`consent receipt fixture: ${c.name}`, () => {
+    if (c.stored === null) return assert.throws(() => parseConsentReceipt(c.receipt), { status: 400 });
+    const r = parseConsentReceipt(c.receipt);
+    assert.deepEqual(r.source === 'withdraw' ? withdrawChoices(r.choices, c.previous) : r.choices, c.stored);
+  });
+}
+
+test('withdrawChoices: edges (empty, only necessary, previous without the category, false stays false)', () => {
+  assert.deepEqual(withdrawChoices({}, { analytics: true }), {});
+  assert.deepEqual(withdrawChoices({ necessary: true }, undefined), { necessary: true });
+  assert.deepEqual(withdrawChoices({ analytics: true }, {}), { analytics: false });
+  assert.deepEqual(withdrawChoices({ analytics: false }, { analytics: true }), { analytics: false });
+  assert.deepEqual(withdrawChoices({ analytics: true }, { analytics: true }), { analytics: true });
 });

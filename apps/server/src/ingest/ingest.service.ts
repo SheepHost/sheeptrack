@@ -3,8 +3,8 @@ import { Interval } from '@nestjs/schedule';
 import type { Request } from 'express';
 import { gzipSync } from 'node:zlib';
 import {
-  CONSENT_CATEGORIES, LIMITS, evaluateFlag,
-  type ConsentCategory, type ConsentRecord, type ConsentState, type FlagDefinition, type FlagsResponse, type RemoteConfig,
+  LIMITS, evaluateFlag,
+  type ConsentCategory, type ConsentState, type FlagDefinition, type FlagsResponse, type RemoteConfig,
 } from '@sheeptrack/protocol';
 import { Prisma, type ConsentConfig } from '../generated/prisma/client.js';
 import { FRUSTRATION_SQL } from '../replay/replay-workflow.lib.js';
@@ -23,8 +23,8 @@ import { ipBucket, sniffApiKey } from './guard.lib.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import { effectiveActive, toFlagDefinition } from '../flags/flags.lib.js';
 import {
-  SESSION_ID_RE, TtlCache, MAX_SEQ, parseSeq, clampTs, cohortIds, consoleLevels, consentAllows, errorFingerprint, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, refererOrigin, parseUA, resolveCohorts,
-  type CleanEvent, type ConsentLogLite, type ConsentPolicy, type parseBatch,
+  SESSION_ID_RE, TtlCache, MAX_SEQ, parseSeq, clampTs, cohortIds, consoleLevels, consentAllows, errorFingerprint, parseConsentReceipt, withdrawChoices, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, refererOrigin, parseUA, resolveCohorts,
+  type CleanEvent, type ConsentChoices, type ConsentLogLite, type ConsentPolicy, type parseBatch,
 } from './ingest.lib.js';
 
 export interface DoctorCheck { id: string; ok: boolean; message: string; fix?: string }
@@ -275,23 +275,20 @@ export class IngestService {
   }
 
   async recordConsent(p: ProjectCtx, body: unknown, ip: string | undefined) {
-    if (!isObject(body)) throw new BadRequestException('Invalid body');
-    const r = body as unknown as ConsentRecord;
-    if (typeof r.consent_id !== 'string' || !r.consent_id || r.consent_id.length > 100 || !isStorableText(r.consent_id)) throw new BadRequestException('consent_id required');
-    if (!Number.isInteger(r.policy_version) || r.policy_version < 0 || r.policy_version > 2_147_483_647) throw new BadRequestException('policy_version must be an integer from 0 to 2147483647'); // an int column
-    if (!['banner', 'api', 'sheet', 'withdraw'].includes(r.source)) throw new BadRequestException('Invalid source');
-    if (!isObject(r.choices) || Object.entries(r.choices).some(([k, v]) => !CONSENT_CATEGORIES.includes(k as ConsentCategory) || typeof v !== 'boolean')) {
-      throw new BadRequestException('choices must map categories to booleans');
-    }
-    // A withdrawal cannot grant anything: a receipt that claims it does would be read as a valid consent by consentAllows.
-    if (r.source === 'withdraw' && Object.values(r.choices).includes(true)) throw new BadRequestException('A withdraw receipt cannot grant a category');
+    const r = parseConsentReceipt(body);
     // A receipt can only cite a published policy version: an inflated number would satisfy every future re-consent.
     const policy = await this.policy(p);
-    if (policy && r.policy_version > policy.version) throw new BadRequestException('policy_version is newer than the published policy');
-    const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentLog.create({
-      data: { projectId: p.id, organizationId: p.orgId, consentId: r.consent_id, policyVersion: r.policy_version, choices: r.choices, source: r.source, country: this.geo.country(ip) },
-    }));
-    this.consentLogs.set(`${p.id}|${r.consent_id}`, { choices: r.choices, ts: row.ts, policyVersion: r.policy_version });
+    if (policy && r.policyVersion > policy.version) throw new BadRequestException('policy_version is newer than the published policy');
+    // A withdrawal is always recorded; it can keep what the previous receipt granted, never add a grant.
+    const row = await this.prisma.withOrg(p.orgId, async (tx) => {
+      let choices = r.choices;
+      if (r.source === 'withdraw') { // read in the same transaction, not from the cache: another instance may have recorded the grant
+        const prev = await tx.consentLog.findFirst({ where: { projectId: p.id, consentId: r.consentId }, orderBy: { ts: 'desc' }, select: { choices: true } });
+        choices = withdrawChoices(r.choices, prev?.choices as ConsentChoices | undefined);
+      }
+      return tx.consentLog.create({ data: { projectId: p.id, organizationId: p.orgId, consentId: r.consentId, policyVersion: r.policyVersion, choices, source: r.source, country: this.geo.country(ip) } });
+    });
+    this.consentLogs.set(`${p.id}|${r.consentId}`, { choices: row.choices as ConsentLogLite['choices'], ts: row.ts, policyVersion: r.policyVersion });
     return { id: row.id };
   }
 

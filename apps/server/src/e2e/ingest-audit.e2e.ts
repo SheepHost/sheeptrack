@@ -286,13 +286,23 @@ test('rotating the public key with no overlap revokes the old key at once, the 3
   assert.deepEqual([await probe(k2), await probe(k3), await probe(k4)], [401, 401, 200]);
 });
 
-test('consent receipts: a withdrawal cannot grant, policy_version must fit an int (were a stored grant and a 500)', async () => {
+test('consent receipts: a withdrawal is always recorded and never grants, policy_version must fit an int (were a stored grant and a 500)', async () => {
   const rec = (over: object) => sdk().req('POST', '/i/v1/consent', { api_key: open.publicKey, consent_id: `c_${randomUUID()}`, policy_version: 1, choices: { analytics: false }, source: 'banner', ...over });
-  assert.equal((await rec({ source: 'withdraw', choices: { analytics: true } })).status, 400);
-  assert.equal((await rec({ source: 'withdraw', choices: { analytics: false, replay: true } })).status, 400);
+  const stored = async (id: string) => (await h.owner.query('SELECT choices, source FROM consent_logs WHERE consent_id = $1 ORDER BY ts DESC, id DESC LIMIT 1', [id])).rows[0];
+  // No earlier grant for this id: a grant in a withdrawal is recorded as refused, not rejected (the SDKs also send "necessary": true).
+  const fresh = `c_${randomUUID()}`;
+  assert.equal((await rec({ consent_id: fresh, source: 'withdraw', choices: { necessary: true, analytics: true, replay: true } })).status, 202);
+  assert.deepEqual((await stored(fresh)).choices, { necessary: true, analytics: false, replay: false });
   assert.equal((await rec({ source: 'withdraw', choices: { analytics: false } })).status, 202);
   assert.equal((await rec({ source: 'withdraw', choices: {} })).status, 202, 'withdrawing everything');
+  assert.equal((await rec({ source: 'withdraw', choices: { necessary: true } })).status, 202, 'what both SDKs send for a full refusal');
+  assert.equal((await rec({ source: 'withdraw', choices: { ads: false } })).status, 400, 'unknown category');
   assert.equal((await rec({ source: 'banner', choices: { analytics: true } })).status, 202, 'a banner receipt may grant');
+  // Partial withdrawal: what the previous receipt granted stays, the rest is off, and a grant it did not have is not added.
+  const id = `c_${randomUUID()}`;
+  assert.equal((await rec({ consent_id: id, choices: { necessary: true, analytics: true, replay: true } })).status, 202);
+  assert.equal((await rec({ consent_id: id, source: 'withdraw', choices: { necessary: true, analytics: true, replay: false, marketing: true } })).status, 202);
+  assert.deepEqual(await stored(id), { choices: { necessary: true, analytics: true, replay: false, marketing: false }, source: 'withdraw' });
   for (const v of [2147483648, 99999999999, -1, 1.5, '1', null]) assert.equal((await rec({ policy_version: v })).status, 400, String(v));
   assert.equal((await rec({ policy_version: 2147483647 })).status, 202, 'the largest int');
   assert.equal((await rec({ policy_version: 0 })).status, 202);

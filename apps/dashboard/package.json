@@ -9,7 +9,8 @@
     "watch": "ng build --watch --configuration development",
     "test": "ng test --watch=false",
     "test:coverage": "ng test --watch=false --coverage --coverage-reporters=lcovonly --coverage-reporters=text-summary",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:live": "playwright test -c playwright.live.config.ts"
   },
   "private": true,
   "packageManager": "pnpm@12.14.0",

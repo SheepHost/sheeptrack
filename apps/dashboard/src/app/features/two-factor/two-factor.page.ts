@@ -9,6 +9,7 @@ import { AuthCard } from '../../shell/auth-card';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { authErrorKey, safeRedirect } from '../login/login.page';
+import { cleanSecondFactor, isSecondFactor } from '../login/second-factor';
 
 @Component({
   selector: 'st-two-factor-page',
@@ -18,7 +19,7 @@ import { authErrorKey, safeRedirect } from '../login/login.page';
     <st-auth-card [title]="t('auth.2fa.title')">
       <form class="stack" (submit)="submit($event)" novalidate>
         <p class="muted small">{{ t('auth.2fa.hint') }}</p>
-        <st-input [label]="t('auth.2fa.code')" inputmode="numeric" autocomplete="one-time-code" [required]="true" [(value)]="code" [error]="error()" />
+        <st-input [label]="t('auth.2fa.code')" autocomplete="one-time-code" [required]="true" [(value)]="code" [error]="error()" />
         <button st-button variant="primary" type="submit" [loading]="busy()">{{ t('auth.2fa.submit') }}</button>
       </form>
     </st-auth-card>
@@ -42,8 +43,8 @@ export class TwoFactorPage {
   protected async submit(e: Event): Promise<void> {
     e.preventDefault();
     if (this.busy()) return;
-    const code = this.code().replace(/\s/g, '');
-    if (!/^\d{6}$/.test(code)) { this.error.set(this.t('auth.2fa.format')); return; }
+    const code = cleanSecondFactor(this.code());
+    if (!isSecondFactor(code)) { this.error.set(this.t('auth.2fa.format')); return; }
     this.error.set(''); this.busy.set(true);
     try {
       const c = this.pending.creds;

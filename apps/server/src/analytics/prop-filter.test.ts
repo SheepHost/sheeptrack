@@ -106,6 +106,12 @@ test('resolveFilters: default window, lastDays, explicit bounds, and the refusal
   assert.equal(day(resolveFilters({ lastDays: 7 }, NOW)), 7);
   assert.equal(day(resolveFilters({ lastDays: 1 }, NOW)), 1);
   assert.equal(day(resolveFilters({ lastDays: 400 }, NOW)), 400, '400 days is the longest');
+  // lastHours: a window shorter than a day that stays relative; lastDays wins when both are given, explicit bounds win over both
+  assert.equal((resolveFilters({ lastHours: 1 }, NOW).to.getTime() - resolveFilters({ lastHours: 1 }, NOW).from.getTime()), 3600_000);
+  assert.equal(resolveFilters({ lastHours: 48 }, NOW).from.toISOString(), '2026-11-18T12:00:00.000Z');
+  assert.equal(day(resolveFilters({ lastHours: 5, lastDays: 3 }, NOW)), 3);
+  assert.equal(resolveFilters({ lastHours: 1, dateFrom: '2026-11-19T00:00:00.000Z' }, NOW).from.toISOString(), '2026-11-19T00:00:00.000Z');
+  assert.equal(resolveFilters({ lastHours: 2, dateTo: '2026-11-10T00:00:00.000Z' }, NOW).from.toISOString(), '2026-11-09T22:00:00.000Z');
   // dateTo alone: 30 days before it. dateFrom alone: until now.
   assert.equal(resolveFilters({ dateTo: '2026-06-30T00:00:00.000Z' }, NOW).from.toISOString(), '2026-05-31T00:00:00.000Z');
   assert.equal(resolveFilters({ dateFrom: '2026-11-10T00:00:00.000Z' }, NOW).to.toISOString(), NOW.toISOString());

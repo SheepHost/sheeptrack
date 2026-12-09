@@ -4,7 +4,7 @@ import {
   AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectsCommand, GetObjectCommand, HeadBucketCommand,
   ListObjectsV2Command, PutObjectCommand, S3Client, UploadPartCommand, type CompletedPart,
 } from '@aws-sdk/client-s3';
-import { config } from '../config.js';
+import { config, type S3Settings } from '../config.js';
 
 /** Bucket layout (FR-ORG-04), spelled only here: `o/{org}/p/{project}/{path}`, organization exports under `exports/{org}/`. */
 export const ORG_ROOT = 'o/';
@@ -15,26 +15,31 @@ export const exportKey = (orgId: string, file = '') => `exports/${orgId}/${file}
 
 const PART_SIZE = 8 * 1024 * 1024;
 
-@Injectable()
-export class S3Service {
-  readonly bucket = config.s3.bucket;
-  readonly client = new S3Client({
-    endpoint: config.s3.endpoint,
-    region: config.s3.region,
-    forcePathStyle: true, // RustFS / MinIO
-    // Without these the SDK waits forever on a store that accepts the connection and then stalls.
-    requestHandler: {
-      connectionTimeout: config.s3.connectTimeoutMs,
-      requestTimeout: config.s3.requestTimeoutMs,
-      throwOnRequestTimeout: true, // the default only logs a warning and keeps waiting
-      httpAgent: { maxSockets: config.s3.maxSockets, keepAlive: true },
-      httpsAgent: { maxSockets: config.s3.maxSockets, keepAlive: true },
-    },
-    // A proxy in front of the store (Caddy) may inflate objects stored with Content-Encoding: gzip; their stored CRC then never matches.
-    // Readers of such objects accept both forms (ReplayService.chunkGzip, HeatmapsService.hasFullSnapshot).
-    responseChecksumValidation: 'WHEN_REQUIRED',
-    credentials: { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey },
-  });
+/** One bucket on one S3 endpoint. The live store is `S3Service`; the database dumps can use a second one (BACKUP_S3_*). */
+export class S3Store {
+  readonly bucket: string;
+  readonly client: S3Client;
+
+  constructor(s: S3Settings) {
+    this.bucket = s.bucket;
+    this.client = new S3Client({
+      endpoint: s.endpoint,
+      region: s.region,
+      forcePathStyle: true, // RustFS / MinIO
+      // Without these the SDK waits forever on a store that accepts the connection and then stalls.
+      requestHandler: {
+        connectionTimeout: s.connectTimeoutMs,
+        requestTimeout: s.requestTimeoutMs,
+        throwOnRequestTimeout: true, // the default only logs a warning and keeps waiting
+        httpAgent: { maxSockets: s.maxSockets, keepAlive: true },
+        httpsAgent: { maxSockets: s.maxSockets, keepAlive: true },
+      },
+      // A proxy in front of the store (Caddy) may inflate objects stored with Content-Encoding: gzip; their stored CRC then never matches.
+      // Readers of such objects accept both forms (ReplayService.chunkGzip, HeatmapsService.hasFullSnapshot).
+      responseChecksumValidation: 'WHEN_REQUIRED',
+      credentials: { accessKeyId: s.accessKeyId, secretAccessKey: s.secretAccessKey },
+    });
+  }
 
   /** `signal`: aborting it cancels the request (the promise rejects; the object may or may not have been written). */
   put(key: string, body: Buffer, contentType: string, contentEncoding?: string, signal?: AbortSignal) {
@@ -139,5 +144,13 @@ export class S3Service {
     } catch {
       return false;
     }
+  }
+}
+
+/** The live store (replays, blobs, exports), configured by S3_*. */
+@Injectable()
+export class S3Service extends S3Store {
+  constructor() {
+    super(config.s3);
   }
 }
