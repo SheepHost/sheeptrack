@@ -53,7 +53,7 @@ it('reads the pt_flags cache before the network answers when the stored choice a
   expect(sdk.flags.isEnabled('cached')).toBe(true);
 });
 
-const opts = { host: 'https://st.test', pageviews: false, autocapture: false, errors: false, network: false, vitals: false, console: false };
+const opts = { host: 'https://st.test', pageviews: false, autocapture: false, errors: false, network: false, vitals: false, console: false } as const;
 const serverCalls = (be: ReturnType<typeof mockFetch>) => be.calls.filter((c) => /\/i\/v1\/flags(\?|$)/.test(c.url));
 
 it('polls the definitions at every tick and asks the server for its own evaluation (server_only flags) every fifth tick', async () => {
