@@ -133,7 +133,7 @@ export type MeWithSupport = Me & { support: { expiresAt: string } | null };
 export class ProductAuthApi {
   private readonly http = inject(HttpClient);
   me() { return this.http.get<MeWithSupport>(apiUrl('/me')); }
-  verifyEmail(token: string) { return this.http.post<Me>(apiUrl('/auth/verify-email'), { token }); }
+  verifyEmail(token: string) { return this.http.post<{ verified: true }>(apiUrl('/auth/verify-email'), { token }); }
   resendVerification(email: string) { return this.http.post<void>(apiUrl('/auth/resend-verification'), { email }); }
   forgotPassword(email: string) { return this.http.post<void>(apiUrl('/auth/forgot-password'), { email }); }
   resetPassword(token: string, password: string) { return this.http.post<void>(apiUrl('/auth/reset-password'), { token, password }); }
