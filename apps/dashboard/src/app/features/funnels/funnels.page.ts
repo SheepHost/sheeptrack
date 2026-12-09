@@ -9,7 +9,7 @@ import { Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, T
 import { analysis, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
-import { DEFAULT_DRAFT, FunnelDraft, StepDraft, WindowUnit, barRows, buildQuery, stepUrl, withStepUrl } from './funnels.logic';
+import { DEFAULT_DRAFT, FunnelDraft, normalizeDraft, StepDraft, WindowUnit, barRows, buildQuery, stepUrl, withStepUrl } from './funnels.logic';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
 import { patchAt, removeAt, toggleIn } from '../../core/list';
@@ -175,7 +175,7 @@ export class FunnelsPage {
   protected readonly ws = inject(Workspace);
   private readonly api = inject(AnalyticsApi);
 
-  protected readonly draft = persisted<FunnelDraft>('q', DEFAULT_DRAFT, 'funnels');
+  protected readonly draft = persisted<FunnelDraft>('q', DEFAULT_DRAFT, 'funnels', normalizeDraft);
   protected readonly open = signal(new Set<number>());
   protected readonly group = signal(0);
   protected readonly saveOpen = signal(false);

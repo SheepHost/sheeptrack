@@ -59,12 +59,17 @@ export class OrganizationAudit {
     return m ? m.email : actor.length > 20 ? actor.slice(0, 13) + '…' : actor;
   }
 
+  private gen = 0;
+
   protected async load(older: boolean): Promise<void> {
+    // Another organization (or a reload) starts a new generation: an answer for the previous one is dropped, never shown.
+    const gen = older ? this.gen : ++this.gen;
     this.loading.set(true); this.forbidden.set(false);
     try {
       const before = older ? this.rows().at(-1)?.ts : undefined;
       const page = await firstValueFrom(this.api.audit(this.orgId(), PAGE, before));
+      if (gen !== this.gen) return;
       this.rows.set(older ? [...this.rows(), ...page] : page); this.more.set(page.length === PAGE);
-    } catch (e) { this.rows.set([]); this.forbidden.set((e as { status?: number }).status === 403); } finally { this.loading.set(false); }
+    } catch (e) { if (gen === this.gen) { this.rows.set([]); this.forbidden.set((e as { status?: number }).status === 403); } } finally { if (gen === this.gen) this.loading.set(false); }
   }
 }

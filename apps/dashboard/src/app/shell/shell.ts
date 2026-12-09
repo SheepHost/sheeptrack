@@ -32,8 +32,8 @@ const NEW = '__new', MANAGE = '__manage';
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'helpKey($event)', '(document:keydown.escape)': 'closeDrawer()', '(document:keydown.tab)': 'trapTab($event)', '(document:keydown.shift.tab)': 'trapTab($event)' },
   template: `
+    <a class="skip" href="#main" (click)="skipToContent($event)">{{ t('shell.skip') }}</a>
     <st-support-banner />
-    <a class="skip" href="#main">{{ t('shell.skip') }}</a>
     <header class="appbar" [attr.inert]="modal() ? '' : null">
       <a class="brand" routerLink="/overview" [queryParams]="filters.params()" aria-label="SheepTrack"><st-logo [size]="28" /> <strong>SheepTrack</strong></a>
       <button class="search" type="button" (click)="cmds.open.set(true)" [attr.aria-label]="t('palette.open')">
@@ -93,7 +93,7 @@ const NEW = '__new', MANAGE = '__manage';
         @if (tabs(); as tb) {
           <div class="tabs"><st-view-tabs [tabs]="tb" [queryParams]="filters.params()" [label]="t('shell.tabs')" /></div>
         }
-        <main id="main" tabindex="-1"><router-outlet /></main>
+        <main #main id="main" tabindex="-1"><router-outlet /></main>
       </div>
     </div>
     <nav class="quick" [attr.aria-label]="t('shell.quick')" [attr.inert]="modal() ? '' : null">
@@ -186,6 +186,7 @@ export class Shell {
   protected readonly t = this.i18n.t;
   protected readonly navOpen = signal(false);
   private readonly menuBtn = viewChild<ElementRef<HTMLButtonElement>>('menuBtn');
+  private readonly mainEl = viewChild<ElementRef<HTMLElement>>('main');
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly narrow = signal(typeof matchMedia === 'function' && matchMedia('(max-width: 900px)').matches);
   /** The drawer is a modal only on phones and tablets: there the page behind it is inert, focus moves in and Escape closes it. */
@@ -289,6 +290,14 @@ export class Shell {
         .then((list) => this.guideCmds.set(list))
         .catch(() => undefined);
     });
+  }
+
+  /** The page has a <base href="/">, so a bare #main link would reload the app at the root: move the focus to the content instead. */
+  protected skipToContent(e: Event): void {
+    e.preventDefault();
+    const m = this.mainEl()?.nativeElement;
+    m?.focus();
+    m?.scrollIntoView({ block: 'start' });
   }
 
   protected closeDrawer(): void { if (this.modal()) this.navOpen.set(false); }
