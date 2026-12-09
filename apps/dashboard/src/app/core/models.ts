@@ -1,7 +1,7 @@
 // Hand-written from /api/docs-json (Prisma entities are returned as-is, hence camelCase).
 export type Role = 'owner' | 'admin' | 'member' | 'viewer';
 export const ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
-export interface User { id: string; email: string; name?: string | null; totpEnabled?: boolean; /** False for an SSO-only account (absent on older servers: treated as true). */ hasPassword?: boolean }
+export interface User { id: string; email: string; name?: string | null; totpEnabled?: boolean; /** False for an SSO-only account (absent on older servers: treated as true). */ hasPassword?: boolean; /** Unused backup codes; only present while TOTP is on. */ backupCodesRemaining?: number }
 export interface Organization { id: string; name: string; role?: Role }
 /** GET /me, POST /auth/login|signup, POST /me/switch-org. */
 export interface Me { user: User; organizations: Organization[]; currentOrganizationId: string | null; tenancyMode: 'single' | 'multi';

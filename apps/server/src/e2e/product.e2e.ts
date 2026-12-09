@@ -205,6 +205,11 @@ test('sessions: replay chunks relayed (gzip), share links (expiry, revocation, s
   const raw = await fetch(`${h.base}${base()}/sessions/${sid}/replay/0`, { headers: { cookie: `st_session=${A.client.cookies.get('st_session')}` }});
   assert.equal(raw.headers.get('content-encoding'), 'gzip');
   assert.equal(((await raw.json()) as any).events[0].marker, 'hello');
+  // A client that refuses gzip gets plain JSON, and caches are told the body depends on Accept-Encoding.
+  const plain = await fetch(`${h.base}${base()}/sessions/${sid}/replay/0`, { headers: { cookie: `st_session=${A.client.cookies.get('st_session')}`, 'accept-encoding': 'identity' }});
+  assert.equal(plain.headers.get('content-encoding'), null);
+  assert.match(plain.headers.get('vary') ?? '', /Accept-Encoding/i);
+  assert.equal(((await plain.json()) as any).events[0].marker, 'hello');
   assert.equal((await A.client.req('GET', `${base()}/sessions/${sid}/replay/abc`)).status, 400);
 
   const link = await A.client.req('POST', `${base()}/share-links`, { targetKind: 'replay', targetId: sid, expiresInDays: 1 });
