@@ -53,7 +53,7 @@ a URL the same way, so their clicks do not share the same grid. An event is `mob
 
 ## AI session summaries (not available yet)
 
-The summaries were removed: SheepTrack does not use the Claude Agent SDK and does not ship the Claude Code binary. The `ai_replay` module key still exists (licences already issued stay valid) and is shown as "coming soon"; a future version will call the Anthropic API directly.
+The summaries were removed. The `ai_replay` module key still exists (licences already issued stay valid) and is shown as "coming soon"; a future version will call the Anthropic API directly.
 
 - The variables `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `REPLAY_AI_*` are no longer read. They can be deleted from the environment of existing deployments.
 - The routes `.../sessions/:sid/ai-summary`, the *Organization > AI* tab (organization key) and the MCP tool `summarize_session` are gone.
