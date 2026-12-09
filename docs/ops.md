@@ -4,7 +4,7 @@
 
 | Time (server) | Task | Role |
 |---|---|---|
-| 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of `consent_logs`, deletion of organizations whose grace period has elapsed |
+| 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of `consent_logs`, purge of `audit_log` (`AUDIT_LOG_RETENTION_DAYS`, longer with the `audit_log_advanced` module; an organization whose module check fails is skipped until the next run), deletion of organizations whose grace period has elapsed |
 | 03:00 | `reconcile` | S3 blobs without a row / rows without a blob (objects younger than 24 h are ignored) |
 | 03:45 | `metering` | compares `org_usage` with the stored data; a gap > 1 % = warning + metrics `sheeptrack_usage_drift_ratio_max`, `sheeptrack_usage_drift_organizations` |
 | 04:15 | `backup` | `pg_dump` (custom format, compressed) to `s3://<backup bucket>/backups/` (`BACKUP_S3_BUCKET`, the live bucket if unset), 14 days of retention |
@@ -114,7 +114,7 @@ Model: self-hosted is 100 % free with no limit (`TENANCY_MODE` ≠ `multi`: neve
 | | Free | Premium | Enterprise |
 |---|---|---|---|
 | Projects | 1 | unlimited | unlimited |
-| Modules | none | `ai_replay`, plus `extended_replay` and `s3_export` (planned) | Premium + `sso`, plus `audit_log_advanced` (planned) |
+| Modules | none | `ai_replay`, plus `extended_replay` and `s3_export` (planned) | Premium + `sso` and `audit_log_advanced` |
 | Monthly quotas | 50,000 events, 100 replays, 500 MB | 1,000,000 events, 2,000 replays, 20 GB | 5,000,000 events, 10,000 replays, 100 GB |
 | Billing | – | one subscription, quantity 1 | per seat, quantity = seats, **minimum 3** |
 
@@ -210,7 +210,7 @@ reads `error` and `module`). The decision:
 - valid instance license key (active or in grace period) that lists the module: granted, for all organizations;
 - otherwise, hosted offer (`multi` mode with Stripe): the organization's subscription (`EntitlementsService.hasModule`, read from the database on
   each request, no cache: a webhook takes effect on the next request). The module counts as long as the subscription is `active`,
-  `trialing` or `past_due`, according to its plan (Premium: 3 module keys, Enterprise: 5; `extended_replay`, `s3_export` and `audit_log_advanced` have no feature yet and are labelled "planned" wherever they are shown); after a plan decrease, the modules stay until
+  `trialing` or `past_due`, according to its plan (Premium: 3 module keys, Enterprise: 5; `extended_replay` and `s3_export` have no feature yet and are labelled "planned" wherever they are shown); after a plan decrease, the modules stay until
   the due date (`retainedUntil`); ended subscription: denied;
 - otherwise (self-hosted, or `multi` without Stripe): denied. An organization with no plan or subscription has no modules.
 Without an organization (instance task), only the license can grant. If reading the subscription fails, the error propagates (500):
