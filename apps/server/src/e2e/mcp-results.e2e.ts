@@ -62,8 +62,8 @@ test('get_dashboard_results: plain breakdown values only, other breakdowns and c
   const out = await json('get_dashboard_results', { dashboardId: dash.json.id });
   assert.equal(out.name.includes(MAIL), false);
   const [byBrowser, byMail, plain, why, web] = out.widgets;
-  assert.deepEqual(byBrowser.result.series.map((s: { breakdown: string; total: number }) => [s.breakdown, s.total]).sort(), [['Chrome', 1]], 'the widget filter on the e-mail applies, its value is not returned');
-  assert.equal(byBrowser.result.omittedGroups, 1, 'the browser value that is an e-mail is left out and counted');
+  assert.deepEqual(byBrowser.result.series.map((s: { breakdown: string; total: number }) => [s.breakdown, s.total]).sort(), [['(other)', 1], ['Chrome', 1]], 'the widget filter on the e-mail applies, the browser value that is an e-mail shows as the placeholder');
+  assert.equal(byBrowser.result.replacedGroups, 1, 'the replaced value is counted');
   assert.equal(byMail.result.withheld, true);
   assert.equal(plain.result.series[0].total, 4);
   assert.equal(why.result.withheld, true);

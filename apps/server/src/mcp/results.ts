@@ -2,19 +2,16 @@ import { BadRequestException } from '@nestjs/common';
 import * as z from 'zod/v4';
 import { redact } from '../core/timeline.js';
 import { maskPath, maskPathsResult, maskWebResult, pathPattern } from './mask.js';
+import { allowedBreakdownValue, BREAKDOWN_VALUES } from './breakdown-values.js';
 import type { Tool } from './tools.js';
 
 // Dashboard and heatmap results for agents. Same rule as the other tools (docs/TODO.md, "Personal data rule (AI)"): aggregated
 // figures only. A widget is a saved analysis, so its result is shaped by its type; whatever carries a property value (a breakdown)
-// only leaves for properties on an allow-list and values of a plain shape. Everything else is withheld, and the answer says so.
+// only leaves for properties on an allow-list, and its values only when they are on the closed list of that property (breakdown-values.ts).
+// A value off the list is replaced by a placeholder and counted; anything else is withheld, and the answer says so.
 
 /** Properties a breakdown may split by: a small set of values typed by the browser or the platform, never by a person. */
-export const BREAKDOWN_ALLOW: ReadonlySet<string> = new Set(['country', 'browser', 'os', 'platform']);
-/** A breakdown value that may leave: short and made of letters, digits and the usual separators of a browser name, a country code or a version. */
-const SAFE_VALUE = /^[A-Za-z][A-Za-z0-9 ._()/+-]{0,39}$/;
-/** Shown as is: "(none)" is what the analysis prints for an event without the property. */
-export const safeBreakdownValue = (v: unknown): v is string => typeof v === 'string' && (v === '(none)' || (SAFE_VALUE.test(v) && redact(v) === v));
-
+export const BREAKDOWN_ALLOW: ReadonlySet<string> = new Set(BREAKDOWN_VALUES.keys());
 /** Analyses whose rows hold property values or labels that cannot be bounded: not available through MCP. */
 const WITHHELD_TYPES: Record<string, string> = {
   correlation: 'its rows list property values of the people in the funnel',
@@ -28,23 +25,26 @@ const text = (v: unknown) => (typeof v === 'string' ? redact(v) : '');
 export interface Withheld { withheld: true; reason: string }
 const withheld = (reason: string): Withheld => ({ withheld: true, reason });
 
-/** Splits the groups of a breakdown: those whose value may leave, and how many were dropped. */
-function keepSafe<T>(rows: T[], value: (r: T) => unknown): { kept: T[]; omitted: number } {
-  const kept = rows.filter((r) => safeBreakdownValue(value(r)));
-  return { kept, omitted: rows.length - kept.length };
+/** Rewrites the breakdown value of each group: a value off the property's list becomes the placeholder; returns how many were replaced. */
+function sanitize<T extends Record<string, unknown>>(rows: T[], property: string): { rows: T[]; replaced: number } {
+  let replaced = 0;
+  const out = rows.map((r) => {
+    const v = allowedBreakdownValue(property, r.breakdown);
+    if (v.replaced) replaced++;
+    return v.value === r.breakdown ? r : { ...r, breakdown: v.value };
+  });
+  return { rows: out, replaced };
 }
-const omittedNote = (omitted: number) => (omitted ? { omittedGroups: omitted, note: 'Some breakdown values were left out: only plain values (browser, country, system names) are shown, never free text.' } : {});
+const replacedNote = (replaced: number) => (replaced ? { replacedGroups: replaced, note: 'Some breakdown values were replaced by "(other)": only known browser, system, platform and country values are shown, never free text.' } : {});
 
-function trendsSeries(series: unknown[], broken: boolean): { out: unknown[]; omitted: number } {
-  const rows = series.filter(rec);
-  const { kept, omitted } = broken ? keepSafe(rows, (s) => s.breakdown) : { kept: rows, omitted: 0 };
-  return { out: kept.map((s) => ({ ...s, label: text(s.label) })), omitted };
+function trendsSeries(series: unknown[], property: string | undefined): { out: unknown[]; replaced: number } {
+  const { rows, replaced } = property === undefined ? { rows: series.filter(rec), replaced: 0 } : sanitize(series.filter(rec), property);
+  return { out: rows.map((s) => ({ ...s, label: text(s.label) })), replaced };
 }
 
-function funnelGroups(groups: unknown[], broken: boolean): { out: unknown[]; omitted: number } {
-  const rows = groups.filter(rec);
-  const { kept, omitted } = broken ? keepSafe(rows, (g) => g.breakdown) : { kept: rows, omitted: 0 };
-  return { out: kept, omitted };
+function funnelGroups(groups: unknown[], property: string | undefined): { out: unknown[]; replaced: number } {
+  const { rows, replaced } = property === undefined ? { rows: groups.filter(rec), replaced: 0 } : sanitize(groups.filter(rec), property);
+  return { out: rows, replaced };
 }
 
 /** Result of one widget as an agent may see it. `params` are the widget's saved parameters (never returned). */
@@ -52,6 +52,7 @@ export function shapeWidgetResult(type: string, params: unknown, result: unknown
   const p = rec(params) ? params : {};
   if (type in WITHHELD_TYPES) return withheld(`${type} is not available through MCP: ${WITHHELD_TYPES[type]}. Open the dashboard to read it.`);
   const bd = rec(p.breakdown) ? p.breakdown : undefined;
+  const property = bd ? String(bd.property) : undefined;
   if (bd && !BREAKDOWN_ALLOW.has(String(bd.property))) {
     return withheld(`this widget splits by a property ("${text(bd.property).slice(0, 60)}") whose values are not on the allow-list (${[...BREAKDOWN_ALLOW].join(', ')}). Open the dashboard to read it.`);
   }
@@ -60,19 +61,19 @@ export function shapeWidgetResult(type: string, params: unknown, result: unknown
     case 'web': return maskWebResult(result);
     case 'paths': return maskPathsResult(result, typeof p.limit === 'number' ? p.limit : undefined);
     case 'trends': {
-      const cur = trendsSeries(arr(result.series), !!bd);
-      const prev = rec(result.previous) ? trendsSeries(arr(result.previous.series), !!bd) : undefined;
+      const cur = trendsSeries(arr(result.series), property);
+      const prev = rec(result.previous) ? trendsSeries(arr(result.previous.series), property) : undefined;
       const formula = rec(result.formula) ? { ...result.formula, label: text(result.formula.label) } : undefined;
       return {
         ...result, series: cur.out, ...(formula ? { formula } : {}),
         ...(prev ? { previous: { ...(result.previous as object), series: prev.out, ...(rec(result.previous) && rec(result.previous.formula) ? { formula: { ...result.previous.formula, label: text(result.previous.formula.label) } } : {}) } } : {}),
-        ...omittedNote(cur.omitted + (prev?.omitted ?? 0)),
+        ...replacedNote(cur.replaced + (prev?.replaced ?? 0)),
       };
     }
     case 'funnel': {
-      const cur = funnelGroups(arr(result.groups), !!bd);
-      const prev = rec(result.previous) ? funnelGroups(arr(result.previous.groups), !!bd) : undefined;
-      return { ...result, groups: cur.out, ...(prev ? { previous: { ...(result.previous as object), groups: prev.out } } : {}), ...omittedNote(cur.omitted + (prev?.omitted ?? 0)) };
+      const cur = funnelGroups(arr(result.groups), property);
+      const prev = rec(result.previous) ? funnelGroups(arr(result.previous.groups), property) : undefined;
+      return { ...result, groups: cur.out, ...(prev ? { previous: { ...(result.previous as object), groups: prev.out } } : {}), ...replacedNote(cur.replaced + (prev?.replaced ?? 0)) };
     }
     case 'retention': case 'lifecycle': case 'stickiness': return result; // dates and counts only
     default: return withheld(`${type} is not available through MCP`);
@@ -100,7 +101,7 @@ const DEVICES = z.enum(['desktop', 'mobile']);
 export const RESULT_TOOLS: Tool[] = [
   {
     name: 'get_dashboard_results', write: false, resource: 'dashboards', optIn: true,
-    description: 'Runs the widgets of one dashboard (ids from list_dashboards) and returns each result: { id, title, type, result }. Same masking as the analysis tools: page paths keep only route words, no identifiers. A widget that splits by a property is answered only for browser, country, os and platform, with plain values; any other widget of that kind, and the correlation and attribution analyses, come back as { withheld: true, reason } instead of a result. A widget that fails reports its error and the others still run.',
+    description: 'Runs the widgets of one dashboard (ids from list_dashboards) and returns each result: { id, title, type, result }. Same masking as the analysis tools: page paths keep only route words, no identifiers. A widget that splits by a property is answered only for browser, country, os and platform, and only with known values (other values show as "(other)"); any other widget of that kind, and the correlation and attribution analyses, come back as { withheld: true, reason } instead of a result. A widget that fails reports its error and the others still run.',
     input: { dashboardId: z.uuid() },
     run: async (ctx, a) => {
       const d = await ctx.dashboards.get(ctx.t.orgId, ctx.t.projectId, a.dashboardId);
