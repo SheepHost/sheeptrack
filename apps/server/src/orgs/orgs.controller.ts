@@ -7,6 +7,7 @@ import { randomToken, sha256 } from '../core/crypto.js';
 import { MailerService } from '../core/mailer.service.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
+import { dailySeries } from '../core/usage-daily.js';
 import { UsageService, defaultPlanId, usagePeriod, type UsageMetric } from '../core/usage.service.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { AuthService, normalizeEmail } from '../auth/auth.service.js';
@@ -242,41 +243,7 @@ export class OrgsController {
     const usage: Record<string, number> = {};
     for (const m of METRICS) usage[m] = await this.usage.current(orgId, m);
     const projects = await this.prisma.project.count({ where: { organizationId: orgId } });
-    return { period: usagePeriod(), usage: { ...usage, projects }, limits: await this.entitlements.limitsFor(org), daily: await this.dailyUsage(orgId) };
-  }
-
-  /**
-   * Per-day counters of the current UTC month up to today, recomputed from stored data (same sources as the nightly metering).
-   * shortcut: flag_evaluations are only counted in org_usage per month, so the daily series is 0; `projects` = created that day.
-   * Revisit (store a per-day flag_evaluations counter) when the usage page charts flag evaluations per day or they are billed per day.
-   */
-  private async dailyUsage(orgId: string) {
-    const from = new Date(`${usagePeriod()}-01T00:00:00Z`);
-    const now = new Date();
-    const to = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
-    type Row = { d: string; n: bigint | null };
-    const [events, sessions, bytes, projects] = await this.prisma.withOrg(orgId, async (tx) => [
-      await tx.$queryRaw<Row[]>`SELECT to_char(received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, count(*) AS n FROM events WHERE organization_id = ${orgId}::uuid AND received_at >= ${from} AND received_at < ${to} GROUP BY 1`,
-      // A replay session counts on the day of its first chunk. replay_chunks has no index starting with organization_id (primary key
-      // (project_id, session_id, seq), indexes (project_id, created_at) and (project_id, s3_key)), so the `project_id IN (the organization's
-      // projects)` predicate is what lets (project_id, created_at) serve the month range; organization_id stays for row-level security.
-      // Then keep the sessions with no earlier chunk (primary-key prefix lookup): the whole history is never aggregated. Not checked with EXPLAIN.
-      await tx.$queryRaw<Row[]>`SELECT to_char(s.m AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, count(*) AS n FROM (
-        SELECT project_id, session_id, min(created_at) AS m FROM replay_chunks
-        WHERE organization_id = ${orgId}::uuid AND project_id IN (SELECT id FROM projects WHERE organization_id = ${orgId}::uuid)
-          AND created_at >= ${from} AND created_at < ${to} GROUP BY project_id, session_id) s
-        WHERE NOT EXISTS (SELECT 1 FROM replay_chunks o WHERE o.organization_id = ${orgId}::uuid AND o.project_id = s.project_id AND o.session_id = s.session_id AND o.created_at < ${from})
-        GROUP BY 1`,
-      await tx.$queryRaw<Row[]>`SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, sum(bytes) AS n FROM replay_chunks WHERE organization_id = ${orgId}::uuid AND project_id IN (SELECT id FROM projects WHERE organization_id = ${orgId}::uuid) AND created_at >= ${from} AND created_at < ${to} GROUP BY 1`,
-      await tx.$queryRaw<Row[]>`SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, count(*) AS n FROM projects WHERE organization_id = ${orgId}::uuid AND created_at >= ${from} AND created_at < ${to} GROUP BY 1`,
-    ]);
-    const at = (rows: Row[], day: string) => Number(rows.find((r) => r.d === day)?.n ?? 0);
-    const daily = [];
-    for (let t = from.getTime(); t < to.getTime(); t += 86_400_000) {
-      const day = new Date(t).toISOString().slice(0, 10);
-      daily.push({ day, events: at(events, day), replay_sessions: at(sessions, day), replay_bytes: at(bytes, day), flag_evaluations: 0, projects: at(projects, day) });
-    }
-    return daily;
+    return { period: usagePeriod(), usage: { ...usage, projects }, limits: await this.entitlements.limitsFor(org), daily: await dailySeries(this.prisma, orgId) };
   }
 
   @MinRole('admin')

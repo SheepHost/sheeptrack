@@ -389,6 +389,63 @@ test('metering reconciliation flags a counter that drifts more than 1%', async (
   assert.match(prom, /sheeptrack_usage_drift_organizations [1-9]/);
 });
 
+/** Day 1 of the current UTC month, and a run date for which day 1 is a closed day (the real "now", or tomorrow when today is day 1). */
+const monthDay1 = () => { const n = new Date(); return { day1: new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), 1, 1)), runAt: n.getUTCDate() === 1 ? new Date(n.getTime() + DAY) : n }; };
+const seedEventAt = (o: Org, at: Date) => q(`INSERT INTO events (project_id, organization_id, id, ts, received_at, name, distinct_id) VALUES ($1,$2,$3,$4,$4,'$pageview','d')`, [o.project.id, o.orgId, randomUUID(), at]);
+const dailyOf = async (o: Org) => ((await o.client.req('GET', `/api/v1/organizations/${o.orgId}/usage`)).json.daily as Array<Record<string, number | string>>);
+
+test('metering is incremental: closed days are rolled up once, the daily series reads the rollup', async () => {
+  const A = await newOrg('metering-inc');
+  const { day1, runAt } = monthDay1();
+  await seedEventAt(A, day1); await seedEventAt(A, new Date(day1.getTime() + 60_000));
+  const metering: MeteringService = h.app.get((await import('../retention/metering.service.js')).MeteringService, { strict: false });
+  assert.equal((await dailyOf(A))[0].events, 2, 'before any run the series is computed live');
+  assert.equal((await q(`SELECT count(*)::int AS n FROM org_metering_state WHERE organization_id=$1`, [A.orgId])).rows[0].n, 0);
+
+  await metering.run(runAt);
+  const rolled = await q(`SELECT metric, value::int AS value FROM org_usage_daily WHERE organization_id=$1 AND day=$2::date`, [A.orgId, day1.toISOString().slice(0, 10)]);
+  assert.deepEqual(rolled.rows, [{ metric: 'events', value: 2 }]);
+  const state = (await q(`SELECT rolled_through::text AS d FROM org_metering_state WHERE organization_id=$1`, [A.orgId])).rows[0].d;
+  assert.equal(state, new Date(Date.UTC(runAt.getUTCFullYear(), runAt.getUTCMonth(), runAt.getUTCDate() - 1)).toISOString().slice(0, 10));
+
+  // A row that shows up for a rolled day is not read again: the second run starts after the watermark.
+  await seedEventAt(A, new Date(day1.getTime() + 120_000));
+  await metering.run(runAt);
+  assert.equal((await q(`SELECT value::int AS value FROM org_usage_daily WHERE organization_id=$1 AND metric='events' AND day=$2::date`, [A.orgId, day1.toISOString().slice(0, 10)])).rows[0].value, 2);
+  assert.equal((await dailyOf(A))[0].events, 2, 'closed day served from the rollup');
+});
+
+test('metering: one failing organization does not stop the others and is retried by the next run', async () => {
+  const A = await newOrg('metering-fail');
+  const B = await newOrg('metering-ok');
+  const { day1, runAt } = monthDay1();
+  await seedEventAt(A, day1); await seedEventAt(B, day1);
+  const metering: MeteringService = h.app.get((await import('../retention/metering.service.js')).MeteringService, { strict: false });
+  const prisma = h.app.get((await import('../core/prisma.service.js')).PrismaService, { strict: false });
+  const real = prisma.withOrg.bind(prisma);
+  (prisma as { withOrg: unknown }).withOrg = (orgId: string, fn: never) => orgId === A.orgId ? Promise.reject(new Error('boom')) : real(orgId, fn);
+  try { await metering.run(runAt); } finally { (prisma as { withOrg: unknown }).withOrg = real; }
+  const states = async (o: Org) => (await q(`SELECT 1 FROM org_metering_state WHERE organization_id=$1`, [o.orgId])).rowCount;
+  assert.equal(await states(B), 1, 'the healthy organization was processed');
+  assert.equal(await states(A), 0, 'the failing one keeps no watermark');
+  assert.match(await (await fetch(`${h.base}/metrics`)).text(), /sheeptrack_metering_failed_organizations [1-9]/);
+  await metering.run(runAt);
+  assert.equal(await states(A), 1, 'retried by the next run');
+  assert.equal((await q(`SELECT value::int AS value FROM org_usage_daily WHERE organization_id=$1 AND metric='events'`, [A.orgId])).rows[0].value, 1);
+});
+
+test('daily usage: flag evaluations are counted per day', async () => {
+  const A = await newOrg('daily-flags');
+  const usage = h.app.get((await import('../core/usage.service.js')).UsageService, { strict: false });
+  usage.add(A.orgId, 'flag_evaluations', 3); usage.add(A.orgId, 'flag_evaluations', 2);
+  await usage.flush();
+  const daily = await dailyOf(A);
+  assert.equal(daily.at(-1)!.flag_evaluations, 5);
+  assert.equal(daily.reduce((n, d) => n + Number(d.flag_evaluations), 0), 5);
+  await usage.flush(); // nothing pending: no double count
+  assert.equal((await dailyOf(A)).at(-1)!.flag_evaluations, 5);
+});
+
 test('backup: pg_dump lands in S3 backups/ and old dumps are pruned', async () => {
   const backup: BackupService = h.app.get((await import('../retention/backup.service.js')).BackupService, { strict: false });
   const r = await backup.run();
