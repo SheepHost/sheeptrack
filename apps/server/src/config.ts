@@ -141,6 +141,11 @@ export const config = {
   s3: liveS3,
   /** Separate storage for the database dumps; undefined = the live bucket under `backups/`. */
   backupS3: backupS3Settings(e, liveS3),
+  /**
+   * Organization S3 export (`s3_export` module): a customer bucket on a private or loopback address (an internal MinIO) is refused unless this is true.
+   * Leave it false on a shared (hosted) instance; a self-hosted operator that trusts its administrators can allow it.
+   */
+  s3Export: { allowPrivateEndpoints: e.S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS === 'true' },
   /** Plan name given to new organizations and to those whose subscription ends (the free tier). Unset = no plan. */
   defaultPlan: e.DEFAULT_PLAN || undefined,
   /** FR-ORG-14: self-serve billing, enabled when both Stripe secrets are set (multi mode only). */

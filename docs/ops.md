@@ -17,7 +17,7 @@ Several replicas: only one runs each task (PostgreSQL session lock).
 `DATABASE_MIGRATE_URL` (startup migrations; also the backup connection when `DATABASE_BACKUP_URL` is not set), `DATABASE_BACKUP_URL` (read-only role `sheeptrack_backup` for the backup: the application role is subject to RLS and would see nothing; when set, `entrypoint.sh` starts the server without `DATABASE_MIGRATE_URL`), `METRICS_TOKEN`,
 `OPERATOR_EMAILS` (comma-separated list, verified email required), `REQUIRE_EMAIL_VERIFICATION` (default `true` in multi mode;
 do not set it to `false` in multi-tenant production), `SIGNUP_RATE_PER_HOUR` (default 5 per IP), `ORG_DELETION_GRACE_DAYS` (default 14),
-`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing),
+`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS` (default `false`, see S3 export),
 `EXPORT_CONCURRENCY` (default 2: data exports running at once; each holds a database connection for up to 10 minutes).
 
 Backup health on `/metrics`: `sheeptrack_backup_last_success_timestamp_seconds` (0 until a backup succeeds since the process started) and `sheeptrack_backup_failures_total`. Alert when the first is older than about 26 hours or the second grows.
@@ -59,6 +59,37 @@ The summaries were removed: SheepTrack does not use the Claude Agent SDK and doe
 - The routes `.../sessions/:sid/ai-summary`, the *Organization > AI* tab (organization key) and the MCP tool `summarize_session` are gone.
 - The tables and columns they used are kept, unused: `replay_ai_summaries` and `organizations.ai_api_key`, `ai_api_key_hint`, `ai_api_key_set_at`. Existing rows stay in the organization export and are deleted with their session or organization as before. A key saved earlier stays encrypted in the database and is never returned by the API.
 - The anonymized timeline (`apps/server/src/core/timeline.ts`) stays in the core: the MCP filters use it, and the future summaries will build on it.
+
+## S3 export (module `s3_export`)
+
+An organization admin can send the organization's events to a bucket of their own (*Organization > S3 export*). Code: `ee/server/src/s3-export/`; the
+core only provides the table (`s3_export_configs`, RLS), the client for a tenant-supplied endpoint (`apps/server/src/core/external-s3.ts`) and the
+erasure hook (`apps/server/src/modules/person-erasure.ts`). The GDPR export of the whole organization (`POST /organizations/:orgId/export`) is not part of
+this module and stays free.
+
+- **Files**: once a day (checked every 15 minutes), for each UTC day that ended at least 10 minutes ago and is not exported yet, one file
+  `<prefix>events/dt=YYYY-MM-DD/events.ndjson.gz` (one JSON object per line: `project_id`, `id`, `ts`, `received_at`, `name`, `distinct_id`,
+  `session_id`, `environment`, `props`). A day is made of the events *received* that day, so an event that arrives late lands in the file of its arrival
+  day and is never lost. With *Also export session details*, `<prefix>sessions/dt=YYYY-MM-DD/sessions.ndjson.gz` holds the sessions that started that day
+  as they were when the day was closed. An empty day still produces an (empty) file. Replay chunks are not exported.
+- **Resuming**: the cursor (`cursor_date`) moves after each complete file, at most 31 days per run. After a failure, the next run restarts at the first
+  missing day and rewrites that day's file under the same key. A paused export (switch off) resumes the same way. Changing the bucket, endpoint,
+  region or folder starts a new history (cursor reset, optional backfill of up to 395 days, limited by the retention of the events).
+- **Retention and erasure**: the files are built from the database at export time, so events already purged by retention, or of a person already
+  erased, are not exported. Files already in the customer's bucket are theirs: when a person is erased, a note
+  `<prefix>erasures/<time>-<id>.json` with the SHA-256 of the erased identifiers is written next to them (best effort, 15 s limit, never blocks the erasure) so
+  that the customer can remove their copies.
+- **Credentials**: access key and secret are stored encrypted (AES-256-GCM, `ENCRYPTION_KEY`), never returned by the API (only the last 4 characters of
+  the key id). The stored keys only apply to the store they were saved for: changing the endpoint, region or bucket needs the key and secret to be sent
+  again (400 `credentials_required`, also on the connection test). Reading and removing the settings stay possible when the module is lost; saving, testing and running need it (402 `module_required`).
+- **Endpoint safety**: https only, host only (no path, query or credentials), every resolved address must be public (checked when saving and again at each
+  run, and pinned at connection time), redirects are not followed. `S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS=true` lifts the address rule and allows http, for a
+  self-hosted instance whose administrators are trusted (an internal MinIO). Leave it `false` on a shared instance.
+- **Rights the key needs**: `s3:PutObject` (and `s3:AbortMultipartUpload` for large days) on the prefix; `s3:DeleteObject` is optional (the connection test
+  deletes its small `.sheeptrack-connection-test` object when it can).
+- **Routes** (admin): `GET|PUT|DELETE /api/v1/organizations/:orgId/s3-export`, `POST .../test`, `POST .../run`. Audit actions `s3_export.configure` and
+  `s3_export.remove`. The last failure is a short code (`unreachable`, `access_denied`, `invalid_credentials`, `no_such_bucket`, `endpoint_rejected`,
+  `module_required`, `failed`), the raw error stays in the server log.
 
 ## Billing (Stripe, multi mode)
 

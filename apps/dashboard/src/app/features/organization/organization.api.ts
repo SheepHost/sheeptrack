@@ -46,6 +46,18 @@ export interface BillingOrder { plan: SoldPlan; currency: string; seats?: number
 export interface ModulesInfo { modules: Record<string, boolean>; license: { status: 'not_yet_valid' | 'active' | 'grace' | 'expired'; expiresAt: string | null } | null }
 
 
+/** Organization > Export (module `s3_export`): the daily files sent to the organization's own bucket. The secret key is never sent back. */
+export interface S3ExportView {
+  configured: boolean; enabled?: boolean; endpoint?: string | null; region?: string; bucket?: string; prefix?: string; accessKeyHint?: string;
+  includeSessions?: boolean; startDate?: string; cursorDate?: string | null; lastRunAt?: string | null; lastSuccessAt?: string | null;
+  /** Short reason code of the last failure (endpoint_rejected, unreachable, access_denied, invalid_credentials, no_such_bucket, module_required, failed). */
+  lastError?: string | null; running?: boolean;
+}
+export interface S3ExportInput {
+  endpoint?: string; region: string; bucket: string; prefix?: string; accessKeyId?: string; secretAccessKey?: string;
+  includeSessions?: boolean; enabled?: boolean; backfillDays?: number;
+}
+export type S3TestResult = { ok: true } | { ok: false; reason: string; field?: string };
 /** Organization > SSO (admins read, owners change). The client secret is never sent back: only `hasSecret`. */
 export interface SsoDnsRecord { type: 'TXT'; name: string; value: string }
 export interface SsoDomain { domain: string; verified: boolean; ssoEnforced: boolean; dnsRecord: SsoDnsRecord | null }
@@ -82,6 +94,11 @@ export class OrganizationApi {
   checkout(id: string, order: BillingOrder) { return this.http.post<{ url: string }>(this.u(id, '/billing/checkout'), order); }
   updateSubscription(id: string, order: BillingOrder) { return this.http.patch<{ url?: string }>(this.u(id, '/billing/subscription'), order); }
   billingPortal(id: string) { return this.http.post<{ url: string }>(this.u(id, '/billing/portal'), {}); }
+  s3Export(id: string) { return this.http.get<S3ExportView>(this.u(id, '/s3-export')); }
+  saveS3Export(id: string, body: S3ExportInput) { return this.http.put<S3ExportView>(this.u(id, '/s3-export'), body); }
+  testS3Export(id: string, body: S3ExportInput) { return this.http.post<S3TestResult>(this.u(id, '/s3-export/test'), body); }
+  runS3Export(id: string) { return this.http.post<{ started: boolean }>(this.u(id, '/s3-export/run'), {}); }
+  removeS3Export(id: string) { return this.http.delete<S3ExportView>(this.u(id, '/s3-export')); }
   sso(id: string) { return this.http.get<SsoState>(this.u(id, '/sso')); }
   setSso(id: string, body: SsoConnectionInput) { return this.http.put<SsoConnection>(this.u(id, '/sso'), body); }
   removeSso(id: string) { return this.http.delete<void>(this.u(id, '/sso')); }
