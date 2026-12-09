@@ -55,7 +55,7 @@ test('purgePersonalData: a project whose purge fails does not stop the ones afte
 });
 
 test('projects are read page by page (keyset on id), not all at once', async () => {
-  const all = Array.from({ length: 450 }, (_, i) => ({ id: `p${String(i).padStart(4, '0')}`, organizationId: 'o', retentionEventsDays: 30, retentionReplayDays: 30 }));
+  const all = Array.from({ length: 450 }, (_, i) => ({ id: `p${String(i).padStart(4, '0')}`, organizationId: 'o', retentionEventsDays: 30, retentionReplayDays: 30, retentionReplayExtendedDays: null, retentionReplayExtendedLostAt: null }));
   const queries: { take: number; after?: string }[] = [];
   const seen: string[] = [];
   const prisma = {
@@ -65,17 +65,17 @@ test('projects are read page by page (keyset on id), not all at once', async () 
     } },
     deleteBatched: async (_o: string, _t: string, _k: string, where: { values: unknown[] }) => { seen.push(String(where.values[0])); return 0; },
   };
-  await new RetentionService(prisma as never, {} as never, {} as never).purgeEvents();
+  await new RetentionService(prisma as never, {} as never, {} as never, { has: async () => true, assert: async () => {} }).purgeEvents();
   assert.deepEqual(queries.map((q) => q.take), [200, 200, 200]);
   assert.equal(queries[1].after, 'p0199');
   assert.equal(new Set(seen).size, 450, 'every project is visited exactly once');
 });
 
 test('projects: an exact multiple of the page size ends on an empty page, no endless loop', async () => {
-  const all = Array.from({ length: 200 }, (_, i) => ({ id: `p${String(i).padStart(4, '0')}`, organizationId: 'o', retentionEventsDays: 30, retentionReplayDays: 30 }));
+  const all = Array.from({ length: 200 }, (_, i) => ({ id: `p${String(i).padStart(4, '0')}`, organizationId: 'o', retentionEventsDays: 30, retentionReplayDays: 30, retentionReplayExtendedDays: null, retentionReplayExtendedLostAt: null }));
   let calls = 0;
   const prisma = { project: { findMany: async (a: { take: number; where?: { id: { gt: string } } }) => { calls++; return all.filter((p) => !a.where || p.id > a.where.id.gt).slice(0, a.take); } }, deleteBatched: async () => 0 };
-  await new RetentionService(prisma as never, {} as never, {} as never).purgeEvents();
+  await new RetentionService(prisma as never, {} as never, {} as never, { has: async () => true, assert: async () => {} }).purgeEvents();
   assert.equal(calls, 2);
 });
 
@@ -84,7 +84,7 @@ test('deleteDueOrganizations: pages through the due organizations, a failing one
   const prisma = { organization: { findMany: async (a: { take: number; where: { id?: { gt: string } } }) => all.filter((o) => !a.where.id || o.id > a.where.id.gt).slice(0, a.take) } };
   const deleted: string[] = [];
   const purge = { deleteOrganization: async (id: string) => { if (id === 'o0005') throw new Error('boom'); deleted.push(id); } };
-  const n = await new RetentionService(prisma as never, {} as never, purge as never).deleteDueOrganizations();
+  const n = await new RetentionService(prisma as never, {} as never, purge as never, { has: async () => true, assert: async () => {} }).deleteDueOrganizations();
   assert.equal(n, 250);
   assert.equal(deleted.length, 249);
 });

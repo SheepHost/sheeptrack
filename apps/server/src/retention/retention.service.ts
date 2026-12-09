@@ -20,7 +20,7 @@ const DEFAULT_EVENTS_DAYS = 395;
 const PROJECT_PAGE = 200;
 /** Rows deleted per transaction for persons, identity links and issues. */
 const PERSON_BATCH = 10_000;
-type ProjectRow = { id: string; organizationId: string; retentionEventsDays: number; retentionReplayDays: number };
+type ProjectRow = { id: string; organizationId: string; retentionEventsDays: number; retentionReplayDays: number; retentionReplayExtendedDays: number | null; retentionReplayExtendedLostAt: Date | null };
 
 /**
  * Daily retention (SEC-06, FR-RPW-11, FR-PRJ-09), under an advisory lock so a second replica does nothing.
