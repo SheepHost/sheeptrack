@@ -1218,7 +1218,7 @@
   "premium.module.sso": "SSO de l'organisation",
   "premium.module.sso.hint": "Le module « SSO de l'organisation » n'est pas inclus dans votre plan. Il est inclus à partir du plan Entreprise.",
   "premium.module.audit_log_advanced": "Journal d'audit avancé",
-  "premium.module.audit_log_advanced.hint": "Le module « Journal d'audit avancé » arrive bientôt. Il sera inclus à partir du plan Entreprise.",
+  "premium.module.audit_log_advanced.hint": "Le module « Journal d'audit avancé » est inclus à partir du plan Entreprise.",
   "org.plan": "Plan",
   "org.plan.default": "Limites par défaut",
   "org.plan.hint": "Limites appliquées à cette organisation. Les modifications sont faites par l'opérateur de l'instance.",

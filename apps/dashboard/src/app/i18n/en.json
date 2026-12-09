@@ -1218,7 +1218,7 @@
   "premium.module.sso": "Organization SSO",
   "premium.module.sso.hint": "The \"Organization SSO\" module is not part of your plan. It is included from the Enterprise plan.",
   "premium.module.audit_log_advanced": "Advanced audit log",
-  "premium.module.audit_log_advanced.hint": "The \"Advanced audit log\" module is coming soon. It will be included from the Enterprise plan.",
+  "premium.module.audit_log_advanced.hint": "The \"Advanced audit log\" module is included from the Enterprise plan.",
   "org.plan": "Plan",
   "org.plan.default": "Default limits",
   "org.plan.hint": "Limits applied to this organization. Changes are made by the instance operator.",
