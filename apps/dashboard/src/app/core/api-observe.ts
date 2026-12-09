@@ -73,6 +73,13 @@ export interface IssueSession {
   /** First occurrence of the issue in this session, and how many times it happened there. */
   errorAt?: string; occurrences?: number;
 }
+/** Commit that last changed the line of the top in-app frame at the release (GitHub blame): login only, no e-mail. `reason` says why there is none. */
+export interface SuspectCommit {
+  commit: { sha: string; authorLogin: string | null; message: string; committedAt: string | null; url: string } | null;
+  reason: 'not_linked' | 'no_release' | 'no_frame' | 'not_found' | 'paused' | 'unavailable' | null;
+  frame: { path: string; line: number; ref: string } | null;
+  pausedUntil?: string | null;
+}
 export interface IssueDetail { issue: Issue; occurrences: Occurrence[]; sessions: IssueSession[] }
 export type SegmentTone = 'good' | 'bad' | 'neutral';
 export interface AiSummary {
@@ -148,6 +155,8 @@ export class ObserveApi {
   setIssueStatus(project: string, id: string, status: 'open' | 'resolved' | 'ignored') {
     return this.patch<Issue>(`${this.p(project)}/issues/${seg(id)}`, { status });
   }
+  /** Commit that last changed the top in-app frame of an error, at its release (GitHub blame). */
+  suspectCommit(project: string, id: string) { return this.get<SuspectCommit>(`${this.p(project)}/issues/${seg(id)}/suspect-commit`); }
   /** Opens (or returns the existing) GitHub issue of an error in the project's linked repo. */
   createGithubIssue(project: string, id: string) { return this.post<Issue>(`${this.p(project)}/issues/${seg(id)}/github`, {}); }
 
