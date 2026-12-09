@@ -3,9 +3,10 @@
 // The AI session summaries (key `ai_replay`) were removed and will come back on the Anthropic API.
 import type { Edition } from '@sheeptrack/server/modules/ee-loader.js';
 import { AuditAdvancedModule } from './audit-advanced/audit-advanced.module.js';
+import { ExtendedReplayModule } from './extended-replay/extended-replay.module.js';
 
 export const edition: Edition = {
   apiVersion: 1,
-  modules: [AuditAdvancedModule],
-  provides: ['audit_log_advanced'],
+  modules: [AuditAdvancedModule, ExtendedReplayModule],
+  provides: ['audit_log_advanced', 'extended_replay'],
 };

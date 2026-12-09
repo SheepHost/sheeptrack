@@ -34,7 +34,7 @@ const projectProps: Record<string, S> = {
   previousPublicKey: nul(str), previousKeyExpiresAt: nul(dt),
   allowedOrigins: arr(str), allowedAppIds: arr(str), timezone: str, environmentDefault: str,
   eventSampleRate: num, sessionSampleRate: num, replaySampleRate: num,
-  retentionEventsDays: int, retentionReplayDays: int, replayQuotaMonth: nul(int),
+  retentionEventsDays: int, retentionReplayDays: int, retentionReplayExtendedDays: nul(int), retentionReplayExtendedLostAt: nul(dt), replayQuotaMonth: nul(int),
   settings: free, mcpEnabled: bool, mcpTools: arr(str), mcpWrite: bool,
   githubRepo: nul(str), githubRepoId: nul(int), githubHtmlUrl: nul(str), githubSourceRoot: str, githubTagPrefix: str,
   githubAutoIssues: bool, githubAutoThreshold: int, githubAutoSince: nul(dt), createdAt: dt,

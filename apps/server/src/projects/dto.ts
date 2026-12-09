@@ -3,6 +3,7 @@ import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsInt, IsNumber
 import { API_KEY_SCOPES } from '../auth/scopes.js';
 import { IsTimeZone } from '../core/timezone.js';
 import { ROLES, type RoleName } from '../orgs/dto.js';
+import { BASE_REPLAY_MAX_DAYS } from '../retention/replay-retention.js';
 
 export class RotatePublicKeyDto {
   @ApiPropertyOptional({ default: 7, description: 'Days the previous pk_ key keeps working (0 = revoke at once)' })
@@ -24,7 +25,7 @@ export class ProjectFieldsDto {
   @ApiPropertyOptional() @Optional() @IsNumber() @Min(0) @Max(1) sessionSampleRate?: number;
   @ApiPropertyOptional() @Optional() @IsNumber() @Min(0) @Max(1) replaySampleRate?: number;
   @ApiPropertyOptional() @Optional() @IsInt() @Min(1) @Max(3650) retentionEventsDays?: number;
-  @ApiPropertyOptional() @Optional() @IsInt() @Min(1) @Max(3650) retentionReplayDays?: number;
+  @ApiPropertyOptional({ description: 'Days of replay kept, 1 to 90. Longer needs the extended_replay module (see the extended-replay route)' }) @Optional() @IsInt() @Min(1) @Max(BASE_REPLAY_MAX_DAYS) retentionReplayDays?: number;
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsInt() @Min(0) replayQuotaMonth?: number | null;
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'RemoteConfig.replay overrides { replay: { enabled, triggers, mask, wifi_only, canvas, cross_origin_iframes } }' })
   @Optional() @IsObject() settings?: Record<string, unknown>;

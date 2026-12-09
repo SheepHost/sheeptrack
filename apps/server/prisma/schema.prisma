@@ -242,6 +242,10 @@ model Project {
   replaySampleRate    Float              @default(1) @map("replay_sample_rate")
   retentionEventsDays Int                @default(395) @map("retention_events_days")
   retentionReplayDays Int                @default(30) @map("retention_replay_days")
+  /// Paid module extended_replay: replay kept this long instead of retention_replay_days (null = not set). Written only by the ee route.
+  retentionReplayExtendedDays Int?       @map("retention_replay_extended_days")
+  /// When the retention job first saw the organization without extended_replay (null = module available or no extended value). Starts the grace period.
+  retentionReplayExtendedLostAt DateTime? @map("retention_replay_extended_lost_at") @db.Timestamptz(6)
   /// Max replay sessions per calendar month (null = unlimited)
   replayQuotaMonth    Int?               @map("replay_quota_month")
   /// RemoteConfig.replay overrides: { enabled, triggers, mask, wifi_only, canvas, cross_origin_iframes }
