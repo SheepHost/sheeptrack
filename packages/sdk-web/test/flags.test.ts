@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { useTimers, baseCfg, consentCfg, load, mockFetch, tick } from './helpers.js';
+import { useTimers, baseCfg, cfgCache, consentCfg, load, mockFetch, tick } from './helpers.js';
 
 beforeEach(() => { useTimers(); localStorage.clear(); });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -45,7 +45,7 @@ it('emits $feature_flag_called once per flag and notifies onChange on reload', a
 it('reads the pt_flags cache before the network answers when the stored choice allows it', async () => {
   const cfg = baseCfg({ consent: consentCfg() });
   localStorage.setItem('pt_consent', JSON.stringify({ id: 'c', v: 1, t: Date.now(), c: { necessary: true, analytics: true } }));
-  localStorage.setItem('pt_cfg', JSON.stringify(cfg));
+  localStorage.setItem('pt_cfg', cfgCache(cfg));
   localStorage.setItem('pt_flags', JSON.stringify([{ key: 'cached', active: true, rollout_percent: 100, groups: [] }]));
   vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {}))); // offline: nothing ever answers
   const sdk = await load();

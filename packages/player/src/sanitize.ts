@@ -4,10 +4,16 @@
 const URL_ATTRS = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'data', 'poster', 'background']);
 const BAD_URL = /^(?:javascript|vbscript|data:text\/html)/i;
 
+// Resource hints (prefetch, preconnect, ...) make the browser contact a host without any CSP check, and a meta refresh
+// navigates the replay away from the recording. Neither is needed to show the page, so they are dropped from recorded data.
+const HINT_REL = /(?:^|\s)(?:prefetch|preload|preconnect|dns-prefetch|prerender|modulepreload)(?:\s|$)/i;
+const REFRESH = /^\s*[\d.]*\s*[;,]?\s*url\s*=/i;
+
 export function cleanAttributes(attrs: Record<string, unknown> | undefined): void {
   if (!attrs) return;
   for (const [k, v] of Object.entries(attrs)) {
     const name = k.toLowerCase();
+    if (name === 'ping' || name === 'http-equiv' || (name === 'rel' && typeof v === 'string' && HINT_REL.test(v)) || (name === 'content' && typeof v === 'string' && REFRESH.test(v))) { delete attrs[k]; continue; }
     if (name.startsWith('on') || name === 'srcdoc' || (URL_ATTRS.has(name) && typeof v === 'string' && BAD_URL.test(v.replace(/[\u0000- ]/g, '')))) delete attrs[k];
   }
 }

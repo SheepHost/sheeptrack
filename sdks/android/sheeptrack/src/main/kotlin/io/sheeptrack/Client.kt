@@ -33,7 +33,8 @@ internal class Config(val json: JSONObject) {
     val sampleSessions get() = json.optJSONObject("sampling")?.optDouble("sessions", 1.0) ?: 1.0
 }
 
-private class Stored(val id: String, val version: Int, val ts: Long, val categories: Map<String, Boolean>)
+/** version 0 = made before any config was known: it takes the policy version of the first config that arrives (see adoptPendingChoice). [source] is only kept for that case. */
+private class Stored(val id: String, val version: Int, val ts: Long, val categories: Map<String, Boolean>, val source: String = "api")
 
 internal class Client(val app: Application, val key: String, val opt: Options, val device: Device = Device(app)) {
     val io = Executors.newSingleThreadExecutor { Thread(it, "sheeptrack-io").apply { isDaemon = true } }
@@ -90,10 +91,11 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
     init {
         runCatching { config = Config(JSONObject(File(dir, "config.json").readText())).takeIf { it.valid } }
         runCatching { stored = File(dir, "consent.json").readText().let(::JSONObject).let { j ->
-            Stored(j.getString("id"), j.optInt("version"), j.optLong("ts"), CATEGORIES.associateWith { j.getJSONObject("categories").optBoolean(it) })
+            Stored(j.getString("id"), j.optInt("version"), j.optLong("ts"), CATEGORIES.associateWith { j.getJSONObject("categories").optBoolean(it) }, j.optString("source", "api"))
         } }
         runCatching { flagDefs = parseDefsLenient(File(dir, "flags.json").readText()) }
         triggers = config?.triggers ?: triggers
+        if (lapsedChoice(atStart = true)) { stored = null; bg { dropLapsedData() } } // a pending choice (version 0) waits for the fresh config
         if (config != null && !persistent()) { File(dir, STATE_FILE).delete(); File(dir, FLAGS_FILE).delete() }
         else runCatching { File(dir, STATE_FILE).readText().let(::JSONObject).let { j ->
             anon = j.getString("anon"); sid = j.optString("sid").ifEmpty { null }
@@ -149,8 +151,8 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         val before = CATEGORIES.associateWith { granted(it) }
         val required = requiredCategories()
         val cats = CATEGORIES.associateWith { it in required || choices[it] == true }
-        val s = Stored(stored?.id ?: uuid7(), c?.version ?: 0, System.currentTimeMillis(), cats)
-        stored = s
+        // Version and config are read together with the config swap in fetchConfig: a choice made while the config arrives is never left on version 0.
+        val s = synchronized(lock) { Stored(stored?.id ?: uuid7(), config?.version ?: 0, System.currentTimeMillis(), cats, source).also { stored = it } }
         val withdrawn = cats.any { (k, v) -> !v && before[k] == true }
         val hadPersisted = persisted
         val forget = !cats.getValue("analytics") && (withdrawn || hadPersisted)
@@ -159,13 +161,14 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         // while a saveState() was still waiting there brought the file back.
         bg {
             dir.mkdirs()
-            File(dir, "consent.json").writeText(JSONObject().put("id", s.id).put("version", s.version).put("ts", s.ts).put("categories", JSONObject(s.categories)).toString())
+            writeStored(stored ?: s) // the current one: the config may have given it its version while this task waited
             if (withdrawn || forget) { // FR-CMP-07: withdrawal deletes persistent ids and empties the queues
                 if (!cats.getValue("analytics")) queue.purge { REPLAY_PATH !in it && it != OfflineQueue.CONSENT_PATH } // the consent receipts are not analytics data
                 if (!cats.getValue("replay")) queue.purge { REPLAY_PATH in it }
             }
             if (!cats.getValue("analytics")) { File(dir, STATE_FILE).delete(); File(dir, FLAGS_FILE).delete(); File(dir, "crash").deleteRecursively() }
-            queue.add(OfflineQueue.CONSENT_PATH, gzip(ConsentRecord(key, s.id, s.version, cats, if (withdrawn) "withdraw" else source).toJson().toString().toByteArray()))
+            // Without a config the policy version is unknown: the receipt is sent once it arrives (adoptPendingChoice), never with version 0.
+            if (s.version != 0) queue.add(OfflineQueue.CONSENT_PATH, gzip(ConsentRecord(key, s.id, s.version, cats, if (withdrawn) "withdraw" else source).toJson().toString().toByteArray()))
             flushNow()
         }
         synchronized(lock) {
@@ -346,11 +349,42 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         val c = runCatching { Config(JSONObject(r.body)) }.getOrNull()?.takeIf { it.valid } ?: return
         dir.mkdirs(); File(dir, "config.json").writeText(r.body)
         val first = config == null // with a cached config, emit() has sampled every event already
-        config = c; triggers = c.triggers
+        val pending = synchronized(lock) { config = c; adoptPendingChoice(c) }
+        triggers = c.triggers
+        if (pending != null) { writeStored(pending); queue.add(OfflineQueue.CONSENT_PATH, gzip(ConsentRecord(key, pending.id, pending.version, pending.categories, pending.source).toJson().toString().toByteArray())) }
+        if (lapsedChoice()) { synchronized(lock) { stored = null }; dropLapsedData() }
         if (!persistent()) { File(dir, STATE_FILE).delete(); File(dir, FLAGS_FILE).delete() }
         if (first) sampleBuffer(c)
         main.post { replay.refresh() }
         applyPendingIdentify()
+    }
+
+    private fun writeStored(s: Stored) {
+        dir.mkdirs()
+        val j = JSONObject().put("id", s.id).put("version", s.version).put("ts", s.ts).put("categories", JSONObject(s.categories))
+        if (s.version == 0) j.put("source", s.source)
+        File(dir, "consent.json").writeText(j.toString())
+    }
+
+    /** Caller holds [lock]. A choice made before any config was known takes the policy version of the config that arrives, if it is still within its validity. */
+    private fun adoptPendingChoice(c: Config): Stored? {
+        val s = stored ?: return null
+        if (s.version != 0 || System.currentTimeMillis() - s.ts >= c.validityDays * 86_400_000L) return null
+        return Stored(s.id, c.version, s.ts, s.categories, s.source).also { stored = it }
+    }
+
+    /** A choice is stored, consent is required, and it has expired or belongs to another policy version. */
+    private fun lapsedChoice(atStart: Boolean = false): Boolean { val c = config ?: return false; val s = stored ?: return false; return c.consentEnabled && !(atStart && s.version == 0) && validChoice() == null }
+
+    /** The choice no longer holds: what was kept under it goes (queued events and replay, identifiers, flags, crashes, loaded state), only consent receipts stay. */
+    private fun dropLapsedData() {
+        queue.purge { it != OfflineQueue.CONSENT_PATH }
+        File(dir, "consent.json").delete(); File(dir, STATE_FILE).delete(); File(dir, FLAGS_FILE).delete(); File(dir, "crash").deleteRecursively()
+        var replaced = false
+        synchronized(lock) {
+            if (persisted) { buffer.clear(); anon = "anon_" + uuid7(); sid = null; user = null; traits = emptyMap(); pendingIdentify = null; persisted = false; epoch++; replaced = true }
+        }
+        if (replaced) { replay.discard(); refreshServerFlags() }
     }
 
     // ---- crashes (FR-RPK-09) -------------------------------------------------------------------------------------
@@ -383,8 +417,9 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
     }
 
     fun errorProps(e: Throwable): Map<String, Any?> {
-        val stack = e.stackTraceToString().take(8192)
-        return mapOf("message" to (e.message ?: e.javaClass.name), "stack" to stack, "type" to e.javaClass.name,
+        // Cut first (bounded work), redacted, cut again: a token split by the first cut is not left half there.
+        val stack = redactText(e.stackTraceToString().take(16384)).take(8192)
+        return mapOf("message" to redactText((e.message ?: e.javaClass.name).take(4096)), "stack" to stack, "type" to e.javaClass.name,
             "fingerprint" to murmur3(e.javaClass.name + (e.stackTrace.firstOrNull() ?: "")).toString(16), "release" to release(device.appVersion, device.appBuild))
     }
 
