@@ -1,12 +1,15 @@
 #!/usr/bin/env node
+// sheeptrack setup [--dry-run] [--json] [--yes]: installs the web SDK (see setup.mjs)
 // sheeptrack sourcemaps upload --release 1.4.2 --dir dist [--file app/build/outputs/mapping/release/mapping.txt]
 // No dependency: Node's fetch / FormData / fs. The private key (scope "sourcemaps") comes from --key or SHEEPTRACK_API_KEY.
 import { realpathSync } from 'node:fs';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SETUP_USAGE, setup, terminalAsk } from './setup.mjs';
 
 const USAGE = `Usage:
+  sheeptrack setup [--dry-run] [--json] [--yes] [--key <pk_...>] [--host <server>]   (install the web SDK in a project: sheeptrack setup --help)
   sheeptrack sourcemaps upload --release <version> [--dir <folder>] [--file <mapping.txt>] [--url <server>] [--key <sk_...>]
 
   --release   release / app version the files belong to (SDK "release" option or app_version)
@@ -17,6 +20,8 @@ const USAGE = `Usage:
 `;
 
 const REPEATABLE = new Set(['dir', 'file']);
+/** Options without a value ("--dry-run"): they never take the next token. */
+const FLAGS = new Set(['dry-run', 'json', 'yes', 'no-install']);
 
 /** Parses "--name value" pairs; returns { positional, opts }. */
 export function parseArgs(argv) {
@@ -27,6 +32,11 @@ export function parseArgs(argv) {
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       const name = eq > 0 ? a.slice(2, eq) : a.slice(2);
+      if (FLAGS.has(name)) {
+        if (eq > 0) throw new Error(`--${name} takes no value`);
+        opts[name] = true;
+        continue;
+      }
       // "--key --release 1": the next token is another option, not the value (it would swallow the flag and send "--release" as the key).
       const value = eq > 0 ? a.slice(eq + 1) : argv[i + 1]?.startsWith('--') ? undefined : argv[++i];
       if (value === undefined) throw new Error(`Missing value for --${name}`);
@@ -159,10 +169,14 @@ async function upload(base, key, release, f, baseMs = 500) {
 }
 
 export async function main(argv, env = process.env) {
-  if (argv.includes('--help') || argv.includes('-h')) { console.log(USAGE); return 0; }
+  if (argv.includes('--help') || argv.includes('-h')) { console.log(argv[0] === 'setup' ? SETUP_USAGE : USAGE); return 0; }
   let parsed;
   try { parsed = parseArgs(argv); } catch (e) { console.error(`${e.message}\n\n${USAGE}`); return 2; }
   const { positional, opts } = parsed;
+  if (positional[0] === 'setup') {
+    if (positional.length > 1) { console.error(SETUP_USAGE); return 2; }
+    return setup(opts, env, { out: (s) => console.log(s), err: (s) => console.error(s), ask: terminalAsk() });
+  }
   // Anything but "sourcemaps upload" (no argument included) is a usage error: a CI step that calls the wrong command must fail.
   if (positional[0] !== 'sourcemaps' || positional[1] !== 'upload') {
     console.error(USAGE);

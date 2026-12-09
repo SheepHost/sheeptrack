@@ -8,7 +8,7 @@ Browser SDK for SheepTrack. Core under 11.5 KB gzip (see `SIZES.md`); the consen
 <script src="https://YOUR-HOST/sdk/sheeptrack.js" data-key="pk_xxx" data-host="https://YOUR-HOST" async></script>
 <script>window.SheepTrack?.track('signup_clicked')</script>
 ```
-Serve `sheeptrack.js`, `replay.js`, `consent.js` and `fingerprint.js` from the same folder. Without `data-key`, call `SheepTrack.init('pk_xxx', { host })` yourself.
+Serve `sheeptrack.js`, `replay.js`, `consent.js`, `fingerprint.js` and `hints.js` from the same folder. Without `data-key`, call `SheepTrack.init('pk_xxx', { host })` yourself.
 
 ## npm
 
@@ -62,6 +62,14 @@ init(import.meta.env.VITE_ST_KEY, { host: import.meta.env.VITE_ST_HOST });
 // in a component: <button onClick={() => track('cta_click')}>
 // or declaratively: <button data-pt-event="cta_click">
 ```
+
+## Debug
+
+`init(key, { host, debug: true })` (or `data-debug` on the script tag) logs, once each, what keeps events from arriving and the fix: missing key or host, key refused (401), origin refused (403, with the server's reason and the `/i/v1/doctor` link), no consent banner published. The messages are in `hints.js`, loaded only in debug mode.
+
+## Setup command
+
+`npx @sheeptrack/cli setup --dry-run` detects your framework and shows the changes; `--yes` applies them (see `sheeptrack setup --help`).
 
 ## Commands
 
