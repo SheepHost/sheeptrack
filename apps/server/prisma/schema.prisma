@@ -144,6 +144,7 @@ model Organization {
   invitations    Invitation[]
   auditLogs      AuditLog[]
   usage          OrgUsage[]
+  projectUsage   ProjectUsage[]
   usageDaily     OrgUsageDaily[]
   meteringState  OrgMeteringState?
   domains        OrgDomain[]
@@ -250,7 +251,7 @@ model Project {
   settings            Json               @default("{}")
   /// Hosted MCP server (/mcp): off by default; allow-list of tool names; write tools also need mcp_write and a write-scoped key
   mcpEnabled          Boolean            @default(false) @map("mcp_enabled")
-  mcpTools            String[]           @default(["get_project_overview", "list_events", "query_trends", "query_funnel", "query_retention", "query_paths", "list_errors", "list_flags", "get_experiment_results", "install_check", "list_cohorts", "list_dashboards", "list_annotations"]) @map("mcp_tools")
+  mcpTools            String[]           @default(["get_project_overview", "list_events", "query_trends", "query_funnel", "query_retention", "query_paths", "list_errors", "list_flags", "get_experiment_results", "install_check", "list_cohorts", "list_dashboards", "list_annotations", "get_dashboard_results", "list_heatmap_pages", "get_heatmap"]) @map("mcp_tools")
   mcpWrite            Boolean            @default(false) @map("mcp_write")
   /// GitHub integration, non-secret part (secrets and sync state: github_links). Written only by the /github routes, never by PATCH.
   /// owner/repo as GitHub spells it; null = not linked
@@ -273,6 +274,7 @@ model Project {
   members             ProjectMember[]
   persons             Person[]
   sessions            Session[]
+  usage               ProjectUsage[]
   replayChunks        ReplayChunk[]
   issues              Issue[]
   sourcemaps          Sourcemap[]
@@ -432,6 +434,21 @@ model OrgUsage {
 
   @@id([organizationId, period, metric])
   @@map("org_usage")
+}
+
+model ProjectUsage {
+  projectId      String       @map("project_id") @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  /// YYYY-MM (UTC)
+  period         String
+  /// replay_sessions
+  metric         String
+  value          BigInt       @default(0)
+  project        Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, period, metric])
+  @@map("project_usage")
 }
 
 /// Per-day usage (UTC day): rolled up by the nightly metering for closed days, flag_evaluations incremented as they are counted.

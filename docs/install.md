@@ -46,6 +46,7 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 | `SMTP_URL`, `SMTP_FROM` | no (**yes** in `multi`) | invitation, verification and password-reset emails ("Forgot your password?"). In `multi`, email verification is on by default: without SMTP, new accounts never receive their link (without SMTP, the logs contain only the recipient and the subject; the link is written there only outside production, i.e. `NODE_ENV` ≠ `production`) |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | no | SSO |
 | `CONSENT_LOG_RETENTION_DAYS`, `LOG_LEVEL` | no | default to 395 and `info` |
+| `AUDIT_LOG_RETENTION_DAYS`, `AUDIT_LOG_ADVANCED_RETENTION_DAYS` | no | days the audit log is kept: 365 for everyone, 1825 for organizations with the `audit_log_advanced` module. `0` keeps entries forever |
 | `OPERATOR_EMAILS` | no | instance operators (plans, organizations, support); verified email required |
 | `METRICS_TOKEN` | no | Bearer token for `/metrics`; empty = internal network only |
 | `REQUIRE_EMAIL_VERIFICATION`, `SIGNUP_RATE_PER_HOUR`, `ORG_DELETION_GRACE_DAYS`, `DEFAULT_PLAN` | no | `multi` mode: default to `true`, 5, 14, no plan |
@@ -112,7 +113,8 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 | `ai_replay` | AI session summaries (code in `ee/`, absent from an AGPL instance) |
 | `sso` | Per-organization OIDC SSO configuration (SSO login that is already configured never stops working) |
 | `s3_export` | Daily export of the organization's events (and optionally sessions) to its own S3-compatible bucket (code in `ee/`, see docs/ops.md "S3 export") |
-| `extended_replay`, `audit_log_advanced` | Reserved: no feature yet (see docs/TODO.md) |
+| `audit_log_advanced` | Audit log filters, CSV/NDJSON export and a longer retention (commercial edition) |
+| `extended_replay` | Planned (coming soon): the key exists and licences may list it, but there is no feature yet (see docs/TODO.md) |
 
 **Self-hosted instance**: without a key, the whole core works and the paid modules are off (402 `module_required` on their routes). To enable them, put the key you received from the vendor in the environment:
 

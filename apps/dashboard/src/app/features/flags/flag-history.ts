@@ -84,11 +84,12 @@ export class FlagHistory {
   }
 
   protected async load(): Promise<void> {
+    const key = this.seen, stale = () => key !== this.seen; // another flag or version was opened meanwhile
     this.loading.set(true); this.failed.set(false);
     try {
       const rows = await firstValueFrom(this.api.history(this.projectId(), this.flag().id));
-      this.entries.set(rows.map((r) => ({ ...r, diff: diffSnapshots(r.before, r.after) })));
-    } catch { this.failed.set(true); } finally { this.loading.set(false); }
+      if (!stale()) this.entries.set(rows.map((r) => ({ ...r, diff: diffSnapshots(r.before, r.after) })));
+    } catch { if (!stale()) this.failed.set(true); } finally { if (!stale()) this.loading.set(false); }
   }
 
   protected async rollback(): Promise<void> {
