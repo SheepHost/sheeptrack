@@ -4,6 +4,11 @@
   "description": "SheepTrack command line: install the web SDK (setup), upload source maps and Android R8 mappings",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SheepHost/sheeptrack.git",
+    "directory": "packages/cli"
+  },
   "bin": {
     "sheeptrack": "bin/sheeptrack.mjs"
   },
