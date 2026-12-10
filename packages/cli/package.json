@@ -1,6 +1,6 @@
 {
   "name": "@sheeptrack/cli",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "SheepTrack command line: install the web SDK (setup), upload source maps and Android R8 mappings",
   "type": "module",
   "license": "MIT",

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/SheepHost/sheeptrack/compare/cli-v0.3.2...cli-v0.4.0) (2026-12-10)
+
+
+### Features
+
+* **cli:** setup command that installs the web SDK, clearer SDK error messages ([#126](https://github.com/SheepHost/sheeptrack/issues/126)) ([c4e205b](https://github.com/SheepHost/sheeptrack/commit/c4e205b490e4c41ce51bcc10431f77ca9a6bb495))
+
 ## [0.3.2](https://github.com/TuroYT/sheeptrack/compare/cli-v0.3.1...cli-v0.3.2) (2026-12-07)
 
 
