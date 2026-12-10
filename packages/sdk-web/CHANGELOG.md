@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.9.0](https://github.com/SheepHost/sheeptrack/compare/sdk-web-v0.8.0...sdk-web-v0.9.0) (2026-12-10)
+
+
+### Features
+
+* **cli:** setup command that installs the web SDK, clearer SDK error messages ([#126](https://github.com/SheepHost/sheeptrack/issues/126)) ([c4e205b](https://github.com/SheepHost/sheeptrack/commit/c4e205b490e4c41ce51bcc10431f77ca9a6bb495))
+
+
+### Bug Fixes
+
+* address SonarQube bugs and mechanical code smells ([af34285](https://github.com/SheepHost/sheeptrack/commit/af3428553988ba5aeb99062a6750188d4d94d019))
+* address SonarQube bugs and mechanical code smells ([13440ee](https://github.com/SheepHost/sheeptrack/commit/13440ee9e4747bcb50d2b0e12d565c0ba28fb5e0))
+* **ci:** run package unit tests one after the other, stabilise sdk-web and stat tests ([f73b27c](https://github.com/SheepHost/sheeptrack/commit/f73b27c6f04d4f7021237705d97519dab030c749))
+* **ci:** tests unitaires stables (paquets en séquence, délai sdk-web, test stat) ([175dc66](https://github.com/SheepHost/sheeptrack/commit/175dc6610f4b3b663004aad69bc5d996fb915083))
+* **consent:** record every withdrawal receipt the SDKs send ([#87](https://github.com/SheepHost/sheeptrack/issues/87)) ([0a2229f](https://github.com/SheepHost/sheeptrack/commit/0a2229f6926ab2e6b2971994fbc8ccf93165ceed))
+* **flags:** refuse to delete a flag in use, safe key lookups, shared cache loads ([#135](https://github.com/SheepHost/sheeptrack/issues/135)) ([2a1c517](https://github.com/SheepHost/sheeptrack/commit/2a1c517b2baad03a0babc099ca7101af4f45b37d))
+* **replay:** keep stylesheets added after the first snapshot ([#81](https://github.com/SheepHost/sheeptrack/issues/81)) ([80c4e9f](https://github.com/SheepHost/sheeptrack/commit/80c4e9f33c26265a14a811cf71854c0422580d1a))
+* **sdk-web:** redact ids in network paths, expire the config cache, stop retries after withdrawal ([#108](https://github.com/SheepHost/sheeptrack/issues/108)) ([6cd6d35](https://github.com/SheepHost/sheeptrack/commit/6cd6d351eff4be1a5a853908a3948318c8ede786))
+
+
+### Performance Improvements
+
+* **sdk-web:** load the error fingerprint code on the first error ([#147](https://github.com/SheepHost/sheeptrack/issues/147)) ([1be5d35](https://github.com/SheepHost/sheeptrack/commit/1be5d358a357b8f7a2c1c8e667a990341a83e495))
+
 ## [0.8.0](https://github.com/TuroYT/sheeptrack/compare/sdk-web-v0.7.0...sdk-web-v0.8.0) (2026-12-07)
 
 
