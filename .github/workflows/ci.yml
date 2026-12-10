@@ -1,20 +1,23 @@
 name: ci
 
+# Each change is tested twice, not three times: on the pull request (fast feedback) and in the
+# merge queue (the exact result that lands on main). There is no run on push to main: the queue
+# already tested that commit. Main is analysed by SonarQube on a daily schedule instead.
 on:
   push:
-    branches: [main]
     tags: ['v*']
   pull_request:
   # Merge queue: the queue tests main plus the queued pull requests before merging them.
   merge_group:
+  schedule:
+    - cron: '17 3 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Pull request code (same-repo or fork) runs only on GitHub-hosted runners. The self-hosted
-# pitlane runners take push, tag and manual runs, which only run code already on main.
-# Deploy credentials are used by the deploy job alone, which runs on tags and checks out no code.
+# Everything runs on the self-hosted pitlane runners, except pull requests from forks (untrusted
+# code) and the multi-arch publication (needs QEMU). Deploy credentials are used by the deploy job alone, which runs on tags and checks out no code.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -22,7 +25,7 @@ concurrency:
 jobs:
   node:
     name: lint, build, tests, e2e, SDK size
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'ubuntu-latest' || 'pitlane' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'pitlane' }}
     permissions:
       contents: read
     services:
@@ -65,7 +68,7 @@ jobs:
       - name: merge the coverage reports for SonarQube
         run: node .github/scripts/merge-lcov.mjs
       - name: keep the coverage for the SonarQube job
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-node
@@ -107,7 +110,7 @@ jobs:
 
   semgrep:
     name: Semgrep (p/default, p/typescript)
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'ubuntu-latest' || 'pitlane' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'pitlane' }}
     permissions:
       contents: read
     container: semgrep/semgrep@sha256:81474464c1f07483ba0682a44787fd93c91397419762a04abe2bafaae396304b
@@ -119,7 +122,7 @@ jobs:
 
   android:
     name: Android tests (JUnit)
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'ubuntu-latest' || 'pitlane' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'pitlane' }}
     permissions:
       contents: read
     defaults:
@@ -139,7 +142,7 @@ jobs:
       - run: chmod +x gradlew
       - run: ./gradlew :sheeptrack:test :sheeptrack:createDebugUnitTestCoverageReport --no-daemon
       - name: keep the coverage for the SonarQube job
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-android
@@ -154,9 +157,9 @@ jobs:
     needs: [node, android]
     if: >-
       github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || github.event_name == 'schedule'
       || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'ubuntu-latest' || 'pitlane' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'pitlane' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -187,16 +190,15 @@ jobs:
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
 
   # Validates the native linux/amd64 build before a release tag, so a broken
-  # Dockerfile is seen on the pull request and not at publication. Pull requests and
-  # the merge queue use GitHub-hosted runners (see the note at the top); QEMU/binfmt
+  # Dockerfile is seen on the pull request and not at publication. It runs in parallel
+  # with the other jobs, to save time. QEMU/binfmt
   # is not available on Pitlane (unprivileged LXC), so the multi-arch build (arm64
   # included) is still checked at publication only. Tags are skipped here: the
   # publish job builds the image.
   docker-build:
     name: linux/amd64 image build (no publication)
-    needs: [node, semgrep]
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v')
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'ubuntu-latest' || 'pitlane' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'pitlane' }}
     permissions:
       contents: read
     steps:

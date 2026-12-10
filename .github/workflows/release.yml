@@ -18,7 +18,7 @@ permissions:
 jobs:
   release-please:
     name: release pull request
-    runs-on: ubuntu-latest
+    runs-on: pitlane
     permissions:
       contents: write
       pull-requests: write
@@ -35,6 +35,7 @@ jobs:
     name: publish to npm
     needs: release-please
     if: needs.release-please.outputs.paths_released != '' && needs.release-please.outputs.paths_released != '[]'
+    # Stays on GitHub-hosted runners: npm provenance (OIDC) is not supported on self-hosted runners.
     runs-on: ubuntu-latest
     permissions:
       contents: read
