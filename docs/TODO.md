@@ -1,9 +1,20 @@
 # Next steps
 
-## Status (2026-11-01)
-Phases A to C are done and merged into main (server, SDK, dashboard, infra). Build, 49 server tests, 57 server e2e tests and 139 dashboard tests are green.
+## Status (2026-12-13)
+Everything is merged into main: no open pull request, main CI green on the self-hosted runner. npm is behind: the latest published versions are `@sheeptrack/web` 0.6.0 and `@sheeptrack/cli` 0.3.0. The 0.7.0 to 0.9.0 and 0.3.1 to 0.3.2 releases were tagged on GitHub but npm refused the upload (empty `repository.url`, so the provenance check failed with a 422). #151 added the field; the next release of each package will publish. No server release yet: no `v*` tag, so no official Docker image on GHCR (tagging is the maintainer's call).
 
-## Recently done
+## Done in December (PRs #75 to #151)
+- December review (`docs/reviews/2026-12-review.md`): bounds on ingestion parsing, flag evaluation and source maps; server-side authority on plan and seats; every consent withdrawal recorded; per-client login throttling; S3 timeouts; durable replay counters; retention on every personal-data table; fair analytics queue; MCP privacy rules and per-call rate limit; streamed GDPR exports; personal data redacted from logs.
+- Paid modules, all live in `ee/`: SSO (#146), extended replay retention (#117), advanced audit log (#129), S3 export (#134). The commercial edition ships in the Docker image (#145). Licensing notes clarified (#143).
+- Dashboard screens: SSO configuration and share links (#128), per-person GDPR export and erasure, public key rotation (#130), plan page and module gating (#122), account deletion and leaving an organization (#107).
+- Auth: TOTP backup codes, other sessions signed out on credential changes (#131); operator routes guarded in the global guard (#119).
+- GitHub: link a project to a repository (#75), GitHub Action that uploads source maps (#114), suspect commit behind an error (#121).
+- SDK and CLI: full reference for the web and Android SDKs and the ingestion protocol (#120), `npx @sheeptrack/cli setup` (#126), lazy error fingerprint code (#147), Android SDK on JitPack (#63), Android release format accepted by the source map upload.
+- Public API: typed responses in the OpenAPI document, scopes for sharing and project (#132). MCP: dashboard and heatmap tools on by default (#141).
+- AI session summaries removed with the Claude Agent SDK (#118).
+- Dev and CI: Mailpit and a test OIDC provider (Dex) in the dev stack with live auth tests (#133), SonarQube in CI (#70, #71), Renovate (#49), release-please for the SDK and CLI, all CI jobs on the self-hosted runner (#151).
+
+## Done in November
 - API and MCP (branch `feat/api-mcp-system`): per-area scopes on private keys (`flags:write`, `analytics:read`… in addition to `read`/`write`, `apps/server/src/auth/scopes.ts`), per-key rate limit (`API_RATE_PER_SECOND`, `API_RATE_BURST`, `RateLimit-*` headers, 429 with `Retry-After`, `/mcp` separate), a public OpenAPI document limited to the 80 operations a key can reach (`/api/v1/openapi.json`, stable `operationId`s, snapshot `apps/server/openapi/operations.txt` checked by the e2e), MCP: tools `list_cohorts`, `list_dashboards`, `list_annotations`, `set_issue_status`, `create_annotation`, resources `sheeptrack://guide` and `sheeptrack://events`, prompts `weekly_digest`, `investigate_errors`, `review_funnel`. "Use the API" guide (fr/en), docs/api.md. `mcp_more_tools` migration: new tools are in the default for projects created afterwards, existing lists unchanged.
 - AI session summaries (removed on 2026-12-08, branch `feat!/remove-agent-sdk-summaries`): the maintainer decided not to use the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`) nor to ship the Claude Code binary. Removed: `ee/server/src/replay-ai`, the `ai-summary` routes, Organization > AI (organization key), the `summarize_session` MCP tool, the dashboard "AI summary" block, the player `segments` message, the `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `REPLAY_AI_*` variables and the musl binary in the Docker image. Kept: the module key `ai_replay` (licences already issued, shown as "coming soon"), the anonymized timeline `apps/server/src/core/timeline.ts` (also used by the MCP filter), the tables `replay_ai_summaries` and the `organizations.ai_api_key*` columns (no destructive migration; to be decided). The feature will come back by calling the Anthropic API directly (Console key). Errors: "View replay" link at the time of the error and affected sessions in the detail view stay.
   - **Personal data rule (AI)**: nothing sent to the model or returned through MCP may identify a person. No `distinct_id`, no email, no typed value, no properties of custom events (their name only), no query parameter or URL fragment, URL segments that look like an identifier replaced by `:id`, emails, numbers, tokens, UUIDs and IPs in messages replaced by placeholders (`apps/server/src/core/timeline.ts`, tested). Any new source sent to the model goes through these cleaning functions.
@@ -37,8 +48,10 @@ Phases A to C are done and merged into main (server, SDK, dashboard, infra). Bui
 
 ## To do
 
-### GitHub integration, next steps
-- Suspect commit behind an error: blame of the top in-app frame at the release ref, through the project's linked repo.
+### Release
+- First server release: tag `v*` to publish the Docker image to GHCR and trigger the deploy (maintainer only).
+- npm: get `@sheeptrack/web` 0.9.x and `@sheeptrack/cli` 0.3.x onto npm (next `feat:`/`fix:` release, or a manual run of the publish job for the existing tags).
+- CI security: since #151, pull requests from branches of this repository run on the self-hosted runner `pitlane`, which also runs the deploy job. Anyone with push access can run code on the deploy machine. Fork PRs still use GitHub-hosted runners.
 
 ### Paid modules and license (plan 2)
 - Done: key registry (`apps/server/src/modules/keys.ts`), offline Ed25519 license (`license.ts`, 14-day grace), `ModuleGate` + `@RequireModule(key)` (402 `module_required`), `ee/` loader (`ee-loader.ts`), `ai_replay` key kept but with no code behind it, `sso` (configuration, enforcement, sign-in) in `ee/server/src/sso`, `GET /organizations/:orgId/modules`, `ee/tools/issue-license.mjs` tool.
@@ -49,7 +62,7 @@ Phases A to C are done and merged into main (server, SDK, dashboard, infra). Bui
 - License public key: `LICENSE_PUBLIC_KEY` matches a signing key created on 2026-12-06, kept outside the repository by the vendor; to be backed up, and replaced (`--gen-key`) if it may have leaked.
 
 ### Review and verification
-- Phase D: code review (`/code-review`), then apple-design on the dashboard, fixes.
+- December review: the remaining open items are in `docs/reviews/2026-12-review.md`.
 - Visual pass, remaining: filled states of Flags, Experiments, Cohorts, Dashboards and Heatmaps (the demo dataset only creates events), replay player, command palette, modal sheets; the native role `select` in Organization to be replaced by `st-select`.
 - Confirm in a real Chrome the page display delay (2 to 5 s observed in the built-in panel, probably caused by `requestAnimationFrame` throttling; to rule out).
 - Narrow width (~390 px): fixed; the shell is constrained, horizontal overflow is removed and the navigation drawer stays inside the window. Covered by a Playwright test.
@@ -58,15 +71,14 @@ Phases A to C are done and merged into main (server, SDK, dashboard, infra). Bui
 
 ### Product
 - AI session summaries, next: rebuild them on the Anthropic API (Console key, no Agent SDK, no Claude Code binary), reusing `core/timeline.ts`; decide what happens to the `replay_ai_summaries` table and the `organizations.ai_api_key*` columns (kept, unused).
-- Hosted billing with two plans, Premium and Enterprise (server and Organization > Plan page done, see docs/ops.md "Hosted offer: two plans"): remaining are the site's pricing page (`GET /billing/catalog`), the seat check on first SSO sign-in (`ee/server/src/sso/sso-auth.controller.ts`, not covered by e2e), Stripe Tax (`automatic_tax`) to add when creating the Checkout, and locking the remaining module routes: only `sso` (configuration, in `ee/`), `extended_replay`, `audit_log_advanced` and `s3_export` are gated. The Stripe portal should still be configured for cancellation and payment method only (see docs/ops.md); the server brings any other change back to a valid order. Annual prices are not handled. Legacy per-project and per-module lines are read as Premium or Enterprise (`two_plans` migration).
+- Hosted billing with two plans, Premium and Enterprise (server and Organization > Plan page done, see docs/ops.md "Hosted offer: two plans"): remaining are the site's pricing page (`GET /billing/catalog`) and Stripe Tax (`automatic_tax`) to add when creating the Checkout. Done: the seat check on first SSO sign-in (`EntitlementsService.withSeat` in `ee/server/src/sso/sso-auth.controller.ts`, still not covered by e2e) and the gate on every paid module (`sso`, `extended_replay`, `audit_log_advanced`, `s3_export`). The Stripe portal should still be configured for cancellation and payment method only (see docs/ops.md); the server brings any other change back to a valid order. Annual prices are not handled. Legacy per-project and per-module lines are read as Premium or Enterprise (`two_plans` migration).
 - Billing, next: test with a real Stripe account (test mode) and the `stripe listen` CLI; public pricing page; usage-based billing of overages (today quotas block); VAT (Stripe Tax); payment failure emails (Stripe sends them if enabled). Existing organizations without a plan keep the default limits.
-- SDK documentation: what exists covers installation (README of `packages/sdk-web` and `sdks/android`, help guides `installer-sdk-web`, `installer-android`, `identifier-utilisateurs`, `evenements-personnalises`, `consentement`) but not a full reference. To do: an exhaustive API reference for web and Android (every `init` option with defaults, each method with signature and example, `data-pt-*` attributes, consent categories and their effect), the list of reserved events and properties (`$pageview`, `$autocapture`, `$rageclick`, `$deadclick`, `$errorclick`, `$error`, `$identify`, `$scroll_depth`…), caps and limits (queue size, lengths, quotas), offline and page-close behavior, the `/i/v1` ingestion protocol format (batches, compression, ids, errors) for writing a third-party SDK or a server-side sender, per-framework recipes (Angular, React, Astro, Next, Vue, SSR), a migration guide from another tool, troubleshooting (nothing arrives: key, allowed origin, unpublished consent, ad blockers), and a check that the examples compile and the docs stay in sync with `index.ts`. The iOS SDK does not exist yet: to be decided.
+- SDK documentation: the full web and Android reference and the ingestion protocol are written (#120). Still open: a check that the examples compile and stay in sync with `index.ts`. The iOS SDK does not exist yet: to be decided.
 - Public API, next: `Deprecation`/`Sunset` to be set the day a v2 ships (the policy is in docs/api.md, nothing enforces it yet); cursor pagination for lists that could grow (flags, cohorts) if clients hit it; a published TypeScript runtime client (today `openapi-typescript` only gives the types).
 - Source map uploads: the 120 s timeout cuts the body read, and the S3 write has its own abort (client gone or same timeout). The database calls after it are not cancellable.
 - MCP, next: stdio bridge in `@sheeptrack/cli` (ruled out: Claude Code and Cursor speak HTTP, Claude Desktop goes through `mcp-remote`). Done: `get_dashboard_results`, `list_heatmap_pages`, `get_heatmap` (on by default since `20261209110800_mcp_results_tools_default`, breakdowns only for `country`, `browser`, `os`, `platform`; correlation and attribution widgets withheld), and the `mcp_tools_backfill` migration (projects still on the original 10-tool list got `list_cohorts`, `list_dashboards`, `list_annotations`). Open: widgets of type attribution and correlation could be served with a value allow-list; heatmap frustration view.
 - Perf: web analytics still at 2 to 2.5 s (p95 up to 3.6 s under load). Options: a per-session facts table, or ClickHouse (gate G2).
 - Color accents per view (Cohorts, Dashboards, Paths, Heatmaps, Retention): decide to keep only one.
-- Missing screens: per-person GDPR export and erasure, public key rotation, organization SSO configuration (DNS domains), list and revocation of share links (the `sessions.shareHint` text promises "project settings").
 - Long `aria-label` for the toolbar's "Version" field (touches `shell.ts`).
 - `daily.flag_evaluations` is always 0 (monthly counter only); `daily` is recomputed on every request.
 - Option: asset proxy for the player (external img-src/font-src).
@@ -76,20 +88,19 @@ Phases A to C are done and merged into main (server, SDK, dashboard, infra). Bui
 - Measurements in a real Chrome (Claude in Chrome extension connected): the built-in panel slows down `requestAnimationFrame`, animations look frozen there and the 2 to 5 s display delay cannot be verified.
 - Seed script: `seed-demo.mjs` covers events; flags, experiments, cohorts, dashboards, replays and known test accounts remain.
 - Automated accessibility (axe) in the Playwright tests: the dashboard aims for WCAG without continuous checking.
-- CI and review: authorize the GitHub connector, set up the remote and CI (build, tests, e2e, SDK size, licenses); set the SonarQube project key (`.sonarlint/connectedMode.json` or `sonar-project.properties`) for quality and security analysis.
+- Live auth tests (`test:e2e:live`, against Mailpit and Dex) are not in CI yet.
 - Agents: a permission rule for `git worktree remove` / `git branch -d` (refused by the classifier during cleanup); worktree branch merges to automate; agent worktrees can disappear on a usage cutoff (agents had to recreate their branches) and `pnpm --filter` refuses to run in a worktree whose `node_modules` is a symlink.
 
 ### Server and operations
-- Android SDK: `release = 1.0(1)` is rejected by the sourcemap upload (`safeRelease`); Android deobfuscation cannot work as is (the curl in the Android README would fail too).
 - Exports (organization and per person) read page by page, each page in its own transaction: they are not one snapshot (a row written during the export may or may not be in it). An archive already stored in S3 (`exports/`) keeps what it held until the organization is deleted: it is not rewritten by later retention or erasure (decision: expiry of stored exports).
 - `analytics_perf` and `replay_chunks_s3_key_idx` migrations: write lock while the indexes are created; on a large database, create the indexes with `CONCURRENTLY` beforehand (procedure in docs/ops.md, untested).
 - The `pageview_facts` triggers are on the ingestion path (measured overhead ≈ 1.2 ms per batch of 100): to monitor. Paths and web analytics open up to 4 connections per call: watch the pool.
 - Analyses are POSTs: the leak test (GET only) does not cover them; isolation is verified in analytics.e2e.
-- OIDC flows (linking, TOTP success after OIDC) not verified with a real provider.
+- OIDC flows (linking, TOTP after OIDC) are tested against Dex in the dev stack, not yet against a hosted provider (Google, Entra ID, Okta).
 
 ### Documentation
-- Help guides written from the code, not tested in real conditions: needs a review by someone installing the tool for the first time. `npm install @sheeptrack/web`: check that the package is published. Quoted caps (20 `$error`, 100 `$console`, …) re-read in the code, never measured.
+- Help guides written from the code, not tested in real conditions: needs a review by someone installing the tool for the first time. Quoted caps (20 `$error`, 100 `$console`, …) re-read in the code, never measured.
 
 ### Local cleanup
-- Remaining `worktree-agent-*` worktrees and branches (including `agent-a0cbf…`), docker containers `sheeptrack-dev-*` and `sheeptrack-perf-pg-*`, test server on port 3000.
+- Remaining agent worktrees under `.claude/worktrees/` (`agent-*`, `wf_*`) and about ten local `agent-*` branches.
 - Test accounts in the dev database: `bug2@example.com`, `design@dev.test`, `demo@sheeptrack.local` (credentials in `.dev-login.txt`, not versioned); "Boutique démo" project and its 739 events.
