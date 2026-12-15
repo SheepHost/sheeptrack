@@ -12,6 +12,14 @@
 
 Several replicas: only one runs each task (PostgreSQL session lock).
 
+## Database roles
+
+- Owner (`DATABASE_MIGRATE_URL`): owns the tables and functions and runs the migrations. A superuser in the shipped compose files (needed to give `BYPASSRLS` to the backup role).
+- `sheeptrack_app` (`DATABASE_URL`): reads and writes rows, subject to RLS. It cannot create, change or drop anything, truncate a table, read the event partitions or `_prisma_migrations` directly, create temporary objects, or edit `audit_log`, `feature_flag_history`, `consent_logs` and `operator_audit_log` (append-only; the first three can be purged). It runs only the functions it calls; the four functions that run as the owner (`ensure_event_partitions`, `drop_old_event_partitions`, `due_flag_schedules`, `operator_usage`) ignore the caller's temporary objects and refuse arguments the app never sends.
+- `sheeptrack_backup` (`DATABASE_BACKUP_URL`, optional): bypasses RLS and reads every table of this database only (grants per table, no `pg_read_all_data`), writes nothing and runs no function.
+
+`scripts/migrate.mjs` re-applies the role attributes, memberships and database privileges at every start; `src/e2e/db-grants.e2e.ts` checks all of the above. A new migration that adds a function must `GRANT EXECUTE ... TO sheeptrack_app` (functions start with no `EXECUTE` for anyone), and a `SECURITY DEFINER` one must set `search_path = public, pg_temp`.
+
 ## Added environment variables
 
 `DATABASE_MIGRATE_URL` (startup migrations; also the backup connection when `DATABASE_BACKUP_URL` is not set), `DATABASE_BACKUP_URL` (read-only role `sheeptrack_backup` for the backup: the application role is subject to RLS and would see nothing; when set, `entrypoint.sh` starts the server without `DATABASE_MIGRATE_URL`), `METRICS_TOKEN`,
@@ -252,16 +260,20 @@ Extended replay (`extended_replay`): the replay duration of a project is `retent
 
 1. Fetch the dump: `aws s3 cp s3://<bucket>/backups/sheeptrack-<timestamp>.dump .` (the deployment's S3 endpoint).
 2. Stop the app (or scale it to 0) to avoid writes during the restore.
-3. Restore into an empty database with the owner role:
+3. Restore into an empty database with the owner role. The dump grants rights to the `sheeptrack_app` and `sheeptrack_backup` roles,
+   so on a new PostgreSQL server create them first (without a password; the app sets it at startup), otherwise `pg_restore` stops at the first `GRANT`:
    ```
+   psql -h <host> -U postgres -c 'CREATE ROLE sheeptrack_app LOGIN' -c 'CREATE ROLE sheeptrack_backup LOGIN BYPASSRLS'
    createdb -h <host> -U postgres sheeptrack_restore
    pg_restore -h <host> -U postgres -d sheeptrack_restore --no-owner --role=postgres --exit-on-error sheeptrack.dump
    ```
-   To replace the database in place: `DROP DATABASE sheeptrack; CREATE DATABASE sheeptrack;` then `pg_restore -d sheeptrack ...`.
-4. The dump contains the tables, RLS and functions but not the password of the `sheeptrack_app` role: restart the app
-   (`scripts/migrate.mjs` recreates the role if it is missing, realigns its password with `DATABASE_URL` and reapplies the default privileges).
-   If the role already existed, check `\du` and `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO sheeptrack_app;`
-   (then `REVOKE UPDATE ON consent_logs FROM sheeptrack_app;`, `REVOKE ALL ON _prisma_migrations FROM sheeptrack_app;`).
+   Create only `sheeptrack_app` if the dump comes from an install without `DATABASE_BACKUP_URL` (or from a version before 2026-12-15, which used
+   `pg_read_all_data` for the backup role). To replace the database in place: `DROP DATABASE sheeptrack; CREATE DATABASE sheeptrack;` then `pg_restore -d sheeptrack ...`.
+4. The dump carries the grants of the tables and functions, the default privileges and the RLS policies, but not the role passwords, the role
+   attributes or the database-level privileges: restart the app. `scripts/migrate.mjs` runs at every start and sets them again: it creates
+   `sheeptrack_app` if it is missing, syncs the passwords with `DATABASE_URL` and `DATABASE_BACKUP_URL`, takes away any extra attribute or role
+   membership, and removes `TEMPORARY` on the database from every role. It refuses to start if `sheeptrack_app` owns an object (an owner is not
+   subject to RLS): give the object to the owner role with `ALTER ... OWNER TO`.
 5. Check: `SELECT count(*) FROM events;`, `/readyz`, a dashboard sign-in.
 6. Replay blobs are not in the dump: they stay in the bucket. The daily reconciliation will delete rows whose blob has disappeared
    and blobs without a row after 24 h; restoring a database older than the bucket will therefore produce orphan blobs deleted on the first pass.
