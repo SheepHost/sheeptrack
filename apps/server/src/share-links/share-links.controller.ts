@@ -60,7 +60,7 @@ export class PublicShareController {
   async info(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Param('token') token: string) {
     const l = await this.open(req, res, token);
     const base = { kind: l.targetKind, projectId: l.projectId, expiresAt: l.expiresAt };
-    return l.targetKind === 'replay' ? { ...base, ...(await this.replay.detail(l.organizationId, l.projectId, l.targetId!)) } : base;
+    return l.targetKind === 'replay' ? { ...base, ...(await this.replay.detail(l.organizationId, l.projectId, l.targetId!, { share: true })) } : base;
   }
 
   @ApiOperation({ summary: 'Project links only: the session list (same filters as the admin list)' })
@@ -75,7 +75,7 @@ export class PublicShareController {
   @Get('sessions/:sessionId')
   async session(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Param('token') token: string, @Param('sessionId') sessionId: string) {
     const l = await this.open(req, res, token, sessionId);
-    return this.replay.detail(l.organizationId, l.projectId, sessionId);
+    return this.replay.detail(l.organizationId, l.projectId, sessionId, { share: true });
   }
 
   @ApiOperation({ summary: 'Chunk index: [{ seq, kind, bytes, firstTs, lastTs }]' })

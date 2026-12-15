@@ -3,14 +3,18 @@ import assert from 'node:assert/strict';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import type { PrismaService } from '../core/prisma.service.js';
 import type { S3Service } from '../core/s3.service.js';
+import type { EntitlementsService } from '../billing/entitlements.service.js';
 import { validationErrors } from '../analytics/analytics.service.js';
 import { SessionsQuery } from './dto.js';
+import type { ProjectNow } from './replay-status.lib.js';
 import { chunkForClient, LIST_STATEMENT_TIMEOUT_MS, MAX_TIMELINE_EVENTS, ReplayService } from './replay.service.js';
 
+const NO_ENT = {} as EntitlementsService;
 const json = Buffer.from('{"distinct_id":"u1","events":[]}');
 const service = (blob: Buffer) => new ReplayService(
   { withOrg: (_org: string, fn: (tx: unknown) => unknown) => fn({ replayChunk: { findUnique: async () => ({ s3Key: 'k' }) } }) } as unknown as PrismaService,
   { get: async () => blob } as unknown as S3Service,
+  NO_ENT,
 );
 
 test('chunkGzip returns valid gzip whether the store hands back the gzip blob or an already inflated one (RustFS)', async () => {
@@ -43,7 +47,7 @@ test('chunkForClient passes stored gzip through for a gzip client and only conve
 
 test('list: a numeric cursor above the int range is an Invalid cursor, not a database error', async () => {
   let queried = false;
-  const svc = new ReplayService({ withOrg: async () => { queried = true; return []; } } as unknown as PrismaService, {} as S3Service);
+  const svc = new ReplayService({ withOrg: async () => { queried = true; return []; } } as unknown as PrismaService, {} as S3Service, NO_ENT);
   const cursor = (v: string) => Buffer.from(JSON.stringify([v, 's1'])).toString('base64url');
   await assert.rejects(svc.list('o', 'p', { sort: 'frustrationScore', cursor: cursor('9999999999') }), /Invalid cursor/);
   assert.equal(queried, false);
@@ -59,14 +63,18 @@ const SESSION = { id: 's1', distinct_id: 'u1', environment: 'prod', started_at: 
  * `total` events e0..e(total-1), one per second; the fake database answers the four kinds of query of detail() and records the LIMIT of each read.
  * `afterCount` runs right after the count is answered: it mutates the table the way a concurrent writer would between the reads.
  */
-function detailService(total: number, afterCount?: (all: { id: string; ts: Date; name: string; distinct_id: string; props: object }[]) => void) {
+type FakeChunk = { seq: number; first_ts: Date; last_ts: Date; has_full_snapshot: boolean };
+const NOW_PROJECT: ProjectNow = { replayEnabled: true, sampleRate: 1, triggers: false, banner: true, quotaFull: false, mobile: false };
+function detailService(total: number, afterCount?: (all: { id: string; ts: Date; name: string; distinct_id: string; props: object }[]) => void,
+  opts: { session?: Record<string, unknown>; chunks?: FakeChunk[]; project?: ProjectNow } = {}) {
   const all = Array.from({ length: total }, (_, i) => ({ id: `e${i}`, ts: new Date(i * 1000), name: 'x', distinct_id: 'u1', props: {} }));
   const reads: { kind: 'count' | 'head' | 'tail'; limit?: number }[] = [];
   const tx = {
     $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const q = strings.join('?');
       const limit = Number(values[values.length - 1]);
-      if (q.includes('FROM sessions')) return [SESSION];
+      if (q.includes('FROM sessions')) return [{ ...SESSION, ...opts.session }];
+      if (q.includes('FROM replay_chunks')) return opts.chunks ?? [];
       if (q.includes('count(*)')) {
         reads.push({ kind: 'count' });
         const n = all.length;
@@ -78,8 +86,10 @@ function detailService(total: number, afterCount?: (all: { id: string; ts: Date;
       return all.slice(0, limit);
     },
   };
-  const svc = new ReplayService({ withOrg: (_o: string, fn: (t: unknown) => unknown) => fn(tx) } as unknown as PrismaService, {} as S3Service);
-  return { svc, reads };
+  const svc = new ReplayService({ withOrg: (_o: string, fn: (t: unknown) => unknown) => fn(tx) } as unknown as PrismaService, {} as S3Service, NO_ENT);
+  let projectReads = 0;
+  (svc as unknown as { projectNow: () => Promise<ProjectNow> }).projectNow = async () => { projectReads++; return opts.project ?? NOW_PROJECT; };
+  return { svc, reads, projectReads: () => projectReads };
 }
 
 test('detail: a session within the limit is returned whole', async () => {
@@ -165,7 +175,7 @@ test('detail: a session that grows past the limit after the count is capped at t
 
 test('list: a cursor Date.parse accepts but timestamptz does not, and a flag filter without "=", are 400 before any query', async () => {
   let queried = false;
-  const svc = new ReplayService({ withOrg: async () => { queried = true; return []; } } as unknown as PrismaService, {} as S3Service);
+  const svc = new ReplayService({ withOrg: async () => { queried = true; return []; } } as unknown as PrismaService, {} as S3Service, NO_ENT);
   const cursor = (v: string) => Buffer.from(JSON.stringify([v, 's1'])).toString('base64url');
   for (const v of ['1', '2026', '2026-01-01', '2026-02-31T00:00:00.000Z', '2026-01-01T00:00:00Z']) {
     await assert.rejects(svc.list('o', 'p', { cursor: cursor(v) }), /Invalid cursor/, v);
@@ -180,12 +190,12 @@ test('list: a cursor Date.parse accepts but timestamptz does not, and a flag fil
 test('list: the statement runs under a timeout below the transaction one, and a cancelled statement is a 503 that says what to do', async () => {
   let seen: { statementTimeoutMs?: number; timeout?: number } | undefined;
   const cancelled = Object.assign(new Error('Raw query failed'), { meta: { driverAdapterError: { cause: { code: '57014', message: 'canceling statement due to statement timeout' } } } });
-  const svc = new ReplayService({ withOrg: async (_o: string, _fn: unknown, opts?: typeof seen) => { seen = opts; throw cancelled; } } as unknown as PrismaService, {} as S3Service);
+  const svc = new ReplayService({ withOrg: async (_o: string, _fn: unknown, opts?: typeof seen) => { seen = opts; throw cancelled; } } as unknown as PrismaService, {} as S3Service, NO_ENT);
   await assert.rejects(svc.list('o', 'p', { url: '/x' }), (e: { status?: number; message?: string }) => e.status === 503 && /narrow/.test(e.message ?? ''));
   assert.equal(seen?.statementTimeoutMs, LIST_STATEMENT_TIMEOUT_MS);
   assert.ok(LIST_STATEMENT_TIMEOUT_MS < 10_000, 'under the default 10 s transaction timeout of withOrg: the database cancels first');
   // Any other failure stays itself.
-  const other = new ReplayService({ withOrg: async () => { throw new Error('db down'); } } as unknown as PrismaService, {} as S3Service);
+  const other = new ReplayService({ withOrg: async () => { throw new Error('db down'); } } as unknown as PrismaService, {} as S3Service, NO_ENT);
   await assert.rejects(other.list('o', 'p', {}), /db down/);
 });
 
@@ -195,9 +205,44 @@ test('list: the country filter takes at most 50 codes (DTO and saved playlist fi
   assert.deepEqual((await validationErrors(SessionsQuery, { country: codes(51) })).map((e) => e.split(':')[0]), ['country']);
   assert.deepEqual(await validationErrors(SessionsQuery, { country: 'fr,DE' }), []);
   let queried = false;
-  const svc = new ReplayService({ withOrg: async () => { queried = true; return []; } } as unknown as PrismaService, {} as S3Service);
+  const svc = new ReplayService({ withOrg: async () => { queried = true; return []; } } as unknown as PrismaService, {} as S3Service, NO_ENT);
   await assert.rejects(svc.list('o', 'p', { country: codes(51) }), /at most 50/);
   assert.equal(queried, false);
   await svc.list('o', 'p', { country: codes(50) });
   assert.equal(queried, true);
+});
+
+const chunk = (seq: number, from: number, to: number, full = seq === 0): FakeChunk => ({ seq, first_ts: new Date(from), last_ts: new Date(to), has_full_snapshot: full });
+
+test('detail: replay is available when the chunks cover what the visitor did', async () => {
+  // 100 events over 99 s, chunks from 0 to 99 s
+  const { svc, projectReads } = detailService(100, undefined, { chunks: [chunk(0, 0, 50_000), chunk(1, 50_000, 99_000)] });
+  const d = await svc.detail('o', 'p', 's1');
+  assert.deepEqual(d.replay, { status: 'available', reason: null, possible: [] });
+  assert.equal(projectReads(), 0, 'the project settings are only read for an unknown cause');
+});
+
+test('detail: a quota refusal mid-session is partial with the quota reason', async () => {
+  const { svc } = detailService(100, undefined, { chunks: [chunk(0, 0, 40_000)], session: { replay_refused: 'quota', replay_state: 'on' } });
+  assert.deepEqual((await svc.detail('o', 'p', 's1')).replay, { status: 'partial', reason: 'quota', possible: [] });
+});
+
+test('detail: an old session (every new column null, no chunk) is unknown with the likely causes', async () => {
+  const project: ProjectNow = { replayEnabled: true, sampleRate: 0.5, triggers: false, banner: false, quotaFull: true, mobile: false };
+  const { svc, projectReads } = detailService(10, undefined, { session: { has_replay: false }, project });
+  const d = await svc.detail('o', 'p', 's1');
+  assert.deepEqual(d.replay, { status: 'unknown', reason: null, possible: ['no_banner', 'quota', 'not_sampled', 'script_blocked'] });
+  assert.equal(projectReads(), 1);
+});
+
+test('detail: the SDK reason, the server refusal and the purge each give their status', async () => {
+  const cases: [Record<string, unknown>, unknown][] = [
+    [{ replay_state: 'not_sampled' }, { status: 'not_recorded', reason: 'not_sampled', possible: [] }],
+    [{ replay_state: 'script_blocked', replay_refused: 'no_consent' }, { status: 'not_recorded', reason: 'no_consent', possible: [] }],
+    [{ replay_purged_at: new Date(), replay_state: 'on' }, { status: 'expired', reason: 'expired', possible: [] }],
+  ];
+  for (const [session, want] of cases) {
+    const { svc } = detailService(10, undefined, { session });
+    assert.deepEqual((await svc.detail('o', 'p', 's1')).replay, want, JSON.stringify(session));
+  }
 });

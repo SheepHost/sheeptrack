@@ -559,6 +559,14 @@ model Session {
   country        String?
   errorCount     Int      @default(0) @map("error_count")
   hasReplay      Boolean  @default(false) @map("has_replay")
+  /// Latest `$replay` value reported by the SDK (ReplayState in @sheeptrack/protocol), null for older SDKs
+  replayState    String?  @map("replay_state")
+  /// Time of the event that carried replayState
+  replayStateAt  DateTime? @map("replay_state_at") @db.Timestamptz
+  /// Last reason a chunk was refused at upload (quota, too_large, no_consent, disabled) or storage_missing (reconciliation)
+  replayRefused  String?  @map("replay_refused")
+  /// Set when the retention purge removed the replay
+  replayPurgedAt DateTime? @map("replay_purged_at") @db.Timestamptz
   bytes          BigInt   @default(0)
   rageClicks     Int      @default(0) @map("rage_clicks")
   deadClicks     Int      @default(0) @map("dead_clicks")
