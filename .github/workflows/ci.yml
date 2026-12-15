@@ -132,7 +132,10 @@ jobs:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: sheeptrack
         ports: ['5432']
+        # Data in memory: initdb and the tests write nothing to the disk, so a busy host does not
+        # slow the start past the health check (and the e2e jobs add no I/O to it).
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd "pg_isready -U postgres -d sheeptrack"
           --health-interval 2s --health-retries 90
       s3:
@@ -141,6 +144,8 @@ jobs:
           RUSTFS_ACCESS_KEY: sheeptrack
           RUSTFS_SECRET_KEY: sheeptrack-secret
         ports: ['9000']
+        # In memory too, owned by the image's rustfs user (uid 10001), which cannot write to a root-owned tmpfs.
+        options: --tmpfs /data:uid=10001,gid=10001
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

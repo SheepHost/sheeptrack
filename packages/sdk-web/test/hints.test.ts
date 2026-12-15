@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { baseCfg, consentCfg, load, mockFetch, restoreHistory, tick, useTimers } from './helpers.js';
+import { baseCfg, consentCfg, load, mockFetch, restoreHistory, tick, until, useTimers } from './helpers.js';
 
 beforeEach(() => { restoreHistory(); useTimers(); localStorage.clear(); });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -17,12 +17,14 @@ it('debug: a missing key or host is explained once; without debug nothing is log
   const sdk = await load();
   sdk.init('', { ...opts, debug: true });
   sdk.init('', { ...opts, debug: true });
+  // The messages load on demand (import of hints.js): wait for them in real time, a busy runner is slow.
+  await until(() => warn.mock.calls.length > 0);
   await tick(10);
   expect(warn).toHaveBeenCalledTimes(1);
   expect(String(warn.mock.calls[0][0])).toMatch(/No public key.*Settings > Installation/);
   const sdk2 = await load();
   sdk2.init('pk_x', { host: ' ', debug: true } as any);
-  await tick(10);
+  await until(() => warn.mock.calls.some((c) => /No host/.test(String(c[0]))));
   expect(warn.mock.calls.some((c) => /No host/.test(String(c[0])))).toBe(true);
   warn.mockClear();
   const sdk3 = await load();
@@ -39,6 +41,7 @@ it('debug: a 403 from the server explains the origin with the server reason, onc
   await tick(10);
   sdk.track('a'); sdk.track('b');
   await tick(6000);
+  await until(() => warn.mock.calls.some((c) => /origin/i.test(String(c[0]))));
   const msgs = warn.mock.calls.map((c) => String(c[0])).filter((m) => /origin/i.test(m));
   expect(msgs).toHaveLength(1);
   expect(msgs[0]).toContain(location.origin);
@@ -52,6 +55,7 @@ it('debug: a 401 explains the key', async () => {
   const sdk = await load();
   sdk.init('pk_x', { ...opts, debug: true });
   await tick(100);
+  await until(() => warn.mock.calls.some((c) => /refused the public key/.test(String(c[0]))));
   expect(warn.mock.calls.map((c) => String(c[0])).filter((m) => /refused the public key/.test(m))).toHaveLength(1);
 });
 
@@ -61,6 +65,7 @@ it('debug: no published consent banner is mentioned once; a published one is not
   const sdk = await load();
   sdk.init('pk_x', { ...opts, debug: true });
   await tick(100);
+  await until(() => a.info.mock.calls.some((c) => /No consent banner/.test(String(c[0]))));
   expect(a.info.mock.calls.map((c) => String(c[0])).filter((m) => /No consent banner/.test(m))).toHaveLength(1);
   a.info.mockClear();
   localStorage.clear();
