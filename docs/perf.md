@@ -42,8 +42,13 @@ Only web analytics remains at the limit (≈ 2 to 2.5 s, 3.4 s of cumulative tim
      aggregated by raw id then by unified id): `unique` trends, web series, lifecycle, stickiness. Beyond 62 buckets, it falls back to the old path;
    - trends: no more double materialized CTE, a single pass per series (`GROUPING SETS`);
    - funnel: the breakdown value of the earliest event is obtained by joining on its timestamp instead of `array_agg ... ORDER BY` (which sorts all events);
-   - paths: a single window pass (`lag`/`lead` + counter) detects "runs" of identical consecutive pages, replacing 5 chained windows; 4 session shards (hash)
-     run in parallel and are summed; `"C"` collation for identifier sorts (binary sort, ~1.5× faster); total order `ts, id` (deterministic results);
+   - paths: a single window pass (`lag`/`lead` + counter) detects "runs" of identical consecutive pages, replacing 5 chained windows; `"C"` collation for
+     identifier sorts (binary sort, ~1.5× faster); total order `ts, id` (deterministic results). Since December 2026 it is one statement on one connection that
+     also adds up and cuts every list (top entries, exits, transitions, links per step) in SQL, so the answer stays small whatever the number of distinct pages.
+     It replaced 4 session shards run on 4 connections and added up in JS, which brought every (step, page, next page) group into memory. PostgreSQL does not run
+     window functions in parallel workers, so the window pass now runs in the leader (the scan and the sort stay parallel). Measured on a loaded machine
+     (load average 30 to 60): ~1.25× slower on `pageview_facts` (best p50 4.0 s against 3.2 s), and faster on the raw-events fallback (4.8 to 5.6 s against
+     6.3 to 6.7 s), because the page path is now computed by the workers (it closes the sort key) instead of after the sort;
    - web analytics: 4 independent queries in parallel (sessions/bounce, series, entry pages, dimensions). The top 10 values are ranked by views, then distinct
      visitors are counted for the retained values only, via a bitmask per dimension.
 4. `st_url_path` / `st_url_host` (immutable SQL functions) replace the inline expression: a single definition for the raw queries and the projection.
@@ -62,5 +67,6 @@ Only web analytics remains at the limit (≈ 2 to 2.5 s, 3.4 s of cumulative tim
 - **Web analytics** ≈ 2 to 2.5 s (at the limit): ~10 scans of `pageview_facts` (7 dimensions, bitmasks, sessions, series, sorted entry page). Options: a per-session
   facts table, or ClickHouse if the volume goes far beyond the reference (gate G2/G5).
 - Lifecycle scans the whole history for "first activity": cost is proportional to retention (395 days), not just the 30 days requested.
-- Parallel analyses open up to 4 transactions (paths, web): size the connection pool accordingly (see ops).
+- Web analytics opens up to 4 transactions: size the connection pool accordingly (see ops). Paths uses one.
+- Paths: the window pass is single-threaded (see above). If it becomes the bottleneck, the options are a per-session facts table or ClickHouse.
 - Filters on a free-form property (or breakdown) read the heap's `props`: these queries do not benefit from the covering indexes.
