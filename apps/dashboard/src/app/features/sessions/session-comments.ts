@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, effect, inject, input, output, sign
 import { SessionComment } from '../../core/api-observe';
 import { I18n } from '../../core/i18n';
 import { Button } from '../../ui';
-import { fmtDuration } from '../observe/format';
+import { clock } from './story.text';
 
 /** Timestamped comments of a replay: list (click = seek), add at the current time, delete (author or admin). */
 @Component({
@@ -68,7 +68,7 @@ export class SessionComments {
   private submitted: { raw: string; text: string; known: Set<string> } | null = null;
 
   protected canDelete(c: SessionComment): boolean { return this.isAdmin() || (this.canWrite() && !!c.author && c.author.id === this.userId()); }
-  protected clock(ms: number): string { return fmtDuration(ms); }
+  protected readonly clock = clock; // same rounding as the player and the story
 
   protected submit(e: Event): void {
     e.preventDefault();

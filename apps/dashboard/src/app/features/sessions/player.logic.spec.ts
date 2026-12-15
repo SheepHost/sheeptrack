@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parsePlayerMessage } from './player-protocol';
-import { buildConsole, commentMarkers, playerEmbed, buildNetwork, buildTimeline, jumpTarget, loadMeta, reachedEnd, saveSkipInactivePref, skipInactivePref, toMarkers } from './player.logic';
+import { buildConsole, commentMarkers, playerEmbed, buildNetwork, jumpTarget, loadMeta, reachedEnd, saveSkipInactivePref, skipInactivePref } from './player.logic';
 
 const ev = (name: string, ts: string, props: Record<string, unknown> = {}) => ({ id: name + ts, ts, name, distinctId: 'u', props });
 const origin = Date.parse('2026-10-25T10:00:00.000Z');
@@ -10,6 +10,25 @@ describe('player messages (iframe -> dashboard)', () => {
     expect(parsePlayerMessage({ type: 'ready', version: 1 })).toEqual({ type: 'ready', version: 1 });
     expect(parsePlayerMessage({ type: 'time', current: 1, total: 9, playing: true })).toMatchObject({ type: 'time' });
     expect(parsePlayerMessage({ type: 'needChunk', seq: 3 })).toEqual({ type: 'needChunk', seq: 3 });
+  });
+  it('labels: plain trimmed text, at most 80 characters, invalid items dropped, never HTML markup interpreted', () => {
+    const m = parsePlayerMessage({ type: 'labels', items: [
+      { t: 1, text: '  Pay\n now ' }, { t: -1, text: 'negative' }, { t: 'x', text: 'bad time' }, { t: 2, text: '' }, { t: 3, text: 42 },
+      { t: 4, text: 'a'.repeat(200) }, { t: 5, text: '<img src=x onerror=alert(1)>' }, { t: 6, text: 'x\u202eevil\u0000' }, null,
+    ] });
+    expect(m).toEqual({ type: 'labels', items: [
+      { t: 1, text: 'Pay now' }, { t: 4, text: 'a'.repeat(79) + '…' }, { t: 5, text: '<img src=x onerror=alert(1)>' }, { t: 6, text: 'x evil' },
+    ] });
+    // an emoji is never cut in half
+    const e = parsePlayerMessage({ type: 'labels', items: [{ t: 1, text: '😀'.repeat(100) }] });
+    expect(e?.type === 'labels' && Array.from(e.items[0].text)).toHaveLength(80);
+    expect(parsePlayerMessage({ type: 'labels', items: 'nope' })).toBeNull();
+    const many = parsePlayerMessage({ type: 'labels', items: Array.from({ length: 6000 }, (_, i) => ({ t: i, text: 'x' })) });
+    expect(many?.type === 'labels' && many.items.length).toBe(5000);
+  });
+  it('error: only the version mismatch, with a bounded message', () => {
+    expect(parsePlayerMessage({ type: 'error', code: 'unsupported_version', message: 'x'.repeat(900) })).toEqual({ type: 'error', code: 'unsupported_version', message: 'x'.repeat(500) });
+    expect(parsePlayerMessage({ type: 'error', code: 'other', message: 'x' })).toBeNull();
   });
   it('rejects junk from the untrusted frame', () => {
     for (const m of [null, 'x', [], { type: 'ready', version: 2 }, { type: 'needChunk', seq: -1 }, { type: 'needChunk', seq: 1.5 }, { type: 'time', current: 'a' }, { type: 'markerClick', marker: { t: 1, kind: 'nope' } }, { type: 'evil' }])
@@ -28,13 +47,6 @@ describe('replay data mapping', () => {
     ev('$web_vitals', '2026-10-25T10:00:07.000Z'),
     ev('$errorclick', '2026-10-25T10:00:08.000Z', { type: 'TypeError' }),
   ];
-  it('builds a timeline relative to the replay origin; only failed requests and non-reserved events', () => {
-    const items = buildTimeline(events, origin);
-    expect(items.map((i) => [i.kind, i.t])).toEqual([['page', 1000], ['click', 2000], ['network', 4000], ['custom', 6000], ['errorclick', 8000]]);
-    expect(items[4].label).toBe('TypeError');
-    expect(items[2].label).toBe('POST /api 500');
-    expect(toMarkers(items).some((m) => (m.kind as string) === 'page')).toBe(false);
-  });
   it('feeds the network and console panels', () => {
     expect(buildNetwork(events, origin)).toEqual([
       { t: 3000, method: 'GET', url: '/ok', status: 200, durationMs: 12 }, { t: 4000, method: 'POST', url: '/api', status: 500, durationMs: undefined },
@@ -116,6 +128,5 @@ describe('events without props', () => {
     expect(buildNetwork([ev('$network', undefined)], origin)).toHaveLength(1);
     expect(buildConsole([ev('$console', null)], origin)).toEqual([{ t: 1000, level: 'log', text: '' }]);
     expect(buildConsole([ev('$console', undefined)], origin)).toHaveLength(1);
-    expect(buildTimeline([ev('$error', null), ev('$autocapture', null)], origin)).toHaveLength(2);
   });
 });

@@ -162,7 +162,22 @@ async function period(fork: Fork, s: Scope, q: TrendsSpec, f: Filters) {
   return { buckets: buckets as string[], series, formula };
 }
 
+/** Values one period of a trend may return (buckets x series x breakdown groups): beyond it the answer is tens of megabytes. */
+export const MAX_TREND_POINTS = 500_000;
+const UNIT_MS: Record<Unit, number> = { hour: 3600_000, day: 86400_000, week: 7 * 86400_000 };
+
+/** Upper bound of the values one period returns, from the request alone (before any SQL): one bucket more for a period cut mid-bucket. */
+export function trendPoints(q: Pick<TrendsSpec, 'filters' | 'interval' | 'series' | 'breakdown' | 'formula'>): number {
+  const buckets = Math.floor((q.filters.to.getTime() - q.filters.from.getTime()) / UNIT_MS[q.interval]) + 2;
+  // A formula adds one more series, only without a breakdown (see period()).
+  const formula = q.formula && !q.breakdown ? 1 : 0;
+  return buckets * (q.series.length * (q.breakdown ? Math.min(q.breakdown.limit ?? 10, 50) : 1) + formula);
+}
+
 export async function trends(fork: Fork, s: Scope, q: TrendsSpec): Promise<TrendsResult> {
+  if (trendPoints(q) > MAX_TREND_POINTS) {
+    throw new QueryError(`Too many values for one chart (${trendPoints(q)}, at most ${MAX_TREND_POINTS}): use a longer interval, a shorter period, fewer series or fewer breakdown values`);
+  }
   const [cur, previous] = await Promise.all([
     period(fork, s, q, q.filters),
     q.compare ? period(fork, s, q, previousPeriod(q.filters)) : undefined,

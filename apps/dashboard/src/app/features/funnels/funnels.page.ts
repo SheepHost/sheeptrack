@@ -35,7 +35,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
                     (input)="patchStep(i, { properties: withStepUrl(s, $any($event.target).value).properties })" />
                 }
                 @if (i > 0 && i < draft().steps.length - 1) {
-                  <label class="chk"><input type="checkbox" [checked]="!!s.optional" (change)="patchStep(i, { optional: $any($event.target).checked })" />{{ t('funnels.optional') }}</label>
+                  <label class="chk" [title]="t('funnels.optionalHint')"><input type="checkbox" [checked]="!!s.optional" (change)="patchStep(i, { optional: $any($event.target).checked })" />{{ t('funnels.optional') }}</label>
                 }
                 <div class="actions">
                   <button st-button variant="secondary" size="sm" type="button" (click)="toggleFilters(i)" [attr.aria-expanded]="open().has(i)"><st-icon [icon]="filterIcon" [size]="16" />{{ t('ana.filters') }}{{ s.properties?.length ? ' (' + s.properties!.length + ')' : '' }}</button>

@@ -78,7 +78,8 @@ Replay is recorded only if the visitor accepted the "Session replay" category of
     {
       id: 'limits',
       title: 'Pitfalls and limits',
-      body: `- **No replay for this session**: the replay was not recorded. Possible causes: replay disabled, session not picked by sampling, "Session replay" consent refused, monthly session quota reached, or retention elapsed.
+      body: `- **No replay for this session**: the session page gives the reason when it is known. Possible causes: replay disabled, no consent banner published (without one the SDK measures without cookies and never records), "Session replay" consent refused, session not picked by sampling, a recording trigger that never fired, recording paused by the site, recorder script blocked (ad blocker, Content-Security-Policy, or the SDK files served without CORS from another domain), monthly replay quota reached, recording too large, or retention elapsed. On Android, recording can also wait for Wi-Fi.
+- **Incomplete replay**: part of the visit is missing when a recording stopped on the way (quota reached during the visit, recording paused, a chunk refused or lost).
 - **Retention**: 30 days by default for replays, 395 for events; adjustable in [Settings, Project](/settings/project), Data retention section. With these values, the replay disappears long before the session's events.
 - **The replay stays blank** (self-hosting): the player needs a second domain, see "PLAYER_ORIGIN" in the self-hosting guide.
 - The period filters on the session start.

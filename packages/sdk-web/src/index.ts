@@ -1,4 +1,4 @@
-import type { ConsentCategory as ProtocolCategory, ConsentRecord, ConsentState, IngestEvent, RemoteConfig } from '@sheeptrack/protocol';
+import type { ConsentCategory as ProtocolCategory, ConsentRecord, ConsentState, IngestEvent, RemoteConfig, ReplayState } from '@sheeptrack/protocol';
 import { installClicks, installScroll } from './autocapture.js';
 import type { Choices, ReplayHandle } from './ctx.js';
 import { installDebug } from './debug.js';
@@ -53,7 +53,10 @@ let proof: Promise<unknown> = Promise.resolve(), proofOf: Stored | undefined;
 let timer = 0, saveT = 0, busy = false, adopted = false;
 let lastHref: string | undefined, ref = '', utm: Record<string, string> = {}, utmAt = 0;
 let confirmed = false; // true once the fresh remote config has been loaded (a cached one is only a hint)
-let rp: ReplayHandle | null = null, rpLoading = false, rpPaused = false, bannerOpen = false, managing = false;
+let rp: ReplayHandle | null = null, rpLoading = false, rpPaused = false, rpErr = '', bannerOpen = false, managing = false;
+/** The server refused a chunk (403): replay switched off there, or no consent on record. Not the site's pause(). */
+let rpDenied: '' | 'disabled' | 'no_consent' = '';
+let rsSent = ''; // session id + the last `$replay` value queued: the next event after a change, or in a new session, carries the new one
 let unManage: (() => void) | undefined;
 let syncConsole: (() => void) | undefined;
 let fl: ReturnType<typeof createFlags> | undefined;
@@ -100,9 +103,11 @@ const gpc = () => cfg?.consent?.respect_gpc !== false && ((navigator as any).glo
 const EU_TZ = /^(Europe\/|Asia\/(Nicosia|Famagusta)$|Atlantic\/(Canary|Madeira|Azores|Reykjavik)$|Africa\/Ceuta$|Indian\/(Reunion|Mayotte)$|America\/(Guadeloupe|Martinique|Cayenne|Marigot|St_Barthelemy)$)/;
 const likelyEU = () => { try { return EU_TZ.test(Intl.DateTimeFormat().resolvedOptions().timeZone); } catch { return true; } };
 
+/** No banner for this visitor: none published, or a region without banner. */
+const nb = () => { const k = cfg?.consent; return !k?.enabled || (k.regions === 'eu' && !likelyEU()); };
 function mode(): Mode {
   const k = cfg?.consent;
-  const noBanner = !k?.enabled || (k.regions === 'eu' && !likelyEU());
+  const noBanner = nb();
   // Exempt measurement (FR-CMP-04) is anonymous and in memory only, so it needs no consent: a refusal switches off the persistent
   // id, replay and identify, not this. Only a GPC/DNT signal stops it, because that one is an explicit "do not track me".
   // A refusal kept from before the banner was switched off, or from outside its regions, still counts as a refusal.
@@ -111,7 +116,7 @@ function mode(): Mode {
   // No banner or a region without banner: cookieless, in-memory measurement only.
   if (noBanner) return 'mem';
   if (gpc()) return 'off';
-  return k.exempt_analytics ? 'mem' : 'wait';
+  return k!.exempt_analytics ? 'mem' : 'wait';
 }
 function cs(): ConsentState {
   const c = valid(ck) ? ck : null;
@@ -183,6 +188,8 @@ function route(e: IngestEvent) {
   const s = cfg.sampling;
   sid();
   if (sess!.u >= s.sessions || (e.event !== '$identify' && Math.random() >= s.events)) return;
+  const st = rWhy();
+  if (st && (e.event === '$pageview' || sess!.id + st !== rsSent)) { e.props!.$replay = st; rsSent = sess!.id + st; }
   if (q.push(e) > QUEUE_MAX) mark([q.shift()!]);
   if (q.length >= o.batchSize) void flush();
   else timer ||= setTimeout(() => { timer = 0; void flush(); }, o.batchInterval) as unknown as number;
@@ -400,11 +407,24 @@ function onConfig() {
 }
 
 // ---- replay (lazy) ----
-function maybeReplay(triggered = false) {
-  const r = cfg?.replay;
-  if (!confirmed || rp || rpLoading || rpPaused || !r?.enabled || mode() !== 'full' || !allowed('replay') || typeof document === 'undefined') return;
+/**
+ * The replay decision, sent as `$replay` so the dashboard can say why a session has no replay. Undefined while the fresh config is
+ * unknown. 'on' also before the recorder has loaded: a failed load turns it into 'script_blocked'. `t`: a trigger just fired.
+ */
+function rWhy(t?: boolean): ReplayState | undefined {
+  const r = cfg?.replay, g = r?.triggers;
+  if (!confirmed || !r) return;
   sid();
-  if (sess!.u >= cfg!.sampling.sessions || !(triggered || sess!.v < r.sample_rate)) return;
+  return rpDenied || (rpPaused ? 'paused' : !r.enabled ? 'disabled'
+    : mode() !== 'full' ? (!valid(ck) && nb() ? 'no_banner' : 'no_consent') : !allowed('replay') ? 'no_consent'
+    : rpErr === sess!.id ? 'script_blocked' : rp || rpLoading || t || sess!.v < r.sample_rate ? 'on'
+    : g && (g.on_error || g.events?.length || g.url_patterns?.length) ? 'trigger_not_met' : 'not_sampled');
+}
+function maybeReplay(triggered = false) {
+  if (typeof document === 'undefined' || rp || rpLoading) return;
+  const w = rWhy(triggered);
+  if ((w !== 'on' && w !== 'script_blocked') || sess!.u >= cfg!.sampling.sessions) return; // a failed load is tried again (offline, then online)
+  const r = cfg!.replay;
   rpLoading = true;
   import('./replay.js').then((m) => {
     if (rp || mode() !== 'full' || !allowed('replay')) return;
@@ -412,10 +432,15 @@ function maybeReplay(triggered = false) {
     rp = m.start({
       cfg: r, dropParams: drop(), sessionId: sid, distinctId: () => userId ?? anonId, consent: cs,
       nextSeq: () => { sid(); return saveSess(1); },
-      post: async (s, n, json) => { await proof; const st = await post(path(s, n), json, 6, false, () => mode() === 'full' && allowed('replay')); if (st === 403) { rp?.stop(); rp = null; rpPaused = true; } return st; },
+      post: async (s, n, json) => { await proof; const st = await post(path(s, n), json, 6, false, () => mode() === 'full' && allowed('replay')); if (st === 403) { rp?.stop(); rp = null; rpDenied = cfg?.replay.enabled === false ? 'disabled' : 'no_consent'; } return st; },
       beacon: (s, n, body) => !!navigator.sendBeacon?.(host + path(s, n), typeof body === 'string' ? new Blob([body], { type: 'text/plain' }) : body),
     });
-  }).catch(() => {}).finally(() => { rpLoading = false; });
+    rpErr = '';
+  }).catch(() => {
+    // The lazy chunk was blocked (CSP, ad blocker, CORS) or the recorder failed to start (old browser): what is still queued says so.
+    rpErr = sess!.id;
+    for (const e of q) if (e.props?.$replay === 'on') e.props.$replay = 'script_blocked';
+  }).finally(() => { rpLoading = false; });
 }
 function trigger(name: string) {
   const t = cfg?.replay.triggers;
@@ -549,7 +574,7 @@ export const consent = {
 };
 export const replay = {
   pause: g(() => { rpPaused = true; rp?.pause(); }),
-  resume: g(() => { rpPaused = false; rp ? rp.resume() : maybeReplay(); }),
+  resume: g(() => { rpPaused = false; rpDenied = ''; rp ? rp.resume() : maybeReplay(); }), // also retries after a server refusal, as before
 };
 export const flags = {
   isEnabled: g((k: string) => fl?.isEnabled(k) ?? false),

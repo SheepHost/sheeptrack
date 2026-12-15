@@ -3,9 +3,9 @@ import type { DomChunk } from '@sheeptrack/protocol';
 import { fit, fitWidth, type Engine } from './engine.js';
 import { sanitizeEvents } from './sanitize.js';
 import { CanvasPainter, parseCanvasFrame, parseImageDataUrl } from './canvas.js';
-import { domMarkers } from './markers.js';
 import { domActivity, domContext, type Context } from './activity.js';
-import type { Marker } from './messages.js';
+import { LabelIndex } from './labels.js';
+import type { ClickLabel } from './messages.js';
 import { pushAll } from './push.js';
 
 type Ev = { timestamp: number; type: number; data?: unknown };
@@ -33,6 +33,7 @@ export class DomEngine implements Engine {
   private reported = '';
   private settle?: ReturnType<typeof setInterval>;
   private lastTick = 0;
+  private labels = new LabelIndex();
 
   /** origin: first_ts of chunk 0, required when the first chunk fed is not chunk 0 (start from a checkpoint). */
   constructor(private stage: HTMLElement, private base?: string, origin?: number) {
@@ -40,7 +41,7 @@ export class DomEngine implements Engine {
     this.hasOrigin = origin !== undefined;
   }
 
-  addChunk(seq: number, data: unknown): Marker[] {
+  addChunk(seq: number, data: unknown): void {
     const c = data as DomChunk;
     const evs = (Array.isArray(c.events) ? c.events : []).filter((e): e is Ev => typeof (e as Ev)?.timestamp === 'number' && typeof (e as Ev).type === 'number');
     if (seq === 0 && !this.hasOrigin) this.origin = c.first_ts;
@@ -56,8 +57,10 @@ export class DomEngine implements Engine {
     if (evs.length) this.end = Math.max(this.end, evs[evs.length - 1].timestamp - this.origin);
     pushAll(this.acts, domActivity(evs, this.origin));
     pushAll(this.ctx, domContext(evs, this.origin, this.base));
-    return domMarkers(evs, this.origin);
+    this.labels.apply(evs, this.origin);
   }
+
+  takeLabels(): ClickLabel[] { return this.labels.take(); }
 
   private start() {
     this.skew = this.events[0].timestamp - this.origin;

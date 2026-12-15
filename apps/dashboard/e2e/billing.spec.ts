@@ -28,6 +28,9 @@ interface Fake {
   billing: Record<string, unknown>;
   catalogStatus: number; billingStatus: number; checkoutStatus: number; patchStatus: number; checkoutDelay: number; role: string;
   calls: { checkout: unknown[]; patch: unknown[]; portal: number };
+  /** Set: the change waits for a card confirmation (3-D Secure) and PATCH answers this Stripe invoice page; nothing changes here. */
+  patchUrl?: string;
+  patchMessage?: string;
 }
 const fresh = (): Fake => ({
   billing: { enabled: true, status: 'none', plan: null, billingPlan: 'free', seats: null, members: 2, invitations: 0, minSeats: 3, pendingChange: null, currentPeriodEnd: null,
@@ -57,9 +60,10 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
     }
     if (path.endsWith('/billing/subscription')) {
       s.calls.patch.push(req.postDataJSON());
-      if (s.patchStatus !== 200) return reply(s.patchStatus, { statusCode: s.patchStatus, message: 'Cannot go below 4 seats: the organization has 4 members.' });
+      if (s.patchStatus !== 200) return reply(s.patchStatus, { statusCode: s.patchStatus, message: s.patchMessage ?? 'Cannot go below 4 seats: the organization has 4 members.' });
+      if (s.patchUrl) return reply(200, { url: s.patchUrl });
       const o = req.postDataJSON() as { plan: 'premium' | 'enterprise'; seats?: number };
-      live(s, o.plan, o.plan === 'enterprise' ? o.seats ?? 3 : null, { cancelAtPeriodEnd: false });
+      live(s, o.plan, o.plan === 'enterprise' ? o.seats ?? 3 : null, { cancelAtPeriodEnd: false, pendingChange: null });
       return reply(200, {});
     }
     if (path.endsWith('/billing/portal')) { s.calls.portal++; return reply(200, { url: '/stripe-fake?portal=1' }); }
@@ -183,11 +187,107 @@ test('cancel at the period end: the end date and a resume button that keeps the 
   await expect(page.getByText(/Renews on/)).toBeVisible();
 });
 
+test('cancel with a decrease scheduled: resume sends the scheduled plan or seats, so the decrease stays', async ({ page }) => {
+  const s = fresh(); live(s, 'enterprise', 8, { cancelAtPeriodEnd: true, pendingChange: { plan: 'premium', seats: null, effectiveAt: '2027-01-01T00:00:00Z' } });
+  await mockApi(page, s);
+  await page.goto('/organization?tab=plan');
+  await page.locator('[data-test="resume"]').click();
+  await expect(page.getByText('Subscription updated.')).toBeVisible();
+  expect(s.calls.patch).toEqual([{ plan: 'premium', currency: 'eur' }]);
+
+  const t = fresh(); live(t, 'enterprise', 8, { cancelAtPeriodEnd: true, pendingChange: { plan: 'enterprise', seats: 5, effectiveAt: '2027-01-01T00:00:00Z' } });
+  await page.unrouteAll({ behavior: 'wait' });
+  await mockApi(page, t);
+  await page.goto('/organization?tab=plan');
+  await page.locator('[data-test="resume"]').click();
+  await expect(page.getByText('Subscription updated.')).toBeVisible();
+  expect(t.calls.patch).toEqual([{ plan: 'enterprise', currency: 'eur', seats: 5 }]);
+});
+
+test('a price taken off sale with none left in the subscription currency: the plan held can still change seats or be kept', async ({ page }) => {
+  const s = fresh(); live(s, 'enterprise', 5, { currency: 'gbp' });
+  await mockApi(page, s);
+  await page.goto('/organization?tab=plan');
+  await expect(page.locator('[data-test="price-enterprise"]')).toHaveText('Your current price');
+  await expect(page.locator('[data-test="plan-enterprise"]').getByRole('alert')).toHaveCount(0);
+  await expect(page.locator('[data-test="plan-premium"]').getByRole('alert')).toContainText('No price in gbp');
+  await expect(choose(page, 'premium')).toBeDisabled();
+  await expect(choose(page, 'enterprise')).toHaveText('Current plan');
+  await page.getByRole('button', { name: 'One seat more' }).click();
+  await expect(choose(page, 'enterprise')).toBeEnabled();
+  await choose(page, 'enterprise').click();
+  await expect(page.getByRole('dialog')).toContainText('at the price of your current Enterprise subscription');
+  await payNow(page);
+  await expect(page.getByText('Subscription updated.')).toBeVisible();
+  expect(s.calls.patch).toEqual([{ plan: 'enterprise', currency: 'gbp', seats: 6 }]);
+
+  // Fewer seats scheduled: "Keep" stays available without a catalog price.
+  const t = fresh(); live(t, 'enterprise', 5, { currency: 'gbp', pendingChange: { plan: 'enterprise', seats: 3, effectiveAt: '2027-01-01T00:00:00Z' } });
+  await page.unrouteAll({ behavior: 'wait' });
+  await mockApi(page, t);
+  await page.goto('/organization?tab=plan');
+  await expect(choose(page, 'enterprise')).toHaveText('Keep Enterprise');
+  await choose(page, 'enterprise').click();
+  await expect(page.getByText('Subscription updated.')).toBeVisible();
+  expect(t.calls.patch).toEqual([{ plan: 'enterprise', currency: 'gbp', seats: 5 }]);
+
+  // Premium scheduled: the subscription line is on Premium, so Enterprise has no price to keep and stays blocked.
+  const u = fresh(); live(u, 'enterprise', 5, { currency: 'gbp', pendingChange: { plan: 'premium', seats: null, effectiveAt: '2027-01-01T00:00:00Z' } });
+  await page.unrouteAll({ behavior: 'wait' });
+  await mockApi(page, u);
+  await page.goto('/organization?tab=plan');
+  await expect(choose(page, 'enterprise')).toBeDisabled();
+  await expect(page.locator('[data-test="plan-enterprise"]').getByRole('alert')).toContainText('No price in gbp');
+});
+
 test('a downgrade that is announced for the period end shows the pending change', async ({ page }) => {
   const s = fresh(); live(s, 'enterprise', 5, { pendingChange: { plan: 'premium', seats: null, effectiveAt: '2027-01-01T00:00:00Z' } });
   await mockApi(page, s);
   await page.goto('/organization?tab=plan');
   await expect(page.locator('[data-test="pending"]')).toContainText('moves to Premium');
+});
+
+test('after a decrease, choosing the paid plan again keeps it with no charge and the pending change goes away', async ({ page }) => {
+  const s = fresh(); live(s, 'enterprise', 5, { pendingChange: { plan: 'premium', seats: null, effectiveAt: '2027-01-01T00:00:00Z' } });
+  await mockApi(page, s);
+  await page.goto('/organization?tab=plan');
+  await expect(choose(page, 'enterprise')).toHaveText('Keep Enterprise');
+  await expect(page.locator('[data-test="keep-note"]')).toContainText('nothing is charged');
+  await choose(page, 'enterprise').click(); // already paid: no confirmation sheet
+  await expect(page.getByText('Subscription updated.')).toBeVisible();
+  expect(s.calls.patch).toEqual([{ plan: 'enterprise', currency: 'eur', seats: 5 }]);
+  await expect(page.locator('[data-test="pending"]')).toHaveCount(0);
+  await expect(choose(page, 'enterprise')).toHaveText('Current plan');
+  await expect(choose(page, 'enterprise')).toBeDisabled();
+});
+
+test('3-D Secure: an upgrade whose payment needs a confirmation sends the owner to the Stripe invoice page; the plan is not shown as changed', async ({ page }) => {
+  const s = fresh(); live(s, 'premium', null);
+  s.patchUrl = 'https://invoice.stripe.com/i/inv_test';
+  await page.route('https://invoice.stripe.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Fake Stripe invoice</h1>' }));
+  await mockApi(page, s);
+  await page.goto('/organization?tab=plan');
+  await choose(page, 'enterprise').click();
+  await payNow(page);
+  await expect(page.getByRole('heading', { name: 'Fake Stripe invoice' })).toBeVisible();
+  expect(s.calls.patch).toEqual([{ plan: 'enterprise', currency: 'eur', seats: 3 }]);
+  // Back without paying: still Premium.
+  await page.goto('/organization?tab=plan');
+  await expect(current(page)).toContainText('Premium');
+  await expect(choose(page, 'enterprise')).toHaveText('Upgrade to Enterprise');
+});
+
+test('a refused or unconfirmed payment shows the server explanation and changes nothing', async ({ page }) => {
+  const s = fresh(); live(s, 'premium', null);
+  s.patchStatus = 402;
+  s.patchMessage = 'The payment of this change needs a confirmation: complete it from the billing portal (open invoices)';
+  await mockApi(page, s);
+  await page.goto('/organization?tab=plan');
+  await choose(page, 'enterprise').click();
+  await payNow(page);
+  await expect(page.getByText(s.patchMessage)).toBeVisible();
+  await expect(current(page)).toContainText('Premium');
+  await expect(choose(page, 'enterprise')).toBeEnabled();
 });
 
 test('a currency with no price for a plan blocks that plan only', async ({ page }) => {

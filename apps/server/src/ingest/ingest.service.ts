@@ -8,6 +8,7 @@ import {
 } from '@sheeptrack/protocol';
 import { Prisma, type ConsentConfig } from '../generated/prisma/client.js';
 import { FRUSTRATION_SQL } from '../replay/replay-workflow.lib.js';
+import { isReplayState, type RefusalReason } from '../replay/replay-status.lib.js';
 import { sha256 } from '../core/crypto.js';
 import { isStorableText } from '../core/text.js';
 import { GeoService } from '../core/geo.service.js';
@@ -45,6 +46,8 @@ export interface ProjectCtx {
 }
 
 const CACHE_MS = 30_000;
+const REFUSAL_CACHE_MS = 3_600_000;
+const MAX_CACHED_REFUSALS = 100_000;
 const FLAGS_CACHE_MS = 10_000; // NFR-15: flag changes visible in < 30 s
 const IP_RPS = 200;
 const FLAGS_IP_RPS = 3; // sustained per IP, burst 30
@@ -91,6 +94,8 @@ export class IngestService {
   private readonly consentConfigs = new TtlCache<ConsentConfig | null>(CACHE_MS);
   private readonly consentLogs = new TtlCache<ConsentLogLite | null>(CACHE_MS);
   private readonly flagSets = new TtlCache<{ all: FlagDefinition[]; pub: FlagDefinition[]; etag: string }>(FLAGS_CACHE_MS);
+  /** The last replay refusal written on each session (noteRefusal), by `project|session`. */
+  private readonly refusals = new TtlCache<RefusalReason>(REFUSAL_CACHE_MS, MAX_CACHED_REFUSALS);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -110,7 +115,7 @@ export class IngestService {
     this.consentLimiter.sweep();
     const now = Date.now();
     for (const [k, exp] of this.proven) if (exp <= now) this.proven.delete(k);
-    for (const c of [this.projects, this.consentConfigs, this.consentLogs, this.flagSets]) c.sweep();
+    for (const c of [this.projects, this.consentConfigs, this.consentLogs, this.flagSets, this.refusals]) c.sweep();
   }
 
   /**
@@ -412,7 +417,7 @@ export class IngestService {
   }
 
   private async upsertSessions(tx: Tx, p: ProjectCtx, events: CleanEvent[], country?: string) {
-    type Agg = { id: string; did: string; env: string; st: Date; en: Date; url: string | null; urlAt: number; platform?: string; os?: string; appv?: string; errors: number; rage: number; dead: number; ec: number };
+    type Agg = { id: string; did: string; env: string; st: Date; en: Date; url: string | null; urlAt: number; platform?: string; os?: string; appv?: string; errors: number; rage: number; dead: number; ec: number; rs?: string; rsAt?: Date };
     const by = new Map<string, Agg>();
     const s = (v: unknown) => (typeof v === 'string' ? v.slice(0, 2000) : undefined);
     for (const e of events) {
@@ -423,6 +428,8 @@ export class IngestService {
       const entry = s(e.props!.url) ?? s(e.props!.screen);
       if ((e.event === '$pageview' || e.event === '$screen') && entry && e.at.getTime() < a.urlAt) { a.url = entry; a.urlAt = e.at.getTime(); }
       a.platform ??= s(e.props!.platform); a.os ??= s(e.props!.os); a.appv ??= s(e.props!.app_version);
+      const rs = e.props!.$replay;
+      if (isReplayState(rs) && (!a.rsAt || e.at >= a.rsAt)) { a.rs = rs; a.rsAt = e.at; } // the newest value of the batch
       if (e.event === '$error') a.errors++;
       else if (e.event === '$rageclick') a.rage++;
       else if (e.event === '$deadclick') a.dead++;
@@ -433,15 +440,16 @@ export class IngestService {
     const xs = [...by.values()].sort((a, b) => byKey(a.id, b.id));
     await tx.$executeRaw`
       INSERT INTO sessions (project_id, organization_id, id, distinct_id, environment, started_at, ended_at, duration_ms, entry_url, platform, os, app_version, country, error_count,
-                            rage_clicks, dead_clicks, error_clicks, frustration_score)
+                            rage_clicks, dead_clicks, error_clicks, frustration_score, replay_state, replay_state_at)
       SELECT ${p.id}::uuid, ${p.orgId}::uuid, s.id, s.did, s.env, s.st, s.en, LEAST(extract(epoch FROM s.en - s.st) * 1000, 2147483647)::int,
              s.url, s.platform, s.os, s.appv, ${country ?? null}::text, s.errors, s.rage, s.dead, s.ec,
-             ${FRUSTRATION_SQL(Prisma.sql`s.rage`, Prisma.sql`s.dead`, Prisma.sql`s.ec`, Prisma.sql`s.errors`)}
+             ${FRUSTRATION_SQL(Prisma.sql`s.rage`, Prisma.sql`s.dead`, Prisma.sql`s.ec`, Prisma.sql`s.errors`)}, s.rs, s.rs_at
       FROM unnest(${xs.map((x) => x.id)}::text[], ${xs.map((x) => x.did)}::text[], ${xs.map((x) => x.env)}::text[],
                   ${xs.map((x) => iso(x.st))}::timestamptz[], ${xs.map((x) => iso(x.en))}::timestamptz[], ${xs.map((x) => x.url)}::text[],
                   ${xs.map((x) => x.platform ?? null)}::text[], ${xs.map((x) => x.os ?? null)}::text[], ${xs.map((x) => x.appv ?? null)}::text[],
-                  ${xs.map((x) => x.errors)}::int[], ${xs.map((x) => x.rage)}::int[], ${xs.map((x) => x.dead)}::int[], ${xs.map((x) => x.ec)}::int[])
-             AS s(id, did, env, st, en, url, platform, os, appv, errors, rage, dead, ec)
+                  ${xs.map((x) => x.errors)}::int[], ${xs.map((x) => x.rage)}::int[], ${xs.map((x) => x.dead)}::int[], ${xs.map((x) => x.ec)}::int[],
+                  ${xs.map((x) => x.rs ?? null)}::text[], ${xs.map((x) => (x.rsAt ? iso(x.rsAt) : null))}::timestamptz[])
+             AS s(id, did, env, st, en, url, platform, os, appv, errors, rage, dead, ec, rs, rs_at)
       ON CONFLICT (project_id, id) DO UPDATE SET
         distinct_id = CASE WHEN EXCLUDED.ended_at >= sessions.ended_at THEN EXCLUDED.distinct_id ELSE sessions.distinct_id END,
         entry_url = CASE WHEN EXCLUDED.started_at < sessions.started_at THEN COALESCE(EXCLUDED.entry_url, sessions.entry_url)
@@ -457,6 +465,11 @@ export class IngestService {
         rage_clicks = sessions.rage_clicks + EXCLUDED.rage_clicks,
         dead_clicks = sessions.dead_clicks + EXCLUDED.dead_clicks,
         error_clicks = sessions.error_clicks + EXCLUDED.error_clicks,
+        -- the value carried by the newest event wins: a batch retried late (offline queue) cannot bring back an older one
+        replay_state = CASE WHEN EXCLUDED.replay_state IS NOT NULL AND (sessions.replay_state_at IS NULL OR EXCLUDED.replay_state_at >= sessions.replay_state_at)
+                            THEN EXCLUDED.replay_state ELSE sessions.replay_state END,
+        replay_state_at = CASE WHEN EXCLUDED.replay_state IS NOT NULL AND (sessions.replay_state_at IS NULL OR EXCLUDED.replay_state_at >= sessions.replay_state_at)
+                               THEN EXCLUDED.replay_state_at ELSE sessions.replay_state_at END,
         frustration_score = ${FRUSTRATION_SQL(
           Prisma.sql`sessions.rage_clicks + EXCLUDED.rage_clicks`, Prisma.sql`sessions.dead_clicks + EXCLUDED.dead_clicks`,
           Prisma.sql`sessions.error_clicks + EXCLUDED.error_clicks`, Prisma.sql`sessions.error_count + EXCLUDED.error_count`)}`;
@@ -530,8 +543,41 @@ export class IngestService {
   }
 
   // ---------- replay chunks (DOM and frames) ----------
+  /** Stores one chunk. A refusal of a chunk with a valid session id is also written on the session (`replay_refused`), so the
+   *  session page can say why its replay is missing or incomplete. */
   async ingestReplay(p: ProjectCtx, kind: 'dom' | 'frames', sessionId: string, seqRaw: unknown, body: Buffer) {
     if (!SESSION_ID_RE.test(sessionId)) throw new BadRequestException('Invalid session id');
+    try {
+      return await this.storeReplay(p, kind, sessionId, seqRaw, body);
+    } catch (e) {
+      // Every 429 of storeReplay is a replay quota (the rate limits answer in gate(), before this), every 403 the switch or the consent.
+      const reason: RefusalReason | null = e instanceof PayloadTooLargeException ? 'too_large' : e instanceof TooManyRequestsException ? 'quota'
+        : e instanceof ForbiddenException ? (replaySettings(p).enabled === false ? 'disabled' : 'no_consent') : null;
+      if (reason) await this.noteRefusal(p, sessionId, reason);
+      throw e;
+    }
+  }
+
+  /**
+   * `replay_refused` on the session, written only when the reason differs from the last one this process wrote there (in-memory
+   * cache), so the column holds the latest refusal (quota, then no_consent, then quota again ends on quota). A refused visitor's SDK keeps
+   * sending chunks, and the quota path is meant to stay free of database writes. Only an existing session row is updated: a refused
+   * chunk never creates one (a public key could fill the table, and a visitor who refused consent would be stored). When the row does
+   * not exist yet, the next refused chunk tries again. Never fails the request: the refusal itself is the answer.
+   */
+  private async noteRefusal(p: ProjectCtx, sessionId: string, reason: RefusalReason) {
+    const k = `${p.id}|${sessionId}`;
+    if (this.refusals.peek(k) === reason) return;
+    try {
+      const n = await this.prisma.withOrg(p.orgId, (tx) => tx.$executeRaw`
+        UPDATE sessions SET replay_refused = ${reason} WHERE project_id = ${p.id}::uuid AND id = ${sessionId}`);
+      if (n > 0) this.refusals.set(k, reason);
+    } catch (e) {
+      this.log.warn(`replay refusal of session ${sessionId} not recorded: ${(e as Error).message}`);
+    }
+  }
+
+  private async storeReplay(p: ProjectCtx, kind: 'dom' | 'frames', sessionId: string, seqRaw: unknown, body: Buffer) {
     // The same setting the SDK reads from /i/v1/config (remoteConfig): a client that ignores it, or an older one, must not record anyway.
     if (replaySettings(p).enabled === false) throw new ForbiddenException('Replay is disabled for this project');
     const seq = parseSeq(seqRaw);

@@ -113,7 +113,8 @@ The hosted offer sells two plans, **Premium** and **Enterprise**; an organizatio
 3. **Allowances**: the free, Premium and Enterprise quotas are set with `PATCH /api/v1/operator/billing/settings`. Leave `DEFAULT_PLAN` empty
    unless you need a special plan (see point 4 below).
 4. **Webhook**: endpoint `https://<domain>/api/v1/billing/webhook`, events `checkout.session.completed` and
-   `customer.subscription.created|updated|deleted`. Copy the signing secret into `STRIPE_WEBHOOK_SECRET`.
+   `customer.subscription.created|updated|deleted|pending_update_applied|pending_update_expired` (the last two settle an upgrade that
+   waited for a card confirmation). Copy the signing secret into `STRIPE_WEBHOOK_SECRET`.
 5. **Customer portal**: enable the Customer Portal in Stripe for the payment method, invoices and cancellation only. Leave
    "Customers can switch plans" and "Customers can change quantity" off: plan and seats are changed from the Plan page of the
    dashboard (`PATCH …/billing/subscription`), where the server checks them. A subscribed organization does not go through Checkout again.
@@ -153,8 +154,11 @@ subscription from before the two plans (no seat cap) have no member limit.
    amount are read from Stripe, never entered here. Annual, tiered or archived prices are not sold (logged). Enterprise
    is a **per-unit** price (the seat); the quantity is set by the server.
 2. **Register the prices**: `POST /api/v1/operator/billing/prices` `{ "productKey": "premium" | "enterprise", "stripePriceId": "price_…" }`
-   (re-read from Stripe immediately, then every hour; `DELETE /operator/billing/prices/:id` to remove). `GET /operator/billing` lists
-   everything. `PATCH /operator/billing/products/:key` changes a product's name, description or `active` flag. The `project` products and the module
+   (re-read from Stripe immediately, then every hour). `DELETE /operator/billing/prices/:id` takes a price off sale: the catalog and new
+   orders no longer use it, but the row stays (`removedAt`), so organizations already billed at that price keep their plan, Stripe keeps
+   charging it, and they keep that price when they resume a cancellation or change seats; only a move to another plan puts them on a
+   price on sale (in place, one line). Registering the same price again (same product) puts it back on sale. `GET /operator/billing` lists
+   everything, removed prices included. `PATCH /operator/billing/products/:key` changes a product's name, description or `active` flag. The `project` products and the module
    keys of the old subscriptions stay in the database (inactive, not sold): they only serve to recognize those subscriptions.
 
    In Stripe, create one product per plan with a recurring monthly price (Premium: one unit per organization; Enterprise: one unit per seat,
@@ -201,12 +205,30 @@ API (used by the dashboard and the pricing page):
   `currency`, `usage`, `limits`, `pendingChange: { plan, seats, effectiveAt } | null`. The `paidProjects` fields no longer exist.
 - `POST …/billing/checkout` and `PATCH …/billing/subscription` with `{ plan: "premium" | "enterprise", currency?, seats? }` → `{ url }`.
   `seats` only applies to Enterprise (default: the current members, at least 3). The `{ planId }` body of the old checkout (operator
-  plans) is still accepted. The Stripe portal is used for the card, invoices and cancellation only.
+  plans) is still accepted, only for the plan assigned to that organization. The Stripe portal is used for the card, invoices and cancellation only.
+- Operator plans with a Stripe price are special agreements: they are never listed publicly. `GET /api/v1/billing/plans` (public, legacy)
+  always answers an empty list; `plans` in `GET /organizations/:id/billing` holds only the plan assigned to that organization, and the
+  `{ planId }` checkout refuses any other plan (404, the same answer as an unknown id). To let an organization pay for a special plan,
+  assign it first (`PATCH /operator/organizations/:id`), then the owner subscribes. The Stripe price of a plan cannot be changed or
+  removed while organizations pay for it (409): create another plan for a new price. The assignment lasts as long as the subscription:
+  when it ends (cancelled, unpaid, or a first payment that never went through), the organization goes back to the default plan, since
+  a plan's limits apply for as long as it is assigned. To let it subscribe to the special plan again, assign it again.
 
-Mid-month changes: an increase (Premium to Enterprise, more seats) is invoiced immediately on a pro-rata basis
-(`always_invoice`) and granted at once. A decrease (Enterprise to Premium, fewer seats) is neither refunded nor credited
+Mid-month changes are decided against what the current period is already paid for, the rights kept after a decrease included.
+An increase above it (Premium to Enterprise, more seats than paid) is invoiced immediately on a pro-rata basis (`always_invoice`) and
+granted only once that invoice is paid. When the card needs a confirmation (3-D Secure) or is refused, Stripe keeps the change pending
+(`pending_if_incomplete`): nothing is granted, the `PATCH` answers the URL of the Stripe invoice page where the owner confirms or pays
+(audit `billing.subscription.payment_pending`), and the webhook grants the plan when Stripe applies the change. If nobody pays, Stripe
+drops the change after about 23 hours and the subscription stays as it was. A decrease (Enterprise to Premium, fewer seats) is neither refunded nor credited
 (`proration_behavior: none`): Stripe invoices the new rate at the due date, and the organization keeps its paid rights (plan, seats,
-modules, quotas) until `currentPeriodEnd` (`pendingChange` announces them). No project or member is deleted: beyond the cap
+modules, quotas) until the end of the period it paid for (`pendingChange` announces them). That deadline is fixed when the decrease is
+made: a later event (another decrease, a renewal processed early, a moved billing anchor) never extends it. Going back up within
+the same period, up to what was paid (Premium then Enterprise again, 8 seats then 4 then 6), is free: Stripe only changes the next
+invoice. Going above what was paid while a decrease is pending first puts the plan line back to the paid rights (no charge), so that the
+prorated invoice credits what was really paid; that payment must succeed at once (a card that needs a confirmation answers 402, and the
+line goes back to the scheduled decrease: choose the paid seats first, which is free, then add seats). An old subscription (paid
+projects, modules) moving to the plan its lines already gave (Premium, or Enterprise for `sso`) changes at the due date with no charge;
+moving higher is invoiced like any increase, and the old lines are set to 0 in that change and removed once it is paid. No project or member is deleted: beyond the cap
 you simply can no longer create more. A cancellation at the end of the period (Stripe portal) keeps all rights until the end; the Plan page
 offers to resume it (`PATCH` with the current plan). A Stripe customer is tied to a single currency: it is kept after cancellation
 (409 if another one is requested). One paid Checkout per organization: starting a Checkout is serialized per organization,

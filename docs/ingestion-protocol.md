@@ -131,7 +131,7 @@ Reserved event names: `$pageview`, `$screen`, `$autocapture`, `$identify`, `$err
 - `$identify`: creates or updates the person with `traits` and links `anonymous_id` to `distinct_id`. It is refused without the `personalization` consent.
 - `$error`: the server computes the issue `fingerprint` (type, normalised message and first stack frame) when `props.fingerprint` is missing, and groups the events into an issue. Send `message`, `stack`, `type` and, if you have it, `release` or `app_version`.
 - `$rageclick`, `$deadclick`, `$errorclick`, `$error`: counted on the session (frustration score).
-- `$pageview` and `$screen`: the first one of a session sets its entry page (`url` or `screen`).
+- `$pageview` and `$screen`: the first one of a session sets its entry page (`url` or `screen`). Their `$replay` property (`ReplayState` in the protocol package: `on`, or why the SDK does not record) is kept on the session, the value of the newest event winning; the session page uses it to say why a replay is missing.
 
 Do not invent `$` names for your own events.
 
@@ -157,6 +157,7 @@ Receipt fields: `consent_id` (a string of 1 to 100 characters, chosen by the cli
 - The first chunk of a session (`seq` 0) is where playback can start. Later, a chunk that holds a new checkpoint (a full snapshot with its meta event for DOM, at least one screenshot for frames) lets the player start there too.
 - Gzip the body. The consent of the visitor (`consent` in the body) must grant `replay`. A project that disabled replay answers `403 Replay is disabled for this project`.
 - Replay limits: the monthly replay storage and replay session quotas of the plan, and the optional per-project monthly replay quota, answer `429` with `Retry-After: 3600`.
+- A refused chunk (replay disabled, consent missing, too large once decompressed, quota) is written on its session when the session already exists (at most once per session and reason), so the session page can give the reason. A refused chunk never creates a session.
 
 ## Configuration and feature flags
 

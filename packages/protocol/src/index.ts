@@ -34,7 +34,8 @@ export interface IngestEvent {
   session_id?: string;
   environment?: 'prod' | 'dev';
   /** Free properties. Reserved: url, screen (mobile screen name), referrer, utm_*, lang, viewport_w/h, os, os_version, browser, browser_version,
-   *  device_model, platform ('web'|'android'|'ios'|'capacitor'|'flutter'), app_version, app_build, network, orientation. */
+   *  device_model, platform ('web'|'android'|'ios'|'capacitor'|'flutter'), app_version, app_build, network, orientation,
+   *  $replay (ReplayState: the SDK's replay decision, sent on '$pageview' / '$screen' and on the next event after it changes). */
   props?: Record<string, unknown>;
   /** Only on '$identify': person traits. */
   traits?: Record<string, unknown>;
@@ -124,6 +125,18 @@ export interface FlagsRequest {
 export interface FlagsResponse {
   flags: Record<string, { enabled: boolean; variant?: string; payload?: unknown }>;
 }
+
+/**
+ * Why a session has no (or an incomplete) replay. SDK side: what `$replay` reports. Server side: refusals at upload (quota, too_large,
+ * no_consent, disabled), retention (expired) and a blob lost from storage (storage_missing).
+ */
+export type ReplayReason = 'disabled' | 'no_consent' | 'no_banner' | 'not_sampled' | 'trigger_not_met' | 'paused' | 'script_blocked'
+  | 'quota' | 'too_large' | 'expired' | 'storage_missing' | 'wifi_only';
+export const REPLAY_REASONS: readonly ReplayReason[] = ['disabled', 'no_consent', 'no_banner', 'not_sampled', 'trigger_not_met', 'paused', 'script_blocked',
+  'quota', 'too_large', 'expired', 'storage_missing', 'wifi_only'];
+/** The `$replay` event property: 'on' when the SDK records, otherwise the reason it does not. */
+export type ReplayState = 'on' | 'disabled' | 'no_consent' | 'no_banner' | 'not_sampled' | 'trigger_not_met' | 'paused' | 'script_blocked' | 'wifi_only';
+export const REPLAY_STATES: readonly ReplayState[] = ['on', 'disabled', 'no_consent', 'no_banner', 'not_sampled', 'trigger_not_met', 'paused', 'script_blocked', 'wifi_only'];
 
 /** Ingestion limits (defaults, configurable). */
 export const LIMITS = {

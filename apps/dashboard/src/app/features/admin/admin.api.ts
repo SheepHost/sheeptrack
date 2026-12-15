@@ -59,7 +59,7 @@ export interface AdminBillingStatus {
   multiTenant: boolean; hosted: boolean; secretKey: boolean; webhookSecret: boolean; mode: 'test' | 'live' | 'unknown' | null; apiBase: string | null;
   prices: { total: number; active: number; unread: number; lastRefresh: string | null }; defaultCurrency: string;
 }
-export interface AdminPrice { stripePriceId: string; productKey: string; currency: string | null; unitAmount: number | null; active: boolean; refreshedAt: string | null; createdAt: string }
+export interface AdminPrice { stripePriceId: string; productKey: string; currency: string | null; unitAmount: number | null; active: boolean; removedAt?: string | null; refreshedAt: string | null; createdAt: string }
 export interface AdminProduct { key: string; kind: 'plan' | 'project' | 'module'; name: string; description: string; active: boolean; sortOrder: number; prices: AdminPrice[] }
 export interface AdminBillingSettings { defaultCurrency: string; freeLimits: AdminLimits; premiumLimits: AdminLimits; enterpriseLimits: AdminLimits }
 export interface AdminBilling { settings: AdminBillingSettings | null; products: AdminProduct[] }

@@ -10,6 +10,8 @@ import type { WidgetDto } from './dto.js';
 
 /** Notes `annotations()` returns at most: a full answer may be cut. */
 export const ANNOTATIONS_LIMIT = 1000;
+/** Same cap as the API's dashboard DTOs (ArrayMaxSize). */
+export const DASHBOARD_WIDGETS_MAX = 50;
 
 @Injectable()
 export class DashboardsService {
@@ -39,6 +41,34 @@ export class DashboardsService {
   async create(orgId: string, projectId: string, createdBy: string | undefined, d: { name: string; widgets?: WidgetDto[] }) {
     const widgets = await this.widgets(d.widgets);
     return this.prisma.withOrg(orgId, (tx) => tx.dashboard.create({ data: { projectId, organizationId: orgId, name: d.name, widgets, createdBy } }));
+  }
+
+  /** Dashboard and its audit record commit together (used by the MCP tools, where the caller is a key). */
+  async createAudited(orgId: string, projectId: string, actor: Principal | undefined, d: { name: string; widgets?: WidgetDto[] }, via: string) {
+    const widgets = await this.widgets(d.widgets);
+    return this.prisma.withOrg(orgId, async (tx) => {
+      const row = await tx.dashboard.create({ data: { projectId, organizationId: orgId, name: d.name, widgets, createdBy: actor?.kind === 'user' ? actor.id : undefined } });
+      await this.audit.log(orgId, actor, 'dashboard.create', row.id, { via, widgets: widgets.length }, tx);
+      return row;
+    });
+  }
+
+  /**
+   * Appends one widget to a dashboard, audited. The row is locked while it is read and written back, so two calls at once both land
+   * (a plain read then update would let the second overwrite the first).
+   */
+  async addWidgetAudited(orgId: string, projectId: string, id: string, actor: Principal | undefined, w: WidgetDto, via: string) {
+    const [widget] = await this.widgets([w]);
+    return this.prisma.withOrg(orgId, async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM dashboards WHERE id = ${id}::uuid AND project_id = ${projectId}::uuid FOR UPDATE`;
+      if (!locked.length) throw new NotFoundException();
+      const cur = await tx.dashboard.findUniqueOrThrow({ where: { id } });
+      const list = Array.isArray(cur.widgets) ? cur.widgets : [];
+      if (list.length >= DASHBOARD_WIDGETS_MAX) throw new BadRequestException(`A dashboard holds at most ${DASHBOARD_WIDGETS_MAX} widgets`);
+      const row = await tx.dashboard.update({ where: { id }, data: { widgets: [...list, widget] as object[] } });
+      await this.audit.log(orgId, actor, 'dashboard.widget.add', id, { via, type: w.type }, tx);
+      return row;
+    });
   }
 
   async update(orgId: string, projectId: string, id: string, d: { name?: string; widgets?: WidgetDto[] }) {

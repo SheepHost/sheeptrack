@@ -32,11 +32,14 @@ class CheckoutDto {
 export class BillingController {
   constructor(private readonly billing: BillingService) {}
 
-  /** Public price list (pricing page, sign-up). Legacy: whole plans with a Stripe price. */
+  /**
+   * Legacy public price list. Operator plans with a Stripe price are special agreements, offered only to the organization they are
+   * assigned to (`plans` in GET /organizations/:orgId/billing), so this list is always empty: the public offer is GET /billing/catalog.
+   */
   @Public()
   @Get('billing/plans')
-  async plans() {
-    return { enabled: this.billing.enabled, plans: this.billing.enabled ? await this.billing.plans() : [] };
+  plans() {
+    return { enabled: this.billing.enabled, plans: [] };
   }
 
   /** Public catalog: the free, premium and enterprise plans with prices per currency, allowances, modules and project cap. */

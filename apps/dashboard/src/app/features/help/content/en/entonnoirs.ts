@@ -26,7 +26,7 @@ The screen is [Funnels](/funnels).`,
 1. Open [Funnels](/funnels). Type \`signup\` in step 1 and \`project_created\` in step 2. Suggested event names come from your project.
 2. "Add step" for the third: \`first_event_sent\`. A funnel has 2 to 10 steps. The ↑ ↓ arrows reorder, × removes.
 3. "Filters" on a step keeps only matching events, for example \`plan\` is \`pro\`. A **Page view** step (\`$pageview\`, step 1 by default) also has a URL field: \`/pricing\` keeps only pages whose address contains \`/pricing\`.
-4. Tick **Optional** on a middle step that some users may skip. The first and last steps cannot be optional.
+4. Tick **Optional** on a middle step that some users may skip. The first and last steps cannot be optional. In strict order, an optional step counts only when the user did it in order: after the previous step and before the next required step. Done only after the next required step, it is skipped, and the user still goes on. Several optional steps in a row must also happen in their own order: with steps a, b, c, d (b and c optional) and events a, c, b, d, b counts and c is skipped.
 5. Unfold **Options** (its summary shows the current settings) and set the **Conversion window** (minutes, hours or days). It starts at the user's first event and is 14 days by default, 90 days at most.
 6. Pick the **Step order**:
    - **Strict**: steps must happen in the given order. Other events may happen in between.

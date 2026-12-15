@@ -60,6 +60,16 @@ internal class ReplayRecorder(private val c: Client) {
     private fun active(a: Activity) = a.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0 && !userPaused && !refused && c.opt.replay.enabled && c.mayRecord() &&
         a.window.decorView.getTag(R.id.sheeptrack_no_capture) != true
 
+    /** The `$replay` value of the next `$screen` (see [replayState]); null while no config is known. Same sampling as Client.mayRecord(). */
+    fun state(): String? {
+        val cfg = c.config
+        val sampled = cfg != null && murmur3(c.sessionId ?: "") / 4294967296.0 < cfg.replaySampleRate
+        // A 403 on a chunk stops capture until resume(): reported as the web SDK does (switched off, or no consent on record).
+        if (refused && cfg != null && !userPaused) return if (!cfg.replayEnabled) "disabled" else "no_consent"
+        return replayState(cfg, c.opt.replay.enabled, userPaused, c.replayConsented(), c.triggers, sampled,
+            c.opt.replay.wifiOnly || cfg?.wifiOnly == true, c.device.unmetered())
+    }
+
     fun pause() { userPaused = true; flushChunk() }
     fun resume() { userPaused = false; refused = false; refresh() }
 
@@ -213,6 +223,21 @@ internal class ReplayRecorder(private val c: Client) {
         /** Frames (~2.5 MB bitmaps each) allowed to wait for the encoder; beyond that capture skips the tick. */
         const val MAX_PENDING_ENCODE = 2
     }
+}
+
+/**
+ * The replay decision, sent as `$replay` on each `$screen` so the dashboard can say why a session has no replay. Same gate as
+ * ReplayRecorder.active() minus what only hides one screen (FLAG_SECURE, the no-capture tag). "wifi_only": recorded, but the chunks
+ * wait on the device for an unmetered network. Null while no config is known (nothing is decided yet).
+ */
+internal fun replayState(cfg: Config?, localEnabled: Boolean, paused: Boolean, allowed: Boolean, triggers: ReplayTriggers, sampled: Boolean, wifiOnly: Boolean, unmetered: Boolean): String? = when {
+    cfg == null -> null
+    paused -> "paused"
+    !localEnabled || !cfg.replayEnabled -> "disabled"
+    !allowed -> "no_consent"
+    !sampled && !triggers.fired -> if (triggers.any) "trigger_not_met" else "not_sampled"
+    wifiOnly && !unmetered -> "wifi_only"
+    else -> "on"
 }
 
 /** Counts frames waiting for the encoder so capture can back off when encoding is slower than the capture rate. */

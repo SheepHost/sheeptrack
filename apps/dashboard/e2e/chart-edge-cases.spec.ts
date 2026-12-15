@@ -89,6 +89,9 @@ test.describe('funnel', () => {
     });
     const draft = { steps: [{ event: 'fa' }, { event: 'fb', optional: true }, { event: 'fc' }], windowValue: 1, windowUnit: 'day', order: 'strict', breakdown: 'plan', compare: false };
     await page.goto('/funnels?q=' + q(draft));
+    // the "Optional" box explains the strict-order rule on hover
+    const optional = page.locator('label.chk').filter({ has: page.locator('input[type=checkbox]:checked') }).first();
+    await expect(optional).toHaveAttribute('title', /after the previous step and before the next required step/);
     const bars = page.locator('button.bar');
     await expect(bars).toHaveCount(3);
     await expect(bars.nth(1)).toBeDisabled(); // nobody drops at an optional step: nothing to drill into

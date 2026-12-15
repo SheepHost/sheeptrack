@@ -359,7 +359,9 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
             rotateSession(now)
             val cfg = config
             if (cfg == null || admitted(cfg)) {
-                buffer += build(event, sanitizeProps(props), sid, now)
+                // `$replay` on each screen, decided for the session it belongs to (after the rotation): whether it is recorded, and why not.
+                val state = if (event == EV_SCREEN) runCatching { replay.state() }.getOrNull() else null
+                buffer += build(event, sanitizeProps(if (state == null) props else props.orEmpty() + ("\$replay" to state)), sid, now)
                 if (buffer.size > 500) buffer.removeAt(0) // pending-config / offline-exempt buffer stays bounded
                 flushNow = buffer.size >= opt.flushAt && cfg != null
             }
@@ -704,3 +706,4 @@ private const val STATE_FILE = "state.json"
 private const val REPLAY_PATH = "/replay/"
 private const val EV_IDENTIFY = "\$identify"
 private const val EV_ERROR = "\$error"
+private const val EV_SCREEN = "\$screen"

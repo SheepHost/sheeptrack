@@ -1,13 +1,16 @@
 import type { Context } from './activity.js';
-import type { Marker } from './messages.js';
+import type { ClickLabel } from './messages.js';
 
 /**
  * A playback engine; times are ms since the replay origin (first_ts of chunk 0, passed to the constructor when the chunk index is known).
  * Chunks arrive in seq order, starting at 0 or at a checkpoint chunk (one that holds a full snapshot / a frame).
+ * Timeline markers all come from the dashboard (problems, comments): the engine draws none of its own.
  */
 export interface Engine {
-  /** Feeds the next chunk; returns the timeline markers it contains. */
-  addChunk(seq: number, data: unknown): Marker[];
+  /** Feeds the next chunk. */
+  addChunk(seq: number, data: unknown): void;
+  /** Optional (DOM only): labels of the clicks found in the chunks fed since the last call, read in the recorded page. */
+  takeLabels?(): ClickLabel[];
   /** True when every chunk has been delivered (end of data = end of replay). */
   setComplete(complete: boolean): void;
   play(): void;

@@ -172,7 +172,7 @@ export class OperatorAdminService {
   async billingStatus() {
     const cfg = config.stripe;
     const [prices, settings] = await Promise.all([
-      this.prisma.billingPrice.findMany({ select: { active: true, unitAmount: true, currency: true, refreshedAt: true } }),
+      this.prisma.billingPrice.findMany({ select: { active: true, unitAmount: true, currency: true, refreshedAt: true, removedAt: true } }),
       this.prisma.billingSettings.findUnique({ where: { id: 'default' } }),
     ]);
     return {
@@ -182,7 +182,7 @@ export class OperatorAdminService {
       webhookSecret: !!cfg?.webhookSecret,
       mode: stripeDashboard(cfg?.secretKey, {}).mode,
       apiBase: cfg && cfg.apiBase !== 'https://api.stripe.com' ? cfg.apiBase : null,
-      prices: { total: prices.length, active: prices.filter((p) => p.active).length, unread: prices.filter((p) => p.unitAmount == null).length, lastRefresh: prices.map((p) => p.refreshedAt).filter((d): d is Date => !!d).sort((a, b) => b.getTime() - a.getTime())[0] ?? null },
+      prices: { total: prices.length, active: prices.filter((p) => p.active).length, unread: prices.filter((p) => p.unitAmount == null && !p.removedAt).length /* a removed price is never read again */, lastRefresh: prices.map((p) => p.refreshedAt).filter((d): d is Date => !!d).sort((a, b) => b.getTime() - a.getTime())[0] ?? null },
       defaultCurrency: settings?.defaultCurrency ?? 'eur',
     };
   }
