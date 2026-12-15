@@ -7,9 +7,12 @@ import { PrismaService } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
 import { httpFromDbError } from '../core/db-errors.js';
 import { instantOf, isIsoInstant } from '../core/iso.js';
-import { isGzip } from '../ingest/ingest.lib.js';
+import { isGzip, isObject } from '../ingest/ingest.lib.js';
+import { EntitlementsService } from '../billing/entitlements.service.js';
+import { usagePeriod } from '../core/usage.service.js';
 import type { SessionsQuery } from './dto.js';
 import { FRUSTRATED_MIN_SCORE } from './replay-workflow.lib.js';
+import { isActivity, replayInfo, type ProjectNow } from './replay-status.lib.js';
 
 const SORT_COLUMNS = { startedAt: 'started_at', durationMs: 'duration_ms', errorCount: 'error_count', frustrationScore: 'frustration_score' } as const;
 const CAST = { startedAt: 'timestamptz', durationMs: 'int', errorCount: 'int', frustrationScore: 'int' } as const;
@@ -30,6 +33,7 @@ interface Row {
   id: string; distinct_id: string; environment: string; started_at: Date; ended_at: Date; duration_ms: number; entry_url: string | null;
   platform: string | null; os: string | null; app_version: string | null; country: string | null; error_count: number; has_replay: boolean; bytes: bigint;
   rage_clicks: number; dead_clicks: number; error_clicks: number; frustration_score: number; viewed?: boolean | null;
+  replay_state?: string | null; replay_refused?: string | null; replay_purged_at?: Date | null;
 }
 const toSession = (r: Row) => ({
   id: r.id, distinctId: r.distinct_id, environment: r.environment, startedAt: r.started_at, endedAt: r.ended_at, durationMs: r.duration_ms, entryUrl: r.entry_url,
@@ -52,7 +56,7 @@ export async function chunkForClient(blob: { data: Buffer; gzipped: boolean }, a
 export class ReplayService {
   private readonly log = new Logger('ReplayService');
 
-  constructor(private readonly prisma: PrismaService, private readonly s3: S3Service) {}
+  constructor(private readonly prisma: PrismaService, private readonly s3: S3Service, private readonly entitlements: EntitlementsService) {}
 
   /** `userId` (dashboard users only) adds `viewed` to each row and enables the `viewed` filter; share links and API keys pass none. */
   async list(orgId: string, projectId: string, q: SessionsQuery, userId?: string) {
@@ -168,12 +172,52 @@ export class ReplayService {
           if (count > 0 && head.length && tail.length) omitted = { count, afterIndex: head.length - 1, from: head[head.length - 1].ts, to: tail[0].ts };
         }
       }
+      const chunks = await tx.$queryRaw<{ seq: number; first_ts: Date; last_ts: Date; has_full_snapshot: boolean }[]>`
+        SELECT seq, first_ts, last_ts, has_full_snapshot FROM replay_chunks WHERE project_id = ${projectId}::uuid AND session_id = ${id} ORDER BY seq`;
+      // What the visitor did, for the coverage check: the first and the last of the events read (a long session keeps both ends).
+      const acts = events.filter((e) => isActivity(e.name));
+      const activity = acts.length ? { first: acts[0].ts, last: acts[acts.length - 1].ts } : null;
+      const replay = await replayInfo(
+        { replayState: s.replay_state ?? null, replayRefused: s.replay_refused ?? null, replayPurgedAt: s.replay_purged_at ?? null },
+        chunks.map((c) => ({ seq: c.seq, firstTs: c.first_ts, lastTs: c.last_ts, hasFullSnapshot: c.has_full_snapshot })),
+        activity, () => this.projectNow(tx, orgId, projectId, s));
       return {
         session: toSession(s),
         events: events.map((e) => ({ id: e.id, ts: e.ts, name: e.name, distinctId: e.distinct_id, props: e.props })),
-        truncated: omitted !== null, totalEvents: total, omitted,
+        truncated: omitted !== null, totalEvents: total, omitted, replay,
       };
     });
+  }
+
+  /**
+   * The project as it is now, for the likely causes of a session without replay and without a recorded reason: replay switch,
+   * sample rate, triggers, published banner, and whether a replay quota (org plan or project) was full in the month the session started.
+   * The plan limits are today's: a plan changed since then is not taken into account.
+   */
+  protected async projectNow(tx: Prisma.TransactionClient, orgId: string, projectId: string, s: Row): Promise<ProjectNow> {
+    const p = await tx.project.findFirst({ where: { id: projectId, organizationId: orgId }, include: { organization: { include: { plan: true } } } });
+    if (!p) throw new NotFoundException('Project not found');
+    const replay = isObject(p.settings) && isObject(p.settings.replay) ? p.settings.replay : {};
+    const t = isObject(replay.triggers) ? replay.triggers : {};
+    const triggers = t.on_error === true || (Array.isArray(t.events) && t.events.length > 0) || (Array.isArray(t.url_patterns) && t.url_patterns.length > 0);
+    const banner = await tx.consentConfig.findFirst({ where: { projectId, publishedAt: { not: null } }, orderBy: { version: 'desc' }, select: { settings: true } });
+    const period = usagePeriod(s.started_at);
+    const limits = await this.entitlements.limitsFor(p.organization);
+    const [org, project] = await Promise.all([
+      tx.orgUsage.findMany({ where: { organizationId: orgId, period, metric: { in: ['replay_sessions', 'replay_bytes'] } }, select: { metric: true, value: true } }),
+      p.replayQuotaMonth === null ? null : tx.projectUsage.findUnique({ where: { projectId_period_metric: { projectId, period, metric: 'replay_sessions' } }, select: { value: true } }),
+    ]);
+    const used = (m: string) => Number(org.find((r) => r.metric === m)?.value ?? 0);
+    const over = (v: number, max: number | null | undefined) => max !== undefined && max !== null && v >= max;
+    return {
+      replayEnabled: replay.enabled !== false,
+      sampleRate: p.replaySampleRate,
+      triggers,
+      banner: !!banner && (banner.settings as { enabled?: boolean } | null)?.enabled !== false, // same rule as the ingestion's consent config
+      quotaFull: over(used('replay_sessions'), limits.replay_sessions_per_month) || over(used('replay_bytes'), limits.replay_bytes_per_month)
+        || over(Number(project?.value ?? 0), p.replayQuotaMonth),
+      mobile: s.platform === 'android' || s.platform === 'ios',
+    };
   }
 
   /** [{ seq, kind, bytes, firstTs, lastTs, hasFullSnapshot }] in playback order; hasFullSnapshot marks the chunks playback can start from. */

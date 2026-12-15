@@ -78,7 +78,8 @@ Le replay n'est enregistré que si le visiteur a accepté la catégorie « Relec
     {
       id: 'limits',
       title: 'Pièges et limites',
-      body: `- **Pas de replay pour cette session** : le replay n'a pas été enregistré. Causes possibles : replay désactivé, session non tirée par l'échantillonnage, consentement « Relecture de sessions » refusé, quota mensuel de sessions atteint, ou durée de conservation dépassée.
+      body: `- **Pas de replay pour cette session** : la page de la session donne la raison quand elle est connue. Causes possibles : replay désactivé, aucun bandeau de consentement publié (sans bandeau, le SDK mesure sans cookie et n'enregistre jamais), consentement « Relecture de sessions » refusé, session non tirée par l'échantillonnage, déclencheur d'enregistrement jamais atteint, enregistrement mis en pause par le site, script d'enregistrement bloqué (bloqueur de publicité, Content-Security-Policy, ou fichiers du SDK servis sans CORS depuis un autre domaine), quota mensuel de replays atteint, enregistrement trop volumineux, ou durée de conservation dépassée. Sur Android, l'enregistrement peut aussi attendre le Wi-Fi.
+- **Replay incomplet** : une partie de la visite manque quand l'enregistrement s'est arrêté en route (quota atteint pendant la visite, pause, morceau refusé ou perdu).
 - **Conservation** : 30 jours par défaut pour les replays, 395 pour les événements ; réglable dans [Paramètres, Projet](/settings/project), section Conservation des données. Avec ces valeurs, le replay disparaît bien avant les événements de la session.
 - **Le replay reste blanc** (auto-hébergement) : le lecteur exige un second domaine, voir « PLAYER_ORIGIN » dans le guide d'auto-hébergement.
 - La période filtre sur le début de la session.

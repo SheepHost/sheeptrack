@@ -256,7 +256,7 @@ A choice is valid for `validity_days` (default 180) and for one policy version. 
 
 | Event | Sent when | Properties |
 |---|---|---|
-| `$screen` | Each Activity resume (`autoScreens`) and each `screen()` call. | `screen`, `name`, plus the context below. |
+| `$screen` | Each Activity resume (`autoScreens`) and each `screen()` call. | `screen`, `name`, `$replay` (whether the session is recorded: `on`, or why not: `disabled`, `no_consent`, `not_sampled`, `trigger_not_met`, `paused`, `wifi_only` when the chunks wait for Wi-Fi; absent until the configuration is known), plus the context below. |
 | `$session_end` | A session expired and the next activity starts a new one. Dated at the last activity of the old session. | Context. |
 | `$identify` | `identify`. | Top level `anonymous_id`, `traits`. |
 | `$error` | An uncaught crash (sent at the next launch) or `captureException`. | `message`, `stack` (8192), `type`, `fingerprint`, `release`. E-mail addresses, Bearer tokens and JWTs are replaced in text. |

@@ -5,6 +5,8 @@
  * Free-form JSON stored as is (filters, widget parameters, event properties) stays an open object. Dates are ISO 8601 strings.
  * Clients must ignore fields they do not know: new response fields are not a breaking change (see docs/api.md).
  */
+import { REPLAY_REASONS } from '@sheeptrack/protocol';
+
 type S = Record<string, unknown>;
 
 const str: S = { type: 'string' };
@@ -153,6 +155,12 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
   SessionDetail: obj({
     session: ref('Session'), events: arr(ref('SessionEvent')), truncated: bool, totalEvents: int,
     omitted: nul(obj({ count: int, afterIndex: int, from: dt, to: dt })),
+    replay: ref('ReplayInfo'),
+  }),
+  ReplayInfo: obj({
+    status: { ...en('available', 'partial', 'not_recorded', 'expired', 'unknown'), description: 'available: chunks cover the session; partial: chunks with a hole, a late start, an early end or a refused chunk; not_recorded: no chunk, known reason; expired: removed by retention; unknown: no chunk and no recorded reason (older session or SDK)' },
+    reason: { ...nul(en(...REPLAY_REASONS)), description: 'The known cause, null when unknown' },
+    possible: { ...arr(en(...REPLAY_REASONS)), description: "When reason is null and status is unknown: causes made likely by the project's current settings and usage, most likely first" },
   }),
   ReplayChunkInfo: obj({ seq: int, kind: en('dom', 'frames'), bytes: int, firstTs: dt, lastTs: dt, hasFullSnapshot: bool }),
   SessionComment: obj({ id: str, sessionId: str, offsetMs: int, text: str, createdAt: dt, author: nul(obj({ id: str, name: str })) }),

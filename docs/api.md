@@ -61,6 +61,20 @@ Lists that can grow are read with a cursor: `limit` and `cursor`; the response c
 
 An invalid cursor or an out-of-range `limit` returns 400. Session cursors are tied to the requested sort order. The flag list keeps its array body (for compatibility): it returns at most 500 flags per page (`limit` from 1 to 500), and when more remain, the next page's cursor is in the `X-Next-Cursor` header (absent on the last page; pass it back as `cursor`). The annotation list (1000 notes per page, oldest first) and the organization audit log (newest first, `limit` up to 1000) work the same way: array body, `X-Next-Cursor` header, `cursor` parameter; entries that share a timestamp stay in a fixed order across pages. `from`, `to`, `dateFrom`, `dateTo` and the other date filters answer 400 for a day that does not exist (2026-02-31). An id in the path that is not a UUID answers 404. A query that runs past the database time limit answers 503 (narrow the period or the filters). Cohort, experiment and dashboard lists are returned in full; a cohort's members are read with `limit` and `offset`. The dashboard consumes the same shapes, which do not change.
 
+## Session replay status
+
+`GET /projects/{id}/sessions/{sessionId}` (and the public share link routes) return `replay: { status, reason, possible }`, which says whether the session has a replay and, when it has none or an incomplete one, why:
+
+| `status` | Meaning |
+|---|---|
+| `available` | Chunks cover the session. |
+| `partial` | Chunks exist, with a hole in the sequence, a start or an end missing compared with the visitor's page views and clicks (30 s tolerance), or a chunk refused by the server. |
+| `not_recorded` | No chunk, and a known reason. |
+| `expired` | Removed by the replay retention. |
+| `unknown` | No chunk and no recorded reason: a session from before this was recorded, or an older SDK. |
+
+`reason` is the known cause or `null`: `disabled`, `no_consent`, `no_banner`, `not_sampled`, `trigger_not_met`, `paused`, `script_blocked`, `wifi_only` (reported by the SDK), `quota`, `too_large`, `storage_missing` (recorded by the server) or `expired`. When `status` is `unknown`, `possible` lists the causes the project's current settings make likely, most likely first (replay off, no consent banner, quota full in the session's month, triggers, sample rate below 100%, refused consent, blocked script); it is empty otherwise. These come from the current settings and plan, not those of the day of the session.
+
 ## Errors
 
 ```json

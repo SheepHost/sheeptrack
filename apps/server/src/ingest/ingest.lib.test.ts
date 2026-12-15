@@ -270,6 +270,14 @@ test('TtlCache: loads once per ttl, caches null, sweeps expired entries', async 
   assert.equal(loads, 3);
 });
 
+test('TtlCache.peek: the live value without loading, undefined once expired or absent', () => {
+  const c = new TtlCache<string>(1000);
+  assert.equal(c.peek('k', 0), undefined);
+  c.set('k', 'quota', 0);
+  assert.equal(c.peek('k', 999), 'quota');
+  assert.equal(c.peek('k', 1000), undefined);
+});
+
 test('isCheckpoint: first chunk, DOM chunk with an rrweb full snapshot, frames chunk with a frame', () => {
   assert.equal(isCheckpoint('dom', 0, { events: [] }), true);
   assert.equal(isCheckpoint('dom', 3, { events: [{ type: 3 }, { type: 4 }, { type: 2 }] }), true);

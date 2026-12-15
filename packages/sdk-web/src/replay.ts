@@ -203,6 +203,9 @@ export function start(ctx: ReplayCtx): ReplayHandle {
   /** Consent withdrawn or refused: discard everything, send nothing. */
   function stop() { gen++; stopFn?.(); stopFn = undefined; dead = true; clearTimeout(timer); timer = 0; buf = []; size = 0; pending.length = 0; }
   begin();
+  // rrweb returns no stop function only when its setup failed (it logs and swallows the error): nothing is recorded, and the SDK
+  // reports `$replay: 'script_blocked'` instead of 'on'.
+  if (!stopFn) { gen++; throw new Error('replay recorder failed to start'); }
   return {
     stop,
     pause() { gen++; stopFn?.(); stopFn = undefined; flush(); }, // user pause keeps what was recorded

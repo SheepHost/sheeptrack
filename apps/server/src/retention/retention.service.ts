@@ -137,7 +137,7 @@ export class RetentionService {
   }
 
   /**
-   * Replay past `retention_replay_days` (or `retention_replay_extended_days` while the organization has the extended_replay module, and 30 days after it lost it), one whole session at a time: a session goes (every chunk row and blob, then `has_replay`) once its
+   * Replay past `retention_replay_days` (or `retention_replay_extended_days` while the organization has the extended_replay module, and 30 days after it lost it), one whole session at a time: a session goes (every chunk row and blob, then `has_replay`, with `replay_purged_at`) once its
    * LAST chunk is older than the cutoff. Deleting chunk by chunk would cut the first ones of a session that straddles the cutoff, FullSnapshot
    * included, and leave a replay that cannot start. S3 objects first, then rows (a failed S3 call keeps the rows for the next run).
    * The old chunks are read page by page, oldest first, through the (project, created_at) index; a cursor moves past the sessions that
@@ -185,7 +185,8 @@ export class RetentionService {
       // Only the rows whose blob is gone: a chunk that arrived since the read (a late upload) is left alone and keeps its session alive.
       await tx.$executeRaw`DELETE FROM replay_chunks c USING unnest(${rows.map((r) => r.session_id)}::text[], ${rows.map((r) => r.seq)}::int[]) AS d(session_id, seq)
         WHERE c.project_id = ${projectId}::uuid AND c.session_id = d.session_id AND c.seq = d.seq`;
-      await tx.$executeRaw`UPDATE sessions SET has_replay = false WHERE project_id = ${projectId}::uuid AND id = ANY(${sessionIds}::text[])
+      // replay_purged_at: the session page then says the replay expired, instead of not knowing why there is none.
+      await tx.$executeRaw`UPDATE sessions SET has_replay = false, replay_purged_at = now() WHERE project_id = ${projectId}::uuid AND id = ANY(${sessionIds}::text[])
         AND NOT EXISTS (SELECT 1 FROM replay_chunks c WHERE c.project_id = sessions.project_id AND c.session_id = sessions.id)`;
     });
     return rows.length;

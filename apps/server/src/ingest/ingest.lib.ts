@@ -81,6 +81,8 @@ export class TtlCache<T> {
   }
   /** True when a live entry exists (a cached null counts): a get() would not call its loader. */
   has(k: string, now = Date.now()): boolean { const c = this.m.get(k); return !!c && c.exp > now; }
+  /** The live value, or undefined (expired or absent), without loading. */
+  peek(k: string, now = Date.now()): T | undefined { const c = this.m.get(k); return c && c.exp > now ? c.v : undefined; }
   set(k: string, v: T, now = Date.now()) {
     if (this.m.size >= this.maxSize && !this.m.has(k)) {
       if (now - this.fullSweepAt >= 1000) { this.fullSweepAt = now; this.sweep(now); } // at most once a second: a flood must not make every set() scan the map

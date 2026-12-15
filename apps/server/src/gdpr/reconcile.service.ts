@@ -118,6 +118,9 @@ export class ReconcileService {
       const sessionIds = [...new Set(gone.map((r) => r.session_id))];
       await this.prisma.withOrg(p.organizationId, async (tx) => {
         await tx.replayChunk.deleteMany({ where: { projectId: p.id, OR: gone.map((r) => ({ sessionId: r.session_id, seq: r.seq })) } });
+        // The blobs of these sessions were lost from the bucket: the session page says so (partial when some chunks are left,
+        // otherwise no replay). Not replay_purged_at: that one means the retention removed the replay on purpose.
+        await tx.$executeRaw`UPDATE sessions SET replay_refused = 'storage_missing' WHERE project_id = ${p.id}::uuid AND id = ANY(${sessionIds}::text[])`;
         await tx.$executeRaw`UPDATE sessions SET has_replay = false WHERE project_id = ${p.id}::uuid AND id = ANY(${sessionIds}::text[])
           AND NOT EXISTS (SELECT 1 FROM replay_chunks c WHERE c.project_id = sessions.project_id AND c.session_id = sessions.id)`;
       });

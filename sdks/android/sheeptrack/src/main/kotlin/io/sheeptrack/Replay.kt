@@ -61,6 +61,13 @@ internal class ReplayRecorder(private val c: Client) {
     // Sampling decision is sticky per process run, derived from the session id so a session is wholly in or out.
     private fun sampled(cfg: Config): Boolean = (murmur3(c.sessionId ?: "") / 4294967296.0) < cfg.replaySampleRate
 
+    /** The `$replay` value of the next `$screen` (see [replayState]); null while no config is known. */
+    fun state(): String? {
+        val cfg = c.config
+        return replayState(cfg, c.opt.replay.enabled, userPaused, c.allowed("replay"), c.triggers, cfg != null && sampled(cfg),
+            c.opt.replay.wifiOnly || cfg?.wifiOnly == true, c.device.unmetered())
+    }
+
     fun pause() { userPaused = true; flushChunk() }
     fun resume() { userPaused = false; refresh() }
 
@@ -211,6 +218,22 @@ internal class ReplayRecorder(private val c: Client) {
         /** Frames (~2.5 MB bitmaps each) allowed to wait for the encoder; beyond that capture skips the tick. */
         const val MAX_PENDING_ENCODE = 2
     }
+}
+
+/**
+ * The replay decision, sent as `$replay` on each `$screen` so the dashboard can say why a session has no replay. Same gate as
+ * ReplayRecorder.active() minus what only hides one screen (FLAG_SECURE, the no-capture tag). "wifi_only": recorded, but the chunks
+ * wait on the device for an unmetered network. Null while no config is known (nothing is decided yet).
+ */
+internal fun replayState(cfg: Config?, localEnabled: Boolean, paused: Boolean, allowed: Boolean, triggers: ReplayTriggers, sampled: Boolean, wifiOnly: Boolean, unmetered: Boolean): String? = when {
+    cfg == null -> null
+    paused -> "paused"
+    !localEnabled || !cfg.replayEnabled -> "disabled"
+    !allowed -> "no_consent"
+    !triggers.allows() -> "trigger_not_met"
+    !triggers.any && !sampled -> "not_sampled"
+    wifiOnly && !unmetered -> "wifi_only"
+    else -> "on"
 }
 
 /** Counts frames waiting for the encoder so capture can back off when encoding is slower than the capture rate. */
