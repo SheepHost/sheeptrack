@@ -8,7 +8,9 @@ import android.os.Looper
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** Remote project config (GET /i/v1/config). Thin wrapper: absent fields get strict defaults. */
 internal class Config(val json: JSONObject) {
@@ -37,7 +39,8 @@ internal class Config(val json: JSONObject) {
 private class Stored(val id: String, val version: Int, val ts: Long, val categories: Map<String, Boolean>, val source: String = "api")
 
 internal class Client(val app: Application, val key: String, val opt: Options, val device: Device = Device(app)) {
-    val io = Executors.newSingleThreadExecutor { Thread(it, "sheeptrack-io").apply { isDaemon = true } }
+    @Volatile private var ioThread: Thread? = null
+    val io = Executors.newSingleThreadExecutor { Thread(it, "sheeptrack-io").apply { isDaemon = true; ioThread = this } }
     val main = Handler(Looper.getMainLooper())
 
     /**
@@ -48,11 +51,12 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         try { io.execute { try { task() } catch (t: Throwable) { android.util.Log.w("SheepTrack", "background task failed", t) } } } catch (t: Throwable) { android.util.Log.w("SheepTrack", "background task rejected", t) }
     }
     /** Waits until what is queued on the io thread has run (tests, and callers that need the files to be written). */
-    internal fun idle() { io.submit {}.get(10, java.util.concurrent.TimeUnit.SECONDS) }
+    internal fun idle(timeoutMs: Long = 30_000) { io.submit {}.get(timeoutMs, TimeUnit.MILLISECONDS) }
     /** Test hook: called right after a batch was taken from the buffer, before it is built and sent. */
     @Volatile internal var onBatchTaken: (() -> Unit)? = null
-    val dir = File(app.filesDir, "sheeptrack")
-    val queue = OfflineQueue(File(dir, "queue"), opt.maxQueueBytes)
+    /** Outside Auto Backup and device transfer (see migrateLegacyDir). Resolved on the io thread: the system call creates the folder. */
+    val dir: File by lazy { File(app.noBackupFilesDir, DIR_NAME) }
+    val queue: OfflineQueue by lazy { OfflineQueue(File(dir, "queue"), opt.maxQueueBytes) }
     val transport = Transport(opt.host, app.packageName, key)
     val maskRects = ConcurrentHashMap<Any, IntRect>() // Compose masks, in window coordinates
     val replay = ReplayRecorder(this)
@@ -70,10 +74,15 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
     private var traits: Map<String, Any?> = emptyMap()
     @Volatile private var sid: String? = null
     private var lastActivity = 0L
-    private var sessionRoll = Math.random()
+    /** Session sampling draw, saved with the session: a session resumed after a restart stays wholly in or out of the sample. */
+    @Volatile private var sessionRoll = Math.random()
     private var seq = 0
     private val buffer = ArrayList<IngestEvent>()
-    private var flagDefs: Map<String, FlagDefinition> = emptyMap()
+    @Volatile private var flagDefs: Map<String, FlagDefinition> = emptyMap()
+    /** When flag definitions were last asked for (queued): the app coming back to the foreground asks again once this is old enough. */
+    @Volatile private var flagsAskedAt = 0L
+    /** The screen being shown, sent as `screen` with every event (the web SDK sends `url`), so any event can be placed on a screen. */
+    @Volatile private var screenName: String? = null
     private val serverFlags = ServerFlagStore()
     private val sticky = HashMap<String, FlagResult>() // FR-FLG-05: a flag keeps its value for the session until reload()
     @Volatile var triggers = ReplayTriggers.from(null)
@@ -88,28 +97,134 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
     val sessionId get() = sid
     val distinctId get() = synchronized(lock) { user ?: anon }
 
+    /** Released once the state on disk is loaded (or failed to load): see [awaitLoaded]. */
+    private val loaded = CountDownLatch(1)
+    @Volatile private var loadGaveUp = false
+    /**
+     * Bumped (under [lock]) by every explicit change the app makes to the consent ([consentRev]: applyChoice) or to the identity
+     * ([identityRev]: identify, reset, an id replaced by a refusal). [load] applies what it read from disk only if the matching counter did
+     * not move since it started: when the API gave up waiting for a stuck disk, the app's own choice or reset made meanwhile wins over the
+     * stale files. A session started meanwhile (any event, screen or flag call) is not an identity change: the saved ids are adopted.
+     */
+    private var consentRev = 0
+    private var identityRev = 0
+
     init {
-        runCatching { config = Config(JSONObject(File(dir, "config.json").readText())).takeIf { it.valid } }
-        runCatching { stored = File(dir, "consent.json").readText().let(::JSONObject).let { j ->
-            Stored(j.getString("id"), j.optInt("version"), j.optLong("ts"), CATEGORIES.associateWith { j.getJSONObject("categories").optBoolean(it) }, j.optString("source", "api"))
-        } }
-        runCatching { flagDefs = parseDefsLenient(File(dir, "flags.json").readText()) }
-        triggers = config?.triggers ?: triggers
-        if (lapsedChoice(atStart = true)) { stored = null; bg { dropLapsedData() } } // a pending choice (version 0) waits for the fresh config
-        if (config != null && !persistent()) { File(dir, STATE_FILE).delete(); File(dir, FLAGS_FILE).delete() }
-        else runCatching { File(dir, STATE_FILE).readText().let(::JSONObject).let { j ->
-            anon = j.getString("anon"); sid = j.optString("sid").ifEmpty { null }
-            lastActivity = j.optLong("last"); seq = j.optInt("seq"); persisted = true
-            if (allowed("personalization")) { user = j.optString("user").ifEmpty { null }; traits = j.optJSONObject("traits")?.toMap() ?: emptyMap() } else user = null
-        } }
-        // server flags are only reused for the identity they were computed for
-        if (persistent()) runCatching { File(dir, FLAGS_FILE).readText().let(::JSONObject).let { j ->
-            if (j.getString("id") == (user ?: anon)) serverFlags.flags = parseServerFlags(j.getJSONObject("r").toString())
-        } }
+        // Nothing here touches the disk: the host app calls this from Application.onCreate, on the main thread. Reading the cached
+        // config, consent, flags and state is the first task of the io thread, so every task queued after it sees them.
         app.registerActivityLifecycleCallbacks(Lifecycle())
         device.onNetworkAvailable { flush() }
         installCrashHandler()
+        // The purges load() asks for run in the same task, after the latch (the API does not wait for them) and before any send below.
+        try { io.execute {
+            var purge: (() -> Unit)? = null
+            try { purge = load() } catch (t: Throwable) { android.util.Log.w("SheepTrack", "loading the saved state failed", t) } finally { loaded.countDown() }
+            try { purge?.invoke() } catch (t: Throwable) { android.util.Log.w("SheepTrack", "purging the saved state failed", t) }
+        } }
+        catch (t: Throwable) { loaded.countDown(); android.util.Log.w("SheepTrack", "background task rejected", t) }
+        flagsAskedAt = System.currentTimeMillis()
         bg { loadCrashes(); fetchConfig(); fetchFlags(); flushNow() }
+    }
+
+    /**
+     * The public API waits here, so no call sees a half-loaded SDK (an event stamped with a throw-away id, `consent.isValid` false
+     * while a choice is on disk). The load is the io thread's first task and reads a few small files: by the time the app makes its first
+     * call it is normally done and this returns at once. If the disk is stuck, the caller goes on after [timeoutMs] without the state,
+     * and later calls no longer wait.
+     */
+    internal fun awaitLoaded(timeoutMs: Long = LOAD_WAIT_MS) {
+        if (loaded.count == 0L || loadGaveUp || Thread.currentThread() === ioThread) return
+        try {
+            if (!loaded.await(timeoutMs, TimeUnit.MILLISECONDS)) { loadGaveUp = true; android.util.Log.w("SheepTrack", "saved state still loading after $timeoutMs ms: going on without it") }
+        } catch (e: InterruptedException) { Thread.currentThread().interrupt() }
+    }
+
+    /** io thread, first task. Returns the purge to run once the latch is released, if one is due. */
+    private fun load(): (() -> Unit)? {
+        val (consentAtStart, identityAtStart) = synchronized(lock) { consentRev to identityRev }
+        migrateLegacyDir(File(app.filesDir, DIR_NAME), dir)
+        val cfg = runCatching { Config(JSONObject(File(dir, "config.json").readText())).takeIf { it.valid } }.getOrNull()
+        val st = runCatching { File(dir, "consent.json").readText().let(::JSONObject).let { j ->
+            Stored(j.getString("id"), j.optInt("version"), j.optLong("ts"), CATEGORIES.associateWith { j.getJSONObject("categories").optBoolean(it) }, j.optString("source", "api"))
+        } }.getOrNull()
+        val defs = runCatching { parseDefsLenient(File(dir, "flags.json").readText()) }.getOrNull()
+        // If the API stopped waiting (stuck disk), what the app did meanwhile wins over what is on disk: a choice made, a reset, an
+        // identify. Config and flag definitions are only ever replaced on this thread, after this task: null/empty means not set.
+        var withdrawn: Set<String> = emptySet()
+        var lapsed = false
+        var adopted: Stored? = null
+        var withdrawal = false
+        /** The ids in state.json were saved under a choice that no longer holds: never restored. */
+        var staleState = false
+        val late = synchronized(lock) {
+            if (config == null) config = cfg
+            val c = config
+            if (consentRev == consentAtStart) {
+                stored = st
+                // A pending choice (version 0) waits for the fresh config.
+                if (lapsedChoice(atStart = true)) { stored = null; lapsed = true }
+            } else {
+                // A choice made meanwhile did not know the policy version: the cached config gives it one now, so it counts at once (its
+                // receipt is queued below; fetchConfig would otherwise do both once a fresh config arrives).
+                if (c != null) adopted = adoptPendingChoice(c)
+                val validOnDisk = st != null && c != null && st.version == c.version && System.currentTimeMillis() - st.ts < c.validityDays * 86_400_000L
+                staleState = c != null && c.consentEnabled && !(validOnDisk && st?.categories?.get("analytics") == true)
+                if (st != null && c != null && c.consentEnabled && st.version != 0) {
+                    // applyChoice could not see the choice on disk, so it could not tell a withdrawal. What was kept under the old choice and
+                    // the new one does not allow goes now (FR-CMP-07): all of it if the old choice had lapsed, else what the new one refuses.
+                    withdrawn = if (!validOnDisk) CATEGORIES.toSet() else CATEGORIES.filter { st.categories[it] == true && stored?.categories?.get(it) != true }.toSet()
+                    withdrawal = validOnDisk && withdrawn.isNotEmpty()
+                }
+            }
+            if (defs != null && flagDefs.isEmpty()) flagDefs = defs
+            if (cfg != null && config === cfg) triggers = cfg.triggers
+            identityRev != identityAtStart
+        }
+        adopted?.let { a ->
+            writeStored(a)
+            queue.add(OfflineQueue.CONSENT_PATH, gzip(ConsentRecord(key, a.id, a.version, a.categories, if (withdrawal) "withdraw" else a.source).toJson().toString().toByteArray()))
+        }
+        // Consent receipts always stay. A purge reads every queued file: returned to run after the latch, but before the first send.
+        val purge: (() -> Unit)? = when {
+            lapsed -> { { dropLapsedData() } }
+            "analytics" in withdrawn -> { { queue.purge { it != OfflineQueue.CONSENT_PATH }; File(dir, FLAGS_FILE).delete(); File(dir, "crash").deleteRecursively() } }
+            "replay" in withdrawn -> { { queue.purge { REPLAY_PATH in it } } }
+            else -> null
+        }
+        if (config != null && !persistent()) { File(dir, STATE_FILE).delete(); File(dir, FLAGS_FILE).delete() }
+        // The identity the app built meanwhile replaces the stale file (a reset must not bring the old user back at the next launch).
+        else if (late || staleState) synchronized(lock) { if (staleState) File(dir, FLAGS_FILE).delete(); saveState() }
+        else runCatching { File(dir, STATE_FILE).readText().let(::JSONObject).let { j ->
+            val savedAnon = j.getString("anon")
+            synchronized(lock) {
+                if (identityRev != identityAtStart) { saveState(); return@synchronized }
+                val throwaway = anon
+                anon = savedAnon; persisted = true
+                if (allowed("personalization")) { user = j.optString("user").ifEmpty { null }; traits = j.optJSONObject("traits")?.toMap() ?: emptyMap() } else user = null
+                if (sid == null) {
+                    sid = j.optString("sid").ifEmpty { null }
+                    lastActivity = j.optLong("last"); seq = j.optInt("seq")
+                    j.optDouble("roll", Double.NaN).takeIf { it >= 0.0 && it < 1.0 }?.let { sessionRoll = it } // absent in a state saved by an older version
+                } else {
+                    // A session was started while the API went on without the state (an event, a screen, a flag call): it is kept, and
+                    // what was built under the throw-away id takes the saved one, so the saved user is not lost. With an identify
+                    // waiting (another user, maybe), those events take the saved anonymous id: its $identify links them to that user.
+                    val asUser = user != null && pendingIdentify == null
+                    val id = if (asUser) user!! else anon
+                    val restamped = buffer.map { if (it.distinctId == throwaway) it.copy(distinctId = id, identified = asUser) else it }
+                    buffer.clear(); buffer.addAll(restamped)
+                    sticky.clear()
+                    saveState()
+                }
+            }
+        } }
+        // server flags are only reused for the identity they were computed for
+        if (persistent()) runCatching { File(dir, FLAGS_FILE).readText().let(::JSONObject).let { j ->
+            if (j.getString("id") == distinctId) serverFlags.flags = parseServerFlags(j.getJSONObject("r").toString())
+        } }
+        applyPendingIdentify() // an identify made while the API went on without the state: the cached config and consent may allow it now
+        main.post { replay.refresh() }
+        return purge
     }
 
     // ---- consent -------------------------------------------------------------------------------------------------
@@ -143,6 +258,18 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
     fun consentCategories() = CATEGORIES.associateWith { allowed(it) }
     fun hasValidChoice() = validChoice() != null || config?.consentEnabled == false
 
+    /** Replay chunks may be built and sent: the persistent measurement and the replay consent (as the web SDK's `full` mode + replay). */
+    fun replayConsented() = persistent() && granted("replay")
+
+    /**
+     * Replay may record now, on the same conditions as the web SDK: the project enables it, [replayConsented], the session is inside the
+     * project's session sampling, and inside the replay sample rate unless a trigger fired in this session.
+     */
+    fun mayRecord(): Boolean {
+        val c = config ?: return false
+        return c.replayEnabled && replayConsented() && sessionRoll < c.sampleSessions && (triggers.fired || murmur3(sid ?: "") / 4294967296.0 < c.replaySampleRate)
+    }
+
     /** The categories the project marks as required (plus "necessary"): "reject all" does not refuse them. */
     private fun requiredCategories(): Set<String> = (runCatching { config?.categories?.filter { it.second }?.map { it.first } }.getOrNull() ?: emptyList()).toSet() + "necessary"
 
@@ -152,7 +279,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         val required = requiredCategories()
         val cats = CATEGORIES.associateWith { it in required || choices[it] == true }
         // Version and config are read together with the config swap in fetchConfig: a choice made while the config arrives is never left on version 0.
-        val s = synchronized(lock) { Stored(stored?.id ?: uuid7(), config?.version ?: 0, System.currentTimeMillis(), cats, source).also { stored = it } }
+        val s = synchronized(lock) { Stored(stored?.id ?: uuid7(), config?.version ?: 0, System.currentTimeMillis(), cats, source).also { stored = it; consentRev++ } }
         val withdrawn = cats.any { (k, v) -> !v && before[k] == true }
         val hadPersisted = persisted
         val forget = !cats.getValue("analytics") && (withdrawn || hadPersisted)
@@ -163,8 +290,9 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
             dir.mkdirs()
             writeStored(stored ?: s) // the current one: the config may have given it its version while this task waited
             if (withdrawn || forget) { // FR-CMP-07: withdrawal deletes persistent ids and empties the queues
-                if (!cats.getValue("analytics")) queue.purge { REPLAY_PATH !in it && it != OfflineQueue.CONSENT_PATH } // the consent receipts are not analytics data
-                if (!cats.getValue("replay")) queue.purge { REPLAY_PATH in it }
+                // The consent receipts are not analytics data. Replay chunks go with the analytics consent too: replay needs both.
+                if (!cats.getValue("analytics")) queue.purge { it != OfflineQueue.CONSENT_PATH }
+                else if (!cats.getValue("replay")) queue.purge { REPLAY_PATH in it }
             }
             if (!cats.getValue("analytics")) { File(dir, STATE_FILE).delete(); File(dir, FLAGS_FILE).delete(); File(dir, "crash").deleteRecursively() }
             // Without a config the policy version is unknown: the receipt is sent once it arrives (adoptPendingChoice), never with version 0.
@@ -172,19 +300,20 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
             flushNow()
         }
         synchronized(lock) {
+            flagCalled.clear() // a $feature_flag_called refused or dropped before this choice is sent again at the next evaluation, as on the web
             if (!cats.getValue("analytics")) {
                 // Nothing was persisted before and the exempt measurement goes on: keep its in-memory id, session and events.
-                if (before.getValue("analytics") || hadPersisted || c?.exemptAnalytics != true) { buffer.clear(); anon = "anon_" + uuid7(); sid = null; persisted = false; epoch++; replaced = true }
+                if (before.getValue("analytics") || hadPersisted || c?.exemptAnalytics != true) { buffer.clear(); anon = "anon_" + uuid7(); sid = null; persisted = false; epoch++; replaced = true; identityRev++ }
             }
             // An identified user needs personalization AND the persistent measurement: the exempt measurement stays anonymous.
             if (!cats.getValue("personalization") || !cats.getValue("analytics")) {
-                user = null; traits = emptyMap(); pendingIdentify = null
+                user = null; traits = emptyMap(); pendingIdentify = null; identityRev++
                 val clean = anonymize(buffer, anon); buffer.clear(); buffer.addAll(clean) // what is already queued loses the user as well
                 saveState()
             }
         }
         if (withdrawn || forget) refreshServerFlags()
-        if (!cats.getValue("replay") || replaced) replay.discard() // a chunk of the session of the replaced id must not go out under the new one
+        if (!cats.getValue("replay") || !cats.getValue("analytics") || replaced) replay.discard() // a chunk of the session of the replaced id must not go out under the new one
         replay.refresh()
         applyPendingIdentify()
     }
@@ -197,14 +326,20 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         // Dated when the session was last active (not when the next activity wakes it up), and subject to the same consent and sampling as any event.
         if (old != null && admitted(config)) buffer += build("\$session_end", null, old, lastActivity)
         replay.flushChunk()
-        sid = uuid7(now); seq = 0; sessionRoll = Math.random(); flagCalled.clear(); triggers.reset(); lastActivity = now
+        // Flags keep their value for the session only: a new one evaluates them again (with the definitions known by then).
+        sid = uuid7(now); seq = 0; sessionRoll = Math.random(); flagCalled.clear(); sticky.clear(); triggers.reset(); lastActivity = now
         saveState()
     }
 
     private fun build(event: String, props: Map<String, Any?>?, session: String?, now: Long) = IngestEvent(
         uuid7(now), event, isoTs(now), user ?: anon, identified = user != null, sessionId = session, environment = env,
-        props = device.context() + (props ?: emptyMap()),
+        props = device.context() + screenProps() + (props ?: emptyMap()),
     )
+
+    private fun screenProps(): Map<String, Any?> = screenName?.let { mapOf("screen" to it) } ?: emptyMap()
+
+    /** What flag rules see, as on the web: the event context, the platform, then the user's traits, which win (the server does the same). */
+    private fun flagProps(): Map<String, Any?> = device.context() + screenProps() + mapOf("\$platform" to "android") + traits
 
     /** Consent and sampling of the current session. Without a config nothing is known yet: kept, and decided when it arrives (see sampleBuffer). */
     private fun admitted(cfg: Config?) = cfg == null || (allowed("analytics") && sessionRoll < cfg.sampleSessions && Math.random() < cfg.sampleEvents)
@@ -218,21 +353,25 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
     private fun trigger(fired: Boolean) { if (fired) main.post { replay.refresh() } }
 
     fun emit(event: String, props: Map<String, Any?>? = null) {
-        trigger(if (event == EV_ERROR) triggers.error() else triggers.event(event))
-        val flushNow: Boolean
+        var flushNow = false
         synchronized(lock) {
             val now = System.currentTimeMillis()
             rotateSession(now)
             val cfg = config
-            if (cfg != null && !admitted(cfg)) return
-            buffer += build(event, sanitizeProps(props), sid, now)
-            if (buffer.size > 500) buffer.removeAt(0) // pending-config / offline-exempt buffer stays bounded
-            flushNow = buffer.size >= opt.flushAt && cfg != null
+            if (cfg == null || admitted(cfg)) {
+                buffer += build(event, sanitizeProps(props), sid, now)
+                if (buffer.size > 500) buffer.removeAt(0) // pending-config / offline-exempt buffer stays bounded
+                flushNow = buffer.size >= opt.flushAt && cfg != null
+            }
         }
+        // After the session is settled (a new session resets the triggers: the event that opens one must still count), and whether or
+        // not the event itself was sampled out, as on the web.
+        // Under the lock, like the swap in fetchConfig: a trigger fired while a fresh config arrives is not lost with the old object.
+        trigger(synchronized(lock) { if (event == EV_ERROR) triggers.error() else triggers.event(event) })
         if (flushNow) flush()
     }
 
-    fun screen(name: String) { bg { trigger(triggers.screen(name)) }; emit("\$screen", mapOf("screen" to name, "name" to name)); replay.onScreen(name) }
+    fun screen(name: String) { screenName = name; emit("\$screen", mapOf("screen" to name, "name" to name)); trigger(synchronized(lock) { triggers.screen(name) }); replay.onScreen(name) }
 
     /** An identified user needs personalization AND the persistent measurement: the exempt measurement stays anonymous. */
     private fun mayIdentify() = config != null && granted("personalization") && persistent()
@@ -252,7 +391,11 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
     private fun doIdentify(userId: String, userTraits: Map<String, Any?>) {
         synchronized(lock) {
             val previous = anon
-            user = userId; traits = userTraits
+            // The same user merges new traits into the old ones; another user starts from their own (web SDK rule). $identify carries the new ones.
+            traits = if (user == userId) traits + userTraits else userTraits
+            user = userId
+            identityRev++
+            flagCalled.clear()
             val now = System.currentTimeMillis()
             rotateSession(now)
             buffer += build(EV_IDENTIFY, null, sid, now).copy(anonymousId = previous, traits = userTraits)
@@ -264,17 +407,18 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
 
     fun reset() {
         flushNow0()
-        synchronized(lock) { anon = "anon_" + uuid7(); user = null; traits = emptyMap(); pendingIdentify = null; sid = null; flagCalled.clear(); sticky.clear(); saveState() }
+        synchronized(lock) { anon = "anon_" + uuid7(); user = null; traits = emptyMap(); pendingIdentify = null; sid = null; flagCalled.clear(); sticky.clear(); identityRev++; saveState() }
         refreshServerFlags()
     }
 
     private fun flushNow0() = bg { flushNow() }
     fun flush() = flushNow0()
 
+    /** Caller holds [lock]. */
     private fun saveState() {
         if (!persistent()) return
         persisted = true
-        val j = JSONObject().put("anon", anon).put("sid", sid ?: "").put("last", lastActivity).put("seq", seq).put("user", user ?: "").put("traits", JSONObject(traits))
+        val j = JSONObject().put("anon", anon).put("sid", sid ?: "").put("last", lastActivity).put("seq", seq).put("roll", sessionRoll).put("user", user ?: "").put("traits", JSONObject(traits))
         val ep = epoch
         // Re-checked when it runs: a refusal queued meanwhile must not find this write coming back after its deletion.
         bg { if (persistent() && epoch == ep) { dir.mkdirs(); File(dir, STATE_FILE).writeText(j.toString()) } }
@@ -331,7 +475,10 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
             if (REPLAY_PATH in item.path && (opt.replay.wifiOnly || config?.wifiOnly == true) && !device.unmetered()) continue
             val r = transport.post(item.path, item.body)
             when (sendOutcome(r.code)) {
-                Outcome.OK, Outcome.DROP -> f.deleteBestEffort() // other final 4xx: never retried (e.g. 403 replay without consent)
+                Outcome.OK, Outcome.DROP -> { // other final 4xx: never retried
+                    f.deleteBestEffort()
+                    if (r.code == 403 && REPLAY_PATH in item.path) replayRefused()
+                }
                 Outcome.RETRY -> {
                     // 401 / 404: kept and counted (in the file name), dropped at the cap so that a revoked key does not block the queue for ever.
                     if ((r.code == 401 || r.code == 404) && queue.recordRejection(f)) continue
@@ -342,6 +489,12 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         failures = 0
     }
 
+    /** 403 on a replay chunk (no replay consent on record, or replay switched off): the other chunks would get the same answer, and capture stops until resume() or the next launch. */
+    private fun replayRefused() {
+        queue.purge { REPLAY_PATH in it }
+        main.post { replay.refuse() }
+    }
+
     private fun fetchConfig() {
         if (!device.online()) return
         val r = transport.get("/i/v1/config")
@@ -349,8 +502,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         val c = runCatching { Config(JSONObject(r.body)) }.getOrNull()?.takeIf { it.valid } ?: return
         dir.mkdirs(); File(dir, "config.json").writeText(r.body)
         val first = config == null // with a cached config, emit() has sampled every event already
-        val pending = synchronized(lock) { config = c; adoptPendingChoice(c) }
-        triggers = c.triggers
+        val pending = synchronized(lock) { config = c; triggers = c.triggers.after(triggers); adoptPendingChoice(c) }
         if (pending != null) { writeStored(pending); queue.add(OfflineQueue.CONSENT_PATH, gzip(ConsentRecord(key, pending.id, pending.version, pending.categories, pending.source).toJson().toString().toByteArray())) }
         if (lapsedChoice()) { synchronized(lock) { stored = null }; dropLapsedData() }
         if (!persistent()) { File(dir, STATE_FILE).delete(); File(dir, FLAGS_FILE).delete() }
@@ -396,6 +548,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
             // against blocking: both steps take monitors (Client.lock, and OfflineQueue's, which purge holds while it reads every queued file),
             // so a crash can wait for another thread to release them. That is why the $error, the most useful write, goes FIRST: if the
             // process is killed while we wait on the buffer, the crash itself is already on disk.
+            runCatching { awaitLoaded(CRASH_WAIT_MS) } // a crash right after the launch: the consent on disk decides whether it may be written
             runCatching { if (persistent() && opt.captureCrashes) {
                 val ev = synchronized(lock) { build(EV_ERROR, errorProps(e), sid, System.currentTimeMillis()) }
                 File(dir, "crash").apply { mkdirs() }.let { File(it, "${ev.id}.json").writeText(ev.toJson().toString()) }
@@ -418,8 +571,9 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
 
     fun errorProps(e: Throwable): Map<String, Any?> {
         // Cut first (bounded work), redacted, cut again: a token split by the first cut is not left half there.
-        val stack = redactText(e.stackTraceToString().take(16384)).take(8192)
-        return mapOf("message" to redactText((e.message ?: e.javaClass.name).take(4096)), "stack" to stack, "type" to e.javaClass.name,
+        // Same caps as the web SDK and the server's fingerprint: message 500, stack 4000 characters.
+        val stack = redactText(e.stackTraceToString().take(8000)).take(4000)
+        return mapOf("message" to redactText((e.message ?: e.javaClass.name).take(1000)).take(500), "stack" to stack, "type" to e.javaClass.name,
             "fingerprint" to murmur3(e.javaClass.name + (e.stackTrace.firstOrNull() ?: "")).toString(16), "release" to release(device.appVersion, device.appBuild))
     }
 
@@ -453,7 +607,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
 
     private fun fetchServerFlags() {
         val gen = serverFlags.generation()
-        val (id, props) = synchronized(lock) { (user ?: anon) to device.flagProps(traits) }
+        val (id, props) = synchronized(lock) { (user ?: anon) to flagProps() }
         if (!allowed(if (synchronized(lock) { user } != null) "personalization" else "analytics")) return
         val body = JSONObject().put("api_key", key).put("distinct_id", id).put("environment", env).put("properties", JSONObject(props)).toString()
         val r = transport.post("/i/v1/flags", body.toByteArray())
@@ -473,7 +627,8 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
     fun reloadFlags() { synchronized(lock) { sticky.clear() }; bg { fetchFlags() } }
 
     fun evaluate(flag: String): FlagResult? {
-        val (id, props) = synchronized(lock) { (user ?: anon) to device.flagProps(traits) }
+        // The session first: a new one clears the kept values, and must not do it between this evaluation and its $feature_flag_called.
+        val (id, props) = synchronized(lock) { rotateSession(System.currentTimeMillis()); (user ?: anon) to flagProps() }
         val res = synchronized(lock) { sticky[flag] }
             ?: resolveFlag(flag, flagDefs, serverFlags.flags, id, props)?.also { synchronized(lock) { sticky[flag] = it } } ?: return null
         val first = synchronized(lock) { flagCalled.add(flag) }
@@ -487,7 +642,12 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         private val tick = object : Runnable { override fun run() { flush(); main.postDelayed(this, opt.flushIntervalMs) } }
 
         override fun onActivityStarted(a: Activity) {
-            if (activities.start()) { main.removeCallbacks(tick); main.postDelayed(tick, opt.flushIntervalMs) } // after a rotation the previous tick may still be queued: never stack two
+            if (activities.start()) {
+                main.removeCallbacks(tick); main.postDelayed(tick, opt.flushIntervalMs) // after a rotation the previous tick may still be queued: never stack two
+                // Back in the foreground: definitions changed meanwhile (a flag switched off) are fetched again, at most once per FLAGS_REFRESH_MS.
+                val now = System.currentTimeMillis()
+                if (now - flagsAskedAt >= FLAGS_REFRESH_MS) { flagsAskedAt = now; bg { fetchFlags() } }
+            }
         }
 
         override fun onActivityStopped(a: Activity) {
@@ -495,6 +655,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         }
 
         override fun onActivityResumed(a: Activity) {
+            awaitLoaded()
             if (opt.autoScreens) screen(a.javaClass.simpleName)
             replay.onResume(a)
         }
@@ -510,6 +671,34 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
 
 internal fun JSONObject.toMap(): Map<String, Any?> = keys().asSequence().associateWith { get(it).takeIf { v -> v !== JSONObject.NULL } }
 
+/**
+ * Until this version the SDK kept its state in filesDir, which Auto Backup copies to the cloud and to a new phone: the anonymous id, the
+ * session, the consent choice and the queued events came back on another device (two devices under one id, a choice never made there).
+ * It now lives in noBackupFilesDir, which backup and device transfer skip. The old folder is moved once, and never stays behind (the next
+ * backup would carry it again). A folder already in the new place wins: an old one next to it is a leftover or a restored backup.
+ */
+internal fun migrateLegacyDir(legacy: File, target: File, rename: (File, File) -> Boolean = { from, to -> from.renameTo(to) }) {
+    if (!legacy.exists()) return
+    // Never the same folder (a platform that would hand back filesDir): deleting the "legacy" one would wipe the state at every launch.
+    if (runCatching { legacy.canonicalFile == target.canonicalFile }.getOrDefault(true)) return
+    val staging = File(target.parentFile, target.name + ".moving")
+    if (!target.exists()) {
+        target.parentFile?.mkdirs()
+        if (!rename(legacy, target)) {
+            // The rename was refused: copy into a staging folder, renamed at the end, so that an interrupted copy is never read as the state.
+            staging.deleteRecursively()
+            if (runCatching { legacy.copyRecursively(staging, overwrite = true) }.getOrDefault(false)) rename(staging, target)
+        }
+    }
+    staging.deleteRecursively()
+    legacy.deleteRecursively()
+}
+
+internal const val DIR_NAME = "sheeptrack"
+/** How long the public API waits for the saved state at most (see Client.awaitLoaded), and the crash handler before it writes the crash. */
+private const val LOAD_WAIT_MS = 2_000L
+private const val CRASH_WAIT_MS = 500L
+private const val FLAGS_REFRESH_MS = 30_000L
 private const val FLAGS_FILE = "flags-server.json"
 private const val STATE_FILE = "state.json"
 private const val REPLAY_PATH = "/replay/"

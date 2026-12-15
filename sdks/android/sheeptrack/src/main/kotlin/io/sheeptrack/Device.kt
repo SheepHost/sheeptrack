@@ -23,7 +23,15 @@ internal open class Device(private val app: Application) {
 
     open val debuggable get() = app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
 
-    private fun caps(): NetworkCapabilities? = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+    /**
+     * Capabilities of the default network, kept up to date by the callback registered in [onNetworkAvailable], so that building an event
+     * on the main thread does not make two binder calls to the system each time. Until the callback has reported them (or after a
+     * network was lost, while the next one is not described yet), they are asked for directly, as before: a stale "offline" is never cached.
+     */
+    @Volatile private var known: NetworkCapabilities? = null
+    @Volatile private var tracked = false
+
+    private fun caps(): NetworkCapabilities? = if (tracked) known else runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
 
     open fun network(): String = caps().let {
         when {
@@ -50,16 +58,12 @@ internal open class Device(private val app: Application) {
         )
     }
 
-    /** Properties flag rules can target (SEC-16: nothing sensitive). */
-    open fun flagProps(traits: Map<String, Any?>): Map<String, Any?> = traits + mapOf(
-        "\$platform" to "android", "app_version" to appVersion, "os_version" to Build.VERSION.RELEASE,
-        "device_model" to Build.MODEL, "country" to Locale.getDefault().country, "lang" to Locale.getDefault().language,
-    )
-
     open fun onNetworkAvailable(cb: () -> Unit) {
         runCatching {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = cb()
+                override fun onAvailable(network: Network) { tracked = false; cb() } // a new default network: asked directly until it is described
+                override fun onCapabilitiesChanged(network: Network, nc: NetworkCapabilities) { known = nc; tracked = true }
+                override fun onLost(network: Network) { tracked = false; known = null }
             })
         } // SecurityException when ACCESS_NETWORK_STATE is stripped: flush then relies on the timer/background only
     }
