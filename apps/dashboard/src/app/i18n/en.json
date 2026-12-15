@@ -95,6 +95,7 @@
   "funnels.eventPlaceholder": "Event name",
   "funnels.addStep": "Add step",
   "funnels.optional": "Optional",
+  "funnels.optionalHint": "Users may skip this step. In strict order it counts only when done after the previous step and before the next required step. Optional steps in a row must also happen in their own order.",
   "funnels.window": "Conversion window",
   "funnels.unit.minute": "minutes",
   "funnels.unit.hour": "hours",

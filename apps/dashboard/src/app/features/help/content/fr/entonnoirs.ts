@@ -26,7 +26,7 @@ L'écran est [Entonnoirs](/funnels).`,
 1. Ouvrez [Entonnoirs](/funnels). Saisissez dans l'étape 1 \`signup\`, dans l'étape 2 \`project_created\`. Les noms d'événements proposés viennent de votre projet.
 2. « Ajouter une étape » pour la 3e : \`first_event_sent\`. Un entonnoir compte de 2 à 10 étapes. Les flèches ↑ ↓ réordonnent, × supprime.
 3. « Filtres » sur une étape ne garde que les événements qui correspondent, par exemple \`plan\` est \`pro\`. Une étape **Page vue** (\`$pageview\`, l'étape 1 par défaut) a en plus un champ URL : \`/pricing\` ne garde que les pages dont l'adresse contient \`/pricing\`.
-4. Cochez **Optionnelle** sur une étape intermédiaire que certains utilisateurs peuvent sauter. La première et la dernière étape ne peuvent pas l'être.
+4. Cochez **Optionnelle** sur une étape intermédiaire que certains utilisateurs peuvent sauter. La première et la dernière étape ne peuvent pas l'être. En ordre strict, une étape optionnelle ne compte que si l'utilisateur l'a faite dans l'ordre : après l'étape précédente et avant l'étape obligatoire suivante. Faite seulement après l'étape obligatoire suivante, elle est sautée, et l'utilisateur continue quand même. Plusieurs étapes optionnelles à la suite doivent aussi arriver dans leur ordre : avec les étapes a, b, c, d (b et c optionnelles) et les événements a, c, b, d, b compte et c est sautée.
 5. Dépliez **Options** (son résumé montre les réglages en cours) et réglez la **Fenêtre de conversion** (minutes, heures ou jours). Elle part du premier événement de l'utilisateur et vaut 14 jours par défaut, 90 jours au maximum.
 6. Choisissez l'**Ordre des étapes** :
    - **Strict** : les étapes doivent arriver dans l'ordre donné. D'autres événements peuvent s'intercaler.

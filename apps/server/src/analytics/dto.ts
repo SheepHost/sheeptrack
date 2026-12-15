@@ -64,7 +64,7 @@ export class TrendsQueryDto extends WithFilters {
 export class StepDto {
   @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(200) event: string;
   @ApiPropertyOptional({ type: [PropFilterDto] }) @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => PropFilterDto) properties?: PropFilterDto[];
-  @ApiPropertyOptional({ description: 'Users may skip this step (not first / last)' }) @IsOptional() @IsBoolean() optional?: boolean;
+  @ApiPropertyOptional({ description: 'Users may skip this step (not first / last). In strict order it never changes who reaches the required steps, and it counts as done only when done after the previous step and before the next required one, inside the window' }) @IsOptional() @IsBoolean() optional?: boolean;
 }
 export class FunnelQueryDto extends WithFilters {
   @ApiProperty({ type: [StepDto] }) @IsArray() @ArrayMinSize(2) @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => StepDto) steps: StepDto[];
@@ -76,13 +76,13 @@ export class FunnelQueryDto extends WithFilters {
 export class FunnelDroppedQueryDto extends FunnelQueryDto {
   @ApiProperty({ description: '1-based step users did not reach (2..n)' }) @IsInt() @Min(2) @Max(10) step: number;
   @ApiPropertyOptional({ default: 100 }) @IsOptional() @IsInt() @Min(1) @Max(1000) limit?: number;
-  @ApiPropertyOptional({ default: 0 }) @IsOptional() @IsInt() @Min(0) offset?: number;
+  @ApiPropertyOptional({ default: 0, maximum: 100000 }) @IsOptional() @IsInt() @Min(0) @Max(100_000) offset?: number;
   @ApiPropertyOptional({ description: 'With a breakdown: only the users of this breakdown value (the group shown in the funnel result)' }) @IsOptional() @IsString() @MaxLength(500) breakdownValue?: string;
 }
 export class CorrelationQueryDto extends WithFilters {
   @ApiProperty({ type: [StepDto] }) @IsArray() @ArrayMinSize(2) @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => StepDto) steps: StepDto[];
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) @Max(90 * 86400) windowSeconds?: number;
-  @ApiPropertyOptional({ default: 5 }) @IsOptional() @IsInt() @Min(1) minUsers?: number;
+  @ApiPropertyOptional({ default: 5, maximum: 1000000 }) @IsOptional() @IsInt() @Min(1) @Max(1_000_000) minUsers?: number;
   @ApiPropertyOptional({ default: 30 }) @IsOptional() @IsInt() @Min(1) @Max(200) limit?: number;
 }
 

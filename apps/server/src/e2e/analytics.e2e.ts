@@ -66,14 +66,15 @@ test('funnel: strict, loose, window, optional, dropped users and unified identit
   assert.equal(strict.medianConversionSeconds, 1800);
   const loose = (await post(pid, 'funnel', { ...q, order: 'loose' })).groups[0];
   assert.deepEqual(loose.steps.map((s: any) => s.count), [6, 4, 2]);
-  // optional middle step: nobody drops there; fc must still follow the last reached event (u4's fc came before its fb)
+  // optional middle step: nobody drops there, and it never changes who reaches fc. u4 did fb after its fc: fb is skipped and u4 still
+  // reaches fc. fb is done by u1, u2 and u6 (u5's fb is past the window); u2 and u6 did fb but never reached fc inside the window.
   const opt = (await post(pid, 'funnel', { ...q, steps: [{ event: 'fa' }, { event: 'fb', optional: true }, { event: 'fc' }] })).groups[0];
-  assert.deepEqual(opt.steps.map((s: any) => s.reached), [6, 6, 1]);
-  assert.equal(opt.steps[1].count, 4);
-  assert.equal(opt.steps[2].dropOff, 5);
+  assert.deepEqual(opt.steps.map((s: any) => s.reached), [6, 6, 2]);
+  assert.equal(opt.steps[1].count, 3);
+  assert.equal(opt.steps[2].dropOff, 4);
   // the users dropped after an optional step are those who did not reach the next one, whether they did the optional step or skipped it
   const optQ = { ...q, steps: [{ event: 'fa' }, { event: 'fb', optional: true }, { event: 'fc' }] };
-  assert.equal((await post(pid, 'funnel/dropped', { ...optQ, step: 3 })).total, 5);
+  assert.deepEqual((await post(pid, 'funnel/dropped', { ...optQ, step: 3 })).users.map((u: any) => u.distinctId).sort(), ['u2', 'u3', 'u5', 'u6']);
   // dropped at step 2: u3 and u5, with the session of their last funnel event (replay link)
   const d2 = await post(pid, 'funnel/dropped', { ...q, step: 2 });
   assert.equal(d2.total, 2);
@@ -477,6 +478,11 @@ test('experiments: known effect, frequentist + Bayesian, funnel goal, stop freez
   const rf = (await A.client.req('GET', api(`/experiments/${fu}/results`, pid))).json.analysis;
   assert.deepEqual(rf.variants.map((v: any) => [v.variant, v.exposed, v.converted]), [['control', 200, 10], ['test', 200, 30]]);
   assert.ok(Math.abs(rf.variants[1].frequentist.pValue - 0.0008581206663936765) < 1e-9);
+  // Optional middle step in a funnel goal: done late (xp1, xp2, xpo) or in order (xp1, xpo, xp2), the user still converts.
+  await gen('xpo', 'c', null, 1, 5, 1500); await gen('xpo', 't', null, 1, 5, 900);
+  const fo = await mk({ kind: 'funnel', steps: [{ event: 'xp1' }, { event: 'xpo', optional: true }, { event: 'xp2' }] });
+  const ro = (await A.client.req('GET', api(`/experiments/${fo}/results`, pid))).json.analysis;
+  assert.deepEqual(ro.variants.map((v: any) => [v.variant, v.exposed, v.converted]), [['control', 200, 10], ['test', 200, 30]]);
 
   // stop with the winner: results frozen, flag switched to the winning variant at 100 %
   const stop = await A.client.req('POST', api(`/experiments/${ev}/stop`, pid), { winner: 'test' });

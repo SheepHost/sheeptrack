@@ -77,19 +77,28 @@ const keyTs = (k: Sql): Sql => sql`('epoch'::timestamptz + substr(${k}, 1, ${PAC
 const keyId = (k: Sql): Sql => sql`substr(${k}, ${PACK_TS_DIGITS + 1}::int, 36)::uuid`;
 
 /**
- * Greedy earliest-match chain: stage k joins the earliest step-k event after the stage k-1 event, inside the window.
+ * Greedy earliest-match chain: stage k joins the earliest step-k event after the event of the previous required stage, inside the window.
  * "After" is the order (ts, id), a total order: events of the same millisecond (signup_started then signup_completed in one tick,
  * future timestamps clamped to the same `now`) are no longer all ignored, and one physical event never satisfies two consecutive stages
  * (a funnel `a > a` needs two distinct `a` events). Which of two same-instant events comes first is the one with the lower id: with
  * client ids that are random after the millisecond (uuid v7 of the SDKs, no per-ms counter) that is arbitrary, so such a pair chains
  * only when its ids happen to be in the order of the funnel. `cur`/`curid` = (ts, id) of the event the user is at; `did` = stage done.
+ *
+ * Optional steps never change who reaches the required steps: the required stages are chained as if the optional steps were not there
+ * (an optional event done late, after the next step, can no longer make a user drop). An optional step counts as done when the user did
+ * it in order: after the previous step they went through (the previous required step, or the previous optional step when they did it)
+ * and before the event the chain matched for the next required step (its earliest one), inside the window. A user who never reached the next required step has done the
+ * optional step when it happened after the previous one, inside the window. Several optional steps in a row are matched in their order,
+ * earliest event first. Every stage `s{k}` holds one row per user who reached step k (an optional stage: everyone who reached the step
+ * before it), with `did` false when an optional step was skipped.
  */
 export function strictChain(q: FunnelSpec, withProps: boolean, exposure = false): { ctes: Sql; last: number } {
   const win = q.windowSeconds ?? DEFAULT_WINDOW_S;
   const fp = withProps ? sql`, (array_agg(props ORDER BY ts, eid))[1] AS fp` : sql``;
   const mk = sql`g.mk`;
+  const carry = (a: string) => raw(`${a}.uid, ${a}.t1, ${a}.bd${withProps ? `, ${a}.fp` : ''}`);
   // Experiments: only first-step events after the user's exposure count, and the breakdown is the exposed variant.
-  const parts: Sql[] = [exposure
+  const required: Sql[] = [exposure
     ? sql`s1 AS (
     SELECT g.uid, ${keyTs(mk)} AS t1, ${keyTs(mk)} AS cur, ${keyId(mk)} AS curid, true AS did, g.bd
     FROM (SELECT se.uid, ${minKey(packKey(sql`se.ts`, sql`se.eid`))} AS mk, x.variant AS bd
@@ -102,18 +111,30 @@ export function strictChain(q: FunnelSpec, withProps: boolean, exposure = false)
       : sql`s1 AS (
     SELECT g.uid, ${keyTs(mk)} AS t1, ${keyTs(mk)} AS cur, ${keyId(mk)} AS curid, true AS did, ${q.breakdown ? sql`substr(g.mk, ${PACK_LEN + 1}::int)` : sql`''::text`} AS bd
     FROM (SELECT uid, ${minKey(q.breakdown ? sql`${packKey(sql`ts`, sql`eid`)} || bd` : packKey(sql`ts`, sql`eid`))} AS mk FROM se WHERE step = 1 GROUP BY uid) g)`];
+  const optional: Sql[] = [];
+  let prevReq = 1;
   q.steps.forEach((st, i) => {
-    if (i === 0) return;
+    if (i === 0 || st.optional) return;
     const k = i + 1;
-    const carry = (a: string) => raw(`${a}.uid, ${a}.t1, ${a}.bd${withProps ? `, ${a}.fp` : ''}`);
-    parts.push(sql`${raw(`s${k}`)} AS (
-      SELECT ${carry('g')}, COALESCE(${keyTs(mk)}, g.cur) AS cur, COALESCE(${keyId(mk)}, g.curid) AS curid, (g.mk IS NOT NULL) AS did
-      FROM (SELECT ${carry('p')}, p.cur, p.curid, ${minKey(packKey(sql`x.ts`, sql`x.eid`))} AS mk
-        FROM ${raw(`s${k - 1}`)} p ${st.optional ? sql`LEFT` : sql`INNER`} JOIN se x
+    required.push(sql`${raw(`s${k}`)} AS (
+      SELECT ${carry('g')}, ${keyTs(mk)} AS cur, ${keyId(mk)} AS curid, true AS did
+      FROM (SELECT ${carry('p')}, ${minKey(packKey(sql`x.ts`, sql`x.eid`))} AS mk
+        FROM ${raw(`s${prevReq}`)} p JOIN se x
           ON x.uid = p.uid AND x.step = ${k}::int AND (x.ts, x.eid) > (p.cur, p.curid) AND x.ts <= p.t1 + ${win}::int * interval '1 second'
-        GROUP BY ${carry('p')}, p.cur, p.curid) g)`);
+        GROUP BY ${carry('p')}) g)`);
+    // The optional steps between prevReq and k: done only before the step-k event the chain matched (when the user reached k).
+    for (let o = prevReq + 1; o < k; o++) {
+      optional.push(sql`${raw(`s${o}`)} AS (
+        SELECT ${carry('g')}, COALESCE(${keyTs(mk)}, g.cur) AS cur, COALESCE(${keyId(mk)}, g.curid) AS curid, (g.mk IS NOT NULL) AS did
+        FROM (SELECT ${carry('p')}, p.cur, p.curid, ${minKey(packKey(sql`x.ts`, sql`x.eid`))} AS mk
+          FROM ${raw(`s${o - 1}`)} p LEFT JOIN ${raw(`s${k}`)} n ON n.uid = p.uid AND n.bd = p.bd
+          LEFT JOIN se x ON x.uid = p.uid AND x.step = ${o}::int AND (x.ts, x.eid) > (p.cur, p.curid) AND x.ts <= p.t1 + ${win}::int * interval '1 second'
+            AND (n.uid IS NULL OR (x.ts, x.eid) < (n.cur, n.curid))
+          GROUP BY ${carry('p')}, p.cur, p.curid) g)`);
+    }
+    prevReq = k;
   });
-  return { ctes: join(parts, ', '), last: q.steps.length };
+  return { ctes: join([...required, ...optional], ', '), last: q.steps.length };
 }
 
 type Row = { k: number; bd: string; n: number; did: number; med: number | null };

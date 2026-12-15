@@ -7,7 +7,8 @@ import { FiltersDto } from './dto.js';
 import { QueryError, globToRegex } from './sql/common.js';
 import { listEvents } from './sql/events.js';
 import { oddsRatio } from './sql/correlation.js';
-import { evalFormula } from './sql/trends.js';
+import { MAX_TREND_POINTS, evalFormula, trendPoints } from './sql/trends.js';
+import { strictChain, type FunnelSpec } from './sql/funnel.js';
 
 test('formulas: precedence, parentheses, null and division by zero', () => {
   assert.equal(evalFormula('A/B', { A: 3, B: 2 }), 1.5);
@@ -56,4 +57,61 @@ test('events cursor: garbage or a non-uuid id is a QueryError (400), checked bef
   for (const raw of ['garbage', '2026-01-01T00:00:00Z|x', 'nope|3f2b8c1e-9a4d-4c2e-8b1a-1d2e3f4a5b6c']) {
     await assert.rejects(listEvents(run, scope, { ...q, cursor: Buffer.from(raw).toString('base64url') }), QueryError);
   }
+});
+
+/** The CTE `name AS (...)` of a chain, as SQL text (stages are separated by "), <name> AS ("). */
+/** Where the CTE `name AS (` starts: at the beginning of the text or after ", " (plain string search, no dynamic regex). */
+const defAt = (ctes: string, name: string): number => {
+  const head = `${name} AS (`;
+  if (ctes.startsWith(head)) return 0;
+  const i = ctes.indexOf(`, ${head}`);
+  return i < 0 ? -1 : i + 2;
+};
+const cte = (ctes: string, name: string): string => {
+  const start = defAt(ctes, name);
+  assert.ok(start >= 0, `${name} is defined`);
+  const next = ctes.slice(start + 2).search(/\), [a-z]\d+ AS \(/);
+  return next < 0 ? ctes.slice(start) : ctes.slice(start, start + 2 + next + 1);
+};
+const chain = (names: string[]) => {
+  const q: FunnelSpec = { filters: { from: new Date(0), to: new Date(1) }, steps: names.map((n) => ({ event: n.replace('?', ''), optional: n.endsWith('?') })) };
+  return strictChain(q, false).ctes.sql;
+};
+
+test('strict chain: without optional steps, each stage chains on the one before and no bound is computed', () => {
+  const c = chain(['a', 'b', 'c']);
+  assert.match(cte(c, 's2'), /FROM s1 p JOIN se x/);
+  assert.match(cte(c, 's3'), /FROM s2 p JOIN se x/);
+  assert.doesNotMatch(c, /LEFT JOIN/);
+});
+
+test('strict chain: a required step chains on the previous required step, never on an optional one', () => {
+  const c = chain(['a', 'b?', 'c', 'd?', 'e?', 'f']);
+  assert.match(cte(c, 's3'), /FROM s1 p JOIN se x/, 'c follows a, whatever b did');
+  assert.match(cte(c, 's6'), /FROM s3 p JOIN se x/, 'f follows c');
+  // Optional stages: each starts where the stage before it ended (in order), bounded by the event matched for the next required step.
+  assert.match(cte(c, 's2'), /FROM s1 p LEFT JOIN s3 n ON n.uid = p.uid AND n.bd = p.bd\s+LEFT JOIN se x/);
+  assert.match(cte(c, 's2'), /\(x.ts, x.eid\) < \(n.cur, n.curid\)/);
+  assert.match(cte(c, 's4'), /FROM s3 p LEFT JOIN s6 n/);
+  assert.match(cte(c, 's5'), /FROM s4 p LEFT JOIN s6 n/, 'e comes after d when d was done');
+  // Every CTE is defined before it is read: required stages, then the optional stages.
+  const order = ['s1', 's3', 's6', 's2', 's4', 's5'].map((n) => defAt(c, n));
+  assert.deepEqual([...order].sort((x, y) => x - y), order);
+});
+
+test('trend size: buckets (span / interval + 2) x series x breakdown values, checked before any query', () => {
+  const from = new Date(Date.UTC(2026, 0, 1));
+  const q = (hours: number, series: number, limit?: number) => ({
+    filters: { from, to: new Date(from.getTime() + hours * 3600_000) }, interval: 'hour' as const,
+    series: Array.from({ length: series }, (_, i) => ({ id: String.fromCharCode(65 + i), event: 'e' })),
+    breakdown: limit === undefined ? undefined : { property: 'p', limit },
+  });
+  assert.equal(trendPoints(q(1, 1)), 3);
+  assert.equal(trendPoints(q(1998, 5, 50)), MAX_TREND_POINTS);
+  assert.equal(trendPoints(q(1999, 5, 50)), MAX_TREND_POINTS + 250);
+  assert.equal(trendPoints({ ...q(24, 1), breakdown: { property: 'p' } }), 26 * 10, 'default of 10 breakdown values');
+  assert.equal(trendPoints(q(24, 1, 500)), 26 * 50, 'a breakdown never keeps more than 50 values');
+  assert.equal(trendPoints({ ...q(400 * 24, 5, 10), interval: 'day' }), 402 * 50);
+  assert.equal(trendPoints({ ...q(24, 5), formula: 'A/B' }), 26 * 6, 'a formula is one more series');
+  assert.equal(trendPoints({ ...q(24, 5, 10), formula: 'A/B' }), 26 * 50, 'no formula series with a breakdown');
 });

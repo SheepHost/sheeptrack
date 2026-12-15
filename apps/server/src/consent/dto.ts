@@ -17,7 +17,7 @@ export class LogsQuery {
   @ApiPropertyOptional() @IsOptional() @IsString() @Length(1, 100) consentId?: string;
   @ApiPropertyOptional({ enum: ['banner', 'api', 'sheet', 'withdraw'] }) @IsOptional() @IsIn(['banner', 'api', 'sheet', 'withdraw']) source?: string;
   @ApiPropertyOptional({ description: 'ISO country code' }) @IsOptional() @IsString() @Length(2, 2) country?: string;
-  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(0) policyVersion?: number;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(2_147_483_647) policyVersion?: number;
   @ApiPropertyOptional({ default: 50, maximum: 200 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
   @ApiPropertyOptional({ description: 'nextCursor of the previous page' }) @IsOptional() @IsUUID() cursor?: string;
 }

@@ -28,7 +28,7 @@ export class ToggleFlagDto {
 }
 
 export class RollbackFlagDto {
-  @ApiProperty({ description: 'History version to restore (its "after" state)' }) @IsInt() @Min(1) version: number;
+  @ApiProperty({ description: 'History version to restore (its "after" state)' }) @IsInt() @Min(1) @Max(2_147_483_647) version: number;
 }
 
 export class EvaluateFlagDto {
