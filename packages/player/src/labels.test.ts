@@ -136,7 +136,7 @@ describe('label batches', () => {
 
 describe('plain label text', () => {
   it('collapses whitespace and drops control and invisible characters (bidi overrides, zero width)', () => {
-    expect(plain('  a\tb\n\u0000c‮evil​ ')).toBe('a b c evil');
+    expect(plain('  a\tb\n\u0000c\u202eevil\u200b ')).toBe('a b c evil');
   });
   it('cuts at 80 whole characters, never half an emoji', () => {
     const s = '😀'.repeat(100);
