@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { config } from '../config.js';
-import { entitlementsOf, mergeLimits, pickLimits, PLAN_MODULES, type EntitlementFields } from './catalog.js';
+import { entitlementsOf, exceedsPaid, mergeLimits, pickLimits, PLAN_MODULES, retainedDeadline, type EntitlementFields } from './catalog.js';
 import { EntitlementsService, SeatsExhaustedException } from './entitlements.service.js';
 
 const NOW = new Date('2026-12-10T00:00:00Z');
@@ -180,4 +180,30 @@ test('assertSeatFree: Enterprise refuses a member or invitation beyond the paid 
     const { svc, restore } = service(mode, stripe, ent, SETTINGS, { members: 50, invitations: 0 });
     try { await svc.assertSeatFree('o'); } finally { restore(); }
   }
+});
+
+test('exceedsPaid: only an order above what the period is paid for (kept rights included) is invoiced now', () => {
+  const paid = (o: Partial<EntitlementFields>) => entitlementsOf(org(o), NOW);
+  const keptEnt5 = paid({ billingPlan: 'premium', retainedPlan: 'enterprise', retainedSeats: 5, retainedUntil: new Date('2026-12-20T00:00:00Z') });
+  assert.equal(exceedsPaid(keptEnt5, 'enterprise', 3), false, 'back up after a decrease: already paid');
+  assert.equal(exceedsPaid(keptEnt5, 'enterprise', 5), false, 'exactly what was paid');
+  assert.equal(exceedsPaid(keptEnt5, 'enterprise', 6), true, 'one seat above');
+  assert.equal(exceedsPaid(keptEnt5, 'premium', 1), false);
+  const expired = paid({ billingPlan: 'premium', retainedPlan: 'enterprise', retainedSeats: 5, retainedUntil: new Date('2026-12-10T00:00:00Z') });
+  assert.equal(exceedsPaid(expired, 'enterprise', 3), true, 'the kept rights ended with their period: Enterprise is new');
+  assert.equal(exceedsPaid(paid({ billingPlan: 'premium' }), 'enterprise', 3), true);
+  assert.equal(exceedsPaid(paid({ billingPlan: 'premium' }), 'premium', 1), false);
+  assert.equal(exceedsPaid(paid({ billingPlan: 'enterprise', billingSeats: 0 }), 'enterprise', 10_000), false, 'an old Enterprise subscription has no seat cap');
+  assert.equal(exceedsPaid(paid({ billingPlan: 'enterprise', billingSeats: 4 }), 'enterprise', 4), false);
+  assert.equal(exceedsPaid(paid({ billingPlan: 'enterprise', billingSeats: 4 }), 'enterprise', 5), true);
+  assert.equal(exceedsPaid(paid({ billingStatus: 'canceled', billingPlan: 'enterprise', billingSeats: 9 }), 'premium', 1), true, 'nothing is paid outside a paid status');
+});
+
+test('retainedDeadline: a running retention keeps its deadline, a new one ends with the period, an ended one is replaced', () => {
+  const end = new Date('2026-12-20T00:00:00Z'), next = new Date('2027-01-20T00:00:00Z');
+  assert.equal(retainedDeadline(null, end, NOW), end);
+  assert.equal(retainedDeadline(end, next, NOW), end, 'a later period end never stretches it');
+  assert.equal(retainedDeadline(end, new Date('2026-12-15T00:00:00Z'), NOW), end, 'nor does an earlier one cut what was paid');
+  assert.equal(retainedDeadline(new Date('2026-12-09T00:00:00Z'), next, NOW), next, 'an ended retention gives way to a new decrease');
+  assert.equal(retainedDeadline(NOW, next, NOW), next, 'the boundary instant is already over');
 });

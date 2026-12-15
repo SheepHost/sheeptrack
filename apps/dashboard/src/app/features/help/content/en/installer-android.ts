@@ -59,7 +59,7 @@ Launch the app, then check that events arrive in [Live events](/events/live).`,
       body: `- **Screens**: a \`$screen\` event (\`name\` property) each time an Activity resumes, using its simple class name. Turn it off with \`autoScreens = false\` and call \`SheepTrack.screen("Checkout")\` yourself.
 - **Sessions**: a new session starts after 30 minutes of inactivity, and the old one gets a \`$session_end\` event.
 - **Crashes**: an unhandled crash is saved as a \`$error\` and sent at the next launch. \`SheepTrack.captureException(t)\` sends a handled error.
-- **Context**: platform, device model and version, app version and build, network, language, orientation, screen size.
+- **Context**: platform, device model and version, app version and build, network, language, orientation, screen size, and the current screen (\`screen\`) once one was shown.
 - **Custom events**: \`SheepTrack.track("purchase", mapOf("amount" to 12))\`.
 
 Events are batched, compressed and kept on disk (50 MB at most) when the network is missing. They are sent every 10 seconds or every 20 events, when the app goes to the background and when the network comes back.

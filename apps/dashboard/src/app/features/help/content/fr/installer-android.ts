@@ -59,7 +59,7 @@ Lancez l'application, puis vérifiez l'arrivée des événements dans [Événeme
       body: `- **Écrans** : un événement \`$screen\` (propriété \`name\`) à chaque reprise d'une Activity, avec le nom simple de sa classe. Désactivez-le avec \`autoScreens = false\` et appelez \`SheepTrack.screen("Checkout")\` vous-même.
 - **Sessions** : une nouvelle session démarre après 30 minutes d'inactivité, et l'ancienne reçoit un événement \`$session_end\`.
 - **Plantages** : un plantage non géré est enregistré comme \`$error\` et envoyé au lancement suivant. \`SheepTrack.captureException(t)\` envoie une erreur gérée.
-- **Contexte** : plateforme, version et modèle de l'appareil, version et build de l'application, réseau, langue, orientation, taille d'écran.
+- **Contexte** : plateforme, version et modèle de l'appareil, version et build de l'application, réseau, langue, orientation, taille d'écran, et l'écran affiché (\`screen\`) dès qu'un écran a été montré.
 - **Événements perso** : \`SheepTrack.track("purchase", mapOf("amount" to 12))\`.
 
 Les événements sont groupés, compressés et gardés sur disque (50 Mo au plus) quand le réseau manque. L'envoi se fait toutes les 10 secondes ou toutes les 20 événements, à la mise en arrière-plan et au retour du réseau.

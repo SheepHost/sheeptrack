@@ -71,7 +71,8 @@ export interface Entitlements {
   modules: readonly BillingModuleKey[];
 }
 
-const asPlan = (v: string | null | undefined): PlanKey => (PLAN_KEYS as readonly string[]).includes(v ?? '') ? (v as PlanKey) : 'free';
+export const asPlanKey = (v: string | null | undefined): PlanKey => (PLAN_KEYS as readonly string[]).includes(v ?? '') ? (v as PlanKey) : 'free';
+const asPlan = asPlanKey;
 
 /**
  * What the organization is entitled to right now. Outside a paid status: nothing. A decrease (Enterprise to Premium, fewer seats)
@@ -88,6 +89,23 @@ export function entitlementsOf(o: EntitlementFields, now = new Date()): Entitlem
     else if (rp === plan) seats = o.retainedSeats === 0 || seats === 0 ? 0 : Math.max(seats, o.retainedSeats);
   }
   return { plan, seats: plan === 'enterprise' && seats > 0 ? seats : null, modules: PLAN_MODULES[plan] };
+}
+
+/**
+ * Does an order go beyond what the current period is already paid for? `paid` is `entitlementsOf` the organization, so the rights kept
+ * after a decrease count as paid. Only an order above them is invoiced at once; anything up to them waits for the next invoice.
+ */
+export function exceedsPaid(paid: Entitlements, plan: SoldPlan, seats: number): boolean {
+  if (RANK[plan] !== RANK[paid.plan]) return RANK[plan] > RANK[paid.plan];
+  return plan === 'enterprise' && paid.seats !== null && seats > paid.seats;
+}
+
+/**
+ * Deadline of the rights kept after a decrease. A retention already running keeps its own deadline: it is the end of the period that
+ * was paid for, and a later event (a renewal processed a few seconds early, a moved billing anchor) must never stretch it.
+ */
+export function retainedDeadline(current: Date | null, periodEnd: Date, now = new Date()): Date {
+  return current && current.getTime() > now.getTime() ? current : periodEnd;
 }
 
 /** A plan's explicit values (including null = unlimited) win over the computed ones: negotiated or legacy plans keep working. */

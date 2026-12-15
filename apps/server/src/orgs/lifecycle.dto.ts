@@ -22,7 +22,7 @@ export class PlanDto {
   @IsOptional() @IsObject() limits?: Record<string, unknown>;
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'Feature switches, e.g. { sso: false }' })
   @IsOptional() @IsObject() features?: Record<string, unknown>;
-  @ApiPropertyOptional({ nullable: true, description: 'Stripe recurring price id (price_…): offers the plan for self-serve checkout' })
+  @ApiPropertyOptional({ nullable: true, description: 'Stripe recurring price id (price_…): the organizations this plan is assigned to can pay for it themselves (checkout with planId); never listed to anyone else' })
   @IsOptional() @Matches(/^price_\w+$/) stripePriceId?: string | null;
   @ApiPropertyOptional({ nullable: true, description: 'Display price in cents per month' }) @IsOptional() @IsInt() @Min(0) monthlyPriceCents?: number | null;
 }

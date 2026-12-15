@@ -106,11 +106,12 @@ export const billingTone = (status: string) => (status === 'active' || status ==
               @if (p.key !== 'free' && owner()) {
                 @let act = action(p.key);
                 <button st-button [variant]="act === 'current' ? 'secondary' : 'primary'" type="button" [attr.data-test]="'choose-' + p.key"
-                        [loading]="busy() === p.key" [disabled]="!!busy() || act === 'current' || !priced(p)" (click)="choose(p.key)">
+                        [loading]="busy() === p.key" [disabled]="!!busy() || act === 'current' || !orderable(p)" (click)="choose(p.key)">
                   {{ t('org.billing.action.' + act, { plan: planName(p.key) }) }}
                 </button>
-                @if (!priced(p)) { <p class="err small" role="alert">{{ t('org.billing.noPrice', { currency: currency() }) }}</p> }
+                @if (!orderable(p)) { <p class="err small" role="alert">{{ t('org.billing.noPrice', { currency: currency() }) }}</p> }
                 @else if (act === 'downgrade') { <p class="muted small">{{ t('org.billing.downgradeNote') }}</p> }
+                @else if (act === 'keep') { <p class="muted small" data-test="keep-note">{{ t('org.billing.keepNote') }}</p> }
               }
             </article>
           }
@@ -130,7 +131,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
         }
       </section>
       <st-confirm-sheet [open]="!!confirming()" (openChange)="$event || confirming.set(null)" [title]="t('org.billing.confirm.title')"
-        [message]="confirming() ? t('org.billing.confirm.charge', { plan: planName(confirming()!), price: confirmPrice(confirming()!) }) : ''"
+        [message]="confirming() ? confirmMessage(confirming()!) : ''"
         [confirmLabel]="t('org.billing.confirm.ok')" (confirmed)="confirmed()" />
     }
   `,
@@ -233,15 +234,24 @@ export class OrganizationBilling {
   }
 
   protected planName(key: PlanKey) { return this.t('org.billing.plan.' + key); }
-  protected action(plan: SoldPlan): PlanAction { return planAction(plan, this.current(), this.paid(), this.data()?.seats ?? null, this.seats()); }
+  protected action(plan: SoldPlan): PlanAction { return planAction(plan, this.current(), this.paid(), this.data()?.seats ?? null, this.seats(), !!this.data()?.pendingChange); }
   protected priced(p: CatalogPlan) { return p.prices[this.currency()] != null; }
+  /**
+   * The subscription line is on this plan (the plan paid for, with no other plan scheduled): seat changes, keep and resume reuse the
+   * line's own price, so they work even when the operator took that price off sale.
+   */
+  protected holds(p: CatalogPlan) {
+    const pc = this.data()?.pendingChange;
+    return this.paid() && p.key === this.current() && (!pc || pc.plan === p.key);
+  }
+  protected orderable(p: CatalogPlan) { return this.priced(p) || this.holds(p); }
   protected moduleLabel(m: string) { const name = this.t('premium.module.' + m); return PLANNED_MODULES.includes(m) ? this.t('org.billing.feat.planned', { name }) : name; }
   protected plannedNames() { return PLANNED_MODULES.map((m) => this.t('premium.module.' + m)).join(', '); }
   protected moduleList(key: PlanKey) { return extraModules(this.catalog(), key); }
   protected priceLabel(p: CatalogPlan) {
     if (p.key === 'free') return this.t('org.billing.free');
     const price = p.prices[this.currency()];
-    if (!price) return this.t('org.billing.noPrice', { currency: this.currency() });
+    if (!price) return this.t(this.holds(p) ? 'org.billing.keptPrice' : 'org.billing.noPrice', { currency: this.currency() });
     return this.t(price.perSeat ? 'org.billing.perSeatMonth' : 'org.billing.perMonth', { price: formatMoney(this.i18n.lang(), this.currency(), price.unitAmount) });
   }
   protected quota(limits: Limits, key: 'events_per_month' | 'replay_sessions_per_month', msg: string) {
@@ -279,6 +289,12 @@ export class OrganizationBilling {
     if (plan) await this.apply(plan);
   }
 
+  /** Confirmation text: with the new monthly price, or without it when the line keeps a price no longer in the catalog. */
+  protected confirmMessage(plan: SoldPlan): string {
+    if (planTotal(planOf(this.catalog(), plan), this.currency(), 1) == null) return this.t('org.billing.confirm.chargeKept', { plan: this.planName(plan) });
+    return this.t('org.billing.confirm.charge', { plan: this.planName(plan), price: this.confirmPrice(plan) });
+  }
+
   /** Monthly price the owner is about to pay, for the confirmation text. */
   protected confirmPrice(plan: SoldPlan): string {
     const total = planTotal(planOf(this.catalog(), plan), this.currency(), plan === 'enterprise' ? this.seats() : 1);
@@ -295,11 +311,17 @@ export class OrganizationBilling {
     });
   }
 
-  /** Takes back a cancellation at the period end: same plan and seats, nothing else changes. */
+  /**
+   * Takes back a cancellation at the period end and nothing else: the plan and seats of the subscription line, which is the decrease
+   * scheduled for the period end when there is one (sending the rights kept until then would call that decrease off).
+   */
   protected async resume() {
-    const plan = this.current();
+    const pc = this.data()?.pendingChange;
+    const scheduled = pc && pc.plan !== 'free' ? pc : null;
+    const plan = scheduled?.plan ?? this.current();
     if (this.busy() || plan === 'free') return;
-    const order: BillingOrder = plan === 'enterprise' ? { plan, currency: this.currency(), seats: clampSeats(this.data()?.seats ?? this.floor(), this.floor()) } : { plan, currency: this.currency() };
+    const seats = scheduled ? scheduled.seats : this.data()?.seats;
+    const order: BillingOrder = plan === 'enterprise' ? { plan, currency: this.currency(), seats: clampSeats(seats ?? this.floor(), this.floor()) } : { plan, currency: this.currency() };
     await this.run('resume', () => this.change(order));
   }
 

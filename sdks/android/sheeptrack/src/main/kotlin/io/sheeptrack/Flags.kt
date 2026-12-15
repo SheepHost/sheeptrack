@@ -107,6 +107,14 @@ internal fun jsNumber(raw: String): Double? {
 
 private fun num(v: Any?): Double? = when (v) { is Number -> v.toDouble().takeUnless { it.isNaN() }; is Boolean -> if (v) 1.0 else 0.0; else -> jsNumber(jsString(v)) }
 
+/** Compiled patterns, like the regexCache of the TS reference: built once, not once per condition per evaluation. Emptied at 500 entries; null = invalid pattern (never matches). */
+private val regexCache = HashMap<String, Regex?>()
+private fun compiled(pattern: String): Regex? = synchronized(regexCache) {
+    if (pattern in regexCache) return regexCache[pattern]
+    if (regexCache.size > 499) regexCache.clear()
+    runCatching { Regex(pattern) }.getOrNull().also { regexCache[pattern] = it }
+}
+
 internal fun matchCondition(c: Condition, props: Map<String, Any?>): Boolean {
     val v = props[c.property]
     val isNull = v == null || v === JSONObject.NULL
@@ -125,7 +133,7 @@ internal fun matchCondition(c: Condition, props: Map<String, Any?>): Boolean {
         "nin" -> s !in list
         "contains" -> s.lowercase().contains(cs.lowercase())
         "ncontains" -> !s.lowercase().contains(cs.lowercase())
-        "regex" -> s.length <= 1024 && cs.length <= 200 && runCatching { Regex(cs).containsMatchIn(s) }.getOrDefault(false) // same limits as the TS reference
+        "regex" -> s.length <= 1024 && cs.length <= 200 && runCatching { compiled(cs)?.containsMatchIn(s) == true }.getOrDefault(false) // same limits as the TS reference
         "gt" -> cmp { a, b -> a > b }
         "gte" -> cmp { a, b -> a >= b }
         "lt" -> cmp { a, b -> a < b }
@@ -155,6 +163,9 @@ internal fun evaluateFlag(flag: FlagDefinition, distinctId: String, props: Map<S
     return withPayload(FlagResult(true, variant), flag.payloads, variant)
 }
 
+/** An optional field: absent and JSON null both mean "not set", as `??` and `?.` do in the TS reference (org.json's has() is true for a null). */
+private fun JSONObject.optional(k: String): Any? = if (isNull(k)) null else get(k)
+
 internal fun parseFlag(o: JSONObject): FlagDefinition {
     fun cond(c: JSONObject) = Condition(c.getString("property"), c.getString("operator"), if (c.has("value")) c.get("value") else null)
     val gs = o.optJSONArray("groups") ?: JSONArray()
@@ -163,9 +174,9 @@ internal fun parseFlag(o: JSONObject): FlagDefinition {
         o.getString("key"), o.optBoolean("active"), o.optDouble("rollout_percent", 0.0),
         (0 until gs.length()).map { i ->
             val g = gs.getJSONObject(i); val cs = g.optJSONArray("conditions") ?: JSONArray()
-            ConditionGroup((0 until cs.length()).map { cond(cs.getJSONObject(it)) }, if (g.has("rollout_percent")) g.getDouble("rollout_percent") else null, if (g.has("variant")) g.getString("variant") else null)
+            ConditionGroup((0 until cs.length()).map { cond(cs.getJSONObject(it)) }, g.optional("rollout_percent")?.let { g.getDouble("rollout_percent") }, g.optional("variant")?.let { g.getString("variant") }.takeUnless { it.isNullOrEmpty() })
         },
-        vs?.let { v -> (0 until v.length()).map { v.getJSONObject(it).let { x -> x.getString("key") to x.getDouble("weight") } } },
+        vs?.let { v -> (0 until v.length()).map { v.getJSONObject(it).let { x -> x.getString("key") to (x.optional("weight")?.let { x.getDouble("weight") } ?: 0.0) } } },
         o.optJSONObject("payloads"), o.optBoolean("server_only"),
     )
 }
@@ -178,8 +189,16 @@ internal fun parseDefsLenient(body: String): Map<String, FlagDefinition> =
 internal fun parseServerFlags(body: String): Map<String, FlagResult> = JSONObject(body).getJSONObject("flags").let { o ->
     // one malformed entry is skipped, it does not discard the others
     o.keys().asSequence().mapNotNull { k ->
-        runCatching { o.getJSONObject(k).let { r -> k to FlagResult(r.optBoolean("enabled"), r.optString("variant").ifEmpty { null }, if (r.has("payload")) r.get("payload") else null, r.has("payload")) } }.getOrNull()
+        runCatching { o.getJSONObject(k).let { r -> k to FlagResult(r.optBoolean("enabled"), (r.optional("variant") as? String)?.ifEmpty { null }, if (r.has("payload")) r.get("payload") else null, r.has("payload")) } }.getOrNull()
     }.toMap()
+}
+
+/** A payload as the public API returns it: JSON objects and arrays become Map and List (nested ones too), JSON null becomes null. */
+internal fun plainJson(v: Any?): Any? = when (v) {
+    null, JSONObject.NULL -> null
+    is JSONObject -> v.keys().asSequence().associateWith { plainJson(v.get(it)) }
+    is JSONArray -> (0 until v.length()).map { plainJson(v.get(it)) }
+    else -> v
 }
 
 /** Local rules first, then the server answer for keys not downloaded (server_only); null = caller uses its default. */
