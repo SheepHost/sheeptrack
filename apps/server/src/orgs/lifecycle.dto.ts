@@ -24,7 +24,7 @@ export class PlanDto {
   @IsOptional() @IsObject() features?: Record<string, unknown>;
   @ApiPropertyOptional({ nullable: true, description: 'Stripe recurring price id (price_…): offers the plan for self-serve checkout' })
   @IsOptional() @Matches(/^price_\w+$/) stripePriceId?: string | null;
-  @ApiPropertyOptional({ nullable: true, description: 'Display price in cents per month' }) @IsOptional() @IsInt() @Min(0) monthlyPriceCents?: number | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Display price in cents per month' }) @IsOptional() @IsInt() @Min(0) @Max(2_147_483_647) monthlyPriceCents?: number | null;
 }
 
 export class UpdatePlanDto {
@@ -32,7 +32,7 @@ export class UpdatePlanDto {
   @ApiPropertyOptional({ type: 'object', additionalProperties: true }) @IsOptional() @IsObject() limits?: Record<string, unknown>;
   @ApiPropertyOptional({ type: 'object', additionalProperties: true }) @IsOptional() @IsObject() features?: Record<string, unknown>;
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @Matches(/^price_\w+$/) stripePriceId?: string | null;
-  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsInt() @Min(0) monthlyPriceCents?: number | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsInt() @Min(0) @Max(2_147_483_647) monthlyPriceCents?: number | null;
 }
 
 export class OperatorOrgDto {

@@ -41,6 +41,14 @@ Areas: `analytics` (events, analyses, heatmaps, real time), `flags`, `experiment
 
 `POST /analytics/funnel` (and `funnel/dropped`, `correlation`) read the first step inside the selected period only. The later steps of a conversion may happen after the end of the period, as long as they fall inside the conversion window (`windowSeconds`, 14 days by default), like retention. They are never read past now. So a user who starts on the last day of a closed period still converts if they finish within the window. With `compare`, the previous period follows the same rule, so its last conversions may complete during the current period. In loose order, users need a first-step event inside the period, and a breakdown takes the property of that event.
 
+### Optional steps in strict order
+
+An optional step never changes who reaches the required steps: they are matched as if the optional steps were not there. An optional step counts as done (`count`) only when the user did it in order: after the previous step they went through and before the next required step, inside the conversion window. The next required step is the user's first event of it after the previous required step, the same event that counts for that step. A user who never reaches the next required step has done the optional step when it happened after the previous one, inside the window. An optional event done after the next required step is ignored, and the user still goes on (with `a`, `c`, `b` and with `a`, `c`, `b`, `c` the user reaches `c` and skips `b`). Several optional steps in a row are matched in their order, earliest event first. `reached` of an optional step is the number of users who reached the step before it. In loose order an optional step counts when the user did it at all, at any time, once they reached the step before it.
+
+### Size limits of an analysis
+
+Options that set the size of a query or of its answer are bounded, and a value out of range is a 400 with the reason: `offset` of `funnel/dropped` is 0 to 100 000, `minUsers` of `correlation` is 1 to 1 000 000, and one period of a trend returns at most 500 000 values (buckets × series × breakdown values, a formula counting as one more series; hourly over 400 days with 5 series and 10 breakdown values fits, 50 breakdown values do not).
+
 ## Rate limit
 
 Token bucket per key (in memory, single process): `API_RATE_PER_SECOND` (10) and `API_RATE_BURST` (50). Dashboard sessions (cookie) are not limited here.

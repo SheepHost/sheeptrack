@@ -95,6 +95,7 @@
   "funnels.eventPlaceholder": "Nom de l'événement",
   "funnels.addStep": "Ajouter une étape",
   "funnels.optional": "Optionnelle",
+  "funnels.optionalHint": "Les utilisateurs peuvent sauter cette étape. En ordre strict, elle ne compte que si elle est faite après l'étape précédente et avant l'étape obligatoire suivante. Plusieurs étapes optionnelles à la suite doivent aussi arriver dans leur ordre.",
   "funnels.window": "Fenêtre de conversion",
   "funnels.unit.minute": "minutes",
   "funnels.unit.hour": "heures",
