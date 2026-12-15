@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/SheepHost/sheeptrack/compare/sdk-web-v0.9.0...sdk-web-v0.9.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **sdk:** align the web and Android SDKs, load Android state off the main thread ([#159](https://github.com/SheepHost/sheeptrack/issues/159)) ([39759a1](https://github.com/SheepHost/sheeptrack/commit/39759a1687e5b967893e5273b8694c3c95fe40bf))
+
 ## [0.9.0](https://github.com/SheepHost/sheeptrack/compare/sdk-web-v0.8.0...sdk-web-v0.9.0) (2026-12-10)
 
 
