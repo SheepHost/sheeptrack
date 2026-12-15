@@ -34,15 +34,6 @@ export type Run = <T = Record<string, unknown>>(q: Sql) => Promise<T[]>;
 /** Runs fn in its own tenant transaction (own connection): forks run concurrently, month-sized scans are CPU bound. */
 export type Fork = <T>(fn: (run: Run) => Promise<T>) => Promise<T>;
 
-/**
- * Heavy per-user / per-session analyses split their rows in SHARDS disjoint hash shards of the user (session) key, run concurrently, and add the
- * counts up: the sorts and window passes that dominate them are single-threaded inside one statement.
- */
-export const SHARDS = 4;
-export const inShard = (key: Sql, i: number): Sql => sql`(hashtext(${key}) & 2147483647) % ${SHARDS}::int = ${i}::int`;
-export const shards = <T>(fork: Fork, fn: (run: Run, i: number) => Promise<T>): Promise<T[]> =>
-  Promise.all(Array.from({ length: SHARDS }, (_, i) => fork((run) => fn(run, i))));
-
 /** Unified identity (FR-ADV-01): an anonymous id merged by $identify counts as the identified person. */
 export const UID = sql`COALESCE(il.distinct_id, e.distinct_id)`;
 export const FROM_EVENTS = sql`events e LEFT JOIN identity_links il ON il.project_id = e.project_id AND il.anonymous_id = e.distinct_id`;

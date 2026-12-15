@@ -294,7 +294,7 @@ random_page_cost = 1.1                      # SSD
 The application already sets `jit=off`, `work_mem=64MB`, `max_parallel_workers_per_gather=4` per analysis transaction (non-owner roles cannot
 change server settings). With 2 to 4 cores, keep `max_parallel_workers` equal to the number of cores: more workers does not go faster.
 
-- **Connection pool**: paths and web analytics run 4 queries in parallel, trends one per series (×2 with comparison). The Prisma pool (10 by default)
+- **Connection pool**: web analytics runs 4 queries in parallel, trends one per series (×2 with comparison). The Prisma pool (10 by default)
   is shared with normal queries; if dashboards display many widgets at once, increase it (`max` of the `pg` adapter).
 - **VACUUM / visibility map**: *index-only scans* only avoid the heap on pages marked visible. Month partitions are insert-only;
   for autovacuum to mark them quickly: `ALTER TABLE events_YYYYMM SET (autovacuum_vacuum_insert_scale_factor = 0.02)` (or globally in `postgresql.conf`).
