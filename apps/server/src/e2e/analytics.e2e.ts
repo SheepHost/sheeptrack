@@ -191,6 +191,86 @@ test('paths: entries, exits, transitions, Sankey, URL grouping, start path, web 
   assert.equal(w.countries[0].value, 'FR');
 });
 
+test('paths: lists cut at the limit in SQL, totals and node counts never cut, ties at the cut by name, deep exits (hand-computed)', async () => {
+  const pid = await project('paths-limit');
+  const rows: Row[] = [];
+  let n = 0;
+  const visit = (count: number, pages: string[]) => {
+    for (let k = 0; k < count; k++, n++) pages.forEach((p, i) => rows.push({ name: '$pageview', did: `v${n}`, at: at(0, 10, i), session: `lim${n}`, props: { url: `https://example.com${p}` } }));
+  };
+  visit(6, ['/home', '/a', '/b', '/c', '/d', '/e']); // exits at step 6, past the 3 steps asked
+  visit(3, ['/home', '/x']);
+  visit(2, ['/landing', '/a']);
+  visit(2, ['/promo']); // ties with /landing on entries, exactly at the cut
+  visit(1, ['/zeta']);
+  visit(1, ['/beta']);
+  await insert(pid, rows);
+  const filters = range(at(0), at(1));
+  const p = await post(pid, 'paths', { filters, steps: 3, limit: 2 });
+  assert.equal(p.sessions, 15, 'every session counts, not only the listed entries');
+  assert.deepEqual(p.entries, [{ path: '/home', sessions: 9 }, { path: '/landing', sessions: 2 }]);
+  assert.deepEqual(p.exits, [{ path: '/e', sessions: 6 }, { path: '/x', sessions: 3 }]);
+  assert.deepEqual(p.transitions, [{ source: '/a', target: '/b', sessions: 6 }, { source: '/home', target: '/a', sessions: 6 }]);
+  assert.deepEqual(p.links, [
+    { source: '1:/home', target: '2:/a', value: 6 }, { source: '1:/home', target: '2:/x', value: 3 }, { source: '2:/a', target: '3:/b', value: 6 },
+  ]);
+  // 2:/a counts the /landing sessions too, although their link was cut
+  assert.deepEqual(p.nodes, [
+    { id: '1:/home', step: 1, path: '/home', sessions: 9 }, { id: '2:/a', step: 2, path: '/a', sessions: 8 },
+    { id: '2:/x', step: 2, path: '/x', sessions: 3 }, { id: '3:/b', step: 3, path: '/b', sessions: 6 },
+  ]);
+  // with room for everything, nothing is cut: the full lists
+  const all = await post(pid, 'paths', { filters, steps: 3, limit: 200 });
+  assert.equal(all.sessions, 15);
+  assert.deepEqual(all.entries.map((x: any) => x.path), ['/home', '/landing', '/promo', '/beta', '/zeta']);
+  assert.deepEqual(all.exits.map((x: any) => `${x.path}:${x.sessions}`), ['/e:6', '/x:3', '/a:2', '/promo:2', '/beta:1', '/zeta:1']);
+  assert.deepEqual(all.transitions.map((x: any) => `${x.source}>${x.target}:${x.sessions}`), ['/a>/b:6', '/home>/a:6', '/home>/x:3', '/landing>/a:2']);
+  assert.deepEqual(all.links.map((x: any) => `${x.source}>${x.target}`), ['1:/home>2:/a', '1:/home>2:/x', '1:/landing>2:/a', '2:/a>3:/b']);
+  assert.deepEqual(all.nodes.map((x: any) => `${x.id}:${x.sessions}`), ['1:/home:9', '1:/landing:2', '2:/a:8', '2:/x:3', '3:/b:6']);
+  // nothing matches the start path: an empty answer, not an error
+  assert.deepEqual(await post(pid, 'paths', { filters, startPath: '/nowhere' }), { sessions: 0, entries: [], exits: [], transitions: [], nodes: [], links: [] });
+});
+
+test('paths: the cut comes after every session is counted, and many distinct pages stay within the limit', async () => {
+  const pid = await project('paths-shards');
+  // Session ids picked by hash shard (the split paths used to run on, 4 connections): /zz has one session in each shard (4 in all), /aa three
+  // sessions in shard 0. Cutting each shard to its top 1 before adding up would give /aa 3 and /zz 3, and /aa would win the tie.
+  const shardOf = async (sid: string) => Number((await h.owner.query(`SELECT (hashtext($1) & 2147483647) % 4 AS s`, [sid])).rows[0].s);
+  const byShard: string[][] = [[], [], [], []];
+  for (let i = 0; byShard[0].length < 4 || byShard.some((b) => !b.length); i++) {
+    const sid = `sh${i}`;
+    byShard[await shardOf(sid)].push(sid);
+  }
+  const rows: Row[] = [];
+  const view = (sid: string, path: string) => rows.push({ name: '$pageview', did: `d_${sid}`, at: at(0, 9), session: sid, props: { url: `https://example.com${path}` } });
+  for (const b of byShard) view(b[0], '/zz');
+  for (const sid of byShard[0].slice(1, 4)) view(sid, '/aa');
+  // and 250 pages seen once each, more than the largest limit
+  for (let i = 0; i < 250; i++) view(`many${i}`, `/item/${String(i).padStart(3, '0')}`);
+  await insert(pid, rows);
+  const filters = range(at(0), at(1));
+  const one = await post(pid, 'paths', { filters, limit: 1 });
+  assert.deepEqual(one.entries, [{ path: '/zz', sessions: 4 }]);
+  assert.deepEqual(one.exits, [{ path: '/zz', sessions: 4 }]);
+  assert.equal(one.sessions, 257);
+  const def = await post(pid, 'paths', { filters });
+  assert.equal(def.entries.length, 20);
+  assert.deepEqual(def.entries.slice(0, 3).map((x: any) => x.path), ['/zz', '/aa', '/item/000']);
+  const max = await post(pid, 'paths', { filters, limit: 200 });
+  assert.deepEqual([max.entries.length, max.exits.length, max.sessions], [200, 200, 257]);
+  assert.equal(max.entries.at(-1).path, '/item/197');
+  assert.deepEqual([max.transitions, max.links, max.nodes], [[], [], []], 'single-page sessions make no transition');
+});
+
+test('paths: an empty project answers zero sessions and empty lists', async () => {
+  const pid = await project('paths-empty');
+  const empty = { sessions: 0, entries: [], exits: [], transitions: [], nodes: [], links: [] };
+  const filters = range(at(0), at(1));
+  assert.deepEqual(await post(pid, 'paths', { filters }), empty);
+  assert.deepEqual(await post(pid, 'paths', { filters, steps: 2, limit: 1, endPath: '/x', groupPatterns: ['/x/*'] }), empty);
+  assert.deepEqual(await post(pid, 'paths', { filters: { ...filters, properties: [{ key: 'k', op: 'eq', value: 'v' }] } }), empty, 'raw events fallback too');
+});
+
 test('lifecycle and stickiness (hand-computed)', async () => {
   const pid = await project('life');
   const act = (did: string, ...days: number[]) => days.map((d) => ({ name: 'act', did, at: at(d, 12) }));
