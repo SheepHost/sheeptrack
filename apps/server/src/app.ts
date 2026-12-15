@@ -50,6 +50,18 @@ function ingestCors(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+/**
+ * The script tag loads replay.js, consent.js and fingerprint.js with dynamic import(), which browsers fetch in CORS mode:
+ * without this header a site loading the SDK from the instance never records replays. Public files, no credentials.
+ * CORP covers sites that set Cross-Origin-Embedder-Policy and load the main file with a plain <script>.
+ */
+function sdkCors(_req: Request, res: Response, next: NextFunction) {
+  // nosemgrep: javascript.express.security.cors-misconfiguration.cors-misconfiguration -- public static SDK files, same bytes for every site, no cookies or credentials
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  next();
+}
+
 /** `extra`: modules added after the commercial edition (tests plug a fake billing source this way). */
 export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = []): Promise<NestExpressApplication> {
   const { edition, report } = await loadEdition();
@@ -73,6 +85,7 @@ export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = [])
     app.use('/player', (_req: Request, res: Response, next: NextFunction) => { res.setHeader('Content-Security-Policy', PLAYER_CSP); next(); }, express.static(player));
   }
   const sdk = config.sdkDir ?? join(repoRoot, 'packages/sdk-web/dist');
+  app.use('/sdk', sdkCors); // on misses too, so a site sees the 404 instead of a CORS error
   if (existsSync(sdk)) app.use('/sdk', express.static(sdk, { maxAge: '1h' }));
   // Before the dashboard: the site takes `/` from signed-out visitors and owns /fr, /en, /_next, /_site.
   if (config.frontOffice) app.use(frontOffice(config.siteDir, { skipHost: config.playerOrigin && new URL(config.playerOrigin).hostname, publicUrl: config.publicUrl }));
