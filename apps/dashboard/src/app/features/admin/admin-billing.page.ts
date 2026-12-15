@@ -58,8 +58,12 @@ const toText = (l: AdminLimits | undefined): Q => Object.fromEntries(QUOTAS.map(
                   <li>
                     <span class="mono small">{{ pr.stripePriceId }}</span>
                     <span class="num">{{ priceLabel(pr) }}</span>
-                    <st-badge [tone]="pr.active ? 'success' : 'neutral'">{{ t(pr.active ? 'admin.billing.sellable' : 'admin.billing.notSold') }}</st-badge>
-                    <button st-button size="sm" variant="danger" type="button" [disabled]="!!busy()" (click)="removing.set(pr)">{{ t('admin.billing.removePrice') }}</button>
+                    @if (pr.removedAt) {
+                      <st-badge tone="neutral" [attr.title]="t('admin.billing.removedHint')">{{ t('admin.billing.removed') }}</st-badge>
+                    } @else {
+                      <st-badge [tone]="pr.active ? 'success' : 'neutral'">{{ t(pr.active ? 'admin.billing.sellable' : 'admin.billing.notSold') }}</st-badge>
+                      <button st-button size="sm" variant="danger" type="button" [disabled]="!!busy()" (click)="removing.set(pr)">{{ t('admin.billing.removePrice') }}</button>
+                    }
                   </li>
                 }
               </ul>

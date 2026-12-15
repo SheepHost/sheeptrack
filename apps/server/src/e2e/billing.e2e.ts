@@ -18,7 +18,7 @@ const P = {
   premiumEur: `price_prem_eur_${run}`, premiumUsd: `price_prem_usd_${run}`, enterpriseEur: `price_ent_eur_${run}`,
   // lines of the old per-project offer: no longer sold, still understood on subscriptions that carry them
   projectEur: `price_proj_eur_${run}`, ssoEur: `price_sso_eur_${run}`, aiEur: `price_ai_eur_${run}`,
-  yearly: `price_yearly_${run}`, tiered: `price_tiered_${run}`, archived: `price_archived_${run}`, unknown: `price_unknown_${run}`, extraEur: `price_extra_eur_${run}`,
+  premiumGbp: `price_prem_gbp_${run}`, yearly: `price_yearly_${run}`, tiered: `price_tiered_${run}`, archived: `price_archived_${run}`, unknown: `price_unknown_${run}`, extraEur: `price_extra_eur_${run}`,
 };
 
 const calls: { method: string; path: string; body: URLSearchParams }[] = [];
@@ -27,8 +27,14 @@ const forcedStatus = new Map<string, number>();
 /** Latency of subscription reads: widens the window in which concurrent webhooks and changes interleave. */
 let getDelayMs = 0;
 interface FakeItem { id: string; price: { id: string }; quantity: number; current_period_end: number }
-interface FakeSub { id: string; customer: string; status: string; currency?: string; cancel_at_period_end: boolean; items: { data: FakeItem[] } }
+interface FakeSub { id: string; customer: string; status: string; currency?: string; cancel_at_period_end: boolean; items: { data: FakeItem[] }; pending_update?: { expires_at: number } }
+/** Subscriptions whose next paid change needs a card confirmation (3-D Secure): `pending_if_incomplete` keeps it pending, `error_if_incomplete` answers 402. */
+const needsAction = new Set<string>();
+/** Changes waiting for their payment, as Stripe keeps them in `pending_update` (applied by `payPending`, dropped by `expirePending`). */
+const pendingChanges = new Map<string, { items: Record<string, string>[]; cancel?: string }>();
+const INVOICE_URL = 'https://invoice.stripe.test/i';
 const fakePrices = new Map<string, Record<string, unknown>>([
+  [P.premiumGbp, { id: P.premiumGbp, active: true, currency: 'gbp', type: 'recurring', unit_amount: 1799, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1 } }],
   [P.projectEur, { id: P.projectEur, active: true, currency: 'eur', type: 'recurring', unit_amount: 500, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1 } }],
   [P.premiumEur, { id: P.premiumEur, active: true, currency: 'eur', type: 'recurring', unit_amount: 1999, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1 } }],
   [P.premiumUsd, { id: P.premiumUsd, active: true, currency: 'usd', type: 'recurring', unit_amount: 2199, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1 } }],
@@ -54,6 +60,23 @@ function formItems(body: URLSearchParams) {
   }
   return [...out.values()];
 }
+function applyItems(s: FakeSub, items: Record<string, string>[]) {
+  for (const it of items) {
+    const current = it.id && s.items.data.find((i) => i.id === it.id);
+    if (it.deleted === 'true') s.items.data = s.items.data.filter((i) => i.id !== it.id);
+    else if (current) { if (it.price) current.price.id = it.price; if (it.quantity) current.quantity = Number(it.quantity); }
+    else s.items.data.push({ id: `si_${++itemSeq}`, price: { id: it.price }, quantity: Number(it.quantity ?? 1), current_period_end: PERIOD_END });
+  }
+}
+/** The customer confirmed the payment: Stripe applies the pending change. */
+function payPending(sub: string) {
+  const s = subs.get(sub)!, p = pendingChanges.get(sub)!;
+  applyItems(s, p.items);
+  if (p.cancel !== undefined) s.cancel_at_period_end = p.cancel === 'true';
+  pendingChanges.delete(sub); delete s.pending_update; needsAction.delete(sub);
+}
+/** Nobody paid: Stripe drops the pending change (about 23 hours later). */
+function expirePending(sub: string) { pendingChanges.delete(sub); delete subs.get(sub)!.pending_update; needsAction.delete(sub); }
 const fake = http.createServer((req, res) => {
   let raw = '';
   req.on('data', (c) => (raw += c)).on('end', async () => {
@@ -88,13 +111,21 @@ const fake = http.createServer((req, res) => {
       if (req.method === 'GET' && getDelayMs) await new Promise((r) => setTimeout(r, getDelayMs));
       if (req.method === 'DELETE') s.status = 'canceled';
       if (req.method === 'POST') {
-        for (const it of formItems(body)) {
-          const current = it.id && s.items.data.find((i) => i.id === it.id);
-          if (it.deleted === 'true') s.items.data = s.items.data.filter((i) => i.id !== it.id);
-          else if (current) { if (it.price) current.price.id = it.price; if (it.quantity) current.quantity = Number(it.quantity); }
-          else s.items.data.push({ id: `si_${++itemSeq}`, price: { id: it.price }, quantity: Number(it.quantity ?? 1), current_period_end: PERIOD_END });
+        const items = formItems(body);
+        const behavior = body.get('payment_behavior');
+        const invoice = body.get('expand[0]') === 'latest_invoice' ? { id: `in_${run}`, hosted_invoice_url: INVOICE_URL } : `in_${run}`;
+        if (needsAction.has(s.id) && behavior === 'error_if_incomplete') return send({ error: { message: 'This payment requires additional user action', code: 'subscription_payment_intent_requires_action' } }, 402);
+        if (needsAction.has(s.id) && behavior === 'pending_if_incomplete') {
+          // Pending updates take only prices and quantities: a deleted line would be refused by Stripe.
+          if (items.some((it) => it.deleted)) return send({ error: { message: 'items[deleted] is not supported with pending updates' } }, 400);
+          pendingChanges.set(s.id, { items, cancel: body.get('cancel_at_period_end') ?? undefined });
+          s.pending_update = { expires_at: Math.floor(Date.now() / 1000) + 82_800 };
+          return send({ ...JSON.parse(JSON.stringify(s)), latest_invoice: invoice });
         }
+        if (items.length) { pendingChanges.delete(s.id); delete s.pending_update; } // a later change of the lines drops a pending one
+        applyItems(s, items);
         if (body.has('cancel_at_period_end')) s.cancel_at_period_end = body.get('cancel_at_period_end') === 'true';
+        return send({ ...JSON.parse(JSON.stringify(s)), latest_invoice: invoice });
       }
       return send(JSON.parse(JSON.stringify(s)));
     }
@@ -140,16 +171,23 @@ async function webhook(event: object, signature?: string) {
   return new Client(h.base).req('POST', '/api/v1/billing/webhook', new TextEncoder().encode(body), { 'content-type': 'application/json', 'stripe-signature': signature ?? signStripePayload(body, WHSEC) });
 }
 
-test('new organizations start on DEFAULT_PLAN; the price list is public', async () => {
+test('new organizations start on DEFAULT_PLAN; an operator plan with a Stripe price (a special agreement) is never listed publicly nor to other organizations', async () => {
   assert.equal((await plan()).name, FREE);
   const r = await new Client(h.base).req('GET', '/api/v1/billing/plans');
   assert.equal(r.status, 200);
-  assert.equal(r.json.enabled, true);
-  assert.ok(r.json.plans.some((p: { id: string; monthlyPriceCents: number }) => p.id === proId && p.monthlyPriceCents === 4900));
-  assert.ok(!r.json.plans.some((p: { name: string }) => p.name === FREE), 'plans without a Stripe price are not offered');
+  assert.deepEqual(r.json, { enabled: true, plans: [] }, 'the public list names no operator plan');
+  const st = await owner.req('GET', `/api/v1/organizations/${orgId}/billing`);
+  assert.deepEqual(st.json.plans, [], 'not assigned to this organization: not offered');
+  assert.ok(!st.text.includes(`Pro-${run}`) && !st.text.includes(proId));
+  const n = calls.length;
+  assert.equal((await owner.req('POST', `/api/v1/organizations/${orgId}/billing/checkout`, { planId: proId })).status, 404, 'cannot be bought by an organization it is not assigned to');
+  assert.equal(calls.length, n, 'Stripe was not called');
 });
 
 test('checkout creates the customer once and a subscription session for the plan price', async () => {
+  await h.owner.query('UPDATE organizations SET plan_id = $2 WHERE id = $1', [orgId, proId]); // the operator assigns the special plan
+  const st = await owner.req('GET', `/api/v1/organizations/${orgId}/billing`);
+  assert.deepEqual(st.json.plans.map((p: { id: string; monthlyPriceCents: number }) => [p.id, p.monthlyPriceCents]), [[proId, 4900]], 'offered to the organization it is assigned to');
   const r = await owner.req('POST', `/api/v1/organizations/${orgId}/billing/checkout`, { planId: proId });
   assert.equal(r.status, 201, r.text);
   assert.equal(r.json.url, 'https://checkout.stripe.test/s');
@@ -174,6 +212,13 @@ test('webhook: bad signature rejected; completed checkout applies the paid plan'
 
 test('an active subscription sends further changes to the portal', async () => {
   assert.equal((await owner.req('POST', `/api/v1/organizations/${orgId}/billing/checkout`, { planId: proId })).status, 409);
+  // The webhook recognizes this subscription by the plan's Stripe price: the operator cannot change it under a paying organization.
+  const moved = await operator.req('PATCH', `/api/v1/operator/plans/${proId}`, { stripePriceId: `price_other_${run}` });
+  assert.equal(moved.status, 409, moved.text);
+  assert.equal(moved.json.organizations, 1);
+  assert.equal((await operator.req('PATCH', `/api/v1/operator/plans/${proId}`, { stripePriceId: null })).status, 409, 'nor remove it');
+  assert.equal((await operator.req('PATCH', `/api/v1/operator/plans/${proId}`, { stripePriceId: PRICE, monthlyPriceCents: 4900 })).status, 200, 'the same price is no change');
+  assert.equal((await h.owner.query('SELECT stripe_price_id FROM plans WHERE id = $1', [proId])).rows[0].stripe_price_id, PRICE);
   const r = await owner.req('POST', `/api/v1/organizations/${orgId}/billing/portal`);
   assert.equal(r.status, 201, r.text);
   assert.equal(r.json.url, 'https://billing.stripe.test/p');
@@ -498,7 +543,8 @@ test('change: Premium to Enterprise is invoiced now and entitled at once; the pl
   assert.equal(r.status, 200, r.text);
   const u = updatesOf(o.sub).at(-1)!.body;
   assert.equal(u.get('proration_behavior'), 'always_invoice');
-  assert.equal(u.get('payment_behavior'), 'error_if_incomplete');
+  assert.equal(u.get('payment_behavior'), 'pending_if_incomplete', 'granted only once paid');
+  assert.equal(u.get('expand[0]'), 'latest_invoice');
   assert.equal(u.get('items[0][price]'), P.enterpriseEur);
   assert.equal(u.get('items[0][quantity]'), '4');
   assert.equal(subs.get(o.sub)!.items.data.length, 1);
@@ -733,6 +779,8 @@ test('an old subscription (paid projects and modules) keeps what it had: Premium
   assert.equal(r.status, 200, r.text);
   const u = updatesOf(o.sub).at(-1)!.body;
   assert.equal(u.get('items[0][price]'), P.premiumEur);
+  assert.equal(u.get('proration_behavior'), 'none', 'a lower plan than the old Enterprise lines: no credit, no charge, the rights stay');
+  assert.equal(u.get('payment_behavior'), null);
   assert.equal(subs.get(o.sub)!.items.data.length, 1, 'the old lines are gone');
   assert.equal(subs.get(o.sub)!.items.data[0].price.id, P.premiumEur);
   b = await bill(o);
@@ -1012,4 +1060,311 @@ test('organization deletion ends every live subscription of the customer and exp
   assert.equal((await h.owner.query('SELECT 1 FROM organizations WHERE id = $1', [k.id])).rowCount, 1);
   await h.app.get(PurgeService).deleteOrganization(k.id);
   assert.equal(subs.get(k.sub)!.status, 'canceled');
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Removed prices, repeated changes in one period, old subscriptions, card confirmations (3-D Secure).
+// ---------------------------------------------------------------------------------------------------------------------
+
+const lastUpdate = (sub: string) => updatesOf(sub).at(-1)!.body;
+const lines = (sub: string) => subs.get(sub)!.items.data.map((i) => [i.price.id, i.quantity]);
+const END = new Date(PERIOD_END * 1000).toISOString();
+
+test('removed price: off the catalog and new orders, but subscribers keep their plan, their line and can still change, resume or move to a price on sale', async () => {
+  await register('premium', P.premiumGbp);
+  const catalog = async () => (await new Client(h.base).req('GET', '/api/v1/billing/catalog')).json;
+  assert.ok((await catalog()).currencies.includes('gbp'));
+  const o = await hostedOrg('rmprice');
+  await subscribe(o, [[P.premiumGbp, 1]], { currency: 'gbp' });
+  assert.equal((await bill(o)).billingPlan, 'premium');
+  const removed = await operator.req('DELETE', `/api/v1/operator/billing/prices/${P.premiumGbp}`);
+  assert.equal(removed.status, 204, removed.text);
+  assert.equal((await operator.req('DELETE', `/api/v1/operator/billing/prices/${P.premiumGbp}`)).status, 404, 'already removed');
+  const listed = (await operator.req('GET', '/api/v1/operator/billing')).json.products.find((p: { key: string }) => p.key === 'premium').prices.find((p: { stripePriceId: string }) => p.stripePriceId === P.premiumGbp);
+  assert.ok(listed.removedAt && listed.active === false, 'still listed for the operator, marked removed');
+  assert.ok(!(await catalog()).currencies.includes('gbp'), 'no longer offered');
+  const fresh = await hostedOrg('rmprice2');
+  assert.equal((await checkout(fresh, { plan: 'premium', currency: 'gbp' })).status, 400, 'nobody can subscribe at a removed price');
+  // A forced refresh (another price registered) reads Stripe again: the removed price stays off sale.
+  assert.equal((await operator.req('POST', '/api/v1/operator/billing/prices', { productKey: 'premium', stripePriceId: P.extraEur })).status, 201);
+  assert.equal((await h.owner.query('SELECT active FROM billing_prices WHERE stripe_price_id = $1', [P.premiumGbp])).rows[0].active, false);
+  // The subscriber: every later event still recognizes the line.
+  assert.equal((await webhook(evt(o.sub))).status, 200);
+  let b = await bill(o);
+  assert.deepEqual([b.billingPlan, b.modules], ['premium', PREMIUM_MODULES], 'the plan stays');
+  // Cancelled from the portal, then resumed from the Plan page: no price on sale in gbp, the line keeps its own price.
+  subs.get(o.sub)!.cancel_at_period_end = true;
+  await webhook(evt(o.sub));
+  const resumed = await patch(o, { plan: 'premium' });
+  assert.equal(resumed.status, 200, resumed.text);
+  assert.equal(subs.get(o.sub)!.cancel_at_period_end, false);
+  assert.deepEqual(lines(o.sub), [[P.premiumGbp, 1]], 'never a second plan line');
+  // Enterprise has no gbp price at all: refused, nothing sent.
+  const n = updatesOf(o.sub).length;
+  assert.equal((await patch(o, { plan: 'enterprise', seats: 3 })).status, 400);
+  assert.equal(updatesOf(o.sub).length, n);
+  // An Enterprise subscriber at a removed price, while another eur Enterprise price is on sale: same plan keeps the old price
+  // (same seats, more seats, fewer seats, resume); only another plan moves the line to the price on sale.
+  const old = `price_ent_old_${run}`;
+  const e = await hostedOrg('rmprice3');
+  await register('enterprise', old);
+  fakePrices.set(old, { id: old, active: true, currency: 'eur', type: 'recurring', unit_amount: 999, billing_scheme: 'per_unit', recurring: { interval: 'month', interval_count: 1 } });
+  await subscribe(e, [[old, 4]]);
+  assert.equal((await operator.req('DELETE', `/api/v1/operator/billing/prices/${old}`)).status, 204);
+  await webhook(evt(e.sub));
+  assert.deepEqual([(await bill(e)).billingPlan, (await bill(e)).seats], ['enterprise', 4]);
+  const m = updatesOf(e.sub).length;
+  assert.equal((await patch(e, { plan: 'enterprise', seats: 4 })).status, 200);
+  assert.equal(updatesOf(e.sub).length, m, 'same plan and seats: nothing to send');
+  assert.deepEqual(lines(e.sub), [[old, 4]]);
+  let r = await patch(e, { plan: 'enterprise', seats: 6 });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual([lastUpdate(e.sub).get('items[0][price]'), lastUpdate(e.sub).get('proration_behavior')], [old, 'always_invoice'], 'more seats: invoiced at the old price');
+  assert.deepEqual(lines(e.sub), [[old, 6]]);
+  assert.equal((await patch(e, { plan: 'enterprise', seats: 5 })).status, 200);
+  assert.deepEqual([lastUpdate(e.sub).get('items[0][price]'), lastUpdate(e.sub).get('proration_behavior')], [old, 'none']);
+  assert.deepEqual(lines(e.sub), [[old, 5]]);
+  // Cancelled, then resumed with the scheduled seats (what the Plan page sends): the old price and the scheduled decrease stay.
+  subs.get(e.sub)!.cancel_at_period_end = true;
+  await webhook(evt(e.sub));
+  r = await patch(e, { plan: 'enterprise', seats: 5 });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(subs.get(e.sub)!.cancel_at_period_end, false);
+  assert.equal(lastUpdate(e.sub).get('items[0][price]'), null, 'only the cancellation is undone');
+  assert.deepEqual(lines(e.sub), [[old, 5]]);
+  b = await bill(e);
+  assert.deepEqual([b.seats, b.pendingChange?.seats, b.cancelAtPeriodEnd], [6, 5, false]);
+  // Another plan: the line moves in place to the price on sale (the newest eur Premium price, registered above).
+  assert.equal((await patch(e, { plan: 'premium' })).status, 200);
+  assert.deepEqual(lines(e.sub), [[P.extraEur, 1]]);
+  // A price Stripe never answered for counts as unread until it is removed: a removed price is not read again.
+  const unreadId = `price_never_read_${run}`;
+  assert.equal((await operator.req('POST', '/api/v1/operator/billing/prices', { productKey: 'premium', stripePriceId: unreadId })).status, 201);
+  const unread = async () => (await operator.req('GET', '/api/v1/operator/billing/status')).json.prices.unread as number;
+  const before = await unread();
+  assert.ok(before >= 1);
+  assert.equal((await operator.req('DELETE', `/api/v1/operator/billing/prices/${unreadId}`)).status, 204);
+  assert.equal(await unread(), before - 1);
+  await h.owner.query('DELETE FROM billing_prices WHERE stripe_price_id = $1', [unreadId]);
+  // Registering the removed price again puts it back on sale (same product only).
+  assert.equal((await operator.req('POST', '/api/v1/operator/billing/prices', { productKey: 'enterprise', stripePriceId: P.premiumGbp })).status, 409, 'a price never changes product');
+  const back = await operator.req('POST', '/api/v1/operator/billing/prices', { productKey: 'premium', stripePriceId: P.premiumGbp });
+  assert.equal(back.status, 201, back.text);
+  assert.deepEqual([back.json.removedAt, back.json.active, back.json.currency], [null, true, 'gbp']);
+  assert.ok((await catalog()).currencies.includes('gbp'));
+  assert.equal((await operator.req('POST', '/api/v1/operator/billing/prices', { productKey: 'premium', stripePriceId: P.premiumGbp })).status, 409, 'already on sale');
+  const journal = (await h.owner.query(`SELECT action FROM operator_audit_log WHERE target = $1 ORDER BY ts`, [P.premiumGbp])).rows.map((r: { action: string }) => r.action);
+  assert.deepEqual(journal.slice(-2), ['operator.billing.price.remove', 'operator.billing.price.restore']);
+  await h.owner.query('DELETE FROM billing_prices WHERE stripe_price_id = ANY($1)', [[P.premiumGbp, P.extraEur, `price_ent_old_${run}`]]);
+});
+
+test('repeated changes in one period: going back up to what was paid is free, only the part above it is invoiced, and kept rights never outlive their period', async () => {
+  // Enterprise 5 → Premium (kept: Enterprise 5) → Enterprise 3 → Enterprise 5: all within what was paid.
+  const o = await hostedOrg('updown');
+  await subscribe(o, [[P.enterpriseEur, 5]]);
+  assert.equal((await patch(o, { plan: 'premium' })).status, 200);
+  let r = await patch(o, { plan: 'enterprise', seats: 3 });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(lastUpdate(o.sub).get('proration_behavior'), 'none', 'already paid for this period');
+  assert.equal(lastUpdate(o.sub).get('payment_behavior'), null);
+  let b = await bill(o);
+  assert.deepEqual([b.billingPlan, b.seats, b.pendingChange], ['enterprise', 5, { plan: 'enterprise', seats: 3, effectiveAt: END }]);
+  assert.equal((await row(o)).retained_until.toISOString(), END, 'the same deadline');
+  assert.equal((await patch(o, { plan: 'enterprise', seats: 5 })).status, 200);
+  assert.equal(lastUpdate(o.sub).get('proration_behavior'), 'none');
+  b = await bill(o);
+  assert.deepEqual([b.billingPlan, b.seats, b.pendingChange], ['enterprise', 5, null], 'the decrease is called off');
+  assert.deepEqual(lines(o.sub), [[P.enterpriseEur, 5]]);
+  // Seats 8 → 4 → 6: within the 8 paid.
+  const s = await hostedOrg('seatsupdown');
+  await subscribe(s, [[P.enterpriseEur, 8]]);
+  assert.equal((await patch(s, { plan: 'enterprise', seats: 4 })).status, 200);
+  assert.equal((await patch(s, { plan: 'enterprise', seats: 6 })).status, 200);
+  assert.equal(lastUpdate(s.sub).get('proration_behavior'), 'none');
+  assert.deepEqual([(await bill(s)).seats, (await bill(s)).pendingChange?.seats], [8, 6]);
+  // Above what was paid (8 kept, 4 scheduled → 10): the line first goes back to the 8 paid seats without charge, then 8 → 10 is invoiced.
+  assert.equal((await patch(s, { plan: 'enterprise', seats: 4 })).status, 200);
+  const n = updatesOf(s.sub).length;
+  r = await patch(s, { plan: 'enterprise', seats: 10 });
+  assert.equal(r.status, 200, r.text);
+  const [restore, charge] = updatesOf(s.sub).slice(n);
+  assert.deepEqual([restore.body.get('items[0][quantity]'), restore.body.get('proration_behavior'), restore.body.get('payment_behavior')], ['8', 'none', null]);
+  assert.deepEqual([charge.body.get('items[0][quantity]'), charge.body.get('proration_behavior'), charge.body.get('payment_behavior')], ['10', 'always_invoice', 'error_if_incomplete']);
+  b = await bill(s);
+  assert.deepEqual([b.seats, b.pendingChange], [10, null]);
+  // Same from Premium (Enterprise 5 kept) to Enterprise 7.
+  const p = await hostedOrg('upabove');
+  await subscribe(p, [[P.enterpriseEur, 5]]);
+  await patch(p, { plan: 'premium' });
+  const m = updatesOf(p.sub).length;
+  assert.equal((await patch(p, { plan: 'enterprise', seats: 7 })).status, 200);
+  assert.deepEqual(updatesOf(p.sub).slice(m).map((c) => [c.body.get('items[0][price]'), c.body.get('items[0][quantity]'), c.body.get('proration_behavior')]), [[P.enterpriseEur, '5', 'none'], [P.enterpriseEur, '7', 'always_invoice']]);
+  assert.deepEqual([(await bill(p)).billingPlan, (await bill(p)).seats], ['enterprise', 7]);
+});
+
+test('resume after a scheduled decrease: sending the scheduled plan only undoes the cancellation, the decrease and the kept rights stay', async () => {
+  const o = await hostedOrg('resumedown');
+  await subscribe(o, [[P.enterpriseEur, 8]]);
+  assert.equal((await patch(o, { plan: 'premium' })).status, 200);
+  subs.get(o.sub)!.cancel_at_period_end = true;
+  await webhook(evt(o.sub));
+  const n = updatesOf(o.sub).length;
+  const r = await patch(o, { plan: 'premium' });
+  assert.equal(r.status, 200, r.text);
+  const sent = updatesOf(o.sub).slice(n);
+  assert.equal(sent.length, 1);
+  assert.deepEqual([sent[0].body.get('cancel_at_period_end'), sent[0].body.get('items[0][price]'), sent[0].body.get('proration_behavior')], ['false', null, 'none']);
+  assert.deepEqual(lines(o.sub), [[P.premiumEur, 1]]);
+  const b = await bill(o);
+  assert.deepEqual([b.billingPlan, b.seats, b.pendingChange?.plan, b.cancelAtPeriodEnd], ['enterprise', 8, 'premium', false]);
+  assert.equal((await row(o)).retained_until.toISOString(), END);
+});
+
+test('repeated changes in one period: when the payment above the paid level fails, the scheduled decrease is put back and nothing is granted', async () => {
+  const o = await hostedOrg('upfail');
+  await subscribe(o, [[P.enterpriseEur, 5]]);
+  await patch(o, { plan: 'premium' });
+  const before = await row(o);
+  needsAction.add(o.sub);
+  try {
+    const r = await patch(o, { plan: 'enterprise', seats: 9 });
+    assert.equal(r.status, 402, r.text);
+    assert.match(r.json.message, /5 seats/, 'says how to get the paid seats back without paying');
+  } finally { needsAction.delete(o.sub); }
+  assert.deepEqual(lines(o.sub), [[P.premiumEur, 1]], 'the line is back to the scheduled Premium');
+  assert.equal(lastUpdate(o.sub).get('proration_behavior'), 'none');
+  assert.deepEqual(await row(o), before, 'the mirror did not move');
+  let b = await bill(o);
+  assert.deepEqual([b.billingPlan, b.seats, b.pendingChange?.plan], ['enterprise', 5, 'premium']);
+  // Any other Stripe failure: same rollback, 502.
+  forcedStatus.set(`POST /v1/subscriptions/${o.sub}`, 500);
+  let calls0 = 0;
+  const realGet = forcedStatus.get.bind(forcedStatus);
+  // Let the restore through and fail only the charge: the forced status is lifted after the first POST.
+  forcedStatus.get = (k: string) => { if (k === `POST /v1/subscriptions/${o.sub}` && ++calls0 === 1) return undefined; return realGet(k); };
+  try {
+    assert.equal((await patch(o, { plan: 'enterprise', seats: 9 })).status, 502);
+  } finally { forcedStatus.get = realGet; forcedStatus.delete(`POST /v1/subscriptions/${o.sub}`); }
+  // The rollback hit the forced 500 too: the line stays on the kept Enterprise 5, never above what was paid, and the next sync says so.
+  await webhook(evt(o.sub));
+  b = await bill(o);
+  assert.ok(b.billingPlan === 'enterprise' && b.seats === 5, JSON.stringify(b));
+});
+
+test('kept rights are never stretched: a later event with a later period end (a renewal read early, a moved billing anchor) keeps the original deadline', async () => {
+  const o = await hostedOrg('stretch');
+  await subscribe(o, [[P.enterpriseEur, 6]]);
+  await patch(o, { plan: 'premium' });
+  assert.equal((await row(o)).retained_until.toISOString(), END);
+  for (const it of subs.get(o.sub)!.items.data) it.current_period_end = PERIOD_END + 30 * 86_400;
+  try {
+    assert.equal((await webhook(evt(o.sub))).status, 200);
+    const r = await row(o);
+    assert.equal(r.retained_until.toISOString(), END, 'not one period more for free');
+    assert.deepEqual([r.retained_plan, r.retained_seats, r.billing_plan], ['enterprise', 6, 'premium']);
+    // once the deadline is over, the next event drops the kept rights for good
+    await h.owner.query(`UPDATE organizations SET retained_until = now() - interval '1 second' WHERE id = $1`, [o.id]);
+    assert.equal((await webhook(evt(o.sub))).status, 200);
+    const after = await row(o);
+    assert.deepEqual([after.retained_plan, after.retained_until, after.billing_plan], [null, null, 'premium']);
+    assert.equal((await bill(o)).billingPlan, 'premium');
+  } finally { for (const it of subs.get(o.sub)!.items.data) it.current_period_end = PERIOD_END; }
+});
+
+test('old subscriptions: moving to the plan already held is free; only a higher plan is invoiced, and the old lines go once it is paid', async () => {
+  for (const [k, p] of [['project', P.projectEur], ['sso', P.ssoEur], ['ai_replay', P.aiEur]] as const) await register(k, p);
+  // Old Enterprise (sso line, no seat cap) → Enterprise 4: within what was paid.
+  const e = await hostedOrg('legent');
+  await subscribe(e, [[P.projectEur, 2], [P.ssoEur, 1]]);
+  assert.equal((await patch(e, { plan: 'enterprise', seats: 4 })).status, 200);
+  assert.equal(lastUpdate(e.sub).get('proration_behavior'), 'none');
+  assert.deepEqual(lines(e.sub), [[P.enterpriseEur, 4]]);
+  let b = await bill(e);
+  assert.deepEqual([b.billingPlan, b.seats, b.pendingChange], ['enterprise', null, { plan: 'enterprise', seats: 4, effectiveAt: END }], 'no seat cap until the period end');
+  // Old Premium (project lines) → Premium: free; → Enterprise: invoiced, old lines emptied in the paid change, then removed.
+  const p = await hostedOrg('legprem');
+  await subscribe(p, [[P.projectEur, 3], [P.aiEur, 1]]);
+  assert.equal((await patch(p, { plan: 'premium' })).status, 200);
+  assert.equal(lastUpdate(p.sub).get('proration_behavior'), 'none');
+  assert.deepEqual(lines(p.sub), [[P.premiumEur, 1]]);
+  const q = await hostedOrg('legup');
+  await subscribe(q, [[P.projectEur, 3], [P.aiEur, 1]]);
+  const n = updatesOf(q.sub).length;
+  assert.equal((await patch(q, { plan: 'enterprise', seats: 3 })).status, 200);
+  const [charge, cleanup] = updatesOf(q.sub).slice(n);
+  assert.equal(charge.body.get('proration_behavior'), 'always_invoice');
+  assert.equal(charge.body.get('payment_behavior'), 'pending_if_incomplete');
+  assert.ok(![...charge.body.keys()].some((k) => k.endsWith('[deleted]')), 'a pending update cannot delete lines: they are set to 0');
+  assert.deepEqual(formItems(charge.body).filter((i) => i.id).map((i) => i.quantity), ['0', '0']);
+  assert.equal(cleanup.body.get('proration_behavior'), 'none');
+  assert.deepEqual(lines(q.sub), [[P.enterpriseEur, 3]], 'the emptied old lines are removed once the change is applied');
+  b = await bill(q);
+  assert.deepEqual([b.billingPlan, b.seats, b.pendingChange], ['enterprise', 3, null]);
+});
+
+test('3-D Secure: an upgrade that needs a card confirmation grants nothing until Stripe applies it, sends the owner to the invoice page, and never grants after expiry', async () => {
+  const o = await hostedOrg('sca');
+  await subscribe(o, [[P.enterpriseEur, 3]]);
+  await addMembers(o, 2); // 3 of 3 seats
+  needsAction.add(o.sub);
+  const r = await patch(o, { plan: 'enterprise', seats: 5 });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.url, INVOICE_URL, 'the owner confirms the payment on the invoice page');
+  assert.ok(subs.get(o.sub)!.pending_update);
+  assert.equal(updatesOf(o.sub).at(-1)!.body.has('cancel_at_period_end'), false, 'no cancellation to undo: not sent');
+  const waiting = async () => {
+    const b = await bill(o);
+    assert.deepEqual([b.billingPlan, b.seats, b.pendingChange], ['enterprise', 3, null], 'nothing granted before the payment');
+    const inv = await invite(o, `sca-${randomUUID()}@e2e.test`);
+    assert.equal(inv.status, 402, 'no extra seat yet');
+  };
+  await waiting();
+  assert.equal((await webhook(evt(o.sub))).status, 200, 'an event while the change is pending');
+  await waiting();
+  assert.ok(subs.get(o.sub)!.pending_update, 'the webhook sent nothing that would drop the pending change');
+  const actions = (await h.owner.query('SELECT action FROM audit_log WHERE organization_id = $1 AND action LIKE $2', [o.id, 'billing.subscription.%'])).rows.map((x: { action: string }) => x.action);
+  assert.ok(actions.includes('billing.subscription.payment_pending') && !actions.includes('billing.subscription.update'), actions.join());
+  // Paid: Stripe applies the change and says so; the seats are granted.
+  payPending(o.sub);
+  assert.equal((await webhook(evt(o.sub, 'customer.subscription.pending_update_applied'))).status, 200);
+  assert.equal((await bill(o)).seats, 5);
+  assert.equal((await invite(o, `sca-ok-${run}@e2e.test`)).status, 201);
+  // Premium → Enterprise left unpaid: Stripe drops it, sso never opens.
+  const p = await hostedOrg('sca2');
+  const sso = () => ssoProbe(p, { issuer: 'http://idp.example.com', clientId: 'x', clientSecret: 'y' });
+  await subscribe(p, [[P.premiumEur, 1]]);
+  needsAction.add(p.sub);
+  assert.equal((await patch(p, { plan: 'enterprise', seats: 3 })).json.url, INVOICE_URL);
+  assert.equal((await sso()).status, 402);
+  expirePending(p.sub);
+  assert.equal((await webhook(evt(p.sub, 'customer.subscription.pending_update_expired'))).status, 200);
+  assert.deepEqual([(await bill(p)).billingPlan, (await sso()).status], ['premium', 402]);
+  assert.deepEqual(lines(p.sub), [[P.premiumEur, 1]]);
+  // Set to end at the period end, then an upgrade that waits for its payment: the resume rides with the change, so an unpaid
+  // upgrade leaves the cancellation in place, and a paid one resumes the subscription.
+  const c = await hostedOrg('sca4');
+  await subscribe(c, [[P.premiumEur, 1]]);
+  subs.get(c.sub)!.cancel_at_period_end = true;
+  assert.equal((await webhook(evt(c.sub))).status, 200);
+  needsAction.add(c.sub);
+  assert.equal((await patch(c, { plan: 'enterprise', seats: 3 })).json.url, INVOICE_URL);
+  assert.equal(updatesOf(c.sub).at(-1)!.body.get('cancel_at_period_end'), 'false');
+  assert.deepEqual([(await bill(c)).billingPlan, (await bill(c)).cancelAtPeriodEnd], ['premium', true], 'nothing changes before the payment');
+  expirePending(c.sub);
+  assert.equal((await webhook(evt(c.sub, 'customer.subscription.pending_update_expired'))).status, 200);
+  assert.deepEqual([(await bill(c)).billingPlan, (await bill(c)).cancelAtPeriodEnd], ['premium', true], 'unpaid: still ends at the period end');
+  needsAction.add(c.sub);
+  assert.equal((await patch(c, { plan: 'enterprise', seats: 3 })).json.url, INVOICE_URL);
+  payPending(c.sub);
+  assert.equal((await webhook(evt(c.sub, 'customer.subscription.pending_update_applied'))).status, 200);
+  assert.deepEqual([(await bill(c)).billingPlan, (await bill(c)).cancelAtPeriodEnd], ['enterprise', false], 'paid: Enterprise, and it renews');
+  // A decrease never asks for a payment.
+  const d = await hostedOrg('sca3');
+  await subscribe(d, [[P.enterpriseEur, 4]]);
+  needsAction.add(d.sub);
+  try {
+    const down = await patch(d, { plan: 'premium' });
+    assert.equal(down.status, 200, down.text);
+    assert.notEqual(down.json.url, INVOICE_URL);
+  } finally { needsAction.delete(d.sub); }
 });
