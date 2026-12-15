@@ -60,8 +60,15 @@ test('events cursor: garbage or a non-uuid id is a QueryError (400), checked bef
 });
 
 /** The CTE `name AS (...)` of a chain, as SQL text (stages are separated by "), <name> AS ("). */
+/** Where the CTE `name AS (` starts: at the beginning of the text or after ", " (plain string search, no dynamic regex). */
+const defAt = (ctes: string, name: string): number => {
+  const head = `${name} AS (`;
+  if (ctes.startsWith(head)) return 0;
+  const i = ctes.indexOf(`, ${head}`);
+  return i < 0 ? -1 : i + 2;
+};
 const cte = (ctes: string, name: string): string => {
-  const start = ctes.search(new RegExp(`(^|, )${name} AS \\(`));
+  const start = defAt(ctes, name);
   assert.ok(start >= 0, `${name} is defined`);
   const next = ctes.slice(start + 2).search(/\), [a-z]\d+ AS \(/);
   return next < 0 ? ctes.slice(start) : ctes.slice(start, start + 2 + next + 1);
@@ -88,7 +95,7 @@ test('strict chain: a required step chains on the previous required step, never 
   assert.match(cte(c, 's4'), /FROM s3 p LEFT JOIN s6 n/);
   assert.match(cte(c, 's5'), /FROM s4 p LEFT JOIN s6 n/, 'e comes after d when d was done');
   // Every CTE is defined before it is read: required stages, then the optional stages.
-  const order = ['s1', 's3', 's6', 's2', 's4', 's5'].map((n) => c.search(new RegExp(`(^|, )${n} AS \\(`)));
+  const order = ['s1', 's3', 's6', 's2', 's4', 's5'].map((n) => defAt(c, n));
   assert.deepEqual([...order].sort((x, y) => x - y), order);
 });
 
