@@ -25,7 +25,6 @@ const BREAK = -1;
 
 /** Whitespace collapsed, control characters dropped, at most LABEL_MAX whole characters. Masked text (only `*`) gives no label. */
 export function plain(s: string): string {
-  // eslint-disable-next-line no-control-regex
   const flat = s.slice(0, 4 * LABEL_MAX).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim();
   if (/^[*•\s]*$/.test(flat)) return '';
   const chars = Array.from(flat);

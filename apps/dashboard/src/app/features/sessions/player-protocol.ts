@@ -53,7 +53,6 @@ const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinit
  */
 export function plainLabel(v: unknown): string {
   if (typeof v !== 'string') return '';
-  // eslint-disable-next-line no-control-regex
   const flat = v.slice(0, 4 * LABEL_MAX).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim();
   const chars = Array.from(flat);
   return chars.length > LABEL_MAX ? chars.slice(0, LABEL_MAX - 1).join('').trimEnd() + '…' : flat;

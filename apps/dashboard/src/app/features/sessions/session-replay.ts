@@ -28,7 +28,6 @@ export interface ReplaySource {
 const offsetOf = (iso: string, origin: number): number => { const t = Date.parse(iso) - origin; return Number.isFinite(t) ? Math.max(0, t) : 0; };
 
 const LEAD_MS = 2000; // context shown before an event when jumping to it
-type Tab = 'story' | 'problems' | 'notes';
 interface RowView { row: StoryRow; i: number; text: string; detail: string; tone: '' | 'bad' | 'idle'; page: string }
 
 /**
