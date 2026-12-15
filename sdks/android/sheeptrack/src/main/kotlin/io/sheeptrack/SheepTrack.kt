@@ -32,7 +32,8 @@ class Options(
 
 object SheepTrack {
     @Volatile private var client: Client? = null
-    private fun c() = client
+    /** The client, once its saved state is loaded (normally already the case: see Client.awaitLoaded). */
+    private fun c() = client?.also { it.awaitLoaded() }
 
     /** The public API never throws into the host app: whatever fails inside is logged and the call is a no-op. */
     private inline fun <T> safe(default: T, f: () -> T): T = try { f() } catch (t: Throwable) { android.util.Log.w("SheepTrack", "call failed", t); default }
@@ -60,7 +61,7 @@ object SheepTrack {
     @JvmStatic fun noCapture(activity: Activity) { activity.window.decorView.setTag(R.id.sheeptrack_no_capture, true) }
     /** Used by sheeptrack-compose: window-coordinate mask rectangle owned by `key`; null removes it. */
     @JvmStatic fun setMaskRect(key: Any, rect: Rect?) {
-        val m = c()?.maskRects ?: return
+        val m = client?.maskRects ?: return // no saved state needed: called on every layout pass
         if (rect == null) m.remove(key) else m[key] = IntRect(rect.left, rect.top, rect.right, rect.bottom)
     }
 
@@ -71,18 +72,18 @@ object SheepTrack {
     class Flags internal constructor() {
         @JvmOverloads fun isEnabled(key: String, default: Boolean = false): Boolean = safe(default) { c()?.evaluate(key)?.enabled ?: default }
         fun getVariant(key: String): String? = safe(null) { c()?.evaluate(key)?.variant }
-        fun getPayload(key: String): Any? = safe(null) { c()?.evaluate(key)?.payload }
+        fun getPayload(key: String): Any? = safe(null) { plainJson(c()?.evaluate(key)?.payload) }
         fun reload() { safe(Unit) { c()?.reloadFlags() } }
     }
 
     class Replay internal constructor() {
-        fun pause() { c()?.replay?.pause() }
-        fun resume() { c()?.replay?.resume() }
+        fun pause() { safe(Unit) { c()?.replay?.pause() } }
+        fun resume() { safe(Unit) { c()?.replay?.resume() } }
     }
 
     class Consent internal constructor() {
         /** Shows the native bottom sheet (always; use [isValid] to show it only when needed). */
-        fun show(activity: Activity) { c()?.let { ConsentSheet.show(activity, it) } }
+        fun show(activity: Activity) { safe(Unit) { c()?.let { ConsentSheet.show(activity, it) } } }
         val isValid: Boolean get() = c()?.hasValidChoice() == true
         fun acceptAll() { safe(Unit) { c()?.applyChoice(CATEGORIES.associateWith { true }, "api") } }
         fun rejectAll() { safe(Unit) { c()?.applyChoice(emptyMap(), "api") } }

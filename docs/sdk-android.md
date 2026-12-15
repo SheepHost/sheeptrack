@@ -56,7 +56,7 @@ Every method is safe to call at any time: the public API never throws into your 
 fun init(context: Context, publicKey: String, options: Options)
 ```
 
-Starts the SDK. Call it from `Application.onCreate`. It is idempotent: only the first call counts. It reads the cached configuration, registers the lifecycle callbacks, installs the crash handler (chained: the previous handler still runs), and fetches the configuration and flags in the background.
+Starts the SDK. Call it from `Application.onCreate`. It is idempotent: only the first call counts. It registers the lifecycle callbacks and installs the crash handler (chained: the previous handler still runs), then returns without touching the disk: the saved state (cached configuration, consent choice, ids, flags) is read on the SDK's background thread, followed by the configuration and flags fetches. The other methods wait for that read before they run, so none of them sees a half-loaded SDK; it normally ends long before the app's first call. If the disk is stuck, a call waits 2 s at most, then goes on without the saved state. When the read ends later, a consent choice, `identify` or `reset` made meanwhile wins over what is on disk; events sent meanwhile take the saved ids.
 
 ### `SheepTrack.track(event, props)`
 
@@ -64,7 +64,7 @@ Starts the SDK. Call it from `Application.onCreate`. It is idempotent: only the 
 fun track(event: String, props: Map<String, Any?>? = null)
 ```
 
-Sends a custom event. The device context is added to `props`; yours win on a name clash. `NaN` and infinite numbers (nested ones too) become `null`, because JSON cannot carry them. The event is subject to consent and sampling like any other.
+Sends a custom event. The device context (and the current `screen`) is added to `props`; yours win on a name clash. `NaN` and infinite numbers (nested ones too) become `null`, because JSON cannot carry them. The event is subject to consent and sampling like any other.
 
 ```kotlin
 SheepTrack.track("purchase", mapOf("amount" to 12, "currency" to "EUR"))
@@ -76,7 +76,7 @@ SheepTrack.track("purchase", mapOf("amount" to 12, "currency" to "EUR"))
 fun screen(name: String)
 ```
 
-Sends `$screen` with `screen` and `name` set to `name`, and logs the screen in the replay timeline. With `autoScreens`, resuming an Activity does this for you; call `screen` for Compose destinations or fragments.
+Sends `$screen` with `screen` and `name` set to `name`, and logs the screen in the replay timeline. Every later event carries `screen` too, as web events carry `url`. With `autoScreens`, resuming an Activity does this for you; call `screen` for Compose destinations or fragments.
 
 ### `SheepTrack.identify(userId, traits)`
 
@@ -84,7 +84,7 @@ Sends `$screen` with `screen` and `name` set to `name`, and logs the screen in t
 fun identify(userId: String, traits: Map<String, Any?> = emptyMap())
 ```
 
-Links the device to your user id and sends `$identify` (with `anonymous_id` and `traits`). It needs the `personalization` consent and the persistent measurement (`analytics`). Before the configuration is known or the consent is given, the call is kept as pending (the latest one) and applied when both allow it. An empty id is ignored.
+Links the device to your user id and sends `$identify` (with `anonymous_id` and `traits`). Identifying the same user again merges the new traits into the old ones; another user starts from their own traits only. It needs the `personalization` consent and the persistent measurement (`analytics`). Before the configuration is known or the consent is given, the call is kept as pending (the latest one) and applied when both allow it. An empty id is ignored.
 
 ### `SheepTrack.reset()`
 
@@ -108,7 +108,7 @@ Sends the buffered events and the offline queue now, on the SDK's background thr
 fun captureException(t: Throwable)
 ```
 
-Sends a handled error as `$error` (`message`, `stack` cut at 8192 characters, `type` = class name, `fingerprint`, `release`). E-mail addresses, Bearer tokens and JWTs are replaced in the message and the stack.
+Sends a handled error as `$error` (`message`, `message` and `stack` cut at 500 and 4000 characters, as on the web, `type` = class name, `fingerprint`, `release`). E-mail addresses, Bearer tokens and JWTs are replaced in the message and the stack.
 
 ### `SheepTrack.mask(view)`
 
@@ -140,7 +140,7 @@ Used by `sheeptrack-compose`: a mask rectangle in window coordinates owned by `k
 fun isEnabled(key: String, default: Boolean = false): Boolean
 ```
 
-Evaluates the flag with the same algorithm as the server (a port of `packages/protocol/src/flags.ts`, checked against shared test vectors). Returns `default` for an unknown flag. A flag keeps its value for the session until `reload()` (sticky evaluation). The first evaluation of a flag in a session sends `$feature_flag_called` (`flag`, `enabled`, `variant`). Flags that are never shipped to apps (cohort, id, e-mail, country conditions) are evaluated by the server (`POST /i/v1/flags`) when the consent allows asking.
+Evaluates the flag with the same algorithm as the server (a port of `packages/protocol/src/flags.ts`, checked against shared test vectors). Rules see the event context below, the current `screen`, `$platform` (`android`) and the user's traits; a trait wins over a context value of the same name, as on the web and on the server. Returns `default` for an unknown flag. A flag keeps its value until the session ends or `reload()` is called (sticky evaluation). Definitions are fetched at launch, when the app comes back to the foreground (at most every 30 s), on `identify`, `reset` and `reload()`. The first evaluation of a flag in a session sends `$feature_flag_called` (`flag`, `enabled`, `variant`); it is sent again after a consent choice or an `identify`. Flags that are never shipped to apps (cohort, id, e-mail, country conditions) are evaluated by the server (`POST /i/v1/flags`) when the consent allows asking.
 
 ### `SheepTrack.flags.getVariant(key)`
 
@@ -156,7 +156,7 @@ The variant key of a multivariate flag, or `null`.
 fun getPayload(key: String): Any?
 ```
 
-The JSON payload of the flag or of its variant (a `Map`, `List`, string, number or boolean), or `null`.
+The JSON payload of the flag or of its variant (a `Map`, `List`, string, number or boolean; nested objects and arrays are `Map` and `List` too), or `null`.
 
 ### `SheepTrack.flags.reload()`
 
@@ -180,7 +180,7 @@ Stops capturing frames and closes the current chunk. Use it on a sensitive scree
 fun resume()
 ```
 
-Resumes capturing, if replay is allowed.
+Resumes capturing, if replay is allowed. It also lifts the stop caused by a server refusal (see [Screen replay](#screen-replay)).
 
 ### `SheepTrack.consent.show(activity)`
 
@@ -246,11 +246,11 @@ Nothing is collected until the project configuration has been downloaded (a cach
 |---|---|
 | `necessary` | Always on. |
 | `analytics` | Events are collected. This is also the "persistent" measurement: id, session, event queue and crash files are written to disk only with it. Without it, the exempt measurement (if the project enabled it) keeps an anonymous id, session and buffer in memory only; a refusal does not stop it, and Android has no Global Privacy Control signal to honor. |
-| `replay` | Screen replay may record and upload. |
+| `replay` | Screen replay may record and upload (with `analytics` too). |
 | `personalization` | `identify` works (and needs `analytics` too). |
 | `marketing` | No effect inside the SDK; it is stored and reported as proof. |
 
-A choice is valid for `validity_days` (default 180) and for one policy version. A choice made before any configuration is known is kept as pending: it takes the policy version of the configuration when it arrives (if still within its validity) and its receipt is sent then, never with version 0. A stored choice that has expired or belongs to another policy version no longer holds: the queued events and replay chunks, the stored id, session, flags cache and crash files are deleted (consent receipts are kept) and a new anonymous id is started. Each choice sends a receipt to `POST /i/v1/consent` through the offline queue. Withdrawing `analytics` deletes the stored id, session, flags cache and crash files, purges the queued events, and starts a new anonymous id; withdrawing `replay` purges queued replay chunks and discards the one being built.
+A choice is valid for `validity_days` (default 180) and for one policy version. A choice made before any configuration is known is kept as pending: it takes the policy version of the configuration when it arrives (if still within its validity) and its receipt is sent then, never with version 0. A stored choice that has expired or belongs to another policy version no longer holds: the queued events and replay chunks, the stored id, session, flags cache and crash files are deleted (consent receipts are kept) and a new anonymous id is started. Each choice sends a receipt to `POST /i/v1/consent` through the offline queue. Withdrawing `analytics` deletes the stored id, session, flags cache and crash files, purges the queued events and replay chunks, and starts a new anonymous id; withdrawing `replay` purges queued replay chunks and discards the one being built.
 
 ## Events
 
@@ -259,7 +259,7 @@ A choice is valid for `validity_days` (default 180) and for one policy version. 
 | `$screen` | Each Activity resume (`autoScreens`) and each `screen()` call. | `screen`, `name`, plus the context below. |
 | `$session_end` | A session expired and the next activity starts a new one. Dated at the last activity of the old session. | Context. |
 | `$identify` | `identify`. | Top level `anonymous_id`, `traits`. |
-| `$error` | An uncaught crash (sent at the next launch) or `captureException`. | `message`, `stack` (8192), `type`, `fingerprint`, `release`. E-mail addresses, Bearer tokens and JWTs are replaced in text. |
+| `$error` | An uncaught crash (sent at the next launch) or `captureException`. | `message` (500), `stack` (4000), `type`, `fingerprint`, `release`. E-mail addresses, Bearer tokens and JWTs are replaced in text. |
 | `$feature_flag_called` | First evaluation of a flag per session. | `flag`, `enabled`, `variant`. |
 | your events | `track`. | Context plus yours. |
 
@@ -275,6 +275,7 @@ Android sends no `$pageview`, no click events and no web vitals. Every event car
 | `network` | `wifi`, `cellular`, `ethernet`, `other` or `none`, read at each event |
 | `orientation` | `portrait` or `landscape` |
 | `viewport_w`, `viewport_h` | Display size in pixels |
+| `screen` | The last screen sent by `screen()` (or `autoScreens`), absent before the first one |
 
 The `release` of an error is `versionName+versionCode`, restricted to letters, digits and `_.+@-`, cut at 100 characters.
 
@@ -286,7 +287,7 @@ The `release` of an error is `versionName+versionCode`, restricted to letters, d
 | Offline queue | `maxQueueBytes` (50 MiB); the oldest request files are deleted first, consent receipts last. A single request larger than the cap is refused. |
 | Send triggers | `flushAt` events, every `flushIntervalMs` in the foreground, when the last Activity stops (background), when a network becomes available, and on `flush()`. |
 | Session | `sessionTimeoutMs` (30 min) without an event. |
-| Error stack | 8192 characters. |
+| Error message and stack | 500 and 4000 characters. |
 | Network timeouts | 10 s to connect, 15 s to read. |
 | Back-off | 1 s, 2 s, 4 s ... up to 5 min, and `Retry-After` when larger. |
 | Replay chunk | Closed after 5 s or about 1 MB of base64 frames. |
@@ -298,11 +299,14 @@ The `release` of an error is `versionName+versionCode`, restricted to letters, d
 - Events are written to the offline queue (gzip, one file per request) as soon as the persistent measurement allows, so they survive a crash or a kill. A crash also writes the buffered events before the previous crash handler runs.
 - A request is retried while the answer is a network failure (code 0), 429, 5xx, or one of 401, 404, 408, 425. Any other 4xx (400, 403, 413, ...) is final and the request is dropped.
 - With the exempt (memory-only) measurement, events are sent directly; while offline or backing off, they stay in the in-memory buffer.
-- Sending runs on the SDK's own thread, never on the main thread.
+- Sending runs on the SDK's own thread, never on the main thread. So does every disk read and write, the saved state at launch included; only a crash writes on the crashing thread.
+- Everything the SDK keeps lives in `noBackupFilesDir/sheeptrack`, which Auto Backup and device-to-device transfer skip: a restored or new phone starts with a new anonymous id and an empty queue, and asks for consent again (a copied consent choice would be one the person never made on that device). Versions before this one used `filesDir/sheeptrack`: the folder is moved there on the first launch, and removed. A backup taken under an older version still holds that folder; restored, it is moved like the rest.
 
 ## Screen replay
 
-Frames are captured with `PixelCopy` (API 26 and above; a software draw below), scaled, masked, encoded as WebP and gzipped off the main thread, then sent as `POST /i/v1/replay/{sessionId}/frames`. Replay starts only when the project enables it, the `replay` and `analytics` consent are granted, `ReplayOptions.enabled` is true, the session falls inside the project's replay sample rate (or a trigger fires: an error, a named event, or a screen name matching a pattern), and the window is not `FLAG_SECURE` or marked `noCapture`.
+Frames are captured with `PixelCopy` (API 26 and above; a software draw below), scaled, masked, encoded as WebP and gzipped off the main thread, then sent as `POST /i/v1/replay/{sessionId}/frames`. Replay starts only when the project enables it, the `replay` and `analytics` consent are granted, `ReplayOptions.enabled` is true, the session falls inside the project's session sampling and replay sample rate (or, for the replay sample rate only, a trigger fires in the session: an `$error`, one of the listed events, or a screen name matching one of the `url_patterns`), and the window is not `FLAG_SECURE` or marked `noCapture`. These are the web SDK's rules. A pattern is a glob on the whole screen name: `*` matches any run of characters and everything else is literal (`Checkout*` matches `CheckoutActivity`, `Pay` matches only `Pay`).
+
+If the server refuses a chunk with `403` (no replay consent on record, or replay switched off), the other queued chunks are dropped and capture stops until `replay.resume()` or the next launch, as on the web.
 
 Before encoding, the SDK blacks out every `EditText`, password field, `WebView`, view passed to `mask` and Compose `sheepMask` area. A touch inside a masked area is recorded without coordinates. Other text and images are recorded as they appear. Dialogs are not captured.
 

@@ -167,7 +167,7 @@ Receipt fields: `consent_id` (a string of 1 to 100 characters, chosen by the cli
 | `project_id` | Project identifier. |
 | `environment_default` | `prod` or `dev`: applied to events without `environment`. |
 | `sampling` | `{ events, sessions }`, each from 0 to 1. Clients are expected to keep that share of the sessions (the whole session in or out) and of the events. |
-| `replay` | `enabled`, `sample_rate`, `triggers` (`on_error`, `events`, `url_patterns`), `mask` (`all_inputs`, `text_selector`, `block_selector`, `ignore_url_params`), `wifi_only`, `console`, `canvas`, `cross_origin_iframes`, `iframe_parent_origins`. |
+| `replay` | `enabled`, `sample_rate`, `triggers` (`on_error`, `events`, `url_patterns`), `mask` (`all_inputs`, `text_selector`, `block_selector`, `ignore_url_params`), `wifi_only`, `console`, `canvas`, `cross_origin_iframes`, `iframe_parent_origins`. Both SDKs read `triggers` the same way: a session outside `sample_rate` (but inside `sampling.sessions`) is recorded once a trigger fires: `on_error: true` and an `$error`, an event named in `events`, or a page (web: path and query) or screen name (Android) matching one of the `url_patterns`. A pattern is a glob on the whole value: `*` matches any run of characters, everything else is literal, and a pattern over 200 characters never matches. Anything but a list of strings is ignored. |
 | `consent` | `null` when the project has no published banner. Otherwise `enabled`, `version`, `exempt_analytics`, `respect_gpc`, `validity_days`, `regions` (`eu` or `always`), `categories`, `texts` (per language) and `style`. |
 | `flags_etag` | ETag of the flag definitions, to know when to fetch them again. |
 

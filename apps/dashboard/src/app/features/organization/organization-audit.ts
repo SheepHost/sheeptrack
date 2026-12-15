@@ -77,7 +77,8 @@ export class OrganizationAudit {
       untracked(() => {
         this.advanced.set('loading');
         firstValueFrom(this.api.modules(id)).then(
-          (m) => { if (this.orgId() === id) { this.advanced.set(m.modules['audit_log_advanced'] ? 'yes' : 'no'); if (!m.modules['audit_log_advanced']) void this.load(false); } },
+          // A reply without `modules` (an older server, a proxy page) means no advanced log: fall back to the basic one, never stay on loading.
+          (m) => { if (this.orgId() === id) { const on = !!m?.modules?.['audit_log_advanced']; this.advanced.set(on ? 'yes' : 'no'); if (!on) void this.load(false); } },
           (e) => { if (this.orgId() === id) { this.advanced.set('no'); this.forbidden.set((e as { status?: number }).status === 403); if (!this.forbidden()) void this.load(false); } },
         );
       });

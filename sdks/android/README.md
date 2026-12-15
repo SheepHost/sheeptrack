@@ -45,22 +45,29 @@ Permissions added by the manifest merger: `INTERNET`, `ACCESS_NETWORK_STATE`. Ev
 
 ### Behaviour
 
-- **Queue**: gzip batches are written to `filesDir/sheeptrack/queue` (cap 50 MB, oldest purged first), sent every 10 s / 20 events,
+- **Storage**: everything the SDK keeps (ids, session, consent choice, caches, queue, crash files) lives in `noBackupFilesDir/sheeptrack`,
+  which Auto Backup and device-to-device transfer skip: a restored or new phone starts with a new anonymous id and asks for consent again.
+  Older versions used `filesDir/sheeptrack`; that folder is moved on the first launch. The saved state is read on the SDK's own thread,
+  not in `init`.
+- **Queue**: gzip batches are written to `noBackupFilesDir/sheeptrack/queue` (cap 50 MB, oldest purged first), sent every 10 s / 20 events,
   when the app goes to background, when a network becomes available; exponential backoff (1 s .. 5 min, `Retry-After` honoured) on
   network/429/5xx, never on other 4xx.
 - **Session**: new one after 30 min of inactivity (`Options.sessionTimeoutMs`); `$session_end` is emitted for the old one.
 - **Consent**: nothing is collected before the remote config is known (strict by default). Without a valid choice, or after a refusal, only the exempt
   anonymous mode (if enabled by the project) runs, in memory: it needs no consent, so a refusal does not stop it (Android has no GPC/DNT signal). Nothing is written to disk (ids, session, event queue, crashes)
-  without the `analytics` choice; replay needs `replay`. Withdrawal deletes the persistent id/session and purges the queues, and
+  without the `analytics` choice; replay needs `replay` and `analytics`. Withdrawal deletes the persistent id/session and purges the queues, and
   a `withdraw` proof is sent to `POST /i/v1/consent`. A choice is valid for `validity_days` and for one config `version`.
   Unlike the web SDK, a project with no published banner (`consent` null in the config) collects **nothing** on Android: there is
   no cookieless fallback, publish a banner (or enable the exempt mode) to measure.
 - **Flags**: rules from `GET /i/v1/flags/definitions` are cached on disk and evaluated locally (port of `packages/protocol/src/flags.ts`,
-  verified against `test-vectors/flags.json`). `server_only` flags are not evaluated (the default value is returned). `$feature_flag_called`
-  once per flag and session.
+  verified against `test-vectors/flags.json`), against the event context, `$platform` and the user's traits (traits win, as on the web and the
+  server). `server_only` flags are evaluated by `POST /i/v1/flags`. A value is kept for the session; definitions are fetched again when the app
+  returns to the foreground (at most every 30 s). `$feature_flag_called` once per flag and session.
 - **Replay**: `PixelCopy` on API 26+ (software `View.draw` fallback below), 2 fps during interaction then 1 fps, stops after 5 s without
   touch. Bitmap is scaled (`ReplayOptions.scale`, default 0.5), masked, then WebP-encoded on a background thread (never on main).
-  Chunks of 5 s or 1 MB -> `POST /i/v1/replay/{sid}/frames?key=&seq=`. `ReplayOptions(wifiOnly = true)` holds chunks until unmetered.
+  Chunks of 5 s or 1 MB -> `POST /i/v1/replay/{sid}/frames?key=&seq=`. Same start rules as the web SDK: the session must be inside
+  the session sampling, and inside the replay sample rate unless a trigger fired (`$error`, a listed event, or a screen name matching a
+  `url_patterns` glob such as `Checkout*`). A 403 on a chunk stops capture until `replay.resume()` or the next launch. `ReplayOptions(wifiOnly = true)` holds chunks until unmetered.
   Windows with `FLAG_SECURE` and dialogs are not captured.
 - **Masking** (before encoding, always on): every `EditText`, password `TextView`, every `WebView` (blacked out whole), any view passed to `SheepTrack.mask(view)` (or with `tag = "sheeptrack-mask"`),
   whole screens via `SheepTrack.noCapture(activity)`. Rectangles are computed before and after the copy and both are blacked out.

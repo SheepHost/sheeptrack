@@ -337,7 +337,7 @@ class ClientConsentTest {
         assertEquals(0, JSONObject(File(s.dir, "consent.json").readText()).getInt("version"))
         assertEquals(emptyList<String>(), s.queued()) // nothing is queued with an unknown version
         backend.statuses = emptyMap()
-        val again = Client(FakeApp(s.files), "pk", Options(host = backend.host, environment = "dev", flushAt = 10_000, flushIntervalMs = 3_600_000), FakeDevice(FakeApp(s.files)))
+        val again = Client(FakeApp(s.files), "pk", Options(host = backend.host, environment = "dev", flushAt = 10_000, flushIntervalMs = 3_600_000), FakeDevice(FakeApp(s.files))).also { it.awaitLoaded(30_000) }
         again.idle()
         assertTrue(again.hasValidChoice()); assertEquals(1, again.consentState().version)
         again.flush(); again.idle()
@@ -395,7 +395,7 @@ class ClientConsentTest {
         val long = "a".repeat(200_000) + "@" + "b".repeat(200_000)
         val t0 = System.nanoTime(); redactText(long); assertTrue(System.nanoTime() - t0 < 2_000_000_000L)
         val err = s0().client.errorProps(RuntimeException("x".repeat(100_000)))
-        assertTrue((err["message"] as String).length <= 4096); assertTrue((err["stack"] as String).length <= 8192)
+        assertTrue((err["message"] as String).length <= 500); assertTrue((err["stack"] as String).length <= 4000)
     }
     private fun s0() = sdk(ClientHarness.config(enabled = false))
 }
