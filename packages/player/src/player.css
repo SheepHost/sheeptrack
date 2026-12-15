@@ -44,9 +44,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .track { position: relative; flex: 1; height: 36px; cursor: pointer; touch-action: none; border-radius: 6px; }
 .rail, .buffered, .fill { position: absolute; left: 0; right: 0; top: 16px; height: 4px; border-radius: 2px; transform-origin: 0 50%; }
 .rail { background: var(--line); }
-/* Activity density (interactions per bucket) drawn above the rail; inactive stretches greyed out. */
-.density { position: absolute; left: 0; right: 0; top: 2px; height: 13px; display: flex; align-items: flex-end; gap: 1px; pointer-events: none; }
-.density i { flex: 1; min-height: 0; background: var(--primary); opacity: .28; border-radius: 1px 1px 0 0; }
+/* Pages of the visit above the rail (labels are plain text from the dashboard); inactive stretches hatched. */
+.segments { position: absolute; left: 0; right: 0; top: 0; height: 15px; pointer-events: none; }
+.seg { position: absolute; top: 0; height: 14px; padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, var(--fg) 7%, transparent); box-shadow: inset 1px 0 0 var(--line); color: var(--muted); font-size: 10px; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.seg.now { background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--fg); }
 .idle { position: absolute; inset: 0; pointer-events: none; }
 .idle i { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--fg) 7%, transparent); }
 .idle i::after { content: ""; position: absolute; left: 0; right: 0; top: 16px; height: 4px; background: repeating-linear-gradient(135deg, var(--muted) 0 2px, transparent 2px 4px); opacity: .55; z-index: 1; }
@@ -54,14 +55,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .fill { background: var(--primary); transform: scaleX(0); }
 .thumb { position: absolute; left: -7px; top: 11px; width: 14px; height: 14px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 3px var(--surface); will-change: transform; }
 .markers { position: absolute; inset: 0; pointer-events: none; }
-.marker { position: absolute; top: 3px; width: 10px; height: 10px; margin-left: -5px; padding: 0; border: 0; background: var(--primary); pointer-events: auto; cursor: pointer; animation: fade 150ms ease-out; border-radius: 50%; }
-.marker[data-kind="error"] { background: var(--accent); border-radius: 0; transform: rotate(45deg) scale(.8); }
-.marker[data-kind="network"] { background: var(--warn); border-radius: 2px; }
-.marker[data-kind="custom"] { background: transparent; box-shadow: inset 0 0 0 2px var(--info); }
-.marker[data-kind="rage"] { background: var(--accent); width: 4px; height: 12px; margin-left: -2px; top: 2px; border-radius: 2px; }
-.marker[data-kind="errorclick"] { background: var(--accent); width: 4px; height: 12px; margin-left: -2px; top: 2px; border-radius: 0; transform: rotate(45deg); }
-.marker[data-kind="dead"] { background: var(--muted); width: 4px; height: 12px; margin-left: -2px; top: 2px; border-radius: 2px; }
-.marker[data-kind="comment"] { background: var(--info); width: 8px; height: 8px; margin-left: -4px; top: 4px; border-radius: 50% 50% 50% 0; }
+.marker { position: absolute; top: 0; width: 3px; height: 24px; margin-left: -1.5px; padding: 0; border: 0; border-radius: 2px; background: var(--accent); pointer-events: auto; cursor: pointer; animation: fade 150ms ease-out; }
+/* A pin is thin: a wider transparent hit area keeps it easy to click. */
+.marker::before { content: ""; position: absolute; inset: 0 -6px; }
+.marker[data-kind="network"], .marker[data-kind="dead"] { background: var(--warn); }
+.marker[data-kind="click"], .marker[data-kind="custom"] { background: var(--primary); }
+.marker[data-kind="comment"] { background: var(--info); width: 8px; height: 8px; margin-left: -4px; top: 26px; border-radius: 50% 50% 50% 0; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 
 .panel { position: absolute; right: 8px; bottom: 64px; width: min(640px, calc(100% - 16px)); max-height: 55%; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
@@ -93,6 +92,17 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 :root[data-page-view] .stage { inset: 0; }
 :root[data-page-view] .controls, :root[data-page-view] .panel, :root[data-page-view] .replayer-mouse, :root[data-page-view] .replayer-mouse-tail { display: none; }
 :root[data-page-view] .stage > .replayer-wrapper { box-shadow: none; }
+
+/* Narrow frames (phones): the progress bar keeps most of the width; the network panel lives in the dashboard there, page names in its journey. */
+@media (max-width: 520px) {
+  .controls { gap: 2px; padding: 0 6px; }
+  .btn { min-width: 32px; }
+  .btn.txt { min-width: 36px; }
+  /* The thumb overhangs the start of the track by its radius (7px): keep it off the last digit of the time. */
+  .time { min-width: 0; font-size: 11px; margin-right: 8px; }
+  #panel-btn { display: none; }
+  .seg, .seg.now { color: transparent; }
+}
 
 :root[data-reduced-motion] *, :root[data-reduced-motion] *::before { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

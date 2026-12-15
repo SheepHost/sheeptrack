@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addRange, contextAt, density, domActivity, domContext, IDLE_GAP_MS, inactiveRanges, loadedInactiveRanges, rangeAt, SKIP_LEAD_MS, skipTarget } from './activity.js';
+import { addRange, contextAt, domActivity, domContext, IDLE_GAP_MS, inactiveRanges, loadedInactiveRanges, rangeAt, SKIP_LEAD_MS, skipTarget } from './activity.js';
 
 describe('inactiveRanges', () => {
   it('finds the gaps longer than the threshold, the lead-in and (once complete) the tail', () => {
@@ -104,14 +104,3 @@ describe('rrweb activity and context', () => {
   });
 });
 
-describe('density', () => {
-  it('buckets interactions over the session, normalised to 0..1', () => {
-    const d = density([0, 100, 200, 300, 900], 1000, 4);
-    expect(d).toHaveLength(4);
-    expect(d[0]).toBe(1);
-    expect(d[1]).toBeCloseTo(Math.sqrt(1 / 3)); // 300 falls in [250, 500)
-    expect(d[2]).toBe(0);
-    expect(d[3]).toBeCloseTo(Math.sqrt(1 / 3));
-    expect(density([1], 0, 3)).toEqual([0, 0, 0]);
-  });
-});

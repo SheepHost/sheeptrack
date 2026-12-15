@@ -1,8 +1,6 @@
 import type { FramesChunk } from '@sheeptrack/protocol';
 import { fit, type Engine } from './engine.js';
-import { framesMarkers } from './markers.js';
 import { framesActivity, framesContext, type Context } from './activity.js';
-import type { Marker } from './messages.js';
 import { pushAll } from './push.js';
 
 type Frame = FramesChunk['frames'][number];
@@ -52,7 +50,7 @@ export class FramesEngine implements Engine {
     this.ro?.observe(stage);
   }
 
-  addChunk(seq: number, data: unknown): Marker[] {
+  addChunk(seq: number, data: unknown): void {
     const c = data as FramesChunk;
     if (seq === 0 && !this.hasOrigin) this.origin = c.first_ts;
     const frames = (Array.isArray(c.frames) ? c.frames : []).filter(validFrame);
@@ -66,7 +64,6 @@ export class FramesEngine implements Engine {
     pushAll(this.ctx, framesContext(events, this.origin));
     this.ctx.sort((a, b) => a.t - b.t);
     if (this.shown < 0) this.render();
-    return framesMarkers(events, this.origin);
   }
 
   setComplete(c: boolean) { this.complete = c; }

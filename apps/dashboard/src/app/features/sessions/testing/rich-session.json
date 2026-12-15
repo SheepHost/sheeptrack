@@ -1,0 +1,969 @@
+{
+ "origin": "2026-12-15T10:11:52.447Z",
+ "session": {
+  "startedAt": "2026-12-15T10:11:52.061Z",
+  "endedAt": "2026-12-15T10:13:04.802Z",
+  "durationMs": 72741
+ },
+ "events": [
+  {
+   "id": "e001",
+   "ts": "2026-12-15T10:11:52.061Z",
+   "name": "$pageview",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/?utm_source=newsletter&utm_medium=email&utm_campaign=hiver",
+    "referrer": "",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e002",
+   "ts": "2026-12-15T10:11:53.928Z",
+   "name": "$identify",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/?utm_source=newsletter&utm_medium=email&utm_campaign=hiver",
+    "referrer": "",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e003",
+   "ts": "2026-12-15T10:12:01.076Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "a",
+    "url": "http://localhost:4600/?utm_source=newsletter&utm_medium=email&utm_campaign=hiver",
+    "referrer": "",
+    "selector": "a#cta-products",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e004",
+   "ts": "2026-12-15T10:12:01.078Z",
+   "name": "$web_vitals",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/?utm_source=newsletter&utm_medium=email&utm_campaign=hiver",
+    "referrer": "",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e005",
+   "ts": "2026-12-15T10:12:01.078Z",
+   "name": "$scroll_depth",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/?utm_source=newsletter&utm_medium=email&utm_campaign=hiver",
+    "max_pct": 100,
+    "referrer": "",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e006",
+   "ts": "2026-12-15T10:12:01.084Z",
+   "name": "$pageview",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/produits",
+    "referrer": "http://localhost:4600/?utm_source=newsletter&utm_medium=email&utm_campaign=hiver",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e007",
+   "ts": "2026-12-15T10:12:04.740Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "a",
+    "url": "http://localhost:4600/produits",
+    "referrer": "http://localhost:4600/?utm_source=newsletter&utm_medium=email&utm_campaign=hiver",
+    "selector": "a#see-plaid-basque",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e008",
+   "ts": "2026-12-15T10:12:04.743Z",
+   "name": "$web_vitals",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/produits",
+    "referrer": "http://localhost:4600/?utm_source=newsletter&utm_medium=email&utm_campaign=hiver",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e009",
+   "ts": "2026-12-15T10:12:04.743Z",
+   "name": "$pageview",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/produits/plaid-basque",
+    "referrer": "http://localhost:4600/produits",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e010",
+   "ts": "2026-12-15T10:12:04.743Z",
+   "name": "$scroll_depth",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/produits",
+    "max_pct": 100,
+    "referrer": "http://localhost:4600/?utm_source=newsletter&utm_medium=email&utm_campaign=hiver",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e011",
+   "ts": "2026-12-15T10:12:04.968Z",
+   "name": "$network",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/api/products/plaid-basque",
+    "method": "GET",
+    "status": 200,
+    "referrer": "http://localhost:4600/produits",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e012",
+   "ts": "2026-12-15T10:12:04.984Z",
+   "name": "$console",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/produits/plaid-basque",
+    "level": "info",
+    "message": "stock plaid-basque 3",
+    "referrer": "http://localhost:4600/produits",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e013",
+   "ts": "2026-12-15T10:12:07.547Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "span",
+    "url": "http://localhost:4600/produits/plaid-basque",
+    "referrer": "http://localhost:4600/produits",
+    "selector": "span#free-shipping",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e014",
+   "ts": "2026-12-15T10:12:10.981Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "button",
+    "url": "http://localhost:4600/produits/plaid-basque",
+    "pt_event": "add_to_cart",
+    "referrer": "http://localhost:4600/produits",
+    "selector": "button#add-to-cart",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e015",
+   "ts": "2026-12-15T10:12:10.982Z",
+   "name": "add_to_cart",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/produits/plaid-basque",
+    "referrer": "http://localhost:4600/produits",
+    "selector": "button#add-to-cart",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e016",
+   "ts": "2026-12-15T10:12:11.465Z",
+   "name": "$network",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/api/cart",
+    "method": "POST",
+    "status": 200,
+    "referrer": "http://localhost:4600/produits",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e017",
+   "ts": "2026-12-15T10:12:11.466Z",
+   "name": "$console",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/produits/plaid-basque",
+    "level": "log",
+    "message": "cart updated 1 items",
+    "referrer": "http://localhost:4600/produits",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e018",
+   "ts": "2026-12-15T10:12:11.467Z",
+   "name": "$console",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/produits/plaid-basque",
+    "level": "warn",
+    "message": "Stock faible pour Plaid basque rayé",
+    "referrer": "http://localhost:4600/produits",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e019",
+   "ts": "2026-12-15T10:12:14.110Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "a",
+    "url": "http://localhost:4600/produits/plaid-basque",
+    "referrer": "http://localhost:4600/produits",
+    "selector": "body > header > a",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e020",
+   "ts": "2026-12-15T10:12:14.112Z",
+   "name": "$scroll_depth",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/produits/plaid-basque",
+    "max_pct": 99,
+    "referrer": "http://localhost:4600/produits",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e021",
+   "ts": "2026-12-15T10:12:14.113Z",
+   "name": "$web_vitals",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/produits/plaid-basque",
+    "referrer": "http://localhost:4600/produits",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e022",
+   "ts": "2026-12-15T10:12:14.115Z",
+   "name": "$pageview",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e023",
+   "ts": "2026-12-15T10:12:15.708Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "input",
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "input#promo",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e024",
+   "ts": "2026-12-15T10:12:17.484Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "button",
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#apply-promo",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e025",
+   "ts": "2026-12-15T10:12:17.613Z",
+   "name": "$network",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/api/promo",
+    "method": "POST",
+    "status": 500,
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e026",
+   "ts": "2026-12-15T10:12:17.619Z",
+   "name": "$console",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "level": "error",
+    "message": "Promo code check failed: HTTP 500",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e027",
+   "ts": "2026-12-15T10:12:21.076Z",
+   "name": "checkout_clicked",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e028",
+   "ts": "2026-12-15T10:12:21.076Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "button",
+    "url": "http://localhost:4600/panier",
+    "pt_event": "checkout_clicked",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e029",
+   "ts": "2026-12-15T10:12:21.152Z",
+   "name": "$error",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "type": "TypeError",
+    "message": "Uncaught TypeError: Cannot read properties of undefined (reading 'total')",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e030",
+   "ts": "2026-12-15T10:12:21.152Z",
+   "name": "$errorclick",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "type": "TypeError",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e031",
+   "ts": "2026-12-15T10:12:22.078Z",
+   "name": "$deadclick",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e032",
+   "ts": "2026-12-15T10:12:22.089Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "button",
+    "url": "http://localhost:4600/panier",
+    "pt_event": "checkout_clicked",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e033",
+   "ts": "2026-12-15T10:12:22.090Z",
+   "name": "checkout_clicked",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e034",
+   "ts": "2026-12-15T10:12:22.104Z",
+   "name": "$errorclick",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "type": "TypeError",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e035",
+   "ts": "2026-12-15T10:12:22.105Z",
+   "name": "$error",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "type": "TypeError",
+    "message": "Uncaught TypeError: Cannot read properties of undefined (reading 'total')",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e036",
+   "ts": "2026-12-15T10:12:22.376Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "button",
+    "url": "http://localhost:4600/panier",
+    "pt_event": "checkout_clicked",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e037",
+   "ts": "2026-12-15T10:12:22.376Z",
+   "name": "checkout_clicked",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e038",
+   "ts": "2026-12-15T10:12:22.387Z",
+   "name": "$errorclick",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "type": "TypeError",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e039",
+   "ts": "2026-12-15T10:12:22.389Z",
+   "name": "$error",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "type": "TypeError",
+    "message": "Uncaught TypeError: Cannot read properties of undefined (reading 'total')",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e040",
+   "ts": "2026-12-15T10:12:22.720Z",
+   "name": "checkout_clicked",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e041",
+   "ts": "2026-12-15T10:12:22.720Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "button",
+    "url": "http://localhost:4600/panier",
+    "pt_event": "checkout_clicked",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e042",
+   "ts": "2026-12-15T10:12:22.721Z",
+   "name": "$rageclick",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "count": 3,
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e043",
+   "ts": "2026-12-15T10:12:22.738Z",
+   "name": "$errorclick",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "type": "TypeError",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e044",
+   "ts": "2026-12-15T10:12:22.742Z",
+   "name": "$error",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "type": "TypeError",
+    "message": "Uncaught TypeError: Cannot read properties of undefined (reading 'total')",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e045",
+   "ts": "2026-12-15T10:12:22.993Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "button",
+    "url": "http://localhost:4600/panier",
+    "pt_event": "checkout_clicked",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e046",
+   "ts": "2026-12-15T10:12:22.993Z",
+   "name": "checkout_clicked",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e047",
+   "ts": "2026-12-15T10:12:23.000Z",
+   "name": "$errorclick",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "type": "TypeError",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e048",
+   "ts": "2026-12-15T10:12:23.000Z",
+   "name": "$error",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "type": "TypeError",
+    "message": "Uncaught TypeError: Cannot read properties of undefined (reading 'total')",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e049",
+   "ts": "2026-12-15T10:12:23.101Z",
+   "name": "$deadclick",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e050",
+   "ts": "2026-12-15T10:12:23.290Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "button",
+    "url": "http://localhost:4600/panier",
+    "pt_event": "checkout_clicked",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e051",
+   "ts": "2026-12-15T10:12:23.290Z",
+   "name": "checkout_clicked",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e052",
+   "ts": "2026-12-15T10:12:23.296Z",
+   "name": "$error",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "type": "TypeError",
+    "message": "Uncaught TypeError: Cannot read properties of undefined (reading 'total')",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e053",
+   "ts": "2026-12-15T10:12:23.296Z",
+   "name": "$errorclick",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "type": "TypeError",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e054",
+   "ts": "2026-12-15T10:12:23.377Z",
+   "name": "$deadclick",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e055",
+   "ts": "2026-12-15T10:12:23.721Z",
+   "name": "$deadclick",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e056",
+   "ts": "2026-12-15T10:12:23.993Z",
+   "name": "$deadclick",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e057",
+   "ts": "2026-12-15T10:12:24.290Z",
+   "name": "$deadclick",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "button#pay",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e058",
+   "ts": "2026-12-15T10:12:49.084Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "a",
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "selector": "body > header > a",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e059",
+   "ts": "2026-12-15T10:12:49.084Z",
+   "name": "$scroll_depth",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "max_pct": 100,
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e060",
+   "ts": "2026-12-15T10:12:49.085Z",
+   "name": "$web_vitals",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/panier",
+    "referrer": "http://localhost:4600/produits/plaid-basque",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e061",
+   "ts": "2026-12-15T10:12:49.085Z",
+   "name": "$pageview",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/contact",
+    "referrer": "http://localhost:4600/panier",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e062",
+   "ts": "2026-12-15T10:12:50.993Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "textarea",
+    "url": "http://localhost:4600/contact",
+    "referrer": "http://localhost:4600/panier",
+    "selector": "form#contact-form > label > textarea",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e063",
+   "ts": "2026-12-15T10:12:55.617Z",
+   "name": "$autocapture",
+   "distinctId": "cust_1042",
+   "props": {
+    "tag": "button",
+    "url": "http://localhost:4600/contact",
+    "referrer": "http://localhost:4600/panier",
+    "selector": "button#send",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e064",
+   "ts": "2026-12-15T10:12:55.640Z",
+   "name": "$network",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:9/api/contact",
+    "method": "POST",
+    "status": 0,
+    "referrer": "http://localhost:4600/panier",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e065",
+   "ts": "2026-12-15T10:12:55.643Z",
+   "name": "$console",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/contact",
+    "level": "error",
+    "message": "Contact form: network error",
+    "referrer": "http://localhost:4600/panier",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  },
+  {
+   "id": "e066",
+   "ts": "2026-12-15T10:13:04.802Z",
+   "name": "$scroll_depth",
+   "distinctId": "cust_1042",
+   "props": {
+    "url": "http://localhost:4600/contact",
+    "max_pct": 100,
+    "referrer": "http://localhost:4600/panier",
+    "utm_medium": "email",
+    "utm_source": "newsletter",
+    "utm_campaign": "hiver"
+   }
+  }
+ ]
+}

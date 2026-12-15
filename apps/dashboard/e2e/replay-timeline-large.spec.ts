@@ -33,19 +33,29 @@ async function mockApi(page: Page, count: number): Promise<void> {
 }
 
 for (const count of [0, 1, 5000]) {
-  test(`timeline with ${count} entries`, async ({ page }) => {
+  test(`story with ${count} entries`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await mockApi(page, count);
+    const started = Date.now();
     await page.goto('/sessions/S1');
-    const rows = page.locator('ol.items > li');
-    if (count === 0) { await expect(rows).toHaveCount(0); return; }
+    // One story row per event here (custom events, no page view, nothing folded).
+    const rows = page.locator('ol.story > li.row');
+    if (count === 0) { await expect(page.getByText('No events')).toBeVisible(); await expect(rows).toHaveCount(0); return; }
     await expect(rows).toHaveCount(count);
+    expect(Date.now() - started).toBeLessThan(15_000);
     expect(await rows.first().evaluate((el) => getComputedStyle(el).contentVisibility)).toBe('auto');
     // The last row is far outside the view: it is skipped, yet scrolling to it and clicking works.
     const last = rows.last().locator('button');
     await last.scrollIntoViewIfNeeded();
     await expect(last).toBeVisible();
     await expect(last).toContainText('step_' + (count - 1));
+    await last.click();
+    // The technical detail lists the raw events only once opened, with the same row skipping.
+    const raw = page.locator('details.tech ol.items').first().locator('> li');
+    await expect(raw).toHaveCount(0);
+    await page.locator('details.tech > summary').click();
+    await expect(raw).toHaveCount(count);
+    expect(await raw.first().evaluate((el) => getComputedStyle(el).contentVisibility)).toBe('auto');
     // Reduced motion: nothing animates forever.
     const endless = await page.evaluate(() => document.getAnimations().filter((a) => (a.effect as KeyframeEffect | null)?.getComputedTiming().iterations === Infinity).length);
     expect(endless).toBe(0);

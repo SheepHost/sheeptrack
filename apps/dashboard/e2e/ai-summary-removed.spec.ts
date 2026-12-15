@@ -54,6 +54,7 @@ test('session page: the player and the comments render, with no AI summary block
   await mockApi(page, calls);
   await page.goto('/sessions/S1');
   await expect(page.locator('iframe.player')).toHaveCount(1);
+  await page.getByRole('radio', { name: /^Notes/ }).click(); // the comments sit behind the Notes tab of the side panel
   await expect(page.locator('st-session-comments')).toBeVisible();
   await page.waitForTimeout(800);
   await expect(page.locator('st-session-ai-summary')).toHaveCount(0);

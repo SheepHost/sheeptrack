@@ -39,9 +39,11 @@ test('chunk list: 500 is an error with a retry (not "no replay"), 404 is the rea
   await page.goto('/sessions/S1');
   const alert = page.getByRole('alert');
   await expect(alert).toBeVisible();
-  await expect(page.getByText('No replay', { exact: false })).toHaveCount(0);
+  await expect(page.getByText(/no video recording/i)).toHaveCount(0);
   await alert.getByRole('button').click();
-  await expect(page.getByText(/no replay/i).first()).toBeVisible();
+  await expect(page.getByText(/no video recording/i).first()).toBeVisible();
+  // an older server says nothing about the cause: the generic possible causes are listed
+  await expect(page.getByText('Possible reasons for a missing recording')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 

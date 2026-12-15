@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, resource, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { ObserveApi, SessionRow } from '../../core/api-observe';
+import { ObserveApi, SessionDetail, SessionRow } from '../../core/api-observe';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, EmptyState, Logo, Skeleton, Table } from '../../ui';
 import { countryName, fmtDuration, shortUrl, httpStatus, valueOf } from '../observe/format';
@@ -16,7 +16,7 @@ import { ReplaySource, SessionReplay } from '../sessions/session-replay';
     <header class="bar">
       <a class="brand" href="/"><st-logo [size]="24" /> <strong>SheepTrack</strong></a>
       <st-badge tone="info">{{ t('share.readOnly') }}</st-badge>
-      @if (valueOf(info)?.expiresAt; as exp) { <span class="muted small">{{ t('share.expires', { date: i18n.date(exp) }) }}</span> }
+      @if (valueOf(info)?.expiresAt; as exp) { <span class="muted small">{{ t('share.expiresOn', { date: i18n.date(exp) }) }}</span> }
     </header>
     <main class="page">
       @if (invalid()) {
@@ -29,8 +29,7 @@ import { ReplaySource, SessionReplay } from '../sessions/session-replay';
           <div class="body">
             @if (i.kind === 'replay' || sessionId()) {
               @if (sessionId()) { <a class="small" routerLink="/share/{{ token() }}">&larr; {{ t('nav.sessions') }}</a> }
-              <h1>{{ t('sessions.player') }}</h1>
-              <st-session-replay [source]="source()" />
+              <st-session-replay [source]="source()" [shared]="true" />
             } @else {
               <h1>{{ t('nav.sessions') }}</h1>
               @if (listError()) { <st-load-error (retry)="loadMore(true)" /> }
@@ -74,8 +73,8 @@ export class SharePage {
     const i = valueOf(this.info), token = this.token(), id = this.sessionId() ?? i?.session?.id;
     if (!i || !id) return null;
     return {
-      // a replay link already carries session + events: no second round trip
-      detail: () => (i.kind === 'replay' && i.session && i.events ? Promise.resolve({ session: i.session, events: i.events }) : this.api.shareSession(token, id)),
+      // a replay link already carries the whole session detail (events, cut of a long session, replay status): no second round trip
+      detail: () => (i.kind === 'replay' && i.session && i.events ? Promise.resolve(i as unknown as SessionDetail) : this.api.shareSession(token, id)),
       chunks: () => this.api.shareChunks(token, id), chunk: (seq) => this.api.shareChunk(token, id, seq),
     };
   });
