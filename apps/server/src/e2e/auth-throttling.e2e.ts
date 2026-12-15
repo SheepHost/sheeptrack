@@ -1,9 +1,9 @@
 // Throttling is per client, never a bucket every stranger can empty for an account: one client using up its own allowance
 // leaves the same account usable from another client.
-import { after, before, test } from 'node:test';
+import { after, before, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { Client, signup, start, type Harness } from './harness.js';
+import { Client, signup, start, type Harness, MAIL_WAIT_MS } from './harness.js';
 
 process.env.TRUST_PROXY = 'loopback'; // read when the app is imported: X-Forwarded-For stands for the client address
 
@@ -13,8 +13,11 @@ before(async () => {
   h = await start();
   const { MailerService } = await import('../core/mailer.service.js');
   h.app.get(MailerService, { strict: false }).send = async (to: string, _s: string, text: string) => void mails.push({ to, text });
+  // Frozen clock (Date only; timers run): the buckets refill as time passes, one login attempt every 18 s for the account
+  // bucket, and 50 failed logins take longer than that on a busy runner. The tests count attempts, not time.
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
 });
-after(() => h?.close());
+after(() => { mock.timers.reset(); return h?.close(); });
 
 /** n-th address of one /64. */
 const v6 = (n: number, block: number) => `2001:db8:${block}:${block}::${(n + 1).toString(16)}`;
@@ -85,7 +88,7 @@ test('recovery: a reset clears the account bucket and sets a device cookie; olde
   const oldDev = owner.cookies.get(name)!;
   const withCookie = (ip: string, value = oldDev) => { const c = from(ip); c.cookies.set(name, value); return c; };
   const { AuthService } = await import('../auth/auth.service.js'); // not a static import: the config is read on import, after TRUST_PROXY is set above
-  const drain = () => h.app.get(AuthService, { strict: false }).drain();
+  const drain = () => h.app.get(AuthService, { strict: false }).drain(MAIL_WAIT_MS);
   const mailsTo = () => mails.filter((m) => m.to === u.email);
   for (let i = 0; i < 5; i++) await from(`203.0.113.${170 + i}`).req('POST', '/api/v1/auth/forgot-password', { email: u.email });
   await drain();
@@ -129,7 +132,7 @@ test('recovery with TOTP: a reset sets no device cookie, keeps the account bucke
     const { AuthService } = await import('../auth/auth.service.js');
     const before = mails.filter((m) => m.to === u.email).length;
     await from(ip).req('POST', '/api/v1/auth/forgot-password', { email: u.email });
-    await h.app.get(AuthService, { strict: false }).drain();
+    await h.app.get(AuthService, { strict: false }).drain(MAIL_WAIT_MS);
     const mail = mails.filter((m) => m.to === u.email)[before];
     const token = new URL(/https?:\S+/.exec(mail.text)![0]).searchParams.get('token')!;
     const c = from(ip.replace(/\d+$/, (n) => String(Number(n) + 1)));
@@ -154,7 +157,7 @@ test('forgot-password: at most 5 mails per hour to one address, whatever the cli
   const u = await signup(h.base, 'mailcap');
   const codes: number[] = [];
   for (let i = 0; i < 7; i++) codes.push((await from(`203.0.113.${150 + i}`).req('POST', '/api/v1/auth/forgot-password', { email: u.email })).status);
-  await h.app.get((await import('./../auth/auth.service.js')).AuthService, { strict: false }).drain();
+  await h.app.get((await import('./../auth/auth.service.js')).AuthService, { strict: false }).drain(MAIL_WAIT_MS);
   assert.deepEqual(codes, Array(7).fill(204));
   assert.equal(mails.filter((m) => m.to === u.email).length, 5);
 });

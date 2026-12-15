@@ -17,6 +17,12 @@ process.env.API_RATE_BURST = '100000';
 process.env.API_UPLOAD_RATE_PER_SECOND = '100000';
 process.env.API_UPLOAD_RATE_BURST = '100000';
 
+/**
+ * How long a test waits for the detached mails (AuthService.drain). drain() gives up after 8 s by default, which is right for a
+ * shutdown but not for a test on a loaded runner: the mail then arrives after the test has read the list.
+ */
+export const MAIL_WAIT_MS = 120_000;
+
 export interface Harness { app: NestExpressApplication; base: string; owner: pg.Client; close(): Promise<void> }
 
 export async function start(extra: Parameters<typeof import('../app.js').createApp>[0] = []): Promise<Harness> {

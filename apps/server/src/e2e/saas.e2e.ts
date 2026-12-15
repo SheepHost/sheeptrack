@@ -3,7 +3,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { Client, start, type Harness } from './harness.js';
+import { Client, start, type Harness, MAIL_WAIT_MS } from './harness.js';
 
 const OPERATOR_EMAIL = `operator-${randomUUID()}@e2e.test`;
 process.env.REQUIRE_EMAIL_VERIFICATION = 'true';
@@ -25,7 +25,7 @@ after(() => h?.close());
 
 const q = (sql: string, params: unknown[] = []) => h.owner.query(sql, params);
 /** resend-verification and forgot-password answer before sending: wait for the detached mail before reading it. */
-const mailsSent = () => h.app.get(AuthService, { strict: false }).drain();
+const mailsSent = () => h.app.get(AuthService, { strict: false }).drain(MAIL_WAIT_MS);
 const tokenFor = (email: string) => {
   const m = [...mails].reverse().find((x) => x.to === email);
   return /token=([\w-]+)/.exec(m?.text ?? '')?.[1] ?? '';
