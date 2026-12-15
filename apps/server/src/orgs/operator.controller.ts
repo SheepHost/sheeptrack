@@ -7,7 +7,7 @@ import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { BillingPriceDto, BillingProductDto, BillingSettingsDto } from '../billing/billing-admin.dto.js';
-import { BillingService, renewing } from '../billing/billing.service.js';
+import { BillingService, PAID, renewing } from '../billing/billing.service.js';
 import { QUOTA_KEYS, isSoldPlan } from '../billing/catalog.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { config } from '../config.js';
@@ -67,6 +67,16 @@ export class OperatorController {
   async updatePlan(@Tenant() t: TenantStore, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdatePlanDto) {
     const p = this.operator(t);
     validatePlanJson(dto.limits, dto.features);
+    if (dto.stripePriceId !== undefined) {
+      // The webhook recognizes a legacy subscription by the plan's Stripe price: changing it under a paying organization would send
+      // that organization to the default plan on its next event, while Stripe keeps charging the old price.
+      const current = await this.prisma.plan.findUnique({ where: { id }, select: { stripePriceId: true } });
+      if (!current) throw new NotFoundException();
+      if (current.stripePriceId && current.stripePriceId !== dto.stripePriceId) {
+        const paying = await this.prisma.organization.count({ where: { planId: id, stripeSubscriptionId: { not: null }, billingStatus: { in: [...PAID] } } });
+        if (paying) throw new HttpException({ statusCode: 409, message: 'Organizations pay for this plan at its current Stripe price: create another plan for the new price', organizations: paying }, HttpStatus.CONFLICT);
+      }
+    }
     const plan = await this.prisma.plan.update({ where: { id }, data: { name: dto.name, limits: dto.limits as object | undefined, features: dto.features as object | undefined, stripePriceId: dto.stripePriceId, monthlyPriceCents: dto.monthlyPriceCents } })
       .catch((e) => { throw dbCode(e) === 'P2002' ? new HttpException('Plan name or Stripe price already used', HttpStatus.CONFLICT) : new NotFoundException(); });
     await this.admin.log(p.id, 'operator.plan.update', id, { fields: Object.keys(dto).filter((k) => (dto as Record<string, unknown>)[k] !== undefined) });
@@ -128,23 +138,40 @@ export class OperatorController {
     return row;
   }
 
-  /** Registers a Stripe price for a product; its currency and amount are read from Stripe at once (never typed in). */
+  /**
+   * Registers a Stripe price for a product; its currency and amount are read from Stripe at once (never typed in). A price removed
+   * earlier is put back on sale (same product only: the product of a price is what subscriptions at that price are entitled to).
+   */
   @Post('billing/prices')
   async addBillingPrice(@Tenant() t: TenantStore, @Body() dto: BillingPriceDto) {
     const p = this.operator(t);
     if (!isSoldPlan(dto.productKey) || !(await this.prisma.billingProduct.findUnique({ where: { key: dto.productKey } }))) throw new HttpException(`unknown product "${dto.productKey}" (premium or enterprise)`, HttpStatus.BAD_REQUEST);
-    await this.prisma.billingPrice.create({ data: { stripePriceId: dto.stripePriceId, productKey: dto.productKey } })
-      .catch(() => { throw new HttpException('Stripe price already registered', HttpStatus.CONFLICT); });
+    const existing = await this.prisma.billingPrice.findUnique({ where: { stripePriceId: dto.stripePriceId } });
+    if (existing && (!existing.removedAt || existing.productKey !== dto.productKey)) throw new HttpException('Stripe price already registered', HttpStatus.CONFLICT);
+    if (existing) {
+      const n = await this.prisma.billingPrice.updateMany({ where: { stripePriceId: dto.stripePriceId, removedAt: { not: null } }, data: { removedAt: null, refreshedAt: null } });
+      if (!n.count) throw new HttpException('Stripe price already registered', HttpStatus.CONFLICT); // put back by a concurrent request
+    } else {
+      await this.prisma.billingPrice.create({ data: { stripePriceId: dto.stripePriceId, productKey: dto.productKey } })
+        .catch(() => { throw new HttpException('Stripe price already registered', HttpStatus.CONFLICT); });
+    }
     await this.billing.refreshPrices(true);
-    await this.admin.log(p.id, 'operator.billing.price.add', dto.stripePriceId, { productKey: dto.productKey });
+    await this.admin.log(p.id, existing ? 'operator.billing.price.restore' : 'operator.billing.price.add', dto.stripePriceId, { productKey: dto.productKey });
     return this.prisma.billingPrice.findUniqueOrThrow({ where: { stripePriceId: dto.stripePriceId } });
   }
 
+  /**
+   * Takes a price off sale. The row is kept (`removedAt`): subscriptions already billed at this price keep the plan it stands for
+   * (Stripe keeps charging it), and a plan change replaces it with a price on sale. Deleting the row would make the webhook treat
+   * the line as unknown and drop those organizations to the free tier.
+   */
   @Delete('billing/prices/:id')
   @HttpCode(204)
   async removeBillingPrice(@Tenant() t: TenantStore, @Param('id') id: string) {
     const p = this.operator(t);
-    const row = await this.prisma.billingPrice.delete({ where: { stripePriceId: id } }).catch(() => { throw new NotFoundException(); });
+    const row = await this.prisma.billingPrice.findUnique({ where: { stripePriceId: id } });
+    if (!row || row.removedAt) throw new NotFoundException();
+    await this.prisma.billingPrice.update({ where: { stripePriceId: id }, data: { removedAt: new Date(), active: false } });
     await this.admin.log(p.id, 'operator.billing.price.remove', id, { productKey: row.productKey });
   }
 

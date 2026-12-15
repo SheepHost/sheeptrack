@@ -74,6 +74,13 @@ describe('planAction', () => {
     expect(planAction('enterprise', 'enterprise', true, 5, 6)).toBe('seats');
     expect(planAction('enterprise', 'enterprise', true, 5, 4)).toBe('seats');
     expect(planAction('enterprise', 'enterprise', true, null, 3)).toBe('seats'); // an old subscription without seat cap: moves to paid seats
+    // a decrease is scheduled: choosing what is paid now again keeps it (no charge); other choices are unchanged
+    expect(planAction('premium', 'premium', true, null, 3, true)).toBe('keep');
+    expect(planAction('enterprise', 'enterprise', true, 8, 8, true)).toBe('keep');
+    expect(planAction('enterprise', 'enterprise', true, 8, 6, true)).toBe('seats');
+    expect(planAction('premium', 'enterprise', true, 8, 8, true)).toBe('downgrade');
+    expect(planAction('enterprise', 'free', false, null, 3, true)).toBe('subscribe');
+    expect(chargesNow('keep', 8, 8)).toBe(false);
   });
   it('up and down', () => {
     expect(planAction('enterprise', 'premium', true, null, 3)).toBe('upgrade');

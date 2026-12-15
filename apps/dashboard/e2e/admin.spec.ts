@@ -25,12 +25,15 @@ const detail = (r: ReturnType<typeof row>, over: Record<string, unknown> = {}) =
 interface Fake {
   operator: boolean; rows: Record<string, unknown>[]; plans: Record<string, unknown>[]; overviewStatus: number; patchDelay: number; patchStatus: number;
   grant: boolean; calls: { patch: unknown[]; deletion: number; deletePlan: string[]; operatorCalls: number; orgQueries: string[] };
+  prices: { stripePriceId: string; productKey: string; currency: string | null; unitAmount: number | null; active: boolean; removedAt: string | null; refreshedAt: string | null; createdAt: string }[];
 }
+const price = (id: string, removedAt: string | null = null) => ({ stripePriceId: id, productKey: 'premium', currency: 'eur', unitAmount: 1999, active: !removedAt, removedAt, refreshedAt: '2026-12-05T10:00:00Z', createdAt: '2026-12-01T10:00:00Z' });
 const fresh = (): Fake => ({
   operator: true, rows: [row(1), row(2, { name: 'Zeta', plan: null, billingStatus: 'none' })],
   plans: [{ id: 'plan-a', name: 'Pro', limits: { events_per_month: 10_000 }, features: { sso: true }, stripePriceId: 'price_pro', monthlyPriceCents: 1999, _count: { organizations: 2 } },
     { id: 'plan-b', name: 'Spare', limits: {}, features: {}, stripePriceId: null, monthlyPriceCents: null, _count: { organizations: 0 } }],
   overviewStatus: 200, patchDelay: 0, patchStatus: 200, grant: true, calls: { patch: [], deletion: 0, deletePlan: [], operatorCalls: 0, orgQueries: [] },
+  prices: [price('price_live'), price('price_old', '2026-12-10T10:00:00Z')],
 });
 
 const consoleErrors = new WeakMap<Page, string[]>();
@@ -90,7 +93,22 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
       return reply(204, {});
     }
     if (op === '/billing/status') return reply(200, { multiTenant: true, hosted: true, secretKey: true, webhookSecret: false, mode: 'test', apiBase: null, prices: { total: 3, active: 2, unread: 1, lastRefresh: '2026-12-05T10:00:00Z' }, defaultCurrency: 'eur' });
-    if (op === '/billing') return reply(200, { settings: { defaultCurrency: 'eur', freeLimits: { events_per_month: 1000 }, premiumLimits: { events_per_month: 1_000_000 }, enterpriseLimits: { events_per_month: 5_000_000 } }, products: [] });
+    if (op === '/billing') return reply(200, { settings: { defaultCurrency: 'eur', freeLimits: { events_per_month: 1000 }, premiumLimits: { events_per_month: 1_000_000 }, enterpriseLimits: { events_per_month: 5_000_000 } },
+      products: [{ key: 'premium', kind: 'plan', name: 'Premium', description: '', active: true, sortOrder: 1, prices: s.prices }] });
+    const pr = /^\/billing\/prices(?:\/([^/]+))?$/.exec(op);
+    if (pr && req.method() === 'DELETE') { // the row stays, marked removed (subscribers keep it)
+      const p = s.prices.find((x) => x.stripePriceId === pr[1] && !x.removedAt);
+      if (!p) return reply(404, { message: 'not found' });
+      Object.assign(p, { removedAt: '2026-12-15T10:00:00Z', active: false });
+      return reply(204, {});
+    }
+    if (pr && req.method() === 'POST') {
+      const body = req.postDataJSON() as { stripePriceId: string };
+      const p = s.prices.find((x) => x.stripePriceId === body.stripePriceId);
+      if (p && !p.removedAt) return reply(409, { message: 'Stripe price already registered' });
+      if (p) Object.assign(p, { removedAt: null, active: true }); else s.prices.push(price(body.stripePriceId));
+      return reply(201, s.prices.find((x) => x.stripePriceId === body.stripePriceId));
+    }
     return reply(404, { message: 'unknown' });
   });
 }
@@ -250,6 +268,30 @@ test('billing page reports Stripe state without showing any key', async ({ page 
   await expect(page.locator('[data-test="webhook-secret"]')).toHaveText('Missing');
   await expect(page.locator('[data-test="mode"]')).toHaveText('Test mode');
   await expect(page.locator('[data-test="prices-unread"]')).toHaveText('1');
+});
+
+test('a removed price stays listed as removed, with no remove button; removing says subscribers keep it; adding the same id puts it back on sale', async ({ page }) => {
+  const s = fresh();
+  await mockApi(page, s);
+  await page.goto('/admin/billing');
+  const item = (id: string) => page.locator('[data-test="product-premium"] li').filter({ hasText: id });
+  await expect(item('price_old')).toContainText('Removed');
+  await expect(item('price_old').getByRole('button', { name: 'Remove' })).toHaveCount(0);
+  await expect(item('price_live')).toContainText('Sellable');
+  await item('price_live').getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByText('Organizations already billed at this price keep their plan')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(item('price_live')).toContainText('Removed');
+  await expect(item('price_live').getByRole('button', { name: 'Remove' })).toHaveCount(0);
+  expect(s.prices.find((p) => p.stripePriceId === 'price_live')?.removedAt).toBeTruthy();
+  await expect(page.getByRole('dialog')).toHaveCount(0); // the closing sheet keeps the page inert until it is gone
+  await page.locator('[data-test="product-premium"] input').fill('price_old');
+  await expect(page.locator('[data-test="product-premium"] input')).toHaveValue('price_old');
+  const posted = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/operator/billing/prices'));
+  await page.locator('[data-test="product-premium"]').getByRole('button', { name: 'Add', exact: true }).click();
+  expect((await posted).postDataJSON()).toEqual({ productKey: 'premium', stripePriceId: 'price_old' });
+  await expect(item('price_old')).toContainText('Sellable');
+  await expect(item('price_old').getByRole('button', { name: 'Remove' })).toHaveCount(1);
 });
 
 test.afterEach(({ page }) => { expect(consoleErrors.get(page) ?? [], 'no error in the browser console').toEqual([]); });
