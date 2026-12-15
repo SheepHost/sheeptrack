@@ -15,8 +15,6 @@ internal class OfflineQueue(private val dir: File, private val maxBytes: Long = 
 
     private var counter = 0
 
-    init { dir.mkdirs() }
-
     companion object {
         const val CONSENT_PATH = "/i/v1/consent"
         /**
@@ -54,6 +52,7 @@ internal class OfflineQueue(private val dir: File, private val maxBytes: Long = 
     @Synchronized
     fun add(path: String, body: ByteArray, nowMs: Long = System.currentTimeMillis()): Boolean {
         if (path.length + 1L + body.size > maxBytes) return false
+        dir.mkdirs() // here rather than at construction, which may happen on the main thread
         val tmp = File(dir, ".tmp")
         tmp.outputStream().use { it.write((path + "\n").toByteArray()); it.write(body) }
         // Locale.ROOT: the default locale may print digits of another script (Arabic-Indic...), which would break the sort order and the ".req" listing

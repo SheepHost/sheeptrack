@@ -10,9 +10,10 @@ import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.zip.GZIPInputStream
 
-/** The Application of a unit test: only the two things the SDK reads from it. */
+/** The Application of a unit test: only what the SDK reads from it. The SDK state lives in the no-backup folder, `files/nobackup`. */
 class FakeApp(private val files: File) : Application() {
     override fun getFilesDir(): File = files
+    override fun getNoBackupFilesDir(): File = File(files, "nobackup")
     override fun getPackageName(): String = "io.sheeptrack.test"
 }
 
@@ -22,7 +23,6 @@ internal class FakeDevice(app: Application) : Device(app) {
     override fun online() = online
     override fun unmetered() = true
     override fun context(): Map<String, Any?> = emptyMap()
-    override fun flagProps(traits: Map<String, Any?>): Map<String, Any?> = traits
     override fun onNetworkAvailable(cb: () -> Unit) {}
     override val debuggable get() = false
 }
@@ -37,6 +37,7 @@ class FakeBackend {
     @Volatile var retryAfter: String? = null
     @Volatile var config: JSONObject = ClientHarness.config()
     @Volatile var configGate: java.util.concurrent.CountDownLatch? = null
+    @Volatile var flagDefs: String = """{"flags":[]}"""
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/") { ex ->
             val raw = ex.requestBody.readBytes()
@@ -44,7 +45,7 @@ class FakeBackend {
             val path = ex.requestURI.path
             val (code, out) = when {
                 path == "/i/v1/config" -> { configGate?.await(10, java.util.concurrent.TimeUnit.SECONDS); (statuses["/i/v1/config"] ?: 200) to config.toString() }
-                path == "/i/v1/flags/definitions" -> 200 to """{"flags":[]}"""
+                path == "/i/v1/flags/definitions" -> 200 to flagDefs
                 path == "/i/v1/flags" -> 200 to """{"flags":{}}"""
                 else -> { requests += Req(path, ex.requestURI.query, String(bytes)); (statuses.entries.firstOrNull { path.startsWith(it.key) }?.value ?: 202) to "{}" }
             }
@@ -71,13 +72,13 @@ object ClientHarness {
 /** One SDK instance on a throw-away directory, talking to a [FakeBackend]. */
 internal class Sdk(tmp: TemporaryFolder, val backend: FakeBackend, config: JSONObject? = backend.config, seed: (File) -> Unit = {}, opts: (String) -> Options = { Options(host = it, environment = "dev", flushAt = 10_000, flushIntervalMs = 3_600_000) }) {
     val files: File = tmp.newFolder()
-    val dir = File(files, "sheeptrack").also { it.mkdirs() }
+    val dir = File(files, "nobackup/sheeptrack").also { it.mkdirs() }
     init {
         if (config != null) { backend.config = config; File(dir, "config.json").writeText(config.toString()) } // what the backend serves is what is cached
         seed(dir)
     }
     val device = FakeDevice(FakeApp(files))
-    val client = Client(FakeApp(files), "pk", opts(backend.host), device)
+    val client = Client(FakeApp(files), "pk", opts(backend.host), device).also { it.awaitLoaded(30_000) } // what the public API does before any call
     fun idle() = client.idle()
     /** emit, flush and wait: what the host app's call does by the end of the batch interval. */
     fun send(event: String, props: Map<String, Any?>? = null) { client.emit(event, props); client.flush(); idle() }

@@ -140,7 +140,7 @@ class ClientRejectionTest {
         val counted = java.io.File(first.dir, "queue").listFiles()!!.single { it.name.endsWith(".req") }
         assertEquals(OfflineQueue.MAX_REJECTIONS - 1, OfflineQueue(java.io.File(first.dir, "queue")).rejections(counted)) // kept, counted
         // the app restarts on the same directory: a new Client reads the count from the file
-        val again = Client(FakeApp(first.files), "pk", Options(host = backend.host, environment = "dev", flushAt = 10_000, flushIntervalMs = 3_600_000), FakeDevice(FakeApp(first.files)))
+        val again = Client(FakeApp(first.files), "pk", Options(host = backend.host, environment = "dev", flushAt = 10_000, flushIntervalMs = 3_600_000), FakeDevice(FakeApp(first.files))).also { it.awaitLoaded(30_000) }
         again.idle()
         assertEquals("the restart's own flush is the 20th answer: dropped", emptyList<String>(), java.io.File(first.dir, "queue").listFiles()!!.filter { it.name.endsWith(".req") }.map { it.name })
         assertEquals(2, backend.count("/i/v1/events"))
