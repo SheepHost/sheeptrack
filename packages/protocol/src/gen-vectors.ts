@@ -10,6 +10,9 @@ const flags: FlagDefinition[] = [
   { key: 'email-domain', active: true, rollout_percent: 100, groups: [{ conditions: [{ property: 'email', operator: 'regex', value: '@example\\.com$' }] }, { conditions: [{ property: 'age', operator: 'gte', value: 18 }, { property: 'name', operator: 'is_set' }], variant: 'x' }], variants: [{ key: 'x', weight: 100 }] },
   { key: 'semver-gate', active: true, rollout_percent: 100, groups: [{ conditions: [{ property: 'app_version', operator: 'semver_gte', value: '2.0.0' }] }] },
   { key: 'semver-legacy', active: true, rollout_percent: 100, groups: [{ conditions: [{ property: 'app_version', operator: 'semver_lt', value: '1.4.0' }] }] },
+  // JSON nulls where a field is optional: they mean "not set" (?? and ?. in evaluateFlag), a null weight counts as 0, a null payload is a payload.
+  { key: 'json-nulls', active: true, rollout_percent: 60, groups: [{ conditions: [{ property: 'plan', operator: 'eq', value: 'beta' }], rollout_percent: null, variant: null }, { conditions: [], variant: '' }],
+    variants: [{ key: 'zero', weight: null }, { key: 'half', weight: 50 }, { key: 'rest', weight: 50 }], payloads: { half: null, rest: [1, { a: null }] } } as unknown as FlagDefinition,
 ];
 const users = Array.from({ length: 40 }, (_, i) => `user-${i}`).concat(['anon_9f3c1a', 'éàü-ünicode', '']);
 const propsets: Record<string, unknown>[] = [

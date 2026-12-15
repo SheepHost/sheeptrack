@@ -47,13 +47,16 @@ class ReplayStateTest {
         assertEquals("not_sampled", state(sampled = false, wifiOnly = true, unmetered = false))
     }
 
-    @Test fun triggersReplaceSampling() {
+    @Test fun triggersRecordSessionsOutsideTheSample() {
+        // Same rule as the web SDK and Client.mayRecord(): a trigger only adds sessions; a sampled session is recorded anyway.
         val t = triggers("""{"events":["checkout"]}""")
-        assertEquals("trigger_not_met", state(t = t, sampled = true))
+        assertEquals("on", state(t = t, sampled = true))
+        assertEquals("trigger_not_met", state(t = t, sampled = false))
         t.event("checkout")
         assertEquals("on", state(t = t, sampled = false)) // a fired trigger records even an unsampled session
         t.reset()
         assertEquals("trigger_not_met", state(t = t, sampled = false))
+        assertEquals("not_sampled", state(t = none, sampled = false))
     }
 
     private fun replayCfg(enabled: Boolean, rate: Double = 1.0): JSONObject =

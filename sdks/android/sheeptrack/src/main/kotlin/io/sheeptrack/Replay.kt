@@ -35,6 +35,8 @@ internal class ReplayRecorder(private val c: Client) {
     private var chunkSid: String? = null
     private var act: Activity? = null
     private var userPaused = false
+    /** The server refused a chunk with 403 (no replay consent on record, or replay switched off): no capture until resume() or the next launch, like the web SDK. */
+    @Volatile private var refused = false
     private var running = false
     private var inFlight = false
     private val encodeGate = EncodeGate(MAX_PENDING_ENCODE) // frames handed to the encoder and not yet recycled
@@ -55,21 +57,24 @@ internal class ReplayRecorder(private val c: Client) {
         }
     }
 
-    private fun active(a: Activity) = a.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0 && !userPaused && c.opt.replay.enabled && c.allowed("replay") && c.config?.let { it.replayEnabled && c.triggers.allows() && (c.triggers.any || sampled(it)) } == true &&
+    private fun active(a: Activity) = a.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0 && !userPaused && !refused && c.opt.replay.enabled && c.mayRecord() &&
         a.window.decorView.getTag(R.id.sheeptrack_no_capture) != true
 
-    // Sampling decision is sticky per process run, derived from the session id so a session is wholly in or out.
-    private fun sampled(cfg: Config): Boolean = (murmur3(c.sessionId ?: "") / 4294967296.0) < cfg.replaySampleRate
-
-    /** The `$replay` value of the next `$screen` (see [replayState]); null while no config is known. */
+    /** The `$replay` value of the next `$screen` (see [replayState]); null while no config is known. Same sampling as Client.mayRecord(). */
     fun state(): String? {
         val cfg = c.config
-        return replayState(cfg, c.opt.replay.enabled, userPaused, c.allowed("replay"), c.triggers, cfg != null && sampled(cfg),
+        val sampled = cfg != null && murmur3(c.sessionId ?: "") / 4294967296.0 < cfg.replaySampleRate
+        // A 403 on a chunk stops capture until resume(): reported as the web SDK does (switched off, or no consent on record).
+        if (refused && cfg != null && !userPaused) return if (!cfg.replayEnabled) "disabled" else "no_consent"
+        return replayState(cfg, c.opt.replay.enabled, userPaused, c.replayConsented(), c.triggers, sampled,
             c.opt.replay.wifiOnly || cfg?.wifiOnly == true, c.device.unmetered())
     }
 
     fun pause() { userPaused = true; flushChunk() }
-    fun resume() { userPaused = false; refresh() }
+    fun resume() { userPaused = false; refused = false; refresh() }
+
+    /** Main thread. A 403 on a chunk: what is being built is dropped (the server would refuse it too) and capture stops. */
+    fun refuse() { refused = true; discard() }
 
     fun refresh() { act?.let { wake(it) } }
     fun discard() = synchronized(chunkLock) { chunk.take(); Unit }
@@ -176,7 +181,7 @@ internal class ReplayRecorder(private val c: Client) {
     /** Closes the current chunk -> gzip -> queue. sync=true is for callers already on a background thread. */
     fun flushChunk(sync: Boolean = false) {
         val (data, sid) = synchronized(chunkLock) { if (chunk.isEmpty) return; chunk.take() to chunkSid }
-        if (sid == null || !c.allowed("replay")) return
+        if (sid == null || !c.replayConsented()) return
         val seq = c.nextSeq(); val distinct = c.distinctId; val consent = c.consentState()
         // Disk full, a failing encoder or a rejected task (executor gone, no thread left): the chunk is lost, the host app is not.
         val job: () -> Unit = {
@@ -230,8 +235,7 @@ internal fun replayState(cfg: Config?, localEnabled: Boolean, paused: Boolean, a
     paused -> "paused"
     !localEnabled || !cfg.replayEnabled -> "disabled"
     !allowed -> "no_consent"
-    !triggers.allows() -> "trigger_not_met"
-    !triggers.any && !sampled -> "not_sampled"
+    !sampled && !triggers.fired -> if (triggers.any) "trigger_not_met" else "not_sampled"
     wifiOnly && !unmetered -> "wifi_only"
     else -> "on"
 }

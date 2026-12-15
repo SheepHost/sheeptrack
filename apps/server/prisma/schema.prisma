@@ -78,6 +78,8 @@ model BillingPrice {
   unitAmount    Int?           @map("unit_amount")
   /// false = not sold any more (archived or not monthly at Stripe); still recognized on existing subscriptions
   active        Boolean        @default(true)
+  /// Removed from sale by the operator: never offered again, but still recognized on the subscriptions billed at this price
+  removedAt     DateTime?      @map("removed_at") @db.Timestamptz
   refreshedAt   DateTime?      @map("refreshed_at") @db.Timestamptz
   createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz
 

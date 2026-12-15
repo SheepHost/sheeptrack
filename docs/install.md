@@ -33,7 +33,7 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 |---|---|---|
 | `POSTGRES_PASSWORD` | yes | password of the `postgres` superuser (startup migrations only: the server process does not receive it) |
 | `APP_DB_PASSWORD` | yes | password of the `sheeptrack_app` role (application, RLS) |
-| `BACKUP_DB_PASSWORD` | no (recommended) | password of the `sheeptrack_backup` role (read-only, used by the daily `pg_dump`). Created and synced at startup. When set, the server process runs without the owner credentials; when unset, the backup keeps using the owner connection as before, so an existing install still starts |
+| `BACKUP_DB_PASSWORD` | no (recommended) | password of the `sheeptrack_backup` role (read-only, used by the daily `pg_dump`; it reads the SheepTrack database only). Created and synced at startup. When set, the server process runs without the owner credentials; when unset, the backup keeps using the owner connection as before, so an existing install still starts |
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | yes | object storage |
 | `PUBLIC_URL` | yes | public URL of the instance, e.g. `https://analytics.example.com` |
 | `S3_BUCKET`, `S3_REGION` | no | default to `sheeptrack`, `us-east-1` |

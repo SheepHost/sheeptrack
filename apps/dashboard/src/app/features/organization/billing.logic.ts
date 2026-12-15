@@ -48,16 +48,21 @@ export function extraModules(catalog: BillingCatalog | null | undefined, key: Pl
   return (planOf(catalog, key)?.modules ?? []).filter((m) => !below.has(m));
 }
 
-export type PlanAction = 'current' | 'subscribe' | 'upgrade' | 'downgrade' | 'seats';
+export type PlanAction = 'current' | 'subscribe' | 'upgrade' | 'downgrade' | 'seats' | 'keep';
 
 /**
  * What the button of a plan card does. No live subscription: every sold plan is a Checkout. Otherwise the plan of the subscription is
  * "current" (Enterprise: or a seat change when the seats differ), a higher plan is an upgrade (billed now), a lower one a downgrade
- * (applied at the period end). `current` is the plan of the subscription, `paid` whether it is live.
+ * (applied at the period end). `current` is the plan paid for this period (rights kept after a decrease included), `paid` whether the
+ * subscription is live. `pending`: a decrease is scheduled for the period end; choosing what is paid now again is "keep", which cancels
+ * that decrease at no charge.
  */
-export function planAction(target: SoldPlan, current: PlanKey, paid: boolean, seatsNow: number | null, seatsWanted: number): PlanAction {
+export function planAction(target: SoldPlan, current: PlanKey, paid: boolean, seatsNow: number | null, seatsWanted: number, pending = false): PlanAction {
   if (!paid) return 'subscribe';
-  if (target === current) return target === 'enterprise' && seatsNow !== seatsWanted ? 'seats' : 'current';
+  if (target === current) {
+    if (target === 'enterprise' && seatsNow !== seatsWanted) return 'seats';
+    return pending ? 'keep' : 'current';
+  }
   return PLAN_ORDER.indexOf(target) > PLAN_ORDER.indexOf(current) ? 'upgrade' : 'downgrade';
 }
 

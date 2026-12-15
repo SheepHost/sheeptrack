@@ -446,7 +446,9 @@ function trigger(name: string) {
   const t = cfg?.replay.triggers;
   if (!t || rp) return;
   const path = location.pathname + location.search;
-  if ((name === '$error' && t.on_error) || t.events?.includes(name) || (name === '$pageview' && t.url_patterns?.some((p) => glob(p, path)))) maybeReplay(true);
+  // Lists only (a string `events` would substring-match), strings only, `on_error` strictly true: same reading as the Android SDK.
+  const any = (a: unknown, f: (s: string) => boolean) => Array.isArray(a) && a.some((s) => typeof s === 'string' && f(s));
+  if ((name === '$error' && t.on_error === true) || any(t.events, (e) => e === name) || (name === '$pageview' && any(t.url_patterns, (p) => glob(p, path)))) maybeReplay(true);
 }
 
 // ---- pageviews (History API + popstate) ----

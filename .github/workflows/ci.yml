@@ -162,6 +162,8 @@ jobs:
         env:
           DATABASE_URL: postgresql://sheeptrack_app:change-me-app@localhost:${{ job.services.postgres.ports['5432'] }}/sheeptrack
           DATABASE_MIGRATE_URL: postgresql://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/sheeptrack
+          # The backup role is created by migrate.mjs: the backup test dumps with it and db-grants.e2e.ts checks its grants.
+          DATABASE_BACKUP_URL: postgresql://sheeptrack_backup:change-me-backup@localhost:${{ job.services.postgres.ports['5432'] }}/sheeptrack
           S3_ENDPOINT: http://localhost:${{ job.services.s3.ports['9000'] }}
         run: |
           cp .env.example .env
