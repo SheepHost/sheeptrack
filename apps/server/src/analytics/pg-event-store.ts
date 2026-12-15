@@ -43,7 +43,7 @@ function translate(e: unknown): unknown {
 @Injectable()
 export class PgEventStore extends EventStore {
   /**
-   * Forks (trend series, shards) each hold a connection: bounded, so analytics can never take the whole pool. The slots are shared
+   * Forks (trend series, web analytics queries) each hold a connection: bounded, so analytics can never take the whole pool. The slots are shared
    * fairly between organizations (round robin), the queue is bounded and a query waits a limited time.
    */
   private readonly slot = fairLimiter(config.analyticsConcurrency, { maxQueue: config.analyticsQueueMax, maxQueuePerKey: config.analyticsQueuePerOrg, waitMs: config.analyticsQueueWaitMs });
