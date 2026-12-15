@@ -8,9 +8,20 @@ name: release
 # (release-sdk.yml): tags created with the default token do not start other workflows, so
 # that workflow is called from here instead of relying on the sdk-web-v* tag.
 
+#
+# Manual run ("Run workflow" on main): publishes the version currently in the package's
+# package.json, for a release that was tagged but never reached npm. It refuses a version
+# npm already has.
+
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      path:
+        description: Package to publish (its current package.json version)
+        type: choice
+        options: [packages/sdk-web, packages/cli]
 
 permissions:
   contents: read
@@ -18,6 +29,7 @@ permissions:
 jobs:
   release-please:
     name: release pull request
+    if: github.event_name == 'push'
     runs-on: pitlane
     permissions:
       contents: write
@@ -34,7 +46,12 @@ jobs:
   publish:
     name: publish to npm
     needs: release-please
-    if: needs.release-please.outputs.paths_released != '' && needs.release-please.outputs.paths_released != '[]'
+    # !cancelled(): on a manual run release-please is skipped, which would otherwise skip this job too.
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+        (needs.release-please.result == 'success' && needs.release-please.outputs.paths_released != '' && needs.release-please.outputs.paths_released != '[]')
+      )
     # Stays on GitHub-hosted runners: npm provenance (OIDC) is not supported on self-hosted runners.
     runs-on: ubuntu-latest
     permissions:
@@ -42,7 +59,7 @@ jobs:
       id-token: write # npm provenance
     strategy:
       matrix:
-        path: ${{ fromJSON(needs.release-please.outputs.paths_released) }}
+        path: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.path) || needs.release-please.outputs.paths_released) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -52,6 +69,21 @@ jobs:
         with:
           node-version: '24'
           registry-url: https://registry.npmjs.org
+      # npm rejects a provenance-signed package whose repository.url is missing (0.7.0 to 0.9.0 of the
+      # web SDK were refused that way, behind pnpm's bare ERR_PNPM_FAILED_TO_PUBLISH): fail here with a clear
+      # message instead, and refuse a version npm already has.
+      - name: check package metadata
+        env:
+          PKG_PATH: ${{ matrix.path }}
+        run: |
+          name=$(node -p "require('./$PKG_PATH/package.json').name")
+          version=$(node -p "require('./$PKG_PATH/package.json').version")
+          repo=$(node -p "(require('./$PKG_PATH/package.json').repository || {}).url || ''")
+          if [ -z "$repo" ]; then echo "::error::$PKG_PATH/package.json has no repository.url; npm refuses provenance without it"; exit 1; fi
+          if npm view "$name@$version" version --registry https://registry.npmjs.org >/dev/null 2>&1; then
+            echo "::error::$name@$version is already on npm"; exit 1
+          fi
+          echo "publishing $name@$version"
       - run: pnpm install --frozen-lockfile
       # "{path}..." also builds the workspace dependencies (@sheeptrack/protocol, consumed from dist/);
       # --if-present because @sheeptrack/cli has no build step.
@@ -64,7 +96,11 @@ jobs:
   sdk-sizes:
     name: web SDK size record
     needs: [release-please, publish]
-    if: contains(fromJSON(needs.release-please.outputs.paths_released), 'packages/sdk-web')
+    if: >-
+      !cancelled() && needs.publish.result == 'success' && (
+        (github.event_name == 'workflow_dispatch' && inputs.path == 'packages/sdk-web') ||
+        (github.event_name == 'push' && contains(fromJSON(needs.release-please.outputs.paths_released || '[]'), 'packages/sdk-web'))
+      )
     permissions:
       contents: read
     uses: ./.github/workflows/release-sdk.yml
