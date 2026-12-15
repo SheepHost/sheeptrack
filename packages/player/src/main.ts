@@ -4,8 +4,9 @@ import type { Engine } from './engine.js';
 import { DomEngine } from './dom-engine.js';
 import { FramesEngine } from './frames-engine.js';
 import { restartAt } from './checkpoints.js';
-import { parseParentMessage, LOG_LEVELS, PROTOCOL_VERSION, SPEEDS, type ConsoleEntry, type LoadMeta, type Marker, type NetworkEntry, type PlayerMessage, type PlayerMode } from './messages.js';
-import { addRange, contextAt, density, loadedInactiveRanges, skipTarget, type Range } from './activity.js';
+import { labelBatches } from './labels.js';
+import { parseParentMessage, LOG_LEVELS, PROTOCOL_VERSION, SPEEDS, type ConsoleEntry, type LoadMeta, type Marker, type NetworkEntry, type PlayerMessage, type PlayerMode, type Segment } from './messages.js';
+import { addRange, contextAt, loadedInactiveRanges, skipTarget, type Range } from './activity.js';
 import { filterConsole, filterNetwork, fmtMs, fmtSize, isFailed, reqStart, waterfall, type Level } from './panels.js';
 
 const fr = navigator.language.startsWith('fr');
@@ -36,7 +37,11 @@ let dragging = false, dragMs = 0;
 const seen = new Set<string>();
 
 const total = () => meta.durationMs ?? (meta.chunks?.length ? meta.chunks[meta.chunks.length - 1].last_ts - meta.chunks[0].first_ts : engine?.loadedEnd() ?? 0);
-const fmt = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+/** m:ss (h:mm:ss past an hour), whole seconds rounded down: the dashboard writes positions the same way (story.text.ts clock()). */
+const fmt = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), two = (n: number) => String(n).padStart(2, '0');
+  return h ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
+};
 
 // ---- labels ----
 const setLabel = (id: string, text: string) => { $(id).setAttribute('aria-label', text); $(id).title = text; };
@@ -85,7 +90,7 @@ function deliver() {
   if (!engine) return;
   while (pending.has(next)) {
     try {
-      addMarkers(engine.addChunk(next, pending.get(next)));
+      engine.addChunk(next, pending.get(next));
     } catch (e) {
       // A chunk the engine cannot take is skipped: the ones after it still play.
       console.warn(`[sheeptrack player] chunk ${next} skipped: ${e instanceof Error ? e.message : String(e)}`);
@@ -94,6 +99,10 @@ function deliver() {
     pending.delete(next++);
   }
   engine.setComplete(next >= meta.totalChunks);
+  // Click labels read in the recorded page: plain text only (SEC-07), so the dashboard can tell "Click on « Pay »".
+  const found = engine.takeLabels?.();
+  // In batches: the dashboard keeps at most LABELS_MAX per message, and a long session prefetched at once can have more clicks.
+  for (const items of labelBatches(found ?? [])) send({ type: 'labels', items });
   send({ type: 'progress', loaded: loaded(), total: meta.totalChunks });
   // Everything is loaded and the target is still beyond it (the recorded duration can exceed the last frame): go to the end instead of waiting forever.
   if (pendingSeek !== undefined && (pendingSeek <= engine.loadedEnd() || next >= meta.totalChunks)) {
@@ -125,9 +134,12 @@ function seek(ms: number) {
   if (resumeAfterSeek && !dragging) { resumeAfterSeek = false; engine.play(); }
 }
 
-// ---- timeline markers ----
-function addMarkers(items: Marker[]) {
+// ---- timeline markers (problems and comments, all from the dashboard) ----
+/** Replaces every marker: the dashboard sends the whole list each time (a deleted or edited comment must not keep its old marker). */
+function setMarkers(items: Marker[]) {
   const host = $('markers');
+  host.replaceChildren();
+  markers = []; seen.clear();
   const t = total() || 1;
   for (const m of items) {
     const key = `${m.kind}:${Math.round((m.t / t) * 400)}`; // coalesce markers closer than 1/400 of the track
@@ -138,7 +150,8 @@ function addMarkers(items: Marker[]) {
     b.className = 'marker';
     b.dataset.kind = m.kind;
     b.dataset.t = String(m.t);
-    b.title = `${m.kind} ${fmt(m.t)}${m.label ? ' — ' + m.label : ''}`;
+    // The kind is only for styling (data-kind): the label is the plain sentence the dashboard sent.
+    b.title = m.label ? `${fmt(m.t)} — ${m.label}` : fmt(m.t);
     b.setAttribute('aria-label', b.title);
     b.addEventListener('click', (e) => { e.stopPropagation(); seek(m.t); send({ type: 'markerClick', marker: m }); });
     host.append(b);
@@ -148,6 +161,37 @@ function addMarkers(items: Marker[]) {
 function placeMarkers() {
   const t = total() || 1;
   for (const b of $('markers').children as HTMLCollectionOf<HTMLElement>) b.style.left = `${Math.min(100, (Number(b.dataset.t) / t) * 100)}%`;
+  for (const el of $('segments').children as HTMLCollectionOf<HTMLElement>) {
+    const start = Number(el.dataset.start), end = Number(el.dataset.end);
+    el.style.left = `${Math.min(100, (start / t) * 100)}%`;
+    el.style.width = `${Math.max(0, Math.min(100, (end / t) * 100) - Math.min(100, (start / t) * 100))}%`;
+  }
+}
+
+// ---- page segments: one per page of the visit, labelled with its path (sent by the dashboard, shown with textContent) ----
+let segments: Segment[] = [];
+let segNow = -2;
+function setSegments(items: Segment[]) {
+  segments = [...items].sort((a, b) => a.start - b.start);
+  segNow = -2;
+  $('segments').replaceChildren(...segments.map((s) => {
+    const el = document.createElement('span');
+    el.className = 'seg';
+    el.dataset.start = String(s.start); el.dataset.end = String(s.end);
+    el.textContent = s.label;
+    el.title = `${s.label} ${fmt(s.start)}–${fmt(s.end)}`;
+    return el;
+  }));
+  placeMarkers();
+}
+/** Highlights the page being played. */
+function markSegment(cur: number) {
+  let i = -1;
+  for (let k = 0; k < segments.length; k++) if (segments[k].start <= cur) i = k; else break;
+  if (i === segNow) return;
+  segNow = i;
+  const els = $('segments').children;
+  for (let k = 0; k < els.length; k++) els[k].classList.toggle('now', k === i);
 }
 
 // ---- network / console panel (text only, via textContent) ----
@@ -222,11 +266,10 @@ function markRows(cur: number) {
   for (const r of shownRows) r.li.classList.toggle('future', r.t > cur);
 }
 
-// ---- activity: density graph, inactive stretches, automatic skipping ----
+// ---- activity: inactive stretches (hatched on the bar), automatic skipping ----
 let ranges: Range[] = [];
 const actTimes = new Set<number>();
 let actKey = '';
-const BUCKETS = 120;
 /** Time spans of the chunks delivered so far, across engine restarts (sorted, disjoint). Only meaningful with a chunk index. */
 let covered: Range[] = [];
 let finalCovered = false; // the last chunk was delivered at least once
@@ -261,7 +304,6 @@ function refreshActivity(tot: number) {
   actKey = key;
   // Recomputed before maybeSkip in the same frame: a range only spans data actually loaded (never a missing chunk).
   ranges = loadedInactiveRanges(times, cov.spans, cov.finalEnd);
-  $('density').replaceChildren(...density(times, tot, BUCKETS).map((v) => { const i = document.createElement('i'); i.style.height = `${Math.round(v * 100)}%`; return i; }));
   const t = tot || 1;
   $('idle').replaceChildren(...ranges.map((r) => {
     const i = document.createElement('i');
@@ -399,6 +441,7 @@ function frame(now: number) {
     send({ type: 'time', current: cur, total: tot, playing: engine.playing() });
     refreshInfo(cur);
     markRows(cur);
+    markSegment(cur);
   }
   requestAnimationFrame(frame);
 }
@@ -428,7 +471,9 @@ window.addEventListener('message', (e) => { // NOSONAR S2819: the origin is opaq
         send({ type: 'error', code: 'unsupported_version', message });
       }
       $('markers').replaceChildren();
-      for (const id of ['list-net', 'list-con', 'density', 'idle', 'url', 'vp']) $(id).replaceChildren();
+      for (const id of ['list-net', 'list-con', 'segments', 'idle', 'url', 'vp']) $(id).replaceChildren();
+      segments = []; segNow = -2;
+      $('panel').hidden = true; $('panel-btn').hidden = true; $('panel-btn').setAttribute('aria-pressed', 'false');
       markers = []; seen.clear(); pending.clear(); requested.clear(); pendingSeek = undefined; wantPlay = false; resumeAfterSeek = false;
       netItems = []; conItems = []; ranges = []; actKey = ''; infoText = ''; shownRows = []; actTimes.clear(); actList = []; actEngine = undefined; covered = []; finalCovered = false;
       mode = m.mode; meta = m.meta;
@@ -450,9 +495,12 @@ window.addEventListener('message', (e) => { // NOSONAR S2819: the origin is opaq
       root.toggleAttribute('data-page-view', pageView);
       engine?.setPageView?.(pageView, reportPage);
       break;
-    case 'markers': addMarkers(m.items); break;
-    case 'network': netItems = m.items; renderPanel(); addMarkers(m.items.filter(isFailed).map((n) => ({ t: n.t, kind: 'network' as const, label: `${n.method} ${n.url}` }))); break;
-    case 'console': conItems = m.items; renderPanel(); break;
+    case 'markers': setMarkers(m.items); break;
+    case 'segments': setSegments(m.items); break;
+    // Technical detail: only when the dashboard sends it (never on a public share link), so the panel button shows only then.
+    // Failed requests are not drawn here: the dashboard sends them as problem markers, once.
+    case 'network': netItems = m.items; $('panel-btn').hidden = false; renderPanel(); break;
+    case 'console': conItems = m.items; $('panel-btn').hidden = false; renderPanel(); break;
   }
   if (m.type === 'load' || m.type === 'chunk') { placeMarkers(); }
 });

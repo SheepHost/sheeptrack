@@ -6,52 +6,37 @@ import { Auth } from '../../core/auth';
 import { GlobalFilters } from '../../core/filters';
 import { Workspace } from '../../core/workspace';
 import { I18n } from '../../core/i18n';
-import { Badge, Button, ConfirmSheet, Input, Select, Sheet, Toasts, Toggle } from '../../ui';
-import { countryName, fmtDuration, valueOf } from '../observe/format';
+import { Button, ConfirmSheet, Icon, Input, Select, Sheet, Toasts, Toggle } from '../../ui';
+import { Ellipsis } from 'lucide-angular';
+import { valueOf } from '../observe/format';
 import { backQuery, listReturn } from './list-return';
 import { QUEUE_NAV_STATE, ReplayQueue, isQueueNavigation } from './replay-queue';
 import { SessionComments } from './session-comments';
-import { frustrationTone } from './sessions.logic';
 import { ReplaySource, SessionReplay } from './session-replay';
 import { ProjectGate } from '../observe/project-gate';
 
 /** Session page: header, sandboxed player with timeline, share link and deletion. */
 @Component({
   selector: 'st-session-player-page',
-  imports: [ProjectGate, Badge, Button, ConfirmSheet, Input, RouterLink, Select, SessionComments, SessionReplay, Sheet, Toggle],
+  imports: [ProjectGate, Button, ConfirmSheet, Icon, Input, RouterLink, Select, SessionComments, SessionReplay, Sheet, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
       <a class="back small" routerLink="/sessions" [queryParams]="backParams()">&larr; {{ t('nav.sessions') }}</a>
-      <div class="page-head">
-        <div class="stack">
-          <h1>{{ t('sessions.player') }}</h1>
-          @if (detail(); as d) {
-            <p class="meta muted small">
-              <code>{{ d.session.distinctId }}</code>
-              <span>{{ i18n.date(d.session.startedAt) }}</span>
-              <span class="num">{{ duration(d) }}</span>
-              @if (d.session.country) { <span>{{ country(d) }}</span> }
-              @if (d.session.platform) { <st-badge>{{ d.session.platform }}{{ d.session.os ? ' / ' + d.session.os : '' }}</st-badge> }
-              @if (d.session.appVersion) { <st-badge>{{ d.session.appVersion }}</st-badge> }
-              @if (d.session.errorCount) { <st-badge tone="danger">{{ t('sessions.nErrors', { n: d.session.errorCount }) }}</st-badge> }
-              @if (frustration(d); as tone) {
-                <st-badge [tone]="tone" [attr.title]="t('sessions.frustrationDetail', { rage: d.session.rageClicks ?? 0, dead: d.session.deadClicks ?? 0, ec: d.session.errorClicks ?? 0, errors: d.session.errorCount })">
-                  {{ t('sessions.frustrationN', { n: d.session.frustrationScore ?? 0 }) }}</st-badge>
-              }
-            </p>
-          }
-        </div>
-        <div class="row">
-          <st-toggle [checked]="queue.autoplay()" (checkedChange)="queue.setAutoplay($event)" [label]="t('sessions.autoplay')" />
-          @if (hasNext()) { <button st-button type="button" (click)="playNext(false)">{{ t('sessions.nextSession') }} &rarr;</button> }
-          @if (ws.canWrite()) { <button st-button type="button" (click)="openCollections()" [disabled]="!detail()">{{ t('playlists.addTo') }}</button> }
-          @if (ws.canWrite()) { <button st-button type="button" (click)="shareOpen.set(true)" [disabled]="!detail()">{{ t('sessions.share') }}</button> }
-          @if (ws.isAdmin()) { <button st-button variant="danger" type="button" (click)="deleteOpen.set(true)" [disabled]="!detail()">{{ t('sessions.delete') }}</button> }
-        </div>
-      </div>
       <st-session-replay #replay [source]="source()" [at]="at() ?? null" [comments]="comments()" [autoplay]="chained()" (loaded)="onLoaded($event)" (ended)="onEnded()">
-        <st-session-comments replay-side [comments]="comments()" [time]="replay.time()" [canWrite]="ws.canWrite()" [isAdmin]="ws.isAdmin()" [userId]="auth.user()?.id ?? null"
+        <ng-container replay-actions>
+          @if (hasNext()) { <button st-button type="button" (click)="playNext(false)">{{ t('sessions.nextSession') }} &rarr;</button> }
+          @if (ws.canWrite()) { <button st-button type="button" (click)="shareOpen.set(true)" [disabled]="!detail()">{{ t('sessions.share') }}</button> }
+          <button st-button size="icon" type="button" class="more-btn" popovertarget="st-replay-more" [attr.aria-label]="t('sessions.moreActions')" [title]="t('sessions.moreActions')">
+            <st-icon [icon]="moreIcon" [size]="18" />
+          </button>
+          <div id="st-replay-more" class="menu-pop" popover role="group" [attr.aria-label]="t('sessions.moreActions')">
+            @if (ws.canWrite()) { <button type="button" class="mi" (click)="closeMenu(); openCollections()" [disabled]="!detail()">{{ t('playlists.addTo') }}</button> }
+            <div class="mi toggle"><span aria-hidden="true">{{ t('sessions.autoplay') }}</span><st-toggle [checked]="queue.autoplay()" (checkedChange)="queue.setAutoplay($event)" [label]="t('sessions.autoplay')" /></div>
+            @if (ws.isAdmin()) { <button type="button" class="mi danger" (click)="closeMenu(); deleteOpen.set(true)" [disabled]="!detail()">{{ t('sessions.deleteSession') }}</button> }
+          </div>
+        </ng-container>
+        <st-session-comments replay-notes [comments]="comments()" [time]="replay.time()" [canWrite]="ws.canWrite()" [isAdmin]="ws.isAdmin()" [userId]="auth.user()?.id ?? null"
           [busy]="commentBusy()" (seek)="replay.seek($event)" (add)="addComment($event)" (remove)="removeComment($event)" />
       </st-session-replay>
     </div></st-project-gate>
@@ -95,7 +80,16 @@ import { ProjectGate } from '../observe/project-gate';
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
     .new { align-items: end; } .new st-input { flex: 1; }
-    .back { text-decoration: none; justify-self: start; } .meta { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
+    .back { text-decoration: none; justify-self: start; }
+    .more-btn { anchor-name: --st-replay-more; }
+    /* Top layer (native popover: Escape and a click outside close it), under the button where anchor positioning exists. */
+    .menu-pop:not(:popover-open) { display: none; }
+    .menu-pop { position-anchor: --st-replay-more; top: calc(anchor(bottom) + var(--sp-1)); right: anchor(right); left: auto; position-try-fallbacks: flip-inline;
+      margin: 0; width: 240px; display: grid; gap: 2px; padding: var(--sp-1); border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); color: var(--text); box-shadow: var(--elev-2); }
+    .mi { display: flex; align-items: center; min-height: var(--hit); padding: var(--sp-1) var(--sp-3); border: 0; border-radius: var(--r-control); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+    button.mi:hover, button.mi:focus-visible { background: var(--surface-2); } button.mi:disabled { opacity: .5; cursor: default; }
+    .mi.danger { color: var(--danger-text); }
+    .mi.toggle { justify-content: space-between; gap: var(--sp-3); cursor: default; }
   `,
 })
 export class SessionPlayerPage {
@@ -129,8 +123,9 @@ export class SessionPlayerPage {
     return p ? { detail: () => this.api.session(p, id), chunks: () => this.api.chunks(p, id), chunk: (seq) => this.api.chunk(p, id, seq) } : null;
   });
 
-  protected duration = (d: SessionDetail) => fmtDuration(d.session.durationMs);
-  protected country = (d: SessionDetail) => countryName(d.session.country, this.i18n.lang());
+  protected readonly moreIcon = Ellipsis;
+  /** Closes the "more" menu before opening a sheet from it. */
+  protected closeMenu(): void { document.getElementById('st-replay-more')?.hidePopover?.(); }
 
   protected readonly shareOpen = signal(false);
   protected readonly deleteOpen = signal(false);
@@ -160,8 +155,6 @@ export class SessionPlayerPage {
       if (this.isCurrent(p, id)) void this.router.navigate(['/sessions'], { queryParams: this.filters.params() });
     } catch (e) { this.fail(e); } finally { this.deleting = false; }
   }
-
-  protected frustration = (d: SessionDetail) => frustrationTone(d.session.frustrationScore);
 
   constructor() {
     // A new session (the route reuses this component when chaining): reset the per-session state.

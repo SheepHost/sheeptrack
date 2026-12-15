@@ -289,10 +289,11 @@ describe('player: activity bookkeeping', () => {
     step(16, 40);
     expect(add.mock.calls.filter(([v]) => typeof v === 'number')).toHaveLength(0); // jsdom adds strings to its own sets
     add.mockRestore();
-    // a restart from a checkpoint gives a new engine: its activity is merged again, density still drawn
+    // a restart from a checkpoint gives a new engine: its activity is merged again, the idle stretches still drawn
     post({ type: 'seek', ms: 125_000 });
     answerAll(); step(16, 5);
-    expect(document.querySelectorAll('#density i').length).toBeGreaterThan(0);
+    expect(document.querySelector('#density')).toBeNull(); // the density bars are gone (they counted mouse moves)
+    expect(document.querySelector('#idle')).not.toBeNull();
   });
 });
 
@@ -329,5 +330,52 @@ describe('player: a chunk the engine cannot take', () => {
     expect(warn.mock.calls.some(([s]) => String(s).includes('chunk 0 skipped'))).toBe(true);
     expect(Math.max(...progress)).toBe(N);
     warn.mockRestore();
+  });
+});
+
+describe('player: markers, page segments and the technical panel', () => {
+  const pins = () => [...document.querySelectorAll<HTMLElement>('#markers .marker')];
+  it('a markers message replaces the previous ones: a deleted or edited comment loses its old marker', () => {
+    loadAll(busy(0, N - 1));
+    post({ type: 'markers', items: [{ t: 10_000, kind: 'comment', label: 'old text' }, { t: 50_000, kind: 'error', label: 'TypeError' }] });
+    expect(pins().map((b) => b.title)).toEqual(['0:10 — old text', '0:50 — TypeError']); // no internal kind in the text
+    expect(pins()[0].getAttribute('aria-label')).toBe('0:10 — old text');
+    post({ type: 'markers', items: [{ t: 10_000, kind: 'comment', label: 'new text' }] });
+    expect(pins()).toHaveLength(1);
+    expect(pins()[0].title).toContain('new text');
+    post({ type: 'markers', items: [] });
+    expect(pins()).toHaveLength(0);
+  });
+  it('failed requests from the network message are not drawn a second time (the dashboard sends them as problems)', () => {
+    loadAll(busy(0, N - 1));
+    post({ type: 'markers', items: [] });
+    post({ type: 'network', items: [{ t: 5000, method: 'POST', url: '/api/promo', status: 500 }] });
+    expect(pins()).toHaveLength(0);
+  });
+  it('draws the page segments as plain text, positioned on the bar, and highlights the page being played', () => {
+    loadAll(busy(0, N - 1));
+    post({ type: 'segments', items: [{ start: 70_000, end: 140_000, label: '/cart' }, { start: 0, end: 70_000, label: '<img src=x onerror=alert(1)>' }] });
+    const segs = [...document.querySelectorAll<HTMLElement>('#segments .seg')];
+    expect(segs.map((s) => s.textContent)).toEqual(['<img src=x onerror=alert(1)>', '/cart']);
+    expect(document.querySelector('#segments img')).toBeNull(); // text, never HTML
+    expect(segs[0].style.left).toBe('0%');
+    expect(parseFloat(segs[1].style.left)).toBeCloseTo(50, 0);
+    post({ type: 'seek', ms: 100_000 });
+    sent.length = 0; step(16, 20);
+    expect(segs[1].classList.contains('now')).toBe(true);
+    expect(segs[0].classList.contains('now')).toBe(false);
+    // replaced by the next message, cleared by a new load
+    post({ type: 'segments', items: [{ start: 0, end: 140_000, label: '/' }] });
+    expect(document.querySelectorAll('#segments .seg')).toHaveLength(1);
+    post({ type: 'load', mode: 'frames', meta: { totalChunks: N, chunks: index } });
+    expect(document.querySelectorAll('#segments .seg')).toHaveLength(0);
+  });
+  it('the network and console panel button only shows once the dashboard sends that detail (never on a share link)', () => {
+    post({ type: 'load', mode: 'frames', meta: { totalChunks: N, chunks: index } });
+    expect(document.getElementById('panel-btn')!.hidden).toBe(true);
+    post({ type: 'console', items: [] });
+    expect(document.getElementById('panel-btn')!.hidden).toBe(false);
+    post({ type: 'load', mode: 'frames', meta: { totalChunks: N, chunks: index } });
+    expect(document.getElementById('panel-btn')!.hidden).toBe(true);
   });
 });

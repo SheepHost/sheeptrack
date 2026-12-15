@@ -100,16 +100,6 @@ export function skipTarget(ranges: Range[], t: number, end: number): number | nu
   return to - t > SKIP_LEAD_MS ? to : null;
 }
 
-/** Interaction counts per bucket over [0, total], normalised to 0..1 (for the density graph). */
-export function density(times: number[], total: number, buckets: number): number[] {
-  const out = new Array<number>(buckets).fill(0);
-  if (!(total > 0) || buckets <= 0) return out;
-  for (const t of times) if (t >= 0 && t <= total) out[Math.min(buckets - 1, Math.floor((t / total) * buckets))]++;
-  const max = Math.max(...out);
-  // sqrt: a burst of mouse moves would otherwise flatten every other bucket
-  return max ? out.map((n) => Math.sqrt(n / max)) : out;
-}
-
 /** Resolves a recorded href (possibly relative) against the recorded page; anything but http(s) is dropped. */
 function absUrl(href: unknown, base?: string): string | undefined {
   if (typeof href !== 'string' || !href) return undefined;

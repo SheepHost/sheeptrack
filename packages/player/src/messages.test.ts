@@ -11,6 +11,7 @@ describe('parseParentMessage', () => {
       { type: 'speed', value: 0.5 }, { type: 'skipInactive', value: true },
       { type: 'theme', value: 'dark' }, { type: 'reducedMotion', value: false }, { type: 'view', value: 'page' }, { type: 'view', value: 'player' },
       { type: 'markers', items: [{ t: 1, kind: 'rage' }, { t: 2, kind: 'errorclick' }, { t: 3, kind: 'comment', label: 'note' }] },
+      { type: 'segments', items: [{ start: 0, end: 10, label: '/' }] },
     ];
     for (const m of ok) expect(parseParentMessage(m)?.type).toBe(m.type);
     expect(parseParentMessage({ type: 'view', value: 'page' })).toEqual({ type: 'view', value: 'page' });
@@ -52,5 +53,15 @@ describe('parseParentMessage', () => {
     expect(v(2)).toBe(2);
     for (const bad of [undefined, 0, -1, 1.5, '2', null, NaN, Infinity]) expect(v(bad), String(bad)).toBeUndefined();
     expect(PROTOCOL_VERSION).toBe(1);
+  });
+
+  it('segments: invalid items dropped, start clamped at 0, labels cut to 80 characters, at most 1000', () => {
+    const m = parseParentMessage({ type: 'segments', items: [
+      { start: -5, end: 10, label: '/' }, { start: 20, end: 10, label: 'backwards' }, { start: 'x', end: 1 }, { start: 30, end: 40, label: 'x'.repeat(200) }, { start: 50, end: 60 }, null,
+    ] });
+    expect(m).toEqual({ type: 'segments', items: [{ start: 0, end: 10, label: '/' }, { start: 30, end: 40, label: 'x'.repeat(80) }, { start: 50, end: 60, label: '' }] });
+    const many = parseParentMessage({ type: 'segments', items: Array.from({ length: 1500 }, (_, i) => ({ start: i, end: i + 1, label: String(i) })) });
+    expect(many?.type === 'segments' && many.items.length).toBe(1000);
+    expect(parseParentMessage({ type: 'segments', items: 'nope' })).toEqual({ type: 'segments', items: [] });
   });
 });
