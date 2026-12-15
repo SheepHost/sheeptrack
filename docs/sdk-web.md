@@ -455,7 +455,7 @@ For server-side events (a webhook, a job), use the [ingestion protocol](ingestio
 
 ### Content Security Policy and proxies
 
-Allow `connect-src https://YOUR-HOST` and, with the script tag, `script-src https://YOUR-HOST`. The replay and banner chunks load from the same place as the main file. The banner is built with `textContent` and `createElementNS` (no `innerHTML`), so it works with Trusted Types. To serve the SDK and the collection from your own domain (against ad blockers), proxy `/sdk/` and `/i/v1/` and forward the `Origin` header and the client IP (set `TRUST_PROXY` on the instance, see [install.md](install.md)); otherwise the origin check and the rate limits see the proxy.
+Allow `connect-src https://YOUR-HOST` and, with the script tag, `script-src https://YOUR-HOST`. The replay and banner chunks load from the same place as the main file, with `import()`, so the browser fetches them in CORS mode: the instance answers `/sdk/` with `Access-Control-Allow-Origin: *` (and `Cross-Origin-Resource-Policy: cross-origin`). A CDN or proxy in front of `/sdk/` must keep these headers. The banner is built with `textContent` and `createElementNS` (no `innerHTML`), so it works with Trusted Types. To serve the SDK and the collection from your own domain (against ad blockers), proxy `/sdk/` and `/i/v1/` and forward the `Origin` header and the client IP (set `TRUST_PROXY` on the instance, see [install.md](install.md)); otherwise the origin check and the rate limits see the proxy.
 
 ## Troubleshooting
 
@@ -481,6 +481,6 @@ Then open the browser's Network panel and look for `POST /i/v1/events`.
 | Pageviews with the wrong or missing URL parameters | The parameter is in the sensitive list: see the [options](#init-options), or rename it. |
 | `identify` has no effect | It needs the `personalization` and `analytics` consent. Check `consent.get()`; before consent it is pending. |
 | Some events are missing in the project | Project sampling (`sampling.events`, `sampling.sessions`) or a monthly quota; the dashboard's Usage page shows both. |
-| No replays | The visitor did not grant `replay`, the project's replay is off or its sample rate is low, or the server answered 403. Test with `replay.resume()` and look at `POST /i/v1/replay/.../chunks`. |
+| No replays | The visitor did not grant `replay`, the project's replay is off or its sample rate is low, or the server answered 403. Test with `replay.resume()` and look at `POST /i/v1/replay/.../chunks`. If `replay.js` itself fails with a CORS error in the console, a proxy or CDN in front of `/sdk/` drops `Access-Control-Allow-Origin`. |
 | `init` options ignored | A first `init` already ran (a second call is ignored). Check for a duplicate script tag and an npm import. |
 | Console events missing | Without the `console` option, only the project's levels apply (default warn and error), and only after the configuration loaded. |
