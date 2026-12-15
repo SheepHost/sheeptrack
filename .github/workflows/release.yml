@@ -26,6 +26,12 @@ on:
 permissions:
   contents: read
 
+# One release run at a time, none cancelled: two runs started by merges close together raced to
+# create the same release ("Published releases must have a valid tag") and skipped the publish.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release-please:
     name: release pull request
