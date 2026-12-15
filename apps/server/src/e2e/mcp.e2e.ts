@@ -209,3 +209,65 @@ test('rate limit: one token per JSON-RPC message, a batch cannot go round it', a
   assert.notEqual((await post(batch(6))).status, 429, 'six tokens are there');
   assert.equal((await post(batch(6))).status, 429, 'a second batch of six does not fit');
 });
+
+// ---- creation tools: dashboards, funnel widgets, cohorts, development flags ----
+
+test('create tools: allow-list, write switch and scopes gate them; agent widgets and cohorts cannot filter on a person; every creation is audited', async () => {
+  const CREATE = ['create_dashboard', 'add_dashboard_widget', 'create_cohort', 'create_flag'];
+  const dashKey = (await A.client.req('POST', `/api/v1/projects/${project.id}/api-keys`, { name: 'agent-dash', scopes: ['read', 'dashboards:write'] })).json.secret;
+  assert.equal((await settings({ mcpWrite: false, mcpTools: ['list_dashboards', 'list_cohorts', 'list_flags', ...CREATE] })).status, 200);
+  for (const n of CREATE) assert.ok(!(await tools(writeKey.secret)).includes(n), `${n}: write switch off`);
+  assert.equal((await settings({ mcpWrite: true })).status, 200);
+  for (const n of CREATE) assert.ok(!(await tools(readKey)).includes(n), `${n}: read-only key`);
+  assert.deepEqual((await tools(dashKey)).filter((n) => CREATE.includes(n)), ['create_dashboard', 'add_dashboard_widget'], 'an area write scope opens that area only');
+  assert.ok((await tools(writeKey.secret)).includes('create_flag'));
+  assert.equal((await settings({ mcpTools: ['list_dashboards'] })).status, 200);
+  assert.ok(!(await tools(writeKey.secret)).includes('create_dashboard'), 'not ticked, not served');
+  const r0 = await call(writeKey.secret, 'create_dashboard', { name: 'x' });
+  assert.ok(!r0 || r0.isError, 'an unticked tool cannot be called');
+  assert.equal((await settings({ mcpTools: ['list_dashboards', 'list_cohorts', 'list_flags', ...CREATE] })).status, 200);
+
+  // dashboard with a trend and a funnel, then one more widget
+  const trends = { type: 'trends', title: 'Sign-ups', interval: 'day', series: [{ event: 'signup_completed', math: 'unique' }] };
+  const funnel = { type: 'funnel', title: 'Activation', steps: [{ event: 'signup_completed' }, { event: 'first_project' }], order: 'strict' };
+  const made = await call(dashKey, 'create_dashboard', { name: 'Agent board', widgets: [trends, funnel] });
+  assert.ok(!made.isError, made.content[0].text);
+  const board = JSON.parse(made.content[0].text);
+  assert.deepEqual(board.widgets.map((w: { type: string }) => w.type), ['trends', 'funnel']);
+  const added = await call(dashKey, 'add_dashboard_widget', { dashboardId: board.id, widget: { type: 'retention', title: 'Return', startEvent: 'signup_completed', returnEvent: 'login', period: 'week' } });
+  assert.ok(!added.isError, added.content[0].text);
+  // two additions at once: the row lock keeps both
+  await Promise.all([1, 2].map((n) => call(dashKey, 'add_dashboard_widget', { dashboardId: board.id, widget: { ...trends, title: `Parallel ${n}` } })));
+  const saved = (await A.client.req('GET', `/api/v1/projects/${project.id}/dashboards/${board.id}`)).json;
+  assert.deepEqual(saved.widgets.map((w: { title: string }) => w.title).sort(), ['Activation', 'Parallel 1', 'Parallel 2', 'Return', 'Sign-ups']);
+  assert.deepEqual(saved.widgets.find((w: { title: string }) => w.title === 'Sign-ups').params.series, [{ id: 'A', event: 'signup_completed', math: 'unique' }]);
+
+  // what an agent may not save
+  const sneaky = await call(dashKey, 'create_dashboard', { name: 'Spy', widgets: [{ ...trends, filters: { properties: [{ key: 'email', op: 'eq', value: MAIL }] } }] });
+  assert.ok(sneaky.isError, 'property filter refused');
+  const sneaky2 = await call(dashKey, 'add_dashboard_widget', { dashboardId: board.id, widget: { type: 'correlation', title: 'x' } });
+  assert.ok(sneaky2.isError, 'other analyses refused');
+  const foreign = await call(dashKey, 'add_dashboard_widget', { dashboardId: uuid7(), widget: trends });
+  assert.ok(foreign.isError && /not found/i.test(foreign.content[0].text), foreign.content[0].text);
+  assert.equal((await h.owner.query(`SELECT count(*)::int AS n FROM dashboards WHERE project_id = $1 AND name = 'Spy'`, [project.id])).rows[0].n, 0);
+
+  // cohort from event rules; a person rule is refused
+  const cohort = await call(writeKey.secret, 'create_cohort', { name: 'Signed up', match: 'all', rules: [{ event: 'signup_completed', days: 30 }] });
+  assert.ok(!cohort.isError, cohort.content[0].text);
+  const c = JSON.parse(cohort.content[0].text);
+  assert.deepEqual([c.name, c.kind, c.memberCount], ['Signed up', 'dynamic', 1]);
+  const personRule = await call(writeKey.secret, 'create_cohort', { name: 'Jane', match: 'all', rules: [{ type: 'person', key: 'email', op: 'eq', value: MAIL }] });
+  assert.ok(personRule.isError, 'person rule refused');
+
+  // development flag; the same key again is refused
+  const flag = await call(writeKey.secret, 'create_flag', { key: 'agent-beta', rolloutPercent: 20 });
+  assert.ok(!flag.isError, flag.content[0].text);
+  assert.deepEqual((({ environment, active, rolloutPercent }) => ({ environment, active, rolloutPercent }))(JSON.parse(flag.content[0].text)), { environment: 'dev', active: false, rolloutPercent: 20 });
+  const again = await call(writeKey.secret, 'create_flag', { key: 'agent-beta' });
+  assert.ok(again.isError, 'duplicate key refused');
+  assert.equal((await h.owner.query(`SELECT count(*)::int AS n FROM feature_flags WHERE project_id = $1 AND key = 'agent-beta'`, [project.id])).rows[0].n, 1);
+  assert.equal((await call(writeKey.secret, 'create_flag', { key: 'bad key' })).isError, true);
+
+  const { rows } = await h.owner.query(`SELECT action, actor FROM audit_log WHERE organization_id = $1 AND action IN ('dashboard.create', 'dashboard.widget.add', 'cohort.create', 'flag.create') AND actor LIKE 'api_key:%' ORDER BY ts`, [A.orgId]);
+  assert.deepEqual(rows.map((x) => x.action), ['dashboard.create', 'dashboard.widget.add', 'dashboard.widget.add', 'dashboard.widget.add', 'cohort.create', 'flag.create']);
+});

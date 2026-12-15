@@ -152,9 +152,13 @@ What a key sees depends on three things: the project's ticked tool list, the "Al
 | `list_heatmap_pages`, `get_heatmap` | analytics | no | yes |
 | `toggle_flag`, `set_flag_rollout` | flags | yes | no |
 | `set_issue_status` | errors | yes | no |
-| `create_annotation` | dashboards | yes | no |
+| `create_annotation`, `create_dashboard`, `add_dashboard_widget` | dashboards | yes | no |
+| `create_cohort` | cohorts | yes | no |
+| `create_flag` | flags | yes | no |
 
 `toggle_flag` takes `active` (`true` or `false`): the call sets the desired state instead of flipping it, so an agent that retries after a timeout does not undo its own action. (The REST route `POST /flags/{id}/toggle` keeps its behavior: without `active`, it flips.)
+
+The creation tools are narrower than the REST API. `create_dashboard` and `add_dashboard_widget` save trends (total and unique only), funnel and retention widgets, without property filters, cohort filters or breakdowns: `get_dashboard_results` runs saved widgets, and a widget written by an agent must not count what the query tools refuse. A funnel is saved as a `funnel` widget. `create_cohort` takes event rules only (no person traits, property filters or member lists). `create_flag` always creates a `dev` flag, without targeting rules or payloads. Dashboards, widgets and cohorts created this way are recorded in the audit log under the key (`dashboard.create`, `dashboard.widget.add`, `cohort.create`, `flag.create`). Dashboard and cohort creation is not idempotent: an agent that retries after a timeout should list first.
 
 Lists that can be cut off return `{ items, truncated }` instead of a bare array, so the agent knows something is missing: `list_errors` (25 by default, 100 at most) and `list_flags` (500 per page) add `nextCursor`, to pass back as `cursor`; `list_annotations` (1000 notes at most) sets `truncated` to `true` as soon as the response is full, and you read it again with `dateFrom` set to the `ts` of the last note.
 

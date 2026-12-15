@@ -27,8 +27,10 @@ test('gating: disabled serves nothing, the allow-list filters, writes need the s
 test('resource scopes: a key sees the tools of its areas only, wildcards unchanged', () => {
   const on = { mcpEnabled: true, mcpTools: ALL, mcpWrite: true };
   assert.deepEqual(names(on, ['flags:read']), ['list_flags']);
-  assert.deepEqual(names(on, ['flags:read', 'flags:write']), ['list_flags', 'toggle_flag', 'set_flag_rollout']);
-  assert.deepEqual(names(on, ['flags:write']), ['toggle_flag', 'set_flag_rollout'], 'write alone lists only the write tools, as read/write do');
+  assert.deepEqual(names(on, ['flags:read', 'flags:write']), ['list_flags', 'toggle_flag', 'set_flag_rollout', 'create_flag']);
+  assert.deepEqual(names(on, ['flags:write']), ['toggle_flag', 'set_flag_rollout', 'create_flag'], 'write alone lists only the write tools, as read/write do');
+  assert.deepEqual(names(on, ['dashboards:write']), ['create_annotation', 'create_dashboard', 'add_dashboard_widget']);
+  assert.deepEqual(names(on, ['cohorts:write']), ['create_cohort']);
   assert.deepEqual(names(on, ['errors:read']), ['list_errors']);
   assert.deepEqual(names(on, ['export', 'sourcemaps']), [], 'no read scope, no tool');
   assert.ok(!names({ ...on, mcpWrite: false }, ['flags:write']).includes('toggle_flag'), 'the project switch still wins');
@@ -410,4 +412,82 @@ test('free text: flag names and keys, issue versions leave without e-mails or id
   assert.equal(f.variants![0].key, 'v [email]');
   assert.equal(issueView({ id: 'i', title: 't', status: 'open', count: 1, firstSeen: new Date(0), lastSeen: new Date(0), lastVersion: '1.2.3.4' }).lastVersion, '1.2.3.4');
   assert.equal(issueView({ id: 'i', title: 't', status: 'open', count: 1, firstSeen: new Date(0), lastSeen: new Date(0), lastVersion: 'a@b.co' }).lastVersion, '[email]');
+});
+
+// ---- creation tools: no way around the masking, development flags only ----
+
+test('create_dashboard / add_dashboard_widget: trends, funnel and retention only, no property filter, breakdown or value statistic', () => {
+  const create = z.object(tool('create_dashboard').input);
+  const add = z.object(tool('add_dashboard_widget').input);
+  const trends = { type: 'trends', title: 'Sign-ups', interval: 'day', series: [{ event: 'signup', math: 'unique' }], filters: { lastDays: 7 } };
+  const funnel = { type: 'funnel', title: 'Checkout', steps: [{ event: 'cart' }, { event: 'paid' }], order: 'strict' };
+  const retention = { type: 'retention', title: 'Return', startEvent: 'signup', returnEvent: 'login', period: 'week' };
+  assert.equal(create.safeParse({ name: 'Growth', widgets: [trends, funnel, retention] }).success, true);
+  assert.equal(create.safeParse({ name: 'Growth' }).success, true, 'widgets are optional');
+  const refused = [
+    { ...trends, filters: { lastDays: 7, properties: [{ key: 'email', op: 'eq', value: 'jane@example.com' }] } },
+    { ...trends, breakdown: { property: 'email' } },
+    { ...trends, series: [{ event: 'buy', math: 'sum', property: 'amount' }] },
+    { ...trends, series: [{ event: 'buy', properties: [{ key: 'email', op: 'eq', value: 'x' }] }] },
+    { ...funnel, filters: { cohortIds: ['3f2b8c1e-1d2a-4c3b-9a8b-0123456789ab'] } },
+    { ...funnel, steps: [{ event: 'cart' }] },
+    { type: 'correlation', title: 'x', params: {} },
+    { type: 'paths', title: 'x' },
+    { ...retention, filters: { dateFrom: '2026-01-01T00:00:00Z' } },
+  ];
+  for (const w of refused) {
+    assert.equal(create.safeParse({ name: 'x', widgets: [w] }).success, false, JSON.stringify(w));
+    assert.equal(add.safeParse({ dashboardId: FLAG_ID, widget: w }).success, false, JSON.stringify(w));
+  }
+  assert.equal(create.safeParse({ name: 'x', widgets: Array(11).fill(trends) }).success, false, 'at most 10 widgets per call');
+});
+
+test('create_dashboard: widgets become saved queries (series ids for trends), audited as an MCP write', async () => {
+  const seen: unknown[][] = [];
+  const row = { id: FLAG_ID, name: 'Growth', widgets: [], createdAt: new Date(0) };
+  const dashboards = { createAudited: async (...a: unknown[]) => { seen.push(a); return row; } };
+  await tool('create_dashboard').run(fakeCtx({ dashboards }), {
+    name: 'Growth', widgets: [
+      { type: 'trends', title: 'T', interval: 'day', series: [{ event: 'a' }, { event: 'b', math: 'unique' }], formula: 'A/B' },
+      { type: 'funnel', title: 'F', steps: [{ event: 'a' }, { event: 'b' }] },
+    ],
+  });
+  assert.deepEqual(seen[0][3], { name: 'Growth', widgets: [
+    { type: 'trends', title: 'T', params: { interval: 'day', series: [{ id: 'A', event: 'a' }, { id: 'B', event: 'b', math: 'unique' }], formula: 'A/B' } },
+    { type: 'funnel', title: 'F', params: { steps: [{ event: 'a' }, { event: 'b' }] } },
+  ] });
+  assert.equal(seen[0][4], 'mcp');
+  assert.match(tool('create_dashboard').description, /not idempotent/i);
+});
+
+test('create_cohort: event rules only (no person trait, no property filter, no member list), validated like the API', async () => {
+  const schema = z.object(tool('create_cohort').input);
+  const ok = { name: 'Buyers', match: 'all', rules: [{ event: 'purchase', days: 30, count: 2 }] };
+  assert.equal(schema.safeParse(ok).success, true);
+  for (const bad of [
+    { ...ok, rules: [{ type: 'person', key: 'email', op: 'eq', value: 'jane@example.com' }] },
+    { ...ok, rules: [{ event: 'purchase', days: 30, properties: [{ key: 'email', op: 'eq', value: 'x' }] }] },
+    { ...ok, distinctIds: ['u1'] },
+    { ...ok, rules: [] },
+    { ...ok, rules: [{ event: 'purchase' }] },
+  ]) assert.equal(schema.strict().safeParse(bad).success, false, JSON.stringify(bad));
+  const seen: unknown[][] = [];
+  const row = { id: FLAG_ID, name: 'Buyers', kind: 'dynamic', lastComputedAt: null, createdAt: new Date(0) };
+  const cohorts = { create: async (...a: unknown[]) => { seen.push(a); return row; }, list: async () => [{ ...row, memberCount: 12 }] };
+  const out = await tool('create_cohort').run(fakeCtx({ cohorts, t: { projectId: 'p', orgId: 'o', principal: { kind: 'api_key', id: 'k' } } }), ok) as { memberCount: number };
+  assert.deepEqual(seen[0][2], { name: 'Buyers', kind: 'dynamic', definition: { match: 'all', rules: [{ type: 'event', event: 'purchase', days: 30, count: 2 }] } });
+  assert.deepEqual(seen[0][3], { kind: 'api_key', id: 'k' }, 'the key is the audited actor');
+  assert.equal(out.memberCount, 12);
+});
+
+test('create_flag: always a development flag, off by default, no targeting rules; a bad key is refused before the service', async () => {
+  const schema = z.object(tool('create_flag').input);
+  assert.equal(schema.safeParse({ key: 'new checkout' }).success, false);
+  assert.equal(schema.safeParse({ key: 'x'.repeat(101) }).success, false);
+  assert.equal(schema.strict().safeParse({ key: 'k', environment: 'prod' }).success, false, 'no environment input');
+  assert.equal(schema.strict().safeParse({ key: 'k', filters: [] }).success, false, 'no targeting rules');
+  const seen: unknown[][] = [];
+  const row = { id: FLAG_ID, key: 'new_checkout', name: '', environment: 'dev', active: false, rolloutPercent: 100, variants: null, updatedAt: new Date(0) };
+  await tool('create_flag').run(fakeCtx({ flags: { create: async (...a: unknown[]) => { seen.push(a); return row; } } }), { key: 'new_checkout', rolloutPercent: 20 });
+  assert.deepEqual(seen[0][2], { key: 'new_checkout', environment: 'dev', name: undefined, description: undefined, active: false, rolloutPercent: 20 });
 });

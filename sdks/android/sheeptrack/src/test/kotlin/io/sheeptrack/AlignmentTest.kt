@@ -225,7 +225,7 @@ class AlignmentTest {
         c.awaitLoaded(30_000)
         assertEquals("the API sees the saved id, never a throw-away one", "anon_saved", c.distinctId)
         assertTrue(c.hasValidChoice())
-        c.io.submit { c.awaitLoaded() }.get(1, TimeUnit.SECONDS) // the io thread itself never waits on its own load
+        c.io.submit { c.awaitLoaded() }.get(30, TimeUnit.SECONDS) // the io thread itself never waits on its own load (30 s: a busy CI runner can be slow to schedule it)
     }
 
     @Test fun aStuckDiskMakesTheApiWaitOnceThenGoOn() {

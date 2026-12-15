@@ -36,7 +36,12 @@ Write tools also need the **Allow writes** switch and a key with the \`write\` s
 
 - **toggle_flag** and **set_flag_rollout** only change development flags: production flags stay reserved to admins, in the dashboard. **toggle_flag** needs the state to reach (\`active\` true or false) rather than inverting the flag, so an assistant that retries a call after a timeout does not undo its own action;
 - **set_issue_status** resolves, ignores or reopens an error;
-- **create_annotation** pins a dated note on the charts, visible to the whole team.
+- **create_annotation** pins a dated note on the charts, visible to the whole team;
+- **create_dashboard** creates a dashboard, with up to 10 charts: trends, funnels or retention. **add_dashboard_widget** adds one chart to an existing dashboard. A funnel is saved as a funnel chart of a dashboard. The charts take the same settings as the analysis tools, without filters on a property or breakdowns, so an assistant cannot save a chart that counts the events of one person;
+- **create_cohort** creates a cohort from rules on events ("did purchase at least 2 times in the last 30 days"). Rules on person traits and fixed lists of visitors stay in the dashboard;
+- **create_flag** creates a development flag, off unless the assistant turns it on. Production flags and targeting rules stay reserved to admins.
+
+Creating a dashboard or a cohort twice gives two copies: the assistant is told to check the list before it tries again after a timeout. A flag key is unique, so a second flag with the same key is refused.
 
 Every write is recorded in the audit log, under the key.`,
     },

@@ -36,7 +36,12 @@ Les outils d'écriture demandent en plus l'interrupteur **Autoriser les écritur
 
 - **toggle_flag** et **set_flag_rollout** ne touchent que les flags de développement : les flags de production restent réservés aux administrateurs, dans le dashboard. **toggle_flag** demande l'état à atteindre (\`active\` à vrai ou faux) au lieu d'inverser le flag : un assistant qui relance l'appel après un délai d'attente n'annule donc pas sa propre action ;
 - **set_issue_status** résout, ignore ou rouvre une erreur ;
-- **create_annotation** pose une note datée sur les graphiques, visible de toute l'équipe.
+- **create_annotation** pose une note datée sur les graphiques, visible de toute l'équipe ;
+- **create_dashboard** crée un tableau de bord, avec jusqu'à 10 graphiques : tendances, entonnoirs ou rétention. **add_dashboard_widget** ajoute un graphique à un tableau de bord existant. Un entonnoir s'enregistre comme un graphique d'entonnoir dans un tableau de bord. Les graphiques prennent les mêmes réglages que les outils d'analyse, sans filtre sur une propriété ni découpage : un assistant ne peut donc pas enregistrer un graphique qui compte les événements d'une seule personne ;
+- **create_cohort** crée une cohorte à partir de règles sur les événements (« a fait purchase au moins 2 fois dans les 30 derniers jours »). Les règles sur les traits des personnes et les listes fixes de visiteurs restent dans le dashboard ;
+- **create_flag** crée un flag de développement, éteint sauf si l'assistant l'allume. Les flags de production et les règles de ciblage restent réservés aux administrateurs.
+
+Créer deux fois un tableau de bord ou une cohorte en donne deux copies : l'assistant a pour consigne de vérifier la liste avant de réessayer après un délai d'attente. La clé d'un flag est unique : un deuxième flag avec la même clé est refusé.
 
 Chaque écriture est inscrite au journal d'audit, au nom de la clé.`,
     },

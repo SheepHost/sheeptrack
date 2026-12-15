@@ -2,11 +2,14 @@ import { BadRequestException } from '@nestjs/common';
 import type { Request } from 'express';
 import * as z from 'zod/v4';
 import { hasScope, type Resource } from '../auth/scopes.js';
-import { AnalyticsService, resolveFilters, type QueryType } from '../analytics/analytics.service.js';
+import { AnalyticsService, resolveFilters, validationErrors, type QueryType } from '../analytics/analytics.service.js';
 import type { CohortsService } from '../cohorts/cohorts.service.js';
+import { CreateCohortDto } from '../cohorts/dto.js';
 import type { TenantStore } from '../core/tenant-context.js';
-import { ANNOTATIONS_LIMIT, type DashboardsService } from '../dashboards/dashboards.service.js';
+import { ANNOTATIONS_LIMIT, DASHBOARD_WIDGETS_MAX, type DashboardsService } from '../dashboards/dashboards.service.js';
+import type { WidgetDto } from '../dashboards/dto.js';
 import type { ExperimentsService } from '../experiments/experiments.service.js';
+import { CreateFlagDto } from '../flags/dto.js';
 import type { FlagsService } from '../flags/flags.service.js';
 import type { HeatmapsService } from '../heatmaps/heatmaps.service.js';
 import type { IngestService } from '../ingest/ingest.service.js';
@@ -97,6 +100,39 @@ const filters = z.object({
   environment: z.enum(['prod', 'dev']).optional(),
 }).optional();
 const event = z.string().min(1).max(200);
+
+/**
+ * A widget an agent may save: the analyses of query_trends (counts and unique users only), query_funnel and query_retention, with no
+ * property filter or breakdown. get_dashboard_results runs saved widgets without the masking of the query tools, so a widget written
+ * here must not be able to count what those tools refuse (events of one e-mail, values of a property).
+ */
+const widgetFilters = z.strictObject({
+  lastDays: z.number().int().min(1).max(400).optional().describe('Period ending now, in days (default 30)'),
+  environment: z.enum(['prod', 'dev']).optional(),
+}).optional();
+const widgetTitle = z.string().min(1).max(200);
+const widgetInput = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('trends'), title: widgetTitle, interval: z.enum(['hour', 'day', 'week']),
+    series: z.array(z.strictObject({ event, math: z.enum(['total', 'unique']).optional() })).min(1).max(5),
+    formula: z.string().max(100).optional().describe('Between series letters (A, B…), e.g. "A/B"'), filters: widgetFilters,
+  }),
+  z.strictObject({
+    type: z.literal('funnel'), title: widgetTitle, steps: z.array(z.strictObject({ event })).min(2).max(10),
+    windowSeconds: z.number().int().min(1).max(90 * 86400).optional().describe('Conversion window from the first step (default 14 days)'),
+    order: z.enum(['strict', 'loose']).optional(), filters: widgetFilters,
+  }),
+  z.strictObject({
+    type: z.literal('retention'), title: widgetTitle, startEvent: event, returnEvent: event, period: z.enum(['day', 'week']),
+    periods: z.number().int().min(1).max(52).optional(), filters: widgetFilters,
+  }),
+]);
+/** The saved query of a widget input: its analysis type, and its parameters as POST /analytics/<type> takes them. */
+export function toWidget(w: z.infer<typeof widgetInput>): WidgetDto {
+  const { type, title, ...params } = w;
+  if (type === 'trends') return { type, title, params: { ...params, series: w.series.map((s, i) => ({ id: String.fromCharCode(65 + i), ...s })) } };
+  return { type, title, params };
+}
 
 async function analysis(ctx: ToolCtx, type: QueryType, q: Record<string, unknown>) {
   const errors = await AnalyticsService.validateParams(type, q);
@@ -259,6 +295,55 @@ export const TOOLS: Tool[] = [
     input: { text: z.string().min(1).max(500), ts: z.iso.datetime().optional().describe('When it happened (default now)') },
     run: async (ctx, a) => {
       return annotationView(await ctx.dashboards.addAnnotationAudited(ctx.t.orgId, ctx.t.projectId, ctx.t.principal, { ts: a.ts ?? new Date().toISOString(), text: a.text }, 'mcp'));
+    },
+  },
+  {
+    name: 'create_dashboard', write: true, resource: 'dashboards',
+    description: 'Creates a dashboard, optionally with up to 10 widgets: trends (event counts over time), funnel (conversion between ordered events) or retention. A funnel is saved this way: as a funnel widget of a dashboard. Widgets take the same parameters as query_trends, query_funnel and query_retention, without property filters or breakdowns. Not idempotent: after a timeout, call list_dashboards before trying again, or you may create the dashboard twice.',
+    input: { name: z.string().min(1).max(100), widgets: z.array(widgetInput).max(10).optional() },
+    run: async (ctx, a) => dashboardView(await ctx.dashboards.createAudited(ctx.t.orgId, ctx.t.projectId, ctx.t.principal, { name: a.name, widgets: (a.widgets ?? []).map(toWidget) }, 'mcp')),
+  },
+  {
+    name: 'add_dashboard_widget', write: true, resource: 'dashboards',
+    description: `Adds one widget (trends, funnel or retention, same parameters as in create_dashboard) at the end of a dashboard (ids from list_dashboards). A dashboard holds at most ${DASHBOARD_WIDGETS_MAX} widgets. Not idempotent: after a timeout, check list_dashboards before trying again.`,
+    input: { dashboardId: z.uuid(), widget: widgetInput },
+    run: async (ctx, a) => dashboardView(await ctx.dashboards.addWidgetAudited(ctx.t.orgId, ctx.t.projectId, a.dashboardId, ctx.t.principal, toWidget(a.widget), 'mcp')),
+  },
+  {
+    name: 'create_cohort', write: true, resource: 'cohorts',
+    description: 'Creates a dynamic cohort of visitors from event rules ("did event X at least N times in the last D days"), recomputed every hour. Rules on person traits, property filters and fixed member lists are not offered here (they name or single out people): an admin adds them in the dashboard. Not idempotent: after a timeout, call list_cohorts before trying again.',
+    input: {
+      name: z.string().min(1).max(100),
+      match: z.enum(['all', 'any']).describe('all: every rule must hold; any: one is enough'),
+      rules: z.array(z.strictObject({
+        event, days: z.number().int().min(1).max(400).describe('Look-back window in days'),
+        countOp: z.enum(['gte', 'gt', 'eq', 'lte', 'lt']).optional().describe('Default gte'), count: z.number().int().min(1).max(1_000_000).optional().describe('Default 1'),
+      })).min(1).max(20),
+    },
+    run: async (ctx, a) => {
+      const definition = { match: a.match, rules: a.rules.map((r: object) => ({ type: 'event', ...r })) };
+      const dto = { name: a.name, kind: 'dynamic' as const, definition };
+      const errors = await validationErrors(CreateCohortDto, dto);
+      if (errors.length) throw new BadRequestException(errors.join('; '));
+      const c = await ctx.cohorts.create(ctx.t.orgId, ctx.t.projectId, dto as CreateCohortDto, ctx.t.principal);
+      // The size comes with the list (members are counted there): read it back once the first computation ran.
+      const listed = (await ctx.cohorts.list(ctx.t.orgId, ctx.t.projectId)).find((x) => x.id === c.id);
+      return cohortView(listed ?? { ...c, memberCount: 0 });
+    },
+  },
+  {
+    name: 'create_flag', write: true, resource: 'flags',
+    description: 'Creates a development feature flag (environment dev), off unless active is true, served to rolloutPercent % of visitors (default 100). Production flags and targeting rules stay reserved to admins in the dashboard. The key is unique per environment: a second call with the same key is refused, so a retry cannot create a duplicate.',
+    input: {
+      key: z.string().regex(/^[A-Za-z0-9_.:-]{1,100}$/).describe('1..100 characters of A-Z a-z 0-9 _ . : -'),
+      name: z.string().max(200).optional(), description: z.string().max(2000).optional(),
+      active: z.boolean().optional(), rolloutPercent: z.number().min(0).max(100).optional(),
+    },
+    run: async (ctx, a) => {
+      const dto = { key: a.key, environment: 'dev' as const, name: a.name, description: a.description, active: a.active ?? false, rolloutPercent: a.rolloutPercent };
+      const errors = await validationErrors(CreateFlagDto, dto);
+      if (errors.length) throw new BadRequestException(errors.join('; '));
+      return flagView(await ctx.flags.create(ctx.t, ctx.t.projectId, dto as CreateFlagDto));
     },
   },
 ];
