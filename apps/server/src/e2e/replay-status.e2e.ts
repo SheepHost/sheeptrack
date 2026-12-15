@@ -198,7 +198,7 @@ test('retention purge gives expired; a blob lost from storage gives storage_miss
   assert.deepEqual(await replayOf(t, lost), { status: 'partial', reason: 'storage_missing', possible: [] });
 });
 
-test('the share link detail carries the same replay field; another organization sees nothing', async () => {
+test('the share link detail carries the replay status only, never the reason or the causes from settings and quota; another organization sees nothing', async () => {
   const t = await tenant();
   const sid = uuid7();
   await send(t, [pv(sid, Date.now() - 1000, { $replay: 'no_consent' })]);
@@ -206,7 +206,17 @@ test('the share link detail carries the same replay field; another organization 
   assert.equal(link.status, 201, link.text);
   const shared = await new Client(h.base).req('GET', `/api/v1/share/${link.json.token}`);
   assert.equal(shared.status, 200, shared.text);
-  assert.deepEqual(shared.json.replay, { status: 'not_recorded', reason: 'no_consent', possible: [] });
+  assert.deepEqual(shared.json.replay, { status: 'not_recorded', reason: null, possible: [] });
+  // An old session in a project switched off with a sample rate: members see the causes, the link holder does not.
+  const tuned = await tenant({}, { replaySampleRate: 0.25, settings: { replay: { enabled: false } } });
+  const old = uuid7();
+  await send(tuned, [pv(old, Date.now() - 1000)]);
+  assert.ok((await replayOf(tuned, old)).possible.includes('disabled'));
+  const projectLink = await tuned.client.req('POST', `/api/v1/projects/${tuned.p.id}/share-links`, { targetKind: 'project', expiresInDays: 1 });
+  assert.equal(projectLink.status, 201, projectLink.text);
+  const viaProject = await new Client(h.base).req('GET', `/api/v1/share/${projectLink.json.token}/sessions/${old}`);
+  assert.equal(viaProject.status, 200, viaProject.text);
+  assert.deepEqual(viaProject.json.replay, { status: 'unknown', reason: null, possible: [] });
   const other = await signup(h.base, 'rstatus-other');
   assert.ok([403, 404].includes((await other.client.req('GET', `/api/v1/projects/${t.p.id}/sessions/${sid}`)).status));
 });

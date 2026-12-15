@@ -82,8 +82,8 @@ export function isPartial(chunks: StatusChunk[], activity: { first: Date; last: 
   return false;
 }
 
-/** `project` is read lazily: only an 'unknown' session needs the settings and usage. */
-export async function replayInfo(s: StatusSession, chunks: StatusChunk[], activity: { first: Date; last: Date } | null, project: () => Promise<ProjectNow>): Promise<ReplayInfo> {
+/** `project` is read lazily: only an 'unknown' session needs the settings and usage. Null (share links) leaves `possible` empty. */
+export async function replayInfo(s: StatusSession, chunks: StatusChunk[], activity: { first: Date; last: Date } | null, project: (() => Promise<ProjectNow>) | null): Promise<ReplayInfo> {
   const refused = isRefusal(s.replayRefused) ? s.replayRefused : null;
   const state = isReplayState(s.replayState) && s.replayState !== 'on' ? s.replayState : null;
   if (chunks.length) {
@@ -93,5 +93,11 @@ export async function replayInfo(s: StatusSession, chunks: StatusChunk[], activi
   if (s.replayPurgedAt) return { status: 'expired', reason: 'expired', possible: [] };
   const reason = refused ?? state;
   if (reason) return { status: 'not_recorded', reason, possible: [] };
-  return { status: 'unknown', reason: null, possible: possibleCauses(await project()) };
+  return { status: 'unknown', reason: null, possible: project ? possibleCauses(await project()) : [] };
 }
+
+/**
+ * What a share link holder sees: the status only. The reason and the likely causes come from the organization's settings and usage
+ * (replay switch, sample rate, quota reached, consent), which belong to the project's members, not to whoever holds the link.
+ */
+export const forShareLink = (info: ReplayInfo): ReplayInfo => ({ status: info.status, reason: null, possible: [] });

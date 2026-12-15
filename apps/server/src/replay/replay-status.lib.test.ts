@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { REPLAY_STATES } from '@sheeptrack/protocol';
-import { EDGE_TOLERANCE_MS, isActivity, isPartial, isReplayState, possibleCauses, replayInfo, type ProjectNow, type StatusChunk, type StatusSession } from './replay-status.lib.js';
+import { EDGE_TOLERANCE_MS, forShareLink, isActivity, isPartial, isReplayState, possibleCauses, replayInfo, type ProjectNow, type StatusChunk, type StatusSession } from './replay-status.lib.js';
 
 const c = (seq: number, from: number, to: number, full = seq === 0): StatusChunk => ({ seq, firstTs: new Date(from), lastTs: new Date(to), hasFullSnapshot: full });
 const act = (first: number, last: number) => ({ first: new Date(first), last: new Date(last) });
@@ -97,4 +97,11 @@ test('possibleCauses: from the current settings, most likely first', () => {
   assert.deepEqual(possibleCauses(PROJECT), ['no_consent', 'script_blocked']);
   assert.deepEqual(possibleCauses({ ...PROJECT, banner: false, mobile: true }), ['no_consent'], 'mobile: no banner rule, no lazily loaded script');
   assert.deepEqual(possibleCauses({ ...PROJECT, sampleRate: 0.99 }), ['not_sampled', 'no_consent', 'script_blocked']);
+});
+
+test('share links: replayInfo without the project lists no cause, and forShareLink keeps the status only', async () => {
+  assert.deepEqual(await replayInfo(NONE, [], null, null), { status: 'unknown', reason: null, possible: [] });
+  assert.deepEqual(forShareLink({ status: 'not_recorded', reason: 'quota', possible: [] }), { status: 'not_recorded', reason: null, possible: [] });
+  assert.deepEqual(forShareLink({ status: 'unknown', reason: null, possible: ['disabled', 'not_sampled'] }), { status: 'unknown', reason: null, possible: [] });
+  assert.deepEqual(forShareLink({ status: 'partial', reason: 'storage_missing', possible: [] }), { status: 'partial', reason: null, possible: [] });
 });

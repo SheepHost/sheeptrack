@@ -12,7 +12,7 @@ import { EntitlementsService } from '../billing/entitlements.service.js';
 import { usagePeriod } from '../core/usage.service.js';
 import type { SessionsQuery } from './dto.js';
 import { FRUSTRATED_MIN_SCORE } from './replay-workflow.lib.js';
-import { isActivity, replayInfo, type ProjectNow } from './replay-status.lib.js';
+import { forShareLink, isActivity, replayInfo, type ProjectNow } from './replay-status.lib.js';
 
 const SORT_COLUMNS = { startedAt: 'started_at', durationMs: 'duration_ms', errorCount: 'error_count', frustrationScore: 'frustration_score' } as const;
 const CAST = { startedAt: 'timestamptz', durationMs: 'int', errorCount: 'int', frustrationScore: 'int' } as const;
@@ -146,7 +146,7 @@ export class ReplayService {
    * - events DELETED after the count (session removal, retention purge) can shrink the session under 5000 rows: head and tail then overlap.
    *   The tail is cleaned of the head's ids, and since both ends met nothing is left out: no `omitted`, `totalEvents` is what was read.
    */
-  async detail(orgId: string, projectId: string, id: string) {
+  async detail(orgId: string, projectId: string, id: string, opts: { share?: boolean } = {}) {
     return this.prisma.withOrg(orgId, async (tx) => {
       const [s] = await tx.$queryRaw<Row[]>`SELECT * FROM sessions WHERE project_id = ${projectId}::uuid AND id = ${id}`;
       if (!s) throw new NotFoundException('Session not found');
@@ -177,10 +177,12 @@ export class ReplayService {
       // What the visitor did, for the coverage check: the first and the last of the events read (a long session keeps both ends).
       const acts = events.filter((e) => isActivity(e.name));
       const activity = acts.length ? { first: acts[0].ts, last: acts[acts.length - 1].ts } : null;
-      const replay = await replayInfo(
+      // A share link gets the status only, and never reads the project's settings or usage for it.
+      const info = await replayInfo(
         { replayState: s.replay_state ?? null, replayRefused: s.replay_refused ?? null, replayPurgedAt: s.replay_purged_at ?? null },
         chunks.map((c) => ({ seq: c.seq, firstTs: c.first_ts, lastTs: c.last_ts, hasFullSnapshot: c.has_full_snapshot })),
-        activity, () => this.projectNow(tx, orgId, projectId, s));
+        activity, opts.share ? null : () => this.projectNow(tx, orgId, projectId, s));
+      const replay = opts.share ? forShareLink(info) : info;
       return {
         session: toSession(s),
         events: events.map((e) => ({ id: e.id, ts: e.ts, name: e.name, distinctId: e.distinct_id, props: e.props })),
