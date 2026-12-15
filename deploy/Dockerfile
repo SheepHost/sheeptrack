@@ -14,10 +14,14 @@ ARG WITH_EE=1
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NG_CLI_ANALYTICS=false CI=true
 RUN corepack enable
 WORKDIR /repo
-COPY . .
 # Native toolchain (argon2, prisma) in case the prebuilt binary is missing for musl.
-RUN apk add --no-cache python3 make g++ openssl \
- && pnpm install --frozen-lockfile \
+RUN apk add --no-cache python3 make g++ openssl
+# Download the packages from the lockfile alone, before the sources are copied: a source
+# change then reuses this layer from the build cache instead of downloading everything again.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm fetch
+COPY . .
+RUN pnpm install --frozen-lockfile --prefer-offline \
  && pnpm -r build \
  && pnpm --filter @sheeptrack/server deploy --prod /out/server \
  && if [ "$WITH_EE" != "0" ]; then \
