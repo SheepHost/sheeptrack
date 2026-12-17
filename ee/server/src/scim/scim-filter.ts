@@ -68,29 +68,55 @@ function tokenize(s: string): Tok[] {
   let i = 0;
   while (i < s.length) {
     const c = s[i];
-    if (/\s/.test(c)) { i++; continue; }
-    if (c === '[' || c === ']') { out.push({ kind: c, text: c }); i++; continue; }
-    if (c === '"') {
-      let v = '';
+    if (/\s/.test(c)) {
       i++;
-      for (;;) {
-        if (i >= s.length) throw invalid('a quoted value is not closed');
-        const d = s[i++];
-        if (d === '"') break;
-        if (d === '\\') {
-          if (i >= s.length) throw invalid('a quoted value is not closed');
-          const e = s[i++];
-          v += e === 'n' ? '\n' : e === 't' ? '\t' : e;
-        } else v += d;
-      }
-      out.push({ kind: 'string', text: v });
-      continue;
+    } else if (c === '[' || c === ']') {
+      out.push({ kind: c, text: c });
+      i++;
+    } else if (c === '"') {
+      const q = readQuoted(s, i + 1);
+      out.push({ kind: 'string', text: q.text });
+      i = q.end;
+    } else {
+      const end = wordEnd(s, i);
+      if (end === i) throw invalid(`unexpected character "${c}"`);
+      out.push({ kind: 'word', text: s.slice(i, end) });
+      i = end;
     }
-    const m = /^[A-Za-z0-9_.:$-]+/.exec(s.slice(i));
-    if (!m) throw invalid(`unexpected character "${c}"`);
-    out.push({ kind: 'word', text: m[0] });
-    i += m[0].length;
   }
   if (!out.length) throw invalid('the filter is empty');
   return out;
+}
+
+/** A quoted value whose content starts at `start` (just after the opening quote): its unescaped text and the index after the closing quote. */
+function readQuoted(s: string, start: number): { text: string; end: number } {
+  let v = '';
+  let i = start;
+  for (;;) {
+    if (i >= s.length) throw invalid('a quoted value is not closed');
+    const d = s[i++];
+    if (d === '"') return { text: v, end: i };
+    if (d === '\\') {
+      if (i >= s.length) throw invalid('a quoted value is not closed');
+      v += unescape(s[i++]);
+    } else {
+      v += d;
+    }
+  }
+}
+
+/** `\n` and `\t` are a newline and a tab; any other escaped character stands for itself (`\"`, `\\`). */
+function unescape(e: string): string {
+  if (e === 'n') return '\n';
+  if (e === 't') return '\t';
+  return e;
+}
+
+const WORD_CHAR = /[\w.:$-]/;
+
+/** The index after the attribute name, keyword or literal starting at `start` (letters, digits and `_ . : $ -`). */
+function wordEnd(s: string, start: number): number {
+  let i = start;
+  while (i < s.length && WORD_CHAR.test(s[i])) i++;
+  return i;
 }

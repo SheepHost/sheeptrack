@@ -75,8 +75,20 @@ export function scimBool(v: unknown, attr: string): boolean {
   throw new ScimError(400, `${attr} must be true or false`, 'invalidValue');
 }
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-export const looksLikeEmail = (s: string) => s.length <= 254 && EMAIL.test(s);
+export const looksLikeEmail = (s: string) => s.length <= 254 && emailShape(s);
+
+/**
+ * `local@domain.tld` in plain string code (no backtracking regex): no white space, exactly one `@` with something before it, and a dot
+ * in the domain with at least one character on each side. Linear in the length of `s`, whatever it holds.
+ */
+export function emailShape(s: string): boolean {
+  if (/\s/.test(s)) return false;
+  const at = s.indexOf('@');
+  if (at < 1 || s.indexOf('@', at + 1) !== -1) return false;
+  const domain = s.slice(at + 1);
+  const dot = domain.indexOf('.', 1);
+  return dot > 0 && dot < domain.length - 1;
+}
 
 /**
  * The e-mail of a SCIM user: the primary entry of `emails`, else the work one, else the first, else userName when it is an address

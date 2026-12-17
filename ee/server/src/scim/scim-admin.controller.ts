@@ -30,6 +30,15 @@ export class ScimGroupRoleDto {
 const MAX_TOKENS = 10;
 const ACTIVITY = 25;
 
+type Actor = { kind: 'token' | 'user'; name: string | null } | { kind: 'system'; name: null };
+
+/** Who acted, from the audit actor: a SCIM token (`scim:<id>`) by its name, a member (`user:<id>`) by e-mail, else the system. */
+function actorOf(actor: string, tokenNames: Map<string, string>, emails: Map<string, string>): Actor {
+  if (actor.startsWith('scim:')) return { kind: 'token', name: tokenNames.get(actor.slice(5)) ?? null };
+  if (actor.startsWith('user:')) return { kind: 'user', name: emails.get(actor.slice(5)) ?? null };
+  return { kind: 'system', name: null };
+}
+
 /**
  * Organization > SSO / Provisioning (module `scim`): tokens, the base URL, the role of each group and recent SCIM activity. Admins read,
  * owners change (sessions only, not during a support session). Creating a token and mapping roles need the module; revoking a token stays
@@ -84,8 +93,7 @@ export class ScimAdminController {
       users: { active: data.active, inactive: data.inactive },
       activity: data.activity.map((a) => {
         const m = (a.metadata ?? {}) as Record<string, unknown>;
-        const by = a.actor.startsWith('scim:') ? { kind: 'token' as const, name: tokenNames.get(a.actor.slice(5)) ?? null }
-          : a.actor.startsWith('user:') ? { kind: 'user' as const, name: emails.get(a.actor.slice(5)) ?? null } : { kind: 'system' as const, name: null };
+        const by = actorOf(a.actor, tokenNames, emails);
         const subject = [m.userName, m.email, m.displayName, m.name].find((x): x is string => typeof x === 'string') ?? null;
         const detail = a.action === 'scim.user.role' || a.action === 'scim.group.map' || a.action === 'scim.settings' ? { from: m.from ?? null, to: m.to ?? null } : undefined;
         return { id: a.id, ts: a.ts, action: a.action, by, subject, ...(detail ? { detail } : {}) };

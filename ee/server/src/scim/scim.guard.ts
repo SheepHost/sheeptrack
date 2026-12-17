@@ -10,7 +10,7 @@ import { ScimError, type HttpRequest } from './scim-protocol.js';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** `stscim_` + 43 base64url characters (32 random bytes). */
 export const TOKEN_PREFIX = 'stscim_';
-const TOKEN = /^Bearer\s+(stscim_[A-Za-z0-9_-]{20,100})\s*$/i;
+const TOKEN = /^Bearer\s+(stscim_[a-z0-9_-]{20,100})\s*$/i;
 
 /** Per organization: Entra and Okta pace themselves on 429 + Retry-After. Large first syncs run at a few requests per second. */
 const ORG_RATE = { perSecond: 20, burst: 200 };

@@ -23,6 +23,19 @@ export interface ListQuery { filter?: unknown; startIndex?: unknown; count?: unk
 /** Who did it, for the audit log: the token, by id (its name is shown next to it in the dashboard). */
 export const scimActor = (tokenId: string) => `scim:${tokenId}`;
 
+/** One test of a user filter as a Prisma condition. null = no user can match (a non-string userName, an id that is not a UUID...). */
+function userClause(c: EqClause): Prisma.ScimUserWhereInput | null {
+  const s = typeof c.value === 'string' ? c.value : null;
+  switch (c.path) {
+    case 'username': return s === null ? null : { userName: { equals: s, mode: 'insensitive' } };
+    case 'externalid': return { externalId: s };
+    case 'id': return s !== null && UUID.test(s) ? { id: s.toLowerCase() } : null;
+    case 'emails': case 'emails.value': return s === null ? null : { email: normalizeEmail(s) };
+    case 'active': return typeof c.value === 'boolean' ? { active: c.value } : null;
+    default: throw new ScimError(400, `Filtering users on "${c.path}" is not supported: use userName, externalId, id, emails or active`, 'invalidFilter');
+  }
+}
+
 /**
  * SCIM 2.0 provisioning of one organization (module `scim`). Users are provisioned members: a SCIM user is linked to a SheepTrack account,
  * and holds a membership of the organization while it is active. Deactivating or deleting it ends the membership and signs the person
@@ -49,7 +62,7 @@ export class ScimService {
 
   /** One write: the billing lock (seat checks are made inside, when a member is added), RLS for the organization. */
   private write<T>(orgId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
-    return this.entitlements.withSeat(orgId, { alreadyMember: async () => true }, fn).catch((e: unknown) => {
+    return this.entitlements.withSeat(orgId, { alreadyMember: () => Promise.resolve(true) }, fn).catch((e: unknown) => {
       if (e instanceof SeatsExhaustedException) {
         const { seats } = e.getResponse() as { seats: number };
         throw new ScimError(402, `All ${seats} paid seats of this SheepTrack organization are taken, so this user cannot be added. Add seats in SheepTrack (Organization > Plan), then retry.`);
@@ -76,15 +89,9 @@ export class ScimService {
   private userWhere(orgId: string, clauses: EqClause[]): Prisma.ScimUserWhereInput | null {
     const and: Prisma.ScimUserWhereInput[] = [{ organizationId: orgId }];
     for (const c of clauses) {
-      const s = typeof c.value === 'string' ? c.value : null;
-      switch (c.path) {
-        case 'username': if (s === null) return null; and.push({ userName: { equals: s, mode: 'insensitive' } }); break;
-        case 'externalid': and.push({ externalId: s }); break;
-        case 'id': if (s === null || !UUID.test(s)) return null; and.push({ id: s.toLowerCase() }); break;
-        case 'emails': case 'emails.value': if (s === null) return null; and.push({ email: normalizeEmail(s) }); break;
-        case 'active': if (typeof c.value !== 'boolean') return null; and.push({ active: c.value }); break;
-        default: throw new ScimError(400, `Filtering users on "${c.path}" is not supported: use userName, externalId, id, emails or active`, 'invalidFilter');
-      }
+      const w = userClause(c);
+      if (w === null) return null;
+      and.push(w);
     }
     return { AND: and };
   }
@@ -101,21 +108,9 @@ export class ScimService {
     const email = f.email;
     const id = await this.write(orgId, async (tx) => {
       await this.assertUserNameFree(tx, orgId, f.userName);
-      let account = await tx.user.findUnique({ where: { email }, select: { id: true, emailVerifiedAt: true } });
-      const member = account ? await this.membership(tx, orgId, account.id) : null;
-      if (account) {
-        const other = await tx.scimUser.findFirst({ where: { organizationId: orgId, userId: account.id }, select: { userName: true } });
-        if (other) throw new ScimError(409, `The e-mail ${email} is already provisioned in this organization as userName "${other.userName}"`, 'uniqueness');
-      }
-      // An address the organization does not own could be anybody's account: only its verified domains (or someone already a member).
-      if (!member) await this.assertDomainVerified(tx, orgId, email);
-      // An account whose address was never proven may have been opened by anyone (sign-up without e-mail verification): handing it a
-      // membership would let that person in with their own password. The owner of the address proves it first, or is invited.
-      if (account && !member && !account.emailVerifiedAt) {
-        throw new ScimError(409, `A SheepTrack account exists for ${email} but its e-mail address was never verified. The person verifies it (or is invited from SheepTrack), then retry.`, 'uniqueness');
-      }
-      const created = !account;
-      if (!account) account = await tx.user.create({ data: { email, name: displayNameOf(f.attributes), emailVerifiedAt: new Date() }, select: { id: true, emailVerifiedAt: true } });
+      const { account: existing, member } = await this.linkableAccount(tx, orgId, email);
+      const created = !existing;
+      const account = existing ?? await tx.user.create({ data: { email, name: displayNameOf(f.attributes), emailVerifiedAt: new Date() }, select: { id: true, emailVerifiedAt: true } });
       const su = await tx.scimUser.create({ data: { organizationId: orgId, userId: account.id, userName: f.userName, externalId: f.externalId, email, active: f.active, attributes: f.attributes as Prisma.InputJsonValue } });
       if (f.active && !member) await this.addMember(tx, orgId, account.id);
       // Linked inactive to someone already a member: the identity provider says they have no access, so the membership ends.
@@ -181,6 +176,27 @@ export class ScimService {
     const su = await tx.scimUser.findFirst({ where: { id, organizationId: orgId } });
     if (!su) throw notFound('User', id);
     return su;
+  }
+
+  /**
+   * The existing account of `email` a new SCIM user may be linked to (null: none, one is created) and its membership, after the checks
+   * that keep provisioning from taking over somebody else's account.
+   */
+  private async linkableAccount(tx: Tx, orgId: string, email: string) {
+    const account = await tx.user.findUnique({ where: { email }, select: { id: true, emailVerifiedAt: true } });
+    const member = account ? await this.membership(tx, orgId, account.id) : null;
+    if (account) {
+      const other = await tx.scimUser.findFirst({ where: { organizationId: orgId, userId: account.id }, select: { userName: true } });
+      if (other) throw new ScimError(409, `The e-mail ${email} is already provisioned in this organization as userName "${other.userName}"`, 'uniqueness');
+    }
+    // An address the organization does not own could be anybody's account: only its verified domains (or someone already a member).
+    if (!member) await this.assertDomainVerified(tx, orgId, email);
+    // An account whose address was never proven may have been opened by anyone (sign-up without e-mail verification): handing it a
+    // membership would let that person in with their own password. The owner of the address proves it first, or is invited.
+    if (account && !member && !account.emailVerifiedAt) {
+      throw new ScimError(409, `A SheepTrack account exists for ${email} but its e-mail address was never verified. The person verifies it (or is invited from SheepTrack), then retry.`, 'uniqueness');
+    }
+    return { account, member };
   }
 
   private async assertUserNameFree(tx: Tx, orgId: string, userName: string) {
