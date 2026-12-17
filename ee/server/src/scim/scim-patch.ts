@@ -20,8 +20,20 @@ export function readOps(body: unknown): PatchOp[] {
     const op = typeof x.op === 'string' ? x.op.toLowerCase() : '';
     if (op !== 'add' && op !== 'replace' && op !== 'remove') throw new ScimError(400, `Unknown operation "${String(x.op)}": use add, replace or remove`, 'invalidSyntax');
     if (x.path !== undefined && (typeof x.path !== 'string' || !x.path.trim())) throw new ScimError(400, '"path" must be a non-empty string', 'invalidPath');
-    return { op, path: typeof x.path === 'string' ? x.path.trim() : undefined, value: x.value };
+    return { op, path: typeof x.path === 'string' ? x.path.trim() : undefined, value: withoutUnsafeKeys(x.value) };
   });
+}
+
+/** Names that would reach an object's prototype when used as a key (`__proto__.x` would write to Object.prototype). */
+const UNSAFE = /^(__proto__|constructor|prototype)$/i;
+
+/** A deep copy of a JSON value without the keys UNSAFE names (JSON.parse keeps `"__proto__"` as an own key). */
+export function withoutUnsafeKeys(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(withoutUnsafeKeys);
+  if (!v || typeof v !== 'object') return v;
+  const out: Doc = {};
+  for (const [k, x] of Object.entries(v)) if (!UNSAFE.test(k)) out[k] = withoutUnsafeKeys(x);
+  return out;
 }
 
 interface ParsedPath { container?: string; attr: string; filter?: EqClause[]; sub?: string }
@@ -40,7 +52,10 @@ export function parsePath(path: string): ParsedPath {
   }
   const m = /^([A-Za-z_$][\w$-]*)(?:\[(.+)\])?(?:\.([A-Za-z_$][\w$-]*))?$/.exec(rest);
   if (!m) throw badPath(path);
-  return { container, attr: m[1], filter: m[2] ? parseFilter(m[2]) : undefined, sub: m[3] };
+  const filter = m[2] ? parseFilter(m[2]) : undefined;
+  const names = [m[1], m[3], ...(container ?? '').split(':'), ...(filter ?? []).map((c) => c.path)];
+  if (names.some((n) => n !== undefined && UNSAFE.test(n))) throw badPath(path);
+  return { container, attr: m[1], filter, sub: m[3] };
 }
 
 const badPath = (p: string) => new ScimError(400, `Unsupported path "${p}"`, 'invalidPath');
@@ -50,6 +65,9 @@ export function keyOf(obj: Doc, name: string): string {
   const lower = name.toLowerCase();
   return Object.keys(obj).find((k) => k.toLowerCase() === lower) ?? name;
 }
+
+/** The own value at `k` only: never one inherited from the prototype. */
+const own = (obj: Doc, k: string): unknown => (Object.hasOwn(obj, k) ? obj[k] : undefined);
 
 const isObj = (v: unknown): v is Doc => !!v && typeof v === 'object' && !Array.isArray(v);
 const same = (a: unknown, b: unknown) => (typeof a === 'string' && typeof b === 'string' ? a.toLowerCase() === b.toLowerCase() : a === b);
@@ -78,7 +96,8 @@ export function applyPatch(doc: Doc, ops: PatchOp[]): Doc {
         // ones already stored stay.
         const core = CORE_PREFIX.test(k + ':');
         const key = keyOf(out, k);
-        const box = core ? out : isObj(out[key]) ? (out[key] as Doc) : (out[key] = {} as Doc);
+        const prev = own(out, key);
+        const box = core ? out : isObj(prev) ? prev : (out[key] = {} as Doc);
         for (const [sk, sv] of Object.entries(v)) applyAt(box, o.op, parsePath(sk), sv);
         continue;
       }
@@ -93,11 +112,12 @@ function applyAt(root: Doc, op: PatchOp['op'], p: ParsedPath, value: unknown): v
   let box = root;
   if (p.container) {
     const ck = keyOf(root, p.container);
-    if (!isObj(root[ck])) { if (op === 'remove') return; root[ck] = {}; }
-    box = root[ck] as Doc;
+    const c = own(root, ck);
+    if (isObj(c)) box = c;
+    else { if (op === 'remove') return; box = root[ck] = {} as Doc; }
   }
   const k = keyOf(box, p.attr);
-  const cur = box[k];
+  const cur = own(box, k);
 
   if (op === 'remove') {
     if (p.filter) {

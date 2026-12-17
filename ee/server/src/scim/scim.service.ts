@@ -113,7 +113,9 @@ export class ScimService {
       if (!account) account = await tx.user.create({ data: { email, name: displayNameOf(f.attributes), emailVerifiedAt: new Date() }, select: { id: true } });
       const su = await tx.scimUser.create({ data: { organizationId: orgId, userId: account.id, userName: f.userName, externalId: f.externalId, email, active: f.active, attributes: f.attributes as Prisma.InputJsonValue } });
       if (f.active && !member) await this.addMember(tx, orgId, account.id);
-      await this.audit.log(orgId, actor, 'scim.user.create', account.id, { scimId: su.id, userName: f.userName, email, active: f.active, accountCreated: created, existingMember: !!member }, tx);
+      // Linked inactive to someone already a member: the identity provider says they have no access, so the membership ends.
+      const removed = !f.active && member ? await this.removeMember(tx, orgId, account.id, email) : false;
+      await this.audit.log(orgId, actor, 'scim.user.create', account.id, { scimId: su.id, userName: f.userName, email, active: f.active, accountCreated: created, existingMember: !!member, membershipRemoved: removed }, tx);
       if (f.active) await this.applyRoles(tx, orgId, actor, [su.id]);
       return su.id;
     });
@@ -138,7 +140,8 @@ export class ScimService {
   async deleteUser(orgId: string, actor: string, id: string) {
     await this.write(orgId, async (tx) => {
       const su = await this.lockUser(tx, orgId, id);
-      const removed = su.active ? await this.removeMember(tx, orgId, su.userId, su.email) : false;
+      // Whatever the stored state says: a membership added by hand while the user was inactive goes too.
+      const removed = await this.removeMember(tx, orgId, su.userId, su.email);
       await tx.scimUser.delete({ where: { id: su.id } });
       await this.audit.log(orgId, actor, 'scim.user.delete', su.userId, { scimId: su.id, userName: su.userName, email: su.email, membershipRemoved: removed }, tx);
     });
@@ -154,9 +157,10 @@ export class ScimService {
       f.userName !== su.userName && 'userName', f.externalId !== su.externalId && 'externalId', email !== su.email && 'email',
       JSON.stringify(f.attributes) !== JSON.stringify(su.attributes) && 'attributes',
     ].filter(Boolean);
-    if (su.active && !f.active) {
+    if (!f.active) {
+      // Also when already inactive: a membership added by hand in the meantime does not outlive the identity provider's "inactive".
       const removed = await this.removeMember(tx, orgId, su.userId, su.email);
-      await this.audit.log(orgId, actor, 'scim.user.deactivate', su.userId, { scimId: su.id, userName: f.userName, membershipRemoved: removed }, tx);
+      if (su.active || removed) await this.audit.log(orgId, actor, 'scim.user.deactivate', su.userId, { scimId: su.id, userName: f.userName, membershipRemoved: removed }, tx);
     } else if (!su.active && f.active) {
       const added = !(await this.membership(tx, orgId, su.userId));
       if (added) await this.addMember(tx, orgId, su.userId);

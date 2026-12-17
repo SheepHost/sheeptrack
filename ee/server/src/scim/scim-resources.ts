@@ -1,4 +1,4 @@
-import { keyOf, type Doc } from './scim-patch.js';
+import { keyOf, withoutUnsafeKeys, type Doc } from './scim-patch.js';
 import { SCHEMA, ScimError, primaryEmail, scimBool } from './scim-protocol.js';
 
 /** Never stored: computed by the server (id, meta, groups) or secret (password: Okta always sends a random one). */
@@ -30,7 +30,7 @@ export function userFields(doc: unknown): UserFields {
   const rawActive = d[keyOf(d, 'active')];
   const active = rawActive === undefined || rawActive === null ? true : scimBool(rawActive, 'active');
   const attributes: Doc = {};
-  for (const [k, v] of Object.entries(d)) {
+  for (const [k, v] of Object.entries(withoutUnsafeKeys(d) as Doc)) {
     const lower = k.toLowerCase();
     if (NOT_STORED.has(lower) || COLUMNS.has(lower) || v === undefined) continue;
     attributes[k] = v;

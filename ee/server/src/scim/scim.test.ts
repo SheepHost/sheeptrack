@@ -142,6 +142,24 @@ test('PATCH groups: Okta adds by array and removes by filter, Entra removes by v
   assert.throws(() => groupFields({ displayName: 'x', members: 'u1' }));
 });
 
+test('PATCH and bodies never reach an object prototype', () => {
+  const base = { userName: 'u', active: true };
+  for (const path of ['__proto__.polluted', 'constructor.prototype', '__PROTO__', 'name.__proto__', 'urn:x:__proto__:User:polluted', 'emails[__proto__ eq "x"].value']) {
+    scimErr(() => applyPatch(base, readOps({ Operations: [{ op: 'replace', path, value: true }] })), 400, 'invalidPath');
+  }
+  // JSON.parse keeps "__proto__" as an own key: as a path-less key, inside a value, inside an extension object.
+  const body = JSON.parse('{"Operations":[{"op":"add","value":{"__proto__":{"polluted":1},"name":{"__proto__":{"polluted":2},"givenName":"G"},'
+    + '"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User":{"__proto__":{"polluted":3}}}}]}');
+  const out = applyPatch(base, readOps(body));
+  assert.equal(({} as Record<string, unknown>).polluted, undefined);
+  assert.equal(Object.getPrototypeOf(out), Object.prototype);
+  assert.deepEqual(out.name, { givenName: 'G' });
+  const stored = userFields(JSON.parse('{"userName":"u","__proto__":{"polluted":4},"name":{"__proto__":{"polluted":5},"givenName":"G"}}')).attributes;
+  assert.equal(Object.getPrototypeOf(stored), Object.prototype);
+  assert.deepEqual(JSON.parse(JSON.stringify(stored)), { name: { givenName: 'G' } });
+  assert.equal(({} as Record<string, unknown>).polluted, undefined);
+});
+
 test('userDoc round-trips the stored columns', () => {
   const now = new Date();
   const doc = userDoc({ id: 'i', userName: 'u', externalId: 'e', active: false, attributes: { displayName: 'D' }, createdAt: now, updatedAt: now });

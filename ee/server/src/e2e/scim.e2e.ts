@@ -333,6 +333,21 @@ test('which addresses: a verified domain of the organization, or someone already
   const inactive = await scim(A, 'POST', '/Users', { ...oktaUser(sleeper), active: false });
   assert.equal(inactive.status, 201);
   assert.equal(await member(A, (await accountOf(sleeper)).id), undefined);
+  // Someone already a member, linked inactive: the identity provider says no access, so the membership ends.
+  const carol = await signup(h.base, 'scim-carol');
+  await q(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'member')`, [carol.userId, A.orgId]);
+  const carolScim = await scim(A, 'POST', '/Users', { ...oktaUser(carol.email), active: false });
+  assert.equal(carolScim.status, 201, carolScim.text);
+  assert.equal(await member(A, carol.userId), undefined, 'an inactive link does not leave the membership in place');
+  assert.equal((await audit(A, 'scim.user.create')).at(-1).metadata.membershipRemoved, true);
+  // Added back by hand while inactive: the next "inactive" from the identity provider, or a delete, ends it again.
+  await q(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'member')`, [carol.userId, A.orgId]);
+  const again = await scim(A, 'PATCH', `/Users/${carolScim.json.id}`, { schemas: ['urn:ietf:params:scim:api:messages:2.0:PatchOp'], Operations: [{ op: 'replace', value: { active: false } }] });
+  assert.equal(again.status, 200, again.text);
+  assert.equal(await member(A, carol.userId), undefined);
+  await q(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'member')`, [carol.userId, A.orgId]);
+  assert.equal((await scim(A, 'DELETE', `/Users/${carolScim.json.id}`)).status, 204);
+  assert.equal(await member(A, carol.userId), undefined);
 });
 
 test('seats: provisioning a member beyond the Enterprise seats is refused with a clear SCIM error; reactivation too', async () => {
