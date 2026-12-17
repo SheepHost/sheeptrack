@@ -32,6 +32,7 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 2. Add it to `edition.modules` and `edition.provides` in `ee/server/src/index.ts`.
 3. If the core needs to depend on it (an MCP tool, for example), define an optional injection token in `apps/server/src/modules/` and provide it from `ee/` (see `SSO_ENFORCEMENT` for `sso`). The core checks whether it is present; it imports nothing.
 4. The valid module keys are in `apps/server/src/modules/keys.ts` (and `MODULE_KEYS` in `ee/tools/license-lib.mjs`; a test checks that they are identical).
+5. Which plan sells it: `PLAN_OFFER` in `apps/server/src/billing/catalog.ts`. While `MODULE_INFO[key].implemented` is false the hosted offer does not grant it and the catalog lists it as `upcoming`; switch it to true in the change that ships the code.
 
 ## Modules
 
@@ -42,6 +43,11 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 | `extended_replay` | In `ee/server`: `PUT`/`DELETE /projects/:projectId/extended-replay` set the duration (91 to 730 days) behind the guard; removing it stays open. The daily retention job in the core (`apps/server/src/retention`) honours it only while `gate.has(orgId, 'extended_replay')`; otherwise the base duration (at most 90 days for new settings) applies. |
 | `audit_log_advanced` | In `ee/server/src/audit-advanced`. Search with filters, streamed CSV/NDJSON export and the long retention are behind the guard; the base log stays free. The core retention job reads the duration through the `AUDIT_RETENTION` token. |
 | `s3_export` | In `ee/server`. Settings, test, run and schedule behind the guard (reading and removing stay open). Core hooks: the `s3_export_configs` table, `external-s3.ts` (SSRF-safe client for a customer bucket) and the `PERSON_ERASURE_HOOK` token. See `docs/ops.md`, "S3 export". |
+| `alerts` | Planned (Premium): e-mail, Slack and webhook alerts on a metric drop, an error spike or a funnel step. |
+| `scheduled_reports` | Planned (Premium): weekly or monthly e-mail summary of a dashboard. |
+| `custom_domain` | Planned (Premium, hosted offer): the SDK sends to the customer's own subdomain, so ad blockers drop fewer events. |
+| `custom_roles` | Planned (Enterprise): custom roles and per-project permissions. |
+| `scim` | Planned (Enterprise): SCIM 2.0 user and group provisioning (Okta, Microsoft Entra ID). |
 
 ## Who decides whether a module is available
 

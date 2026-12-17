@@ -1,5 +1,5 @@
 import type { OrgLimits } from '../core/usage.service.js';
-import { MODULE_KEYS } from '../modules/keys.js';
+import { isImplemented, MODULE_KEYS } from '../modules/keys.js';
 
 /** Premium modules: fixed keys, granted by the plan of the subscription (or by the instance licence outside the hosted offer). */
 export const BILLING_MODULE_KEYS = MODULE_KEYS;
@@ -15,15 +15,44 @@ export const isSoldPlan = (k: unknown): k is SoldPlan => typeof k === 'string' &
 const RANK: Record<PlanKey, number> = { free: 0, premium: 1, enterprise: 2 };
 export const planRank = (p: PlanKey) => RANK[p];
 
+const PREMIUM_OFFER: readonly BillingModuleKey[] = [
+  'extended_replay',
+  's3_export',
+  'ai_replay',
+  'alerts',
+  'scheduled_reports',
+  'custom_domain',
+];
+const ENTERPRISE_EXTRA: readonly BillingModuleKey[] = [
+  'sso',
+  'audit_log_advanced',
+  'custom_roles',
+  'scim',
+];
+
+/** What each plan is sold with, implemented or not. Enterprise = Premium + its own modules. */
+export const PLAN_OFFER: Record<PlanKey, readonly BillingModuleKey[]> = {
+  free: [],
+  premium: PREMIUM_OFFER,
+  enterprise: [...PREMIUM_OFFER, ...ENTERPRISE_EXTRA],
+};
+
 /**
- * Modules included in each plan. Enterprise = Premium + sso + audit_log_advanced. `ai_replay` is in no plan: the feature does not exist yet
- * (the key stays valid for licences already issued, see keys.ts). A subscription created while it was listed simply stops getting it: the
- * lists are read at request time, nothing is stored per subscription.
+ * Modules granted by each plan: its offer, minus the modules with no code yet (`implemented: false` in modules/keys.ts). A subscription
+ * created while a module was listed simply stops getting it if it is withdrawn: the lists are read at request time, nothing is stored
+ * per subscription.
  */
 export const PLAN_MODULES: Record<PlanKey, readonly BillingModuleKey[]> = {
-  free: [],
-  premium: ['extended_replay', 's3_export'],
-  enterprise: ['extended_replay', 's3_export', 'sso', 'audit_log_advanced'],
+  free: PLAN_OFFER.free.filter(isImplemented),
+  premium: PLAN_OFFER.premium.filter(isImplemented),
+  enterprise: PLAN_OFFER.enterprise.filter(isImplemented),
+};
+
+/** Modules a plan will include once they ship: shown as "coming soon" by the catalog, never granted. */
+export const PLAN_UPCOMING: Record<PlanKey, readonly BillingModuleKey[]> = {
+  free: PLAN_OFFER.free.filter((k) => !isImplemented(k)),
+  premium: PLAN_OFFER.premium.filter((k) => !isImplemented(k)),
+  enterprise: PLAN_OFFER.enterprise.filter((k) => !isImplemented(k)),
 };
 
 /** Old per-module products that were part of Premium. They keep mapping to Premium on old subscriptions, whatever the plan lists say now. */

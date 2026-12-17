@@ -5,7 +5,7 @@ import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, Skeleton, Toasts } from '../../ui';
 import { Select } from '../../ui/select';
 import { LoadError } from '../observe/load-error';
-import { PLANNED_MODULES, GB, MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, chargesNow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, seatFloor, usageRows } from './billing.logic';
+import { GB, MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, chargesNow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, seatFloor, upcomingModules, usageRows } from './billing.logic';
 import { Entitlements } from './entitlements';
 import { BillingCatalog, Billing, BillingOrder, CatalogPlan, Limits, OrganizationApi, PlanKey, SoldPlan } from './organization.api';
 
@@ -89,6 +89,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
                 @else {
                   @if (p.key === 'enterprise') { <li>{{ t('org.billing.feat.everythingPremium') }}</li> }
                   @for (m of moduleList(p.key); track m) { <li>{{ moduleLabel(m) }}</li> }
+                  @for (m of upcomingList(p.key); track m) { <li class="muted" [attr.data-test]="'upcoming-' + m">{{ t('org.billing.feat.planned', { name: moduleLabel(m) }) }}</li> }
                 }
               </ul>
               @if (p.key === 'enterprise') {
@@ -116,7 +117,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
             </article>
           }
         </div>
-        <p class="muted small" data-test="planned-modules">{{ t('org.billing.plannedNote', { names: plannedNames() }) }}</p>
+        @if (plannedNames(); as names) { <p class="muted small" data-test="planned-modules">{{ t('org.billing.plannedNote', { names }) }}</p> }
         @if (paid()) { <p class="muted small">{{ t('org.billing.freeNote') }}</p> }
 
         @if (owner()) {
@@ -245,9 +246,10 @@ export class OrganizationBilling {
     return this.paid() && p.key === this.current() && (!pc || pc.plan === p.key);
   }
   protected orderable(p: CatalogPlan) { return this.priced(p) || this.holds(p); }
-  protected moduleLabel(m: string) { const name = this.t('premium.module.' + m); return PLANNED_MODULES.includes(m) ? this.t('org.billing.feat.planned', { name }) : name; }
-  protected plannedNames() { return PLANNED_MODULES.map((m) => this.t('premium.module.' + m)).join(', '); }
+  protected moduleLabel(m: string) { return this.t('premium.module.' + m); }
+  protected plannedNames() { return upcomingModules(this.catalog()).map((m) => this.moduleLabel(m)).join(', '); }
   protected moduleList(key: PlanKey) { return extraModules(this.catalog(), key); }
+  protected upcomingList(key: PlanKey) { return extraModules(this.catalog(), key, 'upcoming'); }
   protected priceLabel(p: CatalogPlan) {
     if (p.key === 'free') return this.t('org.billing.free');
     const price = p.prices[this.currency()];

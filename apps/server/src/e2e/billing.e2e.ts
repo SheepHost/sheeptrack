@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import pg from 'pg';
 import type { AddressInfo } from 'node:net';
+import { PLAN_MODULES, PLAN_UPCOMING } from '../billing/catalog.js';
 import { Client, ssoLoaded, start, uuid7, type Harness } from './harness.js';
 
 const run = randomUUID().slice(0, 8);
@@ -359,8 +360,9 @@ const checkout = (o: Org, body: object) => o.c.req('POST', `${o.url}/checkout`, 
 const updatesOf = (sub: string) => calls.filter((c) => c.method === 'POST' && c.path === `/v1/subscriptions/${sub}`);
 const makeProject = (o: Org, name: string, extra: object = {}) => o.c.req('POST', '/api/v1/projects', { name, ...extra });
 const invite = (o: Org, email: string) => o.c.req('POST', `/api/v1/organizations/${o.id}/invitations`, { email, role: 'member' });
-const PREMIUM_MODULES = ['extended_replay', 's3_export'];
-const ALL_MODULES = [...PREMIUM_MODULES, 'sso', 'audit_log_advanced'];
+// What the plans grant today (modules with code behind them); catalog.ts and entitlements.test.ts pin the full offer.
+const PREMIUM_MODULES = [...PLAN_MODULES.premium] as string[];
+const ALL_MODULES = [...PLAN_MODULES.enterprise] as string[];
 const FREE_LIMITS = { events_per_month: 50_000, replay_sessions_per_month: 100, replay_bytes_per_month: 524_288_000 };
 const PREMIUM_LIMITS = { events_per_month: 1_000_000, replay_sessions_per_month: 2000, replay_bytes_per_month: 21_474_836_480 };
 const ENTERPRISE_LIMITS = { events_per_month: 5_000_000, replay_sessions_per_month: 10_000, replay_bytes_per_month: 107_374_182_400 };
@@ -382,7 +384,10 @@ test('catalog: public, three plans with prices read from Stripe, the default all
   assert.equal(c.defaultCurrency, 'eur');
   assert.deepEqual(c.plans.map((p: { key: string }) => p.key), ['free', 'premium', 'enterprise']);
   const [free, premium, enterprise] = c.plans;
-  assert.deepEqual({ ...free, name: undefined }, { key: 'free', name: undefined, prices: {}, limits: FREE_LIMITS, modules: [], projects: 1 });
+  assert.deepEqual({ ...free, name: undefined }, { key: 'free', name: undefined, prices: {}, limits: FREE_LIMITS, modules: [], upcoming: [], projects: 1 });
+  assert.deepEqual(premium.upcoming, [...PLAN_UPCOMING.premium], 'sold but not shipped: listed apart, never granted');
+  assert.deepEqual(enterprise.upcoming, [...PLAN_UPCOMING.enterprise]);
+  for (const m of premium.upcoming) assert.ok(!premium.modules.includes(m));
   assert.deepEqual(premium.prices, { eur: { unitAmount: 1999, interval: 'month' }, usd: { unitAmount: 2199, interval: 'month' } });
   assert.deepEqual(premium.limits, PREMIUM_LIMITS);
   assert.deepEqual(premium.modules, PREMIUM_MODULES);

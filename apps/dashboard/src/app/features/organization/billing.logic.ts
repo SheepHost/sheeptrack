@@ -37,15 +37,20 @@ export function planTotal(plan: CatalogPlan | undefined, currency: string, seats
 
 export const planOf = (catalog: BillingCatalog | null | undefined, key: PlanKey) => catalog?.plans.find((p) => p.key === key);
 
-/** Module keys that exist but have no feature yet, so no plan includes them: shown as "coming soon". Keep in sync with `implemented: false` in apps/server/src/modules/keys.ts. */
-export const PLANNED_MODULES: readonly string[] = ['ai_replay'];
+type ModuleField = 'modules' | 'upcoming';
 
-/** Modules a plan adds to the cheaper one (Enterprise over Premium): shown as "everything in Premium, plus …". */
-export function extraModules(catalog: BillingCatalog | null | undefined, key: PlanKey): string[] {
+/** Modules a plan adds to the cheaper one (Enterprise over Premium): shown as "everything in Premium, plus …". `upcoming` = sold but not shipped yet. */
+export function extraModules(catalog: BillingCatalog | null | undefined, key: PlanKey, field: ModuleField = 'modules'): string[] {
   const i = PLAN_ORDER.indexOf(key);
-  if (i < 1) return planOf(catalog, key)?.modules ?? [];
-  const below = new Set(planOf(catalog, PLAN_ORDER[i - 1])?.modules ?? []);
-  return (planOf(catalog, key)?.modules ?? []).filter((m) => !below.has(m));
+  const own = planOf(catalog, key)?.[field] ?? [];
+  if (i < 1) return own;
+  const below = new Set(planOf(catalog, PLAN_ORDER[i - 1])?.[field] ?? []);
+  return own.filter((m) => !below.has(m));
+}
+
+/** Every module some plan will include once it ships (the server's `implemented: false` keys), in catalog order. */
+export function upcomingModules(catalog: BillingCatalog | null | undefined): string[] {
+  return [...new Set((catalog?.plans ?? []).flatMap((p) => p.upcoming ?? []))];
 }
 
 export type PlanAction = 'current' | 'subscribe' | 'upgrade' | 'downgrade' | 'seats' | 'keep';
