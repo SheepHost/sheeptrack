@@ -4,11 +4,12 @@ import { config } from '../config.js';
 import { runLocked } from '../core/lock.js';
 import { MailerService } from '../core/mailer.service.js';
 import { PrismaService } from '../core/prisma.service.js';
+import type { Prisma } from '../generated/prisma/client.js';
 import { UsageService, usagePeriod } from '../core/usage.service.js';
 import { creditsAvailable, creditsUsable, type CreditFields } from './credits.js';
 import { EntitlementsService } from './entitlements.service.js';
-import { mailLocale, QUOTA_METRICS, quotaMail, type QuotaMetric } from './mail-text.js';
-import { quotaAlerts, type QuotaAlert } from './quota-alerts.js';
+import { mailLocale, quotaMail, type QuotaMetric } from './mail-text.js';
+import { quotaAlerts, usageByOrg, type QuotaAlert } from './quota-alerts.js';
 
 /** A claim older than this whose mail never went out (every send failed, or the process died) is taken again. */
 const RETRY_AFTER = '10 minutes';
@@ -19,6 +20,9 @@ const ORG_FIELDS = {
   billingStatus: true, billingPlan: true, billingSeats: true, retainedPlan: true, retainedSeats: true, retainedUntil: true,
   creditsEnabled: true, creditBalance: true,
 } as const;
+
+type Org = Prisma.OrganizationGetPayload<{ select: typeof ORG_FIELDS }>;
+type SentAlert = { orgId: string; metric: QuotaMetric; level: 80 | 100 };
 
 /**
  * E-mails to the owners and admins of an organization when a monthly quota (events, replay sessions, replay storage) reaches 80 %
@@ -46,28 +50,29 @@ export class QuotaAlertsService {
     await this.usage.flush();
     const period = usagePeriod(now);
     const rows = await this.prisma.$queryRaw<{ organization_id: string; metric: string; value: bigint }[]>`SELECT * FROM operator_usage(${period})`;
-    const byOrg = new Map<string, Record<string, number>>();
-    for (const r of rows) {
-      if (!(QUOTA_METRICS as readonly string[]).includes(r.metric) || Number(r.value) <= 0) continue;
-      const u = byOrg.get(r.organization_id) ?? {};
-      u[r.metric] = Number(r.value);
-      byOrg.set(r.organization_id, u);
-    }
-    const sent: { orgId: string; metric: QuotaMetric; level: 80 | 100 }[] = [];
+    const byOrg = usageByOrg(rows);
+    const sent: SentAlert[] = [];
     const ids = [...byOrg.keys()];
     for (let i = 0; i < ids.length; i += ORG_BATCH) {
       const orgs = await this.prisma.organization.findMany({ where: { id: { in: ids.slice(i, i + ORG_BATCH) } }, select: ORG_FIELDS });
       for (const org of orgs) {
-        if (org.deletionRequestedAt) continue;
-        try {
-          const alerts = quotaAlerts(byOrg.get(org.id)!, await this.entitlements.limitsFor(org));
-          for (const a of alerts) if (await this.notify(org, period, a)) sent.push({ orgId: org.id, metric: a.metric, level: a.level });
-        } catch (e) {
-          this.log.warn(`quota alerts of organization ${org.id} failed: ${(e as Error).message}`); // the next run tries again
-        }
+        if (!org.deletionRequestedAt) await this.alertOrg(org, byOrg.get(org.id)!, period, sent);
       }
     }
     return sent;
+  }
+
+  /**
+   * The alerts of one organization, one after the other (each claims its row, then mails). Pushes into `sent` as it goes, so the alerts
+   * already sent are reported even when a later one fails; a failure is logged and the next run tries again.
+   */
+  private async alertOrg(org: Org, usage: Record<string, number>, period: string, sent: SentAlert[]) {
+    try {
+      const alerts = quotaAlerts(usage, await this.entitlements.limitsFor(org));
+      for (const a of alerts) if (await this.notify(org, period, a)) sent.push({ orgId: org.id, metric: a.metric, level: a.level });
+    } catch (e) {
+      this.log.warn(`quota alerts of organization ${org.id} failed: ${(e as Error).message}`); // the next run tries again
+    }
   }
 
   /**
@@ -92,6 +97,7 @@ export class QuotaAlertsService {
     const hosted = this.entitlements.hosted;
     const credits = { creditsOn: hosted && creditsUsable(org), creditsAvailable: hosted && creditsAvailable(org) };
     let ok = 0;
+    // One message after the other: no burst on the SMTP relay.
     for (const m of to) {
       const mail = quotaMail({ locale: mailLocale(m.user.locale), org: org.name, metric: a.metric, level: a.level, used: a.used, limit: a.limit, period, url, ...credits });
       try { await this.mailer.send(m.user.email, mail.subject, mail.text); ok++; }

@@ -56,50 +56,59 @@ export interface QuotaMailInput {
   creditsAvailable?: boolean;
 }
 
+/** The parts of a quota mail that depend on the locale; `quotaMail` puts them together. */
+interface QuotaMailParts { subject: string; greeting: string; headline: string; consequence: string; link: string; footer: string }
+
+/** What happens next: at 100 %, collection goes on (credits on) or stops; at 80 %, what 100 % will do. */
+function quotaConsequenceFr(i: QuotaMailInput, reset: string): string {
+  const refused = REFUSED.fr[i.metric];
+  if (i.level !== 100) return `À 100 %, ${refused} seront refusés jusqu'au ${reset}${i.creditsAvailable ? ', sauf si les crédits sont activés' : ''}.`;
+  if (i.creditsOn) return 'Les crédits sont activés : la collecte continue et l\'usage au-delà du quota est décompté de votre solde de points.';
+  return `${cap(refused)} sont refusés jusqu'au ${reset}, sauf si vous changez d'offre${i.creditsAvailable ? ' ou activez les crédits' : ''}.`;
+}
+
+function quotaConsequenceEn(i: QuotaMailInput, reset: string): string {
+  const refused = REFUSED.en[i.metric];
+  if (i.level !== 100) return `At 100%, ${refused} will be refused until ${reset}${i.creditsAvailable ? ', unless credits are on' : ''}.`;
+  if (i.creditsOn) return 'Credits are on: collection goes on, and usage beyond the quota is taken from your credit balance.';
+  return `${cap(refused)} are refused until ${reset}, unless you change plan${i.creditsAvailable ? ' or switch credits on' : ''}.`;
+}
+
+function quotaPartsFr(i: QuotaMailInput, name: string, used: string, limit: string, reset: string): QuotaMailParts {
+  const reached = i.level === 100;
+  return {
+    subject: reached ? `${i.org} : quota ${name} atteint` : `${i.org} : 80 % du quota ${name} utilisé`,
+    greeting: 'Bonjour,',
+    headline: reached
+      ? `L'organisation ${i.org} a atteint son quota mensuel ${name} : ${used} sur ${limit} (mois ${i.period}).`
+      : `L'organisation ${i.org} a utilisé 80 % de son quota mensuel ${name} : ${used} sur ${limit} (mois ${i.period}).`,
+    consequence: quotaConsequenceFr(i, reset),
+    link: `Changer d'offre${i.creditsAvailable ? ' ou gérer les crédits' : ''} : ${i.url}`,
+    footer: 'Vous recevez ce message parce que vous êtes propriétaire ou administrateur de cette organisation sur SheepTrack.',
+  };
+}
+
+function quotaPartsEn(i: QuotaMailInput, name: string, used: string, limit: string, reset: string): QuotaMailParts {
+  const reached = i.level === 100;
+  return {
+    subject: reached ? `${i.org}: ${name} quota reached` : `${i.org}: 80% of the ${name} quota used`,
+    greeting: 'Hello,',
+    headline: reached
+      ? `The organization ${i.org} has reached its monthly ${name} quota: ${used} of ${limit} (month ${i.period}).`
+      : `The organization ${i.org} has used 80% of its monthly ${name} quota: ${used} of ${limit} (month ${i.period}).`,
+    consequence: quotaConsequenceEn(i, reset),
+    link: `Change plan${i.creditsAvailable ? ' or manage credits' : ''}: ${i.url}`,
+    footer: 'You get this message because you are an owner or admin of this organization on SheepTrack.',
+  };
+}
+
 export function quotaMail(i: QuotaMailInput): { subject: string; text: string } {
   const name = NAMES[i.locale][i.metric];
   const used = formatAmount(i.locale, i.metric, i.used), limit = formatAmount(i.locale, i.metric, i.limit);
   const reset = nextMonth(i.locale, i.period);
-  if (i.locale === 'fr') {
-    const subject = i.level === 100 ? `${i.org} : quota ${name} atteint` : `${i.org} : 80 % du quota ${name} utilisé`;
-    const lines = [
-      'Bonjour,',
-      '',
-      i.level === 100
-        ? `L'organisation ${i.org} a atteint son quota mensuel ${name} : ${used} sur ${limit} (mois ${i.period}).`
-        : `L'organisation ${i.org} a utilisé 80 % de son quota mensuel ${name} : ${used} sur ${limit} (mois ${i.period}).`,
-      '',
-      i.level === 100
-        ? (i.creditsOn
-          ? 'Les crédits sont activés : la collecte continue et l\'usage au-delà du quota est décompté de votre solde de points.'
-          : `${cap(REFUSED.fr[i.metric])} sont refusés jusqu'au ${reset}, sauf si vous changez d'offre${i.creditsAvailable ? ' ou activez les crédits' : ''}.`)
-        : `À 100 %, ${REFUSED.fr[i.metric]} seront refusés jusqu'au ${reset}${i.creditsAvailable ? ', sauf si les crédits sont activés' : ''}.`,
-      '',
-      `Changer d'offre${i.creditsAvailable ? ' ou gérer les crédits' : ''} : ${i.url}`,
-      '',
-      'Vous recevez ce message parce que vous êtes propriétaire ou administrateur de cette organisation sur SheepTrack.',
-    ];
-    return { subject, text: lines.join('\n') };
-  }
-  const subject = i.level === 100 ? `${i.org}: ${name} quota reached` : `${i.org}: 80% of the ${name} quota used`;
-  const lines = [
-    'Hello,',
-    '',
-    i.level === 100
-      ? `The organization ${i.org} has reached its monthly ${name} quota: ${used} of ${limit} (month ${i.period}).`
-      : `The organization ${i.org} has used 80% of its monthly ${name} quota: ${used} of ${limit} (month ${i.period}).`,
-    '',
-    i.level === 100
-      ? (i.creditsOn
-        ? 'Credits are on: collection goes on, and usage beyond the quota is taken from your credit balance.'
-        : `${cap(REFUSED.en[i.metric])} are refused until ${reset}, unless you change plan${i.creditsAvailable ? ' or switch credits on' : ''}.`)
-      : `At 100%, ${REFUSED.en[i.metric]} will be refused until ${reset}${i.creditsAvailable ? ', unless credits are on' : ''}.`,
-    '',
-    `Change plan${i.creditsAvailable ? ' or manage credits' : ''}: ${i.url}`,
-    '',
-    'You get this message because you are an owner or admin of this organization on SheepTrack.',
-  ];
-  return { subject, text: lines.join('\n') };
+  const p = i.locale === 'fr' ? quotaPartsFr(i, name, used, limit, reset) : quotaPartsEn(i, name, used, limit, reset);
+  const lines = [p.greeting, '', p.headline, '', p.consequence, '', p.link, '', p.footer];
+  return { subject: p.subject, text: lines.join('\n') };
 }
 
 export interface CreditMailInput { locale: MailLocale; org: string; state: 'low' | 'zero'; balance: number; url: string }

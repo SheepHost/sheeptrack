@@ -12,6 +12,7 @@ import { Badge, Button, Column, ConfirmSheet, EmptyState, Input, SegmentedContro
 import { Select } from '../../ui/select';
 import { Invitation, Limits, Member, OrgDetail, OrganizationApi } from './organization.api';
 import { OrganizationAudit } from './organization-audit';
+import { initialTab } from './organization-tab';
 import { OrganizationUsage } from './organization-usage';
 import { OrganizationBilling } from './organization-billing';
 import { Entitlements } from './entitlements';
@@ -171,7 +172,7 @@ export class OrganizationPage {
   protected readonly overrides = signal<Record<string, ProjectMember['role']>>({});
   protected readonly projectHere = computed(() => { const p = this.ws.project(); return !!p && p.organizationId === this.ws.org()?.id; });
   // Back from Stripe Checkout (?billing=…): open the Plan tab, whose billing card confirms the outcome.
-  protected readonly tab = signal((() => { const q = inject(ActivatedRoute).snapshot.queryParamMap; return q.has('billing') || q.get('tab') === 'plan' ? 'plan' : q.get('tab') === 'sso' ? 'sso' : q.get('tab') === 'usage' ? 'usage' : 'members'; })());
+  protected readonly tab = signal<string>(initialTab(inject(ActivatedRoute).snapshot.queryParamMap));
   protected readonly members = signal<Member[]>([]);
   /**
    * Members whose role change is in flight: their select is marked busy (aria-disabled, not `disabled`: a focused select that gets `disabled`
