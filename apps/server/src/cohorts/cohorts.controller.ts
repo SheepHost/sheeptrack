@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Header, Param, Patch, Post, Pu
 import { ApiTags } from '@nestjs/swagger';
 import { AlsoScope, Resource, Tenant, Capability, NoCapability } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
-import { PERSONAL_DATA_DETAIL, refusePersonalData } from '../auth/personal-data.js';
+import { PERSONAL_DATA_DETAIL, cohortNamesPeople, refusePersonalData } from '../auth/personal-data.js';
 import { CohortsService } from './cohorts.service.js';
 import { CreateCohortDto, MembersQueryDto, SetMembersDto, UpdateCohortDto, type CohortDefinitionDto } from './dto.js';
 
@@ -11,7 +11,11 @@ import { CreateCohortDto, MembersQueryDto, SetMembersDto, UpdateCohortDto, type 
  * value exists. Refused to a custom role without view_personal_data, like the property filters of the analyses.
  */
 const refuseValueRules = (t: TenantStore, d?: CohortDefinitionDto) => {
-  if (d?.rules?.some((r) => r.type === 'person' || (Array.isArray(r.properties) && r.properties.length > 0))) refusePersonalData(PERSONAL_DATA_DETAIL.person_rule, t);
+  if (d && cohortNamesPeople('dynamic', d)) refusePersonalData(PERSONAL_DATA_DETAIL.person_rule, t);
+};
+/** A fixed member list is a list of user ids: with it, filtering an analysis by the cohort tells whether those people did something. */
+const refuseMemberList = (t: TenantStore, d: { distinctIds?: string[]; csv?: string }) => {
+  if (d.distinctIds?.length || d.csv?.trim()) refusePersonalData(PERSONAL_DATA_DETAIL.static_members, t);
 };
 
 @ApiTags('cohorts')
@@ -23,7 +27,7 @@ export class CohortsController {
 
   @NoCapability()
   @Get() list(@Tenant() t: TenantStore, @Param('projectId') pid: string) { return this.svc.list(t.orgId!, pid); }
-  @Post() create(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Body() d: CreateCohortDto) { refuseValueRules(t, d.definition); return this.svc.create(t.orgId!, pid, d, t.principal); }
+  @Post() create(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Body() d: CreateCohortDto) { refuseValueRules(t, d.definition); refuseMemberList(t, d); return this.svc.create(t.orgId!, pid, d, t.principal); }
   @NoCapability()
   @Get(':id') get(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string) { return this.svc.get(t.orgId!, pid, id); }
   @Patch(':id') update(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string, @Body() d: UpdateCohortDto) { refuseValueRules(t, d.definition); return this.svc.update(t.orgId!, pid, id, d, t.principal); }
@@ -46,5 +50,5 @@ export class CohortsController {
 
   /** Static cohorts: replaces the member list (JSON ids and/or CSV text). */
   @Put(':id/members')
-  setMembers(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string, @Body() d: SetMembersDto) { return this.svc.setStaticMembers(t.orgId!, pid, id, d, t.principal); }
+  setMembers(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string, @Body() d: SetMembersDto) { refuseMemberList(t, d); return this.svc.setStaticMembers(t.orgId!, pid, id, d, t.principal); }
 }

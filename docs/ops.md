@@ -427,7 +427,9 @@ Table `custom_roles` (RLS like the other tenant tables) and a nullable `custom_r
     properties the player needs (an error keeps its message, console output goes); the `distinctId` filter is refused and the `url`
     filter matches the address without its query string;
   - error detail: the person id of each occurrence and session goes and only the path of the URL stays;
-  - cohorts: a rule on person traits or on event properties is refused (the size would answer whether a value exists);
+  - cohorts: a rule on person traits or on event properties is refused (the size would answer whether a value exists), and so is a
+    fixed member list (create or replace); an analysis filtered by a cohort that singles people out (fixed list or rule on values)
+    is refused with reason `cohort`, a cohort built on events only stays usable;
   - share links show sessions with their users and raw events to anyone holding them: creating one needs `view_personal_data`
     too, and a member who loses it loses their links.
   Without `view_replays`, sessions, replays, playlists and replay share links are refused.

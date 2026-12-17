@@ -23,7 +23,19 @@ export const PERSONAL_DATA_DETAIL = {
   person_rule: { reason: 'person_rule', text: 'a cohort rule on person traits or event properties reveals the values it matches' },
   distinct_id: { reason: 'distinct_id', text: 'a filter on a user identifier' },
   share_link: { reason: 'share_link', text: 'a share link shows the sessions with their users and raw events to anyone holding it' },
+  static_members: { reason: 'static_members', text: 'a fixed member list names users' },
+  cohort: { reason: 'cohort', text: 'this cohort is a fixed list of users or picks them by property values' },
 } satisfies Record<string, CapabilityDetail>;
+
+/**
+ * A cohort that singles people out: a fixed list of ids, or rules on person traits or event property values. Counting events of its
+ * members answers "did this person do X", so a role without view_personal_data may neither write one nor filter an analysis by one.
+ */
+export function cohortNamesPeople(kind: string, definition: unknown): boolean {
+  if (kind === 'static') return true;
+  const rules = (definition as { rules?: unknown } | null)?.rules;
+  return Array.isArray(rules) && rules.some((r: { type?: unknown; properties?: unknown }) => r?.type === 'person' || (Array.isArray(r?.properties) && r.properties.length > 0));
+}
 
 /** A URL down to origin and path (or the path alone when relative): the query string and the fragment often carry e-mails, tokens or ids. */
 export const pathOnly = (url: unknown): string | null => {

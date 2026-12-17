@@ -52,7 +52,7 @@ export interface Widget { id?: string; title: string; type: WidgetType; params: 
 export type WidgetType = 'trends' | 'funnel' | 'retention' | 'paths' | 'lifecycle' | 'stickiness' | 'correlation' | 'attribution' | 'web';
 export interface Dashboard { id: string; name: string; widgets: Widget[]; updatedAt: string }
 /** `denied`: what the member's custom role refuses in this widget (a breakdown or property filters without view_personal_data); not run. */
-export interface WidgetResult { id: string; type: WidgetType; result?: unknown; error?: string; denied?: 'breakdown' | 'property_filter' }
+export interface WidgetResult { id: string; type: WidgetType; result?: unknown; error?: string; denied?: 'breakdown' | 'property_filter' | 'cohort' }
 export interface Annotation { id: string; ts: string; text: string }
 export interface HeatmapPage { urlPattern: string; clicks: number; pageViewsWithScroll: number }
 /** Layout a heatmap is drawn for: mobile = viewport under 768 px or a native app. */

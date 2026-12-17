@@ -20,7 +20,7 @@ import { patchAt, removeAt } from '../../core/list';
 function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
   const body = (e as { status?: number; error?: { error?: string; capability?: string; reason?: string } }).error;
   if ((e as { status?: number }).status === 403 && body?.error === 'capability_required' && body.capability === 'view_personal_data')
-    return { denied: body.reason === 'breakdown' ? 'breakdown' : 'property_filter' };
+    return { denied: body.reason === 'breakdown' || body.reason === 'cohort' ? body.reason : 'property_filter' };
   return { error: errorMessage(e) };
 }
 

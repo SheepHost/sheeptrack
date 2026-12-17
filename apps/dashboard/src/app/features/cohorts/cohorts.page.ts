@@ -70,7 +70,9 @@ export class CohortsPage {
     { key: 'name', label: this.t('ana.name') }, { key: 'kind', label: this.t('cohorts.kind') },
     { key: 'memberCount', label: this.t('cohorts.members'), num: true }, { key: 'lastComputedAt', label: this.t('cohorts.computed'), nowrap: true },
   ]);
-  protected readonly kinds = computed(() => [{ value: 'dynamic', label: this.t('cohorts.kind.dynamic') }, { value: 'static', label: this.t('cohorts.kind.static') }]);
+  /** A fixed list of ids is personal data: a custom role without view_personal_data only gets rule-based cohorts (the server refuses the list). */
+  protected readonly kinds = computed(() => [{ value: 'dynamic', label: this.t('cohorts.kind.dynamic') },
+    ...(this.ws.can('view_personal_data') ? [{ value: 'static', label: this.t('cohorts.kind.static') }] : [])]);
 
   protected readonly sheet = signal(false);
   protected readonly name = signal('');

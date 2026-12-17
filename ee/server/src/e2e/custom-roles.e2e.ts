@@ -383,6 +383,7 @@ test('personal data: without view_personal_data, breakdowns and property filters
   assert.equal((await assign(X.userId, (await createRole('member', ['view_personal_data'], `no-pd-${randomUUID().slice(0, 4)}`)).id)).status, 200);
   const Y = await member('member', 'keeps-pd');
   assert.equal((await assign(Y.userId, (await createRole('member', ['view_replays'])).id)).status, 200);
+  const Z = await member('admin', 'plain-admin'); // a built-in role, no custom role
   const an = (c: Client, type: string, body: object) => c.req('POST', `/api/v1/projects/${P.id}/analytics/${type}`, body);
   const trends = { interval: 'day', series: [{ id: 'A', event: 'signup' }], filters: { lastDays: 2 } };
   const steps = [{ event: '$pageview' }, { event: 'purchase' }];
@@ -404,6 +405,7 @@ test('personal data: without view_personal_data, breakdowns and property filters
     const kept = await an(Y.client, type, body);
     assert.equal(kept.status, 201, `a role keeping view_personal_data: ${type} ${kept.text}`);
     assert.equal((await an(A.client, type, body)).status, 201, 'the owner');
+    assert.equal((await an(Z.client, type, body)).status, 201, 'an admin without a custom role');
   }
   // An empty property list is no filter.
   assert.equal((await an(X.client, 'trends', { ...trends, filters: { lastDays: 2, properties: [] } })).status, 201);
@@ -492,6 +494,27 @@ test('personal data: share links, cohort rules on values, API keys and MCP of a 
   assert.equal(plain.status, 201, plain.text);
   const edit = await X.client.req('PATCH', `/api/v1/projects/${P.id}/cohorts/${plain.json.id}`, { definition: { match: 'any', rules: [{ type: 'person', key: 'plan', op: 'eq', value: 'pro' }] } });
   assert.equal(edit.status, 403, edit.text);
+  // A cohort the owner defined on a person trait: the restricted member can rename it (the dashboard sends no rules then), not resend its rules.
+  const traits = await A.client.req('POST', `/api/v1/projects/${P.id}/cohorts`, { name: `pro-${randomUUID().slice(0, 4)}`, kind: 'dynamic', definition: { match: 'all', rules: [{ type: 'person', key: 'plan', op: 'eq', value: 'pro' }] } });
+  assert.equal(traits.status, 201, traits.text);
+  assert.equal((await X.client.req('PATCH', `/api/v1/projects/${P.id}/cohorts/${traits.json.id}`, { name: 'Pro customers' })).status, 200);
+  const resend = await X.client.req('PATCH', `/api/v1/projects/${P.id}/cohorts/${traits.json.id}`, { definition: { match: 'all', rules: [{ type: 'person', key: 'plan', op: 'eq', value: 'pro' }, { type: 'event', event: 'signup', days: 7 }] } });
+  assert.deepEqual([resend.status, resend.json.reason], [403, 'person_rule'], resend.text);
+  // A fixed member list names users: refused at creation and on replacement. Filtering an analysis by a cohort that singles people out
+  // (fixed list, rule on values) would tell whether they did something: refused too, a cohort built on events only stays usable.
+  const fixed = await X.client.req('POST', `/api/v1/projects/${P.id}/cohorts`, { name: 'f', kind: 'static', distinctIds: ['alice@example.com'] });
+  assert.deepEqual([fixed.status, fixed.json.reason], [403, 'static_members'], fixed.text);
+  const ownFixed = await A.client.req('POST', `/api/v1/projects/${P.id}/cohorts`, { name: `vip-${randomUUID().slice(0, 4)}`, kind: 'static', distinctIds: ['alice@example.com'] });
+  assert.equal(ownFixed.status, 201, ownFixed.text);
+  const replace = await X.client.req('PUT', `/api/v1/projects/${P.id}/cohorts/${ownFixed.json.id}/members`, { csv: 'bob@example.com' });
+  assert.deepEqual([replace.status, replace.json.reason], [403, 'static_members'], replace.text);
+  const byCohort = (c: Client, id: string, key = 'cohortIds') => c.req('POST', `/api/v1/projects/${P.id}/analytics/trends`, { interval: 'day', series: [{ id: 'A', event: 'signup' }], filters: { [key]: [id] } });
+  for (const [id, key] of [[ownFixed.json.id, 'cohortIds'], [ownFixed.json.id, 'excludeCohortIds'], [traits.json.id, 'cohortIds']] as const) {
+    const r = await byCohort(X.client, id, key);
+    assert.deepEqual([r.status, r.json.reason], [403, 'cohort'], `${key} ${r.text}`);
+    assert.equal((await byCohort(A.client, id, key)).status, 201, 'the owner');
+  }
+  assert.equal((await byCohort(X.client, plain.json.id)).status, 201, 'a cohort built on events only');
   // An API key created by this member carries the restriction, over REST and MCP.
   const key = await X.client.req('POST', `/api/v1/projects/${P.id}/api-keys`, { name: 'pd', scopes: ['read'] });
   assert.equal(key.status, 201, key.text);
