@@ -1,6 +1,13 @@
 // Environment, read once at startup (CDC "Variables d'environnement"). Tests set process.env before importing the app.
 const e = process.env;
 
+/** Drops trailing slashes without a regular expression (a `/+$/` pattern backtracks on long runs of slashes). */
+function trimTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === '/') end--;
+  return s.slice(0, end);
+}
+
 function required(name: string): string {
   const v = e[name];
   if (!v) throw new Error(`Missing environment variable ${name}`);
@@ -166,7 +173,7 @@ export const config = {
    */
   replayAi: {
     apiKey: e.ANTHROPIC_API_KEY?.trim() || undefined,
-    baseUrl: e.ANTHROPIC_BASE_URL?.trim().replace(/\/+$/, '') || undefined,
+    baseUrl: trimTrailingSlashes(e.ANTHROPIC_BASE_URL?.trim() ?? '') || undefined,
   },
 };
 

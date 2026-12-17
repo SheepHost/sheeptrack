@@ -298,7 +298,8 @@ export const TOOLS: Tool[] = [
       if (!ctx.summarizer) return { status: 'not_available', message: 'AI session summaries are part of the ai_replay module, which this instance does not have' };
       await ctx.gate.assert(ctx.t.orgId, 'ai_replay');
       const cur = await ctx.summarizer.get(ctx.t.orgId, ctx.t.projectId, a.sessionId);
-      const state = cur.status === 'ready' && !a.regenerate ? cur : cur.status === 'not_configured' ? cur : await ctx.summarizer.generate(ctx.t.orgId, ctx.t.projectId, a.sessionId, a.lang ?? 'en');
+      const keep = (cur.status === 'ready' && !a.regenerate) || cur.status === 'not_configured';
+      const state = keep ? cur : await ctx.summarizer.generate(ctx.t.orgId, ctx.t.projectId, a.sessionId, a.lang ?? 'en');
       if (state.status !== 'ready') return { status: 'not_configured', message: 'AI summaries are not configured on this instance: the operator sets ANTHROPIC_API_KEY on the server' };
       return summaryView(state.summary);
     },

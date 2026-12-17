@@ -2,10 +2,16 @@ import { AiSummary, AiSummaryState, AiUsage } from '../../core/api-observe';
 
 export type SummaryUiState = 'loading' | 'error' | 'not_configured' | 'none' | 'ready';
 
-export const summaryUiState = (s: AiSummaryState | undefined, failed: boolean): SummaryUiState => (failed ? 'error' : s ? s.status : 'loading');
+export function summaryUiState(s: AiSummaryState | undefined, failed: boolean): SummaryUiState {
+  if (failed) return 'error';
+  return s ? s.status : 'loading';
+}
 
 /** Badge tone of the outcome. */
-export const outcomeTone = (o: AiSummary['outcome']) => (o === 'success' ? 'success' : o === 'failure' ? 'danger' : 'neutral') as 'success' | 'danger' | 'neutral';
+export function outcomeTone(o: AiSummary['outcome']): 'success' | 'danger' | 'neutral' {
+  if (o === 'success') return 'success';
+  return o === 'failure' ? 'danger' : 'neutral';
+}
 
 /** The monthly allowance is used up: generating would be refused. */
 export const capReached = (u: AiUsage | null | undefined): boolean => !!u && u.used >= u.cap;
@@ -20,7 +26,7 @@ export function generateError(status: number | undefined, body: unknown): Genera
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   if (status === 429 && b['error'] === 'ai_summary_limit') {
     const usage = typeof b['used'] === 'number' && typeof b['cap'] === 'number' && typeof b['resetsAt'] === 'string'
-      ? { used: b['used'], cap: b['cap'], period: String(b['period'] ?? ''), resetsAt: b['resetsAt'] } : undefined;
+      ? { used: b['used'], cap: b['cap'], period: typeof b['period'] === 'string' ? b['period'] : '', resetsAt: b['resetsAt'] } : undefined;
     return { key: 'sessions.ai.limitReached', usage };
   }
   if (status === 429) return { key: 'sessions.ai.tooFast' };

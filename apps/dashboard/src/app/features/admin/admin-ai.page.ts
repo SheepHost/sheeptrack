@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Input, Skeleton, Toasts } from '../../ui';
@@ -66,7 +66,7 @@ import { LoadError } from '../observe/load-error';
     .code:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   `,
 })
-export class AdminAiPage {
+export class AdminAiPage implements OnInit {
   protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   private readonly api = inject(AdminApi);
@@ -81,7 +81,7 @@ export class AdminAiPage {
   protected readonly draftError = computed(() => (parseAiCap(this.draft()) === undefined ? this.t('admin.ai.capInvalid') : ''));
   protected readonly dirty = computed(() => parseAiCap(this.draft()) !== this.data()?.summariesPerMonth);
 
-  constructor() { void this.load(); }
+  ngOnInit(): void { void this.load(); }
 
   protected async load(): Promise<void> {
     try {

@@ -120,7 +120,8 @@ export class ReplayAiService implements SessionSummarizer {
   private async run(runner: AiRunner, orgId: string, projectId: string, sessionId: string, lang: SummaryLang): Promise<SummaryView> {
     const [{ session, events, omitted }, chunks] = await Promise.all([this.replay.detail(orgId, projectId, sessionId), this.replay.chunks(orgId, projectId, sessionId)]);
     const origin = chunks.length ? chunks[0].firstTs.getTime() : new Date(session.startedAt).getTime();
-    const durationMs = chunks.length ? Math.max(0, chunks[chunks.length - 1].lastTs.getTime() - origin) : session.durationMs;
+    const last = chunks.at(-1);
+    const durationMs = last ? Math.max(0, last.lastTs.getTime() - origin) : session.durationMs;
     const timeline = buildTimeline({ origin, durationMs, platform: session.platform, events, omitted });
     // Checked before the allowance is touched: a session with nothing in it is not worth a model call nor a slot of the month.
     if (timeline.lines < 1) throw new UnprocessableEntityException({ statusCode: 422, error: 'nothing_to_summarize', message: 'This session has no event to summarize' });
