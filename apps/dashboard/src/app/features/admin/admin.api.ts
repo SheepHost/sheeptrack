@@ -61,7 +61,7 @@ export interface AdminBillingStatus {
 }
 export interface AdminPrice { stripePriceId: string; productKey: string; currency: string | null; unitAmount: number | null; active: boolean; removedAt?: string | null; refreshedAt: string | null; createdAt: string }
 export interface AdminProduct { key: string; kind: 'plan' | 'project' | 'module'; name: string; description: string; active: boolean; sortOrder: number; prices: AdminPrice[] }
-export interface AdminBillingSettings { defaultCurrency: string; freeLimits: AdminLimits; premiumLimits: AdminLimits; enterpriseLimits: AdminLimits }
+export interface AdminBillingSettings { defaultCurrency: string; freeLimits: AdminLimits; premiumLimits: AdminLimits; enterpriseLimits: AdminLimits; /** Stripe Tax on Checkout; absent on older servers. */ taxEnabled?: boolean }
 export interface AdminBilling { settings: AdminBillingSettings | null; products: AdminProduct[] }
 
 @Injectable({ providedIn: 'root' })

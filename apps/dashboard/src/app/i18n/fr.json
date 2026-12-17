@@ -2080,5 +2080,16 @@
   "quota.metric.events": "événements",
   "quota.metric.replay_sessions": "sessions de replay",
   "quota.metric.replay_bytes": "stockage des replays",
-  "quota.banner.usage": "Voir l’usage"
+  "quota.banner.usage": "Voir l’usage",
+  "admin.billing.tax": "Taxes (Stripe Tax)",
+  "admin.billing.taxHint": "Activé, chaque nouvelle page de paiement demande l’adresse de facturation, laisse les entreprises saisir leur numéro de TVA et ajoute la taxe calculée par Stripe Tax. Configurez d’abord Stripe Tax dans le tableau de bord Stripe (adresse du siège, enregistrements, comportement fiscal par défaut). Laissez-le désactivé si vous ne collectez pas de taxe (franchise en base de TVA).",
+  "admin.billing.taxLabel": "Collecter les taxes sur les pages de paiement",
+  "admin.billing.taxOn": "Activé : les nouvelles pages de paiement ajoutent les taxes. Les abonnements créés avant gardent leurs réglages fiscaux actuels dans Stripe.",
+  "admin.billing.taxOff": "Désactivé : les pages de paiement n’ajoutent aucune taxe et ne demandent pas d’adresse.",
+  "admin.billing.taxConfirmTitle": "Collecter les taxes avec Stripe Tax ?",
+  "admin.billing.taxConfirm": "Chaque nouvelle page de paiement demandera l’adresse de facturation et ajoutera les taxes. Si Stripe Tax n’est pas configuré dans votre compte Stripe, les clients ne pourront plus ouvrir la page de paiement.",
+  "admin.billing.taxConfirmOk": "Activer",
+  "admin.billing.taxSavedOn": "Collecte des taxes activée",
+  "admin.billing.taxSavedOff": "Collecte des taxes désactivée",
+  "org.billing.taxNote": "Les taxes applicables sont ajoutées sur la page de paiement, selon votre adresse de facturation."
 }

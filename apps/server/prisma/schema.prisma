@@ -50,6 +50,8 @@ model BillingSettings {
   premiumLimits   Json   @default("{}") @map("premium_limits")
   /// Monthly allowance of the Enterprise plan (same keys)
   enterpriseLimits Json  @default("{}") @map("enterprise_limits")
+  /// Stripe Tax on the Checkout sessions (automatic tax, billing address and tax id collection); off = no tax collected
+  taxEnabled      Boolean @default(false) @map("tax_enabled")
 
   @@map("billing_settings")
 }

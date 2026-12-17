@@ -59,3 +59,23 @@ export function verifyStripeSignature(rawBody: Buffer, header: string | undefine
 /** Test/helper counterpart of verifyStripeSignature. */
 export const signStripePayload = (rawBody: string, secret: string, t = Math.floor(Date.now() / 1000)) =>
   `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${rawBody}`).digest('hex')}`;
+
+/**
+ * Checkout parameters for Stripe Tax (`billing_settings.tax_enabled`), empty when the switch is off so that nothing changes for a seller
+ * who collects no tax. Every session of this server passes an existing `customer`, and Stripe then needs:
+ *  - `automatic_tax[enabled]`: Stripe computes the tax from the customer's location;
+ *  - `billing_address_collection: required` and `customer_update[address]: auto`: the address typed on the payment page is the location,
+ *    and it is saved on the customer (Stripe refuses automatic tax for a customer without a valid address otherwise, and the renewals of
+ *    a subscription are taxed from the saved address);
+ *  - `tax_id_collection[enabled]` with `customer_update[name]: auto`: a business can enter its VAT number (reverse charge in the EU);
+ *    Stripe saves it and the business name on the customer, which it only does for an existing customer when the name may be updated.
+ */
+export function checkoutTax(enabled: boolean): Record<string, unknown> {
+  if (!enabled) return {};
+  return {
+    automatic_tax: { enabled: true },
+    billing_address_collection: 'required',
+    tax_id_collection: { enabled: true },
+    customer_update: { address: 'auto', name: 'auto' },
+  };
+}

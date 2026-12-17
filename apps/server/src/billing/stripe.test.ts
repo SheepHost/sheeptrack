@@ -17,3 +17,14 @@ test('webhook signature: valid, tampered, wrong secret, stale, malformed', () =>
   assert.equal(verifyStripeSignature(Buffer.from(body), header, secret, now + 301_000), false);
   for (const h of [undefined, '', 't=abc,v1=00', `t=${now / 1000}`, 'garbage']) assert.equal(verifyStripeSignature(Buffer.from(body), h, secret, now), false);
 });
+
+test('checkoutTax: nothing when off; automatic tax, billing address, tax id and the customer updates when on', async () => {
+  const { checkoutTax, formEncode } = await import('./stripe.js');
+  assert.deepEqual(checkoutTax(false), {});
+  const on = formEncode(checkoutTax(true));
+  assert.equal(on.get('automatic_tax[enabled]'), 'true');
+  assert.equal(on.get('billing_address_collection'), 'required');
+  assert.equal(on.get('tax_id_collection[enabled]'), 'true');
+  assert.equal(on.get('customer_update[address]'), 'auto');
+  assert.equal(on.get('customer_update[name]'), 'auto');
+});
