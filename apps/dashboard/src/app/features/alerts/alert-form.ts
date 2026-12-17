@@ -10,6 +10,21 @@ import {
 } from './alerts.logic';
 
 const PREVIEW_DEBOUNCE_MS = 600;
+
+/** The label of the threshold field: a percentage for "drop / rise", a rate for a funnel, a plain number otherwise. */
+function thresholdLabelKey(metric: AlertDraft['metric'], condition: AlertDraft['condition']): string {
+  if (isPercentCondition(condition)) return 'alerts.form.thresholdPct';
+  return metric === 'funnel_conversion' ? 'alerts.form.thresholdRate' : 'alerts.form.threshold';
+}
+
+/** The message shown under the live value when it could not be read. */
+function previewErrorKey(e: unknown): string {
+  const status = e instanceof HttpErrorResponse ? e.status : 0;
+  if (status === 402) return 'alerts.err.module_required';
+  if (status === 429 || status === 503) return 'alerts.err.busy';
+  if (status === 400) return 'alerts.err.invalid_rule';
+  return 'alerts.preview.error';
+}
 type TestState = { busy: true } | { busy: false; ok: boolean; key?: string; params?: Record<string, string> } | null;
 
 /** Create or edit an alert: what to watch, when to trigger, who to tell, with the value it has right now and a test button per channel. */
@@ -178,7 +193,7 @@ export class AlertForm {
   ]);
   protected readonly thresholdLabel = computed(() => {
     const d = this.d();
-    return this.t(isPercentCondition(d.condition) ? 'alerts.form.thresholdPct' : d.metric === 'funnel_conversion' ? 'alerts.form.thresholdRate' : 'alerts.form.threshold');
+    return this.t(thresholdLabelKey(d.metric, d.condition));
   });
 
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -228,7 +243,7 @@ export class AlertForm {
       } catch (e) {
         if (n !== this.run) return;
         this.preview.set(null); this.previewState.set('error');
-        this.previewError.set(e instanceof HttpErrorResponse && e.status === 402 ? 'alerts.err.module_required' : e instanceof HttpErrorResponse && (e.status === 429 || e.status === 503) ? 'alerts.err.busy' : e instanceof HttpErrorResponse && e.status === 400 ? 'alerts.err.invalid_rule' : 'alerts.preview.error');
+        this.previewError.set(previewErrorKey(e));
       }
     }, PREVIEW_DEBOUNCE_MS);
   }

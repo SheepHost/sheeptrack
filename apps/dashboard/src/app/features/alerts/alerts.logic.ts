@@ -69,27 +69,44 @@ export type DraftErrors = Partial<Record<'name' | 'eventName' | 'funnel' | 'thre
 
 /** The request for a draft, or the message key of each field that is wrong. `rule`: the alert being edited (its saved addresses count as channels). */
 export function bodyOf(d: AlertDraft, rule?: AlertRule | null): { body: AlertBody; errors?: undefined } | { body?: undefined; errors: DraftErrors } {
+  const errors = draftErrors(d, rule);
+  if (Object.keys(errors).length) return { errors };
+  const def = definitionOf(d)!;
+  return {
+    body: {
+      name: d.name.trim(), enabled: d.enabled, ...def, emailUserIds: d.emailUserIds,
+      ...targetPatch('slackUrl', d.slackUrl, !!rule?.slack, d.removeSlack),
+      ...targetPatch('webhookUrl', d.webhookUrl, !!rule?.webhook, d.removeWebhook),
+    },
+  };
+}
+
+/** Whether an address is set after the save: typed now, or saved before and not removed. */
+const hasTarget = (typed: string, saved: boolean, removed: boolean): boolean => !!typed.trim() || (saved && !removed);
+
+/** The message key of each field of a draft that cannot be sent. */
+function draftErrors(d: AlertDraft, rule?: AlertRule | null): DraftErrors {
   const errors: DraftErrors = {};
   const name = d.name.trim();
   if (!name || name.length > MAX_NAME || /[\u0000-\u001f\u007f]/.test(name)) errors.name = 'alerts.invalid.name';
-  const threshold = parseThreshold(d.threshold);
-  const tk = thresholdKey(d.metric, d.condition, threshold);
+  const tk = thresholdKey(d.metric, d.condition, parseThreshold(d.threshold));
   if (tk) errors.threshold = tk;
   if (d.metric === 'event_count' && !d.eventName.trim()) errors.eventName = 'alerts.invalid.eventName';
   if (d.metric === 'funnel_conversion' && !d.funnel) errors.funnel = 'alerts.invalid.funnel';
   if (d.slackUrl.trim().length > MAX_URL) errors.slackUrl = 'alerts.invalid.url';
   if (d.webhookUrl.trim().length > MAX_URL) errors.webhookUrl = 'alerts.invalid.url';
-  const hasSlack = !!d.slackUrl.trim() || (!!rule?.slack && !d.removeSlack), hasWebhook = !!d.webhookUrl.trim() || (!!rule?.webhook && !d.removeWebhook);
+  const hasSlack = hasTarget(d.slackUrl, !!rule?.slack, d.removeSlack);
+  const hasWebhook = hasTarget(d.webhookUrl, !!rule?.webhook, d.removeWebhook);
   if (!d.emailUserIds.length && !hasSlack && !hasWebhook) errors.channels = 'alerts.invalid.channels';
-  if (Object.keys(errors).length) return { errors };
-  const def = definitionOf(d)!;
-  return {
-    body: {
-      name, enabled: d.enabled, ...def, emailUserIds: d.emailUserIds,
-      ...(d.slackUrl.trim() ? { slackUrl: d.slackUrl.trim() } : rule?.slack && d.removeSlack ? { slackUrl: '' } : {}),
-      ...(d.webhookUrl.trim() ? { webhookUrl: d.webhookUrl.trim() } : rule?.webhook && d.removeWebhook ? { webhookUrl: '' } : {}),
-    },
-  };
+  return errors;
+}
+
+/** The address as the request carries it: the typed one, `''` to remove a saved one, nothing to leave it as it is. */
+function targetPatch<K extends 'slackUrl' | 'webhookUrl'>(field: K, typed: string, saved: boolean, removed: boolean): Partial<Record<K, string>> {
+  const url = typed.trim();
+  if (url) return { [field]: url } as Record<K, string>;
+  if (saved && removed) return { [field]: '' } as Record<K, string>;
+  return {};
 }
 
 export interface FunnelOption { key: string; label: string; funnel: AlertFunnel }

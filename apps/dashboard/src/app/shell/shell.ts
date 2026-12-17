@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, a
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
-import { Activity, Bell, BookOpen, Bug, Building2, ChartLine, CircleUser, Contrast, Ellipsis, Flag, FlaskConical, Flame, Funnel, Github, House, LayoutDashboard, ListFilter, LogOut, Play, Repeat, Route, Search, Settings as SettingsIcon, ShieldCheck, ShieldUser, SlidersHorizontal, TrendingUp, Users, X } from 'lucide-angular';
+import { Activity, Bell, BookOpen, Bug, Building2, ChartLine, CircleUser, Contrast, Ellipsis, Flag, FlaskConical, Flame, Funnel, House, LayoutDashboard, ListFilter, LogOut, Play, Repeat, Route, Search, Settings as SettingsIcon, ShieldCheck, ShieldUser, SlidersHorizontal, TrendingUp, Users, X } from 'lucide-angular';
 import { Auth } from '../core/auth';
 import { GlobalFilters, RangeKey } from '../core/filters';
 import { I18n } from '../core/i18n';
@@ -11,6 +11,7 @@ import { githubOf } from '../core/models';
 import { Settings } from '../core/settings';
 import { Workspace } from '../core/workspace';
 import { Badge } from '../ui/badge';
+import { GithubMark } from '../ui/brand-icons';
 import { Button } from '../ui/button';
 import { Command, CommandPalette, Commands } from '../ui/command-palette';
 import { DateRange, DateRangePicker } from '../ui/date-range';
@@ -264,7 +265,7 @@ export class Shell {
   protected readonly prefs = signal(false);
   private readonly paletteUsed = signal(false);
   private readonly guideCmds = signal<Command[]>([]);
-  protected readonly icons = { close: X, more: Ellipsis, search: Search, logout: LogOut, prefs: SlidersHorizontal, account: CircleUser, filter: ListFilter, help: BookOpen, github: Github, theme: Contrast };
+  protected readonly icons = { close: X, more: Ellipsis, search: Search, logout: LogOut, prefs: SlidersHorizontal, account: CircleUser, filter: ListFilter, help: BookOpen, github: GithubMark, theme: Contrast };
   /** Repo linked to the current project: the chip and its popover only exist when there is one. */
   protected readonly gh = computed(() => githubOf(this.ws.project()));
 

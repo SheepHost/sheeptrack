@@ -16,7 +16,7 @@ import {
   type AlertWindow, type Channel, type Definition, type Measure,
 } from './alerts.logic.js';
 import { measure, MeasureError } from './alerts.metrics.js';
-import { renderSlack, type NoticeCtx, type NoticeKind } from './alerts.messages.js';
+import { renderSlack, type Lang, type NoticeCtx, type NoticeKind } from './alerts.messages.js';
 import { AlertNotifier, targetError, type SendResult } from './alerts.notify.js';
 
 const TICK_MS = 60_000;
@@ -140,7 +140,7 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
   private async cleanTarget(raw: string, field: 'slackUrl' | 'webhookUrl'): Promise<string> {
     const url = raw.trim();
     const code = await targetError(url);
-    if (code) throw bad(code === 'blocked_address' ? 'This address is not public: Slack and webhook addresses must be reachable on the internet' : code === 'https_required' ? 'The address must start with https://' : 'This is not a valid address', field, code);
+    if (code) throw bad(TARGET_ERROR_TEXT[code] ?? 'This is not a valid address', field, code);
     return url;
   }
 
@@ -179,29 +179,24 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
     if (dto.name !== undefined && !dto.name.trim()) throw bad('Give the alert a name', 'name');
     const cur = await this.load(orgId, projectId, id);
     const merged = {
-      metric: dto.metric ?? (cur.metric as Definition['metric']), eventName: dto.eventName !== undefined ? dto.eventName : cur.eventName, urlContains: dto.urlContains !== undefined ? dto.urlContains : cur.urlContains,
-      environment: dto.environment !== undefined ? dto.environment : cur.environment, funnel: dto.funnel !== undefined ? dto.funnel : (cur.funnel as Record<string, unknown> | null),
+      metric: dto.metric ?? (cur.metric as Definition['metric']), eventName: pick(dto.eventName, cur.eventName), urlContains: pick(dto.urlContains, cur.urlContains),
+      environment: pick(dto.environment, cur.environment), funnel: pick(dto.funnel, cur.funnel as Record<string, unknown> | null),
       condition: dto.condition ?? (cur.condition as Definition['condition']), threshold: dto.threshold ?? cur.threshold, window: dto.window ?? (cur.window as AlertWindow),
     };
     const def = await this.cleanDefinition(merged);
     const emailUserIds = dto.emailUserIds ? await this.cleanRecipients(orgId, dto.emailUserIds) : cur.emailUserIds;
     const enabled = dto.enabled ?? cur.enabled;
-    const changed = def.metric !== cur.metric || def.eventName !== cur.eventName || def.urlContains !== cur.urlContains || def.environment !== cur.environment
-      || JSON.stringify(def.funnel) !== JSON.stringify(cur.funnel) || def.condition !== cur.condition || def.threshold !== cur.threshold || def.window !== cur.window || enabled !== cur.enabled;
+    const changed = definitionChanged(def, cur) || enabled !== cur.enabled;
     const data: Prisma.AlertRuleUncheckedUpdateInput = {
       name: dto.name?.trim() ?? cur.name, enabled, metric: def.metric, eventName: def.eventName, urlContains: def.urlContains, environment: def.environment,
       funnel: (def.funnel ?? Prisma.DbNull) as Prisma.InputJsonValue, condition: def.condition, threshold: def.threshold, window: def.window, emailUserIds,
     };
     let secret: string | undefined;
-    const target = async (v: string | null | undefined, field: 'slackUrl' | 'webhookUrl') => (v === undefined ? undefined : v === null || !v.trim() ? null : this.cleanTarget(v, field));
-    const slack = await target(dto.slackUrl, 'slackUrl');
-    const webhook = await target(dto.webhookUrl, 'webhookUrl');
-    if (slack !== undefined) Object.assign(data, slack ? { slackUrlEnc: encrypt(slack), slackHint: hostHint(slack) } : { slackUrlEnc: null, slackHint: null });
-    if (webhook !== undefined) {
-      if (webhook) {
-        Object.assign(data, { webhookUrlEnc: encrypt(webhook), webhookHint: hostHint(webhook) });
-      } else Object.assign(data, { webhookUrlEnc: null, webhookHint: null, webhookSecretEnc: null });
-    }
+    const slackRaw = targetValue(dto.slackUrl);
+    const slack = slackRaw ? await this.cleanTarget(slackRaw, 'slackUrl') : slackRaw;
+    const webhookRaw = targetValue(dto.webhookUrl);
+    const webhook = webhookRaw ? await this.cleanTarget(webhookRaw, 'webhookUrl') : webhookRaw;
+    Object.assign(data, targetColumns(slack, webhook));
     if (changed) Object.assign(data, { rev: { increment: 1 }, state: 'unknown', stateSince: null, lastValue: null, lastPrevious: null, lastEvalError: null, lastEvaluatedAt: null, pendingNotice: Prisma.DbNull });
     const row = await this.prisma.withOrg(orgId, async (tx) => {
       await this.lockOrg(tx, orgId);
@@ -287,18 +282,26 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
     const rule = dto.alertId ? await this.load(orgId, projectId, dto.alertId) : null;
     const project = await this.prisma.project.findUnique({ where: { id: projectId }, select: { name: true } });
     const ctx = this.ctxOf(rule, 'test', { value: rule?.lastValue ?? null, previous: rule?.lastPrevious ?? null }, project?.name ?? '', projectId, orgId, dto.name);
-    if (dto.channel === 'email') {
-      const ids = await this.cleanRecipients(orgId, dto.emailUserIds ?? rule?.emailUserIds);
-      if (!ids.length) return { ok: false, code: 'no_recipient' };
-      const r = await this.notifier.email(orgId, ids, ctx);
-      return r.code ? { ok: false, code: r.code } : { ok: true };
-    }
+    if (dto.channel === 'email') return this.testEmail(orgId, dto, rule, ctx);
     const lang = await this.notifier.languageOf(rule?.createdBy);
-    if (dto.channel === 'slack') {
-      const url = dto.slackUrl?.trim() || (rule?.slackUrlEnc ? decrypt(rule.slackUrlEnc) : '');
-      if (!url) return { ok: false, code: 'not_configured' };
-      return this.notifier.slack(url, renderSlack(lang, ctx));
-    }
+    if (dto.channel === 'slack') return this.testSlack(dto, rule, lang, ctx);
+    return this.testWebhook(dto, rule, projectId, ctx);
+  }
+
+  private async testEmail(orgId: string, dto: TestAlertDto, rule: AlertRule | null, ctx: NoticeCtx): Promise<SendResult> {
+    const ids = await this.cleanRecipients(orgId, dto.emailUserIds ?? rule?.emailUserIds);
+    if (!ids.length) return { ok: false, code: 'no_recipient' };
+    const r = await this.notifier.email(orgId, ids, ctx);
+    return r.code ? { ok: false, code: r.code } : { ok: true };
+  }
+
+  private async testSlack(dto: TestAlertDto, rule: AlertRule | null, lang: Lang, ctx: NoticeCtx): Promise<SendResult> {
+    const url = dto.slackUrl?.trim() || (rule?.slackUrlEnc ? decrypt(rule.slackUrlEnc) : '');
+    if (!url) return { ok: false, code: 'not_configured' };
+    return this.notifier.slack(url, renderSlack(lang, ctx));
+  }
+
+  private async testWebhook(dto: TestAlertDto, rule: AlertRule | null, projectId: string, ctx: NoticeCtx): Promise<SendResult> {
     const url = dto.webhookUrl?.trim() || (rule?.webhookUrlEnc ? decrypt(rule.webhookUrlEnc) : '');
     if (!url) return { ok: false, code: 'not_configured' };
     // A new address is tried with a throwaway secret: the rule's own secret goes with the rule's own address.
@@ -338,7 +341,7 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
     const project = await this.prisma.project.findUnique({ where: { id: rule.projectId }, select: { name: true } });
     const ctx = this.ctxOf(rule, kind, m, project?.name ?? '', rule.projectId, orgId);
     const lang = await this.notifier.languageOf(rule.createdBy);
-    const configured: Channel[] = [...(rule.emailUserIds.length ? ['email' as const] : []), ...(rule.slackUrlEnc ? ['slack' as const] : []), ...(rule.webhookUrlEnc ? ['webhook' as const] : [])];
+    const configured = channelsOf(rule);
     const wanted = retry ? configured.filter((c) => retry.channels.includes(c)) : configured;
     const emailDone = new Set(retry?.emailDone ?? []);
     const results = new Map<Channel, { ok: boolean; code?: string }>();
@@ -365,7 +368,7 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
     await this.prisma.withOrg(orgId, async (tx) => {
       await tx.$queryRaw`SELECT id FROM alert_rules WHERE id = ${rule.id}::uuid FOR UPDATE`; // two writers of the same rule (a retry, a test) take turns
       const row = await tx.alertRule.findUnique({ where: { id: rule.id } });
-      if (!row || row.rev !== rule.rev) return; // edited meanwhile: this notice belongs to a rule that no longer exists in that form
+      if (row?.rev !== rule.rev) return; // edited meanwhile: this notice belongs to a rule that no longer exists in that form
       const status = { ...((row.channelStatus ?? {}) as ChannelStatus) };
       for (const [c, r] of results) status[c] = r.ok ? { ...status[c], lastAttemptAt: now, lastSentAt: now, lastError: null } : { ...status[c], lastAttemptAt: now, lastError: r.code };
       const pending: Pending | null = failed.length && attempts < MAX_DELIVERY_ATTEMPTS
@@ -383,33 +386,20 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
    */
   async evaluate(orgId: string, ruleId: string, now = new Date()): Promise<{ transition: 'fired' | 'resolved' | null; error?: string }> {
     const rule = await this.prisma.withOrg(orgId, (tx) => tx.alertRule.findUnique({ where: { id: ruleId } }));
-    if (!rule || !rule.enabled) return { transition: null };
-    const retry = rule.pendingNotice as Pending | null;
-    if (retry) {
-      if ((retry.kind === 'fired') === (rule.state === 'firing')) await this.deliver(orgId, rule, retry.kind, retry, retry);
-      else await this.prisma.withOrg(orgId, (tx) => tx.alertRule.updateMany({ where: { id: ruleId, rev: rule.rev }, data: { pendingNotice: Prisma.DbNull } })); // overtaken by the opposite notice
-    }
-    const def: Definition = {
-      metric: rule.metric as Definition['metric'], eventName: rule.eventName, urlContains: rule.urlContains, environment: rule.environment, funnel: rule.funnel,
-      condition: rule.condition as Definition['condition'], threshold: rule.threshold, window: rule.window as AlertWindow,
-    };
+    if (!rule?.enabled) return { transition: null };
+    await this.retryPending(orgId, rule);
+    const def = definitionOf(rule);
     let m: Measure;
     try { m = await measure(this.analytics, orgId, rule.projectId, def, now); }
-    catch (e) {
-      const code = e instanceof MeasureError ? e.code : 'failed';
-      if (code === 'failed') this.log.warn(`alert ${rule.id} not evaluated: ${(e as Error).message}`);
-      await this.prisma.withOrg(orgId, (tx) => tx.alertRule.updateMany({ where: { id: ruleId, rev: rule.rev }, data: { lastEvalError: code, lastEvaluatedAt: now } }));
-      return { transition: null, error: code };
-    }
+    catch (e) { return this.recordEvalError(orgId, rule, e, now); }
     const v = verdict(def.condition, def.threshold, m);
-    const next = v.breached === null ? rule.state : v.breached ? 'firing' : 'ok';
+    const next = nextState(rule.state, v.breached);
     const moved = next !== rule.state;
     const kind = next === 'firing' ? 'fired' : 'resolved';
     const notify = moved && !(rule.state === 'unknown' && next === 'ok');
     // The notice is written down in the same update that moves the state: if the process stops before it is sent, the next evaluation sends it.
     const owed: Pending | null = notify ? {
-      kind, value: m.value, previous: m.previous, changePct: v.changePct, at: now.toISOString(), emailDone: [], attempts: 0,
-      channels: [...(rule.emailUserIds.length ? ['email' as const] : []), ...(rule.slackUrlEnc ? ['slack' as const] : []), ...(rule.webhookUrlEnc ? ['webhook' as const] : [])],
+      kind, value: m.value, previous: m.previous, changePct: v.changePct, at: now.toISOString(), emailDone: [], attempts: 0, channels: channelsOf(rule),
     } : null;
     const { count } = await this.prisma.withOrg(orgId, (tx) => tx.alertRule.updateMany({
       where: { id: ruleId, rev: rule.rev, state: rule.state },
@@ -418,8 +408,24 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
     if (!count || !notify) return { transition: null };
     // The row as it is now (state included), for the channels and the language.
     const fresh = await this.prisma.withOrg(orgId, (tx) => tx.alertRule.findUnique({ where: { id: ruleId } }));
-    if (fresh && fresh.rev === rule.rev) await this.deliver(orgId, fresh, kind, { ...m, changePct: v.changePct });
+    if (fresh?.rev === rule.rev) await this.deliver(orgId, fresh, kind, { ...m, changePct: v.changePct });
     return { transition: kind };
+  }
+
+  /** A notice some channel could not deliver is sent again, unless the opposite notice has overtaken it. */
+  private async retryPending(orgId: string, rule: AlertRule): Promise<void> {
+    const retry = rule.pendingNotice as Pending | null;
+    if (!retry) return;
+    if ((retry.kind === 'fired') === (rule.state === 'firing')) await this.deliver(orgId, rule, retry.kind, retry, retry);
+    else await this.prisma.withOrg(orgId, (tx) => tx.alertRule.updateMany({ where: { id: rule.id, rev: rule.rev }, data: { pendingNotice: Prisma.DbNull } }));
+  }
+
+  /** A value that could not be read changes no state: the reason is kept on the rule. */
+  private async recordEvalError(orgId: string, rule: AlertRule, e: unknown, now: Date): Promise<{ transition: null; error: string }> {
+    const code = e instanceof MeasureError ? e.code : 'failed';
+    if (code === 'failed') this.log.warn(`alert ${rule.id} not evaluated: ${(e as Error).message}`);
+    await this.prisma.withOrg(orgId, (tx) => tx.alertRule.updateMany({ where: { id: rule.id, rev: rule.rev }, data: { lastEvalError: code, lastEvaluatedAt: now } }));
+    return { transition: null, error: code };
   }
 
   /** One pass over the organizations that have enabled rules and still have the module: every rule whose turn has come is evaluated. */
@@ -461,3 +467,52 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
 }
 
 const flat = (r: SendResult): { ok: boolean; code?: string } => (r.ok ? { ok: true } : { ok: false, code: r.code });
+
+/** What a member reads when Slack or webhook address is refused, by the code `targetError` gave. */
+const TARGET_ERROR_TEXT: Record<string, string> = {
+  blocked_address: 'This address is not public: Slack and webhook addresses must be reachable on the internet',
+  https_required: 'The address must start with https://',
+};
+
+/** The channels a rule sends to, in the order e-mail, Slack, webhook. */
+const channelsOf = (rule: AlertRule): Channel[] => [
+  ...(rule.emailUserIds.length ? ['email' as const] : []),
+  ...(rule.slackUrlEnc ? ['slack' as const] : []),
+  ...(rule.webhookUrlEnc ? ['webhook' as const] : []),
+];
+
+/** The definition stored on a rule, as the measure reads it. */
+const definitionOf = (rule: AlertRule): Definition => ({
+  metric: rule.metric as Definition['metric'], eventName: rule.eventName, urlContains: rule.urlContains, environment: rule.environment, funnel: rule.funnel,
+  condition: rule.condition as Definition['condition'], threshold: rule.threshold, window: rule.window as AlertWindow,
+});
+
+/** Whether an edit changes what is measured (or switches the rule on or off): the state is then reset. */
+function definitionChanged(def: Definition, cur: AlertRule): boolean {
+  return def.metric !== cur.metric || def.eventName !== cur.eventName || def.urlContains !== cur.urlContains || def.environment !== cur.environment
+    || JSON.stringify(def.funnel) !== JSON.stringify(cur.funnel) || def.condition !== cur.condition || def.threshold !== cur.threshold || def.window !== cur.window;
+}
+
+/** The new state after a reading: no verdict leaves it alone. */
+function nextState(state: string, breached: boolean | null): string {
+  if (breached === null) return state;
+  return breached ? 'firing' : 'ok';
+}
+
+/** `undefined` = leave the address alone, `null` = remove it, else the address. */
+const targetValue = (v: string | null | undefined): string | null | undefined => {
+  if (v === undefined) return undefined;
+  return v === null || !v.trim() ? null : v;
+};
+
+/** A field of an edit: absent keeps what the rule has, `null` clears it. */
+const pick = <T>(sent: T | undefined, current: T): T => (sent === undefined ? current : sent);
+
+/** Columns of the Slack and webhook addresses for an update; a removed webhook takes its secret along. */
+function targetColumns(slack: string | null | undefined, webhook: string | null | undefined): Record<string, string | null> {
+  const cols: Record<string, string | null> = {};
+  if (slack !== undefined) Object.assign(cols, slack ? { slackUrlEnc: encrypt(slack), slackHint: hostHint(slack) } : { slackUrlEnc: null, slackHint: null });
+  if (webhook) Object.assign(cols, { webhookUrlEnc: encrypt(webhook), webhookHint: hostHint(webhook) });
+  else if (webhook === null) Object.assign(cols, { webhookUrlEnc: null, webhookHint: null, webhookSecretEnc: null });
+  return cols;
+}

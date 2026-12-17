@@ -173,16 +173,23 @@ export class AlertsPage {
 
   protected readonly status = statusOf;
   protected readonly reason = reasonKey;
-  protected tone(s: RuleStatus): 'danger' | 'success' | 'neutral' { return s === 'firing' ? 'danger' : s === 'ok' ? 'success' : 'neutral'; }
+  protected tone(s: RuleStatus): 'danger' | 'success' | 'neutral' {
+    if (s === 'firing') return 'danger';
+    return s === 'ok' ? 'success' : 'neutral';
+  }
 
   private value(r: AlertRule, v: number): string { return r.metric === 'funnel_conversion' ? `${this.i18n.number(v, 1)}%` : this.i18n.number(v); }
 
   protected sentence(r: AlertRule): string {
-    const metric = r.metric === 'event_count' ? this.t('alerts.sentence.event_count', { event: r.eventName ?? '' })
-      : r.metric === 'pageviews' && r.urlContains ? this.t('alerts.sentence.pageviews_url', { url: r.urlContains })
-      : this.t('alerts.sentence.' + r.metric);
+    const metric = this.metricSentence(r);
     const threshold = r.condition === 'above' || r.condition === 'below' ? this.value(r, r.threshold) : this.i18n.number(r.threshold);
     return `${metric} ${this.t('alerts.window.' + r.window)} · ${this.t('alerts.cond.' + r.condition, { t: threshold })}`;
+  }
+
+  private metricSentence(r: AlertRule): string {
+    if (r.metric === 'event_count') return this.t('alerts.sentence.event_count', { event: r.eventName ?? '' });
+    if (r.metric === 'pageviews' && r.urlContains) return this.t('alerts.sentence.pageviews_url', { url: r.urlContains });
+    return this.t('alerts.sentence.' + r.metric);
   }
 
   protected valueLine(r: AlertRule): string {
@@ -196,11 +203,26 @@ export class AlertsPage {
   protected channels(r: AlertRule): { channel: AlertChannel; name: string; sent: string; error: string }[] {
     return CHANNEL_ORDER.filter((c) => r.delivery[c]).map((c) => {
       const s = r.delivery[c]!;
-      const name = c === 'email' ? `${this.t('alerts.channel.email')} · ${r.emailUserIds.length === 1 ? this.t('alerts.people.one') : this.t('alerts.people', { n: r.emailUserIds.length })}`
-        : `${this.t('alerts.channel.' + c)} · ${(c === 'slack' ? r.slack : r.webhook)?.host ?? ''}`;
       const k = s.lastError ? reasonKey(s.lastError) : null;
-      return { channel: c, name, error: k ? this.t(k.key, k.params) : '', sent: s.lastSentAt ? this.t('alerts.delivery.sent', { when: this.i18n.recent(s.lastSentAt) }) : s.lastError ? '' : this.t('alerts.delivery.never') };
+      return { channel: c, name: this.channelName(r, c), error: k ? this.t(k.key, k.params) : '', sent: this.sentText(s) };
     });
+  }
+
+  /** "E-mail · 3 people", or "Slack · hooks.slack.com". */
+  private channelName(r: AlertRule, c: AlertChannel): string {
+    const label = this.t('alerts.channel.' + c);
+    if (c === 'email') {
+      const n = r.emailUserIds.length;
+      return `${label} · ${n === 1 ? this.t('alerts.people.one') : this.t('alerts.people', { n })}`;
+    }
+    const target = c === 'slack' ? r.slack : r.webhook;
+    return `${label} · ${target?.host ?? ''}`;
+  }
+
+  /** When the channel last delivered, nothing when its last try failed, "never" when it was not tried. */
+  private sentText(s: { lastSentAt?: string | null; lastError?: string | null }): string {
+    if (s.lastSentAt) return this.t('alerts.delivery.sent', { when: this.i18n.recent(s.lastSentAt) });
+    return s.lastError ? '' : this.t('alerts.delivery.never');
   }
 
   // ---------- actions ----------

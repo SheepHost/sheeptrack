@@ -29,37 +29,57 @@ function wrap(e: unknown): never {
  */
 export async function measure(analytics: AnalyticsService, orgId: string, projectId: string, d: Definition, now: Date): Promise<Measure> {
   const { from, to } = windowBounds(d.metric, d.window, now);
-  const compare = isPercentCondition(d.condition);
-  const filters = (f: Date, t: Date) => ({ dateFrom: f.toISOString(), dateTo: t.toISOString(), ...(d.environment ? { environment: d.environment } : {}) });
+  const ctx: ReadCtx = {
+    analytics, orgId, projectId, d, from, to, compare: isPercentCondition(d.condition),
+    filters: (f, t) => ({ dateFrom: f.toISOString(), dateTo: t.toISOString(), ...(d.environment ? { environment: d.environment } : {}) }),
+  };
   try {
     switch (d.metric) {
       case 'event_count':
       case 'js_errors':
-      case 'pageviews': {
-        if (d.metric === 'pageviews' && !d.urlContains) return await webMeasure(analytics, orgId, projectId, 'pageviews', filters, from, to, compare);
-        const event = d.metric === 'event_count' ? d.eventName! : d.metric === 'js_errors' ? '$error' : '$pageview';
-        const series = { id: 'A', event, math: 'total', ...(d.metric === 'pageviews' ? { properties: [{ key: 'url', op: 'contains', value: d.urlContains }] } : {}) };
-        const r = await analytics.run(projectId, 'trends', { interval: 'hour', series: [series], filters: filters(from, to), ...(compare ? { compare: true } : {}) }, orgId) as TrendsOut;
-        return { value: r.series[0]?.total ?? 0, previous: compare ? r.previous?.series[0]?.total ?? 0 : null };
-      }
+      case 'pageviews':
+        if (d.metric === 'pageviews' && !d.urlContains) return await webMeasure(ctx, 'pageviews');
+        return await trendsMeasure(ctx);
       case 'unique_visitors':
-        return await webMeasure(analytics, orgId, projectId, 'visitors', filters, from, to, compare);
-      case 'funnel_conversion': {
-        const f = d.funnel as { steps: unknown[]; windowSeconds?: number; order?: 'strict' | 'loose' };
-        const q = { steps: f.steps, windowSeconds: funnelWindowSeconds(f.windowSeconds, d.window), ...(f.order ? { order: f.order } : {}), filters: filters(from, to), ...(compare ? { compare: true } : {}) };
-        const r = await analytics.run(projectId, 'funnel', q, orgId) as FunnelOut;
-        const pct = (x: number | null | undefined) => (x === null || x === undefined ? null : x * 100);
-        return { value: pct(r.groups[0]?.conversionRate), previous: compare ? pct(r.previous?.groups[0]?.conversionRate) : null };
-      }
+        return await webMeasure(ctx, 'visitors');
+      case 'funnel_conversion':
+        return await funnelMeasure(ctx);
     }
   } catch (e) { return wrap(e); }
 }
 
-async function webMeasure(
-  analytics: AnalyticsService, orgId: string, projectId: string, field: 'pageviews' | 'visitors',
-  filters: (f: Date, t: Date) => object, from: Date, to: Date, compare: boolean,
-): Promise<Measure> {
-  const read = async (f: Date, t: Date) => ((await analytics.run(projectId, 'web', { filters: filters(f, t) }, orgId)) as WebOut)[field];
+/** What every reading needs: where to ask, which rule, the window bounds and the filters of the analyses. */
+interface ReadCtx {
+  analytics: AnalyticsService; orgId: string; projectId: string; d: Definition;
+  from: Date; to: Date; compare: boolean;
+  filters: (f: Date, t: Date) => object;
+}
+
+/** The event a metric counts in the trends analysis. */
+function eventOf(d: Definition): string {
+  if (d.metric === 'event_count') return d.eventName!;
+  return d.metric === 'js_errors' ? '$error' : '$pageview';
+}
+
+async function trendsMeasure(ctx: ReadCtx): Promise<Measure> {
+  const { analytics, orgId, projectId, d, from, to, compare } = ctx;
+  const series = { id: 'A', event: eventOf(d), math: 'total', ...(d.metric === 'pageviews' ? { properties: [{ key: 'url', op: 'contains', value: d.urlContains }] } : {}) };
+  const r = await analytics.run(projectId, 'trends', { interval: 'hour', series: [series], filters: ctx.filters(from, to), ...(compare ? { compare: true } : {}) }, orgId) as TrendsOut;
+  return { value: r.series[0]?.total ?? 0, previous: compare ? r.previous?.series[0]?.total ?? 0 : null };
+}
+
+async function funnelMeasure(ctx: ReadCtx): Promise<Measure> {
+  const { analytics, orgId, projectId, d, from, to, compare } = ctx;
+  const f = d.funnel as { steps: unknown[]; windowSeconds?: number; order?: 'strict' | 'loose' };
+  const q = { steps: f.steps, windowSeconds: funnelWindowSeconds(f.windowSeconds, d.window), ...(f.order ? { order: f.order } : {}), filters: ctx.filters(from, to), ...(compare ? { compare: true } : {}) };
+  const r = await analytics.run(projectId, 'funnel', q, orgId) as FunnelOut;
+  const pct = (x: number | null | undefined) => (x === null || x === undefined ? null : x * 100);
+  return { value: pct(r.groups[0]?.conversionRate), previous: compare ? pct(r.previous?.groups[0]?.conversionRate) : null };
+}
+
+async function webMeasure(ctx: ReadCtx, field: 'pageviews' | 'visitors'): Promise<Measure> {
+  const { analytics, orgId, projectId, from, to, compare } = ctx;
+  const read = async (f: Date, t: Date) => ((await analytics.run(projectId, 'web', { filters: ctx.filters(f, t) }, orgId)) as WebOut)[field];
   const span = to.getTime() - from.getTime();
   const [value, previous] = await Promise.all([read(from, to), compare ? read(new Date(from.getTime() - span), from) : Promise.resolve(null)]);
   return { value, previous };

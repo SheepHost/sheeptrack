@@ -28,7 +28,7 @@ export const isPercentCondition = (c: Condition): boolean => c === 'drop_pct' ||
 
 /** Change from `previous` to `value`, in percent (-30 = a drop of 30 %). Null without a baseline: a previous value of 0 gives no percentage. */
 export function changePct(value: number | null, previous: number | null): number | null {
-  if (value === null || previous === null || !(previous > 0)) return null;
+  if (value === null || previous === null || Number.isNaN(previous) || previous <= 0) return null;
   return ((value - previous) / previous) * 100;
 }
 
@@ -87,7 +87,9 @@ export function thresholdError(d: Pick<Definition, 'metric' | 'condition' | 'thr
 
 /** HMAC-SHA256 header value of a webhook: `t=<unix seconds>,v1=<hex>` over `<t>.<raw body>` (the receiver recomputes it, and refuses an old `t`). */
 export function signature(secret: string, timestamp: number, body: string): string {
-  return `t=${timestamp},v1=${createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')}`;
+  const signed = `${timestamp}.${body}`;
+  const hex = createHmac('sha256', secret).update(signed).digest('hex');
+  return `t=${timestamp},v1=${hex}`;
 }
 
 /** Host of a URL for display (never the path, which can hold the secret of a Slack or webhook address). */

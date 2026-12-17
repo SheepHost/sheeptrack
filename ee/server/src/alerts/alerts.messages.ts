@@ -45,11 +45,15 @@ const fill = (s: string, p: Record<string, string>) => s.replace(/\{(\w+)\}/g, (
 export function formatValue(lang: Lang, metric: Metric, v: number | null): string {
   if (v === null) return T[lang].unknown;
   const n = new Intl.NumberFormat(lang, { maximumFractionDigits: metric === 'funnel_conversion' ? 1 : 2 }).format(v);
-  return metric === 'funnel_conversion' ? (lang === 'fr' ? `${n} %` : `${n}%`) : n;
+  if (metric !== 'funnel_conversion') return n;
+  return lang === 'fr' ? `${n} %` : `${n}%`;
 }
 
-export const describeMetric = (lang: Lang, r: NoticeCtx['rule']): string =>
-  fill(r.metric === 'event_count' ? T[lang].metric.event_count : r.metric === 'pageviews' && r.urlContains ? T[lang].metric.pageviewsUrl : T[lang].metric[r.metric === 'pageviews' ? 'pageviews' : r.metric], { e: r.eventName ?? '', u: r.urlContains ?? '' });
+export function describeMetric(lang: Lang, r: NoticeCtx['rule']): string {
+  const labels = T[lang].metric;
+  const label = r.metric === 'pageviews' && r.urlContains ? labels.pageviewsUrl : labels[r.metric];
+  return fill(label, { e: r.eventName ?? '', u: r.urlContains ?? '' });
+}
 
 export function describeCondition(lang: Lang, r: NoticeCtx['rule']): string {
   const t = r.condition === 'above' || r.condition === 'below'
@@ -58,21 +62,36 @@ export function describeCondition(lang: Lang, r: NoticeCtx['rule']): string {
   return fill(T[lang].cond[r.condition], { t });
 }
 
+/** First line of a notice: what happened, to which alert. */
+function leadOf(lang: Lang, c: NoticeCtx): string {
+  const t = T[lang];
+  let lead: string = t.resolvedLead;
+  if (c.kind === 'test') lead = t.testLead;
+  else if (c.kind === 'fired') lead = t.firedLead;
+  return fill(lead, { name: c.rule.name, project: c.project });
+}
+
+/** " (+12.5 %)": the change against the previous period, or nothing without a baseline. */
+function changeSuffix(lang: Lang, changePct: number | null): string {
+  if (changePct === null) return '';
+  const sign = changePct > 0 ? '+' : '';
+  const num = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(changePct);
+  const unit = lang === 'fr' ? ' %' : '%';
+  return ` (${sign}${num}${unit})`;
+}
+
 /** Plain-text body lines shared by the e-mail and the Slack message. */
 function lines(lang: Lang, c: NoticeCtx): string[] {
   const t = T[lang];
   if (c.generic) return [fill(t.testLead, { name: c.rule.name, project: c.project })];
   const pct = c.rule.condition === 'drop_pct' || c.rule.condition === 'rise_pct';
   const out = [
-    c.kind === 'test' ? fill(t.testLead, { name: c.rule.name, project: c.project }) : fill(c.kind === 'fired' ? t.firedLead : t.resolvedLead, { name: c.rule.name, project: c.project }),
+    leadOf(lang, c),
     '',
     `${describeMetric(lang, c.rule)} ${t.window[c.rule.window]}`,
     `${t.current}: ${formatValue(lang, c.rule.metric, c.value)}`,
   ];
-  if (pct) {
-    const change = c.changePct === null ? '' : ` (${c.changePct > 0 ? '+' : ''}${new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(c.changePct)}${lang === 'fr' ? ' %' : '%'})`;
-    out.push(`${t.previous}: ${formatValue(lang, c.rule.metric, c.previous)}${change}`);
-  }
+  if (pct) out.push(`${t.previous}: ${formatValue(lang, c.rule.metric, c.previous)}${changeSuffix(lang, c.changePct)}`);
   out.push(`${t.condition}: ${describeCondition(lang, c.rule)}`);
   if (c.rule.metric === 'funnel_conversion') out.push('', t.pctNote);
   return out;
@@ -85,7 +104,8 @@ export function renderEmail(lang: Lang, c: NoticeCtx): { subject: string; text: 
 }
 
 /** Slack escapes: a name typed by a member must not become a mention (<!channel>) or a link. */
-const slackEscape = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const SLACK_ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;' };
+const slackEscape = (s: string): string => s.replace(/[&<>]/g, (ch) => SLACK_ENTITIES[ch]);
 
 /** Slack mrkdwn: the first line in bold, the link as a Slack link. */
 export function renderSlack(lang: Lang, c: NoticeCtx): string {
