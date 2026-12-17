@@ -78,16 +78,17 @@ export function snippetFor(fw: Framework, key: string, host: string): string {
 
 /**
  * Prompt pasted into a coding agent (Claude Code, Cursor, …): key and host filled in, the details live in the instance's /llms.txt.
+ * `host` is where the SDK sends (a custom tracking domain when the project has one); `docs` is the instance itself (llms.txt, the dashboard).
  * English on purpose: agents follow it best and the code they write is in English anyway.
  */
-export function agentPrompt(key: string, host: string): string {
+export function agentPrompt(key: string, host: string, docs = host): string {
   return [
     `Add SheepTrack analytics to this project.`,
     ``,
     `- Public key: ${key}`,
     `- Host: ${host}`,
     ``,
-    `1. Read the integration guide at ${host}/llms.txt and follow it exactly (do not invent options).`,
+    `1. Read the integration guide at ${docs}/llms.txt and follow it exactly (do not invent options).`,
     `2. Detect the stack, install the SDK with the project's package manager, and call init once, in the browser only.`,
     `   Put the key and host in public environment variables named after the framework convention, and add them to .env.example.`,
     `3. Do not add track() calls for page views, clicks or errors: they are automatic.`,
@@ -102,16 +103,16 @@ export function agentPrompt(key: string, host: string): string {
 export type AgentTask = 'install' | 'events' | 'identify' | 'flags' | 'privacy' | 'consent';
 
 /** Follow-up prompts for the work after install, each grounded in a section of /llms.txt so the agent invents no API. */
-export function agentPrompts(key: string, host: string): { id: AgentTask; text: string }[] {
+export function agentPrompts(key: string, host: string, docs = host): { id: AgentTask; text: string }[] {
   const installed = `SheepTrack is already installed in this project (init is called once); if it is not, stop and tell me.`;
   const end = `Show me the diff before committing.`;
   const p = (id: AgentTask, lines: string[]) => ({ id, text: lines.join('\n') });
   return [
-    { id: 'install', text: agentPrompt(key, host) },
+    { id: 'install', text: agentPrompt(key, host, docs) },
     p('events', [
       `Instrument SheepTrack business events in this project. ${installed}`,
       ``,
-      `1. Read ${host}/llms.txt (sections 4 and 6) and use only the API listed there.`,
+      `1. Read ${docs}/llms.txt (sections 4 and 6) and use only the API listed there.`,
       `2. Find the key user actions in the code (sign-up, login, checkout, plan change, invitation, main feature use).`,
       `3. Propose at most 20 events named object_action in snake_case, past tense (signup_completed, plan_upgraded), each with its file, its trigger and its properties. Wait for my go before writing code.`,
       `4. Send each event once, after the action succeeded (not on a click whose action can still fail). Use data-pt-event="name" for plain clicks, track() otherwise.`,
@@ -122,7 +123,7 @@ export function agentPrompts(key: string, host: string): { id: AgentTask; text: 
     p('identify', [
       `Link SheepTrack analytics to logged-in users in this project. ${installed}`,
       ``,
-      `1. Read ${host}/llms.txt (section 4) and use only identify() and reset().`,
+      `1. Read ${docs}/llms.txt (section 4) and use only identify() and reset().`,
       `2. Call identify(userId, traits) after a successful login, after sign-up, and when a logged-in session is restored on page load.`,
       `3. userId: the app's internal, stable user id. Never the e-mail or anything personal.`,
       `4. Traits: non-personal attributes useful for analysis only (plan, role, organisation size, sign-up month).`,
@@ -133,10 +134,10 @@ export function agentPrompts(key: string, host: string): { id: AgentTask; text: 
     p('flags', [
       `Put a feature of this project behind a SheepTrack feature flag. ${installed}`,
       ``,
-      `- Flag key: <flag-key> (I create it in ${host}/flags)`,
+      `- Flag key: <flag-key> (I create it in ${docs}/flags)`,
       `- Feature: <describe the feature, or ask me>`,
       ``,
-      `1. Read ${host}/llms.txt (section 4) and use only flags.isEnabled, flags.getVariant, flags.getPayload and flags.onChange.`,
+      `1. Read ${docs}/llms.txt (section 4) and use only flags.isEnabled, flags.getVariant, flags.getPayload and flags.onChange.`,
       `2. Read the flag where the feature renders, and re-render on flags.onChange (unsubscribe on teardown) so a change applies without a reload.`,
       `3. Keep the current behaviour while the flag is off or not loaded yet, with no flash of the new feature.`,
       `4. Put the flag key in one constant, so removing the flag later is a one-place change.`,
@@ -145,7 +146,7 @@ export function agentPrompts(key: string, host: string): { id: AgentTask; text: 
     p('privacy', [
       `Audit this project for personal data reaching SheepTrack. ${installed}`,
       ``,
-      `1. Read ${host}/llms.txt (section 4): data-pt-mask, data-pt-block, replay.pause() and replay.resume().`,
+      `1. Read ${docs}/llms.txt (section 4): data-pt-mask, data-pt-block, replay.pause() and replay.resume().`,
       `2. Form inputs are masked by default. Find the displayed text that is personal: names, e-mails, addresses, phone numbers, payment and billing details, messages, documents, avatars.`,
       `3. Add data-pt-mask to that text, data-pt-block to whole sensitive areas, and replay.pause() / replay.resume() around fully sensitive screens.`,
       `4. List every track() and identify() call that sends personal data, with the fix.`,
@@ -155,7 +156,7 @@ export function agentPrompts(key: string, host: string): { id: AgentTask; text: 
     p('consent', [
       `Fit the SheepTrack consent banner to this site and let visitors withdraw their consent at any time. ${installed}`,
       ``,
-      `1. Read ${host}/llms.txt (section 4, "Consent banner") and use only what it lists.`,
+      `1. Read ${docs}/llms.txt (section 4, "Consent banner") and use only what it lists.`,
       `2. Add a "Manage my cookies" link (in the site's language) to the footer of every page, with the data-pt-consent-open attribute and no click handler: the SDK opens the preferences and hides its floating button.`,
       `3. Find the brand colours, font and corner radius in the project's styles (CSS variables, Tailwind config, theme file) and set the banner's CSS variables on :root: --pt-primary, --pt-primary-text, --pt-bg, --pt-text, --pt-border, --pt-font, --pt-radius. Keep a text contrast of at least 4.5:1, dark mode included.`,
       `4. Third-party scripts that need consent (ads, pixels, chat): load them with type="text/plain" and data-pt-category (marketing, analytics, personalization) so they run only after the visitor accepts.`,

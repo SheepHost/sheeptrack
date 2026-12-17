@@ -25,5 +25,5 @@ import { ViewTabs } from '../../ui/view-tabs';
 })
 export class AdminLayout {
   protected readonly t = inject(I18n).t;
-  protected readonly tabs = computed(() => ['overview', 'organizations', 'plans', 'billing', 'licenses'].map((k) => ({ path: `/admin/${k}`, label: this.t(`admin.tab.${k}`) })));
+  protected readonly tabs = computed(() => ['overview', 'organizations', 'plans', 'billing', 'domains', 'licenses'].map((k) => ({ path: `/admin/${k}`, label: this.t(`admin.tab.${k}`) })));
 }
