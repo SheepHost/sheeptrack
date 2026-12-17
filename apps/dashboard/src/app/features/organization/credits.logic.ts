@@ -4,7 +4,7 @@ export type CreditStateKey = 'unavailable' | 'off' | 'empty' | 'low' | 'on';
 
 /** What the badge says: not on this plan, switched off, used up (0 or below), low (under 20 % of the last pack), or on. */
 export function creditState(v: CreditsView | null | undefined): { key: CreditStateKey; tone: 'neutral' | 'danger' | 'warning' | 'success' } {
-  if (!v || !v.available) return { key: 'unavailable', tone: 'neutral' };
+  if (!v?.available) return { key: 'unavailable', tone: 'neutral' };
   if (!v.enabled) return { key: 'off', tone: 'neutral' };
   if (v.balance <= 0) return { key: 'empty', tone: 'danger' };
   if (v.lastPackPoints && v.balance * 5 < v.lastPackPoints) return { key: 'low', tone: 'warning' };

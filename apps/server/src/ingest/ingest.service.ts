@@ -88,6 +88,46 @@ export interface Admission { key?: string; anonPaid: boolean }
 /** Upserts lock their rows in this order: concurrent batches touching the same keys cannot deadlock. */
 const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
+/** Server-side props of accepted events: user-agent fields on web events (never over what the SDK sent), the country, an error's fingerprint. */
+function enrichEvents(events: CleanEvent[], ua: object, country: string | null | undefined) {
+  for (const e of events) {
+    const props = e.props!;
+    if (props.platform === undefined || props.platform === 'web') for (const [k, v] of Object.entries(ua)) props[k] ??= v;
+    if (country) props.country = country;
+    if (e.event === '$error') {
+      const fp = errorFingerprint(props);
+      props.fingerprint = fp.fingerprint;
+      (e as CleanEvent & { issue?: string }).issue = fp.title;
+    }
+  }
+}
+
+/**
+ * The events the insert stored for the first time (`ids`, as the uuid column returns them: lower case), one per id: the same UUID in two
+ * cases is one event, and the first one is the row that was stored.
+ */
+function firstStored(events: CleanEvent[], ids: Set<string>): CleanEvent[] {
+  const first = new Map<string, CleanEvent>();
+  for (const e of events) {
+    const id = e.id.toLowerCase();
+    if (ids.has(id) && !first.has(id)) first.set(id, e);
+  }
+  return [...first.values()];
+}
+
+type ReplayChunkBody = Record<string, unknown> & { distinct_id: string; consent: Record<string, unknown>; events: unknown[]; first_ts: number; last_ts: number };
+
+/** Inflates and checks a replay chunk's shape (400 when it is not one). Consent is judged by the caller. */
+async function readReplayChunk(body: Buffer, kind: 'dom' | 'frames'): Promise<ReplayChunkBody> {
+  const chunk = parseJson(await inflate(body, MAX_INFLATED));
+  if (!isObject(chunk) || typeof chunk.distinct_id !== 'string' || !isObject(chunk.consent) || !Array.isArray(chunk.events)
+    || !Number.isFinite(chunk.first_ts) || !Number.isFinite(chunk.last_ts) || (kind === 'frames' && !Array.isArray(chunk.frames))) {
+    throw new BadRequestException('Invalid replay chunk');
+  }
+  if (!isId(chunk.distinct_id)) throw new BadRequestException('Invalid replay chunk'); // same rule as an event's distinct_id (a NUL would also fail the sessions upsert)
+  return chunk as ReplayChunkBody;
+}
+
 @Injectable()
 export class IngestService {
   private readonly log = new Logger('Ingest');
@@ -378,16 +418,7 @@ export class IngestService {
 
     const country = this.geo.country(req.ip); // the IP itself is never stored (SEC-04)
     const ua = typeof req.headers['user-agent'] === 'string' ? parseUA(req.headers['user-agent']) : {};
-    for (const e of accepted) {
-      const props = e.props!;
-      if (props.platform === undefined || props.platform === 'web') for (const [k, v] of Object.entries(ua)) props[k] ??= v;
-      if (country) props.country = country;
-      if (e.event === '$error') {
-        const fp = errorFingerprint(props);
-        props.fingerprint = fp.fingerprint;
-        (e as CleanEvent & { issue?: string }).issue = fp.title;
-      }
-    }
+    enrichEvents(accepted, ua, country);
 
     const inserted = accepted.length ? await this.prisma.withOrg(p.orgId, async (tx) => {
       const rows = await tx.$queryRaw<{ id: string }[]>`
@@ -405,13 +436,7 @@ export class IngestService {
         RETURNING id`;
       const ids = new Set(rows.map((r) => r.id));
       // Side tables only see events stored for the first time, so retries never double-count (FR-COL-07).
-      // Keyed on the lower-case id (what the uuid column returns): the same UUID in two cases is one event, and the first one is the row that was stored.
-      const first = new Map<string, CleanEvent>();
-      for (const e of accepted) {
-        const id = e.id.toLowerCase();
-        if (ids.has(id) && !first.has(id)) first.set(id, e);
-      }
-      const news = [...first.values()];
+      const news = firstStored(accepted, ids);
       await this.upsertSessions(tx, p, news, country);
       await this.upsertPersons(tx, p, news.filter(identified));
       await this.linkIdentities(tx, p, news.filter((e) => e.event === '$identify' && e.anonymous_id && e.anonymous_id !== e.distinct_id));
@@ -607,12 +632,7 @@ export class IngestService {
     // Storage is checked on every chunk, session counts on the first one (below, once the chunk is known to be valid and consented).
     const extraBytes = await this.usage.overQuota(p.orgId, 'replay_bytes', p.limits);
     if (extraBytes && !p.credits) throw new TooManyRequestsException(3600, 'Monthly replay storage quota reached');
-    const chunk = parseJson(await inflate(body, MAX_INFLATED));
-    if (!isObject(chunk) || typeof chunk.distinct_id !== 'string' || !isObject(chunk.consent) || !Array.isArray(chunk.events)
-      || !Number.isFinite(chunk.first_ts) || !Number.isFinite(chunk.last_ts) || (kind === 'frames' && !Array.isArray(chunk.frames))) {
-      throw new BadRequestException('Invalid replay chunk');
-    }
-    if (!isId(chunk.distinct_id)) throw new BadRequestException('Invalid replay chunk'); // same rule as an event's distinct_id (a NUL would also fail the sessions upsert)
+    const chunk = await readReplayChunk(body, kind);
     if (!(await this.allows(p, 'replay', chunk.consent as unknown as ConsentState))) throw new ForbiddenException('Replay consent missing'); // FR-CMP-08
 
     if (!anyChunk) await this.precheckReplayQuotas(p);
@@ -666,16 +686,21 @@ export class IngestService {
       await this.dropLosingObject(p, where, s3Key);
       return { duplicate: true };
     }
-    this.usage.add(p.orgId, 'replay_bytes', stored.length);
-    if (extraBytes) this.usage.add(p.orgId, 'credit_replay_bytes', stored.length);
-    if (claimed.orgSessions !== null) {
-      this.usage.observe(p.orgId, 'replay_sessions', claimed.orgSessions);
+    this.countReplay(p, stored.length, extraBytes, claimed.orgSessions);
+    return { stored: true };
+  }
+
+  /** Usage of a stored chunk: its bytes (extra usage too when over the storage quota), and the session count when it opened a session. */
+  private countReplay(p: ProjectCtx, bytes: number, extraBytes: boolean, orgSessions: number | null) {
+    this.usage.add(p.orgId, 'replay_bytes', bytes);
+    if (extraBytes) this.usage.add(p.orgId, 'credit_replay_bytes', bytes);
+    if (orgSessions !== null) {
+      this.usage.observe(p.orgId, 'replay_sessions', orgSessions);
       // A session counted past the quota (only possible on credits, see claimReplaySession) is extra usage.
       const max = p.limits.replay_sessions_per_month;
-      if (max !== undefined && max !== null && claimed.orgSessions > max) this.usage.add(p.orgId, 'credit_replay_sessions', 1);
+      if (max !== undefined && max !== null && orgSessions > max) this.usage.add(p.orgId, 'credit_replay_sessions', 1);
     }
-    this.metrics.replayBytes.inc(stored.length);
-    return { stored: true };
+    this.metrics.replayBytes.inc(bytes);
   }
 
   /** A concurrent upload won this seq: our object is unreferenced unless it is the same content (same key). Best effort,

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
@@ -125,7 +125,7 @@ import { CreditsView, LedgerEntry, OrganizationApi } from './organization.api';
     .r { text-align: right !important; } .nowrap { white-space: nowrap; } .pos { color: var(--primary-text); }
   `,
 })
-export class OrganizationCredits {
+export class OrganizationCredits implements OnInit {
   readonly orgId = input.required<string>();
   readonly owner = input(false);
   /** The `credits` part of GET …/billing, read by the billing card. */
@@ -151,6 +151,9 @@ export class OrganizationCredits {
     effect(() => { const v = this.credits() ?? null; untracked(() => this.c.set(v)); });
     effect(() => { const id = this.orgId(); untracked(() => void this.loadLedger(id)); });
     inject(DestroyRef).onDestroy(() => clearTimeout(this.timer));
+  }
+
+  ngOnInit() {
     // Back from Stripe Checkout: the points come with the webhook, usually within seconds.
     const back = this.route.snapshot.queryParamMap.get('credits');
     if (back === 'success' || back === 'cancel') {

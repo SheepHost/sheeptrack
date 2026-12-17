@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { creditAlertState, CreditSettingsError, creditsAvailable, creditsUsable, parseCreditPacks, parseCreditRates, pointsFor, storedPacks, storedRates, unitsIn } from './credits.js';
+import { creditAlertState, CreditSettingsError, creditsAvailable, creditsUsable, ledgerActor, parseCreditPacks, parseCreditRates, pointsFor, storedPacks, storedRates, unitsIn, unpaidSessionStatus } from './credits.js';
 import { creditMail } from './mail-text.js';
 
 const RATES = { events_per_1000: 5, replay_session: 2, replay_100mb: 10 };
@@ -76,4 +76,23 @@ test('balance e-mail state: zero at or below 0, low under 20 % of the last pack,
   assert.equal(fr.subject, 'Acme : crédits épuisés');
   assert.match(fr.text, /-12 points/);
   assert.match(creditMail({ locale: 'en', org: 'Acme', state: 'low', balance: 150, url: 'u' }).text, /150 points left/);
+});
+
+test('ledgerActor: operator, member, or system', () => {
+  assert.equal(ledgerActor('operator:5b0c'), 'operator');
+  assert.equal(ledgerActor('user:9f2e'), 'user');
+  assert.equal(ledgerActor('system:stripe'), 'system');
+  assert.equal(ledgerActor('system:credits'), 'system');
+  assert.equal(ledgerActor(''), 'system');
+  assert.equal(ledgerActor('operator'), 'system', 'the prefix needs its colon');
+  assert.equal(ledgerActor('User:1'), 'system');
+});
+
+test('unpaidSessionStatus: expired closes, complete and unpaid is open, anything else keeps the status', () => {
+  assert.equal(unpaidSessionStatus({ status: 'expired', payment_status: 'unpaid' }, 'open'), 'expired');
+  assert.equal(unpaidSessionStatus({ status: 'expired' }, 'creating'), 'expired');
+  assert.equal(unpaidSessionStatus({ status: 'complete', payment_status: 'unpaid' }, 'creating'), 'open');
+  assert.equal(unpaidSessionStatus({ status: 'complete', payment_status: 'no_payment_required' }, 'creating'), 'creating');
+  assert.equal(unpaidSessionStatus({ status: 'open', payment_status: 'unpaid' }, 'creating'), 'creating');
+  assert.equal(unpaidSessionStatus({}, 'failed'), 'failed');
 });

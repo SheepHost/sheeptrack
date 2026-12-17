@@ -90,3 +90,20 @@ export function creditAlertState(balance: number, lastPackPoints: number | null)
   return null;
 }
 export const ALERT_RANK = { low: 1, zero: 2 } as const;
+
+/** Who wrote a ledger row, as the organization sees it: an operator, a member, or the system (Stripe, usage debits). */
+export function ledgerActor(actor: string): 'operator' | 'user' | 'system' {
+  if (actor.startsWith('operator:')) return 'operator';
+  if (actor.startsWith('user:')) return 'user';
+  return 'system';
+}
+
+/**
+ * The purchase status a Checkout session that is not paid leads to: an expired session closes it; a completed one still unpaid (a bank
+ * debit under way) is open; otherwise it keeps `current`.
+ */
+export function unpaidSessionStatus<S extends string>(s: { status?: string; payment_status?: string }, current: S): S | 'expired' | 'open' {
+  if (s.status === 'expired') return 'expired';
+  if (s.status === 'complete' && s.payment_status === 'unpaid') return 'open';
+  return current;
+}

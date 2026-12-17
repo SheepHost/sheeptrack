@@ -5,12 +5,13 @@ import { AuditService } from '../core/audit.service.js';
 import { runLocked } from '../core/lock.js';
 import { MailerService } from '../core/mailer.service.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
+import type { Prisma } from '../generated/prisma/client.js';
 import { UsageService, usagePeriod } from '../core/usage.service.js';
 import {
-  ALERT_RANK, CREDIT_METRIC, creditAlertState, creditsAvailable, creditsUsable, pointsFor, unitsIn, UNIT, type CreditPack,
+  ALERT_RANK, CREDIT_METRIC, creditAlertState, creditsAvailable, creditsUsable, ledgerActor, pointsFor, unitsIn, unpaidSessionStatus, UNIT, type CreditPack,
 } from './credits.js';
 import { billingLockKey, EntitlementsService } from './entitlements.service.js';
-import { creditMail, mailLocale, QUOTA_METRICS, type QuotaMetric } from './mail-text.js';
+import { creditMail, mailLocale, QUOTA_METRICS } from './mail-text.js';
 import { checkoutTax, StripeError, stripeRequest } from './stripe.js';
 
 interface StripeCheckoutSession {
@@ -32,6 +33,8 @@ const ORG_FIELDS = {
   id: true, name: true, deletionRequestedAt: true, stripeCustomerId: true, billingCurrency: true, creditsEnabled: true, creditBalance: true, creditAlert: true,
   billingStatus: true, billingPlan: true, billingSeats: true, retainedPlan: true, retainedSeats: true, retainedUntil: true,
 } as const;
+type AlertOrg = Prisma.OrganizationGetPayload<{ select: typeof ORG_FIELDS }>;
+type AlertState = 'low' | 'zero';
 
 /** 402 for the free tier (or a lapsed subscription): credits come with Premium and Enterprise. */
 export class PaidPlanRequiredException extends HttpException {
@@ -41,7 +44,6 @@ export class PaidPlanRequiredException extends HttpException {
 }
 
 const idOf = (v: string | { id: string } | null | undefined) => (typeof v === 'string' ? v : v?.id ?? null);
-
 /**
  * Extra usage paid with credit points (hosted offer only).
  *
@@ -81,8 +83,9 @@ export class CreditsService {
       tx.creditCharge.findMany({ where: { organizationId: orgId, period } }),
       tx.creditPurchase.findFirst({ where: { organizationId: orgId, status: 'paid' }, orderBy: { paidAt: 'desc' }, select: { points: true } }),
     ]));
-    const extra: Record<string, number> = {};
-    for (const m of QUOTA_METRICS) extra[m] = await this.usage.current(orgId, CREDIT_METRIC[m]);
+    // Three independent counters (read-only, each behind its own key in UsageService): read together, keys in QUOTA_METRICS order.
+    const counts = await Promise.all(QUOTA_METRICS.map((m) => this.usage.current(orgId, CREDIT_METRIC[m])));
+    const extra: Record<string, number> = Object.fromEntries(QUOTA_METRICS.map((m, i) => [m, counts[i]]));
     const currency = org.billingCurrency;
     return {
       enabled: org.creditsEnabled,
@@ -111,9 +114,9 @@ export class CreditsService {
       });
       const items = rows.slice(0, LEDGER_PAGE).map((r) => ({
         id: r.id, kind: r.kind, points: Number(r.points), balanceAfter: Number(r.balanceAfter), period: r.period, details: r.details, createdAt: r.createdAt,
-        actor: r.actor.startsWith('operator:') ? 'operator' : r.actor.startsWith('user:') ? 'user' : 'system',
+        actor: ledgerActor(r.actor),
       }));
-      return { items, nextCursor: rows.length > LEDGER_PAGE ? items[items.length - 1].id : null };
+      return { items, nextCursor: rows.length > LEDGER_PAGE ? items.at(-1)!.id : null };
     });
   }
 
@@ -219,7 +222,7 @@ export class CreditsService {
         const balance = await this.move(tx, org.id, Number(p.points), { kind: 'purchase', purchaseId: p.id, actor: 'system:stripe', details: { pack: p.packId, amount: p.amount, currency: p.currency } });
         return { purchase: p.id, points: Number(p.points), balance };
       }
-      const status = s.status === 'expired' ? 'expired' : s.status === 'complete' && s.payment_status === 'unpaid' ? 'open' : p.status;
+      const status = unpaidSessionStatus(s, p.status);
       // checkout.session.async_payment_failed leaves the session `complete` and `unpaid`: the caller says so.
       if (status !== p.status || (!p.stripeSessionId) || (pi && !p.paymentIntent)) {
         await tx.creditPurchase.update({ where: { id: p.id }, data: { status: status === 'creating' ? 'open' : status, stripeSessionId: s.id, paymentIntent: p.paymentIntent ?? pi } });
@@ -266,14 +269,14 @@ export class CreditsService {
     if (!org) return;
     const find = () => this.prisma.withOrg(org.id, (tx) => tx.creditPurchase.findUnique({ where: { paymentIntent: pi } }));
     let p = await find();
-    if (!p || p.status !== 'paid') {
+    if (p?.status !== 'paid') {
       // Out of order (the refund webhook first): find the Checkout session of this payment and settle it.
       const list = await stripeRequest<{ data: StripeCheckoutSession[] }>(cfg, 'GET', 'checkout/sessions', { payment_intent: pi, limit: 1 });
       const s = list.data[0];
-      if (!s || s.metadata?.kind !== 'credits') return; // a subscription invoice, or another product
+      if (s?.metadata?.kind !== 'credits') return; // a subscription invoice, or another product (or no session)
       await this.syncSession(s.id);
       p = await find();
-      if (!p || p.status !== 'paid') { this.log.warn(`refund of ${pi}: the credit purchase is not paid, nothing taken back`); return; }
+      if (p?.status !== 'paid') { this.log.warn(`refund of ${pi}: the credit purchase is not paid, nothing taken back`); return; }
     }
     const purchase = p;
     const done = await this.prisma.withOrg(org.id, async (tx) => {
@@ -324,6 +327,8 @@ export class CreditsService {
   async run(now = new Date()) {
     await this.usage.flush();
     const periods = [usagePeriod(now), usagePeriod(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15)))];
+    // Sequential on purpose: last month is settled after this one, and each organization in turn under its billing lock, so a run never
+    // holds more than one lock or one connection, and never competes with itself for an organization.
     for (const period of periods) {
       const rows = await this.prisma.$queryRaw<{ organization_id: string; metric: string; value: bigint }[]>`SELECT * FROM operator_usage(${period})`;
       const orgs = new Set(rows.filter((r) => r.metric.startsWith('credit_') && Number(r.value) > 0).map((r) => r.organization_id));
@@ -347,6 +352,7 @@ export class CreditsService {
       const charged = await tx.creditCharge.findMany({ where: { organizationId: orgId, period } });
       const details: Record<string, { units: number; points: number; amount: number }> = {};
       let total = 0;
+      // Inside one interactive transaction (one connection): its statements run one after the other.
       for (const m of QUOTA_METRICS) {
         const amount = Number(used.find((u) => u.metric === CREDIT_METRIC[m])?.value ?? 0);
         const done = Number(charged.find((c) => c.metric === m)?.units ?? 0);
@@ -373,38 +379,63 @@ export class CreditsService {
    * bought), then `zero`. `credit_alert` records the last one sent, only once a mail went out (a failure is tried again next run); a
    * balance back above the threshold (a purchase, a grant) clears it, so the next drop warns again.
    */
-  async alerts(): Promise<{ orgId: string; state: 'low' | 'zero' }[]> {
+  async alerts(): Promise<{ orgId: string; state: AlertState }[]> {
     const orgs = await this.prisma.organization.findMany({ where: { OR: [{ creditsEnabled: true }, { creditAlert: { not: null } }], deletionRequestedAt: null }, select: ORG_FIELDS });
-    const sent: { orgId: string; state: 'low' | 'zero' }[] = [];
+    const sent: { orgId: string; state: AlertState }[] = [];
+    // One organization after the other: each reads, mails, then records its own state; a failure stays with that organization.
     for (const org of orgs) {
       try {
-        const last = await this.prisma.withOrg(org.id, (tx) => tx.creditPurchase.findFirst({ where: { organizationId: org.id, status: 'paid' }, orderBy: { paidAt: 'desc' }, select: { points: true } }));
-        // Only for an organization that can use credits (switched on, paid plan) and has had some (a purchase or a grant): switching
-        // credits on with an empty balance, or a lapsed subscription that cannot buy, gets no "used up" e-mail.
-        const hadAny = !!last || !!(await this.prisma.withOrg(org.id, (tx) => tx.creditLedger.findFirst({ where: { organizationId: org.id }, select: { id: true } })));
-        const state = org.creditsEnabled && creditsAvailable(org) && hadAny ? creditAlertState(Number(org.creditBalance), last ? Number(last.points) : null) : null;
-        const prev = org.creditAlert === 'low' || org.creditAlert === 'zero' ? org.creditAlert : null;
-        if (state === prev) continue;
-        if (!state || (prev && ALERT_RANK[state] < ALERT_RANK[prev])) { // back above a threshold: re-arm, nothing to say
-          await this.prisma.organization.updateMany({ where: { id: org.id, creditAlert: org.creditAlert }, data: { creditAlert: state } });
-          continue;
-        }
-        const to = await this.prisma.withOrg(org.id, (tx) => tx.membership.findMany({
-          where: { organizationId: org.id, role: { in: ['owner', 'admin'] } }, select: { user: { select: { email: true, locale: true } } },
-        }));
-        let ok = 0;
-        for (const m of to) {
-          const mail = creditMail({ locale: mailLocale(m.user.locale), org: org.name, state, balance: Number(org.creditBalance), url: `${config.publicUrl}/organization?tab=plan` });
-          try { await this.mailer.send(m.user.email, mail.subject, mail.text); ok++; } catch (e) { this.log.warn(`credit alert to a member of ${org.id} not sent: ${(e as Error).message}`); }
-        }
-        if (to.length && !ok) continue; // tried again at the next run
-        await this.prisma.organization.updateMany({ where: { id: org.id, creditAlert: org.creditAlert }, data: { creditAlert: state } });
-        sent.push({ orgId: org.id, state });
+        const state = await this.alertOrg(org);
+        if (state) sent.push({ orgId: org.id, state });
       } catch (e) {
         this.log.warn(`credit alerts of organization ${org.id} failed: ${(e as Error).message}`);
       }
     }
     return sent;
+  }
+
+  /** The balance e-mail of one organization. Returns the state mailed, or null when nothing went out. */
+  private async alertOrg(org: AlertOrg): Promise<AlertState | null> {
+    const state = await this.alertState(org);
+    const prev = org.creditAlert === 'low' || org.creditAlert === 'zero' ? org.creditAlert : null;
+    if (state === prev) return null;
+    if (!state || (prev && ALERT_RANK[state] < ALERT_RANK[prev])) { // back above a threshold: re-arm, nothing to say
+      await this.recordAlert(org, state);
+      return null;
+    }
+    if (!(await this.mailAlert(org, state))) return null; // tried again at the next run
+    await this.recordAlert(org, state);
+    return state;
+  }
+
+  /**
+   * The alert the balance calls for. Only for an organization that can use credits (switched on, paid plan) and has had some (a purchase
+   * or a grant): switching credits on with an empty balance, or a lapsed subscription that cannot buy, gets no "used up" e-mail.
+   */
+  private async alertState(org: AlertOrg): Promise<AlertState | null> {
+    const last = await this.prisma.withOrg(org.id, (tx) => tx.creditPurchase.findFirst({ where: { organizationId: org.id, status: 'paid' }, orderBy: { paidAt: 'desc' }, select: { points: true } }));
+    const hadAny = !!last || !!(await this.prisma.withOrg(org.id, (tx) => tx.creditLedger.findFirst({ where: { organizationId: org.id }, select: { id: true } })));
+    if (!org.creditsEnabled || !creditsAvailable(org) || !hadAny) return null;
+    return creditAlertState(Number(org.creditBalance), last ? Number(last.points) : null);
+  }
+
+  /** Records the state, unless another run changed it in between (compare-and-set on the value read). */
+  private async recordAlert(org: AlertOrg, state: AlertState | null) {
+    await this.prisma.organization.updateMany({ where: { id: org.id, creditAlert: org.creditAlert }, data: { creditAlert: state } });
+  }
+
+  /** Mails the owners and admins. True when at least one got it, or when there is nobody to mail. */
+  private async mailAlert(org: AlertOrg, state: AlertState): Promise<boolean> {
+    const to = await this.prisma.withOrg(org.id, (tx) => tx.membership.findMany({
+      where: { organizationId: org.id, role: { in: ['owner', 'admin'] } }, select: { user: { select: { email: true, locale: true } } },
+    }));
+    let ok = 0;
+    // One message after the other (as the quota alerts do): no burst on the SMTP relay.
+    for (const m of to) {
+      const mail = creditMail({ locale: mailLocale(m.user.locale), org: org.name, state, balance: Number(org.creditBalance), url: `${config.publicUrl}/organization?tab=plan` });
+      try { await this.mailer.send(m.user.email, mail.subject, mail.text); ok++; } catch (e) { this.log.warn(`credit alert to a member of ${org.id} not sent: ${(e as Error).message}`); }
+    }
+    return !to.length || ok > 0;
   }
 
   /** Adds `points` (negative to debit) to the balance and writes the ledger row. The caller holds the organization's billing lock. */
@@ -420,4 +451,4 @@ export class CreditsService {
   }
 }
 
-export type { QuotaMetric };
+export type { QuotaMetric } from './mail-text.js';

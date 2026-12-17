@@ -80,7 +80,7 @@ export class AdminCreditsSettings {
   /** Columns: the currencies of the packs, the default currency and the ones added here. */
   protected readonly currencies = computed(() => {
     const s = new Set<string>([(this.settings()?.defaultCurrency ?? 'eur').toLowerCase(), ...this.packs().flatMap((p) => Object.keys(p.prices)), ...this.extraCurrencies()]);
-    return [...s].sort();
+    return [...s].sort((a, b) => (a < b ? -1 : 1)); // code-unit order, as the default sort (a Set holds no two equal codes)
   });
 
   constructor() {
