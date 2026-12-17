@@ -139,6 +139,7 @@ model Organization {
   /// `s3_export` module: an enabled export is configured (the scheduler finds organizations through this flag, the settings table is tenant-isolated)
   s3ExportEnabled      Boolean   @default(false) @map("s3_export_enabled")
   s3Export             S3ExportConfig?
+  reportSchedules      ReportSchedule[]
   supportGrants  SupportAccessGrant[]
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
   memberships    Membership[]
@@ -173,6 +174,11 @@ model User {
   oidcIssuer     String?         @map("oidc_issuer")
   oidcSubject    String?         @map("oidc_subject")
   emailVerifiedAt DateTime?      @map("email_verified_at") @db.Timestamptz
+  /// fr | en: language of the e-mails the account receives (the dashboard sends its language setting); null = English
+  locale         String?
+  reportSchedulesCreated ReportSchedule[]
+  reportRecipients ReportRecipient[]
+  reportDeliveries ReportDelivery[]
   emailVerifications EmailVerification[]
   passwordResets PasswordReset[]
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
@@ -285,6 +291,7 @@ model Project {
   issues              Issue[]
   sourcemaps          Sourcemap[]
   dashboards          Dashboard[]
+  reportSchedules     ReportSchedule[]
   featureFlags        FeatureFlag[]
   experiments         Experiment[]
   cohorts             Cohort[]
@@ -614,6 +621,86 @@ model S3ExportConfig {
   @@map("s3_export_configs")
 }
 
+/// `scheduled_reports` module: a dashboard sent by e-mail, weekly or monthly, in the time zone chosen with the schedule.
+model ReportSchedule {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  dashboardId    String   @map("dashboard_id") @db.Uuid
+  /// weekly | monthly
+  frequency      String
+  /// weekly: 1 (Monday) to 7 (Sunday); monthly: null (the 1st)
+  weekday        Int?     @db.SmallInt
+  hour           Int      @db.SmallInt
+  timeZone       String   @map("time_zone")
+  enabled        Boolean  @default(true)
+  /// The slot due next; moves forward once every recipient of the slot is handled
+  nextRunAt      DateTime @map("next_run_at") @db.Timestamptz
+  lastAttemptAt  DateTime? @map("last_attempt_at") @db.Timestamptz
+  lastSentAt     DateTime? @map("last_sent_at") @db.Timestamptz
+  /// Short reason code of the last failure, null after a success
+  lastError      String?  @map("last_error")
+  createdBy      String?  @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  dashboard      Dashboard @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+  creator        User?    @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+  recipients     ReportRecipient[]
+  deliveries     ReportDelivery[]
+
+  @@index([dashboardId])
+  @@index([organizationId])
+  @@map("report_schedules")
+}
+
+model ReportRecipient {
+  scheduleId     String   @map("schedule_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  unsubscribedAt DateTime? @map("unsubscribed_at") @db.Timestamptz
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  schedule       ReportSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([scheduleId, userId])
+  @@index([userId])
+  @@map("report_recipients")
+}
+
+/// Someone who unsubscribed from the reports of a dashboard. Kept per dashboard (not per schedule) so that removing and adding the person again,
+/// or creating another schedule, does not subscribe them behind their back. The foreign keys (dashboard, user, organization; all cascade) are in the SQL.
+model ReportOptOut {
+  dashboardId    String   @map("dashboard_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@id([dashboardId, userId])
+  @@map("report_optouts")
+}
+
+/// One row per (schedule, slot, recipient): the unique key keeps two instances, or a restart, from sending a report twice.
+model ReportDelivery {
+  scheduleId     String   @map("schedule_id") @db.Uuid
+  slot           DateTime @db.Timestamptz
+  userId         String   @map("user_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  /// pending | sent | failed
+  state          String   @default("pending")
+  attempts       Int      @default(0)
+  error          String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  schedule       ReportSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([scheduleId, slot, userId])
+  @@index([slot])
+  @@map("report_deliveries")
+}
+
 /// Unused since the AI summaries were removed (no code reads or writes it; kept, no destructive migration). One row per session, deleted with it.
 model ReplayAiSummary {
   projectId      String   @map("project_id") @db.Uuid
@@ -717,6 +804,7 @@ model Dashboard {
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
   project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  reportSchedules ReportSchedule[]
 
   @@index([projectId])
   @@map("dashboards")

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsEmail, IsOptional, IsString, IsUUID, Length, MaxLength } from 'class-validator';
+import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, IsUUID, Length, MaxLength } from 'class-validator';
 
 export class SignupDto {
   @ApiProperty() @IsEmail() @MaxLength(254) email: string;
@@ -23,6 +23,10 @@ export class DeleteAccountDto {
   @ApiPropertyOptional({ description: 'Current TOTP code; required when two-factor is on' }) @IsOptional() @IsString() @MaxLength(10) code?: string;
   @ApiPropertyOptional({ description: 'The account e-mail typed again; required when the account has no password (SSO only)' }) @IsOptional() @IsString() @MaxLength(254) email?: string;
   @ApiPropertyOptional({ description: 'Also schedule the deletion (with the usual grace period) of the organizations the user owns and is the only member of' }) @IsOptional() @IsBoolean() deleteOwnedOrganizations?: boolean;
+}
+
+export class LocaleDto {
+  @ApiProperty({ enum: ['fr', 'en'], description: 'Language of the e-mails the account receives' }) @IsIn(['fr', 'en']) locale: 'fr' | 'en';
 }
 
 export class SwitchOrgDto {

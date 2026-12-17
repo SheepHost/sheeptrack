@@ -25,5 +25,8 @@ Rules: animate only `transform`/`opacity`; use `var(--dur-*)`, `var(--ease)`, `v
 ## Dates
 Lists show `i18n.recent(d)` ("Today, 10:09" / "Yesterday, 10:09", full date beyond) with `i18n.date(d)` in a `title`; detail views keep `i18n.date()`.
 
+## E-mail reports (module `scheduled_reports`)
+`features/dashboards/report-schedules.ts` (`st-report-schedules`), opened from the dashboard page by the "Schedule by e-mail" button (writers only). It always lists the schedules of the dashboard (pause or resume, delete with confirmation, last sent, last error); the form to add one, with the "Send me a test now" button, sits inside `st-premium-gate module="scheduled_reports"`, so a lapsed module still shows the list with a warning. Recipients come from `GET .../report-schedules/candidates` (organization members only). The time zone defaults to the browser's. The recipients read the mail in the language saved on their account: `Auth` sends the interface language once per user and language to `PUT /me/locale`. Texts: `reports.*` in both i18n files. Logic tests: `report-schedules.spec.ts`; language sync: `core/auth.spec.ts`.
+
 ## Settings
 `Settings` (`core/settings.ts`): `reducedMotion()` signal (user setting wins over OS) - check it before any JS animation. Theme / transparency are handled by CSS via `data-*` on `<html>`.

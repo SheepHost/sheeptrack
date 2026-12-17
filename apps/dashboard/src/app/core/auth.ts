@@ -3,6 +3,7 @@ import { Injectable, effect, inject, signal, untracked } from '@angular/core';
 import { CanActivateFn, CanMatchFn, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthApi, Connectivity } from './api';
+import { I18n } from './i18n';
 import { Me, User } from './models';
 
 @Injectable({ providedIn: 'root' })
@@ -30,6 +31,22 @@ export class Auth {
       seen = n;
       // setMe also resets the cached session, so authGuard (e.g. on Back) asks the server again instead of reusing the old user.
       if (untracked(() => this.user())) { this.setMe(null); void this.router.navigate(['/login'], { queryParams: { redirect: this.router.url, expired: 1 } }); }
+    });
+    // The server writes some e-mails (scheduled reports) in the person's language: keep it on the account, once per person and language.
+    const i18n = inject(I18n);
+    let told = '';
+    effect(() => {
+      const u = this.user(), lang = i18n.lang();
+      if (!u) { told = ''; return; }
+      const key = `${u.id}:${lang}`;
+      if (u.locale === lang || told === key) return;
+      told = key;
+      // A support session or an older server refuses: nothing to show for it, the e-mails stay in English.
+      untracked(() => this.api.setLocale(lang).subscribe({
+        // What the account holds now: going back to the first language later is a change again.
+        next: () => this.user.update((x) => (x && x.id === u.id ? { ...x, locale: lang } : x)),
+        error: () => undefined,
+      }));
     });
   }
 

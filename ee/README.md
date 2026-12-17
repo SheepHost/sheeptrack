@@ -11,7 +11,7 @@ In the other direction, `ee/` can use the core: it does so through the package n
 
 | Folder | Role |
 |---|---|
-| `server/` | Package `@sheeptrack/ee-server`: Nest modules loaded at startup. Today: `sso` (organization SSO, `server/src/sso`), `audit_log_advanced` (`server/src/audit-advanced`), `extended_replay` (per-project replay retention route, `server/src/extended-replay`) and `s3_export` (daily event files to the customer's own bucket, `server/src/s3-export`). The `ai_replay` key stays valid but has no code yet, see below. |
+| `server/` | Package `@sheeptrack/ee-server`: Nest modules loaded at startup. Today: `sso` (organization SSO, `server/src/sso`), `audit_log_advanced` (`server/src/audit-advanced`), `extended_replay` (per-project replay retention route, `server/src/extended-replay`) and `s3_export` (daily event files to the customer's own bucket, `server/src/s3-export`) and `scheduled_reports` (dashboards by e-mail, `server/src/scheduled-reports`). The `ai_replay` key stays valid but has no code yet, see below. |
 | `tools/` | Publisher tools: issuing license keys. Never installed on a customer's side. |
 
 ## How the server finds `ee/`
@@ -44,7 +44,7 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 | `audit_log_advanced` | In `ee/server/src/audit-advanced`. Search with filters, streamed CSV/NDJSON export and the long retention are behind the guard; the base log stays free. The core retention job reads the duration through the `AUDIT_RETENTION` token. |
 | `s3_export` | In `ee/server`. Settings, test, run and schedule behind the guard (reading and removing stay open). Core hooks: the `s3_export_configs` table, `external-s3.ts` (SSRF-safe client for a customer bucket) and the `PERSON_ERASURE_HOOK` token. See `docs/ops.md`, "S3 export". |
 | `alerts` | Planned (Premium): e-mail, Slack and webhook alerts on a metric drop, an error spike or a funnel step. |
-| `scheduled_reports` | Planned (Premium): weekly or monthly e-mail summary of a dashboard. |
+| `scheduled_reports` | In `ee/server/src/scheduled-reports`. A dashboard e-mailed every week or every month to organization members, each in their own language, with a one-click unsubscribe link. Creating, changing and testing schedules is behind the guard; listing and deleting stay open, and a lapsed module stops the sending without deleting anything. Routes are session-only (they list members' e-mail addresses) and are not in the public OpenAPI spec. Core pieces: the tables `report_schedules`, `report_recipients`, `report_deliveries`, `report_optouts`, the function `due_report_schedules`, `users.locale` and the mailer's HTML and header support. See `docs/ops.md`, "Scheduled reports". |
 | `custom_domain` | Planned (Premium, hosted offer): the SDK sends to the customer's own subdomain, so ad blockers drop fewer events. |
 | `custom_roles` | Planned (Enterprise): custom roles and per-project permissions. |
 | `scim` | Planned (Enterprise): SCIM 2.0 user and group provisioning (Okta, Microsoft Entra ID). |

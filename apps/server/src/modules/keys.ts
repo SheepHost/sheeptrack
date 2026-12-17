@@ -31,7 +31,7 @@ export const MODULE_INFO: Record<ModuleKey, { label: string; implemented: boolea
   sso: { label: 'Single sign-on (OIDC) per organization', implemented: true }, // code in ee/server/src/sso
   audit_log_advanced: { label: 'Advanced audit log', implemented: true },
   alerts: { label: 'Alerts (e-mail, Slack, webhook)', implemented: false },
-  scheduled_reports: { label: 'Scheduled e-mail reports', implemented: false },
+  scheduled_reports: { label: 'Scheduled e-mail reports', implemented: true }, // code in ee/server/src/scheduled-reports
   custom_domain: { label: 'Custom tracking domain', implemented: false },
   custom_roles: { label: 'Custom roles and per-project permissions', implemented: false },
   scim: { label: 'SCIM user provisioning', implemented: false },

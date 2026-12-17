@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Post, Put, Req, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { config } from '../config.js';
@@ -6,7 +6,7 @@ import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { AuthService, normalizeEmail } from './auth.service.js';
 import { NoTenant, Public, Tenant } from './decorators.js';
-import { DeleteAccountDto, EmailDto, LoginDto, ResetPasswordDto, SignupDto, SwitchOrgDto, TotpCodeDto, VerifyEmailDto } from './dto.js';
+import { DeleteAccountDto, EmailDto, LocaleDto, LoginDto, ResetPasswordDto, SignupDto, SwitchOrgDto, TotpCodeDto, VerifyEmailDto } from './dto.js';
 import { OIDC_TOTP_COOKIE, OidcService, canAutoLink, implicitLinkAllowed, type OidcChecks } from './oidc.service.js';
 import { TOTP_PATH, finishOidc, finishOidcLogin, setOidcState, takeOidcState } from './oidc-flow.js';
 import type { User } from '../generated/prisma/client.js';
@@ -216,6 +216,16 @@ export class AuthController {
   @Get('me')
   me(@Tenant() t: TenantStore) {
     return this.auth.me(t.principal!.id, t.principal!.orgId, t.principal!.support);
+  }
+
+  /** Language of the e-mails this account receives (scheduled reports). The dashboard sends its language setting; no effect on anything else. */
+  @NoTenant()
+  @Put('me/locale')
+  async setLocale(@Tenant() t: TenantStore, @Body() dto: LocaleDto) {
+    const p = t.principal!;
+    if (p.kind !== 'user' || p.support) throw new ForbiddenException('Sessions only'); // an operator acting as the user must not change what the user receives
+    await this.prisma.user.update({ where: { id: p.id }, data: { locale: dto.locale }, select: { id: true } });
+    return { locale: dto.locale };
   }
 
   @NoTenant()
