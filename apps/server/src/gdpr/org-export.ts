@@ -13,6 +13,8 @@ export const TABLES = [
   'cohorts', 'cohort_members', 'identity_links', 'heatmap_aggregates', 'annotations', 'consent_configs', 'consent_logs', 'org_usage', 'project_usage', 'audit_log',
   // Per-user and per-session data added since: AI summaries of end-user sessions, who viewed/commented what, playlists, invitees' e-mails, access rules.
   'replay_ai_summaries', 'session_views', 'session_comments', 'session_playlists', 'session_playlist_items', 'invitations', 'project_members', 'org_domains', 'support_access_grants',
+  // Credit points: what was bought, used, refunded or granted.
+  'credit_purchases', 'credit_ledger', 'credit_charges',
   'events',
 ] as const;
 

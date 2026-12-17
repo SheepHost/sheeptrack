@@ -85,7 +85,7 @@ test('database and schema: the app role connects and uses the schema, nobody els
 });
 
 /** Journals the app appends to and never edits; DELETE stays for the retention purges (not for the operator journal). */
-const APPEND_ONLY: Record<string, string> = { audit_log: 'rad', consent_logs: 'rad', feature_flag_history: 'rad', operator_audit_log: 'ra' };
+const APPEND_ONLY: Record<string, string> = { audit_log: 'rad', consent_logs: 'rad', feature_flag_history: 'rad', operator_audit_log: 'ra', credit_ledger: 'ra' };
 
 test('tables: the app role reads and writes rows, never truncates, never reaches partitions or the migration journal', async () => {
   const privs = await tablePrivileges('sheeptrack_app');

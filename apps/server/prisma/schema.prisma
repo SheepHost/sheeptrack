@@ -52,6 +52,12 @@ model BillingSettings {
   enterpriseLimits Json  @default("{}") @map("enterprise_limits")
   /// Stripe Tax on the Checkout sessions (automatic tax, billing address and tax id collection); off = no tax collected
   taxEnabled      Boolean @default(false) @map("tax_enabled")
+  /// Credit packs sold for extra usage: [{ id, points, prices: { <currency>: <amount in the smallest unit> } }]
+  creditPacks     Json    @default("[]") @map("credit_packs")
+  /// Points debited for extra usage: { events_per_1000, replay_session, replay_100mb }
+  creditRates     Json    @default("{}") @map("credit_rates")
+  /// Tax behavior of the pack prices when Stripe Tax is on: exclusive (tax added) | inclusive
+  creditTaxBehavior String @default("exclusive") @map("credit_tax_behavior")
 
   @@map("billing_settings")
 }
@@ -140,6 +146,12 @@ model Organization {
   aiApiKeySetAt        DateTime? @map("ai_api_key_set_at") @db.Timestamptz
   /// `s3_export` module: an enabled export is configured (the scheduler finds organizations through this flag, the settings table is tenant-isolated)
   s3ExportEnabled      Boolean   @default(false) @map("s3_export_enabled")
+  /// Extra usage paid with credit points: switched on by the owner (Premium and Enterprise only)
+  creditsEnabled       Boolean   @default(false) @map("credits_enabled")
+  /// Credit points left; may go below 0 (a small overshoot, a refund), which stops extra usage. The ledger (credit_ledger) is the history
+  creditBalance        BigInt    @default(0) @map("credit_balance")
+  /// Last balance e-mail sent: low | zero; null = none since the balance was last above the threshold
+  creditAlert          String?   @map("credit_alert")
   s3Export             S3ExportConfig?
   supportGrants  SupportAccessGrant[]
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
@@ -152,6 +164,9 @@ model Organization {
   usageDaily     OrgUsageDaily[]
   meteringState  OrgMeteringState?
   quotaAlerts    QuotaAlert[]
+  creditPurchases CreditPurchase[]
+  creditLedger   CreditLedger[]
+  creditCharges  CreditCharge[]
   domains        OrgDomain[]
   ssoConnections SsoConnection[]
 
@@ -493,6 +508,65 @@ model QuotaAlert {
 
   @@id([organizationId, period, metric, threshold, quota])
   @@map("quota_alerts")
+}
+
+/// A credit pack ordered through Stripe Checkout (payment mode). Points and amount are written here when the session is created: the
+/// webhook credits these values, never what the client or the session metadata say.
+model CreditPurchase {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String       @map("organization_id") @db.Uuid
+  packId          String       @map("pack_id")
+  points          BigInt
+  /// Smallest currency unit, before tax
+  amount          Int
+  currency        String
+  /// creating | open | paid | expired | failed | mismatch
+  status          String       @default("creating")
+  stripeSessionId String?      @unique @map("stripe_session_id")
+  paymentIntent   String?      @unique @map("payment_intent")
+  /// Points already taken back by refunds (pro rata of the refunded amount)
+  refundedPoints  BigInt       @default(0) @map("refunded_points")
+  createdBy       String?      @map("created_by") @db.Uuid
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  paidAt          DateTime?    @map("paid_at") @db.Timestamptz
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@map("credit_purchases")
+}
+
+/// Every change of the credit balance (append-only): purchase (+), usage (-), refund (-), grant (operator, + or -).
+model CreditLedger {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  /// purchase | usage | refund | grant
+  kind           String
+  points         BigInt
+  balanceAfter   BigInt       @map("balance_after")
+  purchaseId     String?      @map("purchase_id") @db.Uuid
+  /// YYYY-MM of the usage debited
+  period         String?
+  details        Json         @default("{}")
+  actor          String
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@map("credit_ledger")
+}
+
+/// Extra usage already converted into points, per month and quota (in rate units: thousands of events, sessions, 100 MB blocks).
+model CreditCharge {
+  organizationId String       @map("organization_id") @db.Uuid
+  period         String
+  /// events | replay_sessions | replay_bytes
+  metric         String
+  units          BigInt       @default(0)
+  points         BigInt       @default(0)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, period, metric])
+  @@map("credit_charges")
 }
 
 /// Last UTC day whose rollup in org_usage_daily is complete; the nightly metering resumes the day after.

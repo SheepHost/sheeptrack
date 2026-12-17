@@ -101,3 +101,36 @@ export function quotaMail(i: QuotaMailInput): { subject: string; text: string } 
   ];
   return { subject, text: lines.join('\n') };
 }
+
+export interface CreditMailInput { locale: MailLocale; org: string; state: 'low' | 'zero'; balance: number; url: string }
+
+/** Balance e-mails: under 20 % of the last pack bought (`low`), then at or below 0 (`zero`: extra usage stops). */
+export function creditMail(i: CreditMailInput): { subject: string; text: string } {
+  const n = new Intl.NumberFormat(i.locale === 'fr' ? 'fr-FR' : 'en-US').format(i.balance);
+  if (i.locale === 'fr') {
+    const lines = [
+      'Bonjour,',
+      '',
+      i.state === 'zero'
+        ? `Le solde de crédits de l'organisation ${i.org} est épuisé (${n} points). L'usage au-delà des quotas n'est plus accepté : les données qui dépassent un quota sont refusées jusqu'au mois suivant.`
+        : `Le solde de crédits de l'organisation ${i.org} est bas : ${n} points restants. Une fois à zéro, l'usage au-delà des quotas sera refusé.`,
+      '',
+      `Acheter des crédits : ${i.url}`,
+      '',
+      'Vous recevez ce message parce que vous êtes propriétaire ou administrateur de cette organisation sur SheepTrack.',
+    ];
+    return { subject: i.state === 'zero' ? `${i.org} : crédits épuisés` : `${i.org} : solde de crédits bas`, text: lines.join('\n') };
+  }
+  const lines = [
+    'Hello,',
+    '',
+    i.state === 'zero'
+      ? `The credit balance of the organization ${i.org} is used up (${n} points). Usage beyond the quotas is no longer accepted: data over a quota is refused until next month.`
+      : `The credit balance of the organization ${i.org} is low: ${n} points left. Once it reaches zero, usage beyond the quotas will be refused.`,
+    '',
+    `Buy credits: ${i.url}`,
+    '',
+    'You get this message because you are an owner or admin of this organization on SheepTrack.',
+  ];
+  return { subject: i.state === 'zero' ? `${i.org}: credits used up` : `${i.org}: credit balance low`, text: lines.join('\n') };
+}

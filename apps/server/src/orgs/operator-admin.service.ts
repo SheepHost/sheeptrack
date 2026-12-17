@@ -159,6 +159,7 @@ export class OperatorAdminService {
         billingPlan: entitlementsOf(org).plan, seats: entitlementsOf(org).seats, modules: entitlementsOf(org).modules, hasCustomer: !!org.stripeCustomerId, hasSubscription: !!org.stripeSubscriptionId,
         ...stripeDashboard(config.stripe?.secretKey, { customer: org.stripeCustomerId, subscription: org.stripeSubscriptionId }),
       },
+      credits: { enabled: org.creditsEnabled, balance: Number(org.creditBalance) },
       projects: org._count.projects,
       members: org.memberships.map((m) => ({ userId: m.user.id, email: m.user.email, name: m.user.name, role: m.role })),
       usage, limits: await this.entitlements.limitsFor(org), period,

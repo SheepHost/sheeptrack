@@ -23,7 +23,7 @@ const REFRESH_MS = 300_000;
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (top(); as a) {
-      <div class="quota" role="status" [class.full]="a.level === 100" data-test="quota-banner">
+      <div class="quota" role="status" [class.full]="a.level === 100 && !data()?.billing?.credits?.usable" data-test="quota-banner">
         <st-icon class="ic" [icon]="icons.alert" [size]="16" />
         <span class="msg">
           <strong class="num">{{ title(a) }}</strong>
@@ -94,6 +94,10 @@ export class QuotaBanner {
     const date = this.i18n.lang() === 'fr'
       ? `1er ${new Intl.DateTimeFormat('fr', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(d)}`
       : new Intl.DateTimeFormat(this.i18n.lang(), { dateStyle: 'long', timeZone: 'UTC' }).format(d);
+    const c = this.data()?.billing.credits;
+    // On credits, a quota reached does not stop collection: the extra usage is paid from the balance.
+    if (a.level === 100 && c?.usable) return this.t('quota.banner.creditsCause', { n: this.i18n.number(c.balance) });
+    if (a.level === 100 && c?.available && !c.enabled) return this.t('quota.banner.reachedCauseCredits', { date });
     return this.t(a.level === 100 ? 'quota.banner.reachedCause' : 'quota.banner.nearCause', { date });
   }
 

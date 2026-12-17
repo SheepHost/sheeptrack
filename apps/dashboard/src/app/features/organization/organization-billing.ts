@@ -7,6 +7,7 @@ import { Select } from '../../ui/select';
 import { LoadError } from '../observe/load-error';
 import { GB, MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, chargesNow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, seatFloor, upcomingModules, usageRows } from './billing.logic';
 import { Entitlements } from './entitlements';
+import { OrganizationCredits } from './organization-credits';
 import { BillingCatalog, Billing, BillingOrder, CatalogPlan, Limits, OrganizationApi, PlanKey, SoldPlan } from './organization.api';
 
 /** Statuses during which the paid plan applies (mirrors the server). */
@@ -21,7 +22,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
  */
 @Component({
   selector: 'st-organization-billing',
-  imports: [Badge, Button, ConfirmSheet, LoadError, Select, Skeleton],
+  imports: [Badge, Button, ConfirmSheet, LoadError, OrganizationCredits, Select, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (failed()) {
@@ -132,6 +133,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
           </div>
         }
       </section>
+      @if (b.credits) { <st-organization-credits [orgId]="orgId()" [owner]="owner()" [credits]="b.credits" (changed)="reload()" /> }
       <st-confirm-sheet [open]="!!confirming()" (openChange)="$event || confirming.set(null)" [title]="t('org.billing.confirm.title')"
         [message]="confirming() ? confirmMessage(confirming()!) : ''"
         [confirmLabel]="t('org.billing.confirm.ok')" (confirmed)="confirmed()" />

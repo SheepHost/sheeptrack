@@ -88,6 +88,8 @@ Only the organization **owner** subscribes or manages the subscription; other me
 - **Projects**: creating a project beyond the limit is refused.
 - **Ingestion rate**: above the allowed rate, requests get a 429 error with a wait before the next try. A public key is also limited to 100 requests per second.
 
+**Credits**: on Premium and Enterprise, the owner can switch on "use credits beyond the quotas" in [Organization, Plan](/organization?tab=plan). Collection then goes on past a quota while the credit balance is above zero, and that usage is paid in points (bought in packs by card; points never expire). The Plan page shows the balance, the rates, this month's extra usage and the history.
+
 SDKs retry with a growing delay after a 429, and never on other 4xx errors.
 
 An organization that the operator has **suspended** no longer accepts any submission (403 error).`,

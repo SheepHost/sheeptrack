@@ -10,6 +10,7 @@ import { instantOf, isIsoInstant } from '../core/iso.js';
 import { isGzip, isObject } from '../ingest/ingest.lib.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { usagePeriod } from '../core/usage.service.js';
+import { creditsUsable } from '../billing/credits.js';
 import type { SessionsQuery } from './dto.js';
 import { FRUSTRATED_MIN_SCORE } from './replay-workflow.lib.js';
 import { forShareLink, isActivity, replayInfo, type ProjectNow } from './replay-status.lib.js';
@@ -216,7 +217,9 @@ export class ReplayService {
       sampleRate: p.replaySampleRate,
       triggers,
       banner: !!banner && (banner.settings as { enabled?: boolean } | null)?.enabled !== false, // same rule as the ingestion's consent config
-      quotaFull: over(used('replay_sessions'), limits.replay_sessions_per_month) || over(used('replay_bytes'), limits.replay_bytes_per_month)
+      // On credits the plan quotas do not stop replays (usage past them is paid in points); the project's own quota still does.
+      quotaFull: (!(this.entitlements.hosted && creditsUsable(p.organization))
+          && (over(used('replay_sessions'), limits.replay_sessions_per_month) || over(used('replay_bytes'), limits.replay_bytes_per_month)))
         || over(Number(project?.value ?? 0), p.replayQuotaMonth),
       mobile: s.platform === 'android' || s.platform === 'ios',
     };

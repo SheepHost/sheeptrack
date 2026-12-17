@@ -1,11 +1,12 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, Headers, HttpCode, Param, Patch, Post, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import { ApiProperty, ApiTags } from '@nestjs/swagger';
-import { IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Max, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, Min } from 'class-validator';
 import type { Request } from 'express';
 import { config } from '../config.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { MinRole, Public, Tenant } from '../auth/decorators.js';
 import { BillingService } from './billing.service.js';
+import { CreditsService } from './credits.service.js';
 import { MAX_SEATS, MIN_SEATS, SOLD_PLANS } from './catalog.js';
 import { verifyStripeSignature } from './stripe.js';
 
@@ -27,10 +28,22 @@ class CheckoutDto {
   @IsOptional() @IsUUID() planId?: string;
 }
 
+class CreditsToggleDto {
+  @ApiProperty({ description: 'Use credit points for usage beyond the monthly quotas (Premium and Enterprise only)' }) @IsBoolean() enabled: boolean;
+}
+
+class CreditsCheckoutDto {
+  @ApiProperty({ description: 'Id of a credit pack (GET …/billing, credits.packs)' }) @IsString() @Matches(/^[a-z0-9_-]{1,20}$/) pack: string;
+}
+
+class LedgerQueryDto {
+  @ApiProperty({ required: false, description: 'nextCursor of the previous page' }) @IsOptional() @IsUUID() cursor?: string;
+}
+
 @ApiTags('billing')
 @Controller('api/v1')
 export class BillingController {
-  constructor(private readonly billing: BillingService) {}
+  constructor(private readonly billing: BillingService, private readonly credits: CreditsService) {}
 
   /**
    * Legacy public price list. Operator plans with a Stripe price are special agreements, offered only to the organization they are
@@ -71,6 +84,30 @@ export class BillingController {
     const p = t.principal!;
     if (p.kind !== 'user' || p.support) throw new ForbiddenException('Only the organization owner can change the subscription');
     return this.billing.updateSubscription(orgId, dto, p.id);
+  }
+
+  /** Switches extra usage paid with credit points on or off (owner). On needs a paid plan (402 paid_plan_required). */
+  @MinRole('owner')
+  @Put('organizations/:orgId/billing/credits')
+  setCredits(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: CreditsToggleDto) {
+    const p = t.principal!;
+    if (p.kind !== 'user' || p.support) throw new ForbiddenException('Only the organization owner can change credits');
+    return this.credits.setEnabled(orgId, dto.enabled, p.id);
+  }
+
+  /** Stripe Checkout for a credit pack (owner, paid plan). The points are added when Stripe confirms the payment. */
+  @MinRole('owner')
+  @Post('organizations/:orgId/billing/credits/checkout')
+  buyCredits(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: CreditsCheckoutDto) {
+    const p = t.principal!;
+    if (p.kind !== 'user' || p.support) throw new ForbiddenException('Only the organization owner can buy credits');
+    return this.credits.checkout(orgId, dto.pack, p.id);
+  }
+
+  /** Credit history (purchases, usage, refunds, operator grants), newest first. */
+  @Get('organizations/:orgId/billing/credits/ledger')
+  creditLedger(@Param('orgId') orgId: string, @Query() q: LedgerQueryDto) {
+    return this.credits.ledger(orgId, q.cursor);
   }
 
   @MinRole('owner')

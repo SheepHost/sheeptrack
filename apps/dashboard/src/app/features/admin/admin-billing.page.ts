@@ -4,9 +4,10 @@ import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, Input, Skeleton, Toasts, Toggle } from '../../ui';
 import { LoadError } from '../observe/load-error';
 import { formatMoney } from '../organization/billing.logic';
-import { AdminApi, AdminBilling, AdminBillingStatus, AdminLimits, AdminPrice, AdminProduct } from './admin.api';
+import { AdminApi, AdminBilling, AdminBillingSettings, AdminBillingStatus, AdminLimits, AdminPrice, AdminProduct } from './admin.api';
 import { parseLimit, parsePriceId, validDate } from './admin.logic';
 import { errorText } from './admin-common';
+import { AdminCreditsSettings } from './admin-credits-settings';
 
 const QUOTAS = ['events_per_month', 'replay_sessions_per_month', 'replay_bytes_per_month'] as const;
 type Q = Record<(typeof QUOTAS)[number], string>;
@@ -15,7 +16,7 @@ const toText = (l: AdminLimits | undefined): Q => Object.fromEntries(QUOTAS.map(
 /** Stripe as the server sees it, the catalog of prices, and the allowances. Keys are never shown, only whether they are there. */
 @Component({
   selector: 'st-admin-billing',
-  imports: [Badge, Button, ConfirmSheet, Input, LoadError, Skeleton, Toggle],
+  imports: [AdminCreditsSettings, Badge, Button, ConfirmSheet, Input, LoadError, Skeleton, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (error()) {
@@ -85,6 +86,8 @@ const toText = (l: AdminLimits | undefined): Q => Object.fromEntries(QUOTAS.map(
         @if (catalog()!.settings?.taxEnabled) { <p class="small" data-test="tax-on">{{ t('admin.billing.taxOn') }}</p> }
         @else { <p class="muted small" data-test="tax-off">{{ t('admin.billing.taxOff') }}</p> }
       </section>
+
+      <st-admin-credits-settings [settings]="catalog()!.settings" [busy]="busy() === 'credits'" (saved)="saveCredits($event)" />
 
       <section class="card stack" aria-labelledby="b-settings">
         <h2 id="b-settings">{{ t('admin.billing.settings') }}</h2>
@@ -188,6 +191,8 @@ export class AdminBillingPage {
     this.taxConfirm.set(false);
     void this.act('tax', () => firstValueFrom(this.api.updateSettings({ taxEnabled: on })), on ? 'admin.billing.taxSavedOn' : 'admin.billing.taxSavedOff', 'admin.err.save');
   }
+
+  protected saveCredits(b: Partial<AdminBillingSettings>) { void this.act('credits', () => firstValueFrom(this.api.updateSettings(b)), 'admin.credits.saved', 'admin.err.save'); }
 
   protected removePrice() { const p = this.removing(); if (p) void this.act(`remove:${p.stripePriceId}`, () => firstValueFrom(this.api.removePrice(p.stripePriceId)), 'admin.billing.priceRemoved', 'admin.err.delete'); }
 

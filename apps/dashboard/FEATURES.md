@@ -31,3 +31,5 @@ Lists show `i18n.recent(d)` ("Today, 10:09" / "Yesterday, 10:09", full date beyo
 ## Billing screens
 - Quota banner (`features/quota-banner/`, mounted once in the shell under the toolbar): reads `alerts` of `GET /organizations/:id/billing` (quotas at 80 % or more, the rule of the quota e-mails), amber at 80 %, red at 100 %, links to Organization > Plan (Usage when billing is off). Hidden per viewer (`st.quotaBanner.dismissed` in localStorage) until the alert state changes.
 - The user's language is sent to `PUT /me/locale` when it differs from `GET /me` (`core/auth.ts`), so the server writes its e-mails in it.
+- Credits (`features/organization/organization-credits.ts`, Plan tab under the plans): balance and state, the owner's switch (`PUT …/billing/credits`), rates, this month's extra usage, packs (Stripe Checkout, `?credits=success|cancel` on return), history (`GET …/billing/credits/ledger`, paged). Administration: packs, rates and tax behavior (`admin-credits-settings.ts`), balance and manual adjustment on an organization (`admin-org-credits.ts`).
+- Stripe Tax switch in Administration > Billing (asks for confirmation before switching on).
