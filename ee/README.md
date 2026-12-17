@@ -11,7 +11,7 @@ In the other direction, `ee/` can use the core: it does so through the package n
 
 | Folder | Role |
 |---|---|
-| `server/` | Package `@sheeptrack/ee-server`: Nest modules loaded at startup. Today: `sso` (organization SSO, `server/src/sso`), `audit_log_advanced` (`server/src/audit-advanced`), `extended_replay` (per-project replay retention route, `server/src/extended-replay`) and `s3_export` (daily event files to the customer's own bucket, `server/src/s3-export`). The `ai_replay` key stays valid but has no code yet, see below. |
+| `server/` | Package `@sheeptrack/ee-server`: Nest modules loaded at startup. Today: `sso` (organization SSO, `server/src/sso`), `audit_log_advanced` (`server/src/audit-advanced`), `extended_replay` (per-project replay retention route, `server/src/extended-replay`) and `s3_export` (daily event files to the customer's own bucket, `server/src/s3-export`) and `alerts` (`server/src/alerts`). The `ai_replay` key stays valid but has no code yet, see below. |
 | `tools/` | Publisher tools: issuing license keys. Never installed on a customer's side. |
 
 ## How the server finds `ee/`
@@ -43,7 +43,7 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 | `extended_replay` | In `ee/server`: `PUT`/`DELETE /projects/:projectId/extended-replay` set the duration (91 to 730 days) behind the guard; removing it stays open. The daily retention job in the core (`apps/server/src/retention`) honours it only while `gate.has(orgId, 'extended_replay')`; otherwise the base duration (at most 90 days for new settings) applies. |
 | `audit_log_advanced` | In `ee/server/src/audit-advanced`. Search with filters, streamed CSV/NDJSON export and the long retention are behind the guard; the base log stays free. The core retention job reads the duration through the `AUDIT_RETENTION` token. |
 | `s3_export` | In `ee/server`. Settings, test, run and schedule behind the guard (reading and removing stay open). Core hooks: the `s3_export_configs` table, `external-s3.ts` (SSRF-safe client for a customer bucket) and the `PERSON_ERASURE_HOOK` token. See `docs/ops.md`, "S3 export". |
-| `alerts` | Planned (Premium): e-mail, Slack and webhook alerts on a metric drop, an error spike or a funnel step. |
+| `alerts` | In `ee/server/src/alerts`. Per-project rules on an event count, page views, JS errors, unique visitors or a funnel's conversion; above / below a value or a % drop / rise over the last hour or day; e-mail, Slack and signed webhook (SSRF guard). Reading and deleting rules stay open; creating, changing, testing and previewing need the module, and an organization without it is not evaluated. Evaluation: a timer under the `alerts.tick` lock. Tables `alert_rules` (RLS), `organizations.alerts_enabled`, `users.language` stay in the core schema. See `docs/ops.md`, "Alerts". |
 | `scheduled_reports` | Planned (Premium): weekly or monthly e-mail summary of a dashboard. |
 | `custom_domain` | Planned (Premium, hosted offer): the SDK sends to the customer's own subdomain, so ad blockers drop fewer events. |
 | `custom_roles` | Planned (Enterprise): custom roles and per-project permissions. |

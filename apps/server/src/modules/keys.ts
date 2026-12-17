@@ -30,7 +30,7 @@ export const MODULE_INFO: Record<ModuleKey, { label: string; implemented: boolea
   s3_export: { label: 'Export to your own S3 bucket', implemented: true },
   sso: { label: 'Single sign-on (OIDC) per organization', implemented: true }, // code in ee/server/src/sso
   audit_log_advanced: { label: 'Advanced audit log', implemented: true },
-  alerts: { label: 'Alerts (e-mail, Slack, webhook)', implemented: false },
+  alerts: { label: 'Alerts (e-mail, Slack, webhook)', implemented: true }, // code in ee/server/src/alerts
   scheduled_reports: { label: 'Scheduled e-mail reports', implemented: false },
   custom_domain: { label: 'Custom tracking domain', implemented: false },
   custom_roles: { label: 'Custom roles and per-project permissions', implemented: false },

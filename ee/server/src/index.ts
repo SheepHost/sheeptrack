@@ -2,6 +2,7 @@
 // (apps/server/src/modules/ee-loader.ts); nothing outside ee/ imports it.
 // The AI session summaries (key `ai_replay`) were removed and will come back on the Anthropic API.
 import type { Edition } from '@sheeptrack/server/modules/ee-loader.js';
+import { AlertsModule } from './alerts/alerts.module.js';
 import { AuditAdvancedModule } from './audit-advanced/audit-advanced.module.js';
 import { ExtendedReplayModule } from './extended-replay/extended-replay.module.js';
 import { S3ExportModule } from './s3-export/s3-export.module.js';
@@ -9,6 +10,6 @@ import { SsoModule } from './sso/sso.module.js';
 
 export const edition: Edition = {
   apiVersion: 1,
-  modules: [AuditAdvancedModule, ExtendedReplayModule, S3ExportModule, SsoModule],
-  provides: ['audit_log_advanced', 'extended_replay', 's3_export', 'sso'],
+  modules: [AlertsModule, AuditAdvancedModule, ExtendedReplayModule, S3ExportModule, SsoModule],
+  provides: ['alerts', 'audit_log_advanced', 'extended_replay', 's3_export', 'sso'],
 };

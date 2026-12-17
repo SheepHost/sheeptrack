@@ -146,6 +146,11 @@ export const config = {
    * Leave it false on a shared (hosted) instance; a self-hosted operator that trusts its administrators can allow it.
    */
   s3Export: { allowPrivateEndpoints: e.S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS === 'true' },
+  /**
+   * Paid module `alerts`: Slack and webhook URLs must be public https addresses (SSRF guard). true also accepts http and private addresses,
+   * for a self-hosted instance whose administrators are trusted (a Mattermost or webhook receiver on the internal network). Never on a shared instance.
+   */
+  alerts: { allowPrivateTargets: e.ALERTS_ALLOW_PRIVATE_TARGETS === 'true' },
   /** Plan name given to new organizations and to those whose subscription ends (the free tier). Unset = no plan. */
   defaultPlan: e.DEFAULT_PLAN || undefined,
   /** FR-ORG-14: self-serve billing, enabled when both Stripe secrets are set (multi mode only). */

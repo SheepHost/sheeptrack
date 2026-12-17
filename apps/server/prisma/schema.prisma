@@ -139,6 +139,9 @@ model Organization {
   /// `s3_export` module: an enabled export is configured (the scheduler finds organizations through this flag, the settings table is tenant-isolated)
   s3ExportEnabled      Boolean   @default(false) @map("s3_export_enabled")
   s3Export             S3ExportConfig?
+  /// `alerts` module: at least one enabled alert rule exists (the scheduler finds organizations through this flag, the rules table is tenant-isolated)
+  alertsEnabled        Boolean   @default(false) @map("alerts_enabled")
+  alertRules           AlertRule[]
   supportGrants  SupportAccessGrant[]
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
   memberships    Membership[]
@@ -173,6 +176,8 @@ model User {
   oidcIssuer     String?         @map("oidc_issuer")
   oidcSubject    String?         @map("oidc_subject")
   emailVerifiedAt DateTime?      @map("email_verified_at") @db.Timestamptz
+  /// Language of the e-mails this person receives from the product (fr | en); null = English. Set from the dashboard language.
+  language       String?
   emailVerifications EmailVerification[]
   passwordResets PasswordReset[]
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
@@ -285,6 +290,7 @@ model Project {
   issues              Issue[]
   sourcemaps          Sourcemap[]
   dashboards          Dashboard[]
+  alertRules          AlertRule[]
   featureFlags        FeatureFlag[]
   experiments         Experiment[]
   cohorts             Cohort[]
@@ -1014,4 +1020,59 @@ model SessionView {
   @@id([projectId, userId, sessionId])
   @@index([projectId, sessionId])
   @@map("session_views")
+}
+
+/// `alerts` module: a rule that watches one metric of a project and notifies by e-mail, Slack and/or a signed webhook. Tenant-isolated.
+model AlertRule {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  name           String
+  /// event_count | pageviews | js_errors | unique_visitors | funnel_conversion
+  metric         String
+  /// event_count: the event name
+  eventName      String?  @map("event_name")
+  /// pageviews: only page views whose URL contains this text (null = every page)
+  urlContains    String?  @map("url_contains")
+  /// prod | dev; null = both
+  environment    String?
+  /// funnel_conversion: copy of the funnel to measure ({ steps, windowSeconds?, order? }); a copy, so deleting the dashboard widget it came from changes nothing
+  funnel         Json?
+  /// above | below | drop_pct | rise_pct
+  condition      String
+  threshold      Float
+  /// hour | day: the length of the window the value is measured over (and compared with the previous one)
+  window         String
+  enabled        Boolean  @default(true)
+  /// Members who get the e-mail; addresses are read at send time, so a person who left the organization receives nothing
+  emailUserIds   String[] @default([]) @map("email_user_ids") @db.Uuid
+  /// AES-256-GCM (ENCRYPTION_KEY) of the Slack incoming-webhook URL and of the generic webhook URL / HMAC secret; never returned by the API
+  slackUrlEnc    String?  @map("slack_url_enc")
+  slackHint      String?  @map("slack_hint")
+  webhookUrlEnc  String?  @map("webhook_url_enc")
+  webhookHint    String?  @map("webhook_hint")
+  webhookSecretEnc String? @map("webhook_secret_enc")
+  /// unknown (never evaluated, or edited) | ok | firing
+  state          String   @default("unknown")
+  stateSince     DateTime? @map("state_since") @db.Timestamptz
+  lastValue      Float?   @map("last_value")
+  lastPrevious   Float?   @map("last_previous")
+  lastEvaluatedAt DateTime? @map("last_evaluated_at") @db.Timestamptz
+  /// Short code of why the last evaluation produced no value (not a failure of a notification)
+  lastEvalError  String?  @map("last_eval_error")
+  /// { email?, slack?, webhook?: { lastSentAt?, lastAttemptAt?, lastError? } }
+  channelStatus  Json     @default("{}") @map("channel_status")
+  /// A fired / resolved notice some channel could not deliver yet: { kind, value, previous, at, channels, emailDone, attempts }
+  pendingNotice  Json?    @map("pending_notice")
+  /// Bumped by every edit: an evaluation that started before it never writes a state back
+  rev            Int      @default(0)
+  createdBy      String?  @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+  @@index([organizationId, enabled])
+  @@map("alert_rules")
 }

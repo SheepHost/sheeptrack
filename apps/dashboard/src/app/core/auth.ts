@@ -57,6 +57,9 @@ export class Auth {
     this.pending = Promise.resolve(m?.user ?? null);
   }
 
+  /** The language the server now holds for this person (after a successful PUT /me/language). */
+  setLanguage(language: 'fr' | 'en'): void { this.user.update((u) => (u ? { ...u, language } : u)); }
+
   async logout(): Promise<void> {
     await firstValueFrom(this.api.logout()).catch(() => undefined);
     this.setMe(null);

@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Post, Put, Req, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { config } from '../config.js';
@@ -6,7 +6,7 @@ import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { AuthService, normalizeEmail } from './auth.service.js';
 import { NoTenant, Public, Tenant } from './decorators.js';
-import { DeleteAccountDto, EmailDto, LoginDto, ResetPasswordDto, SignupDto, SwitchOrgDto, TotpCodeDto, VerifyEmailDto } from './dto.js';
+import { DeleteAccountDto, EmailDto, LanguageDto, LoginDto, ResetPasswordDto, SignupDto, SwitchOrgDto, TotpCodeDto, VerifyEmailDto } from './dto.js';
 import { OIDC_TOTP_COOKIE, OidcService, canAutoLink, implicitLinkAllowed, type OidcChecks } from './oidc.service.js';
 import { TOTP_PATH, finishOidc, finishOidcLogin, setOidcState, takeOidcState } from './oidc-flow.js';
 import type { User } from '../generated/prisma/client.js';
@@ -216,6 +216,18 @@ export class AuthController {
   @Get('me')
   me(@Tenant() t: TenantStore) {
     return this.auth.me(t.principal!.id, t.principal!.orgId, t.principal!.support);
+  }
+
+  /** The language of the e-mails this person receives (the dashboard sends its own language). Not changeable during a support session. */
+  @NoTenant()
+  @Put('me/language')
+  @HttpCode(200)
+  async setLanguage(@Tenant() t: TenantStore, @Body() dto: LanguageDto) {
+    const p = t.principal!;
+    if (p.kind !== 'user') throw new ForbiddenException('Sessions only');
+    this.noSupport(t);
+    await this.prisma.user.update({ where: { id: p.id }, data: { language: dto.language }, select: { id: true } });
+    return { language: dto.language };
   }
 
   @NoTenant()
