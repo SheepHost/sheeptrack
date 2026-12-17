@@ -27,3 +27,7 @@ Lists show `i18n.recent(d)` ("Today, 10:09" / "Yesterday, 10:09", full date beyo
 
 ## Settings
 `Settings` (`core/settings.ts`): `reducedMotion()` signal (user setting wins over OS) - check it before any JS animation. Theme / transparency are handled by CSS via `data-*` on `<html>`.
+
+## Billing screens
+- Quota banner (`features/quota-banner/`, mounted once in the shell under the toolbar): reads `alerts` of `GET /organizations/:id/billing` (quotas at 80 % or more, the rule of the quota e-mails), amber at 80 %, red at 100 %, links to Organization > Plan (Usage when billing is off). Hidden per viewer (`st.quotaBanner.dismissed` in localStorage) until the alert state changes.
+- The user's language is sent to `PUT /me/locale` when it differs from `GET /me` (`core/auth.ts`), so the server writes its e-mails in it.

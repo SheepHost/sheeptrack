@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsEmail, IsOptional, IsString, IsUUID, Length, MaxLength } from 'class-validator';
+import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, IsUUID, Length, MaxLength } from 'class-validator';
 
 export class SignupDto {
   @ApiProperty() @IsEmail() @MaxLength(254) email: string;
@@ -40,4 +40,8 @@ export class EmailDto {
 export class ResetPasswordDto {
   @ApiProperty() @IsString() @Length(20, 200) token: string;
   @ApiProperty({ minLength: 10 }) @IsString() @Length(10, 256) password: string;
+}
+
+export class LocaleDto {
+  @ApiProperty({ enum: ['fr', 'en'], description: 'Language of the e-mails the server sends on its own (quota and credit alerts)' }) @IsIn(['fr', 'en']) locale: 'fr' | 'en';
 }

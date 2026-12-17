@@ -171,7 +171,7 @@ export class OrganizationPage {
   protected readonly overrides = signal<Record<string, ProjectMember['role']>>({});
   protected readonly projectHere = computed(() => { const p = this.ws.project(); return !!p && p.organizationId === this.ws.org()?.id; });
   // Back from Stripe Checkout (?billing=…): open the Plan tab, whose billing card confirms the outcome.
-  protected readonly tab = signal((() => { const q = inject(ActivatedRoute).snapshot.queryParamMap; return q.has('billing') || q.get('tab') === 'plan' ? 'plan' : q.get('tab') === 'sso' ? 'sso' : 'members'; })());
+  protected readonly tab = signal((() => { const q = inject(ActivatedRoute).snapshot.queryParamMap; return q.has('billing') || q.get('tab') === 'plan' ? 'plan' : q.get('tab') === 'sso' ? 'sso' : q.get('tab') === 'usage' ? 'usage' : 'members'; })());
   protected readonly members = signal<Member[]>([]);
   /**
    * Members whose role change is in flight: their select is marked busy (aria-disabled, not `disabled`: a focused select that gets `disabled`
@@ -224,8 +224,9 @@ export class OrganizationPage {
     // (the next click on that link must work again after the user switched tabs).
     const router = inject(Router);
     router.events.pipe(filter((e) => e instanceof NavigationEnd), takeUntilDestroyed()).subscribe(() => {
-      if (router.parseUrl(router.url).queryParams['tab'] !== 'plan') return;
-      this.tab.set('plan');
+      const tab = router.parseUrl(router.url).queryParams['tab'];
+      if (tab !== 'plan' && tab !== 'usage') return;
+      this.tab.set(tab);
       void router.navigate([], { queryParams: { tab: null }, queryParamsHandling: 'merge', replaceUrl: true });
     });
     effect(() => { const o = this.ws.org(); if (o) untracked(() => void this.load()); });

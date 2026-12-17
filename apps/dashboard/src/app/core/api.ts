@@ -78,6 +78,8 @@ export class AuthApi {
   logout() { return this.http.post<void>(apiUrl('/auth/logout'), {}); }
   me() { return this.http.get<Me>(apiUrl('/me')); }
   switchOrg(organizationId: string) { return this.http.post<Me>(apiUrl('/me/switch-org'), { organizationId }); }
+  /** Language of the e-mails the server sends on its own (quota and credit alerts). */
+  setLocale(locale: 'fr' | 'en') { return this.http.put<{ locale: string }>(apiUrl('/me/locale'), { locale }); }
   totpEnroll() { return this.http.post<{ secret: string; otpauthUrl: string }>(apiUrl('/auth/totp/enroll'), {}); }
   /** The backup codes come back once, with the confirmation. */
   totpVerify(code: string) { return this.http.post<{ totpEnabled: boolean; backupCodes: string[] }>(apiUrl('/auth/totp/verify'), { code }); }

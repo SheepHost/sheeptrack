@@ -34,6 +34,8 @@ export const PREMIUM_MODULES = [
 export type PremiumModule = (typeof PREMIUM_MODULES)[number];
 export type PlanKey = 'free' | 'premium' | 'enterprise';
 export type SoldPlan = Exclude<PlanKey, 'free'>;
+/** A monthly quota at 80 % or more (the rule of the quota e-mails). */
+export interface QuotaAlert { metric: 'events' | 'replay_sessions' | 'replay_bytes'; level: 80 | 100 }
 export interface PendingChange { plan: PlanKey; seats: number | null; effectiveAt: string }
 export interface Billing {
   enabled: boolean; status: string; plan: { id: string; name: string } | null; currentPeriodEnd: string | null;
@@ -43,6 +45,10 @@ export interface Billing {
   /** Paid seats (Enterprise); null = no cap. */
   seats?: number | null; members?: number; invitations?: number; minSeats?: number;
   modules?: string[]; currency?: string | null; usage?: Partial<UsageCounters>; limits?: Limits; pendingChange?: PendingChange | null;
+  /** YYYY-MM of `usage`. */
+  period?: string;
+  /** Quotas at 80 % or more this month; absent on older servers. */
+  alerts?: QuotaAlert[];
 }
 /** Amounts are in the smallest unit of the currency (cents for EUR, yen for JPY). `projects: null` = unlimited; a missing limit = unlimited. */
 export interface CatalogPlan {
