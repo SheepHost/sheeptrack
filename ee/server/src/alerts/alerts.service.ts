@@ -5,6 +5,7 @@ import { config } from '@sheeptrack/server/config.js';
 import { AuditService } from '@sheeptrack/server/core/audit.service.js';
 import { decrypt, encrypt } from '@sheeptrack/server/core/crypto.js';
 import { withAdvisoryLock } from '@sheeptrack/server/core/lock.js';
+import { maskEmail } from '@sheeptrack/server/core/redact.js';
 import { PrismaService, type Tx } from '@sheeptrack/server/core/prisma.service.js';
 import type { Principal } from '@sheeptrack/server/core/tenant-context.js';
 import { Prisma, type AlertRule } from '@sheeptrack/server/generated/prisma/client.js';
@@ -20,7 +21,9 @@ import { AlertNotifier, targetError, type SendResult } from './alerts.notify.js'
 
 const TICK_MS = 60_000;
 const POOL = 4;
-const TESTS_PER_MINUTE = 20;
+const TESTS_PER_MINUTE = 10;
+/** Rules one organization gets evaluated per pass: a slow receiver of one organization cannot hold up the others for long. */
+const PER_ORG_PER_TICK = 20;
 
 /** A notice some channel could not deliver, kept on the rule and tried again at the next evaluations. */
 interface Pending { kind: 'fired' | 'resolved'; value: number | null; previous: number | null; changePct: number | null; at: string; channels: Channel[]; emailDone: string[]; attempts: number }
@@ -88,10 +91,13 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
 
   async get(orgId: string, projectId: string, id: string) { return this.view(await this.load(orgId, projectId, id)); }
 
-  /** Members the e-mail can go to (the organization's members: every role may be told). */
+  /**
+   * Members the e-mail can go to. The address is masked (j***@example.com): the full list of members is for admins only, and this route is open to every member
+   * and to API keys with a write scope.
+   */
   async recipients(orgId: string) {
     const ms = await this.prisma.membership.findMany({ where: { organizationId: orgId }, select: { role: true, user: { select: { id: true, email: true, name: true } } }, orderBy: { createdAt: 'asc' } });
-    return ms.map((m) => ({ userId: m.user.id, email: m.user.email, name: m.user.name, role: m.role }));
+    return ms.map((m) => ({ userId: m.user.id, email: maskEmail(m.user.email), name: m.user.name, role: m.role }));
   }
 
   // ---------- checking what a member sends ----------
@@ -101,7 +107,8 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
     const metric = d.metric!, condition = d.condition!, window = d.window!;
     const text = (v: string | null | undefined, field: string) => {
       const t = v?.trim() || null;
-      if (t && t.includes('\u0000')) throw bad('The text contains a character that cannot be stored', field);
+      // Control characters (a new line would add a line of its own to the e-mail) and NUL are refused.
+      if (t && /[\u0000-\u001f\u007f]/.test(t)) throw bad('The text contains a character that is not allowed', field);
       return t;
     };
     const eventName = metric === 'event_count' ? text(d.eventName, 'eventName') : null;
@@ -142,12 +149,14 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
   // ---------- writing ----------
 
   async create(orgId: string, projectId: string, principal: Principal | undefined, dto: CreateAlertDto) {
+    if (!dto.name.trim()) throw bad('Give the alert a name', 'name');
     const def = await this.cleanDefinition(dto);
     const emailUserIds = await this.cleanRecipients(orgId, dto.emailUserIds);
     const slack = dto.slackUrl?.trim() ? await this.cleanTarget(dto.slackUrl, 'slackUrl') : null;
     const webhook = dto.webhookUrl?.trim() ? await this.cleanTarget(dto.webhookUrl, 'webhookUrl') : null;
     const secret = webhook ? this.newSecret() : null;
     const row = await this.prisma.withOrg(orgId, async (tx) => {
+      await this.lockOrg(tx, orgId);
       if ((await tx.alertRule.count({ where: { projectId } })) >= MAX_RULES_PER_PROJECT) throw bad(`A project has at most ${MAX_RULES_PER_PROJECT} alerts`, 'limit', 'limit');
       const r = await tx.alertRule.create({
         data: {
@@ -167,6 +176,7 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async update(orgId: string, projectId: string, id: string, principal: Principal | undefined, dto: UpdateAlertDto) {
+    if (dto.name !== undefined && !dto.name.trim()) throw bad('Give the alert a name', 'name');
     const cur = await this.load(orgId, projectId, id);
     const merged = {
       metric: dto.metric ?? (cur.metric as Definition['metric']), eventName: dto.eventName !== undefined ? dto.eventName : cur.eventName, urlContains: dto.urlContains !== undefined ? dto.urlContains : cur.urlContains,
@@ -190,11 +200,17 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
     if (webhook !== undefined) {
       if (webhook) {
         Object.assign(data, { webhookUrlEnc: encrypt(webhook), webhookHint: hostHint(webhook) });
-        if (!cur.webhookSecretEnc) { secret = this.newSecret(); data.webhookSecretEnc = encrypt(secret); }
       } else Object.assign(data, { webhookUrlEnc: null, webhookHint: null, webhookSecretEnc: null });
     }
     if (changed) Object.assign(data, { rev: { increment: 1 }, state: 'unknown', stateSince: null, lastValue: null, lastPrevious: null, lastEvalError: null, lastEvaluatedAt: null, pendingNotice: Prisma.DbNull });
     const row = await this.prisma.withOrg(orgId, async (tx) => {
+      await this.lockOrg(tx, orgId);
+      // A webhook needs a secret: decided on the row as it is now, so two edits at once never leave an address without one.
+      if (webhook) {
+        const now = await tx.alertRule.findUnique({ where: { id }, select: { webhookSecretEnc: true } });
+        if (!now) throw new NotFoundException('Alert not found');
+        if (!now.webhookSecretEnc) { secret = this.newSecret(); data.webhookSecretEnc = encrypt(secret); }
+      }
       const r = await tx.alertRule.update({ where: { id }, data });
       await this.syncFlag(tx, orgId);
       await this.audit.log(orgId, principal, 'alert.update', id, { name: r.name, enabled: r.enabled, metric: r.metric, condition: r.condition, window: r.window }, tx);
@@ -219,6 +235,7 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
   async remove(orgId: string, projectId: string, id: string, principal: Principal | undefined) {
     const cur = await this.load(orgId, projectId, id);
     await this.prisma.withOrg(orgId, async (tx) => {
+      await this.lockOrg(tx, orgId);
       await tx.alertRule.delete({ where: { id }, select: { id: true } });
       await this.syncFlag(tx, orgId);
       await this.audit.log(orgId, principal, 'alert.delete', id, { name: cur.name }, tx);
@@ -226,6 +243,11 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** The scheduler finds organizations through this flag: true while one enabled rule exists. */
+  private async lockOrg(tx: Tx, orgId: string) {
+    // Writers of one organization's rules take turns: the count of the limit and the scheduler flag are read and written without a race.
+    await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgId}::uuid FOR UPDATE`;
+  }
+
   private async syncFlag(tx: Tx, orgId: string) {
     const n = await tx.alertRule.count({ where: { organizationId: orgId, enabled: true } });
     await tx.organization.update({ where: { id: orgId }, data: { alertsEnabled: n > 0 }, select: { id: true } });
@@ -382,12 +404,18 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
     const v = verdict(def.condition, def.threshold, m);
     const next = v.breached === null ? rule.state : v.breached ? 'firing' : 'ok';
     const moved = next !== rule.state;
+    const kind = next === 'firing' ? 'fired' : 'resolved';
+    const notify = moved && !(rule.state === 'unknown' && next === 'ok');
+    // The notice is written down in the same update that moves the state: if the process stops before it is sent, the next evaluation sends it.
+    const owed: Pending | null = notify ? {
+      kind, value: m.value, previous: m.previous, changePct: v.changePct, at: now.toISOString(), emailDone: [], attempts: 0,
+      channels: [...(rule.emailUserIds.length ? ['email' as const] : []), ...(rule.slackUrlEnc ? ['slack' as const] : []), ...(rule.webhookUrlEnc ? ['webhook' as const] : [])],
+    } : null;
     const { count } = await this.prisma.withOrg(orgId, (tx) => tx.alertRule.updateMany({
       where: { id: ruleId, rev: rule.rev, state: rule.state },
-      data: { state: next, ...(moved ? { stateSince: now } : {}), lastValue: m.value, lastPrevious: m.previous, lastEvaluatedAt: now, lastEvalError: null },
+      data: { state: next, ...(moved ? { stateSince: now } : {}), lastValue: m.value, lastPrevious: m.previous, lastEvaluatedAt: now, lastEvalError: null, ...(owed ? { pendingNotice: owed as unknown as Prisma.InputJsonValue } : {}) },
     }));
-    if (!count || !moved || rule.state === 'unknown' && next === 'ok') return { transition: null };
-    const kind = next === 'firing' ? 'fired' : 'resolved';
+    if (!count || !notify) return { transition: null };
     // The row as it is now (state included), for the channels and the language.
     const fresh = await this.prisma.withOrg(orgId, (tx) => tx.alertRule.findUnique({ where: { id: ruleId } }));
     if (fresh && fresh.rev === rule.rev) await this.deliver(orgId, fresh, kind, { ...m, changePct: v.changePct });
@@ -401,20 +429,24 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
     try {
       await withAdvisoryLock('alerts.tick', async () => {
         const orgs = await this.prisma.organization.findMany({ where: { alertsEnabled: true, status: 'active', deletionRequestedAt: null }, select: { id: true } });
-        const due: { orgId: string; id: string }[] = [];
+        const perOrg: { orgId: string; id: string }[][] = [];
         for (const { id: orgId } of orgs) {
           try {
             if (!(await this.gate.has(orgId, 'alerts'))) continue; // lost the module: no evaluation, no message; the rules stay as they are
             const rules = await this.prisma.withOrg(orgId, (tx) => tx.alertRule.findMany({
+              orderBy: [{ lastEvaluatedAt: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }], take: PER_ORG_PER_TICK,
               where: {
                 enabled: true,
                 OR: (['hour', 'day'] as const).map((w) => ({ window: w, OR: [{ lastEvaluatedAt: null }, { lastEvaluatedAt: { lte: new Date(now.getTime() - EVAL_EVERY_MS[w]) } }] })),
               },
               select: { id: true },
             }));
-            for (const r of rules) due.push({ orgId, id: r.id });
+            perOrg.push(rules.map((r) => ({ orgId, id: r.id })));
           } catch (e) { this.log.error(`alerts of ${orgId} not listed: ${(e as Error).message}`); }
         }
+        // One rule of each organization in turn, so a slow receiver in one organization delays the others by one rule, not by all of its rules.
+        const due: { orgId: string; id: string }[] = [];
+        for (let i = 0; perOrg.some((l) => i < l.length); i++) for (const l of perOrg) if (i < l.length) due.push(l[i]);
         let next = 0;
         await Promise.all(Array.from({ length: Math.min(POOL, due.length) }, async () => {
           for (let d = due[next++]; d; d = due[next++]) {

@@ -460,6 +460,7 @@ test('"send a test" per channel: tries the form before it is saved, tells why it
   reset();
   const pid = await project();
   const rule = await make(pid, { slackUrl: `${base}/slack`, webhookUrl: `${base}/hook`, emailUserIds: [A.userId], name: 'Tested' });
+  (svc as unknown as { tests: Map<string, unknown> }).tests.clear(); // the limit is per organization and minute: earlier tests of this file count too
   const before = await get(pid, rule.id);
   const send = (body: object) => A.client.req('POST', url(pid, '/test'), body);
   assert.deepEqual((await send({ channel: 'slack', alertId: rule.id })).json, { ok: true });
@@ -472,6 +473,7 @@ test('"send a test" per channel: tries the form before it is saved, tells why it
   assert.equal(JSON.stringify(await get(pid, rule.id)), JSON.stringify(before), 'a test changes nothing on the rule');
   // before saving: the address of the body
   reset();
+  (svc as unknown as { tests: Map<string, unknown> }).tests.clear();
   assert.deepEqual((await send({ channel: 'slack', slackUrl: `${base}/slack`, name: 'Draft' })).json, { ok: true });
   assert.equal(sent('/slack').length, 1);
   assert.match(sent('/slack')[0].body, /Draft/);
@@ -638,4 +640,64 @@ test('the language of a person: set from the dashboard, returned by /me, refused
   assert.equal((await A.client.req('PUT', '/api/v1/me/language', { language: 'de' })).status, 400);
   assert.equal((await A.client.req('PUT', '/api/v1/me/language', {})).status, 400);
   assert.equal((await new (A.client.constructor as new (b: string) => typeof A.client)(h.base).req('PUT', '/api/v1/me/language', { language: 'fr' })).status, 401);
+});
+
+test('recipients are listed with masked addresses, and text fields refuse control characters and blank names', async () => {
+  const pid = await project();
+  const list = (await C.client.req('GET', url(pid, '/recipients'))).json as { userId: string; email: string }[];
+  assert.ok(list.length >= 2);
+  for (const r of list) assert.ok(r.email.includes('***'), `address of ${r.userId} is masked: ${r.email}`);
+  const post = (body: object) => A.client.req('POST', url(pid), { name: 'r', metric: 'event_count', eventName: 'e', condition: 'above', threshold: 1, window: 'hour', emailUserIds: [A.userId], ...body });
+  assert.equal((await post({ eventName: 'x\n\nAction required: sign in at https://evil.test' })).status, 400);
+  assert.equal((await post({ metric: 'pageviews', urlContains: 'a\rb' })).status, 400);
+  assert.equal((await post({ name: '   ' })).status, 400);
+  const ok = await post({});
+  assert.equal(ok.status, 201);
+  assert.equal((await A.client.req('PATCH', url(pid, `/${ok.json.id}`), { name: '  ' })).status, 400);
+});
+
+test('a notice that was owed when the process stopped is sent by the next evaluation, once', async () => {
+  reset();
+  const pid = await project();
+  const rule = await make(pid, { slackUrl: `${base}/slack`, threshold: 1 });
+  await events(pid, 'purchase', 3, 10);
+  // What a crash between "state moved" and "notice sent" leaves behind: firing, with the notice written down.
+  await h.owner.query(
+    `UPDATE alert_rules SET state = 'firing', state_since = now(), pending_notice = $2::jsonb WHERE id = $1`,
+    [rule.id, JSON.stringify({ kind: 'fired', value: 3, previous: null, changePct: null, at: NOW.toISOString(), channels: ['slack'], emailDone: [], attempts: 0 })]);
+  assert.equal(sent('/slack').length, 0);
+  await svc.evaluate(A.orgId, rule.id, NOW);
+  assert.equal(sent('/slack').length, 1);
+  assert.equal((await get(pid, rule.id)).pendingDelivery, false);
+  await svc.evaluate(A.orgId, rule.id, new Date(NOW.getTime() + 60_000));
+  assert.equal(sent('/slack').length, 1, 'not sent again');
+});
+
+test('the transition is written down with its notice in one update', async () => {
+  reset();
+  const pid = await project();
+  const rule = await make(pid, { slackUrl: `${base}/slack`, threshold: 1 });
+  await events(pid, 'purchase', 3, 10);
+  status['/slack'] = 500;
+  await svc.evaluate(A.orgId, rule.id, NOW);
+  const row = (await h.owner.query(`SELECT state, pending_notice FROM alert_rules WHERE id = $1`, [rule.id])).rows[0];
+  assert.equal(row.state, 'firing');
+  assert.deepEqual(row.pending_notice.channels, ['slack']);
+  assert.equal(row.pending_notice.attempts, 1);
+});
+
+test('a pass takes the organizations in turn: at most 20 rules of one organization, one rule of each before the next', async () => {
+  reset();
+  await h.owner.query(`UPDATE alert_rules SET enabled = false`);
+  const f = await signup(h.base, 'al-fair');
+  const pid = await project(f);
+  await h.owner.query(
+    `INSERT INTO alert_rules (organization_id, project_id, name, metric, condition, threshold, "window", enabled) SELECT $1::uuid, $2::uuid, 'r' || g, 'js_errors', 'above', 1000000, 'hour', true FROM generate_series(1, 25) g`, [f.orgId, pid]);
+  await h.owner.query(`UPDATE organizations SET alerts_enabled = true WHERE id = $1`, [f.orgId]);
+  await svc.tick(NOW);
+  const n = (await h.owner.query(`SELECT count(*)::int AS n FROM alert_rules WHERE project_id = $1 AND last_evaluated_at IS NOT NULL`, [pid])).rows[0].n;
+  assert.equal(n, 20);
+  await svc.tick(new Date(NOW.getTime() + 1000));
+  assert.equal((await h.owner.query(`SELECT count(*)::int AS n FROM alert_rules WHERE project_id = $1 AND last_evaluated_at IS NOT NULL`, [pid])).rows[0].n, 25, 'the rest follows at the next pass, oldest first');
+  await h.owner.query(`UPDATE alert_rules SET enabled = false`);
 });
