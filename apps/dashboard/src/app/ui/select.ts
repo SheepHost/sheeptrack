@@ -14,7 +14,7 @@ let uid = 0;
   template: `
     @if (label()) { <label [for]="id" [class.sr-only]="hideLabel()">{{ label() }}</label> }
     <span class="wrap">
-      <select [id]="id" [value]="value()" (change)="value.set($any($event.target).value)">
+      <select [id]="id" [value]="value()" [disabled]="disabled()" (change)="value.set($any($event.target).value)">
         @for (o of options(); track o.value) { <option [value]="o.value" [selected]="o.value === value()">{{ o.label }}</option> }
       </select>
       <st-icon class="chev" [icon]="chevron" [size]="16" />
@@ -28,6 +28,8 @@ let uid = 0;
     select { appearance: none; width: 100%; min-height: var(--hit); padding: 0 calc(var(--sp-3) + 20px) 0 var(--sp-3); background: var(--control-bg); color: var(--text);
       border: 1px solid var(--border-strong); border-radius: var(--r-control); cursor: pointer; text-overflow: ellipsis; transition: border-color var(--dur-instant) var(--ease); }
     select:hover { border-color: var(--text-2); }
+    select:disabled { opacity: 0.55; cursor: not-allowed; }
+    select:disabled:hover { border-color: var(--border-strong); }
     .chev { position: absolute; right: var(--sp-2); top: 50%; translate: 0 -50%; pointer-events: none; color: var(--text-2); }
     /* Filter chip: tonal pill, no outline (the chevron and the text name the control). Used by the toolbar. */
     :host(.chip) select { min-height: 36px; padding-inline: var(--sp-4) calc(var(--sp-4) + 18px); background: var(--surface-2); border-color: transparent; border-radius: var(--r-pill); font-weight: 600; font-size: var(--fs-13); letter-spacing: var(--track-13); text-align: start; text-align-last: start; field-sizing: content; /* sized by the picked option, not the longest one */
@@ -44,6 +46,7 @@ export class Select {
   readonly value = model('');
   readonly label = input('');
   readonly hideLabel = input(false);
+  readonly disabled = input(false);
   /** Tonal pill look for filter bars; form fields keep the outlined default. */
   readonly chip = input(false);
   protected readonly chevron = ChevronDown;

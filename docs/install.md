@@ -133,6 +133,7 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 | `s3_export` | Daily export of the organization's events (and optionally sessions) to its own S3-compatible bucket (code in `ee/`, see docs/ops.md "S3 export") |
 | `audit_log_advanced` | Audit log filters, CSV/NDJSON export and a longer retention (commercial edition) |
 | `extended_replay` | Per-project replay retention from 91 to 730 days (the base maximum is 90). Without the module the base duration applies |
+| `scim` | SCIM 2.0 provisioning of members and groups from Okta or Microsoft Entra ID (code in `ee/`, see docs/ops.md "SCIM provisioning"). Without the module, SCIM requests are refused and members already provisioned stay |
 
 **Self-hosted instance**: without a key, the whole core works and the paid modules are off (402 `module_required` on their routes). To enable them, put the key you received from the vendor in the environment:
 

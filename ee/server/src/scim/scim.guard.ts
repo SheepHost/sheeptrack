@@ -45,7 +45,7 @@ export class ScimGuard implements CanActivate {
     if (!row || row.revokedAt || row.organizationId !== orgId) {
       const wait = this.failures.take(`ip:${ipBucket(req.ip)}`, FAIL_RATE.perSecond, FAIL_RATE.burst);
       if (wait) throw new ScimError(429, 'Too many failed authentications: retry later', undefined, wait);
-      throw new ScimError(401, 'Missing, wrong or revoked bearer token. Create a token in SheepTrack (Organization > SSO > Provisioning) and use the base URL shown there.');
+      throw new ScimError(401, 'Missing, wrong or revoked bearer token. Create a token in SheepTrack (Organization > SSO / Provisioning) and use the base URL shown there.');
     }
     const r = this.perOrg.check(`org:${orgId}`, ORG_RATE.perSecond, ORG_RATE.burst);
     if (r.wait) throw new ScimError(429, `Rate limit of ${ORG_RATE.perSecond} requests per second exceeded: retry after ${r.wait} s`, undefined, r.wait);

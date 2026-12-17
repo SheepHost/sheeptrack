@@ -12,7 +12,7 @@ export function serviceProviderConfig(base: string) {
     etag: { supported: false },
     authenticationSchemes: [{
       type: 'oauthbearertoken', name: 'OAuth Bearer Token', primary: true,
-      description: 'A token created in SheepTrack under Organization > SSO > Provisioning, sent as "Authorization: Bearer <token>".',
+      description: 'A token created in SheepTrack under Organization > SSO / Provisioning, sent as "Authorization: Bearer <token>".',
     }],
     meta: { resourceType: 'ServiceProviderConfig', location: `${base}/ServiceProviderConfig` },
   };

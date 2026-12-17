@@ -187,7 +187,7 @@ export class ScimService {
   private async assertDomainVerified(tx: Tx, orgId: string, email: string) {
     const domain = email.split('@')[1];
     if (!(await tx.orgDomain.findFirst({ where: { organizationId: orgId, domain, verifiedAt: { not: null } }, select: { domain: true } }))) {
-      throw new ScimError(400, `The e-mail domain ${domain} is not verified for this SheepTrack organization. Add and verify it in SheepTrack (Organization > SSO), then retry.`, 'invalidValue');
+      throw new ScimError(400, `The e-mail domain ${domain} is not verified for this SheepTrack organization. Add and verify it in SheepTrack (Organization > SSO / Provisioning), then retry.`, 'invalidValue');
     }
   }
 
@@ -232,7 +232,7 @@ export class ScimService {
     const [defaultRole, mapped, users] = await Promise.all([
       this.defaultRole(tx, orgId),
       tx.scimGroup.count({ where: { organizationId: orgId, role: { not: null } } }),
-      tx.scimUser.findMany({ where: { organizationId: orgId, active: true, ...(ids ? { id: { in: ids } } : {}) }, select: { id: true, userId: true, groups: { select: { group: { select: { role: true } } } } } }),
+      tx.scimUser.findMany({ where: { organizationId: orgId, active: true, ...(ids ? { id: { in: ids } } : {}) }, select: { id: true, userId: true, userName: true, groups: { select: { group: { select: { role: true } } } } } }),
     ]);
     if (!users.length) return;
     const members = new Map((await tx.membership.findMany({ where: { organizationId: orgId, userId: { in: users.map((u) => u.userId) } }, select: { userId: true, role: true } })).map((m) => [m.userId, m.role]));
@@ -244,7 +244,7 @@ export class ScimService {
       if (!target || target === current || target === 'owner') continue;
       await tx.membership.update({ where: { userId_organizationId: { userId: u.userId, organizationId: orgId } }, data: { role: target } });
       const revoked = await revokeAboveRole(tx, orgId, u.userId);
-      await this.audit.log(orgId, actor, 'scim.user.role', u.userId, { scimId: u.id, from: current, to: target, revoked }, tx);
+      await this.audit.log(orgId, actor, 'scim.user.role', u.userId, { scimId: u.id, userName: u.userName, from: current, to: target, revoked }, tx);
     }
   }
 

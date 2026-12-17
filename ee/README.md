@@ -47,7 +47,7 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 | `scheduled_reports` | Planned (Premium): weekly or monthly e-mail summary of a dashboard. |
 | `custom_domain` | Planned (Premium, hosted offer): the SDK sends to the customer's own subdomain, so ad blockers drop fewer events. |
 | `custom_roles` | Planned (Enterprise): custom roles and per-project permissions. |
-| `scim` | Planned (Enterprise): SCIM 2.0 user and group provisioning (Okta, Microsoft Entra ID). |
+| `scim` | In `ee/server/src/scim` (Enterprise). SCIM 2.0 (RFC 7643/7644) under `/scim/v2/:orgId` (`Users`, `Groups`, discovery), authenticated by an organization bearer token (`stscim_…`, stored hashed) through its own guard, not the session cookie or CSRF; rate limited per organization. Admin routes `/organizations/:orgId/scim*` (tokens, default role, group roles; owners change, admins read). Seats go through `EntitlementsService.withSeat`; the last owner is never removed or demoted. Group roles go through the `SCIM_ROLE_MAPPER` token (`scim-roles.ts`), the extension point for `custom_roles`. Without the module: SCIM answers 402 in the SCIM format, members stay, tokens can still be revoked. Tables (`scim_tokens`, `scim_configs`, `scim_users`, `scim_groups`, `scim_group_members`) are in the core schema with RLS. See `docs/ops.md`, "SCIM provisioning". |
 
 ## Who decides whether a module is available
 

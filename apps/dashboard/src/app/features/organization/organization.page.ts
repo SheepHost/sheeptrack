@@ -17,6 +17,8 @@ import { OrganizationBilling } from './organization-billing';
 import { Entitlements } from './entitlements';
 import { OrganizationS3Export } from './organization-s3-export';
 import { OrganizationSso } from './organization-sso';
+import { OrganizationScim } from './organization-scim';
+import { PremiumGate } from './premium-gate';
 import { HelpLink } from '../help/help-link';
 import { ProjectMember, SettingsApi } from '../settings/settings.api';
 
@@ -25,7 +27,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 @Component({
   selector: 'st-organization-page',
-  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationS3Export, OrganizationBilling, OrganizationSso, OrganizationUsage, SegmentedControl, Select, Sheet, Table],
+  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationS3Export, OrganizationBilling, OrganizationScim, OrganizationSso, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -105,7 +107,12 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
           @case ('usage') { <st-organization-usage [orgId]="ws.org()!.id" /> }
           @case ('s3') { @if (isAdmin()) { <st-organization-s3-export [orgId]="ws.org()!.id" /> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
           @case ('audit') { @if (isAdmin()) { <st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
-          @case ('sso') { @if (isAdmin()) { <st-organization-sso [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" /> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
+          @case ('sso') {
+            @if (isAdmin()) {
+              <st-organization-sso [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" />
+              <st-premium-gate module="scim"><st-organization-scim [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" /></st-premium-gate>
+            } @else { <st-empty-state [title]="t('org.adminOnly')" /> }
+          }
           @case ('plan') {
             @if (ent.state() !== 'loading' && !ent.hosted()) {
             <section class="card stack" data-test="plan-card">

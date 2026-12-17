@@ -31,7 +31,7 @@ const MAX_TOKENS = 10;
 const ACTIVITY = 25;
 
 /**
- * Organization > SSO > Provisioning (module `scim`): tokens, the base URL, the role of each group and recent SCIM activity. Admins read,
+ * Organization > SSO / Provisioning (module `scim`): tokens, the base URL, the role of each group and recent SCIM activity. Admins read,
  * owners change (sessions only, not during a support session). Creating a token and mapping roles need the module; revoking a token stays
  * open without it, like removing SSO, so an organization can always shut provisioning off.
  */
