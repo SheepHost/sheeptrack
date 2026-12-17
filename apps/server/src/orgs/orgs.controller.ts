@@ -12,7 +12,7 @@ import { dailySeries } from '../core/usage-daily.js';
 import { UsageService, defaultPlanId, usagePeriod, type UsageMetric } from '../core/usage.service.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { AuthService, normalizeEmail } from '../auth/auth.service.js';
-import { MinRole, NoTenant, Public, Tenant, Capability } from '../auth/decorators.js';
+import { MinRole, NoTenant, Public, Tenant, Capability, NoCapability } from '../auth/decorators.js';
 import { dropMembership, keepAnOwner } from './membership.js';
 import { auditPage } from './audit-page.js';
 import { revokeAboveRole } from './revocation.js';
@@ -68,6 +68,7 @@ export class OrgsController {
     return org;
   }
 
+  @NoCapability()
   @Get('organizations/:orgId')
   get(@Param('orgId') orgId: string) {
     // Viewers and read API keys reach this: no Stripe ids, no settings.
@@ -87,6 +88,7 @@ export class OrgsController {
   }
 
   // ---- members ----
+  @NoCapability()
   @MinRole('admin')
   @Get('organizations/:orgId/members')
   async members(@Param('orgId') orgId: string) {
@@ -127,6 +129,7 @@ export class OrgsController {
   }
 
   /** The caller leaves the organization (any role). The last owner cannot: they hand over ownership or delete the organization first. */
+  @NoCapability()
   @MinRole('viewer')
   @Post('organizations/:orgId/leave')
   @HttpCode(204)
@@ -289,6 +292,7 @@ export class OrgsController {
   }
 
   // ---- usage & audit ----
+  @NoCapability()
   @Get('organizations/:orgId/usage')
   async getUsage(@Param('orgId') orgId: string) {
     const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, include: { plan: true } });

@@ -5,7 +5,8 @@ import { AuditService } from '../core/audit.service.js';
 import { decodeKeyset, encodeKeyset, keysetOf } from '../core/keyset.js';
 import { limiter } from '../core/limit.js';
 import { PrismaService } from '../core/prisma.service.js';
-import type { Principal } from '../core/tenant-context.js';
+import type { Principal, TenantStore } from '../core/tenant-context.js';
+import { CapabilityRequiredException } from '../auth/capabilities.js';
 import type { WidgetDto } from './dto.js';
 
 /** Notes `annotations()` returns at most: a full answer may be cut. */
@@ -82,14 +83,21 @@ export class DashboardsService {
     await this.prisma.withOrg(orgId, (tx) => tx.dashboard.delete({ where: { id } }));
   }
 
-  /** Runs every widget, two at a time (each may fork); a failing widget reports its error without breaking the others. */
-  async results(orgId: string, projectId: string, id: string) {
+  /**
+   * Runs every widget, two at a time (each may fork); a failing widget reports its error without breaking the others. A widget the
+   * caller's custom role refuses (a breakdown without view_personal_data) also carries `code`, `capability` and `reason`, so the
+   * dashboard can say why instead of showing a failure. `tenant`: the caller's when it has it at hand (MCP), else the request's.
+   */
+  async results(orgId: string, projectId: string, id: string, tenant?: TenantStore) {
     const d = await this.get(orgId, projectId, id);
     const widgets = d.widgets as unknown as (WidgetDto & { id: string })[];
     const slot = limiter(2);
     return Promise.all(widgets.map((w) => slot(async () => {
-      try { return { id: w.id, type: w.type, result: await this.analytics.run(projectId, w.type as QueryType, w.params, orgId) }; }
-      catch (e) { return { id: w.id, type: w.type, error: (e as Error).message }; }
+      try { return { id: w.id, type: w.type, result: await this.analytics.run(projectId, w.type as QueryType, w.params, orgId, { tenant }) }; }
+      catch (e) {
+        if (e instanceof CapabilityRequiredException) return { id: w.id, type: w.type, error: e.message, code: 'capability_required', capability: e.capability, reason: e.detail?.reason };
+        return { id: w.id, type: w.type, error: (e as Error).message };
+      }
     })));
   }
 

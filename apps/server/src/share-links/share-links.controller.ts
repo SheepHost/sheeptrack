@@ -18,6 +18,7 @@ export class ShareLinksController {
   constructor(private readonly links: ShareLinksService) {}
 
   @ApiOperation({ summary: 'Creates a read-only link to a session or the project. The token is in the response only once.' })
+  @Capability('view_personal_data') // the shared sessions come with their user ids and raw events, to anyone holding the link
   @Post()
   create(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Body() dto: CreateShareLinkDto) {
     return this.links.create(t, projectId, dto);

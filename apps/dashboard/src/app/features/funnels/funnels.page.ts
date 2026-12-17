@@ -5,6 +5,7 @@ import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { deniedText } from '../observe/denied';
+import { personalDataGuard } from '../analytics-shared/personal-data';
 import { ListFilter } from 'lucide-angular';
 import { Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table } from '../../ui';
 import { analysis, persisted, runAnalysis } from '../analytics-shared/analysis';
@@ -31,7 +32,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
               <div class="srow">
                 <span class="n num">{{ i + 1 }}</span>
                 <st-event-input [label]="t('funnels.step', { n: i + 1 })" [hideLabel]="true" [placeholder]="t('funnels.eventPlaceholder')" [value]="s.event" (valueChange)="patchStep(i, { event: $event })" />
-                @if (s.event === '$pageview') {
+                @if (s.event === '$pageview' && pd.allowed()) {
                   <input class="f url" [value]="stepUrl(s)" [attr.aria-label]="t('funnels.stepUrl', { n: i + 1 })" [placeholder]="t('funnels.stepUrlHint')"
                     (input)="patchStep(i, { properties: withStepUrl(s, $any($event.target).value).properties })" />
                 }
@@ -39,13 +40,13 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
                   <label class="chk" [title]="t('funnels.optionalHint')"><input type="checkbox" [checked]="!!s.optional" (change)="patchStep(i, { optional: $any($event.target).checked })" />{{ t('funnels.optional') }}</label>
                 }
                 <div class="actions">
-                  <button st-button variant="secondary" size="sm" type="button" (click)="toggleFilters(i)" [attr.aria-expanded]="open().has(i)"><st-icon [icon]="filterIcon" [size]="16" />{{ t('ana.filters') }}{{ s.properties?.length ? ' (' + s.properties!.length + ')' : '' }}</button>
+                  @if (pd.allowed()) { <button st-button variant="secondary" size="sm" type="button" (click)="toggleFilters(i)" [attr.aria-expanded]="open().has(i)"><st-icon [icon]="filterIcon" [size]="16" />{{ t('ana.filters') }}{{ s.properties?.length ? ' (' + s.properties!.length + ')' : '' }}</button> }
                   <st-icon-button icon="up" [label]="t('ana.moveUp')" [disabled]="i === 0" (pressed)="move(i, -1)" />
                   <st-icon-button icon="down" [label]="t('ana.moveDown')" [disabled]="i === draft().steps.length - 1" (pressed)="move(i, 1)" />
                   <st-icon-button icon="remove" [label]="t('ana.remove')" [disabled]="draft().steps.length <= 2" (pressed)="removeStep(i)" />
                 </div>
               </div>
-              @if (open().has(i)) { <div class="sfilters"><st-prop-filters [value]="s.properties ?? []" (valueChange)="patchStep(i, { properties: $event })" /></div> }
+              @if (open().has(i) && pd.allowed()) { <div class="sfilters"><st-prop-filters [value]="s.properties ?? []" (valueChange)="patchStep(i, { properties: $event })" /></div> }
             </li>
           }
         </ol>
@@ -59,10 +60,11 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
               <st-select [options]="units()" [value]="draft().windowUnit" [label]="t('funnels.window')" [hideLabel]="true" (valueChange)="patch({ windowUnit: $any($event) })" /></div></div>
           <div class="field"><span>{{ t('funnels.order') }}</span>
             <st-segmented [options]="orders()" [value]="draft().order" [label]="t('funnels.order')" (valueChange)="patch({ order: $any($event) })" /></div>
-          <st-event-input class="bd" source="props" [label]="t('funnels.breakdown')" [placeholder]="t('funnels.breakdownHint')" [value]="draft().breakdown" (valueChange)="patch({ breakdown: $event })" />
+          @if (pd.allowed()) { <st-event-input class="bd" source="props" [label]="t('funnels.breakdown')" [placeholder]="t('funnels.breakdownHint')" [value]="draft().breakdown" (valueChange)="patch({ breakdown: $event })" /> }
           <label class="chk"><input type="checkbox" [checked]="draft().compare" (change)="patch({ compare: $any($event.target).checked })" />{{ t('funnels.compare') }}</label>
         </div>
         </details>
+        @if (pdNotice(); as n) { <p class="muted small" role="status" data-test="personal-data-notice">{{ n }}</p> }
       </section>
 
       @if (!query()) {
@@ -199,7 +201,7 @@ export class FunnelsPage {
   protected readonly optsSummary = computed(() => {
     const d = this.draft();
     return [`${d.windowValue} ${this.t('funnels.unit.' + d.windowUnit)}`, this.t(d.order === 'strict' ? 'funnels.strict' : 'funnels.loose'),
-      ...(d.breakdown ? [this.t('funnels.by', { p: d.breakdown })] : []), ...(d.compare ? [this.t('funnels.compared')] : [])].join(' · ');
+      ...(d.breakdown && this.pd.allowed() ? [this.t('funnels.by', { p: d.breakdown })] : []), ...(d.compare ? [this.t('funnels.compared')] : [])].join(' · ');
   });
   protected readonly dur = inject(I18n).duration;
   protected readonly round = (n: number) => Math.round(n * 10) / 10;
@@ -208,8 +210,11 @@ export class FunnelsPage {
   protected readonly units = computed(() => (['minute', 'hour', 'day'] as WindowUnit[]).map((u) => ({ value: u, label: this.t('funnels.unit.' + u) })));
   protected readonly orders = computed(() => [{ value: 'strict', label: this.t('funnels.strict') }, { value: 'loose', label: this.t('funnels.loose') }]);
 
-  protected readonly query = computed(() => buildQuery(this.draft(), toQueryFilters(this.filters.value())));
-  protected readonly a = runAnalysis<FunnelResult>('funnel', (f) => buildQuery(this.draft(), f));
+  /** Breakdown, step URL and property filters need view_personal_data (custom roles): hidden and left out of the query without it. */
+  protected readonly pd = personalDataGuard(this.ws, this.t);
+  protected readonly query = computed(() => this.pd.apply(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
+  protected readonly pdNotice = computed(() => this.pd.notice(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
+  protected readonly a = runAnalysis<FunnelResult>('funnel', (f) => this.pd.apply(buildQuery(this.draft(), f)));
   protected readonly res = this.a.data;
   protected readonly g = computed(() => this.res()?.groups[this.group()] ?? this.res()?.groups[0] ?? null);
   private readonly prev = computed(() => { const r = this.res(), g = this.g(); return r?.previous?.groups.find((x) => x.breakdown === g?.breakdown) ?? (g?.breakdown === undefined ? r?.previous?.groups[0] : undefined); });
@@ -217,7 +222,7 @@ export class FunnelsPage {
   protected readonly delta = computed(() => { const g = this.g(), p = this.prev(); return g && p && p.conversionRate > 0 ? Math.round(((g.conversionRate - p.conversionRate) / p.conversionRate) * 100) : null; });
   protected readonly groupOptions = computed(() => (this.res()?.groups ?? []).map((x, i) => ({ value: '' + i, label: x.breakdown ?? '-' })));
   protected readonly groupCols = computed(() => [
-    { key: 'name', label: this.draft().breakdown || this.t('funnels.breakdown'), wrap: 'anywhere' as const }, { key: 'entered', label: this.t('funnels.entered'), num: true },
+    { key: 'name', label: (this.pd.allowed() && this.draft().breakdown) || this.t('funnels.breakdown'), wrap: 'anywhere' as const }, { key: 'entered', label: this.t('funnels.entered'), num: true },
     { key: 'converted', label: this.t('funnels.converted'), num: true }, { key: 'rate', label: this.t('funnels.conversion'), num: true }, { key: 'median', label: this.t('funnels.median'), num: true },
   ]);
   protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: x.breakdown ?? '-', entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: this.pct(x.conversionRate), median: this.dur(x.medianConversionSeconds) })));

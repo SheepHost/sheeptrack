@@ -26,7 +26,7 @@ import { ProjectGate } from '../observe/project-gate';
       <st-session-replay #replay [source]="source()" [at]="at() ?? null" [comments]="comments()" [autoplay]="chained()" (loaded)="onLoaded($event)" (ended)="onEnded()">
         <ng-container replay-actions>
           @if (hasNext()) { <button st-button type="button" (click)="playNext(false)">{{ t('sessions.nextSession') }} &rarr;</button> }
-          @if (ws.canWrite()) { <button st-button type="button" (click)="shareOpen.set(true)" [disabled]="!detail()">{{ t('sessions.share') }}</button> }
+          @if (ws.canWrite() && ws.can('view_personal_data')) { <button st-button type="button" (click)="shareOpen.set(true)" [disabled]="!detail()">{{ t('sessions.share') }}</button> }
           <button st-button size="icon" type="button" class="more-btn" popovertarget="st-replay-more" [attr.aria-label]="t('sessions.moreActions')" [title]="t('sessions.moreActions')">
             <st-icon [icon]="moreIcon" [size]="18" />
           </button>

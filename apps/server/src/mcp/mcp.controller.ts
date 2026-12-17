@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { Request, Response } from 'express';
 import { AnalyticsService } from '../analytics/analytics.service.js';
-import { MinRole, SkipRateLimit, Public, Resource, Scope, Tenant, Capability } from '../auth/decorators.js';
+import { MinRole, SkipRateLimit, Public, Resource, Scope, Tenant, Capability, NoCapability } from '../auth/decorators.js';
 import { ANY_RESOURCE } from '../auth/scopes.js';
 import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
@@ -48,6 +48,7 @@ export class McpController {
     private readonly heatmaps: HeatmapsService,
   ) {}
 
+  @NoCapability()
   @Post()
   @MinRole('viewer')
   @Scope('read') @Resource(ANY_RESOURCE) @SkipRateLimit() // any read scope gets in; each tool then checks its own resource scope
@@ -104,6 +105,7 @@ export class McpController {
 export class McpSettingsController {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
 
+  @NoCapability()
   @Get()
   async get(@Param('projectId') id: string) {
     return this.view(await this.prisma.project.findUniqueOrThrow({ where: { id }, select: mcpSelect }));

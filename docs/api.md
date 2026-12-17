@@ -98,7 +98,7 @@ A refusal by a custom role has a stable body, so a client can tell it from a mis
 { "statusCode": 403, "error": "capability_required", "capability": "view_replays", "message": "This API key acts for a member whose role \"Support\" does not allow you to view session replays" }
 ```
 
-Which capability each route needs is listed in `apps/server/openapi/capabilities.txt`.
+Which capability each route needs is listed in `apps/server/openapi/capabilities.txt` (`ee/server/openapi/capabilities.txt` for the commercial edition; `[none]` means any member the role lets in). Some refusals come from the request rather than the route: without `view_personal_data`, a breakdown or a property filter in an analysis answers the same 403 with a `reason` (`breakdown`, `property_filter`, `person_rule`, `distinct_id`), and a correlation leaves out its property items (`propertiesWithheld: true`).
 
 ## OpenAPI specification
 

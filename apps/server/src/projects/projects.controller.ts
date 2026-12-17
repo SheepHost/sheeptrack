@@ -9,7 +9,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
-import { MinRole, Resource, Tenant, Capability } from '../auth/decorators.js';
+import { MinRole, Resource, Tenant, Capability, NoCapability } from '../auth/decorators.js';
 import { IngestService } from '../ingest/ingest.service.js';
 import { PurgeService } from '../retention/purge.service.js';
 import { revokeAboveRole } from '../orgs/revocation.js';
@@ -33,6 +33,7 @@ export class ProjectsController {
     if (!row?.ok) throw new BadRequestException('timezone must be an IANA time zone such as Europe/Paris or UTC');
   }
 
+  @NoCapability()
   @Get()
   async list(@Tenant() t: TenantStore) {
     // API keys only ever see their own project.
@@ -74,6 +75,7 @@ export class ProjectsController {
     return project;
   }
 
+  @NoCapability()
   @Get(':projectId')
   get(@Param('projectId') id: string) {
     return this.prisma.project.findUniqueOrThrow({ where: { id } });
@@ -142,6 +144,7 @@ export class ProjectsController {
     await this.audit.log(t.orgId!, t.principal, 'project.public_key.drop_previous', id);
   }
 
+  @NoCapability()
   @Get(':projectId/snippet')
   async snippet(@Param('projectId') id: string) {
     const { publicKey } = await this.prisma.project.findUniqueOrThrow({ where: { id }, select: { publicKey: true } });
@@ -205,6 +208,7 @@ export class ProjectsController {
   }
 
   // ---- per-project role overrides (FR-PRJ-07) ----
+  @NoCapability()
   @MinRole('admin')
   @Get(':projectId/members')
   async members(@Param('projectId') projectId: string) {

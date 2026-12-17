@@ -40,8 +40,9 @@ export interface PathLink { source: string; target: string; value: number }
 export interface PathsResult { sessions: number; entries: { path: string; sessions: number }[]; exits: { path: string; sessions: number }[]; nodes: PathNode[]; links: PathLink[] }
 export interface LifecycleResult { interval: string; buckets: string[]; new: number[]; returning: number[]; resurrecting: number[]; dormant: number[] }
 export interface StickinessResult { interval: string; periodLength: number; totalUsers: number; buckets: { active: number; users: number; share: number }[] }
-export interface CorrelationItem { kind: string; key: string; value: string; successWith: number; successWithout: number; failureWith: number; failureWithout: number; oddsRatio: number | null; correlation: 'success' | 'failure' }
-export interface CorrelationResult { successUsers: number; failureUsers: number; items: CorrelationItem[] }
+export interface CorrelationItem { kind: 'property' | 'event'; key: string; value?: string; successWith: number; successWithout: number; failureWith: number; failureWithout: number; oddsRatio: number | null; correlation: 'success' | 'failure' }
+/** `propertiesWithheld`: the member's custom role hides personal data, so only event items came back. */
+export interface CorrelationResult { successUsers: number; failureUsers: number; items: CorrelationItem[]; propertiesWithheld?: boolean }
 export interface AttributionResult { conversions: number; rows: { label: string; firstTouch: number; lastTouch: number }[] }
 
 export interface Cohort { id: string; name: string; kind: 'dynamic' | 'static'; definition: CohortDefinition | null; lastComputedAt: string | null; createdAt: string; memberCount?: number }
@@ -50,7 +51,8 @@ export interface CohortDefinition { match: 'all' | 'any'; rules: CohortRule[] }
 export interface Widget { id?: string; title: string; type: WidgetType; params: Record<string, unknown>; layout?: { w?: number } }
 export type WidgetType = 'trends' | 'funnel' | 'retention' | 'paths' | 'lifecycle' | 'stickiness' | 'correlation' | 'attribution' | 'web';
 export interface Dashboard { id: string; name: string; widgets: Widget[]; updatedAt: string }
-export interface WidgetResult { id: string; type: WidgetType; result?: unknown; error?: string }
+/** `denied`: what the member's custom role refuses in this widget (a breakdown or property filters without view_personal_data); not run. */
+export interface WidgetResult { id: string; type: WidgetType; result?: unknown; error?: string; denied?: 'breakdown' | 'property_filter' }
 export interface Annotation { id: string; ts: string; text: string }
 export interface HeatmapPage { urlPattern: string; clicks: number; pageViewsWithScroll: number }
 /** Layout a heatmap is drawn for: mobile = viewport under 768 px or a native app. */

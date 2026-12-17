@@ -47,7 +47,16 @@ export const Capability = (capability: Cap, on: CapabilityRule['on'] = 'all'): C
     return descriptor as never;
   };
 
-export const ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
+export const NO_CAPABILITY = 'st:no-capability';
+/**
+ * The route needs no capability: every member its role lets in may use it, whatever their custom role took away (configuration
+ * readers, aggregates, the caller's own membership, owner-only billing). Method only, on purpose: each route without a @Capability
+ * is classified on its own, and the e2e sweep fails on a tenant route (core or edition) that has neither, so a new route cannot let
+ * a restricted member through by default. Mind a class-level @Capability(x, 'write'): it gives nothing to the read routes of the class.
+ */
+export const NoCapability = (): MethodDecorator => SetMetadata(NO_CAPABILITY, true) as MethodDecorator;
+
+export const ROLE_RANK: Record<Role, number> ={ viewer: 0, member: 1, admin: 2, owner: 3 };
 
 /** Resolved tenant of the request: { principal, orgId, projectId?, role }. */
 export const Tenant = createParamDecorator((_: unknown, _ctx: ExecutionContext): Required<Pick<TenantStore, 'principal' | 'orgId' | 'role'>> & TenantStore =>

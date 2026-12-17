@@ -1,5 +1,6 @@
 // Capabilities in the core, without the commercial edition (this file runs in its own process with SHEEPTRACK_EE=off):
-//  - the capability every tenant route needs, against a reviewed snapshot (a new route must be classified on purpose);
+//  - the capability every tenant route needs, against a reviewed snapshot (a new route must be classified on purpose: a capability
+//    or @NoCapability(), see tenancy.e2e.ts for the same check with the edition loaded);
 //  - a member left with a custom role on a community build falls back to the strictest access instead of getting its base role back.
 process.env.SHEEPTRACK_EE = 'off';
 
@@ -8,7 +9,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { signup, start, type Harness } from './harness.js';
-import { tenantRoutes } from './routes.js';
+import { snapshotLine, tenantRoutes, unclassifiedRoutes } from './routes.js';
 
 const SNAPSHOT = new URL('../../openapi/capabilities.txt', import.meta.url);
 let h: Harness;
@@ -23,7 +24,9 @@ before(async () => {
 after(() => h?.close());
 
 test('the capability of every tenant route matches the snapshot (UPDATE_OPENAPI=1 rewrites it)', () => {
-  const lines = tenantRoutes(h).map((r) => `${r.method} ${r.path} ${r.minRole}${r.capabilities.length ? ` [${r.capabilities.join(' ')}]` : ''}`);
+  const routes = tenantRoutes(h);
+  assert.deepEqual(unclassifiedRoutes(routes), [], 'every tenant route declares a capability or @NoCapability()');
+  const lines = routes.map(snapshotLine);
   assert.ok(lines.length >= 120, `only ${lines.length} routes`);
   const text = `${[...new Set(lines)].join('\n')}\n`;
   if (process.env.UPDATE_OPENAPI) {
@@ -88,4 +91,27 @@ test('the database refuses what the service never writes: an owner with a custom
     assert.ok(seen.length >= 1 && seen.every((r) => r.organization_id === A.orgId));
     await app.query('ROLLBACK');
   } finally { await app.end(); }
+});
+
+test('without the edition, the strict fallback hides personal data inside the analyses too: no breakdown, no property filter; dashboards say why per widget', async () => {
+  const X = await signup(h.base, 'cap-pd');
+  await h.owner.query('INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, $3)', [X.userId, A.orgId, 'member']);
+  const role = (await h.owner.query(`INSERT INTO custom_roles (organization_id, name, base_role, removed) VALUES ($1, $2, 'member', '{}') RETURNING id`, [A.orgId, `pd-${randomUUID().slice(0, 6)}`])).rows[0].id;
+  await h.owner.query('UPDATE memberships SET custom_role_id = $1 WHERE user_id = $2 AND organization_id = $3', [role, X.userId, A.orgId]);
+  assert.equal((await X.client.req('POST', '/api/v1/me/switch-org', { organizationId: A.orgId })).status, 200);
+  const trends = { interval: 'day', series: [{ id: 'A', event: 'signup' }] };
+  const by = await X.client.req('POST', `/api/v1/projects/${P.id}/analytics/trends`, { ...trends, breakdown: { property: 'email' } });
+  assert.deepEqual([by.status, by.json.error, by.json.capability, by.json.reason], [403, 'capability_required', 'view_personal_data', 'breakdown'], by.text);
+  assert.match(by.json.message, /cannot be applied on this server/);
+  const filtered = await X.client.req('POST', `/api/v1/projects/${P.id}/analytics/funnel`, { steps: [{ event: 'a' }, { event: 'b' }], filters: { properties: [{ key: 'email', op: 'set' }] } });
+  assert.deepEqual([filtered.status, filtered.json.reason], [403, 'property_filter']);
+  assert.equal((await X.client.req('POST', `/api/v1/projects/${P.id}/analytics/trends`, trends)).status, 201, 'aggregates stay');
+  const d = await A.client.req('POST', `/api/v1/projects/${P.id}/dashboards`, { name: 'pd', widgets: [
+    { type: 'trends', title: 'Plain', params: trends }, { type: 'trends', title: 'By plan', params: { ...trends, breakdown: { property: 'plan' } } },
+  ] });
+  assert.equal(d.status, 201, d.text);
+  const res = (await X.client.req('GET', `/api/v1/projects/${P.id}/dashboards/${d.json.id}/results`)).json as { result?: unknown; code?: string; reason?: string }[];
+  assert.ok(res[0].result && !res[0].code);
+  assert.deepEqual([res[1].code, res[1].reason, res[1].result], ['capability_required', 'breakdown', undefined]);
+  assert.equal((await A.client.req('POST', `/api/v1/projects/${P.id}/analytics/trends`, { ...trends, breakdown: { property: 'email' } })).status, 201, 'the owner is never restricted');
 });

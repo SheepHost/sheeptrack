@@ -58,8 +58,12 @@ export class ReplayService {
 
   constructor(private readonly prisma: PrismaService, private readonly s3: S3Service, private readonly entitlements: EntitlementsService) {}
 
-  /** `userId` (dashboard users only) adds `viewed` to each row and enables the `viewed` filter; share links and API keys pass none. */
-  async list(orgId: string, projectId: string, q: SessionsQuery, userId?: string) {
+  /**
+   * `userId` (dashboard users only) adds `viewed` to each row and enables the `viewed` filter; share links and API keys pass none.
+   * `pathOnlyUrls` (custom role without view_personal_data): the `url` filter matches the address without its query string and
+   * fragment, which often carry e-mails or tokens, so it cannot probe them one guess at a time.
+   */
+  async list(orgId: string, projectId: string, q: SessionsQuery, userId?: string, opts: { pathOnlyUrls?: boolean } = {}) {
     const sort = q.sort ?? 'startedAt';
     const dir = q.order === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
     const col = Prisma.raw(`s.${SORT_COLUMNS[sort]}`); // whitelisted above, never user text
@@ -95,7 +99,10 @@ export class ReplayService {
       WHERE i.playlist_id = ${q.playlist}::uuid AND pl.project_id = s.project_id AND i.project_id = s.project_id AND i.session_id = s.id)`);
     if (q.device) add(has(Prisma.sql`e.name IN ('$pageview', '$screen') AND e.props->>'device_model' ILIKE ${likeOf(q.device)}`));
     if (q.browser) add(has(Prisma.sql`e.name IN ('$pageview', '$screen') AND e.props->>'browser' ILIKE ${likeOf(q.browser)}`));
-    if (q.url) add(has(Prisma.sql`e.name IN ('$pageview', '$screen') AND COALESCE(e.props->>'url', e.props->>'screen') ILIKE ${likeOf(q.url)}`));
+    if (q.url) {
+      const page = Prisma.sql`COALESCE(e.props->>'url', e.props->>'screen')`;
+      add(has(Prisma.sql`e.name IN ('$pageview', '$screen') AND ${opts.pathOnlyUrls ? Prisma.sql`split_part(split_part(${page}, '#', 1), '?', 1)` : page} ILIKE ${likeOf(q.url)}`));
+    }
     if (q.event) add(has(Prisma.sql`e.name = ${q.event}`));
     if (q.errorText) add(has(Prisma.sql`e.name = '$error' AND e.props->>'message' ILIKE ${likeOf(q.errorText)}`));
     if (q.clickedSelector) add(has(Prisma.sql`e.name = '$autocapture' AND e.props->>'selector' = ${q.clickedSelector}`));

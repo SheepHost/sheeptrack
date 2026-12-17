@@ -7,6 +7,8 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { BackLink, Button, ConfirmSheet, DetailHead, IconButton, Toasts } from '../../ui';
 import { analysis, errorMessage } from '../analytics-shared/analysis';
+import { personalDataUse, roleName } from '../analytics-shared/personal-data';
+
 import { dayInZone, dayStartIso } from '../insights/insights.logic';
 import { AnalysisState } from '../analytics-shared/parts';
 import { moveItem, widgetQuery, widgetRoute, withToolbar } from './widget.logic';
@@ -14,6 +16,14 @@ import { WidgetView } from './widget-view';
 import { patchAt, removeAt } from '../../core/list';
 
 /** One dashboard: grid of saved widgets (rename, resize, reorder, remove, reopen in its view) and chart annotations. */
+/** A widget's failure: a refusal of the member's custom role on personal data (role changed since the page loaded) reads like the local check. */
+function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
+  const body = (e as { status?: number; error?: { error?: string; capability?: string; reason?: string } }).error;
+  if ((e as { status?: number }).status === 403 && body?.error === 'capability_required' && body.capability === 'view_personal_data')
+    return { denied: body.reason === 'breakdown' ? 'breakdown' : 'property_filter' };
+  return { error: errorMessage(e) };
+}
+
 @Component({
   selector: 'st-dashboard-page',
   imports: [AnalysisState, BackLink, Button, ConfirmSheet, DetailHead, IconButton, WidgetView, RouterLink],
@@ -57,7 +67,8 @@ import { patchAt, removeAt } from '../../core/list';
                 </div> }
               </header>
               @if (result(w); as res) {
-                @if (res.error) { <p class="err" role="alert">{{ res.error }}</p> }
+                @if (res.denied) { <p class="muted denied" role="status" data-test="widget-denied">{{ deniedWidget(res.denied) }}</p> }
+                @else if (res.error) { <p class="err" role="alert">{{ res.error }}</p> }
                 @else { <st-widget-view [type]="w.type" [result]="res.result" [title]="w.title" [annotations]="notes()" /> }
               } @else { <p class="muted small">…</p> }
               <a class="small" [routerLink]="route(w)" [queryParams]="query(w)" queryParamsHandling="merge">{{ t('ana.open') }} →</a>
@@ -85,7 +96,7 @@ import { patchAt, removeAt } from '../../core/list';
     @media (max-width: 800px) { .widget header st-icon-button[icon='wide'] { display: none; } }
     /* "Open →": a real touch target, as wide as its text only */
     .widget > a.small { justify-self: start; display: inline-flex; align-items: center; min-height: var(--hit); }
-    .err { color: var(--danger-text); margin: 0; } .notes ul { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: grid; gap: var(--sp-1); } .notes li { display: flex; gap: var(--sp-3); align-items: center; } .notes li span:nth-child(2) { flex: 1; } .grow { flex: 1 1 200px; }`],
+    .err { color: var(--danger-text); margin: 0; } .denied { margin: 0; } .notes ul { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: grid; gap: var(--sp-1); } .notes li { display: flex; gap: var(--sp-3); align-items: center; } .notes li span:nth-child(2) { flex: 1; } .grow { flex: 1 1 200px; }`],
 })
 export class DashboardPage {
   readonly id = input.required<string>();
@@ -131,17 +142,27 @@ export class DashboardPage {
 
   private runWidgets(p: string, widgets: Pick<Widget, 'id' | 'type' | 'params'>[]): Observable<WidgetResult[]> {
     const bar = toQueryFilters(this.filters.value());
+    // A widget split or filtered by property values is not run for a custom role without view_personal_data (the server would refuse
+    // it): its card says why instead. Stripping the breakdown would draw a different chart under the same title.
+    const pd = this.ws.can('view_personal_data');
     return from(widgets.map((w, i) => ({ w, i }))).pipe(
-      mergeMap(({ w, i }) => this.api.run<unknown>(p, w.type, withToolbar(w.params ?? {}, bar)).pipe(
-        map((result) => ({ i, r: { id: w.id ?? '', type: w.type, result } as WidgetResult })),
-        catchError((e) => of({ i, r: { id: w.id ?? '', type: w.type, error: errorMessage(e) } as WidgetResult })),
-      ), 2),
+      mergeMap(({ w, i }) => {
+        const denied = pd ? null : personalDataUse(w.params);
+        if (denied) return of({ i, r: { id: w.id ?? '', type: w.type, denied } as WidgetResult });
+        return this.api.run<unknown>(p, w.type, withToolbar(w.params ?? {}, bar)).pipe(
+          map((result) => ({ i, r: { id: w.id ?? '', type: w.type, result } as WidgetResult })),
+          catchError((e) => of({ i, r: { id: w.id ?? '', type: w.type, ...refusalOf(e) } as WidgetResult })),
+        );
+      }, 2),
       toArray(),
       map((rows) => rows.sort((a, b) => a.i - b.i).map((x) => x.r)),
     );
   }
 
   protected result = (w: Widget): WidgetResult | undefined => this.byId().get(w.id ?? '');
+  protected deniedWidget(reason: NonNullable<WidgetResult['denied']>): string {
+    return this.t('dashboards.widgetDenied.' + reason, { role: roleName(this.ws, this.t) });
+  }
   protected route = (w: Widget) => widgetRoute(w).path;
   protected query = (w: Widget) => ({ ...widgetQuery(w) });
   protected reloadAll() { this.d.reload(); }

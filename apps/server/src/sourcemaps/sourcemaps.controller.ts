@@ -3,7 +3,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBody, ApiConsumes, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { IsOptional, IsString, Length } from 'class-validator';
-import { MinRole, Scope, RateTier, Tenant } from '../auth/decorators.js';
+import { MinRole, Scope, RateTier, Tenant, NoCapability } from '../auth/decorators.js';
 import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
 import { TenantContext, type TenantStore } from '../core/tenant-context.js';
@@ -47,6 +47,7 @@ export function writeSignal(req: Request, timeoutMs: number): AbortSignal {
 export class SourcemapsController {
   constructor(private readonly maps: SourcemapsService, private readonly audit: AuditService) {}
 
+  @NoCapability()
   @ApiOperation({ summary: 'Uploads one source map (*.map) or Android mapping.txt for a release: { id, release, file, createdAt }' })
   @ApiConsumes('multipart/form-data')
   @ApiBody({ schema: { type: 'object', required: ['release', 'file'], properties: { release: { type: 'string' }, name: { type: 'string' }, file: { type: 'string', format: 'binary' } } } })
@@ -70,6 +71,7 @@ export class SourcemapsController {
 export class ProjectSourcemapsController {
   constructor(private readonly maps: SourcemapsService) {}
 
+  @NoCapability()
   @ApiOperation({ summary: 'Uploaded releases: [{ release, files, uploadedAt }]' })
   @Get()
   releases(@Param('projectId') projectId: string) {

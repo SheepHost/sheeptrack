@@ -127,7 +127,9 @@ export class CohortDetailPage {
     const def = co.kind === 'dynamic' ? toDefinition(this.rules()) : null;
     if (co.kind === 'dynamic' && !def) { this.err.set(this.t('cohorts.needRule')); return; }
     return this.run(async (p) => {
-      if (this.name().trim() !== co.name || co.kind === 'dynamic') await firstValueFrom(this.api.updateCohort(p, co.id, { name: this.name().trim(), ...(def ? { definition: def } : {}) }));
+      // The rules are sent only when they changed: a role that may not write person-property rules can still rename such a cohort.
+      const rulesChanged = !!def && JSON.stringify(def) !== JSON.stringify(toDefinition(fromDefinition(co.definition)));
+      if (this.name().trim() !== co.name || rulesChanged) await firstValueFrom(this.api.updateCohort(p, co.id, { name: this.name().trim(), ...(rulesChanged ? { definition: def } : {}) }));
       if (co.kind === 'static' && this.csvIds().length) { await firstValueFrom(this.api.setMembers(p, co.id, { distinctIds: this.csvIds() })); this.csv.set(''); }
     }, this.t('cohorts.saved'));
   }

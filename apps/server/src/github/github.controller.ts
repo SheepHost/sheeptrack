@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Post, Put, Req, UnauthorizedException } from '@nestjs/common';
 import { ApiExcludeEndpoint, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
-import { MinRole, Public, Resource, Tenant, Capability } from '../auth/decorators.js';
+import { MinRole, Public, Resource, Tenant, Capability, NoCapability } from '../auth/decorators.js';
 import { RateLimiter } from '../core/rate-limiter.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
@@ -33,6 +33,7 @@ export class GithubController {
     await this.github.disconnect(t, projectId);
   }
 
+  @NoCapability()
   @ApiOperation({ summary: 'Suspect commit of an error: { commit: { sha, authorLogin, message (first line), committedAt, url } | null, reason, frame } from the blame of its top in-app frame at the release ref in the linked repository' })
   @Resource('errors') @Get('issues/:issueId/suspect-commit')
   suspectCommit(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('issueId') issueId: string) {

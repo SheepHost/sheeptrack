@@ -4,6 +4,7 @@ import type { Response } from 'express';
 import { MinRole, Resource, Tenant, Capability } from '../auth/decorators.js';
 import { AuditService } from '../core/audit.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
+import { PERSONAL_DATA_DETAIL, pathOnly, personalDataHidden, refusePersonalData } from '../auth/personal-data.js';
 import { SessionsQuery } from './dto.js';
 import { chunkForClient, ReplayService } from './replay.service.js';
 
@@ -21,6 +22,26 @@ export async function sendChunk(replay: ReplayService, res: Response, orgId: str
   res.end(data);
 }
 
+/** Event properties a member without view_personal_data still gets with a session: what the player and the timeline need to draw it. */
+const TECHNICAL_PROPS = ['screen', 'selector', 'type', 'method', 'status', 'duration_ms', 'size', 'level', 'fingerprint', 'tag', 'max_pct'] as const;
+
+/** A session row for a custom role without view_personal_data: no user identifier, entry address without query string. */
+export const sessionWithoutPersons = <T extends { distinctId: unknown; entryUrl: unknown }>(s: T): T => ({ ...s, distinctId: null, entryUrl: pathOnly(s.entryUrl) });
+
+/**
+ * A timeline event for a custom role without view_personal_data: no user identifier, and of its properties only the technical
+ * ones; addresses lose their query string, an error keeps its message (as in the issue detail), console output goes.
+ */
+export const eventWithoutPersons = <T extends { name: string; distinctId: unknown; props: unknown }>(e: T): T => {
+  const p = e.props && typeof e.props === 'object' && !Array.isArray(e.props) ? (e.props as Record<string, unknown>) : null;
+  if (!p) return { ...e, distinctId: null, props: null };
+  const kept: Record<string, unknown> = {};
+  for (const k of TECHNICAL_PROPS) if (k in p) kept[k] = p[k];
+  if (typeof p['url'] === 'string') kept['url'] = pathOnly(p['url']);
+  if (e.name === '$error' && 'message' in p) kept['message'] = p['message'];
+  return { ...e, distinctId: null, props: kept };
+};
+
 /** Session list, detail and replay chunks (FR-RPW-07/08/16). */
 @ApiTags('replay')
 @Capability('view_replays')
@@ -31,14 +52,19 @@ export class ReplayController {
 
   @ApiOperation({ summary: 'Filterable, sortable session list with cursor pagination: { items, nextCursor }' })
   @Get()
-  list(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Query() q: SessionsQuery) {
-    return this.replay.list(t.orgId!, projectId, q, t.principal?.kind === 'user' ? t.principal.id : undefined);
+  async list(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Query() q: SessionsQuery) {
+    const hidden = personalDataHidden(t);
+    if (q.distinctId) refusePersonalData(PERSONAL_DATA_DETAIL.distinct_id, t);
+    const page = await this.replay.list(t.orgId!, projectId, q, t.principal?.kind === 'user' ? t.principal.id : undefined, { pathOnlyUrls: hidden });
+    return hidden ? { ...page, items: page.items.map(sessionWithoutPersons) } : page;
   }
 
   @ApiOperation({ summary: '{ session, events, truncated, totalEvents, omitted }: metadata and the events of the session (timeline: clicks, errors, network, console, custom). Past 5000 events the first and last 2500 are returned: truncated is true and omitted = { count, afterIndex, from, to } locates the gap' })
   @Get(':sessionId')
-  detail(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('sessionId') sessionId: string) {
-    return this.replay.detail(t.orgId!, projectId, sessionId);
+  async detail(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('sessionId') sessionId: string) {
+    const d = await this.replay.detail(t.orgId!, projectId, sessionId);
+    // A custom role without personal data still watches the replay (view_replays): who the user is and the raw properties go.
+    return personalDataHidden(t) ? { ...d, session: sessionWithoutPersons(d.session), events: d.events.map(eventWithoutPersons) } : d;
   }
 
   @ApiOperation({ summary: 'Chunk index in playback order: [{ seq, kind, bytes, firstTs, lastTs, hasFullSnapshot }] (hasFullSnapshot: playback can start from that chunk)' })

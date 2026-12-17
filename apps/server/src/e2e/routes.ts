@@ -6,7 +6,7 @@ import { ModulesContainer, Reflector } from '@nestjs/core';
 import { neededCapabilities, type Capability, type CapabilityRule } from '../auth/capabilities.js';
 import { AuthGuard } from '../auth/auth.guard.js';
 import { AuthService } from '../auth/auth.service.js';
-import { CAPABILITY, IS_PUBLIC, MIN_ROLE, NO_TENANT, OPERATOR, SCOPE } from '../auth/decorators.js';
+import { CAPABILITY, IS_PUBLIC, MIN_ROLE, NO_CAPABILITY, NO_TENANT, OPERATOR, SCOPE } from '../auth/decorators.js';
 import { Restrictions } from '../auth/restrictions.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { TenantContext } from '../core/tenant-context.js';
@@ -27,6 +27,8 @@ export interface RouteEntry {
   /** Changes something, as the guard counts it for capabilities (not GET/HEAD, not a POST query declared @Scope('read')). */
   write: boolean;
   capabilities: Capability[];
+  /** Marked @NoCapability(): needs none on purpose. */
+  noCapability: boolean;
 }
 
 const join = (...parts: string[]) => '/' + parts.flatMap((p) => p.split('/')).filter(Boolean).join('/');
@@ -51,12 +53,26 @@ export function tenantRoutes(h: Harness): RouteEntry[] {
         const write = !read && meta<string>(SCOPE) !== 'read';
         const rules = [...((Reflect.getMetadata(CAPABILITY, handler) as CapabilityRule[] | undefined) ?? []), ...((Reflect.getMetadata(CAPABILITY, cls) as CapabilityRule[] | undefined) ?? [])];
         const path = join(prefix, String(Reflect.getMetadata(PATH_METADATA, handler) ?? ''));
-        out.push({ method, path, cls, handler, minRole: meta<Role>(MIN_ROLE) ?? (read ? 'viewer' : 'member'), write, capabilities: neededCapabilities(rules, write) });
+        out.push({
+          method, path, cls, handler, minRole: meta<Role>(MIN_ROLE) ?? (read ? 'viewer' : 'member'), write, capabilities: neededCapabilities(rules, write),
+          noCapability: Reflect.getMetadata(NO_CAPABILITY, handler) === true,
+        });
       }
     }
   }
   return out.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
 }
+
+/** One snapshot line per route: method, path, lowest role, and the capabilities it needs (`[none]` when marked @NoCapability). */
+export const snapshotLine = (r: RouteEntry) =>
+  `${r.method} ${r.path} ${r.minRole}${r.capabilities.length ? ` [${r.capabilities.join(' ')}]` : r.noCapability ? ' [none]' : ' [UNCLASSIFIED]'}`;
+
+/**
+ * Tenant routes nobody classified: no capability and no @NoCapability() marker (a new route lets a restricted member through by
+ * default), or both (the marker says "none" while the route needs one). The sweeps fail on any.
+ */
+export const unclassifiedRoutes = (routes: readonly RouteEntry[]): string[] =>
+  routes.filter((r) => (r.capabilities.length === 0) !== r.noCapability).map((r) => `${r.method} ${r.path} (${r.cls.name}.${r.handler.name}): ${r.noCapability ? '@NoCapability() on a route that needs a capability' : 'add @Capability(...) or @NoCapability()'}`);
 
 export const fillPath = (path: string, values: Record<string, string>) => path.replace(/:(\w+)/g, (_, k: string) => values[k] ?? '00000000-0000-4000-8000-000000000000');
 

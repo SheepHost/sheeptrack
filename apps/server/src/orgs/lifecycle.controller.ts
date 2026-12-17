@@ -4,7 +4,7 @@ import type { Response } from 'express';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
-import { MinRole, Tenant, Capability } from '../auth/decorators.js';
+import { MinRole, Tenant, Capability, NoCapability } from '../auth/decorators.js';
 import { config } from '../config.js';
 import { withAdvisoryLock } from '../core/lock.js';
 import { renewing } from '../billing/billing.service.js';
@@ -97,6 +97,7 @@ export class OrgLifecycleController {
   }
 
   // ---- deletion with grace period ----
+  @NoCapability()
   @MinRole('owner')
   @Get('deletion')
   async deletionStatus(@Param('orgId') orgId: string) {
@@ -105,6 +106,7 @@ export class OrgLifecycleController {
   }
 
   /** Data, blobs and keys are removed by the daily retention task once the grace period is over; until then it can be cancelled. */
+  @NoCapability()
   @MinRole('owner')
   @Post('deletion')
   @HttpCode(200)
@@ -121,6 +123,7 @@ export class OrgLifecycleController {
     return { pending: true, requestedAt: now, scheduledAt: scheduled };
   }
 
+  @NoCapability()
   @MinRole('owner')
   @Delete('deletion')
   @HttpCode(204)
@@ -138,6 +141,7 @@ export class OrgLifecycleController {
     return this.prisma.supportAccessGrant.findMany({ where: { organizationId: orgId }, orderBy: { createdAt: 'desc' }, take: 50 });
   }
 
+  @NoCapability()
   @MinRole('owner')
   @Post('support-access')
   async grant(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: GrantSupportDto) {
@@ -147,6 +151,7 @@ export class OrgLifecycleController {
     return g;
   }
 
+  @NoCapability()
   @MinRole('owner')
   @Delete('support-access/:grantId')
   @HttpCode(204)

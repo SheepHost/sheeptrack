@@ -1,44 +1,44 @@
-GET /api/v1/organizations/:orgId viewer
+GET /api/v1/organizations/:orgId viewer [none]
 PATCH /api/v1/organizations/:orgId admin [manage_organization]
 GET /api/v1/organizations/:orgId/audit admin [manage_organization]
-GET /api/v1/organizations/:orgId/billing viewer
-POST /api/v1/organizations/:orgId/billing/checkout owner
-POST /api/v1/organizations/:orgId/billing/portal owner
-PATCH /api/v1/organizations/:orgId/billing/subscription owner
-DELETE /api/v1/organizations/:orgId/deletion owner
-GET /api/v1/organizations/:orgId/deletion owner
-POST /api/v1/organizations/:orgId/deletion owner
+GET /api/v1/organizations/:orgId/billing viewer [none]
+POST /api/v1/organizations/:orgId/billing/checkout owner [none]
+POST /api/v1/organizations/:orgId/billing/portal owner [none]
+PATCH /api/v1/organizations/:orgId/billing/subscription owner [none]
+DELETE /api/v1/organizations/:orgId/deletion owner [none]
+GET /api/v1/organizations/:orgId/deletion owner [none]
+POST /api/v1/organizations/:orgId/deletion owner [none]
 POST /api/v1/organizations/:orgId/export owner [export_data]
 GET /api/v1/organizations/:orgId/exports/:exportId owner [export_data]
 GET /api/v1/organizations/:orgId/invitations admin [manage_members]
 POST /api/v1/organizations/:orgId/invitations admin [manage_members]
 DELETE /api/v1/organizations/:orgId/invitations/:invitationId admin [manage_members]
 POST /api/v1/organizations/:orgId/invitations/:invitationId/resend admin [manage_members]
-POST /api/v1/organizations/:orgId/leave viewer
-GET /api/v1/organizations/:orgId/members admin
+POST /api/v1/organizations/:orgId/leave viewer [none]
+GET /api/v1/organizations/:orgId/members admin [none]
 DELETE /api/v1/organizations/:orgId/members/:userId admin [manage_members]
 PATCH /api/v1/organizations/:orgId/members/:userId admin [manage_members]
-GET /api/v1/organizations/:orgId/modules viewer
+GET /api/v1/organizations/:orgId/modules viewer [none]
 GET /api/v1/organizations/:orgId/support-access admin [manage_organization]
-POST /api/v1/organizations/:orgId/support-access owner
-DELETE /api/v1/organizations/:orgId/support-access/:grantId owner
-GET /api/v1/organizations/:orgId/usage viewer
-GET /api/v1/projects viewer
+POST /api/v1/organizations/:orgId/support-access owner [none]
+DELETE /api/v1/organizations/:orgId/support-access/:grantId owner [none]
+GET /api/v1/organizations/:orgId/usage viewer [none]
+GET /api/v1/projects viewer [none]
 POST /api/v1/projects admin [manage_project]
 DELETE /api/v1/projects/:projectId admin [manage_project]
-GET /api/v1/projects/:projectId viewer
+GET /api/v1/projects/:projectId viewer [none]
 PATCH /api/v1/projects/:projectId admin [manage_project]
-POST /api/v1/projects/:projectId/analytics/attribution viewer
-POST /api/v1/projects/:projectId/analytics/correlation viewer
-POST /api/v1/projects/:projectId/analytics/funnel viewer
+POST /api/v1/projects/:projectId/analytics/attribution viewer [none]
+POST /api/v1/projects/:projectId/analytics/correlation viewer [none]
+POST /api/v1/projects/:projectId/analytics/funnel viewer [none]
 POST /api/v1/projects/:projectId/analytics/funnel/dropped viewer [view_personal_data]
-POST /api/v1/projects/:projectId/analytics/lifecycle viewer
-POST /api/v1/projects/:projectId/analytics/paths viewer
-POST /api/v1/projects/:projectId/analytics/retention viewer
-POST /api/v1/projects/:projectId/analytics/stickiness viewer
-POST /api/v1/projects/:projectId/analytics/trends viewer
-POST /api/v1/projects/:projectId/analytics/web viewer
-GET /api/v1/projects/:projectId/annotations viewer
+POST /api/v1/projects/:projectId/analytics/lifecycle viewer [none]
+POST /api/v1/projects/:projectId/analytics/paths viewer [none]
+POST /api/v1/projects/:projectId/analytics/retention viewer [none]
+POST /api/v1/projects/:projectId/analytics/stickiness viewer [none]
+POST /api/v1/projects/:projectId/analytics/trends viewer [none]
+POST /api/v1/projects/:projectId/analytics/web viewer [none]
+GET /api/v1/projects/:projectId/annotations viewer [none]
 POST /api/v1/projects/:projectId/annotations member [edit_dashboards]
 DELETE /api/v1/projects/:projectId/annotations/:id member [edit_dashboards]
 PATCH /api/v1/projects/:projectId/annotations/:id member [edit_dashboards]
@@ -46,10 +46,10 @@ GET /api/v1/projects/:projectId/api-keys admin [manage_project]
 POST /api/v1/projects/:projectId/api-keys admin [manage_project]
 DELETE /api/v1/projects/:projectId/api-keys/:keyId admin [manage_project]
 POST /api/v1/projects/:projectId/api-keys/:keyId/rotate admin [manage_project]
-GET /api/v1/projects/:projectId/cohorts viewer
+GET /api/v1/projects/:projectId/cohorts viewer [none]
 POST /api/v1/projects/:projectId/cohorts member [manage_cohorts]
 DELETE /api/v1/projects/:projectId/cohorts/:id member [manage_cohorts]
-GET /api/v1/projects/:projectId/cohorts/:id viewer
+GET /api/v1/projects/:projectId/cohorts/:id viewer [none]
 PATCH /api/v1/projects/:projectId/cohorts/:id member [manage_cohorts]
 GET /api/v1/projects/:projectId/cohorts/:id/members viewer [view_personal_data]
 PUT /api/v1/projects/:projectId/cohorts/:id/members member [manage_cohorts]
@@ -60,51 +60,51 @@ PUT /api/v1/projects/:projectId/consent admin [manage_project]
 GET /api/v1/projects/:projectId/consent/logs admin [view_personal_data manage_project]
 GET /api/v1/projects/:projectId/consent/logs/export admin [export_data view_personal_data manage_project]
 POST /api/v1/projects/:projectId/consent/publish admin [manage_project]
-GET /api/v1/projects/:projectId/dashboards viewer
+GET /api/v1/projects/:projectId/dashboards viewer [none]
 POST /api/v1/projects/:projectId/dashboards member [edit_dashboards]
 DELETE /api/v1/projects/:projectId/dashboards/:id member [edit_dashboards]
-GET /api/v1/projects/:projectId/dashboards/:id viewer
+GET /api/v1/projects/:projectId/dashboards/:id viewer [none]
 PATCH /api/v1/projects/:projectId/dashboards/:id member [edit_dashboards]
-GET /api/v1/projects/:projectId/dashboards/:id/results viewer
+GET /api/v1/projects/:projectId/dashboards/:id/results viewer [none]
 GET /api/v1/projects/:projectId/events viewer [view_personal_data]
-GET /api/v1/projects/:projectId/events/names viewer
-GET /api/v1/projects/:projectId/events/properties viewer
+GET /api/v1/projects/:projectId/events/names viewer [none]
+GET /api/v1/projects/:projectId/events/properties viewer [none]
 GET /api/v1/projects/:projectId/events/property-values viewer [view_personal_data]
-GET /api/v1/projects/:projectId/experiments viewer
+GET /api/v1/projects/:projectId/experiments viewer [none]
 POST /api/v1/projects/:projectId/experiments member [manage_experiments]
 DELETE /api/v1/projects/:projectId/experiments/:id member [manage_experiments]
-GET /api/v1/projects/:projectId/experiments/:id viewer
+GET /api/v1/projects/:projectId/experiments/:id viewer [none]
 PATCH /api/v1/projects/:projectId/experiments/:id member [manage_experiments]
-GET /api/v1/projects/:projectId/experiments/:id/results viewer
+GET /api/v1/projects/:projectId/experiments/:id/results viewer [none]
 POST /api/v1/projects/:projectId/experiments/:id/start member [manage_experiments]
 POST /api/v1/projects/:projectId/experiments/:id/stop admin [manage_experiments]
-GET /api/v1/projects/:projectId/flags viewer
+GET /api/v1/projects/:projectId/flags viewer [none]
 POST /api/v1/projects/:projectId/flags member [manage_flags]
 DELETE /api/v1/projects/:projectId/flags/:flagId member [manage_flags]
-GET /api/v1/projects/:projectId/flags/:flagId viewer
+GET /api/v1/projects/:projectId/flags/:flagId viewer [none]
 PATCH /api/v1/projects/:projectId/flags/:flagId member [manage_flags]
 POST /api/v1/projects/:projectId/flags/:flagId/evaluate member [manage_flags]
-GET /api/v1/projects/:projectId/flags/:flagId/history viewer
+GET /api/v1/projects/:projectId/flags/:flagId/history viewer [none]
 POST /api/v1/projects/:projectId/flags/:flagId/rollback member [manage_flags]
 POST /api/v1/projects/:projectId/flags/:flagId/toggle member [manage_flags]
 DELETE /api/v1/projects/:projectId/github admin [manage_project]
 GET /api/v1/projects/:projectId/github admin [manage_project]
 PUT /api/v1/projects/:projectId/github admin [manage_project]
 POST /api/v1/projects/:projectId/heatmaps/aggregate admin [manage_project]
-GET /api/v1/projects/:projectId/heatmaps/clicks viewer
-GET /api/v1/projects/:projectId/heatmaps/frustration viewer
-GET /api/v1/projects/:projectId/heatmaps/pages viewer
-GET /api/v1/projects/:projectId/heatmaps/scroll viewer
+GET /api/v1/projects/:projectId/heatmaps/clicks viewer [none]
+GET /api/v1/projects/:projectId/heatmaps/frustration viewer [none]
+GET /api/v1/projects/:projectId/heatmaps/pages viewer [none]
+GET /api/v1/projects/:projectId/heatmaps/scroll viewer [none]
 GET /api/v1/projects/:projectId/heatmaps/snapshot viewer [view_replays]
-GET /api/v1/projects/:projectId/issues viewer
-GET /api/v1/projects/:projectId/issues/:issueId viewer
+GET /api/v1/projects/:projectId/issues viewer [none]
+GET /api/v1/projects/:projectId/issues/:issueId viewer [none]
 PATCH /api/v1/projects/:projectId/issues/:issueId member [manage_issues]
 POST /api/v1/projects/:projectId/issues/:issueId/github member [manage_issues]
-GET /api/v1/projects/:projectId/issues/:issueId/suspect-commit viewer
+GET /api/v1/projects/:projectId/issues/:issueId/suspect-commit viewer [none]
 GET /api/v1/projects/:projectId/live viewer [view_personal_data]
-GET /api/v1/projects/:projectId/mcp viewer
+GET /api/v1/projects/:projectId/mcp viewer [none]
 PUT /api/v1/projects/:projectId/mcp admin [manage_project]
-GET /api/v1/projects/:projectId/members admin
+GET /api/v1/projects/:projectId/members admin [none]
 DELETE /api/v1/projects/:projectId/members/:userId admin [manage_members]
 PUT /api/v1/projects/:projectId/members/:userId admin [manage_members]
 GET /api/v1/projects/:projectId/persons admin [view_personal_data]
@@ -128,9 +128,9 @@ GET /api/v1/projects/:projectId/sessions/:sessionId/replay viewer [view_replays]
 GET /api/v1/projects/:projectId/sessions/:sessionId/replay/:seq viewer [view_replays]
 POST /api/v1/projects/:projectId/sessions/:sessionId/view viewer [view_replays]
 GET /api/v1/projects/:projectId/share-links viewer [view_replays]
-POST /api/v1/projects/:projectId/share-links member [view_replays]
+POST /api/v1/projects/:projectId/share-links member [view_personal_data view_replays]
 DELETE /api/v1/projects/:projectId/share-links/:linkId member [view_replays]
-GET /api/v1/projects/:projectId/snippet viewer
-GET /api/v1/projects/:projectId/sourcemaps viewer
-POST /api/v1/sourcemaps viewer
-POST /mcp viewer
+GET /api/v1/projects/:projectId/snippet viewer [none]
+GET /api/v1/projects/:projectId/sourcemaps viewer [none]
+POST /api/v1/sourcemaps viewer [none]
+POST /mcp viewer [none]

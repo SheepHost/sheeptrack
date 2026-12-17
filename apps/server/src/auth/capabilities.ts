@@ -87,14 +87,22 @@ export const CAPABILITY_LABEL: Record<Capability, string> = {
   manage_members: 'manage members and roles',
 };
 
-/** 403 with a stable body: the dashboard reads `error` and `capability`, and shows `message`. */
+/** What part of a request needed the capability, when the route itself does not (a breakdown in an analysis, a filter on a person). */
+export interface CapabilityDetail {
+  /** Stable code the dashboard can branch on, e.g. `breakdown`, `property_filter`. */
+  reason: string;
+  /** Plain words appended to the message. */
+  text: string;
+}
+
+/** 403 with a stable body: the dashboard reads `error`, `capability` (and `reason` when set), and shows `message`. */
 export class CapabilityRequiredException extends ForbiddenException {
-  constructor(readonly capability: Capability, restriction: Restriction, viaApiKey = false) {
+  constructor(readonly capability: Capability, restriction: Restriction, viaApiKey = false, readonly detail?: CapabilityDetail) {
     const who = viaApiKey ? 'This API key acts for a member whose role' : 'Your role';
     const message = restriction.inactive
       ? `${who} is a custom role that cannot be applied on this server (commercial edition not loaded): access is read-only and limited until an admin assigns a built-in role`
-      : `${who} "${restriction.name}" does not allow you to ${CAPABILITY_LABEL[capability]}`;
-    super({ statusCode: 403, error: 'capability_required', capability, message });
+      : `${who} "${restriction.name}" does not allow you to ${CAPABILITY_LABEL[capability]}${detail ? `: ${detail.text}` : ''}`;
+    super({ statusCode: 403, error: 'capability_required', capability, ...(detail ? { reason: detail.reason } : {}), message });
   }
 }
 

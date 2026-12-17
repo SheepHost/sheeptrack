@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { Capability, MinRole, Tenant } from '@sheeptrack/server/auth/decorators.js';
+import { Capability, MinRole, Tenant, NoCapability } from '@sheeptrack/server/auth/decorators.js';
 import type { TenantStore } from '@sheeptrack/server/core/tenant-context.js';
 import { RequireModule } from '@sheeptrack/server/modules/require-module.js';
 import { AssignCustomRoleDto, AssignProjectCustomRoleDto, CreateCustomRoleDto, DeleteCustomRoleQuery, UpdateCustomRoleDto } from './custom-roles.dto.js';
@@ -18,6 +18,7 @@ import { capabilityCatalog, CustomRolesService, parseReplacement } from './custo
 export class CustomRolesController {
   constructor(private readonly svc: CustomRolesService) {}
 
+  @NoCapability()
   @Get('custom-roles')
   async list(@Param('orgId') orgId: string) {
     const [roles, moduleActive] = await Promise.all([this.svc.list(orgId), this.svc.moduleActive(orgId)]);

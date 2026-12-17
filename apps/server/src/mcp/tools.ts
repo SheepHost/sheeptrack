@@ -137,10 +137,10 @@ export function toWidget(w: z.infer<typeof widgetInput>): WidgetDto {
   return { type, title, params };
 }
 
-async function analysis(ctx: ToolCtx, type: QueryType, q: Record<string, unknown>) {
+async function analysis(ctx: ToolCtx, type: QueryType, q: Record<string, unknown>, opts: { internal?: boolean } = {}) {
   const errors = await AnalyticsService.validateParams(type, q);
   if (errors.length) throw new BadRequestException(errors.join('; '));
-  return ctx.analytics.run(ctx.t.projectId, type, q, ctx.t.orgId);
+  return ctx.analytics.run(ctx.t.projectId, type, q, ctx.t.orgId, { ...opts, tenant: ctx.t });
 }
 
 // shortcut: no breakdowns or property filters (breakdown values can be personal data), add them with a value allow-list if asked.
@@ -179,7 +179,7 @@ export const TOOLS: Tool[] = [
       const counts = await analysis(ctx, 'trends', {
         interval: a.interval, filters: a.filters, compare: a.compare,
         series: series.map((s) => ({ id: s.id, event: s.event, math: 'total', ...(valued.includes(s) ? { properties: [{ key: s.property, op: 'gte', value: -1e300 }] } : {}) })),
-      });
+      }, { internal: true }); // our filter ("carries the property"), not the agent's: allowed under a role without personal data
       return codeFields(suppressSmallGroups(res, counts, new Set(valued.map((s) => s.id))));
     },
   },

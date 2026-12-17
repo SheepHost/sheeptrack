@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Res
 import { RequestSignalInterceptor } from '../core/request-signal.js';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { Capability, Resource, Tenant } from '../auth/decorators.js';
+import { Capability, Resource, Tenant, NoCapability } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { DashboardsService } from './dashboards.service.js';
 import { AnnotationDto, AnnotationsQueryDto, CreateDashboardDto, UpdateAnnotationDto, UpdateDashboardDto } from './dto.js';
@@ -17,8 +17,10 @@ const userId = (t: TenantStore) => (t.principal?.kind === 'user' ? t.principal.i
 export class DashboardsController {
   constructor(private readonly svc: DashboardsService) {}
 
+  @NoCapability()
   @Get() list(@Tenant() t: TenantStore, @Param('projectId') pid: string) { return this.svc.list(t.orgId!, pid); }
   @Post() create(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Body() d: CreateDashboardDto) { return this.svc.create(t.orgId!, pid, userId(t), d); }
+  @NoCapability()
   @Get(':id') get(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string) { return this.svc.get(t.orgId!, pid, id); }
   @Patch(':id') update(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string, @Body() d: UpdateDashboardDto) { return this.svc.update(t.orgId!, pid, id, d); }
 
@@ -26,6 +28,7 @@ export class DashboardsController {
   async remove(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string) { await this.svc.remove(t.orgId!, pid, id); }
 
   /** Runs every widget query: [{ id, type, result | error }]. */
+  @NoCapability()
   @Get(':id/results') results(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string) { return this.svc.results(t.orgId!, pid, id); }
 }
 
@@ -37,6 +40,7 @@ export class DashboardsController {
 export class AnnotationsController {
   constructor(private readonly svc: DashboardsService) {}
 
+  @NoCapability()
   @ApiOperation({ summary: 'List annotations, oldest first, 1000 per page: more pages are announced by the X-Next-Cursor header' })
   @ApiResponse({ status: 200, headers: { 'X-Next-Cursor': { description: 'Present when more notes follow: pass it as `cursor` (same dateFrom and dateTo). Absent on the last page.', schema: { type: 'string' } } } })
   @Get()

@@ -67,7 +67,7 @@ const issueProps: Record<string, S> = {
 };
 
 const sessionProps: Record<string, S> = {
-  id: str, distinctId: str, environment: str, startedAt: dt, endedAt: dt, durationMs: int, entryUrl: nul(str),
+  id: str, distinctId: nul(str), environment: str, startedAt: dt, endedAt: dt, durationMs: int, entryUrl: nul(str),
   platform: nul(str), os: nul(str), appVersion: nul(str), country: nul(str), errorCount: int, hasReplay: bool, bytes: int,
   rageClicks: int, deadClicks: int, errorClicks: int, frustrationScore: int,
   viewed: { ...bool, description: 'Seen by the signed-in user; absent for API keys' },
@@ -146,9 +146,9 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
   Issue: obj(issueProps),
   IssueListItem: obj({ ...issueProps, replay: nul(obj({ sessionId: str, ts: dt })) }),
   IssuePage: page('IssueListItem'),
-  IssueOccurrence: obj({ id: str, ts: dt, distinctId: str, sessionId: nul(str), release: nul(str), message: nul(str), stack: nul(str), stackResolved: nul(str), url: nul(str) }),
+  IssueOccurrence: obj({ id: str, ts: dt, distinctId: nul(str), sessionId: nul(str), release: nul(str), message: nul(str), stack: nul(str), stackResolved: nul(str), url: nul(str) }),
   IssueSession: obj({
-    id: str, distinctId: str, startedAt: dt, durationMs: int, errorCount: int, hasReplay: bool, platform: nul(str), appVersion: nul(str), country: nul(str),
+    id: str, distinctId: nul(str), startedAt: dt, durationMs: int, errorCount: int, hasReplay: bool, platform: nul(str), appVersion: nul(str), country: nul(str),
     errorAt: dt, occurrences: int,
   }),
   SuspectCommit: obj({ sha: str, authorLogin: nul(str), message: { ...str, description: 'First line of the commit message' }, committedAt: nul(dt), url: str }),
@@ -161,7 +161,7 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
 
   Session: obj(sessionProps, ['viewed']),
   SessionPage: page('Session'),
-  SessionEvent: obj({ id: str, ts: dt, name: str, distinctId: str, props: free }),
+  SessionEvent: obj({ id: str, ts: dt, name: str, distinctId: nul(str), props: nul(free) }),
   SessionDetail: obj({
     session: ref('Session'), events: arr(ref('SessionEvent')), truncated: bool, totalEvents: int,
     omitted: nul(obj({ count: int, afterIndex: int, from: dt, to: dt })),
@@ -214,7 +214,8 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
       kind: en('property', 'event'), key: str, value: str, successWith: int, successWithout: int, failureWith: int, failureWithout: int,
       oddsRatio: num, correlation: en('success', 'failure'),
     }, ['value'])),
-  }),
+    propertiesWithheld: bool,
+  }, ['propertiesWithheld']),
   AttributionResult: obj({ conversions: int, rows: arr(obj({ label: str, firstTouch: int, lastTouch: int })) }),
   WebResult: obj({
     pageviews: int, visitors: int, sessions: int, avgSessionSeconds: nul(num), bounceRate: nul(num),

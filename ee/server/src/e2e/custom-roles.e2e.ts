@@ -4,10 +4,14 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { CAPABILITIES, type Capability } from '@sheeptrack/server/auth/capabilities.js';
 import { ROLE_RANK } from '@sheeptrack/server/auth/decorators.js';
 import { Client, grantModules, signup, start, uuid7, type Harness } from '@sheeptrack/server/e2e/harness.js';
-import { fillPath, guardFor, tenantRoutes, type RouteEntry } from '@sheeptrack/server/e2e/routes.js';
+import { fillPath, guardFor, snapshotLine, tenantRoutes, unclassifiedRoutes, type RouteEntry } from '@sheeptrack/server/e2e/routes.js';
+import { edition } from '../index.js';
+
+const EE_SNAPSHOT = new URL('../../openapi/capabilities.txt', import.meta.url);
 
 let h: Harness;
 let A: Awaited<ReturnType<typeof signup>>; // owner of the organization under test
@@ -338,4 +342,176 @@ test('error detail without personal data: stacks stay, the person and the full U
   assert.ok(!mine.text.includes('alice@example.com'));
   const full = await A.client.req('GET', `/api/v1/projects/${P.id}/issues/${issue.id}`);
   assert.equal(full.json.occurrences[0].distinctId, 'alice@example.com', 'unrestricted members see it');
+});
+
+test('edition routes: every one declares a capability or @NoCapability(), and matches ee/server/openapi/capabilities.txt (UPDATE_OPENAPI=1 rewrites it)', async () => {
+  const all = tenantRoutes(h);
+  assert.deepEqual(unclassifiedRoutes(all), [], 'core and edition routes alike');
+  // The routes of the edition's own controllers (the core snapshot, apps/server/openapi/capabilities.txt, has the rest).
+  const controllers = new Set<unknown>();
+  const visit = (m: unknown) => {
+    if (!m || typeof m !== 'function') return;
+    for (const c of (Reflect.getMetadata('controllers', m) as unknown[] | undefined) ?? []) controllers.add(c);
+    for (const i of (Reflect.getMetadata('imports', m) as unknown[] | undefined) ?? []) visit(i);
+  };
+  for (const m of edition.modules) visit(m);
+  const mine = all.filter((r) => controllers.has(r.cls));
+  assert.ok(mine.some((r) => r.path.endsWith('/custom-roles')), 'the edition is loaded');
+  const text = `${[...new Set(mine.map(snapshotLine))].join('\n')}\n`;
+  if (process.env.UPDATE_OPENAPI) { writeFileSync(EE_SNAPSHOT, text); return; }
+  assert.equal(text, readFileSync(EE_SNAPSHOT, 'utf8'), 'edition route capabilities changed: review the diff (ee/README.md, "Adding a module"), then run the ee e2e with UPDATE_OPENAPI=1');
+});
+
+/** Events and a session carrying personal data, in project P, for the personal-data tests below. */
+async function personalFixture() {
+  const sid = `ses_${randomUUID()}`, who = `alice-${randomUUID().slice(0, 6)}@example.com`;
+  await q(`INSERT INTO sessions (project_id, organization_id, id, distinct_id, started_at, ended_at, entry_url) VALUES ($1, $2, $3, $4, now() - interval '1 minute', now(), $5)`,
+    [P.id, A.orgId, sid, who, `https://shop.example.com/welcome?email=${who}`]);
+  const ev = (name: string, props: object, ago = 30) => q(`INSERT INTO events (id, project_id, organization_id, name, ts, distinct_id, session_id, props) VALUES ($1, $2, $3, $4, now() - $5::int * interval '1 second', $6, $7, $8)`,
+    [uuid7(), P.id, A.orgId, name, ago, who, sid, JSON.stringify(props)]);
+  await ev('$pageview', { url: `https://shop.example.com/welcome?email=${who}`, email: who, plan: 'pro', browser: 'Firefox' }, 50);
+  await ev('signup', { email: who, plan: 'pro' }, 40);
+  await ev('$error', { message: 'boom', fingerprint: `fp-${randomUUID()}`, url: `https://shop.example.com/pay?email=${who}` }, 35);
+  await ev('$console', { level: 'log', message: `user ${who} logged in` }, 34);
+  await ev('purchase', { email: who, amount: 12 }, 20);
+  return { sid, who };
+}
+
+test('personal data: without view_personal_data, breakdowns and property filters are refused everywhere they reach the data; aggregates stay', async () => {
+  const { who } = await personalFixture();
+  const X = await member('member', 'no-pd');
+  assert.equal((await assign(X.userId, (await createRole('member', ['view_personal_data'], `no-pd-${randomUUID().slice(0, 4)}`)).id)).status, 200);
+  const Y = await member('member', 'keeps-pd');
+  assert.equal((await assign(Y.userId, (await createRole('member', ['view_replays'])).id)).status, 200);
+  const an = (c: Client, type: string, body: object) => c.req('POST', `/api/v1/projects/${P.id}/analytics/${type}`, body);
+  const trends = { interval: 'day', series: [{ id: 'A', event: 'signup' }], filters: { lastDays: 2 } };
+  const steps = [{ event: '$pageview' }, { event: 'purchase' }];
+  const refused: [string, object, string][] = [
+    ['trends', { ...trends, breakdown: { property: 'email' } }, 'breakdown'],
+    ['trends', { ...trends, filters: { lastDays: 2, properties: [{ key: 'email', op: 'contains', value: 'a' }] } }, 'property_filter'],
+    ['trends', { ...trends, series: [{ id: 'A', event: 'signup', properties: [{ key: 'email', op: 'eq', value: who }] }] }, 'property_filter'],
+    ['funnel', { steps, breakdown: { property: 'plan' } }, 'breakdown'],
+    ['funnel', { steps: [{ event: '$pageview', properties: [{ key: 'email', op: 'eq', value: who }] }, { event: 'purchase' }] }, 'property_filter'],
+    ['retention', { startEvent: 'signup', returnEvent: 'purchase', period: 'day', startProperties: [{ key: 'plan', op: 'eq', value: 'pro' }] }, 'property_filter'],
+    ['paths', { filters: { lastDays: 2, properties: [{ key: 'email', op: 'set' }] } }, 'property_filter'],
+  ];
+  for (const [type, body, reason] of refused) {
+    const r = await an(X.client, type, body);
+    assert.equal(r.status, 403, `${type} ${JSON.stringify(body)} → ${r.status} ${r.text}`);
+    assert.deepEqual([r.json.error, r.json.capability, r.json.reason], ['capability_required', 'view_personal_data', reason]);
+    assert.match(r.json.message, /does not allow you to view personal data/);
+    assert.ok(!r.text.includes(who));
+    const kept = await an(Y.client, type, body);
+    assert.equal(kept.status, 201, `a role keeping view_personal_data: ${type} ${kept.text}`);
+    assert.equal((await an(A.client, type, body)).status, 201, 'the owner');
+  }
+  // An empty property list is no filter.
+  assert.equal((await an(X.client, 'trends', { ...trends, filters: { lastDays: 2, properties: [] } })).status, 201);
+  for (const [type, body] of [['trends', trends], ['funnel', { steps }], ['retention', { startEvent: 'signup', returnEvent: 'purchase', period: 'day' }], ['web', {}], ['lifecycle', { interval: 'day' }]] as const) {
+    const r = await an(X.client, type, body);
+    assert.equal(r.status, 201, `${type} without personal data still runs: ${r.text}`);
+  }
+  // Correlation: event items only, and the answer says so; the owner gets the property items.
+  const corr = { steps: [{ event: '$pageview' }, { event: 'purchase' }], minUsers: 1 };
+  const mine = await an(X.client, 'correlation', corr);
+  assert.equal(mine.status, 201, mine.text);
+  assert.equal(mine.json.propertiesWithheld, true);
+  assert.ok(mine.json.items.every((i: { kind: string }) => i.kind === 'event'));
+  assert.ok(!mine.text.includes(who));
+  const full = await an(A.client, 'correlation', corr);
+  assert.equal(full.json.propertiesWithheld, undefined);
+  assert.ok(full.json.items.some((i: { kind: string; value?: string }) => i.kind === 'property' && i.value === who), 'unrestricted members see the property items');
+});
+
+test('personal data: dashboard widgets with a breakdown answer a readable refusal per widget, the others still run', async () => {
+  await personalFixture();
+  const X = await member('viewer', 'pd-dash');
+  assert.equal((await assign(X.userId, (await createRole('viewer', ['view_personal_data'])).id)).status, 200);
+  const d = await A.client.req('POST', `/api/v1/projects/${P.id}/dashboards`, { name: `pd-${randomUUID().slice(0, 6)}`, widgets: [
+    { type: 'trends', title: 'Plain', params: { interval: 'day', series: [{ id: 'A', event: 'signup' }] } },
+    { type: 'trends', title: 'By email', params: { interval: 'day', series: [{ id: 'A', event: 'signup' }], breakdown: { property: 'email' } } },
+    { type: 'correlation', title: 'Why', params: { steps: [{ event: '$pageview' }, { event: 'purchase' }], minUsers: 1 } },
+  ] });
+  assert.equal(d.status, 201, d.text);
+  const res = await X.client.req('GET', `/api/v1/projects/${P.id}/dashboards/${d.json.id}/results`);
+  assert.equal(res.status, 200, res.text);
+  const [plain, byEmail, why] = res.json as { result?: unknown; error?: string; code?: string; capability?: string; reason?: string }[];
+  assert.ok(plain.result && !plain.error);
+  assert.deepEqual([byEmail.code, byEmail.capability, byEmail.reason, byEmail.result], ['capability_required', 'view_personal_data', 'breakdown', undefined]);
+  assert.match(byEmail.error!, /a breakdown lists the values of a property/);
+  assert.equal((why.result as { propertiesWithheld?: boolean }).propertiesWithheld, true);
+  const owner = (await A.client.req('GET', `/api/v1/projects/${P.id}/dashboards/${d.json.id}/results`)).json as { result?: unknown; code?: string }[];
+  assert.ok(owner.every((w) => w.result && !w.code), 'the owner sees every widget');
+});
+
+test('personal data: sessions keep the replay and the technical timeline, without the user, query strings, raw properties or console output', async () => {
+  const { sid, who } = await personalFixture();
+  const X = await member('member', 'pd-sessions');
+  assert.equal((await assign(X.userId, (await createRole('member', ['view_personal_data'])).id)).status, 200);
+  const list = await X.client.req('GET', `/api/v1/projects/${P.id}/sessions?limit=100`);
+  assert.equal(list.status, 200, list.text);
+  const row = (list.json.items as { id: string; distinctId: string | null; entryUrl: string | null }[]).find((s) => s.id === sid)!;
+  assert.deepEqual([row.distinctId, row.entryUrl], [null, 'https://shop.example.com/welcome']);
+  assert.ok(!list.text.includes(who));
+  const byUser = await X.client.req('GET', `/api/v1/projects/${P.id}/sessions?distinctId=${encodeURIComponent(who)}`);
+  assert.deepEqual([byUser.status, byUser.json.reason], [403, 'distinct_id']);
+  // The URL filter only sees the address without its query string: it cannot probe the e-mail in it.
+  const probe = encodeURIComponent(`email=${who}`);
+  assert.equal(((await X.client.req('GET', `/api/v1/projects/${P.id}/sessions?url=${probe}`)).json.items as unknown[]).length, 0);
+  assert.ok(((await A.client.req('GET', `/api/v1/projects/${P.id}/sessions?url=${probe}`)).json.items as { id: string }[]).some((s) => s.id === sid), 'the owner still can');
+  assert.ok(((await X.client.req('GET', `/api/v1/projects/${P.id}/sessions?url=welcome`)).json.items as { id: string }[]).some((s) => s.id === sid), 'a path still matches');
+  const detail = await X.client.req('GET', `/api/v1/projects/${P.id}/sessions/${sid}`);
+  assert.equal(detail.status, 200, detail.text);
+  assert.ok(!detail.text.includes(who), 'no trace of the user');
+  assert.equal(detail.json.session.distinctId, null);
+  const ev = (name: string) => (detail.json.events as { name: string; distinctId: unknown; props: Record<string, unknown> }[]).find((e) => e.name === name)!;
+  assert.deepEqual(ev('$pageview').props, { url: 'https://shop.example.com/welcome' });
+  assert.equal(ev('$error').props['message'], 'boom', 'errors keep their message, as in the issue detail');
+  assert.deepEqual(ev('$console').props, { level: 'log' });
+  assert.ok((detail.json.events as { distinctId: unknown }[]).every((e) => e.distinctId === null));
+  const full = await A.client.req('GET', `/api/v1/projects/${P.id}/sessions/${sid}`);
+  assert.equal(full.json.session.distinctId, who, 'unrestricted members see everything');
+});
+
+test('personal data: share links, cohort rules on values, API keys and MCP of a restricted member', async () => {
+  await personalFixture();
+  const X = await member('admin', 'pd-misc');
+  const link = await X.client.req('POST', `/api/v1/projects/${P.id}/share-links`, { targetKind: 'project', expiresInDays: 1 });
+  assert.equal(link.status, 201, link.text);
+  const role = await createRole('admin', ['view_personal_data']);
+  assert.equal((await assign(X.userId, role.id)).status, 200);
+  assert.equal((await new Client(h.base).req('GET', `/api/v1/share/${link.json.token}`)).status, 404, 'its share links are revoked: they showed users and raw events');
+  const again = await X.client.req('POST', `/api/v1/projects/${P.id}/share-links`, { targetKind: 'project', expiresInDays: 1 });
+  assert.deepEqual([again.status, again.json.capability], [403, 'view_personal_data']);
+  // Cohorts: a rule on a value is refused, an event rule is fine.
+  const person = await X.client.req('POST', `/api/v1/projects/${P.id}/cohorts`, { name: 'p', kind: 'dynamic', definition: { match: 'all', rules: [{ type: 'person', key: 'email', op: 'contains', value: 'a' }] } });
+  assert.deepEqual([person.status, person.json.reason], [403, 'person_rule'], person.text);
+  const withProps = await X.client.req('POST', `/api/v1/projects/${P.id}/cohorts`, { name: 'q', kind: 'dynamic', definition: { match: 'all', rules: [{ type: 'event', event: 'signup', days: 7, properties: [{ key: 'email', op: 'eq', value: 'x' }] }] } });
+  assert.equal(withProps.status, 403, withProps.text);
+  const plain = await X.client.req('POST', `/api/v1/projects/${P.id}/cohorts`, { name: `ok-${randomUUID().slice(0, 4)}`, kind: 'dynamic', definition: { match: 'all', rules: [{ type: 'event', event: 'signup', days: 7 }] } });
+  assert.equal(plain.status, 201, plain.text);
+  const edit = await X.client.req('PATCH', `/api/v1/projects/${P.id}/cohorts/${plain.json.id}`, { definition: { match: 'any', rules: [{ type: 'person', key: 'plan', op: 'eq', value: 'pro' }] } });
+  assert.equal(edit.status, 403, edit.text);
+  // An API key created by this member carries the restriction, over REST and MCP.
+  const key = await X.client.req('POST', `/api/v1/projects/${P.id}/api-keys`, { name: 'pd', scopes: ['read'] });
+  assert.equal(key.status, 201, key.text);
+  const k = new Client(h.base, { authorization: `Bearer ${key.json.secret}`, accept: 'application/json, text/event-stream' });
+  const viaKey = await k.req('POST', `/api/v1/projects/${P.id}/analytics/trends`, { interval: 'day', series: [{ id: 'A', event: 'signup' }], breakdown: { property: 'email' } });
+  assert.equal(viaKey.status, 403, viaKey.text);
+  assert.match(viaKey.json.message, /This API key acts for a member whose role/);
+  assert.equal((await k.req('POST', `/api/v1/projects/${P.id}/analytics/trends`, { interval: 'day', series: [{ id: 'A', event: 'signup' }] })).status, 201);
+  const d = await A.client.req('POST', `/api/v1/projects/${P.id}/dashboards`, { name: `mcp-${randomUUID().slice(0, 6)}`, widgets: [
+    { type: 'trends', title: 'By browser', params: { interval: 'day', series: [{ id: 'A', event: '$pageview' }], breakdown: { property: 'browser' } } },
+    { type: 'trends', title: 'Plain', params: { interval: 'day', series: [{ id: 'A', event: '$pageview' }] } },
+  ] });
+  assert.equal((await A.client.req('PUT', `/api/v1/projects/${P.id}/mcp`, { mcpEnabled: true, mcpWrite: false, mcpTools: ['get_dashboard_results', 'query_trends'] })).status, 200);
+  const call = await k.req('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_dashboard_results', arguments: { dashboardId: d.json.id } } });
+  assert.equal(call.status, 200, call.text);
+  const out = JSON.parse(call.json.result.content[0].text) as { widgets: { title: string; error?: string; result?: unknown }[] };
+  assert.match(out.widgets.find((w) => w.title === 'By browser')!.error!, /view personal data/);
+  assert.ok(out.widgets.find((w) => w.title === 'Plain')!.result);
+  // query_trends with a value statistic adds its own property filter internally: not the agent's, so not refused.
+  const stat = await k.req('POST', '/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'query_trends', arguments: { interval: 'day', series: [{ event: 'purchase', math: 'sum', property: 'amount' }] } } });
+  assert.equal(stat.status, 200, stat.text);
+  assert.ok(!stat.json.result.isError, stat.text);
 });

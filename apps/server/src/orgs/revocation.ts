@@ -15,8 +15,9 @@ import type { Role } from '../generated/prisma/enums.js';
  *   admin, or when it is below owner for an invitation to the owner role. Invitations are organization-wide, so project
  *   overrides do not count. Accepted invitations are left alone: the new member already exists.
  *
- * - Custom roles (module custom_roles) count the same way: a key needs manage_project, a share link view_replays, and an
- *   invitation manage_members, which no custom role keeps.
+ * - Custom roles (module custom_roles) count the same way: a key needs manage_project, a share link view_replays and
+ *   view_personal_data (it shows the sessions with their users and raw events), and an invitation manage_members, which no
+ *   custom role keeps.
  *
  * Nothing is revoked for a role that still allows it, and a raise never revokes anything. Call it inside the transaction
  * that changes the membership or a per-project override, after the change. A person who is no longer a member
@@ -44,9 +45,9 @@ export async function revokeAboveRole(tx: Tx, orgId: string, userId: string) {
     .filter((k) => { const a = accessIn(k.projectId); return a.rank < ROLE_RANK.admin || a.removed.includes('manage_project'); }).map((k) => k.id);
   const apiKeys = keys.length ? (await tx.apiKey.updateMany({ where: { id: { in: keys }, revokedAt: null }, data: { revokedAt: now } })).count : 0;
 
-  // Share links open replays: creating one needs view_replays on top of the role.
+  // Share links open replays with their users and raw events: creating one needs view_replays and view_personal_data on top of the role.
   const links = (await tx.shareLink.findMany({ where: { organizationId: orgId, createdBy: userId, revokedAt: null }, select: { id: true, projectId: true, targetKind: true } }))
-    .filter((l) => { const a = accessIn(l.projectId); return a.rank < (l.targetKind === 'project' ? ROLE_RANK.admin : ROLE_RANK.member) || a.removed.includes('view_replays'); }).map((l) => l.id);
+    .filter((l) => { const a = accessIn(l.projectId); return a.rank < (l.targetKind === 'project' ? ROLE_RANK.admin : ROLE_RANK.member) || a.removed.includes('view_replays') || a.removed.includes('view_personal_data'); }).map((l) => l.id);
   const shareLinks = links.length ? (await tx.shareLink.updateMany({ where: { id: { in: links }, revokedAt: null }, data: { revokedAt: now } })).count : 0;
 
   // Invitations need manage_members, which no custom role keeps: a restricted inviter loses every pending invitation.
