@@ -39,7 +39,7 @@ export class Auth {
       const u = this.user(), lang = settings.value().lang;
       if (!u || u.locale === lang || u.locale === undefined) return;
       untracked(() => void firstValueFrom(this.api.setLocale(lang)).then(
-        () => this.user.update((x) => (x && x.id === u.id ? { ...x, locale: lang } : x)), () => undefined));
+        () => this.user.update((x) => (x?.id === u.id ?{ ...x, locale: lang } : x)), () => undefined));
     });
   }
 
