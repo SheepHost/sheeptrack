@@ -5,9 +5,9 @@ const CSS = `
 :host{all:initial}
 *{box-sizing:border-box}
 .w{position:fixed;z-index:2147483647;left:0;right:0;bottom:0;display:flex;justify-content:center;padding:12px;pointer-events:none;
- --bg:var(--pt-bg,var(--abg,hsl(210 20% 98%)));--fg:var(--pt-text,var(--afg,hsl(200 18% 20%)));--p:var(--pt-primary,var(--ap,#004D40));--pf:var(--pt-primary-text,var(--apf,#fff));
+ --bg:var(--pt-bg,var(--abg,#fff));--fg:var(--pt-text,var(--afg,#000));--p:var(--pt-primary,var(--ap,#007C80));--pf:var(--pt-primary-text,var(--apf,#fff));
  --bd:var(--pt-border,color-mix(in srgb,var(--fg) 22%,var(--bg)));--r:var(--pt-radius,var(--ar,8px));font-family:var(--pt-font,var(--f,system-ui,-apple-system,"Segoe UI",sans-serif))}
-.w.d{--abg:hsl(200 18% 16%);--afg:hsl(210 20% 94%);--ap:hsl(162 65% 42%);--apf:hsl(200 18% 10%)}
+.w.d{--abg:#1C1C1E;--afg:#fff;--ap:#3ED6D0;--apf:#000}
 .w.bl{justify-content:flex-start}
 .w.c{inset:0;align-items:center;background:rgb(0 0 0/.45);pointer-events:auto}
 .b{pointer-events:auto;width:100%;max-width:720px;max-height:90vh;overflow:auto;background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:min(calc(var(--r) * 1.5),16px);padding:20px;box-shadow:0 8px 32px rgb(0 0 0/.2);font-size:15px;line-height:1.5}
