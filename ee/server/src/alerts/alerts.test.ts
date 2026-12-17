@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { changePct, classifyDeliveryError, funnelWindowSeconds, hostHint, signature, thresholdError, verdict, windowBounds } from './alerts.logic.js';
 import { formatValue, renderEmail, renderSlack, type NoticeCtx } from './alerts.messages.js';
 
@@ -73,11 +73,12 @@ test('thresholds are checked for the metric and the condition', () => {
 
 test('the webhook signature is the HMAC-SHA256 of "<t>.<body>" and changes with each part', () => {
   const body = '{"type":"alert.fired"}';
-  const expected = createHmac('sha256', 'whsec_x').update(`1700000000.${body}`).digest('hex');
-  assert.equal(signature('whsec_x', 1700000000, body), `t=1700000000,v1=${expected}`);
-  assert.notEqual(signature('whsec_y', 1700000000, body), signature('whsec_x', 1700000000, body));
-  assert.notEqual(signature('whsec_x', 1700000001, body), signature('whsec_x', 1700000000, body));
-  assert.notEqual(signature('whsec_x', 1700000000, `${body} `), signature('whsec_x', 1700000000, body));
+  const key = `whsec_${randomBytes(16).toString('hex')}`, other = `whsec_${randomBytes(16).toString('hex')}`; // random: no secret in the source
+  const expected = createHmac('sha256', key).update(`1700000000.${body}`).digest('hex');
+  assert.equal(signature(key, 1700000000, body), `t=1700000000,v1=${expected}`);
+  assert.notEqual(signature(other, 1700000000, body), signature(key, 1700000000, body));
+  assert.notEqual(signature(key, 1700000001, body), signature(key, 1700000000, body));
+  assert.notEqual(signature(key, 1700000000, `${body} `), signature(key, 1700000000, body));
 });
 
 test('only the host of an address is ever shown', () => {
