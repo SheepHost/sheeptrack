@@ -14,6 +14,8 @@ import type { FlagsService } from '../flags/flags.service.js';
 import type { HeatmapsService } from '../heatmaps/heatmaps.service.js';
 import type { IngestService } from '../ingest/ingest.service.js';
 import type { IssuesService } from '../issues/issues.service.js';
+import type { ModuleGate } from '../modules/gate.js';
+import type { SessionSummarizer } from '../modules/session-summarizer.js';
 import { redact, redactName } from '../core/timeline.js';
 import { PATHS_DEFAULT_LIMIT, PATHS_MAX_LIMIT } from '../analytics/sql/paths.js';
 import { checkValueProperty, maskPathsResult, maskWebResult, pathPattern, scrubFields, suppressSmallGroups } from './mask.js';
@@ -32,6 +34,9 @@ export interface ToolCtx {
   cohorts: CohortsService;
   dashboards: DashboardsService;
   heatmaps: HeatmapsService;
+  /** Provided by the commercial edition (ai_replay); undefined in the community edition. */
+  summarizer?: SessionSummarizer;
+  gate: ModuleGate;
 }
 
 export interface Tool {
@@ -88,6 +93,16 @@ const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const text = (v: unknown) => (typeof v === 'string' ? redact(v) : '');
 /** Code names (event names, flag and variant keys, versions): see redactName. */
 const code = (v: unknown) => (typeof v === 'string' ? redactName(v) : '');
+/** Session summary for agents: texts, outcome and segments only (no distinct id, no URL with parameters: the summary is
+ *  built from anonymized events). Model text is redacted again on the way out. */
+export const summaryView = (s: { summary: string; intent: string; outcome: string; frictions: unknown; reproSteps: unknown; segments: unknown; lang: string | null; createdAt: Date }) => ({
+  summary: text(s.summary), intent: text(s.intent), outcome: s.outcome,
+  frictions: list(s.frictions).map((f) => ({ t: (f as { t?: unknown }).t, text: text((f as { text?: unknown }).text) })),
+  reproSteps: list(s.reproSteps).map(text),
+  segments: list(s.segments).map((g) => { const x = g as Record<string, unknown>; return { startMs: x.startMs, endMs: x.endMs, tone: x.tone, label: text(x.label) }; }),
+  lang: s.lang, generatedAt: s.createdAt,
+});
+
 const CODE_FIELDS: ReadonlySet<string> = new Set(['event', 'name', 'key', 'flagKey', 'variant', 'control', 'breakdown', 'label', 'goalEvent']);
 const codeFields = <T>(v: T): T => scrubFields(v, CODE_FIELDS, redactName);
 
@@ -271,6 +286,23 @@ export const TOOLS: Tool[] = [
     },
   },
   ...RESULT_TOOLS,
+  {
+    name: 'summarize_session', write: false, resource: 'sessions', optIn: true, sideEffects: true,
+    description: 'AI summary of one session replay, built from its anonymized events (not the video): summary, user intent, outcome (success/failure/unclear), friction points, steps to reproduce when a bug was seen, and timeline segments (ms, good/bad/neutral). Returns the stored summary unless regenerate is true or none exists; generating one counts against the organization\'s monthly AI summary allowance. No user identifier is returned or sent to the model.',
+    input: {
+      sessionId: z.string().min(1).max(200).describe('Session id, as in the dashboard URL /sessions/<id>'),
+      regenerate: z.boolean().optional().describe('Generate again even if a summary exists (counts against the monthly allowance)'),
+      lang: z.enum(['fr', 'en']).optional().describe('Language of a newly generated summary (default en)'),
+    },
+    run: async (ctx, a) => {
+      if (!ctx.summarizer) return { status: 'not_available', message: 'AI session summaries are part of the ai_replay module, which this instance does not have' };
+      await ctx.gate.assert(ctx.t.orgId, 'ai_replay');
+      const cur = await ctx.summarizer.get(ctx.t.orgId, ctx.t.projectId, a.sessionId);
+      const state = cur.status === 'ready' && !a.regenerate ? cur : cur.status === 'not_configured' ? cur : await ctx.summarizer.generate(ctx.t.orgId, ctx.t.projectId, a.sessionId, a.lang ?? 'en');
+      if (state.status !== 'ready') return { status: 'not_configured', message: 'AI summaries are not configured on this instance: the operator sets ANTHROPIC_API_KEY on the server' };
+      return summaryView(state.summary);
+    },
+  },
   {
     name: 'toggle_flag', write: true, resource: 'flags',
     description: 'Sets a feature flag on (active: true) or off (active: false). "active" is required: the call is idempotent, so repeating it after a timeout cannot undo it. Production flags stay reserved to admins in the dashboard.',

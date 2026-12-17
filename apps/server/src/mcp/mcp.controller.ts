@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpException, Logger, Param, Post, Put, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpException, Inject, Logger, Optional, Param, Post, Put, Req, Res } from '@nestjs/common';
 import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -19,6 +19,8 @@ import { FlagsService } from '../flags/flags.service.js';
 import { HeatmapsService } from '../heatmaps/heatmaps.service.js';
 import { IngestService } from '../ingest/ingest.service.js';
 import { IssuesService } from '../issues/issues.service.js';
+import { MODULE_GATE, type ModuleGate } from '../modules/gate.js';
+import { SESSION_SUMMARIZER, type SessionSummarizer } from '../modules/session-summarizer.js';
 import { UpdateMcpSettingsDto } from './dto.js';
 import { registerGuide } from './guide.js';
 import { allowedTools, TOOLS, type ToolCtx } from './tools.js';
@@ -46,6 +48,8 @@ export class McpController {
     private readonly experiments: ExperimentsService, private readonly issues: IssuesService, private readonly ingest: IngestService,
     private readonly cohorts: CohortsService, private readonly dashboards: DashboardsService,
     private readonly heatmaps: HeatmapsService,
+    @Inject(MODULE_GATE) private readonly gate: ModuleGate,
+    @Optional() @Inject(SESSION_SUMMARIZER) private readonly summarizer: SessionSummarizer | undefined,
   ) {}
 
   @Post()
@@ -64,10 +68,10 @@ export class McpController {
     const ctx: ToolCtx = {
       t: { ...t, orgId: t.orgId!, projectId: t.projectId }, publicKey: project.publicKey, req,
       analytics: this.analytics, flags: this.flags, experiments: this.experiments, issues: this.issues, ingest: this.ingest,
-      cohorts: this.cohorts, dashboards: this.dashboards, heatmaps: this.heatmaps,
+      cohorts: this.cohorts, dashboards: this.dashboards, heatmaps: this.heatmaps, gate: this.gate, summarizer: this.summarizer,
     };
     const server = new McpServer({ name: 'sheeptrack', version: '1.0.0' });
-    const tools = allowedTools(project, p.scopes);
+    const tools = allowedTools(project, p.scopes).filter((x) => x.name !== 'summarize_session' || this.summarizer); // ai_replay lives in the commercial edition
     registerGuide(server, ctx, p.scopes ?? [], tools);
     for (const tool of tools) {
       server.registerTool(tool.name, { description: tool.description, inputSchema: tool.input, annotations: { readOnlyHint: !tool.write && !tool.sideEffects } }, async (args: unknown) => {
@@ -102,7 +106,10 @@ export class McpController {
 @ApiTags('mcp')
 @Controller('api/v1/projects/:projectId/mcp')
 export class McpSettingsController {
-  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
+  constructor(
+    private readonly prisma: PrismaService, private readonly audit: AuditService,
+    @Optional() @Inject(SESSION_SUMMARIZER) private readonly summarizer: SessionSummarizer | undefined,
+  ) {}
 
   @Get()
   async get(@Param('projectId') id: string) {
@@ -118,6 +125,8 @@ export class McpSettingsController {
   }
 
   private view(p: { mcpEnabled: boolean; mcpTools: string[]; mcpWrite: boolean }) {
-    return { ...p, url: `${config.publicUrl}/mcp`, catalog: TOOLS.map((x) => ({ name: x.name, write: x.write, optIn: !!x.optIn })) };
+    // summarize_session needs the commercial edition: not offered when its code is absent.
+    const catalog = TOOLS.filter((x) => x.name !== 'summarize_session' || this.summarizer).map((x) => ({ name: x.name, write: x.write, optIn: !!x.optIn }));
+    return { ...p, url: `${config.publicUrl}/mcp`, catalog };
   }
 }

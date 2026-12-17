@@ -62,6 +62,10 @@ services:
       SHEEPTRACK_LICENSE_KEY: ${SHEEPTRACK_LICENSE_KEY:-}
       # Commercial edition (ee/) switch: "off" ignores it even when the image embeds it. Empty = load it if present.
       SHEEPTRACK_EE: ${SHEEPTRACK_EE:-}
+      # AI session summaries (module ai_replay): the instance's Anthropic API key. Empty = summaries are shown as not configured.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Only for a gateway or proxy in front of the Anthropic API. Empty = the public API.
+      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
       TENANCY_MODE: ${TENANCY_MODE:-single}
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
       SMTP_URL: ${SMTP_URL:-}

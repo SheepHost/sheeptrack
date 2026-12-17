@@ -51,6 +51,7 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 | `OPERATOR_EMAILS` | no | instance operators (plans, organizations, support); verified email required |
 | `METRICS_TOKEN` | no | Bearer token for `/metrics`; empty = internal network only |
 | `REQUIRE_EMAIL_VERIFICATION`, `SIGNUP_RATE_PER_HOUR`, `ORG_DELETION_GRACE_DAYS`, `DEFAULT_PLAN` | no | `multi` mode: default to `true`, 5, 14, no plan |
+| `ANTHROPIC_API_KEY` | no | AI session summaries (module `ai_replay`): one Anthropic key for the whole instance (Claude Console). Empty = the summary tab says "not configured". The monthly limit per organization is set in *Administration > AI summaries*. `ANTHROPIC_BASE_URL` only for a gateway or proxy. See docs/ops.md "AI session summaries" |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | no | self-service billing (both or neither), webhook `POST /api/v1/billing/webhook` |
 | `GITHUB_API_URL` | no | GitHub API of the per-project integration (*Settings > Project > GitHub*), defaults to `https://api.github.com`; GitHub Enterprise Server: `https://<host>/api/v3`. Webhook to add in the repository: `POST /api/v1/github/webhook/<project id>` |
 | `API_RATE_PER_SECOND`, `API_RATE_BURST` | no | REST API limit per private `sk_…` key (defaults: 10 requests per second, burst of 50); the MCP has its own limit. `API_UPLOAD_RATE_PER_SECOND`, `API_UPLOAD_RATE_BURST`: separate bucket for source map uploads (50 and 500); `SOURCEMAP_UPLOAD_CONCURRENCY`, `SOURCEMAP_UPLOAD_PER_KEY`, `SOURCEMAP_UPLOAD_TIMEOUT_MS`: source map uploads processed at the same time (8, at most 4 per key; each keeps its file in memory, up to 50 MB) and the delay (120 s) after which a too-slow upload is cut off |
@@ -128,7 +129,7 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 
 | Module | What it enables |
 |---|---|
-| `ai_replay` | AI session summaries: coming soon, in no hosted plan (the key is valid, no feature behind it yet) |
+| `ai_replay` | AI session summaries on the session page and through the MCP tool `summarize_session` (commercial edition). Needs `ANTHROPIC_API_KEY` on the instance; monthly limit per organization in *Administration > AI summaries* (default 500). See docs/ops.md "AI session summaries" |
 | `sso` | Per-organization OIDC SSO: configuration, verified domains, enforcement and sign-in (code in `ee/`, commercial edition, absent from an AGPL instance). The instance-wide `OIDC_ISSUER` sign-in is core and free. If the module lapses, SSO sign-in and enforcement stay on and only setup changes are refused; if the code is absent (no `ee/`, `SHEEPTRACK_EE=off`), password login comes back (docs/ops.md "Modules") |
 | `s3_export` | Daily export of the organization's events (and optionally sessions) to its own S3-compatible bucket (code in `ee/`, see docs/ops.md "S3 export") |
 | `audit_log_advanced` | Audit log filters, CSV/NDJSON export and a longer retention (commercial edition) |

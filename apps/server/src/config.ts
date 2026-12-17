@@ -159,6 +159,15 @@ export const config = {
   /** Marketing site (build of the sheeptrack-site repository, in SITE_DIR) on /fr and /en, with `/` sent there when signed out. Off by default: self-hosted instances keep the dashboard on `/`. */
   frontOffice: e.FRONT_OFFICE === 'true',
   siteDir: e.SITE_DIR || undefined,
+  /**
+   * AI session summaries (`ai_replay` module, ee/): the instance's Anthropic API key (Claude Console). Unset = the feature answers
+   * "not configured". The monthly cap per organization is an operator setting stored in the database (Administration > AI summaries).
+   * ANTHROPIC_BASE_URL is only for a gateway or proxy in front of the Anthropic API.
+   */
+  replayAi: {
+    apiKey: e.ANTHROPIC_API_KEY?.trim() || undefined,
+    baseUrl: e.ANTHROPIC_BASE_URL?.trim().replace(/\/+$/, '') || undefined,
+  },
 };
 
 /** Optional absolute URL of a second host serving /player (SEC-07): the dashboard then embeds the player with allow-same-origin, which is only safe on another origin. */

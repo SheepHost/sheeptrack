@@ -12,6 +12,7 @@ export default [
       { path: 'organizations/:id', title: 'admin.tab.organizations', loadComponent: () => import('./admin-org.page').then((m) => m.AdminOrgPage) },
       { path: 'plans', title: 'admin.tab.plans', loadComponent: () => import('./admin-plans.page').then((m) => m.AdminPlansPage) },
       { path: 'billing', title: 'admin.tab.billing', loadComponent: () => import('./admin-billing.page').then((m) => m.AdminBillingPage) },
+      { path: 'ai', title: 'admin.tab.ai', loadComponent: () => import('./admin-ai.page').then((m) => m.AdminAiPage) },
       { path: 'licenses', title: 'admin.tab.licenses', loadComponent: () => import('./admin-licenses.page').then((m) => m.AdminLicensesPage) },
       { path: '**', redirectTo: 'overview' },
     ],

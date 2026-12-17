@@ -32,6 +32,8 @@ Projects that still had the original default list received the three cohort, das
 
 Three more tools are checked by default: **get_dashboard_results** (the results of the widgets of a dashboard, with page paths masked; a widget that splits by a property is only answered for browser, country, system and platform, and the correlation and attribution widgets are not available), **list_heatmap_pages** and **get_heatmap** (click and scroll counts of a page, no element and no visitor). Untick them in the same page if you do not want an agent to run these analyses.
 
+**summarize_session** (module AI session summaries) is never checked by default: it returns the AI summary of a session and, when there is none yet, writes one, which counts in the organization's monthly limit. Tick it on purpose. It needs the instance's Anthropic key; without it, the assistant is told summaries are not configured.
+
 Write tools also need the **Allow writes** switch and a key with the \`write\` scope (or the write scope of one area, such as \`flags:write\`):
 
 - **toggle_flag** and **set_flag_rollout** only change development flags: production flags stay reserved to admins, in the dashboard. **toggle_flag** needs the state to reach (\`active\` true or false) rather than inverting the flag, so an assistant that retries a call after a timeout does not undo its own action;

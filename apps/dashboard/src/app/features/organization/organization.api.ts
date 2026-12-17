@@ -84,11 +84,15 @@ export function auditParams(f: AuditFilters, extra: Record<string, string | numb
   return p;
 }
 
+export interface AiUsageInfo { used: number; cap: number; period: string; resetsAt: string; configured: boolean }
+
 @Injectable({ providedIn: 'root' })
 export class OrganizationApi {
   private readonly http = inject(HttpClient);
   private readonly u = (id: string, path = '') => apiUrl(`/organizations/${seg(id)}${path}`);
   get(id: string) { return this.http.get<OrgDetail>(this.u(id)); }
+  /** Module ai_replay: AI summaries used this month against the operator's monthly cap (402 without the module). */
+  aiUsage(id: string) { return this.http.get<AiUsageInfo>(this.u(id, '/ai-summaries')); }
   create(name: string) { return this.http.post<{ id: string; name: string }>(apiUrl('/organizations'), { name }); }
   rename(id: string, name: string) { return this.http.patch(this.u(id), { name }); }
   members(id: string) { return this.http.get<Member[]>(this.u(id, '/members')); }

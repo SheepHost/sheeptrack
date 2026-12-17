@@ -117,3 +117,12 @@ export function formatBytes(lang: string, bytes: number): string {
 }
 
 export const PLAN_LIMIT_KEYS = ['ingest_rps', 'events_per_month', 'replay_sessions_per_month', 'replay_bytes_per_month', 'projects'] as const;
+
+/** Monthly AI summaries per organization, as typed by the operator: a whole number from 0 to 1,000,000 (spaces as thousand separators
+ *  allowed; "1.5" or "1,000" are refused rather than guessed), undefined when the text is not one. */
+export function parseAiCap(text: string): number | undefined {
+  const s = text.replace(/\s/g, ''); // \s covers the no-break spaces Intl puts between thousands
+  if (!/^\d{1,7}$/.test(s)) return undefined;
+  const n = Number(s);
+  return n <= 1_000_000 ? n : undefined;
+}

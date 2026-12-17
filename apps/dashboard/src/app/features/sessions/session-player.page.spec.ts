@@ -9,6 +9,7 @@ import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Toasts } from '../../ui';
+import { Entitlements } from '../organization/entitlements';
 import { ReplayQueue } from './replay-queue';
 import { SessionPlayerPage } from './session-player.page';
 
@@ -30,9 +31,10 @@ async function setup() {
       { provide: ObserveApi, useValue: api },
       { provide: Router, useValue: { navigate, currentNavigation: () => null, lastSuccessfulNavigation: () => null, parseUrl: () => ({ queryParams: {} }) } },
       { provide: GlobalFilters, useValue: { value: project, params: () => ({}) } },
-      { provide: Workspace, useValue: { project: signal({ id: 'p1' }), isAdmin: () => true, canWrite: () => true } },
+      { provide: Workspace, useValue: { org: signal({ id: 'o1' }), project: signal({ id: 'p1' }), isAdmin: () => true, canWrite: () => true } },
       { provide: Toasts, useValue: { show: vi.fn() } },
       { provide: Auth, useValue: {} },
+      { provide: Entitlements, useValue: { state: () => 'ready', locked: () => false } },
       { provide: ReplayQueue, useValue: { clear: vi.fn(), state: () => 0, hasNext: () => false, autoplay: () => false } },
     ],
   });

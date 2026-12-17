@@ -14,16 +14,19 @@ import { QUEUE_NAV_STATE, ReplayQueue, isQueueNavigation } from './replay-queue'
 import { SessionComments } from './session-comments';
 import { ReplaySource, SessionReplay } from './session-replay';
 import { ProjectGate } from '../observe/project-gate';
+import { PremiumGate } from '../organization/premium-gate';
+import { Entitlements } from '../organization/entitlements';
+import { SessionAiSummary } from './session-ai-summary';
 
 /** Session page: header, sandboxed player with timeline, share link and deletion. */
 @Component({
   selector: 'st-session-player-page',
-  imports: [ProjectGate, BackLink, Button, ConfirmSheet, Icon, Input, Select, SessionComments, SessionReplay, Sheet, Toggle],
+  imports: [PremiumGate, ProjectGate, SessionAiSummary, BackLink, Button, ConfirmSheet, Icon, Input, Select, SessionComments, SessionReplay, Sheet, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
       <st-back-link link="/sessions" [query]="backParams()" [label]="t('nav.sessions')" />
-      <st-session-replay #replay [source]="source()" [at]="at() ?? null" [comments]="comments()" [autoplay]="chained()" (loaded)="onLoaded($event)" (ended)="onEnded()">
+      <st-session-replay #replay [source]="source()" [at]="at() ?? null" [comments]="comments()" [autoplay]="chained()" [aiTab]="true" (loaded)="onLoaded($event)" (ended)="onEnded()">
         <ng-container replay-actions>
           @if (hasNext()) { <button st-button type="button" (click)="playNext(false)">{{ t('sessions.nextSession') }} &rarr;</button> }
           @if (ws.canWrite()) { <button st-button type="button" (click)="shareOpen.set(true)" [disabled]="!detail()">{{ t('sessions.share') }}</button> }
@@ -38,6 +41,10 @@ import { ProjectGate } from '../observe/project-gate';
         </ng-container>
         <st-session-comments replay-notes [comments]="comments()" [time]="replay.time()" [canWrite]="ws.canWrite()" [isAdmin]="ws.isAdmin()" [userId]="auth.user()?.id ?? null"
           [busy]="commentBusy()" (seek)="replay.seek($event)" (add)="addComment($event)" (remove)="removeComment($event)" />
+        <st-premium-gate replay-ai module="ai_replay">
+          <!-- Projected content is created by this page even when the gate hides it: only build (and fetch) the summary once the module is known to be on. -->
+          @if (aiOn()) { <st-session-ai-summary [project]="filters.value().project" [sessionId]="id()" [canGenerate]="ws.canWrite()" (seek)="replay.seekTo($event)" /> }
+        </st-premium-gate>
       </st-session-replay>
     </div></st-project-gate>
 
@@ -102,6 +109,10 @@ export class SessionPlayerPage {
   });
   private readonly api = inject(ObserveApi);
   protected readonly ws = inject(Workspace);
+  private readonly ent = inject(Entitlements);
+  /** Module ai_replay usable (or its check failed: the server then decides). Off while the check runs, so a locked module is never fetched. */
+  // Before the organization is known, Entitlements is "ready" with nothing locked: waiting for it avoids one call answered 402.
+  protected readonly aiOn = computed(() => !!this.ws.org() && this.ent.state() !== 'loading' && !this.ent.locked('ai_replay'));
   private readonly router = inject(Router);
   protected readonly toasts = inject(Toasts);
   protected readonly auth = inject(Auth);

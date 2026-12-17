@@ -135,7 +135,7 @@ test('hasModule: hosted = the modules of the plan, only while the subscription i
   const { svc, restore } = service('multi', true, row);
   try {
     assert.equal(await svc.hasModule('o', 'extended_replay'), true);
-    assert.equal(await svc.hasModule('o', 'ai_replay'), false, 'in no plan: the feature does not exist, a subscription made when it was listed gets nothing');
+    assert.equal(await svc.hasModule('o', 'ai_replay'), true, 'AI summaries ship with Premium');
     assert.equal(await svc.hasModule('o', 's3_export'), true);
     assert.equal(await svc.hasModule('o', 'sso'), false, 'sso is Enterprise only');
     assert.equal(await svc.hasModule('o', 'nope'), false);
