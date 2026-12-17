@@ -66,6 +66,33 @@ describe('LoginPage sign-up', () => {
   });
 });
 
+describe('LoginPage after an SSO sign-in refused for lack of a seat', () => {
+  async function setup(sso?: string) {
+    TestBed.configureTestingModule({ providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()] });
+    const http = TestBed.inject(HttpTestingController);
+    const f = TestBed.createComponent(LoginPage);
+    if (sso) f.componentRef.setInput('sso', sso);
+    f.detectChanges();
+    http.expectOne('/api/v1/auth/config').flush({ signupAllowed: true, oidcEnabled: false, tenancyMode: 'multi' });
+    await TestBed.inject(I18n).ready;
+    f.detectChanges();
+    return f;
+  }
+
+  it('says there is no free seat, as an alert, above the login form', async () => {
+    const f = await setup('seats_exhausted');
+    const notice = f.nativeElement.querySelector('p.notice[role="alert"]') as HTMLElement;
+    expect(notice.textContent).toContain('no free seat');
+    expect(f.nativeElement.querySelector('form')).not.toBeNull();
+  });
+
+  it('shows nothing without the reason, or for a reason it does not know', async () => {
+    expect((await setup()).nativeElement.querySelector('p.notice')).toBeNull();
+    TestBed.resetTestingModule();
+    expect((await setup('whatever')).nativeElement.querySelector('p.notice')).toBeNull();
+  });
+});
+
 describe('authErrorKey', () => {
   const err = (status: number, error: unknown = null) => new HttpErrorResponse({ status, error });
   it('tells an SSO-enforced login apart from closed sign-ups', () => {

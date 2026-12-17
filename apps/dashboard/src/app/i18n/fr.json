@@ -862,6 +862,7 @@
   "auth.exists": "Un compte existe déjà pour cet e-mail.",
   "auth.closed": "Les inscriptions sont fermées sur cette instance.",
   "auth.ssoRequired": "Votre organisation impose l'authentification unique (SSO). Utilisez le bouton SSO.",
+  "auth.ssoSeatsExhausted": "Votre organisation n'a plus de place libre : vous n'avez pas pu être ajouté. Demandez à un propriétaire d'ajouter des places, puis reconnectez-vous avec le SSO.",
   "invitation.hint": "Choisissez un mot de passe pour créer votre compte, ou laissez vide si vous êtes déjà connecté avec l'e-mail invité.",
   "invitation.accept": "Rejoindre l'organisation",
   "invitation.invalid": "Cette invitation est invalide ou expirée.",

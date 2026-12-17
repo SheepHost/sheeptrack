@@ -15,6 +15,13 @@ syncBuiltinESMExports();
 const PASSWORD = 'correct horse battery';
 const OPERATOR_EMAIL = `sso-operator-${randomUUID()}@e2e.test`;
 process.env.OPERATOR_EMAILS = OPERATOR_EMAIL;
+// Hosted offer on (Stripe keys set, multi tenancy from the harness): without it the seat check does nothing. Nothing here calls Stripe
+// (the subscription is written straight into the organization row), so the API base points at a closed port.
+process.env.STRIPE_SECRET_KEY = 'sk_test_e2e';
+process.env.STRIPE_WEBHOOK_SECRET = 'whsec_e2e';
+process.env.STRIPE_API_BASE = 'http://127.0.0.1:9';
+// Each client below comes from its own address (X-Forwarded-For), so the 10-per-minute throttle of the SSO login route never mixes them up.
+process.env.TRUST_PROXY = 'loopback';
 
 let h: Harness;
 /** Organizations that lost the module. */
@@ -27,6 +34,15 @@ before(async () => {
   const { MailerService } = await import('@sheeptrack/server/core/mailer.service.js');
   h.app.get(MailerService, { strict: false }).send = async (to: string, _s: string, text: string) => void mails.push({ to, text });
   await grantModules(h, (orgId) => !denied.has(orgId));
+  // The identity provider is out of reach (https, public hosts only): the code exchange is replaced, everything else is real
+  // (state cookie, domain check, membership, seat check, session). `as=<address>` in the callback URL says who signed in at the provider.
+  const { OidcService } = await import('@sheeptrack/server/auth/oidc.service.js');
+  const oidc = h.app.get(OidcService, { strict: false });
+  oidc.start = async () => ({ url: 'https://id.example.com/authorize', checks: { verifier: 'v', state: 's', nonce: 'n' } });
+  oidc.finish = async (url: URL) => {
+    const email = url.searchParams.get('as') ?? '';
+    return { issuer: 'https://id.example.com', subject: `subject-${email}`, email, emailVerified: true, name: email.split('@')[0] };
+  };
 });
 after(() => h?.close());
 
@@ -162,4 +178,148 @@ test('an operator plan with features.sso = false refuses the whole setup even wi
   assert.equal((await A.client.req('POST', `${base}/domains`, { domain: 'plan-off.example.com' })).status, 403, 'domains too');
   assert.equal((await A.client.req('POST', `${base}/domains/plan-off.example.com/verify`)).status, 403, 'verify too');
   assert.equal((await A.client.req('DELETE', base)).status, 204, 'removal stays open');
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Seat check on the first SSO sign-in (EntitlementsService.withSeat): an Enterprise organization pays per seat, a member that signs
+// in through the identity provider for the first time takes one. Members and open invitations count. The provider is replaced above.
+// ---------------------------------------------------------------------------------------------------------------------
+
+let nextAddress = 1;
+/** A client with its own source address: the SSO login route is throttled per address. */
+const fromNewAddress = () => new Client(h.base, { 'x-forwarded-for': `192.0.2.${nextAddress++}` });
+const enc = encodeURIComponent;
+const memberCount = async (orgId: string) => (await q('SELECT count(*)::int AS n FROM memberships WHERE organization_id=$1', [orgId])).rows[0].n as number;
+const membershipOf = async (orgId: string, email: string) => (await q(
+  `SELECT m.role FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.organization_id=$1 AND u.email=$2`, [orgId, email.toLowerCase()])).rows[0]?.role as string | undefined;
+const loginAudits = async (orgId: string, email: string) => (await q(
+  `SELECT count(*)::int AS n FROM audit_log a JOIN users u ON a.target = u.id::text WHERE a.organization_id=$1 AND a.action='sso.login' AND u.email=$2`, [orgId, email.toLowerCase()])).rows[0].n as number;
+
+type Subscription = { plan: 'enterprise'; seats: number } | { plan: 'premium' } | null;
+/** An organization with a working SSO connection and a verified domain, owned by someone with a password, on the given subscription. */
+async function ssoOrg(label: string, subscription: Subscription) {
+  const owner = await memberOn('e2e.test', `${label}-owner`);
+  const base = `/api/v1/organizations/${owner.orgId}/sso`;
+  const domain = `${label}-${randomUUID().slice(0, 8)}.example.com`;
+  assert.equal((await owner.client.req('PUT', base, { issuer: 'https://id.example.com', clientId: 'c', clientSecret: 's' })).status, 200);
+  assert.equal((await owner.client.req('POST', `${base}/domains`, { domain })).status, 201);
+  await q(`UPDATE org_domains SET verified_at = now() WHERE organization_id=$1 AND domain=$2`, [owner.orgId, domain]);
+  if (subscription) await q(`UPDATE organizations SET billing_status='active', billing_plan=$2, billing_seats=$3 WHERE id=$1`, [owner.orgId, subscription.plan, 'seats' in subscription ? subscription.seats : 0]);
+  return { owner, orgId: owner.orgId, domain, newcomer: () => `${label}-${randomUUID().slice(0, 8)}@${domain}` };
+}
+const setSeats = (orgId: string, seats: number) => q(`UPDATE organizations SET billing_seats=$2 WHERE id=$1`, [orgId, seats]);
+
+/** The first leg: the user types the address, the server sends them to the provider and keeps the state in a cookie. */
+async function startSso(email: string, client = fromNewAddress()) {
+  const r = await client.req('GET', `/api/v1/auth/sso/login?email=${enc(email)}`);
+  assert.equal(r.status, 302, r.text);
+  return client;
+}
+/** The way back from the provider. */
+const comeBack = (client: Client, email: string) => client.req('GET', `/api/v1/auth/sso/callback?code=abc&as=${enc(email)}`);
+const signInWithSso = async (email: string) => comeBack(await startSso(email), email);
+
+test('seat check, first SSO sign-in: a free seat lets a new user join, a full organization refuses them with a readable reason and no membership', async () => {
+  const org = await ssoOrg('seats', { plan: 'enterprise', seats: 3 });
+  await memberOn('e2e.test', 'seats-colleague').then((m) => q(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'member')`, [m.userId, org.orgId]));
+  assert.equal(await memberCount(org.orgId), 2, 'the owner and a colleague: 2 of 3 seats');
+
+  // One seat left: the newcomer joins, as a member, with a session, and takes the last seat.
+  const joiner = org.newcomer();
+  const client = await startSso(joiner);
+  const ok = await comeBack(client, joiner);
+  assert.equal(ok.status, 302, ok.text);
+  assert.equal(ok.headers.get('location'), '/');
+  assert.equal(await membershipOf(org.orgId, joiner), 'member');
+  assert.equal(await memberCount(org.orgId), 3, 'all seats taken');
+  assert.equal((await client.req('GET', '/api/v1/me')).status, 200, 'signed in');
+  assert.equal(await loginAudits(org.orgId, joiner), 1);
+
+  // No seat left: the next newcomer is sent back to the login page with the reason, gets no session and no membership.
+  const late = org.newcomer();
+  const lateClient = await startSso(late);
+  const refused = await comeBack(lateClient, late);
+  assert.equal(refused.status, 302, refused.text);
+  assert.equal(refused.headers.get('location'), '/login?sso=seats_exhausted');
+  assert.equal(await membershipOf(org.orgId, late), undefined, 'no membership');
+  assert.equal(await memberCount(org.orgId), 3);
+  assert.equal((await lateClient.req('GET', '/api/v1/me')).status, 401, 'no session');
+  assert.equal(await loginAudits(org.orgId, late), 0, 'no sign-in recorded');
+  // The account itself was created before the seat check: it holds nothing (no organization, no session) and is reused on the next try.
+  assert.equal((await q('SELECT count(*)::int AS n FROM users WHERE email=$1', [late])).rows[0].n, 1);
+  assert.equal((await q('SELECT count(*)::int AS n FROM memberships m JOIN users u ON u.id = m.user_id WHERE u.email=$1', [late])).rows[0].n, 0);
+  assert.equal((await comeBack(await startSso(late), late)).headers.get('location'), '/login?sso=seats_exhausted', 'still refused on a second try');
+
+  // A member already in the organization signs in again with every seat taken, and keeps the role they have.
+  await q(`UPDATE memberships SET role='admin' FROM users u WHERE u.id = memberships.user_id AND memberships.organization_id=$1 AND u.email=$2`, [org.orgId, joiner]);
+  const again = await signInWithSso(joiner);
+  assert.equal(again.status, 302, again.text);
+  assert.equal(again.headers.get('location'), '/');
+  assert.equal(await membershipOf(org.orgId, joiner), 'admin', 'role untouched');
+  assert.equal(await memberCount(org.orgId), 3);
+
+  // The owner raises the seats: the refused user signs in on their next try, with the same account.
+  await setSeats(org.orgId, 4);
+  const retry = await signInWithSso(late);
+  assert.equal(retry.headers.get('location'), '/');
+  assert.equal(await membershipOf(org.orgId, late), 'member');
+  assert.equal(await memberCount(org.orgId), 4);
+  assert.equal((await q('SELECT count(*)::int AS n FROM users WHERE email=$1', [late])).rows[0].n, 1, 'same account');
+});
+
+test('seat check, first SSO sign-in: a pending invitation holds its seat, and gives it back when it is revoked', async () => {
+  const org = await ssoOrg('seatinv', { plan: 'enterprise', seats: 3 });
+  await memberOn('e2e.test', 'seatinv-colleague').then((m) => q(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'member')`, [m.userId, org.orgId]));
+  const inv = await org.owner.client.req('POST', `/api/v1/organizations/${org.orgId}/invitations`, { email: `invited-${randomUUID().slice(0, 8)}@e2e.test`, role: 'member' });
+  assert.equal(inv.status, 201, inv.text); // 2 members + 1 invitation = 3 of 3
+  const blocked = org.newcomer();
+  assert.equal((await signInWithSso(blocked)).headers.get('location'), '/login?sso=seats_exhausted');
+  assert.equal(await membershipOf(org.orgId, blocked), undefined);
+  await q(`DELETE FROM invitations WHERE organization_id=$1`, [org.orgId]);
+  assert.equal((await signInWithSso(blocked)).headers.get('location'), '/');
+  assert.equal(await membershipOf(org.orgId, blocked), 'member');
+  assert.equal(await memberCount(org.orgId), 3);
+});
+
+test('seat check, first SSO sign-in: only an Enterprise seat cap refuses (Premium, no subscription and an empty cap do not)', async () => {
+  for (const [label, subscription] of [['seatprem', { plan: 'premium' }], ['seatfree', null], ['seatzero', { plan: 'enterprise', seats: 0 }]] as [string, Subscription][]) {
+    const org = await ssoOrg(label, subscription);
+    for (let i = 0; i < 4; i++) await memberOn('e2e.test', `${label}-extra`).then((m) => q(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'member')`, [m.userId, org.orgId]));
+    const email = org.newcomer();
+    assert.equal((await signInWithSso(email)).headers.get('location'), '/', label);
+    assert.equal(await membershipOf(org.orgId, email), 'member', label);
+    assert.equal(await memberCount(org.orgId), 6, label);
+  }
+});
+
+test('seat check, first SSO sign-in: four newcomers racing for the last seat, exactly one joins', async () => {
+  const org = await ssoOrg('seatrace', { plan: 'enterprise', seats: 3 });
+  await memberOn('e2e.test', 'seatrace-colleague').then((m) => q(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'member')`, [m.userId, org.orgId]));
+  const emails = [1, 2, 3, 4].map(() => org.newcomer());
+  const clients = await Promise.all(emails.map((e) => startSso(e)));
+  // The billing lock of the organization is held elsewhere: every callback gets as far as the seat check and waits there, so the four
+  // really are in flight together instead of running one after the other by chance.
+  const Pg = h.owner.constructor as new (c: { connectionString?: string }) => typeof h.owner;
+  const holder = new Pg({ connectionString: process.env.DATABASE_MIGRATE_URL });
+  await holder.connect();
+  let answers: Awaited<ReturnType<typeof comeBack>>[];
+  try {
+    await holder.query('BEGIN');
+    await holder.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`sheeptrack.billing.${org.orgId}`]);
+    let settled = 0;
+    const flights = emails.map((e, i) => comeBack(clients[i], e).then((r) => { settled++; return r; }));
+    await new Promise((r) => setTimeout(r, 800));
+    assert.equal(settled, 0, 'all four wait for the billing lock');
+    assert.equal(await memberCount(org.orgId), 2, 'nobody joined while the lock is held');
+    await holder.query('COMMIT');
+    answers = await Promise.all(flights);
+  } finally { await holder.end(); }
+  const joined = answers.filter((r) => r.headers.get('location') === '/');
+  const refused = answers.filter((r) => r.headers.get('location') === '/login?sso=seats_exhausted');
+  assert.equal(joined.length, 1, answers.map((r) => `${r.status} ${r.headers.get('location')}`).join(' | '));
+  assert.equal(refused.length, 3);
+  assert.equal(await memberCount(org.orgId), 3, 'never above the seats');
+  const members: (string | undefined)[] = [];
+  for (const e of emails) members.push(await membershipOf(org.orgId, e)); // one at a time: the test connection runs one query at once
+  assert.equal(members.filter(Boolean).length, 1);
 });

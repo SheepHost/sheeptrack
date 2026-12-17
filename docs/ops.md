@@ -147,7 +147,9 @@ operator apply, as before. The plan is derived from the subscription's price, ne
 change), not by the Stripe price. The server also refuses to go below the current number of members (409). When an Enterprise
 organization already has as many members **and pending invitations** as paid seats, the invitation, its acceptance and the first
 SSO sign-in of a new member answer **402** `{ error: "seats_exhausted", seats }` with a clear message, until the seats
-are increased (Plan page, or `PATCH …/billing/subscription`). An existing member is never removed. Premium, free and a
+are increased (Plan page, or `PATCH …/billing/subscription`). The SSO callback is a browser page, so it does not show that JSON:
+it sends the person to `/login?sso=seats_exhausted`, where the login page tells them to ask an owner for more seats (no session,
+no membership, nothing in the audit log; their account is kept and reused on the next try). An existing member is never removed. Premium, free and a
 subscription from before the two plans (no seat cap) have no member limit.
 
 1. **Stripe prices**: one **monthly fixed-rate** recurring price per plan and per currency. One currency = one distinct price; the currency and

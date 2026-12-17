@@ -1,6 +1,6 @@
 import { Controller, ForbiddenException, Get, Logger, NotFoundException, Query, Req, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { EntitlementsService } from '@sheeptrack/server/billing/entitlements.service.js';
+import { EntitlementsService, SeatsExhaustedException } from '@sheeptrack/server/billing/entitlements.service.js';
 import { AuditService } from '@sheeptrack/server/core/audit.service.js';
 import { PrismaService, type Tx } from '@sheeptrack/server/core/prisma.service.js';
 import { ipBucket } from '@sheeptrack/server/ingest/guard.lib.js';
@@ -58,12 +58,19 @@ export class SsoAuthController {
     // Just-in-time membership; an existing role (e.g. owner) is never downgraded. A new member takes a paid seat (Enterprise).
     const uid = user.id;
     const isMember = async (tx: Tx) => !!(await tx.membership.findUnique({ where: { userId_organizationId: { userId: uid, organizationId: conn.orgId } }, select: { userId: true } }));
-    await this.entitlements.withSeat(conn.orgId, { alreadyMember: isMember }, async (tx) => {
-      await tx.membership.upsert({
-        where: { userId_organizationId: { userId: uid, organizationId: conn.orgId } },
-        create: { userId: uid, organizationId: conn.orgId, role: 'member' }, update: {},
+    try {
+      await this.entitlements.withSeat(conn.orgId, { alreadyMember: isMember }, async (tx) => {
+        await tx.membership.upsert({
+          where: { userId_organizationId: { userId: uid, organizationId: conn.orgId } },
+          create: { userId: uid, organizationId: conn.orgId, role: 'member' }, update: {},
+        });
       });
-    });
+    } catch (e) {
+      // This is a browser navigation coming back from the provider: a JSON error page would be the end of the road for the person.
+      // Send them to the login page, which says why (no session, no membership, nothing recorded).
+      if (e instanceof SeatsExhaustedException) return res.redirect('/login?sso=seats_exhausted');
+      throw e;
+    }
     await this.audit.log(conn.orgId, `user:${user.id}`, 'sso.login', user.id);
     await finishOidcLogin(this.auth, this.prisma, res, user, conn.orgId);
   }
