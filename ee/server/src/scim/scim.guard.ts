@@ -39,6 +39,8 @@ export class ScimGuard implements CanActivate {
     const orgId = String(req.params?.orgId ?? '');
     const auth = req.headers.authorization;
     const m = TOKEN.exec(typeof auth === 'string' ? auth : '');
+    // The failure limit is applied after the (indexed) lookup on purpose: identity providers send from shared egress addresses, and a
+    // limit checked first would let anyone sending bad tokens from the same provider block every organization's valid token.
     const row = m && UUID.test(orgId)
       ? await this.prisma.withOrg(orgId, (tx) => tx.scimToken.findUnique({ where: { tokenHash: sha256(m[1]) }, select: { id: true, organizationId: true, revokedAt: true } }))
       : null;

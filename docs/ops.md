@@ -404,9 +404,10 @@ An organization on Okta or Microsoft Entra ID can have its members added, update
 
 **What happens:**
 - Creating a user creates the SheepTrack account if needed (no password: the person signs in through the organization's SSO,
-  so set SSO up too) and adds the membership with the default role. The account's own e-mail is never changed by SCIM.
-- `active: false` (Okta) or a DELETE (Entra, or "deprovision") ends the membership and signs the person out of all their
-  sessions. Their data (events, dashboards, audit entries) stays. Reactivating gives the membership back. A SCIM user that
+  so set SSO up too) and adds the membership with the default role. An existing account is linked only if its e-mail address
+  was verified; otherwise SCIM answers 409 until the person verifies it or accepts an invitation. The account's own e-mail is never changed by SCIM.
+- `active: false` (Okta) or a DELETE (Entra, or "deprovision") ends the membership: access to the
+  organization stops at the next request. Their sessions stay open, since the account may belong to other organizations. Their data (events, dashboards, audit entries) stays. Reactivating gives the membership back. A SCIM user that
   is inactive never keeps a membership, even one added by hand in the meantime.
 - Roles: until a group has a role, SCIM leaves roles alone (people keep what was set by hand). Once one group has a role,
   each provisioned member gets the highest role among their groups, or the default role. Owners are never changed by SCIM,

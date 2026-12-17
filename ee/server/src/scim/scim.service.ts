@@ -101,7 +101,7 @@ export class ScimService {
     const email = f.email;
     const id = await this.write(orgId, async (tx) => {
       await this.assertUserNameFree(tx, orgId, f.userName);
-      let account = await tx.user.findUnique({ where: { email }, select: { id: true } });
+      let account = await tx.user.findUnique({ where: { email }, select: { id: true, emailVerifiedAt: true } });
       const member = account ? await this.membership(tx, orgId, account.id) : null;
       if (account) {
         const other = await tx.scimUser.findFirst({ where: { organizationId: orgId, userId: account.id }, select: { userName: true } });
@@ -109,8 +109,13 @@ export class ScimService {
       }
       // An address the organization does not own could be anybody's account: only its verified domains (or someone already a member).
       if (!member) await this.assertDomainVerified(tx, orgId, email);
+      // An account whose address was never proven may have been opened by anyone (sign-up without e-mail verification): handing it a
+      // membership would let that person in with their own password. The owner of the address proves it first, or is invited.
+      if (account && !member && !account.emailVerifiedAt) {
+        throw new ScimError(409, `A SheepTrack account exists for ${email} but its e-mail address was never verified. The person verifies it (or is invited from SheepTrack), then retry.`, 'uniqueness');
+      }
       const created = !account;
-      if (!account) account = await tx.user.create({ data: { email, name: displayNameOf(f.attributes), emailVerifiedAt: new Date() }, select: { id: true } });
+      if (!account) account = await tx.user.create({ data: { email, name: displayNameOf(f.attributes), emailVerifiedAt: new Date() }, select: { id: true, emailVerifiedAt: true } });
       const su = await tx.scimUser.create({ data: { organizationId: orgId, userId: account.id, userName: f.userName, externalId: f.externalId, email, active: f.active, attributes: f.attributes as Prisma.InputJsonValue } });
       if (f.active && !member) await this.addMember(tx, orgId, account.id);
       // Linked inactive to someone already a member: the identity provider says they have no access, so the membership ends.
@@ -202,9 +207,9 @@ export class ScimService {
   }
 
   /**
-   * Ends the membership (project roles, API keys and share links they made go with it, see dropMembership) and signs the person out
-   * everywhere, as a credential change does: their open dashboard stops at the next request. The last owner is never removed.
-   * Returns false when they were not a member.
+   * Ends the membership (project roles, API keys and share links they made go with it, see dropMembership). Access to this organization
+   * stops at the next request (the membership is read on every one). Their sessions are not ended: they may belong to other
+   * organizations, which this identity provider has no say over. The last owner is never removed. Returns false when they were not a member.
    */
   private async removeMember(tx: Tx, orgId: string, userId: string, email: string): Promise<boolean> {
     await lockOwners(tx, orgId);
@@ -214,7 +219,6 @@ export class ScimService {
       throw new ScimError(403, `${email} is the last owner of this SheepTrack organization and cannot be deactivated or removed. Make another member owner in SheepTrack first.`);
     }
     await dropMembership(tx, orgId, userId);
-    await tx.user.update({ where: { id: userId }, data: { sessionVersion: { increment: 1 } } });
     return true;
   }
 

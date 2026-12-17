@@ -161,7 +161,7 @@ test('authentication: missing, wrong, revoked and foreign tokens, API keys and s
   assert.equal(garbage.json.scimType, 'invalidSyntax');
 });
 
-test('Okta: look up, create (account and membership), duplicate 409, get, replace, deactivate (signed out, data kept), reactivate', async () => {
+test('Okta: look up, create (account and membership), duplicate 409, get, replace, deactivate (access ends, sessions and data kept), reactivate', async () => {
   const A = await org('scim-okta');
   const email = `test.user-${randomUUID().slice(0, 6)}@${A.domain}`;
   const look = await scim(A, 'GET', `/Users?filter=${encodeURIComponent(`userName eq "${email}"`)}&startIndex=1&count=100`);
@@ -225,17 +225,18 @@ test('Okta: look up, create (account and membership), duplicate 409, get, replac
   assert.equal(deactivated.status, 200, deactivated.text);
   assert.equal(deactivated.json.active, false);
   assert.equal(await member(A, account.id), undefined, 'membership removed');
-  assert.equal((await person.req('GET', '/api/v1/me')).status, 401, 'signed out');
+  assert.equal((await person.req('GET', `/api/v1/organizations/${A.orgId}/members`)).status, 404, 'no access to the organization any more');
+  assert.equal((await person.req('GET', '/api/v1/me')).status, 200, 'not signed out: the session may serve other organizations');
+  assert.equal((await accountOf(email)).session_version, account.session_version, 'sessions untouched');
   assert.ok(await accountOf(email), 'account kept');
   assert.equal((await q(`SELECT 1 FROM audit_log WHERE id=$1`, [comment.rows[0].id])).rowCount, 1, 'what they made is kept');
   assert.equal((await audit(A, 'scim.user.deactivate')).length, 1);
   // Deactivated users are still there for the IdP (it reactivates them by id), and filterable.
   assert.equal((await scim(A, 'GET', `/Users/${id}`)).json.active, false);
   assert.equal((await scim(A, 'GET', `/Users?filter=${encodeURIComponent('active eq false')}`)).json.totalResults, 1);
-  // Deactivating again changes nothing and does not sign them out again.
-  const sv = (await accountOf(email)).session_version;
+  // Deactivating again changes nothing.
   assert.equal((await scim(A, 'PATCH', `/Users/${id}`, { Operations: [{ op: 'replace', value: { active: false } }] })).status, 200);
-  assert.equal((await accountOf(email)).session_version, sv);
+  assert.equal((await accountOf(email)).session_version, account.session_version);
 
   const back = await scim(A, 'PATCH', `/Users/${id}`, { schemas: ['urn:ietf:params:scim:api:messages:2.0:PatchOp'], Operations: [{ op: 'replace', value: { active: true } }] });
   assert.equal(back.status, 200);
@@ -307,6 +308,25 @@ test('Entra: test connection, create with a non-e-mail userName, PATCH variants 
   assert.equal(again.status, 201, again.text);
   assert.equal(await member(A, account.id), 'member');
   assert.equal((await audit(A, 'scim.user.create')).at(-1).metadata.accountCreated, false);
+});
+
+test('an account on the domain whose e-mail was never verified is not linked: someone else may have opened it', async () => {
+  const A = await org('scim-unverified');
+  const email = `squatter-${randomUUID().slice(0, 6)}@${A.domain}`;
+  const squatter = new Client(h.base);
+  assert.equal((await squatter.req('POST', '/api/v1/auth/signup', { email, password: PASSWORD, organizationName: `sq-${randomUUID()}` })).status, 201);
+  await q(`UPDATE users SET email_verified_at = NULL WHERE email = $1`, [email]);
+  const refused = await scim(A, 'POST', '/Users', oktaUser(email));
+  isScimError(refused, 409);
+  assert.match(refused.json.detail, /never verified/);
+  const account = await accountOf(email);
+  assert.equal(await member(A, account.id), undefined, 'no membership for the unproven account');
+  assert.equal((await q(`SELECT count(*)::int AS n FROM scim_users WHERE organization_id=$1`, [A.orgId])).rows[0].n, 0, 'nothing half-created');
+  // Once the owner of the address has proven it, the identity provider's retry links the account.
+  await q(`UPDATE users SET email_verified_at = now() WHERE id = $1`, [account.id]);
+  const linked = await scim(A, 'POST', '/Users', oktaUser(email));
+  assert.equal(linked.status, 201, linked.text);
+  assert.equal(await member(A, account.id), 'member');
 });
 
 test('which addresses: a verified domain of the organization, or someone already a member; an inactive creation takes no seat', async () => {
