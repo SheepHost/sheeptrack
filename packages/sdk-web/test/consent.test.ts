@@ -488,6 +488,35 @@ describe('withdraw at any time', () => {
     expect(w.style.getPropertyValue('--ar')).toBe('20px');
     document.body.style.cssText = '';
   });
+
+  // A page with no readable colours (transparent background, no button) and no dashboard style: the banner falls back to
+  // its built-in teal palette, the same values as the dashboard preview. happy-dom does not resolve var() fallbacks,
+  // so the test reads the defaults from the shadow stylesheet and checks that nothing inline overrides them.
+  for (const dark of [false, true]) {
+    it(`falls back to the teal palette in ${dark ? 'dark' : 'light'} mode when the page gives no colours`, async () => {
+      const mm = vi.spyOn(window, 'matchMedia').mockImplementation((q: string) => ({ matches: dark && q.includes('dark'), media: q, onchange: null,
+        addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }) as MediaQueryList);
+      mockFetch(baseCfg({ consent: consentCfg() }));
+      document.body.style.cssText = 'background-color: transparent';
+      document.body.innerHTML = '';
+      const sdk = await load();
+      sdk.init('pk', opts);
+      await tick(10);
+      const root = document.querySelector('[data-pt-consent]')!.shadowRoot!;
+      const w = root.querySelector<HTMLElement>('.w')!;
+      for (const k of ['--abg', '--afg', '--ap', '--apf', '--p', '--bg', '--fg']) expect(w.style.getPropertyValue(k)).toBe('');
+      expect(w.classList.contains('d')).toBe(dark);
+      const css = root.querySelector('style')!.textContent!;
+      expect(css).toContain('var(--abg,#fff)');
+      expect(css).toContain('var(--afg,#000)');
+      expect(css).toContain('var(--ap,#007C80)');
+      expect(css).toContain('var(--apf,#fff)');
+      expect(css).toContain('.w.d{--abg:#1C1C1E;--afg:#fff;--ap:#3ED6D0;--apf:#000}');
+      expect(css).not.toMatch(/004D40|hsl\(162/i);
+      document.body.style.cssText = '';
+      mm.mockRestore();
+    });
+  }
 });
 
 describe('rgb', () => {
