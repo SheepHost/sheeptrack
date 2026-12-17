@@ -69,6 +69,14 @@ describe('agentPrompt', () => {
     expect(ps.map((p) => p.id)).toEqual(['install', 'events', 'identify', 'flags', 'privacy', 'consent']);
     for (const p of ps) { expect(p.text).toContain('https://t.example/llms.txt'); expect(p.text).toContain('diff before committing'); }
   });
+  it('with a custom tracking domain: the SDK host and the doctor go there, the guide and the dashboard stay on the instance', () => {
+    const ps = agentPrompts('pk_1', 'https://stats.acme.com', 'https://t.example');
+    const install = ps[0].text;
+    expect(install).toContain('Host: https://stats.acme.com');
+    expect(install).toContain('https://stats.acme.com/i/v1/doctor?key=pk_1');
+    for (const p of ps) { expect(p.text).toContain('https://t.example/llms.txt'); expect(p.text).not.toContain('https://stats.acme.com/llms.txt'); }
+    expect(ps.find((p) => p.id === 'flags')!.text).toContain('https://t.example/flags');
+  });
 });
 
 describe('siteOrigin', () => {
