@@ -13,10 +13,13 @@ import { quotaAlerts, type QuotaAlert } from './quota-alerts.js';
 const RETRY_AFTER = '10 minutes';
 const ORG_BATCH = 500;
 
+
 const ORG_FIELDS = {
   id: true, name: true, status: true, deletionRequestedAt: true, plan: true,
   billingStatus: true, billingPlan: true, billingSeats: true, retainedPlan: true, retainedSeats: true, retainedUntil: true,
 } as const;
+
+type OrgRow = Parameters<EntitlementsService['limitsFor']>[0] & { id: string; name: string; deletionRequestedAt: Date | null };
 
 /**
  * E-mails to the owners and admins of an organization when a monthly quota (events, replay sessions, replay storage) reaches 80 %
@@ -53,17 +56,28 @@ export class QuotaAlertsService {
     }
     const sent: { orgId: string; metric: QuotaMetric; level: 80 | 100 }[] = [];
     const ids = [...byOrg.keys()];
+    // Sequential on purpose (see processOrg): a batch of organizations at a time keeps memory and database connections bounded.
     for (let i = 0; i < ids.length; i += ORG_BATCH) {
       const orgs = await this.prisma.organization.findMany({ where: { id: { in: ids.slice(i, i + ORG_BATCH) } }, select: ORG_FIELDS });
-      for (const org of orgs) {
-        if (org.deletionRequestedAt) continue;
-        try {
-          const alerts = quotaAlerts(byOrg.get(org.id)!, await this.entitlements.limitsFor(org));
-          for (const a of alerts) if (await this.notify(org, period, a)) sent.push({ orgId: org.id, metric: a.metric, level: a.level });
-        } catch (e) {
-          this.log.warn(`quota alerts of organization ${org.id} failed: ${(e as Error).message}`); // the next run tries again
-        }
+      for (const org of orgs) sent.push(...await this.processOrg(org, period, byOrg.get(org.id)!));
+    }
+    return sent;
+  }
+
+  /**
+   * Alerts of one organization, one after the other: each one claims rows in `quota_alerts` and sends mails, so running them (and the
+   * organizations) in parallel would burst the database pool and the SMTP server for no gain on a 5-minute job.
+   */
+  private async processOrg(org: OrgRow, period: string, usage: Record<string, number>): Promise<{ orgId: string; metric: QuotaMetric; level: 80 | 100 }[]> {
+    if (org.deletionRequestedAt) return [];
+    const sent: { orgId: string; metric: QuotaMetric; level: 80 | 100 }[] = [];
+    try {
+      const alerts = quotaAlerts(usage, await this.entitlements.limitsFor(org));
+      for (const a of alerts) {
+        if (await this.notify(org, period, a)) sent.push({ orgId: org.id, metric: a.metric, level: a.level });
       }
+    } catch (e) {
+      this.log.warn(`quota alerts of organization ${org.id} failed: ${(e as Error).message}`); // the next run tries again
     }
     return sent;
   }
@@ -86,12 +100,13 @@ export class QuotaAlertsService {
       where: { organizationId: org.id, role: { in: ['owner', 'admin'] } }, select: { user: { select: { email: true, locale: true } } },
     }));
     const url = `${config.publicUrl}/organization?tab=plan`;
-    let ok = 0;
-    for (const m of to) {
+    // The recipients of one organization (owners and admins, a handful) are mailed together; a failed send is logged and does not stop the others.
+    const results = await Promise.all(to.map(async (m) => {
       const mail = quotaMail({ locale: mailLocale(m.user.locale), org: org.name, metric: a.metric, level: a.level, used: a.used, limit: a.limit, period, url });
-      try { await this.mailer.send(m.user.email, mail.subject, mail.text); ok++; }
-      catch (e) { this.log.warn(`quota alert to a member of ${org.id} not sent: ${(e as Error).message}`); }
-    }
+      try { await this.mailer.send(m.user.email, mail.subject, mail.text); return true; }
+      catch (e) { this.log.warn(`quota alert to a member of ${org.id} not sent: ${(e as Error).message}`); return false; }
+    }));
+    const ok = results.filter(Boolean).length;
     if (to.length && !ok) return false;
     await this.prisma.withOrg(org.id, (tx) => tx.quotaAlert.updateMany({
       where: { organizationId: org.id, period, metric: a.metric, quota: a.limit, threshold: { in: claimed.map((c) => c.threshold) } },

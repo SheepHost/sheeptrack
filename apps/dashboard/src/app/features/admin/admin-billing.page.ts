@@ -80,7 +80,7 @@ const toText = (l: AdminLimits | undefined): Q => Object.fromEntries(QUOTAS.map(
         <h2 id="b-tax">{{ t('admin.billing.tax') }}</h2>
         <div class="between">
           <p class="muted small">{{ t('admin.billing.taxHint') }}</p>
-          <st-toggle data-test="tax-toggle" [label]="t('admin.billing.taxLabel')" [checked]="!!catalog()!.settings?.taxEnabled" [disabled]="!!busy()" [busy]="busy() === 'tax'" [intercept]="true" (requested)="toggleTax($event)" />
+          <st-toggle data-test="tax-toggle" [label]="t('admin.billing.taxLabel')" [checked]="!!catalog()!.settings?.taxEnabled" [disabled]="!!busy()" [busy]="busy() === 'tax'" [intercept]="true" (requested)="$event ? askTaxOn() : saveTax(false)" />
         </div>
         @if (catalog()!.settings?.taxEnabled) { <p class="small" data-test="tax-on">{{ t('admin.billing.taxOn') }}</p> }
         @else { <p class="muted small" data-test="tax-off">{{ t('admin.billing.taxOff') }}</p> }
@@ -183,7 +183,7 @@ export class AdminBillingPage {
 
   /** Off is immediate; on asks first, because every new payment page then adds tax and asks for the billing address. */
   protected readonly taxConfirm = signal(false);
-  protected toggleTax(on: boolean) { if (on) this.taxConfirm.set(true); else this.saveTax(false); }
+  protected askTaxOn() { this.taxConfirm.set(true); }
   protected saveTax(on: boolean) {
     this.taxConfirm.set(false);
     void this.act('tax', () => firstValueFrom(this.api.updateSettings({ taxEnabled: on })), on ? 'admin.billing.taxSavedOn' : 'admin.billing.taxSavedOff', 'admin.err.save');

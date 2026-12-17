@@ -25,6 +25,7 @@ const detail = (r: ReturnType<typeof row>, over: Record<string, unknown> = {}) =
 interface Fake {
   operator: boolean; rows: Record<string, unknown>[]; plans: Record<string, unknown>[]; overviewStatus: number; patchDelay: number; patchStatus: number;
   grant: boolean; calls: { patch: unknown[]; deletion: number; deletePlan: string[]; operatorCalls: number; orgQueries: string[] };
+  taxEnabled?: boolean;
   prices: { stripePriceId: string; productKey: string; currency: string | null; unitAmount: number | null; active: boolean; removedAt: string | null; refreshedAt: string | null; createdAt: string }[];
 }
 const price = (id: string, removedAt: string | null = null) => ({ stripePriceId: id, productKey: 'premium', currency: 'eur', unitAmount: 1999, active: !removedAt, removedAt, refreshedAt: '2026-12-05T10:00:00Z', createdAt: '2026-12-01T10:00:00Z' });
@@ -93,7 +94,8 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
       return reply(204, {});
     }
     if (op === '/billing/status') return reply(200, { multiTenant: true, hosted: true, secretKey: true, webhookSecret: false, mode: 'test', apiBase: null, prices: { total: 3, active: 2, unread: 1, lastRefresh: '2026-12-05T10:00:00Z' }, defaultCurrency: 'eur' });
-    if (op === '/billing') return reply(200, { settings: { defaultCurrency: 'eur', freeLimits: { events_per_month: 1000 }, premiumLimits: { events_per_month: 1_000_000 }, enterpriseLimits: { events_per_month: 5_000_000 } },
+    if (op === '/billing/settings' && req.method() === 'PATCH') { s.taxEnabled = (req.postDataJSON() as { taxEnabled: boolean }).taxEnabled; return reply(200, {}); }
+    if (op === '/billing') return reply(200, { settings: { taxEnabled: !!s.taxEnabled, defaultCurrency: 'eur', freeLimits: { events_per_month: 1000 }, premiumLimits: { events_per_month: 1_000_000 }, enterpriseLimits: { events_per_month: 5_000_000 } },
       products: [{ key: 'premium', kind: 'plan', name: 'Premium', description: '', active: true, sortOrder: 1, prices: s.prices }] });
     const pr = /^\/billing\/prices(?:\/([^/]+))?$/.exec(op);
     if (pr && req.method() === 'DELETE') { // the row stays, marked removed (subscribers keep it)
@@ -259,6 +261,26 @@ test('licences page explains the command and has no key field', async ({ page })
   await page.goto('/admin/licenses');
   await expect(page.locator('[data-test="issue-cmd"]')).toContainText('node ee/tools/issue-license.mjs');
   await expect(page.locator('textarea, input[type="password"]')).toHaveCount(0);
+});
+
+test('tax switch: on asks first and cancelling changes nothing; off saves at once', async ({ page }) => {
+  const s = fresh();
+  await mockApi(page, s);
+  await page.goto('/admin/billing');
+  await expect(page.locator('[data-test="tax-off"]')).toBeVisible();
+  await page.locator('[data-test="tax-toggle"]').getByRole('switch').click();
+  await expect(page.getByText('Collect tax with Stripe Tax?')).toBeVisible();
+  expect(s.taxEnabled).toBeUndefined(); // nothing sent before the confirmation
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByText('Collect tax with Stripe Tax?')).toBeHidden();
+  expect(s.taxEnabled).toBeUndefined();
+  await page.locator('[data-test="tax-toggle"]').getByRole('switch').click();
+  await page.getByRole('button', { name: 'Switch on' }).click();
+  await expect(page.locator('[data-test="tax-on"]')).toBeVisible();
+  expect(s.taxEnabled).toBe(true);
+  await page.locator('[data-test="tax-toggle"]').getByRole('switch').click(); // off: no question
+  await expect(page.locator('[data-test="tax-off"]')).toBeVisible();
+  expect(s.taxEnabled).toBe(false);
 });
 
 test('billing page reports Stripe state without showing any key', async ({ page }) => {

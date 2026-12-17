@@ -30,4 +30,9 @@ describe('quota banner', () => {
     expect(bannerKey('o', '2026-12', a)).not.toBe(bannerKey('o', '2027-01', a));
     expect(bannerKey('o', '2026-12', a)).toBe(bannerKey('o', '2026-12', [{ ...a[0], pct: 90 }]));
   });
+
+  it('writes the key as org|period|metric:level list', () => {
+    expect(bannerKey('o', '2026-12', [{ metric: 'events', level: 80, pct: 85 }, { metric: 'replay_bytes', level: 100, pct: 100 }])).toBe('o|2026-12|events:80,replay_bytes:100');
+    expect(bannerKey('o', '2026-12', [])).toBe('o|2026-12|');
+  });
 });

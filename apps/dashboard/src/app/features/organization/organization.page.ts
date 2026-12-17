@@ -23,6 +23,13 @@ import { ProjectMember, SettingsApi } from '../settings/settings.api';
 const ROLES: Role[] = ['owner', 'admin', 'member', 'viewer'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** Back from Stripe Checkout (?billing=…) opens the Plan tab; otherwise ?tab= picks plan, sso or usage, anything else is Members. */
+export function initialTab(q: { has(k: string): boolean; get(k: string): string | null }): string {
+  if (q.has('billing')) return 'plan';
+  const tab = q.get('tab');
+  return tab === 'plan' || tab === 'sso' || tab === 'usage' ? tab : 'members';
+}
+
 @Component({
   selector: 'st-organization-page',
   imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationS3Export, OrganizationBilling, OrganizationSso, OrganizationUsage, SegmentedControl, Select, Sheet, Table],
@@ -171,7 +178,7 @@ export class OrganizationPage {
   protected readonly overrides = signal<Record<string, ProjectMember['role']>>({});
   protected readonly projectHere = computed(() => { const p = this.ws.project(); return !!p && p.organizationId === this.ws.org()?.id; });
   // Back from Stripe Checkout (?billing=…): open the Plan tab, whose billing card confirms the outcome.
-  protected readonly tab = signal((() => { const q = inject(ActivatedRoute).snapshot.queryParamMap; return q.has('billing') || q.get('tab') === 'plan' ? 'plan' : q.get('tab') === 'sso' ? 'sso' : q.get('tab') === 'usage' ? 'usage' : 'members'; })());
+  protected readonly tab = signal(initialTab(inject(ActivatedRoute).snapshot.queryParamMap));
   protected readonly members = signal<Member[]>([]);
   /**
    * Members whose role change is in flight: their select is marked busy (aria-disabled, not `disabled`: a focused select that gets `disabled`
