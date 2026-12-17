@@ -34,7 +34,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
   imports: [HelpLink, ProjectGate, Autocomplete, Badge, Button, Icon, Input, LoadError, RouterLink, Select, SessionsTabs, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <st-project-gate><div class="page">
+    <st-project-gate capability="view_replays">@if (ws.can('view_replays')) {<div class="page">
       <div class="page-head">
         <h1>{{ t('nav.sessions') }}</h1><st-help-link view="sessions" />
       </div>
@@ -159,7 +159,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
           <button st-button size="sm" type="button" (click)="next()" [disabled]="!valueOf(list)?.nextCursor || list.isLoading()">{{ t('sessions.next') }}</button>
         </nav>
       }
-    </div></st-project-gate>
+    </div>}</st-project-gate>
 
     <st-sheet [(open)]="saveOpen" [title]="t('playlists.saveFilters')">
       <form class="stack" (submit)="saveFilters($event)">
@@ -249,7 +249,7 @@ export class SessionsPage {
   protected readonly list = resource({
     params: () => {
       const g = this.global.value();
-      return g.project ? { project: g.project, q: toSessionQuery(this.f(), g, this.bounds(), this.cursor()) } : undefined;
+      return g.project && this.ws.can('view_replays') ? { project: g.project, q: toSessionQuery(this.f(), g, this.bounds(), this.cursor()) } : undefined;
     },
     // The query is kept with its page: the replay queue pages on with the same bounds as the cursor it got.
     loader: async ({ params }) => ({ ...(await this.api.sessions(params.project, params.q)), query: params.q }),
@@ -274,10 +274,11 @@ export class SessionsPage {
   private readonly facets = resource({
     params: () => {
       const g = this.global.value();
-      return this.panelOpen() && g.project ? { project: g.project, bounds: rangeBounds(g), env: g.env, version: g.version } : undefined;
+      return this.panelOpen() && g.project && this.ws.can('view_replays') ? { project: g.project, bounds: rangeBounds(g), env: g.env, version: g.version } : undefined;
     },
     loader: async ({ params: { project, bounds, env, version } }) => {
-      const values = (key: string, event: string) => this.api.propValues(project, key, event).then((r) => r.map((x) => x.value)).catch(() => [] as string[]);
+      // Property values are personal data: without view_personal_data (custom role) the filters offer no suggestions.
+      const values = (key: string, event: string) => !this.ws.can('view_personal_data') ? Promise.resolve([] as string[]) : this.api.propValues(project, key, event).then((r) => r.map((x) => x.value)).catch(() => [] as string[]);
       const [web, events, flags, screens, devices, errors, selectors] = await Promise.all([
         this.api.web(project, ObserveApi.filters(bounds, env, version), 'day').catch(() => null),
         this.api.eventNames(project).catch(() => []),
@@ -334,7 +335,7 @@ export class SessionsPage {
 
   /** Collections, to name the one scoping the list. */
   private readonly playlists = resource({
-    params: () => { const p = this.global.value().project; return p && this.f().playlist ? { p } : undefined; },
+    params: () => { const p = this.global.value().project; return p && this.f().playlist && this.ws.can('view_replays') ? { p } : undefined; },
     loader: ({ params }) => this.api.playlists(params.p),
   });
   /** Ellipsis only while loading: a failed load (or an unknown id) says the name is unavailable, the exit link stays. */

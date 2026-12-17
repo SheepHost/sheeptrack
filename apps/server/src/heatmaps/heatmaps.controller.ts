@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/com
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
-import { MinRole, Resource, Tenant } from '../auth/decorators.js';
+import { MinRole, Resource, Tenant, Capability } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { DateRangeQueryDto } from '../analytics/dto.js';
 import { HEATMAP_DEVICES, type HeatmapDevice } from '../analytics/sql/events.js';
@@ -44,9 +44,10 @@ export class HeatmapsController {
   @Get('frustration') frustration(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: FrustrationDto) { return this.svc.frustration(t.orgId!, pid, q, q.limit ?? 50); }
 
   /** Latest replay snapshot of a page: { sessionId, seq, showSeq, showAt, url, href, pageViewAt } (chunks 0..showSeq, paused at showAt). */
+  @Capability('view_replays') // the background is a DOM snapshot taken from a replay
   @Get('snapshot') snapshot(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: SnapshotDto) { return this.svc.snapshot(t.orgId!, pid, q.urlPattern, q.device); }
 
   /** Rebuilds one day now (the daily job does it every night). */
-  @MinRole('admin') @Post('aggregate') @HttpCode(200)
+  @MinRole('admin') @Capability('manage_project') @Post('aggregate') @HttpCode(200)
   async aggregate(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Body() d: AggregateDto) { return { bins: await this.svc.aggregateDay(t.orgId!, pid, d.day) }; }
 }

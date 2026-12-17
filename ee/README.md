@@ -46,7 +46,7 @@ Nothing found: one info line, and the server starts with the core only. Found bu
 | `alerts` | Planned (Premium): e-mail, Slack and webhook alerts on a metric drop, an error spike or a funnel step. |
 | `scheduled_reports` | Planned (Premium): weekly or monthly e-mail summary of a dashboard. |
 | `custom_domain` | Planned (Premium, hosted offer): the SDK sends to the customer's own subdomain, so ad blockers drop fewer events. |
-| `custom_roles` | Planned (Enterprise): custom roles and per-project permissions. |
+| `custom_roles` | In `ee/server/src/custom-roles`. Routes `/organizations/:orgId/custom-roles*`, `PUT /organizations/:orgId/members/:userId/custom-role` and `PUT /projects/:projectId/members/:userId/custom-role`. A custom role is a built-in base role (viewer, member or admin) minus capabilities, so it never grants more than its base. The core checks capabilities in its guard (`@Capability()` next to `@MinRole()`, 403 `capability_required`) and reads roles through the `CUSTOM_ROLES` token. Without the module: creating, editing and assigning are refused (402); reading, taking a role away and deleting it with a built-in replacement stay open, and assigned roles keep restricting. Without `ee/` (or with `SHEEPTRACK_EE=off`) a member who has a custom role acts as a viewer without any capability until an admin gives them a built-in role. The `custom_roles` table and the `custom_role_id` columns stay in the core schema. Other modules (SCIM) call `CustomRolesService.assign()`. Details: `docs/ops.md`, "Custom roles". |
 | `scim` | Planned (Enterprise): SCIM 2.0 user and group provisioning (Okta, Microsoft Entra ID). |
 
 ## Who decides whether a module is available

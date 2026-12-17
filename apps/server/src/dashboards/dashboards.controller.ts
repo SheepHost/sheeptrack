@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Res
 import { RequestSignalInterceptor } from '../core/request-signal.js';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { Resource, Tenant } from '../auth/decorators.js';
+import { Capability, Resource, Tenant } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { DashboardsService } from './dashboards.service.js';
 import { AnnotationDto, AnnotationsQueryDto, CreateDashboardDto, UpdateAnnotationDto, UpdateDashboardDto } from './dto.js';
@@ -10,6 +10,7 @@ import { AnnotationDto, AnnotationsQueryDto, CreateDashboardDto, UpdateAnnotatio
 const userId = (t: TenantStore) => (t.principal?.kind === 'user' ? t.principal.id : undefined);
 
 @ApiTags('dashboards')
+@Capability('edit_dashboards', 'write')
 @Resource('dashboards')
 @UseInterceptors(RequestSignalInterceptor)
 @Controller('api/v1/projects/:projectId/dashboards')
@@ -30,6 +31,7 @@ export class DashboardsController {
 
 /** Chart annotations: deployments, campaigns (FR-ADV-10). */
 @ApiTags('dashboards')
+@Capability('edit_dashboards', 'write')
 @Resource('dashboards')
 @Controller('api/v1/projects/:projectId/annotations')
 export class AnnotationsController {

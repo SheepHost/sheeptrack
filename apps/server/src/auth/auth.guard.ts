@@ -8,7 +8,9 @@ import { RateLimiter } from '../core/rate-limiter.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { TenantContext, type Principal } from '../core/tenant-context.js';
 import { AuthService } from './auth.service.js';
-import { IS_PUBLIC, MIN_ROLE, NO_TENANT, OPERATOR, RATE_TIER, SKIP_RATE_LIMIT, RESOURCE, ROLE_RANK, SCOPE, ALSO_SCOPES } from './decorators.js';
+import { CapabilityRequiredException, missingCapability, neededCapabilities, type CapabilityRule, type Restriction } from './capabilities.js';
+import { IS_PUBLIC, MIN_ROLE, NO_TENANT, OPERATOR, RATE_TIER, SKIP_RATE_LIMIT, RESOURCE, ROLE_RANK, SCOPE, ALSO_SCOPES, CAPABILITY } from './decorators.js';
+import { Restrictions, effectiveRole } from './restrictions.service.js';
 import { canWrite, hasScope, missingScope } from './scopes.js';
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -30,7 +32,7 @@ export class AuthGuard implements CanActivate {
   // Keyed by API key id, which only exists for authenticated keys: bounded, self-cleaning.
   private readonly limiter = new RateLimiter();
 
-  constructor(private readonly reflector: Reflector, private readonly auth: AuthService, private readonly prisma: PrismaService) {}
+  constructor(private readonly reflector: Reflector, private readonly auth: AuthService, private readonly prisma: PrismaService, private readonly restrictions: Restrictions) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     if (ctx.getType() !== 'http') return true;
@@ -57,10 +59,27 @@ export class AuthGuard implements CanActivate {
       const also = meta<string[]>(ALSO_SCOPES) ?? [];
       if (!hasScope(principal.scopes, scope, resource) && !also.some((s) => principal.scopes?.includes(s))) throw new ForbiddenException(`API key lacks scope ${missingScope(scope, resource)}`);
     }
+    // Custom role (module custom_roles): the member's own, or for an API key the one of the member who created it, on the key's project.
+    const restriction = await this.restrictionOf(principal, tenant);
+    const role = effectiveRole(tenant.role, restriction);
     const min = meta<Role>(MIN_ROLE) ?? (read ? 'viewer' : 'member');
-    if (ROLE_RANK[tenant.role] < ROLE_RANK[min]) throw new ForbiddenException('Insufficient role');
-    TenantContext.set(tenant);
+    if (ROLE_RANK[role] < ROLE_RANK[min]) {
+      throw new ForbiddenException(restriction && ROLE_RANK[tenant.role] >= ROLE_RANK[min] ? `Your role "${restriction.name}" is based on ${restriction.baseRole}, which cannot do this` : 'Insufficient role');
+    }
+    const write = !read && meta<string>(SCOPE) !== 'read';
+    const rules = this.reflector.getAllAndMerge<CapabilityRule[]>(CAPABILITY, [ctx.getHandler(), ctx.getClass()]);
+    const missing = missingCapability(neededCapabilities(rules, write), restriction);
+    if (missing) throw new CapabilityRequiredException(missing, restriction!, principal.kind === 'api_key');
+    TenantContext.set({ ...tenant, role, restriction });
     return true;
+  }
+
+  private async restrictionOf(p: Principal, tenant: { orgId: string; projectId?: string; customRoleId?: string | null }): Promise<Restriction | null> {
+    if (p.kind === 'user') return this.restrictions.of(tenant.orgId, tenant.customRoleId);
+    // A key never does more than the member who created it may do now (a key whose creator left was revoked with the membership).
+    if (!p.createdBy) return null;
+    const access = await this.restrictions.access(p.createdBy, tenant.orgId, p.projectId);
+    return access ? this.restrictions.of(tenant.orgId, access.customRoleId) : null;
   }
 
   /** Per-key token bucket for the REST API; RateLimit-* headers on every answer, Retry-After on the 429. */
@@ -74,7 +93,7 @@ export class AuthGuard implements CanActivate {
     if (r.wait) throw new TooManyRequestsException(r.wait, `API rate limit exceeded (${perSecond} requests per second, burst ${burst}): retry after ${r.wait} s`);
   }
 
-  private async resolve(p: Principal, params: Record<string, string>): Promise<{ orgId: string; projectId?: string; role: Role }> {
+  private async resolve(p: Principal, params: Record<string, string>): Promise<{ orgId: string; projectId?: string; role: Role; customRoleId?: string | null }> {
     if (params.projectId) {
       if (!UUID_RE.test(params.projectId)) throw new NotFoundException();
       const project = await this.prisma.project.findUnique({ where: { id: params.projectId }, select: { organizationId: true } });
@@ -88,7 +107,8 @@ export class AuthGuard implements CanActivate {
       if (!m) throw new NotFoundException();
       const override = m.role === 'owner' ? null
         : await this.prisma.projectMember.findUnique({ where: { projectId_userId: { projectId: params.projectId, userId: p.id } } });
-      return { orgId, projectId: params.projectId, role: override?.role ?? m.role };
+      // The project override, when there is one, replaces both the organization role and its custom role.
+      return { orgId, projectId: params.projectId, role: override?.role ?? m.role, customRoleId: m.role === 'owner' ? null : override ? override.customRoleId : m.customRoleId };
     }
 
     if (params.orgId && !UUID_RE.test(params.orgId)) throw new NotFoundException();
@@ -101,6 +121,6 @@ export class AuthGuard implements CanActivate {
     }
     const m = await this.prisma.membership.findUnique({ where: { userId_organizationId: { userId: p.id, organizationId: orgId } } });
     if (!m) throw params.orgId ? new NotFoundException() : new ForbiddenException('Not a member of the current organization');
-    return { orgId, role: m.role };
+    return { orgId, role: m.role, customRoleId: m.role === 'owner' ? null : m.customRoleId };
   }
 }

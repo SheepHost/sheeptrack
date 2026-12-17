@@ -1,6 +1,7 @@
 import { SetMetadata, createParamDecorator, type ExecutionContext } from '@nestjs/common';
 import type { Role } from '../generated/prisma/enums.js';
 import { TenantContext, type TenantStore } from '../core/tenant-context.js';
+import type { Capability as Cap, CapabilityRule } from './capabilities.js';
 
 export const IS_PUBLIC = 'st:public';
 export const NO_TENANT = 'st:no-tenant';
@@ -31,6 +32,20 @@ export const SkipRateLimit = () => SetMetadata(SKIP_RATE_LIMIT, true);
 
 /** Own, larger bucket instead of the default one: uploads arrive in CI bursts of hundreds of files. */
 export const RateTier = (tier: 'uploads') => SetMetadata(RATE_TIER, tier);
+
+export const CAPABILITY = 'st:capability';
+/**
+ * Capability the route needs (see capabilities.ts), checked by the global guard after @MinRole: a member whose custom role removed it
+ * gets 403 `capability_required`. Stackable, on a class or a method; class and method entries add up. With `'write'` the entry only
+ * counts for routes that change something (not GET/HEAD, not a POST query declared @Scope('read')).
+ */
+export const Capability = (capability: Cap, on: CapabilityRule['on'] = 'all'): ClassDecorator & MethodDecorator =>
+  (target: object, _key?: string | symbol, descriptor?: PropertyDescriptor) => {
+    const where = (descriptor?.value ?? target) as object;
+    const prev = (Reflect.getMetadata(CAPABILITY, where) as CapabilityRule[] | undefined) ?? [];
+    Reflect.defineMetadata(CAPABILITY, [...prev, { capability, on }], where);
+    return descriptor as never;
+  };
 
 export const ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
 

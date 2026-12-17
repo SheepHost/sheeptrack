@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { Resource, Tenant } from '../auth/decorators.js';
+import { Resource, Tenant, Capability } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { CreateFlagDto, EvaluateFlagDto, ListFlagsQuery, RollbackFlagDto, ToggleFlagDto, UpdateFlagDto } from './dto.js';
 import { FlagsService } from './flags.service.js';
@@ -11,6 +11,7 @@ import { FlagsService } from './flags.service.js';
  * every write is audited and refreshes the ingestion cache.
  */
 @ApiTags('flags')
+@Capability('manage_flags', 'write')
 @Resource('flags')
 @Controller('api/v1/projects/:projectId/flags')
 export class FlagsController {

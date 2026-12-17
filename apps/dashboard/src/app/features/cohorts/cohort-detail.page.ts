@@ -6,6 +6,7 @@ import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { warnOnUnsaved } from '../../core/unsaved';
 import { Workspace } from '../../core/workspace';
+import { deniedText } from '../observe/denied';
 import { BackLink, Badge, Button, ConfirmSheet, DetailHead, Table, Toasts } from '../../ui';
 import { analysis, errorMessage } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
@@ -23,9 +24,9 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } fro
       <st-detail-head>
         <h1>{{ cohort()?.name ?? '...' }}</h1>
         <div dh-actions>
-          @if (ws.canWrite() && cohort()?.kind === 'dynamic') { <button st-button variant="secondary" type="button" [loading]="busy()" (click)="recompute()">{{ t('cohorts.recompute') }}</button> }
-          <a st-button variant="secondary" [href]="csvUrl()" download="cohort.csv">{{ t('cohorts.exportCsv') }}</a>
-          @if (ws.canWrite()) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button> }
+          @if (ws.can('manage_cohorts') && cohort()?.kind === 'dynamic') { <button st-button variant="secondary" type="button" [loading]="busy()" (click)="recompute()">{{ t('cohorts.recompute') }}</button> }
+          @if (ws.can('export_data') && ws.can('view_personal_data')) { <a st-button variant="secondary" [href]="csvUrl()" download="cohort.csv">{{ t('cohorts.exportCsv') }}</a> }
+          @if (ws.can('manage_cohorts')) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button> }
         </div>
         @if (cohort(); as co) {
           <p dh-meta>
@@ -47,14 +48,16 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } fro
               @if (csvIds().length) { <p class="small muted">{{ t('cohorts.csvCount', { n: csvIds().length }) }}</p> }
             }
             @if (err()) { <p class="err" role="alert">{{ err() }}</p> }
-            @if (ws.canWrite()) { <div class="actions"><button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!dirty()" (click)="save()">{{ t('ana.save') }}</button></div> }
+            @if (ws.can('manage_cohorts')) { <div class="actions"><button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!dirty()" (click)="save()">{{ t('ana.save') }}</button></div> }
           </section>
           <section class="card">
             <h2>{{ t('cohorts.members') }}</h2>
+            @if (!ws.can('view_personal_data')) { <p class="muted" role="status" data-test="capability-notice">{{ membersDenied() }}</p> } @else {
             <st-analysis-state [loading]="members.loading()" [error]="members.error()" [hasData]="!!members.data()" [empty]="members.data()?.total === 0" [emptyTitle]="t('cohorts.noMembers')" (retry)="members.reload()">
               <st-table [columns]="memberCols()" [rows]="memberRows()" [caption]="t('cohorts.members')" />
               @if ((members.data()?.members?.length ?? 0) < (members.data()?.total ?? 0)) { <button st-button variant="secondary" type="button" (click)="limit.update(n => n + 200)">{{ t('ana.loadMore') }}</button> }
             </st-analysis-state>
+            }
           </section>
         }
       </st-analysis-state>
@@ -76,7 +79,9 @@ export class CohortDetailPage {
   protected readonly c = analysis(() => { const p = this.ws.project()?.id; return p ? { p, id: this.id() } : null; }, (r) => this.api.cohort(r.p, r.id), 0);
   protected readonly cohort = this.c.data;
   protected readonly limit = signal(200);
-  protected readonly members = analysis(() => { const p = this.ws.project()?.id; return p ? { p, id: this.id(), n: this.limit() } : null; }, (r) => this.api.members(r.p, r.id, r.n, 0), 0);
+  /** Member ids are personal data: without view_personal_data the list is not requested (the server would refuse it). */
+  protected readonly membersDenied = computed(() => deniedText(this.t, this.ws.restriction(), 'view_personal_data'));
+  protected readonly members = analysis(() => { const p = this.ws.project()?.id; return p && this.ws.can('view_personal_data') ? { p, id: this.id(), n: this.limit() } : null; }, (r) => this.api.members(r.p, r.id, r.n, 0), 0);
   protected readonly name = signal('');
   protected readonly rules = signal<RulesDraft>(emptyRules());
   protected readonly csv = signal('');

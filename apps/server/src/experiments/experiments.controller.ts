@@ -1,11 +1,12 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { MinRole, Resource, Tenant } from '../auth/decorators.js';
+import { MinRole, Resource, Tenant, Capability } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { CreateExperimentDto, StopExperimentDto, UpdateExperimentDto } from './dto.js';
 import { ExperimentsService } from './experiments.service.js';
 
 @ApiTags('experiments')
+@Capability('manage_experiments', 'write')
 @Resource('experiments')
 @Controller('api/v1/projects/:projectId/experiments')
 export class ExperimentsController {

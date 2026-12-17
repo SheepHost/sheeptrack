@@ -4,7 +4,7 @@ import type { Response } from 'express';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
-import { MinRole, Tenant } from '../auth/decorators.js';
+import { MinRole, Tenant, Capability } from '../auth/decorators.js';
 import { config } from '../config.js';
 import { withAdvisoryLock } from '../core/lock.js';
 import { renewing } from '../billing/billing.service.js';
@@ -43,6 +43,7 @@ export class OrgLifecycleController {
    * 409 while another export of the organization runs (on any replica), 429 + Retry-After when this instance is at its limit.
    */
   @MinRole('owner')
+  @Capability('export_data')
   @Post('export')
   async createExport(@Tenant() t: TenantStore, @Param('orgId') orgId: string) {
     this.owner(t);
@@ -82,6 +83,7 @@ export class OrgLifecycleController {
   }
 
   @MinRole('owner')
+  @Capability('export_data')
   @Get('exports/:exportId')
   async download(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('exportId') id: string, @Res() res: Response) {
     this.owner(t);
@@ -130,6 +132,7 @@ export class OrgLifecycleController {
 
   // ---- support access (FR-ORG-13) ----
   @MinRole('admin')
+  @Capability('manage_organization')
   @Get('support-access')
   grants(@Param('orgId') orgId: string) {
     return this.prisma.supportAccessGrant.findMany({ where: { organizationId: orgId }, orderBy: { createdAt: 'desc' }, take: 50 });

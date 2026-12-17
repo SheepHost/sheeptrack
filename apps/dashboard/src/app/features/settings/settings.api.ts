@@ -29,7 +29,7 @@ export interface PersonHit { distinctId: string; email: string | null; firstSeen
 export interface PersonSearch { items: PersonHit[]; truncated: boolean }
 export interface PersonErasure { identities: number; events: number; sessions: number; replayChunks: number; persons: number; identityLinks: number; cohortMembers: number; blobs: number }
 export interface PublicKeyRotation { publicKey: string; previousPublicKey: string | null; previousKeyExpiresAt: string | null }
-export interface ProjectMember { userId: string; email: string; name: string | null; role: Exclude<Role, 'owner'> }
+export interface ProjectMember { userId: string; email: string; name: string | null; role: Exclude<Role, 'owner'>; /** Custom role on this project (module custom_roles). */ customRoleId?: string | null }
 
 @Injectable({ providedIn: 'root' })
 export class SettingsApi {
@@ -51,6 +51,8 @@ export class SettingsApi {
   members(id: string) { return this.http.get<ProjectMember[]>(this.p(id, '/members')); }
   setMember(id: string, userId: string, role: ProjectMember['role']) { return this.http.put<void>(this.p(id, `/members/${seg(userId)}`), { role }); }
   removeMember(id: string, userId: string) { return this.http.delete<void>(this.p(id, `/members/${seg(userId)}`)); }
+  /** A custom role on this project: replaces the organization role there (module custom_roles). */
+  setMemberCustomRole(id: string, userId: string, customRoleId: string) { return this.http.put<unknown>(this.p(id, `/members/${seg(userId)}/custom-role`), { customRoleId }); }
   mcp(id: string) { return this.http.get<McpSettings>(this.p(id, '/mcp')); }
   setMcp(id: string, patch: McpPatch) { return this.http.put<McpSettings>(this.p(id, '/mcp'), patch); }
   deleteProject(id: string) { return this.http.delete<void>(this.p(id, '')); }

@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Param, Post, Query, UseInterceptors } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { MinRole, Resource, Scope } from '../auth/decorators.js';
+import { MinRole, Resource, Scope, Capability } from '../auth/decorators.js';
 import { RequestSignalInterceptor } from '../core/request-signal.js';
 import { AnalyticsService, resolveFilters, validationErrors } from './analytics.service.js';
 import * as D from './dto.js';
@@ -22,6 +22,7 @@ export class AnalyticsController {
   constructor(private readonly svc: AnalyticsService) {}
 
   // ---- events (FR-ANA-01/02) ----
+  @Capability('view_personal_data') // raw events carry distinct ids and properties
   @Get('events')
   async list(@Param('projectId') pid: string, @Query() q: D.EventsListQueryDto) {
     const s = await this.svc.scope(pid);
@@ -52,6 +53,7 @@ export class AnalyticsController {
     return this.svc.store.propertyKeys(await this.svc.scope(pid), this.metaFilters(q), q.event);
   }
 
+  @Capability('view_personal_data')
   @Get('events/property-values')
   async propertyValues(@Param('projectId') pid: string, @Query() q: D.EventMetaQueryDto) {
     if (!q.key) throw new BadRequestException('key is required');
@@ -70,6 +72,7 @@ export class AnalyticsController {
   @Post('analytics/web') web(@Param('projectId') pid: string, @Body() q: D.WebQueryDto) { return this.svc.run(pid, 'web', q); }
 
   /** Users who dropped at a funnel step, with their last session (link to the replay, FR-ANA-04 / RPW-08). */
+  @Capability('view_personal_data') // lists the persons who dropped
   @Post('analytics/funnel/dropped')
   async dropped(@Param('projectId') pid: string, @Body() { step, limit, offset, ...q }: D.FunnelDroppedQueryDto) {
     const s = await this.svc.scope(pid);

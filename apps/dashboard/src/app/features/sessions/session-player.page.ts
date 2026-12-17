@@ -21,7 +21,7 @@ import { ProjectGate } from '../observe/project-gate';
   imports: [ProjectGate, BackLink, Button, ConfirmSheet, Icon, Input, Select, SessionComments, SessionReplay, Sheet, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <st-project-gate><div class="page">
+    <st-project-gate capability="view_replays">@if (ws.can('view_replays')) {<div class="page">
       <st-back-link link="/sessions" [query]="backParams()" [label]="t('nav.sessions')" />
       <st-session-replay #replay [source]="source()" [at]="at() ?? null" [comments]="comments()" [autoplay]="chained()" (loaded)="onLoaded($event)" (ended)="onEnded()">
         <ng-container replay-actions>
@@ -39,7 +39,7 @@ import { ProjectGate } from '../observe/project-gate';
         <st-session-comments replay-notes [comments]="comments()" [time]="replay.time()" [canWrite]="ws.canWrite()" [isAdmin]="ws.isAdmin()" [userId]="auth.user()?.id ?? null"
           [busy]="commentBusy()" (seek)="replay.seek($event)" (add)="addComment($event)" (remove)="removeComment($event)" />
       </st-session-replay>
-    </div></st-project-gate>
+    </div>}</st-project-gate>
 
     <st-sheet [(open)]="shareOpen" [title]="t('sessions.share')">
       <div class="stack">
@@ -200,7 +200,7 @@ export class SessionPlayerPage {
 
   // ---- comments ----
   protected readonly commentsRes = resource({
-    params: () => { const p = this.filters.value().project; return p ? { p, id: this.id() } : undefined; },
+    params: () => { const p = this.filters.value().project; return p && this.ws.can('view_replays') ? { p, id: this.id() } : undefined; },
     loader: ({ params }) => this.api.comments(params.p, params.id),
   });
   protected readonly comments = computed<SessionComment[]>(() => valueOf(this.commentsRes) ?? []);
@@ -228,7 +228,7 @@ export class SessionPlayerPage {
   // ---- collections ----
   protected readonly collectionsOpen = signal(false);
   protected readonly collections = resource({
-    params: () => { const p = this.filters.value().project; return p && this.collectionsOpen() ? { p, id: this.id() } : undefined; },
+    params: () => { const p = this.filters.value().project; return p && this.collectionsOpen() && this.ws.can('view_replays') ? { p, id: this.id() } : undefined; },
     loader: ({ params }) => this.api.playlists(params.p, params.id),
   });
   protected readonly collectionList = computed(() => (valueOf(this.collections) ?? []).filter((c) => c.kind === 'collection'));

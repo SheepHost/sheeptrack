@@ -6,6 +6,7 @@
  * Clients must ignore fields they do not know: new response fields are not a breaking change (see docs/api.md).
  */
 import { REPLAY_REASONS } from '@sheeptrack/protocol';
+import { CAPABILITIES } from '../auth/capabilities.js';
 
 type S = Record<string, unknown>;
 
@@ -95,7 +96,16 @@ const frustrationCounts = { rageClicks: int, deadClicks: int, errorClicks: int }
 /** Named schemas added to the document (only those an operation uses are kept). */
 export const RESPONSE_COMPONENTS: Record<string, S> = {
   Project: obj(projectProps),
-  ProjectListItem: obj({ ...projectProps, role: { ...roleEnum, description: 'Role of the caller on this project' } }),
+  ProjectListItem: obj({
+    ...projectProps,
+    role: { ...roleEnum, description: 'Role of the caller on this project' },
+    restriction: { ...nref('RoleRestriction'), description: 'Custom role that limits the caller (or the member who created the key) on this project; null when none' },
+  }),
+  RoleRestriction: obj({
+    id: str, name: str, baseRole: en('viewer', 'member', 'admin'),
+    removed: arr(en(...CAPABILITIES)), capabilities: arr(en(...CAPABILITIES)),
+    inactive: { ...bool, description: 'True when the server cannot apply the custom role (commercial edition absent): the strict fallback applies' },
+  }),
   ProjectSnippet: obj({ publicKey: str, host: str, script: str, npm: str }),
 
   FeatureFlagRow: obj(flagProps),

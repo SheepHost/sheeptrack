@@ -21,7 +21,7 @@ import { ProjectGate } from '../observe/project-gate';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page" style="--accent: var(--primary)">
-      <div class="page-head"><h1>{{ t('nav.retention') }}</h1><st-help-link view="retention" />@if (ws.canWrite()) { <button st-button variant="secondary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button> }</div>
+      <div class="page-head"><h1>{{ t('nav.retention') }}</h1><st-help-link view="retention" />@if (ws.can('edit_dashboards')) { <button st-button variant="secondary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button> }</div>
       <section class="card editor">
         <div class="form-row">
           <st-event-input [label]="t('retention.start')" [placeholder]="t('funnels.eventPlaceholder')" [value]="draft().startEvent" (valueChange)="patch({ startEvent: $event })" />

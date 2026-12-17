@@ -2,7 +2,30 @@
 export type Role = 'owner' | 'admin' | 'member' | 'viewer';
 export const ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
 export interface User { id: string; email: string; name?: string | null; totpEnabled?: boolean; /** False for an SSO-only account (absent on older servers: treated as true). */ hasPassword?: boolean; /** Unused backup codes; only present while TOTP is on. */ backupCodesRemaining?: number }
-export interface Organization { id: string; name: string; role?: Role }
+/** What a custom role (module custom_roles) can take away from its base role. Mirrors apps/server/src/auth/capabilities.ts. */
+export const CAPABILITIES = [
+  'view_replays', 'view_personal_data', 'export_data', 'manage_flags', 'manage_experiments', 'manage_cohorts', 'edit_dashboards', 'manage_issues',
+  'manage_project', 'manage_organization', 'manage_members',
+] as const;
+export type Capability = (typeof CAPABILITIES)[number];
+/** Lowest built-in role whose screens need the capability. */
+export const CAPABILITY_MIN_ROLE: Record<Capability, Role> = {
+  view_replays: 'viewer', view_personal_data: 'viewer', export_data: 'viewer',
+  manage_flags: 'member', manage_experiments: 'member', manage_cohorts: 'member', edit_dashboards: 'member', manage_issues: 'member',
+  manage_project: 'admin', manage_organization: 'admin', manage_members: 'admin',
+};
+/**
+ * The custom role that applies to the signed-in user (on the organization, or on one project); null = none. `inactive`: the server cannot
+ * read the role (commercial edition absent), so it applies the strictest fallback (viewer without any capability).
+ */
+export interface RoleRestriction { id: string; name: string; baseRole: Exclude<Role, 'owner'>; removed: Capability[]; inactive: boolean; capabilities?: Capability[] }
+/**
+ * Whether a role, narrowed by a custom role, holds a capability (the server decides; this only hides and explains). An unknown role
+ * (lists still loading) holds nothing: a page must not ask for replays before it knows the custom role allows them.
+ */
+export const holds = (role: Role | undefined, r: RoleRestriction | null | undefined, cap: Capability): boolean =>
+  !!role && ROLE_RANK[role] >= ROLE_RANK[CAPABILITY_MIN_ROLE[cap]] && !r?.removed.includes(cap);
+export interface Organization { id: string; name: string; role?: Role; /** Absent on older servers and when no custom role applies. */ restriction?: RoleRestriction | null }
 /** GET /me, POST /auth/login|signup, POST /me/switch-org. */
 export interface Me { user: User; organizations: Organization[]; currentOrganizationId: string | null; tenancyMode: 'single' | 'multi';
   /** Instance operator (server decision: OPERATOR_EMAILS + verified e-mail, never during a support session). Absent on older servers. */
@@ -25,6 +48,8 @@ export interface Project {
   settings: { replay?: ReplaySettings } & Record<string, unknown>; createdAt?: string;
   /** Effective role on this project (project override, else organization role). Absent on older servers. */
   role?: Role;
+  /** Custom role that applies on this project (project assignment, else the organization's); null = none, absent on older servers. */
+  restriction?: RoleRestriction | null;
   /** Linked GitHub repo (owner/repo) and its browser URL; null or absent = no GitHub control anywhere. Written only by the /github routes. */
   githubRepo?: string | null; githubRepoId?: number | null; githubHtmlUrl?: string | null; githubSourceRoot?: string; githubTagPrefix?: string;
   githubAutoIssues?: boolean; githubAutoThreshold?: number; githubAutoSince?: string | null;

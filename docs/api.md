@@ -36,6 +36,7 @@ Areas: `analytics` (events, analyses, heatmaps, real time), `flags`, `experiment
 - A key that can write anywhere acts as a `member`; a read-only key acts as a `viewer`. Production flags stay reserved for admins.
 - A route's area comes from `@Resource('…')` on its controller (`apps/server/src/auth/decorators.ts`); the scope table is in `apps/server/src/auth/scopes.ts`. A route without `@Resource` is not open to per-area scopes.
 - A missing scope returns 403: `API key lacks scope "flags:write" (or "write")`.
+- A key acts for the member who created it. If that member has a custom role (module `custom_roles`, see `docs/ops.md`, "Custom roles"), the key is limited the same way, at every request: a refused capability returns 403 `capability_required`, and a role based on viewer makes the key read-only.
 
 ## Funnel period
 
@@ -90,6 +91,14 @@ An invalid cursor or an out-of-range `limit` returns 400. Session cursors are ti
 ```
 
 400 invalid body or parameter (`message` can be a list), 401 missing or revoked key, 403 insufficient scope or role, 404 unknown or belonging to another project, 429 rate limit.
+
+A refusal by a custom role has a stable body, so a client can tell it from a missing scope:
+
+```json
+{ "statusCode": 403, "error": "capability_required", "capability": "view_replays", "message": "This API key acts for a member whose role \"Support\" does not allow you to view session replays" }
+```
+
+Which capability each route needs is listed in `apps/server/openapi/capabilities.txt`.
 
 ## OpenAPI specification
 
@@ -164,7 +173,7 @@ Lists that can be cut off return `{ items, truncated }` instead of a bare array,
 
 `get_dashboard_results` runs the widgets of one dashboard and returns their results, shaped like the analysis tools: page paths keep only route words, a widget that splits by a property is answered only for `country`, `browser`, `os` and `platform` (only known values: browser and OS names, ISO country codes and the platform list; any other value shows as `(other)` and is counted in `replacedGroups`), and the `correlation` and `attribution` widgets come back as `{ withheld: true, reason }`. `get_heatmap` takes a page pattern made of route words, `:param` or `*` (same rule as `query_paths`) and returns click and scroll counts only; `list_heatmap_pages` masks the paths. These three are in the default list; untick them in Settings > AI agents (MCP) to keep an agent from running these analyses.
 
-A read tool is offered if the key has `read` or `<area>:read`, and a write tool if the project's switch is on and the key has `write` or `<area>:write`. The `/mcp` entry point accepts a key that has a read or write scope on any area (`flags:write` alone is enough: it gets that area's write tools if the project allows them); `export` or `sourcemaps` alone are rejected.
+A read tool is offered if the key has `read` or `<area>:read`, and a write tool if the project's switch is on and the key has `write` or `<area>:write`. When the key's creator has a custom role, write tools also need that role to keep the area's capability (`manage_flags`, `manage_experiments`, `manage_cohorts`, `edit_dashboards`, `manage_issues`) and a base of member or admin; read tools return aggregates only and stay offered. The `/mcp` entry point accepts a key that has a read or write scope on any area (`flags:write` alone is enough: it gets that area's write tools if the project allows them); `export` or `sourcemaps` alone are rejected.
 
 The cohort, dashboard and note tools joined the default for projects created after the `20261123000000_mcp_more_tools` migration, and the three result tools after `20261209110800_mcp_results_tools_default`. That second migration also adds the missing tools to every project whose list is still exactly one of the earlier defaults (10 or 13 tools, in any order). **A list an admin customised is kept as it is**: tick the new tools there. The MCP server itself stays off until an admin turns it on.
 

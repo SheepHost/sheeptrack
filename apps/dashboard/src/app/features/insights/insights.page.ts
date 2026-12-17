@@ -27,7 +27,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
         <h1>{{ t('insights.title') }}</h1><st-help-link view="trends" />
         <div class="actions">
           <a st-button variant="ghost" class="to-dash" routerLink="/dashboards" [queryParams]="filters.params()">{{ t('nav.dashboards') }}</a>
-          @if (ws.canWrite()) { <button st-button variant="primary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button> }
+          @if (ws.can('edit_dashboards')) { <button st-button variant="primary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button> }
         </div>
       </div>
 

@@ -4,6 +4,7 @@ import { AnalyticsApi, FunnelResult, toQueryFilters } from '../../core/api-analy
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
+import { deniedText } from '../observe/denied';
 import { ListFilter } from 'lucide-angular';
 import { Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table } from '../../ui';
 import { analysis, persisted, runAnalysis } from '../analytics-shared/analysis';
@@ -21,7 +22,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
-      <div class="page-head"><h1>{{ t('nav.funnels') }}</h1><st-help-link view="funnels" />@if (ws.canWrite()) { <button st-button variant="secondary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button> }</div>
+      <div class="page-head"><h1>{{ t('nav.funnels') }}</h1><st-help-link view="funnels" />@if (ws.can('edit_dashboards')) { <button st-button variant="secondary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button> }</div>
 
       <section class="card editor" [attr.aria-label]="t('funnels.steps')">
         <ol class="steps">
@@ -114,6 +115,10 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
 
         @if (selected(); as s) {
           <section class="card" [attr.aria-label]="t('funnels.dropped')">
+            @if (!ws.can('view_personal_data')) {
+              <div class="page-head"><h2>{{ t('funnels.droppedTitle') }}</h2></div>
+              <p class="muted" role="status" data-test="capability-notice">{{ droppedDenied() }}</p>
+            } @else {
             <div class="page-head"><h2>{{ t('funnels.dropped', { n: fmt(d.data()?.total ?? 0), s }) }}</h2></div>
             <st-analysis-state [loading]="d.loading()" [error]="d.error()" [hasData]="!!d.data()" [empty]="d.data()?.users?.length === 0" (retry)="d.reload()">
               <st-table [columns]="dropCols()" [rows]="d.data()?.users ?? []" [caption]="t('funnels.dropped', { n: d.data()?.total ?? 0, s })" csvName="funnel-dropped">
@@ -127,6 +132,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
                 <button st-button variant="secondary" type="button" (click)="more()">{{ t('ana.loadMore') }}</button>
               }
             </st-analysis-state>
+            }
           </section>
         }
       }
@@ -220,8 +226,10 @@ export class FunnelsPage {
   private readonly dreq = () => {
     const p = this.ws.project()?.id, q = buildQuery(this.draft(), toQueryFilters(this.filters.value())), s = this.selected();
     const body = q && s ? droppedBody(q, s, this.dropLimit(), this.g()) : null;
-    return p && body ? { p, body } : null;
+    return p && body && this.ws.can('view_personal_data') ? { p, body } : null;
   };
+  /** Who dropped out is personal data: a custom role without view_personal_data sees the counts only. */
+  protected readonly droppedDenied = computed(() => deniedText(this.t, this.ws.restriction(), 'view_personal_data'));
   protected readonly d = analysis(this.dreq, (r) => this.api.dropped(r.p, r.body), 0);
   protected readonly dropCols = computed(() => [{ key: 'distinctId', label: this.t('funnels.user'), wrap: 'anywhere' as const }, { key: 'lastEventAt', label: this.t('funnels.lastEvent') }, { key: 'sessionId', label: this.t('funnels.session') }]);
 

@@ -4,7 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { Auth } from './auth';
 import { AuthApi, OrganizationsApi, ProjectsApi } from './api';
 import { GlobalFilters } from './filters';
-import { Organization, Project, ROLE_RANK, Role } from './models';
+import { Capability, Organization, Project, ROLE_RANK, Role, RoleRestriction, holds } from './models';
 import { store } from './storage';
 
 const LAST = 'st.workspace';
@@ -52,6 +52,15 @@ export class Workspace {
   readonly canWrite = computed(() => ROLE_RANK[this.role() ?? 'viewer'] >= ROLE_RANK.member);
   /** Admin and above: settings, consent, deletions, stopping experiments. */
   readonly isAdmin = computed(() => ROLE_RANK[this.role() ?? 'viewer'] >= ROLE_RANK.admin);
+  /** Custom role that applies to the current project (else to the organization); null when none. */
+  readonly restriction = computed<RoleRestriction | null>(() => {
+    const p = this.project();
+    return (p && p.restriction !== undefined ? p.restriction : this.org()?.restriction) ?? null;
+  });
+  /** Whether the current role, narrowed by its custom role, may do this on the current project. Server-enforced; this only hides actions. */
+  can(cap: Capability): boolean { return holds(this.role(), this.restriction(), cap); }
+  /** Same, for organization screens (members, roles, SSO, audit): the organization role and its custom role, whatever project is open. */
+  orgCan(cap: Capability): boolean { const o = this.org(); return holds(o?.role, o?.restriction, cap); }
 
   constructor() {
     // Signed out: forget the previous account's organizations so nothing is requested (or shown) on its behalf.

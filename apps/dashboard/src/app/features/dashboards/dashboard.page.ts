@@ -23,11 +23,11 @@ import { patchAt, removeAt } from '../../core/list';
       <st-back-link link="/dashboards" [query]="filters.params()" [label]="t('nav.dashboards')" />
       <st-detail-head>
         <!-- the name is the title and can be edited in place: it reads as the h1 until hovered or focused -->
-        <input dh-title class="title" [value]="name()" [attr.aria-label]="t('ana.name')" [readOnly]="!ws.canWrite()" (input)="typeName($any($event.target).value)" (blur)="rename()" (keydown.enter)="$any($event.target).blur()" />
+        <input dh-title class="title" [value]="name()" [attr.aria-label]="t('ana.name')" [readOnly]="!ws.can('edit_dashboards')" (input)="typeName($any($event.target).value)" (blur)="rename()" (keydown.enter)="$any($event.target).blur()" />
         <div dh-actions>
-          @if (ws.canWrite()) { <a st-button variant="secondary" routerLink="/trends" [queryParams]="filters.params()">{{ t('dashboards.addWidget') }}</a> }
+          @if (ws.can('edit_dashboards')) { <a st-button variant="secondary" routerLink="/trends" [queryParams]="filters.params()">{{ t('dashboards.addWidget') }}</a> }
           <button st-button variant="secondary" type="button" [attr.aria-expanded]="notesOpen()" (click)="notesOpen.set(!notesOpen())">{{ t('dashboards.annotations') }} ({{ notes().length }})</button>
-          @if (ws.canWrite()) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button> }
+          @if (ws.can('edit_dashboards')) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button> }
         </div>
       </st-detail-head>
 
@@ -48,7 +48,7 @@ import { patchAt, removeAt } from '../../core/list';
             <section class="card widget" [class.wide]="w.layout?.w === 2" [attr.aria-label]="w.title">
               <header>
                 <h2 [attr.title]="w.title">{{ w.title }}</h2>
-                @if (ws.canWrite()) { <div class="actions">
+                @if (ws.can('edit_dashboards')) { <div class="actions">
                   <st-icon-button icon="up" [label]="t('ana.moveUp')" [disabled]="i === 0" (pressed)="move(i, -1)" />
                   <st-icon-button icon="down" [label]="t('ana.moveDown')" [disabled]="i === widgets().length - 1" (pressed)="move(i, 1)" />
                   <st-icon-button icon="wide" [label]="t('dashboards.wide')" [toggled]="w.layout?.w === 2" (pressed)="toggleWide(i)" />

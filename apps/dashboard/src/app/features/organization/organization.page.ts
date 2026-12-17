@@ -6,11 +6,14 @@ import { filter, firstValueFrom } from 'rxjs';
 import { AuthApi } from '../../core/api';
 import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
-import { Role } from '../../core/models';
+import { Capability, Role } from '../../core/models';
 import { Workspace } from '../../core/workspace';
 import { Badge, Button, Column, ConfirmSheet, EmptyState, Input, SegmentedControl, Sheet, Table, Toasts } from '../../ui';
 import { Select } from '../../ui/select';
-import { Invitation, Limits, Member, OrgDetail, OrganizationApi } from './organization.api';
+import { CustomRolesInfo, Invitation, Limits, Member, OrgDetail, OrganizationApi } from './organization.api';
+import { OrganizationRoles } from './organization-roles';
+import { isBuiltIn, roleErrorKey } from './custom-roles.logic';
+import { deniedText } from '../observe/denied';
 import { OrganizationAudit } from './organization-audit';
 import { OrganizationUsage } from './organization-usage';
 import { OrganizationBilling } from './organization-billing';
@@ -25,7 +28,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 @Component({
   selector: 'st-organization-page',
-  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationS3Export, OrganizationBilling, OrganizationSso, OrganizationUsage, SegmentedControl, Select, Sheet, Table],
+  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationRoles, OrganizationS3Export, OrganizationBilling, OrganizationSso, OrganizationUsage, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -48,7 +51,8 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
               <st-empty-state [title]="t('org.adminOnly')" />
             } @else {
               <section class="stack">
-                <div class="page-head"><h2>{{ t('org.members') }}</h2>@if (projectHere()) { <p class="muted small hint">{{ t('team.hint', { project: ws.project()!.name }) }}</p> }<button st-button variant="primary" type="button" (click)="openInvite()">{{ t('org.invite') }}</button></div>
+                <div class="page-head"><h2>{{ t('org.members') }}</h2>@if (projectHere()) { <p class="muted small hint">{{ t('team.hint', { project: ws.project()!.name }) }}</p> }@if (manageMembers()) { <button st-button variant="primary" type="button" (click)="openInvite()">{{ t('org.invite') }}</button> }</div>
+                @if (!manageMembers()) { <p class="muted small" role="status" data-test="members-readonly">{{ orgDenied('manage_members') }}</p> }
                 @if (error()) { <p class="err" role="alert">{{ error() }} <button st-button size="sm" type="button" (click)="load()">{{ t('offline.retry') }}</button></p> }
                 <st-table [columns]="memberCols()" [rows]="members()" [loading]="loading()" [caption]="t('org.members')" [emptyTitle]="t('org.members.empty')" [stack]="true">
                   <ng-template #stCell let-row let-col="col">
@@ -56,15 +60,28 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
                       @case ('member') { <strong>{{ row.name || row.email }}</strong> @if (row.name) { <span class="muted small"> {{ row.email }}</span> } }
                       @case ('role') {
                         <select class="sel" [attr.aria-label]="t('org.role')" [disabled]="!canChange(row)" [attr.aria-disabled]="roleBusy().has(row.userId) || null" [attr.aria-busy]="roleBusy().has(row.userId) || null" (change)="onRole(row, $event)">
-                          @for (r of roles; track r) { <option [value]="r" [selected]="row.role === r" [disabled]="r === 'owner' && myRole() !== 'owner'">{{ t('role.' + r) }}</option> }
+                          @for (r of roles; track r) { <option [value]="r" [selected]="!row.customRoleId && row.role === r" [disabled]="r === 'owner' && myRole() !== 'owner'">{{ t('role.' + r) }}</option> }
+                          @if (customRoles().length || row.customRoleId) {
+                            <optgroup [label]="t('roles.group')">
+                              @for (c of customRoles(); track c.id) { <option [value]="c.id" [selected]="row.customRoleId === c.id" [disabled]="row.role === 'owner' || (!rolesActive() && row.customRoleId !== c.id)">{{ c.name }}</option> }
+                              @if (row.customRoleId && !knownRole(row.customRoleId)) { <option [value]="row.customRoleId" selected disabled>{{ t('roles.unavailable') }}</option> }
+                            </optgroup>
+                          }
                         </select>
+                        @if (row.customRoleId && !knownRole(row.customRoleId) && rolesMissing()) { <span class="muted small block" data-test="role-inactive">{{ t('roles.inactiveMember') }}</span> }
                       }
                       @case ('project') {
                         @if (row.role === 'owner') { <span class="muted">{{ t('team.inherit') }}</span> }
                         @else {
-                          <select class="sel" [attr.aria-label]="t('team.override') + ' (' + ws.project()!.name + ')'" (change)="setOverride(row, $any($event.target).value)">
+                          <select class="sel" [attr.aria-label]="t('team.override') + ' (' + ws.project()!.name + ')'" [disabled]="!ws.can('manage_members')" (change)="setOverride(row, $any($event.target).value)">
                             <option value="" [selected]="!overrides()[row.userId]">{{ t('team.inherit') }}</option>
                             @for (r of projectRoles; track r) { <option [value]="r" [selected]="overrides()[row.userId] === r">{{ t('role.' + r) }}</option> }
+                            @if (customRoles().length || customOverride(row)) {
+                              <optgroup [label]="t('roles.group')">
+                                @for (c of customRoles(); track c.id) { <option [value]="c.id" [selected]="overrides()[row.userId] === c.id" [disabled]="!rolesActive() && overrides()[row.userId] !== c.id">{{ c.name }}</option> }
+                                @if (customOverride(row) && !knownRole(overrides()[row.userId])) { <option [value]="overrides()[row.userId]" selected disabled>{{ t('roles.unavailable') }}</option> }
+                              </optgroup>
+                            }
                           </select>
                         }
                       }
@@ -83,10 +100,12 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
                       @case ('email') { {{ row.email }} }
                       @case ('expiresAt') { {{ col.value(row) }} }
                       @case ('actions') {
+                        @if (manageMembers()) {
                         <span class="row tight">
                           <button st-button size="sm" type="button" (click)="resend(row)">{{ t('org.resend') }}</button>
                           <button st-button size="sm" variant="danger" type="button" (click)="revoking.set(row)">{{ t('org.revoke') }}</button>
                         </span>
+                        }
                       }
                     }
                   </ng-template>
@@ -102,10 +121,14 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
               </section>
             }
           }
+          @case ('roles') {
+            @if (!isAdmin()) { <st-empty-state [title]="t('org.adminOnly')" /> }
+            @else { <st-organization-roles [orgId]="ws.org()!.id" [info]="rolesInfo()" [loading]="rolesLoading()" [failed]="rolesFailed()" [missing]="rolesMissing()" [canManage]="manageMembers()" (changed)="load()" (reload)="load()" /> }
+          }
           @case ('usage') { <st-organization-usage [orgId]="ws.org()!.id" /> }
-          @case ('s3') { @if (isAdmin()) { <st-organization-s3-export [orgId]="ws.org()!.id" /> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
-          @case ('audit') { @if (isAdmin()) { <st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
-          @case ('sso') { @if (isAdmin()) { <st-organization-sso [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" /> } @else { <st-empty-state [title]="t('org.adminOnly')" /> } }
+          @case ('s3') { @if (manageOrg()) { <st-organization-s3-export [orgId]="ws.org()!.id" /> } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied('manage_organization') : ''" /> } }
+          @case ('audit') { @if (manageOrg()) { <st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /> } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied('manage_organization') : ''" /> } }
+          @case ('sso') { @if (manageOrg()) { <st-organization-sso [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" /> } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied('manage_organization') : ''" /> } }
           @case ('plan') {
             @if (ent.state() !== 'loading' && !ent.hosted()) {
             <section class="card stack" data-test="plan-card">
@@ -149,7 +172,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     .scroll { overflow-x: auto; } .card { min-width: 0; }
     .err { color: var(--danger-text); } .tight { gap: var(--sp-1); flex-wrap: nowrap; }
     .sel { min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
-    .sel:disabled, .sel[aria-busy=true] { opacity: .6; }
+    .sel:disabled, .sel[aria-busy=true] { opacity: .6; } .block { display: block; margin-top: var(--sp-1); max-width: 32ch; }
     /* the hint gets its own line under the title and the button instead of a squeezed middle column */
     .hint { flex: 1 1 100%; order: 3; margin: 0; }
     .limits { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-2) var(--sp-5); margin: 0; } dd { margin: 0; text-align: right; } dt { color: var(--text-2); }
@@ -168,10 +191,11 @@ export class OrganizationPage {
   protected readonly roles = ROLES;
   protected readonly projectRoles: ProjectMember['role'][] = ['admin', 'member', 'viewer'];
   /** Per-project role overrides of the selected project (FR-PRJ-07), by user id. Owners keep their organization role. */
-  protected readonly overrides = signal<Record<string, ProjectMember['role']>>({});
+  /** Per-project assignment of each member on the selected project, by user id: a built-in role, or the id of a custom role. */
+  protected readonly overrides = signal<Record<string, string>>({});
   protected readonly projectHere = computed(() => { const p = this.ws.project(); return !!p && p.organizationId === this.ws.org()?.id; });
   // Back from Stripe Checkout (?billing=…): open the Plan tab, whose billing card confirms the outcome.
-  protected readonly tab = signal((() => { const q = inject(ActivatedRoute).snapshot.queryParamMap; return q.has('billing') || q.get('tab') === 'plan' ? 'plan' : q.get('tab') === 'sso' ? 'sso' : 'members'; })());
+  protected readonly tab = signal((() => { const q = inject(ActivatedRoute).snapshot.queryParamMap; return q.has('billing') || q.get('tab') === 'plan' ? 'plan' : q.get('tab') === 'sso' ? 'sso' : q.get('tab') === 'roles' ? 'roles' : 'members'; })());
   protected readonly members = signal<Member[]>([]);
   /**
    * Members whose role change is in flight: their select is marked busy (aria-disabled, not `disabled`: a focused select that gets `disabled`
@@ -179,7 +203,7 @@ export class OrganizationPage {
    */
   protected readonly roleBusy = signal<ReadonlySet<string>>(new Set());
   /** The role each in-flight change is heading to (shown optimistically), so a reload triggered by another failure does not wipe it. */
-  private readonly pendingRoles = new Map<string, Role>();
+  private readonly pendingRoles = new Map<string, Pick<Member, 'role' | 'customRoleId'>>();
   protected readonly invitations = signal<Invitation[]>([]);
   protected readonly detail = signal<OrgDetail | null>(null);
   /** What the server really applies (plan allowance, hosted offer, self-hosted: no cap): the plan row of `detail` alone can differ from it. */
@@ -202,9 +226,24 @@ export class OrganizationPage {
 
   protected readonly myRole = computed(() => this.ws.org()?.role);
   protected readonly isAdmin = computed(() => this.myRole() === 'owner' || this.myRole() === 'admin');
+  /** Owner, or admin without a custom role (no custom role keeps member management). */
+  protected readonly manageMembers = computed(() => this.isAdmin() && this.ws.orgCan('manage_members'));
+  protected readonly manageOrg = computed(() => this.isAdmin() && this.ws.orgCan('manage_organization'));
+  protected readonly blockedTitle = computed(() => this.t(this.isAdmin() ? 'capability.title' : 'org.adminOnly'));
+  protected orgDenied(cap: Capability): string { return deniedText(this.t, this.ws.org()?.restriction ?? null, cap); }
+  /** Custom roles of the organization (module custom_roles), for the role selects and the Roles tab. */
+  protected readonly rolesInfo = signal<CustomRolesInfo | null>(null);
+  protected readonly rolesLoading = signal(false);
+  protected readonly rolesFailed = signal(false);
+  /** The commercial edition is not loaded: stored custom roles cannot be read, their members act as viewers (strict fallback). */
+  protected readonly rolesMissing = signal(false);
+  protected readonly customRoles = computed(() => this.rolesInfo()?.roles ?? []);
+  protected readonly rolesActive = computed(() => !!this.rolesInfo()?.moduleActive);
+  protected knownRole(id: string | null | undefined): boolean { return !!id && this.customRoles().some((c) => c.id === id); }
+  protected customOverride(m: Member): boolean { const v = this.overrides()[m.userId]; return !!v && !isBuiltIn(v); }
   protected readonly orgOptions = computed(() => this.ws.orgs().map((o) => ({ value: o.id, label: o.name })));
   protected readonly roleOptions = computed(() => ROLES.filter((r) => r !== 'owner' || this.myRole() === 'owner').map((r) => ({ value: r, label: this.t('role.' + r) })));
-  protected readonly tabs = computed(() => ['members', 'usage', 'audit', 's3', 'sso', 'plan'].map((v) => ({ value: v, label: this.t('org.tab.' + v) })));
+  protected readonly tabs = computed(() => ['members', 'roles', 'usage', 'audit', 's3', 'sso', 'plan'].map((v) => ({ value: v, label: this.t('org.tab.' + v) })));
   protected readonly memberCols = computed<Column<Member>[]>(() => [
     { key: 'member', label: this.t('team.member') }, { key: 'role', label: this.t('org.role') },
     ...(this.projectHere() ? [{ key: 'project', label: this.t('team.override') }] : []), { key: 'actions', label: '' },
@@ -237,23 +276,27 @@ export class OrganizationPage {
     if (!project) return;
     try {
       const list = await firstValueFrom(this.settingsApi.members(project));
-      if (this.ws.project()?.id === project) this.overrides.set(Object.fromEntries(list.map((m) => [m.userId, m.role])));
+      if (this.ws.project()?.id === project) this.overrides.set(Object.fromEntries(list.map((m) => [m.userId, m.customRoleId ?? m.role])));
     } catch { /* the column then shows "inherit"; saving still reports its own error */ }
   }
 
+  /** '' goes back to the organization role, a built-in role sets a project role, anything else is a custom role on this project. */
   protected async setOverride(m: Member, value: string): Promise<void> {
     const p = this.ws.project();
     if (!p) return;
-    const role = (value || null) as ProjectMember['role'] | null, before = this.overrides();
-    const next = { ...before }; if (role) next[m.userId] = role; else delete next[m.userId];
+    const before = this.overrides();
+    const next = { ...before }; if (value) next[m.userId] = value; else delete next[m.userId];
     this.overrides.set(next); // optimistic
     try {
-      await firstValueFrom(role ? this.settingsApi.setMember(p.id, m.userId, role) : this.settingsApi.removeMember(p.id, m.userId));
+      await firstValueFrom(!value ? this.settingsApi.removeMember(p.id, m.userId)
+        : isBuiltIn(value) ? this.settingsApi.setMember(p.id, m.userId, value as ProjectMember['role'])
+        : this.settingsApi.setMemberCustomRole(p.id, m.userId, value));
       this.toasts.show(this.t('settings.saved'), 'success');
-    } catch { this.overrides.set(before); this.toasts.show(this.t('settings.saveFailed'), 'error'); }
+      if (value && !isBuiltIn(value)) void this.loadRoles(); // usage counts
+    } catch (err) { this.overrides.set(before); this.toasts.show(this.t(value && !isBuiltIn(value) ? roleErrorKey(err) : 'settings.saveFailed'), 'error'); }
   }
 
-  protected canChange(m: Member): boolean { return m.role !== 'owner' || this.myRole() === 'owner'; }
+  protected canChange(m: Member): boolean { return this.manageMembers() && (m.role !== 'owner' || this.myRole() === 'owner'); }
 
   protected async load(): Promise<void> {
     const o = this.ws.org();
@@ -264,10 +307,27 @@ export class OrganizationPage {
       firstValueFrom(this.api.get(o.id)).then((d) => { if (!stale()) this.detail.set(d); }, () => { if (!stale()) this.detail.set(null); });
       void this.loadLimits(o.id, stale);
       if (this.isAdmin()) {
-        const [m, i] = await Promise.all([firstValueFrom(this.api.members(o.id)), firstValueFrom(this.api.invitations(o.id))]);
+        void this.loadRoles();
+        // Invitations need member management, which a custom role never keeps: without it the list is not asked for.
+        const [m, i] = await Promise.all([firstValueFrom(this.api.members(o.id)), this.manageMembers() ? firstValueFrom(this.api.invitations(o.id)) : Promise.resolve([] as Invitation[])]);
         if (!stale()) { this.members.set(m); this.invitations.set(i); }
       }
     } catch { if (!stale()) this.error.set(this.t('keys.loadFailed')); } finally { if (!stale()) this.loading.set(false); }
+  }
+
+  /** Custom roles: a 404 means the commercial edition is not there (the module cannot exist), anything else a failed read. */
+  private async loadRoles(): Promise<void> {
+    const o = this.ws.org();
+    if (!o) return;
+    this.rolesLoading.set(true); this.rolesFailed.set(false);
+    try {
+      const info = await firstValueFrom(this.api.customRoles(o.id));
+      if (this.ws.org()?.id === o.id) { this.rolesInfo.set(info); this.rolesMissing.set(false); }
+    } catch (err) {
+      if (this.ws.org()?.id !== o.id) return;
+      this.rolesInfo.set(null);
+      if (err instanceof HttpErrorResponse && err.status === 404) this.rolesMissing.set(true); else this.rolesFailed.set(true);
+    } finally { if (this.ws.org()?.id === o.id) this.rolesLoading.set(false); }
   }
 
   /** The limits the server really applies; without them the page falls back on the plan row. */
@@ -322,7 +382,7 @@ export class OrganizationPage {
   /** Change event of a role select: while that member's change is in flight the choice is refused and the select shows the role again. */
   protected onRole(m: Member, e: Event): void {
     const sel = e.target as HTMLSelectElement;
-    if (this.roleBusy().has(m.userId)) { sel.value = m.role; return; }
+    if (this.roleBusy().has(m.userId)) { sel.value = m.customRoleId ?? m.role; return; }
     void this.setRole(m, sel.value);
   }
 
@@ -331,22 +391,30 @@ export class OrganizationPage {
     if (!o || this.roleBusy().has(m.userId)) return;
     const stale = () => this.ws.org()?.id !== o.id;
     const setBusy = (on: boolean) => this.roleBusy.update((s) => { const n = new Set(s); if (on) n.add(m.userId); else n.delete(m.userId); return n; });
-    const patch = (r: Role) => this.members.update((a) => a.map((x) => (x.userId === m.userId ? { ...x, role: r } : x)));
+    const patch = (v: Pick<Member, 'role' | 'customRoleId'>) => this.members.update((a) => a.map((x) => (x.userId === m.userId ? { ...x, ...v } : x)));
+    // A built-in role replaces any custom role (the server clears it); a custom role sets its base as the built-in role.
+    const custom = isBuiltIn(role) ? null : this.customRoles().find((c) => c.id === role) ?? null;
+    if (!isBuiltIn(role) && !custom) return;
+    const target = custom ? { role: custom.baseRole as Role, customRoleId: custom.id } : { role: role as Role, customRoleId: null };
     setBusy(true);
-    this.pendingRoles.set(m.userId, role as Role);
-    patch(role as Role); // optimistic
-    try { await firstValueFrom(this.api.setRole(o.id, m.userId, role as Role)); this.toasts.show(this.t('settings.saved'), 'success'); }
+    this.pendingRoles.set(m.userId, target);
+    patch(target); // optimistic
+    try {
+      await firstValueFrom(custom ? this.api.assignCustomRole(o.id, m.userId, custom.id) : this.api.setRole(o.id, m.userId, role as Role));
+      this.toasts.show(this.t('settings.saved'), 'success');
+      if (custom || m.customRoleId) void this.loadRoles(); // usage counts
+    }
     catch (err) {
       this.pendingRoles.delete(m.userId);
-      this.toasts.show(this.memberError(err, 'org.roleFailed'), 'error');
+      this.toasts.show(custom ? this.t(roleErrorKey(err)) : this.memberError(err, 'org.roleFailed'), 'error');
       if (!stale()) {
         // What the server holds is the truth: reload it rather than restore a snapshot. Changes of other members still in flight are shown
         // as they were chosen (their own outcome comes later). If even that fails, put this row's role back.
         try {
           const list = await firstValueFrom(this.api.members(o.id));
-          if (!stale()) this.members.set(list.map((x) => { const r = this.pendingRoles.get(x.userId); return r ? { ...x, role: r } : x; }));
+          if (!stale()) this.members.set(list.map((x) => { const r = this.pendingRoles.get(x.userId); return r ? { ...x, ...r } : x; }));
         }
-        catch { if (!stale()) patch(m.role); }
+        catch { if (!stale()) patch({ role: m.role, customRoleId: m.customRoleId ?? null }); }
       }
     } finally { this.pendingRoles.delete(m.userId); setBusy(false); }
   }

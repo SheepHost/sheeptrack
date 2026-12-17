@@ -20,9 +20,9 @@ import { ProjectGate } from '../observe/project-gate';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
-      <div class="page-head"><h1>{{ t('nav.cohorts') }}</h1><st-help-link view="cohorts" />@if (ws.canWrite() && a.data()?.length !== 0) { <button st-button variant="primary" type="button" (click)="openNew()">{{ t('cohorts.new') }}</button> }</div>
+      <div class="page-head"><h1>{{ t('nav.cohorts') }}</h1><st-help-link view="cohorts" />@if (ws.can('manage_cohorts') && a.data()?.length !== 0) { <button st-button variant="primary" type="button" (click)="openNew()">{{ t('cohorts.new') }}</button> }</div>
       <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!a.data()" [empty]="a.data()?.length === 0" [emptyTitle]="t('cohorts.none')" [emptyText]="t('cohorts.noneText')" (retry)="a.reload()">
-        @if (ws.canWrite()) { <button empty-action st-button variant="primary" type="button" (click)="openNew()">{{ t('cohorts.new') }}</button> }
+        @if (ws.can('manage_cohorts')) { <button empty-action st-button variant="primary" type="button" (click)="openNew()">{{ t('cohorts.new') }}</button> }
         <st-table [columns]="cols()" [rows]="a.data() ?? []" [caption]="t('nav.cohorts')">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
