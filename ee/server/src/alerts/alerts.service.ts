@@ -502,7 +502,7 @@ function nextState(state: string, breached: boolean | null): string {
 /** `undefined` = leave the address alone, `null` = remove it, else the address. */
 const targetValue = (v: string | null | undefined): string | null | undefined => {
   if (v === undefined) return undefined;
-  return v === null || !v.trim() ? null : v;
+  return v?.trim() ? v : null;
 };
 
 /** A field of an edit: absent keeps what the rule has, `null` clears it. */
