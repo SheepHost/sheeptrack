@@ -6,8 +6,7 @@ import { isHex6, onPrimary } from './consent.model';
  * Faithful live render of packages/sdk-web/src/consent.ts: the SDK module mounts itself on document.body with a fixed overlay,
  * so it cannot be hosted in a card; this copies its markup and CSS (same class names and variables) inside a Shadow DOM,
  * with the overlay positioned against the stage instead of the viewport. Keep in sync with the SDK file.
- * The default colours (.w and .w.d) follow the Fusion palette (teal #007C80 / #3ED6D0, white / #1C1C1E). The SDK banner
- * (packages/sdk-web/src/consent.ts, --ap / --abg defaults) still ships the former green #004D40 and hsl() neutrals: update it to these values.
+ * The default colours (.w and .w.d) are the SDK's --abg / --afg / --ap / --apf defaults (teal #007C80 / #3ED6D0, white / #1C1C1E).
  */
 @Component({
   selector: 'st-consent-preview',
