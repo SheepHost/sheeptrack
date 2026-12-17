@@ -17,12 +17,14 @@ const project = {
 };
 const session = { id: 'S1', distinctId: 'user_1', environment: 'prod', startedAt: '2026-11-24T10:00:00.000Z', endedAt: '2026-11-24T10:00:05.000Z', durationMs: 5000, entryUrl: '/', platform: 'web', os: null, appVersion: null, country: null, errorCount: 0, hasReplay: true };
 const chunk = { seq: 0, kind: 'dom', bytes: 10, firstTs: session.startedAt, lastTs: session.endedAt };
+// Same shape as the server's PLAN_UPCOMING: sold with the plan, not shipped yet.
+const PREMIUM_UPCOMING = ['ai_replay', 'alerts', 'scheduled_reports', 'custom_domain'];
 const catalog = {
   enabled: true, defaultCurrency: 'eur', currencies: ['eur'],
   plans: [
     { key: 'free', name: 'Free', prices: {}, limits: { events_per_month: 10000 }, modules: [], projects: 1 },
-    { key: 'premium', name: 'Premium', prices: { eur: { unitAmount: 1999, interval: 'month' } }, limits: { events_per_month: 1_000_000 }, modules: ['extended_replay', 's3_export'], upcoming: ['ai_replay'], projects: null },
-    { key: 'enterprise', name: 'Enterprise', prices: { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 } }, limits: {}, modules: ['extended_replay', 's3_export', 'sso', 'audit_log_advanced'], upcoming: ['ai_replay'], projects: null },
+    { key: 'premium', name: 'Premium', prices: { eur: { unitAmount: 1999, interval: 'month' } }, limits: { events_per_month: 1_000_000 }, modules: ['extended_replay', 's3_export'], upcoming: PREMIUM_UPCOMING, projects: null },
+    { key: 'enterprise', name: 'Enterprise', prices: { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 } }, limits: {}, modules: ['extended_replay', 's3_export', 'sso', 'audit_log_advanced'], upcoming: [...PREMIUM_UPCOMING, 'custom_roles', 'scim'], projects: null },
   ],
 };
 const billing = { enabled: true, status: 'none', plan: null, billingPlan: 'free', seats: null, members: 1, invitations: 0, minSeats: 3, pendingChange: null, currentPeriodEnd: null,
