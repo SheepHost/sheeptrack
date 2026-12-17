@@ -25,7 +25,7 @@ test('change: counts are relative, rates are in points, a zero base reads "new",
 
 test('formatting follows the language: separators, the percent sign, explicit signs', () => {
   assert.equal(formatValue(1234.5, 'number', 'en'), '1,234.5');
-  assert.match(formatValue(1234.5, 'number', 'fr'), /^1 234,5$/);
+  assert.match(formatValue(1234.5, 'number', 'fr'), /^1\u202f234,5$/);
   assert.equal(formatValue(0.1234, 'percent', 'en'), '12.3%');
   assert.equal(formatValue(0.1234, 'percent', 'fr'), '12,3 %');
   assert.equal(formatValue(null, 'number', 'en'), '–');
