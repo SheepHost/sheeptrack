@@ -79,6 +79,7 @@ test('summaries: every analysis type gives something readable, odd or empty resu
 
 const MODEL: ReportModel = {
   lang: 'en', frequency: 'weekly', dashboardName: 'Growth <b>"Q4"</b> & co', projectName: 'Shop', orgName: 'Acme', period: { from: { y: 2026, m: 12, d: 14 }, to: { y: 2026, m: 12, d: 20 } },
+  // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- test payload: the test below checks that this title comes out escaped
   widgets: [summarize('trends', 'Signups <script>alert(1)</script>', TRENDS, undefined, en), unavailable('Broken one', 'funnel'), summarize('trends', 'None', { series: [] }, undefined, en)],
   emptyDashboard: false, openUrl: 'https://sheeptrack.example/dashboards/d?org=o&project=p', unsubscribeUrl: 'https://sheeptrack.example/api/v1/report-unsubscribe?token=abc', isTest: false,
 };
