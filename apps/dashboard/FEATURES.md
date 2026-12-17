@@ -26,7 +26,7 @@ Rules: animate only `transform`/`opacity`; use `var(--dur-*)`, `var(--ease)`, `v
 Lists show `i18n.recent(d)` ("Today, 10:09" / "Yesterday, 10:09", full date beyond) with `i18n.date(d)` in a `title`; detail views keep `i18n.date()`.
 
 ## Premium modules
-Wrap a screen that needs a paid module in `<st-premium-gate module="<key>">` (`features/organization/premium-gate.ts`): locked, it shows a "premium module" card instead. The server still enforces (402). Example: Organization > SSO / Provisioning shows the SSO settings, then `st-organization-scim` (module `scim`: SCIM tokens shown once, base URL to copy, default role and group-to-role mapping, recent SCIM activity; admins read, owners change).
+Wrap a screen that needs a paid module in `<st-premium-gate module="<key>">` (`features/organization/premium-gate.ts`): locked, it shows a "premium module" card instead. The server still enforces (402). Example: Organization > SSO / Provisioning shows the SSO settings, then `st-organization-scim` (module `scim`: SCIM tokens shown once, base URL to copy, default role and group-to-role mapping, recent SCIM activity; admins read, owners change). When the module lapses, the page also shows `st-organization-scim [lapsed]` under the locked card: only the tokens left over, so an owner can still revoke them.
 
 ## Settings
 `Settings` (`core/settings.ts`): `reducedMotion()` signal (user setting wins over OS) - check it before any JS animation. Theme / transparency are handled by CSS via `data-*` on `<html>`.

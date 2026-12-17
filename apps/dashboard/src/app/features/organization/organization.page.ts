@@ -111,6 +111,8 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
             @if (isAdmin()) {
               <st-organization-sso [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" />
               <st-premium-gate module="scim"><st-organization-scim [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" /></st-premium-gate>
+              <!-- Module lapsed: tokens left over can still be revoked (the section shows nothing when there are none). -->
+              @if (ent.locked('scim')) { <st-organization-scim [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" [lapsed]="true" /> }
             } @else { <st-empty-state [title]="t('org.adminOnly')" /> }
           }
           @case ('plan') {

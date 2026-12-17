@@ -1920,6 +1920,7 @@
   "org.scim.title": "Provisioning (SCIM)",
   "org.scim.hint": "Okta, Microsoft Entra ID and other identity providers can add, update and remove the members of this organization for you. Give your provider the base URL and a token from this page. Addresses must be on a verified domain (see above), unless the person is already a member.",
   "org.scim.inactive": "SCIM provisioning is no longer part of your plan: requests from your identity provider are refused. Members already provisioned keep their access.",
+  "org.scim.lapsedTokens": "SCIM provisioning is no longer part of your plan: your identity provider can no longer use these tokens. Members already provisioned keep their access. You can revoke the tokens left over.",
   "org.scim.ownerOnly": "Only the owner can create tokens and change roles.",
   "org.scim.baseUrl": "Base URL:",
   "org.scim.copy": "Copy",

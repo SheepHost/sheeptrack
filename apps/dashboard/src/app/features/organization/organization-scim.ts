@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
@@ -26,10 +27,36 @@ export const activityKey = (action: string) => 'org.scim.act.' + action.replace(
  */
 @Component({
   selector: 'st-organization-scim',
-  imports: [Button, ConfirmSheet, EmptyState, Input, Select, Skeleton],
+  imports: [Button, ConfirmSheet, EmptyState, Input, NgTemplateOutlet, Select, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (unavailable()) {
+    <ng-template #tokenList let-tokens>
+      @for (k of tokens; track k.id) {
+        <div class="token row" data-test="scim-token">
+          <div class="grow">
+            <strong>{{ k.name }}</strong> <code class="muted">{{ k.prefix }}…</code>
+            <p class="muted small">{{ t('org.scim.createdAt', { date: i18n.date(k.createdAt) }) }} ·
+              {{ k.lastUsedAt ? t('org.scim.lastUsed', { date: i18n.recent(k.lastUsedAt) }) : t('org.scim.neverUsed') }}</p>
+          </div>
+          <button st-button size="sm" variant="danger" type="button" [disabled]="!owner() || !!busy()" (click)="revoking.set(k)">{{ t('org.scim.revoke') }}</button>
+        </div>
+      } @empty {
+        <p class="muted small">{{ t('org.scim.tokens.empty') }}</p>
+      }
+    </ng-template>
+    @if (lapsed()) {
+      <!-- Module lapsed (shown under the premium card): only the tokens left over, to revoke them. Nothing when there are none. -->
+      @if (state(); as s) {
+        @if (s.tokens.length) {
+          <section class="stack card" data-test="scim-lapsed">
+            <h2>{{ t('org.scim.title') }}</h2>
+            <p class="muted small" role="status">{{ t('org.scim.lapsedTokens') }}</p>
+            @if (!owner()) { <p class="muted small">{{ t('org.scim.ownerOnly') }}</p> }
+            <ng-container *ngTemplateOutlet="tokenList; context: { $implicit: s.tokens }" />
+          </section>
+        }
+      }
+    } @else if (unavailable()) {
       <st-empty-state [title]="t('org.scim.unavailable')" data-test="scim-unavailable" />
     } @else if (failed()) {
       <st-empty-state [title]="t('org.scim.loadFailed')" />
@@ -57,18 +84,7 @@ export const activityKey = (action: string) => 'org.scim.act.' + action.replace(
                 </div>
               </div>
             }
-            @for (k of s.tokens; track k.id) {
-              <div class="token row" data-test="scim-token">
-                <div class="grow">
-                  <strong>{{ k.name }}</strong> <code class="muted">{{ k.prefix }}…</code>
-                  <p class="muted small">{{ t('org.scim.createdAt', { date: i18n.date(k.createdAt) }) }} ·
-                    {{ k.lastUsedAt ? t('org.scim.lastUsed', { date: i18n.recent(k.lastUsedAt) }) : t('org.scim.neverUsed') }}</p>
-                </div>
-                <button st-button size="sm" variant="danger" type="button" [disabled]="!owner() || !!busy()" (click)="revoking.set(k)">{{ t('org.scim.revoke') }}</button>
-              </div>
-            } @empty {
-              <p class="muted small">{{ t('org.scim.tokens.empty') }}</p>
-            }
+            <ng-container *ngTemplateOutlet="tokenList; context: { $implicit: s.tokens }" />
             <form class="row add" (submit)="create($event)" novalidate>
               <st-input [label]="t('org.scim.tokenName')" [placeholder]="t('org.scim.tokenNamePlaceholder')" [(value)]="name" [error]="nameError()" />
               <button st-button variant="primary" type="submit" [loading]="busy() === 'create'" [disabled]="!owner() || !s.moduleActive || (!!busy() && busy() !== 'create')">{{ t('org.scim.create') }}</button>
@@ -127,6 +143,8 @@ export class OrganizationScim {
   readonly orgId = input.required<string>();
   /** Only owners change provisioning (the server checks it too); admins can read it. */
   readonly owner = input(false);
+  /** The organization no longer has the module: only the tokens left over show, so an owner can still revoke them. */
+  readonly lapsed = input(false);
   private readonly api = inject(OrganizationApi);
   protected readonly toasts = inject(Toasts);
   protected readonly i18n = inject(I18n);
