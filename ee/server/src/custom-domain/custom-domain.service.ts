@@ -8,10 +8,10 @@ import { PrismaService } from '@sheeptrack/server/core/prisma.service.js';
 import { safeFetch } from '@sheeptrack/server/core/ssrf.js';
 import type { Principal } from '@sheeptrack/server/core/tenant-context.js';
 import { TooManyRequestsException } from '@sheeptrack/server/core/too-many-requests.js';
-import { Prisma } from '@sheeptrack/server/generated/prisma/client.js';
+import { type CustomDomain, Prisma } from '@sheeptrack/server/generated/prisma/client.js';
 import { CUSTOM_DOMAIN_GRACE_DAYS, DOMAIN_CHECK_PATH, type CustomHostEntry, type CustomHosts, graceOver } from '@sheeptrack/server/modules/custom-hosts.js';
 import { MODULE_GATE, type ModuleGate } from '@sheeptrack/server/modules/gate.js';
-import { checkDns, defaultResolver, dnsRecords, type DnsResolver } from './dns-check.js';
+import { checkDns, defaultResolver, dnsRecords, type DnsResolver, type DnsResult } from './dns-check.js';
 import { DokployClient, DokployError } from './dokploy.js';
 import { parseHostname } from './hostname.js';
 
@@ -26,6 +26,9 @@ export interface IndexRow {
 
 export type ProbeResult = { ok: true } | { ok: false; detail: string };
 
+/** One check pass of a domain: its row, updated as the steps write it. */
+interface StepContext { orgId: string; id: string; now: Date; r: CustomDomain }
+
 /** Domains per project: a site needs one, a few cover staging and a second brand. */
 export const MAX_DOMAINS_PER_PROJECT = 5;
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
@@ -39,11 +42,12 @@ const CHECK_NOW_COOLDOWN_S = 10;
 /** When to look again, by state: often while the customer is setting DNS up or the certificate is coming, rarely once it works. */
 export function nextCheckDelay(status: DomainStatus, createdAt: Date, verifiedAt: Date | null, now: Date): number {
   const since = (d: Date) => now.getTime() - d.getTime();
+  const settingUp = () => (since(createdAt) < 48 * HOUR ? 5 * MINUTE : 6 * HOUR);
   switch (status) {
-    case 'pending_dns': return since(createdAt) < 48 * HOUR ? 5 * MINUTE : 6 * HOUR;
+    case 'pending_dns': return settingUp();
     case 'cert_pending':
     case 'waiting_operator': return verifiedAt && since(verifiedAt) < HOUR ? 2 * MINUTE : 15 * MINUTE;
-    case 'error': return verifiedAt ? 30 * MINUTE : since(createdAt) < 48 * HOUR ? 5 * MINUTE : 6 * HOUR;
+    case 'error': return verifiedAt ? 30 * MINUTE : settingUp();
     case 'active': return 6 * HOUR;
     case 'removed': return 6 * HOUR;
   }
@@ -65,7 +69,7 @@ export class CustomDomainService implements CustomHosts, OnModuleInit, OnModuleD
   private readonly log = new Logger('CustomDomain');
   private hosts = new Map<string, CustomHostEntry>();
   private active = new Map<string, { hostname: string; moduleLostAt: Date | null }>();
-  private timers: ReturnType<typeof setInterval>[] = [];
+  private readonly timers: ReturnType<typeof setInterval>[] = [];
   private ticking = false;
   private loaded = false;
   /** Replaceable in tests: DNS answers, the end-to-end HTTPS probe, Dokploy and the clock. */
@@ -79,8 +83,10 @@ export class CustomDomainService implements CustomHosts, OnModuleInit, OnModuleD
   async onModuleInit() {
     await this.refresh().catch((e: Error) => this.log.error(`custom domains: index not loaded (${e.message}); customer hosts answer 503 until the next refresh`));
     // Plain timers rather than @nestjs/schedule: ee/ declares no dependency on it. The job takes a lock, so replicas never check twice.
-    this.timers.push(setInterval(() => void this.refresh().catch((e: Error) => this.log.warn(`custom domains: refresh failed (${e.message})`)), REFRESH_MS));
-    this.timers.push(setInterval(() => void this.tick(), TICK_MS));
+    this.timers.push(
+      setInterval(() => { this.refresh().catch((e: Error) => this.log.warn(`custom domains: refresh failed (${e.message})`)); }, REFRESH_MS),
+      setInterval(() => { this.tick().catch((e: Error) => this.log.error(`custom domains: job failed (${e.message})`)); }, TICK_MS),
+    );
     for (const t of this.timers) t.unref();
   }
   onModuleDestroy() { for (const t of this.timers) clearInterval(t); }
@@ -215,50 +221,84 @@ export class CustomDomainService implements CustomHosts, OnModuleInit, OnModuleD
   private async step(orgId: string, id: string): Promise<void> {
     const found = await this.prisma.withOrg(orgId, (tx) => tx.customDomain.findUnique({ where: { id } }));
     if (!found || found.status === 'removed' || !found.projectId) return;
-    let r = found;
-    const now = this.now();
-    const save = (status: DomainStatus, data: Prisma.CustomDomainUpdateInput = {}) => this.prisma.withOrg(orgId, (tx) => tx.customDomain.update({
+    const c: StepContext = { orgId, id, now: this.now(), r: found };
+    const dns = await checkDns(this.resolver, found.hostname, found.verificationToken, config.customDomain.cnameTarget);
+    if (!(await this.verifyStep(c, dns))) return;
+    if (!(await this.registerStep(c))) return;
+    await this.probeStep(c);
+  }
+
+  /** Saves the outcome of a pass; the next check is scheduled from the row as it stands now (verified or not). */
+  private save(c: StepContext, status: DomainStatus, data: Prisma.CustomDomainUpdateInput = {}) {
+    const { orgId, id, now, r } = c;
+    return this.prisma.withOrg(orgId, (tx) => tx.customDomain.update({
       where: { id }, data: { lastError: null, lastErrorDetail: null, ...data, status, lastCheckedAt: now, nextCheckAt: new Date(now.getTime() + nextCheckDelay(status, r.createdAt, r.verifiedAt, now)) },
     }));
-    const fail = (status: DomainStatus, reason: string, detail?: string | null) => save(status, { lastError: reason, lastErrorDetail: detail ?? null });
+  }
 
-    const dns = await checkDns(this.resolver, r.hostname, r.verificationToken, config.customDomain.cnameTarget);
-    if (!r.verifiedAt) {
-      if (!dns.ok) return void (await fail('pending_dns', dns.reason, dns.detail));
-      // Verifying needs the module; a domain verified earlier keeps routing through the grace period.
-      if (!(await this.gate.has(orgId, 'custom_domain'))) return void (await fail('pending_dns', 'module_required'));
-      try {
-        r = await this.prisma.withOrg(orgId, (tx) => tx.customDomain.update({ where: { id }, data: { verifiedAt: now, status: this.dokploy ? 'cert_pending' : 'waiting_operator' } }));
-      } catch (e) {
-        // Another organization verified the same name first: one live owner per host name (unique index).
-        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return void (await fail('error', 'hostname_taken'));
-        throw e;
-      }
-      this.log.log(`custom domain ${r.hostname} verified (organization ${orgId})`);
-    } else if (!dns.ok && !dns.transient) {
+  private fail(c: StepContext, status: DomainStatus, reason: string, detail?: string | null) {
+    return this.save(c, status, { lastError: reason, lastErrorDetail: detail ?? null });
+  }
+
+  /** DNS step: verifies a new domain (records right and module held), or reports a verified one whose records moved. False when the pass stops here. */
+  private async verifyStep(c: StepContext, dns: DnsResult): Promise<boolean> {
+    if (c.r.verifiedAt) {
       // Verified, and the customer moved the record: reported, and the host keeps routing. A resolver hiccup changes nothing.
-      return void (await fail('error', dns.reason, dns.detail));
+      if (dns.ok || dns.transient) return true;
+      await this.fail(c, 'error', dns.reason, dns.detail);
+      return false;
     }
+    if (!dns.ok) {
+      await this.fail(c, 'pending_dns', dns.reason, dns.detail);
+      return false;
+    }
+    // Verifying needs the module; a domain verified earlier keeps routing through the grace period.
+    if (!(await this.gate.has(c.orgId, 'custom_domain'))) {
+      await this.fail(c, 'pending_dns', 'module_required');
+      return false;
+    }
+    try {
+      c.r = await this.prisma.withOrg(c.orgId, (tx) => tx.customDomain.update({ where: { id: c.id }, data: { verifiedAt: c.now, status: this.dokploy ? 'cert_pending' : 'waiting_operator' } }));
+    } catch (e) {
+      // Another organization verified the same name first: one live owner per host name (unique index).
+      if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')) throw e;
+      await this.fail(c, 'error', 'hostname_taken');
+      return false;
+    }
+    this.log.log(`custom domain ${c.r.hostname} verified (organization ${c.orgId})`);
+    return true;
+  }
 
-    if (this.dokploy && !r.dokployDomainId) {
-      try {
-        const domainId = await this.dokploy.ensure(r.hostname);
-        r = await this.prisma.withOrg(orgId, (tx) => tx.customDomain.update({ where: { id }, data: { dokployDomainId: domainId } }));
-        this.log.log(`custom domain ${r.hostname} registered in Dokploy`);
-      } catch (e) {
-        if (!(e instanceof DokployError)) throw e;
-        this.log.warn(`custom domain ${r.hostname}: ${e.message}`);
-        return void (await fail('error', e.reason, e.detail));
-      }
+  /** Dokploy step: registers the host once (HTTPS, Let's Encrypt). False when the pass stops here (Dokploy down or refusing). */
+  private async registerStep(c: StepContext): Promise<boolean> {
+    if (!this.dokploy || c.r.dokployDomainId) return true;
+    try {
+      const domainId = await this.dokploy.ensure(c.r.hostname);
+      c.r = await this.prisma.withOrg(c.orgId, (tx) => tx.customDomain.update({ where: { id: c.id }, data: { dokployDomainId: domainId } }));
+      this.log.log(`custom domain ${c.r.hostname} registered in Dokploy`);
+      return true;
+    } catch (e) {
+      if (!(e instanceof DokployError)) throw e;
+      this.log.warn(`custom domain ${c.r.hostname}: ${e.message}`);
+      await this.fail(c, 'error', e.reason, e.detail);
+      return false;
     }
-    const probe = await this.probe(r.hostname, r.id);
-    // Active stays active (the operator may have routed it by hand where the probe cannot see it); a failing probe is only reported.
-    if (r.status === 'active') return void (await (probe.ok ? save('active') : save('active', { lastError: 'https_failed', lastErrorDetail: probe.detail ?? null })));
+  }
+
+  /** HTTPS step: the end-to-end probe makes the domain active. */
+  private async probeStep(c: StepContext): Promise<void> {
+    const probe = await this.probe(c.r.hostname, c.r.id);
+    if (c.r.status === 'active') {
+      // Active stays active (the operator may have routed it by hand where the probe cannot see it); a failing probe is only reported.
+      await this.save(c, 'active', probe.ok ? {} : { lastError: 'https_failed', lastErrorDetail: probe.detail ?? null });
+      return;
+    }
     if (probe.ok) {
-      this.log.log(`custom domain ${r.hostname} active`);
-      return void (await save('active', { activatedAt: r.activatedAt ?? now }));
+      this.log.log(`custom domain ${c.r.hostname} active`);
+      await this.save(c, 'active', { activatedAt: c.r.activatedAt ?? c.now });
+      return;
     }
-    await fail(this.dokploy ? 'cert_pending' : 'waiting_operator', 'https_failed', probe.detail);
+    await this.fail(c, this.dokploy ? 'cert_pending' : 'waiting_operator', 'https_failed', probe.detail);
   }
 
   /**
@@ -282,7 +322,10 @@ export class CustomDomainService implements CustomHosts, OnModuleInit, OnModuleD
     } else if (r.removedAt && this.now().getTime() - r.removedAt.getTime() > TOMBSTONE_MS) {
       // Forgetting the row reopens the host to the whole application: only once the proxy no longer routes it here (a compose keeps
       // its old domains until it is redeployed).
-      if ((await this.probe(r.hostname, r.id)).ok) return void this.log.warn(`custom domain ${r.hostname}: removed ${TOMBSTONE_MS / 86_400_000}+ days ago but still routed here; redeploy to drop it`);
+      if ((await this.probe(r.hostname, r.id)).ok) {
+        this.log.warn(`custom domain ${r.hostname}: removed ${TOMBSTONE_MS / 86_400_000}+ days ago but still routed here; redeploy to drop it`);
+        return;
+      }
       await this.prisma.withOrg(orgId, (tx) => tx.customDomain.delete({ where: { id } }));
     }
   }
@@ -301,6 +344,28 @@ export class CustomDomainService implements CustomHosts, OnModuleInit, OnModuleD
   async runJob(): Promise<void> {
     const rows = await this.rows();
     const now = this.now();
+    await this.stampModuleLoss(rows, now);
+    let done = 0;
+    // One row after the other on purpose: the PER_TICK budget, the per-domain locks and the Dokploy API (one call at a time) all assume it.
+    for (const r of rows) {
+      if (done >= PER_TICK) break;
+      const work = this.jobWork(r, now);
+      if (!work) continue;
+      if (work.counts) done++; // counted even when it fails: a failing domain must not stall the budget of the others
+      try {
+        await work.run();
+      } catch (e) {
+        this.log.warn(`custom domain ${r.hostname}: ${(e as Error).message}`);
+      }
+    }
+    await this.refresh().catch(() => undefined);
+  }
+
+  /**
+   * Stamps module_lost_at on the domains of organizations that lost the module (starts the grace period), clears it where it came back.
+   * One organization after the other, like the rest of the job: a background task that must not burst the database pool or the billing checks.
+   */
+  private async stampModuleLoss(rows: IndexRow[], now: Date): Promise<void> {
     const orgs = [...new Set(rows.filter((r) => r.status !== 'removed').map((r) => r.organization_id))];
     for (const orgId of orgs) {
       const has = await this.gate.has(orgId, 'custom_domain').catch(() => null);
@@ -308,26 +373,26 @@ export class CustomDomainService implements CustomHosts, OnModuleInit, OnModuleD
       const n = await this.prisma.withOrg(orgId, (tx) => tx.customDomain.updateMany({
         where: has ? { moduleLostAt: { not: null } } : { moduleLostAt: null }, data: { moduleLostAt: has ? null : now },
       }));
-      if (n.count) this.log.log(`custom domains of organization ${orgId}: module ${has ? 'back' : `lost, ${CUSTOM_DOMAIN_GRACE_DAYS}-day grace period starts`}`);
+      if (!n.count) continue;
+      const change = has ? 'back' : `lost, ${CUSTOM_DOMAIN_GRACE_DAYS}-day grace period starts`;
+      this.log.log(`custom domains of organization ${orgId}: module ${change}`);
     }
-    let done = 0;
-    for (const r of rows) {
-      if (done >= PER_TICK) break;
-      const tomb = r.status === 'removed' || !r.project_id;
-      try {
-        if (tomb && r.verified_at) {
-          if (r.dokploy_domain_id || r.status !== 'removed' || (this.dokploy && r.removed_at && now.getTime() - r.removed_at.getTime() > TOMBSTONE_MS)) { done++; await this.releaseTombstone(r.organization_id, r.id); }
-        } else if (tomb) {
-          await this.prisma.withOrg(r.organization_id, (tx) => tx.customDomain.delete({ where: { id: r.id } })); // project deleted before verification
-        } else if (r.next_check_at.getTime() <= now.getTime()) {
-          done++;
-          await withAdvisoryLock(`custom-domain:${r.id}`, () => this.step(r.organization_id, r.id));
-        }
-      } catch (e) {
-        this.log.warn(`custom domain ${r.hostname}: ${(e as Error).message}`);
-      }
+  }
+
+  /** What the job does with one row, if anything; `counts`: a check or a tombstone release uses the PER_TICK budget, a plain delete does not. */
+  private jobWork(r: IndexRow, now: Date): { counts: boolean; run: () => Promise<unknown> } | undefined {
+    const tomb = r.status === 'removed' || !r.project_id;
+    if (tomb && r.verified_at) {
+      const expired = !!this.dokploy && !!r.removed_at && now.getTime() - r.removed_at.getTime() > TOMBSTONE_MS;
+      if (!r.dokploy_domain_id && r.status === 'removed' && !expired) return undefined;
+      return { counts: true, run: () => this.releaseTombstone(r.organization_id, r.id) };
     }
-    await this.refresh().catch(() => undefined);
+    if (tomb) {
+      // Project deleted before verification.
+      return { counts: false, run: () => this.prisma.withOrg(r.organization_id, (tx) => tx.customDomain.delete({ where: { id: r.id } })) };
+    }
+    if (r.next_check_at.getTime() > now.getTime()) return undefined;
+    return { counts: true, run: () => withAdvisoryLock(`custom-domain:${r.id}`, () => this.step(r.organization_id, r.id)) };
   }
 
   // ---------- operator ----------

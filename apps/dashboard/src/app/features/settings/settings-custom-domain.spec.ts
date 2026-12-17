@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import en from '../../i18n/en.json';
 import { todo } from '../admin/admin-domains.page';
 import type { AdminCustomDomain, AdminCustomDomains } from '../admin/admin.api';
-import { addErrorKey, reasonKey, statusTone } from './settings-custom-domain';
+import { addErrorKey, checkErrorKey, reasonKey, removeErrorKey, statusTone } from './settings-custom-domain';
 
 const keys = en as Record<string, string>;
 const err = (status: number, reason?: string) => new HttpErrorResponse({ status, error: reason ? { reason } : null });
@@ -37,6 +37,19 @@ describe('custom domain: messages', () => {
     expect(statusTone('error')).toBe('danger');
     expect(statusTone('pending_dns')).toBe('neutral');
     for (const s of ['pending_dns', 'waiting_operator', 'cert_pending', 'active', 'error', 'removed']) expect(keys['domain.status.' + s]).toBeTruthy();
+  });
+
+  it('a failed "Check now" or removal names the cause, and every key exists', () => {
+    expect(checkErrorKey(429)).toBe('domain.err.tooSoon');
+    expect(checkErrorKey(402)).toBe('domain.err.locked');
+    expect(checkErrorKey(0)).toBe('domain.err.offline');
+    expect(checkErrorKey(500)).toBe('domain.err.checkFailed');
+    expect(checkErrorKey(404)).toBe('domain.err.checkFailed');
+    expect(removeErrorKey(409)).toBe('domain.err.busy');
+    expect(removeErrorKey(0)).toBe('domain.err.offline');
+    expect(removeErrorKey(500)).toBe('domain.err.removeFailed');
+    for (const s of [429, 402, 0, 500]) expect(keys[checkErrorKey(s)]).toBeTruthy();
+    for (const s of [409, 0, 500]) expect(keys[removeErrorKey(s)]).toBeTruthy();
   });
 });
 

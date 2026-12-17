@@ -20,6 +20,23 @@ test('normalizeHost: lower case, no port, no trailing dot; IPv6 literals and jun
   assert.equal(normalizeHost('sheeptrack_app:3000'), 'sheeptrack_app');
   for (const junk of ['x'.repeat(254), 'a b.com', 'stats.example.com/x', '[::1', '[]', '[zz]:80', ':443', '.', 'é.com']) assert.equal(normalizeHost(junk), INVALID_HOST, junk);
   assert.equal(normalizeHost('a'.repeat(253)), 'a'.repeat(253));
+  assert.equal(normalizeHost('stats.example.com...'), 'stats.example.com');
+  assert.equal(normalizeHost('...'), INVALID_HOST);
+});
+
+test('normalizeHost: a hostile Host header of dots or dashes is answered in linear time', () => {
+  // The old /\.+$/ took seconds on these; a Host header can be this long (Node allows 16 KB of headers, proxies more).
+  for (const [raw, want] of [
+    ['.'.repeat(100_000) + 'x', INVALID_HOST],
+    ['a' + '.'.repeat(100_000), 'a'],
+    ['stats.example.com' + '.'.repeat(100_000), 'stats.example.com'],
+    ['-'.repeat(100_000) + '.com', INVALID_HOST],
+    ['.'.repeat(50_000) + ':' + '.'.repeat(50_000) + 'x', INVALID_HOST],
+  ] as const) {
+    const t = performance.now();
+    assert.equal(normalizeHost(raw), want);
+    assert.ok(performance.now() - t < 500, `${raw.length} characters took ${performance.now() - t} ms`);
+  }
 });
 
 test('graceOver: 30 days after the module was lost, not before', () => {

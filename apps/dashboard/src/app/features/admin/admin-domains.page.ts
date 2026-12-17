@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, type OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
@@ -6,8 +6,8 @@ import { Badge, Button, ConfirmSheet, EmptyState, Skeleton, Toasts } from '../..
 import { AdminApi, AdminCustomDomain, AdminCustomDomains } from './admin.api';
 import { errorText } from './admin-common';
 
-const OPERATOR_ERRORS = ['still_routed', 'still_in_dokploy', 'not_removed', 'not_verified', 'no_compose'];
-const REASONS = ['cname_missing', 'cname_elsewhere', 'a_elsewhere', 'txt_missing', 'txt_mismatch', 'dns_timeout', 'module_required', 'hostname_taken', 'dokploy_unreachable', 'dokploy_rejected', 'https_failed'];
+const OPERATOR_ERRORS = new Set(['still_routed', 'still_in_dokploy', 'not_removed', 'not_verified', 'no_compose']);
+const REASONS = new Set(['cname_missing', 'cname_elsewhere', 'a_elsewhere', 'txt_missing', 'txt_mismatch', 'dns_timeout', 'module_required', 'hostname_taken', 'dokploy_unreachable', 'dokploy_rejected', 'https_failed']);
 
 /** What needs the operator: a verified domain to add in the proxy by hand, or a removed one to take out of it. */
 export function todo(v: AdminCustomDomains): { add: AdminCustomDomain[]; drop: AdminCustomDomain[] } {
@@ -122,7 +122,7 @@ export function todo(v: AdminCustomDomains): { add: AdminCustomDomain[]; drop: A
     .wrap { overflow-wrap: anywhere; } .nw { white-space: nowrap; } .err { color: var(--danger-text); } .warn { color: var(--warning); }
   `,
 })
-export class AdminDomainsPage {
+export class AdminDomainsPage implements OnInit {
   private readonly api = inject(AdminApi);
   private readonly toasts = inject(Toasts);
   protected readonly i18n = inject(I18n);
@@ -134,7 +134,7 @@ export class AdminDomainsPage {
   protected readonly releasing = signal<AdminCustomDomain | null>(null);
   protected readonly tasks = computed(() => { const v = this.data(); return v ? todo(v) : { add: [], drop: [] }; });
 
-  constructor() { void this.load(); }
+  ngOnInit(): void { this.load().catch((e: unknown) => this.error.set(errorText(this.t, e))); }
 
   protected async load(): Promise<void> {
     this.error.set('');
@@ -146,7 +146,7 @@ export class AdminDomainsPage {
   }
 
   protected reason(d: AdminCustomDomain, v: AdminCustomDomains): string {
-    const key = d.lastError && REASONS.includes(d.lastError) ? 'domain.reason.' + d.lastError : 'domain.reason.other';
+    const key = d.lastError && REASONS.has(d.lastError) ? 'domain.reason.' + d.lastError : 'domain.reason.other';
     return this.t(key, { host: d.displayName, target: v.target, detail: d.lastErrorDetail ?? '', txt: `_sheeptrack-domain.${d.hostname}` });
   }
 
@@ -159,7 +159,7 @@ export class AdminDomainsPage {
       await this.load();
     } catch (e) {
       const reason = (e as { error?: { reason?: string } })?.error?.reason;
-      this.toasts.show(reason && OPERATOR_ERRORS.includes(reason) ? this.t('admin.dom.err.' + reason) : errorText(this.t, e), 'error');
+      this.toasts.show(reason && OPERATOR_ERRORS.has(reason) ? this.t('admin.dom.err.' + reason) : errorText(this.t, e), 'error');
     } finally {
       this.busy.set(null);
     }

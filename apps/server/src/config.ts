@@ -1,4 +1,6 @@
 // Environment, read once at startup (CDC "Variables d'environnement"). Tests set process.env before importing the app.
+import { trimEndChar } from './core/trim.js';
+
 const e = process.env;
 
 function required(name: string): string {
@@ -93,7 +95,7 @@ export function dokploySettings(env: NodeJS.ProcessEnv): DokploySettings | undef
   try { base = new URL(url!); } catch { throw new Error(`DOKPLOY_URL is not a URL: "${url}"`); }
   if (!/^https?:$/.test(base.protocol)) throw new Error('DOKPLOY_URL must be an http(s) URL');
   return {
-    url: base.toString().replace(/\/+$/, ''), apiKey: apiKey!,
+    url: trimEndChar(base.toString(), '/'), apiKey: apiKey!,
     target: app ? { kind: 'application', applicationId: app } : { kind: 'compose', composeId: compose!, serviceName: pick('SERVICE_NAME') ?? 'app' },
     port: positiveInt('DOKPLOY_PORT', env.DOKPLOY_PORT, 3000),
   };

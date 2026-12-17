@@ -8,6 +8,13 @@ export class DokployError extends Error {
 type Fetch = typeof fetch;
 const TIMEOUT_MS = 10_000;
 
+/** The `message` of a Dokploy error body, cut to 80 characters; empty when the body is not JSON or has no text message. */
+export function errorMessageOf(text: string): string {
+  let message: unknown;
+  try { message = (JSON.parse(text) as { message?: unknown } | null)?.message; } catch { return ''; }
+  return typeof message === 'string' || typeof message === 'number' ? String(message).slice(0, 80) : '';
+}
+
 /**
  * Registers customer host names in Dokploy's Domains tab through its API (x-api-key), so Traefik routes them to the app and gets a
  * Let's Encrypt certificate. DOKPLOY_URL is the operator's own server, often on a private network: plain fetch with a deadline, not the
@@ -34,9 +41,8 @@ export class DokployClient {
     }
     const text = await res.text().catch(() => '');
     if (!res.ok) {
-      let code = '';
-      try { code = String((JSON.parse(text) as { code?: unknown; message?: unknown }).message ?? '').slice(0, 80); } catch { /* not JSON */ }
-      throw new DokployError('dokploy_rejected', `HTTP ${res.status}${code ? `: ${code}` : ''}`);
+      const code = errorMessageOf(text);
+      throw new DokployError('dokploy_rejected', code ? `HTTP ${res.status}: ${code}` : `HTTP ${res.status}`);
     }
     if (!text) return undefined as T;
     try { return JSON.parse(text) as T; } catch { throw new DokployError('dokploy_rejected', 'answer is not JSON'); }
@@ -78,7 +84,7 @@ export class DokployClient {
       await this.call('POST', 'domain.delete', { domainId: id });
     } catch (e) {
       // Deleted meanwhile (another replica, the operator): Dokploy answers 404, which is the state wanted.
-      if (e instanceof DokployError && /^HTTP 404/.test(e.detail)) return;
+      if (e instanceof DokployError && e.detail.startsWith('HTTP 404')) return;
       throw e;
     }
   }

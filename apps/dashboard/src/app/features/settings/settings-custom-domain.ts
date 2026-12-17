@@ -10,9 +10,9 @@ import { CustomDomain, CustomDomainStatus, CustomDomainView, SettingsApi } from 
 
 /** The server checks again on its own; the page reloads the list this often while a domain is still on its way. */
 const POLL_MS = 20_000;
-const WAITING: CustomDomainStatus[] = ['pending_dns', 'waiting_operator', 'cert_pending'];
-const REASONS = ['cname_missing', 'cname_elsewhere', 'a_elsewhere', 'txt_missing', 'txt_mismatch', 'dns_timeout', 'module_required', 'hostname_taken', 'dokploy_unreachable', 'dokploy_rejected', 'https_failed'];
-const ADD_ERRORS = ['hostname_empty', 'hostname_invalid', 'hostname_wildcard', 'hostname_ip', 'hostname_too_long', 'hostname_apex', 'hostname_internal', 'hostname_own', 'too_many'];
+const WAITING = new Set<CustomDomainStatus>(['pending_dns', 'waiting_operator', 'cert_pending']);
+const REASONS = new Set(['cname_missing', 'cname_elsewhere', 'a_elsewhere', 'txt_missing', 'txt_mismatch', 'dns_timeout', 'module_required', 'hostname_taken', 'dokploy_unreachable', 'dokploy_rejected', 'https_failed']);
+const ADD_ERRORS = new Set(['hostname_empty', 'hostname_invalid', 'hostname_wildcard', 'hostname_ip', 'hostname_too_long', 'hostname_apex', 'hostname_internal', 'hostname_own', 'too_many']);
 
 /** Message key of a refused add (reason codes of the server). */
 export function addErrorKey(e: unknown): string {
@@ -20,16 +20,37 @@ export function addErrorKey(e: unknown): string {
     if (e.status === 402) return 'domain.err.locked';
     if (e.status === 409) return 'domain.err.duplicate';
     if (e.status === 403) return 'domain.err.denied';
-    if (e.status === 400 && ADD_ERRORS.includes(e.error?.reason)) return 'domain.err.' + e.error.reason;
+    if (e.status === 400 && ADD_ERRORS.has(e.error?.reason)) return 'domain.err.' + e.error.reason;
     if (e.status === 0) return 'domain.err.offline';
   }
   return 'domain.err.generic';
 }
 
 /** Message key of the last failed check; unknown codes get a generic line (never blank). */
-export const reasonKey = (r: string | null): string => (r && REASONS.includes(r) ? 'domain.reason.' + r : 'domain.reason.other');
+export const reasonKey = (r: string | null): string => (r && REASONS.has(r) ? 'domain.reason.' + r : 'domain.reason.other');
 
-export const statusTone = (s: CustomDomainStatus): 'success' | 'danger' | 'neutral' => (s === 'active' ? 'success' : s === 'error' ? 'danger' : 'neutral');
+export function statusTone(s: CustomDomainStatus): 'success' | 'danger' | 'neutral' {
+  if (s === 'active') return 'success';
+  return s === 'error' ? 'danger' : 'neutral';
+}
+
+/** Message key of a failed "Check now" (HTTP status, 0 when offline). */
+export function checkErrorKey(status: number): string {
+  switch (status) {
+    case 429: return 'domain.err.tooSoon';
+    case 402: return 'domain.err.locked';
+    case 0: return 'domain.err.offline';
+    default: return 'domain.err.checkFailed';
+  }
+}
+
+/** Message key of a failed removal (HTTP status, 0 when offline). */
+export function removeErrorKey(status: number): string {
+  if (status === 409) return 'domain.err.busy';
+  return status === 0 ? 'domain.err.offline' : 'domain.err.removeFailed';
+}
+
+const httpStatus = (err: unknown): number => (err instanceof HttpErrorResponse ? err.status : 0);
 
 /**
  * Settings > Installation > Custom domain (paid module `custom_domain`): the SDK sends to a subdomain of the customer's own site.
@@ -176,7 +197,7 @@ export class SettingsCustomDomain {
   protected readonly busy = signal<string | null>(null);
   protected readonly removing = signal<CustomDomain | null>(null);
   protected readonly tone = statusTone;
-  private readonly waiting = computed(() => this.view()?.domains.some((d) => WAITING.includes(d.status) || (d.status === 'error' && !d.verifiedAt)) ?? false);
+  private readonly waiting = computed(() => this.view()?.domains.some((d) => WAITING.has(d.status) || (d.status === 'error' && !d.verifiedAt)) ?? false);
   private timer: ReturnType<typeof setTimeout> | undefined;
   private run = 0;
 
@@ -260,8 +281,7 @@ export class SettingsCustomDomain {
       await this.load(this.projectId(), run);
     } catch (err) {
       if (run !== this.run) return;
-      const status = err instanceof HttpErrorResponse ? err.status : 0;
-      this.toasts.show(this.t(status === 429 ? 'domain.err.tooSoon' : status === 402 ? 'domain.err.locked' : status === 0 ? 'domain.err.offline' : 'domain.err.checkFailed'), 'error');
+      this.toasts.show(this.t(checkErrorKey(httpStatus(err))), 'error');
     } finally {
       if (run === this.run) this.busy.set(null);
     }
@@ -280,8 +300,7 @@ export class SettingsCustomDomain {
       await this.load(this.projectId(), run);
     } catch (err) {
       if (run !== this.run) return;
-      const status = err instanceof HttpErrorResponse ? err.status : 0;
-      this.toasts.show(this.t(status === 409 ? 'domain.err.busy' : status === 0 ? 'domain.err.offline' : 'domain.err.removeFailed'), 'error');
+      this.toasts.show(this.t(removeErrorKey(httpStatus(err))), 'error');
     } finally {
       if (run === this.run) this.busy.set(null);
     }

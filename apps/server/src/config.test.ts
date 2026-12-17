@@ -129,6 +129,18 @@ test('dokploySettings: none set = manual mode; a partial set stops startup, nami
     { url: 'https://d.example.com', apiKey: 'k', target: { kind: 'compose', composeId: 'c', serviceName: 'app' }, port: 3000 });
   assert.deepEqual(dokploySettings({ DOKPLOY_URL: 'http://10.0.0.2:3000', DOKPLOY_API_KEY: 'k', DOKPLOY_APPLICATION_ID: 'a', DOKPLOY_PORT: '8080' }),
     { url: 'http://10.0.0.2:3000', apiKey: 'k', target: { kind: 'application', applicationId: 'a' }, port: 8080 });
+  const url = (u: string) => dokploySettings({ DOKPLOY_URL: u, DOKPLOY_API_KEY: 'k', DOKPLOY_COMPOSE_ID: 'c' })?.url;
+  assert.equal(url('https://d.example.com/dokploy///'), 'https://d.example.com/dokploy');
+  assert.equal(url('https://d.example.com/dokploy'), 'https://d.example.com/dokploy');
+  // Long runs of slashes, at the end or not, are handled in linear time (the old /\/+$/ was quadratic).
+  for (const [u, want] of [
+    ['https://d.example.com/' + '/'.repeat(100_000), 'https://d.example.com'],
+    ['https://d.example.com/' + '/'.repeat(100_000) + 'a', 'https://d.example.com/' + '/'.repeat(100_000) + 'a'],
+  ]) {
+    const t = performance.now();
+    assert.equal(url(u), want);
+    assert.ok(performance.now() - t < 500, `took ${performance.now() - t} ms`);
+  }
 });
 
 test('cnameTarget: defaults to the host of PUBLIC_URL; an explicit value must be a bare host name', () => {

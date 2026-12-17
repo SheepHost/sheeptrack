@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { trimEndChar } from '../core/trim.js';
 
 /**
  * What the core knows of customer tracking domains (paid module `custom_domain`, in ee/). The host middleware of app.ts asks this token
@@ -47,7 +48,7 @@ export function normalizeHost(raw: string | undefined): string {
   if (/^[0-9a-f:]+$/.test(h) && (h.match(/:/g)?.length ?? 0) > 1) return h; // bare IPv6
   const colon = h.lastIndexOf(':');
   if (colon >= 0) h = h.slice(0, colon); // whatever follows (a port, or garbage the proxy ignored too)
-  h = h.replace(/\.+$/, '');
+  h = trimEndChar(h, '.');
   return h.length > 0 && h.length <= 253 && /^[a-z0-9._-]+$/.test(h) ? h : INVALID_HOST;
 }
 
@@ -75,11 +76,17 @@ export function customHostMiddleware(hosts: CustomHosts, own: readonly string[])
   return (req: Request, res: Response, next: NextFunction) => {
     const host = normalizeHost(req.headers.host);
     if (!host || mine.has(host)) return next();
-    if (host === INVALID_HOST) return void res.status(404).type('text/plain').send('Not found');
+    if (host === INVALID_HOST) {
+      res.status(404).type('text/plain').send('Not found');
+      return;
+    }
     const entry = hosts.lookup(host);
     if (!entry) {
       // Index not loaded yet (database down at startup): a customer host would get the whole application. Closed until it loads.
-      if (!hosts.ready() && PUBLIC_NAME(host)) return void res.status(503).set('Retry-After', '30').type('text/plain').send('Starting');
+      if (!hosts.ready() && PUBLIC_NAME(host)) {
+        res.status(503).set('Retry-After', '30').type('text/plain').send('Starting');
+        return;
+      }
       return next();
     }
     (req as unknown as Record<symbol, CustomHostEntry>)[FOUND] = entry;

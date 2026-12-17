@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { checkDns, dnsRecords, txtValue, type DnsResolver } from './dns-check.js';
-import { DokployClient, DokployError } from './dokploy.js';
+import { DokployClient, DokployError, errorMessageOf } from './dokploy.js';
 import { parseHostname } from './hostname.js';
 import { nextCheckDelay } from './custom-domain.service.js';
 
@@ -43,6 +43,38 @@ test('host names: IPs, wildcards, internal names, bare domains, our own names an
   assert.equal(tooLong.length, 254);
   no(tooLong, 'too_long');
   no('x'.repeat(301), 'too_long');
+  no('///', 'invalid'); no('/stats.example.com', 'invalid'); no('stats.example.com/a/', 'invalid');
+});
+
+test('host names: trailing slashes go; long runs of slashes, dots or dashes are answered in linear time', () => {
+  assert.deepEqual(parseHostname('stats.example.com///'), { ok: true, hostname: 'stats.example.com' });
+  assert.deepEqual(parseHostname('https://stats.example.com//'), { ok: true, hostname: 'stats.example.com' });
+  // Inputs over 300 characters stop at the length check; within it, and past it, nothing may backtrack.
+  for (const [input, reason] of [
+    ['/'.repeat(299) + 'a', 'invalid'],
+    ['stats.example.com' + '/'.repeat(280), 'ok'],
+    ['.'.repeat(299) + 'x', 'too_long'],
+    ['-'.repeat(296) + '.com', 'too_long'],
+    ['a' + '/'.repeat(50_000), 'too_long'],
+    ['.'.repeat(50_000) + 'x', 'too_long'],
+    ['https://' + 'a.'.repeat(140) + 'com', 'too_long'],
+  ] as const) {
+    const t = performance.now();
+    const r = parseHostname(input, OWN);
+    assert.equal(r.ok ? 'ok' : r.reason, reason, input.slice(0, 40));
+    assert.ok(performance.now() - t < 500, `${input.length} characters took ${performance.now() - t} ms`);
+  }
+});
+
+test('Dokploy error bodies: the text message, cut to 80 characters; never [object Object]', () => {
+  assert.equal(errorMessageOf('{"message":"Domain not found","code":"NOT_FOUND"}'), 'Domain not found');
+  assert.equal(errorMessageOf(JSON.stringify({ message: 'x'.repeat(200) })), 'x'.repeat(80));
+  assert.equal(errorMessageOf('{"message":404}'), '404');
+  assert.equal(errorMessageOf('{"message":{"nested":true}}'), '');
+  assert.equal(errorMessageOf('{"code":"X"}'), '');
+  assert.equal(errorMessageOf('null'), '');
+  assert.equal(errorMessageOf('<html>Bad gateway</html>'), '');
+  assert.equal(errorMessageOf(''), '');
 });
 
 /** A resolver answering from a table; `fail` makes a name fail like an unreachable server. */
