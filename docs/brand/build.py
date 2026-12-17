@@ -28,8 +28,8 @@ GRID = """<!--
   Prints are identical, centred on x = 19 and x = 45 (tips y 28 and 5): one step = +26 x, -23 y.
   Optical box 7..57 x 5..59, centred on 32,32. Four paths, four segments each.
 -->"""
-MARK_L, MARK_D = '#004d40', '#47d1a8'   # Vert Sommet / --primary-text (dark)
-INK_L, INK_D = '#2a363d', '#ebeff1'     # --text light / dark
+MARK_L, MARK_D = '#007c80', '#3ed6d0'   # teal accent, --primary light / dark
+INK_L, INK_D = '#000000', '#ffffff'     # --text light / dark
 WEIGHT, TRACK, CAP = 600, -0.01, 26     # Inter weight, tracking (em), cap height (grid units)
 TEXT_X, PAD = 71, 6                     # wordmark start (mark right edge 57 + 14), right padding
 
@@ -81,7 +81,7 @@ def main():
     (brand / 'logo-mono.svg').write_text(svg(W, f'<g fill="currentColor">{CLAWS}{word}</g>'))
     (pub / 'favicon.svg').write_text(svg(64, f'<g class="m">{CLAWS}</g>', f'<style>{mark_css}</style>'))
 
-    # PNG fallbacks: white mark on a Vert Sommet tile, readable on any tab bar or home screen (iOS masks the corners itself).
+    # PNG fallbacks: white mark on a teal tile (5.0:1), readable on any tab bar or home screen (iOS masks the corners itself).
     with tempfile.TemporaryDirectory() as tmp:
         for name, size, rx in (('favicon-32.png', 32, 14), ('apple-touch-icon.png', 180, 0)):
             src = pathlib.Path(tmp) / 'tile.svg'

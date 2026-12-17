@@ -25,8 +25,38 @@ describe('contrast', () => {
   });
 });
 
+describe('text colour of a retention cell, Fusion tokens', () => {
+  // styles/tokens.css, retention page (--accent = --primary): light #007C80 on --surface #F5F5F7, text #000, on-primary #FFF;
+  // dark #3ED6D0 on --surface #111112, text #FFF, on-primary #000.
+  const themes: Record<'light' | 'dark', { accent: Rgb; surface: Rgb; text: Rgb; onPrimary: Rgb }> = {
+    light: { accent: [0, 124, 128], surface: [245, 245, 247], text: [0, 0, 0], onPrimary: [255, 255, 255] },
+    dark: { accent: [62, 214, 208], surface: [17, 17, 18], text: [255, 255, 255], onPrimary: [0, 0, 0] },
+  };
+  for (const [name, th] of Object.entries(themes)) {
+    const themed = [{ css: 'var(--text)', rgb: th.text }, { css: 'var(--on-primary)', rgb: th.onPrimary }];
+    const rgbOf = (css: string): Rgb => (css === 'var(--text)' ? th.text : css === 'var(--on-primary)' ? th.onPrimary : css === '#000' ? [0, 0, 0] : [255, 255, 255]);
+    it(`${name}: reaches 4.5:1 for every intensity the matrix can produce (10..90 %)`, () => {
+      for (let rate = 0; rate <= 1; rate += 0.01) {
+        const a = intensity(rate, 1), bg = mixSrgb(th.accent, th.surface, a);
+        expect(contrast(bg, rgbOf(pickText(bg, themed))), `intensity ${a}`).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+  }
+  it('light: black text reads on every cell, even the strongest teal', () => {
+    const themed = [{ css: 'var(--text)', rgb: themes.light.text }, { css: 'var(--on-primary)', rgb: themes.light.onPrimary }];
+    expect(pickText(mixSrgb(themes.light.accent, themes.light.surface, 10), themed)).toBe('var(--text)');
+    expect(pickText(mixSrgb(themes.light.accent, themes.light.surface, 90), themed)).toBe('var(--text)');
+  });
+  it('dark: white text on the pale cells, black once the teal dominates', () => {
+    const themed = [{ css: 'var(--text)', rgb: themes.dark.text }, { css: 'var(--on-primary)', rgb: themes.dark.onPrimary }];
+    expect(pickText(mixSrgb(themes.dark.accent, themes.dark.surface, 10), themed)).toBe('var(--text)');
+    expect(pickText(mixSrgb(themes.dark.accent, themes.dark.surface, 90), themed)).toBe('var(--on-primary)');
+  });
+});
+
+// The two blocks below keep the former green palette on purpose: its mid-tones defeated a fixed threshold, which is what pickText fixes.
 describe('text colour of a retention cell', () => {
-  // Light theme tokens (resolved): accent hsl(162 100% 15%) ~ rgb(0,77,50), surface ~ rgb(252,253,253), text ~ rgb(42,56,63), on-primary white.
+  // Former light tokens (resolved): accent hsl(162 100% 15%) ~ rgb(0,77,50), surface ~ rgb(252,253,253), text ~ rgb(42,56,63), on-primary white.
   const accent: Rgb = [0, 77, 50], surface: Rgb = [252, 253, 253], text: Rgb = [42, 56, 63], onPrimary: Rgb = [255, 255, 255];
   const themed = [{ css: 'var(--text)', rgb: text }, { css: 'var(--on-primary)', rgb: onPrimary }];
   const rgbOf = (css: string): Rgb => (css === 'var(--text)' ? text : css === 'var(--on-primary)' ? onPrimary : css === '#000' ? [0, 0, 0] : [255, 255, 255]);
@@ -55,7 +85,7 @@ describe('text colour of a retention cell', () => {
 });
 
 describe('text colour of a retention cell, dark theme', () => {
-  // Dark theme tokens, resolved by Chrome from styles/tokens.css: series-1 hsl(162 65% 42%), surface hsl(170 10% 15%), text hsl(200 15% 93%), on-primary hsl(200 30% 8%).
+  // Former dark tokens, resolved by Chrome from the earlier styles/tokens.css: series-1 hsl(162 65% 42%), surface hsl(170 10% 15%), text hsl(200 15% 93%), on-primary hsl(200 30% 8%).
   const accent: Rgb = [37, 177, 135], surface: Rgb = [34, 42, 41], text: Rgb = [234, 238, 240], onPrimary: Rgb = [14, 22, 27];
   const themed = [{ css: 'var(--text)', rgb: text }, { css: 'var(--on-primary)', rgb: onPrimary }];
   const rgbOf = (css: string): Rgb => (css === 'var(--text)' ? text : css === 'var(--on-primary)' ? onPrimary : css === '#000' ? [0, 0, 0] : [255, 255, 255]);
@@ -81,15 +111,16 @@ describe('text colour of a retention cell, dark theme', () => {
 
 describe('parseCssColor on real getComputedStyle output', () => {
   // Strings captured from Chrome (headless, `getComputedStyle(el).color` of a span whose `color` is the left-hand value). jsdom does not normalise
-  // colours (it returns the declared text), so these cannot come from the test environment itself.
+  // colours (it returns the declared text), so these cannot come from the test environment itself. The two #007c80 rows are computed
+  // in Chrome's format (hex -> rgb(), color-mix -> color(srgb …) with 6 significant digits), not captured.
   const chrome: [string, string, readonly number[] | null][] = [
-    ['var(--accent) = light-dark(hsl(162 100% 15%), …) in a light scheme', 'rgb(0, 77, 54)', [0, 77, 54]],
-    ['var(--on-primary) = hsl(0 0% 100%)', 'rgb(255, 255, 255)', [255, 255, 255]],
-    ['hsl(162 65% 42%) (dark accent)', 'rgb(37, 177, 135)', [37, 177, 135]],
-    ['hsl(200 30% 8%) (dark on-primary)', 'rgb(14, 22, 27)', [14, 22, 27]],
-    ['#004d40', 'rgb(0, 77, 64)', [0, 77, 64]],
+    ['light-dark(hsl(162 100% 15%), …) in a light scheme', 'rgb(0, 77, 54)', [0, 77, 54]],
+    ['hsl(0 0% 100%)', 'rgb(255, 255, 255)', [255, 255, 255]],
+    ['hsl(162 65% 42%)', 'rgb(37, 177, 135)', [37, 177, 135]],
+    ['hsl(200 30% 8%)', 'rgb(14, 22, 27)', [14, 22, 27]],
+    ['#007c80 (light accent)', 'rgb(0, 124, 128)', [0, 124, 128]],
     ['rgb(0 0 0 / 50%)', 'rgba(0, 0, 0, 0.5)', [0, 0, 0]],
-    ['color-mix(in srgb, #004d40 40%, white)', 'color(srgb 0.6 0.720784 0.700392)', [153, 183.8, 178.6]],
+    ['color-mix(in srgb, #007c80 40%, white)', 'color(srgb 0.6 0.79451 0.800784)', [153, 202.6, 204.2]],
     ['transparent', 'rgba(0, 0, 0, 0)', null],
     ['oklch(0.5 0.1 200)', 'oklch(0.5 0.1 200)', null],
   ];

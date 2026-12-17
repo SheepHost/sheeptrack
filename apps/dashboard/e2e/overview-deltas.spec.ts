@@ -34,10 +34,10 @@ async function mockApi(page: Page, current: ReturnType<typeof web>, previous: Re
 }
 /** [label, value, delta text, class] of each tile. */
 const tiles = (page: Page) => page.locator('st-stat').evaluateAll((els) => els.map((e) => ({
-  value: e.querySelector('.value')?.textContent?.trim(), delta: e.querySelector('.delta')?.textContent?.trim() ?? null, cls: e.querySelector('.delta')?.className ?? '',
+  value: e.querySelector('.value')?.textContent?.trim(), delta: e.querySelector('.delta')?.textContent?.replace(/\s+/g, ' ').trim() ?? null, cls: e.querySelector('.delta')?.className ?? '',
 })));
 
-test('deltas read +/-N %, rounded, with the colour following the direction (errors: less is good)', async ({ page }) => {
+test('deltas read "+/-N% vs prev. period", rounded, "no change" at 0, with the colour following the direction (errors: less is good)', async ({ page }) => {
   // visitors 150 vs 100: +50 %; sessions 90 vs 120: -25 %; page views 100 vs 100: 0 %; errors 3 vs 10: -70 % (good)
   await mockApi(page, web(150, 90, 100), web(100, 120, 100), [3, 10]);
   await page.goto('/overview');
@@ -45,7 +45,7 @@ test('deltas read +/-N %, rounded, with the colour following the direction (erro
   await page.waitForTimeout(1200); // the counters finish counting
   const t = await tiles(page);
   expect(t.map((x) => x.value)).toEqual(['150', '90', '100', '3']);
-  expect(t.map((x) => x.delta)).toEqual(['+50%', '-25%', '0%', '-70%']);
+  expect(t.map((x) => x.delta)).toEqual(['+50% vs prev. period', '-25% vs prev. period', 'no change', '-70% vs prev. period']);
   expect(t[0].cls).toContain('up');
   expect(t[1].cls).toContain('down');
   expect(t[2].cls).not.toMatch(/\b(up|down)\b/);
@@ -66,5 +66,5 @@ test('rounds the change to a whole percent', async ({ page }) => {
   await page.goto('/overview');
   await expect(page.locator('st-stat').first()).toBeVisible();
   await page.waitForTimeout(1200);
-  expect((await tiles(page)).map((x) => x.delta)).toEqual(['+1%', '0%', '0%', '0%']);
+  expect((await tiles(page)).map((x) => x.delta)).toEqual(['+1% vs prev. period', 'no change', 'no change', 'no change']);
 });

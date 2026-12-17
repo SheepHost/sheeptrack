@@ -25,7 +25,7 @@ export const OVERLAP_DAYS = ['0', '1', '7', '14', '30'];
           <dd class="row"><code data-testid="pk-current">{{ p.publicKey }}</code><st-badge tone="success">{{ t('keys.active') }}</st-badge></dd>
           @if (overlap(); as o) {
             <dt>{{ t('pk.previous') }}</dt>
-            <dd class="row"><code data-testid="pk-previous">{{ o.key }}</code><st-badge tone="warning">{{ t('pk.until', { date: i18n.date(o.until) }) }}</st-badge>
+            <dd class="row"><code data-testid="pk-previous">{{ o.key }}</code><st-badge>{{ t('pk.until', { date: i18n.date(o.until) }) }}</st-badge>
               @if (ws.isAdmin()) { <button st-button size="sm" variant="danger" type="button" (click)="dropping.set(true)">{{ t('pk.dropNow') }}</button> }
             </dd>
           }

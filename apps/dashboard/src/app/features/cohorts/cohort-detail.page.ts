@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AnalyticsApi, Cohort } from '../../core/api-analytics';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { warnOnUnsaved } from '../../core/unsaved';
 import { Workspace } from '../../core/workspace';
-import { Badge, Button, ConfirmSheet, Table, Toasts } from '../../ui';
+import { BackLink, Badge, Button, ConfirmSheet, DetailHead, Table, Toasts } from '../../ui';
 import { analysis, errorMessage } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
 import { CohortRules } from './cohort-rules';
@@ -15,25 +15,31 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } fro
 /** One cohort: rules (dynamic) or CSV replacement (static), recompute, paginated members, CSV export, delete. */
 @Component({
   selector: 'st-cohort-detail-page',
-  imports: [AnalysisState, Table, Button, Badge, ConfirmSheet, CohortRules, RouterLink],
+  imports: [AnalysisState, BackLink, Table, Button, Badge, ConfirmSheet, CohortRules, DetailHead],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page" style="--accent: var(--series-5)">
-      <div class="page-head">
-        <div><a routerLink="/cohorts" [queryParams]="filters.params()" class="small">← {{ t('nav.cohorts') }}</a><h1>{{ cohort()?.name ?? '...' }}</h1></div>
-        <div class="actions">
+    <div class="page">
+      <st-back-link link="/cohorts" [query]="filters.params()" [label]="t('nav.cohorts')" />
+      <st-detail-head>
+        <h1>{{ cohort()?.name ?? '...' }}</h1>
+        <div dh-actions>
           @if (ws.canWrite() && cohort()?.kind === 'dynamic') { <button st-button variant="secondary" type="button" [loading]="busy()" (click)="recompute()">{{ t('cohorts.recompute') }}</button> }
           <a st-button variant="secondary" [href]="csvUrl()" download="cohort.csv">{{ t('cohorts.exportCsv') }}</a>
           @if (ws.canWrite()) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button> }
         </div>
-      </div>
+        @if (cohort(); as co) {
+          <p dh-meta>
+            <st-badge>{{ t('cohorts.kind.' + co.kind) }}</st-badge>
+            <span class="num">{{ t('cohorts.membersCount', { n: i18n.number(members.data()?.total ?? co.memberCount ?? 0) }) }}</span>
+            @if (co.lastComputedAt) { <span>{{ t('cohorts.computedAt', { d: i18n.date(co.lastComputedAt) }) }}</span> }
+          </p>
+        }
+      </st-detail-head>
       <st-analysis-state [loading]="c.loading()" [error]="c.error()" [hasData]="!!cohort()" (retry)="c.reload()">
         @if (cohort(); as co) {
           <section class="card form">
             <div class="form-row">
               <label class="field grow"><span>{{ t('ana.name') }}</span><input class="f" [value]="name()" (input)="name.set($any($event.target).value)" /></label>
-              <st-badge [tone]="co.kind === 'dynamic' ? 'primary' : 'neutral'">{{ t('cohorts.kind.' + co.kind) }}</st-badge>
-              <span class="small muted num">{{ t('cohorts.membersCount', { n: i18n.number(members.data()?.total ?? co.memberCount ?? 0) }) }}@if (co.lastComputedAt) { · {{ t('cohorts.computedAt', { d: i18n.date(co.lastComputedAt) }) }} }</span>
             </div>
             @if (co.kind === 'dynamic') { <st-cohort-rules [(value)]="rules" /> }
             @else {
@@ -55,7 +61,7 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } fro
       <st-confirm-sheet [(open)]="del" [title]="t('cohorts.deleteTitle')" [message]="t('cohorts.deleteMsg', { name: cohort()?.name ?? '' })" [confirmLabel]="t('ana.delete')" [danger]="true" (confirmed)="remove()" />
     </div>
   `,
-  styles: [`.form { display: grid; gap: var(--sp-4); } .grow { flex: 1 1 220px; } .err { color: var(--danger-text); margin: 0; } h1 { margin: 0; } .page-head .actions { align-items: center; }`],
+  styles: [`.form { display: grid; gap: var(--sp-4); } .grow { flex: 1 1 220px; } .err { color: var(--danger-text); margin: 0; }`],
 })
 export class CohortDetailPage {
   readonly id = input.required<string>();
@@ -79,7 +85,7 @@ export class CohortDetailPage {
   protected readonly del = signal(false);
   protected readonly csvIds = computed(() => parseCsvIds(this.csv()));
   protected readonly csvUrl = computed(() => this.api.membersCsvUrl(this.ws.project()?.id ?? '', this.id()));
-  protected readonly memberCols = computed(() => [{ key: 'id', label: this.t('funnels.user') }]);
+  protected readonly memberCols = computed(() => [{ key: 'id', label: this.t('funnels.user'), wrap: 'anywhere' as const }]);
   protected readonly memberRows = computed(() => (this.members.data()?.members ?? []).map((id) => ({ id })));
   protected readonly dirty = computed(() => {
     const co = this.cohort();

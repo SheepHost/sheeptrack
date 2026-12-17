@@ -64,7 +64,7 @@ type Action = 'plan' | 'suspend' | 'reactivate' | 'delete' | 'undelete' | 'imper
           <ul class="usage" role="list">
             @for (u of usage(); track u.key) {
               <li>
-                <div class="between"><span>{{ t('admin.usage.' + u.key) }}</span><span class="num small" [class.warn]="u.tone === 'warn'" [class.danger]="u.tone === 'danger'">{{ amount(u.key, u.used) }} / {{ u.limit === null ? t('admin.noLimit') : amount(u.key, u.limit) }}</span></div>
+                <div class="between"><span>{{ t('admin.usage.' + u.key) }}</span><span class="num small" [class.warn]="u.tone === 'warn'" [class.over]="u.tone === 'danger'">{{ amount(u.key, u.used) }} / {{ u.limit === null ? t('admin.noLimit') : amount(u.key, u.limit) }}</span></div>
                 @if (u.pct !== null) { <div class="bar" role="progressbar" [attr.aria-label]="t('admin.usage.' + u.key)" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="u.pct" [attr.data-tone]="u.tone"><span [style.width.%]="u.pct"></span></div> }
               </li>
             }
@@ -157,12 +157,13 @@ type Action = 'plan' | 'suspend' | 'reactivate' | 'delete' | 'undelete' | 'imper
     :host { display: grid; gap: var(--sp-4); align-content: start; }
     .back { margin: 0; } .title { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: center; } h2 { font-size: var(--fs-22, 1.375rem); }
     .mono { font-family: var(--font-mono); overflow-wrap: anywhere; } .notice { color: var(--danger-text); margin: 0; border: 1px solid var(--danger); }
-    .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: var(--sp-4); }
+    .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: var(--sp-4); }
     .kv { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-2) var(--sp-5); margin: 0; } .kv dd { margin: 0; text-align: right; overflow-wrap: anywhere; } .kv dt { color: var(--text-2); }
     .usage { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); } .between { display: flex; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
     .bar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; margin-top: var(--sp-1); }
     .bar span { display: block; height: 100%; background: var(--primary); } .bar[data-tone='warn'] span { background: var(--warning); } .bar[data-tone='danger'] span { background: var(--danger); }
-    .warn { color: var(--warning); } .danger { color: var(--danger-text); font-weight: 600; } p { margin: 0; }
+    /* .over, not .danger: the danger buttons carry a .danger class, and this rule painted their label the colour of their fill */
+    .warn { color: var(--warning); } .over { color: var(--danger-text); font-weight: 600; } p { margin: 0; }
     .act { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-4); align-items: end; padding-top: var(--sp-3); border-top: 1px solid var(--border); } .act:first-of-type { border-top: 0; padding-top: 0; }
     .act .grow { flex: 1 1 18rem; align-self: center; }
     table { width: 100%; border-collapse: collapse; font-size: var(--fs-15); } th { text-align: left; font-size: var(--fs-13); font-weight: 500; color: var(--text-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border); }

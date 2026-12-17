@@ -1,14 +1,14 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
-import { ChevronLeft, Plus, Trash2 } from 'lucide-angular';
+import { Router } from '@angular/router';
+import { Plus, Trash2 } from 'lucide-angular';
 import { firstValueFrom } from 'rxjs';
 import { CohortLite, FlagResult, FlagRow, FlagsApi } from '../../core/api-product';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { warnOnUnsaved } from '../../core/unsaved';
 import { Workspace } from '../../core/workspace';
-import { Badge, Button, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl, Select, Skeleton, Toasts, Toggle } from '../../ui';
+import { BackLink, Badge, Button, ConfirmSheet, DetailHead, EmptyState, Icon, Input, SegmentedControl, Select, Skeleton, Toasts, Toggle } from '../../ui';
 import { FlagHistory } from './flag-history';
 import { FlagRules } from './flag-rules';
 import { FlagForm, FormErrors, canWriteFlag, emptyForm, formToWrite, reachPreview, rowToForm, serverErrorField, inUseDetails } from './flag.model';
@@ -16,21 +16,22 @@ import { patchAt, removeAt } from '../../core/list';
 
 @Component({
   selector: 'st-flag-editor-page',
-  imports: [RouterLink, Badge, Button, ConfirmSheet, EmptyState, FlagHistory, FlagRules, Icon, Input, SegmentedControl, Select, Skeleton, Toggle],
+  imports: [BackLink, Badge, Button, ConfirmSheet, DetailHead, EmptyState, FlagHistory, FlagRules, Icon, Input, SegmentedControl, Select, Skeleton, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
-      <a class="back small" routerLink="/flags" [queryParams]="filters.params()"><st-icon [icon]="back" [size]="16" /> {{ t('flags.title') }}</a>
-      <div class="page-head">
+      <st-back-link link="/flags" [query]="filters.params()" [label]="t('flags.title')" />
+      <st-detail-head>
         <h1>{{ isNew() ? t('flags.new') : form().key }}</h1>
-        <div class="row">
-          @if (row(); as r) {
-            <st-badge [tone]="r.environment === 'prod' ? 'danger' : 'info'">{{ r.environment }}</st-badge>
-            @if (r.serverOnly) { <st-badge tone="warning" [title]="t('flags.serverOnlyHint')">server_only</st-badge> }
-          }
-          @if (!isNew()) { <st-segmented [label]="t('flags.title')" [options]="tabs()" [(value)]="tab" /> }
-        </div>
-      </div>
+        @if (!isNew()) { <div dh-actions><st-segmented [label]="t('flags.title')" [options]="tabs()" [(value)]="tab" /></div> }
+        @if (row(); as r) {
+          <p dh-meta>
+            <st-badge>{{ r.environment }}</st-badge>
+            @if (r.serverOnly) { <st-badge [title]="t('flags.serverOnlyHint')">server_only</st-badge> }
+            @if (r.name) { <span>{{ r.name }}</span> }
+          </p>
+        }
+      </st-detail-head>
 
       <st-skeleton [loading]="loading()" [lines]="8">
         @if (failed()) {
@@ -38,6 +39,8 @@ import { patchAt, removeAt } from '../../core/list';
         } @else if (tab() === 'history' && row()) {
           <st-flag-history [projectId]="project()!" [flag]="row()!" [canWrite]="canWrite()" (rolledBack)="applyRow($event)" />
         } @else {
+          <!-- st-skeleton is display:block, so the page gap does not reach these blocks: this wrapper spaces them -->
+          <div class="stack body">
           @if (!canWrite()) { <p class="notice small" role="status">{{ t('flags.readOnly') }}</p> }
           @if (errors()['']; as g) { <p class="err" role="alert">{{ g }}</p> }
           <form class="stack" (submit)="$event.preventDefault(); save()" novalidate>
@@ -67,7 +70,7 @@ import { patchAt, removeAt } from '../../core/list';
             <section class="card stack"><h2>{{ t('flags.section.variants') }}</h2>
               <p class="small muted">{{ t('flags.variantsHint') }}</p>
               @for (v of form().variants; track $index; let i = $index) {
-                <div class="row">
+                <div class="vrow">
                   <st-input [label]="t('flags.variantKey')" [value]="v.key" (valueChange)="setVariant(i, { key: $event })" />
                   <st-input [label]="t('flags.weight')" inputmode="numeric" [value]="'' + v.weight" (valueChange)="setVariant(i, { weight: +$event || 0 })" />
                   <button st-button variant="ghost" size="sm" type="button" [attr.aria-label]="t('flags.removeVariant')" (click)="removeVariant(i)"><st-icon [icon]="trash" [size]="16" /></button>
@@ -81,7 +84,7 @@ import { patchAt, removeAt } from '../../core/list';
               <h3>{{ t('flags.payloads') }}</h3>
               @for (p of form().payloads; track $index; let i = $index) {
                 <div class="stack">
-                  <div class="row">
+                  <div class="prow">
                     <st-input [label]="t('flags.payloadKey')" [value]="p.key" (valueChange)="setPayload(i, { key: $event })" />
                     <button st-button variant="ghost" size="sm" type="button" [attr.aria-label]="t('flags.removePayload')" (click)="removePayload(i)"><st-icon [icon]="trash" [size]="16" /></button>
                   </div>
@@ -133,6 +136,7 @@ import { patchAt, removeAt } from '../../core/list';
               </ul>
             </section>
           }
+          </div>
         }
       </st-skeleton>
     </div>
@@ -140,11 +144,19 @@ import { patchAt, removeAt } from '../../core/list';
     <st-confirm-sheet [(open)]="del" [title]="t('flags.deleteTitle')" [message]="t('flags.deleteMsg', { key: form().key })" [danger]="true" [confirmLabel]="t('flags.delete')" [requireText]="form().key" (confirmed)="remove()" />
   `,
   styles: `
-    .back { display: inline-flex; align-items: center; gap: var(--sp-1); width: fit-content; text-decoration: none; }
     .notice { padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); }
     .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); }
     .range input { flex: 1; accent-color: var(--primary); min-height: var(--hit); } .range .row { flex-wrap: nowrap; } output { min-width: 5ch; text-align: right; }
     .actions { justify-content: flex-start; }
+    .body { gap: var(--sp-5); }
+    /* key, weight and remove stay on one line, even on a phone (a weight is at most 3 digits) */
+    .vrow, .prow { display: grid; grid-template-columns: minmax(0, 24rem) 6.5rem auto; gap: var(--sp-2); align-items: end; justify-content: start; }
+    .prow { grid-template-columns: minmax(0, 24rem) auto; }
+    @media (max-width: 480px) {
+      .vrow, .prow { grid-template-columns: minmax(0, 1fr) 5.5rem auto; justify-content: stretch; }
+      .prow { grid-template-columns: minmax(0, 1fr) auto; }
+      .vrow + .vrow { border-top: 1px solid var(--border); padding-top: var(--sp-3); }
+    }
     .reach { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
     .reach li { display: grid; gap: var(--sp-1); }
     .bar { display: block; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
@@ -162,7 +174,6 @@ export class FlagEditorPage {
   private readonly toasts = inject(Toasts);
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
-  protected readonly back = ChevronLeft;
   protected readonly plus = Plus;
   protected readonly trash = Trash2;
   protected readonly envOptions = [{ value: 'dev', label: 'dev' }, { value: 'prod', label: 'prod' }];

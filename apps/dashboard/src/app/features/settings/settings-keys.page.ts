@@ -25,11 +25,12 @@ import { SettingsPublicKey } from './settings-public-key';
           @if (canEdit()) { <button st-button variant="primary" type="button" (click)="openCreate()">{{ t('keys.new') }}</button> }
         </header>
         @if (error()) { <p class="err" role="alert">{{ error() }} <button st-button size="sm" type="button" (click)="load()">{{ t('offline.retry') }}</button></p> }
-        <st-table [columns]="columns()" [rows]="keys()" [loading]="loading()" [caption]="t('settings.keys')" [emptyTitle]="t('keys.empty')" [emptyHelp]="'projets-et-cles'" [emptyText]="t('keys.emptyText')">
+        <st-table [columns]="columns()" [rows]="keys()" [loading]="loading()" [caption]="t('settings.keys')" [emptyTitle]="t('keys.empty')" [emptyHelp]="'projets-et-cles'" [emptyText]="t('keys.emptyText')" [stack]="true">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
-              @case ('scopes') { <span class="row tight">@for (s of row.scopes; track s) { <st-badge>{{ s }}</st-badge> }</span> }
-              @case ('prefix') { <code>{{ row.prefix }}…</code> }
+              @case ('scopes') { <span class="scopes">@for (s of row.scopes; track s) { <st-badge>{{ s }}</st-badge> }</span> }
+              @case ('lastUsedAt') { <span class="nw">{{ cellText(row, 'lastUsedAt') }}</span><span class="created muted caption nw">{{ t('projects.created') }} {{ cellText(row, 'createdAt') }}</span> }
+              @case ('name') { {{ row.name }}<code class="pfx muted caption"><span class="sr-only">{{ t('keys.prefix') }} </span>{{ row.prefix }}…</code> }
               @case ('status') { <st-badge [tone]="row.revokedAt ? 'danger' : 'success'">{{ row.revokedAt ? t('keys.revoked') : t('keys.active') }}</st-badge> }
               @case ('actions') {
                 @if (!row.revokedAt && canEdit()) {
@@ -53,7 +54,7 @@ import { SettingsPublicKey } from './settings-public-key';
         <fieldset class="stack">
           <legend class="small">{{ t('keys.scopes') }}</legend>
           @for (s of scopes; track s) {
-            <label class="row"><input type="checkbox" [checked]="picked().includes(s)" (change)="toggle(s)" /> <strong>{{ s }}</strong> <span class="muted small">{{ t('keys.scope.' + s) }}</span></label>
+            <label class="scope"><input type="checkbox" [checked]="picked().includes(s)" (change)="toggle(s)" /> <strong>{{ s }}</strong> <span class="muted small">{{ t('keys.scope.' + s) }}</span></label>
           }
         </fieldset>
         <details class="stack" [open]="hasAreaScope()">
@@ -89,6 +90,14 @@ import { SettingsPublicKey } from './settings-public-key';
   styles: `
     .area { gap: var(--sp-3); } .area legend { float: left; flex: 1; } .warn { color: var(--warning-text, var(--danger-text)); margin: 0; }
     .tight { gap: var(--sp-1); flex-wrap: nowrap; } .err { color: var(--danger-text); }
+    /* scope badges wrap inside a bounded column instead of making it as wide as all of them */
+    .scopes { display: flex; flex-wrap: wrap; gap: var(--sp-1); max-width: 24ch; }
+    /* last use, with the creation date under it: one column instead of two keeps the row actions in view */
+    .nw { white-space: nowrap; } .created { display: block; } .pfx { display: block; font-weight: 400; }
+    /* a scope's description wraps in its own column, aligned with its name, not under the checkbox */
+    .scope { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: baseline; gap: var(--sp-2); min-height: var(--hit); padding-block: var(--sp-1); cursor: pointer; }
+    .scope input { align-self: center; width: 16px; height: 16px; }
+    details > summary { display: flex; align-items: center; min-height: var(--hit); cursor: pointer; font-weight: 560; }
     fieldset { border: 0; padding: 0; margin: 0; } .code { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow-x: auto; user-select: all; }
   `,
 })
@@ -113,8 +122,8 @@ export class SettingsKeysPage {
   protected readonly revoking = signal<ApiKey | null>(null);
   protected readonly canEdit = this.ws.isAdmin;
   protected readonly columns = computed<Column<ApiKey>[]>(() => [
-    { key: 'name', label: this.t('projects.name') }, { key: 'prefix', label: this.t('keys.prefix') }, { key: 'scopes', label: this.t('keys.scopes') },
-    { key: 'lastUsedAt', label: this.t('keys.lastUsed') }, { key: 'createdAt', label: this.t('projects.created') }, { key: 'status', label: this.t('keys.status') },
+    { key: 'name', label: this.t('projects.name') }, { key: 'scopes', label: this.t('keys.scopes') },
+    { key: 'lastUsedAt', label: this.t('keys.lastUsed') }, { key: 'status', label: this.t('keys.status') },
     { key: 'actions', label: '' },
   ]);
 

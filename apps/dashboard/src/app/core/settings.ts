@@ -51,5 +51,10 @@ export class Settings {
     const put = (k: string, v: string) => (v === 'system' ? delete d.dataset[k] : (d.dataset[k] = v));
     put('theme', theme); put('motion', motion); put('transparency', transparency);
     d.lang = lang;
+    // Browser bar colour: index.html ships one meta per colour scheme; a forced theme paints both with its own colour.
+    document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((m) => {
+      const scheme = theme === 'system' ? (m.media.includes('dark') ? 'dark' : 'light') : theme;
+      m.content = scheme === 'dark' ? '#000000' : '#ffffff';
+    });
   }
 }

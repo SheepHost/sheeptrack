@@ -109,10 +109,13 @@ import { AdminJournal, errorText, subscriptionTone } from './admin-common';
   styles: `
     :host { display: grid; gap: var(--sp-4); align-content: start; }
     .head-row { display: flex; justify-content: flex-end; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--sp-4); } .grid.two { grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); }
+    /* 14rem: the three summary cards fit on one row from about 720px of content, no orphan third card */
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--sp-4); } .grid.two { grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
     .big { font-size: var(--fs-28); line-height: var(--lh-28); letter-spacing: var(--track-28); font-weight: 650; margin: 0; }
     .kv { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-2) var(--sp-5); margin: 0; } .kv dd { margin: 0; text-align: right; } .kv dt { color: var(--text-2); }
-    .money { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); } p { margin: 0; }
+    .money { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }
+    /* a gap, not a space: Angular drops the space between the amount and the count */
+    .money li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); } p { margin: 0; }
     table { width: 100%; border-collapse: collapse; font-size: var(--fs-15); }
     th { text-align: left; font-size: var(--fs-13); font-weight: 500; color: var(--text-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border); } th.num, td.num { text-align: right; }
     td { padding: var(--sp-2) 0; border-bottom: 1px solid var(--border); } tr:last-child td { border-bottom: 0; }

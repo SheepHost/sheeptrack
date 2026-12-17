@@ -24,7 +24,7 @@ interface Row { id: string; e: EventRow; fresh: boolean }
       <div class="page-head">
         <div class="stack">
           <h1>{{ t('events.live') }}</h1>
-          <p class="small muted" role="status" aria-live="polite"><st-badge [tone]="status() === 'live' ? 'success' : status() === 'paused' ? 'neutral' : status() === 'error' ? 'danger' : 'warning'">{{ t('events.status.' + status()) }}</st-badge></p>
+          <p class="small muted" role="status" aria-live="polite"><st-badge [tone]="status() === 'live' ? 'success' : status() === 'paused' ? 'neutral' : status() === 'error' ? 'danger' : 'neutral'">{{ t('events.status.' + status()) }}</st-badge></p>
         </div>
         <div class="row">
           <st-input [label]="t('events.filterLive')" [(value)]="filter" type="search" />

@@ -36,7 +36,7 @@ const wave = (n: number, a: number, p: number) => Array.from({ length: n }, (_, 
           <button st-button type="button"><st-icon [icon]="plus" [size]="16" /> With icon</button>
         </div>
         <div class="row"><st-badge>neutral</st-badge><st-badge tone="primary">primary</st-badge><st-badge tone="success">success</st-badge>
-          <st-badge tone="warning">warning</st-badge><st-badge tone="danger">danger</st-badge><st-badge tone="info">info</st-badge></div>
+          <st-badge tone="warning">warning</st-badge><st-badge tone="danger">danger</st-badge></div>
       </section>
 
       <section class="stack"><h2>Inputs, select, segmented, date range</h2>

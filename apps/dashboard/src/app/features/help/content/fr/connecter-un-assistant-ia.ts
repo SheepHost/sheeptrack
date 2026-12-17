@@ -11,7 +11,7 @@ const guide: Guide = {
     {
       id: 'activer',
       title: 'Activer le serveur MCP',
-      body: `Chaque projet a son serveur MCP, à l'adresse \`/mcp\` de votre instance. Il est désactivé par défaut. Un administrateur l'active dans [Paramètres > Agents IA (MCP)](/settings/mcp).
+      body: `Chaque projet a son serveur MCP, à l'adresse \`/mcp\` de votre instance. Il est désactivé par défaut. Un administrateur l'active dans [Paramètres > Agents IA](/settings/mcp).
 
 Une fois activé, un assistant peut par exemple répondre à « combien d'inscriptions cette semaine par rapport à la précédente ? », « où les visiteurs abandonnent-ils le tunnel d'achat ? » ou « quelles erreurs sont apparues avec la version 2.3 ? ».`,
     },
@@ -28,7 +28,7 @@ Une fois activé, un assistant peut par exemple répondre à « combien d'inscri
 - **list_cohorts**, **list_dashboards**, **list_annotations** : nom et taille des cohortes (ni règles ni membres), titres des widgets des tableaux de bord (sans leurs requêtes) et notes datées posées sur les graphiques ;
 - **install_check** : le diagnostic d'installation, avec la correction de chaque problème.
 
-Les projets qui avaient encore la liste par défaut d'origine ont reçu les trois outils cohortes, tableaux de bord et notes, et les trois outils de résultats ci-dessous ; une liste modifiée par un administrateur reste telle quelle, il faut alors les cocher dans [Paramètres > Agents IA (MCP)](/settings/mcp).
+Les projets qui avaient encore la liste par défaut d'origine ont reçu les trois outils cohortes, tableaux de bord et notes, et les trois outils de résultats ci-dessous ; une liste modifiée par un administrateur reste telle quelle, il faut alors les cocher dans [Paramètres > Agents IA](/settings/mcp).
 
 Trois autres outils sont cochés par défaut : **get_dashboard_results** (les résultats des widgets d'un tableau de bord, chemins de pages masqués ; un widget découpé par une propriété n'est servi que pour le navigateur, le pays, le système et la plateforme, et les widgets de corrélation et d'attribution ne sont pas disponibles), **list_heatmap_pages** et **get_heatmap** (comptages de clics et de défilement d'une page, sans élément ni visiteur). Décochez-les dans la même page si vous ne voulez pas qu'un agent lance ces analyses.
 

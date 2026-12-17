@@ -5,7 +5,7 @@ import { ChunkInfo, SessionComment, SessionDetail } from '../../core/api-observe
 import { I18n } from '../../core/i18n';
 import { PlayerFrame } from './player-frame';
 import { Settings } from '../../core/settings';
-import { Button, Option, SegmentedControl, Skeleton } from '../../ui';
+import { Button, DetailHead, Option, SegmentedControl, Skeleton } from '../../ui';
 import { valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { ChunkLoader } from './chunk-loader';
@@ -38,7 +38,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
  */
 @Component({
   selector: 'st-session-replay',
-  imports: [Button, LoadError, RouterLink, SegmentedControl, Skeleton],
+  imports: [Button, DetailHead, LoadError, RouterLink, SegmentedControl, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (data.error()) {
@@ -46,14 +46,13 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
     } @else {
       <st-skeleton [loading]="!data.hasValue()" [lines]="8">
         @if (valueOf(data); as d) {
-          <div class="page">
-          <div class="head">
-            <div class="who">
-              <h1><code>{{ d.detail.session.distinctId || t('sessions.anonymous') }}</code></h1>
-              <p class="sub">{{ summary() }}</p>
-            </div>
-            <div class="actions"><ng-content select="[replay-actions]" /></div>
-          </div>
+          <!-- not .page: the routed page around this component already sets the column, padding and width -->
+          <div class="body">
+          <st-detail-head>
+            <h1>{{ d.detail.session.distinctId || t('sessions.anonymous') }}</h1>
+            <div dh-actions><ng-content select="[replay-actions]" /></div>
+            <p dh-meta class="sub">{{ summary() }}</p>
+          </st-detail-head>
 
           @if (problems().length) {
             <section class="card issues" [attr.aria-label]="t('sessions.problems.title')">
@@ -122,7 +121,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
                 }
               } @else {
                 @let mv = missing();
-                <section class="missing" [attr.aria-label]="t('sessions.noReplay')">
+                <section class="missing" [class.short]="shared()" [attr.aria-label]="t('sessions.noReplay')">
                   <h2>{{ t('sessions.noReplay') }}</h2>
                   @if (shared()) {
                     <!-- Public share link: the status only, never the internal cause (quota, sampling, settings). -->
@@ -218,21 +217,16 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
   styles: `
     :host { display: block; container-type: inline-size; }
     /* The sections sit inside st-skeleton's content box: the gap between them lives on this wrapper. */
-    .page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
-    .head { display: flex; justify-content: space-between; gap: var(--sp-4); align-items: flex-start; flex-wrap: wrap; }
-    .who { display: grid; gap: var(--sp-1); min-width: 0; }
-    h1 { margin: 0; font-size: var(--fs-28); font-weight: 650; letter-spacing: -0.018em; line-height: 1.15; overflow-wrap: anywhere; }
-    h1 code { font: inherit; font-family: var(--font-mono); font-size: var(--fs-22); }
-    .sub { margin: 0; color: var(--text-2); }
-    .actions { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
-    h2 { margin: 0; font-size: var(--fs-17); font-weight: 600; }
+    .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+    st-detail-head { margin-bottom: var(--sp-1); }
+    h2 { margin: 0; font-size: var(--fs-17); font-weight: 650; }
     .card { background: var(--surface); border-radius: var(--r-card); padding: var(--sp-4); }
     .issues { display: grid; gap: var(--sp-2); }
     .issues ol, .journey ol { list-style: none; margin: 0; padding: 0; }
     .issues ol { display: grid; gap: var(--sp-1); }
     .issue { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-3); align-items: center; width: 100%; text-align: left; border: 0; background: none;
       padding: var(--sp-2) var(--sp-3); border-radius: var(--r-control); min-height: var(--hit); cursor: pointer; color: inherit; font: inherit; }
-    .issue:hover, .issue:focus-visible { background: var(--surface-2); }
+    .issue:hover, .issue:focus-visible { background: var(--hover); }
     .issue b { font-weight: 600; } .why { display: block; color: var(--text-2); font-size: var(--fs-13); overflow-wrap: anywhere; }
     .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); } .dot.warn { background: var(--warning); }
     .issue .t { color: var(--text-2); font-size: var(--fs-13); white-space: nowrap; }
@@ -251,6 +245,8 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
     .player { width: 100%; height: min(70vh, 640px); min-height: 320px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); display: block; }
     .missing { background: var(--surface); border-radius: var(--r-card); padding: var(--sp-5); display: grid; gap: var(--sp-3); align-content: start; min-height: 300px; }
     .missing p { margin: 0; }
+    /* shared link: three lines, no list of reasons: no tall empty block under them */
+    .missing.short { min-height: 0; }
     .reason { display: grid; gap: var(--sp-2); justify-items: start; border-left: 3px solid var(--primary); padding: var(--sp-2) var(--sp-3); background: var(--bg); border-radius: 0 var(--r-control) var(--r-control) 0; }
     .others { margin: var(--sp-2) 0 0; padding-left: 1.2rem; color: var(--text-2); font-size: var(--fs-13); display: grid; gap: var(--sp-1); }
     .more summary { cursor: pointer; display: flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); font-weight: 560; color: var(--text-2); }
@@ -264,7 +260,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
     .row, .items li { content-visibility: auto; contain-intrinsic-block-size: auto var(--hit); }
     .row button { display: grid; grid-template-columns: 2.8rem minmax(0, 1fr); gap: var(--sp-2); width: 100%; text-align: left; border: 0; background: none; padding: var(--sp-1) var(--sp-3);
       min-height: var(--hit); align-items: start; font: inherit; font-size: var(--fs-13); color: inherit; cursor: pointer; }
-    .row button:hover, .row button:focus-visible { background: var(--surface-2); }
+    .row button:hover, .row button:focus-visible { background: var(--hover); }
     .row.bad button { background: var(--danger-tint); } .row.bad b { color: var(--danger-text); font-weight: 600; }
     .row button.now { background: var(--primary-tint); box-shadow: inset 3px 0 0 var(--primary); }
     .row.idle .txt { color: var(--text-2); font-style: italic; }
@@ -276,7 +272,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
     .items { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; background: var(--surface); border-radius: var(--r-control); font-size: var(--fs-12); }
     .items button { display: grid; grid-template-columns: 2.8rem auto minmax(0, 1fr); gap: var(--sp-2); align-items: center; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border);
       background: none; padding: var(--sp-1) var(--sp-2); min-height: var(--hit); cursor: pointer; font: inherit; color: inherit; }
-    .items button:hover, .items button:focus-visible { background: var(--surface-2); } .items button.bad code { color: var(--danger-text); }
+    .items button:hover, .items button:focus-visible { background: var(--hover); } .items button.bad code { color: var(--danger-text); }
     .items .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     @container (max-width: 820px) { .layout { grid-template-columns: minmax(0, 1fr); } .story { max-height: 420px; } .player { height: 60vh; } }
   `,

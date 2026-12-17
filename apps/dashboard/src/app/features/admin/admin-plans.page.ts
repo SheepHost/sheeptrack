@@ -44,10 +44,10 @@ const emptyLimits = (): Limits => Object.fromEntries(PLAN_LIMIT_KEYS.map((k) => 
                 <tr data-test="plan-row">
                   <td><strong>{{ p.name }}</strong></td>
                   <td class="num">{{ p.monthlyPriceCents == null ? '-' : money(p.monthlyPriceCents) }}</td>
-                  <td class="small">{{ limitsText(p) }}</td>
-                  <td>@for (f of featureList(p); track f.key) { <st-badge [tone]="f.on ? 'success' : 'neutral'">{{ f.key }}{{ f.on ? '' : ' ' + t('admin.plans.off') }}</st-badge> } @empty { <span class="muted">-</span> }</td>
-                  <td class="mono small">{{ p.stripePriceId ?? '-' }}</td>
-                  <td class="num">{{ i18n.number(p._count.organizations) }}</td>
+                  <td class="small lim"><ul class="limits">@for (l of limitsList(p); track $index) { <li>{{ l }}</li> }</ul></td>
+                  <td class="feats">@for (f of featureList(p); track f.key) { <st-badge [tone]="f.on ? 'success' : 'neutral'">{{ f.key }}{{ f.on ? '' : ' ' + t('admin.plans.off') }}</st-badge> } @empty { <span class="muted">-</span> }</td>
+                  <td class="mono small sid" [attr.data-label]="t('admin.plans.stripe')">{{ p.stripePriceId ?? '-' }}</td>
+                  <td class="num cnt" [attr.data-label]="t('admin.ov.orgsCount')">{{ i18n.number(p._count.organizations) }}</td>
                   <td class="acts">
                     <button st-button size="sm" type="button" [disabled]="!!busy()" (click)="openEdit(p)">{{ t('admin.edit') }}</button>
                     <button st-button size="sm" variant="danger" type="button" [disabled]="!!busy()" (click)="removing.set(p)">{{ t('admin.delete') }}</button>
@@ -95,12 +95,27 @@ const emptyLimits = (): Limits => Object.fromEntries(PLAN_LIMIT_KEYS.map((k) => 
   `,
   styles: `
     :host { display: grid; gap: var(--sp-4); align-content: start; }
-    .scroll { overflow-x: auto; } table { width: 100%; border-collapse: collapse; font-size: var(--fs-15); }
+    /* position: relative: the sr-only "Actions" header stays inside the scroller instead of widening the page */
+    .scroll { overflow-x: auto; position: relative; } table { width: 100%; border-collapse: collapse; font-size: var(--fs-15); }
+    .limits { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; } td.lim { min-width: 13rem; }
+    td.sid { white-space: nowrap; }
     th { text-align: left; font-size: var(--fs-13); font-weight: 500; color: var(--text-2); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); white-space: nowrap; }
     td { padding: var(--sp-3); border-bottom: 1px solid var(--border); vertical-align: top; } tr:last-child td { border-bottom: 0; } :is(th, td):first-child { padding-left: 0; } :is(th, td):last-child { padding-right: 0; }
-    .num { text-align: right; white-space: nowrap; } .mono { font-family: var(--font-mono); overflow-wrap: anywhere; } .acts { white-space: nowrap; text-align: right; } .acts button + button { margin-left: var(--sp-2); }
+    .num { text-align: right; white-space: nowrap; } .mono { font-family: var(--font-mono); overflow-wrap: anywhere; } .acts { display: grid; gap: var(--sp-2); justify-items: end; }
+    /* Phones and small tablets: one card per plan instead of a 7-column table */
+    @media (max-width: 720px) {
+      thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table, tbody { display: block; }
+      tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-3); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border); }
+      tr:last-child { border-bottom: 0; }
+      td, :is(th, td):first-child, :is(th, td):last-child { display: block; padding: 0; border: 0; }
+      td.lim, td.feats, td.sid, td.cnt, td.acts { grid-column: 1 / -1; min-width: 0; text-align: left; }
+      td.sid { white-space: normal; overflow-wrap: anywhere; }
+      td[data-label]::before { content: attr(data-label); margin-inline-end: var(--sp-2); color: var(--text-2); }
+      .acts { display: flex; flex-wrap: wrap; justify-content: flex-start; }
+    }
     st-badge { margin: 0 var(--sp-1) var(--sp-1) 0; } p { margin: 0; }
-    .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--sp-3); }
+    .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: var(--sp-3); }
     fieldset { border: 0; padding: 0; margin: 0; min-width: 0; } legend { font-weight: 600; padding: 0; margin-bottom: var(--sp-2); }
     .feat { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); min-height: var(--hit); border-bottom: 1px solid var(--border); font-family: var(--font-mono); font-size: var(--fs-13); }
     .feat-add { display: flex; gap: var(--sp-3); align-items: end; } .feat-add st-input { flex: 1; } .err { color: var(--danger-text); }
@@ -136,11 +151,12 @@ export class AdminPlansPage {
 
   protected money(cents: number) { return formatMoney(this.i18n.lang(), this.currency(), cents); }
   protected featureList(p: AdminPlan) { return Object.entries(p.features ?? {}).map(([key, on]) => ({ key, on: !!on })); }
-  protected limitsText(p: AdminPlan): string {
+  /** One line per limit: a list reads better than a single " · " run squeezed into a narrow column. */
+  protected limitsList(p: AdminPlan): string[] {
     const part = (k: string, label: string, fmt: (n: number) => string) => { const v = p.limits?.[k]; return `${label} ${typeof v === 'number' ? fmt(v) : this.t('admin.noLimit')}`; };
     const n = (v: number) => this.i18n.number(v);
     return [part('events_per_month', this.t('admin.usage.events'), n), part('replay_sessions_per_month', this.t('admin.usage.replay_sessions'), n),
-      part('replay_bytes_per_month', this.t('admin.usage.replay_bytes'), (v) => formatBytes(this.i18n.lang(), v)), part('projects', this.t('admin.limit.projects'), n)].join(' · ');
+      part('replay_bytes_per_month', this.t('admin.usage.replay_bytes'), (v) => formatBytes(this.i18n.lang(), v)), part('projects', this.t('admin.limit.projects'), n)];
   }
 
   protected async load() {

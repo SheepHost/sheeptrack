@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { areaPath, barPath, domainTicks, lerp, linePath, lonePoints, niceDomain, plotted, pointX, resample, runs } from './series-chart.logic';
+import { areaPath, barPath, domainTicks, lerp, linePath, lonePoints, monotone, niceDomain, plotted, pointX, resample, runs, smoothPath } from './series-chart.logic';
 
 describe('niceDomain', () => {
   it('keeps the old axis for positive values and gives an empty series a 0..1 axis', () => {
@@ -48,6 +48,30 @@ describe('gaps and single points', () => {
     expect(lerp(4, Number.NaN, 0.2)).toBeNaN();
     expect(lerp(0, 10, 0.5)).toBe(5);
     expect(resample([], 3)).toEqual([0, 0, 0]);
+  });
+});
+
+describe('smooth curves', () => {
+  /** Every number of a path, as [x, y] pairs (moves, line ends, control points and curve ends alike). */
+  const pairs = (d: string) => { const n = d.match(/-?[\d.]+/g)!.map(Number); return Array.from({ length: n.length / 2 }, (_, i) => [n[2 * i], n[2 * i + 1]]); };
+
+  it('keeps a lone point as a bare move, two points as a straight segment', () => {
+    expect(monotone([])).toBe('');
+    expect(monotone([{ x: 0, y: 5 }])).toBe('M0.0 5.0');
+    expect(monotone([{ x: 0, y: 5 }, { x: 10, y: 8 }])).toBe('M0.0 5.0L10.0 8.0');
+  });
+  it('never overshoots: control points stay within the values, a flat stretch stays flat', () => {
+    const r = [{ x: 0, y: 10 }, { x: 10, y: 90 }, { x: 20, y: 90 }, { x: 30, y: 10 }, { x: 40, y: 50 }];
+    const ys = pairs(monotone(r)).map((p) => p[1]);
+    expect(Math.min(...ys)).toBeGreaterThanOrEqual(10); expect(Math.max(...ys)).toBeLessThanOrEqual(90);
+    expect(monotone(r)).toContain('C13.3 90.0 16.7 90.0 20.0 90.0'); // the plateau between the two 90s
+  });
+  it('breaks at gaps like the straight line, and curves the area the same way', () => {
+    const rs = runs([0, 10, 20, 30, 40], [5, Number.NaN, 7, 8, 6]);
+    expect(smoothPath(rs).split('M').length - 1).toBe(2);
+    expect(smoothPath(rs).startsWith('M0.0 5.0M20.0 7.0C')).toBe(true);
+    expect(areaPath(rs, 100, true)).toBe(`${monotone(rs[1])}L40.0 100.0L20.0 100.0Z`);
+    expect(areaPath(rs, 100)).toBe(areaPath(rs, 100, false)); // straight by default
   });
 });
 

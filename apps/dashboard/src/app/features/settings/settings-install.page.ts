@@ -126,9 +126,12 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
     .agent { border-top: 1px solid var(--border); padding-top: var(--sp-4); }
     .prompts { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
     .prompts > li { padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); min-width: 0; }
-    .prompts .between { justify-content: space-between; align-items: start; flex-wrap: wrap; } .prompts p { margin: 0; }
+    /* the copy button always stays on the right of the text, whatever its length */
+    .prompts .between { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-3); align-items: start; } .prompts p { margin: 0; }
+    /* prompts are prose: wrap them instead of a sideways scroll (the SDK snippet keeps pre) */
+    .prompts .code { white-space: pre-wrap; overflow-wrap: anywhere; }
     .prompts summary { cursor: pointer; display: flex; align-items: center; min-height: var(--hit); }
-    .next { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
+    .next { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); }
     .next a { display: grid; gap: var(--sp-1); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); text-decoration: none; color: var(--text); }
     .next a:hover { background: var(--surface-2); }
     .first { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-1) var(--sp-4); margin: 0; font-size: var(--fs-13); }

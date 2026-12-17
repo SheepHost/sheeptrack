@@ -52,13 +52,13 @@ export class CodeBlock {
       @switch (b.k) {
         @case ('p') { <p><ng-container [ngTemplateOutlet]="inl" [ngTemplateOutletContext]="{ $implicit: b.c }" /></p> }
         @case ('ul') { <ul>@for (it of b.items; track $index) { <li><ng-container [ngTemplateOutlet]="inl" [ngTemplateOutletContext]="{ $implicit: it }" /></li> }</ul> }
-        @case ('ol') { <ol>@for (it of b.items; track $index) { <li><ng-container [ngTemplateOutlet]="inl" [ngTemplateOutletContext]="{ $implicit: it }" /></li> }</ol> }
+        @case ('ol') { <ol [attr.start]="b.start ?? null">@for (it of b.items; track $index) { <li><ng-container [ngTemplateOutlet]="inl" [ngTemplateOutletContext]="{ $implicit: it }" /></li> }</ol> }
         @case ('pre') { <st-code-block [text]="b.v" [lang]="b.lang" /> }
       }
     }
   `,
   styles: `
-    :host { display: grid; gap: var(--sp-3); }
+    :host { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
     p, ul, ol { margin: 0; } ul, ol { padding-left: 1.4em; display: grid; gap: var(--sp-1); }
     code { padding: 1px 5px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; overflow-wrap: anywhere; }
     a { overflow-wrap: anywhere; }

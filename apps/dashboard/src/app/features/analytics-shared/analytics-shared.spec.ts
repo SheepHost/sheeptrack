@@ -15,9 +15,11 @@ describe('analytics-shared', () => {
     expect(cleanFilters([{ key: 'a', op: 'in', value: [] }])).toBeUndefined();
     expect(cleanFilters([{ key: 'a', op: 'gt', value: 0 }, { key: 'b', op: 'lt', value: '2.5' }, { key: 'c', op: 'in', value: ['x'] }, { key: 'd', op: 'set' }, { key: 'e', op: 'eq', value: '' }])).toHaveLength(5);
   });
-  it('rotates the palette from the view accent without cycling data order', () => {
-    expect(seriesColor(0, 4)).toBe('var(--series-4)');
-    expect(seriesColor(3, 4)).toBe('var(--series-1)');
+  it('starts every chart on the accent (series-1) and keeps the palette order', () => {
+    expect(seriesColor(0)).toBe('var(--series-1)');
+    expect(seriesColor(1)).toBe('var(--series-2)');
+    expect(seriesColor(5)).toBe('var(--series-6)');
+    expect(seriesColor(6)).toBe('var(--series-1)');
   });
   it('anchors bars on the baseline and clamps the radius', () => {
     expect(barPath(10, 50, 20, 100)).toBe('M10 100V54Q10 50 14 50H26Q30 50 30 54V100Z');

@@ -35,7 +35,7 @@ export class CorrelationView {
   });
   protected readonly res = this.a.data;
   protected readonly cols = computed(() => [
-    { key: 'prop', label: this.t('paths.property') }, { key: 'odds', label: this.t('paths.odds'), num: true },
+    { key: 'prop', label: this.t('paths.property'), wrap: 'anywhere' as const }, { key: 'odds', label: this.t('paths.odds'), num: true },
     { key: 'ok', label: this.t('paths.withSuccess'), num: true }, { key: 'ko', label: this.t('paths.withFailure'), num: true }, { key: 'correlation', label: this.t('paths.corrKind') },
   ]);
   protected readonly rows = computed(() => (this.res()?.items ?? []).map((i) => ({

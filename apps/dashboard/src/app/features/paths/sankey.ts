@@ -4,6 +4,7 @@ import { I18n } from '../../core/i18n';
 import { sankeyLayout } from './sankey.logic';
 
 const LABEL_W = 190, H = 360; // room for a 24-char label + its count on the last column
+const LABEL_W_COMPACT = 110; // phones: a 14-char label + its count
 
 /** Flow diagram (hand-made SVG Sankey). Nodes are focusable; hovering or focusing one highlights its flows. */
 @Component({
@@ -25,10 +26,17 @@ const LABEL_W = 190, H = 360; // room for a 24-char label + its count on the las
     </div>
   `,
   styles: `
-    :host { display: block; min-width: 0; } .wrap { overflow-x: auto; }
-    .link { fill: none; stroke: var(--accent, var(--series-3)); opacity: .22; transition: opacity 100ms linear; }
+    :host { display: block; min-width: 0; }
+    /* Scroll hint, as in st-table: a shadow shows on the edge that hides columns (the covers move with the content, the shadows stay). */
+    .wrap { --cover: var(--surface); overflow-x: auto;
+      background:
+        linear-gradient(to right, var(--cover) 40%, transparent) left / 2.5rem 100% no-repeat local,
+        linear-gradient(to left, var(--cover) 40%, transparent) right / 2.5rem 100% no-repeat local,
+        radial-gradient(farthest-side at 0 50%, var(--sh-c), transparent) left / 0.75rem 100% no-repeat scroll,
+        radial-gradient(farthest-side at 100% 50%, var(--sh-c), transparent) right / 0.75rem 100% no-repeat scroll; }
+    .link { fill: none; stroke: var(--accent, var(--primary)); opacity: .22; transition: opacity 100ms linear; }
     .link.on { opacity: .6; } .link.dim { opacity: .08; }
-    .node rect { fill: var(--accent, var(--series-3)); } .node { outline: none; cursor: default; } .node:focus-visible rect { stroke: var(--focus); stroke-width: 2; }
+    .node rect { fill: var(--accent, var(--primary)); } .node { outline: none; cursor: default; } .node:focus-visible rect { stroke: var(--focus); stroke-width: 2; }
     text { fill: var(--text); font-size: 12px; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; } .cnt { fill: var(--text-2); }
   `,
 })
@@ -43,10 +51,12 @@ export class Sankey {
   private readonly avail = signal(640);
   protected readonly active = signal<string | null>(null);
   private readonly cols = computed(() => new Set(this.nodes().map((n) => n.step)).size);
-  /** at least 150px per column so labels stay readable; the wrapper scrolls on phones */
-  protected readonly w = computed(() => Math.max(this.avail(), this.cols() * 170));
-  protected readonly lay = computed(() => sankeyLayout(this.nodes(), this.links(), this.w(), H, 10, 8, LABEL_W));
-  protected short = (p: string) => (p.length > 24 ? p.slice(0, 23) + '…' : p);
+  /** Phones (a card under 480px): narrower columns and shorter labels, so more of the flow shows before the wrapper scrolls. */
+  private readonly compact = computed(() => this.avail() < 480);
+  /** at least 170px per column (120px on phones) so labels stay readable; the wrapper scrolls beyond that */
+  protected readonly w = computed(() => Math.max(this.avail(), this.cols() * (this.compact() ? 120 : 170)));
+  protected readonly lay = computed(() => sankeyLayout(this.nodes(), this.links(), this.w(), H, 10, 8, this.compact() ? LABEL_W_COMPACT : LABEL_W));
+  protected short = (p: string) => { const max = this.compact() ? 14 : 24; return p.length > max ? p.slice(0, max - 1) + '…' : p; };
 
   constructor() {
     const destroy = inject(DestroyRef); // inject() is not allowed inside the afterNextRender callback (NG0203)

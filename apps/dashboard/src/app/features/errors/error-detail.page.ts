@@ -7,7 +7,7 @@ import { GlobalFilters } from '../../core/filters';
 import { Workspace } from '../../core/workspace';
 import { I18n } from '../../core/i18n';
 import { Github } from 'lucide-angular';
-import { Badge, Button, Icon, Skeleton, Toasts } from '../../ui';
+import { BackLink, Badge, Button, DetailHead, Icon, Skeleton, Toasts } from '../../ui';
 import { fmtDuration, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { statusTone } from './errors.page';
@@ -20,29 +20,27 @@ const CLAIM_MS = 5 * 60_000;
 /** Issue detail: de-obfuscated stack, occurrences, linked sessions (jump to the replay), resolve / ignore / reopen. */
 @Component({
   selector: 'st-error-detail-page',
-  imports: [ProjectGate, Badge, Button, Icon, LoadError, RouterLink, Skeleton],
+  imports: [ProjectGate, BackLink, Badge, Button, DetailHead, Icon, LoadError, RouterLink, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
-      <a class="back small" routerLink="/errors" [queryParams]="global.params()">&larr; {{ t('nav.errors') }}</a>
+      <st-back-link link="/errors" [query]="global.params()" [label]="t('nav.errors')" />
       @if (detail.error()) {
         <st-load-error (retry)="detail.reload()" />
       } @else {
         <st-skeleton [loading]="!issue()" [lines]="8">
           @if (issue(); as i) {
           <div class="body">
-            <div class="page-head">
-              <div class="stack">
-                <h1 class="title">{{ i.title }}</h1>
-                <p class="meta small muted">
-                  <st-badge [tone]="tone(i.status)">{{ t('errors.s.' + i.status) }}</st-badge>
-                  <span class="num">{{ t('errors.occurrences', { n: num(i.count) }) }}</span>
-                  <span>{{ t('errors.col.first') }} {{ i18n.date(i.firstSeen) }}</span>
-                  <span>{{ t('errors.col.last') }} {{ i18n.date(i.lastSeen) }}</span>
-                  @for (v of i.versions; track v) { <st-badge>{{ v }}</st-badge> }
-                </p>
-              </div>
-              <div class="row actions" [class.pending]="busy()">
+            <st-detail-head>
+              <h1 class="title">{{ i.title }}</h1>
+              <p dh-meta>
+                <st-badge [tone]="tone(i.status)">{{ t('errors.s.' + i.status) }}</st-badge>
+                <span class="num">{{ t('errors.occurrences', { n: num(i.count) }) }}</span>
+                <span>{{ t('errors.col.first') }} {{ i18n.date(i.firstSeen) }}</span>
+                <span>{{ t('errors.col.last') }} {{ i18n.date(i.lastSeen) }}</span>
+                @if (i.versions.length) { <span class="vers">@for (v of i.versions; track v) { <st-badge>{{ v }}</st-badge> }</span> }
+              </p>
+              <div dh-actions class="actions" [class.pending]="busy()">
                 @if (can('resolved')) { <button st-button variant="primary" type="button" (click)="change('resolved')">{{ t('errors.resolve') }}</button> }
                 @if (can('ignored')) { <button st-button type="button" (click)="change('ignored')">{{ t('errors.ignore') }}</button> }
                 @if (can('open')) { <button st-button type="button" (click)="change('open')">{{ t('errors.reopen') }}</button> }
@@ -58,7 +56,7 @@ const CLAIM_MS = 5 * 60_000;
                   }
                 }
               </div>
-            </div>
+            </st-detail-head>
 
             @if (suspectState(); as s) {
               <section class="stack" aria-labelledby="suspect-title">
@@ -84,11 +82,12 @@ const CLAIM_MS = 5 * 60_000;
               @for (o of (valueOf(detail)?.occurrences ?? []); track o.id) {
                 <article class="card stack">
                   <header class="row between">
-                    <span class="small muted">{{ i18n.date(o.ts) }} @if (o.release) { <st-badge>{{ o.release }}</st-badge> } @if (o.url) { <code class="url">{{ o.url }}</code> }</span>
+                    <span class="small muted">{{ i18n.date(o.ts) }} @if (o.release) { <st-badge>{{ o.release }}</st-badge> }</span>
                     @if (replayable(o.sessionId)) {
                       <a st-button size="sm" routerLink="/sessions/{{ o.sessionId }}" [queryParams]="replayParams(o.ts)">{{ t('errors.watch') }}</a>
                     }
                   </header>
+                  @if (o.url) { <code class="url small">{{ o.url }}</code> }
                   @if (o.message) { <strong>{{ o.message }}</strong> }
                   @if (o.stack) {
                     <pre class="stack-trace" tabindex="0">@for (s of segments(o); track $index) {@if (s.href) {<a [href]="s.href" target="_blank" rel="noopener noreferrer">{{ s.text }}</a>} @else {<span>{{ s.text }}</span>}}</pre>
@@ -106,10 +105,12 @@ const CLAIM_MS = 5 * 60_000;
               <h2>{{ t('errors.sessions') }}</h2>
               <p class="muted small">{{ t('errors.sessionsHint') }}</p>
               @for (s of (valueOf(detail)?.sessions ?? []); track s.id) {
+                <!-- who and the replay badge on line 1, when, how long and how often on line 2 (one line on wide screens) -->
                 <a class="card sess" routerLink="/sessions/{{ s.id }}" [queryParams]="s.hasReplay && s.errorAt ? replayParams(s.errorAt) : global.params()">
-                  <code>{{ s.distinctId }}</code><span class="small muted">{{ i18n.date(s.startedAt) }}</span><span class="num small">{{ dur(s.durationMs) }}</span>
-                  @if (s.occurrences) { <span class="small muted">{{ t('errors.occurrences', { n: num(s.occurrences) }) }}</span> }
-                  @if (s.hasReplay) { <st-badge tone="primary">{{ t(s.errorAt ? 'errors.watchAtError' : 'sessions.replay') }}</st-badge> }
+                  <code class="who">{{ s.distinctId }}</code>
+                  <span class="facts small muted"><span>{{ i18n.date(s.startedAt) }}</span><span class="num">{{ dur(s.durationMs) }}</span>
+                    @if (s.occurrences) { <span>{{ t('errors.occurrences', { n: num(s.occurrences) }) }}</span> }</span>
+                  @if (s.hasReplay) { <st-badge class="rb" tone="primary">{{ t(s.errorAt ? 'errors.watchAtError' : 'sessions.replay') }}</st-badge> }
                 </a>
               } @empty { <p class="muted small">{{ t('errors.noSessions') }}</p> }
             </section>
@@ -122,13 +123,17 @@ const CLAIM_MS = 5 * 60_000;
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
     .body { display: grid; gap: var(--sp-5); }
-    .back { text-decoration: none; justify-self: start; } .title { overflow-wrap: anywhere; }
-    .meta { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; } .between { justify-content: space-between; }
+    .between { justify-content: space-between; }
     .actions { transition: opacity var(--dur-fast) var(--ease); } .actions.pending { opacity: 0.7; }
     .stack-trace { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow: auto; white-space: pre; max-height: 24rem; }
     .suspect-msg { margin: 0; font-weight: 600; overflow-wrap: anywhere; } .suspect-meta { display: flex; gap: var(--sp-3); flex-wrap: wrap; margin: 0; }
-    .url { overflow-wrap: anywhere; word-break: break-all; }
-    .sess { display: flex; gap: var(--sp-4); align-items: center; flex-wrap: wrap; text-decoration: none; color: inherit; } .sess:hover { background: var(--surface-2); }
+    /* the page URL on its own line: it breaks only when it is really longer than the card */
+    .url { display: block; overflow-wrap: anywhere; color: var(--text-2); }
+    .vers { display: inline-flex; gap: var(--sp-1); flex-wrap: wrap; } /* the version badges wrap together, never one alone */
+    .sess { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-4); align-items: center; text-decoration: none; color: inherit; } .sess:hover { background: var(--surface-2); }
+    .sess .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sess .rb { grid-column: 2; grid-row: 1; }
+    .facts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 var(--sp-3); }
+    @media (min-width: 721px) { .sess { display: flex; flex-wrap: wrap; } .facts { display: contents; } .sess .rb { margin-left: auto; } }
   `,
 })
 export class ErrorDetailPage {

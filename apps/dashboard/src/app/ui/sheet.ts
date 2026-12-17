@@ -19,7 +19,7 @@ let uid = 0;
       <div class="panel">
         <header>
           <h2 [id]="id">{{ title() }}</h2>
-          <button st-button variant="ghost" size="sm" type="button" [attr.aria-label]="t('common.close')" (click)="close()"><st-icon [icon]="x" /></button>
+          <button st-button variant="ghost" size="icon" type="button" [attr.aria-label]="t('common.close')" (click)="close()"><st-icon [icon]="x" [size]="16" /></button>
         </header>
         <div class="body"><ng-content /></div>
         <footer><ng-content select="[sheet-actions]" /></footer>
@@ -31,19 +31,34 @@ let uid = 0;
     dialog:not([open]) { display: none; }
     dialog::backdrop { background: var(--scrim); animation: st-fade-in var(--dur-fast) linear; }
     dialog[open] { display: grid; place-items: center; }
+    /* Liquid Glass, dense enough for text (--sheet-bg); the tokens turn it opaque under reduced transparency, more contrast or no backdrop-filter */
     .panel { width: min(520px, calc(100vw - 2 * var(--sp-4))); max-height: 86dvh; overflow: auto; background: var(--sheet-bg); backdrop-filter: var(--glass-blur);
       -webkit-backdrop-filter: var(--glass-blur); border: 1px solid var(--border); border-top-color: var(--glass-edge); border-radius: var(--r-sheet); box-shadow: var(--elev-2); padding: var(--sp-5);
       display: grid; gap: var(--sp-4); animation: sheet-in var(--dur-standard) var(--ease); }
     dialog.closing .panel { animation: sheet-out var(--dur-fast) var(--ease) forwards; }
     dialog.closing::backdrop { animation: st-fade-out var(--dur-fast) linear forwards; }
     header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
-    footer:not(:has(*)) { display: none; } footer { display: flex; justify-content: flex-end; gap: var(--sp-2); flex-wrap: wrap; }
+    h2 { font-size: var(--fs-22); line-height: var(--lh-22); letter-spacing: var(--track-22); font-weight: 650; }
+    /* close: a quiet round button, filled with --hover so it reads as a control on the glass */
+    header .btn { flex: none; margin-right: calc(var(--sp-2) * -1); background: var(--hover); color: var(--text-2); }
+    header .btn:hover { color: var(--text); }
+    /* The actions stay in view at the bottom of a sheet that scrolls (short screens, landscape phones): the footer sticks to the panel's
+       bottom edge, on the sheet's own material (blurred, so the fields scrolling under it do not show through). The sticky edge is the
+       panel's padding edge, so a negative bottom equal to that padding puts the footer flush with the border. */
+    footer { display: flex; justify-content: flex-end; gap: var(--sp-2); flex-wrap: wrap; position: sticky; bottom: calc(-1 * var(--sp-5)); z-index: 1;
+      margin: calc(-1 * var(--sp-2)) calc(-1 * var(--sp-5)) calc(-1 * var(--sp-5)); padding: var(--sp-2) var(--sp-5) var(--sp-5);
+      background: var(--sheet-bg); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); border-radius: 0 0 var(--r-sheet) var(--r-sheet); }
+    /* after the rule above (same specificity): an empty footer must not sit, invisible, over the last field and catch its clicks */
+    footer:not(:has(*)) { display: none; }
     @keyframes sheet-in { from { opacity: 0; transform: translateY(var(--shift-sheet)); } }
     @keyframes sheet-out { to { opacity: 0; transform: translateY(var(--shift-md)); } }
     @keyframes st-fade-out { to { opacity: 0; } }
+    /* landscape phones: the sheet may use almost the whole height */
+    @media (max-height: 480px) { .panel { max-height: 96dvh; } }
     @media (max-width: 720px) {
       dialog[open] { place-items: end center; }
       .panel { width: 100vw; border-radius: var(--r-sheet) var(--r-sheet) 0 0; }
+      footer { border-radius: 0; }
       @keyframes sheet-in { from { opacity: var(--dock-opacity); transform: translateY(var(--shift-dock)); } }
     }
   `,
@@ -61,7 +76,13 @@ export class Sheet {
       const open = this.open();
       untracked(() => {
         const d = this.dlg().nativeElement;
-        if (open && !d.open) { d.classList.remove('closing'); d.showModal(); }
+        if (open && !d.open) {
+          d.classList.remove('closing'); d.showModal();
+          // A panel that scrolls is itself focusable, so showModal() may land on it (an unnamed region for a screen reader):
+          // start on the close button instead, unless the content asked for a field ([autofocus]) and got it.
+          const at = document.activeElement;
+          if (!at || at === d || at === d.querySelector('.panel')) d.querySelector<HTMLElement>('header button')?.focus();
+        }
         else if (open) d.classList.remove('closing'); // reopened while it was sliding out: it stays open
         else if (d.open) this.finish(d);
       });

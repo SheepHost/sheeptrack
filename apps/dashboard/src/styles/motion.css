@@ -1,4 +1,4 @@
-/* Motion tokens (CDC "Jetons de motion"). Only transform + opacity are ever animated. */
+/* Motion tokens. Only transform + opacity are ever animated (colour transitions on hover excepted). */
 :root {
   --dur-instant: 100ms;   /* button press, hover */
   --dur-fast: 150ms;      /* fades, markers, tooltips */
@@ -6,7 +6,7 @@
   --dur-slow: 400ms;      /* sheets, first chart draw (400ms max) */
   --dur-signature: 900ms; /* logo draw at launch (900ms max) */
   --dur-flash: 1200ms;    /* a new row highlighted in the live feed, fading out */
-  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1); /* Apple-like: quick start, long soft settle (no overshoot) */
   --shift-sm: 8px;        /* view change offset */
   --shift-md: 16px;       /* banner / toast entry offset */
   --shift-sheet: 32px;    /* sheet entry offset (exit uses --shift-md) */

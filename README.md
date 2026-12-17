@@ -19,8 +19,8 @@
 
 <p align="center">
   <a href="https://github.com/SheepHost/sheeptrack/actions/workflows/ci.yml"><img src="https://github.com/SheepHost/sheeptrack/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSING.md"><img src="https://img.shields.io/badge/license-AGPL--3.0%20%2B%20MIT-004d40" alt="License: AGPL-3.0 core, MIT SDKs"></a>
-  <a href="https://www.npmjs.com/package/@sheeptrack/web"><img src="https://img.shields.io/npm/v/@sheeptrack/web?label=%40sheeptrack%2Fweb&color=004d40" alt="npm version"></a>
+  <a href="LICENSING.md"><img src="https://img.shields.io/badge/license-AGPL--3.0%20%2B%20MIT-007c80" alt="License: AGPL-3.0 core, MIT SDKs"></a>
+  <a href="https://www.npmjs.com/package/@sheeptrack/web"><img src="https://img.shields.io/npm/v/@sheeptrack/web?label=%40sheeptrack%2Fweb&color=007c80" alt="npm version"></a>
 </p>
 
 ## What you get

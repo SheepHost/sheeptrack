@@ -33,7 +33,7 @@ function reason(e: unknown, fallback: string): string {
               <div class="status stack tight">
                 <p class="row tight wrap">
                   <a [href]="s.htmlUrl" target="_blank" rel="noopener noreferrer"><strong>{{ s.repo }}</strong></a>
-                  <st-badge [tone]="s.private ? 'neutral' : 'warning'">{{ t(s.private ? 'github.private' : 'github.public') }}</st-badge>
+                  <st-badge>{{ t(s.private ? 'github.private' : 'github.public') }}</st-badge>
                   <span class="muted small">{{ t('github.tokenEnds', { hint: s.tokenHint ?? '' }) }}</span>
                 </p>
                 @if (!s.private) { <p class="warn small">{{ t('github.publicWarning') }}</p> }

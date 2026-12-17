@@ -23,7 +23,8 @@ interface BlockingOrg { id: string; name: string; soleMember: boolean; subscript
       <div class="page-head"><h1>{{ t('account.title') }}</h1><st-help-link view="account" /></div>
       <section class="card stack">
         <h2>{{ t('account.profile') }}</h2>
-        <p><strong>{{ auth.user()?.name || auth.user()?.email }}</strong> <span class="muted small">{{ auth.user()?.email }}</span></p>
+        <!-- flex row: Angular drops the plain space between the two spans; the e-mail repeats only when a name is shown -->
+        <p class="row tight"><strong>{{ auth.user()?.name || auth.user()?.email }}</strong>@if (auth.user()?.name) {<span class="muted small">{{ auth.user()?.email }}</span>}</p>
       </section>
       <section class="card stack">
         <div class="row"><h2>{{ t('account.totp') }}</h2>

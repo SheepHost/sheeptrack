@@ -61,11 +61,11 @@ const SEARCH_DELAY_MS = 300;
                       <a [routerLink]="['/admin/organizations', o.id]" [queryParams]="{ from: fromParam() }">{{ o.name }}</a>
                       @if (o.deletionScheduledAt) { <st-badge tone="danger">{{ t('admin.org.deleting') }}</st-badge> }
                     </td>
-                    <td>{{ o.plan?.name ?? t('admin.noPlan') }}</td>
-                    <td><st-badge [tone]="o.status === 'active' ? 'success' : 'warning'">{{ t('admin.status.' + o.status) }}</st-badge></td>
-                    <td><st-badge [tone]="tone(o.billingStatus)">{{ t('admin.billing.' + o.billingStatus) }}</st-badge>@if (o.cancelAtPeriodEnd) { <span class="muted small"> {{ t('admin.org.endsSoon') }}</span> }</td>
+                    <td class="nw">{{ o.plan?.name ?? t('admin.noPlan') }}</td>
+                    <td class="nw"><st-badge [tone]="o.status === 'active' ? 'success' : 'warning'">{{ t('admin.status.' + o.status) }}</st-badge></td>
+                    <td class="nw"><st-badge [tone]="tone(o.billingStatus)">{{ t('admin.billing.' + o.billingStatus) }}</st-badge>@if (o.cancelAtPeriodEnd) { <span class="muted small"> {{ t('admin.org.endsSoon') }}</span> }</td>
                     @for (u of usage(o); track u.key) {
-                      <td class="num" [class.warn]="u.tone === 'warn'" [class.danger]="u.tone === 'danger'" [attr.data-test]="'usage-' + u.key">
+                      <td class="num" [class.warn]="u.tone === 'warn'" [class.over]="u.tone === 'danger'" [attr.data-test]="'usage-' + u.key">
                         {{ amount(u.key, u.used) }}<span class="muted"> / {{ u.limit === null ? t('admin.noLimit') : amount(u.key, u.limit) }}</span>
                       </td>
                     }
@@ -94,15 +94,25 @@ const SEARCH_DELAY_MS = 300;
   styles: `
     :host { display: grid; gap: var(--sp-4); align-content: start; }
     .filters { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: end; } .filters > * { max-width: 100%; min-width: 0; } .grow { flex: 1 1 14rem; min-width: 0; }
-    .scroll { overflow-x: auto; } table { width: 100%; border-collapse: collapse; font-size: var(--fs-14, var(--fs-15)); }
+    /* position: relative clips the sr-only spans inside; the right shadow tells more columns are there */
+    .scroll { --cover: var(--surface); overflow-x: auto; position: relative;
+      background:
+        linear-gradient(to left, var(--cover) 40%, transparent) right / 2.5rem 100% no-repeat local,
+        radial-gradient(farthest-side at 100% 50%, var(--sh-c), transparent) right / 0.75rem 100% no-repeat scroll; }
+    table { width: 100%; border-collapse: collapse; font-size: var(--fs-14, var(--fs-15)); }
+    /* the organisation name stays in view while the usage columns scroll */
+    th:first-child, td.name { position: sticky; left: 0; z-index: 1; background: var(--surface); box-shadow: 1px 0 0 var(--border); }
+    td.nw { white-space: nowrap; }
+    .filters st-select { flex: 1 1 9rem; }
     th { text-align: left; font-size: var(--fs-13); font-weight: 500; color: var(--text-2); padding: var(--sp-1) var(--sp-3); border-bottom: 1px solid var(--border); white-space: nowrap; }
     td { padding: var(--sp-3); border-bottom: 1px solid var(--border); vertical-align: middle; } tr:last-child td { border-bottom: 0; }
     :is(th, td):first-child { padding-left: 0; } :is(th, td):last-child { padding-right: 0; }
-    .num { text-align: right; white-space: nowrap; } td.name { min-width: 12rem; overflow-wrap: anywhere; display: table-cell; } td.name st-badge { margin-left: var(--sp-2); }
+    .num { text-align: right; white-space: nowrap; } td.name { min-width: 12rem; overflow-wrap: anywhere; display: table-cell; }
+    @media (max-width: 720px) { td.name { min-width: 8rem; } } td.name st-badge { margin-left: var(--sp-2); }
     .sort { all: unset; box-sizing: border-box; display: inline-flex; gap: var(--sp-1); align-items: center; min-height: var(--hit); cursor: pointer; font: inherit; color: inherit; border-radius: var(--r-control); padding: 0 var(--sp-1); }
     .sort:hover { color: var(--text); } .sort:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; } .arrow { display: inline-block; width: 1ch; }
     th[aria-sort] .sort { color: var(--text); }
-    .warn { color: var(--warning); } .danger { color: var(--danger-text); font-weight: 600; }
+    .warn { color: var(--warning); } .over { color: var(--danger-text); font-weight: 600; }
     .stale { opacity: .6; transition: opacity var(--dur-fast) var(--ease); }
     .pager { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: end; } .pager .grow { flex: 1; }
     .pager > span { align-self: center; }

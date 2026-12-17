@@ -27,7 +27,7 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
         <form class="search" (submit)="search($event)"><st-input type="search" [label]="t('errors.search')" [(value)]="draft" /></form>
       </div>
       @if (error()) { <st-load-error (retry)="retry()" /> }
-      <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.errors')"
+      <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.errors')" [stack]="true"
         [emptyTitle]="status() === 'active' && !q() ? t('errors.empty') : t('errors.noMatch')" [emptyHelp]="'erreurs-et-sourcemaps'" [emptyText]="status() === 'active' && !q() ? t('errors.emptyText') : ''" (rowClick)="open($event)">
         <ng-template #stCell let-row let-col="col">
           @switch (col.key) {
@@ -38,7 +38,9 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
             @case ('lastSeen') { <span class="nw">{{ row.lastSeen }}</span> }
             @case ('replay') {
               @if (row.replay; as r) {
-                <a st-button size="sm" variant="ghost" class="nw" routerLink="/sessions/{{ r.sessionId }}" [queryParams]="replayParams(r.ts)" (click)="$event.stopPropagation()" (keydown.enter)="$event.stopPropagation()">{{ t('errors.watch') }}</a>
+                <!-- a round play button (32px, 44px on touch): it never pushes the table wider than its card -->
+                <a class="play" routerLink="/sessions/{{ r.sessionId }}" [queryParams]="replayParams(r.ts)" [attr.aria-label]="t('errors.watch')" [title]="t('errors.watch')"
+                  (click)="$event.stopPropagation()" (keydown.enter)="$event.stopPropagation()"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M3 1.8v8.4L10 6z" fill="currentColor" /></svg></a>
               }
             }
             @default { {{ row[col.key] }} }
@@ -50,8 +52,13 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
   `,
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
-    .filters { align-items: end; } .search { min-width: min(100%, 240px); }
+    .filters { align-items: end; } .search { flex: 1 1 240px; min-width: min(100%, 240px); }
     .title { display: inline-block; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+    /* stacked rows (phones): the title may take the whole line */
+    @container st-table (max-width: 560px) { .title { display: block; max-width: 100%; } }
+    .play { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--surface-2); color: var(--text); vertical-align: middle; transition: transform var(--dur-fast) var(--ease); }
+    .play:hover { transform: scale(1.06); text-decoration: none; }
+    @media (pointer: coarse) { .play { width: var(--hit); height: var(--hit); } }
     .nw { white-space: nowrap; }
     .vers { display: inline-flex; gap: var(--sp-1); flex-wrap: wrap; }
   `,
@@ -103,7 +110,9 @@ export class ErrorsPage {
 
   protected readonly columns = computed<Column<{ versionList: string[] }>[]>(() => [
     { key: 'title', label: this.t('errors.col.issue') }, { key: 'status', label: this.t('errors.status') }, { key: 'count', label: this.t('errors.col.count'), num: true },
-    { key: 'firstSeen', label: this.t('errors.col.first') }, { key: 'lastSeen', label: this.t('errors.col.last') }, { key: 'versions', label: this.t('errors.col.versions'), value: (r) => r.versionList.join(' ') },
+    // next to the sidebar (1000px of table or less) the first sighting and the versions give way, so last seen and the replay stay in view
+    { key: 'firstSeen', label: this.t('errors.col.first'), narrow: 'hide-md' }, { key: 'lastSeen', label: this.t('errors.col.last') },
+    { key: 'versions', label: this.t('errors.col.versions'), value: (r) => r.versionList.join(' '), narrow: 'hide-md' },
     { key: 'replay', label: this.t('errors.col.replay') },
   ]);
   protected readonly rows = computed(() => this.data().map((i) => ({

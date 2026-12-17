@@ -15,21 +15,36 @@ import { patchAt, removeAt } from '../../core/list';
     <fieldset><legend>{{ t('cohorts.personRules') }}</legend><st-prop-filters [value]="value().person" (valueChange)="patch({ person: $event })" /></fieldset>
     <fieldset><legend>{{ t('cohorts.eventRules') }}</legend>
       @for (e of value().events; track $index; let i = $index) {
+        <!-- Two groups: what (the event and its remove button, never apart) and how often (operator, count, days), which wraps on its own. -->
         <div class="erow">
-          <st-event-input [label]="t('insights.event')" [hideLabel]="true" [placeholder]="t('funnels.eventPlaceholder')" [value]="e.event" (valueChange)="patchEvent(i, { event: $event })" />
-          <st-select [options]="ops()" [value]="e.countOp" [label]="t('cohorts.times')" [hideLabel]="true" (valueChange)="patchEvent(i, { countOp: $any($event) })" />
-          <input class="f num n" type="number" min="1" [value]="e.count" [attr.aria-label]="t('cohorts.times')" (input)="patchEvent(i, { count: +$any($event.target).value || 1 })" />
-          <span class="muted small">{{ t('cohorts.timesIn') }}</span>
-          <input class="f num n" type="number" min="1" max="400" [value]="e.days" [attr.aria-label]="t('cohorts.days')" (input)="patchEvent(i, { days: +$any($event.target).value || 1 })" />
-          <span class="muted small">{{ t('cohorts.days') }}</span>
-          <st-icon-button icon="remove" [label]="t('ana.remove')" (pressed)="removeEvent(i)" />
+          <div class="what">
+            <st-event-input [label]="t('insights.event')" [hideLabel]="true" [placeholder]="t('funnels.eventPlaceholder')" [value]="e.event" (valueChange)="patchEvent(i, { event: $event })" />
+            <st-icon-button icon="remove" [label]="t('ana.remove')" (pressed)="removeEvent(i)" />
+          </div>
+          <div class="count">
+            <st-select [options]="ops()" [value]="e.countOp" [label]="t('cohorts.times')" [hideLabel]="true" (valueChange)="patchEvent(i, { countOp: $any($event) })" />
+            <input class="f num n" type="number" min="1" [value]="e.count" [attr.aria-label]="t('cohorts.times')" (input)="patchEvent(i, { count: +$any($event.target).value || 1 })" />
+            <span class="muted small">{{ t('cohorts.timesIn') }}</span>
+            <input class="f num n" type="number" min="1" max="400" [value]="e.days" [attr.aria-label]="t('cohorts.days')" (input)="patchEvent(i, { days: +$any($event.target).value || 1 })" />
+            <span class="muted small">{{ t('cohorts.days') }}</span>
+          </div>
         </div>
       }
       <button st-button variant="ghost" size="sm" type="button" (click)="addEvent()">{{ t('cohorts.addEvent') }}</button>
     </fieldset>
   `,
-  styles: [`:host { display: grid; gap: var(--sp-4); } fieldset { border: 1px solid var(--border); border-radius: var(--r-control); padding: var(--sp-3); display: grid; gap: var(--sp-2); justify-items: start; margin: 0; }
-    legend { font-size: var(--fs-13); font-weight: 560; padding-inline: var(--sp-1); } .erow { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; width: 100%; }
+  styles: [`:host { display: grid; gap: var(--sp-4); container-type: inline-size; } fieldset { border: 1px solid var(--border); border-radius: var(--r-control); padding: var(--sp-3); display: grid; gap: var(--sp-2); justify-items: start; margin: 0; min-width: 0; }
+    legend { font-size: var(--fs-13); font-weight: 560; padding-inline: var(--sp-1); }
+    /* Narrow (a phone, the creation sheet): the event and its remove button on line 1, the count on line 2 (it wraps on its own if needed). */
+    .erow { display: grid; gap: var(--sp-2); width: 100%; }
+    .erow + .erow { padding-top: var(--sp-2); border-top: 1px solid var(--border); }
+    .what { display: flex; gap: var(--sp-2); align-items: center; min-width: 0; } .what st-event-input { flex: 1 1 auto; }
+    .count { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
+    /* Wide: one line, the remove button last. */
+    @container (min-width: 680px) {
+      .erow { display: flex; align-items: center; } .erow + .erow { padding-top: 0; border-top: 0; }
+      .what, .count { display: contents; } .erow st-icon-button { order: 10; margin-left: auto; }
+    }
     .erow st-select { width: 90px; } .erow .n { width: 84px; text-align: center; }`],
 })
 export class CohortRules {

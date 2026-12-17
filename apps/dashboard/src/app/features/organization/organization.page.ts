@@ -50,7 +50,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
               <section class="stack">
                 <div class="page-head"><h2>{{ t('org.members') }}</h2>@if (projectHere()) { <p class="muted small hint">{{ t('team.hint', { project: ws.project()!.name }) }}</p> }<button st-button variant="primary" type="button" (click)="openInvite()">{{ t('org.invite') }}</button></div>
                 @if (error()) { <p class="err" role="alert">{{ error() }} <button st-button size="sm" type="button" (click)="load()">{{ t('offline.retry') }}</button></p> }
-                <st-table [columns]="memberCols()" [rows]="members()" [loading]="loading()" [caption]="t('org.members')" [emptyTitle]="t('org.members.empty')">
+                <st-table [columns]="memberCols()" [rows]="members()" [loading]="loading()" [caption]="t('org.members')" [emptyTitle]="t('org.members.empty')" [stack]="true">
                   <ng-template #stCell let-row let-col="col">
                     @switch (col.key) {
                       @case ('member') { <strong>{{ row.name || row.email }}</strong> @if (row.name) { <span class="muted small"> {{ row.email }}</span> } }
@@ -76,7 +76,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
               <section class="stack">
                 <h2>{{ t('org.invitations') }}</h2>
-                <st-table [columns]="inviteCols()" [rows]="invitations()" [loading]="loading()" [caption]="t('org.invitations')" [emptyTitle]="t('org.invitations.empty')">
+                <st-table [columns]="inviteCols()" [rows]="invitations()" [loading]="loading()" [caption]="t('org.invitations')" [emptyTitle]="t('org.invitations.empty')" [stack]="true">
                   <ng-template #stCell let-row let-col="col">
                     @switch (col.key) {
                       @case ('role') { <st-badge>{{ t('role.' + row.role) }}</st-badge> }
@@ -150,7 +150,8 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     .err { color: var(--danger-text); } .tight { gap: var(--sp-1); flex-wrap: nowrap; }
     .sel { min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
     .sel:disabled, .sel[aria-busy=true] { opacity: .6; }
-    .hint { flex: 1 1 16rem; margin: 0; }
+    /* the hint gets its own line under the title and the button instead of a squeezed middle column */
+    .hint { flex: 1 1 100%; order: 3; margin: 0; }
     .limits { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-2) var(--sp-5); margin: 0; } dd { margin: 0; text-align: right; } dt { color: var(--text-2); }
   `,
 })

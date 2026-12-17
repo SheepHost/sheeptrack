@@ -30,7 +30,7 @@ const HEAT_TABS = ['clicks', 'scroll', 'frustration'] as const;
   imports: [ProjectGate, HelpLink, AnalysisState, Button, RouterLink, SegmentedControl, Stat, Table, SeriesChart, HeatCanvas, HeatSnapshot],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <st-project-gate><div class="page" style="--accent: var(--series-6)">
+    <st-project-gate><div class="page">
       <div class="page-head"><h1>{{ t('nav.heatmaps') }}</h1><st-help-link view="heatmaps" /></div>
       <section class="card editor">
         <div class="form-row">
@@ -52,12 +52,15 @@ const HEAT_TABS = ['clicks', 'scroll', 'frustration'] as const;
               @for (k of [25, 50, 75, 100]; track k) { <st-stat [label]="t('heatmaps.reached', { n: k })" [value]="round(reach(k) * 100)" suffix="%" /> }
             </div>
             <section class="card"><header class="card-head"><h2>{{ t('heatmaps.scrollDepth') }}</h2></header>
-              <st-series-chart [label]="t('heatmaps.scrollDepth')" [labels]="depthLabels()" [series]="depthSeries()" kind="area" [accent]="6" [loading]="scroll.loading()" [formatter]="pctFmt" /></section>
+              <st-series-chart [label]="t('heatmaps.scrollDepth')" [labels]="depthLabels()" [series]="depthSeries()" kind="area"[loading]="scroll.loading()" [formatter]="pctFmt" /></section>
           </st-analysis-state>
         }
         @case ('frustration') {
           <st-analysis-state [loading]="frus.loading()" [error]="frus.error()" [hasData]="!!frus.data()" [empty]="frus.data()?.length === 0" [emptyTitle]="t('heatmaps.noFrustration')" [emptyText]="t('heatmaps.noFrustrationText')" (retry)="frus.reload()">
-            <st-table [columns]="frusCols()" [rows]="frusRows()" [caption]="t('heatmaps.frustration')" [clickable]="true" (rowClick)="pick($event.path)" csvName="frustration" />
+            <section class="card">
+              <header class="card-head"><h2>{{ t('heatmaps.frustration') }}</h2></header>
+              <st-table [columns]="frusCols()" [rows]="frusRows()" [caption]="t('heatmaps.frustration')" [clickable]="true" (rowClick)="pick($event.path)" csvName="frustration" />
+            </section>
           </st-analysis-state>
         }
         @default {
@@ -91,8 +94,13 @@ const HEAT_TABS = ['clicks', 'scroll', 'frustration'] as const;
     </div></st-project-gate>
   `,
   styles: [`.editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); } .grow { flex: 1 1 260px; }
-    .editor .field { min-width: 0; max-width: 100%; } .editor .f { width: 100%; } .editor st-segmented { max-width: 100%; overflow-x: auto; }
-    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--sp-4); } .stats > * { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); }
+    .editor .field { min-width: 0; max-width: 100%; } .editor .f { width: 100%; } .editor st-segmented { max-width: 100%; }
+    /* phones: the view and device switches fill the card, three or two equal segments */
+    @media (max-width: 480px) { .editor .field:has(> st-segmented) { flex: 1 1 100%; } .editor st-segmented { width: 100%; } }
+    /* flat tonal tiles, like every card (DESIGN.md: no shadow on cards) */
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--sp-4); } .stats > * { background: var(--surface); border-radius: var(--r-card); padding: var(--sp-4); }
+    /* phones: views on a full row, then the four depths two by two (no tile left alone on the last row) */
+    @media (max-width: 480px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stats > :first-child { grid-column: 1 / -1; } }
     .stage { width: 100%; max-height: min(75vh, 900px); margin-block: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); overflow: hidden auto; overscroll-behavior: contain; background: var(--surface); }
     .sheet { position: relative; width: 100%; height: min(70vh, 640px); margin-inline: auto; }
     /* Never wider than the recorded page (scale <= 1): a phone recording stays phone-sized and centred instead of blown up to the stage width. */
@@ -165,9 +173,14 @@ export class HeatmapsPage {
   protected readonly depthSeries = computed(() => [{ name: this.t('heatmaps.reachedShare'), values: (this.scroll.data()?.depth ?? []).map((d) => d.share * 100) }]);
   protected reach = (k: number) => reachedAt(this.scroll.data()?.depth ?? [], k);
 
-  protected readonly pageCols = computed(() => [{ key: 'urlPattern', label: this.t('heatmaps.page') }, { key: 'clicks', label: this.t('heatmaps.clicks'), num: true }, { key: 'pageViewsWithScroll', label: this.t('heatmaps.views'), num: true }]);
+  protected readonly pageCols = computed(() => [{ key: 'urlPattern', label: this.t('heatmaps.page'), wrap: 'anywhere' as const }, { key: 'clicks', label: this.t('heatmaps.clicks'), num: true }, { key: 'pageViewsWithScroll', label: this.t('heatmaps.views'), num: true }]);
   protected readonly pageRows = computed(() => (this.pages.data() ?? []));
-  protected readonly frusCols = computed(() => [{ key: 'path', label: this.t('heatmaps.page') }, { key: 'rageClicks', label: this.t('heatmaps.rage'), num: true }, { key: 'deadClicks', label: this.t('heatmaps.dead'), num: true }, { key: 'errorClicks', label: this.t('heatmaps.error'), num: true }, { key: 'sessions', label: this.t('ana.sessions'), num: true }, { key: 'top', label: this.t('heatmaps.topElements') }]);
+  protected readonly frusCols = computed(() => [
+    { key: 'path', label: this.t('heatmaps.page'), wrap: 'anywhere' as const }, { key: 'rageClicks', label: this.t('heatmaps.rage'), num: true }, { key: 'deadClicks', label: this.t('heatmaps.dead'), num: true },
+    { key: 'errorClicks', label: this.t('heatmaps.error'), num: true },
+    // phones: the three click counts fit without scrolling; sessions and the top elements stay in the CSV and on wider screens
+    { key: 'sessions', label: this.t('ana.sessions'), num: true, narrow: 'hide' as const }, { key: 'top', label: this.t('heatmaps.topElements'), narrow: 'hide' as const },
+  ]);
   protected readonly frusRows = computed(() => (this.frus.data() ?? []).map((f) => ({ ...f, top: f.selectors.slice(0, 3).map((s) => `${s.selector} (${s.rageClicks + s.deadClicks + s.errorClicks})`).join(', ') })));
   protected readonly pct = inject(I18n).pct;
 

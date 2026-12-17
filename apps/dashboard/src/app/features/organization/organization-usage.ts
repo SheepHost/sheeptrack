@@ -35,6 +35,8 @@ export const usagePercents = (u: Usage): { key: string; pct: number }[] =>
     } @else {
       <st-skeleton [loading]="loading()" [lines]="5">
         @if (data(); as d) {
+          <!-- st-skeleton does not pass the host gap on: this stack spaces the cards -->
+          <div class="stack usage">
           <p class="muted small">{{ t('org.usage.period', { period: d.period }) }}</p>
           <div class="grid-cards">
             @for (m of metrics; track m.key) {
@@ -52,11 +54,13 @@ export const usagePercents = (u: Usage): { key: string; pct: number }[] =>
               <st-series-chart [label]="t('org.usage.daily') + ' - ' + t('org.usage.' + dailyKey())" [labels]="daily().labels"
                 [series]="[{ name: t('org.usage.' + dailyKey()), values: daily().values }]" [loading]="loading()" /></section>
           }
+          </div>
         }
       </st-skeleton>
     }
   `,
-  styles: `:host { display: grid; gap: var(--sp-4); } .scroll { overflow-x: auto; }`,
+  // minmax(0, 1fr): the implicit auto track would widen to the content and push the page past a phone screen
+  styles: `:host { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); } .usage { gap: var(--sp-4); } .scroll { overflow-x: auto; }`,
 })
 export class OrganizationUsage {
   readonly orgId = input.required<string>();
@@ -88,6 +92,6 @@ export class OrganizationUsage {
 
   protected limitText(d: Usage, m: (typeof METRICS)[number]): string {
     const max = m.limit ? d.limits[m.limit] : undefined;
-    return max === undefined ? this.t('org.usage.noLimit') : this.t('org.usage.limit', { n: this.i18n.number(max / m.div) });
+    return max === undefined ? this.t('org.usage.noLimit') : this.t('org.usage.limit', { n: this.i18n.number(max / m.div) + (m.div > 1 ? ' GB' : '') }); // same unit as the figure above it
   }
 }

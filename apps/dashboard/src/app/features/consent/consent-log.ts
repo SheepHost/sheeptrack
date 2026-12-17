@@ -45,7 +45,7 @@ import { acceptanceStats } from './consent.model';
       @if (failed()) {
         <st-empty-state [title]="t('consent.loadError')"><button st-button type="button" (click)="load(true)">{{ t('consent.retry') }}</button></st-empty-state>
       } @else {
-        <st-table [columns]="columns()" [rows]="items()" [loading]="loading()" [caption]="t('consent.log.title')" [emptyTitle]="t('consent.log.empty')" [emptyText]="t('consent.log.emptyText')">
+        <st-table [columns]="columns()" [rows]="items()" [loading]="loading()" [caption]="t('consent.log.title')" [emptyTitle]="t('consent.log.empty')" [emptyText]="t('consent.log.emptyText')" [stack]="true">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
               @case ('ts') { <span class="small">{{ i18n.date(row.ts) }}</span> }

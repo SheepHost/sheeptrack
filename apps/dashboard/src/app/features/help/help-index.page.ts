@@ -26,7 +26,7 @@ class Hl { readonly s = input.required<Segment[]>(); }
   imports: [RouterLink, Hl, HelpPartial, Badge, Button, EmptyState, Icon, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page" style="--accent: var(--series-2)">
+    <div class="page">
       <div class="page-head"><div class="stack"><h1>{{ t('help.title') }}</h1><p class="muted lede">{{ t('help.intro') }}</p></div></div>
 
       <div class="search" role="search">
@@ -79,7 +79,7 @@ class Hl { readonly s = input.required<Segment[]>(); }
     .search:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
     .search input { flex: 1; min-width: 0; min-height: var(--hit); background: none; border: 0; outline: 0; }
     ul { list-style: none; margin: 0; padding: 0; }
-    .group { display: grid; gap: var(--sp-3); } .group + .group { margin-top: var(--sp-2); }
+    .group { display: grid; gap: var(--sp-3); } .group + .group { margin-top: var(--sp-6); }
     .results { display: grid; gap: var(--sp-3); max-width: 760px; }
     a.card { display: grid; gap: var(--sp-1); align-content: start; height: 100%; text-decoration: none; color: inherit; transition: transform var(--dur-instant) var(--ease), background-color var(--dur-instant) var(--ease); }
     a.card:hover { background: var(--surface-2); } a.card:active { transform: scale(0.985); }

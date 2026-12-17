@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, resource, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, resource, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom, map } from 'rxjs';
@@ -25,6 +25,8 @@ import { HelpLink } from '../help/help-link';
 const TEXT_FIELDS: TextKey[] = ['url', 'distinctId', 'errorText', 'clickedSelector', 'device'];
 const DURATION_KEYS = ['lt30', '30to300', 'gt300', 'gt900'] as const;
 const PANEL_TRI: TriKey[] = ['hasError', 'rageClick', 'errorClick', 'hasReplay'];
+/** Phones, tablets and small laptops (the sidebar leaves ~700px at 1024): the nine-column table does not fit, the two-line rows do. */
+const PHONE_QUERY = '(max-width: 1100px)';
 
 /** Session list (FR-RPW-07): filters and sort live in the URL, cursor pagination with Previous / Next. */
 @Component({
@@ -35,8 +37,9 @@ const PANEL_TRI: TriKey[] = ['hasError', 'rageClick', 'errorClick', 'hasReplay']
     <st-project-gate><div class="page">
       <div class="page-head">
         <h1>{{ t('nav.sessions') }}</h1><st-help-link view="sessions" />
-        <st-sessions-tabs active="list" />
       </div>
+      <!-- Under the title on both pages (Replays and Playlists): the switch stays at the same place when you change tab. -->
+      <st-sessions-tabs active="list" />
 
       <div class="chips" role="group" [attr.aria-label]="t('sessions.filters')">
         @for (k of topTri; track k) {
@@ -89,15 +92,19 @@ const PANEL_TRI: TriKey[] = ['hasError', 'rageClick', 'errorClick', 'hasReplay']
       @if (list.error()) {
         <st-load-error (retry)="list.reload()" />
       } @else {
+        @if (!(phone() && rows().length)) {
         <st-table [columns]="columns()" [rows]="rows()" [loading]="!list.hasValue()" [clickable]="true" [caption]="t('nav.sessions')"
           [emptyTitle]="count() ? t('sessions.noMatch') : received() ? t('sessions.empty') : t('events.empty')" [emptyHelp]="'replays'"
           [emptyText]="count() ? '' : received() ? t('sessions.emptyCause') : t('events.emptyText')" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
               @case ('user') {
-                @if (row.viewed === false) { <span class="unseen" [title]="t('sessions.unviewed')"><span class="sr-only">{{ t('sessions.unviewed') }}</span></span> }
-                <code class="user" [title]="row.distinctId">{{ row.distinctId }}</code>
+                <span class="nw">
+                  @if (row.viewed === false) { <span class="unseen" [title]="t('sessions.unviewed')"><span class="sr-only">{{ t('sessions.unviewed') }}</span></span> }
+                  <code class="user" [title]="row.distinctId">{{ row.distinctId }}</code>
+                </span>
               }
+              @case ('device') { <span class="nw">{{ row.device }}</span> }
               @case ('frustration') {
                 @if (row.tone) { <st-badge [tone]="row.tone" [attr.title]="row.frustrationTitle">{{ row.frustrationScore }}</st-badge> } @else { <span class="muted">{{ row.frustrationScore ?? 0 }}</span> }
               }
@@ -116,6 +123,36 @@ const PANEL_TRI: TriKey[] = ['hasError', 'rageClick', 'errorClick', 'hasReplay']
           @if (!count() && received()) { <a empty-action st-button routerLink="/settings/consent" [queryParams]="global.params()">{{ t('nav.consent') }}</a> }
           @if (!count() && received() === false) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="global.params()">{{ t('overview.install') }}</a> }
         </st-table>
+        } @else {
+        <!-- Phones: the same sessions as stacked rows (who and when, then duration, country and device; a marker and the play button on the right).
+             Rendered instead of the table only when there are rows, so the table keeps its loading and empty states. -->
+          <ul class="m-list" [attr.aria-label]="t('nav.sessions')">
+            @for (row of rows(); track row.id) {
+              <li>
+                <button type="button" class="m-row" (click)="open(row)" [title]="row.startedExact">
+                  <span class="m-main">
+                    <span class="m-top">
+                      @if (row.viewed === false) { <span class="unseen"><span class="sr-only">{{ t('sessions.unviewed') }}</span></span> }
+                      <span class="m-user">{{ row.distinctId }}</span><span class="m-time">{{ row.startedAt }}</span>
+                    </span>
+                    <!-- line 2: the facts, then the marker pushed right, so the time on line 1 always ends at the same place -->
+                    <span class="m-line2">
+                      <span class="m-meta num">{{ row.duration }} · {{ row.country }} · {{ row.device }}</span>
+                      @if (row.errorCount) { <span class="mk err"><i aria-hidden="true"></i>{{ row.errorCount === 1 ? t('sessions.m.error1') : t('sessions.m.errors', { n: row.errorCount }) }}</span> }
+                      @else if (row.tone) { <span class="mk" [title]="row.frustrationTitle"><i aria-hidden="true"></i>{{ t('sessions.m.frustrated') }}</span> }
+                    </span>
+                  </span>
+                  <span class="play" [class.off]="!row.hasReplay">
+                    @if (row.hasReplay) { <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M3 1.8v8.4L10 6z" fill="currentColor" /></svg><span class="sr-only">{{ t('sessions.replay') }}</span> }
+                  </span>
+                </button>
+                @if (f().playlist && ws.canWrite()) {
+                  <button st-button size="sm" variant="ghost" type="button" (click)="removeFromCollection(row.id)">{{ t('playlists.remove') }}</button>
+                }
+              </li>
+            }
+          </ul>
+        }
         <nav class="row pager" [attr.aria-label]="t('sessions.pagination')">
           <button st-button size="sm" type="button" (click)="prev()" [disabled]="index() === 0">{{ t('sessions.prev') }}</button>
           <span class="muted small num">{{ t('sessions.pageN', { n: index() + 1 }) }}</span>
@@ -137,6 +174,25 @@ const PANEL_TRI: TriKey[] = ['hasError', 'rageClick', 'errorClick', 'hasReplay']
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
     .grow { flex: 1; }
+    /* Phone list (below 640px), the pattern of the overview's latest sessions: two lines, a marker, a round play button. */
+    .m-list { display: grid; list-style: none; margin: 0 calc(var(--sp-3) * -1); padding: 0; gap: 2px; }
+    .m-list li { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+    .m-row { display: flex; align-items: center; gap: var(--sp-3); flex: 1 1 auto; min-width: 0; min-height: 64px; padding: var(--sp-2) 10px var(--sp-2) var(--sp-3);
+      border: 0; border-radius: 14px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--dur-fast) var(--ease); }
+    .m-row:hover { background: var(--hover); } .m-row:focus-visible { outline-offset: -2px; }
+    .m-main { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+    .m-top { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; }
+    .m-top .unseen { align-self: center; margin-right: 0; }
+    .m-user { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .m-time { flex: none; margin-left: auto; font-size: var(--fs-13); color: var(--text-2); white-space: nowrap; }
+    .m-line2 { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; } .m-line2 .mk { margin-left: auto; }
+    .m-meta { min-width: 0; font-size: var(--fs-12); line-height: var(--lh-12); letter-spacing: var(--track-12); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mk { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); letter-spacing: var(--track-12); font-weight: 600; color: var(--text-2); white-space: nowrap; }
+    .mk i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2.5px solid currentColor; }
+    .mk.err { color: var(--text); } .mk.err i { width: 8px; height: 8px; border: 0; background: var(--danger); }
+    .play { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--surface-2); color: var(--text); }
+    .play.off { background: none; }
+    @media (forced-colors: active) { .mk.err i { background: CanvasText; } }
     .fields { display: grid; gap: var(--sp-3) var(--sp-4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); }
     @media (max-width: 480px) { .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .more summary { cursor: pointer; display: flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); font-weight: 560; color: var(--text-2); }
@@ -161,6 +217,8 @@ export class SessionsPage {
   protected readonly ws = inject(Workspace);
   private readonly toasts = inject(Toasts);
   private readonly queue = inject(ReplayQueue);
+  /** Phone width (640px and below): the list replaces the table, whose columns cannot fit. Follows rotation and resizing. */
+  protected readonly phone = signal(typeof matchMedia === 'function' && matchMedia(PHONE_QUERY).matches);
 
   protected readonly textFields = TEXT_FIELDS;
   protected readonly topTri: TriKey[] = ['frustrated', 'viewed'];
@@ -200,6 +258,11 @@ export class SessionsPage {
   protected readonly wide = WIDE_FILTERS;
 
   constructor() {
+    if (typeof matchMedia === 'function') {
+      const mq = matchMedia(PHONE_QUERY), on = () => this.phone.set(mq.matches);
+      mq.addEventListener('change', on);
+      inject(DestroyRef).onDestroy(() => mq.removeEventListener('change', on));
+    }
     effect(() => { this.scope(); untracked(() => { if (this.pager().scope !== '') this.pager.set({ scope: '', cursors: [null], index: 0 }); }); });
   }
 

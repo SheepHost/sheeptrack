@@ -19,9 +19,13 @@ export interface DateRange { range: RangeKey; from: string | null; to: string | 
     }
   `,
   styles: `
-    :host { display: inline-flex; gap: var(--sp-2); align-items: center; }
-    input { min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
-    :host(.chip) input { min-height: 36px; background: var(--surface-2); border-color: transparent; border-radius: var(--r-pill); padding-inline: var(--sp-3); font-size: var(--fs-13); }
+    /* The two dates of a custom period wrap under the select when the row is too narrow, never past its edge. */
+    :host { display: inline-flex; flex-wrap: wrap; max-width: 100%; min-width: 0; gap: var(--sp-2); align-items: center; }
+    input { min-height: var(--hit); padding: 0 var(--sp-2); background: var(--control-bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
+    input:focus-visible { outline-offset: 1px; }
+    /* chip look: the same tonal pill as st-select [chip] */
+    :host(.chip) input { min-height: 36px; background: var(--surface-2); border-color: transparent; border-radius: var(--r-pill); padding-inline: var(--sp-3); font-size: var(--fs-13); font-weight: 600; }
+    @media (prefers-contrast: more) { :host(.chip) input { border-color: var(--border-strong); } }
     @media (pointer: coarse) { :host(.chip) input { min-height: var(--hit); } } /* touch: 44px, not the 36px of the fine-pointer chip */
   `,
 })

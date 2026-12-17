@@ -18,7 +18,9 @@ import { ViewTabs } from '../../ui/view-tabs';
     </div>
   `,
   styles: `
-    .head { display: grid; gap: var(--sp-1); } p { margin: 0; max-width: 70ch; }
+    .head { display: grid; gap: var(--sp-1); grid-template-columns: minmax(0, 1fr); } p { margin: 0; max-width: 70ch; }
+    /* The outlet element is an empty grid item of .page: without this the page gap is applied twice before the routed view. */
+    router-outlet { display: none; }
   `,
 })
 export class AdminLayout {

@@ -54,7 +54,9 @@ export const authErrorKey = (err: unknown): string =>
       }
     </st-auth-card>
   `,
-  styles: `.notice { margin: 0; padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); } .wide { width: 100%; } .err { color: var(--danger-text); } .forgot { justify-self: end; }`,
+  styles: `.notice { margin: 0; padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); } .wide { width: 100%; } .err { color: var(--danger-text); } .forgot { justify-self: end; }
+    /* touch: the only way back into an account gets a full 44px target */
+    @media (pointer: coarse) { .forgot { display: inline-flex; align-items: center; min-height: var(--hit); } }`,
 })
 export class LoginPage implements OnInit {
   /** `?redirect=` query param, bound by withComponentInputBinding. */

@@ -23,7 +23,7 @@ type Draft = { interval: 'day' | 'week'; event: string };
     </section>
     <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!res()" [empty]="empty()" (retry)="a.reload()">
       <section class="card">
-        <st-series-chart [label]="t('paths.tab.' + kind)" [labels]="labels()" [series]="series()" kind="bar" [loading]="a.loading()" [accent]="3" />
+        <st-series-chart [label]="t('paths.tab.' + kind)" [labels]="labels()" [series]="series()" kind="bar" [loading]="a.loading()" />
         @if (sticky(); as s) {
           <p class="small muted">{{ t('paths.stickyHint', { n: i18n.number(s.totalUsers), p: s.periodLength }) }} {{ t('paths.stickyTop', { s: pct(s.buckets[0]?.share ?? 0) }) }}</p>
         } @else {

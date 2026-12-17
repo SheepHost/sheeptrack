@@ -1,99 +1,120 @@
 /*
- * SheepTrack design tokens - Neo-Basque Tech (CDC 998-1289).
+ * SheepTrack design tokens - Fusion (calm black and white, one teal accent, Liquid Glass on chrome only).
  * Colours use light-dark(): `color-scheme` follows prefers-color-scheme unless
  * [data-theme="light|dark"] (user setting) forces it.
  *
- * Contrast (WCAG 2.x) computed on the sRGB values, light / dark:
- *   text on bg            11.9 / 12.4     text on surface       12.4 / 10.6
- *   text-2 on bg           5.8 / 6.9      text-2 on surface      6.1 / 5.9
- *   on-primary on primary  9.8 / 6.7      primary on bg          9.4 / 5.3   (dark: primary on surface 4.6)
- *   primary-text on bg     9.4 / 7.5      on-danger on danger    5.0 / 5.6
- *   danger-text on bg      7.0 / 6.0      danger-text on surface 7.3 / 5.1
- *   danger (fill/border) on bg 3.2 / 4.5  -> never used as small text
- *   success|warning|info text on surface: 7.7|6.7|6.7 / 6.1|7.1|5.7
- *   chart series 1..6 on surface: >= 4.0 (light, 1:1 min 4.04) / >= 4.3 (dark)  (needs 3:1)
- *   control border (--border-strong) on surface: 3.6 / 3.4  (needs 3:1, WCAG 1.4.11)
- *   focus ring on bg      9.5 / 7.5
- *   primary-text on primary-tint (active nav, pressed chips/tiles) 8.6 / 5.2; text-2 on primary-tint (pressed tile label) 5.3 / 4.8
- *   tonal canvas (hsl 165, tinted green): text-2 on surface-2 (chips, search field) 5.1 / 5.8
- *   delta pills: success on success-tint 6.6 / 5.4, danger-text on danger-tint 6.2 / 5.8
+ * Contrast (WCAG 2.x, sRGB; alpha tokens composited over the surface they sit on, glass over the field after saturate(180%)), light / dark.
+ * A range (a-b) or a minimum (>=) spans bg, surface and surface-2. Recompute after any change; every pair below meets its threshold except where noted.
+ *   text on bg | surface | surface-2           21 / 21 | 19.3 / 18.9 | 17.7 / 17.0
+ *   text-2 on bg | surface | surface-2         6.9 / 7.3 | 6.3 / 6.6 | 5.8 / 5.9
+ *   text-2 on hover, sheet, glass, control-bg  >= 5.2 / >= 5.0
+ *   primary-text on bg | surface | surface-2   6.4 / 11.7 | 5.9 / 10.6 | 5.4 / 9.5
+ *   on-primary on primary | hover | press      5.0 / 11.7 | 6.4 / 13.6 | 8.0 / 8.6
+ *   primary (fill) as text: 5.0 / 11.7 on bg but 4.2 on light surface-2 -> accent text always uses primary-text
+ *   primary-tint (selected tile, active nav, palette row) over any surface, sheet or glass:
+ *     primary-text 4.7-5.6 / 7.3-10.0, text >= 15.5 / 13.1, text-2 5.1-6.0 / 4.6-6.3
+ *   danger-text on bg | surface | surface-2    6.3 / 6.9 | 5.7 / 6.2 | 5.3 / 5.6;  on danger-tint 4.6-5.5 / 4.8-6.1
+ *   on-danger on danger 5.4 / 6.2;  danger (fill, icon, border) >= 4.5 / 5.0  -> red text uses danger-text
+ *   success = primary, success-text = primary-text, info = text-2 (no extra hues);  warning on every surface  >= 4.8 / >= 8.3
+ *   success badge: text on surface-2 17.7 / 17.0, its dot (primary) on surface-2 4.2 / 9.5 (graphic, 3:1)
+ *   chart series 1..6 on every surface         >= 4.2 / >= 6.0 (needs 3:1);  series-prev 3.05-3.6 / 3.4-4.1
+ *   control edge (border-strong) on every surface and control-bg  3.05-3.6 / 3.4-4.1 (needs 3:1, WCAG 1.4.11)
+ *   glass at the teal field's peak: text 19.6 / 15.0, glass-text-2 8.5 / 9.9, text-2 6.4 / 5.2
+ *   text-2 straight on the field's peak (no glass) 6.0 / 4.47 -> use glass-text-2 there
+ *   ::selection (primary 30%): text >= 11.9 / 8.5
  */
 :root {
   color-scheme: light dark;
 
-  /* Colour - surfaces and text */
-  --bg: light-dark(hsl(165 20% 95.5%), hsl(170 12% 10.5%));       /* canvas, tinted toward the brand green (tonal surfaces) */
-  --surface: light-dark(hsl(165 25% 99.5%), hsl(170 10% 15%));    /* raised: cards, sheets, popovers */
-  --surface-2: light-dark(hsl(165 16% 91%), hsl(170 9% 20%));     /* chips, hover, inset, skeleton base */
-  --text: light-dark(hsl(200 18% 20%), hsl(200 15% 93%));
-  --text-2: light-dark(hsl(200 12% 38%), hsl(200 10% 70%));
-  --border: light-dark(hsl(165 12% 86%), hsl(170 8% 27%));        /* hairlines, decorative */
-  --border-strong: hsl(200 10% 52%);                             /* control edges */
-  --scrim: light-dark(hsl(200 30% 10% / 0.32), hsl(200 40% 4% / 0.56));
+  /* Colour - surfaces and text. Neutrals are pure greys: the dark theme is true black and white, never tinted. */
+  --bg: light-dark(#FFFFFF, #000000);              /* page canvas */
+  --surface: light-dark(#F5F5F7, #111112);         /* cards, KPI tiles, panels, popovers. Light theme: a grey step below the white page */
+  --surface-2: light-dark(#EBEBEF, #1C1C1E);       /* chips, segmented track, inset blocks (code, notices), skeleton base */
+  --text: light-dark(#000000, #FFFFFF);
+  --text-2: light-dark(#5A5A5F, #98989D);          /* secondary text; AA on bg, surface, surface-2, hover and the tints */
+  --border: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.12)); /* hairlines, decorative */
+  --border-strong: light-dark(#86868B, #6E6E73);   /* control edges (3:1, WCAG 1.4.11) */
+  --hover: light-dark(rgb(0 0 0 / 0.045), rgb(255 255 255 / 0.06)); /* row and nav hover, laid over any surface */
+  --control-bg: light-dark(#FFFFFF, #1C1C1E);      /* text fields: white in a grey card (light), one step up from the card (dark) */
+  --scrim: light-dark(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0.6));
 
-  /* Colour - brand */
-  --primary: light-dark(#004d40, hsl(162 65% 42%));              /* Vert Sommet */
-  --primary-text: light-dark(#004d40, hsl(162 60% 55%));
-  --on-primary: light-dark(hsl(0 0% 100%), hsl(200 30% 8%));
-  --primary-tint: light-dark(hsl(162 40% 92%), hsl(162 30% 22%));
-  --danger: light-dark(#fc4f47, hsl(3 92% 64%));                 /* Rouge Piment */
-  --danger-text: light-dark(hsl(3 72% 38%), hsl(3 100% 74%));
-  --on-danger: light-dark(hsl(200 18% 12%), hsl(200 30% 8%));
-  --success-tint: light-dark(hsl(150 45% 91%), hsl(150 30% 20%));
-  --danger-tint: light-dark(hsl(3 90% 95%), hsl(3 40% 22%));
-  --success: light-dark(hsl(150 70% 22%), hsl(150 55% 55%));
-  --warning: light-dark(hsl(32 95% 28%), hsl(38 95% 62%));
-  --info: light-dark(hsl(212 75% 38%), hsl(212 90% 72%));
+  /* Colour - accent (teal). One accent per screen; red is only for real errors and alerts. */
+  --primary: light-dark(#007C80, #3ED6D0);         /* buttons, switches, selected marks, the brand mark */
+  --primary-hover: light-dark(#006A6E, #6BE2DD);
+  --primary-press: light-dark(#005A5D, #2FB8B3);
+  --primary-text: light-dark(#006A6E, #3ED6D0);    /* accent used as text: links, active nav, selected tile label */
+  --on-primary: light-dark(#FFFFFF, #000000);
+  --primary-tint: light-dark(rgb(0 124 128 / 0.1), rgb(62 214 208 / 0.12)); /* selected tile, active nav, pressed chip. Dark .12 (mock .16) keeps muted text AA over surface-2 and sheets */
+  --danger: light-dark(#D70015, #FF453A);          /* fills, icons, borders, the error dot */
+  --danger-text: light-dark(#C4001A, #FF5B52);     /* red as text, AA on every surface and on --danger-tint */
+  --on-danger: light-dark(#FFFFFF, #000000);
+  --danger-tint: light-dark(rgb(215 0 21 / 0.07), rgb(255 69 58 / 0.14)); /* the alert banner, error rows, down deltas */
+  /* Status colours stay inside the palette: "good" is the accent (no second green), "info" is neutral (no blue).
+     Amber is kept for real alerts only (payment due, test mode, a blocked flag), never for a plain state. */
+  --success: var(--primary);                       /* fills and marks: the dot of a success badge, a significant result */
+  --success-text: var(--primary-text);             /* as text: AA on every surface (see primary-text above) */
+  --success-tint: var(--primary-tint);
+  --warning: light-dark(#9A5400, #FF9F0A);
+  --warning-text: var(--warning);
+  --info: var(--text-2);
   --focus: var(--primary-text);
 
-  /* Chart ramp, derived from the primary by hue rotation (one accent per view = series-1) */
-  --series-1: light-dark(hsl(162 100% 15%), hsl(162 65% 42%));
-  --series-2: light-dark(hsl(192 75% 32%), hsl(192 70% 52%));
-  --series-3: light-dark(hsl(220 65% 45%), hsl(220 85% 68%));
-  --series-4: light-dark(hsl(268 45% 52%), hsl(268 75% 72%));
-  --series-5: light-dark(hsl(30 90% 40%), hsl(38 90% 58%));
-  --series-6: light-dark(hsl(340 65% 46%), hsl(340 80% 68%));
+  /* Chart series (series-1 = the accent). Each one >= 3:1 on bg, surface and surface-2 in both themes. */
+  --series-1: light-dark(#007C80, #3ED6D0);        /* teal */
+  --series-2: light-dark(#0062CC, #4C9DFF);        /* blue */
+  --series-3: light-dark(#8540B8, #BF7BFF);        /* purple */
+  --series-4: light-dark(#B05300, #FF9F0A);        /* orange */
+  --series-5: light-dark(#B4237E, #FF6FAE);        /* pink */
+  --series-6: light-dark(#8A6A00, #FFD60A);        /* yellow (ochre in light) */
+  --series-prev: light-dark(#86868B, #6E6E73);     /* previous period: dashed grey line under the accent line */
 
-  /* Material (sidebar, toolbar, sheets only - never behind data text) */
-  --glass-bg: light-dark(hsl(165 20% 95.5% / 0.78), hsl(170 12% 10.5% / 0.74));
-  --glass-bg-solid: light-dark(hsl(165 20% 96%), hsl(170 12% 9%));  /* fallback when blur is off */
-  --glass-blur: blur(20px) saturate(160%);
-  --sheet-bg: light-dark(hsl(0 0% 100% / 0.88), hsl(200 18% 20% / 0.88)); /* text sits on it: kept dense */
-  --glass-edge: light-dark(hsl(0 0% 100% / 0.6), hsl(0 0% 100% / 0.06));
+  /* The teal light field: one radial glow per screen at most, behind content, never behind data text.
+     Use: radial-gradient(closest-side, var(--glow), transparent). */
+  --glow: light-dark(rgb(62 214 208 / 0.22), rgb(62 214 208 / 0.26));
 
-  /* Depth: 0 flat (page), 1 card, 2 floating */
-  --sh-a: light-dark(hsl(200 30% 12% / 0.06), hsl(200 60% 2% / 0.3));
-  --sh-b: light-dark(hsl(200 30% 12% / 0.04), hsl(200 60% 2% / 0.2));
-  --sh-c: light-dark(hsl(200 30% 12% / 0.18), hsl(200 60% 2% / 0.5));
+  /* Material: Liquid Glass for chrome only (sidebar, toolbar, sheets, popovers), never behind dense data text */
+  --glass-bg: light-dark(rgb(250 250 252 / 0.72), rgb(30 30 34 / 0.62));
+  --glass-bg-solid: light-dark(#F5F5F7, #1C1C1E);  /* fallback when blur is off */
+  --glass-blur: blur(24px) saturate(180%);
+  --glass-text-2: light-dark(#48484A, #D1D1D6);    /* secondary text on glass and on the light field (AA at the field's peak) */
+  --sheet-bg: light-dark(rgb(255 255 255 / 0.88), rgb(28 28 30 / 0.92)); /* text sits on it: kept dense, near white in light */
+  --glass-edge: light-dark(rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.16)); /* thin bright top edge */
+
+  /* Depth: 0 flat (page), 1 small floating piece, 2 floating panel. Dark theme gets its depth from surfaces, so only --sh-c remains. */
+  --sh-a: light-dark(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0));
+  --sh-b: light-dark(rgb(0 0 0 / 0.04), rgb(0 0 0 / 0));
+  --sh-c: light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.5));
   --elev-0: none;
   --elev-1: 0 1px 2px var(--sh-a), 0 1px 1px var(--sh-b);
-  --elev-2: 0 12px 32px var(--sh-c), 0 2px 6px var(--sh-a);
+  --elev-2: 0 12px 36px var(--sh-c), 0 1px 2px var(--sh-a);
 
-  /* Type */
-  --font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* Type: the Apple system face first, then the self-hosted Inter (never a font CDN: GDPR product) */
+  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Inter Variable', Inter, system-ui, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
   --fs-12: 0.75rem;   /* 12 */
   --fs-13: 0.8125rem; /* 13 */
+  --fs-14: 0.875rem;  /* 14 - body */
   --fs-15: 0.9375rem; /* 15 */
   --fs-17: 1.0625rem; /* 17 */
   --fs-22: 1.375rem;  /* 22 */
   --fs-28: 1.75rem;   /* 28 */
   --fs-34: 2.125rem;  /* 34 */
   /* tracking and leading are size-specific: small text opens up, display text tightens */
-  --track-12: 0.01em;  --lh-12: 1.4;
-  --track-13: 0.005em; --lh-13: 1.45;
-  --track-15: 0;       --lh-15: 1.5;
-  --track-17: -0.005em; --lh-17: 1.4;
-  --track-22: -0.012em; --lh-22: 1.25;
-  --track-28: -0.018em; --lh-28: 1.15;
-  --track-34: -0.022em; --lh-34: 1.1;
+  --track-12: 0.01em;   --lh-12: 1.4;
+  --track-13: 0;        --lh-13: 1.45;
+  --track-14: -0.006em; --lh-14: 1.45;
+  --track-15: -0.009em; --lh-15: 1.47;
+  --track-17: -0.015em; --lh-17: 1.35;
+  --track-22: -0.02em;  --lh-22: 1.2;
+  --track-28: -0.026em; --lh-28: 1.12;
+  --track-34: -0.03em;  --lh-34: 1.08;
 
   /* Space: 4px base, 8px rhythm */
   --sp-1: 0.25rem; --sp-2: 0.5rem; --sp-3: 0.75rem; --sp-4: 1rem;
   --sp-5: 1.5rem; --sp-6: 2rem; --sp-7: 3rem; --sp-8: 4rem;
 
   /* Shape: concentric radii (control inside card inside sheet differ by padding) */
-  --r-control: 8px; --r-card: 16px; --r-sheet: 28px; --r-pill: 999px;
+  --r-control: 10px; --r-card: 22px; --r-sheet: 28px; --r-pill: 999px;
   --hit: 32px;                       /* pointer target minimum */
   --sidebar-w: 256px;
   --appbar-h: 64px;
@@ -114,6 +135,7 @@
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root { --glass-bg: var(--glass-bg-solid); --sheet-bg: var(--surface); --glass-blur: none; }
 }
+/* More contrast: opaque chrome, visible hairlines, no glow */
 @media (prefers-contrast: more) {
-  :root { --border: var(--border-strong); --glass-bg: var(--glass-bg-solid); --sheet-bg: var(--surface); --glass-blur: none; }
+  :root { --border: var(--border-strong); --glass-bg: var(--glass-bg-solid); --sheet-bg: var(--surface); --glass-blur: none; --glow: transparent; }
 }

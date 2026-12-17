@@ -15,7 +15,7 @@ const guide: Guide = {
 - How far do they scroll? Is the important content below the fold?
 - On which pages and elements do frustrated clicks happen?
 
-The screen is [Heatmaps](/heatmaps). It has three views: **Clicks**, **Scroll depth** and **Rage / dead / error clicks**.`,
+The screen is [Heatmaps](/heatmaps). It has three views: **Clicks**, **Scroll** (scroll depth) and **Frustration** (rage, dead and error clicks).`,
     },
     {
       id: 'build',
@@ -27,9 +27,9 @@ The screen is [Heatmaps](/heatmaps). It has three views: **Clicks**, **Scroll de
 
 **Clicks**: a density map of clicks. If a replay of this page exists, it is drawn over the page snapshot ("Show the page snapshot" checkbox). The snapshot comes from a replay made on the same kind of device and is shown at the width it was recorded at (a phone page stays phone-sized). Otherwise you see a density grid on a blank page.
 
-**Scroll depth**: the number of measured page views, the share of views that reached 25, 50, 75 and 100% of the page, and a curve in 5% steps.
+**Scroll**: the number of measured page views, the share of views that reached 25, 50, 75 and 100% of the page, and a curve in 5% steps.
 
-**Rage / dead / error clicks**: a table per page, sorted by number of frustrated clicks, with the most affected elements (CSS selector). Click a page to open its click map.`,
+**Frustration**: a table per page, sorted by number of frustrated clicks, with the most affected elements (CSS selector). Click a page to open its click map.`,
     },
     {
       id: 'definitions',

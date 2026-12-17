@@ -1,14 +1,32 @@
+/*
+ * Player chrome, Fusion palette (same values as the dashboard tokens): pure white / true black neutrals, one teal accent,
+ * red only for errors. --primary-text is the accent used as text; --danger marks and --danger-text red text.
+ * --surface (glass) sits over --bg only (info bar, controls). --panel floats over the recorded page, which can be white or black:
+ * at .94 every text colour keeps 4.5:1 on either. --ripple is drawn over the recorded page too: a mid teal whose solid colour is
+ * 3.1:1 on white and 6.8:1 on black (the ripple itself fades from .55 opacity).
+ */
 :root {
-  --bg: hsl(210 20% 98%); --surface: hsl(210 20% 100% / .82); --fg: hsl(200 18% 20%); --muted: hsl(200 10% 45%);
-  --line: hsl(200 15% 85%); --primary: #004D40; --accent: #FC4F47; --warn: hsl(35 90% 45%); --info: hsl(210 55% 48%);
-  --on-primary: #fff; color-scheme: light;
+  --bg: #FFFFFF; --surface: rgb(250 250 252 / .72); --panel: rgb(255 255 255 / .94); --fg: #000000; --muted: #5A5A5F; --line: #D2D2D7; --line-strong: #86868B;
+  --primary: #007C80; --primary-text: #006A6E; --on-primary: #FFFFFF;
+  --danger: #D70015; --danger-text: #C4001A; --warn: #9A5400; --info: #0060C0; --ripple: #00A3A6;
+  color-scheme: light;
 }
-:root[data-theme="dark"] { --bg: hsl(200 18% 16%); --surface: hsl(200 18% 12% / .82); --fg: hsl(210 20% 94%); --muted: hsl(200 10% 65%); --line: hsl(200 12% 28%); --primary: hsl(162 65% 42%); --on-primary: hsl(200 18% 10%); color-scheme: dark; }
+:root[data-theme="dark"] {
+  --bg: #000000; --surface: rgb(30 30 34 / .62); --panel: rgb(28 28 30 / .94); --fg: #FFFFFF; --muted: #98989D; --line: #38383A; --line-strong: #6E6E73;
+  --primary: #3ED6D0; --primary-text: #3ED6D0; --on-primary: #000000;
+  --danger: #FF453A; --danger-text: #FF5B52; --warn: #FF9F0A; --info: #64B5FF;
+  color-scheme: dark;
+}
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) { --bg: hsl(200 18% 16%); --surface: hsl(200 18% 12% / .82); --fg: hsl(210 20% 94%); --muted: hsl(200 10% 65%); --line: hsl(200 12% 28%); --primary: hsl(162 65% 42%); --on-primary: hsl(200 18% 10%); color-scheme: dark; }
+  :root:not([data-theme]) {
+    --bg: #000000; --surface: rgb(30 30 34 / .62); --panel: rgb(28 28 30 / .94); --fg: #FFFFFF; --muted: #98989D; --line: #38383A; --line-strong: #6E6E73;
+    --primary: #3ED6D0; --primary-text: #3ED6D0; --on-primary: #000000;
+    --danger: #FF453A; --danger-text: #FF5B52; --warn: #FF9F0A; --info: #64B5FF;
+    color-scheme: dark;
+  }
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font: 13px/1.4 Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", Inter, system-ui, "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; }
 .stage { position: absolute; inset: 30px 0 56px 0; overflow: hidden; }
 /* Current page URL / screen and viewport, above the stage. Filled with textContent only. */
 .info { position: absolute; left: 0; right: 0; top: 0; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--surface); font: 12px/1 "JetBrains Mono", ui-monospace, monospace; color: var(--muted); }
@@ -20,7 +38,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .replayer-wrapper iframe { border: 0; }
 .frames-box img { display: block; width: 100%; height: 100%; user-select: none; }
 .frames-overlay { position: absolute; inset: 0; pointer-events: none; }
-.ripple { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; background: var(--accent); opacity: 0; animation: ripple 450ms ease-out; }
+.ripple { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; background: var(--ripple); opacity: 0; animation: ripple 450ms ease-out; }
 @keyframes ripple { from { opacity: .55; transform: scale(.4); } to { opacity: 0; transform: scale(1.2); } }
 
 /* Determinate progress ring (chunks loaded / total); never a full-screen spinner. */
@@ -31,14 +49,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .ring circle { fill: none; stroke-width: 2; }
 .ring-bg { stroke: var(--line); } .ring-fg { stroke: var(--primary); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100; }
 
-.controls { position: absolute; left: 0; right: 0; bottom: 0; height: 56px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--surface); border-top: 1px solid var(--line); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); }
-.btn { flex: none; min-width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; color: var(--fg); display: grid; place-items: center; cursor: pointer; font: inherit; font-weight: 600; transition: transform 100ms ease-out; }
+.controls { position: absolute; left: 0; right: 0; bottom: 0; height: 56px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--surface); border-top: 1px solid var(--line); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); }
+.btn { flex: none; min-width: 36px; height: 36px; border: 0; border-radius: 10px; background: transparent; color: var(--fg); display: grid; place-items: center; cursor: pointer; font: inherit; font-weight: 600; transition: transform 100ms ease-out; }
 .btn:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
 .btn:active { transform: scale(.98); background: color-mix(in srgb, var(--fg) 14%, transparent); }
-.btn[aria-pressed="true"] { color: var(--primary); }
+.btn[aria-pressed="true"] { color: var(--primary-text); }
 .btn.txt { min-width: 44px; font-family: "JetBrains Mono", ui-monospace, monospace; }
 .ic { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--primary-text); outline-offset: 2px; }
 .time { flex: none; min-width: 84px; color: var(--muted); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; }
 
 .track { position: relative; flex: 1; height: 36px; cursor: pointer; touch-action: none; border-radius: 6px; }
@@ -53,9 +71,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .idle i::after { content: ""; position: absolute; left: 0; right: 0; top: 16px; height: 4px; background: repeating-linear-gradient(135deg, var(--muted) 0 2px, transparent 2px 4px); opacity: .55; z-index: 1; }
 .buffered { background: color-mix(in srgb, var(--fg) 22%, transparent); transform: scaleX(0); }
 .fill { background: var(--primary); transform: scaleX(0); }
-.thumb { position: absolute; left: -7px; top: 11px; width: 14px; height: 14px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 3px var(--surface); will-change: transform; }
+.thumb { position: absolute; left: -7px; top: 11px; width: 14px; height: 14px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 3px var(--bg); will-change: transform; }
 .markers { position: absolute; inset: 0; pointer-events: none; }
-.marker { position: absolute; top: 0; width: 3px; height: 24px; margin-left: -1.5px; padding: 0; border: 0; border-radius: 2px; background: var(--accent); pointer-events: auto; cursor: pointer; animation: fade 150ms ease-out; }
+.marker { position: absolute; top: 0; width: 3px; height: 24px; margin-left: -1.5px; padding: 0; border: 0; border-radius: 2px; background: var(--danger); pointer-events: auto; cursor: pointer; animation: fade 150ms ease-out; }
 /* A pin is thin: a wider transparent hit area keeps it easy to click. */
 .marker::before { content: ""; position: absolute; inset: 0 -6px; }
 .marker[data-kind="network"], .marker[data-kind="dead"] { background: var(--warn); }
@@ -63,22 +81,22 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .marker[data-kind="comment"] { background: var(--info); width: 8px; height: 8px; margin-left: -4px; top: 26px; border-radius: 50% 50% 50% 0; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 
-.panel { position: absolute; right: 8px; bottom: 64px; width: min(640px, calc(100% - 16px)); max-height: 55%; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+.panel { position: absolute; right: 8px; bottom: 64px; width: min(640px, calc(100% - 16px)); max-height: 55%; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); }
 .panel[hidden], .rows[hidden], [hidden] { display: none; }
 .tabs { display: flex; border-bottom: 1px solid var(--line); }
 .tabs button { flex: 1; padding: 8px; border: 0; background: none; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
-.tabs button[aria-selected="true"] { color: var(--primary); box-shadow: inset 0 -2px var(--primary); }
+.tabs button[aria-selected="true"] { color: var(--primary-text); box-shadow: inset 0 -2px var(--primary); }
 .rows { list-style: none; margin: 0; padding: 0; overflow: auto; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; }
 .rows li button { display: flex; gap: 8px; width: 100%; padding: 6px 12px; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
 .rows li button:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
-.rows .t { flex: none; color: var(--muted); } .rows .x { overflow-wrap: anywhere; } .rows .bad { color: var(--accent); } .rows .warn { color: var(--warn); }
+.rows .t { flex: none; color: var(--muted); } .rows .x { overflow-wrap: anywhere; } .rows .bad { color: var(--danger-text); } .rows .warn { color: var(--warn); }
 .rows li.future button { opacity: .5; }
 .rows .lv { flex: none; width: 3.5em; color: var(--muted); }
 .tools { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.q { flex: 1; min-width: 120px; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; }
+.q { flex: 1; min-width: 120px; height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; }
 .levels { display: flex; gap: 4px; flex-wrap: wrap; }
-.chip { height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
-.chip[aria-pressed="true"] { color: var(--primary); border-color: var(--primary); background: color-mix(in srgb, var(--primary) 10%, transparent); }
+.chip { height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.chip[aria-pressed="true"] { color: var(--primary-text); border-color: var(--primary); background: color-mix(in srgb, var(--primary) 10%, transparent); }
 .empty { margin: 0; padding: 12px; color: var(--muted); text-align: center; }
 /* Network waterfall: method · status · url · size · duration, and a bar positioned in time. */
 .rows.net li button { display: grid; grid-template-columns: 3.2em 3.6em 2.6em minmax(0, 1fr) 4.6em 4.6em minmax(60px, 28%); gap: 8px; align-items: center; }
@@ -86,7 +104,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .net .n { text-align: right; color: var(--muted); }
 .net .wf { position: relative; height: 8px; }
 .net .bar { position: absolute; top: 0; height: 8px; min-width: 2px; border-radius: 2px; background: var(--info); }
-.net .bad .bar, .net .bar.bad { background: var(--accent); }
+.net .bad .bar, .net .bar.bad { background: var(--danger); }
 
 /* Page view (heatmaps): only the recorded page, scaled to the frame width; no controls, no replay cursor. */
 :root[data-page-view] .stage { inset: 0; }

@@ -17,7 +17,7 @@ import { pickActive } from './search';
   imports: [NgTemplateOutlet, RouterLink, Button, EmptyState, HelpPartial, Markdown, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page" style="--accent: var(--series-2)">
+    <div class="page">
       <nav class="crumbs small" [attr.aria-label]="t('help.breadcrumb')">
         <ol>
           <li><a routerLink="/help" [queryParams]="filters.params()">{{ t('help.title') }}</a></li>
@@ -95,10 +95,11 @@ import { pickActive } from './search';
     .crumbs ol { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); color: var(--text-2); }
     .crumbs li + li::before { content: '/'; margin-right: var(--sp-2); }
     .layout { display: grid; grid-template-columns: minmax(0, 68ch) 15rem; gap: var(--sp-7); align-items: start; }
-    article { display: grid; gap: var(--sp-6); min-width: 0; }
+    /* minmax(0, 1fr): an implicit auto track would take the width of the longest pre code line */
+    article { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-6); min-width: 0; }
     header { display: grid; gap: var(--sp-2); } h1:focus { outline: none; }
     .lede { font-size: var(--fs-17); line-height: 1.5; color: var(--text-2); }
-    section { display: grid; gap: var(--sp-3); line-height: 1.65; }
+    section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); line-height: 1.65; }
     h1, h2, h3 { scroll-margin-top: calc(var(--toolbar-h) + var(--sp-4)); }
     h2 { display: flex; align-items: baseline; gap: var(--sp-2); }
     .anchor { color: var(--text-2); text-decoration: none; opacity: 0; font-weight: 400; min-width: var(--hit); text-align: center; }
@@ -118,7 +119,8 @@ import { pickActive } from './search';
     a.card { display: grid; gap: var(--sp-1); align-content: start; height: 100%; text-decoration: none; color: inherit; transition: transform var(--dur-instant) var(--ease), background-color var(--dur-instant) var(--ease); }
     a.card:hover { background: var(--surface-2); } a.card:active { transform: scale(0.985); }
     .pager { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); } .next { text-align: right; grid-column: 2; }
-    @media (max-width: 1000px) {
+    /* 1180px: with the 280px sidebar, a narrower window would leave the text column thinner than the one-column layout */
+    @media (max-width: 1180px) {
       .layout { grid-template-columns: minmax(0, 1fr); } .toc-d { display: none; } .toc-m { display: block; }
     }
     @media (max-width: 560px) { .pager { grid-template-columns: 1fr; } .next { grid-column: 1; text-align: left; } }

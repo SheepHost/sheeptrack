@@ -37,8 +37,11 @@ export function sourceKey(label: string): SourceKey {
   return best?.key ?? 'other';
 }
 
-/** Brand tint per source (the icon chip). Unknown ones stay neutral. */
+/**
+ * Tint per source (the icon chip), any CSS colour. Networks with a brand colour keep it (third-party brand colours); X, GitHub,
+ * direct and unknown sources stay neutral (`--text-2`), and the generic groups (search engines, mail, news) take a chart series colour.
+ */
 export const SOURCE_TONE: Record<SourceKey, string> = {
-  facebook: '#1877f2', instagram: '#e1306c', linkedin: '#0a66c2', youtube: '#ff0000', x: '#6b7280', reddit: '#ff4500', tiktok: '#ee1d52', twitch: '#9146ff', github: '#6b7280',
-  google: '#4285f4', search: '#0d9488', mail: '#d97706', news: '#f97316', direct: '#6b7280', other: '#6b7280',
+  facebook: '#1877f2', instagram: '#e1306c', linkedin: '#0a66c2', youtube: '#ff0000', x: 'var(--text-2)', reddit: '#ff4500', tiktok: '#ee1d52', twitch: '#9146ff', github: 'var(--text-2)',
+  google: '#4285f4', search: 'var(--series-2)', mail: 'var(--series-6)', news: 'var(--series-4)', direct: 'var(--text-2)', other: 'var(--text-2)',
 };

@@ -20,7 +20,7 @@ import { ProjectGate } from '../observe/project-gate';
   imports: [ProjectGate, HelpLink, SaveWidget, Button, EmptyState, AnalysisState, EventInput, PropFilters, Select, SegmentedControl, SeriesChart],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <st-project-gate><div class="page" style="--accent: var(--series-1)">
+    <st-project-gate><div class="page" style="--accent: var(--primary)">
       <div class="page-head"><h1>{{ t('nav.retention') }}</h1><st-help-link view="retention" />@if (ws.canWrite()) { <button st-button variant="secondary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button> }</div>
       <section class="card editor">
         <div class="form-row">
@@ -40,7 +40,7 @@ import { ProjectGate } from '../observe/project-gate';
           @if (res(); as r) {
             <section class="card" [attr.aria-label]="t('retention.curve')">
               <h2>{{ t('retention.curve') }}</h2>
-              <st-series-chart [label]="t('retention.curve')" [labels]="curveLabels()" [series]="[{ name: t('retention.average'), values: avgPct() }]" [loading]="a.loading()" [accent]="1" [formatter]="pctFmt" />
+              <st-series-chart [label]="t('retention.curve')" [labels]="curveLabels()" [series]="[{ name: t('retention.average'), values: avgPct() }]" [loading]="a.loading()" [formatter]="pctFmt" />
             </section>
             <section class="card matrix" [attr.aria-label]="t('nav.retention')">
               <table>
@@ -68,7 +68,11 @@ import { ProjectGate } from '../observe/project-gate';
     .editor { display: grid; gap: var(--sp-3); } summary { cursor: pointer; min-height: var(--hit); display: flex; align-items: center; }
     .matrix { overflow-x: auto; padding: 0; } table { border-collapse: separate; border-spacing: 2px; width: 100%; font-size: var(--fs-13); }
     th, td { padding: var(--sp-2) var(--sp-3); text-align: right; white-space: nowrap; } th[scope=row] { text-align: left; position: sticky; left: 0; background: var(--surface); font-weight: 560; }
+    /* The row headers stay pinned above the coloured cells that scroll under them (td.c is positioned for its tooltip, so it would paint over
+       an un-indexed sticky cell); the shadow covers the 2px gaps on both sides. The tooltip (z-index 3, no stacking context on td.c) still wins. */
+    th[scope=row] { z-index: 2; box-shadow: -2px 0 0 var(--surface), 2px 0 0 var(--surface); }
     thead th { color: var(--text-2); font-weight: 560; }
+    thead th:first-child { position: sticky; left: 0; z-index: 2; background: var(--surface); text-align: left; box-shadow: -2px 0 0 var(--surface), 2px 0 0 var(--surface); }
     td.c { border-radius: 4px; min-width: 52px; position: relative; text-align: center; }
     td.c:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
     td.c[data-tip]::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 4px); left: 50%; translate: -50% 0; z-index: 3; pointer-events: none; opacity: 0; transition: opacity 100ms linear;

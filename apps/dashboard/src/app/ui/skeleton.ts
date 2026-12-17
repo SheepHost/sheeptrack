@@ -47,7 +47,7 @@ export function skeletonGate(loading: () => boolean) {
   styles: `
     :host { display: block; min-height: 0; }
     .sk { display: grid; gap: var(--sp-3); animation: st-fade-in var(--dur-fast) var(--ease); }
-    .line { position: relative; display: block; height: 14px; overflow: hidden; border-radius: 6px; background: var(--surface-2); opacity: var(--sk-opacity); }
+    .line { position: relative; display: block; height: 14px; overflow: hidden; border-radius: var(--r-pill); background: var(--surface-2); opacity: var(--sk-opacity); }
     .line::after { content: ''; position: absolute; inset: 0; transform: translateX(-100%);
       background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 8%, transparent), transparent); animation: var(--shimmer); }
     .content { animation: st-fade-in var(--dur-fast) var(--ease); }
