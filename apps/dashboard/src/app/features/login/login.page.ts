@@ -36,6 +36,7 @@ export const authErrorKey = (err: unknown): string =>
         </div>
       } @else {
       @if (expired() && !signup()) { <p class="notice small" role="status">{{ t('auth.expired') }}</p> }
+      @if (sso() === 'seats_exhausted' && !signup()) { <p class="notice small" role="alert">{{ t('auth.ssoSeatsExhausted') }}</p> }
       <form class="stack" (submit)="submit($event)" novalidate>
         @if (signup()) {
           <st-input [label]="t('auth.name')" autocomplete="name" [(value)]="name" />
@@ -63,6 +64,8 @@ export class LoginPage implements OnInit {
   readonly redirect = input<string>();
   /** `?expired=1`: the session ended while the app was open (a 401 on an API call), so say why the login form is back. */
   readonly expired = input<string | number>();
+  /** `?sso=seats_exhausted`: the identity provider vouched for the person, but the organization has no paid seat left for them. */
+  readonly sso = input<string>();
   private readonly api = inject(AuthApi);
   private readonly auth = inject(Auth);
   private readonly router = inject(Router);
