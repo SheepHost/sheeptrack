@@ -45,7 +45,7 @@ import { MCP_CLIENTS, McpClient, mcpSnippet } from './settings.logic';
                 <fieldset class="stack">
                   <legend class="small">{{ t('mcp.readTools') }}</legend>
                   @for (tool of readTools(); track tool) {
-                    <label class="row tool"><input type="checkbox" [checked]="s.mcpTools.includes(tool)" [disabled]="!canEdit() || busy()" (change)="toggleTool(tool)" />
+                    <label class="row tool chk"><input type="checkbox" [checked]="s.mcpTools.includes(tool)" [disabled]="!canEdit() || busy()" (change)="toggleTool(tool)" />
                       <code>{{ tool }}</code> <span class="muted small">{{ t('mcp.tool.' + tool) }}</span>
                       @if (optIn().has(tool)) { <st-badge tone="primary">{{ t('mcp.optIn') }}</st-badge> }</label>
                   }
@@ -57,7 +57,7 @@ import { MCP_CLIENTS, McpClient, mcpSnippet } from './settings.logic';
                   <fieldset class="stack">
                     <legend class="small">{{ t('mcp.writeTools') }}</legend>
                     @for (tool of writeTools(); track tool) {
-                      <label class="row tool"><input type="checkbox" [checked]="s.mcpTools.includes(tool)" [disabled]="!canEdit() || busy() || !s.mcpWrite" (change)="toggleTool(tool)" />
+                      <label class="row tool chk"><input type="checkbox" [checked]="s.mcpTools.includes(tool)" [disabled]="!canEdit() || busy() || !s.mcpWrite" (change)="toggleTool(tool)" />
                         <code>{{ tool }}</code> <span class="muted small">{{ t('mcp.tool.' + tool) }}</span></label>
                     }
                   </fieldset>
@@ -70,7 +70,8 @@ import { MCP_CLIENTS, McpClient, mcpSnippet } from './settings.logic';
                 <p class="muted small">{{ t(s.mcpWrite ? 'mcp.keyHintWrite' : 'mcp.keyHint') }}</p>
                 @if (canEdit()) { <div class="row"><button st-button type="button" [loading]="creating()" (click)="createKey()">{{ t('mcp.createKey') }}</button></div> }
                 <h3 class="step"><span class="n" aria-hidden="true">2</span>{{ t('mcp.urlTitle') }}</h3>
-                <pre class="code" tabindex="0"><code>{{ s.url }}</code></pre>
+                <div class="url"><pre class="code wrap" tabindex="0"><code>{{ s.url }}</code></pre>
+                  <button st-button type="button" (click)="toasts.copy(s.url, 'mcp.urlCopied')">{{ t('install.agent.copy') }}</button></div>
                 <h3 class="step"><span class="n" aria-hidden="true">3</span>{{ t('mcp.clientTitle') }}</h3>
                 <div class="scroll"><st-segmented [label]="t('mcp.client')" [options]="clients()" [(value)]="client" /></div>
                 <pre class="code" tabindex="0"><code>{{ snippet() }}</code></pre>
@@ -100,6 +101,9 @@ import { MCP_CLIENTS, McpClient, mcpSnippet } from './settings.logic';
     .n { display: inline-grid; place-items: center; flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%; border: 1px solid var(--border-strong); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
     .n.done { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
     .code { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow-x: auto; white-space: pre; user-select: all; }
+    /* the server address wraps instead of hiding its end in a sideways scroll, with its own copy button */
+    .code.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .url { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; } .url pre { flex: 1 1 16rem; min-width: 0; }
   `,
 })
 export class SettingsMcpPage {

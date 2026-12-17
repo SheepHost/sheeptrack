@@ -6,6 +6,8 @@ import { isHex6, onPrimary } from './consent.model';
  * Faithful live render of packages/sdk-web/src/consent.ts: the SDK module mounts itself on document.body with a fixed overlay,
  * so it cannot be hosted in a card; this copies its markup and CSS (same class names and variables) inside a Shadow DOM,
  * with the overlay positioned against the stage instead of the viewport. Keep in sync with the SDK file.
+ * The default colours (.w and .w.d) follow the Fusion palette (teal #007C80 / #3ED6D0, white / #1C1C1E). The SDK banner
+ * (packages/sdk-web/src/consent.ts, --ap / --abg defaults) still ships the former green #004D40 and hsl() neutrals: update it to these values.
  */
 @Component({
   selector: 'st-consent-preview',
@@ -38,8 +40,8 @@ import { isHex6, onPrimary } from './consent.model';
     .page{padding:20px;display:grid;gap:12px;opacity:.5} .page i{display:block;height:14px;border-radius:6px;background:var(--border-strong)} .page i:nth-child(2){width:70%} .page i:nth-child(3){width:45%}
     *{box-sizing:border-box}
     .w{position:absolute;z-index:1;left:0;right:0;bottom:0;display:flex;justify-content:center;padding:12px;pointer-events:none;
-     --bg:hsl(210 20% 98%);--fg:hsl(200 18% 20%);--p:#004D40;--pf:#fff;--bd:hsl(200 12% 80%);font-family:var(--f,system-ui,-apple-system,"Segoe UI",sans-serif)}
-    .w.d{--bg:hsl(200 18% 16%);--fg:hsl(210 20% 94%);--p:hsl(162 65% 42%);--pf:hsl(200 18% 10%);--bd:hsl(200 12% 30%)}
+     --bg:#FFFFFF;--fg:#000000;--p:#007C80;--pf:#FFFFFF;--bd:#D2D2D7;font-family:var(--f,system-ui,-apple-system,"Segoe UI",sans-serif)}
+    .w.d{--bg:#1C1C1E;--fg:#FFFFFF;--p:#3ED6D0;--pf:#000000;--bd:#38383A}
     .w.bl{justify-content:flex-start}
     .w.c{inset:0;align-items:center;background:rgb(0 0 0/.45)}
     .b{pointer-events:auto;width:100%;max-width:720px;max-height:100%;overflow:auto;background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:12px;padding:20px;box-shadow:0 8px 32px rgb(0 0 0/.2);font-size:15px;line-height:1.5}

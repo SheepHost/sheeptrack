@@ -44,9 +44,9 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
               @switch (col.key) {
                 @case ('key') {
                   <span class="key"><strong class="mono">{{ row.key }}</strong> @if (row.name) { <span class="small muted">{{ row.name }}</span> }</span>
-                  @if (row.serverOnly) { <st-badge tone="warning" [title]="t('flags.serverOnlyHint')"><st-icon [icon]="server" [size]="12" />&nbsp;server_only</st-badge> }
+                  @if (row.serverOnly) { <st-badge [title]="t('flags.serverOnlyHint')"><st-icon [icon]="server" [size]="12" />&nbsp;server_only</st-badge> }
                 }
-                @case ('environment') { <st-badge [tone]="row.environment === 'prod' ? 'danger' : 'info'">{{ row.environment }}</st-badge> }
+                @case ('environment') { <st-badge>{{ row.environment }}</st-badge> }
                 @case ('active') {
                   <span class="stop" (click)="$event.stopPropagation()">
                     <st-toggle [label]="t('flags.toggleLabel', { key: row.key })" [checked]="row.active" [intercept]="true" [busy]="pending().has(row.id)"
@@ -69,11 +69,18 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
       [message]="t('flags.prodToggleMsg', { key: confirmRow()?.key ?? '' })" [confirmLabel]="confirmNext() ? t('flags.turnOn') : t('flags.turnOff')" (confirmed)="applyToggle()" />
   `,
   styles: `
-    .filters { align-items: end; } .grow { flex: 1 1 200px; min-width: 0; }
+    /* One row from tablet up; on phones search and state span, the two selects share a row */
+    .filters { display: grid; grid-template-columns: minmax(160px, 1fr) auto auto auto; gap: var(--sp-3); align-items: end; }
+    .filters > * { min-width: 0; }
+    @media (max-width: 600px) {
+      .filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+      .filters > st-input, .filters > st-segmented { grid-column: 1 / -1; }
+    }
     .notice { display: flex; gap: var(--sp-2); align-items: center; padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); }
     .cell { display: inline-flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; transition: opacity var(--dur-fast) var(--ease); }
     .cell.pending { opacity: 0.7; }
     .key { display: grid; }
+    .key strong { white-space: nowrap; }
   `,
 })
 export class FlagsPage {
@@ -106,8 +113,9 @@ export class FlagsPage {
   protected readonly envs = computed(() => [{ value: '', label: this.t('flags.env.all') }, { value: 'prod', label: 'prod' }, { value: 'dev', label: 'dev' }]);
   protected readonly mods = computed(() => [{ value: 'any', label: this.t('flags.mod.any') }, { value: '24h', label: this.t('flags.mod.24h') }, { value: '7d', label: this.t('flags.mod.7d') }, { value: '30d', label: this.t('flags.mod.30d') }]);
   protected readonly columns = computed<Column[]>(() => [
-    { key: 'key', label: this.t('flags.key') }, { key: 'environment', label: this.t('flags.env') }, { key: 'active', label: this.t('flags.state') },
-    { key: 'rolloutPercent', label: this.t('flags.rollout'), num: true }, { key: 'updatedAt', label: this.t('flags.modified') },
+    // On phones the environment (already a filter) and the date give way to the key
+    { key: 'key', label: this.t('flags.key') }, { key: 'environment', label: this.t('flags.env'), narrow: 'hide' }, { key: 'active', label: this.t('flags.state') },
+    { key: 'rolloutPercent', label: this.t('flags.rollout'), num: true }, { key: 'updatedAt', label: this.t('flags.modified'), narrow: 'hide' },
   ]);
   /** Filtering by key/name, state, environment and date is done here, on every page of the list the API returned. */
   protected readonly rows = computed(() => {

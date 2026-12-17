@@ -55,6 +55,12 @@ import { patchAt, removeAt } from '../../core/list';
     legend { font-weight: 600; padding: 0 var(--sp-2); }
     .cond { display: flex; gap: var(--sp-2); align-items: end; flex-wrap: wrap; }
     .prop { flex: 1 1 140px; } .op { flex: 0 1 160px; } .val { flex: 2 1 180px; } .roll { flex: 0 1 200px; }
+    /* Narrow: every field takes the full width, only the remove button shares the value row */
+    :host { container-type: inline-size; }
+    @container (max-width: 460px) {
+      .prop, .op, .roll { flex: 1 1 100%; }
+      .val { flex: 1 1 0; min-width: 0; }
+    }
     .chip { align-self: center; padding: 2px var(--sp-2); border-radius: 6px; background: var(--primary-tint); color: var(--primary-text); }
     .and, .or { color: var(--text-2); font: 500 var(--fs-12)/1 var(--font-mono); letter-spacing: .08em; } .or { padding-left: var(--sp-3); }
     .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); }

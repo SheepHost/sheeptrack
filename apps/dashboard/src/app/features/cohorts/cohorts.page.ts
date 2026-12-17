@@ -19,7 +19,7 @@ import { ProjectGate } from '../observe/project-gate';
   imports: [ProjectGate, HelpLink, AnalysisState, Table, Button, Badge, Sheet, SegmentedControl, CohortRules, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <st-project-gate><div class="page" style="--accent: var(--series-5)">
+    <st-project-gate><div class="page">
       <div class="page-head"><h1>{{ t('nav.cohorts') }}</h1><st-help-link view="cohorts" />@if (ws.canWrite() && a.data()?.length !== 0) { <button st-button variant="primary" type="button" (click)="openNew()">{{ t('cohorts.new') }}</button> }</div>
       <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!a.data()" [empty]="a.data()?.length === 0" [emptyTitle]="t('cohorts.none')" [emptyText]="t('cohorts.noneText')" (retry)="a.reload()">
         @if (ws.canWrite()) { <button empty-action st-button variant="primary" type="button" (click)="openNew()">{{ t('cohorts.new') }}</button> }
@@ -68,7 +68,7 @@ export class CohortsPage {
   protected readonly a = analysis(() => this.ws.project()?.id ?? null, (p) => this.api.cohorts(p), 0);
   protected readonly cols = computed(() => [
     { key: 'name', label: this.t('ana.name') }, { key: 'kind', label: this.t('cohorts.kind') },
-    { key: 'memberCount', label: this.t('cohorts.members'), num: true }, { key: 'lastComputedAt', label: this.t('cohorts.computed') },
+    { key: 'memberCount', label: this.t('cohorts.members'), num: true }, { key: 'lastComputedAt', label: this.t('cohorts.computed'), nowrap: true },
   ]);
   protected readonly kinds = computed(() => [{ value: 'dynamic', label: this.t('cohorts.kind.dynamic') }, { value: 'static', label: this.t('cohorts.kind.static') }]);
 

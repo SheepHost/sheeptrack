@@ -33,7 +33,7 @@ export function exportFileName(distinctId: string): string {
           </form>
           @if (error()) { <p class="err" role="alert">{{ error() }}</p> }
           @if (searched()) {
-            <st-table [columns]="columns()" [rows]="hits()" [caption]="t('gdpr.title')" [emptyTitle]="t('gdpr.none')" [emptyText]="t('gdpr.noneHint')">
+            <st-table [columns]="columns()" [rows]="hits()" [caption]="t('gdpr.title')" [emptyTitle]="t('gdpr.none')" [emptyText]="t('gdpr.noneHint')" [stack]="true">
               <ng-template #stCell let-row let-col="col">
                 @switch (col.key) {
                   @case ('distinctId') { <code>{{ row.distinctId }}</code> }
@@ -63,6 +63,8 @@ export function exportFileName(distinctId: string): string {
   styles: `
     .search { align-items: end; } .grow { flex: 1; min-width: 0; } .err { color: var(--danger-text); } .tight { gap: var(--sp-1); flex-wrap: nowrap; }
     code { overflow-wrap: anywhere; }
+    /* phones: the field keeps the full width (its placeholder fits), the button goes underneath */
+    @media (max-width: 480px) { .search { flex-direction: column; align-items: stretch; } }
   `,
 })
 export class SettingsPersonsPage {

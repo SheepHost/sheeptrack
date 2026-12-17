@@ -21,21 +21,22 @@ import { SessionsTabs } from './sessions-tabs';
     <st-project-gate><div class="page">
       <div class="page-head">
         <h1>{{ t('playlists.title') }}</h1>
-        <st-sessions-tabs active="playlists" />
         @if (ws.canWrite()) {
           <div class="row"><button st-button variant="primary" type="button" (click)="createOpen.set(true)">{{ t('playlists.newCollection') }}</button></div>
         }
       </div>
+      <!-- Under the title on both pages (Replays and Playlists): the switch stays at the same place when you change tab. -->
+      <st-sessions-tabs active="playlists" />
       <p class="muted small">{{ t('playlists.intro') }}</p>
 
       @if (list.error()) {
         <st-load-error (retry)="list.reload()" />
       } @else {
         <st-table [columns]="columns()" [rows]="rows()" [loading]="!list.hasValue()" [clickable]="true" [caption]="t('playlists.title')"
-          [emptyTitle]="t('playlists.empty')" [emptyText]="t('playlists.emptyText')" (rowClick)="open($event)">
+          [emptyTitle]="t('playlists.empty')" [emptyText]="t('playlists.emptyText')" [stack]="true" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
-              @case ('kind') { <st-badge [tone]="row.kind === 'collection' ? 'primary' : 'info'">{{ t('playlists.kind.' + row.kind) }}</st-badge> }
+              @case ('kind') { <st-badge>{{ t('playlists.kind.' + row.kind) }}</st-badge> }
               @case ('actions') {
                 <span class="row nw">
                   <button st-button size="sm" variant="ghost" type="button" [disabled]="busy()" (click)="$event.stopPropagation(); startRename(row)" (keydown)="$event.stopPropagation()">{{ t('playlists.rename') }}</button>
@@ -86,7 +87,7 @@ export class PlaylistsPage {
   });
   protected readonly columns = computed<Column[]>(() => [
     { key: 'name', label: this.t('playlists.name') }, { key: 'kind', label: this.t('playlists.kindLabel') },
-    { key: 'count', label: this.t('playlists.sessions'), num: true }, { key: 'updated', label: this.t('playlists.updated') },
+    { key: 'count', label: this.t('playlists.sessions'), num: true }, { key: 'updated', label: this.t('playlists.updated'), nowrap: true },
     ...(this.ws.canWrite() ? [{ key: 'actions', label: '' }] : []),
   ]);
   protected readonly rows = computed(() => (valueOf(this.list) ?? []).map((p) => ({

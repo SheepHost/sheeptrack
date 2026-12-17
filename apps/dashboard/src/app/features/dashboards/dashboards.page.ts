@@ -16,7 +16,7 @@ import { HelpLink } from '../help/help-link';
   imports: [HelpLink, AnalysisState, Button, Sheet, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page" style="--accent: var(--series-3)">
+    <div class="page">
       <div class="page-head">
         <h1>{{ t('nav.dashboards') }}</h1><st-help-link view="dashboards" />
         <div class="actions">

@@ -22,3 +22,4 @@ export * from './toggle';
 export * from './toolbar';
 export * from './logo';
 export * from './view-tabs';
+export * from './detail-head';

@@ -14,6 +14,20 @@ describe('markdown parser', () => {
     expect(b[3]).toEqual({ k: 'pre', lang: 'ts', v: 'const a = 1;\n\nlet b;' });
   });
 
+  it('reads "- 1. step" as an ordered item, not a bullet with a typed number', () => {
+    const b = parseMarkdown('- 1. **Save**\n- 2. Publish\n  now\n\n- plain\n- 3) also numbered');
+    expect(b.map((x) => x.k)).toEqual(['ol', 'ul', 'ol']);
+    expect(b[0]).toMatchObject({ k: 'ol', items: [[{ k: 'b', c: [{ v: 'Save' }] }], [{ v: 'Publish now' }]] });
+    expect(b[1]).toMatchObject({ k: 'ul', items: [[{ v: 'plain' }]] });
+    expect(b[2]).toMatchObject({ k: 'ol', items: [[{ v: 'also numbered' }]] });
+    expect(parseMarkdown('- 2024 was a year')).toMatchObject([{ k: 'ul', items: [[{ v: '2024 was a year' }]] }]); // a number without "." stays a bullet
+    // a list cut by a code block goes on at its typed number; one that starts at 1 carries no start
+    const cut = parseMarkdown('- 1. a\n- 2. b\n\n```\nx\n```\n\n- 3. c');
+    expect(cut.map((x) => x.k)).toEqual(['ol', 'pre', 'ol']);
+    expect(cut[0]).not.toHaveProperty('start');
+    expect(cut[2]).toMatchObject({ k: 'ol', start: 3, items: [[{ v: 'c' }]] });
+  });
+
   it('keeps links to internal routes and https only', () => {
     expect(parseInline('[a](/funnels) [b](https://example.com/x)')).toEqual([
       { k: 'a', href: '/funnels', internal: true, v: 'a' }, { k: 'text', v: ' ' }, { k: 'a', href: 'https://example.com/x', internal: false, v: 'b' },
@@ -57,5 +71,13 @@ describe('markdown rendering', () => {
     expect(el.querySelectorAll('ul > li')).toHaveLength(2);
     expect(el.querySelector('pre code')?.textContent).toBe('npm i');
     expect(el.querySelector('st-code-block button')).not.toBeNull();
+  });
+
+  it('numbers a list that goes on after a code block from its typed number', async () => {
+    const el = await render('- 1. a\n\n```\nx\n```\n\n- 2. b');
+    const ols = el.querySelectorAll('ol');
+    expect(ols).toHaveLength(2);
+    expect(ols[0].getAttribute('start')).toBeNull();
+    expect(ols[1].getAttribute('start')).toBe('2');
   });
 });

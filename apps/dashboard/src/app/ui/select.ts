@@ -22,17 +22,21 @@ let uid = 0;
   `,
   styles: `
     :host { display: grid; gap: var(--sp-2); min-width: 0; flex: none; }
-    label { font-size: var(--fs-13); font-weight: 560; }
+    label { font-size: var(--fs-13); letter-spacing: var(--track-13); font-weight: 500; }
     .wrap { position: relative; display: block; }
-    select { appearance: none; width: 100%; min-height: var(--hit); padding: 0 calc(var(--sp-3) + 20px) 0 var(--sp-3); background: var(--surface); color: var(--text);
-      border: 1px solid var(--border-strong); border-radius: var(--r-control); cursor: pointer; text-overflow: ellipsis; }
+    /* Field: --control-bg (white in a grey card in light), control edge at 3:1, the global 2px focus ring */
+    select { appearance: none; width: 100%; min-height: var(--hit); padding: 0 calc(var(--sp-3) + 20px) 0 var(--sp-3); background: var(--control-bg); color: var(--text);
+      border: 1px solid var(--border-strong); border-radius: var(--r-control); cursor: pointer; text-overflow: ellipsis; transition: border-color var(--dur-instant) var(--ease); }
+    select:hover { border-color: var(--text-2); }
     .chev { position: absolute; right: var(--sp-2); top: 50%; translate: 0 -50%; pointer-events: none; color: var(--text-2); }
     /* Filter chip: tonal pill, no outline (the chevron and the text name the control). Used by the toolbar. */
-    :host(.chip) select { min-height: 36px; padding-inline: var(--sp-4) calc(var(--sp-4) + 18px); background: var(--surface-2); border-color: transparent; border-radius: var(--r-pill); font-weight: 560; font-size: var(--fs-13); text-align: start; text-align-last: start; field-sizing: content; /* sized by the picked option, not the longest one */
+    :host(.chip) select { min-height: 36px; padding-inline: var(--sp-4) calc(var(--sp-4) + 18px); background: var(--surface-2); border-color: transparent; border-radius: var(--r-pill); font-weight: 600; font-size: var(--fs-13); letter-spacing: var(--track-13); text-align: start; text-align-last: start; field-sizing: content; /* sized by the picked option, not the longest one */
       transition: background-color var(--dur-instant) var(--ease); }
-    :host(.chip) select:hover { background: color-mix(in srgb, var(--surface-2) 85%, var(--text)); }
+    :host(.chip) select:hover { background: color-mix(in srgb, var(--surface-2) 90%, var(--text)); border-color: transparent; }
+    @media (prefers-contrast: more) { :host(.chip) select { border-color: var(--border-strong); } }
     :host(.chip) .chev { right: var(--sp-3); }
-    @media (pointer: coarse) { :host(.chip) select { min-height: var(--hit); } }
+    /* 16px on touch screens: iOS Safari zooms the page when a focused field is smaller */
+    @media (pointer: coarse) { :host(.chip) select { min-height: var(--hit); font-size: 16px; } }
   `,
 })
 export class Select {

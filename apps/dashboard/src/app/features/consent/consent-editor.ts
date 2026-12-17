@@ -4,17 +4,20 @@ import { firstValueFrom } from 'rxjs';
 import { BannerText, ConsentApi, ConsentCategory, ConsentContent, ConsentSettings, ConsentState } from '../../core/api-product';
 import { I18n } from '../../core/i18n';
 import { warnOnUnsaved } from '../../core/unsaved';
+import { NgTemplateOutlet } from '@angular/common';
 import { Badge, Button, ConfirmSheet, EmptyState, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
+import { Sheet } from '../../ui/sheet';
 import { ConsentPreview } from './consent-preview';
 import { CATEGORY_KEYS, contrast, isHex6, normalized, validateContent, withCategory } from './consent.model';
 import { errorMessage } from '../analytics-shared/analysis';
 
 const BUTTONS = ['accept_all', 'reject_all', 'customize', 'save', 'manage'] as const;
-const FALLBACK = { primary: '#004d40', background: '#f9fafb', text: '#2a3a40' };
+// Light defaults of the banner, as drawn by st-consent-preview (6-digit hex: <input type=color> and isHex6 need it).
+const FALLBACK = { primary: '#007c80', background: '#ffffff', text: '#000000' };
 
 @Component({
   selector: 'st-consent-editor',
-  imports: [Badge, Button, ConfirmSheet, ConsentPreview, EmptyState, Input, SegmentedControl, Skeleton, Toggle],
+  imports: [Badge, Button, ConfirmSheet, ConsentPreview, EmptyState, Input, NgTemplateOutlet, SegmentedControl, Sheet, Skeleton, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-skeleton [loading]="loading()" [lines]="8">
@@ -26,9 +29,11 @@ const FALLBACK = { primary: '#004d40', background: '#f9fafb', text: '#2a3a40' };
         <div class="layout">
           <div class="stack form">
             <div class="card row bar">
-              <st-badge [tone]="state()?.draft ? 'warning' : 'success'">{{ status() }}</st-badge>
+              <st-badge [tone]="state()?.draft ? 'neutral' : 'success'">{{ status() }}</st-badge>
               <span class="small muted">{{ t('consent.versions', { n: state()?.versions?.length ?? 0 }) }}</span>
               <span class="grow"></span>
+              <!-- one column (tablet, phone): the preview sits after a long form, so the sticky bar opens it in a sheet -->
+              <button st-button class="peek" type="button" aria-haspopup="dialog" (click)="peek.set(true)">{{ t('consent.preview') }}</button>
               <button st-button type="button" [loading]="saving()" [disabled]="!dirty()" (click)="saveDraft()">{{ t('consent.saveDraft') }}</button>
               <button st-button variant="primary" type="button" [disabled]="!canPublish()" (click)="askPublish()">{{ t('consent.publish') }}</button>
             </div>
@@ -100,25 +105,38 @@ const FALLBACK = { primary: '#004d40', background: '#f9fafb', text: '#2a3a40' };
 
           <aside class="preview card stack" [attr.aria-label]="t('consent.preview')">
             <h2>{{ t('consent.preview') }}</h2>
-            <div class="row">
-              <st-segmented [label]="t('consent.language')" [options]="langs" [(value)]="lang" />
-              <st-segmented [label]="t('consent.theme')" [options]="themes()" [(value)]="theme" />
-              <st-segmented [label]="t('consent.step')" [options]="steps()" [(value)]="step" />
-            </div>
-            <st-consent-preview [content]="cc" [lang]="lang()" [dark]="theme() === 'dark'" [expanded]="step() === 'prefs'" />
+            <!-- one preview in the page at a time: its checkboxes carry ids -->
+            @if (!peek()) { <ng-container [ngTemplateOutlet]="pv" [ngTemplateOutletContext]="{ $implicit: cc }" /> }
           </aside>
         </div>
+        <st-sheet [(open)]="peek" [title]="t('consent.preview')">
+          @if (peek()) { <div class="stack"><ng-container [ngTemplateOutlet]="pv" [ngTemplateOutletContext]="{ $implicit: cc }" /></div> }
+        </st-sheet>
       }
+      <ng-template #pv let-cc>
+        <div class="row">
+          <st-segmented [label]="t('consent.language')" [options]="langs" [(value)]="lang" />
+          <st-segmented [label]="t('consent.theme')" [options]="themes()" [(value)]="theme" />
+          <st-segmented [label]="t('consent.step')" [options]="steps()" [(value)]="step" />
+        </div>
+        <st-consent-preview [content]="cc" [lang]="lang()" [dark]="theme() === 'dark'" [expanded]="step() === 'prefs'" />
+      </ng-template>
     </st-skeleton>
     <st-confirm-sheet [(open)]="confirmPublish" [title]="t('consent.publishTitle')" [message]="t('consent.publishMsg', { v: state()?.working?.version ?? 0 })" [confirmLabel]="t('consent.publish')" (confirmed)="publish()" />
   `,
   styles: `
+    /* Two columns follow the width the editor really has (sidebar included), not the viewport */
+    :host { display: block; container-type: inline-size; } :host([hidden]) { display: none; }
     .layout { display: grid; gap: var(--sp-5); grid-template-columns: minmax(0, 1fr); align-items: start; }
-    @media (min-width: 1100px) { .layout { grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); } .preview { position: sticky; top: calc(var(--toolbar-h) + var(--sp-4)); } }
+    @container (min-width: 880px) {
+      .layout { grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); }
+      .preview { position: sticky; top: calc(var(--toolbar-h) + var(--sp-4)); }
+      .peek { display: none; }
+    }
     .bar { position: sticky; top: calc(var(--toolbar-h) + var(--sp-2)); z-index: 5; } .grow { flex: 1; }
-    .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); } .warn { color: var(--warning); }
+    .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); } .warn { color: var(--warning-text); }
     .color { display: flex; gap: var(--sp-2); align-items: end; } .color st-input { flex: 1; min-width: 0; }
-    .color input[type=color] { width: var(--hit); height: var(--hit); padding: 2px; border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--surface); cursor: pointer; }
+    .color input[type=color] { width: var(--hit); height: var(--hit); padding: 2px; border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--control-bg); cursor: pointer; }
     .cat { padding: var(--sp-1) 0; border-bottom: 1px solid var(--border); }
   `,
 })
@@ -146,6 +164,8 @@ export class ConsentEditor {
   protected readonly lang = signal('en');
   protected readonly theme = signal('light');
   protected readonly step = signal('first');
+  /** The preview sheet, for the one-column layout. */
+  protected readonly peek = signal(false);
 
   protected readonly dirty = computed(() => !!this.c() && normalized(this.c()!) !== this.baseline);
   protected readonly errors = computed(() => (this.c() ? validateContent(this.c()!) : {}));

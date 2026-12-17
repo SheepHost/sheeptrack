@@ -36,7 +36,7 @@ The default texts put "Reject all" at the same level as "Accept all". They state
 
 **Appearance**
 
-- Button, background and text colours: a CSS colour, for example \`#004d40\`. A warning shows when the text contrast is below 4.5:1.
+- Button, background and text colours: a CSS colour, for example \`#007c80\`. A warning shows when the text contrast is below 4.5:1.
 - **Font**, **Logo URL** (the SDK only shows logos served over https or with a relative path) and **Position**: Bottom, Bottom left, Centre.
 
 **With no setting, the banner takes the site's look**: its font, the page text and background colours, and the colour and corner radius of its first button. What you choose here wins. The site can also set the style in its own CSS with variables, without touching the dashboard:

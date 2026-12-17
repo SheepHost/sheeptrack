@@ -37,11 +37,11 @@ const PAGE = 200;
         <st-input [label]="t('org.audit.search')" type="search" [(value)]="query" />
       </div>
       @if (failed()) { <st-load-error [message]="t('org.audit.failed')" (retry)="load(older())" /> }
-      <st-table [columns]="columns()" [rows]="shown()" [loading]="loading()" [caption]="t('org.audit')" [emptyTitle]="t('org.audit.empty')" csvName="audit-log" />
+      <st-table [columns]="columns()" [rows]="shown()" [loading]="loading()" [caption]="t('org.audit')" [emptyTitle]="t('org.audit.empty')" csvName="audit-log" [stack]="true" />
       @if (more()) { <div class="row"><button st-button type="button" [loading]="loading()" (click)="load(true)">{{ t('org.audit.older') }}</button></div> }
     }
   `,
-  styles: `:host { display: grid; gap: var(--sp-4); } .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; } .filters { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: end; }`,
+  styles: `:host { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); } .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; } .filters { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: end; }`,
 })
 export class OrganizationAudit {
   readonly orgId = input.required<string>();

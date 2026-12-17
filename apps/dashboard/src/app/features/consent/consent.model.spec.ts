@@ -21,7 +21,7 @@ describe('consent model', () => {
     expect(contrast('#000000', '#ffffff')).toBeCloseTo(21, 0);
     expect(contrast('red', '#fff')).toBeNull();
     expect(onPrimary('#ffff00')).toBe('#000');
-    expect(onPrimary('#004d40')).toBe('#fff');
+    expect(onPrimary('#007c80')).toBe('#fff');
   });
   it('counts the latest decision per visitor', () => {
     const s = acceptanceStats([log('a', true, true), log('a', false), log('b', true, true), log('c', false)]);

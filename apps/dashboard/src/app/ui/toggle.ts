@@ -24,14 +24,20 @@ function currentX(el: HTMLElement, fallback: number): number {
     </button>
   `,
   styles: `
-    :host { display: inline-flex; }
-    button { position: relative; width: 44px; height: 26px; padding: 3px; border: 0; border-radius: 13px; background: var(--border-strong); cursor: pointer;
+    /* Off: white knob (light --bg, dark --text) on the --border-strong track (3:1 on every surface; knob 3.6:1 light, 5.1:1 dark).
+       On: the accent track with an --on-primary knob (white on teal 5.0:1 light, black on teal 11.7:1 dark; a white knob on the bright dark teal was 1.8:1). */
+    :host { display: inline-flex; --knob: light-dark(var(--bg), var(--text)); }
+    button { position: relative; width: 44px; height: 26px; padding: 3px; border: 0; border-radius: var(--r-pill); background: var(--border-strong); cursor: pointer;
       transition: background-color var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease); }
     button::after { content: ''; position: absolute; inset: calc((var(--hit) - 26px) / -2) -4px; } /* 44px touch target */
     button.on { background: var(--primary); }
+    button.on:hover:not(:disabled) { background: var(--primary-hover); }
     button.busy { opacity: 0.7; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
-    .knob { display: block; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px var(--sh-c); }
+    .knob { display: block; width: 20px; height: 20px; border-radius: 50%; background: var(--knob); box-shadow: 0 1px 3px var(--sh-c), 0 0 0 0.5px var(--border);
+      transition: background-color var(--dur-fast) var(--ease); }
+    .on .knob { background: var(--on-primary); }
+    @media (prefers-contrast: more) { .knob { box-shadow: 0 0 0 1px var(--border-strong); } }
     .on .knob { transform: translateX(18px); }
   `,
 })

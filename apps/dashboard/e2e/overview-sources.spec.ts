@@ -51,7 +51,7 @@ test('sources and campaigns show an icon chip, look-alike hosts stay generic', a
   // each chip gets its own tint; the look-alike is neutral grey, not reddit orange
   const tones = await sources.locator('st-source-icon .glyph').evaluateAll((els) => els.map((e) => (e as HTMLElement).style.getPropertyValue('--tone')));
   expect(tones[0]).toBe('#ff4500');
-  expect(tones[4]).toBe('#6b7280');
+  expect(tones[4]).toBe('var(--text-2)'); // neutral grey token
   await page.screenshot({ path: 'test-results/overview-sources.png', fullPage: true });
 });
 

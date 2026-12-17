@@ -1,12 +1,12 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, resource, signal, untracked } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { Router } from '@angular/router';
 import { ObserveApi, Playlist, SessionComment, SessionDetail, ShareLink } from '../../core/api-observe';
 import { Auth } from '../../core/auth';
 import { GlobalFilters } from '../../core/filters';
 import { Workspace } from '../../core/workspace';
 import { I18n } from '../../core/i18n';
-import { Button, ConfirmSheet, Icon, Input, Select, Sheet, Toasts, Toggle } from '../../ui';
+import { BackLink, Button, ConfirmSheet, Icon, Input, Select, Sheet, Toasts, Toggle } from '../../ui';
 import { Ellipsis } from 'lucide-angular';
 import { valueOf } from '../observe/format';
 import { backQuery, listReturn } from './list-return';
@@ -18,11 +18,11 @@ import { ProjectGate } from '../observe/project-gate';
 /** Session page: header, sandboxed player with timeline, share link and deletion. */
 @Component({
   selector: 'st-session-player-page',
-  imports: [ProjectGate, Button, ConfirmSheet, Icon, Input, RouterLink, Select, SessionComments, SessionReplay, Sheet, Toggle],
+  imports: [ProjectGate, BackLink, Button, ConfirmSheet, Icon, Input, Select, SessionComments, SessionReplay, Sheet, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
-      <a class="back small" routerLink="/sessions" [queryParams]="backParams()">&larr; {{ t('nav.sessions') }}</a>
+      <st-back-link link="/sessions" [query]="backParams()" [label]="t('nav.sessions')" />
       <st-session-replay #replay [source]="source()" [at]="at() ?? null" [comments]="comments()" [autoplay]="chained()" (loaded)="onLoaded($event)" (ended)="onEnded()">
         <ng-container replay-actions>
           @if (hasNext()) { <button st-button type="button" (click)="playNext(false)">{{ t('sessions.nextSession') }} &rarr;</button> }
@@ -80,7 +80,6 @@ import { ProjectGate } from '../observe/project-gate';
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
     .new { align-items: end; } .new st-input { flex: 1; }
-    .back { text-decoration: none; justify-self: start; }
     .more-btn { anchor-name: --st-replay-more; }
     /* Top layer (native popover: Escape and a click outside close it), under the button where anchor positioning exists. */
     .menu-pop:not(:popover-open) { display: none; }

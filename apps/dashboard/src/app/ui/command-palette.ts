@@ -51,15 +51,30 @@ export function score(label: string, q: string): number {
   styles: `
     dialog { border: 0; padding: 0; background: none; color: var(--text); margin: 12vh auto auto; width: min(560px, calc(100vw - 2 * var(--sp-4))); overflow: visible; }
     dialog::backdrop { background: var(--scrim); animation: st-fade-in var(--dur-fast) linear; }
-    .panel { background: var(--sheet-bg); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); border: 1px solid var(--border); border-radius: var(--r-sheet);
-      box-shadow: var(--elev-2); overflow: hidden; animation: st-rise-in var(--dur-standard) var(--ease); }
-    .search { display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-4); border-bottom: 1px solid var(--border); }
-    input { flex: 1; min-height: 52px; background: none; border: 0; outline: 0; font-size: var(--fs-17); }
+    /* Glass sheet (dense --sheet-bg: text sits on it), thin bright top edge, hairline that turns strong under prefers-contrast: more. */
+    .panel { background: var(--sheet-bg); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); border-radius: var(--r-sheet);
+      box-shadow: inset 0 0 0 1px var(--border), inset 0 1px 0 var(--glass-edge), var(--elev-2); overflow: hidden; animation: st-rise-in var(--dur-standard) var(--ease); }
+    .search { display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-5); border-bottom: 1px solid var(--border); color: var(--glass-text-2); }
+    input { flex: 1; min-width: 0; min-height: 56px; background: none; border: 0; outline: 0; color: var(--text); font-size: var(--fs-17); letter-spacing: var(--track-17); }
+    input::placeholder { color: var(--glass-text-2); opacity: 1; }
     .search:focus-within { box-shadow: inset 0 -2px 0 var(--focus); }
     ul { list-style: none; margin: 0; padding: var(--sp-2); max-height: 50vh; overflow: auto; }
-    li { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--hit); padding: 0 var(--sp-3); border-radius: var(--r-control); cursor: pointer; }
+    li { display: flex; align-items: center; gap: var(--sp-3); min-height: 40px; padding: 0 var(--sp-3); border-radius: 14px; cursor: pointer; font-size: var(--fs-14); font-weight: 500; }
+    li st-icon { flex: none; color: var(--glass-text-2); }
     li[aria-selected='true'] { background: var(--primary-tint); color: var(--text); }
-    .grp { margin-left: auto; } .none { cursor: default; }
+    li[aria-selected='true'] st-icon { color: var(--primary-text); }
+    li > span:not(.grp) { flex: 1 1 auto; min-width: 0; }
+    /* The group label gives way to the result: at most 45% of the row, cut with an ellipsis. */
+    .grp { margin-left: auto; flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--glass-text-2); font-weight: 500; }
+    .none { cursor: default; color: var(--glass-text-2); }
+    input { text-overflow: ellipsis; }
+    @media (pointer: coarse) { li { min-height: 44px; } }
+    /* phones: the group moves under the result, which keeps the full row */
+    @media (max-width: 480px) {
+      li { flex-wrap: wrap; row-gap: 0; padding-block: 6px; }
+      .grp { flex-basis: 100%; max-width: none; margin-left: 0; }
+      li:has(> st-icon) .grp { padding-left: calc(16px + var(--sp-3)); }
+    }
   `,
 })
 export class CommandPalette {

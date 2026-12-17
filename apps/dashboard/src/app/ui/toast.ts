@@ -59,11 +59,16 @@ export class Toasts {
   `,
   styles: `
     .region { position: fixed; z-index: 1000; right: var(--sp-4); bottom: calc(var(--sp-4) + var(--bottom-bar)); display: grid; gap: var(--sp-2); justify-items: end; pointer-events: none; }
-    .toast { pointer-events: auto; display: flex; align-items: center; gap: var(--sp-3); max-width: min(420px, calc(100vw - 2 * var(--sp-4))); padding: var(--sp-3) var(--sp-4);
-      background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--elev-2); animation: toast-in var(--dur-standard) var(--ease); }
+    /* Glass card (--sheet-bg: dense enough for text; opaque under reduced transparency, more contrast or no backdrop-filter) with a bright top edge */
+    .toast { pointer-events: auto; display: flex; align-items: center; gap: var(--sp-2); max-width: min(420px, calc(100vw - 2 * var(--sp-4))); padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-4);
+      min-height: 48px; font-weight: 500; background: var(--sheet-bg); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+      border: 1px solid var(--border); border-top-color: var(--glass-edge); border-radius: var(--r-card); box-shadow: var(--elev-2); animation: toast-in var(--dur-standard) var(--ease); }
+    .toast > span { padding-block: var(--sp-2); }
     .toast.error { border-color: var(--danger); }
     .toast.leaving { animation: toast-out 150ms var(--ease) forwards; }
-    button { background: none; border: 0; cursor: pointer; color: var(--text-2); min-width: var(--hit); min-height: var(--hit); border-radius: var(--r-control); }
+    button { flex: none; background: none; border: 0; cursor: pointer; color: var(--text-2); font-size: var(--fs-17); line-height: 1; min-width: var(--hit); min-height: var(--hit); border-radius: var(--r-pill);
+      transition: background-color var(--dur-instant) var(--ease), color var(--dur-instant) var(--ease); }
+    button:hover { background: var(--hover); color: var(--text); }
     @keyframes toast-in { from { opacity: 0; transform: translateY(var(--shift-md)); } }
     @keyframes toast-out { to { opacity: 0; } }
   `,

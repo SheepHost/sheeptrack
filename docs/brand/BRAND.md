@@ -16,7 +16,7 @@ A passage followed step by step, which is what the product does with a session. 
 | `logo.svg` | Mark + horizontal wordmark, color, adaptive. README header. |
 | `logo-mono.svg` | Mark + wordmark in `currentColor`: a single color, for print, stamps, photo backgrounds. |
 | `apps/dashboard/public/favicon.svg` | Favicon (mark alone, adaptive). |
-| `apps/dashboard/public/favicon-32.png`, `apple-touch-icon.png` | PNG fallback: white mark on a Vert Sommet (Summit Green) tile. |
+| `apps/dashboard/public/favicon-32.png`, `apple-touch-icon.png` | PNG fallback: white mark on a teal `#007c80` tile (5.0:1). |
 | `apps/dashboard/src/app/ui/logo.ts` | `<st-logo>` component: same geometry, `--primary-text` color. |
 
 ## Grid
@@ -43,8 +43,8 @@ One step = +26 in x, −23 in y. The optical box (7 → 57, 5 → 59) is centere
 
 ## Wordmark
 
-"SheepTrack" in Inter (the product's typeface), weight 600, tracking −0.01 em, as a single word.
-In the app it stays live text (sharp at every size, read by screen readers);
+"SheepTrack" in Inter (the typeface the product self-hosts), weight 600, tracking −0.01 em, as a single word.
+In the app it stays live text (sharp at every size, read by screen readers), set in the interface font: the Apple system font where available, Inter elsewhere;
 in the SVG files it is converted to outlines from Inter Variable so it displays without the font.
 Cap height = 26 units (half the mark's height), centered on the mark's axis; mark-to-text gap: 14 units.
 
@@ -58,12 +58,12 @@ Cap height = 26 units (half the mark's height), centered on the mark's axis; mar
 
 | Role | Light | Dark |
 | --- | --- | --- |
-| Mark | Vert Sommet (Summit Green) `#004d40` | `#47d1a8` (dark `--primary-text`) |
-| Wordmark | Ardoise (Slate) `#2a363d` (`--text`) | Brume (Mist) `#ebeff1` (dark `--text`) |
+| Mark | Teal `#007c80` (`--primary`), 5.0:1 on white | Teal `#3ed6d0` (dark `--primary`), 11.7:1 on black |
+| Wordmark | Black `#000000` (`--text`) | White `#ffffff` (dark `--text`) |
 | Monochrome | `currentColor` | `currentColor` |
 
-Rouge Piment (Chili Red) `#fc4f47` stays an interface accent; it does not appear in the logo.
-In the dashboard, the mark takes `var(--primary-text)` and therefore follows the chosen theme.
+The palette is black and white with one teal accent (see `apps/dashboard/DESIGN.md`). Red (`#d70015` / `#ff453a`) is kept for errors and alerts in the interface; it never appears in the logo.
+In the dashboard, the mark takes `var(--primary-text)` (`#006a6e` light, `#3ed6d0` dark) and therefore follows the chosen theme.
 
 ## Animation
 

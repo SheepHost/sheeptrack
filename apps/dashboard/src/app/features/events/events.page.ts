@@ -28,7 +28,11 @@ import { removeAt } from '../../core/list';
         <a st-button routerLink="/events/live" [queryParams]="global.params()">{{ t('events.live') }}</a>
       </div>
 
-      <form class="card form" (submit)="apply($event)">
+      <!-- Phones: the filter form is a screen and a half tall; it folds behind this chip so the events come first. -->
+      <button class="chip form-toggle" type="button" [attr.aria-expanded]="formOpen()" aria-controls="ev-filters" (click)="formOpen.set(!formOpen())">
+        {{ t('sessions.filters') }}@if (activeFilters()) { <st-badge tone="primary">{{ activeFilters() }}</st-badge> }
+      </button>
+      <form id="ev-filters" class="card form" [class.folded]="!formOpen()" (submit)="apply($event)">
         <div class="fields">
           <st-autocomplete [label]="t('events.name')" [(value)]="name" [options]="names()" (typed)="suggestNames()" />
           <st-input [label]="t('events.user')" [(value)]="user" />
@@ -97,6 +101,8 @@ import { removeAt } from '../../core/list';
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
     .form { display: grid; gap: var(--sp-5); }
+    .form-toggle { display: none; }
+    @media (max-width: 720px) { .form-toggle { display: inline-flex; justify-self: start; } .form.folded { display: none; } }
     .nw { white-space: nowrap; }
     legend { padding: 0; margin-bottom: var(--sp-3); font-size: var(--fs-13); font-weight: 560; }
     .fields { display: grid; gap: var(--sp-3) var(--sp-4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); align-items: end; }
@@ -120,6 +126,10 @@ export class EventsPage {
 
   private readonly f = toSignal(this.route.queryParams.pipe(map(parseEventFilters)), { initialValue: parseEventFilters({}) });
   protected readonly hasFilters = computed(() => { const f = this.f(); return !!(f.name || f.user || f.session || f.props.length); });
+  /** Filters applied (name, user, session, each property): the count on the phone's "Filters" chip. */
+  protected readonly activeFilters = computed(() => { const f = this.f(); return (f.name ? 1 : 0) + (f.user ? 1 : 0) + (f.session ? 1 : 0) + f.props.length; });
+  /** Phones only: the form starts folded (wider screens always show it, see the styles). */
+  protected readonly formOpen = signal(false);
   /** Form model, mirrors the URL filters. */
   protected readonly name = signal(''); protected readonly user = signal(''); protected readonly session = signal(''); protected readonly props = signal<PropFilter[]>([]);
   protected readonly propKey = signal(''); protected readonly propOp = signal<string>('eq'); protected readonly propValue = signal('');

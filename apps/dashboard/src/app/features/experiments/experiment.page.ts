@@ -1,65 +1,65 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
-import { RouterLink } from '@angular/router';
-import { ChevronLeft } from 'lucide-angular';
 import { firstValueFrom } from 'rxjs';
 import { Experiment, ExperimentResults, ExperimentsApi } from '../../core/api-product';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
-import { Badge, Button, ConfirmSheet, EmptyState, Icon, Select, Sheet, Skeleton, Stat, Toasts } from '../../ui';
+import { BackLink, Badge, Button, ConfirmSheet, DetailHead, EmptyState, Select, Sheet, Skeleton, Stat, Toasts } from '../../ui';
 import { ExpCharts } from './exp-charts';
 import { daysLeft, sampleProgress } from './exp.model';
 import { statusTone } from './experiments.page';
 
 @Component({
   selector: 'st-experiment-page',
-  imports: [RouterLink, Badge, Button, ConfirmSheet, EmptyState, ExpCharts, Icon, Select, Sheet, Skeleton, Stat],
+  imports: [BackLink, Badge, Button, ConfirmSheet, DetailHead, EmptyState, ExpCharts, Select, Sheet, Skeleton, Stat],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
-      <a class="back small" routerLink="/experiments" [queryParams]="filters.params()"><st-icon [icon]="backIcon" [size]="16" /> {{ t('exp.title') }}</a>
+      <st-back-link link="/experiments" [query]="filters.params()" [label]="t('exp.title')" />
       <st-skeleton [loading]="loading()" [lines]="8">
         @if (failed() || !exp()) {
           <st-empty-state [title]="t('exp.loadError')"><button st-button type="button" (click)="load()">{{ t('exp.retry') }}</button></st-empty-state>
         } @else {
           @let e = exp()!;
-          <div class="page-head">
-            <div class="stack">
-              <h1>{{ e.name }}</h1>
-              <div class="row">
-                <st-badge [tone]="tone(e.status)">{{ t('exp.status.' + e.status) }}</st-badge>
-                <span class="mono small">{{ e.flag?.key ?? t('exp.flagDeleted') }}</span>
-                @if (e.startedAt) { <span class="small muted">{{ i18n.date(e.startedAt) }}</span> }
-                @if (left() !== null && e.status === 'running') { <span class="small muted">{{ t('exp.daysLeft', { n: left()! }) }}</span> }
-              </div>
-              @if (e.goal.hypothesis) { <p class="small muted">{{ e.goal.hypothesis }}</p> }
-            </div>
-            <div class="row">
+          <div class="stack body">
+          <st-detail-head>
+            <h1>{{ e.name }}</h1>
+            <div dh-actions>
               <button st-button type="button" (click)="refresh()" [loading]="refreshing()">{{ t('exp.refresh') }}</button>
               @if (e.status === 'draft' && canWrite()) { <button st-button variant="primary" type="button" [loading]="acting()" (click)="start()">{{ t('exp.start') }}</button> }
               @if (e.status === 'running') {
                 <button st-button variant="danger" type="button" [disabled]="!isAdmin()" [title]="isAdmin() ? '' : t('exp.adminOnly')" (click)="stopping.set(true)">{{ t('exp.stop') }}</button>
               }
             </div>
-          </div>
+            <p dh-meta>
+              <st-badge [tone]="tone(e.status)">{{ t('exp.status.' + e.status) }}</st-badge>
+              <span class="mono">{{ e.flag?.key ?? t('exp.flagDeleted') }}</span>
+              @if (e.startedAt) { <span>{{ i18n.date(e.startedAt) }}</span> }
+              @if (left() !== null && e.status === 'running') { <span>{{ t('exp.daysLeft', { n: left()! }) }}</span> }
+            </p>
+            @if (e.goal.hypothesis) { <p>{{ e.goal.hypothesis }}</p> }
+          </st-detail-head>
           @if (e.status === 'running' && !isAdmin()) { <p class="notice small" role="status">{{ t('exp.adminOnly') }}</p> }
           @if (res(); as r) {
             @if (r.frozen) { <p class="notice small" role="status">{{ t('exp.frozen', { w: r.winner || t('exp.noWinner') }) }}@if (r.shipped) { {{ t('exp.shipped') }} }</p> }
             @if (r.analysis; as a) {
-              <div class="grid-cards">
-                <section class="card"><st-stat [label]="t('exp.exposed')" [value]="exposed()" /></section>
-                <section class="card"><st-stat [label]="t('exp.converted')" [value]="converted()" /></section>
-                <section class="card stack">
-                  <span class="small muted">{{ t('exp.minSample') }}</span>
-                  <strong class="num">{{ a.minSampleSizePerVariant ? i18n.number(a.minSampleSizePerVariant) : '-' }}</strong>
-                  @if (progress() !== null) {
-                    <span class="bar" role="progressbar" [attr.aria-valuenow]="progress()! * 100" aria-valuemin="0" aria-valuemax="100" [attr.aria-label]="t('exp.minSample')"><i [style.transform]="'scaleX(' + progress() + ')'"></i></span>
-                  }
-                  <span class="small muted">{{ a.sampleSizeReached ? t('exp.sampleOk') : t('exp.sampleWait') }}</span>
+              <!-- one row of four tiles at KPI height: the two counts, the verdict, the sample still needed -->
+              <div class="tiles">
+                <section class="card tile"><st-stat [label]="t('exp.exposed')" [value]="exposed()" /></section>
+                <section class="card tile"><st-stat [label]="t('exp.converted')" [value]="converted()" /></section>
+                <section class="card tile"><span class="lbl">{{ t('exp.verdict') }}</span>
+                  <strong class="verdict">{{ a.leader ? t('exp.leader', { v: a.leader }) : t('exp.undecided') }}</strong>
+                  <span class="hint">{{ t('exp.chi', { p: i18n.number(a.chiSquare.pValue, 4) }) }}</span></section>
+                <section class="card tile">
+                  <span class="lbl">{{ t('exp.minSample') }}</span>
+                  <span class="sample">
+                    <strong class="big">{{ a.minSampleSizePerVariant ? i18n.number(a.minSampleSizePerVariant) : '-' }}</strong>
+                    @if (progress() !== null) {
+                      <span class="bar" role="progressbar" [attr.aria-valuenow]="progress()! * 100" aria-valuemin="0" aria-valuemax="100" [attr.aria-label]="t('exp.minSample')"><i [style.transform]="'scaleX(' + progress() + ')'"></i></span>
+                    }
+                  </span>
+                  <span class="hint">{{ a.sampleSizeReached ? t('exp.sampleOk') : t('exp.sampleWait') }}</span>
                 </section>
-                <section class="card stack"><span class="small muted">{{ t('exp.verdict') }}</span>
-                  <strong>{{ a.leader ? t('exp.leader', { v: a.leader }) : t('exp.undecided') }}</strong>
-                  <span class="small muted">{{ t('exp.chi', { p: i18n.number(a.chiSquare.pValue, 4) }) }}</span></section>
               </div>
               <section class="card stack">
                 <div class="scroll"><table>
@@ -84,12 +84,31 @@ import { statusTone } from './experiments.page';
                     }
                   </tbody>
                 </table></div>
+                <!-- Phones: one small card per variant with the figures that decide (the counts are in the tiles above), instead of a table with seven hidden columns. -->
+                <ul class="vcards">
+                  @for (v of a.variants; track v.variant) {
+                    <li>
+                      <p class="vname"><span class="mono">{{ v.variant }}</span> @if (v.variant === a.control) { <st-badge>{{ t('exp.control') }}</st-badge> }
+                        @if (v.frequentist?.significant) { <st-badge tone="success">{{ t('exp.significant') }}</st-badge> }</p>
+                      <dl>
+                        <div><dt>{{ t('exp.rate') }}</dt><dd class="num">{{ pct(v.rate) }}</dd></div>
+                        <div><dt>{{ t('exp.pbest') }}</dt><dd class="num">{{ pct(v.bayesian.probBest, 1) }}</dd></div>
+                        @if (v.frequentist; as f) {
+                          <div><dt>{{ t('exp.lift') }}</dt><dd class="num">{{ f.relativeLift === null ? '-' : (f.relativeLift > 0 ? '+' : '') + pct(f.relativeLift) }}</dd></div>
+                          <div><dt>p</dt><dd class="num">{{ i18n.number(f.pValue, 4) }}</dd></div>
+                          <div class="full"><dt>{{ t('exp.ci') }}</dt><dd class="num">[{{ pct(f.ci[0]) }}; {{ pct(f.ci[1]) }}]</dd></div>
+                        }
+                      </dl>
+                    </li>
+                  }
+                </ul>
               </section>
               <section class="card"><st-exp-charts [a]="a" /></section>
             } @else {
               <st-empty-state [title]="t('exp.noResults')" [description]="e.flag && !e.startedAt ? t('exp.notStarted') : ''" />
             }
           }
+          </div>
         }
       </st-skeleton>
     </div>
@@ -107,10 +126,45 @@ import { statusTone } from './experiments.page';
       [requireText]="exp()?.flag?.environment === 'prod' && winner() ? exp()!.flag!.key : ''" (confirmed)="stop()" />
   `,
   styles: `
-    .back { display: inline-flex; align-items: center; gap: var(--sp-1); width: fit-content; text-decoration: none; }
+    .body { gap: var(--sp-5); }
+    /* the sample tile is wider so its hint stays on one line and the row keeps KPI height */
+    .tiles { display: grid; gap: var(--sp-4); grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.5fr); }
+    @media (max-width: 1100px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    /* phones: the two counts side by side, the verdict and the sample on full rows */
+    @media (max-width: 420px) { .tiles > :nth-child(n+3) { grid-column: 1 / -1; } }
+    /* same box as the overview KPI tiles, so the row keeps stat height */
+    .card.tile { display: grid; gap: var(--sp-1); align-content: start; min-height: 90px; padding: 12px var(--sp-4) 13px; }
+    .lbl { font-size: var(--fs-13); line-height: var(--lh-13); font-weight: 500; color: var(--text-2); }
+    .big { font-size: 1.625rem; line-height: 1.1; letter-spacing: -0.025em; font-weight: 650; font-variant-numeric: tabular-nums; }
+    /* the number and its progress bar share one line to keep the tile short */
+    .sample { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+    .sample .bar { flex: 1; margin: 0; }
+    .verdict { font-size: var(--fs-17); line-height: var(--lh-17); letter-spacing: var(--track-17); font-weight: 650; overflow-wrap: anywhere; }
+    .hint { font-size: var(--fs-12); line-height: var(--lh-12); letter-spacing: var(--track-12); color: var(--text-2); }
+    .bar { margin-block: var(--sp-1); }
+    .mono { font-family: var(--font-mono); font-size: var(--fs-13); }
     .notice { padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); }
-    .scroll { overflow-x: auto; } table { width: 100%; border-collapse: collapse; font-size: var(--fs-13); }
-    th, td { padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; } th[scope=col] { color: var(--text-2); font-weight: 560; }
+    /* Scroll hint, as in st-table: a shadow on the edge that hides columns (covers move with the content, shadows stay). */
+    .scroll { --cover: var(--surface); overflow-x: auto;
+      background:
+        linear-gradient(to right, var(--cover) 40%, transparent) left / 2.5rem 100% no-repeat local,
+        linear-gradient(to left, var(--cover) 40%, transparent) right / 2.5rem 100% no-repeat local,
+        radial-gradient(farthest-side at 0 50%, var(--sh-c), transparent) left / 0.75rem 100% no-repeat scroll,
+        radial-gradient(farthest-side at 100% 50%, var(--sh-c), transparent) right / 0.75rem 100% no-repeat scroll; }
+    table { width: 100%; border-collapse: collapse; font-size: var(--fs-13); }
+    /* header labels may take two lines ("Utilisateurs / exposés"); the figures never wrap */
+    th, td { padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; } th[scope=col] { color: var(--text-2); font-weight: 560; white-space: normal; vertical-align: bottom; }
+    .vcards { display: none; list-style: none; margin: 0; padding: 0; }
+    @media (max-width: 640px) {
+      .scroll { display: none; }
+      .vcards { display: grid; gap: var(--sp-3); }
+      .vcards li { display: grid; gap: var(--sp-2); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border); }
+      .vcards li:last-child { padding-bottom: 0; border-bottom: 0; }
+      .vname { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); margin: 0; font-weight: 600; }
+      .vcards dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2) var(--sp-4); margin: 0; }
+      .vcards dl .full { grid-column: 1 / -1; }
+      .vcards dt { font-size: var(--fs-12); line-height: var(--lh-12); color: var(--text-2); } .vcards dd { margin: 0; font-size: var(--fs-15); font-weight: 600; }
+    }
     tr:last-child > * { border-bottom: 0; } .num { text-align: right; font-variant-numeric: tabular-nums; }
     .bar { display: block; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
     .bar i { display: block; height: 100%; background: var(--primary); transform-origin: left; transition: transform var(--dur-standard) var(--ease); }
@@ -124,7 +178,6 @@ export class ExperimentPage {
   private readonly toasts = inject(Toasts);
   protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
-  protected readonly backIcon = ChevronLeft;
   protected readonly tone = statusTone;
   protected readonly exp = signal<Experiment | null>(null);
   protected readonly res = signal<ExperimentResults | null>(null);

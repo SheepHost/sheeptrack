@@ -11,10 +11,16 @@ import { Logo } from '../ui/logo';
   imports: [Logo],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[class.leaving]': 'leaving()', role: 'status', 'aria-label': 'SheepTrack' },
-  template: `<st-logo [size]="96" [draw]="true" />`,
+  template: `<div class="mark"><st-logo [size]="88" [draw]="true" /><strong aria-hidden="true">SheepTrack</strong></div>`,
   styles: `
-    :host { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; background: var(--bg); }
+    /* Pure black (or white) canvas, the mark in the accent on the screen's one light field, the wordmark fading in under it. */
+    :host { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; background: var(--bg); overflow: hidden; }
+    :host::before { content: ''; position: absolute; left: 50%; top: 50%; width: min(640px, 130vw); aspect-ratio: 1; translate: -50% -56%; pointer-events: none;
+      background: radial-gradient(closest-side, var(--glow), transparent); }
     :host(.leaving) { opacity: 0; transition: opacity var(--dur-standard) var(--ease); pointer-events: none; }
+    .mark { position: relative; display: grid; justify-items: center; gap: var(--sp-4); }
+    strong { font-size: var(--fs-22); font-weight: 650; letter-spacing: -0.02em; color: var(--text);
+      animation: st-fade-in calc(var(--dur-signature) * 0.5) var(--ease) calc(var(--dur-signature) * 0.5) backwards; }
   `,
 })
 export class LaunchScreen {

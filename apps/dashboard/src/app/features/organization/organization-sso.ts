@@ -71,7 +71,7 @@ export const ssoErrorKey = (e: unknown, action: SsoAction): string => {
               <div class="domain stack" data-test="domain-row" [attr.data-domain]="d.domain">
                 <div class="row">
                   <strong>{{ d.domain }}</strong>
-                  <st-badge [tone]="d.verified ? 'success' : 'warning'">{{ d.verified ? t('org.sso.verified') : t('org.sso.pending') }}</st-badge>
+                  <st-badge [tone]="d.verified ? 'success' : 'neutral'">{{ d.verified ? t('org.sso.verified') : t('org.sso.pending') }}</st-badge>
                   @if (d.ssoEnforced) { <st-badge tone="primary">{{ t('org.sso.enforced') }}</st-badge> }
                 </div>
                 @if (!d.verified && d.dnsRecord; as r) {

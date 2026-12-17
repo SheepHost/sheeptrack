@@ -21,9 +21,11 @@ import { ProjectGate } from '../observe/project-gate';
   imports: [ProjectGate, HelpLink, AnalysisState, Sankey, SegmentedControl, Select, Table, ActivityView, CorrelationView, AttributionView],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <st-project-gate><div class="page" style="--accent: var(--series-3)">
+    <st-project-gate><div class="page">
       <div class="page-head"><h1>{{ t('nav.paths') }}</h1><st-help-link view="paths" /></div>
-      <st-segmented [options]="tabs()" [value]="tab()" [label]="t('nav.paths')" (valueChange)="tab.set($event)" class="tabs" />
+      <!-- Five sub-views do not fit a phone's width as segments: a menu there, the segmented control above 480px. -->
+      <st-segmented [options]="tabs()" [value]="tab()" [label]="t('nav.paths')" (valueChange)="tab.set($event)" class="tabs wide" />
+      <st-select class="tabs narrow" [options]="tabs()" [value]="tab()" [label]="t('nav.paths')" [hideLabel]="true" (valueChange)="tab.set($event)" />
       <p class="muted small hint">{{ t('paths.tabHint.' + tab()) }}</p>
 
       @switch (tab()) {
@@ -56,7 +58,7 @@ import { ProjectGate } from '../observe/project-gate';
       }
     </div></st-project-gate>
   `,
-  styles: [`.editor { display: grid; gap: var(--sp-3); } .grow { flex: 1 1 180px; } textarea.f { padding-block: var(--sp-2); resize: vertical; font-family: var(--font-mono); font-size: var(--fs-13); } .tabs { justify-self: start; max-width: 100%; overflow-x: auto; } .hint { margin-top: calc(-1 * var(--sp-2)); }`],
+  styles: [`.editor { display: grid; gap: var(--sp-3); } .grow { flex: 1 1 180px; } textarea.f { padding-block: var(--sp-2); resize: vertical; font-family: var(--font-mono); font-size: var(--fs-13); } .tabs { justify-self: start; max-width: 100%; } .narrow { display: none; } @media (max-width: 480px) { .wide { display: none; } .narrow { display: block; justify-self: stretch; } } .hint { margin-top: calc(-1 * var(--sp-2)); }`],
 })
 export class PathsPage {
   protected readonly t = inject(I18n).t;
@@ -66,7 +68,7 @@ export class PathsPage {
   protected readonly stepOptions = [2, 3, 4, 5, 6, 8, 10].map((n) => ({ value: '' + n, label: '' + n }));
   protected readonly limitOptions = [10, 20, 40, 80].map((n) => ({ value: '' + n, label: '' + n }));
   protected readonly tabs = computed(() => PATHS_TABS.map((v) => ({ value: v, label: this.t('paths.tab.' + v) })));
-  protected readonly cols = computed(() => [{ key: 'path', label: this.t('paths.page') }, { key: 'sessions', label: this.t('ana.sessions'), num: true }]);
+  protected readonly cols = computed(() => [{ key: 'path', label: this.t('paths.page'), wrap: 'anywhere' as const }, { key: 'sessions', label: this.t('ana.sessions'), num: true, value: (r: { sessions: number }) => this.i18n.number(r.sessions) }]);
 
   protected readonly a = runAnalysis<PathsResult>('paths', (f) => (this.tab() === 'paths' ? buildPathsQuery(this.draft(), f) : null));
   protected readonly res = this.a.data;

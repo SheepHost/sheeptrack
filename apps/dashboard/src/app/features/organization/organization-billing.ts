@@ -141,16 +141,16 @@ export const billingTone = (status: string) => (status === 'active' || status ==
     .usage { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
     .bar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; margin-top: var(--sp-1); }
     .bar span { display: block; height: 100%; background: var(--primary); transition: width var(--dur-standard) var(--ease); }
-    .bar[data-tone='warn'] span { background: var(--warning, #b7791f); } .bar[data-tone='danger'] span { background: var(--danger); }
-    .plans { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); align-items: stretch; }
-    .plan { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-card, 8px); background: var(--surface); }
+    .bar[data-tone='warn'] span { background: var(--warning); } .bar[data-tone='danger'] span { background: var(--danger); }
+    .plans { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); align-items: stretch; }
+    .plan { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); }
     .plan.is-current { border-color: var(--primary); }
     .price { font-size: 1.25rem; font-weight: 600; margin: 0; }
-    .feat { list-style: none; margin: 0; padding: 0; display: grid; align-content: start; gap: var(--sp-1); font-size: var(--fs-14, 0.9rem); flex: 1; }
-    .feat li::before { content: '✓ '; color: var(--primary); }
+    .feat { list-style: none; margin: 0; padding: 0; display: grid; align-content: start; gap: var(--sp-1); font-size: var(--fs-14); flex: 1; }
+    .feat li::before { content: '✓ '; color: var(--primary-text); }
     .seats { display: grid; gap: var(--sp-2); }
     .stepper { display: flex; gap: var(--sp-2); align-items: center; }
-    .stepper input { width: 5rem; min-height: var(--hit); text-align: center; border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--surface); color: var(--text); font: inherit; }
+    .stepper input { width: 5rem; min-height: var(--hit); text-align: center; border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--control-bg); color: var(--text); font: inherit; }
     .total { margin: 0; display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-3); }
   `,
 })

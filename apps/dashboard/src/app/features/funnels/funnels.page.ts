@@ -137,13 +137,18 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
     .page { --accent: var(--primary); }
     .editor { display: grid; gap: var(--sp-5); } .editor > button { justify-self: start; }
     .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-4); }
-    .srow { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
-    .srow st-event-input { flex: 1 1 200px; }
+    /* Fixed tracks: number, event, actions. Every step's event field has the same width and the actions line up from step to step;
+       the page URL and "Optional" go on their own lines under the event. Phones: the actions get their own line too. */
+    .srow { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: var(--sp-2); align-items: center; }
+    .srow > .n, .srow st-event-input { grid-row: 1; } .srow st-event-input { grid-column: 2; }
+    .srow .actions { grid-column: 3; grid-row: 1; flex-wrap: nowrap; align-items: center; }
+    .srow .url, .srow .chk { grid-column: 2 / -1; }
+    @media (max-width: 640px) { .srow .actions { grid-column: 2 / -1; grid-row: auto; flex-wrap: wrap; } .srow .actions > * { flex-shrink: 0; } }
     .n { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--primary-tint); color: var(--primary-text); font-size: var(--fs-13); font-weight: 600; flex: none; }
     .sfilters { padding: var(--sp-2) 0 var(--sp-2) 32px; }
     .opts { gap: var(--sp-4); }
     .win { display: flex; gap: var(--sp-2); } .win .f { width: 84px; text-align: center; } .bd { flex: 1 1 200px; }
-    .srow .url { flex: 1 1 180px; width: auto; }
+    .srow .url { width: 100%; }
     .more summary { cursor: pointer; display: flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); font-weight: 560; }
     .more .opts { padding-top: var(--sp-3); }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-4); }
@@ -206,7 +211,7 @@ export class FunnelsPage {
   protected readonly delta = computed(() => { const g = this.g(), p = this.prev(); return g && p && p.conversionRate > 0 ? Math.round(((g.conversionRate - p.conversionRate) / p.conversionRate) * 100) : null; });
   protected readonly groupOptions = computed(() => (this.res()?.groups ?? []).map((x, i) => ({ value: '' + i, label: x.breakdown ?? '-' })));
   protected readonly groupCols = computed(() => [
-    { key: 'name', label: this.draft().breakdown || this.t('funnels.breakdown') }, { key: 'entered', label: this.t('funnels.entered'), num: true },
+    { key: 'name', label: this.draft().breakdown || this.t('funnels.breakdown'), wrap: 'anywhere' as const }, { key: 'entered', label: this.t('funnels.entered'), num: true },
     { key: 'converted', label: this.t('funnels.converted'), num: true }, { key: 'rate', label: this.t('funnels.conversion'), num: true }, { key: 'median', label: this.t('funnels.median'), num: true },
   ]);
   protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: x.breakdown ?? '-', entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: this.pct(x.conversionRate), median: this.dur(x.medianConversionSeconds) })));
@@ -218,7 +223,7 @@ export class FunnelsPage {
     return p && body ? { p, body } : null;
   };
   protected readonly d = analysis(this.dreq, (r) => this.api.dropped(r.p, r.body), 0);
-  protected readonly dropCols = computed(() => [{ key: 'distinctId', label: this.t('funnels.user') }, { key: 'lastEventAt', label: this.t('funnels.lastEvent') }, { key: 'sessionId', label: this.t('funnels.session') }]);
+  protected readonly dropCols = computed(() => [{ key: 'distinctId', label: this.t('funnels.user'), wrap: 'anywhere' as const }, { key: 'lastEventAt', label: this.t('funnels.lastEvent') }, { key: 'sessionId', label: this.t('funnels.session') }]);
 
   protected patch(p: Partial<FunnelDraft>) { this.draft.update((d) => ({ ...d, ...p })); this.selected.set(null); if ('breakdown' in p) this.group.set(0); }
   protected patchStep(i: number, p: Partial<StepDraft>) { this.draft.update((d) => ({ ...d, steps: patchAt(d.steps, i, p) })); this.selected.set(null); }

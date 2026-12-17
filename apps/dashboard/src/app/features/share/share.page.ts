@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, resource, signal, untracked } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { Router } from '@angular/router';
 import { ObserveApi, SessionDetail, SessionRow } from '../../core/api-observe';
 import { I18n } from '../../core/i18n';
-import { Badge, Button, Column, EmptyState, Logo, Skeleton, Table } from '../../ui';
+import { BackLink, Badge, Button, Column, EmptyState, Logo, Skeleton, Table } from '../../ui';
 import { countryName, fmtDuration, shortUrl, httpStatus, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { ReplaySource, SessionReplay } from '../sessions/session-replay';
@@ -10,12 +10,12 @@ import { ReplaySource, SessionReplay } from '../sessions/session-replay';
 /** Public read-only view behind a share token (UC7): one session, or the sessions of a project. No shell, no admin actions. */
 @Component({
   selector: 'st-share-page',
-  imports: [Badge, Button, EmptyState, Logo, LoadError, RouterLink, SessionReplay, Skeleton, Table],
+  imports: [BackLink, Badge, Button, EmptyState, Logo, LoadError, SessionReplay, Skeleton, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="bar">
       <a class="brand" href="/"><st-logo [size]="24" /> <strong>SheepTrack</strong></a>
-      <st-badge tone="info">{{ t('share.readOnly') }}</st-badge>
+      <st-badge>{{ t('share.readOnly') }}</st-badge>
       @if (valueOf(info)?.expiresAt; as exp) { <span class="muted small">{{ t('share.expiresOn', { date: i18n.date(exp) }) }}</span> }
     </header>
     <main class="page">
@@ -28,12 +28,12 @@ import { ReplaySource, SessionReplay } from '../sessions/session-replay';
           @if (valueOf(info); as i) {
           <div class="body">
             @if (i.kind === 'replay' || sessionId()) {
-              @if (sessionId()) { <a class="small" routerLink="/share/{{ token() }}">&larr; {{ t('nav.sessions') }}</a> }
+              @if (sessionId()) { <st-back-link [link]="['/share', token()]" [label]="t('nav.sessions')" /> }
               <st-session-replay [source]="source()" [shared]="true" />
             } @else {
               <h1>{{ t('nav.sessions') }}</h1>
               @if (listError()) { <st-load-error (retry)="loadMore(true)" /> }
-              <st-table [columns]="columns()" [rows]="rows()" [loading]="loading()" [clickable]="true" [caption]="t('nav.sessions')" [emptyTitle]="t('sessions.empty')" (rowClick)="open($event)">
+              <st-table [columns]="columns()" [rows]="rows()" [loading]="loading()" [clickable]="true" [caption]="t('nav.sessions')" [emptyTitle]="t('sessions.empty')" [stack]="true" (rowClick)="open($event)">
                 <ng-template #stCell let-row let-col="col">
                   @if (col.key === 'replay') { @if (row.hasReplay) { <st-badge tone="primary">{{ t('sessions.replay') }}</st-badge> } } @else if (col.key === 'startedAt') { <span class="nw">{{ row.startedAt }}</span> } @else { {{ row[col.key] }} }
                 </ng-template>
@@ -48,9 +48,12 @@ import { ReplaySource, SessionReplay } from '../sessions/session-replay';
   `,
   styles: `
     :host { display: block; min-height: 100dvh; background: var(--bg); }
-    .body { display: grid; gap: var(--sp-4); }
+    /* minmax(0, 1fr), like the global .page: the column never grows to the table's width, the table scrolls (or stacks) inside */
+    .body { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr); } .body > * { min-width: 0; }
     .nw { white-space: nowrap; }
-    .bar { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5); border-bottom: 1px solid var(--border); background: var(--glass-bg); backdrop-filter: var(--glass-blur); }
+    /* Glass chrome pinned to the top: the list and the replay scroll under it (opaque under reduced transparency, through the tokens). */
+    .bar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) max(var(--sp-5), calc((100% - 1120px) / 2 + var(--sp-5)));
+      background: var(--glass-bg); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: inset 0 -1px 0 var(--border), inset 0 1px 0 var(--glass-edge); }
     .brand { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text); text-decoration: none; margin-right: auto; }
     .brand strong { font-weight: 600; letter-spacing: -0.01em; } /* wordmark: Inter 600, docs/brand/BRAND.md */
     @media (max-width: 720px) { .bar { padding-inline: var(--sp-4); flex-wrap: wrap; } }

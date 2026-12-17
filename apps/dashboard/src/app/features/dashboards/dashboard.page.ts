@@ -5,7 +5,7 @@ import { AnalyticsApi, Annotation, Widget, WidgetResult, toQueryFilters } from '
 import { GlobalFilters, localDay } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
-import { Button, ConfirmSheet, IconButton, Toasts } from '../../ui';
+import { BackLink, Button, ConfirmSheet, DetailHead, IconButton, Toasts } from '../../ui';
 import { analysis, errorMessage } from '../analytics-shared/analysis';
 import { dayInZone, dayStartIso } from '../insights/insights.logic';
 import { AnalysisState } from '../analytics-shared/parts';
@@ -16,19 +16,20 @@ import { patchAt, removeAt } from '../../core/list';
 /** One dashboard: grid of saved widgets (rename, resize, reorder, remove, reopen in its view) and chart annotations. */
 @Component({
   selector: 'st-dashboard-page',
-  imports: [AnalysisState, Button, ConfirmSheet, IconButton, WidgetView, RouterLink],
+  imports: [AnalysisState, BackLink, Button, ConfirmSheet, DetailHead, IconButton, WidgetView, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page" style="--accent: var(--series-3)">
-      <div class="page-head">
-        <div class="titles"><a routerLink="/dashboards" [queryParams]="filters.params()" class="small">← {{ t('nav.dashboards') }}</a>
-          <input class="f title" [value]="name()" [attr.aria-label]="t('ana.name')" [readOnly]="!ws.canWrite()" (input)="typeName($any($event.target).value)" (blur)="rename()" (keydown.enter)="$any($event.target).blur()" /></div>
-        <div class="actions">
+    <div class="page">
+      <st-back-link link="/dashboards" [query]="filters.params()" [label]="t('nav.dashboards')" />
+      <st-detail-head>
+        <!-- the name is the title and can be edited in place: it reads as the h1 until hovered or focused -->
+        <input dh-title class="title" [value]="name()" [attr.aria-label]="t('ana.name')" [readOnly]="!ws.canWrite()" (input)="typeName($any($event.target).value)" (blur)="rename()" (keydown.enter)="$any($event.target).blur()" />
+        <div dh-actions>
           @if (ws.canWrite()) { <a st-button variant="secondary" routerLink="/trends" [queryParams]="filters.params()">{{ t('dashboards.addWidget') }}</a> }
           <button st-button variant="secondary" type="button" [attr.aria-expanded]="notesOpen()" (click)="notesOpen.set(!notesOpen())">{{ t('dashboards.annotations') }} ({{ notes().length }})</button>
           @if (ws.canWrite()) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button> }
         </div>
-      </div>
+      </st-detail-head>
 
       @if (notesOpen()) {
         <section class="card notes" [attr.aria-label]="t('dashboards.annotations')">
@@ -67,10 +68,23 @@ import { patchAt, removeAt } from '../../core/list';
       <st-confirm-sheet [(open)]="del" [title]="t('dashboards.deleteTitle')" [message]="t('dashboards.deleteMsg', { name: name() })" [confirmLabel]="t('ana.delete')" [danger]="true" (confirmed)="removeDashboard()" />
     </div>
   `,
-  styles: [`.titles { display: grid; gap: var(--sp-1); } .title { font-size: var(--fs-22); font-weight: 650; border-color: transparent; background: transparent; min-width: 240px; } .title:hover, .title:focus { border-color: var(--border-strong); background: var(--surface); }
-    .page-head .actions { align-items: center; } .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); } .widget { display: grid; gap: var(--sp-3); align-content: start; } .widget.wide { grid-column: 1 / -1; }
+  styles: [`
+    /* Rename field drawn as the h1: same size and weight, text flush with the page column (the padding is pulled back by the margin). */
+    .title { display: block; width: calc(100% + 2 * var(--sp-2)); min-width: 0; margin: 0 calc(var(--sp-2) * -1); padding: 2px calc(var(--sp-2) - 1px); color: var(--text);
+      font-size: var(--fs-28); line-height: var(--lh-28); letter-spacing: var(--track-28); font-weight: 700; text-overflow: ellipsis;
+      border: 1px solid transparent; border-radius: var(--r-control); background: transparent; transition: border-color var(--dur-instant) var(--ease), background-color var(--dur-instant) var(--ease); }
+    .title:not([readonly]):hover, .title:not([readonly]):focus-visible { border-color: var(--border-strong); background: var(--control-bg); }
+    .title:focus-visible { outline-offset: 1px; } .title[readonly] { cursor: default; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); } .widget { display: grid; gap: var(--sp-3); align-content: start; } .widget.wide { grid-column: 1 / -1; }
     @media (max-width: 800px) { .grid { grid-template-columns: minmax(0, 1fr); } }
-    .widget header { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); } .widget h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .widget header .actions { flex: none; gap: 0; }
+    /* The title keeps at least 12 characters and may take two lines; the five buttons wrap under it on a narrow card instead of cutting it to "Enton…". */
+    .widget header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--sp-1) var(--sp-2); }
+    .widget h2 { flex: 1 1 12ch; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+    .widget header .actions { flex: none; gap: 0; margin-left: auto; }
+    /* one column below 800px: "wide" changes nothing there */
+    @media (max-width: 800px) { .widget header st-icon-button[icon='wide'] { display: none; } }
+    /* "Open →": a real touch target, as wide as its text only */
+    .widget > a.small { justify-self: start; display: inline-flex; align-items: center; min-height: var(--hit); }
     .err { color: var(--danger-text); margin: 0; } .notes ul { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: grid; gap: var(--sp-1); } .notes li { display: flex; gap: var(--sp-3); align-items: center; } .notes li span:nth-child(2) { flex: 1; } .grow { flex: 1 1 200px; }`],
 })
 export class DashboardPage {

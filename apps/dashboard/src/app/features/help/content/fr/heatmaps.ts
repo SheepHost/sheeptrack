@@ -15,7 +15,7 @@ const guide: Guide = {
 - Jusqu'où descendent-ils ? Le contenu important est-il sous la ligne de flottaison ?
 - Sur quelles pages et quels éléments se produisent des clics frustrés ?
 
-L'écran est [Heatmaps](/heatmaps). Il a trois vues : **Clics**, **Profondeur de scroll** et **Rage / dead / error clicks**.`,
+L'écran est [Heatmaps](/heatmaps). Il a trois vues : **Clics**, **Défilement** (profondeur de scroll) et **Frustration** (rage, dead et error clicks).`,
     },
     {
       id: 'build',
@@ -27,9 +27,9 @@ L'écran est [Heatmaps](/heatmaps). Il a trois vues : **Clics**, **Profondeur de
 
 **Clics** : une carte de densité des clics. Si un replay de cette page existe, elle est dessinée sur l'instantané de la page (case « Afficher l'instantané de la page »). L'instantané vient d'un replay fait sur le même type d'appareil et garde la largeur à laquelle il a été enregistré (une page de téléphone reste à la taille d'un téléphone). Sinon, vous voyez une grille de densité sur une page vide.
 
-**Profondeur de scroll** : le nombre de pages vues mesurées, la part des vues qui ont atteint 25, 50, 75 et 100 % de la page, et une courbe par tranches de 5 %.
+**Défilement** : le nombre de pages vues mesurées, la part des vues qui ont atteint 25, 50, 75 et 100 % de la page, et une courbe par tranches de 5 %.
 
-**Rage / dead / error clicks** : un tableau par page, trié par nombre de clics frustrés, avec les éléments les plus concernés (sélecteur CSS). Cliquez sur une page pour ouvrir sa carte de clics.`,
+**Frustration** : un tableau par page, trié par nombre de clics frustrés, avec les éléments les plus concernés (sélecteur CSS). Cliquez sur une page pour ouvrir sa carte de clics.`,
     },
     {
       id: 'definitions',

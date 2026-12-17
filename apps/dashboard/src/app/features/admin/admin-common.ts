@@ -65,7 +65,18 @@ export function actionLabel(t: T, action: string): string {
     }
   `,
   styles: `
-    .scroll { overflow-x: auto; } table { width: 100%; border-collapse: collapse; font-size: var(--fs-13); }
+    .scroll { overflow-x: auto; position: relative; } table { width: 100%; border-collapse: collapse; font-size: var(--fs-13); }
+    /* Phones: what happened comes first. Line 1 = action and target, line 2 = date and who, no sideways scroll. */
+    @media (max-width: 480px) {
+      thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table, tbody { display: block; }
+      tr { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'what target' 'when who'; gap: 2px var(--sp-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border); }
+      tr:last-child { border-bottom: 0; }
+      td, :host-context(.card) td:first-child { display: block; padding: 0; border: 0; min-width: 0; }
+      td:nth-child(1) { grid-area: when; } td:nth-child(2) { grid-area: who; overflow-wrap: anywhere; }
+      td:nth-child(3) { grid-area: what; font-weight: 600; } td:nth-child(4) { grid-area: target; }
+      td:nth-child(1), td:nth-child(2) { color: var(--text-2); font-size: var(--fs-12); }
+    }
     th { text-align: left; font-weight: 500; color: var(--text-2); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); white-space: nowrap; }
     td { padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); vertical-align: top; } tr:last-child td { border-bottom: 0; }
     :host-context(.card) :is(th, td):first-child { padding-left: 0; } .nowrap { white-space: nowrap; } .mono { font-family: var(--font-mono); overflow-wrap: anywhere; }

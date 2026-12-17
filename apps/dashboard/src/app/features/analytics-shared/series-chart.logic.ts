@@ -53,9 +53,36 @@ export function runs(xs: readonly number[], ys: readonly number[]): Point[][] {
 }
 /** SVG path of the lines of `runs` (a one-point run draws nothing: see `lonePoints`). */
 export const linePath = (rs: Point[][]): string => rs.map((r) => r.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('')).join('');
-/** SVG path of the area between the runs and the baseline `base`. */
-export const areaPath = (rs: Point[][], base: number): string =>
-  rs.filter((r) => r.length > 1).map((r) => `${r.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('')}L${r[r.length - 1].x.toFixed(1)} ${base.toFixed(1)}L${r[0].x.toFixed(1)} ${base.toFixed(1)}Z`).join('');
+/**
+ * One run as a monotone cubic curve (Fritsch-Carlson): smooth, but it never overshoots the data, so a curve between two equal
+ * values stays flat and the line never leaves the [min, max] of its points. Two points give a straight segment; one gives a bare move.
+ */
+export function monotone(r: readonly Point[]): string {
+  const n = r.length, f = (v: number) => v.toFixed(1);
+  if (!n) return '';
+  let s = `M${f(r[0].x)} ${f(r[0].y)}`;
+  if (n === 1) return s;
+  if (n === 2) return `${s}L${f(r[1].x)} ${f(r[1].y)}`;
+  const d: number[] = [], m: number[] = new Array<number>(n);
+  for (let i = 0; i < n - 1; i++) d.push((r[i + 1].y - r[i].y) / (r[i + 1].x - r[i].x || 1));
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i], h = a * a + b * b;
+    if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+  }
+  for (let i = 0; i < n - 1; i++) {
+    const dx = (r[i + 1].x - r[i].x) / 3;
+    s += `C${f(r[i].x + dx)} ${f(r[i].y + m[i] * dx)} ${f(r[i + 1].x - dx)} ${f(r[i + 1].y - m[i + 1] * dx)} ${f(r[i + 1].x)} ${f(r[i + 1].y)}`;
+  }
+  return s;
+}
+/** `linePath` drawn with monotone curves. */
+export const smoothPath = (rs: Point[][]): string => rs.map(monotone).join('');
+/** SVG path of the area between the runs and the baseline `base` (curved like `smoothPath` when `smooth`). */
+export const areaPath = (rs: Point[][], base: number, smooth = false): string =>
+  rs.filter((r) => r.length > 1).map((r) => `${smooth ? monotone(r) : r.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('')}L${r[r.length - 1].x.toFixed(1)} ${base.toFixed(1)}L${r[0].x.toFixed(1)} ${base.toFixed(1)}Z`).join('');
 /** Points with no neighbour: a line cannot show them, so they are drawn as dots. */
 export const lonePoints = (rs: Point[][]): Point[] => rs.filter((r) => r.length === 1).map((r) => r[0]);
 

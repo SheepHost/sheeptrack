@@ -50,7 +50,7 @@ interface Entry extends FlagHistoryRow { diff: DiffLine[] }
     .head { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; } .end { margin-left: auto; }
     .diff { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-3); margin: var(--sp-2) 0 0; }
     dt { color: var(--text-2); } dd { margin: 0; display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-    del { color: var(--danger-text); } ins { color: var(--success); text-decoration: none; }
+    del { color: var(--danger-text); } ins { color: var(--success-text); text-decoration: none; }
     del::before { content: '- '; } ins::before { content: '+ '; }
   `,
 })

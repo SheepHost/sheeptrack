@@ -49,7 +49,7 @@ const toText = (l: AdminLimits | undefined): Q => Object.fromEntries(QUOTAS.map(
         @for (p of catalog()!.products; track p.key) {
           <div class="product" [attr.data-test]="'product-' + p.key">
             <div class="between">
-              <div><strong>{{ p.name }}</strong> <span class="mono small muted">{{ p.key }}</span><p class="muted small">{{ p.description }}</p></div>
+              <div><strong>{{ p.name }}</strong>&ngsp;<span class="mono small muted">{{ p.key }}</span><p class="muted small">{{ p.description }}</p></div>
               <st-toggle [label]="t('admin.billing.sold', { name: p.name })" [checked]="p.active" [disabled]="!!busy()" (checkedChange)="setActive(p, $event)" />
             </div>
             @if (p.prices.length) {
@@ -106,7 +106,7 @@ const toText = (l: AdminLimits | undefined): Q => Object.fromEntries(QUOTAS.map(
     .prices { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); } .prices li { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: center; }
     .prices li .mono { flex: 1 1 14rem; } .add { display: flex; gap: var(--sp-3); align-items: end; flex-wrap: wrap; } .add st-input { flex: 1 1 16rem; }
     fieldset { border: 0; padding: 0; margin: 0; min-width: 0; } legend { font-weight: 600; padding: 0; margin-bottom: var(--sp-2); }
-    .three { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--sp-3); }
+    .three { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: var(--sp-3); }
   `,
 })
 export class AdminBillingPage {

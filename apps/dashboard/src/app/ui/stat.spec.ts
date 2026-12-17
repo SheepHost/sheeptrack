@@ -1,5 +1,6 @@
 import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { I18n } from '../core/i18n';
 import { Settings } from '../core/settings';
 import { Stat } from './stat';
 
@@ -62,5 +63,42 @@ describe('Stat count-up', () => {
     const f = TestBed.createComponent(Host); f.detectChanges();
     flush(); f.detectChanges();
     expect(shown(f)).toBe('100');
+  });
+});
+
+@Component({ imports: [Stat], template: `<st-stat label="L" [value]="1" [delta]="d()" [invert]="inv()" />` })
+class DeltaHost { d = signal<number | null>(null); inv = signal(false); }
+
+describe('Stat delta line', () => {
+  beforeEach(async () => {
+    TestBed.configureTestingModule({ providers: [{ provide: Settings, useValue: { value: signal({ theme: 'light', lang: 'en' }), reducedMotion: () => true } }] });
+    await TestBed.inject(I18n).ready; // the English dictionary is a lazy chunk
+  });
+  const at = (d: number | null, inv = false) => {
+    const f = TestBed.createComponent(DeltaHost); f.componentInstance.d.set(d); f.componentInstance.inv.set(inv); f.detectChanges();
+    const el = f.nativeElement.querySelector('.delta') as HTMLElement | null;
+    return el ? { text: el.textContent!.replace(/\s+/g, ' ').trim(), cls: el.className } : null;
+  };
+
+  it('writes the change out with what it is compared with, and the direction as a class', () => {
+    expect(at(8)).toEqual({ text: '+8% vs prev. period', cls: expect.stringContaining('up') });
+    expect(at(-25)!.text).toBe('-25% vs prev. period');
+    expect(at(-25)!.cls).toContain('down');
+    expect(at(12, true)!.cls).toContain('down'); // errors: more is bad
+  });
+
+  it('reads "no change" when the change rounds to zero, including -0.4 and 0.4', () => {
+    for (const d of [0, 0.4, -0.4]) {
+      const r = at(d)!;
+      expect(r.text).toBe('no change');
+      expect(r.cls).not.toMatch(/\b(up|down)\b/);
+    }
+    expect(at(0.6)!.text).toBe('+1% vs prev. period');
+  });
+
+  it('shows no delta line without a comparison or with a value that is not a number', () => {
+    expect(at(null)).toBeNull();
+    expect(at(Number.NaN)).toBeNull();
+    expect(at(Number.POSITIVE_INFINITY)).toBeNull();
   });
 });

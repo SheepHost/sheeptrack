@@ -2,23 +2,24 @@
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--text);
-  font: 400 var(--fs-15)/var(--lh-15) var(--font-ui); letter-spacing: var(--track-15);
-  font-optical-sizing: auto; -webkit-font-smoothing: antialiased;
+  font: 400 var(--fs-14)/var(--lh-14) var(--font-ui); letter-spacing: var(--track-14);
+  font-optical-sizing: auto; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
 }
 h1, h2, h3, p { margin: 0; }
-h1 { font-size: var(--fs-28); line-height: var(--lh-28); letter-spacing: var(--track-28); font-weight: 650; }
-h2 { font-size: var(--fs-22); line-height: var(--lh-22); letter-spacing: var(--track-22); font-weight: 620; }
-h3 { font-size: var(--fs-17); line-height: var(--lh-17); letter-spacing: var(--track-17); font-weight: 600; }
+/* Confident headings: heavy weight and tight tracking at display sizes (the tracking lives in the size tokens) */
+h1 { font-size: var(--fs-28); line-height: var(--lh-28); letter-spacing: var(--track-28); font-weight: 700; text-wrap: balance; }
+h2 { font-size: var(--fs-22); line-height: var(--lh-22); letter-spacing: var(--track-22); font-weight: 650; }
+h3 { font-size: var(--fs-17); line-height: var(--lh-17); letter-spacing: var(--track-17); font-weight: 650; }
 a { color: var(--primary-text); text-underline-offset: 0.18em; text-decoration-thickness: 1px; }
 a:hover { text-decoration-thickness: 2px; }
 /* Browser surfaces carry the palette too: selection, caret, native checkboxes/radios/ranges, scrollbars. */
 :root { accent-color: var(--primary); caret-color: var(--primary-text); scrollbar-color: var(--border-strong) transparent; }
-::selection { background: var(--primary-tint); color: var(--text); }
+::selection { background: color-mix(in srgb, var(--primary) 30%, transparent); color: var(--text); } /* the 10-16% tint would vanish on black */
 /* Disclosures: summaries laid out as flex lose the native marker, so draw one (chevron, turns when open). */
 summary { list-style: none; }
 summary::-webkit-details-marker { display: none; }
 summary::after {
-  content: ''; flex: none; width: 0.45em; height: 0.45em; margin-inline: auto var(--sp-1);
+  content: ''; display: inline-block; flex: none; width: 0.45em; height: 0.45em; margin-inline: auto var(--sp-1); /* inline-block: an inline box ignores width and height */
   border-right: 1.5px solid var(--text-2); border-bottom: 1.5px solid var(--text-2);
   transform: translateY(-25%) rotate(45deg); transition: transform var(--dur-fast) var(--ease);
 }
@@ -35,7 +36,8 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
   grid-template-columns: minmax(0, 1fr); } /* the column never grows to a child's min-content: wide tables scroll inside, nothing is clipped */
 .page-head { display: flex; align-items: end; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; }
 .grid-cards { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
-.card { background: var(--surface); border-radius: var(--r-card); padding: var(--sp-4) var(--sp-5); min-width: 0; } /* tonal elevation: the surface is the depth, no shadow */ /* as a grid/flex item, never wider than its track */
+/* tonal elevation: the surface is the depth, no shadow and no border; as a grid/flex item, never wider than its track */
+.card { background: var(--surface); border-radius: var(--r-card); padding: var(--sp-4) var(--sp-5); min-width: 0; }
 @media (prefers-contrast: more) { .card { border: 1px solid var(--border); } }
 /* One card header: title left, actions / tabs right, same height and gap everywhere. Title text is the only title (table captions are sr-only). */
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; min-height: var(--hit); }
@@ -43,11 +45,14 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
 .stack { display: grid; gap: var(--sp-3); align-content: start; grid-template-columns: minmax(0, 1fr); }
 .card.stack { gap: var(--sp-4); }
 /* card titles are one level whatever the heading rank: 17px, not the page-section 22px */
-.card h2, .card h3 { font-size: var(--fs-17); line-height: var(--lh-17); letter-spacing: var(--track-17); font-weight: 600; }
+.card h2, .card h3 { font-size: var(--fs-17); line-height: var(--lh-17); letter-spacing: var(--track-17); font-weight: 650; }
 /* Form controls: one look for raw inputs, selects and textareas (.f), labelled fields, checkboxes and form rows.
    Before .row so a ".row actions" bar keeps the row gap. */
-.f { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-control); min-width: 0; width: 100%; }
+.f { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--control-bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-control); min-width: 0; width: 100%; }
 .f:focus-visible { outline-offset: 1px; }
+/* Touch: iOS Safari zooms the page when a field under 16px gets focus. !important because component styles
+   (st-select, st-textarea, chips) set smaller sizes with higher specificity, and this rule must win on every field. */
+@media (pointer: coarse) { .f, input:not([type=checkbox], [type=radio], [type=range], [type=color]), select, textarea { font-size: 16px !important; } }
 textarea.f { padding-block: var(--sp-2); resize: vertical; }
 .form-row { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-4); align-items: end; }
 .field { display: grid; gap: var(--sp-2); min-width: 0; } .field > span { font-size: var(--fs-13); font-weight: 560; }
@@ -57,7 +62,9 @@ textarea.f { padding-block: var(--sp-2); resize: vertical; }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--sp-4); }
 .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
 /* A switch and its label stay on one line; the label text wraps beside the switch, not under it. */
-label.row:has(> st-toggle) { flex-wrap: nowrap; }
+.row:has(> st-toggle) { flex-wrap: nowrap; } .row:has(> st-toggle) > span { min-width: 0; }
+/* Touch: a switch or checkbox row is a 44px target like any control (the switch alone is only 26px tall). */
+@media (pointer: coarse) { .row:has(> st-toggle), label.row:has(> input[type=checkbox]) { min-height: var(--hit); } }
 .row.tight { gap: var(--sp-2); }
 /* Form action bars: on phones the buttons share the width instead of wrapping ragged to the right. */
 @media (max-width: 480px) { .row.bar > [st-button] { flex: 1 1 auto; } }
@@ -65,14 +72,19 @@ label.row:has(> st-toggle) { flex-wrap: nowrap; }
 :where(main > :not(router-outlet)) { display: block; min-width: 0; }
 .page > * { min-width: 0; }
 @media (max-width: 720px) { .page { padding-inline: var(--sp-4); } }
+/* The phone/tablet drawer is modal: the page behind it does not scroll while it is open. */
+@media (max-width: 900px) { html:has(st-sidebar.open) { overflow: hidden; } }
 @supports (corner-shape: squircle) { .card { corner-shape: squircle; border-radius: calc(var(--r-card) * 1.4); } }
-.page-head > h1 + st-help-link, .page-head > div > h2 + st-help-link { margin-left: calc(var(--sp-2) * -1); }
-.page-head > h1 + st-help-link { margin-right: auto; }
+/* The page help "?" sits right after its title (h1 on pages, h2 on settings tabs such as Consent), the other head items go to the right. */
+.page-head > :is(h1, h2) + st-help-link, .page-head > div > h2 + st-help-link { margin-left: calc(var(--sp-2) * -1); }
+.page-head > :is(h1, h2) + st-help-link { margin-right: auto; }
+/* The 44px touch target is taller than the h1's line: negative block margins make its box the title's height, so it sits centred on the title. */
+.page-head > h1 + st-help-link { margin-block: calc((var(--fs-28) * var(--lh-28) - var(--hit)) / 2); }
 /* Filter chip: a toggle (aria-pressed) or a disclosure (aria-expanded) in a row of filters. Selects use <st-select [chip]>. */
 .chips { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
 .chip { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 36px; padding: 0 var(--sp-4); background: var(--surface-2); color: var(--text); border: 0; border-radius: var(--r-pill);
-  font-weight: 560; font-size: var(--fs-13); cursor: pointer; white-space: nowrap; transition: background-color var(--dur-instant) var(--ease), transform var(--dur-instant) var(--ease); }
-.chip:hover { background: color-mix(in srgb, var(--surface-2) 85%, var(--text)); }
+  font-weight: 600; font-size: var(--fs-13); letter-spacing: var(--track-13); cursor: pointer; white-space: nowrap; transition: background-color var(--dur-instant) var(--ease), transform var(--dur-instant) var(--ease); }
+.chip:hover { background: color-mix(in srgb, var(--surface-2) 88%, var(--text)); }
 .chip:active { transform: scale(0.98); }
 .chip[aria-pressed='true'], .chip[aria-expanded='true'] { background: var(--primary-tint); color: var(--primary-text); }
 @media (pointer: coarse) { .chip { min-height: var(--hit); } }

@@ -100,7 +100,7 @@ export const s3ReasonKey = (reason: string | null | undefined): string =>
   `,
   styles: `
     .card { max-width: 40rem; } .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
-    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--sp-3); }
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--sp-3); }
     .switch { cursor: pointer; } .warn { color: var(--warning-text, inherit); } .ok { color: var(--success-text, inherit); } .err { color: var(--danger-text); }
   `,
 })

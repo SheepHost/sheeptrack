@@ -14,11 +14,15 @@ let uid = 0;
     @if (error()) { <p class="err small" [id]="id + '-err'" role="alert">{{ error() }}</p> }
   `,
   styles: `
-    :host { display: grid; gap: var(--sp-2); }
-    label { font-size: var(--fs-13); font-weight: 560; letter-spacing: var(--track-13); }
-    input { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control);
+    /* align-content: start keeps label and field together when a row stretches the host */
+    :host { display: grid; gap: var(--sp-2); align-content: start; }
+    label { font-size: var(--fs-13); font-weight: 500; letter-spacing: var(--track-13); }
+    /* --control-bg: white inside a grey card (light), one step above the card (dark). Focus: the global 2px --focus ring, 1px offset like .f */
+    input { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--control-bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-control);
       transition: border-color var(--dur-fast) var(--ease); width: 100%; }
-    input::placeholder { color: var(--text-2); }
+    input:hover { border-color: var(--text-2); }
+    input:focus-visible { outline-offset: 1px; }
+    input::placeholder { color: var(--text-2); opacity: 1; }
     input[aria-invalid='true'] { border-color: var(--danger); }
     .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); }
   `,

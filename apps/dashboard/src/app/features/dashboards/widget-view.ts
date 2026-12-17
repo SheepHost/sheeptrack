@@ -29,7 +29,7 @@ import { barRows } from '../funnels/funnels.logic';
         <ul class="list">@for (c of corr(); track $index) { <li><span>{{ c.key }} = {{ c.value }}</span><span class="muted">{{ t('paths.corr.' + c.correlation) }}</span></li> }</ul>
       }
       @default {
-        <st-series-chart [label]="title()" [labels]="labels()" [series]="series()" [kind]="kind()" [accent]="3" [annotations]="notes()" [height]="180" [formatter]="fmt()" />
+        <st-series-chart [label]="title()" [labels]="labels()" [series]="series()" [kind]="kind()"[annotations]="notes()" [height]="180" [formatter]="fmt()" />
       }
     }
   `,
@@ -37,7 +37,7 @@ import { barRows } from '../funnels/funnels.logic';
     :host { display: block; min-width: 0; }
     .bars, .list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); font-size: var(--fs-13); }
     .bars li { display: grid; grid-template-columns: minmax(60px, 120px) 1fr auto; gap: var(--sp-2); align-items: center; }
-    .l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .t { height: 14px; position: relative; } .fill { position: absolute; inset: 0 auto 0 0; background: var(--accent, var(--series-3)); border-radius: 0 4px 4px 0; }
+    .l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .t { height: 14px; position: relative; } .fill { position: absolute; inset: 0 auto 0 0; background: var(--accent, var(--primary)); border-radius: 0 4px 4px 0; }
     .list li { display: flex; justify-content: space-between; gap: var(--sp-3); border-bottom: 1px solid var(--border); padding-bottom: var(--sp-1); } .num { font-variant-numeric: tabular-nums; }
   `,
 })

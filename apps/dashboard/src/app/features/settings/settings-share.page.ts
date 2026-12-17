@@ -24,7 +24,7 @@ export const canRevokeLink = (l: ShareLink, admin: boolean): boolean => l.status
         <section class="card stack">
           <header class="card-head"><div><h2>{{ t('settings.share') }}</h2><p class="muted small">{{ t('share.hint') }}</p></div></header>
           @if (error()) { <p class="err" role="alert">{{ error() }} <button st-button size="sm" type="button" (click)="load()">{{ t('offline.retry') }}</button></p> }
-          <st-table [columns]="columns()" [rows]="links()" [loading]="loading()" [caption]="t('settings.share')" [emptyTitle]="t('share.empty')" [emptyText]="t('share.emptyText')">
+          <st-table [columns]="columns()" [rows]="links()" [loading]="loading()" [caption]="t('settings.share')" [emptyTitle]="t('share.empty')" [emptyText]="t('share.emptyText')" [stack]="true">
             <ng-template #stCell let-row let-col="col">
               @switch (col.key) {
                 @case ('target') {

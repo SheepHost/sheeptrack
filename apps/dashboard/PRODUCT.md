@@ -47,11 +47,11 @@ An ultra-lightweight, self-hosted product analytics and session replay dashboard
 
 - **Name**: SheepTrack (written as a single word, capital S and capital T).
 - **Mark**: The double split-hoof track in diagonal forward progression. Two hoof prints, each with two narrow pointed hooves. No drawn sheep, no folk ornaments, no gradients, glassmorphism, or 3D effects.
-- **Colors**:
-  - Brand Mark: Vert Sommet (`#004d40` light / `#47d1a8` dark / `--primary-text`).
-  - Wordmark: Ardoise (`#2a363d` light / `#ebeff1` dark).
-  - Accent: Rouge Piment (`#fc4f47` for interface accents, never in the logo).
-- **Typography**: Inter (Variable) for UI and wordmark; JetBrains Mono (Variable) for code, API keys, and monospaced data.
+- **Colors** (Fusion identity, details in `DESIGN.md`):
+  - Brand mark: teal (`#006A6E` light / `#3ED6D0` dark, `--primary-text`). The interface accent is the same teal (`--primary`, `#007C80` light for fills).
+  - Wordmark and text: true black and true white (`#000000` / `#FFFFFF`), neutral greys only.
+  - Red (`#D70015` light / `#FF453A` dark, `--danger`) for errors, alerts and destructive actions only, never in the logo.
+- **Typography**: the Apple system face (SF Pro) first, then the self-hosted Inter Variable, for UI and wordmark; a system monospace, then the self-hosted JetBrains Mono, for code, API keys and monospaced data. No font CDN.
 - **Tone of Voice**: Clear, sober, technical, and precise. Free of marketing fluff.
 
 ## Evidence on Hand

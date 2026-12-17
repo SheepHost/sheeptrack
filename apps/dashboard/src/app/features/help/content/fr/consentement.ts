@@ -36,7 +36,7 @@ Les textes par défaut mettent « Tout refuser » au même niveau que « Tout ac
 
 **Apparence**
 
-- Couleurs des boutons, du fond et du texte : une couleur CSS, par exemple \`#004d40\`. Un avertissement s'affiche si le contraste du texte est sous 4,5:1.
+- Couleurs des boutons, du fond et du texte : une couleur CSS, par exemple \`#007c80\`. Un avertissement s'affiche si le contraste du texte est sous 4,5:1.
 - **Police**, **URL du logo** (le SDK n'affiche que les logos en https ou en chemin relatif) et **Position** : Bas, Bas gauche, Centre.
 
 **Sans réglage, la bannière reprend l'apparence du site** : sa police, la couleur du texte et du fond de la page, la couleur et l'arrondi de son premier bouton. Ce que vous choisissez ici l'emporte. Le site peut aussi fixer le style dans son CSS avec des variables, sans toucher au dashboard :

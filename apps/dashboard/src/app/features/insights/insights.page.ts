@@ -26,7 +26,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
       <div class="page-head">
         <h1>{{ t('insights.title') }}</h1><st-help-link view="trends" />
         <div class="actions">
-          <a st-button variant="ghost" routerLink="/dashboards" [queryParams]="filters.params()">{{ t('nav.dashboards') }}</a>
+          <a st-button variant="ghost" class="to-dash" routerLink="/dashboards" [queryParams]="filters.params()">{{ t('nav.dashboards') }}</a>
           @if (ws.canWrite()) { <button st-button variant="primary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button> }
         </div>
       </div>
@@ -67,7 +67,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
       } @else {
         <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!res()" [empty]="chartSeries().length === 0" (retry)="a.reload()">
           <section class="card">
-            <st-series-chart [label]="t('insights.title')" [labels]="labels()" [series]="chartSeries()" [kind]="draft().chart" [loading]="a.loading()" [accent]="4" [annotations]="notes()" />
+            <st-series-chart [label]="t('insights.title')" [labels]="labels()" [series]="chartSeries()" [kind]="draft().chart" [loading]="a.loading()" [annotations]="notes()" />
           </section>
           <st-table [columns]="cols()" [rows]="totals()" [caption]="t('ana.table')" csvName="insights" />
         </st-analysis-state>
@@ -82,6 +82,11 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
     .srow .prop { width: 160px; } .sf { padding: var(--sp-2) 0 var(--sp-2) 32px; }
     .opts { gap: var(--sp-4); } .grow { flex: 1 1 180px; }
     .page-head .actions { align-items: center; }
+    /* Phones: the ghost "Dashboards" link would wrap alone above the primary button; Dashboards is in the navigation already. */
+    @media (max-width: 720px) { .to-dash { display: none; } }
+    /* When the options do not fit one line, the compare checkbox takes its own last line: line 1 keeps interval, breakdown and chart aligned. */
+    .editor { container-type: inline-size; }
+    @container (max-width: 860px) { .opts .chk { flex-basis: 100%; order: 10; } }
    
   `],
 })

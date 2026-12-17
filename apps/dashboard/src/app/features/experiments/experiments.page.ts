@@ -11,7 +11,8 @@ import { ExpForm, buildExperiment, emptyExpForm, isMultivariate } from './exp.mo
 import { HelpLink } from '../help/help-link';
 import { errorMessage } from '../analytics-shared/analysis';
 
-export const statusTone = (s: string) => (s === 'running' ? 'success' : s === 'stopped' ? 'neutral' : 'info') as 'success' | 'neutral' | 'info';
+/** Running is the one live state (teal dot); drafts and stopped experiments stay neutral. */
+export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral') as 'success' | 'neutral';
 
 @Component({
   selector: 'st-experiments-page',
@@ -31,8 +32,8 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : s === 's
         <st-table [columns]="columns()" [rows]="rows()" [loading]="loading()" [caption]="t('exp.title')" [clickable]="true" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
-              @case ('name') { <strong>{{ row.name }}</strong> }
-              @case ('flag') { <span class="mono small">{{ row.flag?.key ?? '-' }}</span> @if (row.flag) { <st-badge [tone]="row.flag.environment === 'prod' ? 'danger' : 'info'">{{ row.flag.environment }}</st-badge> } }
+              @case ('name') { <strong class="nm">{{ row.name }}</strong> }
+              @case ('flag') { <span class="mono small">{{ row.flag?.key ?? '-' }}</span> @if (row.flag) { <st-badge>{{ row.flag.environment }}</st-badge> } }
               @case ('status') { <st-badge [tone]="tone(row.status)">{{ t('exp.status.' + row.status) }}</st-badge> }
               @case ('goal') { <span class="small">{{ row.goal.kind === 'event' ? row.goal.event : t('exp.goal.funnelN', { n: row.goal.steps?.length ?? 0 }) }}</span> }
               @case ('startedAt') { <span class="small muted">{{ row.startedAt ? i18n.date(row.startedAt) : '-' }}</span> }
@@ -58,7 +59,7 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : s === 's
             <textarea class="f mono" rows="4" [value]="form().steps" (input)="set({ steps: $any($event.target).value })"></textarea></label>
           @if (err('steps'); as e) { <p class="err small" role="alert">{{ e }}</p> }
         }
-        <div class="row">
+        <div class="row pair">
           <st-input [label]="t('exp.duration')" inputmode="numeric" [value]="form().durationDays" [error]="err('durationDays')" (valueChange)="set({ durationDays: $event })" />
           <st-input [label]="t('exp.mde')" inputmode="decimal" [value]="form().mde" [error]="err('mde')" (valueChange)="set({ mde: $event })" />
         </div>
@@ -74,6 +75,9 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : s === 's
   styles: `
     .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); }
     .row > * { flex: 1 1 120px; }
+    /* the two fields line up by their boxes, even when one label wraps to two lines */
+    .pair { align-items: end; }
+    .nm { display: inline-block; min-width: min(16ch, 40vw); }
   `,
 })
 export class ExperimentsPage {
@@ -100,7 +104,9 @@ export class ExperimentsPage {
   protected readonly selected = computed(() => this.multi().find((f) => f.id === this.form().flagId) ?? null);
   protected readonly flagOptions = computed(() => [{ value: '', label: '-' }, ...this.multi().map((f) => ({ value: f.id, label: `${f.key} (${f.environment})` }))]);
   protected readonly goals = computed(() => [{ value: 'event', label: this.t('exp.goal.event') }, { value: 'funnel', label: this.t('exp.goal.funnel') }]);
-  protected readonly columns = computed<Column[]>(() => ['name', 'flag', 'status', 'goal', 'startedAt'].map((key) => ({ key, label: this.t('exp.col.' + key) })));
+  /** On phones the goal and the start date give way to the name. */
+  protected readonly columns = computed<Column[]>(() => ['name', 'flag', 'status', 'goal', 'startedAt'].map((key) =>
+    ({ key, label: this.t('exp.col.' + key), ...(key === 'goal' || key === 'startedAt' ? { narrow: 'hide' as const } : {}) })));
 
   constructor() { effect(() => { if (this.filters.value().project) untracked(() => void this.load()); }); }
 

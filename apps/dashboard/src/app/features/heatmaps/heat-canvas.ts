@@ -2,12 +2,17 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRe
 import { Settings } from '../../core/settings';
 import { Blob, canvasDpr } from './heatmaps.logic';
 
-/** Click-density overlay: soft single-hue blobs (accent colour, alpha = log density) drawn on a canvas over the page. */
+/**
+ * Click-density overlay: soft single-hue blobs (alpha = log density) drawn on a canvas over the recorded page.
+ * The blobs sit on the customer's page, not on our chrome, so their colour does not follow the dashboard theme: a mid teal between
+ * the light and dark accents (#007C80 / #3ED6D0) whose solid colour is 3.1:1 on white and 6.8:1 on black pages (blobs peak at .70
+ * opacity), the same as the replay click ripple. A page may override it with --heat; the redraw on theme change keeps that working.
+ */
 @Component({
   selector: 'st-heat-canvas',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `<canvas #cv role="img" [attr.aria-label]="label()"></canvas>`,
-  styles: `:host { position: absolute; inset: 0; pointer-events: none; color: var(--accent, var(--series-6)); } canvas { width: 100%; height: 100%; display: block; }`,
+  styles: `:host { position: absolute; inset: 0; pointer-events: none; color: var(--heat, #00A3A6); } canvas { width: 100%; height: 100%; display: block; }`,
 })
 export class HeatCanvas {
   readonly blobs = input.required<Blob[]>();
@@ -30,7 +35,7 @@ export class HeatCanvas {
         destroy.onDestroy(() => mq.removeEventListener('change', redraw));
       }
     });
-    effect(() => { this.blobs(); this.settings.value(); queueMicrotask(() => this.draw()); }); // theme change -> new accent rgb
+    effect(() => { this.blobs(); this.settings.value(); queueMicrotask(() => this.draw()); }); // theme change -> a theme-dependent --heat gets its new rgb
   }
 
   private draw(): void {

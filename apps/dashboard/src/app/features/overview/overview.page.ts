@@ -1,11 +1,13 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, resource, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { ObserveApi, Ranked, bucketUnit, deltaPct, previousBounds, rangeBounds } from '../../core/api-observe';
+import { Bounds, ObserveApi, Ranked, bucketUnit, deltaPct, previousBounds, rangeBounds } from '../../core/api-observe';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
-import { Flame, Funnel, RefreshCw } from 'lucide-angular';
-import { Button, Column, EmptyState, Icon, SegmentedControl, Skeleton, SourceIcon, Stat, Table } from '../../ui';
-import { countryName, valueOf } from '../observe/format';
+import { Workspace } from '../../core/workspace';
+import { Flame, Funnel, RefreshCw, TriangleAlert } from 'lucide-angular';
+import { Button, Column, EmptyState, Icon, SegmentedControl, Select, Skeleton, SourceIcon, Stat, Table } from '../../ui';
+import { countryName, fmtDuration, shortUrl, valueOf } from '../observe/format';
 import { bucketLabel } from '../analytics-shared/analysis';
 import { LoadError } from '../observe/load-error';
 import { ProjectGate } from '../observe/project-gate';
@@ -14,16 +16,36 @@ import { funnelLink } from '../funnels/funnels.logic';
 import { HelpLink } from '../help/help-link';
 import { SeriesChart } from '../analytics-shared/series-chart';
 
-/** Overview (FR-UI, FR-ANA-07): animated counters with comparison, trend, and cookie-less web analytics. */
+/** How many of the latest sessions the overview lists. */
+const RECENT = 5;
+
+/**
+ * Overview (FR-UI, FR-ANA-07): title with the project and period, the error alert when errors rose, animated counters with
+ * comparison (the pressed one is the chart), the trend against the previous period, top pages next to the latest sessions,
+ * then the other cookie-less web analytics tops.
+ */
 @Component({
   selector: 'st-overview-page',
-  imports: [HelpLink, ProjectGate, Button, EmptyState, Icon, SeriesChart, LoadError, RouterLink, SegmentedControl, Skeleton, SourceIcon, Stat, Table],
+  imports: [HelpLink, ProjectGate, Button, EmptyState, Icon, NgTemplateOutlet, SeriesChart, LoadError, RouterLink, SegmentedControl, Select, Skeleton, SourceIcon, Stat, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
-      <div class="page-head">
-        <h1>{{ t('nav.overview') }}</h1><st-help-link view="overview" />
-        <button st-button size="icon" variant="ghost" type="button" (click)="data.reload()" [loading]="data.isLoading()" [attr.aria-label]="t('observe.refresh')" [title]="t('observe.refresh')"><st-icon [icon]="refreshIcon" [size]="18" /></button>
+      <div class="head">
+        <div class="ttl">
+          <div class="h1row">
+            <h1>{{ t('nav.overview') }}</h1><st-help-link view="overview" />
+            <button st-button size="icon" variant="ghost" type="button" (click)="refresh()" [loading]="data.isLoading()" [attr.aria-label]="t('observe.refresh')" [title]="t('observe.refresh')"><st-icon [icon]="refreshIcon" [size]="18" /></button>
+          </div>
+          @if (subtitle()) { <p class="sub">{{ subtitle() }}</p> }
+        </div>
+        <!-- the one red surface of the screen: only while errors really rose against the previous period -->
+        @if (alert(); as a) {
+          <div class="alert" role="status">
+            <st-icon class="warn" [icon]="icons.alert" [size]="16" />
+            <span class="msg"><strong class="num">{{ a.title }}</strong><span class="cause num">{{ a.cause }}</span></span>
+            <a class="see" routerLink="/errors" [queryParams]="filters.params()">{{ a.see }}</a>
+          </div>
+        }
       </div>
 
       @if (data.error()) {
@@ -41,7 +63,7 @@ import { SeriesChart } from '../analytics-shared/series-chart';
           <div class="cq"><section class="kpis" [attr.aria-label]="t('overview.counters')">
             @for (s of stats(); track s.key) {
               @if (s.metric) {
-                <button class="tile" type="button" [attr.aria-pressed]="metric() === s.key" (click)="pick(s.key)">
+                <button class="tile" type="button" [class.alerting]="s.key === 'errors' && !!alert()" [attr.aria-pressed]="metric() === s.key" (click)="pick(s.key)">
                   <st-stat [label]="s.label" [value]="s.value" [suffix]="s.suffix" [delta]="s.delta" [invert]="s.key === 'errors'" />
                 </button>
               } @else {
@@ -55,58 +77,179 @@ import { SeriesChart } from '../analytics-shared/series-chart';
           </div>
         </st-skeleton>
 
-        <section class="card"><header class="card-head"><h3>{{ chartTitle() }}</h3></header>
-          <st-series-chart [label]="chartTitle()" [labels]="labels()" [series]="series()" [loading]="data.isLoading()" /></section>
+        <!-- the chart sits straight on the page (no card), like the keynote's hero figure -->
+        <section class="chart" aria-labelledby="ov-chart-title">
+          <header class="ch-h"><h3 id="ov-chart-title">{{ chartTitle() }}</h3></header>
+          <st-series-chart [label]="chartTitle()" [labels]="labels()" [series]="series()" kind="area" [smooth]="true" [points]="true" [height]="260" [loading]="data.isLoading()" />
+        </section>
+
+        <div class="lower-cq"><div class="lower">
+          @if (tops()[0]; as pages) { <ng-container [ngTemplateOutlet]="topCard" [ngTemplateOutletContext]="{ $implicit: pages }" /> }
+
+          <section class="card stack sess-card">
+            <header class="card-head">
+              <h3>{{ recentTitle() }}</h3>
+              <a class="more" routerLink="/sessions" [queryParams]="filters.params()">{{ allSessions() }}</a>
+            </header>
+            @if (recent.error()) {
+              <st-load-error (retry)="recent.reload()" />
+            } @else {
+              <st-skeleton [loading]="!recent.hasValue()" [lines]="4">
+                @if (sessions().length) {
+                  <ul class="sess">
+                    @for (s of sessions(); track s.id) {
+                      <li><a [routerLink]="['/sessions', s.id]" [queryParams]="filters.params()" [title]="s.exact">
+                        <span class="who-b">
+                          <span class="who">{{ s.who }}</span>
+                          <span class="meta num">{{ s.meta }}</span>
+                          @if (s.page) { <span class="pg">{{ s.page }}</span> }
+                        </span>
+                        @if (s.mark) { <span class="mk" [class.err]="s.mark === 'error'"><i aria-hidden="true"></i><span class="mk-t">{{ s.markText }}</span></span> }
+                        @else if (s.markText) { <span class="mk none">{{ s.markText }}</span> }
+                        <span class="play" [class.off]="!s.hasReplay" aria-hidden="true">
+                          @if (s.hasReplay) { <svg viewBox="0 0 12 12" width="12" height="12"><path d="M3 1.8v8.4L10 6z" fill="currentColor" /></svg> }
+                        </span>
+                      </a></li>
+                    }
+                  </ul>
+                } @else {
+                  <p class="none-yet small muted">{{ t('sessions.empty') }}</p>
+                }
+              </st-skeleton>
+            }
+          </section>
+        </div></div>
 
         <div class="tops">
-          @for (top of tops(); track top.key) {
-            <section class="card stack">
-              <header class="card-head">
-                <h3>{{ top.title }}</h3>
-                @if (top.key === 'device') {
-                  <st-segmented [options]="deviceOptions()" [(value)]="device" [label]="t('overview.device')" />
-                } @else if (top.key === 'utm') {
-                  <st-segmented [options]="utmOptions()" [(value)]="utm" [label]="t('overview.utmDimension')" />
-                }
-              </header>
-              <st-table [columns]="top.columns" [rows]="top.rows" [loading]="!data.hasValue()" [caption]="top.title" [emptyTitle]="t('observe.noData')">
-                <ng-template #stCell let-row let-col="col">
-                  @if (col.key === 'value' && (top.key === 'sources' || (top.key === 'utm' && utm() === 'campaigns'))) { <st-source-icon [label]="row.label" [campaign]="top.key === 'utm'" /> }
-                  @else if (col.key === 'value') { <span class="val" [title]="row.label">{{ row.label }}</span> }
-                  @else if (col.key === 'go') {
-                    <span class="go">
-                      <a routerLink="/heatmaps" [queryParams]="pageLink('p', row.label)" [attr.aria-label]="t('overview.toHeatmap', { page: row.label })" [title]="t('nav.heatmaps')"><st-icon [icon]="icons.heatmap" [size]="16" /></a>
-                      <a routerLink="/funnels" [queryParams]="pageLink('q', funnelLink('$pageview', row.label === '/' ? '' : row.label))" [attr.aria-label]="t('overview.toFunnel', { page: row.label })" [title]="t('overview.funnel')"><st-icon [icon]="icons.funnel" [size]="16" /></a>
-                    </span>
-                  } @else { {{ row[col.key] }} }
-                </ng-template>
-              </st-table>
-            </section>
-          }
+          @for (top of tops().slice(1); track top.key) { <ng-container [ngTemplateOutlet]="topCard" [ngTemplateOutletContext]="{ $implicit: top }" /> }
         </div>
       }
     </div></st-project-gate>
+
+    <ng-template #topCard let-top>
+      <section class="card stack">
+        <header class="card-head">
+          <h3>{{ top.title }}</h3>
+          <!-- a narrow card cannot show every label of the switch: a select chip takes its place -->
+          @if (top.key === 'device') {
+            <st-segmented class="sd" [options]="deviceOptions()" [(value)]="device" [label]="t('overview.device')" />
+            <st-select class="pick pd" [chip]="true" [hideLabel]="true" [options]="deviceOptions()" [(value)]="device" [label]="t('overview.device')" />
+          } @else if (top.key === 'utm') {
+            <st-segmented class="su" [options]="utmOptions()" [(value)]="utm" [label]="t('overview.utmDimension')" />
+            <st-select class="pick pu" [chip]="true" [hideLabel]="true" [options]="utmOptions()" [(value)]="utm" [label]="t('overview.utmDimension')" />
+          }
+        </header>
+        <st-table [columns]="top.columns" [rows]="top.rows" [loading]="!data.hasValue()" [caption]="top.title" [emptyTitle]="t('observe.noData')">
+          <ng-template #stCell let-row let-col="col">
+            @if (col.key === 'value' && (top.key === 'sources' || (top.key === 'utm' && utm() === 'campaigns'))) { <st-source-icon [label]="row.label" [campaign]="top.key === 'utm'" /> }
+            @else if (col.key === 'value') { <span class="val" [title]="row.label">{{ row.label }}</span> }
+            @else if (col.key === 'pageviews' && top.key === 'pages') { <span class="bar" aria-hidden="true" [style.width.px]="4 + row.share * 68"></span>{{ row.pageviews }} }
+            @else if (col.key === 'go') {
+              <span class="go">
+                <a routerLink="/heatmaps" [queryParams]="pageLink('p', row.label)" [attr.aria-label]="t('overview.toHeatmap', { page: row.label })" [title]="t('nav.heatmaps')"><st-icon [icon]="icons.heatmap" [size]="16" /></a>
+                <a routerLink="/funnels" [queryParams]="pageLink('q', funnelLink('$pageview', row.label === '/' ? '' : row.label))" [attr.aria-label]="t('overview.toFunnel', { page: row.label })" [title]="t('overview.funnel')"><st-icon [icon]="icons.funnel" [size]="16" /></a>
+              </span>
+            } @else { {{ row[col.key] }} }
+          </ng-template>
+        </st-table>
+      </section>
+    </ng-template>
   `,
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
-    /* Four tiles. The ones with a curve are buttons: the pressed one is what the chart below plots. */
+
+    /* Title (with the project and period under it) on the left, the alert on the right; the alert drops under the title when narrow */
+    .head { display: flex; align-items: center; gap: var(--sp-3) var(--sp-5); flex-wrap: wrap; }
+    .ttl { min-width: 0; margin-right: auto; }
+    .h1row { display: flex; align-items: center; gap: var(--sp-1); }
+    .h1row h1 { margin-right: var(--sp-1); }
+    .sub { margin-top: var(--sp-1); color: var(--text-2); }
+
+    .alert { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; max-width: 100%; padding: 9px 9px 9px var(--sp-4); border-radius: 20px; background: var(--danger-tint); }
+    .alert .warn { flex: none; color: var(--danger); }
+    .alert .msg { display: flex; flex-direction: column; min-width: 0; }
+    .alert strong { font-weight: 650; color: var(--danger-text); }
+    .alert .cause { font-size: var(--fs-13); line-height: var(--lh-13); letter-spacing: var(--track-13); color: var(--text-2); }
+    .alert .see { display: inline-flex; align-items: center; flex: none; min-height: var(--hit); padding: 0 13px; border-radius: var(--r-pill); background: var(--bg); color: var(--text);
+      font-size: var(--fs-13); font-weight: 600; letter-spacing: var(--track-13); white-space: nowrap; text-decoration: none; transition: background-color var(--dur-instant) var(--ease); }
+    .alert .see:hover { background: var(--surface-2); }
+    @media (pointer: coarse) { .alert .see { min-height: 44px; } }
+    @media (prefers-contrast: more) { .alert { border: 1px solid var(--danger); } }
+    @media (max-width: 720px) { .alert { flex-basis: 100%; } .alert .msg { flex: 1 1 auto; } }
+
+    /* Four tiles. The ones with a curve are buttons: the pressed one (teal tint, teal label) is what the chart below plots. */
     .cq { container-type: inline-size; }
-    .kpis { display: grid; gap: var(--sp-3); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpis { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     @container (min-width: 640px) { .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-    .tile { display: grid; align-content: start; gap: var(--sp-2); min-width: 0; padding: var(--sp-4) var(--sp-5); text-align: start; color: inherit; background: var(--surface); border: 2px solid transparent; border-radius: var(--r-card);
-      transition: background-color var(--dur-instant) var(--ease), border-color var(--dur-instant) var(--ease), transform var(--dur-instant) var(--ease); }
+    .tile { display: grid; align-content: start; min-width: 0; min-height: 90px; padding: 12px var(--sp-4) 13px; text-align: start; color: inherit; background: var(--surface); border: 0; border-radius: var(--r-card);
+      transition: background-color var(--dur-instant) var(--ease), transform var(--dur-instant) var(--ease); }
+    @supports (corner-shape: squircle) { .tile { corner-shape: squircle; border-radius: calc(var(--r-card) * 1.4); } }
     button.tile { cursor: pointer; }
-    button.tile:hover { background: color-mix(in srgb, var(--surface) 90%, var(--primary)); }
+    button.tile:hover { background: var(--surface-2); }
     button.tile:active { transform: scale(0.99); }
-    button.tile[aria-pressed='true'] { background: var(--primary-tint); border-color: var(--primary); }
-    .details { margin-top: var(--sp-2); padding-inline: var(--sp-2); }
+    button.tile[aria-pressed='true'] { background: var(--primary-tint); }
+    /* st-stat renders the label and value: they are not stamped with this component's scope, hence ::ng-deep (kept under .tile) */
+    button.tile[aria-pressed='true'] ::ng-deep .label { color: var(--primary-text); font-weight: 600; }
+    /* the metric behind the alert keeps a normal tile, its number in red */
+    .tile.alerting ::ng-deep .value { color: var(--danger-text); }
     /* a delta pill on the pressed tile would vanish into its tint: lift it onto the surface */
     button.tile[aria-pressed='true'] { --success-tint: var(--surface); --danger-tint: var(--surface); }
+    @media (prefers-contrast: more) { .tile { box-shadow: inset 0 0 0 1px var(--border); } button.tile[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--primary); } }
+    @media (forced-colors: active) { .tile { border: 1px solid CanvasText; } button.tile[aria-pressed='true'] { outline: 2px solid Highlight; outline-offset: -3px; } }
+    .details { margin-top: var(--sp-2); padding-inline: var(--sp-2); }
+
+    .chart { display: grid; gap: var(--sp-2); min-width: 0; }
+    .ch-h { display: flex; align-items: center; gap: var(--sp-5); min-height: var(--hit); }
+    /* on the page, not in a card: the ring around the points matches the page */
+    .chart st-series-chart { --chart-bg: var(--bg); }
+
+    /* Top pages next to the latest sessions (wider table), then the other tops */
+    .lower-cq { container-type: inline-size; }
+    .lower { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr); }
+    @container (min-width: 820px) { .lower { grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr); } }
     .tops { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+    .card-head .more { display: inline-flex; align-items: center; min-height: var(--hit); padding: 0 var(--sp-2); margin-right: calc(var(--sp-2) * -1); border-radius: var(--r-pill);
+      font-size: var(--fs-13); font-weight: 600; letter-spacing: var(--track-13); color: var(--primary-text); text-decoration: none; transition: background-color var(--dur-instant) var(--ease); }
+    .card-head .more:hover { background: var(--hover); }
+    /* Device and UTM switches: a select chip when the card is narrower than every label (widest labels, in French: 374px and 285px) */
+    .pick { display: none; }
+    @container (width < 381px) { .su { display: none; } .pu { display: block; } }
+    @container (width < 291px) { .sd { display: none; } .pd { display: block; } }
+
     .go { display: inline-flex; gap: var(--sp-2); white-space: nowrap; font-size: var(--fs-13); }
     .go a { display: inline-grid; place-items: center; width: var(--hit); height: var(--hit); border-radius: var(--r-pill); color: var(--text-2); text-decoration: none; transition: background-color var(--dur-instant) var(--ease), color var(--dur-instant) var(--ease); }
     .go a:hover { background: var(--primary-tint); color: var(--primary-text); text-decoration: none; }
     .val { display: inline-block; max-width: min(28ch, 40vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+    /* share of the busiest page, in the accent at reduced opacity (decorative: the number beside it is the data) */
+    .bar { display: inline-block; height: 4px; margin-right: 10px; border-radius: 2px; background: var(--primary-text); opacity: .55; vertical-align: middle; }
+    @media (forced-colors: active) { .bar { background: CanvasText; } }
+
+    /* Latest sessions: same row rhythm as the tables, a status marker, then a round play button */
+    /* minmax(0, 1fr): the rows never grow to their one-line text; the name, meta and page ellipsize and the play button stays in the card */
+    .sess { list-style: none; margin: 0 calc(var(--sp-3) * -1); padding: 0; display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
+    /* both kinds of card (latest sessions, tops) adapt to their own width */
+    .card { container-type: inline-size; }
+    /* very narrow cards (a 320px phone): the marker keeps its dot, its words stay for screen readers */
+    @container (max-width: 340px) {
+      .mk-t { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
+      .mk.none { display: none; }
+    }
+    .sess a { display: flex; align-items: center; gap: var(--sp-3); min-height: 64px; padding: var(--sp-2) 10px var(--sp-2) var(--sp-3); border-radius: 14px; color: inherit; text-decoration: none;
+      transition: background-color var(--dur-fast) var(--ease); }
+    .sess a:hover { background: var(--hover); text-decoration: none; }
+    .sess a:focus-visible { outline-offset: -2px; }
+    .who-b { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+    .who { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .meta, .pg { font-size: var(--fs-12); line-height: var(--lh-12); letter-spacing: var(--track-12); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mk { flex: none; display: inline-flex; align-items: center; gap: 7px; font-size: var(--fs-12); letter-spacing: var(--track-12); font-weight: 600; color: var(--text-2); white-space: nowrap; }
+    .mk i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2.5px solid currentColor; }
+    .mk.err { color: var(--text); }
+    .mk.err i { width: 8px; height: 8px; border: 0; background: var(--danger); }
+    .mk.none { font-weight: 500; }
+    .play { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--bg); color: var(--text); transition: transform var(--dur-fast) var(--ease); }
+    .play.off { background: none; }
+    .sess a:hover .play:not(.off) { transform: scale(1.06); }
+    .none-yet { padding: var(--sp-2) 0; }
   `,
 })
 export class OverviewPage {
@@ -115,25 +258,36 @@ export class OverviewPage {
   private readonly i18n = inject(I18n);
   protected readonly filters = inject(GlobalFilters);
   private readonly api = inject(ObserveApi);
+  private readonly ws = inject(Workspace);
 
   protected readonly refreshIcon = RefreshCw;
-  protected readonly icons = { heatmap: Flame, funnel: Funnel };
+  protected readonly icons = { heatmap: Flame, funnel: Funnel, alert: TriangleAlert };
   /** Which counter the chart plots (the one pressed in the tiles). */
   protected readonly metric = signal<'visitors' | 'pageviews' | 'errors'>('visitors');
   private readonly metricIndex = { visitors: 0, pageviews: 1, errors: 2 } as const;
   protected pick(key: string): void { if (key === 'visitors' || key === 'pageviews' || key === 'errors') this.metric.set(key); }
-  protected readonly chartTitle = computed(() => this.t('overview.' + this.metric()));
   protected readonly device = signal('browsers');
   protected readonly utm = signal<'campaigns' | 'mediums' | 'terms' | 'contents'>('campaigns');
   protected readonly utmOptions = computed(() => (['campaigns', 'mediums', 'terms', 'contents'] as const).map((v) => ({ value: v, label: this.t('overview.utm.' + v) })));
   protected readonly deviceOptions = computed(() => ['browsers', 'systems', 'platforms'].map((v) => ({ value: v, label: this.t('overview.' + v) })));
 
+  /**
+   * A text whose key may not be in the dictionaries yet: the fallback (built from existing keys) shows until it is.
+   * `t` answers with the key itself when a key is missing.
+   */
+  private tOr(key: string, fallback: string, params?: Record<string, string | number>): string {
+    const s = this.t(key, params);
+    return s === key ? fallback : s;
+  }
+
+  private readonly scope = () => {
+    const f = this.filters.value();
+    return f.project ? { project: f.project, range: f.range, from: f.from, to: f.to, env: f.env, version: f.version } : undefined;
+  };
+
   protected readonly data = resource({
     // The bounds are not a param: they are taken from the clock when the loader runs, so Refresh / Retry start from the current time.
-    params: () => {
-      const f = this.filters.value();
-      return f.project ? { project: f.project, range: f.range, from: f.from, to: f.to, env: f.env, version: f.version } : undefined;
-    },
+    params: this.scope,
     loader: async ({ params: { project, range, from, to, env, version } }) => {
       const bounds = rangeBounds({ range, from, to });
       const unit = bucketUnit(bounds);
@@ -144,21 +298,66 @@ export class OverviewPage {
           { id: 'A', event: '$pageview', math: 'unique' }, { id: 'B', event: '$pageview', math: 'total' }, { id: 'C', event: '$error', math: 'total' },
         ]),
       ]);
-      return { web, before, trends, unit };
+      return { web, before, trends, unit, bounds };
     },
   });
 
-  protected readonly empty = computed(() => { const d = valueOf(this.data); return !!d && d.web.pageviews === 0 && d.web.sessions === 0 && !d.trends.series[2]?.total; });
+  /** The latest sessions of the period (any session: the play button shows only on those with a replay). Loaded apart: a failure here leaves the rest of the page up. */
+  protected readonly recent = resource({
+    params: this.scope,
+    loader: async ({ params: { project, range, from, to, env, version } }) => {
+      const b = rangeBounds({ range, from, to });
+      const page = await this.api.sessions(project, {
+        from: b.from.toISOString(), to: b.to.toISOString(), environment: env ?? undefined, appVersion: version ?? undefined, sort: 'startedAt', order: 'desc', limit: RECENT,
+      });
+      return Array.isArray(page?.items) ? page.items : [];
+    },
+  });
+
+  protected refresh(): void { this.data.reload(); this.recent.reload(); }
+
+  protected readonly empty = computed(() => { const d = valueOf(this.data); return !!d && d.web.pageviews === 0 && d.web.sessions === 0 && !d.trends.series?.[2]?.total; });
   protected readonly received = everReceived(this.empty);
   protected readonly wide = WIDE_FILTERS;
   protected readonly funnelLink = funnelLink;
   /** Heatmap (?p=) or funnel (?q=) of one page, keeping the global filters. */
   protected pageLink(key: 'p' | 'q', value: string) { return { ...this.filters.params(), [key]: value }; }
 
+  /** "project · Thursday 10 – Wednesday 16 December": the period as loaded (hours shown for the hourly ranges). */
+  protected readonly subtitle = computed(() => {
+    const d = valueOf(this.data), name = this.ws.project()?.name ?? '';
+    return [name, d ? this.period(d.bounds, d.unit) : ''].filter(Boolean).join(' · ');
+  });
+  private period(b: Bounds, unit: 'hour' | 'day'): string {
+    const end = new Date(b.to.getTime() - 1); // `to` is exclusive (a custom range ends at the next midnight)
+    const thisYear = new Date().getFullYear(), years = b.from.getFullYear() !== thisYear || end.getFullYear() !== thisYear;
+    const o: Intl.DateTimeFormatOptions = unit === 'hour'
+      ? { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }
+      : { weekday: 'long', day: 'numeric', month: 'long', ...(years ? { year: 'numeric' } : {}) };
+    try { return new Intl.DateTimeFormat(this.i18n.lang(), o).formatRange(b.from, end); } catch { return ''; }
+  }
+
+  /**
+   * The alert: errors rose against the previous period (the same rise that turns the Errors tile's delta red; one that rounds to 0 % is none).
+   * There is no alerting rule in the product: this is the real figure, nothing more.
+   */
+  protected readonly alert = computed(() => {
+    const d = valueOf(this.data);
+    if (!d) return null;
+    const now = d.trends.series?.[2]?.total ?? 0, before = d.trends.previous?.series?.[2]?.total ?? 0, pct = deltaPct(now, before);
+    if (!(now > before) || (pct !== null && pct <= 0)) return null;
+    const rise = this.i18n.number(now - before), prev = this.i18n.number(before);
+    return {
+      title: this.tOr('overview.alert.title', `${this.t('overview.errors')} +${rise}`, { n: rise }),
+      cause: this.tOr('overview.alert.previous', `${this.t('overview.previousPeriod')} · ${prev}`, { n: prev }),
+      see: this.tOr('overview.alert.see', this.t('nav.errors')),
+    };
+  });
+
   protected readonly stats = computed(() => {
     const d = valueOf(this.data);
     if (!d) return [];
-    const errors = d.trends.series[2]?.total ?? 0, errorsBefore = d.trends.previous?.series[2]?.total ?? 0;
+    const errors = d.trends.series?.[2]?.total ?? 0, errorsBefore = d.trends.previous?.series?.[2]?.total ?? 0;
     const row = (key: string, value: number, before: number) =>
       ({ key, label: this.t('overview.' + key), value, suffix: '', delta: deltaPct(value, before), metric: key in this.metricIndex });
     return [
@@ -177,6 +376,11 @@ export class OverviewPage {
     ].filter(Boolean).join(' · ');
   });
 
+  /** "Visitors per day" / "per hour" once the keys exist; the metric's name until then. */
+  protected readonly chartTitle = computed(() => {
+    const name = this.t('overview.' + this.metric()), unit = valueOf(this.data)?.unit ?? 'day';
+    return this.tOr('overview.chart.' + unit, name, { metric: name });
+  });
   protected readonly labels = computed(() => { const d = valueOf(this.data); return d ? d.trends.buckets.map((b) => bucketLabel(b, d.unit, this.i18n.lang())) : []; });
   protected readonly series = computed(() => {
     const d = valueOf(this.data);
@@ -189,11 +393,34 @@ export class OverviewPage {
     ];
   });
 
+  protected readonly recentTitle = computed(() => this.tOr('overview.recentSessions', this.t('nav.sessions')));
+  protected readonly allSessions = computed(() => this.tOr('overview.allSessions', this.t('nav.sessions')));
+  /** A row per session: where (country, else system), how long and when, the entry page, and what went wrong if anything did. */
+  protected readonly sessions = computed(() => {
+    const lang = this.i18n.lang();
+    return (valueOf(this.recent) ?? []).map((s) => {
+      const mark: 'error' | 'rage' | null = s.errorCount > 0 ? 'error' : (s.rageClicks ?? 0) > 0 ? 'rage' : null;
+      return {
+        id: s.id, hasReplay: s.hasReplay, mark,
+        who: s.country ? countryName(s.country, lang) : (s.os ?? s.platform ?? '-'),
+        meta: `${fmtDuration(s.durationMs)} · ${this.i18n.recent(s.startedAt)}`,
+        exact: this.i18n.date(s.startedAt),
+        page: s.entryUrl ? shortUrl(s.entryUrl) : '',
+        markText: mark === 'error' ? this.tOr('overview.session.error', this.t('sessions.tri.hasError.true'))
+          : mark === 'rage' ? this.tOr('overview.session.rage', this.t('sessions.tri.rageClick.true'))
+          : this.tOr('overview.session.calm', ''),
+      };
+    });
+  });
+
+  /** Page views first: the tops are ranked by them. */
   private readonly cols = (first: string): Column[] => [
-    { key: 'value', label: first, hideLabel: true }, { key: 'visitors', label: this.t('overview.visitors'), num: true }, { key: 'pageviews', label: this.t('overview.pageviews'), num: true },
+    { key: 'value', label: first, hideLabel: true, wrap: 'anywhere' }, { key: 'pageviews', label: this.t('overview.pageviews'), num: true }, { key: 'visitors', label: this.t('overview.visitors'), num: true },
   ];
-  private readonly rows = (r: Ranked[] | undefined, label: (v: string) => string = (v) => v) =>
-    (r ?? []).map((x) => ({ label: label(x.value), visitors: this.i18n.number(x.visitors), pageviews: this.i18n.number(x.pageviews) }));
+  private readonly rows = (r: Ranked[] | undefined, label: (v: string) => string = (v) => v) => {
+    const max = Math.max(1, ...(r ?? []).map((x) => x.pageviews));
+    return (r ?? []).map((x) => ({ label: label(x.value), visitors: this.i18n.number(x.visitors), pageviews: this.i18n.number(x.pageviews), share: Math.min(1, Math.max(0, x.pageviews / max)) }));
+  };
 
   protected readonly tops = computed(() => {
     const w = valueOf(this.data)?.web, lang = this.i18n.lang();

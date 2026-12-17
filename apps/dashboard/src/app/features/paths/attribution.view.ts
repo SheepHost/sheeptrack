@@ -23,7 +23,7 @@ interface Draft { conversionEvent: string; dimension: Dim; lookbackDays: number 
     </section>
     <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!res()" [empty]="(res()?.rows?.length ?? 0) === 0" (retry)="a.reload()">
       <section class="card">
-        <st-series-chart [label]="t('paths.tab.attribution')" [labels]="labels()" [series]="series()" kind="bar" [loading]="a.loading()" [accent]="3" />
+        <st-series-chart [label]="t('paths.tab.attribution')" [labels]="labels()" [series]="series()" kind="bar" [loading]="a.loading()" />
       </section>
       <st-table [columns]="cols()" [rows]="rows()" [caption]="t('paths.tab.attribution')" csvName="attribution">
         <ng-template #stCell let-row let-col="col">
@@ -43,7 +43,7 @@ export class AttributionView {
   protected readonly res = this.a.data;
   protected readonly labels = computed(() => (this.res()?.rows ?? []).map((r) => r.label));
   protected readonly series = computed(() => (this.res() ? [{ name: this.t('paths.firstTouch'), values: this.res()!.rows.map((r) => r.firstTouch) }, { name: this.t('paths.lastTouch'), values: this.res()!.rows.map((r) => r.lastTouch) }] : []));
-  protected readonly cols = computed(() => [{ key: 'label', label: this.t('paths.dimension') }, { key: 'first', label: this.t('paths.firstTouch'), num: true }, { key: 'last', label: this.t('paths.lastTouch'), num: true }]);
+  protected readonly cols = computed(() => [{ key: 'label', label: this.t('paths.dimension'), wrap: 'anywhere' as const }, { key: 'first', label: this.t('paths.firstTouch'), num: true }, { key: 'last', label: this.t('paths.lastTouch'), num: true }]);
   protected readonly rows = computed(() => (this.res()?.rows ?? []).map((r) => ({ label: r.label, first: this.i18n.number(r.firstTouch), last: this.i18n.number(r.lastTouch) })));
   protected patch(p: Partial<Draft>) { this.draft.update((d) => ({ ...d, ...p })); }
 }

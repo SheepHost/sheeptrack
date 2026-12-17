@@ -40,6 +40,10 @@ import { patchAt, removeAt } from '../../core/list';
     .err p { margin: 0; }
     .sk { display: grid; gap: var(--sp-3); } .sk span { height: 56px; border-radius: 8px; background: var(--surface-2); opacity: var(--sk-opacity); animation: st-fade-in var(--dur-fast) var(--ease); }
     .body.stale { opacity: .85; transition: opacity var(--dur-fast) linear; }
+    /* Blocks projected one after the other (KPI tiles then a chart card, two cards...) keep the page's rhythm instead of touching.
+       A margin, not a grid: a grid would stretch a trailing button (cohort members' "Load more") to the full width.
+       ::ng-deep because projected children do not carry this component's scope attribute. */
+    .body > ::ng-deep * + :is(section, .card, .stats, .tiles, .grid-2, .grid-cards, st-table, st-funnel-bars) { margin-top: var(--sp-5); }
   `,
 })
 export class AnalysisState {

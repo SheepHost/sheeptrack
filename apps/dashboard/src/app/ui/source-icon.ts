@@ -29,5 +29,5 @@ export class SourceIcon {
   readonly campaign = input(false);
   private readonly key = computed<SourceKey>(() => sourceKey(this.label()));
   protected readonly glyph = computed(() => (this.campaign() ? Megaphone : ICONS[this.key()]));
-  protected readonly tone = computed(() => (this.campaign() ? '#8b5cf6' : SOURCE_TONE[this.key()]));
+  protected readonly tone = computed(() => (this.campaign() ? 'var(--series-3)' : SOURCE_TONE[this.key()]));
 }

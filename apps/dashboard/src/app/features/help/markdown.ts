@@ -11,7 +11,7 @@ export type Inline =
 
 export type Block =
   | { k: 'p'; c: Inline[] }
-  | { k: 'ul' | 'ol'; items: Inline[][] }
+  | { k: 'ul' | 'ol'; items: Inline[][]; start?: number }
   | { k: 'pre'; lang: string; v: string };
 
 const CONTROL = /[\u0000- \u007f-\u009f\\]/;
@@ -45,16 +45,17 @@ export function parseInline(src: string): Inline[] {
 
 const FENCE = /^\s*```\s*([\w+-]*)\s*$/;
 const UL = /^\s*[-*] +(.*)$/;
-const OL = /^\s*\d+[.)] +(.*)$/;
+const OL = /^\s*(\d+)[.)] +(.*)$/;
 
 export function parseMarkdown(src: string): Block[] {
   const lines = src.replace(/\r\n?/g, '\n').split('\n');
   const out: Block[] = [];
   let para: string[] = [];
-  let list = null as { k: 'ul' | 'ol'; items: string[] } | null;
+  let list = null as { k: 'ul' | 'ol'; items: string[]; start: number } | null;
   const flush = (): void => {
     if (para.length) out.push({ k: 'p', c: parseInline(para.join(' ')) });
-    if (list) out.push({ k: list.k, items: list.items.map(parseInline) });
+    // a numbered list cut by a code block goes on at its typed number ("4." after the block, not "1.")
+    if (list) out.push(list.start !== 1 ? { k: list.k, items: list.items.map(parseInline), start: list.start } : { k: list.k, items: list.items.map(parseInline) });
     para = []; list = null;
   };
   for (let i = 0; i < lines.length; i++) {
@@ -68,11 +69,12 @@ export function parseMarkdown(src: string): Block[] {
       continue;
     }
     if (!line.trim()) { flush(); continue; }
-    const ul = UL.exec(line), item = ul ?? OL.exec(line);
-    if (item) {
-      const k = ul ? 'ul' : 'ol';
-      if (list?.k !== k) { flush(); list = { k, items: [] }; }
-      list!.items.push(item[1]);
+    // "- 1. step" is a numbered step written as a bullet: an ordered item, not a bullet followed by a typed number
+    const bullet = UL.exec(line), ol = bullet ? OL.exec(bullet[1]) : OL.exec(line);
+    if (ol || bullet) {
+      const k = ol ? 'ol' : 'ul';
+      if (list?.k !== k) { flush(); list = { k, items: [], start: ol ? Number(ol[1]) : 1 }; }
+      list!.items.push(ol ? ol[2] : bullet![1]);
     } else if (list && /^\s/.test(line)) list.items[list.items.length - 1] += ' ' + line.trim(); // continuation of a list item
     else { if (list) flush(); para.push(line.trim()); }
   }
