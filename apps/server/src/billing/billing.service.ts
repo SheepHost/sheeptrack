@@ -6,7 +6,7 @@ import { defaultPlanId, UsageService, usagePeriod } from '../core/usage.service.
 import type { Prisma } from '../generated/prisma/client.js';
 import {
   asPlanKey, entitlementsOf, exceedsPaid, isModuleKey, isSoldPlan, LEGACY_PROJECT_PRODUCT, MAX_SEATS, MIN_SEATS, PAID, pickLimits, PLAN_KEYS, LEGACY_PREMIUM_MODULES,
-  PLAN_MODULES, planRank, retainedDeadline, SOLD_PLANS, type PlanKey, type SoldPlan,
+  PLAN_MODULES, PLAN_UPCOMING, planRank, retainedDeadline, SOLD_PLANS, type PlanKey, type SoldPlan,
 } from './catalog.js';
 import { billingLockKey, EntitlementsService } from './entitlements.service.js';
 import { StripeError, stripeRequest } from './stripe.js';
@@ -128,7 +128,7 @@ export class BillingService {
       }
       return {
         key, name: key === 'free' ? 'Free' : product?.name ?? key, prices, limits: s[key],
-        modules: [...PLAN_MODULES[key]] as string[], projects: key === 'free' ? 1 : null,
+        modules: [...PLAN_MODULES[key]] as string[], upcoming: [...PLAN_UPCOMING[key]] as string[], projects: key === 'free' ? 1 : null,
       };
     });
     const currencies = [...new Set(plans.flatMap((p) => Object.keys(p.prices)))].sort((a, b) => Number(a > b) - Number(a < b));

@@ -3,7 +3,18 @@
 import { createPrivateKey, generateKeyPairSync, sign } from 'node:crypto';
 
 export const PREFIX = 'STL1';
-export const MODULE_KEYS = ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'];
+export const MODULE_KEYS = [
+  'ai_replay',
+  'extended_replay',
+  's3_export',
+  'sso',
+  'audit_log_advanced',
+  'alerts',
+  'scheduled_reports',
+  'custom_domain',
+  'custom_roles',
+  'scim',
+];
 const DAY = 86_400;
 
 /** Builds and signs a key. `now`/`exp` are Date; modules are checked against the server's list unless `allowUnknown`. */

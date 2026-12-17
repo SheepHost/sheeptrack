@@ -3,6 +3,7 @@
 // Works with and without the commercial edition.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { MODULE_KEYS } from '../modules/keys.js';
 import { Client, grantModules, signup, ssoLoaded, start, type Harness } from './harness.js';
 
 const denied = new Set<string>();
@@ -23,7 +24,7 @@ after(() => h?.close());
 test('GET /modules tells each organization what it has; a stranger gets a 404', async () => {
   const a = await A.client.req('GET', `/api/v1/organizations/${A.orgId}/modules`);
   assert.equal(a.status, 200, a.text);
-  assert.deepEqual(a.json.modules, { ai_replay: false, extended_replay: true, s3_export: true, sso: false, audit_log_advanced: true });
+  assert.deepEqual(a.json.modules, Object.fromEntries(MODULE_KEYS.map((k) => [k, k !== 'sso' && k !== 'ai_replay'])));
   assert.equal(a.json.license, null);
   const b = await B.client.req('GET', `/api/v1/organizations/${B.orgId}/modules`);
   assert.ok(Object.values(b.json.modules).every(Boolean));

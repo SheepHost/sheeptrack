@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { config } from '../config.js';
-import { entitlementsOf, exceedsPaid, mergeLimits, pickLimits, PLAN_MODULES, retainedDeadline, type EntitlementFields } from './catalog.js';
+import { MODULE_INFO, MODULE_KEYS } from '../modules/keys.js';
+import { entitlementsOf, exceedsPaid, mergeLimits, pickLimits, PLAN_MODULES, PLAN_OFFER, PLAN_UPCOMING, retainedDeadline, type EntitlementFields } from './catalog.js';
 import { EntitlementsService, SeatsExhaustedException } from './entitlements.service.js';
 
 const NOW = new Date('2026-12-10T00:00:00Z');
@@ -13,10 +14,20 @@ const PREMIUM = { events_per_month: 1_000_000, replay_sessions_per_month: 2000, 
 const ENTERPRISE = { events_per_month: 5_000_000, replay_sessions_per_month: 10_000, replay_bytes_per_month: 90_000 };
 const SETTINGS = { defaultCurrency: 'eur', freeLimits: FREE, premiumLimits: PREMIUM, enterpriseLimits: ENTERPRISE };
 
-test('plans: Premium has the three modules, Enterprise adds sso and audit_log_advanced, free has none', () => {
-  assert.deepEqual(PLAN_MODULES.free, []);
-  assert.deepEqual(PLAN_MODULES.premium, ['extended_replay', 's3_export']);
-  assert.deepEqual(PLAN_MODULES.enterprise, ['extended_replay', 's3_export', 'sso', 'audit_log_advanced']);
+test('plans: what each plan is sold with; Enterprise is Premium plus its own modules; free has none', () => {
+  assert.deepEqual(PLAN_OFFER.free, []);
+  assert.deepEqual(PLAN_OFFER.premium, ['extended_replay', 's3_export', 'ai_replay', 'alerts', 'scheduled_reports', 'custom_domain']);
+  assert.deepEqual(PLAN_OFFER.enterprise, [...PLAN_OFFER.premium, 'sso', 'audit_log_advanced', 'custom_roles', 'scim']);
+});
+
+test('plans: only implemented modules are granted; the others are listed as upcoming, never both', () => {
+  for (const plan of ['free', 'premium', 'enterprise'] as const) {
+    assert.deepEqual(PLAN_MODULES[plan], PLAN_OFFER[plan].filter((k) => MODULE_INFO[k].implemented), plan);
+    assert.deepEqual(PLAN_UPCOMING[plan], PLAN_OFFER[plan].filter((k) => !MODULE_INFO[k].implemented), plan);
+    assert.equal(PLAN_MODULES[plan].length + PLAN_UPCOMING[plan].length, PLAN_OFFER[plan].length, plan);
+  }
+  for (const k of ['extended_replay', 's3_export', 'sso', 'audit_log_advanced'] as const) assert.ok(PLAN_MODULES.enterprise.includes(k), `${k} ships today`);
+  for (const k of MODULE_KEYS) assert.ok(PLAN_OFFER.enterprise.includes(k), `${k} is sold in some plan`);
 });
 
 test('entitlementsOf: nothing outside a paid status, whatever the stored values say', () => {

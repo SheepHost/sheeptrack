@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GB, MAX_SEATS, chargesNow, clampSeats, extraModules, formatMoney, minorDigits, planAction, planTotal, seatFloor, usageRows } from './billing.logic';
+import { GB, MAX_SEATS, chargesNow, clampSeats, extraModules, upcomingModules, formatMoney, minorDigits, planAction, planTotal, seatFloor, usageRows } from './billing.logic';
 import { BillingCatalog } from './organization.api';
 
 const catalog: BillingCatalog = {
@@ -61,6 +61,15 @@ describe('extraModules', () => {
     expect(extraModules(catalog, 'premium')).toEqual(['extended_replay', 's3_export']);
     expect(extraModules(catalog, 'free')).toEqual([]);
     expect(extraModules(null, 'enterprise')).toEqual([]);
+  });
+
+  it('upcoming modules follow the same rule, apart from the granted ones', () => {
+    const c = { ...catalog, plans: catalog.plans.map((p) => ({ ...p, upcoming: p.key === 'premium' ? ['alerts'] : p.key === 'enterprise' ? ['alerts', 'scim'] : [] })) };
+    expect(extraModules(c, 'premium', 'upcoming')).toEqual(['alerts']);
+    expect(extraModules(c, 'enterprise', 'upcoming')).toEqual(['scim']);
+    expect(upcomingModules(c)).toEqual(['alerts', 'scim']);
+    expect(upcomingModules(catalog)).toEqual([]); // a server without the field
+    expect(upcomingModules(null)).toEqual([]);
   });
 });
 

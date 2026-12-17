@@ -19,7 +19,18 @@ export interface OrgDetail { id: string; name: string; status?: string; plan?: {
 
 export interface BillingPlan { id: string; name: string; monthlyPriceCents: number | null; limits: Limits }
 /** Modules of the premium plans: Premium has the first three, Enterprise all five. */
-export const PREMIUM_MODULES = ['ai_replay', 'extended_replay', 's3_export', 'sso', 'audit_log_advanced'] as const;
+export const PREMIUM_MODULES = [
+  'ai_replay',
+  'extended_replay',
+  's3_export',
+  'sso',
+  'audit_log_advanced',
+  'alerts',
+  'scheduled_reports',
+  'custom_domain',
+  'custom_roles',
+  'scim',
+] as const;
 export type PremiumModule = (typeof PREMIUM_MODULES)[number];
 export type PlanKey = 'free' | 'premium' | 'enterprise';
 export type SoldPlan = Exclude<PlanKey, 'free'>;
@@ -36,6 +47,8 @@ export interface Billing {
 /** Amounts are in the smallest unit of the currency (cents for EUR, yen for JPY). `projects: null` = unlimited; a missing limit = unlimited. */
 export interface CatalogPlan {
   key: PlanKey; name: string; limits: Limits; modules: string[]; projects: number | null;
+  /** Modules the plan is sold with that have not shipped yet: shown as "coming soon", never granted. */
+  upcoming?: string[];
   prices: Record<string, { unitAmount: number; interval: 'month'; perSeat?: boolean; minSeats?: number }>;
 }
 export interface BillingCatalog { enabled: boolean; defaultCurrency: string; currencies: string[]; plans: CatalogPlan[] }
