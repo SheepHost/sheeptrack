@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, model } from '@angular/core';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
-import { roleName } from '../analytics-shared/personal-data';
+import { roleNotice } from '../analytics-shared/personal-data';
 import { Button, IconButton, SegmentedControl, Select } from '../../ui';
 import { EventInput, PropFilters } from '../analytics-shared/parts';
 import { CountOp, EventRuleDraft, RulesDraft } from './cohorts.logic';
@@ -59,8 +59,7 @@ export class CohortRules {
   private readonly ws = inject(Workspace);
   protected readonly personal = computed(() => this.ws.can('view_personal_data'));
   protected readonly personalDenied = computed(() => {
-    const role = roleName(this.ws, this.t);
-    return this.t(this.value().person.some((p) => p.key.trim()) ? 'cohorts.personRulesKept' : 'cohorts.personRulesDenied', { role });
+    return roleNotice(this.ws, this.t, this.value().person.some((p) => p.key.trim()) ? 'cohorts.personRulesKept' : 'cohorts.personRulesDenied');
   });
   protected readonly matches = computed(() => [{ value: 'all', label: this.t('cohorts.matchAll') }, { value: 'any', label: this.t('cohorts.matchAny') }]);
   protected readonly ops = computed(() => (['gte', 'gt', 'eq', 'lte', 'lt'] as CountOp[]).map((o) => ({ value: o, label: this.t('ana.op.' + (o === 'eq' ? 'eq' : o)) })));

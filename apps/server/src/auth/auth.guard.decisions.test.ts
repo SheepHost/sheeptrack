@@ -6,7 +6,7 @@ import { AuthGuard } from './auth.guard.js';
 import { Restrictions } from './restrictions.service.js';
 import { CAPABILITY, MIN_ROLE } from './decorators.js';
 import { TenantContext } from '../core/tenant-context.js';
-import type { Restriction } from './capabilities.js';
+import { strictFallback, type Restriction } from './capabilities.js';
 
 /**
  * Every allow/deny decision of the guard's tenant resolution and role checks, over a matrix of principals, route params, memberships,
@@ -109,4 +109,8 @@ test('guard decisions: tenant resolution, roles, custom roles and capabilities m
   for (const s of ['allow', 'deny 403', 'deny 404', 'capability=manage_project', 'capability=view_personal_data', '(inactive)', 'is based on']) {
     assert.ok(outcomes.some((o) => o.includes(s)), `no case gives "${s}"`);
   }
+  // A role the server cannot read has only a stand-in name: refusals say the role cannot be applied, never that name.
+  assert.deepEqual(outcomes.filter((o) => o.includes(strictFallback('x').name)), []);
+  assert.ok(outcomes.some((o) => o.includes('cannot be applied on this server') && o.startsWith('deny 403 Your role is')), 'role check, inactive role');
+  assert.ok(outcomes.some((o) => o.includes('cannot be applied on this server') && o.startsWith('deny 403 This API key acts')), 'role check, inactive role behind a key');
 });

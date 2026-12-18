@@ -7,7 +7,7 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { BackLink, Button, ConfirmSheet, DetailHead, IconButton, Toasts } from '../../ui';
 import { analysis, errorMessage } from '../analytics-shared/analysis';
-import { personalDataUse, roleName } from '../analytics-shared/personal-data';
+import { personalDataUse, roleNotice } from '../analytics-shared/personal-data';
 
 import { dayInZone, dayStartIso } from '../insights/insights.logic';
 import { AnalysisState } from '../analytics-shared/parts';
@@ -161,7 +161,7 @@ export class DashboardPage {
 
   protected result = (w: Widget): WidgetResult | undefined => this.byId().get(w.id ?? '');
   protected deniedWidget(reason: NonNullable<WidgetResult['denied']>): string {
-    return this.t('dashboards.widgetDenied.' + reason, { role: roleName(this.ws, this.t) });
+    return roleNotice(this.ws, this.t, 'dashboards.widgetDenied.' + reason);
   }
   protected route = (w: Widget) => widgetRoute(w).path;
   protected query = (w: Widget) => ({ ...widgetQuery(w) });

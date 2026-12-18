@@ -55,7 +55,7 @@ export class Workspace {
   /** Custom role that applies to the current project (else to the organization); null when none. */
   readonly restriction = computed<RoleRestriction | null>(() => {
     const p = this.project();
-    return (p && p.restriction !== undefined ? p.restriction : this.org()?.restriction) ?? null;
+    return (p?.restriction !== undefined ? p.restriction : this.org()?.restriction) ?? null;
   });
   /** Whether the current role, narrowed by its custom role, may do this on the current project. Server-enforced; this only hides actions. */
   can(cap: Capability): boolean { return holds(this.role(), this.restriction(), cap); }

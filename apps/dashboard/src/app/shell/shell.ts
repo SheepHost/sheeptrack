@@ -354,7 +354,7 @@ export class Shell {
     const net = inject(Connectivity), toasts = inject(Toasts);
     effect(() => {
       const hit = net.capabilityDenied();
-      if (hit) untracked(() => toasts.show(this.t('capability.denied', { action: this.t('capability.' + hit.capability) }), 'error'));
+      if (hit) untracked(() => toasts.show(this.ws.restriction()?.inactive ? this.t('capability.inactive') : this.t('capability.denied', { action: this.t('capability.' + hit.capability) }), 'error'));
     });
     if (typeof matchMedia === 'function') {
       const mq = matchMedia('(max-width: 900px)');

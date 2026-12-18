@@ -11,7 +11,7 @@ import { BackLink, Badge, Button, ConfirmSheet, DetailHead, Table, Toasts } from
 import { analysis, errorMessage } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
 import { CohortRules } from './cohort-rules';
-import { roleName } from '../analytics-shared/personal-data';
+import { roleNotice } from '../analytics-shared/personal-data';
 import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } from './cohorts.logic';
 
 /** One cohort: rules (dynamic) or CSV replacement (static), recompute, paginated members, CSV export, delete. */
@@ -44,7 +44,7 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } fro
               <label class="field grow"><span>{{ t('ana.name') }}</span><input class="f" [value]="name()" (input)="name.set($any($event.target).value)" /></label>
             </div>
             @if (co.kind === 'dynamic') { <st-cohort-rules [(value)]="rules" /> }
-            @else if (!ws.can('view_personal_data')) { <p class="muted small" role="status" data-test="static-denied">{{ t('cohorts.staticDenied', { role: roleName() }) }}</p> }
+            @else if (!ws.can('view_personal_data')) { <p class="muted small" role="status" data-test="static-denied">{{ staticDenied() }}</p> }
             @else {
               <label class="field"><span>{{ t('cohorts.replaceCsv') }}</span><input class="f" type="file" accept=".csv,text/csv,text/plain" (change)="file($event)" /></label>
               @if (csvIds().length) { <p class="small muted">{{ t('cohorts.csvCount', { n: csvIds().length }) }}</p> }
@@ -82,7 +82,7 @@ export class CohortDetailPage {
   protected readonly cohort = this.c.data;
   protected readonly limit = signal(200);
   /** Member ids are personal data: without view_personal_data the list is not requested (the server would refuse it). */
-  protected readonly roleName = computed(() => roleName(this.ws, this.t));
+  protected readonly staticDenied = computed(() => roleNotice(this.ws, this.t, 'cohorts.staticDenied'));
   protected readonly membersDenied = computed(() => deniedText(this.t, this.ws.restriction(), 'view_personal_data'));
   protected readonly members = analysis(() => { const p = this.ws.project()?.id; return p && this.ws.can('view_personal_data') ? { p, id: this.id(), n: this.limit() } : null; }, (r) => this.api.members(r.p, r.id, r.n, 0), 0);
   protected readonly name = signal('');

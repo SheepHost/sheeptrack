@@ -8,7 +8,7 @@ import { RateLimiter } from '../core/rate-limiter.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { TenantContext, type Principal } from '../core/tenant-context.js';
 import { AuthService } from './auth.service.js';
-import { CapabilityRequiredException, missingCapability, neededCapabilities, type CapabilityRule, type Restriction } from './capabilities.js';
+import { CapabilityRequiredException, inactiveRoleMessage, missingCapability, neededCapabilities, type CapabilityRule, type Restriction } from './capabilities.js';
 import { IS_PUBLIC, MIN_ROLE, NO_TENANT, OPERATOR, RATE_TIER, SKIP_RATE_LIMIT, RESOURCE, ROLE_RANK, SCOPE, ALSO_SCOPES, CAPABILITY } from './decorators.js';
 import { Restrictions, effectiveRole } from './restrictions.service.js';
 import { canWrite, hasScope, missingScope } from './scopes.js';
@@ -34,12 +34,13 @@ function checkKeyScope(p: Principal, read: boolean, meta: Meta): void {
 
 /**
  * The effective role (built-in role lowered by the custom role) must reach the route's minimum. When only the custom role's base keeps
- * the member out, the refusal names that role.
+ * the member out, the refusal names that role, or says the role cannot be applied when the server cannot read it.
  */
-function checkRole(builtIn: Role, effective: Role, restriction: Restriction | null, min: Role): void {
+function checkRole(builtIn: Role, effective: Role, restriction: Restriction | null, min: Role, viaApiKey: boolean): void {
   if (ROLE_RANK[effective] >= ROLE_RANK[min]) return;
-  if (restriction && ROLE_RANK[builtIn] >= ROLE_RANK[min]) throw new ForbiddenException(`Your role "${restriction.name}" is based on ${restriction.baseRole}, which cannot do this`);
-  throw new ForbiddenException('Insufficient role');
+  if (!restriction || ROLE_RANK[builtIn] < ROLE_RANK[min]) throw new ForbiddenException('Insufficient role');
+  if (restriction.inactive) throw new ForbiddenException(inactiveRoleMessage(viaApiKey));
+  throw new ForbiddenException(`Your role "${restriction.name}" is based on ${restriction.baseRole}, which cannot do this`);
 }
 
 /**
@@ -76,7 +77,7 @@ export class AuthGuard implements CanActivate {
     // Custom role (module custom_roles): the member's own, or for an API key the one of the member who created it, on the key's project.
     const restriction = await this.restrictionOf(principal, tenant);
     const role = effectiveRole(tenant.role, restriction);
-    checkRole(tenant.role, role, restriction, meta<Role>(MIN_ROLE) ?? (read ? 'viewer' : 'member'));
+    checkRole(tenant.role, role, restriction, meta<Role>(MIN_ROLE) ?? (read ? 'viewer' : 'member'), principal.kind === 'api_key');
     const write = !read && meta<string>(SCOPE) !== 'read';
     const rules = this.reflector.getAllAndMerge<CapabilityRule[]>(CAPABILITY, [ctx.getHandler(), ctx.getClass()]);
     const missing = missingCapability(neededCapabilities(rules, write), restriction);

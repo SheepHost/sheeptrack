@@ -215,3 +215,20 @@ describe('OrganizationPage.createOrg', () => {
     expect(page.orgName()).toBe(''); // created: a second submit must not create a duplicate
   });
 });
+
+describe('organization page: first tab from the address', () => {
+  it('back from Stripe opens Plan whatever ?tab= says; a known ?tab= opens that tab; anything else opens Members', async () => {
+    const { convertToParamMap } = await import('@angular/router');
+    const { initialTab } = await import('./organization.page');
+    const tab = (q: Record<string, string>) => initialTab(convertToParamMap(q));
+    expect(tab({ billing: 'success' })).toBe('plan');
+    expect(tab({ billing: '', tab: 'sso' })).toBe('plan');
+    expect(tab({ tab: 'plan' })).toBe('plan');
+    expect(tab({ tab: 'sso' })).toBe('sso');
+    expect(tab({ tab: 'roles' })).toBe('roles');
+    expect(tab({ tab: 'members' })).toBe('members');
+    expect(tab({ tab: 'ROLES' })).toBe('members');
+    expect(tab({ tab: '' })).toBe('members');
+    expect(tab({})).toBe('members');
+  });
+});

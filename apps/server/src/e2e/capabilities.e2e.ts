@@ -48,8 +48,14 @@ test('without the edition, a custom role cannot be read: the member acts as a vi
   assert.equal(replays.json.error, 'capability_required');
   assert.match(replays.json.message, /cannot be applied on this server/);
   assert.equal((await X.client.req('GET', `/api/v1/projects/${P.id}/events?limit=1`)).status, 403, 'personal data too, though the role kept it');
-  assert.equal((await X.client.req('GET', `/api/v1/projects/${P.id}/api-keys`)).status, 403, 'not an admin any more');
-  assert.equal((await X.client.req('POST', `/api/v1/projects/${P.id}/dashboards`, { name: 'D' })).status, 403, 'no write');
+  // Refused by the role check (admin route, write route): the message says the role cannot be applied, not the stand-in name.
+  const keys = await X.client.req('GET', `/api/v1/projects/${P.id}/api-keys`);
+  assert.equal(keys.status, 403, 'not an admin any more');
+  assert.match(keys.json.message, /^Your role is a custom role that cannot be applied on this server/);
+  const write = await X.client.req('POST', `/api/v1/projects/${P.id}/dashboards`, { name: 'D' });
+  assert.equal(write.status, 403, 'no write');
+  assert.match(write.json.message, /cannot be applied on this server/);
+  assert.doesNotMatch(`${keys.text} ${write.text}`, /unavailable/);
   assert.equal((await X.client.req('GET', `/api/v1/projects/${P.id}/flags`)).status, 200, 'aggregate reads stay');
   const listed = ((await X.client.req('GET', '/api/v1/projects')).json as { id: string; role: string; restriction: { inactive: boolean; capabilities: string[] } }[]).find((p) => p.id === P.id)!;
   assert.deepEqual([listed.role, listed.restriction.inactive, listed.restriction.capabilities], ['viewer', true, []]);

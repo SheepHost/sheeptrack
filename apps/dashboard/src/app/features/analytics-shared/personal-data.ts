@@ -38,7 +38,14 @@ export function withoutPersonalData<T>(q: T): T {
 }
 
 /** The member's custom role, for the notices that say what it hides. */
-export const roleName = (ws: Workspace, t: I18n['t']): string => ws.restriction()?.name ?? t('capability.yourRole');
+const roleName = (ws: Workspace, t: I18n['t']): string => ws.restriction()?.name ?? t('capability.yourRole');
+
+/**
+ * A notice that names the member's custom role (`key` takes `{role}`). A role the server cannot apply (commercial edition absent) has
+ * only a stand-in name, so the member gets the text written for that case instead.
+ */
+export const roleNotice = (ws: Workspace, t: I18n['t'], key: string): string =>
+  ws.restriction()?.inactive ? t('capability.inactive') : t(key, { role: roleName(ws, t) });
 
 /**
  * For an analysis page: whether the member may use breakdowns and property filters, the query to send (without them when not), and
@@ -46,12 +53,14 @@ export const roleName = (ws: Workspace, t: I18n['t']): string => ws.restriction(
  */
 export function personalDataGuard(ws: Workspace, t: I18n['t']) {
   const allowed = computed(() => ws.can('view_personal_data'));
-  const role = () => roleName(ws, t);
   return {
     allowed,
     /** `q` as it may be sent. */
     apply: <T>(q: T): T => (allowed() || q == null ? q : withoutPersonalData(q)),
     /** The notice next to the hidden controls: says what is left out of `q` when it had any. */
-    notice: (q: unknown): string | null => allowed() ? null : t(personalDataUse(q) ? 'ana.personalData.stripped' : 'ana.personalData.notice', { role: role() }),
+    notice: (q: unknown): string | null => {
+      if (allowed()) return null;
+      return roleNotice(ws, t, personalDataUse(q) ? 'ana.personalData.stripped' : 'ana.personalData.notice');
+    },
   };
 }

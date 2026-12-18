@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
+import { ActivatedRoute, NavigationEnd, ParamMap, Router } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
-import { filter, firstValueFrom } from 'rxjs';
+import { filter, firstValueFrom, Observable } from 'rxjs';
 import { AuthApi } from '../../core/api';
 import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
@@ -25,6 +25,13 @@ import { ProjectMember, SettingsApi } from '../settings/settings.api';
 
 const ROLES: Role[] = ['owner', 'admin', 'member', 'viewer'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Tab opened first: back from Stripe Checkout (?billing=…) the Plan tab, whose billing card confirms the outcome; else ?tab= when it names one. */
+export function initialTab(q: ParamMap): string {
+  if (q.has('billing')) return 'plan';
+  const tab = q.get('tab');
+  return tab === 'plan' || tab === 'sso' || tab === 'roles' ? tab : 'members';
+}
 
 @Component({
   selector: 'st-organization-page',
@@ -194,8 +201,7 @@ export class OrganizationPage {
   /** Per-project assignment of each member on the selected project, by user id: a built-in role, or the id of a custom role. */
   protected readonly overrides = signal<Record<string, string>>({});
   protected readonly projectHere = computed(() => { const p = this.ws.project(); return !!p && p.organizationId === this.ws.org()?.id; });
-  // Back from Stripe Checkout (?billing=…): open the Plan tab, whose billing card confirms the outcome.
-  protected readonly tab = signal((() => { const q = inject(ActivatedRoute).snapshot.queryParamMap; return q.has('billing') || q.get('tab') === 'plan' ? 'plan' : q.get('tab') === 'sso' ? 'sso' : q.get('tab') === 'roles' ? 'roles' : 'members'; })());
+  protected readonly tab = signal(initialTab(inject(ActivatedRoute).snapshot.queryParamMap));
   protected readonly members = signal<Member[]>([]);
   /**
    * Members whose role change is in flight: their select is marked busy (aria-disabled, not `disabled`: a focused select that gets `disabled`
@@ -288,12 +294,17 @@ export class OrganizationPage {
     const next = { ...before }; if (value) next[m.userId] = value; else delete next[m.userId];
     this.overrides.set(next); // optimistic
     try {
-      await firstValueFrom(!value ? this.settingsApi.removeMember(p.id, m.userId)
-        : isBuiltIn(value) ? this.settingsApi.setMember(p.id, m.userId, value as ProjectMember['role'])
-        : this.settingsApi.setMemberCustomRole(p.id, m.userId, value));
+      await firstValueFrom(this.overrideRequest(p.id, m.userId, value));
       this.toasts.show(this.t('settings.saved'), 'success');
       if (value && !isBuiltIn(value)) void this.loadRoles(); // usage counts
     } catch (err) { this.overrides.set(before); this.toasts.show(this.t(value && !isBuiltIn(value) ? roleErrorKey(err) : 'settings.saveFailed'), 'error'); }
+  }
+
+  /** Empty: back to the organization role; a built-in role; else the id of a custom role. */
+  private overrideRequest(projectId: string, userId: string, value: string): Observable<unknown> {
+    if (!value) return this.settingsApi.removeMember(projectId, userId);
+    if (isBuiltIn(value)) return this.settingsApi.setMember(projectId, userId, value as ProjectMember['role']);
+    return this.settingsApi.setMemberCustomRole(projectId, userId, value);
   }
 
   protected canChange(m: Member): boolean { return this.manageMembers() && (m.role !== 'owner' || this.myRole() === 'owner'); }
@@ -389,16 +400,13 @@ export class OrganizationPage {
   protected async setRole(m: Member, role: string): Promise<void> {
     const o = this.ws.org();
     if (!o || this.roleBusy().has(m.userId)) return;
-    const stale = () => this.ws.org()?.id !== o.id;
-    const setBusy = (on: boolean) => this.roleBusy.update((s) => { const n = new Set(s); if (on) n.add(m.userId); else n.delete(m.userId); return n; });
-    const patch = (v: Pick<Member, 'role' | 'customRoleId'>) => this.members.update((a) => a.map((x) => (x.userId === m.userId ? { ...x, ...v } : x)));
     // A built-in role replaces any custom role (the server clears it); a custom role sets its base as the built-in role.
     const custom = isBuiltIn(role) ? null : this.customRoles().find((c) => c.id === role) ?? null;
     if (!isBuiltIn(role) && !custom) return;
     const target = custom ? { role: custom.baseRole as Role, customRoleId: custom.id } : { role: role as Role, customRoleId: null };
-    setBusy(true);
+    this.markRoleBusy(m.userId, true);
     this.pendingRoles.set(m.userId, target);
-    patch(target); // optimistic
+    this.patchMember(m.userId, target); // optimistic
     try {
       await firstValueFrom(custom ? this.api.assignCustomRole(o.id, m.userId, custom.id) : this.api.setRole(o.id, m.userId, role as Role));
       this.toasts.show(this.t('settings.saved'), 'success');
@@ -407,16 +415,36 @@ export class OrganizationPage {
     catch (err) {
       this.pendingRoles.delete(m.userId);
       this.toasts.show(custom ? this.t(roleErrorKey(err)) : this.memberError(err, 'org.roleFailed'), 'error');
-      if (!stale()) {
-        // What the server holds is the truth: reload it rather than restore a snapshot. Changes of other members still in flight are shown
-        // as they were chosen (their own outcome comes later). If even that fails, put this row's role back.
-        try {
-          const list = await firstValueFrom(this.api.members(o.id));
-          if (!stale()) this.members.set(list.map((x) => { const r = this.pendingRoles.get(x.userId); return r ? { ...x, ...r } : x; }));
-        }
-        catch { if (!stale()) patch({ role: m.role, customRoleId: m.customRoleId ?? null }); }
-      }
-    } finally { this.pendingRoles.delete(m.userId); setBusy(false); }
+      await this.reloadAfterRoleFailure(o.id, m);
+    } finally { this.pendingRoles.delete(m.userId); this.markRoleBusy(m.userId, false); }
+  }
+
+  private markRoleBusy(userId: string, on: boolean): void {
+    this.roleBusy.update((s) => {
+      const n = new Set(s);
+      if (on) n.add(userId);
+      else n.delete(userId);
+      return n;
+    });
+  }
+
+  private patchMember(userId: string, v: Pick<Member, 'role' | 'customRoleId'>): void {
+    this.members.update((a) => a.map((x) => (x.userId === userId ? { ...x, ...v } : x)));
+  }
+
+  /**
+   * After a failed role change, what the server holds is the truth: reload it rather than restore a snapshot. Changes of other members
+   * still in flight are shown as they were chosen (their own outcome comes later). If even that fails, put this row's role back. Nothing
+   * is touched once another organization is open.
+   */
+  private async reloadAfterRoleFailure(orgId: string, m: Member): Promise<void> {
+    const stale = () => this.ws.org()?.id !== orgId;
+    if (stale()) return;
+    try {
+      const list = await firstValueFrom(this.api.members(orgId));
+      if (!stale()) this.members.set(list.map((x) => { const r = this.pendingRoles.get(x.userId); return r ? { ...x, ...r } : x; }));
+    }
+    catch { if (!stale()) this.patchMember(m.userId, { role: m.role, customRoleId: m.customRoleId ?? null }); }
   }
 
   protected async remove(): Promise<void> {

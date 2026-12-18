@@ -165,7 +165,12 @@ export class OrganizationRoles {
   }
 
   protected tick(c: Capability, kept: boolean): void {
-    this.unticked.update((s) => { const n = new Set(s); if (kept) n.delete(c); else n.add(c); return n; });
+    this.unticked.update((s) => {
+      const n = new Set(s);
+      if (kept) n.delete(c);
+      else n.add(c);
+      return n;
+    });
   }
 
   protected async save(e: Event): Promise<void> {
