@@ -170,7 +170,7 @@ test('member management stays with unrestricted admins: a custom role keeping ev
     ['PUT', `/api/v1/projects/${P.id}/members/${X.userId}`, { role: 'admin' }],
     ['POST', roles(A), { name: 'Escalate', baseRole: 'admin', removed: [] }],
   ] as const) {
-    const r = await X.client.req('POST', path, body);
+    const r = await X.client.req(method, path, body);
     assert.equal(r.status, 403, `${method} ${path} ${r.text}`);
     assert.equal(r.json.capability, 'manage_members');
   }
