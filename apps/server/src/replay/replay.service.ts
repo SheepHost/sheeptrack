@@ -56,16 +56,25 @@ function sessionColumnFilters(q: SessionsQuery): Prisma.Sql[] {
   if (q.to) where.push(Prisma.sql`s.started_at <= ${instantOf(q.to, 'to')}::timestamptz`);
   if (q.durationMin !== undefined) where.push(Prisma.sql`s.duration_ms >= ${q.durationMin}`);
   if (q.durationMax !== undefined) where.push(Prisma.sql`s.duration_ms <= ${q.durationMax}`);
-  if (q.country) {
-    const countries = q.country.toUpperCase().split(',');
-    if (countries.length > MAX_COUNTRIES) throw new BadRequestException(`country takes at most ${MAX_COUNTRIES} codes`); // the DTO checks the query string, not a saved playlist filter
-    where.push(Prisma.sql`s.country = ANY(${countries}::text[])`);
-  }
+  if (q.country) where.push(countryFilter(q.country));
   const equal: [string | undefined, Prisma.Sql][] = [
     [q.platform, Prisma.sql`s.platform`], [q.os, Prisma.sql`s.os`], [q.distinctId, Prisma.sql`s.distinct_id`],
     [q.appVersion, Prisma.sql`s.app_version`], [q.environment, Prisma.sql`s.environment`],
   ];
   for (const [value, column] of equal) if (value) where.push(Prisma.sql`${column} = ${value}`);
+  return [...where, ...sessionFlagFilters(q)];
+}
+
+/** `country`: comma-separated codes, at most MAX_COUNTRIES (the DTO checks the query string, not a saved playlist filter). */
+function countryFilter(country: string): Prisma.Sql {
+  const countries = country.toUpperCase().split(',');
+  if (countries.length > MAX_COUNTRIES) throw new BadRequestException(`country takes at most ${MAX_COUNTRIES} codes`);
+  return Prisma.sql`s.country = ANY(${countries}::text[])`;
+}
+
+/** The yes/no filters on the session row: a replay, errors, frustration. */
+function sessionFlagFilters(q: SessionsQuery): Prisma.Sql[] {
+  const where: Prisma.Sql[] = [];
   if (q.hasReplay) where.push(Prisma.sql`s.has_replay = ${q.hasReplay === 'true'}`);
   if (q.hasError) where.push(q.hasError === 'true' ? Prisma.sql`s.error_count > 0` : Prisma.sql`s.error_count = 0`);
   if (q.frustrated) where.push(q.frustrated === 'true' ? Prisma.sql`s.frustration_score >= ${FRUSTRATED_MIN_SCORE}` : Prisma.sql`s.frustration_score < ${FRUSTRATED_MIN_SCORE}`);
