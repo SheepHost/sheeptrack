@@ -91,6 +91,27 @@ An invalid cursor or an out-of-range `limit` returns 400. Session cursors are ti
 
 400 invalid body or parameter (`message` can be a list), 401 missing or revoked key, 403 insufficient scope or role, 404 unknown or belonging to another project, 429 rate limit.
 
+## Alerts (paid module)
+
+Not part of the OpenAPI document (a paid module, driven from the dashboard). Same authentication as the rest of the project API; a key needs the `write`
+scope to change anything and holds the role `member`. 402 `module_required` without the `alerts` module, except for reading and deleting.
+
+| Route | |
+|---|---|
+| `GET /projects/:projectId/alerts` | the alerts of the project (addresses are never returned, only their host) |
+| `POST /projects/:projectId/alerts` | create. Body: `name`, `metric` (`event_count`, `pageviews`, `js_errors`, `unique_visitors`, `funnel_conversion`), `eventName` (event_count), `urlContains` (pageviews), `environment` (`prod`, `dev`, empty = both), `funnel` (`{ steps, windowSeconds?, order? }`), `condition` (`above`, `below`, `drop_pct`, `rise_pct`), `threshold`, `window` (`hour`, `day`), `emailUserIds`, `slackUrl`, `webhookUrl`, `enabled`. With a webhook, the answer carries `webhookSecret`, shown this once |
+| `PATCH /projects/:projectId/alerts/:id` | change; what is left out is kept; `slackUrl` / `webhookUrl` empty remove the channel |
+| `DELETE /projects/:projectId/alerts/:id` | 204 |
+| `POST .../alerts/preview` | the value a definition has now: `{ value, previous, changePct, wouldFire }` |
+| `POST .../alerts/test` | `{ channel, alertId?, emailUserIds?, slackUrl?, webhookUrl?, name? }` sends one test notice: `{ ok: true }` or `{ ok: false, code }` |
+| `POST .../alerts/:id/webhook-secret` | a new signing secret (shown once) |
+| `GET .../alerts/recipients` | the members an e-mail can go to |
+
+Webhook request: `POST` with a JSON body `{ type: "alert.fired" | "alert.resolved" | "alert.test", createdAt, project: { id, name }, alert: { id, name, metric, ... }, value, previous, changePct, url }`
+and the headers `X-SheepTrack-Event`, `X-SheepTrack-Delivery` (unique id) and `X-SheepTrack-Signature: t=<unix seconds>,v1=<hex>`, where `v1` is the HMAC-SHA256, with the
+rule's secret, of `<t>.<raw body>`. Recompute it on the raw bytes, compare in constant time and refuse a `t` older than a few minutes. Answer with any 2xx; the
+body of your answer is ignored. `PUT /me/language` (`{ language: "fr" | "en" }`) sets the language of the e-mails a person receives.
+
 ## OpenAPI specification
 
 - `GET /api/v1/openapi.json` (and `/api/docs-json`): public, no key needed.

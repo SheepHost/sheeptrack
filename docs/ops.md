@@ -6,6 +6,7 @@
 |---|---|---|
 | 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of persons (with their identity links and cohort memberships), orphaned identity links, issues not seen within the event retention and replay AI summaries older than the replay retention (all per project, in batches), purge of `consent_logs`, purge of `audit_log` (`AUDIT_LOG_RETENTION_DAYS`, longer with the `audit_log_advanced` module; an organization whose module check fails is skipped until the next run), deletion of organizations whose grace period has elapsed |
 
+| every minute | `alerts` | module `alerts` (see Alerts): evaluates the alert rules whose turn has come, under the `alerts.tick` lock |
 | 03:00 | `reconcile` | S3 blobs without a row / rows without a blob (objects younger than 24 h are ignored) |
 | 03:45 | `metering` | compares `org_usage` with the stored data; a gap > 1 % = warning + metrics `sheeptrack_usage_drift_ratio_max`, `sheeptrack_usage_drift_organizations` |
 | 04:15 | `backup` | `pg_dump` (custom format, compressed) to `s3://<backup bucket>/backups/` (`BACKUP_S3_BUCKET`, the live bucket if unset), 14 days of retention |
@@ -15,7 +16,7 @@ Several replicas: only one runs each task (PostgreSQL session lock).
 ## Database roles
 
 - Owner (`DATABASE_MIGRATE_URL`): owns the tables and functions and runs the migrations. A superuser in the shipped compose files (needed to give `BYPASSRLS` to the backup role).
-- `sheeptrack_app` (`DATABASE_URL`): reads and writes rows, subject to RLS. It cannot create, change or drop anything, truncate a table, read the event partitions or `_prisma_migrations` directly, create temporary objects, or edit `audit_log`, `feature_flag_history`, `consent_logs` and `operator_audit_log` (append-only; the first three can be purged). It runs only the functions it calls; the four functions that run as the owner (`ensure_event_partitions`, `drop_old_event_partitions`, `due_flag_schedules`, `operator_usage`) ignore the caller's temporary objects and refuse arguments the app never sends.
+- `sheeptrack_app` (`DATABASE_URL`): reads and writes rows, subject to RLS. It cannot create, change or drop anything, truncate a table, read the event partitions or `_prisma_migrations` directly, create temporary objects, or edit `audit_log`, `feature_flag_history`, `consent_logs` and `operator_audit_log` (append-only; the first three can be purged). It runs only the functions it calls; the five functions that run as the owner (`ensure_event_partitions`, `drop_old_event_partitions`, `due_flag_schedules`, `operator_usage`, `custom_domain_index`) ignore the caller's temporary objects and refuse arguments the app never sends.
 - `sheeptrack_backup` (`DATABASE_BACKUP_URL`, optional): bypasses RLS and reads every table of this database only (grants per table, no `pg_read_all_data`), writes nothing and runs no function.
 
 `scripts/migrate.mjs` re-applies the role attributes, memberships and database privileges at every start; `src/e2e/db-grants.e2e.ts` checks all of the above. A new migration that adds a function must `GRANT EXECUTE ... TO sheeptrack_app` (functions start with no `EXECUTE` for anyone), and a `SECURITY DEFINER` one must set `search_path = public, pg_temp`.
@@ -25,8 +26,9 @@ Several replicas: only one runs each task (PostgreSQL session lock).
 `DATABASE_MIGRATE_URL` (startup migrations; also the backup connection when `DATABASE_BACKUP_URL` is not set), `DATABASE_BACKUP_URL` (read-only role `sheeptrack_backup` for the backup: the application role is subject to RLS and would see nothing; when set, `entrypoint.sh` starts the server without `DATABASE_MIGRATE_URL`), `METRICS_TOKEN`,
 `OPERATOR_EMAILS` (comma-separated list, verified email required), `REQUIRE_EMAIL_VERIFICATION` (default `true` in multi mode;
 do not set it to `false` in multi-tenant production), `SIGNUP_RATE_PER_HOUR` (default 5 per IP), `ORG_DELETION_GRACE_DAYS` (default 14),
-`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS` (default `false`, see S3 export),
-`EXPORT_CONCURRENCY` (default 2: data exports running at once; each holds a database connection for up to 10 minutes).
+`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS` (default `false`, see S3 export), `ALERTS_ALLOW_PRIVATE_TARGETS` (default `false`, see Alerts),
+`EXPORT_CONCURRENCY` (default 2: data exports running at once; each holds a database connection for up to 10 minutes),
+`CUSTOM_DOMAIN_CNAME_TARGET`, `DOKPLOY_URL`, `DOKPLOY_API_KEY`, `DOKPLOY_APPLICATION_ID`, `DOKPLOY_COMPOSE_ID`, `DOKPLOY_SERVICE_NAME`, `DOKPLOY_PORT` (see Custom tracking domains).
 
 Backup health on `/metrics`: `sheeptrack_backup_last_success_timestamp_seconds` (0 until a backup succeeds since the process started) and `sheeptrack_backup_failures_total`. Alert when the first is older than about 26 hours or the second grows.
 Object storage client: `S3_CONNECT_TIMEOUT_MS` (default 5000), `S3_REQUEST_TIMEOUT_MS` (default 30000, an idle-socket timeout: a transfer
@@ -133,6 +135,88 @@ this module and stays free.
 - **Routes** (admin): `GET|PUT|DELETE /api/v1/organizations/:orgId/s3-export`, `POST .../test`, `POST .../run`. Audit actions `s3_export.configure` and
   `s3_export.remove`. The last failure is a short code (`unreachable`, `access_denied`, `invalid_credentials`, `no_such_bucket`, `endpoint_rejected`,
   `module_required`, `failed`), the raw error stays in the server log.
+
+## Alerts (module `alerts`)
+
+A member defines rules per project (*Alerts* in the sidebar, under "Steer") and is told by e-mail, Slack or a signed webhook when one goes too far. Code:
+`ee/server/src/alerts/`; the core only provides the tables (`alert_rules`, RLS; `organizations.alerts_enabled`, `users.language`), `AnalyticsService` (the
+analyses the dashboard uses) and `ssrf.ts`.
+
+- **What is watched**: the count of an event, page views (all, or of URLs containing a text), JavaScript errors (`$error` events, the ones behind *Errors*),
+  unique visitors, or the conversion rate of a funnel. Optionally one environment. Everything is read through the normal analyses (trends, web analytics,
+  funnels), so the numbers are the dashboard's.
+- **When it triggers**: above or below a value, or a drop or rise of at least X % compared with the window just before. Window: the last hour or the last 24
+  hours (rolling, ending now). A previous value of 0 gives no percentage: the rule stays silent. A funnel is a copy of a funnel saved in a dashboard (deleting the
+  widget does not change the alert); it is measured on the people who entered it one window ago, with the conversion window capped at the alert window, so
+  that both windows compared had time to finish.
+- **Schedule**: a timer in each replica (every minute) takes the `alerts.tick` advisory lock, so only one replica works; each rule is looked at every 5 minutes
+  (hour window) or 15 minutes (day window); four rules at a time. An organization that has no enabled rule is not read (flag `organizations.alerts_enabled`); one
+  that lost the module is skipped: its rules stay readable and deletable but nothing is evaluated or sent. A value that could not be read (analytics busy, timeout)
+  changes nothing and shows as "the last check could not read the value".
+- **Fire once**: `unknown | ok` to `firing` sends the alert, `firing` to `ok` sends "back to normal", nothing in between. The state moves with a conditional update
+  (same revision, same state), so two evaluations at once send one notice. Editing the definition, or turning the rule off and on, starts it over.
+- **Channels**: e-mail to chosen members (their address is read when sending, so someone who left receives nothing; the mail is in the recipient's language,
+  `users.language`, set by the dashboard, English when unknown); Slack incoming webhook URL; generic webhook (JSON POST, `X-SheepTrack-Event`,
+  `X-SheepTrack-Delivery` and `X-SheepTrack-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, per-rule secret `whsec_...` shown once, replaceable). Slack and
+  webhook URLs and the secret are stored encrypted (`ENCRYPTION_KEY`) and never returned (only the host). A failing channel never blocks the others; each shows its
+  last send and last error (short code: `http_500`, `timeout`, `blocked_address`, `smtp_error`, ...), never what the remote side answered. A notice that failed is
+  tried again at the next evaluations, 3 attempts in all, to the channels (and people) that failed only.
+- **Outbound safety**: URLs go through the SSRF guard (`safeFetch`: https only, every resolved address public and pinned at connection time, no redirects, 10 s, no
+  credentials in the URL), when saving, testing and each send. `ALERTS_ALLOW_PRIVATE_TARGETS=true` also accepts http and private addresses, for a self-hosted
+  instance whose users are trusted (Mattermost, a receiver on the internal network); keep it `false` on a shared instance. Without `SMTP_URL`, the e-mail channel
+  reports `smtp_not_configured`.
+- **Limits**: 50 alerts per project, 20 recipients per alert, 20 tests per minute per organization.
+- **Routes** (member): see `docs/api.md`, "Alerts". Audit actions `alert.create`, `alert.update`, `alert.delete`, `alert.webhook_secret_rotate`.
+
+## Custom tracking domains (module `custom_domain`)
+
+A project can send its data to a subdomain of the customer's site (`stats.client.com`) instead of the instance address, so ad blockers and tracking
+protection lists drop fewer events (*Settings > Installation > Custom tracking domain*, admins). Code: `ee/server/src/custom-domain/`; the core holds the
+`custom_domains` table (RLS), the owner function `custom_domain_index()` (the host index read by every replica, no token, at most 50,000 rows), the
+`CUSTOM_HOSTS` token, the host middleware (`apps/server/src/modules/custom-hosts.ts`) and the checks in ingestion.
+
+- **Setup on the instance**: `CUSTOM_DOMAIN_CNAME_TARGET` is the host customers point their CNAME at (default: the host of `PUBLIC_URL`). It must
+  resolve to the proxy that serves the app. With `DOKPLOY_URL`, `DOKPLOY_API_KEY` and `DOKPLOY_APPLICATION_ID` (or `DOKPLOY_COMPOSE_ID` with
+  `DOKPLOY_SERVICE_NAME`, default `app`), the server adds each verified host to that service in Dokploy (`domain.create`, port `DOKPLOY_PORT`,
+  default 3000, HTTPS with a Let's Encrypt certificate) and removes it later (`domain.delete`). Set all of them or none: a partial set stops startup.
+  The API key needs the right to manage the domains of that service. Calls time out after 10 s and never follow redirects.
+- **Compose service**: Dokploy applies a compose's domains at the next deployment only. The server does not redeploy on its own: *Administration >
+  Domains* shows a "Redeploy now" button (`compose.redeploy`), or the hosts go live with the next release.
+- **Without Dokploy (manual mode)**: verified domains wait in *Administration > Domains > To do by hand*. Add the host name (the ASCII form shown under
+  the name, for internationalized names) in the proxy, then click "Mark active". A domain also turns active by itself as soon as
+  `https://<host>/.well-known/sheeptrack-domain` answers with its id.
+- **Customer side**: a CNAME `stats.client.com → <target>` and a TXT `_sheeptrack-domain.stats.client.com` = `sheeptrack-domain=<token>`. The TXT
+  proves ownership: a name verified by one organization cannot be claimed by another (unique index on verified names), and an unverified claim blocks
+  nobody. A CNAME-less setup is accepted when the A/AAAA addresses match the target's. Up to 5 domains per project.
+- **States**: `pending_dns` (records missing or wrong, reason shown), `cert_pending` (registered in Dokploy, waiting for HTTPS),
+  `waiting_operator` (manual mode), `active`, `error` (a verified domain whose records moved away, or a Dokploy failure: `dokploy_unreachable`,
+  `dokploy_rejected`), `removed`. The reason is a short code (`cname_missing`, `cname_elsewhere`, `a_elsewhere`, `txt_missing`, `txt_mismatch`,
+  `dns_timeout`, `module_required`, `hostname_taken`, `https_failed`, ...) plus a short detail.
+- **Checks**: every minute, at most 50 due domains (advisory lock, one replica): waiting for DNS every 5 minutes for 48 hours then every 6 hours, waiting
+  for HTTPS every 2 minutes for the first hour then every 15 minutes, active ones every 6 hours (a failing HTTPS probe on an active domain is
+  only reported, as `https_failed`, since the operator may route it where the probe cannot see). "Check now" is limited to once per 10 seconds per
+  domain (429). DNS lookups: 3 s per try, 2 tries; a lookup timeout never changes a verified domain.
+- **What a custom host serves**: only `/i/v1/*` (ingestion), `/sdk/*` (the SDK and its chunks) and `/.well-known/sheeptrack-domain`. Everything else
+  answers 404: dashboard, `/api`, `/mcp`, auth, share links, player, `llms.txt`. Cookies are dropped in both directions. A host is bound to its
+  project: another project's key gets 403 there. The project's allowed origins still apply. A Host header that is no host name gets 404. Until a
+  replica has loaded the host index once (database down at startup), names with a dot that are not its own answer 503; loopback, IP addresses and
+  single-label service names stay open for health checks. A newly verified host can still reach the full app on another replica for up to 30 s
+  (index refresh), before its proxy route and certificate exist in practice.
+- **Losing the module**: adding and checking need the module (402); reading and removal stay open. Domains already verified keep working for 30 days
+  (`module_lost_at`, banner in the settings with the end date), then ingestion on them answers **402 `module_required`**. The SDK treats 402 as
+  final, so it does not retry. Getting the module back before or after that clears the date. Data sent to the instance address is not affected.
+- **Removal**: an unverified domain is deleted at once. A verified one becomes `removed` and keeps answering 404 on everything; with Dokploy it is
+  removed from Dokploy (retried every minute until it works; skipped when a live domain of the same name uses that entry) and the row is purged
+  30 days later, once the host no longer reaches the instance (a compose keeps its old domains until a redeploy; until then the row stays and the
+  log warns). In manual mode, take it out of the proxy, then click "Removed from the proxy" in *Administration > Domains* (refused while the host
+  still reaches the instance). Deleting a project does the same for its domains.
+- **A stale verified claim**: a verified domain whose DNS moved away goes to `error` and keeps its name. The operator can release it ("Release the
+  name"): it becomes `removed`, leaves Dokploy, and another organization can then verify the name.
+- **Limit**: deleting an organization deletes its rows at once (cascade), so its hosts are not removed from Dokploy: remove them by hand.
+- **Routes**: `GET|POST /api/v1/projects/:projectId/custom-domains`, `POST .../:id/check`, `DELETE .../:id` (admin; viewers can read). Operator:
+  `GET /api/v1/operator/custom-domains`, `POST .../:id/activate`, `POST .../:id/forget`, `POST .../redeploy`. Audit actions `custom_domain.add`,
+  `custom_domain.remove`, and on the operator's side `custom_domain.activate`, `custom_domain.release`, `custom_domain.forget` (also in the operator journal).
+- **Self-hosted instance (`TENANCY_MODE=single`)**: the SDK already sends to your own domain, so the module is rarely useful there; the settings say so.
 
 ## Billing (Stripe, multi mode)
 
