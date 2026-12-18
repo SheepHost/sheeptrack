@@ -24,7 +24,20 @@ describe('LanguageSync', () => {
   it('sends the language when the server holds none', async () => {
     const { setLanguage, auth } = await run(null, 'fr');
     expect(setLanguage).toHaveBeenCalledExactlyOnceWith('fr');
-    expect(auth.user()?.language).toBe('fr');
+    expect(auth.language()).toBe('fr');
+  });
+  it('saving the language leaves the user object alone, so the workspace does not load its lists again', async () => {
+    const { auth } = await run(null, 'fr');
+    const before = auth.user();
+    auth.setLanguage('en');
+    expect(auth.user()).toBe(before);
+    expect(auth.language()).toBe('en');
+  });
+  it('after saving one language, going back to the one the server first held is sent again', async () => {
+    const { setLanguage, settings } = await run('en', 'fr');
+    settings.set({ lang: 'en' });
+    await settle();
+    expect(setLanguage.mock.calls).toEqual([['fr'], ['en']]);
   });
   it('sends it when the server holds another one', async () => expect((await run('en', 'fr')).setLanguage).toHaveBeenCalledWith('fr'));
   it('sends nothing when both agree', async () => expect((await run('fr', 'fr')).setLanguage).not.toHaveBeenCalled());
