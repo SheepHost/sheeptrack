@@ -21,6 +21,8 @@ import { UsageService, usagePeriod, type OrgLimits } from '../core/usage.service
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { UUID_RE } from '../auth/auth.guard.js';
 import { ipBucket, sniffApiKey } from './guard.lib.js';
+import { customHostOf, graceOver } from '../modules/custom-hosts.js';
+import { ModuleRequiredException } from '../modules/gate.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import { effectiveActive, toFlagDefinition } from '../flags/flags.lib.js';
 import {
@@ -197,11 +199,23 @@ export class IngestService {
     if (!p) return this.authFailed();
     if (this.proven.size < MAX_PROVEN_KEYS) this.proven.set(apiKey, Date.now() + CACHE_MS);
     if (p.suspended) throw new ForbiddenException('Organization suspended');
+    this.checkCustomHost(req, p);
     const appId = typeof req.headers['x-app-id'] === 'string' ? req.headers['x-app-id'] : undefined;
     // A same-origin GET (config, flag definitions through a first-party proxy) carries no Origin: its Referer names the page's origin.
     const origin = req.headers.origin ?? (req.method === 'GET' && !appId ? refererOrigin(req.headers.referer) : undefined);
     if (!originAllowed(p, origin, appId)) throw new ForbiddenException('Origin not allowed');
     return p;
+  }
+
+  /**
+   * On a customer tracking domain (module custom_domain): only the key of the project the domain belongs to, checked on every request
+   * (not cached with the key). After the grace period of an organization that lost the module: 402, which the SDKs treat as final (no retry).
+   */
+  private checkCustomHost(req: Request, p: ProjectCtx) {
+    const host = customHostOf(req);
+    if (!host) return;
+    if (host.projectId !== p.id) throw new ForbiddenException('This domain belongs to another project');
+    if (graceOver(host)) throw new ModuleRequiredException('custom_domain');
   }
 
   private isProven(apiKey: string): boolean {
@@ -243,7 +257,11 @@ export class IngestService {
     if (wait) throw new TooManyRequestsException(wait);
     const p = typeof key === 'string' && key.startsWith('pk_') && key.length <= 100 && isStorableText(key) ? await this.project(key) : null;
     if (!p) return { ok: false, checks: [{ id: 'key', ok: false, message: 'Unknown public key', fix: 'Copy the project public key (pk_…) from Settings > Installation.' }] };
+    const host = customHostOf(req);
+    // Another project's key on a customer domain: say only that, nothing about that project.
+    if (host && host.projectId !== p.id) return { ok: false, checks: [{ id: 'domain', ok: false, message: `${host.hostname} belongs to another project: its ingestion refuses this key (403)`, fix: 'Use the host shown in Settings > Installation of this key\'s project, or the instance URL.' }] };
     const checks: DoctorCheck[] = [{ id: 'key', ok: true, message: 'Public key is valid' }];
+    if (host && graceOver(host)) checks.push({ id: 'domain', ok: false, message: `The custom domain ${host.hostname} is off: the organization no longer has the custom_domain module (402)`, fix: 'Switch the module back on in Organization > Plan, or point the SDK at the instance URL.' });
     if (p.suspended) checks.push({ id: 'organization', ok: false, message: 'Organization suspended: ingestion is refused', fix: 'Contact the instance operator.' });
     if (origin) {
       const ok = originAllowed(p, origin);

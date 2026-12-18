@@ -9,6 +9,7 @@ import { SettingsApi } from './settings.api';
 import { FRAMEWORKS, FirstEvent, Framework, agentPrompts, firstEvent, hasEvents, siteOrigin, snippetFor } from './settings.logic';
 import { HelpLink } from '../help/help-link';
 import { SettingsNoProject } from './no-project';
+import { SettingsCustomDomain } from './settings-custom-domain';
 
 type Probe = 'waiting' | 'received' | 'unavailable' | 'gaveUp';
 const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
@@ -16,7 +17,7 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
 /** UC1: copy the snippet for your stack, then watch "first events received" flip live (light poll, paused when the tab is hidden). */
 @Component({
   selector: 'st-settings-install-page',
-  imports: [HelpLink, SettingsNoProject, Badge, Button, Input, RouterLink, SegmentedControl, Skeleton],
+  imports: [HelpLink, SettingsNoProject, SettingsCustomDomain, Badge, Button, Input, RouterLink, SegmentedControl, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -52,7 +53,7 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
           <div class="agent stack">
             <div class="row tight">
               <h3>{{ t('install.agent.title') }}</h3>
-              @if (host()) { <a class="small" [href]="host() + '/llms.txt'" target="_blank" rel="noopener">llms.txt</a> }
+              @if (host()) { <a class="small" [href]="docsHost() + '/llms.txt'" target="_blank" rel="noopener">llms.txt</a> }
             </div>
             <p class="muted small">{{ t('install.agent.hint') }}</p>
             <ul class="prompts" role="list">
@@ -111,6 +112,8 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
             }
           }
         </section>
+
+        <st-settings-custom-domain [projectId]="project()!.id" [admin]="ws.isAdmin() && ws.can('manage_project')" (changed)="reloadSnippet()" />
       }
     </div>
   `,
@@ -158,7 +161,10 @@ export class SettingsInstallPage {
   protected readonly first = signal<FirstEvent | null>(null);
   private readonly attempt = signal(0); // "Check again" after giving up restarts the poll
   protected readonly fw = signal<string>('html');
+  /** Where the SDK sends: the instance, or the project's active custom tracking domain. */
   protected readonly host = signal('');
+  /** The instance itself (llms.txt, the dashboard), whatever the SDK host is. */
+  protected readonly docsHost = signal('');
   protected readonly probe = signal<Probe>('waiting');
   protected readonly options = computed(() => FRAMEWORKS.map((f) => ({ value: f, label: this.t('install.fw.' + f) })));
   protected readonly code = computed(() => snippetFor(this.fw() as Framework, this.project()?.publicKey ?? '', this.host()));
@@ -171,7 +177,7 @@ export class SettingsInstallPage {
   protected readonly next = [
     { key: 'events', link: '/help/evenements-personnalises' }, { key: 'funnels', link: '/funnels' }, { key: 'consent', link: '/settings/consent' },
   ];
-  protected readonly prompts = computed(() => agentPrompts(this.project()?.publicKey ?? '', this.host()));
+  protected readonly prompts = computed(() => agentPrompts(this.project()?.publicKey ?? '', this.host(), this.docsHost() || this.host()));
 
   constructor() {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -183,9 +189,8 @@ export class SettingsInstallPage {
       if (!p) return;
       const id = ++run, started = Date.now();
       untracked(() => {
-        this.probe.set('waiting'); this.host.set(''); this.first.set(null);
-        // The instance's public URL comes from the server so the snippet is right behind a proxy.
-        firstValueFrom(this.api.snippet(p.id)).then((s) => id === run && this.host.set(s.host), () => id === run && this.host.set(location.origin));
+        this.probe.set('waiting'); this.host.set(''); this.docsHost.set(''); this.first.set(null);
+        this.loadSnippet(p.id, () => id === run);
         const tick = async () => {
           if (id !== run) return;
           if (!document.hidden) {
@@ -203,6 +208,20 @@ export class SettingsInstallPage {
   }
 
   protected recheck(): void { this.attempt.update((n) => n + 1); }
+
+  /** The instance's public URL (and the custom domain, when active) come from the server, so the snippet is right behind a proxy. */
+  private loadSnippet(projectId: string, current: () => boolean): void {
+    firstValueFrom(this.api.snippet(projectId)).then(
+      (s) => { if (current()) { this.host.set(s.host); this.docsHost.set(s.instanceHost ?? s.host); } },
+      () => { if (current()) { this.host.set(location.origin); this.docsHost.set(location.origin); } },
+    );
+  }
+
+  /** A custom domain turned active or went away: the snippet changes host. */
+  protected reloadSnippet(): void {
+    const p = this.project();
+    if (p) this.loadSnippet(p.id, () => this.project()?.id === p.id);
+  }
 
   /** Step 1 inline: the most common reason nothing arrives is a missing allowed origin. */
   protected async addOrigin(e: Event): Promise<void> {

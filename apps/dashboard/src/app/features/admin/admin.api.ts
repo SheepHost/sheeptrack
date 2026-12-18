@@ -64,12 +64,24 @@ export interface AdminProduct { key: string; kind: 'plan' | 'project' | 'module'
 export interface AdminBillingSettings { defaultCurrency: string; freeLimits: AdminLimits; premiumLimits: AdminLimits; enterpriseLimits: AdminLimits }
 export interface AdminBilling { settings: AdminBillingSettings | null; products: AdminProduct[] }
 
+/** GET /operator/custom-domains: every customer tracking domain of the instance (paid module custom_domain). */
+export interface AdminCustomDomain {
+  id: string; hostname: string; displayName: string; status: 'pending_dns' | 'waiting_operator' | 'cert_pending' | 'active' | 'error' | 'removed';
+  lastError: string | null; lastErrorDetail: string | null; verifiedAt: string | null; activatedAt: string | null; removedAt: string | null; createdAt: string;
+  moduleLostAt: string | null; inDokploy: boolean; organizationId: string; organizationName: string; projectName: string | null;
+}
+export interface AdminCustomDomains { mode: 'dokploy' | 'manual'; needsRedeploy: boolean; target: string; domains: AdminCustomDomain[] }
+
 @Injectable({ providedIn: 'root' })
 export class AdminApi {
   private readonly http = inject(HttpClient);
   private readonly op = (p: string) => apiUrl(`/operator${p}`);
 
   overview() { return this.http.get<AdminOverview>(this.op('/overview')); }
+  customDomains() { return this.http.get<AdminCustomDomains>(this.op('/custom-domains')); }
+  activateCustomDomain(id: string) { return this.http.post<{ id: string; status: 'active' }>(this.op(`/custom-domains/${seg(id)}/activate`), {}); }
+  forgetCustomDomain(id: string) { return this.http.post<{ forgotten: boolean }>(this.op(`/custom-domains/${seg(id)}/forget`), {}); }
+  redeployForDomains() { return this.http.post<{ requested: boolean }>(this.op('/custom-domains/redeploy'), {}); }
   journal(before?: string) { return this.http.get<AdminJournalPage>(this.op('/audit'), { params: before ? new HttpParams().set('before', before).set('limit', 25) : new HttpParams().set('limit', 25) }); }
 
   orgs(q: OrgListQuery) {

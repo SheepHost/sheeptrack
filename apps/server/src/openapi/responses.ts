@@ -106,7 +106,10 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
     removed: arr(en(...CAPABILITIES)), capabilities: arr(en(...CAPABILITIES)),
     inactive: { ...bool, description: 'True when the server cannot apply the custom role (commercial edition absent): the strict fallback applies' },
   }),
-  ProjectSnippet: obj({ publicKey: str, host: str, script: str, npm: str }),
+  ProjectSnippet: obj({
+    publicKey: str, host: { ...str, description: 'Where the SDK sends: the project\'s active custom tracking domain, else the instance' },
+    instanceHost: { ...str, description: 'The instance address (dashboard, API, llms.txt)' }, script: str, npm: str,
+  }),
 
   FeatureFlagRow: obj(flagProps),
   Flag: obj({ ...flagProps, effectiveActive: { ...bool, description: 'Value actually served once the dependency flag is applied' } }),

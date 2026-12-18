@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Logger, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Logger, Delete, ForbiddenException, Get, HttpCode, Inject, NotFoundException, Optional, Param, Patch, Post, Put } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
@@ -11,6 +11,7 @@ import { EntitlementsService } from '../billing/entitlements.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { MinRole, Resource, Tenant, Capability, NoCapability } from '../auth/decorators.js';
 import { IngestService } from '../ingest/ingest.service.js';
+import { CUSTOM_HOSTS, type CustomHosts } from '../modules/custom-hosts.js';
 import { PurgeService } from '../retention/purge.service.js';
 import { revokeAboveRole } from '../orgs/revocation.js';
 import { Restrictions, effectiveRole } from '../auth/restrictions.service.js';
@@ -24,7 +25,11 @@ const keySelect = { id: true, name: true, prefix: true, scopes: true, createdAt:
 export class ProjectsController {
   private readonly log = new Logger('Projects');
 
-  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly purge: PurgeService, private readonly ingest: IngestService, private readonly entitlements: EntitlementsService, private readonly restrictions: Restrictions) {}
+  constructor(
+    private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly purge: PurgeService, private readonly ingest: IngestService, private readonly entitlements: EntitlementsService,
+    private readonly restrictions: Restrictions,
+    @Optional() @Inject(CUSTOM_HOSTS) private readonly customHosts?: CustomHosts,
+  ) {}
 
   /** The DTO checks the shape with Intl; PostgreSQL has the last word, since it is the one that runs `AT TIME ZONE` (its tzdata can differ from the runtime's). */
   private async assertTimeZone(tz: string | undefined) {
@@ -148,10 +153,12 @@ export class ProjectsController {
   @Get(':projectId/snippet')
   async snippet(@Param('projectId') id: string) {
     const { publicKey } = await this.prisma.project.findUniqueOrThrow({ where: { id }, select: { publicKey: true } });
-    const host = config.publicUrl;
+    // An active custom tracking domain (module custom_domain) replaces the instance URL in the SDK snippet; the rest (llms.txt, dashboard) stays on the instance.
+    const host = (await this.customHosts?.activeHostFor(id)) ?? config.publicUrl;
     return {
       publicKey,
       host,
+      instanceHost: config.publicUrl,
       script: `<script src="${host}/sdk/sheeptrack.js" data-key="${publicKey}" data-host="${host}" defer></script>`,
       npm: `npm install @sheeptrack/web\n\nimport { init } from '@sheeptrack/web';\ninit('${publicKey}', { host: '${host}' });`,
     };

@@ -32,3 +32,6 @@ Lists show `i18n.recent(d)` ("Today, 10:09" / "Yesterday, 10:09", full date beyo
 
 ## Settings
 `Settings` (`core/settings.ts`): `reducedMotion()` signal (user setting wins over OS) - check it before any JS animation. Theme / transparency are handled by CSS via `data-*` on `<html>`.
+
+## Paid modules
+Wrap a premium section in `<st-premium-gate module="<key>">` (`features/organization/premium-gate.ts`): locked, it shows the plan or licence call to action; unlocked, its content. Keep reading and removal open when the module is lost, as the server does. Custom tracking domain (`custom_domain`): `features/settings/settings-custom-domain.ts` in *Settings > Installation* (the snippet and agent prompts switch to the active domain), operator side in `features/admin/admin-domains.page.ts` (*Administration > Domains*).
