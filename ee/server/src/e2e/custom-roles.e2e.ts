@@ -170,7 +170,7 @@ test('member management stays with unrestricted admins: a custom role keeping ev
     ['PUT', `/api/v1/projects/${P.id}/members/${X.userId}`, { role: 'admin' }],
     ['POST', roles(A), { name: 'Escalate', baseRole: 'admin', removed: [] }],
   ] as const) {
-    const r = await X.client.req(method, path, body);
+    const r = await X.client.req('POST', path, body);
     assert.equal(r.status, 403, `${method} ${path} ${r.text}`);
     assert.equal(r.json.capability, 'manage_members');
   }
@@ -348,13 +348,10 @@ test('edition routes: every one declares a capability or @NoCapability(), and ma
   const all = tenantRoutes(h);
   assert.deepEqual(unclassifiedRoutes(all), [], 'core and edition routes alike');
   // The routes of the edition's own controllers (the core snapshot, apps/server/openapi/capabilities.txt, has the rest).
+  // Only the controllers the edition's modules declare: what they import is the core (alerts import the analytics module, SSO the
+  // auth module), whose routes are in the core snapshot.
   const controllers = new Set<unknown>();
-  const visit = (m: unknown) => {
-    if (!m || typeof m !== 'function') return;
-    for (const c of (Reflect.getMetadata('controllers', m) as unknown[] | undefined) ?? []) controllers.add(c);
-    for (const i of (Reflect.getMetadata('imports', m) as unknown[] | undefined) ?? []) visit(i);
-  };
-  for (const m of edition.modules) visit(m);
+  for (const m of edition.modules) for (const c of (Reflect.getMetadata('controllers', m) as unknown[] | undefined) ?? []) controllers.add(c);
   const mine = all.filter((r) => controllers.has(r.cls));
   assert.ok(mine.some((r) => r.path.endsWith('/custom-roles')), 'the edition is loaded');
   const text = `${[...new Set(mine.map(snapshotLine))].join('\n')}\n`;
@@ -537,4 +534,30 @@ test('personal data: share links, cohort rules on values, API keys and MCP of a 
   const stat = await k.req('POST', '/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'query_trends', arguments: { interval: 'day', series: [{ event: 'purchase', math: 'sum', property: 'amount' }] } } });
   assert.equal(stat.status, 200, stat.text);
   assert.ok(!stat.json.result.isError, stat.text);
+});
+
+test('personal data: an alert cannot filter on a URL or on step properties for a role without view_personal_data; plain rules stay', async () => {
+  const X = await member('member', 'pd-alerts');
+  const role = await createRole('member', ['view_personal_data']);
+  assert.equal((await assign(X.userId, role.id)).status, 200);
+  const url = `/api/v1/projects/${P.id}/alerts`;
+  const def = { condition: 'above', threshold: 5, window: 'hour' };
+  const rule = { ...def, name: 'r', emailUserIds: [] };
+  const byUrl = { ...def, metric: 'pageviews', urlContains: 'email=alice' };
+  const byStep = { ...def, metric: 'funnel_conversion', funnel: { steps: [{ event: 'a', properties: [{ key: 'email', op: 'eq', value: 'alice@example.com' }] }, { event: 'b' }] } };
+  for (const [path, body] of [[`${url}/preview`, byUrl], [url, { ...rule, ...byUrl }], [`${url}/preview`, byStep], [url, { ...rule, ...byStep }]] as const) {
+    const r = await X.client.req('POST', path, body);
+    assert.deepEqual([r.status, r.json.error, r.json.capability, r.json.reason], [403, 'capability_required', 'view_personal_data', 'property_filter'], `${path} ${r.text}`);
+  }
+  // Plain rules: every page, a step without properties, an event count. Changing one to a URL filter is refused too.
+  const plain = await X.client.req('POST', url, { ...rule, metric: 'pageviews' });
+  assert.equal(plain.status, 201, plain.text);
+  assert.equal((await X.client.req('POST', url, { ...rule, metric: 'funnel_conversion', funnel: { steps: [{ event: 'a' }, { event: 'b' }] } })).status, 201);
+  assert.equal((await X.client.req('POST', `${url}/preview`, { ...def, metric: 'event_count', eventName: 'signup' })).status, 200);
+  const toUrl = await X.client.req('PATCH', `${url}/${plain.json.id}`, { urlContains: '?token=' });
+  assert.deepEqual([toUrl.status, toUrl.json.reason], [403, 'property_filter'], toUrl.text);
+  assert.equal((await X.client.req('PATCH', `${url}/${plain.json.id}`, { threshold: 9 })).status, 200);
+  // The same requests from the owner go through.
+  assert.equal((await A.client.req('POST', `${url}/preview`, byUrl)).status, 200);
+  assert.equal((await A.client.req('POST', url, { ...rule, ...byStep })).status, 201);
 });

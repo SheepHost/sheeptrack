@@ -185,6 +185,11 @@ export const config = {
    * Leave it false on a shared (hosted) instance; a self-hosted operator that trusts its administrators can allow it.
    */
   s3Export: { allowPrivateEndpoints: e.S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS === 'true' },
+  /**
+   * Paid module `alerts`: Slack and webhook URLs must be public https addresses (SSRF guard). true also accepts http and private addresses,
+   * for a self-hosted instance whose administrators are trusted (a Mattermost or webhook receiver on the internal network). Never on a shared instance.
+   */
+  alerts: { allowPrivateTargets: e.ALERTS_ALLOW_PRIVATE_TARGETS === 'true' },
   /** `custom_domain` module: the CNAME target shown to customers and the optional Dokploy registration (see dokploySettings). */
   customDomain: { cnameTarget: cnameTarget(e, e.PUBLIC_URL ?? 'http://localhost:3000'), dokploy: dokploySettings(e) },
   /** Plan name given to new organizations and to those whose subscription ends (the free tier). Unset = no plan. */

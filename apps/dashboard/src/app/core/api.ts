@@ -80,6 +80,8 @@ export class AuthApi {
   signup(b: { email: string; password: string; name?: string; organizationName?: string }) { return this.http.post<Me | VerificationRequired>(apiUrl('/auth/signup'), b); }
   logout() { return this.http.post<void>(apiUrl('/auth/logout'), {}); }
   me() { return this.http.get<Me>(apiUrl('/me')); }
+  /** Tells the server the language of the e-mails this person receives. */
+  setLanguage(language: 'fr' | 'en') { return this.http.put<{ language: 'fr' | 'en' }>(apiUrl('/me/language'), { language }); }
   switchOrg(organizationId: string) { return this.http.post<Me>(apiUrl('/me/switch-org'), { organizationId }); }
   totpEnroll() { return this.http.post<{ secret: string; otpauthUrl: string }>(apiUrl('/auth/totp/enroll'), {}); }
   /** The backup codes come back once, with the confirmation. */

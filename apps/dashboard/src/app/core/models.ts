@@ -1,7 +1,7 @@
 // Hand-written from /api/docs-json (Prisma entities are returned as-is, hence camelCase).
 export type Role = 'owner' | 'admin' | 'member' | 'viewer';
 export const ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
-export interface User { id: string; email: string; name?: string | null; totpEnabled?: boolean; /** False for an SSO-only account (absent on older servers: treated as true). */ hasPassword?: boolean; /** Unused backup codes; only present while TOTP is on. */ backupCodesRemaining?: number }
+export interface User { id: string; email: string; name?: string | null; /** Language of the e-mails the product sends (alerts...); null until the dashboard sent its own. Absent on older servers. */ language?: 'fr' | 'en' | null; totpEnabled?: boolean; /** False for an SSO-only account (absent on older servers: treated as true). */ hasPassword?: boolean; /** Unused backup codes; only present while TOTP is on. */ backupCodesRemaining?: number }
 /** What a custom role (module custom_roles) can take away from its base role. Mirrors apps/server/src/auth/capabilities.ts. */
 export const CAPABILITIES = [
   'view_replays', 'view_personal_data', 'export_data', 'manage_flags', 'manage_experiments', 'manage_cohorts', 'edit_dashboards', 'manage_issues',

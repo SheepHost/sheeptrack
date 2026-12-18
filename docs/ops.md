@@ -6,6 +6,7 @@
 |---|---|---|
 | 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of persons (with their identity links and cohort memberships), orphaned identity links, issues not seen within the event retention and replay AI summaries older than the replay retention (all per project, in batches), purge of `consent_logs`, purge of `audit_log` (`AUDIT_LOG_RETENTION_DAYS`, longer with the `audit_log_advanced` module; an organization whose module check fails is skipped until the next run), deletion of organizations whose grace period has elapsed |
 
+| every minute | `alerts` | module `alerts` (see Alerts): evaluates the alert rules whose turn has come, under the `alerts.tick` lock |
 | 03:00 | `reconcile` | S3 blobs without a row / rows without a blob (objects younger than 24 h are ignored) |
 | 03:45 | `metering` | compares `org_usage` with the stored data; a gap > 1 % = warning + metrics `sheeptrack_usage_drift_ratio_max`, `sheeptrack_usage_drift_organizations` |
 | 04:15 | `backup` | `pg_dump` (custom format, compressed) to `s3://<backup bucket>/backups/` (`BACKUP_S3_BUCKET`, the live bucket if unset), 14 days of retention |
@@ -25,7 +26,7 @@ Several replicas: only one runs each task (PostgreSQL session lock).
 `DATABASE_MIGRATE_URL` (startup migrations; also the backup connection when `DATABASE_BACKUP_URL` is not set), `DATABASE_BACKUP_URL` (read-only role `sheeptrack_backup` for the backup: the application role is subject to RLS and would see nothing; when set, `entrypoint.sh` starts the server without `DATABASE_MIGRATE_URL`), `METRICS_TOKEN`,
 `OPERATOR_EMAILS` (comma-separated list, verified email required), `REQUIRE_EMAIL_VERIFICATION` (default `true` in multi mode;
 do not set it to `false` in multi-tenant production), `SIGNUP_RATE_PER_HOUR` (default 5 per IP), `ORG_DELETION_GRACE_DAYS` (default 14),
-`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS` (default `false`, see S3 export),
+`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS` (default `false`, see S3 export), `ALERTS_ALLOW_PRIVATE_TARGETS` (default `false`, see Alerts),
 `EXPORT_CONCURRENCY` (default 2: data exports running at once; each holds a database connection for up to 10 minutes),
 `CUSTOM_DOMAIN_CNAME_TARGET`, `DOKPLOY_URL`, `DOKPLOY_API_KEY`, `DOKPLOY_APPLICATION_ID`, `DOKPLOY_COMPOSE_ID`, `DOKPLOY_SERVICE_NAME`, `DOKPLOY_PORT` (see Custom tracking domains).
 
@@ -99,6 +100,38 @@ this module and stays free.
 - **Routes** (admin): `GET|PUT|DELETE /api/v1/organizations/:orgId/s3-export`, `POST .../test`, `POST .../run`. Audit actions `s3_export.configure` and
   `s3_export.remove`. The last failure is a short code (`unreachable`, `access_denied`, `invalid_credentials`, `no_such_bucket`, `endpoint_rejected`,
   `module_required`, `failed`), the raw error stays in the server log.
+
+## Alerts (module `alerts`)
+
+A member defines rules per project (*Alerts* in the sidebar, under "Steer") and is told by e-mail, Slack or a signed webhook when one goes too far. Code:
+`ee/server/src/alerts/`; the core only provides the tables (`alert_rules`, RLS; `organizations.alerts_enabled`, `users.language`), `AnalyticsService` (the
+analyses the dashboard uses) and `ssrf.ts`.
+
+- **What is watched**: the count of an event, page views (all, or of URLs containing a text), JavaScript errors (`$error` events, the ones behind *Errors*),
+  unique visitors, or the conversion rate of a funnel. Optionally one environment. Everything is read through the normal analyses (trends, web analytics,
+  funnels), so the numbers are the dashboard's.
+- **When it triggers**: above or below a value, or a drop or rise of at least X % compared with the window just before. Window: the last hour or the last 24
+  hours (rolling, ending now). A previous value of 0 gives no percentage: the rule stays silent. A funnel is a copy of a funnel saved in a dashboard (deleting the
+  widget does not change the alert); it is measured on the people who entered it one window ago, with the conversion window capped at the alert window, so
+  that both windows compared had time to finish.
+- **Schedule**: a timer in each replica (every minute) takes the `alerts.tick` advisory lock, so only one replica works; each rule is looked at every 5 minutes
+  (hour window) or 15 minutes (day window); four rules at a time. An organization that has no enabled rule is not read (flag `organizations.alerts_enabled`); one
+  that lost the module is skipped: its rules stay readable and deletable but nothing is evaluated or sent. A value that could not be read (analytics busy, timeout)
+  changes nothing and shows as "the last check could not read the value".
+- **Fire once**: `unknown | ok` to `firing` sends the alert, `firing` to `ok` sends "back to normal", nothing in between. The state moves with a conditional update
+  (same revision, same state), so two evaluations at once send one notice. Editing the definition, or turning the rule off and on, starts it over.
+- **Channels**: e-mail to chosen members (their address is read when sending, so someone who left receives nothing; the mail is in the recipient's language,
+  `users.language`, set by the dashboard, English when unknown); Slack incoming webhook URL; generic webhook (JSON POST, `X-SheepTrack-Event`,
+  `X-SheepTrack-Delivery` and `X-SheepTrack-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, per-rule secret `whsec_...` shown once, replaceable). Slack and
+  webhook URLs and the secret are stored encrypted (`ENCRYPTION_KEY`) and never returned (only the host). A failing channel never blocks the others; each shows its
+  last send and last error (short code: `http_500`, `timeout`, `blocked_address`, `smtp_error`, ...), never what the remote side answered. A notice that failed is
+  tried again at the next evaluations, 3 attempts in all, to the channels (and people) that failed only.
+- **Outbound safety**: URLs go through the SSRF guard (`safeFetch`: https only, every resolved address public and pinned at connection time, no redirects, 10 s, no
+  credentials in the URL), when saving, testing and each send. `ALERTS_ALLOW_PRIVATE_TARGETS=true` also accepts http and private addresses, for a self-hosted
+  instance whose users are trusted (Mattermost, a receiver on the internal network); keep it `false` on a shared instance. Without `SMTP_URL`, the e-mail channel
+  reports `smtp_not_configured`.
+- **Limits**: 50 alerts per project, 20 recipients per alert, 20 tests per minute per organization.
+- **Routes** (member): see `docs/api.md`, "Alerts". Audit actions `alert.create`, `alert.update`, `alert.delete`, `alert.webhook_secret_rotate`.
 
 ## Custom tracking domains (module `custom_domain`)
 
