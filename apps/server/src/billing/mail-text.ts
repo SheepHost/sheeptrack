@@ -1,5 +1,5 @@
 /**
- * Text of the billing e-mails the server sends on its own, in the recipient's language (`users.locale`, fr or en; anything else = en).
+ * Text of the billing e-mails the server sends on its own, in the recipient's language (`users.language`, fr or en; anything else = en).
  * Plain text, like the other e-mails of the server.
  */
 export type MailLocale = 'fr' | 'en';

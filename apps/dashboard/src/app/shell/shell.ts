@@ -2,14 +2,16 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, a
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
-import { Activity, BookOpen, Bug, Building2, ChartLine, CircleUser, Contrast, Ellipsis, Flag, FlaskConical, Flame, Funnel, Github, House, LayoutDashboard, ListFilter, LogOut, Play, Repeat, Route, Search, Settings as SettingsIcon, ShieldCheck, ShieldUser, SlidersHorizontal, TrendingUp, Users, X } from 'lucide-angular';
+import { Activity, Bell, BookOpen, Bug, Building2, ChartLine, CircleUser, Contrast, Ellipsis, Flag, FlaskConical, Flame, Funnel, House, LayoutDashboard, ListFilter, LogOut, Play, Repeat, Route, Search, Settings as SettingsIcon, ShieldCheck, ShieldUser, SlidersHorizontal, TrendingUp, Users, X } from 'lucide-angular';
 import { Auth } from '../core/auth';
 import { GlobalFilters, RangeKey } from '../core/filters';
 import { I18n } from '../core/i18n';
+import { LanguageSync } from '../core/language-sync';
 import { githubOf } from '../core/models';
 import { Settings } from '../core/settings';
 import { Workspace } from '../core/workspace';
 import { Badge } from '../ui/badge';
+import { GithubMark } from '../ui/brand-icons';
 import { Button } from '../ui/button';
 import { Command, CommandPalette, Commands } from '../ui/command-palette';
 import { DateRange, DateRangePicker } from '../ui/date-range';
@@ -265,7 +267,7 @@ export class Shell {
   protected readonly prefs = signal(false);
   private readonly paletteUsed = signal(false);
   private readonly guideCmds = signal<Command[]>([]);
-  protected readonly icons = { close: X, more: Ellipsis, search: Search, logout: LogOut, prefs: SlidersHorizontal, account: CircleUser, filter: ListFilter, help: BookOpen, github: Github, theme: Contrast };
+  protected readonly icons = { close: X, more: Ellipsis, search: Search, logout: LogOut, prefs: SlidersHorizontal, account: CircleUser, filter: ListFilter, help: BookOpen, github: GithubMark, theme: Contrast };
   /** Repo linked to the current project: the chip and its popover only exist when there is one. */
   protected readonly gh = computed(() => githubOf(this.ws.project()));
 
@@ -283,7 +285,7 @@ export class Shell {
       n('overview', House, ''),
       n('trends', TrendingUp, A), n('funnels', Funnel, A), n('retention', Repeat, A), n('paths', Route, A), n('events', Activity, A),
       n('sessions', Play, A), n('heatmaps', Flame, A), n('errors', Bug, A),
-      n('flags', Flag, P), n('experiments', FlaskConical, P), n('cohorts', Users, P), n('dashboards', LayoutDashboard, P),
+      n('flags', Flag, P), n('experiments', FlaskConical, P), n('cohorts', Users, P), n('dashboards', LayoutDashboard, P), n('alerts', Bell, P),
       // Settings > Consent has its own entry under "Piloter": Settings is not highlighted there.
       { ...n('settings', SettingsIcon, '', true), except: [CONSENT] }, n('organization', Building2, '', true),
       ...(this.auth.isOperator() ? [n('admin', ShieldUser, '', true)] : []), n('help', BookOpen, ''),
@@ -349,6 +351,7 @@ export class Shell {
   protected readonly range = computed<DateRange>(() => { const f = this.filters.value(); return { range: f.range, from: f.from, to: f.to }; });
 
   constructor() {
+    inject(LanguageSync); // the language of the e-mails the server sends follows the one chosen here
     if (typeof matchMedia === 'function') {
       const mq = matchMedia('(max-width: 900px)');
       const on = () => this.narrow.set(mq.matches);

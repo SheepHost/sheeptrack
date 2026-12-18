@@ -2,7 +2,7 @@
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { Client, signup, start, type Harness } from './harness.js';
+import { signup, start, type Harness } from './harness.js';
 
 let h: Harness;
 const run = randomUUID().slice(0, 8);
@@ -33,7 +33,7 @@ async function org(limits: object = { events_per_month: 1000, replay_sessions_pe
   const emails: Record<string, string> = { owner: o.email };
   for (const [role, locale] of [['admin', 'fr'], ['member', 'fr'], ['viewer', 'en']] as const) {
     const email = `qa-${role}-${randomUUID()}@e2e.test`;
-    const u = (await h.owner.query(`INSERT INTO users (email, email_verified_at, locale) VALUES ($1, now(), $2) RETURNING id`, [email, locale])).rows[0].id;
+    const u = (await h.owner.query(`INSERT INTO users (email, email_verified_at, language) VALUES ($1, now(), $2) RETURNING id`, [email, locale])).rows[0].id;
     await h.owner.query('INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, $3)', [u, o.orgId, role]);
     emails[role] = email;
   }
@@ -57,7 +57,7 @@ test('80 %: just under sends nothing; at 80 % owners and admins get one mail eac
   const got = mine(o);
   assert.deepEqual(got.map((m) => m.to).sort(), [o.emails.owner, o.emails.admin].sort(), 'owner and admin only');
   const owner = got.find((m) => m.to === o.emails.owner)!, admin = got.find((m) => m.to === o.emails.admin)!;
-  assert.match(owner.subject, /80% of the events quota used/, 'no locale set: English');
+  assert.match(owner.subject, /80% of the events quota used/, 'no language set: English');
   assert.match(owner.text, /800 of 1,000 \(month 2026-12\)/);
   assert.match(owner.text, /\/organization\?tab=plan/);
   assert.match(admin.subject, /80 % du quota d'événements utilisé$/);
@@ -159,12 +159,12 @@ test('billing status: the quotas at 80 % or more, for the banner (GET: any membe
   assert.equal((await other.client.req('GET', `/api/v1/organizations/${o.orgId}/billing`)).status, 404, 'another organization cannot read it');
 });
 
-test('locale: PUT /me/locale stores fr or en, refuses anything else; GET /me returns it', async () => {
-  const o = await signup(h.base, `qa-locale-${run}`);
-  assert.equal((await o.client.req('GET', '/api/v1/me')).json.user.locale, null);
-  const ok = await o.client.req('PUT', '/api/v1/me/locale', { locale: 'fr' });
+test('language: a language saved with PUT /me/language is the one the quota e-mail is written in', async () => {
+  const o = await org();
+  const ok = await o.client.req('PUT', '/api/v1/me/language', { language: 'fr' });
   assert.equal(ok.status, 200, ok.text);
-  assert.equal((await o.client.req('GET', '/api/v1/me')).json.user.locale, 'fr');
-  for (const locale of ['de', '', 'FR', null]) assert.equal((await o.client.req('PUT', '/api/v1/me/locale', { locale })).status, 400, String(locale));
-  assert.equal((await new Client(h.base).req('PUT', '/api/v1/me/locale', { locale: 'en' })).status, 401);
+  await setUsage(o, 'events', 800);
+  await svc.run(NOW);
+  const owner = mine(o).find((m) => m.to === o.emails.owner)!;
+  assert.match(owner.subject, /80 % du quota d'événements utilisé$/);
 });

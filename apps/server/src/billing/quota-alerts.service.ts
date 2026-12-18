@@ -101,12 +101,12 @@ export class QuotaAlertsService {
       RETURNING threshold`);
     if (!claimed.some((c) => c.threshold === a.level)) return false; // already sent (or being sent) at this level
     const to = await this.prisma.withOrg(org.id, (tx) => tx.membership.findMany({
-      where: { organizationId: org.id, role: { in: ['owner', 'admin'] } }, select: { user: { select: { email: true, locale: true } } },
+      where: { organizationId: org.id, role: { in: ['owner', 'admin'] } }, select: { user: { select: { email: true, language: true } } },
     }));
     const url = `${config.publicUrl}/organization?tab=plan`;
     let ok = 0;
     for (const m of to) {
-      const mail = quotaMail({ locale: mailLocale(m.user.locale), org: org.name, metric: a.metric, level: a.level, used: a.used, limit: a.limit, period, url });
+      const mail = quotaMail({ locale: mailLocale(m.user.language), org: org.name, metric: a.metric, level: a.level, used: a.used, limit: a.limit, period, url });
       try { await this.mailer.send(m.user.email, mail.subject, mail.text); ok++; }
       catch (e) { this.log.warn(`quota alert to a member of ${org.id} not sent: ${(e as Error).message}`); }
     }

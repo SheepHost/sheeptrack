@@ -29,6 +29,11 @@ export class SwitchOrgDto {
   @ApiProperty() @IsUUID() organizationId: string;
 }
 
+export const LANGUAGES = ['fr', 'en'] as const;
+export class LanguageDto {
+  @ApiProperty({ enum: LANGUAGES, description: 'Language of the e-mails this person receives from the product (alerts, ...)' }) @IsIn(LANGUAGES) language: 'fr' | 'en';
+}
+
 export class VerifyEmailDto {
   @ApiProperty() @IsString() @Length(20, 200) token: string;
 }
@@ -40,8 +45,4 @@ export class EmailDto {
 export class ResetPasswordDto {
   @ApiProperty() @IsString() @Length(20, 200) token: string;
   @ApiProperty({ minLength: 10 }) @IsString() @Length(10, 256) password: string;
-}
-
-export class LocaleDto {
-  @ApiProperty({ enum: ['fr', 'en'], description: 'Language of the e-mails the server sends on its own (quota and credit alerts)' }) @IsIn(['fr', 'en']) locale: 'fr' | 'en';
 }

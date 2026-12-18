@@ -1,7 +1,4 @@
--- Quota e-mails at 80 % and 100 % of a monthly quota, and the language the server writes them in.
-
--- fr | en, set by the dashboard from the user's language setting; null = en.
-ALTER TABLE "users" ADD COLUMN "locale" TEXT;
+-- Quota e-mails at 80 % and 100 % of a monthly quota. They are written in `users.language` (added by the alerts migration).
 
 -- One row per alert sent (or being sent): the primary key is the "once per month, quota, threshold and quota value" rule, and
 -- inserting the row is the claim, so two instances never send the same alert.
