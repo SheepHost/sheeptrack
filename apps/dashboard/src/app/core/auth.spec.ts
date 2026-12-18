@@ -4,8 +4,6 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { Connectivity } from './api';
 import { Auth, authGuard } from './auth';
-import { I18n } from './i18n';
-import { Settings } from './settings';
 
 const me = { user: { id: 'u', email: 'a@b.c' }, organizations: [], currentOrganizationId: null, tenancyMode: 'multi' as const };
 
@@ -61,52 +59,6 @@ describe('Auth', () => {
     expect(await first).toBeNull();
     expect(await auth.ensure()).toBeNull();
     http.expectNone((r) => r.url.endsWith('/me'));
-  });
-});
-
-describe('Auth keeps the language on the account', () => {
-  const locale = (http: HttpTestingController) => http.match((r) => r.url.endsWith('/me/locale') && r.method === 'PUT');
-  beforeEach(() => TestBed.configureTestingModule({ providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()] }));
-  /** The language in use changes once its dictionary has loaded, so wait for it before looking at what was sent. */
-  async function switchTo(lang: 'fr' | 'en') {
-    TestBed.inject(Settings).set({ lang });
-    await vi.waitFor(() => { TestBed.tick(); expect(TestBed.inject(I18n).lang()).toBe(lang); });
-  }
-  /** Sets the language before anything reads it, as when the page opens in that language. */
-  function start(lang: 'fr' | 'en') {
-    TestBed.inject(Settings).set({ lang });
-    return { auth: TestBed.inject(Auth), http: TestBed.inject(HttpTestingController) };
-  }
-
-  it('sends the language once when the account has none, and again only when it changes', async () => {
-    const { auth, http } = start('fr');
-    auth.setMe(me); TestBed.tick();
-    let calls = locale(http);
-    expect(calls.map((c) => c.request.body)).toEqual([{ locale: 'fr' }]);
-    calls[0].flush({ locale: 'fr' }); TestBed.tick();
-    expect(locale(http)).toHaveLength(0); // nothing new: the account now holds fr
-    await switchTo('en');
-    calls = locale(http);
-    expect(calls.map((c) => c.request.body)).toEqual([{ locale: 'en' }]);
-    calls[0].flush({ locale: 'en' }); TestBed.tick();
-    await switchTo('fr'); // back to the first one is a change too
-    expect(locale(http).map((c) => c.request.body)).toEqual([{ locale: 'fr' }]);
-  });
-
-  it('does nothing when the account already holds the language, or when nobody is signed in', () => {
-    const { auth, http } = start('en');
-    TestBed.tick();
-    expect(locale(http)).toHaveLength(0);
-    auth.setMe({ ...me, user: { ...me.user, locale: 'en' } }); TestBed.tick();
-    expect(locale(http)).toHaveLength(0);
-  });
-
-  it('does not ask again after a refusal (support session, older server) until the language changes', () => {
-    const { auth, http } = start('fr');
-    auth.setMe(me); TestBed.tick();
-    locale(http)[0].flush('no', { status: 403, statusText: 'Forbidden' }); TestBed.tick();
-    expect(locale(http)).toHaveLength(0);
-    expect(auth.user()?.locale).toBeUndefined();
   });
 });
 

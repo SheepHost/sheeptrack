@@ -19,7 +19,7 @@ describe('Workspace remembered selection (readLast)', () => {
       provideRouter([{ path: 'overview', children: [] }]),
       { provide: OrganizationsApi, useValue: { list: () => of(orgs) } },
       { provide: ProjectsApi, useValue: { list: () => of([]) } },
-      { provide: AuthApi, useValue: { setLocale: () => of({}), switchOrg: () => new Subject() } },
+      { provide: AuthApi, useValue: { switchOrg: () => new Subject() } },
     ] });
     await TestBed.inject(Router).navigateByUrl('/overview');
     TestBed.inject(Auth).setMe(me);

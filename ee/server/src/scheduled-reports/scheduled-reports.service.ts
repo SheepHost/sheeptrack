@@ -12,7 +12,7 @@ import type { Principal } from '@sheeptrack/server/core/tenant-context.js';
 import { TooManyRequestsException } from '@sheeptrack/server/core/too-many-requests.js';
 import type { ReportSchedule } from '@sheeptrack/server/generated/prisma/client.js';
 import { MODULE_GATE, type ModuleGate } from '@sheeptrack/server/modules/gate.js';
-import { isLang, translator, type Lang } from './i18n.js';
+import { mailLang, translator, type Lang } from './i18n.js';
 import { oneLine, renderReport, type ReportModel } from './render.js';
 import { nextSlot, periodDays, periodFor, type Frequency, type Period, type SlotRule } from './slots.js';
 import { summarize, unavailable, type WidgetSummary } from './summary.js';
@@ -266,13 +266,12 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
     await this.dashboard(orgId, projectId, dashboardId);
     const wait = this.testLimit.take(`test:${principal.id}`, TEST_PER_SECOND, TEST_BURST);
     if (wait) throw new TooManyRequestsException(wait, `Too many test mails: try again in ${wait} s`);
-    const user = await this.prisma.user.findUnique({ where: { id: principal.id }, select: { email: true, locale: true } });
+    const user = await this.prisma.user.findUnique({ where: { id: principal.id }, select: { email: true, language: true } });
     if (!user) throw new NotFoundException();
     const frequency = dto.frequency ?? 'weekly', timeZone = dto.timeZone ?? 'UTC';
     const c = await this.collect(orgId, projectId, dashboardId, frequency, timeZone, new Date());
     if (!c) throw new NotFoundException();
-    const lang: Lang = isLang(user.locale) ? user.locale : 'en';
-    await this.deliver(user.email, this.model(c, lang, { frequency, timeZone, orgId, projectId, dashboardId, unsubscribeUrl: null, isTest: true }));
+    await this.deliver(user.email, this.model(c, mailLang(user.language), { frequency, timeZone, orgId, projectId, dashboardId, unsubscribeUrl: null, isTest: true }));
     await this.audit.log(orgId, principal, 'report_schedule.test', dashboardId, { frequency });
     return { sent: true };
   }
@@ -316,7 +315,7 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
     // People who can still receive it: members of the organization (someone removed meanwhile is skipped), not unsubscribed.
     const recipients = await this.prisma.withOrg(orgId, (tx) => tx.reportRecipient.findMany({ where: { scheduleId: id, unsubscribedAt: null }, select: { userId: true } }));
     const members = await this.prisma.membership.findMany({
-      where: { organizationId: orgId, userId: { in: recipients.map((r) => r.userId) } }, include: { user: { select: { id: true, email: true, locale: true } } },
+      where: { organizationId: orgId, userId: { in: recipients.map((r) => r.userId) } }, include: { user: { select: { id: true, email: true, language: true } } },
     });
     if (!members.length) return this.advance(orgId, s, slot, now, { lastError: 'no_recipients', sent: false });
 
@@ -338,7 +337,7 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
         const user = byUser.get(row.userId)!;
         // Counted before the mail goes out: a crash while sending still uses up an attempt, so a broken recipient cannot be retried for ever.
         await this.prisma.withOrg(orgId, (tx) => tx.reportDelivery.update({ where: { scheduleId_slot_userId: { scheduleId: id, slot, userId: row.userId } }, data: { attempts: { increment: 1 } } }));
-        const lang: Lang = isLang(user.locale) ? user.locale : 'en';
+        const lang = mailLang(user.language);
         const unsubscribeUrl = `${config.publicUrl}/api/v1/report-unsubscribe?token=${signUnsubscribe({ orgId, scheduleId: id, userId: row.userId })}`;
         try {
           await this.deliver(user.email, this.model(c, lang, { frequency: s.frequency as Frequency, timeZone: s.timeZone, orgId, projectId: s.projectId, dashboardId: s.dashboardId, unsubscribeUrl, isTest: false }));
@@ -373,8 +372,8 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
   async unsubscribeInfo(orgId: string, scheduleId: string, userId: string): Promise<{ dashboard: string; dashboardId: string; lang: Lang; already: boolean } | null> {
     const row = await this.prisma.withOrg(orgId, (tx) => tx.reportRecipient.findUnique({ where: { scheduleId_userId: { scheduleId, userId } }, include: { schedule: { select: { dashboardId: true, dashboard: { select: { name: true } } } } } }));
     if (!row) return null;
-    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { locale: true } });
-    return { dashboard: row.schedule.dashboard.name, dashboardId: row.schedule.dashboardId, lang: isLang(user?.locale) ? user.locale : 'en', already: row.unsubscribedAt !== null };
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { language: true } });
+    return { dashboard: row.schedule.dashboard.name, dashboardId: row.schedule.dashboardId, lang: mailLang(user?.language), already: row.unsubscribedAt !== null };
   }
 
   /** Idempotent: a second click, or a mail client that posts twice, ends in the same state. */

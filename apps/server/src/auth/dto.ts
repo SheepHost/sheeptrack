@@ -25,12 +25,13 @@ export class DeleteAccountDto {
   @ApiPropertyOptional({ description: 'Also schedule the deletion (with the usual grace period) of the organizations the user owns and is the only member of' }) @IsOptional() @IsBoolean() deleteOwnedOrganizations?: boolean;
 }
 
-export class LocaleDto {
-  @ApiProperty({ enum: ['fr', 'en'], description: 'Language of the e-mails the account receives' }) @IsIn(['fr', 'en']) locale: 'fr' | 'en';
-}
-
 export class SwitchOrgDto {
   @ApiProperty() @IsUUID() organizationId: string;
+}
+
+export const LANGUAGES = ['fr', 'en'] as const;
+export class LanguageDto {
+  @ApiProperty({ enum: LANGUAGES, description: 'Language of the e-mails this person receives from the product (alerts, ...)' }) @IsIn(LANGUAGES) language: 'fr' | 'en';
 }
 
 export class VerifyEmailDto {

@@ -1,7 +1,9 @@
-// Texts of the report e-mail, in the two languages of the product. Each recipient gets their own (users.locale, English when unknown).
+// Texts of the report e-mail, in the two languages of the product. Each recipient gets their own (users.language, English when unknown).
 
 export type Lang = 'fr' | 'en';
 export const isLang = (v: unknown): v is Lang => v === 'fr' || v === 'en';
+/** The language of a recipient's mail, from `users.language`: English when none is saved or the value is unknown. */
+export const mailLang = (saved: unknown): Lang => (isLang(saved) ? saved : 'en');
 
 const en = {
   'subject': '{dashboard}: report for {period}',

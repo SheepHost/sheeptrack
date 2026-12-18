@@ -1,9 +1,7 @@
 -- `scheduled_reports` module: a dashboard sent by e-mail on a weekly or monthly schedule.
 -- Recipients are members of the organization (picked in the dashboard, never free e-mail addresses), each of them can unsubscribe.
 
--- Language of the e-mails an account receives (the dashboard sends its language setting); null = English.
-ALTER TABLE "users" ADD COLUMN "locale" TEXT;
-ALTER TABLE "users" ADD CONSTRAINT "users_locale_check" CHECK ("locale" IN ('fr', 'en'));
+-- Each recipient reads the mail in their language: "users"."language", added by 20261217110000_alerts.
 
 CREATE TABLE "report_schedules" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),

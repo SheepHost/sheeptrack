@@ -196,10 +196,10 @@ test('create and edit: the next slot is computed in the chosen zone, new timing 
 });
 
 test('a due schedule sends one mail per recipient, in their language, with the figures and the unsubscribe link, then moves to the next slot', async () => {
-  assert.equal((await memberA.client.req('PUT', '/api/v1/me/locale', { locale: 'fr' })).status, 200);
-  assert.equal((await memberA.client.req('PUT', '/api/v1/me/locale', { locale: 'de' })).status, 400, 'only fr and en');
-  assert.equal((await memberA.client.req('PUT', '/api/v1/me/locale', {})).status, 400);
-  assert.equal((await memberA.client.req('GET', '/api/v1/me')).json.user.locale, 'fr');
+  // The language the dashboard saves on the account (shared with alerts); A never saved one, so A reads English.
+  assert.equal((await memberA.client.req('PUT', '/api/v1/me/language', { language: 'fr' })).status, 200);
+  assert.equal((await memberA.client.req('GET', '/api/v1/me')).json.user.language, 'fr');
+  assert.equal((await A.client.req('GET', '/api/v1/me')).json.user.language, null);
   // Three signups three days ago and two in the week before, for the change.
   const insert = (daysAgo: number, n: number) => q(
     `INSERT INTO events (project_id, organization_id, id, ts, received_at, name, distinct_id, environment, props)

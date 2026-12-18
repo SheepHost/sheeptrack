@@ -20,7 +20,7 @@ describe('Workspace session switch', () => {
         provideRouter([{ path: 'overview', children: [] }]),
         { provide: OrganizationsApi, useValue: { list: () => of(orgs) } },
         { provide: ProjectsApi, useValue: { list: () => of([]) } },
-        { provide: AuthApi, useValue: { setLocale: () => of({}), switchOrg: (org: string) => { const res = new Subject<unknown>(); calls.push({ org, res }); return res; } } },
+        { provide: AuthApi, useValue: { switchOrg: (org: string) => { const res = new Subject<unknown>(); calls.push({ org, res }); return res; } } },
       ],
     });
     await TestBed.inject(Router).navigateByUrl('/overview?org=X');
@@ -61,7 +61,7 @@ describe('Workspace loading', () => {
         provideRouter([{ path: 'overview', children: [] }]),
         { provide: OrganizationsApi, useValue: { list: () => of(orgs) } },
         { provide: ProjectsApi, useValue: { list: () => of([project('x1', 'X'), project('y1', 'Y'), project('y2', 'Y')]) } },
-        { provide: AuthApi, useValue: { setLocale: () => of({}), switchOrg: (org: string) => of(me(org)) } },
+        { provide: AuthApi, useValue: { switchOrg: (org: string) => of(me(org)) } },
       ],
     });
     await TestBed.inject(Router).navigateByUrl('/overview?org=X');
@@ -83,7 +83,7 @@ describe('Workspace loading', () => {
         provideRouter([{ path: 'overview', children: [] }]),
         { provide: OrganizationsApi, useValue: { list: () => (fail ? throwError(() => new Error('500')) : of(orgs)) } },
         { provide: ProjectsApi, useValue: { list: () => of([project('x1', 'X')]) } },
-        { provide: AuthApi, useValue: { setLocale: () => of({}), switchOrg: (org: string) => of(me(org)) } },
+        { provide: AuthApi, useValue: { switchOrg: (org: string) => of(me(org)) } },
       ],
     });
     await TestBed.inject(Router).navigateByUrl('/overview');
@@ -107,7 +107,7 @@ describe('Workspace loading', () => {
         provideRouter([{ path: 'overview', children: [] }]),
         { provide: OrganizationsApi, useValue: { list: () => (++n === 1 ? slow : of([orgs[0]])) } },
         { provide: ProjectsApi, useValue: { list: () => of([]) } },
-        { provide: AuthApi, useValue: { setLocale: () => of({}), switchOrg: (org: string) => of(me(org)) } },
+        { provide: AuthApi, useValue: { switchOrg: (org: string) => of(me(org)) } },
       ],
     });
     await TestBed.inject(Router).navigateByUrl('/overview');
@@ -130,7 +130,7 @@ describe('Workspace loading', () => {
           provideRouter([{ path: 'overview', children: [] }]),
           { provide: OrganizationsApi, useValue: { list: () => { orgCalls++; return of(orgs); } } },
           { provide: ProjectsApi, useValue: { list: () => { projectCalls++; return projectAnswer(); } } },
-          { provide: AuthApi, useValue: { setLocale: () => of({}), switchOrg: (org: string) => of(me(org)) } },
+          { provide: AuthApi, useValue: { switchOrg: (org: string) => of(me(org)) } },
         ],
       });
       await TestBed.inject(Router).navigateByUrl('/overview?org=X');
@@ -195,7 +195,7 @@ describe('Workspace deep links', () => {
         provideRouter([{ path: 'overview', children: [] }]),
         { provide: OrganizationsApi, useValue: { list: () => of(orgs) } },
         { provide: ProjectsApi, useValue: { list: () => of(all.filter((p) => p.organizationId === session)) } },
-        { provide: AuthApi, useValue: { setLocale: () => of({}), switchOrg: (org: string) => { session = org; return of(me(org)); } } },
+        { provide: AuthApi, useValue: { switchOrg: (org: string) => { session = org; return of(me(org)); } } },
       ],
     });
     await TestBed.inject(Router).navigateByUrl(url);

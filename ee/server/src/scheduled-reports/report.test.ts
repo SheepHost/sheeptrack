@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { translator } from './i18n.js';
+import { mailLang, translator } from './i18n.js';
 import { esc, formatChange, formatPeriod, formatValue, oneLine, renderReport, type ReportModel } from './render.js';
 import { paramsFor } from './scheduled-reports.service.js';
 import { change, summarize, unavailable } from './summary.js';
@@ -21,6 +21,12 @@ test('change: counts are relative, rates are in points, a zero base reads "new",
   assert.equal(change({ label: 'a', value: 5, fmt: 'number' }), null, 'no comparison asked');
   assert.equal(change({ label: 'a', value: 5, previous: null, fmt: 'number' }), null, 'no previous figure');
   assert.equal(change({ label: 'a', value: null, previous: 5, fmt: 'number' }), null);
+});
+
+test('the mail is in the language saved on the account (users.language), English when none is saved or it is unknown', () => {
+  assert.equal(mailLang('fr'), 'fr');
+  assert.equal(mailLang('en'), 'en');
+  for (const v of [null, undefined, '', 'de', 'FR', 'fr-FR', 1]) assert.equal(mailLang(v), 'en', String(v));
 });
 
 test('formatting follows the language: separators, the percent sign, explicit signs', () => {
