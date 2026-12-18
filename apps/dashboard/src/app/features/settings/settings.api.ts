@@ -31,11 +31,28 @@ export interface PersonErasure { identities: number; events: number; sessions: n
 export interface PublicKeyRotation { publicKey: string; previousPublicKey: string | null; previousKeyExpiresAt: string | null }
 export interface ProjectMember { userId: string; email: string; name: string | null; role: Exclude<Role, 'owner'> }
 
+export type CustomDomainStatus = 'pending_dns' | 'waiting_operator' | 'cert_pending' | 'active' | 'error';
+export interface DnsRecord { type: 'CNAME' | 'TXT'; name: string; value: string }
+export interface CustomDomain {
+  id: string; hostname: string; displayName: string; status: CustomDomainStatus; lastError: string | null; lastErrorDetail: string | null;
+  verifiedAt: string | null; activatedAt: string | null; lastCheckedAt: string | null; nextCheckAt: string; createdAt: string; url: string; records: DnsRecord[];
+}
+/** GET /projects/:id/custom-domains (paid module custom_domain). `mode`: whether the instance registers hostnames in its proxy itself. */
+export interface CustomDomainView {
+  tenancy: 'single' | 'multi'; mode: 'dokploy' | 'manual'; needsRedeploy: boolean; target: string; moduleActive: boolean;
+  graceEndsAt: string | null; max: number; domains: CustomDomain[];
+}
+
 @Injectable({ providedIn: 'root' })
 export class SettingsApi {
   private readonly http = inject(HttpClient);
   private readonly p = (id: string, path: string) => apiUrl(`/projects/${seg(id)}${path}`);
-  snippet(id: string) { return this.http.get<{ publicKey: string; host: string }>(this.p(id, '/snippet')); }
+  /** `host`: where the SDK sends (the custom tracking domain when one is active); `instanceHost`: this instance (llms.txt, dashboard). */
+  snippet(id: string) { return this.http.get<{ publicKey: string; host: string; instanceHost?: string }>(this.p(id, '/snippet')); }
+  customDomains(id: string) { return this.http.get<CustomDomainView>(this.p(id, '/custom-domains')); }
+  addCustomDomain(id: string, hostname: string) { return this.http.post<CustomDomain>(this.p(id, '/custom-domains'), { hostname }); }
+  checkCustomDomain(id: string, domainId: string) { return this.http.post<CustomDomain>(this.p(id, `/custom-domains/${seg(domainId)}/check`), {}); }
+  removeCustomDomain(id: string, domainId: string) { return this.http.delete<{ removed: boolean }>(this.p(id, `/custom-domains/${seg(domainId)}`)); }
   events(id: string) { return this.http.get<unknown>(this.p(id, '/events'), { params: { limit: 1 } }); }
   keys(id: string) { return this.http.get<ApiKey[]>(this.p(id, '/api-keys')); }
   createKey(id: string, name: string, scopes: Scope[]) { return this.http.post<NewApiKey>(this.p(id, '/api-keys'), { name, scopes }); }

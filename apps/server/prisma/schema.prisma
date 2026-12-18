@@ -142,6 +142,7 @@ model Organization {
   /// `alerts` module: at least one enabled alert rule exists (the scheduler finds organizations through this flag, the rules table is tenant-isolated)
   alertsEnabled        Boolean   @default(false) @map("alerts_enabled")
   alertRules           AlertRule[]
+  customDomains        CustomDomain[]
   supportGrants  SupportAccessGrant[]
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
   memberships    Membership[]
@@ -294,6 +295,7 @@ model Project {
   featureFlags        FeatureFlag[]
   experiments         Experiment[]
   cohorts             Cohort[]
+  customDomains       CustomDomain[]
   identityLinks       IdentityLink[]
   heatmapAggregates   HeatmapAggregate[]
   annotations         Annotation[]
@@ -618,6 +620,43 @@ model S3ExportConfig {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@map("s3_export_configs")
+}
+
+/// Paid module `custom_domain`: a customer subdomain (CNAME to the instance) that serves only the SDK and ingestion for one project.
+/// RLS like the other tenant tables; the host routing and the periodic check read across organizations through custom_domain_index().
+model CustomDomain {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId     String    @map("organization_id") @db.Uuid
+  /// null once the project is deleted: the row then only keeps the host closed (tombstone) until it is gone from the proxy
+  projectId          String?   @map("project_id") @db.Uuid
+  /// Lower-case ASCII (punycode for IDN), no trailing dot
+  hostname           String
+  /// Expected TXT value at _sheeptrack-domain.<hostname>
+  verificationToken  String    @map("verification_token")
+  /// pending_dns | waiting_operator | cert_pending | active | error | removed
+  status             String    @default("pending_dns")
+  /// Reason code of the last failed check (cname_missing, cname_elsewhere, txt_missing, ...), null when fine
+  lastError          String?   @map("last_error")
+  /// What was found instead (the CNAME target, an HTTP status...): shown next to the reason
+  lastErrorDetail    String?   @map("last_error_detail")
+  verifiedAt         DateTime? @map("verified_at") @db.Timestamptz
+  activatedAt        DateTime? @map("activated_at") @db.Timestamptz
+  /// Dokploy's id of the domain entry, when the instance registers hostnames through its API
+  dokployDomainId    String?   @map("dokploy_domain_id")
+  lastCheckedAt      DateTime? @map("last_checked_at") @db.Timestamptz
+  nextCheckAt        DateTime  @default(now()) @map("next_check_at") @db.Timestamptz
+  /// First time the periodic check saw the organization without the module: starts the 30-day grace period. Cleared when it is back.
+  moduleLostAt       DateTime? @map("module_lost_at") @db.Timestamptz
+  removedAt          DateTime? @map("removed_at") @db.Timestamptz
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project            Project?     @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId])
+  @@index([projectId])
+  @@index([hostname])
+  @@map("custom_domains")
 }
 
 /// Unused since the AI summaries were removed (no code reads or writes it; kept, no destructive migration). One row per session, deleted with it.

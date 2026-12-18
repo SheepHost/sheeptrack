@@ -4,12 +4,13 @@
 import type { Edition } from '@sheeptrack/server/modules/ee-loader.js';
 import { AlertsModule } from './alerts/alerts.module.js';
 import { AuditAdvancedModule } from './audit-advanced/audit-advanced.module.js';
+import { CustomDomainModule } from './custom-domain/custom-domain.module.js';
 import { ExtendedReplayModule } from './extended-replay/extended-replay.module.js';
 import { S3ExportModule } from './s3-export/s3-export.module.js';
 import { SsoModule } from './sso/sso.module.js';
 
 export const edition: Edition = {
   apiVersion: 1,
-  modules: [AlertsModule, AuditAdvancedModule, ExtendedReplayModule, S3ExportModule, SsoModule],
-  provides: ['alerts', 'audit_log_advanced', 'extended_replay', 's3_export', 'sso'],
+  modules: [AlertsModule, AuditAdvancedModule, CustomDomainModule, ExtendedReplayModule, S3ExportModule, SsoModule],
+  provides: ['alerts', 'audit_log_advanced', 'custom_domain', 'extended_replay', 's3_export', 'sso'],
 };
