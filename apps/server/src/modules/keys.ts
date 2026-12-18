@@ -32,7 +32,7 @@ export const MODULE_INFO: Record<ModuleKey, { label: string; implemented: boolea
   audit_log_advanced: { label: 'Advanced audit log', implemented: true },
   alerts: { label: 'Alerts (e-mail, Slack, webhook)', implemented: false },
   scheduled_reports: { label: 'Scheduled e-mail reports', implemented: false },
-  custom_domain: { label: 'Custom tracking domain', implemented: false },
+  custom_domain: { label: 'Custom tracking domain', implemented: true }, // code in ee/server/src/custom-domain
   custom_roles: { label: 'Custom roles and per-project permissions', implemented: false },
   scim: { label: 'SCIM user provisioning', implemented: false },
 };

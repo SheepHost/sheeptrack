@@ -18,6 +18,7 @@ import { buildPublicSpec, operationId } from './openapi/public-spec.js';
 import { frontOffice } from './front-office.js';
 import { securityHeaders } from './core/security-headers.js';
 import { loadEdition } from './modules/ee-loader.js';
+import { CUSTOM_HOSTS, type CustomHosts, customHostMiddleware } from './modules/custom-hosts.js';
 
 // BigInt columns (bytes, counts) serialize as numbers in JSON responses.
 (BigInt.prototype as unknown as { toJSON(): number }).toJSON = function (this: bigint) { return Number(this); };
@@ -62,6 +63,11 @@ function sdkCors(_req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+/** A provider that only ee/ may register: undefined in the community edition. */
+function optional<T>(app: NestExpressApplication, token: symbol): T | undefined {
+  try { return app.get<T>(token, { strict: false }); } catch { return undefined; }
+}
+
 /** `extra`: modules added after the commercial edition (tests plug a fake billing source this way). */
 export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = []): Promise<NestExpressApplication> {
   const { edition, report } = await loadEdition();
@@ -72,6 +78,12 @@ export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = [])
   app.disable('x-powered-by');
   // CSP (no embedding, no plugins, no <base>), nosniff, referrer and permissions policies, HSTS on https. /player replaces the CSP below so the dashboard can embed it.
   app.use(securityHeaders({ https: secureCookies }));
+  // Customer tracking domains (module custom_domain, provided by ee/): before anything else, so such a host only ever reaches ingestion and the SDK.
+  const customHosts = optional<CustomHosts>(app, CUSTOM_HOSTS);
+  if (customHosts) {
+    const own = [new URL(config.publicUrl).hostname, config.customDomain.cnameTarget, ...(config.playerOrigin ? [new URL(config.playerOrigin).hostname] : [])];
+    app.use(customHostMiddleware(customHosts, own));
+  }
   app.use('/i/v1', ingestCors, express.raw({ type: () => true, limit: LIMITS.replayChunkBytes }));
   app.use('/api/v1/billing/webhook', express.raw({ type: () => true, limit: '1mb' })); // signature covers the exact bytes
   app.use('/api/v1/github/webhook', express.raw({ type: () => true, limit: '1mb' })); // same: HMAC over the raw body, JSON or form-encoded

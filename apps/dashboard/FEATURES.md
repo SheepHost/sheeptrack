@@ -33,3 +33,6 @@ Lists show `i18n.recent(d)` ("Today, 10:09" / "Yesterday, 10:09", full date beyo
 - The user's language is sent to `PUT /me/locale` when it differs from `GET /me` (`core/auth.ts`), so the server writes its e-mails in it.
 - Credits (`features/organization/organization-credits.ts`, Plan tab under the plans): balance and state, the owner's switch (`PUT …/billing/credits`), rates, this month's extra usage, packs (Stripe Checkout, `?credits=success|cancel` on return), history (`GET …/billing/credits/ledger`, paged). Administration: packs, rates and tax behavior (`admin-credits-settings.ts`), balance and manual adjustment on an organization (`admin-org-credits.ts`).
 - Stripe Tax switch in Administration > Billing (asks for confirmation before switching on).
+
+## Paid modules
+Wrap a premium section in `<st-premium-gate module="<key>">` (`features/organization/premium-gate.ts`): locked, it shows the plan or licence call to action; unlocked, its content. Keep reading and removal open when the module is lost, as the server does. Custom tracking domain (`custom_domain`): `features/settings/settings-custom-domain.ts` in *Settings > Installation* (the snippet and agent prompts switch to the active domain), operator side in `features/admin/admin-domains.page.ts` (*Administration > Domains*).
