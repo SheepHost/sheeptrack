@@ -51,15 +51,21 @@ export async function revokeAboveRole(tx: Tx, orgId: string, userId: string) {
   const shareLinks = links.length ? (await tx.shareLink.updateMany({ where: { id: { in: links }, revokedAt: null }, data: { revokedAt: now } })).count : 0;
 
   // Invitations need manage_members, which no custom role keeps: a restricted inviter loses every pending invitation.
-  const org = accessIn();
   const invitations = (await tx.invitation.deleteMany({
-    where: {
-      organizationId: orgId, invitedBy: userId, acceptedAt: null,
-      ...(org.rank < ROLE_RANK.admin || org.removed.includes('manage_members') ? {} : org.rank < ROLE_RANK.owner ? { role: 'owner' as const } : { id: { in: [] } }),
-    },
+    where: { organizationId: orgId, invitedBy: userId, acceptedAt: null, ...invitationsToRevoke(accessIn()) },
   })).count;
 
   return { apiKeys, shareLinks, invitations };
+}
+
+/**
+ * Which pending invitations of the inviter go, as a filter: all of them below admin or without manage_members, those inviting an owner
+ * for an admin (only owners invite owners), none for an owner.
+ */
+function invitationsToRevoke(org: { rank: number; removed: readonly Capability[] }) {
+  if (org.rank < ROLE_RANK.admin || org.removed.includes('manage_members')) return {};
+  if (org.rank < ROLE_RANK.owner) return { role: 'owner' as const };
+  return { id: { in: [] as string[] } };
 }
 
 /** Custom roles by id. The table is tenant-isolated: the transaction reads it as `orgId`, then gets its previous context back. */

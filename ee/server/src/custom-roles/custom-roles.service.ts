@@ -86,7 +86,8 @@ export class CustomRolesService {
     const data = cleanInput(input, false);
     const role = await this.prisma.withOrg(orgId, async (tx) => {
       // Serializes concurrent creations so the cap is not overshot (count then insert).
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.custom-roles:${orgId}`}))`;
+      const lockKey = `sheeptrack.custom-roles:${orgId}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
       if ((await tx.customRole.count({ where: { organizationId: orgId } })) >= MAX_ROLES_PER_ORG) {
         throw new HttpException(`An organization has at most ${MAX_ROLES_PER_ORG} custom roles`, HttpStatus.CONFLICT);
       }

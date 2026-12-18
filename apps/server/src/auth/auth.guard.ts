@@ -18,6 +18,30 @@ export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 /** API keys act at most as a member (write scope) and never reach admin routes. */
 const apiKeyRole = (p: Principal): Role => (canWrite(p.scopes) ? 'member' : 'viewer');
 
+/** Route metadata, handler first, then controller. */
+type Meta = <T>(key: string) => T | undefined;
+
+/** Organization (and project) a request acts on, with the caller's built-in role and custom role there. */
+interface ResolvedTenant { orgId: string; projectId?: string; role: Role; customRoleId?: string | null }
+
+/** An API key needs the route's scope (read for GET/HEAD, write otherwise, unless @Scope says), or one of its @AlsoScopes. */
+function checkKeyScope(p: Principal, read: boolean, meta: Meta): void {
+  const scope = meta<string>(SCOPE) ?? (read ? 'read' : 'write');
+  const resource = meta<string>(RESOURCE);
+  const also = meta<string[]>(ALSO_SCOPES) ?? [];
+  if (!hasScope(p.scopes, scope, resource) && !also.some((s) => p.scopes?.includes(s))) throw new ForbiddenException(`API key lacks scope ${missingScope(scope, resource)}`);
+}
+
+/**
+ * The effective role (built-in role lowered by the custom role) must reach the route's minimum. When only the custom role's base keeps
+ * the member out, the refusal names that role.
+ */
+function checkRole(builtIn: Role, effective: Role, restriction: Restriction | null, min: Role): void {
+  if (ROLE_RANK[effective] >= ROLE_RANK[min]) return;
+  if (restriction && ROLE_RANK[builtIn] >= ROLE_RANK[min]) throw new ForbiddenException(`Your role "${restriction.name}" is based on ${restriction.baseRole}, which cannot do this`);
+  throw new ForbiddenException('Insufficient role');
+}
+
 /**
  * Global guard for every controller (opt out with @Public()).
  * Tenant resolution convention for all /api/v1 routes:
@@ -36,42 +60,45 @@ export class AuthGuard implements CanActivate {
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     if (ctx.getType() !== 'http') return true;
-    const meta = <T>(key: string) => this.reflector.getAllAndOverride<T>(key, [ctx.getHandler(), ctx.getClass()]);
+    const meta: Meta = (key) => this.reflector.getAllAndOverride(key, [ctx.getHandler(), ctx.getClass()]);
     if (meta<boolean>(IS_PUBLIC)) return true;
 
     const req = ctx.switchToHttp().getRequest<Request>();
-    const principal = await this.auth.authenticate(req);
-    if (!principal) throw new UnauthorizedException();
     const read = req.method === 'GET' || req.method === 'HEAD';
-    if (principal.kind === 'user' && !read && !this.auth.csrfOk(req)) throw new ForbiddenException('CSRF token missing or invalid');
-    // A support session is read-only, so nothing it creates (invitation, role, key, share link) outlives the grant.
-    // Allow-list: POST queries declared as reads with @Scope('read') (analytics).
-    if (principal.support && !read && meta<string>(SCOPE) !== 'read') throw new ForbiddenException('Not available during a support session');
+    const principal = await this.authenticate(req, read, meta);
     TenantContext.set({ principal });
     if (principal.kind === 'api_key' && !meta<boolean>(SKIP_RATE_LIMIT)) this.rateLimit(ctx, principal, meta<string>(RATE_TIER));
-    if (meta<boolean>(OPERATOR) && (principal.kind !== 'user' || principal.support || !(await this.auth.isOperator(principal.id)))) throw new ForbiddenException();
+    if (meta<boolean>(OPERATOR)) await this.checkOperator(principal);
     if (meta<boolean>(NO_TENANT)) return true;
 
     const tenant = await this.resolve(principal, (req.params ?? {}) as Record<string, string>);
-    if (principal.kind === 'api_key') {
-      const scope = meta<string>(SCOPE) ?? (read ? 'read' : 'write');
-      const resource = meta<string>(RESOURCE);
-      const also = meta<string[]>(ALSO_SCOPES) ?? [];
-      if (!hasScope(principal.scopes, scope, resource) && !also.some((s) => principal.scopes?.includes(s))) throw new ForbiddenException(`API key lacks scope ${missingScope(scope, resource)}`);
-    }
+    if (principal.kind === 'api_key') checkKeyScope(principal, read, meta);
     // Custom role (module custom_roles): the member's own, or for an API key the one of the member who created it, on the key's project.
     const restriction = await this.restrictionOf(principal, tenant);
     const role = effectiveRole(tenant.role, restriction);
-    const min = meta<Role>(MIN_ROLE) ?? (read ? 'viewer' : 'member');
-    if (ROLE_RANK[role] < ROLE_RANK[min]) {
-      throw new ForbiddenException(restriction && ROLE_RANK[tenant.role] >= ROLE_RANK[min] ? `Your role "${restriction.name}" is based on ${restriction.baseRole}, which cannot do this` : 'Insufficient role');
-    }
+    checkRole(tenant.role, role, restriction, meta<Role>(MIN_ROLE) ?? (read ? 'viewer' : 'member'));
     const write = !read && meta<string>(SCOPE) !== 'read';
     const rules = this.reflector.getAllAndMerge<CapabilityRule[]>(CAPABILITY, [ctx.getHandler(), ctx.getClass()]);
     const missing = missingCapability(neededCapabilities(rules, write), restriction);
     if (missing) throw new CapabilityRequiredException(missing, restriction!, principal.kind === 'api_key');
     TenantContext.set({ ...tenant, role, restriction });
     return true;
+  }
+
+  /** The caller, refused when unknown, when a cookie session writes without its CSRF token, or when a support session writes. */
+  private async authenticate(req: Request, read: boolean, meta: Meta): Promise<Principal> {
+    const principal = await this.auth.authenticate(req);
+    if (!principal) throw new UnauthorizedException();
+    if (principal.kind === 'user' && !read && !this.auth.csrfOk(req)) throw new ForbiddenException('CSRF token missing or invalid');
+    // A support session is read-only, so nothing it creates (invitation, role, key, share link) outlives the grant.
+    // Allow-list: POST queries declared as reads with @Scope('read') (analytics).
+    if (principal.support && !read && meta<string>(SCOPE) !== 'read') throw new ForbiddenException('Not available during a support session');
+    return principal;
+  }
+
+  /** @Operator(): only a signed-in user (never a key nor a support session) listed as an operator. */
+  private async checkOperator(p: Principal): Promise<void> {
+    if (p.kind !== 'user' || p.support || !(await this.auth.isOperator(p.id))) throw new ForbiddenException();
   }
 
   private async restrictionOf(p: Principal, tenant: { orgId: string; projectId?: string; customRoleId?: string | null }): Promise<Restriction | null> {
@@ -93,26 +120,34 @@ export class AuthGuard implements CanActivate {
     if (r.wait) throw new TooManyRequestsException(r.wait, `API rate limit exceeded (${perSecond} requests per second, burst ${burst}): retry after ${r.wait} s`);
   }
 
-  private async resolve(p: Principal, params: Record<string, string>): Promise<{ orgId: string; projectId?: string; role: Role; customRoleId?: string | null }> {
-    if (params.projectId) {
-      if (!UUID_RE.test(params.projectId)) throw new NotFoundException();
-      const project = await this.prisma.project.findUnique({ where: { id: params.projectId }, select: { organizationId: true } });
-      if (!project || (p.support && project.organizationId !== p.orgId)) throw new NotFoundException(); // support stays in the granting org
-      const orgId = project.organizationId;
-      if (p.kind === 'api_key') {
-        if (p.projectId !== params.projectId) throw new NotFoundException();
-        return { orgId, projectId: params.projectId, role: apiKeyRole(p) };
-      }
-      const m = await this.prisma.membership.findUnique({ where: { userId_organizationId: { userId: p.id, organizationId: orgId } } });
-      if (!m) throw new NotFoundException();
-      const override = m.role === 'owner' ? null
-        : await this.prisma.projectMember.findUnique({ where: { projectId_userId: { projectId: params.projectId, userId: p.id } } });
-      // The project override, when there is one, replaces both the organization role and its custom role.
-      return { orgId, projectId: params.projectId, role: override?.role ?? m.role, customRoleId: m.role === 'owner' ? null : override ? override.customRoleId : m.customRoleId };
-    }
+  private async resolve(p: Principal, params: Record<string, string>): Promise<ResolvedTenant> {
+    if (params.projectId) return this.resolveProject(p, params.projectId);
+    return this.resolveOrg(p, params.orgId);
+  }
 
-    if (params.orgId && !UUID_RE.test(params.orgId)) throw new NotFoundException();
-    const orgId = params.orgId ?? p.orgId;
+  /** A `:projectId` route: that project's organization, and for a user the project override when there is one. */
+  private async resolveProject(p: Principal, projectId: string): Promise<ResolvedTenant> {
+    if (!UUID_RE.test(projectId)) throw new NotFoundException();
+    const project = await this.prisma.project.findUnique({ where: { id: projectId }, select: { organizationId: true } });
+    if (!project || (p.support && project.organizationId !== p.orgId)) throw new NotFoundException(); // support stays in the granting org
+    const orgId = project.organizationId;
+    if (p.kind === 'api_key') {
+      if (p.projectId !== projectId) throw new NotFoundException();
+      return { orgId, projectId, role: apiKeyRole(p) };
+    }
+    const m = await this.prisma.membership.findUnique({ where: { userId_organizationId: { userId: p.id, organizationId: orgId } } });
+    if (!m) throw new NotFoundException();
+    if (m.role === 'owner') return { orgId, projectId, role: m.role, customRoleId: null }; // owners are never overridden nor restricted
+    const override = await this.prisma.projectMember.findUnique({ where: { projectId_userId: { projectId, userId: p.id } } });
+    // The project override, when there is one, replaces both the organization role and its custom role.
+    const access = override ?? m;
+    return { orgId, projectId, role: access.role, customRoleId: access.customRoleId };
+  }
+
+  /** An `:orgId` route, else the current organization of the session or of the API key. */
+  private async resolveOrg(p: Principal, orgParam: string | undefined): Promise<ResolvedTenant> {
+    if (orgParam && !UUID_RE.test(orgParam)) throw new NotFoundException();
+    const orgId = orgParam ?? p.orgId;
     if (!orgId) throw new ForbiddenException('No organization selected');
     if (p.support && orgId !== p.orgId) throw new NotFoundException();
     if (p.kind === 'api_key') {
@@ -120,7 +155,7 @@ export class AuthGuard implements CanActivate {
       return { orgId, projectId: p.projectId, role: apiKeyRole(p) };
     }
     const m = await this.prisma.membership.findUnique({ where: { userId_organizationId: { userId: p.id, organizationId: orgId } } });
-    if (!m) throw params.orgId ? new NotFoundException() : new ForbiddenException('Not a member of the current organization');
+    if (!m) throw orgParam ? new NotFoundException() : new ForbiddenException('Not a member of the current organization');
     return { orgId, role: m.role, customRoleId: m.role === 'owner' ? null : m.customRoleId };
   }
 }

@@ -95,13 +95,22 @@ export interface CapabilityDetail {
   text: string;
 }
 
+const whose = (viaApiKey: boolean) => (viaApiKey ? 'This API key acts for a member whose role' : 'Your role');
+
+/** Refusal text for a member whose custom role cannot be read (see {@link strictFallback}): its stand-in name means nothing to them. */
+export const inactiveRoleMessage = (viaApiKey = false) =>
+  `${whose(viaApiKey)} is a custom role that cannot be applied on this server (commercial edition not loaded): access is read-only and limited until an admin assigns a built-in role`;
+
+function capabilityMessage(capability: Capability, restriction: Restriction, viaApiKey: boolean, detail?: CapabilityDetail): string {
+  if (restriction.inactive) return inactiveRoleMessage(viaApiKey);
+  const why = detail ? `: ${detail.text}` : '';
+  return `${whose(viaApiKey)} "${restriction.name}" does not allow you to ${CAPABILITY_LABEL[capability]}${why}`;
+}
+
 /** 403 with a stable body: the dashboard reads `error`, `capability` (and `reason` when set), and shows `message`. */
 export class CapabilityRequiredException extends ForbiddenException {
   constructor(readonly capability: Capability, restriction: Restriction, viaApiKey = false, readonly detail?: CapabilityDetail) {
-    const who = viaApiKey ? 'This API key acts for a member whose role' : 'Your role';
-    const message = restriction.inactive
-      ? `${who} is a custom role that cannot be applied on this server (commercial edition not loaded): access is read-only and limited until an admin assigns a built-in role`
-      : `${who} "${restriction.name}" does not allow you to ${CAPABILITY_LABEL[capability]}${detail ? `: ${detail.text}` : ''}`;
+    const message = capabilityMessage(capability, restriction, viaApiKey, detail);
     super({ statusCode: 403, error: 'capability_required', capability, ...(detail ? { reason: detail.reason } : {}), message });
   }
 }

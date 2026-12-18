@@ -42,6 +42,81 @@ const toSession = (r: Row) => ({
   ...(r.viewed === undefined ? {} : { viewed: r.viewed }),
 });
 
+/** A boolean filter given as 'true' / 'false': the condition, or its negation. */
+const yesNo = (value: string, cond: Prisma.Sql) => (value === 'true' ? cond : Prisma.sql`NOT ${cond}`);
+
+/** Behaviour filters look into the session's events, bounded to its time range (uses the (project, name, ts) index). */
+const hasEvent = (cond: Prisma.Sql) => Prisma.sql`EXISTS (SELECT 1 FROM events e WHERE e.project_id = s.project_id AND e.session_id = s.id
+      AND e.ts BETWEEN s.started_at - interval '10 minutes' AND s.ended_at + interval '10 minutes' AND ${cond})`;
+
+/** Filters on the session row itself. A saved playlist filter skips the DTO, so the values are checked here too. */
+function sessionColumnFilters(q: SessionsQuery): Prisma.Sql[] {
+  const where: Prisma.Sql[] = [];
+  if (q.from) where.push(Prisma.sql`s.started_at >= ${instantOf(q.from, 'from')}::timestamptz`);
+  if (q.to) where.push(Prisma.sql`s.started_at <= ${instantOf(q.to, 'to')}::timestamptz`);
+  if (q.durationMin !== undefined) where.push(Prisma.sql`s.duration_ms >= ${q.durationMin}`);
+  if (q.durationMax !== undefined) where.push(Prisma.sql`s.duration_ms <= ${q.durationMax}`);
+  if (q.country) {
+    const countries = q.country.toUpperCase().split(',');
+    if (countries.length > MAX_COUNTRIES) throw new BadRequestException(`country takes at most ${MAX_COUNTRIES} codes`); // the DTO checks the query string, not a saved playlist filter
+    where.push(Prisma.sql`s.country = ANY(${countries}::text[])`);
+  }
+  const equal: [string | undefined, Prisma.Sql][] = [
+    [q.platform, Prisma.sql`s.platform`], [q.os, Prisma.sql`s.os`], [q.distinctId, Prisma.sql`s.distinct_id`],
+    [q.appVersion, Prisma.sql`s.app_version`], [q.environment, Prisma.sql`s.environment`],
+  ];
+  for (const [value, column] of equal) if (value) where.push(Prisma.sql`${column} = ${value}`);
+  if (q.hasReplay) where.push(Prisma.sql`s.has_replay = ${q.hasReplay === 'true'}`);
+  if (q.hasError) where.push(q.hasError === 'true' ? Prisma.sql`s.error_count > 0` : Prisma.sql`s.error_count = 0`);
+  if (q.frustrated) where.push(q.frustrated === 'true' ? Prisma.sql`s.frustration_score >= ${FRUSTRATED_MIN_SCORE}` : Prisma.sql`s.frustration_score < ${FRUSTRATED_MIN_SCORE}`);
+  return where;
+}
+
+/** `viewed` needs a signed-in user (`seen` is null for share links and API keys). */
+function viewedFilter(viewed: string | undefined, seen: Prisma.Sql | null): Prisma.Sql[] {
+  if (!viewed) return [];
+  if (!seen) throw new BadRequestException('The viewed filter needs a signed-in user');
+  return [yesNo(viewed, seen)];
+}
+
+/** The `url` filter, on the full address, or (pathOnly) on the address without its query string and fragment. */
+function urlFilter(url: string, pathOnly: boolean): Prisma.Sql {
+  const page = Prisma.sql`COALESCE(e.props->>'url', e.props->>'screen')`;
+  const matched = pathOnly ? Prisma.sql`split_part(split_part(${page}, '#', 1), '?', 1)` : page;
+  return hasEvent(Prisma.sql`e.name IN ('$pageview', '$screen') AND ${matched} ILIKE ${likeOf(url)}`);
+}
+
+/** Playlist membership and the filters that look into the session's events. */
+function sessionEventFilters(q: SessionsQuery, pathOnlyUrls: boolean): Prisma.Sql[] {
+  const where: Prisma.Sql[] = [];
+  if (q.playlist) where.push(Prisma.sql`EXISTS (SELECT 1 FROM session_playlist_items i JOIN session_playlists pl ON pl.id = i.playlist_id
+      WHERE i.playlist_id = ${q.playlist}::uuid AND pl.project_id = s.project_id AND i.project_id = s.project_id AND i.session_id = s.id)`);
+  if (q.device) where.push(hasEvent(Prisma.sql`e.name IN ('$pageview', '$screen') AND e.props->>'device_model' ILIKE ${likeOf(q.device)}`));
+  if (q.browser) where.push(hasEvent(Prisma.sql`e.name IN ('$pageview', '$screen') AND e.props->>'browser' ILIKE ${likeOf(q.browser)}`));
+  if (q.url) where.push(urlFilter(q.url, pathOnlyUrls));
+  if (q.event) where.push(hasEvent(Prisma.sql`e.name = ${q.event}`));
+  if (q.errorText) where.push(hasEvent(Prisma.sql`e.name = '$error' AND e.props->>'message' ILIKE ${likeOf(q.errorText)}`));
+  if (q.clickedSelector) where.push(hasEvent(Prisma.sql`e.name = '$autocapture' AND e.props->>'selector' = ${q.clickedSelector}`));
+  if (q.rageClick) where.push(yesNo(q.rageClick, hasEvent(Prisma.sql`e.name = '$rageclick'`)));
+  if (q.errorClick) where.push(yesNo(q.errorClick, hasEvent(Prisma.sql`e.name = '$errorclick'`)));
+  if (q.flag) {
+    const i = q.flag.indexOf('=');
+    if (i < 1) throw new BadRequestException('flag must be "key=value"'); // the DTO checks it for the query string, not a saved playlist filter
+    where.push(hasEvent(Prisma.sql`e.name = '$feature_flag_called' AND e.props->>'flag' = ${q.flag.slice(0, i)} AND COALESCE(e.props->>'variant', e.props->>'enabled') = ${q.flag.slice(i + 1)}`));
+  }
+  return where;
+}
+
+/** Keyset pagination: rows after (or before, descending) the cursor's sort value and id. */
+function cursorFilter(cursor: string, sort: keyof typeof SORT_COLUMNS, order: SessionsQuery['order'], col: Prisma.Sql): Prisma.Sql {
+  const c = decodeCursor(cursor);
+  // Numeric sorts are int columns: a ten-digit value above 2^31-1 would fail the cast in PostgreSQL instead of here.
+  const valid = sort === 'startedAt' ? isIsoInstant(c.v) : /^\d{1,10}$/.test(c.v) && Number(c.v) <= 2147483647;
+  if (!valid) throw new BadRequestException('Invalid cursor');
+  const cmp = order === 'asc' ? Prisma.sql`>` : Prisma.sql`<`;
+  return Prisma.sql`(${col}, s.id) ${cmp} (${c.v}::${Prisma.raw(CAST[sort])}, ${c.id})`;
+}
+
 /** Read side of replay (FR-RPW-07/08/16). Every method takes the organization explicitly: the share-link module calls them without a session. */
 const gzipAsync = promisify(gzip);
 const gunzipAsync = promisify(gunzip);
@@ -68,64 +143,14 @@ export class ReplayService {
     const dir = q.order === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
     const col = Prisma.raw(`s.${SORT_COLUMNS[sort]}`); // whitelisted above, never user text
     const limit = q.limit ?? 50;
-    // Behaviour filters look into the session's events, bounded to its time range (uses the (project, name, ts) index).
-    const has = (cond: Prisma.Sql) => Prisma.sql`EXISTS (SELECT 1 FROM events e WHERE e.project_id = s.project_id AND e.session_id = s.id
-      AND e.ts BETWEEN s.started_at - interval '10 minutes' AND s.ended_at + interval '10 minutes' AND ${cond})`;
-    const where: Prisma.Sql[] = [Prisma.sql`s.project_id = ${projectId}::uuid`];
-    const add = (cond: Prisma.Sql | undefined) => cond && where.push(cond);
-    if (q.from) add(Prisma.sql`s.started_at >= ${instantOf(q.from, 'from')}::timestamptz`); // a saved playlist filter skips the DTO: check here too
-    if (q.to) add(Prisma.sql`s.started_at <= ${instantOf(q.to, 'to')}::timestamptz`);
-    if (q.durationMin !== undefined) add(Prisma.sql`s.duration_ms >= ${q.durationMin}`);
-    if (q.durationMax !== undefined) add(Prisma.sql`s.duration_ms <= ${q.durationMax}`);
-    if (q.country) {
-      const countries = q.country.toUpperCase().split(',');
-      if (countries.length > MAX_COUNTRIES) throw new BadRequestException(`country takes at most ${MAX_COUNTRIES} codes`); // the DTO checks the query string, not a saved playlist filter
-      add(Prisma.sql`s.country = ANY(${countries}::text[])`);
-    }
-    if (q.platform) add(Prisma.sql`s.platform = ${q.platform}`);
-    if (q.os) add(Prisma.sql`s.os = ${q.os}`);
-    if (q.distinctId) add(Prisma.sql`s.distinct_id = ${q.distinctId}`);
-    if (q.appVersion) add(Prisma.sql`s.app_version = ${q.appVersion}`);
-    if (q.environment) add(Prisma.sql`s.environment = ${q.environment}`);
-    if (q.hasReplay) add(Prisma.sql`s.has_replay = ${q.hasReplay === 'true'}`);
-    if (q.hasError) add(q.hasError === 'true' ? Prisma.sql`s.error_count > 0` : Prisma.sql`s.error_count = 0`);
-    if (q.frustrated) add(q.frustrated === 'true' ? Prisma.sql`s.frustration_score >= ${FRUSTRATED_MIN_SCORE}` : Prisma.sql`s.frustration_score < ${FRUSTRATED_MIN_SCORE}`);
     const seen = userId ? Prisma.sql`EXISTS (SELECT 1 FROM session_views v WHERE v.project_id = s.project_id AND v.user_id = ${userId}::uuid AND v.session_id = s.id)` : null;
-    if (q.viewed) {
-      if (!seen) throw new BadRequestException('The viewed filter needs a signed-in user');
-      add(q.viewed === 'true' ? seen : Prisma.sql`NOT ${seen}`);
-    }
-    if (q.playlist) add(Prisma.sql`EXISTS (SELECT 1 FROM session_playlist_items i JOIN session_playlists pl ON pl.id = i.playlist_id
-      WHERE i.playlist_id = ${q.playlist}::uuid AND pl.project_id = s.project_id AND i.project_id = s.project_id AND i.session_id = s.id)`);
-    if (q.device) add(has(Prisma.sql`e.name IN ('$pageview', '$screen') AND e.props->>'device_model' ILIKE ${likeOf(q.device)}`));
-    if (q.browser) add(has(Prisma.sql`e.name IN ('$pageview', '$screen') AND e.props->>'browser' ILIKE ${likeOf(q.browser)}`));
-    if (q.url) {
-      const page = Prisma.sql`COALESCE(e.props->>'url', e.props->>'screen')`;
-      add(has(Prisma.sql`e.name IN ('$pageview', '$screen') AND ${opts.pathOnlyUrls ? Prisma.sql`split_part(split_part(${page}, '#', 1), '?', 1)` : page} ILIKE ${likeOf(q.url)}`));
-    }
-    if (q.event) add(has(Prisma.sql`e.name = ${q.event}`));
-    if (q.errorText) add(has(Prisma.sql`e.name = '$error' AND e.props->>'message' ILIKE ${likeOf(q.errorText)}`));
-    if (q.clickedSelector) add(has(Prisma.sql`e.name = '$autocapture' AND e.props->>'selector' = ${q.clickedSelector}`));
-    if (q.rageClick) {
-      const rage = has(Prisma.sql`e.name = '$rageclick'`);
-      add(q.rageClick === 'true' ? rage : Prisma.sql`NOT ${rage}`);
-    }
-    if (q.errorClick) {
-      const ec = has(Prisma.sql`e.name = '$errorclick'`);
-      add(q.errorClick === 'true' ? ec : Prisma.sql`NOT ${ec}`);
-    }
-    if (q.flag) {
-      const i = q.flag.indexOf('=');
-      if (i < 1) throw new BadRequestException('flag must be "key=value"'); // the DTO checks it for the query string, not a saved playlist filter
-      add(has(Prisma.sql`e.name = '$feature_flag_called' AND e.props->>'flag' = ${q.flag.slice(0, i)} AND COALESCE(e.props->>'variant', e.props->>'enabled') = ${q.flag.slice(i + 1)}`));
-    }
-    if (q.cursor) {
-      const c = decodeCursor(q.cursor);
-      // Numeric sorts are int columns: a ten-digit value above 2^31-1 would fail the cast in PostgreSQL instead of here.
-      if (sort === 'startedAt' ? !isIsoInstant(c.v) : !/^\d{1,10}$/.test(c.v) || Number(c.v) > 2147483647) throw new BadRequestException('Invalid cursor');
-      const cmp = q.order === 'asc' ? Prisma.sql`>` : Prisma.sql`<`;
-      where.push(Prisma.sql`(${col}, s.id) ${cmp} (${c.v}::${Prisma.raw(CAST[sort])}, ${c.id})`);
-    }
+    const where: Prisma.Sql[] = [
+      Prisma.sql`s.project_id = ${projectId}::uuid`,
+      ...sessionColumnFilters(q),
+      ...viewedFilter(q.viewed, seen),
+      ...sessionEventFilters(q, !!opts.pathOnlyUrls),
+    ];
+    if (q.cursor) where.push(cursorFilter(q.cursor, sort, q.order, col));
     const rows = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<Row[]>`
       SELECT s.id, s.distinct_id, s.environment, s.started_at, s.ended_at, s.duration_ms, s.entry_url, s.platform, s.os, s.app_version,
              s.country, s.error_count, s.has_replay, s.bytes, s.rage_clicks, s.dead_clicks, s.error_clicks, s.frustration_score,
