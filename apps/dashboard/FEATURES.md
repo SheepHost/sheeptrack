@@ -31,3 +31,6 @@ Lists show `i18n.recent(d)` ("Today, 10:09" / "Yesterday, 10:09", full date beyo
 ## Billing screens
 - Quota banner (`features/quota-banner/`, mounted once in the shell under the toolbar): reads `alerts` of `GET /organizations/:id/billing` (quotas at 80 % or more, the rule of the quota e-mails), amber at 80 %, red at 100 %, links to Organization > Plan (Usage when billing is off). Hidden per viewer (`st.quotaBanner.dismissed` in localStorage) until the alert state changes.
 - The user's language is sent to `PUT /me/locale` when it differs from `GET /me` (`core/auth.ts`), so the server writes its e-mails in it.
+
+## Paid modules
+Wrap a premium section in `<st-premium-gate module="<key>">` (`features/organization/premium-gate.ts`): locked, it shows the plan or licence call to action; unlocked, its content. Keep reading and removal open when the module is lost, as the server does. Custom tracking domain (`custom_domain`): `features/settings/settings-custom-domain.ts` in *Settings > Installation* (the snippet and agent prompts switch to the active domain), operator side in `features/admin/admin-domains.page.ts` (*Administration > Domains*).

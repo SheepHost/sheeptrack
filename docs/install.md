@@ -133,6 +133,7 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 | `s3_export` | Daily export of the organization's events (and optionally sessions) to its own S3-compatible bucket (code in `ee/`, see docs/ops.md "S3 export") |
 | `audit_log_advanced` | Audit log filters, CSV/NDJSON export and a longer retention (commercial edition) |
 | `extended_replay` | Per-project replay retention from 91 to 730 days (the base maximum is 90). Without the module the base duration applies |
+| `custom_domain` | The SDK sends to a subdomain of the customer's site (`stats.client.com`, CNAME to the instance), so ad blockers drop fewer events. Mainly for a shared (hosted) instance: a self-hosted one already runs on your own domain. Needs `CUSTOM_DOMAIN_CNAME_TARGET` (default: the host of `PUBLIC_URL`) and either the `DOKPLOY_*` variables, so the server registers each verified host in Dokploy with a Let's Encrypt certificate, or an operator who adds them by hand (*Administration > Domains*). See docs/ops.md "Custom tracking domains" |
 
 **Self-hosted instance**: without a key, the whole core works and the paid modules are off (402 `module_required` on their routes). To enable them, put the key you received from the vendor in the environment:
 
