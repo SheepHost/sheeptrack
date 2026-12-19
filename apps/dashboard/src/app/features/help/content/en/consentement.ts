@@ -59,7 +59,7 @@ Precedence: dashboard settings, then the site's \`--pt-*\` variables, then the l
 - 1. **Save draft**: the status reads for example "Draft v3". Visitors do not see anything yet.
 - 2. **Publish**: the version goes live and the SDK receives it within the next minute. The status becomes "Published v3".
 
-With no saved configuration, the editor shows "Defaults, not saved", and the SDK receives no banner. To use the default values, save then publish.
+A new project is created with the default banner already published (version 1), so visitors are asked for their choice from the first page view. Edit it whenever you like: your changes stay a draft until you publish. A project created before this default existed has no banner until you publish one: the editor shows "Defaults, not saved", and the SDK receives no banner. To use the default values, save then publish.
 
 **Every publication creates a new version, and all visitors are asked again**: a choice is only valid for the version it was made on. Publish when the meaning of the banner really changes (new category, new purpose), not for a typo.
 

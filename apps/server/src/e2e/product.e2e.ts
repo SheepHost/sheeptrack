@@ -89,33 +89,57 @@ test('flags: dependent and scheduled flags', async () => {
   assert.equal(after.scheduleOn, null);
 });
 
-test('consent: draft, publish, served by /i/v1/config, journal and CSV', async () => {
+test('consent: a new project starts with the default banner published; draft, publish, served by /i/v1/config, journal and CSV', async () => {
   const c = await A.client.req('GET', `${base()}/consent`);
-  assert.equal(c.json.published, null);
+  assert.equal(c.json.published.version, 1, 'published at project creation');
+  assert.ok(c.json.published.publishedAt);
+  assert.equal(c.json.draft, null);
   assert.ok(c.json.working.texts.fr.reject_all && c.json.working.texts.en.reject_all);
+  const first = (await sdk().req('GET', `/i/v1/config?key=${p.publicKey}`)).json.consent;
+  assert.equal(first.version, 1, 'served before anyone touched the consent page');
+  assert.equal(first.validity_days, 180);
   assert.equal((await M.client.req('GET', `${base()}/consent`)).status, 403, 'administrators only');
   assert.equal((await A.client.req('PUT', `${base()}/consent`, { settings: { validity_days: 900 } })).status, 400);
   const draft = await A.client.req('PUT', `${base()}/consent`, { settings: { validity_days: 90, respect_gpc: true } });
   assert.equal(draft.status, 200, draft.text);
-  assert.equal((await sdk().req('GET', `/i/v1/config?key=${p.publicKey}`)).json.consent, null, 'draft is not served');
+  assert.equal(draft.json.version, 2);
+  assert.equal((await sdk().req('GET', `/i/v1/config?key=${p.publicKey}`)).json.consent.version, 1, 'a draft is not served: version 1 stays live');
   const pub = await A.client.req('POST', `${base()}/consent/publish`);
-  assert.equal(pub.json.version, 1);
+  assert.equal(pub.json.version, 2);
   const cfg = (await sdk().req('GET', `/i/v1/config?key=${p.publicKey}`)).json.consent;
-  assert.equal(cfg.version, 1);
+  assert.equal(cfg.version, 2);
   assert.equal(cfg.validity_days, 90);
   assert.equal((await A.client.req('POST', `${base()}/consent/publish`)).status, 409, 'nothing left to publish');
   await A.client.req('PUT', `${base()}/consent`, { settings: { validity_days: 60 } });
-  assert.equal((await A.client.req('POST', `${base()}/consent/publish`)).json.version, 2);
-  assert.equal((await sdk().req('GET', `/i/v1/config?key=${p.publicKey}`)).json.consent.version, 2);
+  assert.equal((await A.client.req('POST', `${base()}/consent/publish`)).json.version, 3);
+  assert.equal((await sdk().req('GET', `/i/v1/config?key=${p.publicKey}`)).json.consent.version, 3);
 
   const id = `c_${randomUUID()}`;
-  await sdk().req('POST', '/i/v1/consent', { api_key: p.publicKey, consent_id: id, policy_version: 2, choices: { analytics: true, replay: false }, source: 'banner' });
+  await sdk().req('POST', '/i/v1/consent', { api_key: p.publicKey, consent_id: id, policy_version: 3, choices: { analytics: true, replay: false }, source: 'banner' });
   const logs = await A.client.req('GET', `${base()}/consent/logs?consentId=${id}`);
   assert.equal(logs.json.items.length, 1);
   const csv = await A.client.req('GET', `${base()}/consent/logs/export?source=banner`);
   assert.match(csv.headers.get('content-type')!, /text\/csv/);
   assert.ok(csv.text.split('\r\n')[0].startsWith('id,ts,consent_id'));
   assert.ok(csv.text.includes(id));
+});
+
+test('consent: every new project gets its own published default, in its own organization, and a failed creation leaves none behind', async () => {
+  const org = await signup(h.base, 'consent-default');
+  const created = await Promise.all([1, 2, 3].map((n) => org.client.req('POST', '/api/v1/projects', { name: `default-${n}` })));
+  for (const r of created) {
+    assert.equal(r.status, 201, r.text);
+    const rows = (await h.owner.query('SELECT version, organization_id, published_at, settings FROM consent_configs WHERE project_id = $1', [r.json.id])).rows;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].version, 1);
+    assert.equal(rows[0].organization_id, org.orgId);
+    assert.ok(rows[0].published_at);
+    assert.equal(rows[0].settings.enabled, true);
+  }
+  // Rejected before the insert (bad time zone): no project, so no orphan consent row either.
+  const before = Number((await h.owner.query('SELECT count(*)::int AS n FROM consent_configs WHERE organization_id = $1', [org.orgId])).rows[0].n);
+  assert.equal((await org.client.req('POST', '/api/v1/projects', { name: 'bad-tz', timezone: 'Mars/Phobos' })).status, 400);
+  assert.equal(Number((await h.owner.query('SELECT count(*)::int AS n FROM consent_configs WHERE organization_id = $1', [org.orgId])).rows[0].n), before);
 });
 
 test('issues grouped; source map applied on a real stack through the CLI; reopened only by a newer version', async () => {

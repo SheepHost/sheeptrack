@@ -15,6 +15,7 @@ import { CUSTOM_HOSTS, type CustomHosts } from '../modules/custom-hosts.js';
 import { PurgeService } from '../retention/purge.service.js';
 import { revokeAboveRole } from '../orgs/revocation.js';
 import { Restrictions, effectiveRole } from '../auth/restrictions.service.js';
+import { defaultContent } from '../consent/consent.lib.js';
 import { CreateApiKeyDto, CreateProjectDto, ProjectRoleDto, RotatePublicKeyDto, UpdateProjectDto } from './dto.js';
 
 const keySelect = { id: true, name: true, prefix: true, scopes: true, createdAt: true, lastUsedAt: true, revokedAt: true } as const;
@@ -72,9 +73,20 @@ export class ProjectsController {
       if (max != null && (await tx.project.count({ where: { organizationId: t.orgId } })) >= max) {
         throw new TooManyRequestsException(3600, this.entitlements.hosted ? `Project limit reached (${max}): upgrade to Premium from the billing page` : 'Project limit of the plan reached'); // FR-ORG-06
       }
-      return tx.project.create({
+      const created = await tx.project.create({
         data: { ...dto, settings: dto.settings as object | undefined, organizationId: t.orgId!, publicKey: `pk_${randomToken(18)}` },
       });
+      // A new project starts with the CNIL-aligned consent banner already published (version 1): it can be edited afterwards, and a visitor
+      // is never tracked beyond the strictly necessary before choosing. consent_configs is under RLS, so the transaction needs the org first.
+      await tx.$executeRaw`SELECT set_config('app.org_id', ${t.orgId!}, true)`;
+      const c = defaultContent();
+      await tx.consentConfig.create({
+        data: {
+          projectId: created.id, organizationId: t.orgId!, version: 1, publishedAt: new Date(),
+          categories: c.categories as unknown as Prisma.InputJsonValue, texts: c.texts as unknown as Prisma.InputJsonValue, settings: c.settings as unknown as Prisma.InputJsonValue,
+        },
+      });
+      return created;
     });
     await this.audit.log(t.orgId!, t.principal, 'project.create', project.id, { name: project.name });
     return project;

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { HeadObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
-import { Client, signup, start, uuid7, type Harness } from './harness.js';
+import { Client, dropConsent, signup, start, uuid7, type Harness } from './harness.js';
 
 let h: Harness;
 let A: Awaited<ReturnType<typeof signup>>;
@@ -16,6 +16,7 @@ before(async () => {
   A = await signup(h.base, 'ingest');
   project = (await A.client.req('POST', '/api/v1/projects', { name: 'shop', allowedOrigins: ['https://shop.example.com'] })).json;
   // Published consent config (before any ingestion: it is cached 30 s), so the server verifies consent logs.
+  await dropConsent(h, project.id); // replaces the default banner of a new project with this restricted one
   await h.owner.query(`INSERT INTO consent_configs (project_id, organization_id, version, categories, settings, published_at)
     VALUES ($1, $2, 1, '[{"key":"replay","required":false}]', '{"validity_days":180}', now())`, [project.id, A.orgId]);
 });

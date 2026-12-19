@@ -34,6 +34,12 @@ export async function start(extra: Parameters<typeof import('../app.js').createA
  * Test double for the hosted offer: every organization behaves as a subscriber of every module, or of `only` (the others are refused).
  * The e2e harness has neither a licence nor Stripe, so without this a premium route answers 402. Billing's real answers are tested in billing.e2e.ts.
  */
+/**
+ * A new project starts with the default consent banner published. Tests of the SDK side that need "no banner" (the server then trusts
+ * the client's consent claim) drop it right after creation, before anything is ingested (the config is cached 30 s).
+ */
+export const dropConsent = (h: Harness, ...projectIds: string[]) => h.owner.query('DELETE FROM consent_configs WHERE project_id = ANY($1::uuid[])', [projectIds]);
+
 export async function grantModules(h: Harness, only?: (orgId: string, key: string) => boolean): Promise<void> {
   const { MODULE_GATE } = await import('../modules/gate.js');
   const gate = h.app.get<{ subscription: unknown }>(MODULE_GATE);

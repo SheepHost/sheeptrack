@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { Client, signup, start, uuid7, type Harness } from './harness.js';
+import { Client, dropConsent, signup, start, uuid7, type Harness } from './harness.js';
 import type { UsageService } from '../core/usage.service.js';
 import type { RetentionService } from '../retention/retention.service.js';
 import type { ReconcileService } from '../gdpr/reconcile.service.js';
@@ -41,6 +41,7 @@ async function tenant(limits: object = {}, patch: object = {}) {
     await q(`UPDATE organizations SET plan_id = $1 WHERE id = $2`, [plan, o.orgId]);
   }
   const p = (await o.client.req('POST', '/api/v1/projects', { name: `rs-${randomUUID()}`, allowedOrigins: [ORIGIN], timezone: 'UTC', ...patch })).json as { id: string; publicKey: string };
+  await dropConsent(h, p.id);
   return { ...o, p };
 }
 const send = (t: T, batch: object[]) => sdk().req('POST', '/i/v1/events', { api_key: t.p.publicKey, sent_at: new Date().toISOString(), batch });

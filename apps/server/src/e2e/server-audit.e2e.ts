@@ -3,7 +3,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { Client, signup, start, uuid7, type Harness } from './harness.js';
+import { Client, dropConsent, signup, start, uuid7, type Harness } from './harness.js';
 
 let h: Harness;
 let A: Awaited<ReturnType<typeof signup>>;
@@ -33,6 +33,7 @@ test('project timezone: an unknown zone is a 400 on create and update, a valid o
 
 test('replay chunks: the share-link route stays no-store, the admin route keeps its 5 minute private cache', async () => {
   const p = (await A.client.req('POST', '/api/v1/projects', { name: `cache-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'] })).json;
+  await dropConsent(h, p.id);
   const sdk = new Client(h.base, { origin: 'https://shop.example.com' });
   const sid = uuid7();
   const chunk = gzipSync(Buffer.from(JSON.stringify({ distinct_id: 'anon_1', consent: { categories: { replay: true } }, first_ts: Date.now() - 1000, last_ts: Date.now(), events: [{ type: 4 }] })));
