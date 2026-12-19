@@ -31,7 +31,7 @@ export class ScimErrorFilter implements ExceptionFilter {
   }
 }
 
-interface ScimFailure { status: number; detail: string; scimType?: ScimError['scimType']; retryAfter?: number }
+interface ScimFailure { status: number; detail: string; scimType?: NonNullable<ScimError['scimType']>; retryAfter?: number }
 
 /** A Nest HTTP error (or a database error mapped to one): its status, its message and its Retry-After. */
 function fromHttp(http: HttpException): ScimFailure {

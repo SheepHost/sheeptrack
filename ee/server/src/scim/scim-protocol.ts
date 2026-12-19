@@ -84,7 +84,7 @@ export const looksLikeEmail = (s: string) => s.length <= 254 && emailShape(s);
 export function emailShape(s: string): boolean {
   if (/\s/.test(s)) return false;
   const at = s.indexOf('@');
-  if (at < 1 || s.indexOf('@', at + 1) !== -1) return false;
+  if (at < 1 || s.includes('@', at + 1)) return false;
   const domain = s.slice(at + 1);
   const dot = domain.indexOf('.', 1);
   return dot > 0 && dot < domain.length - 1;
