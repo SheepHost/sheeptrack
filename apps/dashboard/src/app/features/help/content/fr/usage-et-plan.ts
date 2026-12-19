@@ -80,6 +80,8 @@ Seul le **propriétaire** de l'organisation souscrit ou gère l'abonnement ; les
       title: 'Quand une limite est atteinte',
       body: `Les quotas mensuels se remettent à zéro au changement de mois UTC.
 
+**Avertissements** : quand un quota (événements, sessions de replay, stockage des replays) atteint 80 %, puis 100 %, les propriétaires et administrateurs de l'organisation reçoivent un e-mail, une fois par mois et par quota, dans la langue choisie dans le tableau de bord. Un bandeau en haut de chaque page montre le même état à tous les membres tant que le quota ne change pas ; on peut le masquer.
+
 - **Événements** : une fois la limite atteinte, les envois d'événements reçoivent une erreur 429 (réessayer dans une heure). Ces événements ne sont pas enregistrés.
 - **Sessions et volume de replay** : le contrôle se fait au premier fragment de chaque session. Une session déjà commencée continue ; les nouvelles sont refusées jusqu'au mois suivant.
 - **Quota replay du projet** : en plus du plan, chaque projet peut limiter ses sessions de replay par mois dans [Paramètres, Projet](/settings/project) (section Conservation des données). Vide veut dire « Illimité ».
