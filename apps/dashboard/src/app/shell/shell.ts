@@ -25,6 +25,7 @@ import { Toolbar } from '../ui/toolbar';
 import { ViewTab, ViewTabs } from '../ui/view-tabs';
 import { guideForUrl } from '../features/help/help.links';
 import { PATHS_TABS } from '../features/paths/paths.logic';
+import { QuotaBanner } from '../features/quota-banner/quota-banner';
 import { SupportBanner } from '../features/support-banner/support-banner';
 import { PreferencesSheet } from './preferences-sheet';
 
@@ -34,7 +35,7 @@ const CONSENT = '/settings/consent';
 /** Fixed chrome: floating glass sidebar + a row of glass capsules around the routed view. Only the view (st-view) animates on navigation. */
 @Component({
   selector: 'st-shell',
-  imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, ViewTabs, Select, DateRangePicker, Badge, Button, Icon, Logo, CommandPalette, PreferencesSheet, SupportBanner],
+  imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, ViewTabs, Select, DateRangePicker, Badge, Button, Icon, Logo, CommandPalette, PreferencesSheet, SupportBanner, QuotaBanner],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'helpKey($event)', '(document:keydown.escape)': 'closeDrawer()', '(document:keydown.tab)': 'trapTab($event)', '(document:keydown.shift.tab)': 'trapTab($event)' },
   template: `
@@ -110,6 +111,7 @@ const CONSENT = '/settings/consent';
             <button st-button variant="ghost" size="sm" type="button" (click)="ws.clearMiss()">{{ t('common.close') }}</button>
           </div>
         }
+        <st-quota-banner />
         @if (tabs(); as tb) {
           <div class="tabs"><st-view-tabs [tabs]="tb" [queryParams]="filters.params()" [label]="t('shell.tabs')" /></div>
         }

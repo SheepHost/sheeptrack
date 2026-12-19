@@ -26,11 +26,11 @@ import { ProjectMember, SettingsApi } from '../settings/settings.api';
 const ROLES: Role[] = ['owner', 'admin', 'member', 'viewer'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** Tab opened first: back from Stripe Checkout (?billing=…) the Plan tab, whose billing card confirms the outcome; else ?tab= when it names one. */
+/** The tab to open: the Plan tab after Stripe Checkout (?billing=…) or with ?tab=plan, else ?tab=sso / roles / usage, else members. */
 export function initialTab(q: ParamMap): string {
   if (q.has('billing')) return 'plan';
   const tab = q.get('tab');
-  return tab === 'plan' || tab === 'sso' || tab === 'roles' ? tab : 'members';
+  return tab === 'plan' || tab === 'sso' || tab === 'roles' || tab === 'usage' ? tab : 'members';
 }
 
 @Component({
@@ -201,6 +201,7 @@ export class OrganizationPage {
   /** Per-project assignment of each member on the selected project, by user id: a built-in role, or the id of a custom role. */
   protected readonly overrides = signal<Record<string, string>>({});
   protected readonly projectHere = computed(() => { const p = this.ws.project(); return !!p && p.organizationId === this.ws.org()?.id; });
+  // Back from Stripe Checkout (?billing=…): open the Plan tab, whose billing card confirms the outcome.
   protected readonly tab = signal(initialTab(inject(ActivatedRoute).snapshot.queryParamMap));
   protected readonly members = signal<Member[]>([]);
   /**
@@ -269,8 +270,9 @@ export class OrganizationPage {
     // (the next click on that link must work again after the user switched tabs).
     const router = inject(Router);
     router.events.pipe(filter((e) => e instanceof NavigationEnd), takeUntilDestroyed()).subscribe(() => {
-      if (router.parseUrl(router.url).queryParams['tab'] !== 'plan') return;
-      this.tab.set('plan');
+      const tab = router.parseUrl(router.url).queryParams['tab'];
+      if (tab !== 'plan' && tab !== 'usage') return;
+      this.tab.set(tab);
       void router.navigate([], { queryParams: { tab: null }, queryParamsHandling: 'merge', replaceUrl: true });
     });
     effect(() => { const o = this.ws.org(); if (o) untracked(() => void this.load()); });

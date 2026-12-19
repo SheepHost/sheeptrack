@@ -11,6 +11,8 @@
 | 03:45 | `metering` | compares `org_usage` with the stored data; a gap > 1 % = warning + metrics `sheeptrack_usage_drift_ratio_max`, `sheeptrack_usage_drift_organizations` |
 | 04:15 | `backup` | `pg_dump` (custom format, compressed) to `s3://<backup bucket>/backups/` (`BACKUP_S3_BUCKET`, the live bucket if unset), 14 days of retention |
 
+Every 5 minutes, multi mode only: `quota_alerts` (quota e-mails at 80 % and 100 %, see "Quota e-mails" under Billing).
+
 Several replicas: only one runs each task (PostgreSQL session lock).
 
 ## Database roles
@@ -210,6 +212,26 @@ Behavior: only the organization owner subscribes or opens the portal (no API key
 the server re-reads the subscription from Stripe, which makes replayed or out-of-order events harmless. Statuses `active`, `trialing`
 and `past_due`: the price's plan applies. The other statuses (`canceled`, `unpaid`, …) return the organization to the free tier. Each change
 is recorded in the audit log (`billing.*`). Pinned Stripe API version: `2025-06-30.basil`.
+
+### Quota e-mails (80 % and 100 %)
+
+In multi mode, a task (`quota_alerts`, every 5 minutes, one instance at a time) reads the counters of the month (`org_usage`, through
+`operator_usage`) and compares them with each organization's quotas (`events_per_month`, `replay_sessions_per_month`,
+`replay_bytes_per_month`: the hosted plan's allowance, or the limits of the operator plan). At 80 % and at 100 % of a quota, the owners
+and admins of the organization get one e-mail each, with the numbers, the date the quota resets and a link to Organization > Plan.
+Members and viewers get none. Quotas keep blocking as before: the e-mails only warn.
+
+- **Once**: one e-mail per organization, month, quota, threshold and quota value (table `quota_alerts`, row-level security). The row is
+  written before the e-mails go out, so two instances never send the same alert. A new quota value (plan change) arms the alerts again
+  for that value. A jump past both thresholds between two runs sends only the 100 % e-mail.
+- **Failures**: when every e-mail of an alert fails (SMTP down), the alert is not marked sent and is tried again 10 minutes later. When
+  at least one recipient got it, it counts as sent.
+- **Not sent**: no quota (unlimited), a quota of 0, an organization scheduled for deletion, self-hosted (no quotas).
+- **Language**: `users.language` (`fr` or `en`), set by the dashboard from the language the user chose (`PUT /api/v1/me/language`, also
+  returned by `GET /me`). A user who never opened the dashboard since this version gets English.
+- **Banner**: `GET /organizations/:id/billing` returns `alerts: [{ metric, level: 80 | 100 }]` (same rule), which the dashboard shows
+  to every member at the top of each page.
+- Without `SMTP_URL`, the server only logs the subject (see Added environment variables).
 
 ### Hosted offer: two plans, Premium and Enterprise
 
