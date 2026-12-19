@@ -1,6 +1,6 @@
 // The report e-mail: a table layout with inline styles (the only thing every mail client agrees on), no script, no remote image.
 // Everything that comes from a user (dashboard and widget titles, event names, property values) goes through `esc`.
-import { translator, type Lang, type Translate } from './i18n.js';
+import { translator, type Lang, type TextKey, type Translate } from './i18n.js';
 import { change, type Metric, type WidgetSummary } from './summary.js';
 import type { Frequency } from './slots.js';
 
@@ -100,6 +100,9 @@ function metricHtml(m: Metric, lang: Lang, t: Translate, max: number | null): st
   return `<tr>${label}${right}</tr>`;
 }
 
+/** Widgets that show a single line instead of figures: why there are none. */
+const NOTE_OF: Record<WidgetSummary['state'], TextKey | null> = { ok: null, empty: 'empty', unavailable: 'unavailable', denied: 'denied' };
+
 const maxOf = (rows: Metric[]): number => Math.max(0, ...rows.map((r) => r.value ?? 0));
 const note = (text: string): string => `<p style="margin:8px 0 0;font-size:14px;color:${MUTED};">${esc(text)}</p>`;
 
@@ -116,8 +119,8 @@ function rowsHtml(rows: Metric[], max: number | null, lang: Lang, t: Translate, 
 }
 
 function widgetBody(w: WidgetSummary, lang: Lang, t: Translate): string {
-  if (w.state === 'unavailable') return note(t('unavailable'));
-  if (w.state === 'empty') return note(t('empty'));
+  const instead = NOTE_OF[w.state];
+  if (instead) return note(t(instead));
   const barMax = w.bars ? maxOf(w.rows) : null;
   const rows = w.rows.length ? rowsHtml(w.rows, barMax, lang, t, 10) : '';
   const lists = w.lists.map((l) => `<div style="margin-top:12px;font-size:12px;font-weight:600;color:${MUTED};">${esc(l.title)}</div>${rowsHtml(l.rows, maxOf(l.rows), lang, t, 4)}`).join('');
@@ -185,8 +188,8 @@ function textRow(m: Metric, lang: Lang, t: Translate): string {
 
 function widgetText(w: WidgetSummary, lang: Lang, t: Translate): string[] {
   const out = [w.title];
-  if (w.state === 'unavailable') return [...out, `  ${t('unavailable')}`];
-  if (w.state === 'empty') return [...out, `  ${t('empty')}`];
+  const instead = NOTE_OF[w.state];
+  if (instead) return [...out, `  ${t(instead)}`];
   if (w.headline) out.push(textRow(w.headline, lang, t));
   for (const r of w.rows) out.push(textRow(r, lang, t));
   for (const l of w.lists) out.push(`  ${l.title}`, ...l.rows.map((r) => `  ${textRow(r, lang, t)}`));

@@ -8,14 +8,16 @@ import { MailerService } from '@sheeptrack/server/core/mailer.service.js';
 import { PrismaService, type Tx } from '@sheeptrack/server/core/prisma.service.js';
 import { maskEmail } from '@sheeptrack/server/core/redact.js';
 import { RateLimiter } from '@sheeptrack/server/core/rate-limiter.js';
-import type { Principal } from '@sheeptrack/server/core/tenant-context.js';
+import type { Principal, TenantStore } from '@sheeptrack/server/core/tenant-context.js';
+import { CapabilityRequiredException, type Restriction } from '@sheeptrack/server/auth/capabilities.js';
+import { Restrictions } from '@sheeptrack/server/auth/restrictions.service.js';
 import { TooManyRequestsException } from '@sheeptrack/server/core/too-many-requests.js';
 import type { ReportSchedule } from '@sheeptrack/server/generated/prisma/client.js';
 import { MODULE_GATE, type ModuleGate } from '@sheeptrack/server/modules/gate.js';
 import { mailLang, translator, type Lang } from './i18n.js';
 import { oneLine, renderReport, type ReportModel } from './render.js';
 import { nextSlot, periodDays, periodFor, type Frequency, type Period, type SlotRule } from './slots.js';
-import { summarize, unavailable, type WidgetSummary } from './summary.js';
+import { denied, summarize, unavailable, type WidgetSummary } from './summary.js';
 import { signUnsubscribe } from './token.js';
 
 /** Limits that keep a report from becoming a mail bomb: they apply to the organization, whoever creates the schedules. */
@@ -50,8 +52,22 @@ export interface TestInput { frequency?: Frequency; timeZone?: string }
 const bad = (message: string, reason: string, field?: string) => new BadRequestException({ statusCode: 400, message, reason, field });
 const ruleOf = (s: Pick<ReportSchedule, 'frequency' | 'weekday' | 'hour' | 'timeZone'>): SlotRule => ({ frequency: s.frequency as Frequency, weekday: s.weekday, hour: s.hour, timeZone: s.timeZone });
 
-interface RawWidget { id: string; title: string; type: string; result?: unknown; previous?: unknown; failed: boolean }
+/** `denied`: the recipient's custom role refuses this widget (CapabilityRequiredException), as the dashboard would for them. */
+interface RawWidget { id: string; title: string; type: string; result?: unknown; previous?: unknown; failed: boolean; denied?: boolean }
+interface SavedWidget { id?: string; title?: string; type?: string; params?: unknown }
+interface Loaded { name: string; projectName: string; orgName: string; widgets: SavedWidget[] }
 interface Collected { name: string; projectName: string; orgName: string; widgets: RawWidget[]; period: Period }
+/** The report a recipient may see, by their restriction: built once per distinct restriction of a run, shared by everyone who has it. */
+type ReportFor = (restriction: Restriction | null) => Promise<Collected>;
+
+/**
+ * Recipients whose restrictions remove the same capabilities see the same report (the analyses read nothing else of it), so the widgets
+ * run once per key and not once per person. No restriction and a restriction that removes nothing visible still get different keys.
+ */
+export const restrictionKey = (r: Restriction | null): string => (r ? `removed:${[...r.removed].sort((a, b) => a.localeCompare(b)).join(',')}` : 'none');
+
+/** The tenant a widget runs with for a recipient: their organization, the project, and their custom role there (null when unrestricted). */
+export const reportTenant = (orgId: string, projectId: string, restriction: Restriction | null): TenantStore => ({ orgId, projectId, restriction });
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout;
@@ -83,6 +99,7 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly mailer: MailerService,
     private readonly analytics: AnalyticsService, @Inject(MODULE_GATE) private readonly gate: ModuleGate,
+    private readonly restrictions: Restrictions,
   ) {}
 
   // A plain timer rather than @nestjs/schedule: ee/ declares no dependency on it, and the lock per schedule already keeps replicas apart.
@@ -218,18 +235,27 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
 
   // ---- building a report ----
 
-  /** Runs the widgets of the dashboard over the period (two at a time, a failing one does not stop the others). */
-  private async collect(orgId: string, projectId: string, dashboardId: string, frequency: Frequency, timeZone: string, at: Date): Promise<Collected | null> {
-    const loaded = await this.prisma.withOrg(orgId, async (tx) => ({
+  /** The dashboard and the names the mail shows; null when the dashboard (or the organization) is gone. */
+  private async load(orgId: string, projectId: string, dashboardId: string): Promise<Loaded | null> {
+    const found = await this.prisma.withOrg(orgId, async (tx) => ({
       d: await tx.dashboard.findFirst({ where: { id: dashboardId, projectId }, include: { project: { select: { name: true } } } }),
       org: await tx.organization.findUnique({ where: { id: orgId }, select: { name: true } }),
     }));
-    if (!loaded.d || !loaded.org) return null;
-    const period = periodFor(frequency, at, timeZone);
-    const list = (Array.isArray(loaded.d.widgets) ? loaded.d.widgets : []) as { id?: string; title?: string; type?: string; params?: unknown }[];
+    if (!found.d || !found.org) return null;
+    const widgets = (Array.isArray(found.d.widgets) ? found.d.widgets : []) as SavedWidget[];
+    return { name: found.d.name, projectName: found.d.project.name, orgName: found.org.name, widgets };
+  }
+
+  /**
+   * Runs the widgets of the dashboard over the period (two at a time, a failing one does not stop the others), with the rights of a
+   * recipient: `restriction` is their custom role on the project. The analyses apply it as they do in the dashboard: a widget that needs
+   * personal data their role removed comes back `denied`, a correlation leaves out its property values. Never with the server's rights.
+   */
+  private async collect(loaded: Loaded, orgId: string, projectId: string, dashboardId: string, period: Period, restriction: Restriction | null): Promise<Collected> {
+    const tenant = reportTenant(orgId, projectId, restriction);
     const slot = limiter(2);
-    const run = (type: string, params: unknown, from: Date, to: Date) => withTimeout(this.analytics.run(projectId, type as QueryType, paramsFor(params, from, to), orgId), WIDGET_TIMEOUT_MS);
-    const widgets = await Promise.all(list.map((w, i) => slot(async (): Promise<RawWidget> => {
+    const run = (type: string, params: unknown, from: Date, to: Date) => withTimeout(this.analytics.run(projectId, type as QueryType, paramsFor(params, from, to), orgId, { tenant }), WIDGET_TIMEOUT_MS);
+    const widgets = await Promise.all(loaded.widgets.map((w, i) => slot(async (): Promise<RawWidget> => {
       const head = { id: w.id ?? String(i), title: String(w.title ?? ''), type: String(w.type ?? '') };
       try {
         const result = await run(head.type, w.params, period.from, period.to);
@@ -238,17 +264,40 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
         if (COMPARED.has(head.type)) previous = await run(head.type, w.params, period.previousFrom, period.previousTo).catch(() => undefined);
         return { ...head, result, previous, failed: false };
       } catch (e) {
+        if (e instanceof CapabilityRequiredException) return { ...head, failed: false, denied: true };
         this.log.warn(`widget "${head.id}" of dashboard ${dashboardId} failed: ${(e as Error).message}`);
         return { ...head, failed: true };
       }
     })));
-    return { name: loaded.d.name, projectName: loaded.d.project.name, orgName: loaded.org.name, widgets, period };
+    return { name: loaded.name, projectName: loaded.projectName, orgName: loaded.orgName, widgets, period };
+  }
+
+  /** Builds the report once per distinct restriction among the recipients of a run (see {@link restrictionKey}), on first use. */
+  private reportsFor(loaded: Loaded, orgId: string, projectId: string, dashboardId: string, period: Period): ReportFor {
+    const built = new Map<string, Promise<Collected>>();
+    return (restriction) => {
+      const key = restrictionKey(restriction);
+      let report = built.get(key);
+      if (!report) { report = this.collect(loaded, orgId, projectId, dashboardId, period, restriction); built.set(key, report); }
+      return report;
+    };
+  }
+
+  /**
+   * The custom role a recipient has on the project right now (the project's one replaces the organization's), read at every attempt: a
+   * role changed, taken away or deleted (its members move to the replacement) since the schedule was saved applies to this mail. A role
+   * the server cannot read gives the strictest fallback. `undefined`: no longer a member, they get nothing.
+   */
+  private async restrictionOf(orgId: string, projectId: string, userId: string): Promise<Restriction | null | undefined> {
+    const access = await this.restrictions.access(userId, orgId, projectId);
+    return access ? this.restrictions.of(orgId, access.customRoleId) : undefined;
   }
 
   private model(c: Collected, lang: Lang, x: { frequency: Frequency; timeZone: string; orgId: string; projectId: string; dashboardId: string; unsubscribeUrl: string | null; isTest: boolean }): ReportModel {
     // Summaries are written in the recipient's language (labels of the figures), the numbers are the same for everyone.
     const t = translator(lang);
     const summaryOf = (w: RawWidget): WidgetSummary => {
+      if (w.denied) return denied(w.title, w.type);
       if (w.failed) return unavailable(w.title, w.type);
       const previous = COMPARED.has(w.type) ? w.previous : undefined;
       return summarize(w.type, w.title, w.result, previous, t);
@@ -270,7 +319,8 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
   // ---- test mail ----
 
   /** Sends the report to the person who asks, for the period a schedule of this kind would cover now. Schedules and their slots are not touched. */
-  async sendTest(orgId: string, projectId: string, dashboardId: string, principal: Principal | undefined, dto: TestInput): Promise<{ sent: true }> {
+  /** `restriction`: the requester's custom role on the project, as the guard resolved it; they see what their role lets them see. */
+  async sendTest(orgId: string, projectId: string, dashboardId: string, principal: Principal | undefined, dto: TestInput, restriction: Restriction | null): Promise<{ sent: true }> {
     if (principal?.kind !== 'user' || principal.support) throw new ForbiddenException('A test mail goes to the signed-in person: use a session, not an API key');
     await this.dashboard(orgId, projectId, dashboardId);
     const wait = this.testLimit.take(`test:${principal.id}`, TEST_PER_SECOND, TEST_BURST);
@@ -278,8 +328,9 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
     const user = await this.prisma.user.findUnique({ where: { id: principal.id }, select: { email: true, language: true } });
     if (!user) throw new NotFoundException();
     const frequency = dto.frequency ?? 'weekly', timeZone = dto.timeZone ?? 'UTC';
-    const c = await this.collect(orgId, projectId, dashboardId, frequency, timeZone, new Date());
-    if (!c) throw new NotFoundException();
+    const loaded = await this.load(orgId, projectId, dashboardId);
+    if (!loaded) throw new NotFoundException();
+    const c = await this.collect(loaded, orgId, projectId, dashboardId, periodFor(frequency, new Date(), timeZone), restriction);
     await this.deliver(user.email, this.model(c, mailLang(user.language), { frequency, timeZone, orgId, projectId, dashboardId, unsubscribeUrl: null, isTest: true }));
     await this.audit.log(orgId, principal, 'report_schedule.test', dashboardId, { frequency });
     return { sent: true };
@@ -328,30 +379,32 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
     await this.prisma.withOrg(orgId, (tx) => tx.reportDelivery.createMany({ data: members.map((m) => ({ scheduleId: id, slot, userId: m.userId, organizationId: orgId })), skipDuplicates: true }));
     const rows = await this.prisma.withOrg(orgId, (tx) => tx.reportDelivery.findMany({ where: { scheduleId: id, slot, userId: { in: members.map((m) => m.userId) } } }));
     const ready = rows.filter((r) => r.state === 'pending' && (r.attempts === 0 || now.getTime() - r.updatedAt.getTime() >= RETRY_GAP_MS));
-    let sent = rows.filter((r) => r.state === 'sent').length, failed = rows.filter((r) => r.state === 'failed').length;
+    let sent = rows.filter((r) => r.state === 'sent').length, failed = rows.filter((r) => r.state === 'failed').length, skipped = 0;
 
     if (ready.length) {
-      const c = await this.collect(orgId, s.projectId, s.dashboardId, s.frequency as Frequency, s.timeZone, slot);
-      if (!c?.widgets.length) {
+      const loaded = await this.load(orgId, s.projectId, s.dashboardId);
+      if (!loaded?.widgets.length) {
         // No dashboard any more, or one without widgets: nothing to send, and the people still waiting are given up on.
-        if (c) await this.prisma.withOrg(orgId, (tx) => tx.reportDelivery.updateMany({ where: { scheduleId: id, slot, state: 'pending' }, data: { state: 'failed', error: 'dashboard_empty' } }));
+        if (loaded) await this.prisma.withOrg(orgId, (tx) => tx.reportDelivery.updateMany({ where: { scheduleId: id, slot, state: 'pending' }, data: { state: 'failed', error: 'dashboard_empty' } }));
         return this.advance(orgId, s, slot, now, { lastError: 'dashboard_empty', sent: false });
       }
+      const reportFor = this.reportsFor(loaded, orgId, s.projectId, s.dashboardId, periodFor(s.frequency as Frequency, slot, s.timeZone));
       const byUser = new Map(members.map((m) => [m.userId, m.user]));
       // A few at a time: each recipient has their own delivery row, so they do not depend on each other.
       const slotFor = limiter(SEND_CONCURRENCY);
-      const outcomes = await Promise.all(ready.map((row) => slotFor(() => this.sendOne(orgId, s, slot, c, row, byUser.get(row.userId)!))));
+      const outcomes = await Promise.all(ready.map((row) => slotFor(() => this.sendOne(orgId, s, slot, reportFor, row, byUser.get(row.userId)!))));
       sent += outcomes.filter((o) => o === 'sent').length;
       failed += outcomes.filter((o) => o === 'failed').length;
+      skipped = outcomes.filter((o) => o === 'skipped').length;
     }
 
-    const open = rows.length - sent - failed; // still pending: waiting for their next attempt
+    const open = rows.length - sent - failed - skipped; // still pending: waiting for their next attempt
     if (open > 0) {
       // Not finished: the slot stays due, the next ticks retry the people left once the gap has passed.
       await this.prisma.withOrg(orgId, (tx) => tx.reportSchedule.updateMany({ where: { id }, data: { lastAttemptAt: now, lastError: 'send_failed' } }));
       return;
     }
-    await this.advance(orgId, s, slot, now, { lastError: failed ? 'send_failed' : null, sent: sent > 0 });
+    await this.advance(orgId, s, slot, now, { lastError: outcomeError(sent, failed), sent: sent > 0 });
     await this.prisma.withOrg(orgId, (tx) => tx.reportDelivery.deleteMany({ where: { scheduleId: id, slot: { lt: new Date(slot.getTime() - KEEP_DELIVERIES_DAYS * 86_400_000) } } }));
   }
 
@@ -363,15 +416,24 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  /** One recipient of one slot: counts the attempt, sends, and records how it went. Never throws. */
-  private async sendOne(orgId: string, s: ReportSchedule, slot: Date, c: Collected, row: { userId: string; attempts: number }, user: { email: string; language: string | null }): Promise<'sent' | 'failed' | 'retry'> {
+  /**
+   * One recipient of one slot: counts the attempt, builds the report with their own rights, sends, and records how it went. Never throws.
+   * `skipped`: they left the organization since the run started; their delivery row goes, nothing is sent.
+   */
+  private async sendOne(orgId: string, s: ReportSchedule, slot: Date, reportFor: ReportFor, row: { userId: string; attempts: number }, user: { email: string; language: string | null }): Promise<'sent' | 'failed' | 'retry' | 'skipped'> {
+    const where = { scheduleId_slot_userId: { scheduleId: s.id, slot, userId: row.userId } };
     // Counted before the mail goes out: a crash while sending still uses up an attempt, so a broken recipient cannot be retried for ever.
-    await this.prisma.withOrg(orgId, (tx) => tx.reportDelivery.update({ where: { scheduleId_slot_userId: { scheduleId: s.id, slot, userId: row.userId } }, data: { attempts: { increment: 1 } } }));
+    await this.prisma.withOrg(orgId, (tx) => tx.reportDelivery.update({ where, data: { attempts: { increment: 1 } } }));
     const token = signUnsubscribe({ orgId, scheduleId: s.id, userId: row.userId });
     const unsubscribeUrl = `${config.publicUrl}/api/v1/report-unsubscribe?token=${token}`;
     const x = { frequency: s.frequency as Frequency, timeZone: s.timeZone, orgId, projectId: s.projectId, dashboardId: s.dashboardId, unsubscribeUrl, isTest: false };
     try {
-      await this.deliver(user.email, this.model(c, mailLang(user.language), x));
+      const restriction = await this.restrictionOf(orgId, s.projectId, row.userId);
+      if (restriction === undefined) {
+        await this.prisma.withOrg(orgId, (tx) => tx.reportDelivery.delete({ where }));
+        return 'skipped';
+      }
+      await this.deliver(user.email, this.model(await reportFor(restriction), mailLang(user.language), x));
       await this.setDelivery(orgId, s.id, slot, row.userId, { state: 'sent', error: null });
       return 'sent';
     } catch (e) {
@@ -409,6 +471,12 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
     }
     return info;
   }
+}
+
+/** What a finished slot reports: a recipient given up on, or nobody left to send to (everyone left the organization during the run). */
+function outcomeError(sent: number, failed: number): ScheduleError | null {
+  if (failed) return 'send_failed';
+  return sent ? null : 'no_recipients';
 }
 
 /** The first slot after now, but never closer than MIN_GAP_MS to the last report that went out. */
