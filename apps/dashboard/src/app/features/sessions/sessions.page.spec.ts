@@ -25,7 +25,7 @@ describe('SessionsPage cursor', () => {
         { provide: Router, useValue: { navigate: vi.fn(), url: '/sessions' } },
         { provide: ActivatedRoute, useValue: { queryParams: new BehaviorSubject({}) } },
         { provide: GlobalFilters, useValue: { value: global, params: () => ({}) } },
-        { provide: Workspace, useValue: { project: signal({ id: 'p1' }), canWrite: () => true } },
+        { provide: Workspace, useValue: { project: signal({ id: 'p1' }), canWrite: () => true, can: () => true, restriction: () => null } },
         { provide: Toasts, useValue: { show: vi.fn() } },
         { provide: ReplayQueue, useValue: {} },
         { provide: FlagsApi, useValue: { list: () => new BehaviorSubject([]) } },

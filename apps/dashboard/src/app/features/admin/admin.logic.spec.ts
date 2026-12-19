@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_QUERY, formatBytes, isStripeUrl, pageCount, paramsFromQuery, parseLimit, parsePrice, parsePriceId, priceToText, problemOf, queryFromParams, rangeOf, usageLines, validDate } from './admin.logic';
+import { DEFAULT_QUERY, formatBytes, isStripeUrl, pageCount, paramsFromQuery, parseAiCap, parseLimit, parsePrice, parsePriceId, priceToText, problemOf, queryFromParams, rangeOf, usageLines, validDate } from './admin.logic';
 
 describe('list state in the address', () => {
   it('empty address = defaults', () => expect(queryFromParams({})).toEqual(DEFAULT_QUERY));
@@ -104,5 +104,18 @@ describe('safe display', () => {
   it('only links to Stripe are shown', () => {
     expect(isStripeUrl('https://dashboard.stripe.com/test/customers/cus_1')).toBe(true);
     for (const bad of ['http://dashboard.stripe.com/x', 'https://dashboard.stripe.com.evil.com/x', 'javascript:alert(1)', '', null, undefined]) expect(isStripeUrl(bad), String(bad)).toBe(false);
+  });
+});
+
+describe('AI summaries monthly limit field', () => {
+  it('accepts whole numbers from 0 to 1,000,000, with spaces between thousands', () => {
+    expect(parseAiCap('0')).toBe(0);
+    expect(parseAiCap(' 500 ')).toBe(500);
+    expect(parseAiCap('1 000 000')).toBe(1_000_000);
+    expect(parseAiCap('1 000')).toBe(1000); // what Intl writes in French
+    expect(parseAiCap('999999')).toBe(999_999);
+  });
+  it('refuses the rest instead of guessing', () => {
+    for (const bad of ['', ' ', '-1', '1000001', '1.5', '1,000', '1e3', 'abc', '12a', '10000000']) expect(parseAiCap(bad), bad).toBeUndefined();
   });
 });

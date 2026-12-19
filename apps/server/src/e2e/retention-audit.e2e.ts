@@ -2,7 +2,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { signup, start, type Harness } from './harness.js';
+import { dropConsent, signup, start, type Harness } from './harness.js';
 import type { RetentionService } from '../retention/retention.service.js';
 
 let h: Harness;
@@ -23,8 +23,11 @@ const logAt = (pid: string, days: number) => h.owner.query(
   `INSERT INTO consent_logs (project_id, organization_id, consent_id, ts, policy_version, choices, source) VALUES ($1, $2, $3, $4, 1, '{"analytics":true}', 'banner')`,
   [pid, A.orgId, `c-${randomUUID()}`, ago(days)]);
 const logAges = async (pid: string) => (await h.owner.query(`SELECT round(extract(epoch FROM now() - ts) / 86400)::int AS age FROM consent_logs WHERE project_id = $1 ORDER BY ts`, [pid])).rows.map((r) => r.age as number).reverse();
-const config_ = (pid: string, settings: object) => h.owner.query(
-  `INSERT INTO consent_configs (project_id, organization_id, version, categories, settings, published_at) VALUES ($1, $2, 1, '[]', $3::jsonb, now())`, [pid, A.orgId, JSON.stringify(settings)]);
+const config_ = async (pid: string, settings: object) => {
+  await dropConsent(h, pid); // replaces the default banner of a new project
+  return h.owner.query(
+    `INSERT INTO consent_configs (project_id, organization_id, version, categories, settings, published_at) VALUES ($1, $2, 1, '[]', $3::jsonb, now())`, [pid, A.orgId, JSON.stringify(settings)]);
+};
 
 test('consent logs: a receipt is kept as long as the consent it proves is valid, even past CONSENT_LOG_RETENTION_DAYS', async () => {
   const { config } = await import('../config.js'); // after start(): the harness sets the environment before the first import

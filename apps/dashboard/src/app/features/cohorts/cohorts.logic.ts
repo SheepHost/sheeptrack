@@ -14,9 +14,9 @@ export function toDefinition(d: RulesDraft): CohortDefinition | null {
   return rules.length ? { match: d.match, rules } : null;
 }
 
-/** Server rules store the event comparison in `op` (create) or `countOp`; accept both. */
+/** Server rules store the event comparison in `op` (create) or `countOp`; accept both. A static cohort's definition is `{}`: no rules. */
 export function fromDefinition(def: CohortDefinition | null): RulesDraft {
-  if (!def) return emptyRules();
+  if (!def?.rules) return emptyRules();
   const person = def.rules.filter((r) => r.type === 'person').map((r): PropFilter => ({ key: r.key ?? '', op: (r.op ?? 'eq') as PropOp, value: r.value }));
   const events = def.rules.filter((r) => r.type === 'event').map((r): EventRuleDraft => ({ event: r.event ?? '', countOp: (r.countOp ?? r.op ?? 'gte') as CountOp, count: r.count ?? 1, days: r.days ?? 30 }));
   return { match: def.match, person, events };

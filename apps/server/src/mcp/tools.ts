@@ -1,7 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Request } from 'express';
 import * as z from 'zod/v4';
+import type { Capability, Restriction } from '../auth/capabilities.js';
+import { ROLE_RANK } from '../auth/decorators.js';
 import { hasScope, type Resource } from '../auth/scopes.js';
+import type { Role } from '../generated/prisma/enums.js';
 import { AnalyticsService, resolveFilters, validationErrors, type QueryType } from '../analytics/analytics.service.js';
 import type { CohortsService } from '../cohorts/cohorts.service.js';
 import { CreateCohortDto } from '../cohorts/dto.js';
@@ -14,6 +17,8 @@ import type { FlagsService } from '../flags/flags.service.js';
 import type { HeatmapsService } from '../heatmaps/heatmaps.service.js';
 import type { IngestService } from '../ingest/ingest.service.js';
 import type { IssuesService } from '../issues/issues.service.js';
+import type { ModuleGate } from '../modules/gate.js';
+import type { SessionSummarizer } from '../modules/session-summarizer.js';
 import { redact, redactName } from '../core/timeline.js';
 import { PATHS_DEFAULT_LIMIT, PATHS_MAX_LIMIT } from '../analytics/sql/paths.js';
 import { checkValueProperty, maskPathsResult, maskWebResult, pathPattern, scrubFields, suppressSmallGroups } from './mask.js';
@@ -32,6 +37,9 @@ export interface ToolCtx {
   cohorts: CohortsService;
   dashboards: DashboardsService;
   heatmaps: HeatmapsService;
+  /** Provided by the commercial edition (ai_replay); undefined in the community edition. */
+  summarizer?: SessionSummarizer;
+  gate: ModuleGate;
 }
 
 export interface Tool {
@@ -88,6 +96,16 @@ const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const text = (v: unknown) => (typeof v === 'string' ? redact(v) : '');
 /** Code names (event names, flag and variant keys, versions): see redactName. */
 const code = (v: unknown) => (typeof v === 'string' ? redactName(v) : '');
+/** Session summary for agents: texts, outcome and segments only (no distinct id, no URL with parameters: the summary is
+ *  built from anonymized events). Model text is redacted again on the way out. */
+export const summaryView = (s: { summary: string; intent: string; outcome: string; frictions: unknown; reproSteps: unknown; segments: unknown; lang: string | null; createdAt: Date }) => ({
+  summary: text(s.summary), intent: text(s.intent), outcome: s.outcome,
+  frictions: list(s.frictions).map((f) => ({ t: (f as { t?: unknown }).t, text: text((f as { text?: unknown }).text) })),
+  reproSteps: list(s.reproSteps).map(text),
+  segments: list(s.segments).map((g) => { const x = g as Record<string, unknown>; return { startMs: x.startMs, endMs: x.endMs, tone: x.tone, label: text(x.label) }; }),
+  lang: s.lang, generatedAt: s.createdAt,
+});
+
 const CODE_FIELDS: ReadonlySet<string> = new Set(['event', 'name', 'key', 'flagKey', 'variant', 'control', 'breakdown', 'label', 'goalEvent']);
 const codeFields = <T>(v: T): T => scrubFields(v, CODE_FIELDS, redactName);
 
@@ -134,10 +152,10 @@ export function toWidget(w: z.infer<typeof widgetInput>): WidgetDto {
   return { type, title, params };
 }
 
-async function analysis(ctx: ToolCtx, type: QueryType, q: Record<string, unknown>) {
+async function analysis(ctx: ToolCtx, type: QueryType, q: Record<string, unknown>, opts: { internal?: boolean } = {}) {
   const errors = await AnalyticsService.validateParams(type, q);
   if (errors.length) throw new BadRequestException(errors.join('; '));
-  return ctx.analytics.run(ctx.t.projectId, type, q, ctx.t.orgId);
+  return ctx.analytics.run(ctx.t.projectId, type, q, ctx.t.orgId, { ...opts, tenant: ctx.t });
 }
 
 // shortcut: no breakdowns or property filters (breakdown values can be personal data), add them with a value allow-list if asked.
@@ -176,7 +194,7 @@ export const TOOLS: Tool[] = [
       const counts = await analysis(ctx, 'trends', {
         interval: a.interval, filters: a.filters, compare: a.compare,
         series: series.map((s) => ({ id: s.id, event: s.event, math: 'total', ...(valued.includes(s) ? { properties: [{ key: s.property, op: 'gte', value: -1e300 }] } : {}) })),
-      });
+      }, { internal: true }); // our filter ("carries the property"), not the agent's: allowed under a role without personal data
       return codeFields(suppressSmallGroups(res, counts, new Set(valued.map((s) => s.id))));
     },
   },
@@ -272,6 +290,24 @@ export const TOOLS: Tool[] = [
   },
   ...RESULT_TOOLS,
   {
+    name: 'summarize_session', write: false, resource: 'sessions', optIn: true, sideEffects: true,
+    description: 'AI summary of one session replay, built from its anonymized events (not the video): summary, user intent, outcome (success/failure/unclear), friction points, steps to reproduce when a bug was seen, and timeline segments (ms, good/bad/neutral). Returns the stored summary unless regenerate is true or none exists; generating one counts against the organization\'s monthly AI summary allowance. No user identifier is returned or sent to the model.',
+    input: {
+      sessionId: z.string().min(1).max(200).describe('Session id, as in the dashboard URL /sessions/<id>'),
+      regenerate: z.boolean().optional().describe('Generate again even if a summary exists (counts against the monthly allowance)'),
+      lang: z.enum(['fr', 'en']).optional().describe('Language of a newly generated summary (default en)'),
+    },
+    run: async (ctx, a) => {
+      if (!ctx.summarizer) return { status: 'not_available', message: 'AI session summaries are part of the ai_replay module, which this instance does not have' };
+      await ctx.gate.assert(ctx.t.orgId, 'ai_replay');
+      const cur = await ctx.summarizer.get(ctx.t.orgId, ctx.t.projectId, a.sessionId);
+      const keep = (cur.status === 'ready' && !a.regenerate) || cur.status === 'not_configured';
+      const state = keep ? cur : await ctx.summarizer.generate(ctx.t.orgId, ctx.t.projectId, a.sessionId, a.lang ?? 'en');
+      if (state.status !== 'ready') return { status: 'not_configured', message: 'AI summaries are not configured on this instance: the operator sets ANTHROPIC_API_KEY on the server' };
+      return summaryView(state.summary);
+    },
+  },
+  {
     name: 'toggle_flag', write: true, resource: 'flags',
     description: 'Sets a feature flag on (active: true) or off (active: false). "active" is required: the call is idempotent, so repeating it after a timeout cannot undo it. Production flags stay reserved to admins in the dashboard.',
     input: { flagId: z.uuid(), active: z.boolean().describe('The state the flag must have afterwards') },
@@ -352,8 +388,25 @@ export const TOOL_NAMES = TOOLS.map((t) => t.name);
 
 export interface McpSettings { mcpEnabled: boolean; mcpTools: string[]; mcpWrite: boolean }
 
-/** Tools a key may list and call: MCP on, tool in the allow-list, a scope for the tool's resource, and for writes the project switch too. */
-export const allowedTools = (p: McpSettings, scopes: string[] = []) =>
+/** Capability a write tool needs, by area: the same one as the REST routes of that area (module custom_roles). */
+const WRITE_CAPABILITY: Partial<Record<Resource, Capability>> = {
+  flags: 'manage_flags', experiments: 'manage_experiments', cohorts: 'manage_cohorts', dashboards: 'edit_dashboards', errors: 'manage_issues',
+};
+/** Capabilities a tool needs. Read tools return aggregates and configuration only (never person-level data), so they need none. */
+export const toolCapabilities = (t: Pick<Tool, 'write' | 'resource'>): Capability[] => {
+  const c = t.write ? WRITE_CAPABILITY[t.resource] : undefined;
+  return c ? [c] : [];
+};
+
+/**
+ * Tools a key may list and call: MCP on, tool in the allow-list, a scope for the tool's resource, and for writes the project switch
+ * too. When the member who created the key has a custom role, the key gets no tool that role would refuse on the REST API: writes need
+ * the effective role to reach member, and every capability the tool needs must be kept.
+ */
+export const allowedTools = (p: McpSettings, scopes: string[] = [], access?: { role?: Role; restriction?: Restriction | null }) =>
   p.mcpEnabled
-    ? TOOLS.filter((t) => p.mcpTools.includes(t.name) && (t.write ? p.mcpWrite && hasScope(scopes, 'write', t.resource) : hasScope(scopes, 'read', t.resource)))
+    ? TOOLS.filter((t) => p.mcpTools.includes(t.name)
+      && (t.write ? p.mcpWrite && hasScope(scopes, 'write', t.resource) : hasScope(scopes, 'read', t.resource))
+      && (!t.write || !access?.role || ROLE_RANK[access.role] >= ROLE_RANK.member)
+      && !toolCapabilities(t).some((c) => access?.restriction?.removed.includes(c)))
     : [];

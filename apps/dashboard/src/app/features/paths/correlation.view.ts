@@ -17,6 +17,7 @@ import { AnalysisState, EventInput } from '../analytics-shared/parts';
     </section>
     <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!res()" [empty]="(res()?.items?.length ?? 0) === 0" (retry)="a.reload()">
       <p class="small muted">{{ t('paths.corrSummary', { s: i18n.number(res()?.successUsers ?? 0), f: i18n.number(res()?.failureUsers ?? 0) }) }}</p>
+      @if (res()?.propertiesWithheld) { <p class="small muted" role="status" data-test="personal-data-notice">{{ t('paths.corrWithheld') }}</p> }
       <st-table [columns]="cols()" [rows]="rows()" [caption]="t('paths.tab.correlation')" csvName="correlation">
         <ng-template #stCell let-row let-col="col">
           @if (col.key === 'correlation') { <st-badge [tone]="row.correlation === 'success' ? 'success' : 'danger'">{{ t('paths.corr.' + row.correlation) }}</st-badge> } @else { {{ row[col.key] }} }
@@ -39,7 +40,7 @@ export class CorrelationView {
     { key: 'ok', label: this.t('paths.withSuccess'), num: true }, { key: 'ko', label: this.t('paths.withFailure'), num: true }, { key: 'correlation', label: this.t('paths.corrKind') },
   ]);
   protected readonly rows = computed(() => (this.res()?.items ?? []).map((i) => ({
-    prop: `${i.key} = ${i.value}`, odds: i.oddsRatio == null ? '-' : this.i18n.number(i.oddsRatio, 2),
+    prop: i.kind === 'property' ? `${i.key} = ${i.value}` : i.key, // event items have no value odds: i.oddsRatio == null ? '-' : this.i18n.number(i.oddsRatio, 2),
     ok: this.i18n.number(i.successWith), ko: this.i18n.number(i.failureWith), correlation: i.correlation,
   })));
   protected patch(p: Partial<{ start: string; success: string }>) { this.draft.update((d) => ({ ...d, ...p })); }

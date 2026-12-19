@@ -57,7 +57,7 @@ Un plan peut aussi activer ou non des fonctions. Par exemple, sans la fonction S
       body: `Quand l'instance propose la facturation en ligne, l'onglet **Plan** d'[Organisation](/organization) affiche une carte **Abonnement** sous les limites, avec trois plans :
 
 - **Gratuit** : 1 projet, les quotas gratuits, aucun module premium.
-- **Premium** : projets illimités, les résumés IA des replays (bientôt), replays longue durée et export vers S3 (prévus, bientôt disponibles), avec des quotas plus larges. Un prix fixe par mois.
+- **Premium** : projets illimités, les résumés IA des sessions (avec une limite mensuelle fixée par l'opérateur de l'instance), replays longue durée et export vers S3, avec des quotas plus larges. Un prix fixe par mois.
 - **Entreprise** : tout Premium, plus le SSO et le journal d'audit avancé, avec les quotas les plus larges. Le prix est **par siège** et par mois.
 
 Sur chaque carte : le prix, les quotas, les modules inclus et un bouton.
@@ -79,6 +79,8 @@ Seul le **propriétaire** de l'organisation souscrit ou gère l'abonnement ; les
       id: 'limites',
       title: 'Quand une limite est atteinte',
       body: `Les quotas mensuels se remettent à zéro au changement de mois UTC.
+
+**Avertissements** : quand un quota (événements, sessions de replay, stockage des replays) atteint 80 %, puis 100 %, les propriétaires et administrateurs de l'organisation reçoivent un e-mail, une fois par mois et par quota, dans la langue choisie dans le tableau de bord. Un bandeau en haut de chaque page montre le même état à tous les membres tant que le quota ne change pas ; on peut le masquer.
 
 - **Événements** : une fois la limite atteinte, les envois d'événements reçoivent une erreur 429 (réessayer dans une heure). Ces événements ne sont pas enregistrés.
 - **Sessions et volume de replay** : le contrôle se fait au premier fragment de chaque session. Une session déjà commencée continue ; les nouvelles sont refusées jusqu'au mois suivant.

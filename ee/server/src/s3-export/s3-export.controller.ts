@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Header, HttpCode, Param, Post, Put } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { IsBoolean, IsInt, IsOptional, IsString, Length, Max, Min } from 'class-validator';
-import { MinRole, Tenant } from '@sheeptrack/server/auth/decorators.js';
+import { MinRole, Tenant, Capability } from '@sheeptrack/server/auth/decorators.js';
 import type { TenantStore } from '@sheeptrack/server/core/tenant-context.js';
 import { RequireModule } from '@sheeptrack/server/modules/require-module.js';
 import { S3ExportService } from './s3-export.service.js';
@@ -23,6 +23,7 @@ export class S3ExportDto {
  * changing them, testing and running need it. The secret key is stored encrypted and never sent back (only the last 4 characters of the key id).
  */
 @ApiTags('organizations')
+@Capability('manage_organization') @Capability('export_data') // sends every event of the organization out
 @Controller('api/v1/organizations/:orgId/s3-export')
 export class S3ExportController {
   constructor(private readonly svc: S3ExportService) {}

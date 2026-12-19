@@ -32,6 +32,8 @@ Les projets qui avaient encore la liste par défaut d'origine ont reçu les troi
 
 Trois autres outils sont cochés par défaut : **get_dashboard_results** (les résultats des widgets d'un tableau de bord, chemins de pages masqués ; un widget découpé par une propriété n'est servi que pour le navigateur, le pays, le système et la plateforme, et les widgets de corrélation et d'attribution ne sont pas disponibles), **list_heatmap_pages** et **get_heatmap** (comptages de clics et de défilement d'une page, sans élément ni visiteur). Décochez-les dans la même page si vous ne voulez pas qu'un agent lance ces analyses.
 
+**summarize_session** (module Résumés IA des sessions) n'est jamais coché par défaut : il renvoie le résumé IA d'une session et, s'il n'y en a pas encore, en écrit un, qui compte dans la limite mensuelle de l'organisation. Cochez-le en connaissance de cause. Il faut la clé Anthropic de l'instance ; sans elle, l'assistant apprend que les résumés ne sont pas configurés.
+
 Les outils d'écriture demandent en plus l'interrupteur **Autoriser les écritures** et une clé de portée \`write\` (ou la portée d'écriture du domaine, par exemple \`flags:write\`) :
 
 - **toggle_flag** et **set_flag_rollout** ne touchent que les flags de développement : les flags de production restent réservés aux administrateurs, dans le dashboard. **toggle_flag** demande l'état à atteindre (\`active\` à vrai ou faux) au lieu d'inverser le flag : un assistant qui relance l'appel après un délai d'attente n'annule donc pas sa propre action ;

@@ -13,14 +13,16 @@ const project = {
   replayQuotaMonth: null, settings: {},
 };
 const GB = 1024 ** 3;
+// Sold with the plan but not shipped yet: the server sends them as `upcoming` (PLAN_UPCOMING).
+const PREMIUM_UPCOMING = ['alerts', 'scheduled_reports', 'custom_domain'];
 const catalog = {
   enabled: true, defaultCurrency: 'eur', currencies: ['eur', 'usd'],
   plans: [
     { key: 'free', name: 'Free', prices: {}, limits: { events_per_month: 10000, replay_sessions_per_month: 100, replay_bytes_per_month: 512 * 1024 ** 2 }, modules: [], projects: 1 },
     { key: 'premium', name: 'Premium', prices: { eur: { unitAmount: 1999, interval: 'month' } },
-      limits: { events_per_month: 1_000_000, replay_sessions_per_month: 2000, replay_bytes_per_month: 20 * GB }, modules: ['extended_replay', 's3_export'], projects: null },
+      limits: { events_per_month: 1_000_000, replay_sessions_per_month: 2000, replay_bytes_per_month: 20 * GB }, modules: ['extended_replay', 's3_export', 'ai_replay'], upcoming: PREMIUM_UPCOMING, projects: null },
     { key: 'enterprise', name: 'Enterprise', prices: { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 }, usd: { unitAmount: 1599, interval: 'month', perSeat: true, minSeats: 3 } },
-      limits: { events_per_month: 5_000_000, replay_sessions_per_month: 10_000, replay_bytes_per_month: 100 * GB }, modules: ['extended_replay', 's3_export', 'sso', 'audit_log_advanced'], projects: null },
+      limits: { events_per_month: 5_000_000, replay_sessions_per_month: 10_000, replay_bytes_per_month: 100 * GB }, modules: ['extended_replay', 's3_export', 'ai_replay', 'sso', 'audit_log_advanced'], upcoming: [...PREMIUM_UPCOMING, 'custom_roles', 'scim'], projects: null },
   ],
 };
 
@@ -395,7 +397,7 @@ test('premium gate: a module outside the plan shows a locked card next to the ba
   await expect(page.locator('[data-test="audit-locked"]')).toHaveCount(0);
 });
 
-test('plan cards list only the modules that exist; the one without a feature is announced as coming soon, outside the plans', async ({ page }) => {
+test('plan cards list the shipped modules as plain items and the sold-but-not-shipped ones as coming soon', async ({ page }) => {
   const s = fresh();
   await mockApi(page, s);
   await page.goto('/organization?tab=plan');
@@ -405,11 +407,35 @@ test('plan cards list only the modules that exist; the one without a feature is 
   await expect(page.getByText('S3 export', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('Advanced audit log (coming soon)')).toHaveCount(0);
   await expect(page.getByText('Advanced audit log').first()).toBeVisible();
-  await expect(page.locator('[data-test="plan-premium"]').getByText('Replay AI summaries')).toHaveCount(0); // in no plan: removed, to come back on the Anthropic API
-  await expect(page.locator('[data-test="plan-enterprise"]').getByText('Replay AI summaries')).toHaveCount(0);
-  await expect(page.locator('[data-test="planned-modules"]')).toContainText('Replay AI summaries (coming soon)');
+  const premium = page.locator('[data-test="plan-premium"]');
+  const enterprise = page.locator('[data-test="plan-enterprise"]');
+  await expect(premium.getByText('Replay AI summaries', { exact: true })).toBeVisible(); // shipped with Premium
+  await expect(page.getByText('Replay AI summaries (coming soon)')).toHaveCount(0);
+  await expect(premium.locator('[data-test="upcoming-alerts"]')).toHaveText('Alerts (coming soon)');
+  await expect(premium.locator('[data-test^="upcoming-"]')).toHaveCount(3);
+  // Enterprise says "everything in Premium, plus": only its own coming-soon modules, not Premium's again.
+  await expect(enterprise.locator('[data-test="upcoming-alerts"]')).toHaveCount(0);
+  await expect(enterprise.locator('[data-test="upcoming-scim"]')).toHaveText('SCIM provisioning (coming soon)');
+  await expect(enterprise.locator('[data-test^="upcoming-"]')).toHaveCount(2);
+  await expect(page.locator('[data-test="plan-free"] [data-test^="upcoming-"]')).toHaveCount(0);
+  await expect(page.locator('[data-test="planned-modules"]')).toContainText('Alerts');
+  await expect(page.locator('[data-test="planned-modules"]')).toContainText('SCIM provisioning');
+  await expect(page.locator('[data-test="planned-modules"]')).not.toContainText('AI summaries');
   await expect(page.getByText('Organization SSO', { exact: true })).toBeVisible();
   await expect(page.getByText('Organization SSO (coming soon)')).toHaveCount(0);
+});
+
+test('a server that sends no upcoming list (older version) shows no coming-soon line and no planned note', async ({ page }) => {
+  const s = fresh();
+  await mockApi(page, s);
+  await page.route('**/api/v1/billing/catalog', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ ...catalog, plans: catalog.plans.map(({ upcoming: _drop, ...p }) => p) }),
+  }));
+  await page.goto('/organization?tab=plan');
+  await expect(page.getByText('Extended replay', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-test^="upcoming-"]')).toHaveCount(0);
+  await expect(page.locator('[data-test="planned-modules"]')).toHaveCount(0);
 });
 
 test('premium gate does not lock anything when billing is off (self-hosted)', async ({ page }) => {

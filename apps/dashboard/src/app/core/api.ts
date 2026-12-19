@@ -34,6 +34,8 @@ export class Connectivity {
   readonly unauthorized = signal(0);
   /** Last 402 `module_required` answer: the premium module the organization does not have. Read by the entitlements. */
   readonly moduleRequired = signal<{ module: string; n: number } | null>(null);
+  /** Last 403 `capability_required` answer: the custom role of the user took that capability away. The shell explains it in a toast. */
+  readonly capabilityDenied = signal<{ capability: string; n: number } | null>(null);
   constructor() {
     addEventListener('offline', () => this.offline.set(true));
     addEventListener('online', () => this.offline.set(false));
@@ -59,6 +61,7 @@ export const apiInterceptor: HttpInterceptorFn = (req, next) => {
       // Under /auth a 401 is an answer (wrong password, TOTP needed, and also "Invalid TOTP code" on the authenticated verify/disable calls): it must not sign the user out.
       if (e.status === 401 && !req.url.includes('/auth/')) net.unauthorized.update((n) => n + 1);
       if (e.status === 402 && e.error?.error === 'module_required' && typeof e.error.module === 'string') net.moduleRequired.update((p) => ({ module: e.error.module, n: (p?.n ?? 0) + 1 }));
+      if (e.status === 403 && e.error?.error === 'capability_required' && typeof e.error.capability === 'string') net.capabilityDenied.update((p) => ({ capability: e.error.capability, n: (p?.n ?? 0) + 1 }));
       return throwError(() => e);
     }),
   );
@@ -77,6 +80,8 @@ export class AuthApi {
   signup(b: { email: string; password: string; name?: string; organizationName?: string }) { return this.http.post<Me | VerificationRequired>(apiUrl('/auth/signup'), b); }
   logout() { return this.http.post<void>(apiUrl('/auth/logout'), {}); }
   me() { return this.http.get<Me>(apiUrl('/me')); }
+  /** Tells the server the language of the e-mails this person receives. */
+  setLanguage(language: 'fr' | 'en') { return this.http.put<{ language: 'fr' | 'en' }>(apiUrl('/me/language'), { language }); }
   switchOrg(organizationId: string) { return this.http.post<Me>(apiUrl('/me/switch-org'), { organizationId }); }
   totpEnroll() { return this.http.post<{ secret: string; otpauthUrl: string }>(apiUrl('/auth/totp/enroll'), {}); }
   /** The backup codes come back once, with the confirmation. */

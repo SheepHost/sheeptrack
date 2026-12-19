@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import type { DynamicModule, Type } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
+import { ModulesContainer, NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
@@ -18,6 +18,7 @@ import { buildPublicSpec, operationId } from './openapi/public-spec.js';
 import { frontOffice } from './front-office.js';
 import { securityHeaders } from './core/security-headers.js';
 import { loadEdition } from './modules/ee-loader.js';
+import { CUSTOM_HOSTS, type CustomHosts, customHostMiddleware } from './modules/custom-hosts.js';
 
 // BigInt columns (bytes, counts) serialize as numbers in JSON responses.
 (BigInt.prototype as unknown as { toJSON(): number }).toJSON = function (this: bigint) { return Number(this); };
@@ -79,6 +80,18 @@ function scimJson(req: Request, res: Response, next: NextFunction) {
   });
 }
 
+/**
+ * A provider that only the commercial edition registers, or undefined. Not app.get(): on a missing provider it logs and ends the process
+ * (Nest's abortOnError) before any catch, so a server without ee/ would not start.
+ */
+function optional<T>(app: NestExpressApplication, token: symbol): T | undefined {
+  for (const m of app.get(ModulesContainer).values()) {
+    const found = m.providers.get(token);
+    if (found) return found.instance as T;
+  }
+  return undefined;
+}
+
 /** `extra`: modules added after the commercial edition (tests plug a fake billing source this way). */
 export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = []): Promise<NestExpressApplication> {
   const { edition, report } = await loadEdition();
@@ -89,6 +102,12 @@ export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = [])
   app.disable('x-powered-by');
   // CSP (no embedding, no plugins, no <base>), nosniff, referrer and permissions policies, HSTS on https. /player replaces the CSP below so the dashboard can embed it.
   app.use(securityHeaders({ https: secureCookies }));
+  // Customer tracking domains (module custom_domain, provided by ee/): before anything else, so such a host only ever reaches ingestion and the SDK.
+  const customHosts = optional<CustomHosts>(app, CUSTOM_HOSTS);
+  if (customHosts) {
+    const own = [new URL(config.publicUrl).hostname, config.customDomain.cnameTarget, ...(config.playerOrigin ? [new URL(config.playerOrigin).hostname] : [])];
+    app.use(customHostMiddleware(customHosts, own));
+  }
   app.use('/i/v1', ingestCors, express.raw({ type: () => true, limit: LIMITS.replayChunkBytes }));
   app.use('/api/v1/billing/webhook', express.raw({ type: () => true, limit: '1mb' })); // signature covers the exact bytes
   app.use('/api/v1/github/webhook', express.raw({ type: () => true, limit: '1mb' })); // same: HMAC over the raw body, JSON or form-encoded

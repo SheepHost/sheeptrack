@@ -36,6 +36,7 @@ Areas: `analytics` (events, analyses, heatmaps, real time), `flags`, `experiment
 - A key that can write anywhere acts as a `member`; a read-only key acts as a `viewer`. Production flags stay reserved for admins.
 - A route's area comes from `@Resource('…')` on its controller (`apps/server/src/auth/decorators.ts`); the scope table is in `apps/server/src/auth/scopes.ts`. A route without `@Resource` is not open to per-area scopes.
 - A missing scope returns 403: `API key lacks scope "flags:write" (or "write")`.
+- A key acts for the member who created it. If that member has a custom role (module `custom_roles`, see `docs/ops.md`, "Custom roles"), the key is limited the same way, at every request: a refused capability returns 403 `capability_required`, and a role based on viewer makes the key read-only.
 
 ## Funnel period
 
@@ -90,6 +91,35 @@ An invalid cursor or an out-of-range `limit` returns 400. Session cursors are ti
 ```
 
 400 invalid body or parameter (`message` can be a list), 401 missing or revoked key, 403 insufficient scope or role, 404 unknown or belonging to another project, 429 rate limit.
+
+A refusal by a custom role has a stable body, so a client can tell it from a missing scope:
+
+```json
+{ "statusCode": 403, "error": "capability_required", "capability": "view_replays", "message": "This API key acts for a member whose role \"Support\" does not allow you to view session replays" }
+```
+
+Which capability each route needs is listed in `apps/server/openapi/capabilities.txt` (`ee/server/openapi/capabilities.txt` for the commercial edition; `[none]` means any member the role lets in). Some refusals come from the request rather than the route: without `view_personal_data`, a breakdown or a property filter in an analysis answers the same 403 with a `reason` (`breakdown`, `property_filter`, `person_rule`, `distinct_id`), and a correlation leaves out its property items (`propertiesWithheld: true`).
+
+## Alerts (paid module)
+
+Not part of the OpenAPI document (a paid module, driven from the dashboard). Same authentication as the rest of the project API; a key needs the `write`
+scope to change anything and holds the role `member`. 402 `module_required` without the `alerts` module, except for reading and deleting.
+
+| Route | |
+|---|---|
+| `GET /projects/:projectId/alerts` | the alerts of the project (addresses are never returned, only their host) |
+| `POST /projects/:projectId/alerts` | create. Body: `name`, `metric` (`event_count`, `pageviews`, `js_errors`, `unique_visitors`, `funnel_conversion`), `eventName` (event_count), `urlContains` (pageviews), `environment` (`prod`, `dev`, empty = both), `funnel` (`{ steps, windowSeconds?, order? }`), `condition` (`above`, `below`, `drop_pct`, `rise_pct`), `threshold`, `window` (`hour`, `day`), `emailUserIds`, `slackUrl`, `webhookUrl`, `enabled`. With a webhook, the answer carries `webhookSecret`, shown this once |
+| `PATCH /projects/:projectId/alerts/:id` | change; what is left out is kept; `slackUrl` / `webhookUrl` empty remove the channel |
+| `DELETE /projects/:projectId/alerts/:id` | 204 |
+| `POST .../alerts/preview` | the value a definition has now: `{ value, previous, changePct, wouldFire }` |
+| `POST .../alerts/test` | `{ channel, alertId?, emailUserIds?, slackUrl?, webhookUrl?, name? }` sends one test notice: `{ ok: true }` or `{ ok: false, code }` |
+| `POST .../alerts/:id/webhook-secret` | a new signing secret (shown once) |
+| `GET .../alerts/recipients` | the members an e-mail can go to |
+
+Webhook request: `POST` with a JSON body `{ type: "alert.fired" | "alert.resolved" | "alert.test", createdAt, project: { id, name }, alert: { id, name, metric, ... }, value, previous, changePct, url }`
+and the headers `X-SheepTrack-Event`, `X-SheepTrack-Delivery` (unique id) and `X-SheepTrack-Signature: t=<unix seconds>,v1=<hex>`, where `v1` is the HMAC-SHA256, with the
+rule's secret, of `<t>.<raw body>`. Recompute it on the raw bytes, compare in constant time and refuse a `t` older than a few minutes. Answer with any 2xx; the
+body of your answer is ignored. `PUT /me/language` (`{ language: "fr" | "en" }`) sets the language of the e-mails a person receives.
 
 ## OpenAPI specification
 
@@ -155,6 +185,9 @@ What a key sees depends on three things: the project's ticked tool list, the "Al
 | `create_annotation`, `create_dashboard`, `add_dashboard_widget` | dashboards | yes | no |
 | `create_cohort` | cohorts | yes | no |
 | `create_flag` | flags | yes | no |
+| `summarize_session` | sessions | no (but counted) | no, opt-in |
+
+`summarize_session` (module `ai_replay`, commercial edition) returns the AI summary of a session: the stored one, or a new one written from the anonymized timeline when there is none or `regenerate` is true. A new one counts against the organization's monthly allowance, so the tool is never in the default list even though it writes nothing the key could not read: an admin ticks it. It needs the `read` or `sessions:read` scope; without the instance's `ANTHROPIC_API_KEY` it answers `not_configured`. Without the edition it is not offered.
 
 `toggle_flag` takes `active` (`true` or `false`): the call sets the desired state instead of flipping it, so an agent that retries after a timeout does not undo its own action. (The REST route `POST /flags/{id}/toggle` keeps its behavior: without `active`, it flips.)
 
@@ -164,7 +197,7 @@ Lists that can be cut off return `{ items, truncated }` instead of a bare array,
 
 `get_dashboard_results` runs the widgets of one dashboard and returns their results, shaped like the analysis tools: page paths keep only route words, a widget that splits by a property is answered only for `country`, `browser`, `os` and `platform` (only known values: browser and OS names, ISO country codes and the platform list; any other value shows as `(other)` and is counted in `replacedGroups`), and the `correlation` and `attribution` widgets come back as `{ withheld: true, reason }`. `get_heatmap` takes a page pattern made of route words, `:param` or `*` (same rule as `query_paths`) and returns click and scroll counts only; `list_heatmap_pages` masks the paths. These three are in the default list; untick them in Settings > AI agents (MCP) to keep an agent from running these analyses.
 
-A read tool is offered if the key has `read` or `<area>:read`, and a write tool if the project's switch is on and the key has `write` or `<area>:write`. The `/mcp` entry point accepts a key that has a read or write scope on any area (`flags:write` alone is enough: it gets that area's write tools if the project allows them); `export` or `sourcemaps` alone are rejected.
+A read tool is offered if the key has `read` or `<area>:read`, and a write tool if the project's switch is on and the key has `write` or `<area>:write`. When the key's creator has a custom role, write tools also need that role to keep the area's capability (`manage_flags`, `manage_experiments`, `manage_cohorts`, `edit_dashboards`, `manage_issues`) and a base of member or admin; read tools return aggregates only and stay offered. The `/mcp` entry point accepts a key that has a read or write scope on any area (`flags:write` alone is enough: it gets that area's write tools if the project allows them); `export` or `sourcemaps` alone are rejected.
 
 The cohort, dashboard and note tools joined the default for projects created after the `20261123000000_mcp_more_tools` migration, and the three result tools after `20261209110800_mcp_results_tools_default`. That second migration also adds the missing tools to every project whose list is still exactly one of the earlier defaults (10 or 13 tools, in any order). **A list an admin customised is kept as it is**: tick the new tools there. The MCP server itself stays off until an admin turns it on.
 

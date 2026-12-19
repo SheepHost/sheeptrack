@@ -57,7 +57,7 @@ A plan can also switch features on or off. For example, without the SSO feature,
       body: `When the instance offers online billing, the **Plan** tab of [Organization](/organization) shows a **Subscription** card under the limits, with three plans:
 
 - **Free**: 1 project, the free quotas, no premium module.
-- **Premium**: unlimited projects, the replay AI summaries (coming soon), extended replay and S3 export (planned, coming soon), with larger quotas. One fixed price per month.
+- **Premium**: unlimited projects, AI summaries of sessions (with a monthly limit set by the instance operator), extended replay and S3 export, with larger quotas. One fixed price per month.
 - **Enterprise**: everything in Premium, plus SSO and the advanced audit log, with the largest quotas. The price is **per seat** per month.
 
 Each card shows the price, the quotas, the included modules and one button.
@@ -79,6 +79,8 @@ Only the organization **owner** subscribes or manages the subscription; other me
       id: 'limites',
       title: 'When a limit is reached',
       body: `Monthly quotas reset when the UTC month changes.
+
+**Warnings**: when a quota (events, replay sessions, replay storage) reaches 80 %, then 100 %, the owners and admins of the organization get an e-mail, once per month and per quota, in the language they chose in the dashboard. A banner at the top of every page shows the same state to all members until the quota changes; it can be hidden.
 
 - **Events**: once the limit is reached, event submissions get a 429 error (retry in one hour). Those events are not stored.
 - **Replay sessions and storage**: the check happens at the first chunk of each session. A session already started continues; new ones are refused until next month.

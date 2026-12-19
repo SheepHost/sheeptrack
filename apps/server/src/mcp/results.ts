@@ -107,7 +107,7 @@ export const RESULT_TOOLS: Tool[] = [
       const d = await ctx.dashboards.get(ctx.t.orgId, ctx.t.projectId, a.dashboardId);
       const widgets = (Array.isArray(d.widgets) ? d.widgets : []) as { id: string; title?: unknown; type: string; params?: unknown }[];
       const byId = new Map(widgets.map((w) => [w.id, w]));
-      const runs = await ctx.dashboards.results(ctx.t.orgId, ctx.t.projectId, a.dashboardId);
+      const runs = await ctx.dashboards.results(ctx.t.orgId, ctx.t.projectId, a.dashboardId, ctx.t);
       return {
         id: d.id, name: text(d.name),
         widgets: runs.map((r) => {
