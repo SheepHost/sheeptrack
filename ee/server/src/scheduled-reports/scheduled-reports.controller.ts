@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, ForbiddenException, Get, Header, HttpCode, Param, Patch, Post } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
-import { MinRole, ROLE_RANK, Resource, Tenant } from '@sheeptrack/server/auth/decorators.js';
+import { Capability, MinRole, ROLE_RANK, Resource, Tenant } from '@sheeptrack/server/auth/decorators.js';
 import { IsTimeZone } from '@sheeptrack/server/core/timezone.js';
 import type { TenantStore } from '@sheeptrack/server/core/tenant-context.js';
 import { RequireModule } from '@sheeptrack/server/modules/require-module.js';
@@ -39,6 +39,7 @@ export class TestReportDto {
  */
 @ApiTags('dashboards')
 @Resource('dashboards')
+@Capability('edit_dashboards') // sending a dashboard by e-mail is part of editing it (the dashboard page hides the button without it)
 @Controller('api/v1/projects/:projectId/dashboards/:dashboardId/report-schedules')
 export class ScheduledReportsController {
   constructor(private readonly svc: ScheduledReportsService) {}
