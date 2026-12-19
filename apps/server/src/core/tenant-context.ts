@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ForbiddenException } from '@nestjs/common';
 import type { Role } from '../generated/prisma/enums.js';
+import type { Restriction } from '../auth/capabilities.js';
 
 export interface Principal {
   kind: 'user' | 'api_key';
@@ -11,6 +12,8 @@ export interface Principal {
   /** API keys are bound to one project. */
   projectId?: string;
   scopes?: string[];
+  /** API keys: the member who created the key. The key never does more than that member's custom role allows (module custom_roles). */
+  createdBy?: string | null;
   /** Operator acting as this user under a support grant (FR-ORG-13); expiresAt = unix ms. */
   support?: { operatorId: string; expiresAt: number };
 }
@@ -19,7 +22,10 @@ export interface TenantStore {
   principal?: Principal;
   orgId?: string;
   projectId?: string;
+  /** Effective role: the built-in role, lowered to the base of the custom role when there is one. */
   role?: Role;
+  /** Custom role applied to this request (module custom_roles), null when unrestricted. */
+  restriction?: Restriction | null;
 }
 
 const als = new AsyncLocalStorage<TenantStore>();

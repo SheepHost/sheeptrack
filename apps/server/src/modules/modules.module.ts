@@ -1,6 +1,6 @@
 import { Controller, Get, Global, Inject, Module, Optional, type OnModuleInit, Param } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { MinRole } from '../auth/decorators.js';
+import { MinRole, NoCapability } from '../auth/decorators.js';
 import { config } from '../config.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { DefaultModuleGate, LicenseService, MODULE_GATE, type ModuleGate } from './gate.js';
@@ -16,6 +16,7 @@ const LICENSE = Symbol('LICENSE');
 export class ModulesController {
   constructor(@Inject(MODULE_GATE) private readonly gate: ModuleGate, @Inject(LICENSE) private readonly license: LicenseService) {}
 
+  @NoCapability()
   @MinRole('viewer')
   @Get()
   async list(@Param('orgId') orgId: string) {

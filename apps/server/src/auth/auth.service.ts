@@ -421,7 +421,7 @@ export class AuthService implements BeforeApplicationShutdown {
       const key = await this.prisma.apiKey.findUnique({ where: { keyHash: sha256(secret) } });
       if (!key || key.revokedAt) return null;
       this.touchKey(key.id);
-      return { kind: 'api_key', id: key.id, orgId: key.organizationId, projectId: key.projectId, scopes: key.scopes };
+      return { kind: 'api_key', id: key.id, orgId: key.organizationId, projectId: key.projectId, scopes: key.scopes, createdBy: key.createdBy };
     }
     const token = req.cookies?.[SESSION_COOKIE];
     if (!token) return null;

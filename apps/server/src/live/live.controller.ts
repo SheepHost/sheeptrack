@@ -8,7 +8,8 @@ import { LiveQueryDto } from '../analytics/dto.js';
 import type { LiveCursor } from '../analytics/sql/events.js';
 import { AuthService } from '../auth/auth.service.js';
 import { AuthGuard } from '../auth/auth.guard.js';
-import { Resource, Tenant } from '../auth/decorators.js';
+import { Restrictions } from '../auth/restrictions.service.js';
+import { Resource, Tenant, Capability } from '../auth/decorators.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { TenantContext, type Principal, type TenantStore } from '../core/tenant-context.js';
@@ -22,6 +23,7 @@ export const MAX_STREAMS_PER_ORG = 100;
 
 /** Live feed (FR-ANA-02): Server-Sent Events, one "event" message per new event, in arrival order. */
 @ApiTags('live')
+@Capability('view_personal_data') // the live feed shows raw events as they arrive
 @Resource('analytics')
 @Controller('api/v1/projects/:projectId/live')
 export class LiveController {
@@ -34,6 +36,7 @@ export class LiveController {
     private readonly auth: AuthService,
     private readonly prisma: PrismaService,
     private readonly reflector: Reflector,
+    private readonly restrictions: Restrictions,
   ) {}
 
   /**
@@ -118,7 +121,7 @@ export class LiveController {
     let principal: Principal | null = null;
     // The guard authenticates through this wrapper, which keeps the principal for credentialsExpiry; CSRF only concerns non-GET calls.
     const auth = { authenticate: async (r: Request) => (principal = await this.auth.authenticate(r)), csrfOk: () => true } as unknown as AuthService;
-    const guard = new AuthGuard(this.reflector, auth, this.prisma);
+    const guard = new AuthGuard(this.reflector, auth, this.prisma, this.restrictions); // a custom role assigned meanwhile ends the stream too
     const ctx = {
       getType: () => 'http', getHandler: () => LiveController.prototype.stream, getClass: () => LiveController,
       switchToHttp: () => ({ getRequest: () => req, getResponse: () => ({ setHeader() {} }) }),

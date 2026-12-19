@@ -9,6 +9,7 @@ import {
   PLAN_MODULES, PLAN_UPCOMING, planRank, retainedDeadline, SOLD_PLANS, type PlanKey, type SoldPlan,
 } from './catalog.js';
 import { billingLockKey, EntitlementsService } from './entitlements.service.js';
+import { quotaAlerts } from './quota-alerts.js';
 import { StripeError, stripeRequest } from './stripe.js';
 
 export { PAID } from './catalog.js';
@@ -151,6 +152,7 @@ export class BillingService {
     usage.projects = await this.prisma.project.count({ where: { organizationId: orgId } });
     const seatsUsed = await this.entitlements.seatsUsed(orgId);
     const cat = await this.catalog();
+    const limits = await this.entitlements.limitsFor(o);
     return {
       enabled: this.enabled, plan: o.plan && { id: o.plan.id, name: o.plan.name, monthlyPriceCents: o.plan.monthlyPriceCents },
       status: o.billingStatus, currentPeriodEnd: o.currentPeriodEnd, cancelAtPeriodEnd: o.cancelAtPeriodEnd,
@@ -159,7 +161,9 @@ export class BillingService {
       modules: ent.modules, currency: o.billingCurrency ?? cat.defaultCurrency,
       // A decrease is effective at the period end: what the organization will have then (null = no change scheduled).
       pendingChange: next && o.retainedUntil && (next.plan !== ent.plan || next.seats !== ent.seats) ? { plan: next.plan, seats: next.seats, effectiveAt: o.retainedUntil } : null,
-      period: usagePeriod(), usage, limits: pickLimits(await this.entitlements.limitsFor(o)),
+      period: usagePeriod(), usage, limits: pickLimits(limits),
+      // Quotas at 80 % or more this month (the dashboard banner; the same rule as the quota e-mails).
+      alerts: quotaAlerts(usage, limits).map(({ metric, level }) => ({ metric, level })),
     };
   }
 

@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { Request, Response } from 'express';
 import { AnalyticsService } from '../analytics/analytics.service.js';
-import { MinRole, SkipRateLimit, Public, Resource, Scope, Tenant } from '../auth/decorators.js';
+import { MinRole, SkipRateLimit, Public, Resource, Scope, Tenant, Capability, NoCapability } from '../auth/decorators.js';
 import { ANY_RESOURCE } from '../auth/scopes.js';
 import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
@@ -48,6 +48,7 @@ export class McpController {
     private readonly heatmaps: HeatmapsService,
   ) {}
 
+  @NoCapability()
   @Post()
   @MinRole('viewer')
   @Scope('read') @Resource(ANY_RESOURCE) @SkipRateLimit() // any read scope gets in; each tool then checks its own resource scope
@@ -67,7 +68,7 @@ export class McpController {
       cohorts: this.cohorts, dashboards: this.dashboards, heatmaps: this.heatmaps,
     };
     const server = new McpServer({ name: 'sheeptrack', version: '1.0.0' });
-    const tools = allowedTools(project, p.scopes);
+    const tools = allowedTools(project, p.scopes, { role: t.role, restriction: t.restriction });
     registerGuide(server, ctx, p.scopes ?? [], tools);
     for (const tool of tools) {
       server.registerTool(tool.name, { description: tool.description, inputSchema: tool.input, annotations: { readOnlyHint: !tool.write && !tool.sideEffects } }, async (args: unknown) => {
@@ -104,12 +105,14 @@ export class McpController {
 export class McpSettingsController {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
 
+  @NoCapability()
   @Get()
   async get(@Param('projectId') id: string) {
     return this.view(await this.prisma.project.findUniqueOrThrow({ where: { id }, select: mcpSelect }));
   }
 
   @MinRole('admin')
+  @Capability('manage_project')
   @Put()
   async update(@Tenant() t: TenantStore, @Param('projectId') id: string, @Body() dto: UpdateMcpSettingsDto) {
     const row = await this.prisma.project.update({ where: { id }, data: dto, select: mcpSelect });

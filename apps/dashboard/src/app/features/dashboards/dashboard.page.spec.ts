@@ -28,7 +28,7 @@ async function setup(updateDashboard: (b: { name?: string; widgets?: Widget[] })
   };
   TestBed.configureTestingModule({
     providers: [
-      { provide: Workspace, useValue: { project, canWrite: () => true } },
+      { provide: Workspace, useValue: { project, canWrite: () => true, can: () => true } },
       { provide: AnalyticsApi, useValue: api },
       { provide: GlobalFilters, useValue: { params: () => ({}), value: () => TOOLBAR } },
       { provide: Router, useValue: { navigate: vi.fn() } },
@@ -230,7 +230,7 @@ describe('DashboardPage read-only (real template)', () => {
     const api = { dashboard: () => of({ ...dash([]), widgets: [real('a'), real('b')] }), run: () => of({ interval: 'day', buckets: [], series: [] }), annotations: () => of([]), updateDashboard: vi.fn() };
     TestBed.configureTestingModule({
       providers: [
-        { provide: Workspace, useValue: { project: signal({ id: 'p1' }), canWrite: () => canWrite } },
+        { provide: Workspace, useValue: { project: signal({ id: 'p1' }), canWrite: () => canWrite, can: () => canWrite } },
         { provide: AnalyticsApi, useValue: api },
         { provide: GlobalFilters, useValue: { params: () => ({}), value: () => TOOLBAR } },
         { provide: Toasts, useValue: { show: vi.fn() } },

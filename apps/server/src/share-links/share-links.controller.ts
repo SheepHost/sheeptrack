@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
-import { Public, Resource, Tenant } from '../auth/decorators.js';
+import { Public, Resource, Tenant, Capability } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { SessionsQuery } from '../replay/dto.js';
 import { sendChunk } from '../replay/replay.controller.js';
@@ -11,12 +11,14 @@ import { ShareLinksService } from './share-links.service.js';
 
 /** Link management (FR-PRJ-10, UC7). */
 @ApiTags('share-links')
+@Capability('view_replays') // a share link opens replays to anyone holding it
 @Resource('sharing')
 @Controller('api/v1/projects/:projectId/share-links')
 export class ShareLinksController {
   constructor(private readonly links: ShareLinksService) {}
 
   @ApiOperation({ summary: 'Creates a read-only link to a session or the project. The token is in the response only once.' })
+  @Capability('view_personal_data') // the shared sessions come with their user ids and raw events, to anyone holding the link
   @Post()
   create(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Body() dto: CreateShareLinkDto) {
     return this.links.create(t, projectId, dto);

@@ -1,0 +1,113 @@
+/**
+ * Text of the billing e-mails the server sends on its own, in the recipient's language (`users.language`, fr or en; anything else = en).
+ * Plain text, like the other e-mails of the server.
+ */
+export type MailLocale = 'fr' | 'en';
+export const mailLocale = (v: string | null | undefined): MailLocale => (v === 'fr' ? 'fr' : 'en');
+
+export type QuotaMetric = 'events' | 'replay_sessions' | 'replay_bytes';
+export const QUOTA_METRICS: readonly QuotaMetric[] = ['events', 'replay_sessions', 'replay_bytes'];
+
+const GB = 1024 ** 3, MB = 1024 ** 2;
+
+/** 812 345 / 812,345; bytes as GB (2 decimals) from 1 GB, MB below. */
+export function formatAmount(locale: MailLocale, metric: QuotaMetric, n: number): string {
+  const tag = locale === 'fr' ? 'fr-FR' : 'en-US';
+  if (metric !== 'replay_bytes') return new Intl.NumberFormat(tag).format(n);
+  if (n >= GB) return `${new Intl.NumberFormat(tag, { maximumFractionDigits: 2 }).format(n / GB)} ${locale === 'fr' ? 'Go' : 'GB'}`;
+  return `${new Intl.NumberFormat(tag, { maximumFractionDigits: 0 }).format(n / MB)} ${locale === 'fr' ? 'Mo' : 'MB'}`;
+}
+
+const NAMES: Record<MailLocale, Record<QuotaMetric, string>> = {
+  en: { events: 'events', replay_sessions: 'session replays', replay_bytes: 'replay storage' },
+  // French: with the preposition, for "quota d'événements"
+  fr: { events: "d'événements", replay_sessions: 'de replays de session', replay_bytes: 'de stockage des replays' },
+};
+
+/** What stops at 100 %, as the subject of a sentence. */
+const REFUSED: Record<MailLocale, Record<QuotaMetric, string>> = {
+  en: { events: 'new events', replay_sessions: 'new session replays', replay_bytes: 'new replay recordings' },
+  fr: { events: 'les nouveaux événements', replay_sessions: 'les nouveaux replays de session', replay_bytes: 'les nouveaux enregistrements de replay' },
+};
+
+/** First day of the month after `period` (YYYY-MM), written for people. */
+function nextMonth(locale: MailLocale, period: string): string {
+  const [y, m] = period.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m, 1)); // month m (1-based) is index m-1: index m is the next month
+  if (locale === 'fr') return `1er ${new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(d)}`;
+  return new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(d);
+}
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+export interface QuotaMailInput {
+  locale: MailLocale;
+  org: string;
+  metric: QuotaMetric;
+  level: 80 | 100;
+  used: number;
+  limit: number;
+  period: string;
+  /** Organization > Plan */
+  url: string;
+  /** Extra usage paid with credit points is switched on and usable: at 100 % ingestion goes on. */
+  creditsOn?: boolean;
+  /** The organization could switch credits on (paid plan): the 100 % mail says so. */
+  creditsAvailable?: boolean;
+}
+
+/** What happens (or does not) at the quota, in French. */
+function consequenceFr(i: QuotaMailInput, reset: string): string {
+  if (i.level === 80) return `À 100 %, ${REFUSED.fr[i.metric]} seront refusés jusqu'au ${reset}${i.creditsAvailable ? ', sauf si les crédits sont activés' : ''}.`;
+  if (i.creditsOn) return 'Les crédits sont activés : la collecte continue et l\'usage au-delà du quota est décompté de votre solde de points.';
+  return `${cap(REFUSED.fr[i.metric])} sont refusés jusqu'au ${reset}, sauf si vous changez d'offre${i.creditsAvailable ? ' ou activez les crédits' : ''}.`;
+}
+
+function consequenceEn(i: QuotaMailInput, reset: string): string {
+  if (i.level === 80) return `At 100%, ${REFUSED.en[i.metric]} will be refused until ${reset}${i.creditsAvailable ? ', unless credits are on' : ''}.`;
+  if (i.creditsOn) return 'Credits are on: collection goes on, and usage beyond the quota is taken from your credit balance.';
+  return `${cap(REFUSED.en[i.metric])} are refused until ${reset}, unless you change plan${i.creditsAvailable ? ' or switch credits on' : ''}.`;
+}
+
+function quotaMailFr(i: QuotaMailInput, name: string, used: string, limit: string, reset: string): { subject: string; text: string } {
+  const reached = i.level === 100;
+  const subject = reached ? `${i.org} : quota ${name} atteint` : `${i.org} : 80 % du quota ${name} utilisé`;
+  const verb = reached ? 'a atteint son quota mensuel' : 'a utilisé 80 % de son quota mensuel';
+  const lines = [
+    'Bonjour,',
+    '',
+    `L'organisation ${i.org} ${verb} ${name} : ${used} sur ${limit} (mois ${i.period}).`,
+    '',
+    consequenceFr(i, reset),
+    '',
+    `Changer d'offre${i.creditsAvailable ? ' ou gérer les crédits' : ''} : ${i.url}`,
+    '',
+    'Vous recevez ce message parce que vous êtes propriétaire ou administrateur de cette organisation sur SheepTrack.',
+  ];
+  return { subject, text: lines.join('\n') };
+}
+
+function quotaMailEn(i: QuotaMailInput, name: string, used: string, limit: string, reset: string): { subject: string; text: string } {
+  const reached = i.level === 100;
+  const subject = reached ? `${i.org}: ${name} quota reached` : `${i.org}: 80% of the ${name} quota used`;
+  const verb = reached ? 'has reached its monthly' : 'has used 80% of its monthly';
+  const lines = [
+    'Hello,',
+    '',
+    `The organization ${i.org} ${verb} ${name} quota: ${used} of ${limit} (month ${i.period}).`,
+    '',
+    consequenceEn(i, reset),
+    '',
+    `Change plan${i.creditsAvailable ? ' or manage credits' : ''}: ${i.url}`,
+    '',
+    'You get this message because you are an owner or admin of this organization on SheepTrack.',
+  ];
+  return { subject, text: lines.join('\n') };
+}
+
+export function quotaMail(i: QuotaMailInput): { subject: string; text: string } {
+  const name = NAMES[i.locale][i.metric];
+  const used = formatAmount(i.locale, i.metric, i.used), limit = formatAmount(i.locale, i.metric, i.limit);
+  const reset = nextMonth(i.locale, i.period);
+  return i.locale === 'fr' ? quotaMailFr(i, name, used, limit, reset) : quotaMailEn(i, name, used, limit, reset);
+}

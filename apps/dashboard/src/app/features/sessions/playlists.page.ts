@@ -18,7 +18,7 @@ import { SessionsTabs } from './sessions-tabs';
   imports: [ProjectGate, Badge, Button, ConfirmSheet, Input, LoadError, SessionsTabs, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <st-project-gate><div class="page">
+    <st-project-gate capability="view_replays">@if (ws.can('view_replays')) {<div class="page">
       <div class="page-head">
         <h1>{{ t('playlists.title') }}</h1>
         @if (ws.canWrite()) {
@@ -48,7 +48,7 @@ import { SessionsTabs } from './sessions-tabs';
           </ng-template>
         </st-table>
       }
-    </div></st-project-gate>
+    </div>}</st-project-gate>
 
     <st-sheet [(open)]="createOpen" [title]="t('playlists.newCollection')">
       <form class="stack" (submit)="create($event)">
@@ -82,7 +82,7 @@ export class PlaylistsPage {
   protected readonly ws = inject(Workspace);
 
   protected readonly list = resource({
-    params: () => this.global.value().project ?? undefined,
+    params: () => (this.ws.can('view_replays') ? this.global.value().project ?? undefined : undefined),
     loader: ({ params }) => this.api.playlists(params),
   });
   protected readonly columns = computed<Column[]>(() => [

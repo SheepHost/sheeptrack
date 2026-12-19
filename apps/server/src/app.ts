@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import type { DynamicModule, Type } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
+import { ModulesContainer, NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
@@ -64,8 +64,16 @@ function sdkCors(_req: Request, res: Response, next: NextFunction) {
 }
 
 /** A provider that only ee/ may register: undefined in the community edition. */
+/**
+ * A provider that only the commercial edition registers, or undefined. Not app.get(): on a missing provider it logs and ends the process
+ * (Nest's abortOnError) before any catch, so a server without ee/ would not start.
+ */
 function optional<T>(app: NestExpressApplication, token: symbol): T | undefined {
-  try { return app.get<T>(token, { strict: false }); } catch { return undefined; }
+  for (const m of app.get(ModulesContainer).values()) {
+    const found = m.providers.get(token);
+    if (found) return found.instance as T;
+  }
+  return undefined;
 }
 
 /** `extra`: modules added after the commercial edition (tests plug a fake billing source this way). */
