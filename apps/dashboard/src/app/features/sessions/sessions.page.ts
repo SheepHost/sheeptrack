@@ -34,7 +34,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
   imports: [HelpLink, ProjectGate, Autocomplete, Badge, Button, Icon, Input, LoadError, RouterLink, Select, SessionsTabs, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <st-project-gate><div class="page">
+    <st-project-gate capability="view_replays">@if (ws.can('view_replays')) {<div class="page">
       <div class="page-head">
         <h1>{{ t('nav.sessions') }}</h1><st-help-link view="sessions" />
       </div>
@@ -80,7 +80,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
           <details class="more" [open]="textActive()">
             <summary>{{ t('sessions.moreCriteria') }}@if (textActive()) { <st-badge tone="primary">{{ textActive() }}</st-badge> }</summary>
             <div class="fields">
-              @for (k of textFields; track k) {
+              @for (k of textFields(); track k) {
                 <st-autocomplete [label]="t('sessions.f.' + k)" [value]="f()[k] ?? ''" [options]="suggestions()[k]" (change)="commit(k, $event)" />
               }
             </div>
@@ -101,7 +101,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
               @case ('user') {
                 <span class="nw">
                   @if (row.viewed === false) { <span class="unseen" [title]="t('sessions.unviewed')"><span class="sr-only">{{ t('sessions.unviewed') }}</span></span> }
-                  <code class="user" [title]="row.distinctId">{{ row.distinctId }}</code>
+                  <code class="user" [title]="row.distinctId ?? t('sessions.userHidden')">{{ row.distinctId ?? t('sessions.userHidden') }}</code>
                 </span>
               }
               @case ('device') { <span class="nw">{{ row.device }}</span> }
@@ -133,7 +133,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
                   <span class="m-main">
                     <span class="m-top">
                       @if (row.viewed === false) { <span class="unseen"><span class="sr-only">{{ t('sessions.unviewed') }}</span></span> }
-                      <span class="m-user">{{ row.distinctId }}</span><span class="m-time">{{ row.startedAt }}</span>
+                      <span class="m-user">{{ row.distinctId ?? t('sessions.userHidden') }}</span><span class="m-time">{{ row.startedAt }}</span>
                     </span>
                     <!-- line 2: the facts, then the marker pushed right, so the time on line 1 always ends at the same place -->
                     <span class="m-line2">
@@ -159,7 +159,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
           <button st-button size="sm" type="button" (click)="next()" [disabled]="!valueOf(list)?.nextCursor || list.isLoading()">{{ t('sessions.next') }}</button>
         </nav>
       }
-    </div></st-project-gate>
+    </div>}</st-project-gate>
 
     <st-sheet [(open)]="saveOpen" [title]="t('playlists.saveFilters')">
       <form class="stack" (submit)="saveFilters($event)">
@@ -220,11 +220,14 @@ export class SessionsPage {
   /** Phone width (640px and below): the list replaces the table, whose columns cannot fit. Follows rotation and resizing. */
   protected readonly phone = signal(typeof matchMedia === 'function' && matchMedia(PHONE_QUERY).matches);
 
-  protected readonly textFields = TEXT_FIELDS;
+  /** The user filter matches personal data: hidden from a custom role without view_personal_data (the API refuses it). */
+  protected readonly textFields = computed(() => (this.ws.can('view_personal_data') ? TEXT_FIELDS : TEXT_FIELDS.filter((k) => k !== 'distinctId')));
   protected readonly topTri: TriKey[] = ['frustrated', 'viewed'];
   protected readonly panelTri = PANEL_TRI;
   protected readonly durationPatch = durationPatch;
-  protected readonly f = toSignal(this.route.queryParams.pipe(map(parseSessionFilters)), { initialValue: parseSessionFilters({}) });
+  private readonly urlFilters = toSignal(this.route.queryParams.pipe(map(parseSessionFilters)), { initialValue: parseSessionFilters({}) });
+  /** A user filter left in an old link is dropped for a role that may not see personal data (the API would refuse the list). */
+  protected readonly f = computed(() => { const f = this.urlFilters(); return f.distinctId !== null && !this.ws.can('view_personal_data') ? { ...f, distinctId: null } : f; });
   protected readonly count = computed(() => activeCount(this.f()));
   protected readonly filterIcon = ListFilter;
   /** Advanced-filters panel: open on its own while filters apply, until the user toggles it. */
@@ -249,7 +252,7 @@ export class SessionsPage {
   protected readonly list = resource({
     params: () => {
       const g = this.global.value();
-      return g.project ? { project: g.project, q: toSessionQuery(this.f(), g, this.bounds(), this.cursor()) } : undefined;
+      return g.project && this.ws.can('view_replays') ? { project: g.project, q: toSessionQuery(this.f(), g, this.bounds(), this.cursor()) } : undefined;
     },
     // The query is kept with its page: the replay queue pages on with the same bounds as the cursor it got.
     loader: async ({ params }) => ({ ...(await this.api.sessions(params.project, params.q)), query: params.q }),
@@ -274,10 +277,11 @@ export class SessionsPage {
   private readonly facets = resource({
     params: () => {
       const g = this.global.value();
-      return this.panelOpen() && g.project ? { project: g.project, bounds: rangeBounds(g), env: g.env, version: g.version } : undefined;
+      return this.panelOpen() && g.project && this.ws.can('view_replays') ? { project: g.project, bounds: rangeBounds(g), env: g.env, version: g.version } : undefined;
     },
     loader: async ({ params: { project, bounds, env, version } }) => {
-      const values = (key: string, event: string) => this.api.propValues(project, key, event).then((r) => r.map((x) => x.value)).catch(() => [] as string[]);
+      // Property values are personal data: without view_personal_data (custom role) the filters offer no suggestions.
+      const values = (key: string, event: string) => !this.ws.can('view_personal_data') ? Promise.resolve([] as string[]) : this.api.propValues(project, key, event).then((r) => r.map((x) => x.value)).catch(() => [] as string[]);
       const [web, events, flags, screens, devices, errors, selectors] = await Promise.all([
         this.api.web(project, ObserveApi.filters(bounds, env, version), 'day').catch(() => null),
         this.api.eventNames(project).catch(() => []),
@@ -300,7 +304,7 @@ export class SessionsPage {
   protected readonly flagChoices = computed(() => [this.all(), ...withCurrent(flagFilterOptions(valueOf(this.facets)?.flags ?? [], this.t('sessions.flagOn'), this.t('sessions.flagOff')), this.f().flag)]);
   /** Suggestions of the open-ended fields: the project's own values (top ones). Typing anything else still works. */
   protected readonly suggestions = computed<Record<TextKey, string[]>>(() => {
-    const d = valueOf(this.facets), users = [...new Set((valueOf(this.list)?.items ?? []).map((s) => s.distinctId))];
+    const d = valueOf(this.facets), users = [...new Set((valueOf(this.list)?.items ?? []).flatMap((s) => (s.distinctId === null ? [] : [s.distinctId])))];
     const out = Object.fromEntries(TEXT_KEYS.map((k) => [k, [] as string[]])) as Record<TextKey, string[]>;
     out.url = [...new Set([...(d?.web?.pages.map((p) => p.value) ?? []), ...(d?.screens ?? [])])];
     out.distinctId = users; out.device = d?.devices ?? []; out.errorText = d?.errors ?? []; out.clickedSelector = d?.selectors ?? [];
@@ -334,7 +338,7 @@ export class SessionsPage {
 
   /** Collections, to name the one scoping the list. */
   private readonly playlists = resource({
-    params: () => { const p = this.global.value().project; return p && this.f().playlist ? { p } : undefined; },
+    params: () => { const p = this.global.value().project; return p && this.f().playlist && this.ws.can('view_replays') ? { p } : undefined; },
     loader: ({ params }) => this.api.playlists(params.p),
   });
   /** Ellipsis only while loading: a failed load (or an unknown id) says the name is unavailable, the exit link stays. */

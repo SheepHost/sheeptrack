@@ -1,5 +1,5 @@
 /**
- * Text of the billing e-mails the server sends on its own, in the recipient's language (`users.locale`, fr or en; anything else = en).
+ * Text of the billing e-mails the server sends on its own, in the recipient's language (`users.language`, fr or en; anything else = en).
  * Plain text, like the other e-mails of the server.
  */
 export type MailLocale = 'fr' | 'en';
@@ -56,59 +56,60 @@ export interface QuotaMailInput {
   creditsAvailable?: boolean;
 }
 
-/** The parts of a quota mail that depend on the locale; `quotaMail` puts them together. */
-interface QuotaMailParts { subject: string; greeting: string; headline: string; consequence: string; link: string; footer: string }
-
-/** What happens next: at 100 %, collection goes on (credits on) or stops; at 80 %, what 100 % will do. */
-function quotaConsequenceFr(i: QuotaMailInput, reset: string): string {
-  const refused = REFUSED.fr[i.metric];
-  if (i.level !== 100) return `À 100 %, ${refused} seront refusés jusqu'au ${reset}${i.creditsAvailable ? ', sauf si les crédits sont activés' : ''}.`;
+/** What happens (or does not) at the quota, in French. */
+function consequenceFr(i: QuotaMailInput, reset: string): string {
+  if (i.level === 80) return `À 100 %, ${REFUSED.fr[i.metric]} seront refusés jusqu'au ${reset}${i.creditsAvailable ? ', sauf si les crédits sont activés' : ''}.`;
   if (i.creditsOn) return 'Les crédits sont activés : la collecte continue et l\'usage au-delà du quota est décompté de votre solde de points.';
-  return `${cap(refused)} sont refusés jusqu'au ${reset}, sauf si vous changez d'offre${i.creditsAvailable ? ' ou activez les crédits' : ''}.`;
+  return `${cap(REFUSED.fr[i.metric])} sont refusés jusqu'au ${reset}, sauf si vous changez d'offre${i.creditsAvailable ? ' ou activez les crédits' : ''}.`;
 }
 
-function quotaConsequenceEn(i: QuotaMailInput, reset: string): string {
-  const refused = REFUSED.en[i.metric];
-  if (i.level !== 100) return `At 100%, ${refused} will be refused until ${reset}${i.creditsAvailable ? ', unless credits are on' : ''}.`;
+function consequenceEn(i: QuotaMailInput, reset: string): string {
+  if (i.level === 80) return `At 100%, ${REFUSED.en[i.metric]} will be refused until ${reset}${i.creditsAvailable ? ', unless credits are on' : ''}.`;
   if (i.creditsOn) return 'Credits are on: collection goes on, and usage beyond the quota is taken from your credit balance.';
-  return `${cap(refused)} are refused until ${reset}, unless you change plan${i.creditsAvailable ? ' or switch credits on' : ''}.`;
+  return `${cap(REFUSED.en[i.metric])} are refused until ${reset}, unless you change plan${i.creditsAvailable ? ' or switch credits on' : ''}.`;
 }
 
-function quotaPartsFr(i: QuotaMailInput, name: string, used: string, limit: string, reset: string): QuotaMailParts {
+function quotaMailFr(i: QuotaMailInput, name: string, used: string, limit: string, reset: string): { subject: string; text: string } {
   const reached = i.level === 100;
-  return {
-    subject: reached ? `${i.org} : quota ${name} atteint` : `${i.org} : 80 % du quota ${name} utilisé`,
-    greeting: 'Bonjour,',
-    headline: reached
-      ? `L'organisation ${i.org} a atteint son quota mensuel ${name} : ${used} sur ${limit} (mois ${i.period}).`
-      : `L'organisation ${i.org} a utilisé 80 % de son quota mensuel ${name} : ${used} sur ${limit} (mois ${i.period}).`,
-    consequence: quotaConsequenceFr(i, reset),
-    link: `Changer d'offre${i.creditsAvailable ? ' ou gérer les crédits' : ''} : ${i.url}`,
-    footer: 'Vous recevez ce message parce que vous êtes propriétaire ou administrateur de cette organisation sur SheepTrack.',
-  };
+  const subject = reached ? `${i.org} : quota ${name} atteint` : `${i.org} : 80 % du quota ${name} utilisé`;
+  const verb = reached ? 'a atteint son quota mensuel' : 'a utilisé 80 % de son quota mensuel';
+  const lines = [
+    'Bonjour,',
+    '',
+    `L'organisation ${i.org} ${verb} ${name} : ${used} sur ${limit} (mois ${i.period}).`,
+    '',
+    consequenceFr(i, reset),
+    '',
+    `Changer d'offre${i.creditsAvailable ? ' ou gérer les crédits' : ''} : ${i.url}`,
+    '',
+    'Vous recevez ce message parce que vous êtes propriétaire ou administrateur de cette organisation sur SheepTrack.',
+  ];
+  return { subject, text: lines.join('\n') };
 }
 
-function quotaPartsEn(i: QuotaMailInput, name: string, used: string, limit: string, reset: string): QuotaMailParts {
+function quotaMailEn(i: QuotaMailInput, name: string, used: string, limit: string, reset: string): { subject: string; text: string } {
   const reached = i.level === 100;
-  return {
-    subject: reached ? `${i.org}: ${name} quota reached` : `${i.org}: 80% of the ${name} quota used`,
-    greeting: 'Hello,',
-    headline: reached
-      ? `The organization ${i.org} has reached its monthly ${name} quota: ${used} of ${limit} (month ${i.period}).`
-      : `The organization ${i.org} has used 80% of its monthly ${name} quota: ${used} of ${limit} (month ${i.period}).`,
-    consequence: quotaConsequenceEn(i, reset),
-    link: `Change plan${i.creditsAvailable ? ' or manage credits' : ''}: ${i.url}`,
-    footer: 'You get this message because you are an owner or admin of this organization on SheepTrack.',
-  };
+  const subject = reached ? `${i.org}: ${name} quota reached` : `${i.org}: 80% of the ${name} quota used`;
+  const verb = reached ? 'has reached its monthly' : 'has used 80% of its monthly';
+  const lines = [
+    'Hello,',
+    '',
+    `The organization ${i.org} ${verb} ${name} quota: ${used} of ${limit} (month ${i.period}).`,
+    '',
+    consequenceEn(i, reset),
+    '',
+    `Change plan${i.creditsAvailable ? ' or manage credits' : ''}: ${i.url}`,
+    '',
+    'You get this message because you are an owner or admin of this organization on SheepTrack.',
+  ];
+  return { subject, text: lines.join('\n') };
 }
 
 export function quotaMail(i: QuotaMailInput): { subject: string; text: string } {
   const name = NAMES[i.locale][i.metric];
   const used = formatAmount(i.locale, i.metric, i.used), limit = formatAmount(i.locale, i.metric, i.limit);
   const reset = nextMonth(i.locale, i.period);
-  const p = i.locale === 'fr' ? quotaPartsFr(i, name, used, limit, reset) : quotaPartsEn(i, name, used, limit, reset);
-  const lines = [p.greeting, '', p.headline, '', p.consequence, '', p.link, '', p.footer];
-  return { subject: p.subject, text: lines.join('\n') };
+  return i.locale === 'fr' ? quotaMailFr(i, name, used, limit, reset) : quotaMailEn(i, name, used, limit, reset);
 }
 
 export interface CreditMailInput { locale: MailLocale; org: string; state: 'low' | 'zero'; balance: number; url: string }

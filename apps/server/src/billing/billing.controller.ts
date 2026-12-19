@@ -4,7 +4,7 @@ import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, 
 import type { Request } from 'express';
 import { config } from '../config.js';
 import type { TenantStore } from '../core/tenant-context.js';
-import { MinRole, Public, Tenant } from '../auth/decorators.js';
+import { MinRole, Public, Tenant, NoCapability } from '../auth/decorators.js';
 import { BillingService } from './billing.service.js';
 import { CreditsService } from './credits.service.js';
 import { MAX_SEATS, MIN_SEATS, SOLD_PLANS } from './catalog.js';
@@ -62,11 +62,13 @@ export class BillingController {
     return this.billing.catalog();
   }
 
+  @NoCapability()
   @Get('organizations/:orgId/billing')
   status(@Param('orgId') orgId: string) {
     return this.billing.status(orgId);
   }
 
+  @NoCapability()
   @MinRole('owner')
   @Post('organizations/:orgId/billing/checkout')
   checkout(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: CheckoutDto) {
@@ -78,6 +80,7 @@ export class BillingController {
   }
 
   /** Moves the live subscription to a plan (and seats for Enterprise). Decreases apply at the period end. */
+  @NoCapability()
   @MinRole('owner')
   @Patch('organizations/:orgId/billing/subscription')
   updateSubscription(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: OrderDto) {
@@ -87,6 +90,7 @@ export class BillingController {
   }
 
   /** Switches extra usage paid with credit points on or off (owner). On needs a paid plan (402 paid_plan_required). */
+  @NoCapability()
   @MinRole('owner')
   @Put('organizations/:orgId/billing/credits')
   setCredits(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: CreditsToggleDto) {
@@ -96,6 +100,7 @@ export class BillingController {
   }
 
   /** Stripe Checkout for a credit pack (owner, paid plan). The points are added when Stripe confirms the payment. */
+  @NoCapability()
   @MinRole('owner')
   @Post('organizations/:orgId/billing/credits/checkout')
   buyCredits(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: CreditsCheckoutDto) {
@@ -105,11 +110,13 @@ export class BillingController {
   }
 
   /** Credit history (purchases, usage, refunds, operator grants), newest first. */
+  @NoCapability()
   @Get('organizations/:orgId/billing/credits/ledger')
   creditLedger(@Param('orgId') orgId: string, @Query() q: LedgerQueryDto) {
     return this.credits.ledger(orgId, q.cursor);
   }
 
+  @NoCapability()
   @MinRole('owner')
   @Post('organizations/:orgId/billing/portal')
   portal(@Tenant() t: TenantStore, @Param('orgId') orgId: string) {

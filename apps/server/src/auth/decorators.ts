@@ -1,6 +1,7 @@
 import { SetMetadata, createParamDecorator, type ExecutionContext } from '@nestjs/common';
 import type { Role } from '../generated/prisma/enums.js';
 import { TenantContext, type TenantStore } from '../core/tenant-context.js';
+import type { Capability as Cap, CapabilityRule } from './capabilities.js';
 
 export const IS_PUBLIC = 'st:public';
 export const NO_TENANT = 'st:no-tenant';
@@ -32,7 +33,30 @@ export const SkipRateLimit = () => SetMetadata(SKIP_RATE_LIMIT, true);
 /** Own, larger bucket instead of the default one: uploads arrive in CI bursts of hundreds of files. */
 export const RateTier = (tier: 'uploads') => SetMetadata(RATE_TIER, tier);
 
-export const ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
+export const CAPABILITY = 'st:capability';
+/**
+ * Capability the route needs (see capabilities.ts), checked by the global guard after @MinRole: a member whose custom role removed it
+ * gets 403 `capability_required`. Stackable, on a class or a method; class and method entries add up. With `'write'` the entry only
+ * counts for routes that change something (not GET/HEAD, not a POST query declared @Scope('read')).
+ */
+export const Capability = (capability: Cap, on: CapabilityRule['on'] = 'all'): ClassDecorator & MethodDecorator =>
+  (target: object, _key?: string | symbol, descriptor?: PropertyDescriptor) => {
+    const where = (descriptor?.value ?? target) as object;
+    const prev = (Reflect.getMetadata(CAPABILITY, where) as CapabilityRule[] | undefined) ?? [];
+    Reflect.defineMetadata(CAPABILITY, [...prev, { capability, on }], where);
+    return descriptor as never;
+  };
+
+export const NO_CAPABILITY = 'st:no-capability';
+/**
+ * The route needs no capability: every member its role lets in may use it, whatever their custom role took away (configuration
+ * readers, aggregates, the caller's own membership, owner-only billing). Method only, on purpose: each route without a @Capability
+ * is classified on its own, and the e2e sweep fails on a tenant route (core or edition) that has neither, so a new route cannot let
+ * a restricted member through by default. Mind a class-level @Capability(x, 'write'): it gives nothing to the read routes of the class.
+ */
+export const NoCapability = (): MethodDecorator => SetMetadata(NO_CAPABILITY, true) as MethodDecorator;
+
+export const ROLE_RANK: Record<Role, number> ={ viewer: 0, member: 1, admin: 2, owner: 3 };
 
 /** Resolved tenant of the request: { principal, orgId, projectId?, role }. */
 export const Tenant = createParamDecorator((_: unknown, _ctx: ExecutionContext): Required<Pick<TenantStore, 'principal' | 'orgId' | 'role'>> & TenantStore =>

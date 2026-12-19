@@ -4,7 +4,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { Client, signup, start, uuid7, type Harness } from './harness.js';
+import { Client, dropConsent, signup, start, uuid7, type Harness } from './harness.js';
 import { startFakeStripe, type FakeStripe } from './fake-stripe.js';
 
 const run = randomUUID().slice(0, 8);
@@ -59,6 +59,7 @@ async function paidOrg(label: string, opts: { limits?: object; currency?: string
   await h.owner.query(`UPDATE organizations SET plan_id = $2, stripe_customer_id = $3, stripe_subscription_id = $4, billing_status = $5, billing_plan = $6, billing_currency = $7 WHERE id = $1`,
     [o.orgId, plan, `cus_${o.orgId}`, paid ? `sub_${o.orgId}` : null, paid ? opts.status ?? 'active' : 'none', opts.plan ?? 'premium', opts.currency ?? 'eur']);
   const project = (await o.client.req('POST', '/api/v1/projects', { name: 'p', allowedOrigins: [ORIGIN] })).json;
+  await dropConsent(h, project.id);
   return { ...o, url: `/api/v1/organizations/${o.orgId}/billing`, project: project as { id: string; publicKey: string } };
 }
 type Org = Awaited<ReturnType<typeof paidOrg>>;

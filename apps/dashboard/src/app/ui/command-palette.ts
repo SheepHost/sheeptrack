@@ -29,7 +29,7 @@ export function score(label: string, q: string): number {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'global($event)' },
   template: `
-    <dialog #dlg [attr.aria-label]="t('palette.open')" (cancel)="$event.preventDefault(); close()" (pointerdown)="downOnBackdrop = $event.target === dlg" (click)="$event.target === dlg && downOnBackdrop && close()">
+    <dialog #dlg [attr.aria-label]="t('palette.open')" (cancel)="$event.preventDefault(); close()" (pointerdown)="down($event.target === dlg)" (click)="backdrop($event.target === dlg)">
       <div class="panel">
         <div class="search">
           <st-icon [icon]="searchIcon" />
@@ -81,7 +81,10 @@ export class CommandPalette {
   protected readonly cmds = inject(Commands);
   protected readonly t = inject(I18n).t;
   protected readonly searchIcon = Search;
-  protected downOnBackdrop = false; // a text selection dragged out of the input must not close the palette
+  private downOnBackdrop = false; // a text selection dragged out of the input must not close the palette
+  // Methods returning void, not expressions in the template: Angular calls preventDefault() when a listener returns false, which blocks focus and text selection.
+  protected down(onBackdrop: boolean): void { this.downOnBackdrop = onBackdrop; }
+  protected backdrop(onBackdrop: boolean): void { if (onBackdrop && this.downOnBackdrop) this.close(); }
   protected readonly query = signal('');
   protected readonly cursor = signal(0);
   private readonly dlg = viewChild.required<ElementRef<HTMLDialogElement>>('dlg');

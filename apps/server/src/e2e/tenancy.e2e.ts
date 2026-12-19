@@ -4,6 +4,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Client, signup, start, uuid7, type Harness } from './harness.js';
+import { tenantRoutes, unclassifiedRoutes } from './routes.js';
 
 let h: Harness;
 let A: Awaited<ReturnType<typeof signup>>;
@@ -55,6 +56,14 @@ function fill(path: string, values: Record<string, string>) {
 }
 
 const leaks = (text: string, markers: string[]) => markers.filter((m) => text.includes(m));
+
+// Runs with the commercial edition when it is built (CI builds it): its routes are swept with the core ones, so a module route
+// added without @Capability() or @NoCapability() fails here, not only in ee/server's own e2e.
+test('custom roles: every tenant route of the app, edition included, declares a capability or @NoCapability()', () => {
+  const routes = tenantRoutes(h);
+  assert.ok(routes.length >= 120, `only ${routes.length} tenant routes`);
+  assert.deepEqual(unclassifiedRoutes(routes), []);
+});
 
 test('router exposes the expected GET routes', () => {
   const routes = getRoutes();

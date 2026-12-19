@@ -6,6 +6,7 @@
  * Clients must ignore fields they do not know: new response fields are not a breaking change (see docs/api.md).
  */
 import { REPLAY_REASONS } from '@sheeptrack/protocol';
+import { CAPABILITIES } from '../auth/capabilities.js';
 
 type S = Record<string, unknown>;
 
@@ -66,7 +67,7 @@ const issueProps: Record<string, S> = {
 };
 
 const sessionProps: Record<string, S> = {
-  id: str, distinctId: str, environment: str, startedAt: dt, endedAt: dt, durationMs: int, entryUrl: nul(str),
+  id: str, distinctId: nul(str), environment: str, startedAt: dt, endedAt: dt, durationMs: int, entryUrl: nul(str),
   platform: nul(str), os: nul(str), appVersion: nul(str), country: nul(str), errorCount: int, hasReplay: bool, bytes: int,
   rageClicks: int, deadClicks: int, errorClicks: int, frustrationScore: int,
   viewed: { ...bool, description: 'Seen by the signed-in user; absent for API keys' },
@@ -95,7 +96,16 @@ const frustrationCounts = { rageClicks: int, deadClicks: int, errorClicks: int }
 /** Named schemas added to the document (only those an operation uses are kept). */
 export const RESPONSE_COMPONENTS: Record<string, S> = {
   Project: obj(projectProps),
-  ProjectListItem: obj({ ...projectProps, role: { ...roleEnum, description: 'Role of the caller on this project' } }),
+  ProjectListItem: obj({
+    ...projectProps,
+    role: { ...roleEnum, description: 'Role of the caller on this project' },
+    restriction: { ...nref('RoleRestriction'), description: 'Custom role that limits the caller (or the member who created the key) on this project; null when none' },
+  }),
+  RoleRestriction: obj({
+    id: str, name: str, baseRole: en('viewer', 'member', 'admin'),
+    removed: arr(en(...CAPABILITIES)), capabilities: arr(en(...CAPABILITIES)),
+    inactive: { ...bool, description: 'True when the server cannot apply the custom role (commercial edition absent): the strict fallback applies' },
+  }),
   ProjectSnippet: obj({
     publicKey: str, host: { ...str, description: 'Where the SDK sends: the project\'s active custom tracking domain, else the instance' },
     instanceHost: { ...str, description: 'The instance address (dashboard, API, llms.txt)' }, script: str, npm: str,
@@ -139,9 +149,9 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
   Issue: obj(issueProps),
   IssueListItem: obj({ ...issueProps, replay: nul(obj({ sessionId: str, ts: dt })) }),
   IssuePage: page('IssueListItem'),
-  IssueOccurrence: obj({ id: str, ts: dt, distinctId: str, sessionId: nul(str), release: nul(str), message: nul(str), stack: nul(str), stackResolved: nul(str), url: nul(str) }),
+  IssueOccurrence: obj({ id: str, ts: dt, distinctId: nul(str), sessionId: nul(str), release: nul(str), message: nul(str), stack: nul(str), stackResolved: nul(str), url: nul(str) }),
   IssueSession: obj({
-    id: str, distinctId: str, startedAt: dt, durationMs: int, errorCount: int, hasReplay: bool, platform: nul(str), appVersion: nul(str), country: nul(str),
+    id: str, distinctId: nul(str), startedAt: dt, durationMs: int, errorCount: int, hasReplay: bool, platform: nul(str), appVersion: nul(str), country: nul(str),
     errorAt: dt, occurrences: int,
   }),
   SuspectCommit: obj({ sha: str, authorLogin: nul(str), message: { ...str, description: 'First line of the commit message' }, committedAt: nul(dt), url: str }),
@@ -154,7 +164,7 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
 
   Session: obj(sessionProps, ['viewed']),
   SessionPage: page('Session'),
-  SessionEvent: obj({ id: str, ts: dt, name: str, distinctId: str, props: free }),
+  SessionEvent: obj({ id: str, ts: dt, name: str, distinctId: nul(str), props: nul(free) }),
   SessionDetail: obj({
     session: ref('Session'), events: arr(ref('SessionEvent')), truncated: bool, totalEvents: int,
     omitted: nul(obj({ count: int, afterIndex: int, from: dt, to: dt })),
@@ -207,7 +217,8 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
       kind: en('property', 'event'), key: str, value: str, successWith: int, successWithout: int, failureWith: int, failureWithout: int,
       oddsRatio: num, correlation: en('success', 'failure'),
     }, ['value'])),
-  }),
+    propertiesWithheld: bool,
+  }, ['propertiesWithheld']),
   AttributionResult: obj({ conversions: int, rows: arr(obj({ label: str, firstTouch: int, lastTouch: int })) }),
   WebResult: obj({
     pageviews: int, visitors: int, sessions: int, avgSessionSeconds: nul(num), bounceRate: nul(num),

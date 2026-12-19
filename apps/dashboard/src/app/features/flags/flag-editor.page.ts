@@ -8,6 +8,7 @@ import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { warnOnUnsaved } from '../../core/unsaved';
 import { Workspace } from '../../core/workspace';
+import { deniedText } from '../observe/denied';
 import { BackLink, Badge, Button, ConfirmSheet, DetailHead, EmptyState, Icon, Input, SegmentedControl, Select, Skeleton, Toasts, Toggle } from '../../ui';
 import { FlagHistory } from './flag-history';
 import { FlagRules } from './flag-rules';
@@ -41,7 +42,7 @@ import { patchAt, removeAt } from '../../core/list';
         } @else {
           <!-- st-skeleton is display:block, so the page gap does not reach these blocks: this wrapper spaces them -->
           <div class="stack body">
-          @if (!canWrite()) { <p class="notice small" role="status">{{ t('flags.readOnly') }}</p> }
+          @if (!canWrite()) { <p class="notice small" role="status">{{ readOnlyText() }}</p> }
           @if (errors()['']; as g) { <p class="err" role="alert">{{ g }}</p> }
           <form class="stack" (submit)="$event.preventDefault(); save()" novalidate>
             <section class="card stack"><h2>{{ t('flags.section.general') }}</h2>
@@ -111,7 +112,8 @@ import { patchAt, removeAt } from '../../core/list';
             </div>
           </form>
 
-          @if (!isNew()) {
+          <!-- the preview calls POST /evaluate, which needs a member that can manage flags -->
+          @if (!isNew() && ws.can('manage_flags')) {
             <section class="card stack"><h2>{{ t('flags.section.preview') }}</h2>
               <p class="small muted">{{ t('flags.previewHint') }} @if (dirty()) { <strong>{{ t('flags.previewDirty') }}</strong> }</p>
               <div class="grid-cards">
@@ -168,7 +170,7 @@ export class FlagEditorPage {
   /** Route param: a flag id or `new`. */
   readonly id = input.required<string>();
   protected readonly filters = inject(GlobalFilters);
-  private readonly ws = inject(Workspace);
+  protected readonly ws = inject(Workspace);
   private readonly api = inject(FlagsApi);
   private readonly router = inject(Router);
   private readonly toasts = inject(Toasts);
@@ -199,7 +201,9 @@ export class FlagEditorPage {
   protected readonly evaluating = signal(false);
 
   protected readonly dirty = computed(() => JSON.stringify(this.form()) !== this.baseline);
-  protected readonly canWrite = computed(() => canWriteFlag(this.ws.role(), this.form().environment));
+  protected readonly canWrite = computed(() => canWriteFlag(this.ws.role(), this.form().environment) && this.ws.can('manage_flags'));
+  /** Read-only because the custom role took manage_flags away (not because of the environment). */
+  protected readonly readOnlyText = computed(() => canWriteFlag(this.ws.role(), 'dev') && !this.ws.can('manage_flags') ? deniedText(this.t, this.ws.restriction(), 'manage_flags') : this.t('flags.readOnly'));
   protected readonly reach = computed(() => reachPreview(this.form()));
   protected readonly tabs = computed(() => [{ value: 'edit', label: this.t('flags.tab.edit') }, { value: 'history', label: this.t('flags.tab.history') }]);
   protected readonly depOptions = computed(() => [

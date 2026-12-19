@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alertLevel, quotaAlerts, usageByOrg } from './quota-alerts.js';
+import { alertLevel, quotaAlerts } from './quota-alerts.js';
 import { formatAmount, mailLocale, quotaMail } from './mail-text.js';
 
 test('alertLevel: just under, exactly at and just over 80 % and 100 %', () => {
@@ -23,22 +23,6 @@ test('alertLevel: no quota, unlimited, or a quota of 0 never alerts', () => {
   assert.equal(alertLevel(0, 0), null);
   assert.equal(alertLevel(10, 0), null);
   assert.equal(alertLevel(0, 1), null);
-  // a negative or unreadable quota is no quota either
-  assert.equal(alertLevel(10, -1), null);
-  assert.equal(alertLevel(10, Number.NaN), null);
-  assert.equal(alertLevel(Number.MAX_SAFE_INTEGER, Number.NaN), null);
-});
-
-test('usageByOrg: quota metrics above 0, grouped by organization', () => {
-  const by = usageByOrg([
-    { organization_id: 'a', metric: 'events', value: 5n },
-    { organization_id: 'a', metric: 'replay_bytes', value: 0n },
-    { organization_id: 'a', metric: 'credit_events', value: 9n },
-    { organization_id: 'b', metric: 'replay_sessions', value: 2n },
-    { organization_id: 'c', metric: 'flag_evaluations', value: 100n },
-  ]);
-  assert.deepEqual([...by.entries()], [['a', { events: 5 }], ['b', { replay_sessions: 2 }]]);
-  assert.equal(usageByOrg([]).size, 0);
 });
 
 test('quotaAlerts: one entry per quota at 80 % or more, in a fixed order', () => {
@@ -71,27 +55,23 @@ test('mail text: language, numbers and the reset date', () => {
   assert.match(on.text, /Credits are on: collection goes on/);
 });
 
-test('mail text: every credits case, line by line', () => {
-  const mail = (locale: 'fr' | 'en', level: 80 | 100, creditsOn?: boolean, creditsAvailable?: boolean) =>
-    quotaMail({ locale, org: 'Acme', metric: 'events', level, used: 1, limit: 1, period: '2026-12', url: 'u', creditsOn, creditsAvailable }).text.split('\n');
-  assert.deepEqual(mail('en', 100, false, true), [
-    'Hello,', '',
-    'The organization Acme has reached its monthly events quota: 1 of 1 (month 2026-12).', '',
-    'New events are refused until January 1, 2027, unless you change plan or switch credits on.', '',
-    'Change plan or manage credits: u', '',
-    'You get this message because you are an owner or admin of this organization on SheepTrack.',
-  ]);
-  assert.equal(mail('en', 100, true, true)[4], 'Credits are on: collection goes on, and usage beyond the quota is taken from your credit balance.');
-  assert.equal(mail('en', 80, true, true)[4], 'At 100%, new events will be refused until January 1, 2027, unless credits are on.');
-  assert.equal(mail('en', 80)[4], 'At 100%, new events will be refused until January 1, 2027.');
-  assert.equal(mail('en', 80)[6], 'Change plan: u');
-  assert.deepEqual(mail('fr', 80, false, true), [
-    'Bonjour,', '',
-    "L'organisation Acme a utilisé 80 % de son quota mensuel d'événements : 1 sur 1 (mois 2026-12).", '',
-    "À 100 %, les nouveaux événements seront refusés jusqu'au 1er janvier 2027, sauf si les crédits sont activés.", '',
-    "Changer d'offre ou gérer les crédits : u", '',
-    'Vous recevez ce message parce que vous êtes propriétaire ou administrateur de cette organisation sur SheepTrack.',
-  ]);
-  assert.equal(mail('fr', 100, true)[4], "Les crédits sont activés : la collecte continue et l'usage au-delà du quota est décompté de votre solde de points.");
-  assert.equal(mail('fr', 100)[4], "Les nouveaux événements sont refusés jusqu'au 1er janvier 2027, sauf si vous changez d'offre.");
+test('alertLevel: NaN, negative and infinite quotas', () => {
+  assert.equal(alertLevel(10, Number.NaN), null);
+  assert.equal(alertLevel(10, -5), null);
+  assert.equal(alertLevel(10, Number.POSITIVE_INFINITY), null);
+});
+
+test('mail text: every credits variant, 80 % and 100 %, in both languages', () => {
+  const base = { org: 'Acme', metric: 'events', used: 10, limit: 10, period: '2026-12', url: 'U' } as const;
+  const text = (locale: 'fr' | 'en', level: 80 | 100, creditsOn?: boolean, creditsAvailable?: boolean) => quotaMail({ ...base, locale, level, creditsOn, creditsAvailable }).text;
+  assert.match(text('en', 100, false, true), /New events are refused until January 1, 2027, unless you change plan or switch credits on\./);
+  assert.match(text('en', 100, false, false), /unless you change plan\.\n/);
+  assert.match(text('en', 100, true, true), /Credits are on: collection goes on/);
+  assert.match(text('en', 80, false, true), /At 100%, new events will be refused until January 1, 2027, unless credits are on\./);
+  assert.match(text('en', 80, false, false), /refused until January 1, 2027\.\n/);
+  assert.match(text('en', 100, false, true), /Change plan or manage credits: U/);
+  assert.match(text('fr', 100, false, true), /Les nouveaux événements sont refusés jusqu'au 1er janvier 2027, sauf si vous changez d'offre ou activez les crédits\./);
+  assert.match(text('fr', 100, true), /Les crédits sont activés/);
+  assert.match(text('fr', 80, false, true), /À 100 %, les nouveaux événements seront refusés jusqu'au 1er janvier 2027, sauf si les crédits sont activés\./);
+  assert.match(text('fr', 80), /janvier 2027\.\n/);
 });

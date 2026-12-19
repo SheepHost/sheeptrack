@@ -4,7 +4,7 @@ import { IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator'
 import type { ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { MinRole, Tenant } from '@sheeptrack/server/auth/decorators.js';
+import { MinRole, Tenant, Capability } from '@sheeptrack/server/auth/decorators.js';
 import { AuditService } from '@sheeptrack/server/core/audit.service.js';
 import { PrismaService } from '@sheeptrack/server/core/prisma.service.js';
 import type { TenantStore } from '@sheeptrack/server/core/tenant-context.js';
@@ -51,6 +51,7 @@ const BOM = String.fromCodePoint(0xfeff);
  */
 @ApiTags('organizations')
 @MinRole('admin')
+@Capability('manage_organization')
 @RequireModule('audit_log_advanced')
 @Controller('api/v1/organizations/:orgId/audit')
 export class AuditAdvancedController {
@@ -72,6 +73,7 @@ export class AuditAdvancedController {
   }
 
   /** The whole matching log, newest first, written page by page: memory stays flat whatever its size. */
+  @Capability('export_data')
   @Get('export')
   async export(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Query() q: AuditExportDto, @Res() res: ServerResponse) {
     const filters = filtersOf(q), format = q.format ?? 'csv';

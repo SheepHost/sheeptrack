@@ -5,6 +5,7 @@ import { map } from 'rxjs';
 import { Bounds, EventRow, ObserveApi, PropFilter, rangeBounds } from '../../core/api-observe';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
+import { Workspace } from '../../core/workspace';
 import { Badge, Button, Column, Input, Select, Sheet, Table } from '../../ui';
 import { Autocomplete, debounce } from '../observe/autocomplete';
 import { LoadError } from '../observe/load-error';
@@ -22,7 +23,7 @@ import { removeAt } from '../../core/list';
   imports: [HelpLink, ProjectGate, Autocomplete, Badge, Button, Input, LoadError, RouterLink, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <st-project-gate><div class="page">
+    <st-project-gate capability="view_personal_data">@if (ws.can('view_personal_data')) {<div class="page">
       <div class="page-head">
         <h1>{{ t('nav.events') }}</h1><st-help-link view="events" />
         <a st-button routerLink="/events/live" [queryParams]="global.params()">{{ t('events.live') }}</a>
@@ -82,7 +83,7 @@ import { removeAt } from '../../core/list';
         </ng-template>
       </st-table>
       @if (next()) { <div class="row"><button st-button type="button" (click)="load(false)" [loading]="loading()">{{ t('share.more') }}</button></div> }
-    </div></st-project-gate>
+    </div>}</st-project-gate>
 
     <st-sheet [open]="!!selected()" (openChange)="$event || selected.set(null)" [title]="selected()?.name ?? ''">
       @if (selected(); as e) {
@@ -117,6 +118,7 @@ import { removeAt } from '../../core/list';
   `,
 })
 export class EventsPage {
+  protected readonly ws = inject(Workspace);
   protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   private readonly api = inject(ObserveApi);
@@ -155,6 +157,8 @@ export class EventsPage {
     inject(DestroyRef).onDestroy(() => { names.cancel(); values.cancel(); });
     effect(() => {
       const f = this.f(); this.global.value();
+      // Raw events are personal data: nothing is asked for while the role is unknown or its custom role took them away.
+      if (!this.ws.can('view_personal_data')) return;
       untracked(() => { this.name.set(f.name ?? ''); this.user.set(f.user ?? ''); this.session.set(f.session ?? ''); this.props.set(f.props); void this.fetchNames(); void this.fetchKeys(); this.load(true); });
     });
   }

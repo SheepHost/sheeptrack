@@ -51,7 +51,7 @@ describe('OrganizationPage.setRole', () => {
     const toasts = { show: vi.fn() };
     TestBed.configureTestingModule({
       providers: [
-        { provide: Workspace, useValue: { org: signal({ id: 'o1', role: 'owner' }), project: signal(null), orgs: signal([]) } },
+        { provide: Workspace, useValue: { org: signal({ id: 'o1', role: 'owner' }), project: signal(null), orgs: signal([]), can: () => true, orgCan: () => true } },
         { provide: Auth, useValue: { tenancy: () => 'single' } },
         { provide: OrganizationApi, useValue: { get: () => of({}), members, invitations: () => of([]), setRole: vi.fn(setRole) } },
         { provide: SettingsApi, useValue: {} },
@@ -132,7 +132,7 @@ describe('OrganizationPage role select (real template)', () => {
   async function mount(setRole: () => Observable<unknown>) {
     TestBed.configureTestingModule({
       providers: [
-        { provide: Workspace, useValue: { org: signal({ id: 'o1', role: 'owner' }), project: signal(null), orgs: signal([{ id: 'o1', name: 'Org', role: 'owner' }]) } },
+        { provide: Workspace, useValue: { org: signal({ id: 'o1', role: 'owner' }), project: signal(null), orgs: signal([{ id: 'o1', name: 'Org', role: 'owner' }]), can: () => true, orgCan: () => true } },
         { provide: Auth, useValue: { tenancy: () => 'single' } },
         { provide: OrganizationApi, useValue: { get: () => of({}), members: () => of([alice]), invitations: () => of([]), setRole: vi.fn(setRole) } },
         { provide: SettingsApi, useValue: {} },
@@ -175,7 +175,7 @@ describe('OrganizationPage role select (real template)', () => {
 describe('OrganizationPage.createOrg', () => {
   async function setup(refreshed: boolean) {
     const orgs = signal<{ id: string }[]>([]);
-    const ws = { org: signal(null), project: signal(null), orgs, refresh: vi.fn(async () => { if (refreshed) orgs.set([{ id: 'new' }]); }), selectOrg: vi.fn() };
+    const ws = { org: signal(null), project: signal(null), orgs, can: () => true, orgCan: () => true, refresh: vi.fn(async () => { if (refreshed) orgs.set([{ id: 'new' }]); }), selectOrg: vi.fn() };
     const toasts = { show: vi.fn() };
     TestBed.configureTestingModule({
       providers: [
@@ -213,5 +213,22 @@ describe('OrganizationPage.createOrg', () => {
     expect(toasts.show).toHaveBeenCalledWith(i18n.t('org.created.stale'), 'error');
     expect(i18n.t('org.created.stale')).not.toBe('org.created.stale'); // the key exists
     expect(page.orgName()).toBe(''); // created: a second submit must not create a duplicate
+  });
+});
+
+describe('organization page: first tab from the address', () => {
+  it('back from Stripe opens Plan whatever ?tab= says; a known ?tab= opens that tab; anything else opens Members', async () => {
+    const { convertToParamMap } = await import('@angular/router');
+    const { initialTab } = await import('./organization.page');
+    const tab = (q: Record<string, string>) => initialTab(convertToParamMap(q));
+    expect(tab({ billing: 'success' })).toBe('plan');
+    expect(tab({ billing: '', tab: 'sso' })).toBe('plan');
+    expect(tab({ tab: 'plan' })).toBe('plan');
+    expect(tab({ tab: 'sso' })).toBe('sso');
+    expect(tab({ tab: 'roles' })).toBe('roles');
+    expect(tab({ tab: 'members' })).toBe('members');
+    expect(tab({ tab: 'ROLES' })).toBe('members');
+    expect(tab({ tab: '' })).toBe('members');
+    expect(tab({})).toBe('members');
   });
 });

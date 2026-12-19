@@ -3,6 +3,13 @@ import { trimEndChar } from './core/trim.js';
 
 const e = process.env;
 
+/** Drops trailing slashes without a regular expression (a `/+$/` pattern backtracks on long runs of slashes). */
+function trimTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === '/') end--;
+  return s.slice(0, end);
+}
+
 function required(name: string): string {
   const v = e[name];
   if (!v) throw new Error(`Missing environment variable ${name}`);
@@ -185,6 +192,11 @@ export const config = {
    * Leave it false on a shared (hosted) instance; a self-hosted operator that trusts its administrators can allow it.
    */
   s3Export: { allowPrivateEndpoints: e.S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS === 'true' },
+  /**
+   * Paid module `alerts`: Slack and webhook URLs must be public https addresses (SSRF guard). true also accepts http and private addresses,
+   * for a self-hosted instance whose administrators are trusted (a Mattermost or webhook receiver on the internal network). Never on a shared instance.
+   */
+  alerts: { allowPrivateTargets: e.ALERTS_ALLOW_PRIVATE_TARGETS === 'true' },
   /** `custom_domain` module: the CNAME target shown to customers and the optional Dokploy registration (see dokploySettings). */
   customDomain: { cnameTarget: cnameTarget(e, e.PUBLIC_URL ?? 'http://localhost:3000'), dokploy: dokploySettings(e) },
   /** Plan name given to new organizations and to those whose subscription ends (the free tier). Unset = no plan. */
@@ -200,6 +212,15 @@ export const config = {
   /** Marketing site (build of the sheeptrack-site repository, in SITE_DIR) on /fr and /en, with `/` sent there when signed out. Off by default: self-hosted instances keep the dashboard on `/`. */
   frontOffice: e.FRONT_OFFICE === 'true',
   siteDir: e.SITE_DIR || undefined,
+  /**
+   * AI session summaries (`ai_replay` module, ee/): the instance's Anthropic API key (Claude Console). Unset = the feature answers
+   * "not configured". The monthly cap per organization is an operator setting stored in the database (Administration > AI summaries).
+   * ANTHROPIC_BASE_URL is only for a gateway or proxy in front of the Anthropic API.
+   */
+  replayAi: {
+    apiKey: e.ANTHROPIC_API_KEY?.trim() || undefined,
+    baseUrl: trimTrailingSlashes(e.ANTHROPIC_BASE_URL?.trim() ?? '') || undefined,
+  },
 };
 
 /** Optional absolute URL of a second host serving /player (SEC-07): the dashboard then embeds the player with allow-same-origin, which is only safe on another origin. */

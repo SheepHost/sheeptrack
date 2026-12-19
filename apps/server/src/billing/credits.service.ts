@@ -427,12 +427,12 @@ export class CreditsService {
   /** Mails the owners and admins. True when at least one got it, or when there is nobody to mail. */
   private async mailAlert(org: AlertOrg, state: AlertState): Promise<boolean> {
     const to = await this.prisma.withOrg(org.id, (tx) => tx.membership.findMany({
-      where: { organizationId: org.id, role: { in: ['owner', 'admin'] } }, select: { user: { select: { email: true, locale: true } } },
+      where: { organizationId: org.id, role: { in: ['owner', 'admin'] } }, select: { user: { select: { email: true, language: true } } },
     }));
     let ok = 0;
     // One message after the other (as the quota alerts do): no burst on the SMTP relay.
     for (const m of to) {
-      const mail = creditMail({ locale: mailLocale(m.user.locale), org: org.name, state, balance: Number(org.creditBalance), url: `${config.publicUrl}/organization?tab=plan` });
+      const mail = creditMail({ locale: mailLocale(m.user.language), org: org.name, state, balance: Number(org.creditBalance), url: `${config.publicUrl}/organization?tab=plan` });
       try { await this.mailer.send(m.user.email, mail.subject, mail.text); ok++; } catch (e) { this.log.warn(`credit alert to a member of ${org.id} not sent: ${(e as Error).message}`); }
     }
     return !to.length || ok > 0;

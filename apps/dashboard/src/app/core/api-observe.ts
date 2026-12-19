@@ -43,7 +43,8 @@ export interface PropFilter { key: string; op: 'eq' | 'neq' | 'contains' | 'set'
 
 export interface EventRow { id: string; ts: string; name: string; distinctId: string; personId: string; sessionId: string | null; environment: string; props: Record<string, unknown> }
 export interface SessionRow {
-  id: string; distinctId: string; environment: string; startedAt: string; endedAt: string; durationMs: number; entryUrl: string | null;
+  /** null when the caller may not see personal data (custom role without view_personal_data). */
+  id: string; distinctId: string | null; environment: string; startedAt: string; endedAt: string; durationMs: number; entryUrl: string | null;
   platform: string | null; os: string | null; appVersion: string | null; country: string | null; errorCount: number; hasReplay: boolean; bytes: number;
   /** Frustration signals (absent on older servers); `viewed` only for a signed-in user. */
   rageClicks?: number; deadClicks?: number; errorClicks?: number; frustrationScore?: number; viewed?: boolean;
@@ -54,7 +55,8 @@ export interface Playlist {
   sessionCount: number | null; contains?: boolean;
 }
 export interface SessionComment { id: string; sessionId: string; offsetMs: number; text: string; createdAt: string; author: { id: string; name: string } | null }
-export interface TimelineEvent { id: string; ts: string; name: string; distinctId: string; props: Record<string, unknown> }
+/** distinctId and props are null (props trimmed to technical keys) when the caller may not see personal data. */
+export interface TimelineEvent { id: string; ts: string; name: string; distinctId: string | null; props: Record<string, unknown> | null }
 /** Events left out of a very long session: `count` of them, between `events[afterIndex]` and the next one (`from`/`to` bound the gap). */
 export interface TimelineOmitted { count: number; afterIndex: number; from: string; to: string }
 export interface SessionDetail { session: SessionRow; events: TimelineEvent[]; truncated?: boolean; totalEvents?: number; omitted?: TimelineOmitted | null }
@@ -69,9 +71,9 @@ export interface Issue {
   /** Linked GitHub issue. pending = being created; gone = deleted on GitHub (it can be created again). Absent on older servers. */
   githubIssueNumber?: number | null; githubIssueUrl?: string | null; githubState?: 'pending' | 'open' | 'closed' | 'gone' | null; githubClaimedAt?: string | null;
 }
-export interface Occurrence { id: string; ts: string; distinctId: string; sessionId: string | null; release: string | null; message: string | null; stack: string | null; stackResolved: string | null; url: string | null }
+export interface Occurrence { id: string; ts: string; distinctId: string | null; sessionId: string | null; release: string | null; message: string | null; stack: string | null; stackResolved: string | null; url: string | null }
 export interface IssueSession {
-  id: string; distinctId: string; startedAt: string; durationMs: number; errorCount: number; hasReplay: boolean; platform: string | null; appVersion: string | null; country: string | null;
+  id: string; distinctId: string | null; startedAt: string; durationMs: number; errorCount: number; hasReplay: boolean; platform: string | null; appVersion: string | null; country: string | null;
   /** First occurrence of the issue in this session, and how many times it happened there. */
   errorAt?: string; occurrences?: number;
 }
@@ -83,6 +85,18 @@ export interface SuspectCommit {
   pausedUntil?: string | null;
 }
 export interface IssueDetail { issue: Issue; occurrences: Occurrence[]; sessions: IssueSession[] }
+export type SegmentTone = 'good' | 'bad' | 'neutral';
+export interface AiSummary {
+  sessionId: string; summary: string; intent: string; outcome: 'success' | 'failure' | 'unclear';
+  frictions: { t: number; text: string }[]; reproSteps: string[]; segments: { startMs: number; endMs: number; tone: SegmentTone; label: string }[];
+  model: string; lang: 'fr' | 'en' | null; createdAt: string;
+}
+/** Summaries the organization generated this UTC month against the operator's monthly cap. */
+export interface AiUsage { used: number; cap: number; period: string; resetsAt: string }
+export type AiSummaryState =
+  | { status: 'not_configured'; usage: AiUsage }
+  | { status: 'none'; usage: AiUsage }
+  | { status: 'ready'; summary: AiSummary; usage: AiUsage };
 export interface Page<T> { items: T[]; nextCursor: string | null }
 export interface ShareInfo { kind: 'replay' | 'project'; projectId: string; expiresAt: string | null; session?: SessionRow; events?: TimelineEvent[] }
 export interface ShareLink { id: string; token: string; url: string; expiresAt: string | null }
@@ -124,6 +138,8 @@ export class ObserveApi {
   session(project: string, id: string) { return this.get<SessionDetail>(`${this.p(project)}/sessions/${seg(id)}`); }
   chunks(project: string, id: string) { return this.get<ChunkInfo[]>(`${this.p(project)}/sessions/${seg(id)}/replay`); }
   chunk(project: string, id: string, seq: number) { return this.get<unknown>(`${this.p(project)}/sessions/${seg(id)}/replay/${seq}`); }
+  aiSummary(project: string, id: string) { return this.get<AiSummaryState>(`${this.p(project)}/sessions/${seg(id)}/ai-summary`); }
+  generateAiSummary(project: string, id: string, lang: 'fr' | 'en') { return this.post<AiSummaryState>(`${this.p(project)}/sessions/${seg(id)}/ai-summary`, { lang }); }
   deleteSession(project: string, id: string) { return this.del(`${this.p(project)}/sessions/${seg(id)}`); }
   markViewed(project: string, id: string) { return this.post<void>(`${this.p(project)}/sessions/${seg(id)}/view`, {}); }
   comments(project: string, id: string) { return this.get<SessionComment[]>(`${this.p(project)}/sessions/${seg(id)}/comments`); }

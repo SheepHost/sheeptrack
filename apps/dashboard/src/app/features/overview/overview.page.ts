@@ -86,6 +86,7 @@ const RECENT = 5;
         <div class="lower-cq"><div class="lower">
           @if (tops()[0]; as pages) { <ng-container [ngTemplateOutlet]="topCard" [ngTemplateOutletContext]="{ $implicit: pages }" /> }
 
+          @if (ws.can('view_replays')) {
           <section class="card stack sess-card">
             <header class="card-head">
               <h3>{{ recentTitle() }}</h3>
@@ -118,6 +119,7 @@ const RECENT = 5;
               </st-skeleton>
             }
           </section>
+          }
         </div></div>
 
         <div class="tops">
@@ -258,7 +260,7 @@ export class OverviewPage {
   private readonly i18n = inject(I18n);
   protected readonly filters = inject(GlobalFilters);
   private readonly api = inject(ObserveApi);
-  private readonly ws = inject(Workspace);
+  protected readonly ws = inject(Workspace);
 
   protected readonly refreshIcon = RefreshCw;
   protected readonly icons = { heatmap: Flame, funnel: Funnel, alert: TriangleAlert };
@@ -304,7 +306,8 @@ export class OverviewPage {
 
   /** The latest sessions of the period (any session: the play button shows only on those with a replay). Loaded apart: a failure here leaves the rest of the page up. */
   protected readonly recent = resource({
-    params: this.scope,
+    // Sessions are replays: a custom role without view_replays does not get the card, nor the request.
+    params: () => (this.ws.can('view_replays') ? this.scope() : undefined),
     loader: async ({ params: { project, range, from, to, env, version } }) => {
       const b = rangeBounds({ range, from, to });
       const page = await this.api.sessions(project, {

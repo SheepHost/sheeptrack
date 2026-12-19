@@ -18,7 +18,7 @@ export const OVERLAP_DAYS = ['0', '1', '7', '14', '30'];
       <section class="card stack" aria-labelledby="pk-title">
         <header class="card-head">
           <div><h2 id="pk-title">{{ t('pk.title') }}</h2><p class="muted small">{{ t('pk.hint') }}</p></div>
-          @if (ws.isAdmin()) { <button st-button type="button" (click)="open()">{{ t('pk.rotate') }}</button> }
+          @if (ws.isAdmin() && ws.can('manage_project')) { <button st-button type="button" (click)="open()">{{ t('pk.rotate') }}</button> }
         </header>
         <dl class="keys">
           <dt>{{ t('pk.current') }}</dt>
@@ -26,7 +26,7 @@ export const OVERLAP_DAYS = ['0', '1', '7', '14', '30'];
           @if (overlap(); as o) {
             <dt>{{ t('pk.previous') }}</dt>
             <dd class="row"><code data-testid="pk-previous">{{ o.key }}</code><st-badge>{{ t('pk.until', { date: i18n.date(o.until) }) }}</st-badge>
-              @if (ws.isAdmin()) { <button st-button size="sm" variant="danger" type="button" (click)="dropping.set(true)">{{ t('pk.dropNow') }}</button> }
+              @if (ws.isAdmin() && ws.can('manage_project')) { <button st-button size="sm" variant="danger" type="button" (click)="dropping.set(true)">{{ t('pk.dropNow') }}</button> }
             </dd>
           }
         </dl>

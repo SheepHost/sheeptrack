@@ -10,7 +10,7 @@ export const LIMIT_KEY: Record<QuotaMetric, 'events_per_month' | 'replay_session
  * a quota of 0 means the plan never included that usage, there is nothing to warn about.
  */
 export function alertLevel(used: number, limit: number | null | undefined): 80 | 100 | null {
-  if (limit === undefined || limit === null || Number.isNaN(limit) || limit <= 0) return null;
+  if (typeof limit !== 'number' || Number.isNaN(limit) || limit <= 0) return null;
   if (used >= limit) return 100;
   if (used * 5 >= limit * 4) return 80; // used / limit >= 0.8, in integers
   return null;
@@ -28,16 +28,4 @@ export function quotaAlerts(usage: Partial<Record<string, number>>, limits: OrgL
     if (level) out.push({ metric, level, used, limit: limit! });
   }
   return out;
-}
-
-/** This month's usage of each organization from `operator_usage` rows: quota metrics above 0 only. */
-export function usageByOrg(rows: { organization_id: string; metric: string; value: bigint }[]): Map<string, Record<string, number>> {
-  const byOrg = new Map<string, Record<string, number>>();
-  for (const r of rows) {
-    if (!(QUOTA_METRICS as readonly string[]).includes(r.metric) || Number(r.value) <= 0) continue;
-    const u = byOrg.get(r.organization_id) ?? {};
-    u[r.metric] = Number(r.value);
-    byOrg.set(r.organization_id, u);
-  }
-  return byOrg;
 }

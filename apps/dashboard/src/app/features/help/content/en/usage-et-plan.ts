@@ -57,7 +57,7 @@ A plan can also switch features on or off. For example, without the SSO feature,
       body: `When the instance offers online billing, the **Plan** tab of [Organization](/organization) shows a **Subscription** card under the limits, with three plans:
 
 - **Free**: 1 project, the free quotas, no premium module.
-- **Premium**: unlimited projects, the replay AI summaries (coming soon), extended replay and S3 export (planned, coming soon), with larger quotas. One fixed price per month.
+- **Premium**: unlimited projects, AI summaries of sessions (with a monthly limit set by the instance operator), extended replay and S3 export, with larger quotas. One fixed price per month.
 - **Enterprise**: everything in Premium, plus SSO and the advanced audit log, with the largest quotas. The price is **per seat** per month.
 
 Each card shows the price, the quotas, the included modules and one button.

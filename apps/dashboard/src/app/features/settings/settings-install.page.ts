@@ -32,7 +32,7 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
           } @else {
             <p class="warn small" role="status">{{ t('install.origins.none') }}</p>
           }
-          @if (ws.isAdmin()) {
+          @if (ws.isAdmin() && ws.can('manage_project')) {
             <form class="row add" (submit)="addOrigin($event)" novalidate>
               <st-input class="grow" [label]="t('install.origins.add')" inputmode="url" placeholder="www.example.com" [(value)]="site" [error]="siteError()" />
               <button st-button type="submit" [loading]="saving()" [disabled]="!site().trim()">{{ t('install.origins.addBtn') }}</button>
@@ -113,7 +113,7 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
           }
         </section>
 
-        <st-settings-custom-domain [projectId]="project()!.id" [admin]="ws.isAdmin()" (changed)="reloadSnippet()" />
+        <st-settings-custom-domain [projectId]="project()!.id" [admin]="ws.isAdmin() && ws.can('manage_project')" (changed)="reloadSnippet()" />
       }
     </div>
   `,

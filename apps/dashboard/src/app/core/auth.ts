@@ -4,7 +4,6 @@ import { CanActivateFn, CanMatchFn, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthApi, Connectivity } from './api';
 import { Me, User } from './models';
-import { Settings } from './settings';
 
 @Injectable({ providedIn: 'root' })
 export class Auth {
@@ -32,15 +31,6 @@ export class Auth {
       // setMe also resets the cached session, so authGuard (e.g. on Back) asks the server again instead of reusing the old user.
       if (untracked(() => this.user())) { this.setMe(null); void this.router.navigate(['/login'], { queryParams: { redirect: this.router.url, expired: 1 } }); }
     });
-    // The server writes its own e-mails (quota alerts) in the language the user picked here: keep it in step. One call per change; a refusal
-    // (support session, older server) is ignored and tried again at the next sign-in or language change.
-    const settings = inject(Settings);
-    effect(() => {
-      const u = this.user(), lang = settings.value().lang;
-      if (u?.locale === undefined || u.locale === lang) return;
-      untracked(() => void firstValueFrom(this.api.setLocale(lang)).then(
-        () => this.user.update((x) => (x && x.id === u.id ? { ...x, locale: lang } : x)), () => undefined));
-    });
   }
 
   /** Resolves the session once (GET /me); later calls reuse the result. */
@@ -66,6 +56,9 @@ export class Auth {
     this.isOperator.set(!!m?.isOperator);
     this.pending = Promise.resolve(m?.user ?? null);
   }
+
+  /** The language the server now holds for this person (after a successful PUT /me/language). */
+  setLanguage(language: 'fr' | 'en'): void { this.user.update((u) => (u ? { ...u, language } : u)); }
 
   async logout(): Promise<void> {
     await firstValueFrom(this.api.logout()).catch(() => undefined);

@@ -153,8 +153,9 @@ export class HeatmapsPage {
   protected readonly scroll = analysis<{ p: string; u: string; d: HeatmapDevice; r: { dateFrom: string; dateTo?: string } }, HeatmapScroll>(() => (this.tab() === 'scroll' ? this.withPattern() : null), (q) => this.api.heatScroll(q.p, q.u, q.d, q.r));
   protected readonly frus = analysis<{ p: string; r: { dateFrom: string; dateTo?: string } }, Frustration[]>(() => (this.tab() === 'frustration' ? this.base() : null), (q) => this.api.heatFrustration(q.p, q.r), 0);
   /** 404 = no replay holds a snapshot of this page: we fall back to the blank density grid. */
+  /** The page background comes from a replay: without view_replays (custom role) it is not requested and the blank grid shows. */
   protected readonly snap = analysis<{ p: string; u: string; d: HeatmapDevice }, HeatmapSnapshot & { project: string; pattern: string; device: HeatmapDevice }>(
-    () => { const w = this.tab() === 'clicks' ? this.withPattern() : null; return w ? { p: w.p, u: w.u, d: w.d } : null; },
+    () => { const w = this.tab() === 'clicks' && this.ws.can('view_replays') ? this.withPattern() : null; return w ? { p: w.p, u: w.u, d: w.d } : null; },
     (q) => this.api.heatSnapshot(q.p, q.u, q.d).pipe(map((s) => ({ ...s, project: q.p, pattern: q.u, device: q.d }))));
 
   /** Snapshot answered for the project, page and device on screen (the previous one stays in `snap` until the next answer). */

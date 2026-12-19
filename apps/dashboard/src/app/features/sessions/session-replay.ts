@@ -49,7 +49,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
           <!-- not .page: the routed page around this component already sets the column, padding and width -->
           <div class="body">
           <st-detail-head>
-            <h1>{{ d.detail.session.distinctId || t('sessions.anonymous') }}</h1>
+            <h1>{{ d.detail.session.distinctId === null ? t('sessions.userHidden') : d.detail.session.distinctId || t('sessions.anonymous') }}</h1>
             <div dh-actions><ng-content select="[replay-actions]" /></div>
             <p dh-meta class="sub">{{ summary() }}</p>
           </st-detail-head>
@@ -156,6 +156,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
               }
               @switch (tab()) {
                 @case ('notes') { <div class="notes"><ng-content select="[replay-notes]" /></div> }
+                @case ('ai') { <div class="notes"><ng-content select="[replay-ai]" /></div> }
                 @default {
                   @let list = tab() === 'problems' ? problemRows() : rowViews();
                   @if (list.length) {
@@ -251,7 +252,9 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
     .others { margin: var(--sp-2) 0 0; padding-left: 1.2rem; color: var(--text-2); font-size: var(--fs-13); display: grid; gap: var(--sp-1); }
     .more summary { cursor: pointer; display: flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); font-weight: 560; color: var(--text-2); }
     .side { display: grid; gap: var(--sp-3); align-content: start; min-width: 0; }
-    .side st-segmented { width: 100%; }
+    /* Four tabs with the AI summary: columns sized to their labels (the thumb follows the measured button), so "Problems 2" and
+       "AI summary" are not cut while "Story" has room to spare. */
+    .side st-segmented { width: 100%; grid-auto-columns: auto; }
     .story { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--r-card); max-height: min(60vh, 560px); overflow-y: auto; }
     .pg { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; gap: var(--sp-2); background: var(--surface); padding: var(--sp-2) var(--sp-3) var(--sp-1);
       font-weight: 600; font-size: var(--fs-13); border-top: 1px solid var(--border); }
@@ -300,6 +303,8 @@ export class SessionReplay {
   readonly shared = input(false);
   /** The replay played to its end. */
   readonly ended = output<void>();
+  /** Show the "AI summary" tab (its content is projected as [replay-ai]). Never on a shared view. */
+  readonly aiTab = input(false);
 
   private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
   private readonly storyList = viewChild<ElementRef<HTMLElement>>('storyList');
@@ -416,6 +421,7 @@ export class SessionReplay {
     { value: 'story', label: this.t('sessions.tab.story') },
     { value: 'problems', label: this.t('sessions.tab.problems', { n: this.problems().length }) },
     ...(this.shared() ? [] : [{ value: 'notes', label: this.t('sessions.tab.notes', { n: this.comments().length }) }]),
+    ...(this.shared() || !this.aiTab() ? [] : [{ value: 'ai', label: this.t('sessions.tab.ai') }]),
   ]);
 
   /** "15 Dec 2026, 11:11 · 1 min 13 s over 5 pages. Came from the « hiver » campaign. macOS, version 2.4.1." */
@@ -477,7 +483,7 @@ export class SessionReplay {
     effect(() => { this.segments(); untracked(() => { if (valueOf(this.data)) this.post({ type: 'segments', items: this.segments() }); }); });
     effect(() => { const th = this.theme(); const rm = this.settings.reducedMotion(); untracked(() => { this.post({ type: 'theme', value: th }); this.post({ type: 'reducedMotion', value: rm }); }); });
     // A shared view never shows the notes: fall back to the story.
-    effect(() => { if (this.shared() && this.tab() === 'notes') untracked(() => this.tab.set('story')); });
+    effect(() => { if ((this.shared() && (this.tab() === 'notes' || this.tab() === 'ai')) || (!this.aiTab() && this.tab() === 'ai')) untracked(() => this.tab.set('story')); });
     // Keep the current row in view in the side list when the position moves (playback, a seek), without moving the page itself.
     // Only on a change of row: a list scrolled by hand while paused stays where it was put.
     effect(() => {

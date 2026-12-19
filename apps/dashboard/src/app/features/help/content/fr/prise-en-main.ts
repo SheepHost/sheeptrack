@@ -43,7 +43,7 @@ Vous utilisez un agent de code (Claude Code, Cursor…) ? Cliquez sur **Copier l
       title: '3. Voir le premier événement',
       body: `Déployez, puis chargez une page de votre site. À l'étape 3, **Vérification de l'installation** passe de « En attente du premier événement… » à **Premiers événements reçus**, sans recharger la page. Le SDK envoie ses événements par lots, toutes les 5 secondes ou à partir de 20 événements.
 
-Le premier événement s'affiche (nom, page, heure, appareil) avec le bouton **Voir l'aperçu**, suivi de trois suggestions **Et maintenant ?** : suivre une action clé, créer un entonnoir, publier le bandeau de consentement. Sans événement après 15 minutes, la vérification s'arrête et propose de la relancer.
+Le premier événement s'affiche (nom, page, heure, appareil) avec le bouton **Voir l'aperçu**, suivi de trois suggestions **Et maintenant ?** : suivre une action clé, créer un entonnoir, relire le bandeau de consentement. Sans événement après 15 minutes, la vérification s'arrête et propose de la relancer.
 
 Si rien n'arrive, dépliez **Rien n'arrive ?** :
 
@@ -55,9 +55,8 @@ Si rien n'arrive, dépliez **Rien n'arrive ?** :
     {
       id: 'ouvrir-un-replay',
       title: '4. Ouvrir un replay',
-      body: `Le replay n'est enregistré qu'avec le consentement **Relecture de sessions**. Sur un projet neuf, aucune bannière n'existe encore : le SDK ne mesure alors qu'en mémoire et n'enregistre aucun replay.
+      body: `Le replay n'est enregistré qu'avec le consentement **Relecture de sessions**. Un projet neuf démarre avec la bannière de consentement par défaut déjà publiée : rien à configurer avant (vous pouvez l'ajuster dans [Paramètres, Consentement](/settings/consent)).
 
-- Ouvrez [Paramètres, Consentement](/settings/consent) et cliquez sur **Publier**.
 - Rechargez votre site. La bannière apparaît : cliquez sur **Tout accepter**.
 - Naviguez quelques secondes, puis ouvrez [Replays](/sessions) et cliquez sur la session. Le lecteur affiche le replay et la chronologie des événements.
 

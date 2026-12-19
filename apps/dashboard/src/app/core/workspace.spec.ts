@@ -245,3 +245,47 @@ describe('Workspace deep links', () => {
     expect(ws.linkMiss()).toBeNull();
   });
 });
+
+describe('Workspace capabilities', () => {
+  const settle = async () => { for (let i = 0; i < 5; i++) { TestBed.tick(); await new Promise((r) => setTimeout(r)); } };
+  const noReplays = { id: 'r1', name: 'No replays', baseRole: 'member' as const, removed: ['view_replays' as const], inactive: false };
+
+  async function setup(project: Record<string, unknown>) {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([{ path: 'overview', children: [] }]),
+        { provide: OrganizationsApi, useValue: { list: () => of([{ id: 'X', name: 'X', role: 'member', restriction: noReplays }]) } },
+        { provide: ProjectsApi, useValue: { list: () => of([{ id: 'x1', organizationId: 'X', name: 'x1', ...project }]) } },
+        { provide: AuthApi, useValue: { switchOrg: (org: string) => of(me(org)) } },
+      ],
+    });
+    await TestBed.inject(Router).navigateByUrl('/overview?org=X&project=x1');
+    TestBed.inject(Auth).setMe(me('X'));
+    const ws = TestBed.inject(Workspace);
+    await settle();
+    return ws;
+  }
+
+  it('the organization custom role applies when the project says nothing (older server)', async () => {
+    const ws = await setup({ role: 'member' });
+    expect(ws.can('view_replays')).toBe(false);
+    expect(ws.can('manage_flags')).toBe(true);
+    expect(ws.orgCan('view_replays')).toBe(false);
+  });
+
+  it('a project without custom role (null) is not restricted by the organization one', async () => {
+    const ws = await setup({ role: 'admin', restriction: null });
+    expect(ws.can('view_replays')).toBe(true);
+    expect(ws.can('manage_project')).toBe(true);
+    // organization screens still follow the organization role
+    expect(ws.orgCan('view_replays')).toBe(false);
+    expect(ws.orgCan('manage_project')).toBe(false);
+  });
+
+  it('a project custom role replaces the organization one', async () => {
+    const ws = await setup({ role: 'viewer', restriction: { id: 'r2', name: 'Read', baseRole: 'viewer', removed: ['export_data'], inactive: false } });
+    expect(ws.can('view_replays')).toBe(true);
+    expect(ws.can('export_data')).toBe(false);
+    expect(ws.can('manage_flags')).toBe(false);
+  });
+});

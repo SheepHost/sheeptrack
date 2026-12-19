@@ -12,6 +12,7 @@ import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/part
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { HelpLink } from '../help/help-link';
+import { personalDataGuard } from '../analytics-shared/personal-data';
 import { DEFAULT_DRAFT, InsightDraft, normalizeDraft, LETTERS, NEEDS_PROPERTY, SeriesDraft, annotationIndex, buildQuery, emptySeries, toChartSeries } from './insights.logic';
 import { ProjectGate } from '../observe/project-gate';
 import { patchAt, removeAt, toggleIn } from '../../core/list';
@@ -27,7 +28,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
         <h1>{{ t('insights.title') }}</h1><st-help-link view="trends" />
         <div class="actions">
           <a st-button variant="ghost" class="to-dash" routerLink="/dashboards" [queryParams]="filters.params()">{{ t('nav.dashboards') }}</a>
-          @if (ws.canWrite()) { <button st-button variant="primary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button> }
+          @if (ws.can('edit_dashboards')) { <button st-button variant="primary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button> }
         </div>
       </div>
 
@@ -41,11 +42,11 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
                 <st-select [options]="maths()" [value]="s.math" [label]="t('insights.math')" [hideLabel]="true" (valueChange)="patchSeries(i, { math: $any($event) })" />
                 @if (needsProp(s)) { <input class="f prop" [value]="s.property" [attr.aria-label]="t('insights.property')" [placeholder]="t('insights.property')" (input)="patchSeries(i, { property: $any($event.target).value })" /> }
                 <div class="actions">
-                  <button st-button variant="secondary" size="sm" type="button" (click)="toggle(i)" [attr.aria-expanded]="open().has(i)"><st-icon [icon]="filterIcon" [size]="16" />{{ t('ana.filters') }}{{ s.properties.length ? ' (' + s.properties.length + ')' : '' }}</button>
+                  @if (pd.allowed()) { <button st-button variant="secondary" size="sm" type="button" (click)="toggle(i)" [attr.aria-expanded]="open().has(i)"><st-icon [icon]="filterIcon" [size]="16" />{{ t('ana.filters') }}{{ s.properties.length ? ' (' + s.properties.length + ')' : '' }}</button> }
                   <st-icon-button icon="remove" [label]="t('ana.remove')" [disabled]="draft().series.length <= 1" (pressed)="removeSeries(i)" />
                 </div>
               </div>
-              @if (open().has(i)) { <div class="sf"><st-prop-filters [value]="s.properties" (valueChange)="patchSeries(i, { properties: $event })" /></div> }
+              @if (open().has(i) && pd.allowed()) { <div class="sf"><st-prop-filters [value]="s.properties" (valueChange)="patchSeries(i, { properties: $event })" /></div> }
             </li>
           }
         </ol>
@@ -53,13 +54,14 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
 
         <div class="form-row opts">
           <div class="field"><span>{{ t('insights.interval') }}</span><st-segmented [options]="intervals()" [value]="draft().interval" [label]="t('insights.interval')" (valueChange)="patch({ interval: $any($event) })" /></div>
-          <st-event-input class="grow" source="props" [label]="t('insights.breakdown')" [placeholder]="t('funnels.breakdownHint')" [value]="draft().breakdown" (valueChange)="patch({ breakdown: $event })" />
+          @if (pd.allowed()) { <st-event-input class="grow" source="props" [label]="t('insights.breakdown')" [placeholder]="t('funnels.breakdownHint')" [value]="draft().breakdown" (valueChange)="patch({ breakdown: $event })" /> }
           @if (draft().series.length > 1 && !draft().breakdown.trim()) {
             <label class="field grow"><span>{{ t('insights.formula') }}</span><input class="f" [value]="draft().formula" placeholder="B/A*100" (input)="patch({ formula: $any($event.target).value })" /></label>
           }
           <label class="chk"><input type="checkbox" [checked]="draft().compare" (change)="patch({ compare: $any($event.target).checked })" />{{ t('funnels.compare') }}</label>
           <div class="field"><span>{{ t('insights.chart') }}</span><st-segmented [options]="charts()" [value]="draft().chart" [label]="t('insights.chart')" (valueChange)="patch({ chart: $any($event) })" /></div>
         </div>
+        @if (pdNotice(); as n) { <p class="muted small" role="status" data-test="personal-data-notice">{{ n }}</p> }
       </section>
 
       @if (!query()) {
@@ -108,8 +110,11 @@ export class InsightsPage {
   protected readonly charts = computed(() => (['line', 'area', 'bar'] as const).map((v) => ({ value: v, label: this.t('insights.chart.' + v) })));
   protected readonly needsProp = (s: SeriesDraft) => NEEDS_PROPERTY.includes(s.math);
 
-  protected readonly query = computed(() => buildQuery(this.draft(), toQueryFilters(this.filters.value())));
-  protected readonly a = runAnalysis<TrendsResult>('trends', (f) => buildQuery(this.draft(), f));
+  /** Breakdown and property filters need view_personal_data (custom roles): hidden and left out of the query without it. */
+  protected readonly pd = personalDataGuard(this.ws, this.t);
+  protected readonly query = computed(() => this.pd.apply(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
+  protected readonly pdNotice = computed(() => this.pd.notice(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
+  protected readonly a = runAnalysis<TrendsResult>('trends', (f) => this.pd.apply(buildQuery(this.draft(), f)));
   protected readonly res = this.a.data;
   protected readonly labels = computed(() => (this.res()?.buckets ?? []).map((b) => bucketLabel(b, this.res()!.interval, this.i18n.lang())));
   protected readonly chartSeries = computed(() => (this.res() ? toChartSeries(this.res()!, this.t('ana.previous')) : []));
