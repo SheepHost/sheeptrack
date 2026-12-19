@@ -11,6 +11,7 @@ import { AuditService } from '@sheeptrack/server/core/audit.service.js';
 import { randomToken, sha256 } from '@sheeptrack/server/core/crypto.js';
 import { MailerService } from '@sheeptrack/server/core/mailer.service.js';
 import { PrismaService } from '@sheeptrack/server/core/prisma.service.js';
+import { CUSTOM_ROLES, type CustomRoleResolver } from '@sheeptrack/server/modules/custom-roles.js';
 import { MODULE_GATE, type ModuleGate } from '@sheeptrack/server/modules/gate.js';
 import { LATE_MS, MAX_ATTEMPTS, MAX_RECIPIENTS, MAX_SCHEDULES_PER_DASHBOARD, RETRY_GAP_MS, ScheduledReportsService } from '../scheduled-reports/scheduled-reports.service.js';
 import { signUnsubscribe } from '../scheduled-reports/token.js';
@@ -636,6 +637,20 @@ test('the role is read when the mail goes out: a role deleted or changed after t
   before = mails.length;
   await svc.tick();
   assertRestricted(mailsTo(x.email, before)[0], 'after a restricting role was given');
+});
+
+test('a custom role the server cannot read gives the strictest report, not the full one and not nothing', async () => {
+  const did = await personalDashboard();
+  const x = await invite('member');
+  await assignOrg(x.userId, await roleOf(['manage_flags']));
+  const made = (await create(did, { recipients: [x.userId] })).json;
+  await makeDue(made.id);
+  const resolver = h.app.get<CustomRoleResolver>(CUSTOM_ROLES, { strict: false });
+  const resolve = resolver.resolve;
+  resolver.resolve = async () => null;
+  const before = mails.length;
+  try { await svc.tick(); } finally { resolver.resolve = resolve; }
+  assertRestricted(mailsTo(x.email, before)[0], 'unreadable role');
 });
 
 test('a recipient removed from the organization while the report runs gets nothing; with nobody left the slot closes with a reason', async () => {
