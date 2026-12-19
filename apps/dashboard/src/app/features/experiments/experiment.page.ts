@@ -188,8 +188,9 @@ export class ExperimentPage {
   protected readonly stopping = signal(false);
   protected readonly confirmStop = signal(false);
   protected readonly winner = signal('');
-  protected readonly isAdmin = this.ws.isAdmin;
-  protected readonly canWrite = this.ws.canWrite;
+  /** Stopping needs an admin, starting a member; both need manage_experiments (a custom role can take it away). */
+  protected readonly isAdmin = computed(() => this.ws.isAdmin() && this.ws.can('manage_experiments'));
+  protected readonly canWrite = computed(() => this.ws.can('manage_experiments'));
   protected readonly exposed = computed(() => this.res()?.analysis?.variants.reduce((n, v) => n + v.exposed, 0) ?? 0);
   protected readonly converted = computed(() => this.res()?.analysis?.variants.reduce((n, v) => n + v.converted, 0) ?? 0);
   protected readonly progress = computed(() => { const a = this.res()?.analysis; return a ? sampleProgress(a) : null; });

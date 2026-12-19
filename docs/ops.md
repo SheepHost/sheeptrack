@@ -498,6 +498,59 @@ Access must not outlive the right to grant it, so what a person created is revok
 A per-project role override counts for keys and links of that project; invitations only follow the organization role.
 Setting or removing an override re-checks the person. A removed member loses all of it. A raise never revokes anything,
 and revoked keys and links are not restored by a later promotion.
+
+## Custom roles (module `custom_roles`, Enterprise)
+
+Code: `ee/server/src/custom-roles`; core side: `apps/server/src/auth/capabilities.ts`, `restrictions.service.ts` and the global guard.
+Table `custom_roles` (RLS like the other tenant tables) and a nullable `custom_role_id` on `memberships` and `project_members`
+(migration `20261217140000_custom_roles`).
+
+- **What a role is**: a built-in base role (viewer, member or admin) minus capabilities: `view_replays`, `view_personal_data`,
+  `export_data`, `manage_flags`, `manage_experiments`, `manage_cohorts`, `edit_dashboards`, `manage_issues`, `manage_project`,
+  `manage_organization`. It never grants more than its base. At most 50 roles per organization; names are unique and cannot be a
+  built-in role name. Owners never get one.
+- **`manage_members` is always removed.** Someone who manages members could invite a second account of their own with a built-in
+  role and get back everything their custom role took away. Member and role management stays with owners and admins without a
+  custom role.
+- **Where it applies**: on the organization (Organization > Members) or on one project (the "Role on this project" column, which
+  replaces the organization role there, like a per-project role). Assigning sets the membership role to the custom role's base.
+- **Every route declares what it needs** (`@Capability()` next to `@MinRole()`, or `@NoCapability()` when every member its role
+  lets in may use it); the guard answers 403 `{ "error": "capability_required", "capability": "…", "message": "…" }` with a readable
+  message. The lists are `apps/server/openapi/capabilities.txt` (core) and `ee/server/openapi/capabilities.txt` (commercial edition);
+  `capabilities.e2e.ts` and the ee `custom-roles.e2e.ts` fail when a route changes without updating them (`UPDATE_OPENAPI=1` rewrites
+  them). A tenant route with neither decorator fails `tenancy.e2e.ts`, which runs with the edition when it is built (as in CI), and
+  the ee e2e: a new route never lets a restricted member through by default.
+- **API keys and MCP**: a key acts with the role of the member who created it, read at each request: a custom role on that member
+  (organization or project) restricts the key the same way, and MCP only offers the tools that role allows. Assigning a role revokes the
+  keys, share links and invitations the member could no longer create (same rules as "Removing or demoting a member").
+- **Personal data**: without `view_personal_data`, persons, raw events, live events, property values and cohort members are refused.
+  Inside the routes that stay open, what names or singles out a person goes too:
+  - analyses (REST, dashboard widgets, MCP): a breakdown or a property filter (global, on a series, a step or a retention start)
+    answers 403 `capability_required` with `reason` `breakdown` or `property_filter`; correlation returns event items only, with
+    `propertiesWithheld: true`. A dashboard widget refused this way comes back with `code: "capability_required"` and its `reason`,
+    the others still run;
+  - sessions: list and detail drop the user id, the entry address and event URLs lose their query string, events keep only the
+    properties the player needs (an error keeps its message, console output goes); the `distinctId` filter is refused and the `url`
+    filter matches the address without its query string;
+  - error detail: the person id of each occurrence and session goes and only the path of the URL stays;
+  - cohorts: a rule on person traits or on event properties is refused (the size would answer whether a value exists), and so is a
+    fixed member list (create or replace); an analysis filtered by a cohort that singles people out (fixed list or rule on values)
+    is refused with reason `cohort`, a cohort built on events only stays usable;
+  - share links show sessions with their users and raw events to anyone holding them: creating one needs `view_personal_data`
+    too, and a member who loses it loses their links.
+  Without `view_replays`, sessions, replays, playlists and replay share links are refused.
+- **When the module lapses** (subscription ends, licence expires): roles keep restricting the members who have one. Turning them off
+  would quietly widen access without the organization owner seeing it. Creating, editing and assigning a custom role answer 402;
+  reading, taking a role away and deleting a role (with a built-in replacement if it is in use) stay open, so an admin can always move
+  people back to built-in roles.
+- **Without the commercial edition** (`ee/` absent or `SHEEPTRACK_EE=off`): nothing can read a custom role, so a member who has one
+  acts as a viewer without any capability (never as its base role), and the 403 message says so. Organization > Members shows
+  "Custom role (unavailable)" next to them until an admin picks a built-in role.
+- **Deleting a role in use** needs a replacement (`?replaceWith=viewer|member|admin|<role id>`); otherwise 409 `role_in_use` with the
+  number of members and project assignments.
+- Audit log actions: `custom_role.create`, `custom_role.update`, `custom_role.delete`, `member.custom_role`,
+  `project.member.custom_role`.
+- Other modules (SCIM) use `CustomRolesService.assign(orgId, actor, userId, roleId, projectId?)`.
  generated `/sitemap.xml` and `/robots.txt` (`FRONT_OFFICE=true`)
 
 With `FRONT_OFFICE=true` the server serves the site build found in `SITE_DIR`. Two files are **not** served from the build but generated on each request, so they always match the instance:

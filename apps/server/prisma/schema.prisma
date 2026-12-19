@@ -156,6 +156,7 @@ model Organization {
   quotaAlerts    QuotaAlert[]
   domains        OrgDomain[]
   ssoConnections SsoConnection[]
+  customRoles    CustomRole[]
 
   @@map("organizations")
 }
@@ -196,10 +197,14 @@ model User {
 model Membership {
   userId         String       @map("user_id") @db.Uuid
   organizationId String       @map("organization_id") @db.Uuid
+  /// With a custom role: the role's base (kept in step when the role's base changes)
   role           Role
+  /// Module custom_roles: capabilities taken away from `role` on the whole organization (a project override replaces it)
+  customRoleId   String?      @map("custom_role_id") @db.Uuid
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customRole     CustomRole?  @relation(fields: [customRoleId, organizationId], references: [id, organizationId], onDelete: NoAction)
 
   @@id([userId, organizationId])
   @@index([organizationId])
@@ -212,11 +217,35 @@ model ProjectMember {
   userId         String  @map("user_id") @db.Uuid
   organizationId String  @map("organization_id") @db.Uuid
   role           Role
+  /// Module custom_roles: custom role on this project only (replaces the organization's role and custom role here)
+  customRoleId   String? @map("custom_role_id") @db.Uuid
   project        Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   user           User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  customRole     CustomRole? @relation(fields: [customRoleId, organizationId], references: [id, organizationId], onDelete: NoAction)
 
   @@id([projectId, userId])
   @@map("project_members")
+}
+
+/// Module custom_roles: a built-in base role minus some capabilities (apps/server/src/auth/capabilities.ts). Never more than its base.
+model CustomRole {
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String          @map("organization_id") @db.Uuid
+  name           String
+  description    String          @default("")
+  /// viewer | member | admin (never owner)
+  baseRole       Role            @map("base_role")
+  /// Capabilities taken away from the base role
+  removed        String[]
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  memberships    Membership[]
+  projectMembers ProjectMember[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
+  @@map("custom_roles")
 }
 
 model Invitation {

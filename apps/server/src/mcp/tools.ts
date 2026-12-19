@@ -1,7 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Request } from 'express';
 import * as z from 'zod/v4';
+import type { Capability, Restriction } from '../auth/capabilities.js';
+import { ROLE_RANK } from '../auth/decorators.js';
 import { hasScope, type Resource } from '../auth/scopes.js';
+import type { Role } from '../generated/prisma/enums.js';
 import { AnalyticsService, resolveFilters, validationErrors, type QueryType } from '../analytics/analytics.service.js';
 import type { CohortsService } from '../cohorts/cohorts.service.js';
 import { CreateCohortDto } from '../cohorts/dto.js';
@@ -134,10 +137,10 @@ export function toWidget(w: z.infer<typeof widgetInput>): WidgetDto {
   return { type, title, params };
 }
 
-async function analysis(ctx: ToolCtx, type: QueryType, q: Record<string, unknown>) {
+async function analysis(ctx: ToolCtx, type: QueryType, q: Record<string, unknown>, opts: { internal?: boolean } = {}) {
   const errors = await AnalyticsService.validateParams(type, q);
   if (errors.length) throw new BadRequestException(errors.join('; '));
-  return ctx.analytics.run(ctx.t.projectId, type, q, ctx.t.orgId);
+  return ctx.analytics.run(ctx.t.projectId, type, q, ctx.t.orgId, { ...opts, tenant: ctx.t });
 }
 
 // shortcut: no breakdowns or property filters (breakdown values can be personal data), add them with a value allow-list if asked.
@@ -176,7 +179,7 @@ export const TOOLS: Tool[] = [
       const counts = await analysis(ctx, 'trends', {
         interval: a.interval, filters: a.filters, compare: a.compare,
         series: series.map((s) => ({ id: s.id, event: s.event, math: 'total', ...(valued.includes(s) ? { properties: [{ key: s.property, op: 'gte', value: -1e300 }] } : {}) })),
-      });
+      }, { internal: true }); // our filter ("carries the property"), not the agent's: allowed under a role without personal data
       return codeFields(suppressSmallGroups(res, counts, new Set(valued.map((s) => s.id))));
     },
   },
@@ -352,8 +355,25 @@ export const TOOL_NAMES = TOOLS.map((t) => t.name);
 
 export interface McpSettings { mcpEnabled: boolean; mcpTools: string[]; mcpWrite: boolean }
 
-/** Tools a key may list and call: MCP on, tool in the allow-list, a scope for the tool's resource, and for writes the project switch too. */
-export const allowedTools = (p: McpSettings, scopes: string[] = []) =>
+/** Capability a write tool needs, by area: the same one as the REST routes of that area (module custom_roles). */
+const WRITE_CAPABILITY: Partial<Record<Resource, Capability>> = {
+  flags: 'manage_flags', experiments: 'manage_experiments', cohorts: 'manage_cohorts', dashboards: 'edit_dashboards', errors: 'manage_issues',
+};
+/** Capabilities a tool needs. Read tools return aggregates and configuration only (never person-level data), so they need none. */
+export const toolCapabilities = (t: Pick<Tool, 'write' | 'resource'>): Capability[] => {
+  const c = t.write ? WRITE_CAPABILITY[t.resource] : undefined;
+  return c ? [c] : [];
+};
+
+/**
+ * Tools a key may list and call: MCP on, tool in the allow-list, a scope for the tool's resource, and for writes the project switch
+ * too. When the member who created the key has a custom role, the key gets no tool that role would refuse on the REST API: writes need
+ * the effective role to reach member, and every capability the tool needs must be kept.
+ */
+export const allowedTools = (p: McpSettings, scopes: string[] = [], access?: { role?: Role; restriction?: Restriction | null }) =>
   p.mcpEnabled
-    ? TOOLS.filter((t) => p.mcpTools.includes(t.name) && (t.write ? p.mcpWrite && hasScope(scopes, 'write', t.resource) : hasScope(scopes, 'read', t.resource)))
+    ? TOOLS.filter((t) => p.mcpTools.includes(t.name)
+      && (t.write ? p.mcpWrite && hasScope(scopes, 'write', t.resource) : hasScope(scopes, 'read', t.resource))
+      && (!t.write || !access?.role || ROLE_RANK[access.role] >= ROLE_RANK.member)
+      && !toolCapabilities(t).some((c) => access?.restriction?.removed.includes(c)))
     : [];

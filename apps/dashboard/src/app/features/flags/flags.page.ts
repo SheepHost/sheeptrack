@@ -6,6 +6,7 @@ import { FlagRow, FlagsApi } from '../../core/api-product';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
+import { deniedText } from '../observe/denied';
 import { Badge, Button, Column, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl, Select, Table, Toasts, Toggle } from '../../ui';
 import { canWriteFlag } from './flag.model';
 import { HelpLink } from '../help/help-link';
@@ -20,7 +21,7 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
     <div class="page">
       <div class="page-head">
         <h1>{{ t('flags.title') }}</h1><st-help-link view="flags" />
-        @if (loading() || allRows().length) { <button st-button variant="primary" type="button" (click)="create()"><st-icon [icon]="plus" [size]="16" /> {{ t('flags.new') }}</button> }
+        @if ((loading() || allRows().length) && ws.can('manage_flags')) { <button st-button variant="primary" type="button" (click)="create()"><st-icon [icon]="plus" [size]="16" /> {{ t('flags.new') }}</button> }
       </div>
       @if (loading() || allRows().length) {
       <div class="row filters" role="search">
@@ -31,12 +32,13 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
       </div>
       }
       @if (truncated()) { <p class="notice small" role="status">{{ t('flags.truncated', { n: allRows().length }) }}</p> }
-      @if (lockedRows()) { <p class="notice small" role="status"><st-icon [icon]="lock" [size]="14" /> {{ t('flags.prodLocked') }}</p> }
+      @if (restricted()) { <p class="notice small" role="status" data-test="capability-notice"><st-icon [icon]="lock" [size]="14" /> {{ denied() }}</p> }
+      @else if (lockedRows()) { <p class="notice small" role="status"><st-icon [icon]="lock" [size]="14" /> {{ t('flags.prodLocked') }}</p> }
 
       @if (failed()) {
         <st-empty-state [title]="t('flags.loadError')" [description]="t('flags.loadErrorHint')"><button st-button type="button" (click)="load()">{{ t('flags.retry') }}</button></st-empty-state>
       } @else if (!loading() && !allRows().length) {
-        <st-empty-state [title]="t('flags.empty')" [description]="t('flags.emptyHint')" [help]="'feature-flags'"><button st-button variant="primary" type="button" (click)="create()">{{ t('flags.createFirst') }}</button></st-empty-state>
+        <st-empty-state [title]="t('flags.empty')" [description]="t('flags.emptyHint')" [help]="'feature-flags'">@if (ws.can('manage_flags')) { <button st-button variant="primary" type="button" (click)="create()">{{ t('flags.createFirst') }}</button> }</st-empty-state>
       } @else {
         <st-table [columns]="columns()" [rows]="rows()" [loading]="loading()" [caption]="t('flags.title')" [clickable]="true" [emptyTitle]="t('flags.noMatch')" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">
@@ -50,9 +52,9 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
                 @case ('active') {
                   <span class="stop" (click)="$event.stopPropagation()">
                     <st-toggle [label]="t('flags.toggleLabel', { key: row.key })" [checked]="row.active" [intercept]="true" [busy]="pending().has(row.id)"
-                      [disabled]="!canWrite(row)" [title]="canWrite(row) ? '' : t('flags.prodLockedRow')" (requested)="request(row, $event)" />
+                      [disabled]="!canWrite(row)" [title]="canWrite(row) ? '' : restricted() ? denied() : t('flags.prodLockedRow')" (requested)="request(row, $event)" />
                   </span>
-                  @if (!canWrite(row)) { <st-icon [icon]="lock" [size]="14" [label]="t('flags.prodLockedRow')" /> }
+                  @if (!canWrite(row)) { <st-icon [icon]="lock" [size]="14" [label]="restricted() ? denied() : t('flags.prodLockedRow')" /> }
                   @if (row.active && !row.effectiveActive) { <st-badge tone="warning">{{ t('flags.blocked') }}</st-badge> }
                   @if (row.scheduleOn || row.scheduleOff) { <st-badge>{{ t('flags.scheduled') }}</st-badge> }
                 }
@@ -85,7 +87,7 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
 })
 export class FlagsPage {
   protected readonly filters = inject(GlobalFilters);
-  private readonly ws = inject(Workspace);
+  protected readonly ws = inject(Workspace);
   private readonly api = inject(FlagsApi);
   private readonly router = inject(Router);
   private readonly toasts = inject(Toasts);
@@ -124,13 +126,16 @@ export class FlagsPage {
       (!q || r.key.toLowerCase().includes(q) || r.name.toLowerCase().includes(q)) && (s === 'all' || r.active === (s === 'on')) &&
       (!env || r.environment === env) && (!since || Date.now() - new Date(r.updatedAt).getTime() < since));
   });
-  protected readonly lockedRows = computed(() => this.rows().some((r) => !this.canWrite(r)));
+  /** The built-in role could change flags, but the custom role took manage_flags away. */
+  protected readonly restricted = computed(() => canWriteFlag(this.ws.role(), 'dev') && !this.ws.can('manage_flags'));
+  protected readonly denied = computed(() => deniedText(this.t, this.ws.restriction(), 'manage_flags'));
+  protected readonly lockedRows = computed(() => !this.restricted() && this.rows().some((r) => !this.canWrite(r)));
 
   constructor() {
     effect(() => { if (this.filters.value().project) untracked(() => void this.load()); });
   }
 
-  protected canWrite(r: FlagRow): boolean { return canWriteFlag(this.ws.role(), r.environment); }
+  protected canWrite(r: FlagRow): boolean { return canWriteFlag(this.ws.role(), r.environment) && this.ws.can('manage_flags'); }
   protected setEnv(v: string): void { void this.filters.set({ env: v || null }); }
   protected reset(): void { this.q.set(''); this.state.set('all'); this.modified.set('any'); void this.filters.set({ env: null }); }
   protected create(): void { void this.router.navigate(['/flags', 'new'], { queryParams: this.filters.params() }); }

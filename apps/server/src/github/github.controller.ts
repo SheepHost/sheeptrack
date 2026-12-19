@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Post, Put, Req, UnauthorizedException } from '@nestjs/common';
 import { ApiExcludeEndpoint, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
-import { MinRole, Public, Resource, Tenant } from '../auth/decorators.js';
+import { MinRole, Public, Resource, Tenant, Capability, NoCapability } from '../auth/decorators.js';
 import { RateLimiter } from '../core/rate-limiter.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
@@ -18,21 +18,22 @@ const BAD_SIG_BURST = 30;
 export class GithubController {
   constructor(private readonly github: GithubService) {}
 
-  @MinRole('admin') @Get('github') @ApiExcludeEndpoint()
+  @MinRole('admin') @Capability('manage_project') @Get('github') @ApiExcludeEndpoint()
   settings(@Tenant() t: TenantStore, @Param('projectId') projectId: string) {
     return this.github.settings(t, projectId);
   }
 
-  @MinRole('admin') @Put('github') @ApiExcludeEndpoint()
+  @MinRole('admin') @Capability('manage_project') @Put('github') @ApiExcludeEndpoint()
   connect(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Body() dto: GithubSettingsDto) {
     return this.github.connect(t, projectId, dto);
   }
 
-  @MinRole('admin') @Delete('github') @HttpCode(204) @ApiExcludeEndpoint()
+  @MinRole('admin') @Capability('manage_project') @Delete('github') @HttpCode(204) @ApiExcludeEndpoint()
   async disconnect(@Tenant() t: TenantStore, @Param('projectId') projectId: string) {
     await this.github.disconnect(t, projectId);
   }
 
+  @NoCapability()
   @ApiOperation({ summary: 'Suspect commit of an error: { commit: { sha, authorLogin, message (first line), committedAt, url } | null, reason, frame } from the blame of its top in-app frame at the release ref in the linked repository' })
   @Resource('errors') @Get('issues/:issueId/suspect-commit')
   suspectCommit(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('issueId') issueId: string) {
@@ -40,7 +41,7 @@ export class GithubController {
   }
 
   @ApiOperation({ summary: 'Open a GitHub issue for an error in the linked repository (returns the issue with githubIssueNumber and githubIssueUrl; the existing one when already linked)' })
-  @Resource('errors') @Post('issues/:issueId/github') @HttpCode(200)
+  @Resource('errors') @Capability('manage_issues') @Post('issues/:issueId/github') @HttpCode(200)
   createIssue(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('issueId') issueId: string) {
     return this.github.createForIssue(t, projectId, issueId);
   }

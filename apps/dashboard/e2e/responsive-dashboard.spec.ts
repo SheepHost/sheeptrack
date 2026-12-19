@@ -247,7 +247,8 @@ test('replay filters: dropdowns for closed sets, tri-state chips, free text only
     return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(v.map((value) => ({ value, count: 1 }))) });
   });
   await page.goto('/sessions?project=project-1');
-  await page.getByRole('button', { name: /^(Filtres|Filters)/ }).last().click();
+  // The page's own button: the header has one too, and the page content only appears once the role is known.
+  await page.getByRole('main').getByRole('button', { name: /^(Filtres|Filters)/ }).click();
   const panel = page.locator('#s-filters');
   await expect(panel).toBeVisible();
   // Closed sets are dropdowns; the only text inputs sit behind the disclosure.

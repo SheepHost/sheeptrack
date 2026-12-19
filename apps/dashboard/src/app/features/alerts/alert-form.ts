@@ -4,6 +4,8 @@ import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Input, Option, Select, Sheet, Toasts, Toggle } from '../../ui';
 import { EventInput } from '../analytics-shared/parts';
+import { roleNotice } from '../analytics-shared/personal-data';
+import { Workspace } from '../../core/workspace';
 import { ALERT_CONDITIONS, ALERT_METRICS, ALERT_WINDOWS, AlertChannel, AlertPreview, AlertRecipient, AlertRule, AlertSaved, AlertsApi } from './alerts.api';
 import {
   AlertDraft, DraftErrors, FunnelOption, bodyOf, definitionOf, draftOf, emptyDraft, funnelSummary, isPercentCondition, reasonKey, saveError,
@@ -46,11 +48,15 @@ type TestState = { busy: true } | { busy: false; ok: boolean; key?: string; para
               @if (err().eventName) { <p class="err small" role="alert">{{ t(err().eventName!) }}</p> }
             }
             @case ('pageviews') {
-              <st-input [label]="t('alerts.form.urlContains')" placeholder="/pricing" [value]="d().urlContains" (valueChange)="patch({ urlContains: $event })" />
-              <p class="muted small">{{ t('alerts.form.urlHint') }}</p>
+              @if (personal()) {
+                <st-input [label]="t('alerts.form.urlContains')" placeholder="/pricing" [value]="d().urlContains" (valueChange)="patch({ urlContains: $event })" />
+                <p class="muted small">{{ t('alerts.form.urlHint') }}</p>
+              } @else {
+                <p class="muted small" role="status" data-testid="url-denied">{{ urlDenied() }}</p>
+              }
             }
             @case ('funnel_conversion') {
-              @if (funnels().length || d().funnel) {
+              @if (usableFunnels().length || d().funnel) {
                 <st-select [label]="t('alerts.form.funnel')" [options]="funnelOptions()" [value]="d().funnelKey || (d().funnel ? KEPT : '')" (valueChange)="pickFunnel($event)" />
                 @if (d().funnel) { <p class="muted small" data-testid="funnel-steps">{{ funnelSummary(d().funnel) }}</p> }
                 <p class="muted small">{{ t('alerts.form.funnelHint') }}</p>
@@ -168,6 +174,11 @@ export class AlertForm {
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly funnelSummary = funnelSummary;
+  private readonly ws = inject(Workspace);
+  /** A custom role without view_personal_data: no URL filter, no funnel whose steps filter on properties (the server refuses both). */
+  protected readonly personal = computed(() => this.ws.can('view_personal_data'));
+  protected readonly urlDenied = computed(() => roleNotice(this.ws, this.t, 'ana.personalData.notice'));
+  protected readonly usableFunnels = computed(() => (this.personal() ? this.funnels() : this.funnels().filter((f) => !f.funnel.steps.some((s) => s.properties?.length))));
   protected readonly KEPT = '__kept';
 
   protected readonly d = signal<AlertDraft>(emptyDraft());
@@ -189,7 +200,7 @@ export class AlertForm {
   protected readonly envOptions = computed<Option[]>(() => ['prod', 'dev', 'both'].map((e) => ({ value: e, label: this.t('alerts.env.' + e) })));
   protected readonly funnelOptions = computed<Option[]>(() => [
     ...(this.d().funnel && !this.d().funnelKey ? [{ value: this.KEPT, label: this.t('alerts.form.funnelKept') }] : [{ value: '', label: this.t('alerts.form.funnelPick') }]),
-    ...this.funnels().map((f) => ({ value: f.key, label: f.label })),
+    ...this.usableFunnels().map((f) => ({ value: f.key, label: f.label })),
   ]);
   protected readonly thresholdLabel = computed(() => {
     const d = this.d();

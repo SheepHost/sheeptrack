@@ -120,7 +120,8 @@ export class SettingsKeysPage {
   protected readonly secret = signal<NewApiKey | null>(null);
   protected readonly rotating = signal<ApiKey | null>(null);
   protected readonly revoking = signal<ApiKey | null>(null);
-  protected readonly canEdit = this.ws.isAdmin;
+  /** Admin whose custom role (if any) kept manage_project. */
+  protected readonly canEdit = computed(() => this.ws.isAdmin() && this.ws.can('manage_project'));
   protected readonly columns = computed<Column<ApiKey>[]>(() => [
     { key: 'name', label: this.t('projects.name') }, { key: 'scopes', label: this.t('keys.scopes') },
     { key: 'lastUsedAt', label: this.t('keys.lastUsed') }, { key: 'status', label: this.t('keys.status') },

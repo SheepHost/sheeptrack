@@ -3,6 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { Activity, Bell, BookOpen, Bug, Building2, ChartLine, CircleUser, Contrast, Ellipsis, Flag, FlaskConical, Flame, Funnel, House, LayoutDashboard, ListFilter, LogOut, Play, Repeat, Route, Search, Settings as SettingsIcon, ShieldCheck, ShieldUser, SlidersHorizontal, TrendingUp, Users, X } from 'lucide-angular';
+import { Connectivity } from '../core/api';
 import { Auth } from '../core/auth';
 import { GlobalFilters, RangeKey } from '../core/filters';
 import { I18n } from '../core/i18n';
@@ -19,6 +20,7 @@ import { Icon } from '../ui/icon';
 import { Logo } from '../ui/logo';
 import { Option, Select } from '../ui/select';
 import { NavItem, Sidebar, isUnder } from '../ui/sidebar';
+import { Toasts } from '../ui/toast';
 import { Toolbar } from '../ui/toolbar';
 import { ViewTab, ViewTabs } from '../ui/view-tabs';
 import { guideForUrl } from '../features/help/help.links';
@@ -69,7 +71,7 @@ const CONSENT = '/settings/consent';
                 <a [href]="g.htmlUrl" target="_blank" rel="noopener noreferrer" (click)="closeGithub()">{{ t('github.repoLink') }}</a>
                 <a [href]="g.htmlUrl + '/issues?q=label%3Asheeptrack'" target="_blank" rel="noopener noreferrer" (click)="closeGithub()">{{ t('github.issuesLink') }}</a>
                 <a [href]="g.htmlUrl + '/releases'" target="_blank" rel="noopener noreferrer" (click)="closeGithub()">{{ t('github.releasesLink') }}</a>
-                @if (ws.isAdmin()) { <a routerLink="/settings/project" [queryParams]="filters.params()" (click)="closeGithub()">{{ t('github.settingsLink') }}</a> }
+                @if (ws.isAdmin() && ws.can('manage_project')) { <a routerLink="/settings/project" [queryParams]="filters.params()" (click)="closeGithub()">{{ t('github.settingsLink') }}</a> }
               </div>
             }
             @if (analysisView()) {
@@ -283,8 +285,9 @@ export class Shell {
     const n = (path: string, icon: NavItem['icon'], group: string, end = false): NavItem => ({ path: `/${path}`, icon, group, label: this.t(`nav.${path}`), ...(end ? { end } : {}) });
     return [
       n('overview', House, ''),
-      n('trends', TrendingUp, A), n('funnels', Funnel, A), n('retention', Repeat, A), n('paths', Route, A), n('events', Activity, A),
-      n('sessions', Play, A), n('heatmaps', Flame, A), n('errors', Bug, A),
+      // A custom role that took replays or personal data away hides those views (the server refuses them anyway).
+      n('trends', TrendingUp, A), n('funnels', Funnel, A), n('retention', Repeat, A), n('paths', Route, A), ...(this.ws.can('view_personal_data') ? [n('events', Activity, A)] : []),
+      ...(this.ws.can('view_replays') ? [n('sessions', Play, A)] : []), n('heatmaps', Flame, A), n('errors', Bug, A),
       n('flags', Flag, P), n('experiments', FlaskConical, P), n('cohorts', Users, P), n('dashboards', LayoutDashboard, P), n('alerts', Bell, P),
       // Settings > Consent has its own entry under "Piloter": Settings is not highlighted there.
       { ...n('settings', SettingsIcon, '', true), except: [CONSENT] }, n('organization', Building2, '', true),
@@ -295,7 +298,7 @@ export class Shell {
   private readonly tabGroups = computed(() => {
     const v = (path: string): ViewTab => ({ path: `/${path}`, label: this.t(`nav.${path}`) });
     return [
-      { entry: { path: '/trends', label: this.t('nav.analyses'), icon: ChartLine, group: this.analyse() } as NavItem, tabs: ['trends', 'funnels', 'retention', 'paths', 'events'].map(v) },
+      { entry: { path: '/trends', label: this.t('nav.analyses'), icon: ChartLine, group: this.analyse() } as NavItem, tabs: ['trends', 'funnels', 'retention', 'paths', ...(this.ws.can('view_personal_data') ? ['events'] : [])].map(v) },
       { entry: { path: '/flags', label: this.t('nav.flagsExperiments'), icon: Flag, group: this.steer() } as NavItem, tabs: ['flags', 'experiments'].map(v) },
     ];
   });
@@ -351,6 +354,12 @@ export class Shell {
   protected readonly range = computed<DateRange>(() => { const f = this.filters.value(); return { range: f.range, from: f.from, to: f.to }; });
 
   constructor() {
+    // A 403 capability_required: say which part of the role is missing, in the user's language (pages show their own generic error).
+    const net = inject(Connectivity), toasts = inject(Toasts);
+    effect(() => {
+      const hit = net.capabilityDenied();
+      if (hit) untracked(() => toasts.show(this.ws.restriction()?.inactive ? this.t('capability.inactive') : this.t('capability.denied', { action: this.t('capability.' + hit.capability) }), 'error'));
+    });
     inject(LanguageSync); // the language of the e-mails the server sends follows the one chosen here
     if (typeof matchMedia === 'function') {
       const mq = matchMedia('(max-width: 900px)');

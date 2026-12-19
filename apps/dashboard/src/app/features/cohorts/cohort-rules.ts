@@ -1,5 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, model } from '@angular/core';
 import { I18n } from '../../core/i18n';
+import { Workspace } from '../../core/workspace';
+import { roleNotice } from '../analytics-shared/personal-data';
 import { Button, IconButton, SegmentedControl, Select } from '../../ui';
 import { EventInput, PropFilters } from '../analytics-shared/parts';
 import { CountOp, EventRuleDraft, RulesDraft } from './cohorts.logic';
@@ -12,7 +14,11 @@ import { patchAt, removeAt } from '../../core/list';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="field"><span>{{ t('cohorts.match') }}</span><st-segmented [options]="matches()" [value]="value().match" [label]="t('cohorts.match')" (valueChange)="patch({ match: $any($event) })" /></div>
-    <fieldset><legend>{{ t('cohorts.personRules') }}</legend><st-prop-filters [value]="value().person" (valueChange)="patch({ person: $event })" /></fieldset>
+    <fieldset><legend>{{ t('cohorts.personRules') }}</legend>
+      <!-- Rules on property values read personal data: a custom role without view_personal_data cannot write them (the server refuses). -->
+      @if (personal()) { <st-prop-filters [value]="value().person" (valueChange)="patch({ person: $event })" /> }
+      @else { <p class="muted small" role="status" data-test="person-rules-denied">{{ personalDenied() }}</p> }
+    </fieldset>
     <fieldset><legend>{{ t('cohorts.eventRules') }}</legend>
       @for (e of value().events; track $index; let i = $index) {
         <!-- Two groups: what (the event and its remove button, never apart) and how often (operator, count, days), which wraps on its own. -->
@@ -50,6 +56,11 @@ import { patchAt, removeAt } from '../../core/list';
 export class CohortRules {
   readonly value = model.required<RulesDraft>();
   protected readonly t = inject(I18n).t;
+  private readonly ws = inject(Workspace);
+  protected readonly personal = computed(() => this.ws.can('view_personal_data'));
+  protected readonly personalDenied = computed(() => {
+    return roleNotice(this.ws, this.t, this.value().person.some((p) => p.key.trim()) ? 'cohorts.personRulesKept' : 'cohorts.personRulesDenied');
+  });
   protected readonly matches = computed(() => [{ value: 'all', label: this.t('cohorts.matchAll') }, { value: 'any', label: this.t('cohorts.matchAny') }]);
   protected readonly ops = computed(() => (['gte', 'gt', 'eq', 'lte', 'lt'] as CountOp[]).map((o) => ({ value: o, label: this.t('ana.op.' + (o === 'eq' ? 'eq' : o)) })));
   protected patch(p: Partial<RulesDraft>) { this.value.update((v) => ({ ...v, ...p })); }

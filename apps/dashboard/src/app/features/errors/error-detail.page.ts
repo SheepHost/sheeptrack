@@ -51,7 +51,7 @@ const CLAIM_MS = 5 * 60_000;
                     </a>
                   } @else if (ghPending(i)) {
                     <button st-button type="button" [disabled]="true"><st-icon [icon]="ghIcon" [size]="16" /> {{ t('github.creating') }}</button>
-                  } @else if (ws.canWrite()) {
+                  } @else if (ws.can('manage_issues')) {
                     <button st-button type="button" [loading]="ghBusy()" (click)="createGithub()"><st-icon [icon]="ghIcon" [size]="16" /> {{ t('github.createIssue') }}</button>
                   }
                 }
@@ -101,6 +101,8 @@ const CLAIM_MS = 5 * 60_000;
               }
             </section>
 
+            <!-- sessions open replays: hidden when a custom role took view_replays away -->
+            @if (ws.can('view_replays')) {
             <section class="stack">
               <h2>{{ t('errors.sessions') }}</h2>
               <p class="muted small">{{ t('errors.sessionsHint') }}</p>
@@ -114,6 +116,7 @@ const CLAIM_MS = 5 * 60_000;
                 </a>
               } @empty { <p class="muted small">{{ t('errors.noSessions') }}</p> }
             </section>
+            }
           </div>
           }
         </st-skeleton>
@@ -198,8 +201,8 @@ export class ErrorDetailPage {
     });
   }
 
-  protected can = (to: 'open' | 'resolved' | 'ignored') => { const i = this.issue(); return !!i && this.ws.canWrite() && canTransition(i.status, to); };
-  protected replayable = (id: string | null) => !!id && this.replay().has(id);
+  protected can = (to: 'open' | 'resolved' | 'ignored') => { const i = this.issue(); return !!i && this.ws.can('manage_issues') && canTransition(i.status, to); };
+  protected replayable = (id: string | null) => !!id && this.replay().has(id) && this.ws.can('view_replays');
   protected replayParams = (ts: string) => ({ ...this.global.params(), at: ts });
   protected dur = fmtDuration;
   protected num = (n: unknown) => this.i18n.number(Number(n));

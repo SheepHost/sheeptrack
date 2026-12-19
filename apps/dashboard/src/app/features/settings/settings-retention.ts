@@ -57,7 +57,8 @@ export class SettingsRetention {
   private readonly toasts = inject(Toasts);
   protected readonly t = inject(I18n).t;
   protected readonly project = this.ws.project;
-  protected readonly canEdit = this.ws.isAdmin;
+  /** Admin whose custom role (if any) kept manage_project. */
+  protected readonly canEdit = computed(() => this.ws.isAdmin() && this.ws.can('manage_project'));
   protected readonly events = signal('');
   protected readonly replay = signal('');
   protected readonly quota = signal('');

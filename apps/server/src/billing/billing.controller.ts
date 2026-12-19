@@ -4,7 +4,7 @@ import { IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Max, Min } from 'cla
 import type { Request } from 'express';
 import { config } from '../config.js';
 import type { TenantStore } from '../core/tenant-context.js';
-import { MinRole, Public, Tenant } from '../auth/decorators.js';
+import { MinRole, Public, Tenant, NoCapability } from '../auth/decorators.js';
 import { BillingService } from './billing.service.js';
 import { MAX_SEATS, MIN_SEATS, SOLD_PLANS } from './catalog.js';
 import { verifyStripeSignature } from './stripe.js';
@@ -49,11 +49,13 @@ export class BillingController {
     return this.billing.catalog();
   }
 
+  @NoCapability()
   @Get('organizations/:orgId/billing')
   status(@Param('orgId') orgId: string) {
     return this.billing.status(orgId);
   }
 
+  @NoCapability()
   @MinRole('owner')
   @Post('organizations/:orgId/billing/checkout')
   checkout(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: CheckoutDto) {
@@ -65,6 +67,7 @@ export class BillingController {
   }
 
   /** Moves the live subscription to a plan (and seats for Enterprise). Decreases apply at the period end. */
+  @NoCapability()
   @MinRole('owner')
   @Patch('organizations/:orgId/billing/subscription')
   updateSubscription(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: OrderDto) {
@@ -73,6 +76,7 @@ export class BillingController {
     return this.billing.updateSubscription(orgId, dto, p.id);
   }
 
+  @NoCapability()
   @MinRole('owner')
   @Post('organizations/:orgId/billing/portal')
   portal(@Tenant() t: TenantStore, @Param('orgId') orgId: string) {
