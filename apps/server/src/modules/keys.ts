@@ -34,7 +34,7 @@ export const MODULE_INFO: Record<ModuleKey, { label: string; implemented: boolea
   scheduled_reports: { label: 'Scheduled e-mail reports', implemented: true }, // code in ee/server/src/scheduled-reports
   custom_domain: { label: 'Custom tracking domain', implemented: true }, // code in ee/server/src/custom-domain
   custom_roles: { label: 'Custom roles and per-project permissions', implemented: true }, // code in ee/server/src/custom-roles
-  scim: { label: 'SCIM user provisioning', implemented: false },
+  scim: { label: 'SCIM user provisioning', implemented: true }, // code in ee/server/src/scim
 };
 
 export const isImplemented = (k: ModuleKey) => MODULE_INFO[k].implemented;

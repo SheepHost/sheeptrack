@@ -20,6 +20,8 @@ import { OrganizationBilling } from './organization-billing';
 import { Entitlements } from './entitlements';
 import { OrganizationS3Export } from './organization-s3-export';
 import { OrganizationSso } from './organization-sso';
+import { OrganizationScim } from './organization-scim';
+import { PremiumGate } from './premium-gate';
 import { HelpLink } from '../help/help-link';
 import { ProjectMember, SettingsApi } from '../settings/settings.api';
 
@@ -35,7 +37,7 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
 
 @Component({
   selector: 'st-organization-page',
-  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationRoles, OrganizationS3Export, OrganizationBilling, OrganizationSso, OrganizationUsage, SegmentedControl, Select, Sheet, Table],
+  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationRoles, OrganizationS3Export, OrganizationBilling, OrganizationScim, OrganizationSso, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -135,7 +137,14 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
           @case ('usage') { <st-organization-usage [orgId]="ws.org()!.id" /> }
           @case ('s3') { @if (manageOrg()) { <st-organization-s3-export [orgId]="ws.org()!.id" /> } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied('manage_organization') : ''" /> } }
           @case ('audit') { @if (manageOrg()) { <st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /> } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied('manage_organization') : ''" /> } }
-          @case ('sso') { @if (manageOrg()) { <st-organization-sso [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" /> } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied('manage_organization') : ''" /> } }
+          @case ('sso') {
+            @if (manageOrg()) {
+              <st-organization-sso [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" />
+              <st-premium-gate module="scim"><st-organization-scim [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" /></st-premium-gate>
+              <!-- Module lapsed: tokens left over can still be revoked (the section shows nothing when there are none). -->
+              @if (ent.locked('scim')) { <st-organization-scim [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" [lapsed]="true" /> }
+            } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied('manage_organization') : ''" /> }
+          }
           @case ('plan') {
             @if (ent.state() !== 'loading' && !ent.hosted()) {
             <section class="card stack" data-test="plan-card">

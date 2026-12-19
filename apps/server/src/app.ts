@@ -63,7 +63,23 @@ function sdkCors(_req: Request, res: Response, next: NextFunction) {
   next();
 }
 
-/** A provider that only ee/ may register: undefined in the community edition. */
+/**
+ * SCIM provisioning (/scim/v2, module `scim` of the commercial edition): identity providers send `application/scim+json` (Entra) or no
+ * type at all, which the plain JSON parser would leave unparsed. Parsed whatever the type; a body that is not JSON gets an error in the
+ * SCIM format (RFC 7644 §3.12), which the identity provider shows to its administrator.
+ */
+const scimJsonParser = express.json({ type: () => true, limit: '1mb' });
+function scimJson(req: Request, res: Response, next: NextFunction) {
+  scimJsonParser(req, res, (err?: unknown) => {
+    if (!err) return next();
+    const status = (err as { status?: number }).status === 413 ? 413 : 400;
+    res.status(status).type('application/scim+json').json({
+      schemas: ['urn:ietf:params:scim:api:messages:2.0:Error'], status: String(status), ...(status === 400 ? { scimType: 'invalidSyntax' } : {}),
+      detail: status === 413 ? 'The request body is larger than 1 MB' : 'The request body is not valid JSON',
+    });
+  });
+}
+
 /**
  * A provider that only the commercial edition registers, or undefined. Not app.get(): on a missing provider it logs and ends the process
  * (Nest's abortOnError) before any catch, so a server without ee/ would not start.
@@ -95,6 +111,7 @@ export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = [])
   app.use('/i/v1', ingestCors, express.raw({ type: () => true, limit: LIMITS.replayChunkBytes }));
   app.use('/api/v1/billing/webhook', express.raw({ type: () => true, limit: '1mb' })); // signature covers the exact bytes
   app.use('/api/v1/github/webhook', express.raw({ type: () => true, limit: '1mb' })); // same: HMAC over the raw body, JSON or form-encoded
+  app.use('/scim', scimJson);
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
   // After the body parsers, which can lose the async context.
@@ -112,7 +129,7 @@ export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = [])
   const dash = dashboardDir();
   if (dash) {
     app.use(express.static(dash, { index: false }));
-    const skip = /^\/(api|i|player|sdk|mcp)(\/|$)|^\/(healthz|readyz|metrics|llms\.txt)$/;
+    const skip = /^\/(api|i|player|sdk|mcp|scim)(\/|$)|^\/(healthz|readyz|metrics|llms\.txt)$/;
     app.use((req: Request, res: Response, next: NextFunction) => {
       if (req.method !== 'GET' || skip.test(req.path) || !req.accepts('html')) return next();
       res.sendFile('index.html', { root: dash }); // with a root, a dot folder above it (an install under ~/.local, say) does not turn into a 404

@@ -111,6 +111,7 @@ export const ssoErrorKey = (e: unknown, action: SsoAction): string => {
       [confirmLabel]="t('org.sso.enforce')" [danger]="true" (confirmed)="enforce(enforcing()!, true)" />
   `,
   styles: `
+    :host { display: grid; gap: var(--sp-4); }
     .card { max-width: 48rem; } .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; } .err { color: var(--danger-text); }
     .domain { padding-top: var(--sp-3); border-top: 1px solid var(--border); } code { overflow-wrap: anywhere; }
     .dns { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-4); margin: 0; } dd { margin: 0; min-width: 0; } dt { color: var(--text-2); }

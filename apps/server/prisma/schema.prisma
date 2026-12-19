@@ -174,6 +174,10 @@ model Organization {
   creditCharges  CreditCharge[]
   domains        OrgDomain[]
   ssoConnections SsoConnection[]
+  scimTokens     ScimToken[]
+  scimConfig     ScimConfig?
+  scimUsers      ScimUser[]
+  scimGroups     ScimGroup[]
   customRoles    CustomRole[]
 
   @@map("organizations")
@@ -210,6 +214,7 @@ model User {
   projectMembers ProjectMember[]
   sessionComments SessionComment[]
   sessionViews   SessionView[]
+  scimUsers      ScimUser[]
 
   @@unique([oidcIssuer, oidcSubject])
   @@map("users")
@@ -1284,6 +1289,91 @@ model SessionView {
   @@id([projectId, userId, sessionId])
   @@index([projectId, sessionId])
   @@map("session_views")
+}
+
+// ---------- `scim` module (commercial edition): provisioning by an identity provider (SCIM 2.0). Tenant tables, RLS. ----------
+
+/// Bearer tokens an identity provider (Okta, Entra ID) uses on /scim/v2/<orgId>. Shown once, stored as sha256.
+model ScimToken {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  name           String
+  /// sha256(hex) of the stscim_… secret
+  tokenHash      String       @unique @map("token_hash")
+  /// First characters of the secret, shown in the dashboard
+  prefix         String
+  createdBy      String?      @map("created_by") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  lastUsedAt     DateTime?    @map("last_used_at") @db.Timestamptz
+  revokedAt      DateTime?    @map("revoked_at") @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("scim_tokens")
+}
+
+/// Provisioning settings of an organization (one row, created on first change).
+model ScimConfig {
+  organizationId String       @id @map("organization_id") @db.Uuid
+  /// Role of a provisioned member who is in no group with a role, once at least one group has a role (never owner)
+  defaultRole    Role         @default(member) @map("default_role")
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("scim_configs")
+}
+
+/// A SCIM User resource: the identity provider's view of a member. The membership exists while `active`; the account is never deleted.
+/// user_name is unique per organization, case-insensitively (index in the migration).
+model ScimUser {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  userName       String       @map("user_name")
+  externalId     String?      @map("external_id")
+  /// Primary e-mail sent by the identity provider (lower case); the account's own e-mail never changes through SCIM
+  email          String
+  active         Boolean      @default(true)
+  /// Other attributes sent by the identity provider (name, displayName, emails, extensions), returned on GET; never a password
+  attributes     Json         @default("{}")
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  groups         ScimGroupMember[]
+
+  @@unique([organizationId, userId])
+  @@index([organizationId, externalId])
+  @@map("scim_users")
+}
+
+/// A SCIM Group resource. `role` maps the group to an organization role (viewer, member or admin; null = none). display_name is unique per
+/// organization, case-insensitively (index in the migration).
+model ScimGroup {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  displayName    String       @map("display_name")
+  externalId     String?      @map("external_id")
+  role           Role?
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  members        ScimGroupMember[]
+
+  @@index([organizationId])
+  @@map("scim_groups")
+}
+
+model ScimGroupMember {
+  groupId        String    @map("group_id") @db.Uuid
+  scimUserId     String    @map("scim_user_id") @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  group          ScimGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  scimUser       ScimUser  @relation(fields: [scimUserId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, scimUserId])
+  @@index([scimUserId])
+  @@map("scim_group_members")
 }
 
 /// `alerts` module: a rule that watches one metric of a project and notifies by e-mail, Slack and/or a signed webhook. Tenant-isolated.

@@ -111,6 +111,15 @@ export interface SsoDomain { domain: string; verified: boolean; ssoEnforced: boo
 export interface SsoConnection { issuer: string; clientId: string; enabled: boolean; hasSecret: boolean }
 export interface SsoState { /** False: the module is not available; SSO still works as configured but its setup cannot be changed. Absent on an older server. */ moduleActive?: boolean; redirectUri?: string; connection: SsoConnection | null; domains: SsoDomain[] }
 export interface SsoConnectionInput { issuer: string; clientId: string; clientSecret?: string; enabled: boolean }
+/** SCIM provisioning (module `scim`). Group roles never include owner. */
+export type ScimRole = 'viewer' | 'member' | 'admin';
+export interface ScimToken { id: string; name: string; prefix: string; createdAt: string; lastUsedAt: string | null }
+export interface ScimGroup { id: string; displayName: string; role: ScimRole | null; members: number }
+export interface ScimActivity { id: string; ts: string; action: string; by: { kind: 'token' | 'user' | 'system'; name: string | null }; subject: string | null; detail?: { from: string | null; to: string | null } }
+export interface ScimState {
+  moduleActive: boolean; baseUrl: string; defaultRole: ScimRole; tokens: ScimToken[]; groups: ScimGroup[];
+  users: { active: number; inactive: number }; activity: ScimActivity[];
+}
 /** Only the filters that are set: an empty field must not become `actor=`. */
 export function auditParams(f: AuditFilters, extra: Record<string, string | number> = {}): URLSearchParams {
   const p = new URLSearchParams();
@@ -167,6 +176,11 @@ export class OrganizationApi {
   verifySsoDomain(id: string, domain: string) { return this.http.post<{ domain: string; verified: boolean }>(this.u(id, `/sso/domains/${seg(domain)}/verify`), {}); }
   enforceSsoDomain(id: string, domain: string, ssoEnforced: boolean) { return this.http.patch<{ domain: string; ssoEnforced: boolean }>(this.u(id, `/sso/domains/${seg(domain)}`), { ssoEnforced }); }
   removeSsoDomain(id: string, domain: string) { return this.http.delete<void>(this.u(id, `/sso/domains/${seg(domain)}`)); }
+  scim(id: string) { return this.http.get<ScimState>(this.u(id, '/scim')); }
+  createScimToken(id: string, name: string) { return this.http.post<ScimToken & { token: string }>(this.u(id, '/scim/tokens'), { name }); }
+  revokeScimToken(id: string, tokenId: string) { return this.http.delete<void>(this.u(id, `/scim/tokens/${seg(tokenId)}`)); }
+  setScimDefaultRole(id: string, defaultRole: ScimRole) { return this.http.patch<{ defaultRole: ScimRole }>(this.u(id, '/scim/settings'), { defaultRole }); }
+  setScimGroupRole(id: string, groupId: string, role: ScimRole | null) { return this.http.patch<{ id: string; role: ScimRole | null }>(this.u(id, `/scim/groups/${seg(groupId)}`), { role }); }
   /** Advanced audit log (module `audit_log_advanced`). */
   auditSearch(id: string, f: AuditFilters, cursor?: string, limit = 100) { return this.http.get<AuditSearchPage>(this.u(id, '/audit/search'), { params: Object.fromEntries(auditParams(f, { limit, ...(cursor ? { cursor } : {}) })) }); }
   auditRetention(id: string) { return this.http.get<AuditRetention>(this.u(id, '/audit/retention')); }

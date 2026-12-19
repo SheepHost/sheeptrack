@@ -367,7 +367,7 @@ Model: self-hosted is 100 % free with no limit (`TENANCY_MODE` ≠ `multi`: neve
 | | Free | Premium | Enterprise |
 |---|---|---|---|
 | Projects | 1 | unlimited | unlimited |
-| Modules | none | `extended_replay` and `s3_export` | Premium + `sso` and `audit_log_advanced` |
+| Modules | none | `extended_replay` and `s3_export` | Premium + `sso`, `audit_log_advanced` and `scim` |
 | Monthly quotas | 50,000 events, 100 replays, 500 MB | 1,000,000 events, 2,000 replays, 20 GB | 5,000,000 events, 10,000 replays, 100 GB |
 | Billing | – | one subscription, quantity 1 | per seat, quantity = seats, **minimum 3** |
 
@@ -608,6 +608,51 @@ change server settings). With 2 to 4 cores, keep `max_parallel_workers` equal to
   ```
 - **`pageview_facts`**: derived table, ~200 bytes per page view, deleted with the events (GDPR erasure, retention, organization purge). Repair:
   `SELECT rebuild_pageview_facts('<project_id>');` with the owner role (`DATABASE_MIGRATE_URL`). Without an argument: all projects.
+
+## SCIM provisioning (module `scim`)
+
+An organization on Okta or Microsoft Entra ID can have its members added, updated and removed by its identity provider
+(SCIM 2.0, RFC 7643/7644). The code is in `ee/server/src/scim` (Enterprise).
+
+**What the owner prepares in SheepTrack** (Organization > SSO / Provisioning):
+
+1. Add and verify the company's e-mail domain (same section, "Domains"). SCIM only creates members whose address is on a
+   verified domain of the organization, or people who are already members. Otherwise the provider gets a 400 that says so.
+2. Under "Provisioning (SCIM)", copy the base URL (`<PUBLIC_URL>/scim/v2/<organization id>`) and create a token. The token
+   (`stscim_…`) is shown once; only its hash is stored. Up to 10 active tokens per organization; revoking one takes effect at
+   the next request. Admins see the section, only owners change it.
+3. Optional: once the provider has pushed groups, pick a role for each one (viewer, member or admin) and a default role.
+
+**Okta** (app integration with SCIM provisioning, or "SCIM 2.0 Test App (OAuth Bearer Token)" from the catalog):
+- Provisioning > Integration: SCIM connector base URL = the base URL; unique identifier field for users = `userName`;
+  actions = Push New Users, Push Profile Updates, Push Groups; authentication mode = HTTP Header, Authorization = the token.
+- Provisioning > To App: turn on Create Users, Update User Attributes, Deactivate Users.
+- Assignments: assign the people (or groups). Push Groups: push the groups you want to map to roles.
+
+**Microsoft Entra ID** (Enterprise applications > New application > Create your own application, non-gallery):
+- Provisioning > Provisioning mode Automatic; Tenant URL = the base URL; Secret token = the token; Test connection, then Save.
+- Users and groups: assign the people and groups, then Start provisioning. Entra runs a cycle about every 40 minutes;
+  "Provision on demand" pushes one person right away.
+
+**What happens:**
+- Creating a user creates the SheepTrack account if needed (no password: the person signs in through the organization's SSO,
+  so set SSO up too) and adds the membership with the default role. An existing account is linked only if its e-mail address
+  was verified; otherwise SCIM answers 409 until the person verifies it or accepts an invitation. The account's own e-mail is never changed by SCIM.
+- `active: false` (Okta) or a DELETE (Entra, or "deprovision") ends the membership: access to the
+  organization stops at the next request. Their sessions stay open, since the account may belong to other organizations. Their data (events, dashboards, audit entries) stays. Reactivating gives the membership back. A SCIM user that
+  is inactive never keeps a membership, even one added by hand in the meantime.
+- Roles: until a group has a role, SCIM leaves roles alone (people keep what was set by hand). Once one group has a role,
+  each provisioned member gets the highest role among their groups, or the default role. Owners are never changed by SCIM,
+  and a demotion revokes what the new role may no longer hold, as a change by hand does.
+- The last owner is never removed: the request gets a 403 with a message saying to make someone else owner first.
+- Seats (hosted Enterprise): a new member takes a seat, under the same lock as invitations. When all seats are taken the
+  provider gets a 402 `All N paid seats … are taken` until seats are added in Organization > Plan.
+- Every change is in the audit log (`scim.user.*`, `scim.group.*`, `scim.token.*`, `scim.settings`), and the last 25 show in
+  the dashboard section.
+- Limits: 20 requests per second per organization (burst 200), then 429 with `Retry-After`. Wrong tokens are limited per IP.
+
+**Without the module** (licence over, subscription ended): every SCIM request answers 402 in the SCIM error format, members
+already provisioned keep their access, and owners can still revoke tokens. Without `ee/` the SCIM routes answer 404.
 
 ## Removing or demoting a member
 
