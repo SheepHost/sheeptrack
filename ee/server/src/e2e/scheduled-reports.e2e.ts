@@ -1,11 +1,12 @@
 // Scheduled reports against the real stack: the routes (402 without the module, roles, tenancy, validation, limits), the run of due schedules
 // (content, languages, exactly once with two instances and after a crash, retries, a lost module, a late slot, a failing widget),
-// unsubscribing without a session, and the test mail.
+// unsubscribing without a session, the test mail, and what each recipient's own custom role lets them see.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Client, grantModules, signup, start, type Harness } from '@sheeptrack/server/e2e/harness.js'; // first: it sets the environment the config reads
 import { AnalyticsService } from '@sheeptrack/server/analytics/analytics.service.js';
+import { Restrictions } from '@sheeptrack/server/auth/restrictions.service.js';
 import { AuditService } from '@sheeptrack/server/core/audit.service.js';
 import { randomToken, sha256 } from '@sheeptrack/server/core/crypto.js';
 import { MailerService } from '@sheeptrack/server/core/mailer.service.js';
@@ -238,7 +239,7 @@ test('a due schedule sends one mail per recipient, in their language, with the f
 
 test('exactly once: two instances ticking at the same moment send each person one mail', async () => {
   const prisma = h.app.get(PrismaService, { strict: false });
-  const second = new ScheduledReportsService(prisma, h.app.get(AuditService, { strict: false }), h.app.get(MailerService, { strict: false }), h.app.get(AnalyticsService, { strict: false }), h.app.get<ModuleGate>(MODULE_GATE));
+  const second = new ScheduledReportsService(prisma, h.app.get(AuditService, { strict: false }), h.app.get(MailerService, { strict: false }), h.app.get(AnalyticsService, { strict: false }), h.app.get<ModuleGate>(MODULE_GATE), h.app.get(Restrictions, { strict: false }));
   const did = await dashboard();
   const ids = [(await create(did, { recipients: [A.userId, memberA.userId, viewerA.userId] })).json.id, (await create(did, { recipients: [A.userId] })).json.id];
   for (const id of ids) await makeDue(id);
@@ -532,6 +533,158 @@ test('the test mail goes to the signed-in person only, marked as a test, touches
   assert.deepEqual(answers, [200, 200, 200, 200, 200, 429, 429]);
   assert.ok(Number(last!.headers.get('retry-after')) > 0);
   assert.equal(mails.filter((m) => m.to === tester.email && m.subject.startsWith('[Test] ')).length, 5);
+});
+
+// ---- what each recipient may see (module custom_roles) ----
+
+const SECRET = 'zebra-secret-plan';
+const roleOf = async (removed: string[], baseRole = 'member') => {
+  const r = await A.client.req('POST', `/api/v1/organizations/${A.orgId}/custom-roles`, { name: `rep-${randomUUID().slice(0, 8)}`, baseRole, removed });
+  assert.equal(r.status, 201, r.text);
+  return r.json.id as string;
+};
+const assignOrg = async (userId: string, customRoleId: string | null) => assert.equal((await A.client.req('PUT', `/api/v1/organizations/${A.orgId}/members/${userId}/custom-role`, { customRoleId })).status, 200);
+const assignProject = async (userId: string, customRoleId: string | null) => assert.equal((await A.client.req('PUT', `/api/v1/projects/${projectId}/members/${userId}/custom-role`, { customRoleId })).status, 200);
+/** A plain widget, a breakdown that lists the secret value, a property filter on it, and a filter by a fixed cohort that names a user. */
+async function personalDashboard(): Promise<string> {
+  await q(`INSERT INTO events (project_id, organization_id, id, ts, received_at, name, distinct_id, environment, props)
+    SELECT $1::uuid, $2::uuid, gen_random_uuid(), now() - interval '2 days' + (g || ' minutes')::interval, now(), 'signup', 'zebra-user-' || g, 'prod', jsonb_build_object('plan', $3::text) FROM generate_series(1, 4) g`, [projectId, A.orgId, SECRET]);
+  const cohort = await A.client.req('POST', `/api/v1/projects/${projectId}/cohorts`, { name: `vip-${randomUUID().slice(0, 6)}`, kind: 'static', distinctIds: ['zebra-user-1'] });
+  assert.equal(cohort.status, 201, cohort.text);
+  const series = [{ id: 'A', event: 'signup', math: 'total' }];
+  return dashboard(A.client, projectId, [
+    { title: 'All signups', type: 'trends', params: { interval: 'day', series, filters: { lastDays: 30 } } },
+    { title: 'By plan', type: 'trends', params: { interval: 'day', series, breakdown: { property: 'plan' }, filters: { lastDays: 30 } } },
+    { title: 'Zebra plan only', type: 'trends', params: { interval: 'day', series, filters: { lastDays: 30, properties: [{ key: 'plan', op: 'eq', value: SECRET }] } } },
+    { title: 'VIP cohort', type: 'trends', params: { interval: 'day', series, filters: { lastDays: 30, cohortIds: [cohort.json.id] } } },
+  ]);
+}
+const DENIED_EN = 'Not available for your role: this widget shows personal data.';
+/** The four widgets of personalDashboard as a recipient reads them in the text part. */
+function sees(mail: Mail) {
+  const block = (title: string) => mail.text.split('\n\n').find((b) => b.startsWith(`${title}\n`)) ?? '';
+  return { all: block('All signups'), byPlan: block('By plan'), filtered: block('Zebra plan only'), cohort: block('VIP cohort') };
+}
+function assertFull(mail: Mail, who: string) {
+  const s = sees(mail);
+  assert.match(s.byPlan, new RegExp(`${SECRET}: [1-9]`), `${who}: the breakdown lists the value`);
+  assert.match(s.filtered, /signup: [1-9]/, `${who}: the filtered widget has its figure`);
+  assert.match(s.cohort, /signup: [1-9]/, `${who}: the cohort widget has its figure`);
+  assert.ok(!mail.text.includes('Not available for your role'), who);
+}
+function assertRestricted(mail: Mail, who: string, deniedText = DENIED_EN) {
+  const s = sees(mail);
+  assert.match(s.all, /signup: \d+/, `${who}: a widget without personal data still has its figures`);
+  for (const [name, block] of [['breakdown', s.byPlan], ['property filter', s.filtered], ['cohort', s.cohort]]) {
+    assert.equal(block.split('\n').slice(1).join('\n').trim(), deniedText, `${who}: the ${name} widget is a single line`);
+  }
+  assert.ok(!mail.text.includes(SECRET) && !mail.html!.includes(SECRET), `${who}: the property value appears nowhere`);
+  assert.ok(mail.html!.includes(deniedText), `${who}: the HTML part says why`);
+}
+
+test('each recipient gets what their own custom role shows in the dashboard: no breakdown, property filter or naming cohort without view_personal_data', async () => {
+  const did = await personalDashboard();
+  const noPersonal = await roleOf(['view_personal_data']);
+  const restricted = await invite('member');
+  await assignOrg(restricted.userId, noPersonal);
+  assert.equal((await restricted.client.req('PUT', '/api/v1/me/language', { language: 'fr' })).status, 200);
+  // The organization's custom role restricts, but the project's assignment replaces it there: full report on this project.
+  const liftedOnProject = await invite('member');
+  await assignOrg(liftedOnProject.userId, noPersonal);
+  assert.equal((await A.client.req('PUT', `/api/v1/projects/${projectId}/members/${liftedOnProject.userId}`, { role: 'member' })).status, 200);
+  // The reverse: no custom role on the organization, a restricting one on this project.
+  const restrictedOnProject = await invite('member');
+  await assignProject(restrictedOnProject.userId, noPersonal);
+  // A custom role that removes something else keeps the data.
+  const noReplays = await invite('member');
+  await assignOrg(noReplays.userId, await roleOf(['view_replays', 'export_data']));
+  const people = [A, memberA, restricted, liftedOnProject, restrictedOnProject, noReplays];
+  const made = (await create(did, { recipients: people.map((p) => p.userId) })).json;
+  await makeDue(made.id);
+  // Each distinct restriction runs the widgets once: unrestricted (A, memberA, liftedOnProject), no personal data (restricted,
+  // restrictedOnProject), no replays nor export (noReplays). A trends widget runs twice (period and previous period); a refused one
+  // stops at the first run, before any query.
+  const analytics = h.app.get(AnalyticsService, { strict: false });
+  const run = analytics.run.bind(analytics);
+  let calls = 0;
+  analytics.run = (async (...args: Parameters<typeof run>) => { calls++; return run(...args); }) as typeof analytics.run;
+  const before = mails.length;
+  try { assert.equal(await svc.tick(), 1); } finally { analytics.run = run; }
+  assert.equal(calls, 2 * (4 * 2) + (2 + 3), 'the widgets run once per distinct restriction, not once per person');
+  for (const p of [A, memberA, liftedOnProject, noReplays]) assertFull(mailsTo(p.email, before)[0], p.email);
+  assertRestricted(mailsTo(restricted.email, before)[0], 'organization role', 'Non disponible pour votre rôle : ce widget montre des données personnelles.');
+  assertRestricted(mailsTo(restrictedOnProject.email, before)[0], 'project role');
+  assert.equal(mails.length - before, people.length);
+  assert.equal((await row(made.id)).last_error, null);
+});
+
+test('the role is read when the mail goes out: a role deleted or changed after the schedule was saved applies to the next report', async () => {
+  const did = await personalDashboard();
+  const first = await roleOf(['view_personal_data']);
+  const x = await invite('member');
+  await assignOrg(x.userId, first);
+  const made = (await create(did, { recipients: [x.userId] })).json;
+  // Deleted with its members moved to a built-in role: the next report has everything that role shows.
+  assert.equal((await A.client.req('DELETE', `/api/v1/organizations/${A.orgId}/custom-roles/${first}?replaceWith=viewer`)).status, 204);
+  await makeDue(made.id);
+  let before = mails.length;
+  await svc.tick();
+  assertFull(mailsTo(x.email, before)[0], 'after the role was deleted');
+  // Given a restricting role afterwards: the next slot is restricted.
+  await assignOrg(x.userId, await roleOf(['view_personal_data'], 'viewer'));
+  await q('UPDATE report_schedules SET next_run_at = date_trunc(\'milliseconds\', now() - interval \'1 hour\'), last_sent_at = NULL WHERE id = $1', [made.id]);
+  before = mails.length;
+  await svc.tick();
+  assertRestricted(mailsTo(x.email, before)[0], 'after a restricting role was given');
+});
+
+test('a recipient removed from the organization while the report runs gets nothing; with nobody left the slot closes with a reason', async () => {
+  const did = await personalDashboard();
+  const stays = await invite('member');
+  const leaves = await invite('member');
+  const both = (await create(did, { recipients: [stays.userId, leaves.userId] })).json;
+  const alone = (await create(did, { recipients: [leaves.userId] })).json;
+  // The list of recipients is read, then the person is removed before their mail is built: the check at send time catches it.
+  const target = svc as unknown as { activeMembers: (orgId: string, id: string) => Promise<unknown[]> };
+  const original = target.activeMembers.bind(svc);
+  target.activeMembers = async (orgId, id) => {
+    const list = await original(orgId, id);
+    await q('DELETE FROM memberships WHERE user_id = $1 AND organization_id = $2', [leaves.userId, A.orgId]);
+    return list;
+  };
+  const before = mails.length;
+  try {
+    // One schedule per tick, the person a member again before each: each run reads them in its list, then loses them.
+    await makeDue(both.id);
+    await svc.tick();
+    await q(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'member')`, [leaves.userId, A.orgId]);
+    await makeDue(alone.id);
+    await svc.tick();
+  } finally { target.activeMembers = original; }
+  assert.equal(mailsTo(leaves.email, before).length, 0, 'no mail to someone who left');
+  assert.equal(mailsTo(stays.email, before).length, 1);
+  assert.deepEqual((await deliveries(both.id)).map((d) => d.user_id), [stays.userId], 'their delivery row is gone');
+  const b = await row(both.id), a = await row(alone.id);
+  assert.equal(b.last_error, null);
+  assert.ok(b.next_run_at > new Date());
+  assert.equal(a.last_error, 'no_recipients');
+  assert.ok(a.next_run_at > new Date(), 'the slot is closed, not retried');
+  assert.equal((await deliveries(alone.id)).length, 0);
+});
+
+test('the test mail follows the role of the person who asks for it', async () => {
+  const did = await personalDashboard();
+  const restricted = await invite('member');
+  await assignOrg(restricted.userId, await roleOf(['view_personal_data']));
+  const before = mails.length;
+  // The role keeps edit_dashboards, so the button is there; the mail still leaves out what the role hides.
+  const r = await restricted.client.req('POST', `${base(projectId, did)}/test`, {});
+  assert.equal(r.status, 200, r.text);
+  assertRestricted(mailsTo(restricted.email, before)[0], 'test mail');
+  const full = await memberA.client.req('POST', `${base(projectId, did)}/test`, {});
+  assert.equal(full.status, 200, full.text);
+  const mine = mailsTo(memberA.email, before)[0];
+  assert.ok(mine.text.includes(SECRET), 'a member without a custom role sees the breakdown');
 });
 
 test('deleting the dashboard takes its schedules, recipients and deliveries with it', async () => {

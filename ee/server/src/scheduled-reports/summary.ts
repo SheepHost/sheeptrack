@@ -15,7 +15,8 @@ export interface Metric {
 export interface WidgetSummary {
   title: string;
   type: string;
-  state: 'ok' | 'empty' | 'unavailable';
+  /** `denied`: the recipient's custom role does not let them see this widget in the dashboard either (personal data). */
+  state: 'ok' | 'empty' | 'unavailable' | 'denied';
   headline?: Metric;
   /** Listed under the headline. `bars`: drawn with a bar proportional to the largest value. */
   rows: Metric[];
@@ -33,6 +34,8 @@ const sum = (v: unknown) => arr<number>(v).reduce((a, b) => a + (num(b) ?? 0), 0
 const clip = (s: string | number | null | undefined, n = 80) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 export const unavailable = (title: string, type: string): WidgetSummary => ({ title, type, state: 'unavailable', rows: [], bars: false, lists: [] });
+/** A widget left out for this recipient: only its title goes out, never a figure. */
+export const denied = (title: string, type: string): WidgetSummary => ({ title, type, state: 'denied', rows: [], bars: false, lists: [] });
 const base = (title: string, type: string): WidgetSummary => ({ title, type, state: 'ok', rows: [], bars: false, lists: [] });
 
 /** `result` is what the analysis answered for the period, `previous` the same analysis one period earlier (trends, funnels and the web summary only). */

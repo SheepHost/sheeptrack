@@ -75,7 +75,8 @@ export class ScheduledReportsController {
   @Post('test')
   @HttpCode(200)
   test(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('dashboardId') did: string, @Body() dto: TestReportDto) {
-    return this.svc.sendTest(t.orgId!, pid, did, t.principal, dto);
+    // The requester's own custom role, as the guard resolved it for this project: the test mail shows them only what they may see.
+    return this.svc.sendTest(t.orgId!, pid, did, t.principal, dto, t.restriction ?? null);
   }
 
   // No RequireModule here: pausing a schedule works without the module, the service asks for it for any other change.

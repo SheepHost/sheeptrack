@@ -2,8 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mailLang, translator } from './i18n.js';
 import { esc, formatChange, formatPeriod, formatValue, oneLine, renderReport, type ReportModel } from './render.js';
-import { paramsFor } from './scheduled-reports.service.js';
-import { change, summarize, unavailable } from './summary.js';
+import { strictFallback, type Restriction } from '@sheeptrack/server/auth/capabilities.js';
+import { PERSONAL_DATA_DETAIL, personalDataRefusal } from '@sheeptrack/server/auth/personal-data.js';
+import { Restrictions } from '@sheeptrack/server/auth/restrictions.service.js';
+import { paramsFor, reportTenant, restrictionKey, ScheduledReportsService } from './scheduled-reports.service.js';
+import { change, denied, summarize, unavailable } from './summary.js';
 import { signUnsubscribe, verifyUnsubscribe } from './token.js';
 
 const en = translator('en'), fr = translator('fr');
@@ -143,4 +146,60 @@ test('paramsFor: the relative window is replaced by the period, the widget filte
   const p = paramsFor({ interval: 'day', compare: true, series: [{ id: 'A' }], filters: { lastDays: 30, dateFrom: 'x', environment: 'prod', properties: [{ key: 'a' }] } }, new Date('2026-12-14T00:00:00Z'), new Date('2026-12-21T00:00:00Z'));
   assert.deepEqual(p, { interval: 'day', series: [{ id: 'A' }], filters: { environment: 'prod', properties: [{ key: 'a' }], dateFrom: '2026-12-14T00:00:00.000Z', dateTo: '2026-12-21T00:00:00.000Z' } });
   assert.deepEqual(paramsFor(undefined, new Date('2026-12-14T00:00:00Z'), new Date('2026-12-21T00:00:00Z')), { filters: { dateFrom: '2026-12-14T00:00:00.000Z', dateTo: '2026-12-21T00:00:00.000Z' } });
+});
+
+test('a widget the role refuses is one line in the recipient language, in both parts, and shows no figure', () => {
+  const widgets = [denied('By plan <i>', 'trends')];
+  const r = renderReport({ ...MODEL, widgets });
+  assert.ok(r.html.includes('By plan &lt;i&gt;'), 'the title stays, escaped');
+  assert.ok(r.html.includes('Not available for your role: this widget shows personal data.'));
+  assert.match(r.text, /By plan <i>\n {2}Not available for your role: this widget shows personal data\.\n/);
+  const f = renderReport({ ...MODEL, lang: 'fr', widgets });
+  assert.ok(f.html.includes('Non disponible pour votre rôle : ce widget montre des données personnelles.'));
+  assert.ok(f.text.includes('Non disponible pour votre rôle'));
+  assert.ok(!r.html.includes('Unavailable') && !r.html.includes('No data'), 'not mistaken for a failure or an empty period');
+});
+
+test('restrictionKey: one key per set of removed capabilities, whatever the role, its name or the order; none apart', () => {
+  const r = (removed: Restriction['removed'], roleId = 'a', name = 'A'): Restriction => ({ roleId, name, baseRole: 'member', removed });
+  assert.equal(restrictionKey(null), 'none');
+  assert.equal(restrictionKey(r(['view_personal_data', 'manage_members'])), restrictionKey(r(['manage_members', 'view_personal_data'], 'b', 'B')));
+  assert.notEqual(restrictionKey(r(['manage_members'])), restrictionKey(r(['manage_members', 'view_personal_data'])));
+  assert.notEqual(restrictionKey(r(['manage_members'])), restrictionKey(null), 'a role that removes nothing a report reads still gets its own run');
+  assert.equal(restrictionKey(strictFallback('x')), restrictionKey(strictFallback('y')), 'every unreadable role is the same strict report');
+  assert.deepEqual(reportTenant('o', 'p', null), { orgId: 'o', projectId: 'p', restriction: null });
+});
+
+test('a role the server cannot read, or one that no longer exists, falls back to the strictest restriction: no personal data in the report', async () => {
+  const prisma = {} as ConstructorParameters<typeof Restrictions>[0];
+  const noEdition = await new Restrictions(prisma).of('o', 'role-1');
+  assert.equal(noEdition?.inactive, true);
+  assert.ok(noEdition?.removed.includes('view_personal_data'));
+  const deleted = await new Restrictions(prisma, { resolve: async () => null }).of('o', 'role-1');
+  assert.deepEqual(deleted, strictFallback('role-1'));
+  assert.equal(await new Restrictions(prisma, { resolve: async () => null }).of('o', null), null, 'no custom role: unrestricted');
+});
+
+test('collect runs every widget with the recipient tenant, and a refusal of their role is "denied", not a failure', async () => {
+  const seen: unknown[] = [];
+  const analytics = {
+    run: async (_p: string, _type: string, q: Record<string, unknown>, _o: string, opts: { tenant?: unknown }) => {
+      seen.push(opts.tenant);
+      if (q.breakdown) throw personalDataRefusal(PERSONAL_DATA_DETAIL.breakdown, { restriction: strictFallback('r') });
+      if (q.broken) throw new Error('boom');
+      return { series: [{ label: 'signup', total: 3 }] };
+    },
+  };
+  const svc = new ScheduledReportsService(...([{}, {}, {}, analytics, {}, {}] as unknown as ConstructorParameters<typeof ScheduledReportsService>));
+  const loaded = { name: 'D', projectName: 'P', orgName: 'O', widgets: [
+    { id: 'a', title: 'Plain', type: 'retention', params: {} },
+    { id: 'b', title: 'By plan', type: 'retention', params: { breakdown: { property: 'plan' } } },
+    { id: 'c', title: 'Broken', type: 'retention', params: { broken: true } },
+  ] };
+  const period = { from: new Date(0), to: new Date(1), previousFrom: new Date(0), previousTo: new Date(0) };
+  const restriction = strictFallback('r');
+  const c = await (svc as unknown as { collect: (...a: unknown[]) => Promise<{ widgets: { id: string; failed: boolean; denied?: boolean }[] }> })
+    .collect(loaded, 'o', 'p', 'd', period, restriction);
+  assert.deepEqual(c.widgets.map((w) => [w.id, w.failed, !!w.denied]), [['a', false, false], ['b', false, true], ['c', true, false]]);
+  assert.ok(seen.length === 3 && seen.every((t) => JSON.stringify(t) === JSON.stringify({ orgId: 'o', projectId: 'p', restriction })), 'never the server rights');
 });

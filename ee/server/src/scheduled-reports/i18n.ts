@@ -16,6 +16,7 @@ const TEXTS = {
   'compare': ['Change compared with the previous period.', 'Évolution par rapport à la période précédente.'],
   'test': ['This is a test e-mail. It was sent to you only and did not change any schedule.', 'Ceci est un e-mail de test. Il vous a été envoyé à vous seul et ne modifie aucune planification.'],
   'unavailable': ['Unavailable: this widget could not be computed. Open the dashboard to see it.', 'Indisponible : ce widget n’a pas pu être calculé. Ouvrez le dashboard pour le voir.'],
+  'denied': ['Not available for your role: this widget shows personal data.', 'Non disponible pour votre rôle : ce widget montre des données personnelles.'],
   'empty': ['No data for this period.', 'Aucune donnée sur cette période.'],
   'empty.dashboard': ['This dashboard has no widgets yet.', 'Ce dashboard ne contient pas encore de widget.'],
   'cta': ['Open the dashboard', 'Ouvrir le dashboard'],
