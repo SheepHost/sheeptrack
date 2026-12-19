@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { Client, grantModules, signup, start, uuid7, type Harness } from '@sheeptrack/server/e2e/harness.js';
+import { Client, dropConsent, grantModules, signup, start, uuid7, type Harness } from '@sheeptrack/server/e2e/harness.js';
 import { randomToken, sha256 } from '@sheeptrack/server/core/crypto.js';
 import { AnthropicRunner, SUMMARY_MODEL, type AiRunner } from '../replay-ai/anthropic-runner.js';
 import { apiError, FakeAnthropic, okMessage } from '../replay-ai/fake-anthropic.js';
@@ -90,6 +90,7 @@ before(async () => {
   assert.equal((await operator.req('POST', '/api/v1/auth/signup', { email: OPERATOR_EMAIL, password: PASSWORD, organizationName: `ai-op-${run}` })).status, 201);
   await q('UPDATE users SET email_verified_at = now() WHERE email = $1', [OPERATOR_EMAIL]);
   p = (await A.client.req('POST', '/api/v1/projects', { name: `ai-${run}` })).json;
+  await dropConsent(h, p.id);
   fake = await new FakeAnthropic().start();
   fake.reply = { status: 200, body: okMessage(OUT) };
   const { ReplayAiService } = await import('../replay-ai/replay-ai.service.js');
@@ -187,6 +188,7 @@ test('tenancy and roles: another organization gets 404 and spends nothing; a vie
   assert.equal((await m.req('POST', url(sid), { lang: 'en' })).status, 200, 'a member generates');
 
   const pc = (await C.client.req('POST', '/api/v1/projects', { name: `ai-c-${run}` })).json;
+  await dropConsent(h, pc.id);
   const sc = await session(pc);
   for (const [method, path] of [['GET', url(sc, pc)], ['POST', url(sc, pc)], ['GET', `/api/v1/organizations/${C.orgId}/ai-summaries`]] as const) {
     const r = await C.client.req(method, path, method === 'POST' ? {} : undefined);
@@ -210,6 +212,7 @@ test('monthly cap: the last allowed summary passes, the next is a 429 ai_summary
   const D = await signup(h.base, 'ai-d');
   await grantModules(h, (orgId, key) => !(orgId === C.orgId && key === 'ai_replay'));
   const pd = (await D.client.req('POST', '/api/v1/projects', { name: `ai-d-${run}` })).json;
+  await dropConsent(h, pd.id);
   const [s1, s2] = [await session(pd), await session(pd)];
   try {
     await setCap(1);
