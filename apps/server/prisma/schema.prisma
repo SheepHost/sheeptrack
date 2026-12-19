@@ -153,6 +153,7 @@ model Organization {
   projectUsage   ProjectUsage[]
   usageDaily     OrgUsageDaily[]
   meteringState  OrgMeteringState?
+  quotaAlerts    QuotaAlert[]
   domains        OrgDomain[]
   ssoConnections SsoConnection[]
 
@@ -476,6 +477,26 @@ model OrgUsageDaily {
 
   @@id([organizationId, day, metric])
   @@map("org_usage_daily")
+}
+
+/// Quota e-mails already sent: one per organization, month, quota, threshold (80 or 100) and quota value (a new plan re-arms them).
+/// The row is the claim: inserted before the e-mails go out, so two instances never send the same one; sent_at stays null until a mail went through.
+model QuotaAlert {
+  organizationId String       @map("organization_id") @db.Uuid
+  /// YYYY-MM, as org_usage.period
+  period         String
+  /// events | replay_sessions | replay_bytes
+  metric         String
+  /// 80 | 100 (percent of the quota)
+  threshold      Int
+  /// The quota the alert was computed against
+  quota          BigInt
+  claimedAt      DateTime     @default(now()) @map("claimed_at") @db.Timestamptz
+  sentAt         DateTime?    @map("sent_at") @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, period, metric, threshold, quota])
+  @@map("quota_alerts")
 }
 
 /// Last UTC day whose rollup in org_usage_daily is complete; the nightly metering resumes the day after.
