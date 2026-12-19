@@ -71,7 +71,21 @@ const own = (obj: Doc, k: string): unknown => (Object.hasOwn(obj, k) ? obj[k] : 
 
 const isObj = (v: unknown): v is Doc => !!v && typeof v === 'object' && !Array.isArray(v);
 const same = (a: unknown, b: unknown) => (typeof a === 'string' && typeof b === 'string' ? a.toLowerCase() === b.toLowerCase() : a === b);
-const matches = (el: unknown, filter: EqClause[]) => isObj(el) && filter.every((c) => same(el[keyOf(el, c.path)], c.value));
+const matches = (el: unknown, filter: EqClause[]): el is Doc => isObj(el) && filter.every((c) => same(el[keyOf(el, c.path)], c.value));
+/** `id`, `meta` and `schemas`: read-only, skipped when a value carries them. */
+const READ_ONLY = /^(id|meta|schemas)$/i;
+/** A path-less value key that names a whole schema object (`urn:…:core:2.0:User`, `urn:…:enterprise:2.0:User`). */
+const SCHEMA_KEY = /^urn:[^[\]]*:(user|group)$/i;
+
+/** The object stored at `obj[key]`, or a new empty one stored there when the value is not an object. */
+function objectAt(obj: Doc, key: string): Doc {
+  const prev = own(obj, key);
+  if (isObj(prev)) return prev;
+  const fresh: Doc = {};
+  obj[key] = fresh;
+  return fresh;
+}
+
 /** Two values of a multi-valued attribute are the same entry when their `value` is the same (members, emails), else when equal. */
 const sameEntry = (a: unknown, b: unknown) => (isObj(a) && isObj(b) && a[keyOf(a, 'value')] !== undefined ? same(a[keyOf(a, 'value')], b[keyOf(b, 'value')]) : JSON.stringify(a) === JSON.stringify(b));
 
@@ -85,91 +99,134 @@ const sameEntry = (a: unknown, b: unknown) => (isObj(a) && isObj(b) && a[keyOf(a
  */
 export function applyPatch(doc: Doc, ops: PatchOp[]): Doc {
   const out = structuredClone(doc);
-  for (const o of ops) {
-    if (o.path) { applyAt(out, o.op, parsePath(o.path), o.value); continue; }
-    if (o.op === 'remove') throw new ScimError(400, 'A remove operation needs a "path"', 'noTarget');
-    if (!isObj(o.value)) throw new ScimError(400, `A ${o.op} operation without "path" needs an object value`, 'invalidValue');
-    for (const [k, v] of Object.entries(o.value)) {
-      if (/^(id|meta|schemas)$/i.test(k)) continue;
-      if (/^urn:[^[\]]*:(user|group)$/i.test(k) && isObj(v)) {
-        // A whole schema object (the core one, or an extension such as the enterprise User): its sub-attributes one by one, so the
-        // ones already stored stay.
-        const core = CORE_PREFIX.test(k + ':');
-        const key = keyOf(out, k);
-        const prev = own(out, key);
-        const box = core ? out : isObj(prev) ? prev : (out[key] = {} as Doc);
-        for (const [sk, sv] of Object.entries(v)) applyAt(box, o.op, parsePath(sk), sv);
-        continue;
-      }
-      applyAt(out, o.op, parsePath(k), v);
-    }
-  }
+  for (const o of ops) applyOp(out, o);
   return out;
 }
 
-function applyAt(root: Doc, op: PatchOp['op'], p: ParsedPath, value: unknown): void {
-  if (/^(id|meta|schemas)$/i.test(p.attr) && !p.container) return;
-  let box = root;
-  if (p.container) {
-    const ck = keyOf(root, p.container);
-    const c = own(root, ck);
-    if (isObj(c)) box = c;
-    else { if (op === 'remove') return; box = root[ck] = {} as Doc; }
+function applyOp(out: Doc, o: PatchOp): void {
+  if (o.path) {
+    applyAt(out, o.op, parsePath(o.path), o.value);
+    return;
   }
+  if (o.op === 'remove') throw new ScimError(400, 'A remove operation needs a "path"', 'noTarget');
+  if (!isObj(o.value)) throw new ScimError(400, `A ${o.op} operation without "path" needs an object value`, 'invalidValue');
+  for (const [k, v] of Object.entries(o.value)) applyPathless(out, o.op, k, v);
+}
+
+/** One key of a path-less add/replace value. */
+function applyPathless(out: Doc, op: PatchOp['op'], k: string, v: unknown): void {
+  if (READ_ONLY.test(k)) return;
+  if (SCHEMA_KEY.test(k) && isObj(v)) {
+    // A whole schema object (the core one, or an extension such as the enterprise User): its sub-attributes one by one, so the
+    // ones already stored stay.
+    const box = CORE_PREFIX.test(k + ':') ? out : objectAt(out, keyOf(out, k));
+    for (const [sk, sv] of Object.entries(v)) applyAt(box, op, parsePath(sk), sv);
+    return;
+  }
+  applyAt(out, op, parsePath(k), v);
+}
+
+function applyAt(root: Doc, op: PatchOp['op'], p: ParsedPath, value: unknown): void {
+  if (READ_ONLY.test(p.attr) && !p.container) return;
+  const box = containerOf(root, op, p.container);
+  if (!box) return;
   const k = keyOf(box, p.attr);
   const cur = own(box, k);
+  if (op === 'remove') removeAt(box, k, cur, p, value);
+  else if (p.filter) setFiltered(box, k, cur, p.filter, p.sub, value);
+  else if (p.sub) setSub(box, k, cur, p.sub, value);
+  else setValue(box, k, cur, op, value);
+}
 
-  if (op === 'remove') {
-    if (p.filter) {
-      if (!Array.isArray(cur)) return;
-      if (p.sub) { for (const el of cur) if (matches(el, p.filter)) delete (el as Doc)[keyOf(el as Doc, p.sub)]; return; }
-      box[k] = cur.filter((el) => !matches(el, p.filter!));
-      return;
-    }
-    if (p.sub) {
-      for (const el of Array.isArray(cur) ? cur : [cur]) if (isObj(el)) delete el[keyOf(el, p.sub)];
-      return;
-    }
-    // Entra removes members with a value array instead of a filter: only those entries go.
-    if (Array.isArray(cur) && value !== undefined && value !== null) {
-      const drop = Array.isArray(value) ? value : [value];
-      box[k] = cur.filter((el) => !drop.some((d) => sameEntry(el, d)));
-      return;
-    }
-    delete box[k];
-    return;
-  }
+/** The object a path writes into: the resource itself, or its extension object (created, except for a remove: nothing to remove then). */
+function containerOf(root: Doc, op: PatchOp['op'], container: string | undefined): Doc | undefined {
+  if (!container) return root;
+  const ck = keyOf(root, container);
+  const c = own(root, ck);
+  if (isObj(c)) return c;
+  if (op === 'remove') return undefined;
+  return objectAt(root, ck);
+}
 
+function removeAt(box: Doc, k: string, cur: unknown, p: ParsedPath, value: unknown): void {
   if (p.filter) {
-    const list = Array.isArray(cur) ? cur : [];
-    const hits = list.filter((el) => matches(el, p.filter!));
-    if (!hits.length) {
-      // No entry yet (Entra replaces emails[type eq "work"].value on a user created without one): create it from the filter.
-      const el: Doc = Object.fromEntries(p.filter.map((c) => [c.path, c.value]));
-      if (p.sub) el[p.sub] = value; else if (isObj(value)) Object.assign(el, value);
-      box[k] = [...list, el];
-      return;
-    }
-    for (const el of hits) {
-      if (p.sub) (el as Doc)[keyOf(el as Doc, p.sub)] = value;
-      else if (isObj(value)) Object.assign(el as Doc, value);
-    }
+    removeFiltered(box, k, cur, p.filter, p.sub);
     return;
   }
-
   if (p.sub) {
-    if (Array.isArray(cur)) { for (const el of cur) if (isObj(el)) el[keyOf(el, p.sub)] = value; return; }
-    const obj = isObj(cur) ? cur : (box[k] = {} as Doc) as Doc;
-    obj[keyOf(obj, p.sub)] = value;
+    for (const el of Array.isArray(cur) ? cur : [cur]) {
+      if (isObj(el)) delete el[keyOf(el, p.sub)];
+    }
     return;
   }
+  // Entra removes members with a value array instead of a filter: only those entries go.
+  if (Array.isArray(cur) && value !== undefined && value !== null) {
+    const drop = Array.isArray(value) ? value : [value];
+    box[k] = cur.filter((el) => !drop.some((d) => sameEntry(el, d)));
+    return;
+  }
+  delete box[k];
+}
 
-  if (op === 'add' && (Array.isArray(cur) || Array.isArray(value))) {
-    const list = Array.isArray(cur) ? [...cur] : cur === undefined || cur === null ? [] : [cur];
-    for (const v of Array.isArray(value) ? value : [value]) if (!list.some((el) => sameEntry(el, v))) list.push(v);
-    box[k] = list;
+function removeFiltered(box: Doc, k: string, cur: unknown, filter: EqClause[], sub: string | undefined): void {
+  if (!Array.isArray(cur)) return;
+  if (!sub) {
+    box[k] = cur.filter((el) => !matches(el, filter));
     return;
   }
-  if (op === 'add' && isObj(cur) && isObj(value)) { Object.assign(cur, value); return; }
+  for (const el of cur) {
+    if (matches(el, filter)) delete el[keyOf(el, sub)];
+  }
+}
+
+function setFiltered(box: Doc, k: string, cur: unknown, filter: EqClause[], sub: string | undefined, value: unknown): void {
+  const list: unknown[] = Array.isArray(cur) ? cur : [];
+  const hits = list.filter((el): el is Doc => matches(el, filter));
+  if (!hits.length) {
+    // No entry yet (Entra replaces emails[type eq "work"].value on a user created without one): create it from the filter.
+    const el: Doc = Object.fromEntries(filter.map((c) => [c.path, c.value]));
+    if (sub) el[sub] = value;
+    else if (isObj(value)) Object.assign(el, value);
+    box[k] = [...list, el];
+    return;
+  }
+  for (const el of hits) {
+    if (sub) el[keyOf(el, sub)] = value;
+    else if (isObj(value)) Object.assign(el, value);
+  }
+}
+
+function setSub(box: Doc, k: string, cur: unknown, sub: string, value: unknown): void {
+  if (Array.isArray(cur)) {
+    for (const el of cur) {
+      if (isObj(el)) el[keyOf(el, sub)] = value;
+    }
+    return;
+  }
+  const obj = objectAt(box, k);
+  obj[keyOf(obj, sub)] = value;
+}
+
+function setValue(box: Doc, k: string, cur: unknown, op: PatchOp['op'], value: unknown): void {
+  if (op === 'add' && (Array.isArray(cur) || Array.isArray(value))) {
+    box[k] = withEntries(cur, value);
+    return;
+  }
+  if (op === 'add' && isObj(cur) && isObj(value)) {
+    Object.assign(cur, value);
+    return;
+  }
   box[k] = value;
+}
+
+/** `cur` as a list (a single value becomes one entry) with the entries of `value` it does not hold yet appended. */
+function withEntries(cur: unknown, value: unknown): unknown[] {
+  let list: unknown[];
+  if (Array.isArray(cur)) list = [...cur];
+  else if (cur === undefined || cur === null) list = [];
+  else list = [cur];
+  for (const v of Array.isArray(value) ? value : [value]) {
+    if (!list.some((el) => sameEntry(el, v))) list.push(v);
+  }
+  return list;
 }

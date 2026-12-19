@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFilter } from './scim-filter.js';
 import { applyPatch, parsePath, readOps } from './scim-patch.js';
-import { ScimError, paging, primaryEmail, scimBool } from './scim-protocol.js';
+import { ScimError, emailShape, looksLikeEmail, paging, primaryEmail, scimBool } from './scim-protocol.js';
 import { groupFields, userDoc, userFields } from './scim-resources.js';
 import { defaultRoleMapper } from './scim-roles.js';
 
@@ -173,4 +173,34 @@ test('roles: nothing managed before any group has a role; then highest group rol
   assert.equal(r([], true), 'viewer');
   assert.equal(r(['member', 'admin', 'viewer'], true), 'admin');
   assert.equal(r(['member'], true), 'member');
+});
+
+test('e-mail shape: same answers as the former /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/ on the edge cases', () => {
+  const yes = ['a@b.c', 'x.y+z@sub.example.org', 'a@b.c.d', 'a@b..c', 'a@b.c.', 'a@-.-', 'é@ü.fr'];
+  const no = ['', '@', 'a@', '@b.c', 'a@b', 'a@b.', 'a@.b', 'a@.', 'a@.b.', 'a@@b.c', 'a@b@c.d', 'a b@c.d', 'a@b.c ', ' a@b.c', 'a@b .c', 'a@b.c\n', 'a@b .c', 'ab.c'];
+  for (const s of yes) assert.equal(emailShape(s), true, s);
+  for (const s of no) assert.equal(emailShape(s), false, JSON.stringify(s));
+  assert.equal(looksLikeEmail(`${'a'.repeat(240)}@example.org`), true);
+  assert.equal(looksLikeEmail(`${'a'.repeat(243)}@example.org`), false); // 255 characters
+});
+
+test('e-mail shape and filter tokens stay linear on long adversarial input', () => {
+  const t0 = performance.now();
+  assert.equal(emailShape('a@' + 'a.'.repeat(200_000) + '@'), false);
+  assert.equal(emailShape('a@' + 'a'.repeat(400_000)), false);
+  assert.equal(emailShape('a@' + '.'.repeat(400_000) + 'a'), true);
+  assert.equal(emailShape('@'.repeat(400_000)), false);
+  assert.equal(emailShape('a@' + 'a.'.repeat(200_000) + ' '), false);
+  // A filter at its 1000-character limit: one long word, one long quoted value full of escapes.
+  assert.deepEqual(parseFilter(`${'a'.repeat(990)} eq true`), [{ path: 'a'.repeat(990), value: true }]);
+  assert.deepEqual(parseFilter(`a eq "${'\\"'.repeat(495)}"`), [{ path: 'a', value: '"'.repeat(495) }]);
+  scimErr(() => parseFilter(`a eq "${'\\'.repeat(990)}`), 400, 'invalidFilter');
+  assert.ok(performance.now() - t0 < 1000, `took ${performance.now() - t0} ms`);
+});
+
+test('filter tokens: escapes, brackets, white space and unexpected characters', () => {
+  assert.deepEqual(parseFilter('a eq "x\\ny\\tz\\q"'), [{ path: 'a', value: 'x\ny\tzq' }]);
+  assert.deepEqual(parseFilter('\ta eq\n"b"  and  m[ v  eq  null ]'), [{ path: 'a', value: 'b' }, { path: 'm.v', value: null }]);
+  assert.deepEqual(parseFilter('a.b:c$d-e_f eq ""'), [{ path: 'a.b:c$d-e_f', value: '' }]);
+  for (const bad of ['a eq "x\\', 'a eq "x', 'a eq "x" and b eq é', 'a ! "b"', 'a eq "b" (', 'a eq "b" and ']) scimErr(() => parseFilter(bad), 400, 'invalidFilter');
 });
