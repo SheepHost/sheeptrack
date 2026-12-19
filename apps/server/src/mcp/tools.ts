@@ -52,6 +52,8 @@ export interface Tool {
   /** Not a write (no write scope needed, gated by optIn) but not read-only either: it can store data or spend budget.
    *  Advertised to clients with readOnlyHint false. */
   sideEffects?: boolean;
+  /** Capabilities the tool needs besides the one its write scope implies (a read tool built from replay events needs view_replays). */
+  needs?: Capability[];
   description: string;
   input: z.ZodRawShape;
   run(ctx: ToolCtx, args: any): Promise<unknown>;
@@ -290,7 +292,7 @@ export const TOOLS: Tool[] = [
   },
   ...RESULT_TOOLS,
   {
-    name: 'summarize_session', write: false, resource: 'sessions', optIn: true, sideEffects: true,
+    name: 'summarize_session', write: false, resource: 'sessions', optIn: true, sideEffects: true, needs: ['view_replays'],
     description: 'AI summary of one session replay, built from its anonymized events (not the video): summary, user intent, outcome (success/failure/unclear), friction points, steps to reproduce when a bug was seen, and timeline segments (ms, good/bad/neutral). Returns the stored summary unless regenerate is true or none exists; generating one counts against the organization\'s monthly AI summary allowance. No user identifier is returned or sent to the model.',
     input: {
       sessionId: z.string().min(1).max(200).describe('Session id, as in the dashboard URL /sessions/<id>'),
@@ -393,9 +395,9 @@ const WRITE_CAPABILITY: Partial<Record<Resource, Capability>> = {
   flags: 'manage_flags', experiments: 'manage_experiments', cohorts: 'manage_cohorts', dashboards: 'edit_dashboards', errors: 'manage_issues',
 };
 /** Capabilities a tool needs. Read tools return aggregates and configuration only (never person-level data), so they need none. */
-export const toolCapabilities = (t: Pick<Tool, 'write' | 'resource'>): Capability[] => {
+export const toolCapabilities = (t: Pick<Tool, 'write' | 'resource' | 'needs'>): Capability[] => {
   const c = t.write ? WRITE_CAPABILITY[t.resource] : undefined;
-  return c ? [c] : [];
+  return [...(c ? [c] : []), ...(t.needs ?? [])];
 };
 
 /**
