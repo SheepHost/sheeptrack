@@ -118,7 +118,8 @@ function rowsHtml(rows: Metric[], max: number | null, lang: Lang, t: Translate, 
 function widgetBody(w: WidgetSummary, lang: Lang, t: Translate): string {
   if (w.state === 'unavailable') return note(t('unavailable'));
   if (w.state === 'empty') return note(t('empty'));
-  const rows = w.rows.length ? rowsHtml(w.rows, w.bars ? maxOf(w.rows) : null, lang, t, 10) : '';
+  const barMax = w.bars ? maxOf(w.rows) : null;
+  const rows = w.rows.length ? rowsHtml(w.rows, barMax, lang, t, 10) : '';
   const lists = w.lists.map((l) => `<div style="margin-top:12px;font-size:12px;font-weight:600;color:${MUTED};">${esc(l.title)}</div>${rowsHtml(l.rows, maxOf(l.rows), lang, t, 4)}`).join('');
   return headlineHtml(w.headline, lang, t) + rows + lists;
 }
