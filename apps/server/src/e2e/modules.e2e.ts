@@ -4,7 +4,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MODULE_KEYS } from '../modules/keys.js';
-import { Client, grantModules, signup, ssoLoaded, start, type Harness } from './harness.js';
+import { Client, editionProvides, grantModules, signup, ssoLoaded, start, type Harness } from './harness.js';
 
 const denied = new Set<string>();
 
@@ -56,18 +56,44 @@ test('sso: setting it up is a 402 for A with a stable body, B gets past the guar
   assert.equal((await A.client.req('DELETE', `/api/v1/organizations/${A.orgId}/sso`)).status, 204);
 });
 
-test('ai_replay: the module key stays, but its routes are gone (A and B alike get a plain "Cannot ..." 404)', async () => {
-  const p = (await A.client.req('POST', '/api/v1/projects', { name: 'm' })).json;
+/** A plain Nest "no such route" 404, as opposed to a 404 answered by a route. */
+const noRoute = (r: { status: number; json: any; text: string }, what: string) => {
+  assert.equal(r.status, 404, `${what}: ${r.text}`);
+  assert.match(String(r.json?.message), /^Cannot /, `${what}: ${r.text}`);
+};
+
+test('ai_replay: the per-organization key routes of the old version are gone for good', async () => {
   for (const c of [A, B]) {
     for (const [method, path] of [
-      ['GET', `/api/v1/projects/${p.id}/sessions/ses_none/ai-summary`], ['POST', `/api/v1/projects/${p.id}/sessions/ses_none/ai-summary`],
       ['GET', `/api/v1/organizations/${c.orgId}/ai`], ['PUT', `/api/v1/organizations/${c.orgId}/ai/key`], ['DELETE', `/api/v1/organizations/${c.orgId}/ai/key`],
-    ] as const) {
-      const r = await c.client.req(method, path, method === 'GET' || method === 'DELETE' ? undefined : {});
-      assert.equal(r.status, 404, `${method} ${path}: ${r.text}`);
-      assert.match(String(r.json?.message), /^Cannot /, `${method} ${path}: ${r.text}`);
-    }
+    ] as const) noRoute(await c.client.req(method, path, method === 'PUT' ? {} : undefined), `${method} ${path}`);
   }
   const mods = (await A.client.req('GET', `/api/v1/organizations/${A.orgId}/modules`)).json.modules;
-  assert.ok('ai_replay' in mods, 'the key is still reported: licences already issued name it');
+  assert.ok('ai_replay' in mods);
+});
+
+test('ai_replay (commercial edition only): the summary routes are absent in the community edition', async (t) => {
+  if (await editionProvides('ai_replay')) return t.skip('edition loaded: covered by the test below and by ee/server/src/e2e/replay-ai.e2e.ts');
+  const p = (await B.client.req('POST', '/api/v1/projects', { name: 'm' })).json;
+  for (const [method, path] of [
+    ['GET', `/api/v1/projects/${p.id}/sessions/ses_none/ai-summary`], ['POST', `/api/v1/projects/${p.id}/sessions/ses_none/ai-summary`],
+    ['GET', `/api/v1/organizations/${B.orgId}/ai-summaries`], ['GET', '/api/v1/operator/ai-summaries'],
+  ] as const) noRoute(await B.client.req(method, path, method === 'POST' ? {} : undefined), `${method} ${path}`);
+});
+
+test('ai_replay: A gets a 402 module_required on every summary route, B gets past the guard', async (t) => {
+  if (!(await editionProvides('ai_replay'))) return t.skip('community edition: the routes are in ee/');
+  const pa = (await A.client.req('POST', '/api/v1/projects', { name: 'm' })).json;
+  const pb = (await B.client.req('POST', '/api/v1/projects', { name: 'm' })).json;
+  for (const method of ['GET', 'POST'] as const) {
+    const a = await A.client.req(method, `/api/v1/projects/${pa.id}/sessions/ses_none/ai-summary`, method === 'POST' ? {} : undefined);
+    assert.equal(a.status, 402, a.text);
+    assert.equal(a.json.error, 'module_required');
+    assert.equal(a.json.module, 'ai_replay');
+    const b = await B.client.req(method, `/api/v1/projects/${pb.id}/sessions/ses_none/ai-summary`, method === 'POST' ? {} : undefined);
+    assert.equal(b.status, 404, b.text);
+    assert.doesNotMatch(String(b.json?.message), /^Cannot /, 'the route answered: the session does not exist');
+  }
+  assert.equal((await A.client.req('GET', `/api/v1/organizations/${A.orgId}/ai-summaries`)).status, 402);
+  assert.equal((await B.client.req('GET', `/api/v1/organizations/${B.orgId}/ai-summaries`)).status, 200);
 });

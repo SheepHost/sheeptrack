@@ -49,8 +49,13 @@ export async function grantModules(h: Harness, only?: (orgId: string, key: strin
 
 /** True when the commercial edition, with its SSO module, is loaded by the app (the app and this call read the same environment). */
 export async function ssoLoaded(): Promise<boolean> {
+  return editionProvides('sso');
+}
+
+/** True when the commercial edition is loaded and ships the code of module `key`. */
+export async function editionProvides(key: string): Promise<boolean> {
   const { loadEdition } = await import('../modules/ee-loader.js');
-  return !!(await loadEdition()).edition?.provides?.includes('sso');
+  return !!(await loadEdition()).edition?.provides?.includes(key);
 }
 
 /** Cookie-jar client that echoes the CSRF cookie like the dashboard does. */

@@ -63,14 +63,49 @@ a URL the same way, so their clicks do not share the same grid. An event is `mob
 - `GET .../heatmaps/clicks|scroll|snapshot` accept `device=desktop|mobile`. Without this parameter, devices are added together (previous
   behavior); the `clicks` response also gives `devices` (clicks per device).
 
-## AI session summaries (not available yet)
+## AI session summaries (module `ai_replay`)
 
-The summaries were removed. The `ai_replay` module key still exists (licences already issued stay valid) and is shown as "coming soon"; a future version will call the Anthropic API directly.
+On the session page, the *AI summary* tab writes a short account of the visit: what the visitor tried to do, whether it worked, the phases
+(click one to jump there in the player), the friction points and the steps to reproduce. Included in Premium and Enterprise; self-hosted, it
+comes with a licence that lists `ai_replay`. The code is in `ee/server/src/replay-ai`.
 
-- The variables `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `REPLAY_AI_*` are no longer read. They can be deleted from the environment of existing deployments.
-- The routes `.../sessions/:sid/ai-summary`, the *Organization > AI* tab (organization key) and the MCP tool `summarize_session` are gone.
-- The tables and columns they used are kept, unused: `replay_ai_summaries` and `organizations.ai_api_key`, `ai_api_key_hint`, `ai_api_key_set_at`. Existing rows stay in the organization export and are deleted with their session or organization as before. A key saved earlier stays encrypted in the database and is never returned by the API.
-- The anonymized timeline (`apps/server/src/core/timeline.ts`) stays in the core: the MCP filters use it, and the future summaries will build on it.
+**Key.** One Anthropic API key for the whole instance, in the server environment: `ANTHROPIC_API_KEY` (from the Claude Console). There is no
+per-organization key. Without it the module still loads; members see "AI summaries are not configured on this instance" and
+*Administration > AI summaries* says the key is missing. Restart the server after setting or changing it. The key is never stored in the
+database nor returned by the API. `ANTHROPIC_BASE_URL` is only for a gateway or proxy in front of the API; leave it unset otherwise.
+
+**Model and cost.** `claude-haiku-5-5` through the Messages API (official `@anthropic-ai/sdk`, structured output, effort `low`). One summary is
+one call with a few thousand tokens of text (the anonymized timeline is capped at 400 lines) and up to 8,000 output tokens: about a tenth of a
+US cent for a typical session at $0.10 / $0.50 per million input / output tokens. Anthropic bills the instance key. The log line
+`Summary of session ...: N in / M out tokens, $X` gives the real figures; each row of `replay_ai_summaries` also keeps the tokens and cost.
+
+**Monthly cap.** The operator sets how many summaries each organization may generate per calendar month (UTC) in *Administration > AI
+summaries* (`ai_replay_settings.summaries_per_month`, default 500, 0 turns summaries off; route `PATCH /api/v1/operator/ai-summaries`, written
+to the operator journal). The count is the `ai_summaries` metric of `org_usage`. Every generation counts, a regeneration too; a failed call
+does not (its slot is given back). At the cap, `POST .../ai-summary` answers **429** `ai_summary_limit` with `used`, `cap`, `resetsAt` and
+`Retry-After`; reading a stored summary is never capped. Members see the month's use under the summary and in *Organization > Usage*.
+
+**Failures.** The provider refusing the key gives **503** `ai_unavailable` with `reason: key_rejected` (the dashboard asks the member to tell
+the operator); an overloaded or unreachable API (one retry, 45 s timeout) or an unreadable answer gives 503 with `unavailable` or
+`invalid_output`. Nothing is stored and nothing is counted. Upstream 429s are reported as 503, never as the organization's cap.
+
+**One run per session.** Concurrent requests for the same session and language share one call and one slot; a request in the other language
+waits for it, then runs. This holds within one server process: with several replicas behind a load balancer, two replicas can each run
+one for the same session (both are counted, the last one is kept).
+
+**Personal data.** Only the anonymized timeline built by `apps/server/src/core/timeline.ts` is sent: page paths with ids replaced by `:param`,
+no query string or fragment, element types instead of texts, "value masked" for inputs, error types without their message, custom events by
+name without their properties, no distinct id, e-mail, IP or user agent. The text of the timeline is framed as data in the prompt (instructions
+written in a visited page are not followed). A test (`ee/server/src/replay-ai/replay-ai.test.ts`) checks the raw request for e-mails, typed
+values, ids in URLs and custom property values. Summaries are written in French or English, following the language of the member who asks;
+the language is stored and a member reading in the other one is offered a regeneration. They are deleted with their session, purged with the
+replay retention, and included in the organization and person exports.
+
+**MCP.** The `summarize_session` tool is opt-in per project (*Settings > AI agents*), needs the `sessions` scope and the module. It returns the
+stored summary, or generates one (counted like a click in the dashboard). Without the edition, the tool is not offered.
+
+**Old data.** The `organizations.ai_api_key*` columns of the earlier version stay, unused. Summaries written by that version have no language
+and are shown as they are.
 
 ## S3 export (module `s3_export`)
 
@@ -247,7 +282,7 @@ Model: self-hosted is 100 % free with no limit (`TENANCY_MODE` ≠ `multi`: neve
 
 The quotas (a column per plan) are in the `billing_settings` table and can be changed without redeploying (see 3). An organization has **a single
 Stripe subscription** with a single line (the plan's price). Without Stripe (multi without `STRIPE_SECRET_KEY`), only the plans assigned by the
-operator apply, as before. The plan is derived from the subscription's price, never from user input. `ai_replay` is in no plan (the feature does not exist yet); the plan page shows it as coming soon. The module lists are read at request time, so a subscription created while `ai_replay` was listed just stops getting it.
+operator apply, as before. The plan is derived from the subscription's price, never from user input. `ai_replay` (AI summaries) comes with Premium and Enterprise; a module of a plan that has not shipped yet is shown as coming soon and granted nothing. The module lists are read at request time, so a subscription gets a module as soon as it ships.
 
 **Seat = organization member.** The 3-seat minimum is enforced by the server (400 when creating the payment and on each
 change), not by the Stripe price. The server also refuses to go below the current number of members (409). When an Enterprise

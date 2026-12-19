@@ -185,6 +185,9 @@ What a key sees depends on three things: the project's ticked tool list, the "Al
 | `create_annotation`, `create_dashboard`, `add_dashboard_widget` | dashboards | yes | no |
 | `create_cohort` | cohorts | yes | no |
 | `create_flag` | flags | yes | no |
+| `summarize_session` | sessions | no (but counted) | no, opt-in |
+
+`summarize_session` (module `ai_replay`, commercial edition) returns the AI summary of a session: the stored one, or a new one written from the anonymized timeline when there is none or `regenerate` is true. A new one counts against the organization's monthly allowance, so the tool is never in the default list even though it writes nothing the key could not read: an admin ticks it. It needs the `read` or `sessions:read` scope; without the instance's `ANTHROPIC_API_KEY` it answers `not_configured`. Without the edition it is not offered.
 
 `toggle_flag` takes `active` (`true` or `false`): the call sets the desired state instead of flipping it, so an agent that retries after a timeout does not undo its own action. (The REST route `POST /flags/{id}/toggle` keeps its behavior: without `active`, it flips.)
 
