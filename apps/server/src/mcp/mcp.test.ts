@@ -7,7 +7,8 @@ import { ANNOTATIONS_LIMIT as SERVICE_ANNOTATIONS_LIMIT } from '../dashboards/da
 import { RateLimiter } from '../core/rate-limiter.js';
 import { mcpCost } from './mcp.controller.js';
 import { APPROXIMATE_NOTE, MIN_GROUP, SUPPRESSED_NOTE, checkValueProperty, scrubFields, suppressSmallGroups, maskPath, maskPathsResult, maskWebResult, pathPattern } from './mask.js';
-import { allowedTools, ANNOTATIONS_LIMIT, annotationView, cohortView, dashboardView, flagView, issueView, summaryView, TOOLS, type ToolCtx } from './tools.js';
+import type { Capability } from '../auth/capabilities.js';
+import { allowedTools,ANNOTATIONS_LIMIT, annotationView, cohortView, dashboardView, flagView, issueView, summaryView, TOOLS, type ToolCtx } from './tools.js';
 
 const READ = TOOLS.filter((t) => !t.write).map((t) => t.name);
 /** The column default: read tools minus the opt-in ones (AI summaries cost a model call). */
@@ -507,4 +508,13 @@ test('create_flag: always a development flag, off by default, no targeting rules
   const row = { id: FLAG_ID, key: 'new_checkout', name: '', environment: 'dev', active: false, rolloutPercent: 100, variants: null, updatedAt: new Date(0) };
   await tool('create_flag').run(fakeCtx({ flags: { create: async (...a: unknown[]) => { seen.push(a); return row; } } }), { key: 'new_checkout', rolloutPercent: 20 });
   assert.deepEqual(seen[0][2], { key: 'new_checkout', environment: 'dev', name: undefined, description: undefined, active: false, rolloutPercent: 20 });
+});
+
+test('summarize_session is built from replay events: a custom role without view_replays loses it, one that keeps it does not', () => {
+  const on = { mcpEnabled: true, mcpTools: ALL, mcpWrite: true };
+  const restriction = (removed: Capability[]) => ({ roleId: 'r', name: 'r', baseRole: 'member' as const, removed });
+  const listed = (removed: Capability[]) => allowedTools(on, ['read', 'write'], { role: 'member', restriction: restriction(removed) }).map((t) => t.name);
+  assert.ok(!listed(['view_replays']).includes('summarize_session'));
+  assert.ok(listed(['export_data']).includes('summarize_session'));
+  assert.ok(allowedTools(on, ['read', 'write']).map((t) => t.name).includes('summarize_session'), 'no custom role: unchanged');
 });
