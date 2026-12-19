@@ -25,7 +25,7 @@ export interface RenderedReport { subject: string; html: string; text: string }
 const INK = '#111111', MUTED = '#5c6670', LINE = '#e3e7ea', TEAL = '#007C80', TINT = '#e6f2f2', BG = '#f4f6f7';
 const FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 
-export const esc = (s: unknown): string => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+export const esc = (s: string | number | null | undefined): string => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 /** Strips what would break a header line or a subject (newlines) and caps the length. */
 export const oneLine = (s: string, max = 120): string => { const t = s.replace(/[\r\n\u2028\u2029]+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
@@ -38,12 +38,21 @@ function formatter(lang: Lang) {
   return { n, compact, one, date };
 }
 
+/** The percent sign, with the narrow no-break space French typography asks for. */
+const percentSign = (lang: Lang): string => (lang === 'fr' ? '\u202f%' : '%');
+
+function formatDuration(seconds: number, nf: Intl.NumberFormat): string {
+  if (seconds < 60) return `${nf.format(seconds)} s`;
+  if (seconds < 3600) return `${nf.format(seconds / 60)} min`;
+  return `${nf.format(seconds / 3600)} h`;
+}
+
 export function formatValue(v: number | null, fmt: Metric['fmt'], lang: Lang): string {
   if (v === null) return '–';
   const f = formatter(lang);
   switch (fmt) {
-    case 'percent': return `${f.one.format(v * 100)}${lang === 'fr' ? '\u202f%' : '%'}`;
-    case 'duration': return v < 60 ? `${f.compact.format(v)} s` : v < 3600 ? `${f.compact.format(v / 60)} min` : `${f.compact.format(v / 3600)} h`;
+    case 'percent': return `${f.one.format(v * 100)}${percentSign(lang)}`;
+    case 'duration': return formatDuration(v, f.compact);
     case 'decimal': return f.n.format(v);
     default: return f.n.format(v);
   }
@@ -61,42 +70,79 @@ export function formatChange(m: Metric, lang: Lang, t: Translate): { text: strin
   const c = change(m);
   if (!c) return null;
   if (c.kind === 'new') return { text: t('new'), arrow: '▲' };
-  if (c.kind === 'flat') return { text: m.fmt === 'percent' ? `0 ${t('pts')}` : `0${lang === 'fr' ? '\u202f%' : '%'}`, arrow: '▬' };
-  const f = formatter(lang);
+  const unit = m.fmt === 'percent' ? ` ${t('pts')}` : percentSign(lang);
+  if (c.kind === 'flat') return { text: `0${unit}`, arrow: '▬' };
   const sign = c.amount > 0 ? '+' : '−';
-  const body = f.one.format(Math.abs(c.amount));
-  return { text: c.kind === 'points' ? `${sign}${body} ${t('pts')}` : `${sign}${body}${lang === 'fr' ? '\u202f%' : '%'}`, arrow: c.amount > 0 ? '▲' : '▼' };
+  const body = formatter(lang).one.format(Math.abs(c.amount));
+  const suffix = c.kind === 'points' ? ` ${t('pts')}` : percentSign(lang);
+  return { text: `${sign}${body}${suffix}`, arrow: c.amount > 0 ? '▲' : '▼' };
+}
+
+const TABLE = (margin: number) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:${margin}px;">`;
+
+function changeSpan(ch: { text: string; arrow: string } | null): string {
+  if (!ch) return '';
+  return ` <span style="color:${MUTED};font-size:12px;white-space:nowrap;">${ch.arrow} ${esc(ch.text)}</span>`;
+}
+
+function barHtml(value: number | null, max: number | null): string {
+  if (!max || max <= 0 || value === null || value <= 0) return '';
+  const width = Math.max(2, Math.round((value / max) * 100));
+  return `${TABLE(4)}<tr><td width="${width}%" height="4" style="background:${TEAL};font-size:0;line-height:0;">&nbsp;</td><td style="font-size:0;line-height:0;">&nbsp;</td></tr></table>`;
 }
 
 function metricHtml(m: Metric, lang: Lang, t: Translate, max: number | null): string {
-  const ch = formatChange(m, lang, t);
-  const value = `<span style="font-weight:600;color:${INK};">${esc(formatValue(m.value, m.fmt, lang))}</span>${ch ? ` <span style="color:${MUTED};font-size:12px;white-space:nowrap;">${ch.arrow} ${esc(ch.text)}</span>` : ''}`;
-  const bar = max && max > 0 && m.value !== null && m.value > 0
-    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:4px;"><tr><td width="${Math.max(2, Math.round((m.value / max) * 100))}%" height="4" style="background:${TEAL};font-size:0;line-height:0;">&nbsp;</td><td style="font-size:0;line-height:0;">&nbsp;</td></tr></table>`
-    : '';
-  return `<tr><td style="padding:6px 0;border-top:1px solid ${LINE};font-size:14px;color:${INK};">${esc(m.label)}${m.tag ? `<div style="font-size:12px;color:${MUTED};">${esc(m.tag)}</div>` : ''}${bar}</td><td align="right" valign="top" style="padding:6px 0 6px 12px;border-top:1px solid ${LINE};font-size:14px;white-space:nowrap;">${value}</td></tr>`;
+  const figure = `<span style="font-weight:600;color:${INK};">${esc(formatValue(m.value, m.fmt, lang))}</span>`;
+  const value = figure + changeSpan(formatChange(m, lang, t));
+  const tag = m.tag ? `<div style="font-size:12px;color:${MUTED};">${esc(m.tag)}</div>` : '';
+  const label = `<td style="padding:6px 0;border-top:1px solid ${LINE};font-size:14px;color:${INK};">${esc(m.label)}${tag}${barHtml(m.value, max)}</td>`;
+  const right = `<td align="right" valign="top" style="padding:6px 0 6px 12px;border-top:1px solid ${LINE};font-size:14px;white-space:nowrap;">${value}</td>`;
+  return `<tr>${label}${right}</tr>`;
+}
+
+const maxOf = (rows: Metric[]): number => Math.max(0, ...rows.map((r) => r.value ?? 0));
+const note = (text: string): string => `<p style="margin:8px 0 0;font-size:14px;color:${MUTED};">${esc(text)}</p>`;
+
+function headlineHtml(h: Metric | undefined, lang: Lang, t: Translate): string {
+  if (!h) return '';
+  const ch = formatChange(h, lang, t);
+  const delta = ch ? ` · ${ch.arrow} ${esc(ch.text)}` : '';
+  const figure = `<div style="margin-top:6px;font-size:30px;line-height:36px;font-weight:700;color:${INK};">${esc(formatValue(h.value, h.fmt, lang))}</div>`;
+  return `${figure}<div style="font-size:13px;color:${MUTED};">${esc(h.label)}${delta}</div>`;
+}
+
+function rowsHtml(rows: Metric[], max: number | null, lang: Lang, t: Translate, margin: number): string {
+  return `${TABLE(margin)}${rows.map((r) => metricHtml(r, lang, t, max)).join('')}</table>`;
+}
+
+function widgetBody(w: WidgetSummary, lang: Lang, t: Translate): string {
+  if (w.state === 'unavailable') return note(t('unavailable'));
+  if (w.state === 'empty') return note(t('empty'));
+  const rows = w.rows.length ? rowsHtml(w.rows, w.bars ? maxOf(w.rows) : null, lang, t, 10) : '';
+  const lists = w.lists.map((l) => `<div style="margin-top:12px;font-size:12px;font-weight:600;color:${MUTED};">${esc(l.title)}</div>${rowsHtml(l.rows, maxOf(l.rows), lang, t, 4)}`).join('');
+  return headlineHtml(w.headline, lang, t) + rows + lists;
 }
 
 function widgetHtml(w: WidgetSummary, lang: Lang, t: Translate): string {
   const head = `<div style="font-size:13px;font-weight:600;color:${MUTED};letter-spacing:.02em;">${esc(w.title)}</div>`;
-  let body: string;
-  if (w.state === 'unavailable') body = `<p style="margin:8px 0 0;font-size:14px;color:${MUTED};">${esc(t('unavailable'))}</p>`;
-  else if (w.state === 'empty') body = `<p style="margin:8px 0 0;font-size:14px;color:${MUTED};">${esc(t('empty'))}</p>`;
-  else {
-    const h = w.headline;
-    const ch = h ? formatChange(h, lang, t) : null;
-    const headline = h
-      ? `<div style="margin-top:6px;font-size:30px;line-height:36px;font-weight:700;color:${INK};">${esc(formatValue(h.value, h.fmt, lang))}</div><div style="font-size:13px;color:${MUTED};">${esc(h.label)}${ch ? ` · ${ch.arrow} ${esc(ch.text)}` : ''}</div>`
-      : '';
-    const max = w.bars ? Math.max(0, ...w.rows.map((r) => r.value ?? 0)) : null;
-    const rows = w.rows.length ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:10px;">${w.rows.map((r) => metricHtml(r, lang, t, max)).join('')}</table>` : '';
-    const lists = w.lists.map((l) => {
-      const mx = Math.max(0, ...l.rows.map((r) => r.value ?? 0));
-      return `<div style="margin-top:12px;font-size:12px;font-weight:600;color:${MUTED};">${esc(l.title)}</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:4px;">${l.rows.map((r) => metricHtml(r, lang, t, mx)).join('')}</table>`;
-    }).join('');
-    body = headline + rows + lists;
-  }
-  return `<tr><td style="padding:16px 20px;border:1px solid ${LINE};border-radius:8px;background:#ffffff;">${head}${body}</td></tr><tr><td height="12" style="font-size:0;line-height:0;">&nbsp;</td></tr>`;
+  return `<tr><td style="padding:16px 20px;border:1px solid ${LINE};border-radius:8px;background:#ffffff;">${head}${widgetBody(w, lang, t)}</td></tr><tr><td height="12" style="font-size:0;line-height:0;">&nbsp;</td></tr>`;
+}
+
+const SPACER = '<tr><td height="12" style="font-size:0;line-height:0;">&nbsp;</td></tr>';
+
+function testBanner(m: ReportModel, t: Translate): string {
+  if (!m.isTest) return '';
+  return `<tr><td style="padding:10px 14px;margin-bottom:12px;background:${TINT};border-radius:8px;font-size:13px;color:${INK};">${esc(t('test'))}</td></tr>${SPACER}`;
+}
+
+function unsubscribeLink(m: ReportModel, t: Translate): string {
+  if (!m.unsubscribeUrl) return '';
+  return `<br><a href="${esc(m.unsubscribeUrl)}" style="color:${MUTED};text-decoration:underline;">${esc(t('unsubscribe'))}</a>`;
+}
+
+function widgetsHtml(m: ReportModel, t: Translate): string {
+  if (!m.emptyDashboard) return m.widgets.map((w) => widgetHtml(w, m.lang, t)).join('');
+  return `<tr><td style="padding:16px 20px;border:1px solid ${LINE};border-radius:8px;background:#ffffff;font-size:14px;color:${MUTED};">${esc(t('empty.dashboard'))}</td></tr>`;
 }
 
 export function renderReport(m: ReportModel): RenderedReport {
@@ -105,26 +151,25 @@ export function renderReport(m: ReportModel): RenderedReport {
   const dashboard = oneLine(m.dashboardName, 80);
   const subject = t(m.isTest ? 'subject.test' : 'subject', { dashboard, period });
   const anyChange = m.widgets.some((w) => w.headline?.previous !== undefined || w.rows.some((r) => r.previous !== undefined));
-
-  const widgets = m.emptyDashboard
-    ? `<tr><td style="padding:16px 20px;border:1px solid ${LINE};border-radius:8px;background:#ffffff;font-size:14px;color:${MUTED};">${esc(t('empty.dashboard'))}</td></tr>`
-    : m.widgets.map((w) => widgetHtml(w, m.lang, t)).join('');
+  const compare = anyChange ? `<div style="font-size:12px;color:${MUTED};margin-top:2px;">${esc(t('compare'))}</div>` : '';
+  const eyebrow = esc(t('eyebrow', { project: oneLine(m.projectName, 60) }));
+  const footer = esc(t('footer', { org: oneLine(m.orgName, 60) }));
 
   const html = `<!doctype html>
 <html lang="${m.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(subject)}</title></head>
 <body style="margin:0;padding:0;background:${BG};font-family:${FONT};color:${INK};">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${BG};"><tr><td align="center" style="padding:24px 12px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;">
-${m.isTest ? `<tr><td style="padding:10px 14px;margin-bottom:12px;background:${TINT};border-radius:8px;font-size:13px;color:${INK};">${esc(t('test'))}</td></tr><tr><td height="12" style="font-size:0;line-height:0;">&nbsp;</td></tr>` : ''}
+${testBanner(m, t)}
 <tr><td style="padding:0 4px 16px;">
-<div style="font-size:12px;color:${MUTED};letter-spacing:.04em;text-transform:uppercase;">${esc(t('eyebrow', { project: oneLine(m.projectName, 60) }))}</div>
+<div style="font-size:12px;color:${MUTED};letter-spacing:.04em;text-transform:uppercase;">${eyebrow}</div>
 <h1 style="margin:6px 0 4px;font-size:24px;line-height:30px;color:${INK};">${esc(dashboard)}</h1>
 <div style="font-size:14px;color:${MUTED};">${esc(t(m.frequency))} · ${esc(t('period', { period }))}</div>
-${anyChange ? `<div style="font-size:12px;color:${MUTED};margin-top:2px;">${esc(t('compare'))}</div>` : ''}
+${compare}
 </td></tr>
-${widgets}
+${widgetsHtml(m, t)}
 <tr><td align="left" style="padding:8px 4px 20px;"><a href="${esc(m.openUrl)}" style="display:inline-block;padding:11px 20px;background:${TEAL};color:#ffffff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:600;">${esc(t('cta'))}</a></td></tr>
-<tr><td style="padding:12px 4px;border-top:1px solid ${LINE};font-size:12px;line-height:18px;color:${MUTED};">${esc(t('footer', { org: oneLine(m.orgName, 60) }))}${m.unsubscribeUrl ? `<br><a href="${esc(m.unsubscribeUrl)}" style="color:${MUTED};text-decoration:underline;">${esc(t('unsubscribe'))}</a>` : ''}</td></tr>
+<tr><td style="padding:12px 4px;border-top:1px solid ${LINE};font-size:12px;line-height:18px;color:${MUTED};">${footer}${unsubscribeLink(m, t)}</td></tr>
 </table></td></tr></table></body></html>`;
 
   return { subject, html, text: renderText(m, t, period, subject) };
@@ -132,7 +177,19 @@ ${widgets}
 
 function textRow(m: Metric, lang: Lang, t: Translate): string {
   const ch = formatChange(m, lang, t);
-  return `  ${m.label}: ${formatValue(m.value, m.fmt, lang)}${ch ? ` (${ch.text})` : ''}${m.tag ? ` - ${m.tag}` : ''}`;
+  const delta = ch ? ` (${ch.text})` : '';
+  const tag = m.tag ? ` - ${m.tag}` : '';
+  return `  ${m.label}: ${formatValue(m.value, m.fmt, lang)}${delta}${tag}`;
+}
+
+function widgetText(w: WidgetSummary, lang: Lang, t: Translate): string[] {
+  const out = [w.title];
+  if (w.state === 'unavailable') return [...out, `  ${t('unavailable')}`];
+  if (w.state === 'empty') return [...out, `  ${t('empty')}`];
+  if (w.headline) out.push(textRow(w.headline, lang, t));
+  for (const r of w.rows) out.push(textRow(r, lang, t));
+  for (const l of w.lists) out.push(`  ${l.title}`, ...l.rows.map((r) => `  ${textRow(r, lang, t)}`));
+  return out;
 }
 
 function renderText(m: ReportModel, t: Translate, period: string, subject: string): string {
@@ -140,17 +197,8 @@ function renderText(m: ReportModel, t: Translate, period: string, subject: strin
   if (m.isTest) out.push(t('test'), '');
   out.push(subject, `${t(m.frequency)} - ${t('period', { period })}`, '');
   if (m.emptyDashboard) out.push(t('empty.dashboard'), '');
-  for (const w of m.widgets) {
-    out.push(w.title);
-    if (w.state === 'unavailable') out.push(`  ${t('unavailable')}`);
-    else if (w.state === 'empty') out.push(`  ${t('empty')}`);
-    else {
-      if (w.headline) out.push(textRow(w.headline, m.lang, t));
-      for (const r of w.rows) out.push(textRow(r, m.lang, t));
-      for (const l of w.lists) { out.push(`  ${l.title}`); for (const r of l.rows) out.push(`  ${textRow(r, m.lang, t)}`); }
-    }
-    out.push('');
-  }
-  out.push(`${t('cta')}: ${m.openUrl}`, '', t('footer', { org: oneLine(m.orgName, 60) }), ...(m.unsubscribeUrl ? [`${t('unsubscribe')}: ${m.unsubscribeUrl}`] : []));
+  for (const w of m.widgets) out.push(...widgetText(w, m.lang, t), '');
+  const unsub = m.unsubscribeUrl ? [`${t('unsubscribe')}: ${m.unsubscribeUrl}`] : [];
+  out.push(`${t('cta')}: ${m.openUrl}`, '', t('footer', { org: oneLine(m.orgName, 60) }), ...unsub);
   return out.join('\n');
 }

@@ -30,7 +30,7 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 const obj = (v: unknown): Record<string, any> => (v && typeof v === 'object' ? (v as Record<string, any>) : {});
 const sum = (v: unknown) => arr<number>(v).reduce((a, b) => a + (num(b) ?? 0), 0);
-const clip = (s: unknown, n = 80) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+const clip = (s: string | number | null | undefined, n = 80) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 export const unavailable = (title: string, type: string): WidgetSummary => ({ title, type, state: 'unavailable', rows: [], bars: false, lists: [] });
 const base = (title: string, type: string): WidgetSummary => ({ title, type, state: 'ok', rows: [], bars: false, lists: [] });
@@ -43,61 +43,84 @@ export function summarize(type: string, title: string, result: unknown, previous
     case 'trends': return trends(s, r, p);
     case 'funnel': return funnel(s, r, p, t);
     case 'web': return web(s, r, p, t);
-    case 'retention': {
-      const rates = arr<number | null>(r.averageRates), unit = r.period === 'week' ? 'retention.week' : 'retention.day';
-      const first = num(rates[1]);
-      if (!rates.length || first === null) return { ...s, state: 'empty' };
-      s.headline = { label: `${t('retention')} · ${t(unit, { n: 1 })}`, value: first, fmt: 'percent' };
-      s.rows = rates.slice(2, 5).flatMap((v, i) => (num(v) === null ? [] : [{ label: t(unit, { n: i + 2 }), value: num(v), fmt: 'percent' as const }]));
-      return s;
-    }
-    case 'paths': {
-      const sessions = num(r.sessions) ?? 0;
-      s.headline = { label: t('sessions'), value: sessions, fmt: 'number' };
-      s.rows = arr<{ source: string; target: string; sessions: number }>(r.transitions).slice(0, 5).map((x) => ({ label: `${clip(x.source, 40)} → ${clip(x.target, 40)}`, value: num(x.sessions), fmt: 'number' }));
-      s.bars = true;
-      return sessions === 0 && !s.rows.length ? { ...s, state: 'empty' } : s;
-    }
-    case 'lifecycle': {
-      const n = sum(r.new), ret = sum(r.returning), res = sum(r.resurrecting), dor = sum(r.dormant);
-      s.headline = { label: t('lc.new'), value: n, fmt: 'number' };
-      s.rows = [{ label: t('lc.returning'), value: ret, fmt: 'number' }, { label: t('lc.resurrecting'), value: res, fmt: 'number' }, { label: t('lc.dormant'), value: dor, fmt: 'number' }];
-      return n + ret + res + dor === 0 ? { ...s, state: 'empty' } : s;
-    }
-    case 'stickiness': {
-      const total = num(r.totalUsers) ?? 0, week = r.interval === 'week';
-      s.headline = { label: t('users'), value: total, fmt: 'number' };
-      s.rows = arr<{ active: number; users: number }>(r.buckets).filter((b) => (num(b.users) ?? 0) > 0).slice(0, TOP_ROWS)
-        .map((b) => ({ label: t(`stickiness${week ? '.week' : ''}.${b.active === 1 ? 'one' : 'other'}` as 'stickiness.one', { n: b.active }), value: num(b.users), fmt: 'number' as const }));
-      s.bars = true;
-      return total === 0 ? { ...s, state: 'empty' } : s;
-    }
-    case 'correlation': {
-      s.rows = arr<{ kind: string; key: string; value?: string; oddsRatio: number; correlation: string }>(r.items).slice(0, 5).map((x) => ({
-        label: x.kind === 'property' ? `${clip(x.key, 40)} = ${clip(x.value, 40)}` : clip(x.key), value: num(x.oddsRatio), fmt: 'decimal' as const,
-        tag: `${t(x.correlation === 'success' ? 'corr.success' : 'corr.failure')} (${t('corr.odds', { x: (num(x.oddsRatio) ?? 0).toFixed(1) })})`,
-      }));
-      return s.rows.length ? s : { ...s, state: 'empty' };
-    }
-    case 'attribution': {
-      s.headline = { label: t('conversions'), value: num(r.conversions) ?? 0, fmt: 'number' };
-      s.rows = arr<{ label: string; lastTouch: number }>(r.rows).slice(0, 5).map((x) => ({ label: `${t('attribution')} · ${clip(x.label)}`, value: num(x.lastTouch), fmt: 'number' }));
-      s.bars = true;
-      return (s.headline.value ?? 0) === 0 && !s.rows.length ? { ...s, state: 'empty' } : s;
-    }
+    case 'retention': return retention(s, r, t);
+    case 'paths': return paths(s, r, t);
+    case 'lifecycle': return lifecycle(s, r, t);
+    case 'stickiness': return stickiness(s, r, t);
+    case 'correlation': return correlation(s, r, t);
+    case 'attribution': return attribution(s, r, t);
     default: return unavailable(title, type); // a widget type this version does not know (a newer dashboard)
   }
 }
 
+const empty = (s: WidgetSummary): WidgetSummary => ({ ...s, state: 'empty' });
+
+function retention(s: WidgetSummary, r: Record<string, any>, t: Translate): WidgetSummary {
+  const rates = arr<number | null>(r.averageRates), unit = r.period === 'week' ? 'retention.week' : 'retention.day';
+  const first = num(rates[1]);
+  if (!rates.length || first === null) return empty(s);
+  s.headline = { label: `${t('retention')} · ${t(unit, { n: 1 })}`, value: first, fmt: 'percent' };
+  s.rows = rates.slice(2, 5).flatMap((v, i) => (num(v) === null ? [] : [{ label: t(unit, { n: i + 2 }), value: num(v), fmt: 'percent' as const }]));
+  return s;
+}
+
+function paths(s: WidgetSummary, r: Record<string, any>, t: Translate): WidgetSummary {
+  const sessions = num(r.sessions) ?? 0;
+  s.headline = { label: t('sessions'), value: sessions, fmt: 'number' };
+  s.rows = arr<{ source: string; target: string; sessions: number }>(r.transitions).slice(0, 5).map((x) => ({ label: `${clip(x.source, 40)} → ${clip(x.target, 40)}`, value: num(x.sessions), fmt: 'number' }));
+  s.bars = true;
+  return sessions === 0 && !s.rows.length ? empty(s) : s;
+}
+
+function lifecycle(s: WidgetSummary, r: Record<string, any>, t: Translate): WidgetSummary {
+  const n = sum(r.new), ret = sum(r.returning), res = sum(r.resurrecting), dor = sum(r.dormant);
+  s.headline = { label: t('lc.new'), value: n, fmt: 'number' };
+  s.rows = [{ label: t('lc.returning'), value: ret, fmt: 'number' }, { label: t('lc.resurrecting'), value: res, fmt: 'number' }, { label: t('lc.dormant'), value: dor, fmt: 'number' }];
+  return n + ret + res + dor === 0 ? empty(s) : s;
+}
+
+function stickiness(s: WidgetSummary, r: Record<string, any>, t: Translate): WidgetSummary {
+  const total = num(r.totalUsers) ?? 0, week = r.interval === 'week';
+  s.headline = { label: t('users'), value: total, fmt: 'number' };
+  s.rows = arr<{ active: number; users: number }>(r.buckets).filter((b) => (num(b.users) ?? 0) > 0).slice(0, TOP_ROWS)
+    .map((b) => ({ label: t(`stickiness${week ? '.week' : ''}.${b.active === 1 ? 'one' : 'other'}` as 'stickiness.one', { n: b.active }), value: num(b.users), fmt: 'number' as const }));
+  s.bars = true;
+  return total === 0 ? empty(s) : s;
+}
+
+function correlation(s: WidgetSummary, r: Record<string, any>, t: Translate): WidgetSummary {
+  s.rows = arr<{ kind: string; key: string; value?: string; oddsRatio: number; correlation: string }>(r.items).slice(0, 5).map((x) => {
+    const label = x.kind === 'property' ? `${clip(x.key, 40)} = ${clip(x.value, 40)}` : clip(x.key);
+    const odds = t('corr.odds', { x: (num(x.oddsRatio) ?? 0).toFixed(1) });
+    return { label, value: num(x.oddsRatio), fmt: 'decimal' as const, tag: `${t(x.correlation === 'success' ? 'corr.success' : 'corr.failure')} (${odds})` };
+  });
+  return s.rows.length ? s : empty(s);
+}
+
+function attribution(s: WidgetSummary, r: Record<string, any>, t: Translate): WidgetSummary {
+  const conversions = num(r.conversions) ?? 0;
+  s.headline = { label: t('conversions'), value: conversions, fmt: 'number' };
+  s.rows = arr<{ label: string; lastTouch: number }>(r.rows).slice(0, 5).map((x) => ({ label: `${t('attribution')} · ${clip(x.label)}`, value: num(x.lastTouch), fmt: 'number' }));
+  s.bars = true;
+  return conversions === 0 && !s.rows.length ? empty(s) : s;
+}
+
+const seriesOf = (r: Record<string, any>): Record<string, any>[] => (r.formula ? [r.formula] : arr<Record<string, any>>(r.series));
+
 function trends(s: WidgetSummary, r: Record<string, any>, p: Record<string, any> | undefined): WidgetSummary {
-  const series = r.formula ? [r.formula] : arr<Record<string, any>>(r.series);
+  const series = seriesOf(r);
   if (!series.length) return { ...s, state: 'empty' };
-  const prevSeries = p ? (p.formula ? [p.formula] : arr<Record<string, any>>(p.series)) : [];
+  const prevSeries = p ? seriesOf(p) : [];
   const key = (x: Record<string, any>) => `${x.label ?? ''}\u0000${x.breakdown ?? ''}`;
   const prev = new Map(prevSeries.map((x) => [key(x), num(x.total)]));
+  /** The same series one period earlier: matched by label, or the only one there is on each side. */
+  const previousOf = (x: Record<string, any>): number | null => {
+    if (prev.has(key(x))) return prev.get(key(x)) ?? null;
+    return prevSeries.length === 1 && series.length === 1 ? num(prevSeries[0].total) : null;
+  };
   const metrics: Metric[] = series.map((x) => ({
     label: clip(x.breakdown ?? x.label ?? x.id), value: num(x.total), fmt: 'number',
-    ...(p ? { previous: prev.has(key(x)) ? (prev.get(key(x)) ?? null) : prevSeries.length === 1 && series.length === 1 ? num(prevSeries[0].total) : null } : {}),
+    ...(p ? { previous: previousOf(x) } : {}),
   }));
   const split = series.some((x) => x.breakdown !== undefined);
   if (split) { s.rows = metrics.slice(0, TOP_ROWS); s.bars = true; }

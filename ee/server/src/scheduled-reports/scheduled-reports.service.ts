@@ -30,6 +30,8 @@ export interface Viewer { id?: string; seeEmails: boolean }
 /** A slot later than this is dropped, not sent: a Monday report that arrives on Wednesday is stale (server down, module back after days). */
 export const LATE_MS = 24 * 3_600_000;
 export const MAX_ATTEMPTS = 3;
+/** Mails of one slot sent at the same time. */
+const SEND_CONCURRENCY = 2;
 /** Wait between two attempts to send to the same recipient. */
 export const RETRY_GAP_MS = 5 * 60_000;
 const TICK_MS = 60_000;
@@ -154,9 +156,10 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
     this.checkRule(dto.frequency, dto.weekday);
     const recipients = await this.assertMembers(orgId, dto.recipients);
     const weekday = dto.frequency === 'weekly' ? dto.weekday! : null;
+    const lockKey = `sheeptrack.report-schedules:${orgId}`;
     const created = await this.prisma.withOrg(orgId, async (tx) => {
       // One lock per organization: two creations at once cannot both pass the count.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.report-schedules:${orgId}`}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
       if ((await tx.reportSchedule.count({ where: { dashboardId } })) >= MAX_SCHEDULES_PER_DASHBOARD) throw bad(`A dashboard holds at most ${MAX_SCHEDULES_PER_DASHBOARD} schedules`, 'limit_reached');
       if ((await tx.reportSchedule.count()) >= MAX_SCHEDULES_PER_ORG) throw bad(`An organization holds at most ${MAX_SCHEDULES_PER_ORG} schedules`, 'limit_reached');
       const row = await tx.reportSchedule.create({
@@ -244,7 +247,13 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
 
   private model(c: Collected, lang: Lang, x: { frequency: Frequency; timeZone: string; orgId: string; projectId: string; dashboardId: string; unsubscribeUrl: string | null; isTest: boolean }): ReportModel {
     // Summaries are written in the recipient's language (labels of the figures), the numbers are the same for everyone.
-    const widgets: WidgetSummary[] = c.widgets.map((w) => (w.failed ? unavailable(w.title, w.type) : summarize(w.type, w.title, w.result, COMPARED.has(w.type) ? w.previous : undefined, translator(lang))));
+    const t = translator(lang);
+    const summaryOf = (w: RawWidget): WidgetSummary => {
+      if (w.failed) return unavailable(w.title, w.type);
+      const previous = COMPARED.has(w.type) ? w.previous : undefined;
+      return summarize(w.type, w.title, w.result, previous, t);
+    };
+    const widgets: WidgetSummary[] = c.widgets.map(summaryOf);
     return {
       lang, frequency: x.frequency, dashboardName: c.name, projectName: c.projectName, orgName: c.orgName, period: periodDays(c.period, x.timeZone), widgets,
       emptyDashboard: c.widgets.length === 0, unsubscribeUrl: x.unsubscribeUrl, isTest: x.isTest,
@@ -312,11 +321,7 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
     if (!(await this.gate.has(orgId, 'scheduled_reports'))) return this.advance(orgId, s, slot, now, { lastError: 'module_required', sent: false });
     if (now.getTime() - slot.getTime() > LATE_MS) return this.advance(orgId, s, slot, now, { lastError: 'missed', sent: false });
 
-    // People who can still receive it: members of the organization (someone removed meanwhile is skipped), not unsubscribed.
-    const recipients = await this.prisma.withOrg(orgId, (tx) => tx.reportRecipient.findMany({ where: { scheduleId: id, unsubscribedAt: null }, select: { userId: true } }));
-    const members = await this.prisma.membership.findMany({
-      where: { organizationId: orgId, userId: { in: recipients.map((r) => r.userId) } }, include: { user: { select: { id: true, email: true, language: true } } },
-    });
+    const members = await this.activeMembers(orgId, id);
     if (!members.length) return this.advance(orgId, s, slot, now, { lastError: 'no_recipients', sent: false });
 
     // One row per (slot, person), created before anything is sent: the unique key decides who sends, and a row already `sent` is never sent again.
@@ -327,29 +332,17 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
 
     if (ready.length) {
       const c = await this.collect(orgId, s.projectId, s.dashboardId, s.frequency as Frequency, s.timeZone, slot);
-      if (!c) return this.advance(orgId, s, slot, now, { lastError: 'dashboard_empty', sent: false });
-      if (!c.widgets.length) {
-        await this.prisma.withOrg(orgId, (tx) => tx.reportDelivery.updateMany({ where: { scheduleId: id, slot, state: 'pending' }, data: { state: 'failed', error: 'dashboard_empty' } }));
+      if (!c?.widgets.length) {
+        // No dashboard any more, or one without widgets: nothing to send, and the people still waiting are given up on.
+        if (c) await this.prisma.withOrg(orgId, (tx) => tx.reportDelivery.updateMany({ where: { scheduleId: id, slot, state: 'pending' }, data: { state: 'failed', error: 'dashboard_empty' } }));
         return this.advance(orgId, s, slot, now, { lastError: 'dashboard_empty', sent: false });
       }
       const byUser = new Map(members.map((m) => [m.userId, m.user]));
-      for (const row of ready) {
-        const user = byUser.get(row.userId)!;
-        // Counted before the mail goes out: a crash while sending still uses up an attempt, so a broken recipient cannot be retried for ever.
-        await this.prisma.withOrg(orgId, (tx) => tx.reportDelivery.update({ where: { scheduleId_slot_userId: { scheduleId: id, slot, userId: row.userId } }, data: { attempts: { increment: 1 } } }));
-        const lang = mailLang(user.language);
-        const unsubscribeUrl = `${config.publicUrl}/api/v1/report-unsubscribe?token=${signUnsubscribe({ orgId, scheduleId: id, userId: row.userId })}`;
-        try {
-          await this.deliver(user.email, this.model(c, lang, { frequency: s.frequency as Frequency, timeZone: s.timeZone, orgId, projectId: s.projectId, dashboardId: s.dashboardId, unsubscribeUrl, isTest: false }));
-          await this.setDelivery(orgId, id, slot, row.userId, { state: 'sent', error: null });
-          sent++;
-        } catch (e) {
-          const final = row.attempts + 1 >= MAX_ATTEMPTS;
-          this.log.warn(`report ${id}: sending to a recipient failed (attempt ${row.attempts + 1}/${MAX_ATTEMPTS}): ${(e as Error).message}`);
-          await this.setDelivery(orgId, id, slot, row.userId, { state: final ? 'failed' : 'pending', error: oneLine((e as Error).message, 200) });
-          if (final) failed++;
-        }
-      }
+      // A few at a time: each recipient has their own delivery row, so they do not depend on each other.
+      const slotFor = limiter(SEND_CONCURRENCY);
+      const outcomes = await Promise.all(ready.map((row) => slotFor(() => this.sendOne(orgId, s, slot, c, row, byUser.get(row.userId)!))));
+      sent += outcomes.filter((o) => o === 'sent').length;
+      failed += outcomes.filter((o) => o === 'failed').length;
     }
 
     const open = rows.length - sent - failed; // still pending: waiting for their next attempt
@@ -360,6 +353,33 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
     }
     await this.advance(orgId, s, slot, now, { lastError: failed ? 'send_failed' : null, sent: sent > 0 });
     await this.prisma.withOrg(orgId, (tx) => tx.reportDelivery.deleteMany({ where: { scheduleId: id, slot: { lt: new Date(slot.getTime() - KEEP_DELIVERIES_DAYS * 86_400_000) } } }));
+  }
+
+  /** People who can still receive it: members of the organization (someone removed meanwhile is skipped), not unsubscribed. */
+  private async activeMembers(orgId: string, scheduleId: string) {
+    const recipients = await this.prisma.withOrg(orgId, (tx) => tx.reportRecipient.findMany({ where: { scheduleId, unsubscribedAt: null }, select: { userId: true } }));
+    return this.prisma.membership.findMany({
+      where: { organizationId: orgId, userId: { in: recipients.map((r) => r.userId) } }, include: { user: { select: { id: true, email: true, language: true } } },
+    });
+  }
+
+  /** One recipient of one slot: counts the attempt, sends, and records how it went. Never throws. */
+  private async sendOne(orgId: string, s: ReportSchedule, slot: Date, c: Collected, row: { userId: string; attempts: number }, user: { email: string; language: string | null }): Promise<'sent' | 'failed' | 'retry'> {
+    // Counted before the mail goes out: a crash while sending still uses up an attempt, so a broken recipient cannot be retried for ever.
+    await this.prisma.withOrg(orgId, (tx) => tx.reportDelivery.update({ where: { scheduleId_slot_userId: { scheduleId: s.id, slot, userId: row.userId } }, data: { attempts: { increment: 1 } } }));
+    const token = signUnsubscribe({ orgId, scheduleId: s.id, userId: row.userId });
+    const unsubscribeUrl = `${config.publicUrl}/api/v1/report-unsubscribe?token=${token}`;
+    const x = { frequency: s.frequency as Frequency, timeZone: s.timeZone, orgId, projectId: s.projectId, dashboardId: s.dashboardId, unsubscribeUrl, isTest: false };
+    try {
+      await this.deliver(user.email, this.model(c, mailLang(user.language), x));
+      await this.setDelivery(orgId, s.id, slot, row.userId, { state: 'sent', error: null });
+      return 'sent';
+    } catch (e) {
+      const final = row.attempts + 1 >= MAX_ATTEMPTS;
+      this.log.warn(`report ${s.id}: sending to a recipient failed (attempt ${row.attempts + 1}/${MAX_ATTEMPTS}): ${(e as Error).message}`);
+      await this.setDelivery(orgId, s.id, slot, row.userId, { state: final ? 'failed' : 'pending', error: oneLine((e as Error).message, 200) });
+      return final ? 'failed' : 'retry';
+    }
   }
 
   private setDelivery(orgId: string, scheduleId: string, slot: Date, userId: string, data: { state: 'pending' | 'sent' | 'failed'; error: string | null }) {

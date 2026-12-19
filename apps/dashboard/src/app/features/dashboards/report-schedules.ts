@@ -19,7 +19,8 @@ const browserZone = (): string => { try { return Intl.DateTimeFormat().resolvedO
 /** The time zones the browser knows, with the browser's own and UTC always present. */
 export function zoneList(own = browserZone()): string[] {
   const known = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? [];
-  return [...new Set([own, 'UTC', ...known])].sort((a, b) => (a === own ? -1 : b === own ? 1 : a.localeCompare(b)));
+  const rank = (z: string) => (z === own ? 0 : 1);
+  return [...new Set([own, 'UTC', ...known])].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 }
 
 /**
@@ -168,7 +169,17 @@ export class ReportSchedules {
     return s.recipients.map((r) => (r.unsubscribed ? `${r.name || r.email} (${this.t('reports.unsubscribed')})` : r.name || r.email)).join(', ') || '-';
   }
 
-  protected pick(id: string, on: boolean) { this.picked.update((p) => { const n = new Set(p); if (on) n.add(id); else n.delete(id); return n; }); }
+  protected pick(id: string, on: boolean) {
+    this.picked.update((p) => {
+      const n = new Set(p);
+      if (on) {
+        n.add(id);
+      } else {
+        n.delete(id);
+      }
+      return n;
+    });
+  }
 
   async load(): Promise<void> {
     const gen = ++this.gen, p = this.projectId(), d = this.dashboardId();
