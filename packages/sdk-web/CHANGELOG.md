@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/SheepHost/sheeptrack/compare/sdk-web-v0.9.1...sdk-web-v0.10.0) (2026-12-19)
+
+
+### Features
+
+* **sdk-web:** use the teal palette for the default consent banner ([#171](https://github.com/SheepHost/sheeptrack/issues/171)) ([362c445](https://github.com/SheepHost/sheeptrack/commit/362c4451ad083593b58fc02f7aab21e59bfe783f))
+
 ## [0.9.1](https://github.com/SheepHost/sheeptrack/compare/sdk-web-v0.9.0...sdk-web-v0.9.1) (2026-12-15)
 
 
