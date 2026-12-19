@@ -15,6 +15,9 @@ Instructions for a coding agent asked to add SheepTrack to an existing project. 
 - The **site origins** (\`https://www.example.com\`, dev server such as \`http://localhost:5173\`). They must be listed in
   ${host}/settings/project > Allowed origins, otherwise browsers get \`403 Origin not allowed\`. You cannot change this list
   with the public key: ask the user to add them, then verify with step 5.
+- The **host**: ${host}, unless the project has an active custom tracking domain (such as \`https://stats.example.com\`, shown in the
+  snippet of ${host}/settings/install). In that case use that domain wherever the SDK host goes below (script URL, \`data-host\`,
+  \`host\` option, doctor and test requests): it only serves the SDK and ingestion, everything else stays on ${host}.
 
 ## 2. Detect the stack and pick one integration
 

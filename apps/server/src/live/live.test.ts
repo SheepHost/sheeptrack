@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NotFoundException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { Restrictions } from '../auth/restrictions.service.js';
 import { PgEventStore, LIVE_CONCURRENCY } from '../analytics/pg-event-store.js';
 import { nextLiveCursor } from '../analytics/sql/events.js';
 import { config } from '../config.js';
@@ -52,7 +53,7 @@ function open(h: Harness) {
     membership: { findUnique: async () => h.membership },
     projectMember: { findUnique: async () => null },
   };
-  const ctrl = new LiveController(analytics as never, auth as never, prisma as never, new Reflector());
+  const ctrl = new LiveController(analytics as never, auth as never, prisma as never, new Reflector(), new Restrictions({} as never));
   const req = { params: { projectId: PID }, headers: {}, cookies: {}, method: 'GET' };
   const msgs: { type?: string; data?: { message?: string } }[] = [];
   let done = false;
@@ -141,7 +142,7 @@ test('live: a failing recheck keeps the stream open and reports a generic error'
     membership: { findUnique: async () => h.membership },
     projectMember: { findUnique: async () => null },
   };
-  const ctrl = new LiveController(analytics as never, { authenticate: async () => h.principal } as never, prisma as never, new Reflector());
+  const ctrl = new LiveController(analytics as never, { authenticate: async () => h.principal } as never, prisma as never, new Reflector(), new Restrictions({} as never));
   const msgs: { type?: string; data?: { message?: string } }[] = [];
   let done = false;
   ctrl.stream({ params: { projectId: PID }, headers: {}, cookies: {}, method: 'GET' } as never, { orgId: ORG, principal: h.principal }, PID, {} as never)
@@ -185,7 +186,7 @@ test('PgEventStore: live polls are not queued behind saturated analytics, and ar
 test('live: at most 5 streams per principal and 100 per organization, a slot comes back when a stream ends or its response closes', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
   const analytics = { scope: async () => ({ orgId: ORG, projectId: PID, tz: 'UTC' }), store: { live: async () => ({ events: [], cursor: null }) } };
-  const ctrl = new LiveController(analytics as never, { authenticate: async () => user() } as never, {} as never, new Reflector());
+  const ctrl = new LiveController(analytics as never, { authenticate: async () => user() } as never, {} as never, new Reflector(), new Restrictions({} as never));
   const principal = (id: string): Principal => ({ kind: 'user', id, orgId: ORG });
   let closeLast = () => {}; // closes the response of the stream opened last
   const stream = (who: Principal, org = ORG) => {

@@ -22,12 +22,12 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
     <div class="page">
       <div class="page-head">
         <h1>{{ t('exp.title') }}</h1><st-help-link view="experiments" />
-        @if (ws.canWrite() && (loading() || rows().length)) { <button st-button variant="primary" type="button" (click)="openNew()"><st-icon [icon]="plus" [size]="16" /> {{ t('exp.new') }}</button> }
+        @if (ws.can('manage_experiments') && (loading() || rows().length)) { <button st-button variant="primary" type="button" (click)="openNew()"><st-icon [icon]="plus" [size]="16" /> {{ t('exp.new') }}</button> }
       </div>
       @if (failed()) {
         <st-empty-state [title]="t('exp.loadError')"><button st-button type="button" (click)="load()">{{ t('exp.retry') }}</button></st-empty-state>
       } @else if (!loading() && !rows().length) {
-        <st-empty-state [title]="t('exp.empty')" [description]="t('exp.emptyHint')" [help]="'experiences'">@if (ws.canWrite()) { <button st-button variant="primary" type="button" (click)="openNew()">{{ t('exp.new') }}</button> }</st-empty-state>
+        <st-empty-state [title]="t('exp.empty')" [description]="t('exp.emptyHint')" [help]="'experiences'">@if (ws.can('manage_experiments')) { <button st-button variant="primary" type="button" (click)="openNew()">{{ t('exp.new') }}</button> }</st-empty-state>
       } @else {
         <st-table [columns]="columns()" [rows]="rows()" [loading]="loading()" [caption]="t('exp.title')" [clickable]="true" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">

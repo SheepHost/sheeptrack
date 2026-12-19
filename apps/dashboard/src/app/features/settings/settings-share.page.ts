@@ -4,6 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
+import { deniedText } from '../observe/denied';
 import { Badge, Button, Column, ConfirmSheet, Table, Toasts } from '../../ui';
 import { SettingsNoProject } from './no-project';
 import { SettingsApi, ShareLink } from './settings.api';
@@ -20,6 +21,8 @@ export const canRevokeLink = (l: ShareLink, admin: boolean): boolean => l.status
     <div class="page">
       @if (!ws.project() && !ws.loading()) {
         <st-settings-no-project />
+      } @else if (!ws.can('view_replays')) {
+        <section class="card stack" data-test="capability-gate"><h2>{{ t('settings.share') }}</h2><p class="muted" role="status">{{ denied() }}</p></section>
       } @else {
         <section class="card stack">
           <header class="card-head"><div><h2>{{ t('settings.share') }}</h2><p class="muted small">{{ t('share.hint') }}</p></div></header>
@@ -61,7 +64,10 @@ export class SettingsSharePage {
     { key: 'status', label: this.t('keys.status') }, { key: 'actions', label: '' },
   ]);
 
-  constructor() { effect(() => { if (this.ws.project()) untracked(() => void this.load()); }); }
+  /** Share links are replays: a custom role without view_replays cannot list them (the server refuses with 403 capability_required). */
+  protected readonly denied = computed(() => deniedText(this.t, this.ws.restriction(), 'view_replays'));
+
+  constructor() { effect(() => { if (this.ws.project() && this.ws.can('view_replays')) untracked(() => void this.load()); }); }
 
   protected canRevoke(l: ShareLink): boolean { return canRevokeLink(l, this.ws.isAdmin()); }
 

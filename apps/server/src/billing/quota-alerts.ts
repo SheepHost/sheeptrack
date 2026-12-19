@@ -10,7 +10,7 @@ export const LIMIT_KEY: Record<QuotaMetric, 'events_per_month' | 'replay_session
  * a quota of 0 means the plan never included that usage, there is nothing to warn about.
  */
 export function alertLevel(used: number, limit: number | null | undefined): 80 | 100 | null {
-  if (limit === undefined || limit === null || Number.isNaN(limit) || limit <= 0) return null;
+  if (typeof limit !== 'number' || Number.isNaN(limit) || limit <= 0) return null;
   if (used >= limit) return 100;
   if (used * 5 >= limit * 4) return 80; // used / limit >= 0.8, in integers
   return null;

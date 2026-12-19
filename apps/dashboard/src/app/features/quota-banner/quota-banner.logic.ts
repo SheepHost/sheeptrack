@@ -19,7 +19,4 @@ export function bannerAlerts(b: Billing | null | undefined): BannerLine[] {
 }
 
 /** What the viewer hid: the same organization, month and alert levels. Any change shows the banner again. */
-export const bannerKey = (org: string, period: string, lines: BannerLine[]) => {
-  const levels = lines.map((l) => l.metric + ':' + l.level).join(',');
-  return `${org}|${period}|${levels}`;
-};
+export const bannerKey = (org: string, period: string, lines: BannerLine[]) => `${org}|${period}|${lines.map((l) => l.metric + ':' + l.level).join(',')}`;

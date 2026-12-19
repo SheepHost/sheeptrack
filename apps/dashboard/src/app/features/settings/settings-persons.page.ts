@@ -3,6 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
+import { deniedText } from '../observe/denied';
 import { Button, Column, ConfirmSheet, Input, Table, Toasts } from '../../ui';
 import { PersonHit, SettingsApi } from './settings.api';
 import { SettingsNoProject } from './no-project';
@@ -24,6 +25,8 @@ export function exportFileName(distinctId: string): string {
         <st-settings-no-project />
       } @else if (!ws.isAdmin()) {
         <section class="card stack"><h2>{{ t('gdpr.title') }}</h2><p class="muted" role="status">{{ t('gdpr.adminOnly') }}</p></section>
+      } @else if (!ws.can('view_personal_data')) {
+        <section class="card stack" data-test="capability-gate"><h2>{{ t('gdpr.title') }}</h2><p class="muted" role="status">{{ denied() }}</p></section>
       } @else {
         <section class="card stack">
           <header class="card-head"><div><h2>{{ t('gdpr.title') }}</h2><p class="muted small">{{ t('gdpr.hint') }}</p></div></header>
@@ -41,7 +44,7 @@ export function exportFileName(distinctId: string): string {
                   @case ('lastSeen') { {{ i18n.date(row.lastSeen) }} }
                   @case ('actions') {
                     <span class="row tight">
-                      <button st-button size="sm" type="button" [loading]="exporting() === row.distinctId" [disabled]="!!exporting()" (click)="exportPerson(row.distinctId)">{{ t('gdpr.export') }}</button>
+                      @if (ws.can('export_data')) { <button st-button size="sm" type="button" [loading]="exporting() === row.distinctId" [disabled]="!!exporting()" (click)="exportPerson(row.distinctId)">{{ t('gdpr.export') }}</button> }
                       <button st-button size="sm" variant="danger" type="button" [disabled]="erasing()" (click)="target.set(row.distinctId)">{{ t('gdpr.erase') }}</button>
                     </span>
                   }
@@ -73,6 +76,7 @@ export class SettingsPersonsPage {
   private readonly toasts = inject(Toasts);
   protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
+  protected readonly denied = computed(() => deniedText(this.t, this.ws.restriction(), 'view_personal_data'));
   protected readonly query = signal('');
   protected readonly queryError = signal('');
   protected readonly error = signal('');

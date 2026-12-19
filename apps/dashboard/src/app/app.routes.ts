@@ -39,6 +39,7 @@ export const routes: Routes = [
       { path: 'consent', redirectTo: ({ queryParams }) => inject(Router).createUrlTree(['/settings/consent'], { queryParams }) },
       { path: 'errors', title: 'nav.errors', data: F, loadChildren: () => import('./features/errors/errors.routes') },
       { path: 'dashboards', title: 'nav.dashboards', data: F, loadChildren: () => import('./features/dashboards/dashboards.routes') },
+      { path: 'alerts', title: 'nav.alerts', loadChildren: () => import('./features/alerts/alerts.routes') },
       { path: 'settings', title: 'nav.settings', loadChildren: () => import('./features/settings/settings.routes') },
       { path: 'organization', title: 'nav.organization', loadChildren: () => import('./features/organization/organization.routes') },
       { path: 'account', title: 'account.title', loadComponent: () => import('./features/settings/settings-account.page').then((m) => m.SettingsAccountPage) },

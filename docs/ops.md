@@ -6,6 +6,7 @@
 |---|---|---|
 | 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of persons (with their identity links and cohort memberships), orphaned identity links, issues not seen within the event retention and replay AI summaries older than the replay retention (all per project, in batches), purge of `consent_logs`, purge of `audit_log` (`AUDIT_LOG_RETENTION_DAYS`, longer with the `audit_log_advanced` module; an organization whose module check fails is skipped until the next run), deletion of organizations whose grace period has elapsed |
 
+| every minute | `alerts` | module `alerts` (see Alerts): evaluates the alert rules whose turn has come, under the `alerts.tick` lock |
 | 03:00 | `reconcile` | S3 blobs without a row / rows without a blob (objects younger than 24 h are ignored) |
 | 03:45 | `metering` | compares `org_usage` with the stored data; a gap > 1 % = warning + metrics `sheeptrack_usage_drift_ratio_max`, `sheeptrack_usage_drift_organizations` |
 | 04:15 | `backup` | `pg_dump` (custom format, compressed) to `s3://<backup bucket>/backups/` (`BACKUP_S3_BUCKET`, the live bucket if unset), 14 days of retention |
@@ -17,7 +18,7 @@ Several replicas: only one runs each task (PostgreSQL session lock).
 ## Database roles
 
 - Owner (`DATABASE_MIGRATE_URL`): owns the tables and functions and runs the migrations. A superuser in the shipped compose files (needed to give `BYPASSRLS` to the backup role).
-- `sheeptrack_app` (`DATABASE_URL`): reads and writes rows, subject to RLS. It cannot create, change or drop anything, truncate a table, read the event partitions or `_prisma_migrations` directly, create temporary objects, or edit `audit_log`, `feature_flag_history`, `consent_logs` and `operator_audit_log` (append-only; the first three can be purged). It runs only the functions it calls; the four functions that run as the owner (`ensure_event_partitions`, `drop_old_event_partitions`, `due_flag_schedules`, `operator_usage`) ignore the caller's temporary objects and refuse arguments the app never sends.
+- `sheeptrack_app` (`DATABASE_URL`): reads and writes rows, subject to RLS. It cannot create, change or drop anything, truncate a table, read the event partitions or `_prisma_migrations` directly, create temporary objects, or edit `audit_log`, `feature_flag_history`, `consent_logs` and `operator_audit_log` (append-only; the first three can be purged). It runs only the functions it calls; the five functions that run as the owner (`ensure_event_partitions`, `drop_old_event_partitions`, `due_flag_schedules`, `operator_usage`, `custom_domain_index`) ignore the caller's temporary objects and refuse arguments the app never sends.
 - `sheeptrack_backup` (`DATABASE_BACKUP_URL`, optional): bypasses RLS and reads every table of this database only (grants per table, no `pg_read_all_data`), writes nothing and runs no function.
 
 `scripts/migrate.mjs` re-applies the role attributes, memberships and database privileges at every start; `src/e2e/db-grants.e2e.ts` checks all of the above. A new migration that adds a function must `GRANT EXECUTE ... TO sheeptrack_app` (functions start with no `EXECUTE` for anyone), and a `SECURITY DEFINER` one must set `search_path = public, pg_temp`.
@@ -27,8 +28,9 @@ Several replicas: only one runs each task (PostgreSQL session lock).
 `DATABASE_MIGRATE_URL` (startup migrations; also the backup connection when `DATABASE_BACKUP_URL` is not set), `DATABASE_BACKUP_URL` (read-only role `sheeptrack_backup` for the backup: the application role is subject to RLS and would see nothing; when set, `entrypoint.sh` starts the server without `DATABASE_MIGRATE_URL`), `METRICS_TOKEN`,
 `OPERATOR_EMAILS` (comma-separated list, verified email required), `REQUIRE_EMAIL_VERIFICATION` (default `true` in multi mode;
 do not set it to `false` in multi-tenant production), `SIGNUP_RATE_PER_HOUR` (default 5 per IP), `ORG_DELETION_GRACE_DAYS` (default 14),
-`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS` (default `false`, see S3 export),
-`EXPORT_CONCURRENCY` (default 2: data exports running at once; each holds a database connection for up to 10 minutes).
+`DEFAULT_PLAN`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (see Billing), `S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS` (default `false`, see S3 export), `ALERTS_ALLOW_PRIVATE_TARGETS` (default `false`, see Alerts),
+`EXPORT_CONCURRENCY` (default 2: data exports running at once; each holds a database connection for up to 10 minutes),
+`CUSTOM_DOMAIN_CNAME_TARGET`, `DOKPLOY_URL`, `DOKPLOY_API_KEY`, `DOKPLOY_APPLICATION_ID`, `DOKPLOY_COMPOSE_ID`, `DOKPLOY_SERVICE_NAME`, `DOKPLOY_PORT` (see Custom tracking domains).
 
 Backup health on `/metrics`: `sheeptrack_backup_last_success_timestamp_seconds` (0 until a backup succeeds since the process started) and `sheeptrack_backup_failures_total`. Alert when the first is older than about 26 hours or the second grows.
 Object storage client: `S3_CONNECT_TIMEOUT_MS` (default 5000), `S3_REQUEST_TIMEOUT_MS` (default 30000, an idle-socket timeout: a transfer
@@ -61,14 +63,49 @@ a URL the same way, so their clicks do not share the same grid. An event is `mob
 - `GET .../heatmaps/clicks|scroll|snapshot` accept `device=desktop|mobile`. Without this parameter, devices are added together (previous
   behavior); the `clicks` response also gives `devices` (clicks per device).
 
-## AI session summaries (not available yet)
+## AI session summaries (module `ai_replay`)
 
-The summaries were removed. The `ai_replay` module key still exists (licences already issued stay valid) and is shown as "coming soon"; a future version will call the Anthropic API directly.
+On the session page, the *AI summary* tab writes a short account of the visit: what the visitor tried to do, whether it worked, the phases
+(click one to jump there in the player), the friction points and the steps to reproduce. Included in Premium and Enterprise; self-hosted, it
+comes with a licence that lists `ai_replay`. The code is in `ee/server/src/replay-ai`.
 
-- The variables `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `REPLAY_AI_*` are no longer read. They can be deleted from the environment of existing deployments.
-- The routes `.../sessions/:sid/ai-summary`, the *Organization > AI* tab (organization key) and the MCP tool `summarize_session` are gone.
-- The tables and columns they used are kept, unused: `replay_ai_summaries` and `organizations.ai_api_key`, `ai_api_key_hint`, `ai_api_key_set_at`. Existing rows stay in the organization export and are deleted with their session or organization as before. A key saved earlier stays encrypted in the database and is never returned by the API.
-- The anonymized timeline (`apps/server/src/core/timeline.ts`) stays in the core: the MCP filters use it, and the future summaries will build on it.
+**Key.** One Anthropic API key for the whole instance, in the server environment: `ANTHROPIC_API_KEY` (from the Claude Console). There is no
+per-organization key. Without it the module still loads; members see "AI summaries are not configured on this instance" and
+*Administration > AI summaries* says the key is missing. Restart the server after setting or changing it. The key is never stored in the
+database nor returned by the API. `ANTHROPIC_BASE_URL` is only for a gateway or proxy in front of the API; leave it unset otherwise.
+
+**Model and cost.** `claude-haiku-5-5` through the Messages API (official `@anthropic-ai/sdk`, structured output, effort `low`). One summary is
+one call with a few thousand tokens of text (the anonymized timeline is capped at 400 lines) and up to 8,000 output tokens: about a tenth of a
+US cent for a typical session at $0.10 / $0.50 per million input / output tokens. Anthropic bills the instance key. The log line
+`Summary of session ...: N in / M out tokens, $X` gives the real figures; each row of `replay_ai_summaries` also keeps the tokens and cost.
+
+**Monthly cap.** The operator sets how many summaries each organization may generate per calendar month (UTC) in *Administration > AI
+summaries* (`ai_replay_settings.summaries_per_month`, default 500, 0 turns summaries off; route `PATCH /api/v1/operator/ai-summaries`, written
+to the operator journal). The count is the `ai_summaries` metric of `org_usage`. Every generation counts, a regeneration too; a failed call
+does not (its slot is given back). At the cap, `POST .../ai-summary` answers **429** `ai_summary_limit` with `used`, `cap`, `resetsAt` and
+`Retry-After`; reading a stored summary is never capped. Members see the month's use under the summary and in *Organization > Usage*.
+
+**Failures.** The provider refusing the key gives **503** `ai_unavailable` with `reason: key_rejected` (the dashboard asks the member to tell
+the operator); an overloaded or unreachable API (one retry, 45 s timeout) or an unreadable answer gives 503 with `unavailable` or
+`invalid_output`. Nothing is stored and nothing is counted. Upstream 429s are reported as 503, never as the organization's cap.
+
+**One run per session.** Concurrent requests for the same session and language share one call and one slot; a request in the other language
+waits for it, then runs. This holds within one server process: with several replicas behind a load balancer, two replicas can each run
+one for the same session (both are counted, the last one is kept).
+
+**Personal data.** Only the anonymized timeline built by `apps/server/src/core/timeline.ts` is sent: page paths with ids replaced by `:param`,
+no query string or fragment, element types instead of texts, "value masked" for inputs, error types without their message, custom events by
+name without their properties, no distinct id, e-mail, IP or user agent. The text of the timeline is framed as data in the prompt (instructions
+written in a visited page are not followed). A test (`ee/server/src/replay-ai/replay-ai.test.ts`) checks the raw request for e-mails, typed
+values, ids in URLs and custom property values. Summaries are written in French or English, following the language of the member who asks;
+the language is stored and a member reading in the other one is offered a regeneration. They are deleted with their session, purged with the
+replay retention, and included in the organization and person exports.
+
+**MCP.** The `summarize_session` tool is opt-in per project (*Settings > AI agents*), needs the `sessions` scope and the module. It returns the
+stored summary, or generates one (counted like a click in the dashboard). Without the edition, the tool is not offered.
+
+**Old data.** The `organizations.ai_api_key*` columns of the earlier version stay, unused. Summaries written by that version have no language
+and are shown as they are.
 
 ## S3 export (module `s3_export`)
 
@@ -100,6 +137,88 @@ this module and stays free.
 - **Routes** (admin): `GET|PUT|DELETE /api/v1/organizations/:orgId/s3-export`, `POST .../test`, `POST .../run`. Audit actions `s3_export.configure` and
   `s3_export.remove`. The last failure is a short code (`unreachable`, `access_denied`, `invalid_credentials`, `no_such_bucket`, `endpoint_rejected`,
   `module_required`, `failed`), the raw error stays in the server log.
+
+## Alerts (module `alerts`)
+
+A member defines rules per project (*Alerts* in the sidebar, under "Steer") and is told by e-mail, Slack or a signed webhook when one goes too far. Code:
+`ee/server/src/alerts/`; the core only provides the tables (`alert_rules`, RLS; `organizations.alerts_enabled`, `users.language`), `AnalyticsService` (the
+analyses the dashboard uses) and `ssrf.ts`.
+
+- **What is watched**: the count of an event, page views (all, or of URLs containing a text), JavaScript errors (`$error` events, the ones behind *Errors*),
+  unique visitors, or the conversion rate of a funnel. Optionally one environment. Everything is read through the normal analyses (trends, web analytics,
+  funnels), so the numbers are the dashboard's.
+- **When it triggers**: above or below a value, or a drop or rise of at least X % compared with the window just before. Window: the last hour or the last 24
+  hours (rolling, ending now). A previous value of 0 gives no percentage: the rule stays silent. A funnel is a copy of a funnel saved in a dashboard (deleting the
+  widget does not change the alert); it is measured on the people who entered it one window ago, with the conversion window capped at the alert window, so
+  that both windows compared had time to finish.
+- **Schedule**: a timer in each replica (every minute) takes the `alerts.tick` advisory lock, so only one replica works; each rule is looked at every 5 minutes
+  (hour window) or 15 minutes (day window); four rules at a time. An organization that has no enabled rule is not read (flag `organizations.alerts_enabled`); one
+  that lost the module is skipped: its rules stay readable and deletable but nothing is evaluated or sent. A value that could not be read (analytics busy, timeout)
+  changes nothing and shows as "the last check could not read the value".
+- **Fire once**: `unknown | ok` to `firing` sends the alert, `firing` to `ok` sends "back to normal", nothing in between. The state moves with a conditional update
+  (same revision, same state), so two evaluations at once send one notice. Editing the definition, or turning the rule off and on, starts it over.
+- **Channels**: e-mail to chosen members (their address is read when sending, so someone who left receives nothing; the mail is in the recipient's language,
+  `users.language`, set by the dashboard, English when unknown); Slack incoming webhook URL; generic webhook (JSON POST, `X-SheepTrack-Event`,
+  `X-SheepTrack-Delivery` and `X-SheepTrack-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, per-rule secret `whsec_...` shown once, replaceable). Slack and
+  webhook URLs and the secret are stored encrypted (`ENCRYPTION_KEY`) and never returned (only the host). A failing channel never blocks the others; each shows its
+  last send and last error (short code: `http_500`, `timeout`, `blocked_address`, `smtp_error`, ...), never what the remote side answered. A notice that failed is
+  tried again at the next evaluations, 3 attempts in all, to the channels (and people) that failed only.
+- **Outbound safety**: URLs go through the SSRF guard (`safeFetch`: https only, every resolved address public and pinned at connection time, no redirects, 10 s, no
+  credentials in the URL), when saving, testing and each send. `ALERTS_ALLOW_PRIVATE_TARGETS=true` also accepts http and private addresses, for a self-hosted
+  instance whose users are trusted (Mattermost, a receiver on the internal network); keep it `false` on a shared instance. Without `SMTP_URL`, the e-mail channel
+  reports `smtp_not_configured`.
+- **Limits**: 50 alerts per project, 20 recipients per alert, 20 tests per minute per organization.
+- **Routes** (member): see `docs/api.md`, "Alerts". Audit actions `alert.create`, `alert.update`, `alert.delete`, `alert.webhook_secret_rotate`.
+
+## Custom tracking domains (module `custom_domain`)
+
+A project can send its data to a subdomain of the customer's site (`stats.client.com`) instead of the instance address, so ad blockers and tracking
+protection lists drop fewer events (*Settings > Installation > Custom tracking domain*, admins). Code: `ee/server/src/custom-domain/`; the core holds the
+`custom_domains` table (RLS), the owner function `custom_domain_index()` (the host index read by every replica, no token, at most 50,000 rows), the
+`CUSTOM_HOSTS` token, the host middleware (`apps/server/src/modules/custom-hosts.ts`) and the checks in ingestion.
+
+- **Setup on the instance**: `CUSTOM_DOMAIN_CNAME_TARGET` is the host customers point their CNAME at (default: the host of `PUBLIC_URL`). It must
+  resolve to the proxy that serves the app. With `DOKPLOY_URL`, `DOKPLOY_API_KEY` and `DOKPLOY_APPLICATION_ID` (or `DOKPLOY_COMPOSE_ID` with
+  `DOKPLOY_SERVICE_NAME`, default `app`), the server adds each verified host to that service in Dokploy (`domain.create`, port `DOKPLOY_PORT`,
+  default 3000, HTTPS with a Let's Encrypt certificate) and removes it later (`domain.delete`). Set all of them or none: a partial set stops startup.
+  The API key needs the right to manage the domains of that service. Calls time out after 10 s and never follow redirects.
+- **Compose service**: Dokploy applies a compose's domains at the next deployment only. The server does not redeploy on its own: *Administration >
+  Domains* shows a "Redeploy now" button (`compose.redeploy`), or the hosts go live with the next release.
+- **Without Dokploy (manual mode)**: verified domains wait in *Administration > Domains > To do by hand*. Add the host name (the ASCII form shown under
+  the name, for internationalized names) in the proxy, then click "Mark active". A domain also turns active by itself as soon as
+  `https://<host>/.well-known/sheeptrack-domain` answers with its id.
+- **Customer side**: a CNAME `stats.client.com → <target>` and a TXT `_sheeptrack-domain.stats.client.com` = `sheeptrack-domain=<token>`. The TXT
+  proves ownership: a name verified by one organization cannot be claimed by another (unique index on verified names), and an unverified claim blocks
+  nobody. A CNAME-less setup is accepted when the A/AAAA addresses match the target's. Up to 5 domains per project.
+- **States**: `pending_dns` (records missing or wrong, reason shown), `cert_pending` (registered in Dokploy, waiting for HTTPS),
+  `waiting_operator` (manual mode), `active`, `error` (a verified domain whose records moved away, or a Dokploy failure: `dokploy_unreachable`,
+  `dokploy_rejected`), `removed`. The reason is a short code (`cname_missing`, `cname_elsewhere`, `a_elsewhere`, `txt_missing`, `txt_mismatch`,
+  `dns_timeout`, `module_required`, `hostname_taken`, `https_failed`, ...) plus a short detail.
+- **Checks**: every minute, at most 50 due domains (advisory lock, one replica): waiting for DNS every 5 minutes for 48 hours then every 6 hours, waiting
+  for HTTPS every 2 minutes for the first hour then every 15 minutes, active ones every 6 hours (a failing HTTPS probe on an active domain is
+  only reported, as `https_failed`, since the operator may route it where the probe cannot see). "Check now" is limited to once per 10 seconds per
+  domain (429). DNS lookups: 3 s per try, 2 tries; a lookup timeout never changes a verified domain.
+- **What a custom host serves**: only `/i/v1/*` (ingestion), `/sdk/*` (the SDK and its chunks) and `/.well-known/sheeptrack-domain`. Everything else
+  answers 404: dashboard, `/api`, `/mcp`, auth, share links, player, `llms.txt`. Cookies are dropped in both directions. A host is bound to its
+  project: another project's key gets 403 there. The project's allowed origins still apply. A Host header that is no host name gets 404. Until a
+  replica has loaded the host index once (database down at startup), names with a dot that are not its own answer 503; loopback, IP addresses and
+  single-label service names stay open for health checks. A newly verified host can still reach the full app on another replica for up to 30 s
+  (index refresh), before its proxy route and certificate exist in practice.
+- **Losing the module**: adding and checking need the module (402); reading and removal stay open. Domains already verified keep working for 30 days
+  (`module_lost_at`, banner in the settings with the end date), then ingestion on them answers **402 `module_required`**. The SDK treats 402 as
+  final, so it does not retry. Getting the module back before or after that clears the date. Data sent to the instance address is not affected.
+- **Removal**: an unverified domain is deleted at once. A verified one becomes `removed` and keeps answering 404 on everything; with Dokploy it is
+  removed from Dokploy (retried every minute until it works; skipped when a live domain of the same name uses that entry) and the row is purged
+  30 days later, once the host no longer reaches the instance (a compose keeps its old domains until a redeploy; until then the row stays and the
+  log warns). In manual mode, take it out of the proxy, then click "Removed from the proxy" in *Administration > Domains* (refused while the host
+  still reaches the instance). Deleting a project does the same for its domains.
+- **A stale verified claim**: a verified domain whose DNS moved away goes to `error` and keeps its name. The operator can release it ("Release the
+  name"): it becomes `removed`, leaves Dokploy, and another organization can then verify the name.
+- **Limit**: deleting an organization deletes its rows at once (cascade), so its hosts are not removed from Dokploy: remove them by hand.
+- **Routes**: `GET|POST /api/v1/projects/:projectId/custom-domains`, `POST .../:id/check`, `DELETE .../:id` (admin; viewers can read). Operator:
+  `GET /api/v1/operator/custom-domains`, `POST .../:id/activate`, `POST .../:id/forget`, `POST .../redeploy`. Audit actions `custom_domain.add`,
+  `custom_domain.remove`, and on the operator's side `custom_domain.activate`, `custom_domain.release`, `custom_domain.forget` (also in the operator journal).
+- **Self-hosted instance (`TENANCY_MODE=single`)**: the SDK already sends to your own domain, so the module is rarely useful there; the settings say so.
 
 ## Billing (Stripe, multi mode)
 
@@ -167,7 +286,7 @@ Members and viewers get none. Quotas keep blocking as before: the e-mails only w
 - **Failures**: when every e-mail of an alert fails (SMTP down), the alert is not marked sent and is tried again 10 minutes later. When
   at least one recipient got it, it counts as sent.
 - **Not sent**: no quota (unlimited), a quota of 0, an organization scheduled for deletion, self-hosted (no quotas).
-- **Language**: `users.locale` (`fr` or `en`), set by the dashboard from the language the user chose (`PUT /api/v1/me/locale`, also
+- **Language**: `users.language` (`fr` or `en`), set by the dashboard from the language the user chose (`PUT /api/v1/me/language`, also
   returned by `GET /me`). A user who never opened the dashboard since this version gets English.
 - **Banner**: `GET /organizations/:id/billing` returns `alerts: [{ metric, level: 80 | 100 }]` (same rule), which the dashboard shows
   to every member at the top of each page.
@@ -187,7 +306,7 @@ Model: self-hosted is 100 % free with no limit (`TENANCY_MODE` ≠ `multi`: neve
 
 The quotas (a column per plan) are in the `billing_settings` table and can be changed without redeploying (see 3). An organization has **a single
 Stripe subscription** with a single line (the plan's price). Without Stripe (multi without `STRIPE_SECRET_KEY`), only the plans assigned by the
-operator apply, as before. The plan is derived from the subscription's price, never from user input. `ai_replay` is in no plan (the feature does not exist yet); the plan page shows it as coming soon. The module lists are read at request time, so a subscription created while `ai_replay` was listed just stops getting it.
+operator apply, as before. The plan is derived from the subscription's price, never from user input. `ai_replay` (AI summaries) comes with Premium and Enterprise; a module of a plan that has not shipped yet is shown as coming soon and granted nothing. The module lists are read at request time, so a subscription gets a module as soon as it ships.
 
 **Seat = organization member.** The 3-seat minimum is enforced by the server (400 when creating the payment and on each
 change), not by the Stripe price. The server also refuses to go below the current number of members (409). When an Enterprise
@@ -438,6 +557,59 @@ Access must not outlive the right to grant it, so what a person created is revok
 A per-project role override counts for keys and links of that project; invitations only follow the organization role.
 Setting or removing an override re-checks the person. A removed member loses all of it. A raise never revokes anything,
 and revoked keys and links are not restored by a later promotion.
+
+## Custom roles (module `custom_roles`, Enterprise)
+
+Code: `ee/server/src/custom-roles`; core side: `apps/server/src/auth/capabilities.ts`, `restrictions.service.ts` and the global guard.
+Table `custom_roles` (RLS like the other tenant tables) and a nullable `custom_role_id` on `memberships` and `project_members`
+(migration `20261217140000_custom_roles`).
+
+- **What a role is**: a built-in base role (viewer, member or admin) minus capabilities: `view_replays`, `view_personal_data`,
+  `export_data`, `manage_flags`, `manage_experiments`, `manage_cohorts`, `edit_dashboards`, `manage_issues`, `manage_project`,
+  `manage_organization`. It never grants more than its base. At most 50 roles per organization; names are unique and cannot be a
+  built-in role name. Owners never get one.
+- **`manage_members` is always removed.** Someone who manages members could invite a second account of their own with a built-in
+  role and get back everything their custom role took away. Member and role management stays with owners and admins without a
+  custom role.
+- **Where it applies**: on the organization (Organization > Members) or on one project (the "Role on this project" column, which
+  replaces the organization role there, like a per-project role). Assigning sets the membership role to the custom role's base.
+- **Every route declares what it needs** (`@Capability()` next to `@MinRole()`, or `@NoCapability()` when every member its role
+  lets in may use it); the guard answers 403 `{ "error": "capability_required", "capability": "…", "message": "…" }` with a readable
+  message. The lists are `apps/server/openapi/capabilities.txt` (core) and `ee/server/openapi/capabilities.txt` (commercial edition);
+  `capabilities.e2e.ts` and the ee `custom-roles.e2e.ts` fail when a route changes without updating them (`UPDATE_OPENAPI=1` rewrites
+  them). A tenant route with neither decorator fails `tenancy.e2e.ts`, which runs with the edition when it is built (as in CI), and
+  the ee e2e: a new route never lets a restricted member through by default.
+- **API keys and MCP**: a key acts with the role of the member who created it, read at each request: a custom role on that member
+  (organization or project) restricts the key the same way, and MCP only offers the tools that role allows. Assigning a role revokes the
+  keys, share links and invitations the member could no longer create (same rules as "Removing or demoting a member").
+- **Personal data**: without `view_personal_data`, persons, raw events, live events, property values and cohort members are refused.
+  Inside the routes that stay open, what names or singles out a person goes too:
+  - analyses (REST, dashboard widgets, MCP): a breakdown or a property filter (global, on a series, a step or a retention start)
+    answers 403 `capability_required` with `reason` `breakdown` or `property_filter`; correlation returns event items only, with
+    `propertiesWithheld: true`. A dashboard widget refused this way comes back with `code: "capability_required"` and its `reason`,
+    the others still run;
+  - sessions: list and detail drop the user id, the entry address and event URLs lose their query string, events keep only the
+    properties the player needs (an error keeps its message, console output goes); the `distinctId` filter is refused and the `url`
+    filter matches the address without its query string;
+  - error detail: the person id of each occurrence and session goes and only the path of the URL stays;
+  - cohorts: a rule on person traits or on event properties is refused (the size would answer whether a value exists), and so is a
+    fixed member list (create or replace); an analysis filtered by a cohort that singles people out (fixed list or rule on values)
+    is refused with reason `cohort`, a cohort built on events only stays usable;
+  - share links show sessions with their users and raw events to anyone holding them: creating one needs `view_personal_data`
+    too, and a member who loses it loses their links.
+  Without `view_replays`, sessions, replays, playlists and replay share links are refused.
+- **When the module lapses** (subscription ends, licence expires): roles keep restricting the members who have one. Turning them off
+  would quietly widen access without the organization owner seeing it. Creating, editing and assigning a custom role answer 402;
+  reading, taking a role away and deleting a role (with a built-in replacement if it is in use) stay open, so an admin can always move
+  people back to built-in roles.
+- **Without the commercial edition** (`ee/` absent or `SHEEPTRACK_EE=off`): nothing can read a custom role, so a member who has one
+  acts as a viewer without any capability (never as its base role), and the 403 message says so. Organization > Members shows
+  "Custom role (unavailable)" next to them until an admin picks a built-in role.
+- **Deleting a role in use** needs a replacement (`?replaceWith=viewer|member|admin|<role id>`); otherwise 409 `role_in_use` with the
+  number of members and project assignments.
+- Audit log actions: `custom_role.create`, `custom_role.update`, `custom_role.delete`, `member.custom_role`,
+  `project.member.custom_role`.
+- Other modules (SCIM) use `CustomRolesService.assign(orgId, actor, userId, roleId, projectId?)`.
  generated `/sitemap.xml` and `/robots.txt` (`FRONT_OFFICE=true`)
 
 With `FRONT_OFFICE=true` the server serves the site build found in `SITE_DIR`. Two files are **not** served from the build but generated on each request, so they always match the instance:

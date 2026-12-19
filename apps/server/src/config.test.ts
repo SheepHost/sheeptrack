@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { backupS3Settings, parseTrustProxy, requireInProduction } from './config.js';
+import { backupS3Settings, cnameTarget, dokploySettings, parseTrustProxy, requireInProduction } from './config.js';
 
 test('requireInProduction: production refuses a missing, empty or blank value with a clear message', () => {
   for (const v of [undefined, '', '   ']) {
@@ -114,4 +114,39 @@ test('parseTrustProxy: values that trust every sender are refused, alone or in a
   }
   // A prefix that merely ends in 0 is not a /0 range.
   assert.deepEqual(parseTrustProxy('10.0.0.0/10'), ['10.0.0.0/10']);
+});
+
+test('dokploySettings: none set = manual mode; a partial set stops startup, naming what is missing', () => {
+  assert.equal(dokploySettings({}), undefined);
+  assert.equal(dokploySettings({ DOKPLOY_URL: '  ', DOKPLOY_API_KEY: '' }), undefined);
+  assert.throws(() => dokploySettings({ DOKPLOY_URL: 'https://dokploy.example.com' }), /DOKPLOY_API_KEY, DOKPLOY_APPLICATION_ID or DOKPLOY_COMPOSE_ID/);
+  assert.throws(() => dokploySettings({ DOKPLOY_API_KEY: 'k', DOKPLOY_COMPOSE_ID: 'c' }), /need DOKPLOY_URL as well/);
+  assert.throws(() => dokploySettings({ DOKPLOY_URL: 'https://d.example.com', DOKPLOY_API_KEY: 'k', DOKPLOY_COMPOSE_ID: 'c', DOKPLOY_APPLICATION_ID: 'a' }), /not both/);
+  assert.throws(() => dokploySettings({ DOKPLOY_URL: 'dokploy.example.com', DOKPLOY_API_KEY: 'k', DOKPLOY_COMPOSE_ID: 'c' }), /not a URL/);
+  assert.throws(() => dokploySettings({ DOKPLOY_URL: 'ftp://d.example.com', DOKPLOY_API_KEY: 'k', DOKPLOY_COMPOSE_ID: 'c' }), /http\(s\)/);
+  assert.throws(() => dokploySettings({ DOKPLOY_URL: 'https://d.example.com', DOKPLOY_API_KEY: 'k', DOKPLOY_COMPOSE_ID: 'c', DOKPLOY_PORT: '0' }), /DOKPLOY_PORT/);
+  assert.deepEqual(dokploySettings({ DOKPLOY_URL: 'https://d.example.com/', DOKPLOY_API_KEY: 'k', DOKPLOY_COMPOSE_ID: 'c' }),
+    { url: 'https://d.example.com', apiKey: 'k', target: { kind: 'compose', composeId: 'c', serviceName: 'app' }, port: 3000 });
+  assert.deepEqual(dokploySettings({ DOKPLOY_URL: 'http://10.0.0.2:3000', DOKPLOY_API_KEY: 'k', DOKPLOY_APPLICATION_ID: 'a', DOKPLOY_PORT: '8080' }),
+    { url: 'http://10.0.0.2:3000', apiKey: 'k', target: { kind: 'application', applicationId: 'a' }, port: 8080 });
+  const url = (u: string) => dokploySettings({ DOKPLOY_URL: u, DOKPLOY_API_KEY: 'k', DOKPLOY_COMPOSE_ID: 'c' })?.url;
+  assert.equal(url('https://d.example.com/dokploy///'), 'https://d.example.com/dokploy');
+  assert.equal(url('https://d.example.com/dokploy'), 'https://d.example.com/dokploy');
+  // Long runs of slashes, at the end or not, are handled in linear time (the old /\/+$/ was quadratic).
+  for (const [u, want] of [
+    ['https://d.example.com/' + '/'.repeat(100_000), 'https://d.example.com'],
+    ['https://d.example.com/' + '/'.repeat(100_000) + 'a', 'https://d.example.com/' + '/'.repeat(100_000) + 'a'],
+  ]) {
+    const t = performance.now();
+    assert.equal(url(u), want);
+    assert.ok(performance.now() - t < 500, `took ${performance.now() - t} ms`);
+  }
+});
+
+test('cnameTarget: defaults to the host of PUBLIC_URL; an explicit value must be a bare host name', () => {
+  assert.equal(cnameTarget({}, 'https://analytics.example.com'), 'analytics.example.com');
+  assert.equal(cnameTarget({ CUSTOM_DOMAIN_CNAME_TARGET: ' Ingest.Example.com. ' }, 'https://analytics.example.com'), 'ingest.example.com');
+  for (const bad of ['https://ingest.example.com', 'ingest.example.com:443', 'ingest example.com', 'ingest.example.com/x']) {
+    assert.throws(() => cnameTarget({ CUSTOM_DOMAIN_CNAME_TARGET: bad }, 'https://a.example.com'), /bare host name/, bad);
+  }
 });

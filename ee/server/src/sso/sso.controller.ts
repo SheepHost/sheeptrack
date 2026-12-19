@@ -1,6 +1,6 @@
 import { Body, Controller, Inject, Delete, ForbiddenException, Get, HttpCode, HttpException, HttpStatus, NotFoundException, Param, Post, Put, Patch } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { MinRole, Tenant } from '@sheeptrack/server/auth/decorators.js';
+import { MinRole, Tenant, Capability } from '@sheeptrack/server/auth/decorators.js';
 import { MODULE_GATE, type ModuleGate } from '@sheeptrack/server/modules/gate.js';
 import { RequireModule } from '@sheeptrack/server/modules/require-module.js';
 import { ssoRedirectUri } from '@sheeptrack/server/auth/oidc.service.js';
@@ -22,6 +22,7 @@ const dnsRecord = (domain: string, token: string) => ({ type: 'TXT', name: `${DN
  * The client secret is AES-256-GCM encrypted at rest (SEC-20) and never returned.
  */
 @ApiTags('sso')
+@Capability('manage_organization')
 @Controller('api/v1/organizations/:orgId/sso')
 export class SsoController {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, @Inject(MODULE_GATE) private readonly gate: ModuleGate) {}

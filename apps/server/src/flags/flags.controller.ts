@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { Resource, Tenant } from '../auth/decorators.js';
+import { Resource, Tenant, Capability, NoCapability } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { CreateFlagDto, EvaluateFlagDto, ListFlagsQuery, RollbackFlagDto, ToggleFlagDto, UpdateFlagDto } from './dto.js';
 import { FlagsService } from './flags.service.js';
@@ -11,11 +11,13 @@ import { FlagsService } from './flags.service.js';
  * every write is audited and refreshes the ingestion cache.
  */
 @ApiTags('flags')
+@Capability('manage_flags', 'write')
 @Resource('flags')
 @Controller('api/v1/projects/:projectId/flags')
 export class FlagsController {
   constructor(private readonly flags: FlagsService) {}
 
+  @NoCapability()
   @ApiOperation({ summary: 'List flags (filter by environment, state, text, last modification), 500 per page: more pages are announced by the X-Next-Cursor header' })
   @ApiResponse({ status: 200, headers: { 'X-Next-Cursor': { description: 'Present when more flags follow: pass it as `cursor` to get the next page. Absent on the last page.', schema: { type: 'string' } } } })
   @Get()
@@ -31,6 +33,7 @@ export class FlagsController {
     return this.flags.create(t, projectId, dto);
   }
 
+  @NoCapability()
   @Get(':flagId')
   get(@Param('projectId') projectId: string, @Param('flagId') flagId: string) {
     return this.flags.get(projectId, flagId);
@@ -56,6 +59,7 @@ export class FlagsController {
     return this.flags.rollback(t, projectId, flagId, dto.version);
   }
 
+  @NoCapability()
   @ApiOperation({ summary: 'Change history, newest first: { version, changedBy, changedAt, before, after }' })
   @Get(':flagId/history')
   history(@Param('projectId') projectId: string, @Param('flagId') flagId: string) {

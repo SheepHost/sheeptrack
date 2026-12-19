@@ -55,7 +55,9 @@ export class UploadGate implements NestInterceptor {
     this.waiting++;
     const run = mine.run(() => this.slot(async () => {
       this.waiting--;
-      if (req.destroyed) return undefined; // the client gave up while it waited: do not read a dead body
+      // The client gave up while it waited: do not read a dead body. A body already read in full (a JSON request, not multipart) is
+      // destroyed too once consumed: that one still goes to the handler, which answers it, instead of an empty 201.
+      if (req.destroyed && !req.readableEnded) return undefined;
       mine.running++;
       // Armed for the body read only: the timer is disarmed as soon as the request stream has ended (multer consumed every byte),
       // so the S3 write and the database calls that follow run to their end. Aborting the read makes multer fail; the slot is freed below.

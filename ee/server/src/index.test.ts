@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { edition } from './index.js';
 
-test('the edition provides the advanced audit log, extended replay, S3 export and SSO: ai_replay is no longer provided, its code was removed', () => {
+test('the edition provides the AI summaries, alerts, the advanced audit log, custom domains, custom roles, extended replay, S3 export and SSO', () => {
   assert.equal(edition.apiVersion, 1);
-  assert.equal(edition.modules.length, 4);
-  assert.deepEqual([...(edition.provides ?? [])], ['audit_log_advanced', 'extended_replay', 's3_export', 'sso']);
+  assert.equal(edition.modules.length, 8);
+  assert.deepEqual([...(edition.provides ?? [])], ['ai_replay', 'alerts', 'audit_log_advanced', 'custom_domain', 'custom_roles', 'extended_replay', 's3_export', 'sso']);
 });

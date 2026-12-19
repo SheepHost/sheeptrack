@@ -25,15 +25,15 @@ export const isModuleKey = (v: unknown): v is ModuleKey => typeof v === 'string'
  * The module's own change switches it to true.
  */
 export const MODULE_INFO: Record<ModuleKey, { label: string; implemented: boolean }> = {
-  ai_replay: { label: 'AI session summaries', implemented: false },
+  ai_replay: { label: 'AI session summaries', implemented: true }, // code in ee/server/src/replay-ai (Anthropic API, instance key)
   extended_replay: { label: 'Extended replay retention', implemented: true },
   s3_export: { label: 'Export to your own S3 bucket', implemented: true },
   sso: { label: 'Single sign-on (OIDC) per organization', implemented: true }, // code in ee/server/src/sso
   audit_log_advanced: { label: 'Advanced audit log', implemented: true },
-  alerts: { label: 'Alerts (e-mail, Slack, webhook)', implemented: false },
+  alerts: { label: 'Alerts (e-mail, Slack, webhook)', implemented: true }, // code in ee/server/src/alerts
   scheduled_reports: { label: 'Scheduled e-mail reports', implemented: false },
-  custom_domain: { label: 'Custom tracking domain', implemented: false },
-  custom_roles: { label: 'Custom roles and per-project permissions', implemented: false },
+  custom_domain: { label: 'Custom tracking domain', implemented: true }, // code in ee/server/src/custom-domain
+  custom_roles: { label: 'Custom roles and per-project permissions', implemented: true }, // code in ee/server/src/custom-roles
   scim: { label: 'SCIM user provisioning', implemented: false },
 };
 

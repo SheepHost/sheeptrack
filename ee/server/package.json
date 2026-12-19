@@ -18,5 +18,9 @@
     "@types/node": "^24.19.2",
     "class-validator": "^0.15.1",
     "typescript": "~5.9.3"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
+    "zod": "^4.6.7"
   }
 }

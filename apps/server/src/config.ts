@@ -1,5 +1,14 @@
 // Environment, read once at startup (CDC "Variables d'environnement"). Tests set process.env before importing the app.
+import { trimEndChar } from './core/trim.js';
+
 const e = process.env;
+
+/** Drops trailing slashes without a regular expression (a `/+$/` pattern backtracks on long runs of slashes). */
+function trimTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === '/') end--;
+  return s.slice(0, end);
+}
 
 function required(name: string): string {
   const v = e[name];
@@ -68,6 +77,43 @@ export function backupS3Settings(env: NodeJS.ProcessEnv, live: S3Settings): S3Se
   const [ak, sk] = [pick('ACCESS_KEY'), pick('SECRET_KEY')];
   if (!ak !== !sk) throw new Error('BACKUP_S3_ACCESS_KEY and BACKUP_S3_SECRET_KEY must be set together');
   return { ...live, endpoint: pick('ENDPOINT') ?? live.endpoint, region: pick('REGION') ?? live.region, bucket, accessKeyId: ak ?? live.accessKeyId, secretAccessKey: sk ?? live.secretAccessKey };
+}
+
+/**
+ * Where the `custom_domain` module registers verified customer hostnames (Dokploy's API, `domain.create`), so Traefik routes them and
+ * gets a Let's Encrypt certificate. All of DOKPLOY_URL, DOKPLOY_API_KEY and one target (DOKPLOY_APPLICATION_ID, or DOKPLOY_COMPOSE_ID
+ * with DOKPLOY_SERVICE_NAME) or none of them: none = the operator adds the hostnames by hand (Administration > Domains).
+ * A partial set stops startup, as it would leave every verified domain stuck.
+ */
+export type DokploySettings = {
+  url: string; apiKey: string;
+  target: { kind: 'application'; applicationId: string } | { kind: 'compose'; composeId: string; serviceName: string };
+  /** Container port Traefik forwards the hostnames to. */
+  port: number;
+};
+export function dokploySettings(env: NodeJS.ProcessEnv): DokploySettings | undefined {
+  const pick = (k: string) => env[`DOKPLOY_${k}`]?.trim() || undefined;
+  const [url, apiKey, app, compose] = [pick('URL'), pick('API_KEY'), pick('APPLICATION_ID'), pick('COMPOSE_ID')];
+  if (!url && !apiKey && !app && !compose) return undefined;
+  const missing = [!url && 'DOKPLOY_URL', !apiKey && 'DOKPLOY_API_KEY', !app && !compose && 'DOKPLOY_APPLICATION_ID or DOKPLOY_COMPOSE_ID'].filter(Boolean);
+  if (missing.length) throw new Error(`Custom domains through Dokploy need ${missing.join(', ')} as well (or none of the DOKPLOY_* variables)`);
+  if (app && compose) throw new Error('Set DOKPLOY_APPLICATION_ID or DOKPLOY_COMPOSE_ID, not both');
+  let base: URL;
+  try { base = new URL(url!); } catch { throw new Error(`DOKPLOY_URL is not a URL: "${url}"`); }
+  if (!/^https?:$/.test(base.protocol)) throw new Error('DOKPLOY_URL must be an http(s) URL');
+  return {
+    url: trimEndChar(base.toString(), '/'), apiKey: apiKey!,
+    target: app ? { kind: 'application', applicationId: app } : { kind: 'compose', composeId: compose!, serviceName: pick('SERVICE_NAME') ?? 'app' },
+    port: positiveInt('DOKPLOY_PORT', env.DOKPLOY_PORT, 3000),
+  };
+}
+
+/** CUSTOM_DOMAIN_CNAME_TARGET, else the host of PUBLIC_URL: the name customers point their CNAME at. */
+export function cnameTarget(env: NodeJS.ProcessEnv, publicUrl: string): string {
+  const raw = env.CUSTOM_DOMAIN_CNAME_TARGET?.trim().toLowerCase().replace(/\.$/, '');
+  if (!raw) return new URL(publicUrl).hostname;
+  if (raw.includes('/') || raw.includes(':') || !/^[a-z0-9.-]+$/.test(raw)) throw new Error(`CUSTOM_DOMAIN_CNAME_TARGET must be a bare host name such as ingest.example.com (got "${raw}")`);
+  return raw;
 }
 
 const liveS3: S3Settings = {
@@ -146,6 +192,13 @@ export const config = {
    * Leave it false on a shared (hosted) instance; a self-hosted operator that trusts its administrators can allow it.
    */
   s3Export: { allowPrivateEndpoints: e.S3_EXPORT_ALLOW_PRIVATE_ENDPOINTS === 'true' },
+  /**
+   * Paid module `alerts`: Slack and webhook URLs must be public https addresses (SSRF guard). true also accepts http and private addresses,
+   * for a self-hosted instance whose administrators are trusted (a Mattermost or webhook receiver on the internal network). Never on a shared instance.
+   */
+  alerts: { allowPrivateTargets: e.ALERTS_ALLOW_PRIVATE_TARGETS === 'true' },
+  /** `custom_domain` module: the CNAME target shown to customers and the optional Dokploy registration (see dokploySettings). */
+  customDomain: { cnameTarget: cnameTarget(e, e.PUBLIC_URL ?? 'http://localhost:3000'), dokploy: dokploySettings(e) },
   /** Plan name given to new organizations and to those whose subscription ends (the free tier). Unset = no plan. */
   defaultPlan: e.DEFAULT_PLAN || undefined,
   /** FR-ORG-14: self-serve billing, enabled when both Stripe secrets are set (multi mode only). */
@@ -159,6 +212,15 @@ export const config = {
   /** Marketing site (build of the sheeptrack-site repository, in SITE_DIR) on /fr and /en, with `/` sent there when signed out. Off by default: self-hosted instances keep the dashboard on `/`. */
   frontOffice: e.FRONT_OFFICE === 'true',
   siteDir: e.SITE_DIR || undefined,
+  /**
+   * AI session summaries (`ai_replay` module, ee/): the instance's Anthropic API key (Claude Console). Unset = the feature answers
+   * "not configured". The monthly cap per organization is an operator setting stored in the database (Administration > AI summaries).
+   * ANTHROPIC_BASE_URL is only for a gateway or proxy in front of the Anthropic API.
+   */
+  replayAi: {
+    apiKey: e.ANTHROPIC_API_KEY?.trim() || undefined,
+    baseUrl: trimTrailingSlashes(e.ANTHROPIC_BASE_URL?.trim() ?? '') || undefined,
+  },
 };
 
 /** Optional absolute URL of a second host serving /player (SEC-07): the dashboard then embeds the player with allow-same-origin, which is only safe on another origin. */

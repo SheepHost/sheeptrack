@@ -124,6 +124,12 @@ test('upload gate: an upload whose client left while it waited is dropped withou
   await first.result;
   assert.equal(await waiting.result, undefined, 'dropped');
   assert.equal(stats.started, 1, 'its handler never ran');
+  // A body read in full before the gate (JSON, not multipart) is destroyed as well once consumed: its handler still answers it.
+  const consumed = run({ destroyed: true, readableEnded: true } as never);
+  await tick();
+  consumed.done.next('answered'); consumed.done.complete();
+  assert.equal(await consumed.result, 'answered');
+  assert.equal(stats.started, 2);
 });
 
 test('upload gate: with the global pool saturated by others, a new key still queues at most MAX_WAITING_PER_KEY uploads', async () => {

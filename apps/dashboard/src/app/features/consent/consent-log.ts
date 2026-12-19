@@ -40,7 +40,7 @@ import { acceptanceStats } from './consent.model';
         <st-input [label]="t('consent.log.version')" inputmode="numeric" [(value)]="version" />
         <st-input [label]="t('consent.log.visitor')" [(value)]="visitor" />
         <button st-button type="button" variant="primary" (click)="load(true)">{{ t('consent.log.apply') }}</button>
-        <button st-button type="button" [loading]="exporting()" (click)="exportCsv()"><st-icon [icon]="dl" [size]="16" /> {{ t('table.export') }}</button>
+        @if (canExport()) { <button st-button type="button" [loading]="exporting()" (click)="exportCsv()"><st-icon [icon]="dl" [size]="16" /> {{ t('table.export') }}</button> }
       </div>
       @if (failed()) {
         <st-empty-state [title]="t('consent.loadError')"><button st-button type="button" (click)="load(true)">{{ t('consent.retry') }}</button></st-empty-state>
@@ -72,6 +72,8 @@ import { acceptanceStats } from './consent.model';
 })
 export class ConsentLog {
   readonly projectId = input.required<string>();
+  /** The CSV export needs export_data, which a custom role can take away. */
+  readonly canExport = input(true);
   protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   private readonly api = inject(ConsentApi);

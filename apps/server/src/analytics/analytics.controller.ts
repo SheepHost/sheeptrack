@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Param, Post, Query, UseInterceptors } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { MinRole, Resource, Scope } from '../auth/decorators.js';
+import { MinRole, Resource, Scope, Capability, NoCapability } from '../auth/decorators.js';
 import { RequestSignalInterceptor } from '../core/request-signal.js';
 import { AnalyticsService, resolveFilters, validationErrors } from './analytics.service.js';
 import * as D from './dto.js';
@@ -22,6 +22,7 @@ export class AnalyticsController {
   constructor(private readonly svc: AnalyticsService) {}
 
   // ---- events (FR-ANA-01/02) ----
+  @Capability('view_personal_data') // raw events carry distinct ids and properties
   @Get('events')
   async list(@Param('projectId') pid: string, @Query() q: D.EventsListQueryDto) {
     const s = await this.svc.scope(pid);
@@ -42,16 +43,19 @@ export class AnalyticsController {
     return resolveFilters({ dateFrom: q.dateFrom ?? new Date(Date.now() - 7 * 86400_000).toISOString(), dateTo: q.dateTo });
   }
 
+  @NoCapability()
   @Get('events/names')
   async names(@Param('projectId') pid: string, @Query() q: D.EventMetaQueryDto) {
     return this.svc.store.names(await this.svc.scope(pid), this.metaFilters(q), q.q, 200);
   }
 
+  @NoCapability()
   @Get('events/properties')
   async properties(@Param('projectId') pid: string, @Query() q: D.EventMetaQueryDto) {
     return this.svc.store.propertyKeys(await this.svc.scope(pid), this.metaFilters(q), q.event);
   }
 
+  @Capability('view_personal_data')
   @Get('events/property-values')
   async propertyValues(@Param('projectId') pid: string, @Query() q: D.EventMetaQueryDto) {
     if (!q.key) throw new BadRequestException('key is required');
@@ -59,17 +63,29 @@ export class AnalyticsController {
   }
 
   // ---- analyses ----
+  // No capability at the route: AnalyticsService.run refuses a breakdown or a property filter to a custom role without
+  // view_personal_data, and correlation leaves out its property items, so the aggregates stay open to every member.
+  @NoCapability()
   @Post('analytics/trends') trends(@Param('projectId') pid: string, @Body() q: D.TrendsQueryDto) { return this.svc.run(pid, 'trends', q); }
+  @NoCapability()
   @Post('analytics/funnel') funnel(@Param('projectId') pid: string, @Body() q: D.FunnelQueryDto) { return this.svc.run(pid, 'funnel', q); }
+  @NoCapability()
   @Post('analytics/retention') retention(@Param('projectId') pid: string, @Body() q: D.RetentionQueryDto) { return this.svc.run(pid, 'retention', q); }
+  @NoCapability()
   @Post('analytics/paths') paths(@Param('projectId') pid: string, @Body() q: D.PathsQueryDto) { return this.svc.run(pid, 'paths', q); }
+  @NoCapability()
   @Post('analytics/lifecycle') lifecycle(@Param('projectId') pid: string, @Body() q: D.LifecycleQueryDto) { return this.svc.run(pid, 'lifecycle', q); }
+  @NoCapability()
   @Post('analytics/stickiness') stickiness(@Param('projectId') pid: string, @Body() q: D.StickinessQueryDto) { return this.svc.run(pid, 'stickiness', q); }
+  @NoCapability()
   @Post('analytics/correlation') correlation(@Param('projectId') pid: string, @Body() q: D.CorrelationQueryDto) { return this.svc.run(pid, 'correlation', q); }
+  @NoCapability()
   @Post('analytics/attribution') attribution(@Param('projectId') pid: string, @Body() q: D.AttributionQueryDto) { return this.svc.run(pid, 'attribution', q); }
+  @NoCapability()
   @Post('analytics/web') web(@Param('projectId') pid: string, @Body() q: D.WebQueryDto) { return this.svc.run(pid, 'web', q); }
 
   /** Users who dropped at a funnel step, with their last session (link to the replay, FR-ANA-04 / RPW-08). */
+  @Capability('view_personal_data') // lists the persons who dropped
   @Post('analytics/funnel/dropped')
   async dropped(@Param('projectId') pid: string, @Body() { step, limit, offset, ...q }: D.FunnelDroppedQueryDto) {
     const s = await this.svc.scope(pid);
