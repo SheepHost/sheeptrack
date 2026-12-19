@@ -261,6 +261,30 @@ the server re-reads the subscription from Stripe, which makes replayed or out-of
 and `past_due`: the price's plan applies. The other statuses (`canceled`, `unpaid`, …) return the organization to the free tier. Each change
 is recorded in the audit log (`billing.*`). Pinned Stripe API version: `2025-06-30.basil`.
 
+### Tax (Stripe Tax)
+
+Off by default: the seller is a French micro business under the VAT franchise ("TVA non applicable, art. 293 B du CGI") and collects
+no tax. The switch is in Administration > Billing (`PATCH /api/v1/operator/billing/settings` `{ "taxEnabled": true }`, column
+`billing_settings.tax_enabled`, read within 30 s by every instance). When it is on, every new Checkout session of this server
+(subscription, legacy operator plan, and later the credit packs) is created with:
+
+- `automatic_tax[enabled]=true`: Stripe Tax computes the tax from the customer's location;
+- `billing_address_collection=required` and `customer_update[address]=auto`: the address typed on the payment page is saved on the
+  Stripe customer (the sessions always reuse the organization's customer, and Stripe refuses automatic tax for a customer without a
+  valid address otherwise); subscription renewals are then taxed from that address;
+- `tax_id_collection[enabled]=true` with `customer_update[name]=auto`: a business can enter its VAT number, saved on the customer
+  (Stripe applies the reverse charge when it applies); Stripe requires the name update for an existing customer.
+
+Before switching it on, in the Stripe dashboard: set the head office address, add the tax registrations (Tax > Registrations), and set
+a default product tax code and a default tax behavior (inclusive or exclusive) in the Tax settings, or a tax behavior on each plan price.
+If Stripe refuses to create a session (Tax not set up, for example), the owner gets a 502 "the payment page could not be created" and
+the Stripe message is in the server log (`Stripe refused the Checkout session: …`). The public catalog returns `taxEnabled`, and the
+Plan page then says taxes are added on the payment page.
+
+Not covered by the switch: subscriptions created before it was switched on keep the tax settings they have in Stripe, and plan or seat
+changes (`PATCH …/billing/subscription`) do not change them. To tax an existing subscription, set `automatic_tax[enabled]` on it in
+Stripe once the customer has an address. Let customers update their billing address and tax IDs in the Customer Portal settings.
+
 ### Quota e-mails (80 % and 100 %)
 
 In multi mode, a task (`quota_alerts`, every 5 minutes, one instance at a time) reads the counters of the month (`org_usage`, through

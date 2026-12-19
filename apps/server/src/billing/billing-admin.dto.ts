@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsObject, IsOptional, IsString, Length, Matches } from 'class-validator';
+import { IsBoolean, IsObject, IsOptional, IsString, Length, Matches, ValidateIf } from 'class-validator';
 
 const QUOTAS = '{ events_per_month, replay_sessions_per_month, replay_bytes_per_month } — non-negative integers; absent = unlimited';
 
@@ -8,6 +8,7 @@ export class BillingSettingsDto {
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: `Free allowance of every organization: ${QUOTAS}` }) @IsOptional() @IsObject() freeLimits?: Record<string, unknown>;
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: `Allowance of the Premium plan: ${QUOTAS}` }) @IsOptional() @IsObject() premiumLimits?: Record<string, unknown>;
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: `Allowance of the Enterprise plan: ${QUOTAS}` }) @IsOptional() @IsObject() enterpriseLimits?: Record<string, unknown>;
+  @ApiPropertyOptional({ description: 'Stripe Tax on new Checkout sessions (automatic tax, billing address and tax id collection). Needs Stripe Tax set up in the Stripe account first' }) @ValidateIf((o: BillingSettingsDto) => o.taxEnabled !== undefined) @IsBoolean() taxEnabled?: boolean;
 }
 
 export class BillingPriceDto {

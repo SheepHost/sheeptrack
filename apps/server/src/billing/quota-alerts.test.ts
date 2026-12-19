@@ -54,3 +54,24 @@ test('mail text: language, numbers and the reset date', () => {
   const on = quotaMail({ locale: 'en', org: 'A', metric: 'events', level: 100, used: 1, limit: 1, period: '2026-02', url: 'u', creditsOn: true });
   assert.match(on.text, /Credits are on: collection goes on/);
 });
+
+test('alertLevel: NaN, negative and infinite quotas', () => {
+  assert.equal(alertLevel(10, Number.NaN), null);
+  assert.equal(alertLevel(10, -5), null);
+  assert.equal(alertLevel(10, Number.POSITIVE_INFINITY), null);
+});
+
+test('mail text: every credits variant, 80 % and 100 %, in both languages', () => {
+  const base = { org: 'Acme', metric: 'events', used: 10, limit: 10, period: '2026-12', url: 'U' } as const;
+  const text = (locale: 'fr' | 'en', level: 80 | 100, creditsOn?: boolean, creditsAvailable?: boolean) => quotaMail({ ...base, locale, level, creditsOn, creditsAvailable }).text;
+  assert.match(text('en', 100, false, true), /New events are refused until January 1, 2027, unless you change plan or switch credits on\./);
+  assert.match(text('en', 100, false, false), /unless you change plan\.\n/);
+  assert.match(text('en', 100, true, true), /Credits are on: collection goes on/);
+  assert.match(text('en', 80, false, true), /At 100%, new events will be refused until January 1, 2027, unless credits are on\./);
+  assert.match(text('en', 80, false, false), /refused until January 1, 2027\.\n/);
+  assert.match(text('en', 100, false, true), /Change plan or manage credits: U/);
+  assert.match(text('fr', 100, false, true), /Les nouveaux événements sont refusés jusqu'au 1er janvier 2027, sauf si vous changez d'offre ou activez les crédits\./);
+  assert.match(text('fr', 100, true), /Les crédits sont activés/);
+  assert.match(text('fr', 80, false, true), /À 100 %, les nouveaux événements seront refusés jusqu'au 1er janvier 2027, sauf si les crédits sont activés\./);
+  assert.match(text('fr', 80), /janvier 2027\.\n/);
+});

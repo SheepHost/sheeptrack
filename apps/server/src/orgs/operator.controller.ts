@@ -123,7 +123,7 @@ export class OperatorController {
     }
     const row = await this.prisma.billingSettings.update({
       where: { id: 'default' },
-      data: { defaultCurrency: dto.defaultCurrency?.toLowerCase(), freeLimits: dto.freeLimits as object | undefined, premiumLimits: dto.premiumLimits as object | undefined, enterpriseLimits: dto.enterpriseLimits as object | undefined },
+      data: { defaultCurrency: dto.defaultCurrency?.toLowerCase(), freeLimits: dto.freeLimits as object | undefined, premiumLimits: dto.premiumLimits as object | undefined, enterpriseLimits: dto.enterpriseLimits as object | undefined, taxEnabled: dto.taxEnabled },
     });
     this.entitlements.invalidate();
     await this.admin.log(p.id, 'operator.billing.settings', null, { fields: Object.keys(dto).filter((k) => (dto as Record<string, unknown>)[k] !== undefined) });

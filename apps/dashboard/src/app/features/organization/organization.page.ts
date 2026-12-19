@@ -27,7 +27,7 @@ const ROLES: Role[] = ['owner', 'admin', 'member', 'viewer'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** The tab to open: the Plan tab after Stripe Checkout (?billing=…) or with ?tab=plan, else ?tab=sso / roles / usage, else members. */
-export function initialTab(q: ParamMap): string {
+export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
   if (q.has('billing')) return 'plan';
   const tab = q.get('tab');
   return tab === 'plan' || tab === 'sso' || tab === 'roles' || tab === 'usage' ? tab : 'members';

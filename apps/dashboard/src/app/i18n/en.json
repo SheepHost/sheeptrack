@@ -2517,5 +2517,16 @@
   "admin.dom.err.still_in_dokploy": "This domain is still registered in Dokploy: the job removes it first (every minute).",
   "admin.dom.err.not_removed": "Only a removed domain, or a verified one in error, can be forgotten.",
   "admin.dom.err.not_verified": "Only a verified domain can be made active.",
-  "admin.dom.err.no_compose": "Only a Dokploy compose target needs a redeploy."
+  "admin.dom.err.no_compose": "Only a Dokploy compose target needs a redeploy.",
+  "admin.billing.tax": "Tax (Stripe Tax)",
+  "admin.billing.taxHint": "When on, every new payment page asks for the billing address, lets businesses enter their VAT number and adds the tax Stripe Tax computes. Set up Stripe Tax in the Stripe dashboard first (head office address, registrations, default tax behavior). Leave it off if you collect no tax (VAT franchise).",
+  "admin.billing.taxLabel": "Collect tax on payment pages",
+  "admin.billing.taxOn": "On: new payment pages add tax. Subscriptions created before keep their current tax settings in Stripe.",
+  "admin.billing.taxOff": "Off: payment pages add no tax and ask for no address.",
+  "admin.billing.taxConfirmTitle": "Collect tax with Stripe Tax?",
+  "admin.billing.taxConfirm": "Every new payment page will ask for the billing address and add tax. If Stripe Tax is not set up in your Stripe account, customers can no longer reach the payment page.",
+  "admin.billing.taxConfirmOk": "Switch on",
+  "admin.billing.taxSavedOn": "Tax collection switched on",
+  "admin.billing.taxSavedOff": "Tax collection switched off",
+  "org.billing.taxNote": "Taxes that apply are added on the payment page, from your billing address."
 }

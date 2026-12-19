@@ -76,6 +76,16 @@ const toText = (l: AdminLimits | undefined): Q => Object.fromEntries(QUOTAS.map(
         }
       </section>
 
+      <section class="card stack" aria-labelledby="b-tax">
+        <h2 id="b-tax">{{ t('admin.billing.tax') }}</h2>
+        <div class="between">
+          <p class="muted small">{{ t('admin.billing.taxHint') }}</p>
+          <st-toggle data-test="tax-toggle" [label]="t('admin.billing.taxLabel')" [checked]="!!catalog()!.settings?.taxEnabled" [disabled]="!!busy()" [busy]="busy() === 'tax'" [intercept]="true" (requested)="$event ? askTaxOn() : saveTax(false)" />
+        </div>
+        @if (catalog()!.settings?.taxEnabled) { <p class="small" data-test="tax-on">{{ t('admin.billing.taxOn') }}</p> }
+        @else { <p class="muted small" data-test="tax-off">{{ t('admin.billing.taxOff') }}</p> }
+      </section>
+
       <section class="card stack" aria-labelledby="b-settings">
         <h2 id="b-settings">{{ t('admin.billing.settings') }}</h2>
         <form class="stack" (submit)="saveSettings($event)" novalidate>
@@ -94,6 +104,8 @@ const toText = (l: AdminLimits | undefined): Q => Object.fromEntries(QUOTAS.map(
         </form>
       </section>
 
+      <st-confirm-sheet [open]="taxConfirm()" (openChange)="$event || taxConfirm.set(false)" [title]="t('admin.billing.taxConfirmTitle')"
+        [message]="t('admin.billing.taxConfirm')" [confirmLabel]="t('admin.billing.taxConfirmOk')" (confirmed)="saveTax(true)" />
       <st-confirm-sheet [open]="!!removing()" (openChange)="$event || removing.set(null)" [title]="t('admin.billing.removePrice')"
         [message]="t('admin.billing.removeConfirm', { id: removing()?.stripePriceId ?? '' })" [danger]="true" [confirmLabel]="t('admin.billing.removePrice')" (confirmed)="removePrice()" />
     }
@@ -167,6 +179,14 @@ export class AdminBillingPage {
     if (!id) { this.draftError.update((e) => ({ ...e, [p.key]: this.t(id === null ? 'admin.billing.priceRequired' : 'admin.plans.stripeInvalid') })); return; }
     this.draftError.update(({ [p.key]: _x, ...rest }) => rest);
     if (await this.act(`add:${p.key}`, () => firstValueFrom(this.api.addPrice(p.key, id)), 'admin.billing.priceAdded', 'admin.err.save')) this.setDraft(p.key, '');
+  }
+
+  /** Off is immediate; on asks first, because every new payment page then adds tax and asks for the billing address. */
+  protected readonly taxConfirm = signal(false);
+  protected askTaxOn() { this.taxConfirm.set(true); }
+  protected saveTax(on: boolean) {
+    this.taxConfirm.set(false);
+    void this.act('tax', () => firstValueFrom(this.api.updateSettings({ taxEnabled: on })), on ? 'admin.billing.taxSavedOn' : 'admin.billing.taxSavedOff', 'admin.err.save');
   }
 
   protected removePrice() { const p = this.removing(); if (p) void this.act(`remove:${p.stripePriceId}`, () => firstValueFrom(this.api.removePrice(p.stripePriceId)), 'admin.billing.priceRemoved', 'admin.err.delete'); }

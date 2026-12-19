@@ -10,7 +10,7 @@ import {
 } from './catalog.js';
 import { billingLockKey, EntitlementsService } from './entitlements.service.js';
 import { quotaAlerts } from './quota-alerts.js';
-import { StripeError, stripeRequest } from './stripe.js';
+import { checkoutTax, StripeError, stripeRequest } from './stripe.js';
 
 export { PAID } from './catalog.js';
 
@@ -137,6 +137,8 @@ export class BillingService {
       enabled: this.enabled,
       defaultCurrency: currencies.includes(s.defaultCurrency) || !currencies.length ? s.defaultCurrency : currencies[0],
       currencies, plans,
+      // Stripe Tax is on: the payment page asks for the billing address and adds the tax that applies (the pricing page says so).
+      taxEnabled: sellable && s.taxEnabled,
     };
   }
 
@@ -260,12 +262,13 @@ export class BillingService {
     const o = await this.resolveOrder(orgId, order, org.billingCurrency);
     if (org.billingCurrency && org.billingCurrency !== o.currency) throw new ConflictException(`This organization is billed in ${org.billingCurrency}: Stripe does not allow another currency on the same customer`);
     const back = `${config.publicUrl}/organization`;
+    const tax = checkoutTax((await this.entitlements.settings()).taxEnabled);
     const s = await this.startCheckout(orgId, user.email, 'the billing page', (customer) => stripeRequest<{ url: string }>(cfg, 'POST', 'checkout/sessions', {
       mode: 'subscription', customer, client_reference_id: orgId,
       line_items: [{ price: o.price, quantity: o.seats }],
       subscription_data: { metadata: { org_id: orgId } }, allow_promotion_codes: true,
-      success_url: `${back}?billing=success`, cancel_url: `${back}?billing=cancel`,
-    }));
+      success_url: `${back}?billing=success`, cancel_url: `${back}?billing=cancel`, ...tax,
+    }).catch(checkoutFailed));
     await this.audit.log(orgId, `user:${user.id}`, 'billing.checkout', orgId, { plan: o.plan, currency: o.currency, seats: o.seats });
     return { url: s.url };
   }
@@ -281,11 +284,12 @@ export class BillingService {
     this.assertCanSubscribe(org, 'the billing portal');
     const back = `${config.publicUrl}/organization`;
     const priceId = plan.stripePriceId;
+    const tax = checkoutTax((await this.entitlements.settings()).taxEnabled);
     const s = await this.startCheckout(orgId, user.email, 'the billing portal', (customer) => stripeRequest<{ url: string }>(cfg, 'POST', 'checkout/sessions', {
       mode: 'subscription', customer, client_reference_id: orgId, line_items: [{ price: priceId, quantity: 1 }],
       subscription_data: { metadata: { org_id: orgId } }, allow_promotion_codes: true,
-      success_url: `${back}?billing=success`, cancel_url: `${back}?billing=cancel`,
-    }));
+      success_url: `${back}?billing=success`, cancel_url: `${back}?billing=cancel`, ...tax,
+    }).catch(checkoutFailed));
     await this.audit.log(orgId, `user:${user.id}`, 'billing.checkout', plan.id, { plan: plan.name });
     return { url: s.url };
   }
@@ -564,6 +568,18 @@ export class BillingService {
     // Audited by the caller once the transaction (and its lock on the organization row) is over.
     return { orgId: org.id, subId: sub.id, changed, meta: { status: sub.status, planId, billingPlan: nextPlan, seats: nextSeats }, sub };
   }
+}
+
+/**
+ * Stripe refused to create a payment page: a setup problem of the seller's Stripe account (Stripe Tax switched on here but not set up in
+ * Stripe, a price archived at Stripe…), never the customer's. Logged in full for the operator; the customer gets a 502 that says so.
+ */
+function checkoutFailed(e: unknown): never {
+  if (e instanceof StripeError) {
+    new Logger('Billing').error(`Stripe refused the Checkout session: ${e.message} (check the Stripe account setup, and Stripe Tax if it is switched on in Administration > Billing)`);
+    throw new BadGatewayException('The payment page could not be created. Please try again later or contact the instance operator.');
+  }
+  throw e;
 }
 
 /** Stripe errors from a user-triggered change: a refused card is a 402, anything else a 502 (not our bug, not the user's). */

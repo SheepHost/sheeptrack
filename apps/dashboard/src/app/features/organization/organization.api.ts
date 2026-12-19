@@ -67,7 +67,7 @@ export interface CatalogPlan {
   upcoming?: string[];
   prices: Record<string, { unitAmount: number; interval: 'month'; perSeat?: boolean; minSeats?: number }>;
 }
-export interface BillingCatalog { enabled: boolean; defaultCurrency: string; currencies: string[]; plans: CatalogPlan[] }
+export interface BillingCatalog { enabled: boolean; defaultCurrency: string; currencies: string[]; plans: CatalogPlan[]; /** Stripe Tax on the payment pages; absent on older servers. */ taxEnabled?: boolean }
 /** Order sent to checkout and to the subscription change. `seats` only for Enterprise. */
 export interface BillingOrder { plan: SoldPlan; currency: string; seats?: number }
 
