@@ -3,7 +3,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { Client, signup, start, uuid7, type Harness } from './harness.js';
+import { Client, dropConsent, signup, start, uuid7, type Harness } from './harness.js';
 import type { UsageService } from '../core/usage.service.js';
 
 let h: Harness;
@@ -28,6 +28,7 @@ async function tenant(limits: object, patch: object = {}) {
   const plan = (await h.owner.query(`INSERT INTO plans (name, limits) VALUES ($1, $2::jsonb) RETURNING id`, [`plan-${randomUUID()}`, JSON.stringify(limits)])).rows[0].id;
   await h.owner.query(`UPDATE organizations SET plan_id = $1 WHERE id = $2`, [plan, o.orgId]);
   const p = (await o.client.req('POST', '/api/v1/projects', { name: `lim-${randomUUID()}`, allowedOrigins: [ORIGIN], ...patch })).json as { id: string; publicKey: string };
+  await dropConsent(h, p.id);
   return { ...o, p };
 }
 
@@ -71,7 +72,8 @@ test('monthly replay session quota: a session already started keeps recording, a
 
 test('project replay quota (replayQuotaMonth): the Nth+1 new session of the month is a 429, other projects of the organization are free', async () => {
   const T = await tenant({}, { replayQuotaMonth: 2 });
-  const other = (await T.client.req('POST', '/api/v1/projects', { name: `other-${randomUUID()}`, allowedOrigins: [ORIGIN] })).json as { publicKey: string };
+  const other = (await T.client.req('POST', '/api/v1/projects', { name: `other-${randomUUID()}`, allowedOrigins: [ORIGIN] })).json as { id: string; publicKey: string };
+  await dropConsent(h, other.id);
   const a = uuid7();
   assert.equal((await upload(T.p.publicKey, a, 0)).status, 202);
   assert.equal((await upload(T.p.publicKey, uuid7(), 0)).status, 202);
@@ -97,6 +99,7 @@ test('replay session quotas hold under concurrency: parallel new sessions never 
 test('replay session quotas hold under concurrency: two projects of one org share the org limit, each keeps its own project quota', async () => {
   const T = await tenant({ replay_sessions_per_month: 6 }, { replayQuotaMonth: 4 });
   const other = (await T.client.req('POST', '/api/v1/projects', { name: `other-${randomUUID()}`, allowedOrigins: [ORIGIN], replayQuotaMonth: 4 })).json as { id: string; publicKey: string };
+  await dropConsent(h, other.id);
   const rs = await Promise.all(Array.from({ length: 16 }, (_, i) => upload(i % 2 ? other.publicKey : T.p.publicKey, uuid7(), 0)));
   assert.equal(rs.filter((r) => r.status === 202).length, 6, 'org limit');
   assert.equal(await counter('org_usage', 'organization_id', T.orgId), 6);

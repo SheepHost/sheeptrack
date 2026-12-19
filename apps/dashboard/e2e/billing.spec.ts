@@ -14,15 +14,15 @@ const project = {
 };
 const GB = 1024 ** 3;
 // Sold with the plan but not shipped yet: the server sends them as `upcoming` (PLAN_UPCOMING).
-const PREMIUM_UPCOMING = ['ai_replay', 'alerts', 'scheduled_reports', 'custom_domain'];
+const PREMIUM_UPCOMING = ['alerts', 'scheduled_reports', 'custom_domain'];
 const catalog = {
   enabled: true, defaultCurrency: 'eur', currencies: ['eur', 'usd'],
   plans: [
     { key: 'free', name: 'Free', prices: {}, limits: { events_per_month: 10000, replay_sessions_per_month: 100, replay_bytes_per_month: 512 * 1024 ** 2 }, modules: [], projects: 1 },
     { key: 'premium', name: 'Premium', prices: { eur: { unitAmount: 1999, interval: 'month' } },
-      limits: { events_per_month: 1_000_000, replay_sessions_per_month: 2000, replay_bytes_per_month: 20 * GB }, modules: ['extended_replay', 's3_export'], upcoming: PREMIUM_UPCOMING, projects: null },
+      limits: { events_per_month: 1_000_000, replay_sessions_per_month: 2000, replay_bytes_per_month: 20 * GB }, modules: ['extended_replay', 's3_export', 'ai_replay'], upcoming: PREMIUM_UPCOMING, projects: null },
     { key: 'enterprise', name: 'Enterprise', prices: { eur: { unitAmount: 1499, interval: 'month', perSeat: true, minSeats: 3 }, usd: { unitAmount: 1599, interval: 'month', perSeat: true, minSeats: 3 } },
-      limits: { events_per_month: 5_000_000, replay_sessions_per_month: 10_000, replay_bytes_per_month: 100 * GB }, modules: ['extended_replay', 's3_export', 'sso', 'audit_log_advanced'], upcoming: [...PREMIUM_UPCOMING, 'custom_roles', 'scim'], projects: null },
+      limits: { events_per_month: 5_000_000, replay_sessions_per_month: 10_000, replay_bytes_per_month: 100 * GB }, modules: ['extended_replay', 's3_export', 'ai_replay', 'sso', 'audit_log_advanced'], upcoming: [...PREMIUM_UPCOMING, 'custom_roles', 'scim'], projects: null },
   ],
 };
 
@@ -409,16 +409,18 @@ test('plan cards list the shipped modules as plain items and the sold-but-not-sh
   await expect(page.getByText('Advanced audit log').first()).toBeVisible();
   const premium = page.locator('[data-test="plan-premium"]');
   const enterprise = page.locator('[data-test="plan-enterprise"]');
-  await expect(premium.locator('[data-test="upcoming-ai_replay"]')).toHaveText('Replay AI summaries (coming soon)');
+  await expect(premium.getByText('Replay AI summaries', { exact: true })).toBeVisible(); // shipped with Premium
+  await expect(page.getByText('Replay AI summaries (coming soon)')).toHaveCount(0);
   await expect(premium.locator('[data-test="upcoming-alerts"]')).toHaveText('Alerts (coming soon)');
-  await expect(premium.locator('[data-test^="upcoming-"]')).toHaveCount(4);
+  await expect(premium.locator('[data-test^="upcoming-"]')).toHaveCount(3);
   // Enterprise says "everything in Premium, plus": only its own coming-soon modules, not Premium's again.
-  await expect(enterprise.locator('[data-test="upcoming-ai_replay"]')).toHaveCount(0);
+  await expect(enterprise.locator('[data-test="upcoming-alerts"]')).toHaveCount(0);
   await expect(enterprise.locator('[data-test="upcoming-scim"]')).toHaveText('SCIM provisioning (coming soon)');
   await expect(enterprise.locator('[data-test^="upcoming-"]')).toHaveCount(2);
   await expect(page.locator('[data-test="plan-free"] [data-test^="upcoming-"]')).toHaveCount(0);
-  await expect(page.locator('[data-test="planned-modules"]')).toContainText('Replay AI summaries');
+  await expect(page.locator('[data-test="planned-modules"]')).toContainText('Alerts');
   await expect(page.locator('[data-test="planned-modules"]')).toContainText('SCIM provisioning');
+  await expect(page.locator('[data-test="planned-modules"]')).not.toContainText('AI summaries');
   await expect(page.getByText('Organization SSO', { exact: true })).toBeVisible();
   await expect(page.getByText('Organization SSO (coming soon)')).toHaveCount(0);
 });

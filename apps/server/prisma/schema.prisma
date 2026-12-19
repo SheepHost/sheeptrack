@@ -131,7 +131,7 @@ model Organization {
   retainedPlan         String?   @map("retained_plan")
   retainedSeats        Int       @default(0) @map("retained_seats")
   retainedUntil        DateTime? @map("retained_until") @db.Timestamptz
-  /// Unused since the AI summaries were removed (kept: no destructive migration). Formerly an Anthropic API key, AES-256-GCM with ENCRYPTION_KEY, never returned by the API
+  /// Unused: the AI summaries run on the instance key (ANTHROPIC_API_KEY), there is no per-organization key (kept: no destructive migration). Formerly an Anthropic API key, AES-256-GCM with ENCRYPTION_KEY, never returned by the API
   aiApiKey             String?   @map("ai_api_key")
   /// Last 4 characters of that key, shown in the dashboard
   aiApiKeyHint         String?   @map("ai_api_key_hint")
@@ -476,7 +476,7 @@ model OrgUsage {
   organizationId String       @map("organization_id") @db.Uuid
   /// YYYY-MM
   period         String
-  /// events | replay_sessions | replay_bytes | flag_evaluations
+  /// events | replay_sessions | replay_bytes | flag_evaluations | ai_summaries (`ai_replay` module)
   metric         String
   value          BigInt       @default(0)
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -794,7 +794,8 @@ model CustomDomain {
   @@map("custom_domains")
 }
 
-/// Unused since the AI summaries were removed (no code reads or writes it; kept, no destructive migration). One row per session, deleted with it.
+/// `ai_replay` module: AI summary of a session, built from its anonymized events (no video, no personal data). One row per session,
+/// replaced on regeneration, deleted with the session. A failed run stores nothing.
 model ReplayAiSummary {
   projectId      String   @map("project_id") @db.Uuid
   organizationId String   @map("organization_id") @db.Uuid
@@ -813,11 +814,23 @@ model ReplayAiSummary {
   inputTokens    Int      @default(0) @map("input_tokens")
   outputTokens   Int      @default(0) @map("output_tokens")
   costUsd        Float    @default(0) @map("cost_usd")
+  /// fr | en; null for rows written before the language was stored
+  lang           String?
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
   session        Session  @relation(fields: [projectId, sessionId], references: [projectId, id], onDelete: Cascade)
 
   @@id([projectId, sessionId])
   @@map("replay_ai_summaries")
+}
+
+/// Single row (id = default): instance operator settings of the AI session summaries (Administration > AI summaries). Not tenant data.
+model AiReplaySettings {
+  id                 String   @id @default("default")
+  /// Summaries each organization may generate per UTC calendar month (regenerations count; failed runs do not). 0 = none.
+  summariesPerMonth  Int      @default(500) @map("summaries_per_month")
+  updatedAt          DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  @@map("ai_replay_settings")
 }
 
 model ReplayChunk {

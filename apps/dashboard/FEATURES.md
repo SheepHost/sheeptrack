@@ -36,6 +36,8 @@ Lists show `i18n.recent(d)` ("Today, 10:09" / "Yesterday, 10:09", full date beyo
 ## Settings
 `Settings` (`core/settings.ts`): `reducedMotion()` signal (user setting wins over OS) - check it before any JS animation. Theme / transparency are handled by CSS via `data-*` on `<html>`.
 
+## Premium modules
+Wrap a screen that needs a paid module in `<st-premium-gate module="…">` (`features/organization/premium-gate.ts`): a locked module shows the "Premium module" card. Projected content is still created by the parent while the gate hides it, so a child that fetches on creation must sit in `@if (!ent.locked('…'))` (see the AI summary tab in `session-player.page.ts`). AI session summaries (`ai_replay`): *AI summary* tab of the replay side panel (`sessions/session-ai-summary.ts`), the month's use in *Organization > Usage*, the cap in *Administration > AI summaries* (`admin/admin-ai.page.ts`).
 ## Billing screens
 - Quota banner (`features/quota-banner/`, mounted once in the shell under the toolbar): reads `alerts` of `GET /organizations/:id/billing` (quotas at 80 % or more, the rule of the quota e-mails), amber at 80 %, red at 100 %, links to Organization > Plan (Usage when billing is off). Hidden per viewer (`st.quotaBanner.dismissed` in localStorage) until the alert state changes.
 - The user's language (`core/language-sync.ts`, `PUT /me/language`) is also the language of the quota e-mails.

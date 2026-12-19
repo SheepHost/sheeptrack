@@ -15,7 +15,7 @@ let uid = 0;
   imports: [Button, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <dialog #dlg [attr.aria-labelledby]="id" (cancel)="$event.preventDefault(); close()" (pointerdown)="downOnBackdrop = $event.target === $event.currentTarget" (click)="backdrop($event)">
+    <dialog #dlg [attr.aria-labelledby]="id" (cancel)="$event.preventDefault(); close()" (pointerdown)="down($event)" (click)="backdrop($event)">
       <div class="panel">
         <header>
           <h2 [id]="id">{{ title() }}</h2>
@@ -91,7 +91,10 @@ export class Sheet {
 
   protected close(): void { this.open.set(false); }
   /** A drag that starts in a field and ends outside the panel also clicks the <dialog>: close only if it began there. */
-  protected downOnBackdrop = false;
+  private downOnBackdrop = false;
+  /** A method, not `downOnBackdrop = …` in the template: Angular calls preventDefault() when a listener returns false, which cancelled the
+   *  mouse events of every pointer press inside the sheet and so kept the fields from taking focus. */
+  protected down(e: PointerEvent): void { this.downOnBackdrop = e.target === e.currentTarget; }
   protected backdrop(e: MouseEvent): void { if (e.target === this.dlg().nativeElement && this.downOnBackdrop) this.close(); }
 
   private finish(d: HTMLDialogElement): void {

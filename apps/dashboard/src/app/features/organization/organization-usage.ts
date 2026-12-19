@@ -3,7 +3,8 @@ import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { EmptyState, SegmentedControl, Skeleton, Stat } from '../../ui';
 import { SeriesChart } from '../analytics-shared/series-chart';
-import { Limits, OrganizationApi, Usage } from './organization.api';
+import { Entitlements } from './entitlements';
+import { AiUsageInfo, Limits, OrganizationApi, Usage } from './organization.api';
 
 const GB = 1024 ** 3;
 const METRICS = [
@@ -45,6 +46,12 @@ export const usagePercents = (u: Usage): { key: string; pct: number }[] =>
                 <p class="muted small num">{{ limitText(d, m) }}</p>
               </div>
             }
+            @if (ai(); as a) {
+              <div class="card" data-test="usage-ai">
+                <st-stat [label]="t('org.usage.ai_summaries')" [value]="a.used" />
+                <p class="muted small num">{{ a.configured ? t('org.usage.limit', { n: i18n.number(a.cap) }) : t('org.usage.aiNotConfigured') }}</p>
+              </div>
+            }
           </div>
           <section class="card"><header class="card-head"><h3>{{ t('org.usage.chart') }}</h3></header>
             <st-series-chart [label]="t('org.usage.chart')" [labels]="chartLabels()" [series]="chartSeries()" [loading]="loading()" [formatter]="pct" /></section>
@@ -65,9 +72,13 @@ export const usagePercents = (u: Usage): { key: string; pct: number }[] =>
 export class OrganizationUsage {
   readonly orgId = input.required<string>();
   private readonly api = inject(OrganizationApi);
-  private readonly i18n = inject(I18n);
+  protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
+  private readonly ent = inject(Entitlements);
   protected readonly metrics = METRICS;
+  /** AI summaries of the month (module ai_replay), null when the organization does not have the module or it cannot be read. */
+  protected readonly ai = signal<AiUsageInfo | null>(null);
+  private readonly aiOn = computed(() => this.ent.state() === 'ready' && !this.ent.locked('ai_replay'));
   protected readonly data = signal<Usage | null>(null);
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
@@ -86,6 +97,14 @@ export class OrganizationUsage {
         this.loading.set(true); this.failed.set(false);
         const stale = () => id !== this.orgId();
         try { const u = await firstValueFrom(this.api.usage(id)); if (!stale()) this.data.set(u); } catch { if (!stale()) this.failed.set(true); } finally { if (!stale()) this.loading.set(false); }
+      });
+    });
+    effect(() => {
+      const id = this.orgId(), on = this.aiOn();
+      untracked(async () => {
+        this.ai.set(null);
+        if (!on) return;
+        try { const a = await firstValueFrom(this.api.aiUsage(id)); if (id === this.orgId()) this.ai.set(a); } catch { /* optional figure: the other counters stand alone */ }
       });
     });
   }
