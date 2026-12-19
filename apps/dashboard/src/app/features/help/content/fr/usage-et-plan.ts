@@ -88,6 +88,8 @@ Seul le **propriétaire** de l'organisation souscrit ou gère l'abonnement ; les
 - **Projets** : créer un projet au-delà de la limite est refusé.
 - **Débit d'ingestion** : au-delà du débit autorisé, les requêtes reçoivent une erreur 429 avec un délai avant nouvel essai. Par ailleurs, une clé publique est limitée à 100 requêtes par seconde.
 
+**Crédits** : avec Premium et Entreprise, le propriétaire peut activer « utiliser les crédits au-delà des quotas » dans [Organisation, Plan](/organization?tab=plan). La collecte continue alors au-delà d'un quota tant que le solde de crédits est au-dessus de zéro, et cet usage est payé en points (achetés par packs, par carte ; les points n'expirent jamais). La page Plan montre le solde, les tarifs, l'usage supplémentaire du mois et l'historique.
+
 Les SDK réessaient avec un délai croissant après un 429, jamais sur les autres erreurs 4xx.
 
 Une organisation que l'opérateur a **suspendue** n'accepte plus aucun envoi (erreur 403).`,

@@ -59,6 +59,24 @@ export interface Billing {
   period?: string;
   /** Quotas at 80 % or more this month; absent on older servers. */
   alerts?: QuotaAlert[];
+  /** Extra usage paid with credit points; null without self-serve billing, absent on older servers. */
+  credits?: CreditsView | null;
+}
+export interface CreditRates { events_per_1000: number; replay_session: number; replay_100mb: number }
+export interface CreditsView {
+  enabled: boolean; balance: number;
+  /** The plan allows credits (paid Premium or Enterprise). */ available: boolean;
+  /** Usage beyond the quotas is accepted right now (on, available, balance above 0). */ usable: boolean;
+  currency: string | null;
+  /** `amount` in the smallest unit of `currency`; null when the pack has no price in it. */
+  packs: { id: string; points: number; amount: number | null }[];
+  rates: CreditRates | null; lastPackPoints: number | null;
+  period: string; extra: Record<'events' | 'replay_sessions' | 'replay_bytes', number>; pointsThisPeriod: number;
+}
+export type LedgerKind = 'purchase' | 'usage' | 'refund' | 'grant';
+export interface LedgerEntry {
+  id: string; kind: LedgerKind; points: number; balanceAfter: number; period: string | null; createdAt: string; actor: 'user' | 'operator' | 'system';
+  details: { pack?: string; reason?: string; events?: { units: number; points: number; amount: number }; replay_sessions?: { units: number; points: number; amount: number }; replay_bytes?: { units: number; points: number; amount: number } };
 }
 /** Amounts are in the smallest unit of the currency (cents for EUR, yen for JPY). `projects: null` = unlimited; a missing limit = unlimited. */
 export interface CatalogPlan {
@@ -134,6 +152,9 @@ export class OrganizationApi {
   checkout(id: string, order: BillingOrder) { return this.http.post<{ url: string }>(this.u(id, '/billing/checkout'), order); }
   updateSubscription(id: string, order: BillingOrder) { return this.http.patch<{ url?: string }>(this.u(id, '/billing/subscription'), order); }
   billingPortal(id: string) { return this.http.post<{ url: string }>(this.u(id, '/billing/portal'), {}); }
+  setCredits(id: string, enabled: boolean) { return this.http.put<CreditsView>(this.u(id, '/billing/credits'), { enabled }); }
+  buyCredits(id: string, pack: string) { return this.http.post<{ url: string }>(this.u(id, '/billing/credits/checkout'), { pack }); }
+  creditLedger(id: string, cursor?: string | null) { return this.http.get<{ items: LedgerEntry[]; nextCursor: string | null }>(this.u(id, '/billing/credits/ledger'), { params: cursor ? { cursor } : {} }); }
   s3Export(id: string) { return this.http.get<S3ExportView>(this.u(id, '/s3-export')); }
   saveS3Export(id: string, body: S3ExportInput) { return this.http.put<S3ExportView>(this.u(id, '/s3-export'), body); }
   testS3Export(id: string, body: S3ExportInput) { return this.http.post<S3TestResult>(this.u(id, '/s3-export/test'), body); }

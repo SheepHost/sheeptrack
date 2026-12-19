@@ -8,6 +8,7 @@ import {
   asPlanKey, entitlementsOf, exceedsPaid, isModuleKey, isSoldPlan, LEGACY_PROJECT_PRODUCT, MAX_SEATS, MIN_SEATS, PAID, pickLimits, PLAN_KEYS, LEGACY_PREMIUM_MODULES,
   PLAN_MODULES, PLAN_UPCOMING, planRank, retainedDeadline, SOLD_PLANS, type PlanKey, type SoldPlan,
 } from './catalog.js';
+import { CreditsService } from './credits.service.js';
 import { billingLockKey, EntitlementsService } from './entitlements.service.js';
 import { quotaAlerts } from './quota-alerts.js';
 import { checkoutTax, StripeError, stripeRequest } from './stripe.js';
@@ -31,7 +32,7 @@ interface StripePrice {
   id: string; active: boolean; currency: string; type: string; unit_amount: number | null; billing_scheme?: string; tiers_mode?: string | null;
   recurring?: { interval: string; interval_count: number } | null;
 }
-interface StripeEvent { id: string; type: string; data: { object: { id: string; object: string; subscription?: string | null; client_reference_id?: string | null } } }
+interface StripeEvent { id: string; type: string; data: { object: { id: string; object: string; mode?: string | null; subscription?: string | null; client_reference_id?: string | null } } }
 
 /** An order: a sold plan, a currency and, for Enterprise, the number of seats (default: the current members, at least MIN_SEATS). */
 export interface OrderInput { plan?: string; currency?: string; seats?: number }
@@ -51,6 +52,7 @@ export class BillingService {
   constructor(
     private readonly prisma: PrismaService, private readonly audit: AuditService,
     private readonly entitlements: EntitlementsService, private readonly usage: UsageService,
+    private readonly credits?: CreditsService,
   ) {}
 
   get enabled() { return !!config.stripe && config.tenancyMode === 'multi'; }
@@ -166,6 +168,8 @@ export class BillingService {
       period: usagePeriod(), usage, limits: pickLimits(limits),
       // Quotas at 80 % or more this month (the dashboard banner; the same rule as the quota e-mails).
       alerts: quotaAlerts(usage, limits).map(({ metric, level }) => ({ metric, level })),
+      // Extra usage paid with credit points (hosted offer only).
+      credits: this.enabled && this.credits ? await this.credits.view(orgId) : null,
     };
   }
 
@@ -449,6 +453,14 @@ export class BillingService {
   /** Verified webhook event. Always re-reads the subscription from Stripe, so out-of-order or replayed events converge. */
   async handle(event: StripeEvent) {
     const o = event.data.object;
+    // Credit packs: one-off payments (mode `payment`). The session is read back from Stripe before anything is credited.
+    if (this.credits && event.type.startsWith('checkout.session.') && o.object === 'checkout.session' && !o.subscription && o.mode !== 'subscription') {
+      if (event.type === 'checkout.session.async_payment_failed') return this.credits.failSession(o.id);
+      if (['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.expired'].includes(event.type)) return this.credits.syncSession(o.id);
+      return;
+    }
+    if (this.credits && event.type === 'charge.refunded' && o.object === 'charge') return this.credits.syncCharge(o.id);
+    if (this.credits && event.type.startsWith('charge.dispute.') && o.object === 'dispute') return this.credits.syncDispute(o.id);
     if (event.type === 'checkout.session.completed' && o.subscription) return this.sync(o.subscription);
     if (event.type.startsWith('customer.subscription.')) return this.sync(o.id);
   }

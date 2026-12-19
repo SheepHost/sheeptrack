@@ -12,6 +12,7 @@
 | 04:15 | `backup` | `pg_dump` (custom format, compressed) to `s3://<backup bucket>/backups/` (`BACKUP_S3_BUCKET`, the live bucket if unset), 14 days of retention |
 
 Every 5 minutes, multi mode only: `quota_alerts` (quota e-mails at 80 % and 100 %, see "Quota e-mails" under Billing).
+Every minute, hosted offer only: `credits` (extra usage converted into credit points, balance e-mails; see "Credits" under Billing).
 
 Several replicas: only one runs each task (PostgreSQL session lock).
 
@@ -248,7 +249,10 @@ The hosted offer sells two plans, **Premium** and **Enterprise**; an organizatio
    unless you need a special plan (see point 4 below).
 4. **Webhook**: endpoint `https://<domain>/api/v1/billing/webhook`, events `checkout.session.completed` and
    `customer.subscription.created|updated|deleted|pending_update_applied|pending_update_expired` (the last two settle an upgrade that
-   waited for a card confirmation). Copy the signing secret into `STRIPE_WEBHOOK_SECRET`.
+   waited for a card confirmation). For the credit packs, also `checkout.session.async_payment_succeeded`,
+   `checkout.session.async_payment_failed`, `checkout.session.expired`, `charge.refunded` and `charge.dispute.created`,
+   `charge.dispute.funds_withdrawn`, `charge.dispute.funds_reinstated`, `charge.dispute.closed`. Copy the signing secret into
+   `STRIPE_WEBHOOK_SECRET`.
 5. **Customer portal**: enable the Customer Portal in Stripe for the payment method, invoices and cancellation only. Leave
    "Customers can switch plans" and "Customers can change quantity" off: plan and seats are changed from the Plan page of the
    dashboard (`PATCH …/billing/subscription`), where the server checks them. A subscribed organization does not go through Checkout again.
@@ -304,6 +308,56 @@ Members and viewers get none. Quotas keep blocking as before: the e-mails only w
 - **Banner**: `GET /organizations/:id/billing` returns `alerts: [{ metric, level: 80 | 100 }]` (same rule), which the dashboard shows
   to every member at the top of each page.
 - Without `SMTP_URL`, the server only logs the subject (see Added environment variables).
+
+### Credits: extra usage paid with points
+
+When a monthly quota is reached, ingestion is refused (429) as before. A Premium or Enterprise organization can instead switch on
+"use credits beyond the quotas" (owner only, Organization > Plan, `PUT /organizations/:id/billing/credits` `{ "enabled": true }`; the
+free tier answers 402 `paid_plan_required`). While the switch is on and the balance is above 0, ingestion goes on past the quotas and
+that usage is paid in points from a prepaid balance. Nothing is billed in money at the end of the month.
+
+- **Packs**: bought by card with Stripe Checkout in payment mode (`POST /organizations/:id/billing/credits/checkout` `{ "pack": "<id>" }`,
+  owner, paid plan). The line is built from the operator's settings (`price_data`), in the currency of the organization's subscription (a
+  Stripe customer has one currency); a pack without a price in that currency is not offered. Points and amount are written in
+  `credit_purchases` before the session is created: the webhook credits that snapshot, never the client's or the session metadata's
+  values, and refuses a session whose `amount_subtotal` or currency differ (status `mismatch`, error logged). The points are added only
+  when Stripe says the session is `paid` (read back from Stripe, under the organization's billing lock, once per purchase: duplicated,
+  concurrent and replayed webhooks credit once). A bank debit or a 3-D Secure step that is not finished credits nothing until
+  `async_payment_succeeded`. Stripe Tax applies to packs too when it is on (the pack price then uses the operator's tax behavior). Packs
+  get the Stripe payment receipt (if receipts are on in Stripe), not an invoice: Stripe's post-payment invoices (`invoice_creation`) are
+  priced separately and are not switched on.
+- **Refunds**: `charge.refunded` takes back the points pro rata of the amount refunded so far (a full refund takes them all). The balance
+  may go below 0, which stops extra usage. A refund that arrives before the payment webhook credits the purchase first. Charges of
+  subscription invoices are ignored.
+- **Consumption**: nothing is written per event. Ingestion counts the usage it accepts past a quota in memory (`credit_events`,
+  `credit_replay_sessions`, `credit_replay_bytes` in `org_usage`, flushed every 10 s like the other counters). Every minute the `credits`
+  task converts whole units into points at the current rates (per 1,000 events, per replay session, per 100 MB of replay storage; the part
+  of a unit not complete yet waits) and debits them in one transaction per organization (ledger row, balance, units already charged). It
+  also settles the previous month, for the minutes around a month change. A small overshoot past 0 is accepted: the counters are flushed every 10 s, the task debits every minute, and the ingestion keeps a
+  project's context 30 s, so extra usage stops up to about 100 s after the balance reaches 0 (30 s after the switch goes off; usage
+  accepted meanwhile is still debited). Extra usage is also refused while the stored rates are not valid. The per-project replay quota stays a hard cap.
+- **Lapsed subscription**: the points stay but cannot be used (nor packs bought) until a paid plan is back.
+- **No expiry**: points never expire. Decision: simpler to explain and to run (no expiry job, no partial-expiry accounting), and fair to a
+  customer who prepaid; the balance is small for each organization.
+- **History**: `credit_ledger` (purchase, usage, refund, grant), append-only for the app role, row-level security;
+  `GET /organizations/:id/billing/credits/ledger?cursor=` (any member, 50 rows a page). The balance on `organizations.credit_balance` is
+  always the sum of the ledger.
+- **Operator**: Administration > Billing sets the packs (`creditPacks`: at most 6, `{ id, points, prices: { <currency>: <cents> } }`,
+  prices from 0.50), the rates (`creditRates`: `{ events_per_1000, replay_session, replay_100mb }`, whole points from 0) and
+  `creditTaxBehavior` (`exclusive` or `inclusive`) through `PATCH /api/v1/operator/billing/settings`. Defaults at migration: 1,000 points
+  for 10 EUR / 11 USD, 5,500 for 50 / 55, 12,000 for 100 / 110; 5 points per 1,000 events, 2 per replay session, 10 per 100 MB.
+  Administration > Organizations > an organization shows the balance and adds or removes points by hand with a reason
+  (`POST /operator/organizations/:id/credits` `{ points, reason }`, a `grant` row, in both journals).
+- **E-mails** (owners and admins, in their language): once when the balance falls under 20 % of the last pack bought (no pack bought:
+  no such mail) and once when it reaches 0. Only while credits are on, on a paid plan, and once the organization has had points (a
+  switch turned on with an empty balance sends nothing). A purchase or a grant that brings the balance back above the threshold arms them again.
+- **Quota e-mails and banner**: at 100 %, they say that collection goes on when credits are usable, or that credits can be switched on.
+- **Disputes** (chargebacks): `charge.dispute.created|funds_withdrawn|funds_reinstated|closed` settle the charge again. Points follow
+  the money the seller still holds: points x (refunded + open or lost disputes) / charged. A dispute won, or a refund that fails later,
+  gives the points back. Inquiries (`warning_*`) withdraw nothing. Add these events to the webhook.
+- A session paid with a discount (a customer coupon applied by Stripe) credits nothing (`mismatch`, logged): promotion codes are not
+  offered on packs.
+- A refund of part of the tax only is counted like any partial refund (the pro rata uses the charged amount, tax included).
 
 ### Hosted offer: two plans, Premium and Enterprise
 

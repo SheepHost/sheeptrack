@@ -40,6 +40,8 @@ export interface AdminOrgDetail {
     hasCustomer: boolean; hasSubscription: boolean; mode: 'test' | 'live' | 'unknown' | null; customerUrl: string | null; subscriptionUrl: string | null;
   };
   projects: number;
+  /** Absent on older servers. */
+  credits?: { enabled: boolean; balance: number };
   members: { userId: string; email: string; name: string | null; role: string }[];
   usage: AdminUsage; limits: AdminLimits; period: string;
   supportGrant: { expiresAt: string } | null;
@@ -61,7 +63,12 @@ export interface AdminBillingStatus {
 }
 export interface AdminPrice { stripePriceId: string; productKey: string; currency: string | null; unitAmount: number | null; active: boolean; removedAt?: string | null; refreshedAt: string | null; createdAt: string }
 export interface AdminProduct { key: string; kind: 'plan' | 'project' | 'module'; name: string; description: string; active: boolean; sortOrder: number; prices: AdminPrice[] }
-export interface AdminBillingSettings { defaultCurrency: string; freeLimits: AdminLimits; premiumLimits: AdminLimits; enterpriseLimits: AdminLimits; /** Stripe Tax on Checkout; absent on older servers. */ taxEnabled?: boolean }
+export interface AdminCreditPack { id: string; points: number; prices: Record<string, number> }
+export interface AdminBillingSettings {
+  defaultCurrency: string; freeLimits: AdminLimits; premiumLimits: AdminLimits; enterpriseLimits: AdminLimits; /** Stripe Tax on Checkout; absent on older servers. */ taxEnabled?: boolean;
+  /** Credit packs and the points per unit of extra usage; absent on older servers. */
+  creditPacks?: AdminCreditPack[]; creditRates?: { events_per_1000: number; replay_session: number; replay_100mb: number } | Record<string, never>; creditTaxBehavior?: 'exclusive' | 'inclusive';
+}
 export interface AdminBilling { settings: AdminBillingSettings | null; products: AdminProduct[] }
 
 /** Administration > AI summaries: instance key status (never the key), model, monthly cap per organization, use of the month. */
@@ -113,4 +120,5 @@ export class AdminApi {
   aiSummaries() { return this.http.get<AdminAiStatus>(this.op('/ai-summaries')); }
   updateAiSummaries(summariesPerMonth: number) { return this.http.patch<AdminAiStatus>(this.op('/ai-summaries'), { summariesPerMonth }); }
   removePrice(id: string) { return this.http.delete<void>(this.op(`/billing/prices/${seg(id)}`)); }
+  grantCredits(id: string, points: number, reason: string) { return this.http.post<{ balance: number }>(this.op(`/organizations/${seg(id)}/credits`), { points, reason }); }
 }

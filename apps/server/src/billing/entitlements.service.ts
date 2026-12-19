@@ -1,5 +1,6 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { config } from '../config.js';
+import { storedPacks, storedRates, type CreditPack, type CreditRates } from './credits.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
 import { limitsOf, type OrgLimits } from '../core/usage.service.js';
 import {
@@ -7,7 +8,11 @@ import {
   type EntitlementFields, type Entitlements, type Limits,
 } from './catalog.js';
 
-export interface BillingSettingsView { defaultCurrency: string; free: Limits; premium: Limits; enterprise: Limits; taxEnabled: boolean }
+export interface BillingSettingsView {
+  defaultCurrency: string; free: Limits; premium: Limits; enterprise: Limits; taxEnabled: boolean;
+  /** Credit packs on sale and the points per unit of extra usage (null: no valid rates, nothing is debited and nothing sold). */
+  creditPacks: CreditPack[]; creditRates: CreditRates | null; creditTaxBehavior: 'exclusive' | 'inclusive';
+}
 
 const SETTINGS_TTL_MS = 30_000;
 
@@ -53,6 +58,8 @@ export class EntitlementsService {
       defaultCurrency: row?.defaultCurrency ?? 'eur',
       free: pickLimits(row?.freeLimits), premium: pickLimits(row?.premiumLimits), enterprise: pickLimits(row?.enterpriseLimits),
       taxEnabled: row?.taxEnabled ?? false,
+      creditPacks: storedPacks(row?.creditPacks), creditRates: storedRates(row?.creditRates),
+      creditTaxBehavior: row?.creditTaxBehavior === 'inclusive' ? 'inclusive' as const : 'exclusive' as const,
     };
     this.cached = { at: Date.now(), value };
     return value;

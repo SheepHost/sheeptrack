@@ -3,7 +3,8 @@ import { Interval } from '@nestjs/schedule';
 import { config } from '../config.js';
 import { PrismaService } from './prisma.service.js';
 
-export type UsageMetric = 'events' | 'replay_sessions' | 'replay_bytes' | 'flag_evaluations';
+/** `credit_*`: the part of events, replay sessions and replay bytes accepted beyond the quota on credits (billing/credits.ts). */
+export type UsageMetric = 'events' | 'replay_sessions' | 'replay_bytes' | 'flag_evaluations' | 'credit_events' | 'credit_replay_sessions' | 'credit_replay_bytes';
 
 /** plans.limits; absent = unlimited (FR-ORG-06). */
 export interface OrgLimits {

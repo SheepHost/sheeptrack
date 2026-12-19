@@ -6,7 +6,9 @@ import { NoTenant, Operator, Tenant } from '../auth/decorators.js';
 import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
-import { BillingPriceDto, BillingProductDto, BillingSettingsDto } from '../billing/billing-admin.dto.js';
+import { BillingPriceDto, BillingProductDto, BillingSettingsDto, CreditGrantDto } from '../billing/billing-admin.dto.js';
+import { CreditSettingsError, parseCreditPacks, parseCreditRates } from '../billing/credits.js';
+import { CreditsService } from '../billing/credits.service.js';
 import { BillingService, PAID, renewing } from '../billing/billing.service.js';
 import { QUOTA_KEYS, isSoldPlan } from '../billing/catalog.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
@@ -38,6 +40,7 @@ export class OperatorController {
   constructor(
     private readonly prisma: PrismaService, private readonly auth: AuthService, private readonly audit: AuditService,
     private readonly billing: BillingService, private readonly entitlements: EntitlementsService, private readonly admin: OperatorAdminService,
+    private readonly credits: CreditsService,
   ) {}
 
   /** The caller was already checked by the global guard (@Operator() on the class): this only narrows the principal type. */
@@ -121,9 +124,17 @@ export class OperatorController {
         if (!(Number.isInteger(v) && (v as number) >= 0)) throw new HttpException(`limit "${k}" must be a non-negative integer (leave it out for unlimited)`, HttpStatus.BAD_REQUEST);
       }
     }
+    let creditPacks: object | undefined, creditRates: object | undefined;
+    try {
+      if (dto.creditPacks !== undefined) creditPacks = parseCreditPacks(dto.creditPacks);
+      if (dto.creditRates !== undefined) creditRates = parseCreditRates(dto.creditRates);
+    } catch (e) {
+      if (e instanceof CreditSettingsError) throw new HttpException(e.message, HttpStatus.BAD_REQUEST);
+      throw e;
+    }
     const row = await this.prisma.billingSettings.update({
       where: { id: 'default' },
-      data: { defaultCurrency: dto.defaultCurrency?.toLowerCase(), freeLimits: dto.freeLimits as object | undefined, premiumLimits: dto.premiumLimits as object | undefined, enterpriseLimits: dto.enterpriseLimits as object | undefined, taxEnabled: dto.taxEnabled },
+      data: { creditPacks, creditRates, creditTaxBehavior: dto.creditTaxBehavior, defaultCurrency: dto.defaultCurrency?.toLowerCase(), freeLimits: dto.freeLimits as object | undefined, premiumLimits: dto.premiumLimits as object | undefined, enterpriseLimits: dto.enterpriseLimits as object | undefined, taxEnabled: dto.taxEnabled },
     });
     this.entitlements.invalidate();
     await this.admin.log(p.id, 'operator.billing.settings', null, { fields: Object.keys(dto).filter((k) => (dto as Record<string, unknown>)[k] !== undefined) });
@@ -218,6 +229,16 @@ export class OperatorController {
     await this.audit.log(id, p, 'operator.organization.update', id, changes);
     await this.admin.log(p.id, 'operator.organization.update', id, changes, id);
     return org;
+  }
+
+  /** Adds (or removes) credit points by hand, with a reason kept in the organization's credit history and in the operator journal. */
+  @Post('organizations/:id/credits')
+  @HttpCode(200)
+  async grantCredits(@Tenant() t: TenantStore, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CreditGrantDto) {
+    const p = this.operator(t);
+    const res = await this.credits.grant(id, dto.points, dto.reason, p.id);
+    await this.admin.log(p.id, 'operator.organization.credits', id, { points: dto.points, reason: dto.reason, balance: res.balance }, id);
+    return res;
   }
 
   /** Same grace period and same rule as the owner's request: a renewing subscription is cancelled first, so nobody is billed for a deleted organization. */

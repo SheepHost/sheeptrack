@@ -3,6 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { firstValueFrom, map } from 'rxjs';
 import { I18n } from '../../core/i18n';
+import { AdminOrgCredits } from './admin-org-credits';
 import { Badge, Button, ConfirmSheet, Input, Option, Select, Skeleton, Toasts } from '../../ui';
 import { LoadError } from '../observe/load-error';
 import { AdminApi, AdminOrgDetail } from './admin.api';
@@ -17,7 +18,7 @@ type Action = 'plan' | 'suspend' | 'reactivate' | 'delete' | 'undelete' | 'imper
  */
 @Component({
   selector: 'st-admin-org',
-  imports: [AdminJournal, Badge, Button, ConfirmSheet, Input, LoadError, RouterLink, Select, Skeleton],
+  imports: [AdminOrgCredits, AdminJournal, Badge, Button, ConfirmSheet, Input, LoadError, RouterLink, Select, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <p class="back"><a [routerLink]="['/admin/organizations']" [queryParams]="back()">{{ t('admin.org.back') }}</a></p>
@@ -72,6 +73,8 @@ type Action = 'plan' | 'suspend' | 'reactivate' | 'delete' | 'undelete' | 'imper
           <p class="muted small">{{ t('admin.org.limitsNote') }}</p>
         </section>
       </div>
+
+      @if (o.credits; as c) { <st-admin-org-credits [orgId]="o.id" [balance]="c.balance" [enabled]="c.enabled" (changed)="load()" /> }
 
       <section class="card stack" aria-labelledby="o-act">
         <h3 id="o-act">{{ t('admin.org.actions') }}</h3>

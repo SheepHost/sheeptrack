@@ -5,6 +5,7 @@ import { runLocked } from '../core/lock.js';
 import { MailerService } from '../core/mailer.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { UsageService, usagePeriod } from '../core/usage.service.js';
+import { creditsAvailable, creditsUsable, type CreditFields } from './credits.js';
 import { EntitlementsService } from './entitlements.service.js';
 import { mailLocale, QUOTA_METRICS, quotaMail, type QuotaMetric } from './mail-text.js';
 import { quotaAlerts, type QuotaAlert } from './quota-alerts.js';
@@ -16,6 +17,7 @@ const ORG_BATCH = 500;
 const ORG_FIELDS = {
   id: true, name: true, status: true, deletionRequestedAt: true, plan: true,
   billingStatus: true, billingPlan: true, billingSeats: true, retainedPlan: true, retainedSeats: true, retainedUntil: true,
+  creditsEnabled: true, creditBalance: true,
 } as const;
 
 /**
@@ -70,7 +72,7 @@ export class QuotaAlertsService {
 
   /** The alerts sent for one organization. A failure is logged and the next run tries again; it never stops the other organizations. */
   private async alertOrg(
-    org: Parameters<EntitlementsService['limitsFor']>[0] & { id: string; name: string; deletionRequestedAt: Date | null },
+    org: Parameters<EntitlementsService['limitsFor']>[0] & CreditFields & { id: string; name: string; deletionRequestedAt: Date | null },
     period: string, usage: Record<string, number>,
   ): Promise<{ orgId: string; metric: QuotaMetric; level: 80 | 100 }[]> {
     const sent: { orgId: string; metric: QuotaMetric; level: 80 | 100 }[] = [];
@@ -91,7 +93,7 @@ export class QuotaAlertsService {
    * mail (the 100 % one). Returns true when a mail went out. When every send fails, `sent_at` stays null and the claim is taken again
    * after RETRY_AFTER; when at least one recipient got it, the alert counts as sent (no duplicate for the others).
    */
-  private async notify(org: { id: string; name: string }, period: string, a: QuotaAlert): Promise<boolean> {
+  private async notify(org: { id: string; name: string } & CreditFields, period: string, a: QuotaAlert): Promise<boolean> {
     const thresholds = a.level === 100 ? [80, 100] : [80];
     const claimed = await this.prisma.withOrg(org.id, (tx) => tx.$queryRaw<{ threshold: number }[]>`
       INSERT INTO quota_alerts (organization_id, period, metric, threshold, quota)
@@ -104,9 +106,12 @@ export class QuotaAlertsService {
       where: { organizationId: org.id, role: { in: ['owner', 'admin'] } }, select: { user: { select: { email: true, language: true } } },
     }));
     const url = `${config.publicUrl}/organization?tab=plan`;
+    // On the hosted offer, the mail says whether credits keep ingestion going (on, positive balance) or could (paid plan).
+    const hosted = this.entitlements.hosted;
+    const credits = { creditsOn: hosted && creditsUsable(org), creditsAvailable: hosted && creditsAvailable(org) };
     let ok = 0;
     for (const m of to) {
-      const mail = quotaMail({ locale: mailLocale(m.user.language), org: org.name, metric: a.metric, level: a.level, used: a.used, limit: a.limit, period, url });
+      const mail = quotaMail({ locale: mailLocale(m.user.language), org: org.name, metric: a.metric, level: a.level, used: a.used, limit: a.limit, period, url, ...credits });
       try { await this.mailer.send(m.user.email, mail.subject, mail.text); ok++; }
       catch (e) { this.log.warn(`quota alert to a member of ${org.id} not sent: ${(e as Error).message}`); }
     }

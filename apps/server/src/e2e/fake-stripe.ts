@@ -1,5 +1,6 @@
 // A local stand-in for the parts of the Stripe API the billing code calls, for e2e files other than billing.e2e.ts (which keeps its own).
 // It refuses what Stripe refuses for the parameters this server sends, so a test that passes here is not just echoing the request.
+import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -7,7 +8,9 @@ export interface FakeSession {
   id: string; object: 'checkout.session'; mode: string; customer: string | null; status: 'open' | 'complete' | 'expired';
   payment_status: 'paid' | 'unpaid' | 'no_payment_required'; payment_intent: string | null; client_reference_id: string | null;
   metadata: Record<string, string>; amount_subtotal: number | null; amount_total: number | null; currency: string | null; url: string;
+  total_details: { amount_discount: number; amount_tax: number };
 }
+export interface FakeDispute { id: string; object: 'dispute'; charge: string; amount: number; status: string }
 export interface FakeCharge { id: string; object: 'charge'; payment_intent: string; customer: string | null; amount: number; amount_refunded: number; currency: string; refunded: boolean }
 export interface Call { method: string; path: string; body: URLSearchParams }
 
@@ -32,14 +35,17 @@ export async function startFakeStripe() {
   const prices = new Map<string, Record<string, unknown>>();
   const sessions = new Map<string, FakeSession>();
   const charges = new Map<string, FakeCharge>();
+  const disputes = new Map<string, FakeDispute>();
   /** Stripe Tax set up in the (fake) account: when false, `automatic_tax` is refused like a real account without a head office address. */
   /** `defaultTaxBehavior`: a default tax behavior is set in the Stripe Tax settings, so prices and price_data without one are accepted. */
-  const state = { taxReady: true, defaultTaxBehavior: true, seq: 0 };
+  /** `chargeReadDelays`: latency of the next charge reads, one entry per read (then none), to make two webhooks interleave. */
+  const state = { taxReady: true, defaultTaxBehavior: true, seq: 0, chargeReadDelays: [] as number[] };
   const customersWithAddress = new Set<string>();
+  const prefix = randomUUID().slice(0, 8);
 
   const server = http.createServer((req, res) => {
     let raw = '';
-    req.on('data', (c) => (raw += c)).on('end', () => {
+    req.on('data', (c) => (raw += c)).on('end', async () => {
       const url = new URL(req.url!, 'http://x');
       const path = url.pathname;
       const body = new URLSearchParams(raw);
@@ -93,11 +99,11 @@ export async function startFakeStripe() {
             currency = String(pr.currency);
           } else return fail('line item needs price or price_data');
         }
-        const id = `cs_test_${++state.seq}`;
+        const id = `cs_test_${prefix}${++state.seq}`; // unique across runs: the e2e database keeps earlier runs' rows
         const s: FakeSession = {
           id, object: 'checkout.session', mode: p.mode, customer, status: 'open', payment_status: 'unpaid', payment_intent: null,
           client_reference_id: p.client_reference_id ?? null, metadata: p.metadata ?? {}, amount_subtotal: amount, amount_total: amount, currency,
-          url: `https://checkout.stripe.test/${id}`,
+          url: `https://checkout.stripe.test/${id}`, total_details: { amount_discount: 0, amount_tax: 0 },
         };
         sessions.set(id, s);
         return send(s);
@@ -113,7 +119,15 @@ export async function startFakeStripe() {
       const sess = /^\/v1\/checkout\/sessions\/([^/]+)$/.exec(path);
       if (sess) return sessions.has(sess[1]) ? send(sessions.get(sess[1])) : fail('No such checkout session', 404);
       const charge = /^\/v1\/charges\/([^/]+)$/.exec(path);
-      if (charge) return charges.has(charge[1]) ? send(charges.get(charge[1])) : fail('No such charge', 404);
+      if (charge) {
+        const snapshot = charges.has(charge[1]) ? JSON.parse(JSON.stringify(charges.get(charge[1]))) : null; // the state at read time
+        const delay = state.chargeReadDelays.shift();
+        if (delay) await new Promise((r) => setTimeout(r, delay));
+        return snapshot ? send(snapshot) : fail('No such charge', 404);
+      }
+      if (path === '/v1/disputes' && req.method === 'GET') return send({ object: 'list', data: [...disputes.values()].filter((d) => d.charge === url.searchParams.get('charge')), has_more: false });
+      const disp = /^\/v1\/disputes\/([^/]+)$/.exec(path);
+      if (disp) return disputes.has(disp[1]) ? send(disputes.get(disp[1])) : fail('No such dispute', 404);
       if (path === '/v1/billing_portal/sessions') return send({ url: 'https://billing.stripe.test/p' });
       fail(`fake Stripe: ${req.method} ${path} not implemented`, 404);
     });
@@ -122,7 +136,15 @@ export async function startFakeStripe() {
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   return {
-    base, calls, forced, prices, sessions, charges, state, customersWithAddress,
+    base, calls, forced, prices, sessions, charges, disputes, state, customersWithAddress,
+    /** A card dispute on the charge of a session (`needs_response`, `lost`, `won`, `warning_needs_response`…). */
+    dispute(sessionId: string, status: string, amount?: number) {
+      const ch = charges.get(`ch_${sessionId}`)!;
+      const d: FakeDispute = disputes.get(`dp_${sessionId}`) ?? { id: `dp_${sessionId}`, object: 'dispute', charge: ch.id, amount: amount ?? ch.amount, status };
+      d.status = status;
+      disputes.set(d.id, d);
+      return d;
+    },
     /** Last `POST /v1/checkout/sessions` body, decoded. */
     lastCheckout: () => { const c = calls.filter((x) => x.method === 'POST' && x.path === '/v1/checkout/sessions').at(-1); return c ? formDecode(c.body) : undefined; },
     /** The customer goes through the payment page: `paid` (card), or `unpaid` (a bank debit that settles later). */

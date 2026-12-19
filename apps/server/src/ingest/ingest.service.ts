@@ -19,6 +19,7 @@ import { S3Service, objectKey } from '../core/s3.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { UsageService, usagePeriod, type OrgLimits } from '../core/usage.service.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
+import { creditsUsable } from '../billing/credits.js';
 import { UUID_RE } from '../auth/auth.guard.js';
 import { ipBucket, sniffApiKey } from './guard.lib.js';
 import { customHostOf, graceOver } from '../modules/custom-hosts.js';
@@ -45,6 +46,12 @@ export interface ProjectCtx {
   settings: Record<string, unknown>;
   limits: OrgLimits;
   suspended: boolean;
+  /**
+   * Usage beyond the monthly quotas is paid with credit points (switched on, paid plan, positive balance; hosted offer only). Cached with
+   * the project (30 s). The balance only drops when CreditsService debits (every minute, from counters flushed every 10 s), so extra
+   * usage stops up to about 100 s after the balance reaches 0: the small overshoot the credits accept.
+   */
+  credits: boolean;
 }
 
 const CACHE_MS = 30_000;
@@ -82,6 +89,46 @@ export interface Admission { key?: string; anonPaid: boolean }
 
 /** Upserts lock their rows in this order: concurrent batches touching the same keys cannot deadlock. */
 const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Server-side props of accepted events: user-agent fields on web events (never over what the SDK sent), the country, an error's fingerprint. */
+function enrichEvents(events: CleanEvent[], ua: object, country: string | null | undefined) {
+  for (const e of events) {
+    const props = e.props!;
+    if (props.platform === undefined || props.platform === 'web') for (const [k, v] of Object.entries(ua)) props[k] ??= v;
+    if (country) props.country = country;
+    if (e.event === '$error') {
+      const fp = errorFingerprint(props);
+      props.fingerprint = fp.fingerprint;
+      (e as CleanEvent & { issue?: string }).issue = fp.title;
+    }
+  }
+}
+
+/**
+ * The events the insert stored for the first time (`ids`, as the uuid column returns them: lower case), one per id: the same UUID in two
+ * cases is one event, and the first one is the row that was stored.
+ */
+function firstStored(events: CleanEvent[], ids: Set<string>): CleanEvent[] {
+  const first = new Map<string, CleanEvent>();
+  for (const e of events) {
+    const id = e.id.toLowerCase();
+    if (ids.has(id) && !first.has(id)) first.set(id, e);
+  }
+  return [...first.values()];
+}
+
+type ReplayChunkBody = Record<string, unknown> & { distinct_id: string; consent: Record<string, unknown>; events: unknown[]; first_ts: number; last_ts: number };
+
+/** Inflates and checks a replay chunk's shape (400 when it is not one). Consent is judged by the caller. */
+async function readReplayChunk(body: Buffer, kind: 'dom' | 'frames'): Promise<ReplayChunkBody> {
+  const chunk = parseJson(await inflate(body, MAX_INFLATED));
+  if (!isObject(chunk) || typeof chunk.distinct_id !== 'string' || !isObject(chunk.consent) || !Array.isArray(chunk.events)
+    || !Number.isFinite(chunk.first_ts) || !Number.isFinite(chunk.last_ts) || (kind === 'frames' && !Array.isArray(chunk.frames))) {
+    throw new BadRequestException('Invalid replay chunk');
+  }
+  if (!isId(chunk.distinct_id)) throw new BadRequestException('Invalid replay chunk'); // same rule as an event's distinct_id (a NUL would also fail the sessions upsert)
+  return chunk as ReplayChunkBody;
+}
 
 @Injectable()
 export class IngestService {
@@ -243,6 +290,8 @@ export class IngestService {
         environmentDefault: row.environmentDefault === 'dev' ? 'dev' : 'prod', eventSampleRate: row.eventSampleRate,
         sessionSampleRate: row.sessionSampleRate, replaySampleRate: row.replaySampleRate, replayQuotaMonth: row.replayQuotaMonth,
         settings: isObject(row.settings) ? row.settings : {}, limits: await this.entitlements.limitsFor(row.organization), suspended: row.organization.status === 'suspended',
+        // Valid rates too: with a broken rates row nothing would be debited, so extra usage stays refused.
+        credits: this.entitlements.hosted && creditsUsable(row.organization) && !!(await this.entitlements.settings()).creditRates,
       };
     });
   }
@@ -376,7 +425,9 @@ export class IngestService {
 
   // ---------- events ----------
   async ingestEvents(p: ProjectCtx, batch: ReturnType<typeof parseBatch>, req: Request) {
-    if (await this.usage.overQuota(p.orgId, 'events', p.limits)) throw new TooManyRequestsException(3600, 'Monthly event quota reached');
+    // Beyond the quota, a batch goes on only on credits, and then counts as extra usage (converted into points by CreditsService).
+    const extra = await this.usage.overQuota(p.orgId, 'events', p.limits);
+    if (extra && !p.credits) throw new TooManyRequestsException(3600, 'Monthly event quota reached');
     const identified = (e: CleanEvent) => e.identified === true || e.event === '$identify';
     // FR-CMP-08: identified events (and $identify traits) need personalization consent, else they are dropped.
     const allowId = batch.events.some(identified) && (await this.allows(p, 'personalization', batch.consent));
@@ -385,16 +436,7 @@ export class IngestService {
 
     const country = this.geo.country(req.ip); // the IP itself is never stored (SEC-04)
     const ua = typeof req.headers['user-agent'] === 'string' ? parseUA(req.headers['user-agent']) : {};
-    for (const e of accepted) {
-      const props = e.props!;
-      if (props.platform === undefined || props.platform === 'web') for (const [k, v] of Object.entries(ua)) props[k] ??= v;
-      if (country) props.country = country;
-      if (e.event === '$error') {
-        const fp = errorFingerprint(props);
-        props.fingerprint = fp.fingerprint;
-        (e as CleanEvent & { issue?: string }).issue = fp.title;
-      }
-    }
+    enrichEvents(accepted, ua, country);
 
     const inserted = accepted.length ? await this.prisma.withOrg(p.orgId, async (tx) => {
       const rows = await tx.$queryRaw<{ id: string }[]>`
@@ -412,13 +454,7 @@ export class IngestService {
         RETURNING id`;
       const ids = new Set(rows.map((r) => r.id));
       // Side tables only see events stored for the first time, so retries never double-count (FR-COL-07).
-      // Keyed on the lower-case id (what the uuid column returns): the same UUID in two cases is one event, and the first one is the row that was stored.
-      const first = new Map<string, CleanEvent>();
-      for (const e of accepted) {
-        const id = e.id.toLowerCase();
-        if (ids.has(id) && !first.has(id)) first.set(id, e);
-      }
-      const news = [...first.values()];
+      const news = firstStored(accepted, ids);
       await this.upsertSessions(tx, p, news, country);
       await this.upsertPersons(tx, p, news.filter(identified));
       await this.linkIdentities(tx, p, news.filter((e) => e.event === '$identify' && e.anonymous_id && e.anonymous_id !== e.distinct_id));
@@ -428,6 +464,7 @@ export class IngestService {
 
     const duplicates = accepted.length - inserted;
     this.usage.add(p.orgId, 'events', inserted);
+    if (extra) this.usage.add(p.orgId, 'credit_events', inserted);
     this.metrics.ingestEvents.inc({ result: 'accepted' }, inserted);
     if (duplicates) this.metrics.ingestEvents.inc({ result: 'duplicate' }, duplicates);
     if (rejected) this.metrics.ingestEvents.inc({ result: 'rejected' }, rejected);
@@ -611,13 +648,9 @@ export class IngestService {
     ]));
     if (existing) return { duplicate: true };
     // Storage is checked on every chunk, session counts on the first one (below, once the chunk is known to be valid and consented).
-    if (await this.usage.overQuota(p.orgId, 'replay_bytes', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay storage quota reached');
-    const chunk = parseJson(await inflate(body, MAX_INFLATED));
-    if (!isObject(chunk) || typeof chunk.distinct_id !== 'string' || !isObject(chunk.consent) || !Array.isArray(chunk.events)
-      || !Number.isFinite(chunk.first_ts) || !Number.isFinite(chunk.last_ts) || (kind === 'frames' && !Array.isArray(chunk.frames))) {
-      throw new BadRequestException('Invalid replay chunk');
-    }
-    if (!isId(chunk.distinct_id)) throw new BadRequestException('Invalid replay chunk'); // same rule as an event's distinct_id (a NUL would also fail the sessions upsert)
+    const extraBytes = await this.usage.overQuota(p.orgId, 'replay_bytes', p.limits);
+    if (extraBytes && !p.credits) throw new TooManyRequestsException(3600, 'Monthly replay storage quota reached');
+    const chunk = await readReplayChunk(body, kind);
     if (!(await this.allows(p, 'replay', chunk.consent as unknown as ConsentState))) throw new ForbiddenException('Replay consent missing'); // FR-CMP-08
 
     if (!anyChunk) await this.precheckReplayQuotas(p);
@@ -671,10 +704,21 @@ export class IngestService {
       await this.dropLosingObject(p, where, s3Key);
       return { duplicate: true };
     }
-    this.usage.add(p.orgId, 'replay_bytes', stored.length);
-    if (claimed.orgSessions !== null) this.usage.observe(p.orgId, 'replay_sessions', claimed.orgSessions);
-    this.metrics.replayBytes.inc(stored.length);
+    this.countReplay(p, stored.length, extraBytes, claimed.orgSessions);
     return { stored: true };
+  }
+
+  /** Usage of a stored chunk: its bytes (extra usage too when over the storage quota), and the session count when it opened a session. */
+  private countReplay(p: ProjectCtx, bytes: number, extraBytes: boolean, orgSessions: number | null) {
+    this.usage.add(p.orgId, 'replay_bytes', bytes);
+    if (extraBytes) this.usage.add(p.orgId, 'credit_replay_bytes', bytes);
+    if (orgSessions !== null) {
+      this.usage.observe(p.orgId, 'replay_sessions', orgSessions);
+      // A session counted past the quota (only possible on credits, see claimReplaySession) is extra usage.
+      const max = p.limits.replay_sessions_per_month;
+      if (max !== undefined && max !== null && orgSessions > max) this.usage.add(p.orgId, 'credit_replay_sessions', 1);
+    }
+    this.metrics.replayBytes.inc(bytes);
   }
 
   /** A concurrent upload won this seq: our object is unreferenced unless it is the same content (same key). Best effort,
@@ -690,7 +734,7 @@ export class IngestService {
 
   /** Cheap refusal before the upload, from the durable counters. The authoritative check is claimReplaySession, inside the storing transaction. */
   private async precheckReplayQuotas(p: ProjectCtx) {
-    if (await this.usage.overQuota(p.orgId, 'replay_sessions', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay quota reached');
+    if (!p.credits && await this.usage.overQuota(p.orgId, 'replay_sessions', p.limits)) throw new TooManyRequestsException(3600, 'Monthly replay quota reached');
     if (p.replayQuotaMonth === null) return;
     const period = usagePeriod();
     const row = await this.prisma.withOrg(p.orgId, (tx) => tx.projectUsage.findUnique({ where: { projectId_period_metric: { projectId: p.id, period, metric: 'replay_sessions' } } }));
@@ -704,7 +748,8 @@ export class IngestService {
   private async claimReplaySession(p: ProjectCtx, tx: Tx): Promise<number> {
     const period = usagePeriod();
     const UNLIMITED = Number.MAX_SAFE_INTEGER;
-    const orgMax = p.limits.replay_sessions_per_month ?? UNLIMITED;
+    // On credits the plan quota is not a cap (sessions past it are extra usage); the project's own quota below always is.
+    const orgMax = p.credits ? UNLIMITED : p.limits.replay_sessions_per_month ?? UNLIMITED;
     if (orgMax <= 0) throw new TooManyRequestsException(3600, 'Monthly replay quota reached');
     const org = await tx.$queryRaw<{ value: bigint }[]>`
       INSERT INTO org_usage (organization_id, period, metric, value) VALUES (${p.orgId}::uuid, ${period}, 'replay_sessions', 1)
