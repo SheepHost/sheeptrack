@@ -43,7 +43,7 @@ function setup(opts: { serialize?: boolean } = {}) {
     },
   };
   const audit = { log: async (_o: string, _a: string, action: string) => { audits.push(action); } };
-  const svc = new BillingService(prisma as never, audit as never, {} as never, {} as never);
+  const svc = new BillingService(prisma as never, audit as never, { settings: async () => ({ taxEnabled: false }) } as never, {} as never);
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (url: string) => {
     if (String(url).endsWith('/subscriptions/sub_current')) { // the organization's own, still paid subscription

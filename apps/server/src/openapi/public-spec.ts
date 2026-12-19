@@ -16,8 +16,11 @@ export const operationId = (controller: string, method: string) => {
 
 export interface RouteInfo { scope: string; resource?: string; also?: string[] }
 
-/** Reachable by a key but not part of the contract: MCP is documented apart, the replay-opened marker does nothing for a key, the rest is not project-scoped. */
-const EXCLUDED = new Set(['mcpHandle', 'mcpSettingsGet', 'sessionWorkflowView']);
+/**
+ * Reachable by a key but not part of the contract: MCP is documented apart, the replay-opened marker does nothing for a key, the rest is not project-scoped.
+ * The e-mail report schedules (commercial module) list members' addresses and answer 403 to a key: they belong to the dashboard, not to the API.
+ */
+const EXCLUDED = new Set(['mcpHandle', 'mcpSettingsGet', 'sessionWorkflowView', 'scheduledReportsList', 'scheduledReportsCandidates', 'scheduledReportsCreate', 'scheduledReportsTest', 'scheduledReportsUpdate', 'scheduledReportsRemove']);
 const PUBLIC_PREFIXES = ['/api/v1/projects', '/api/v1/sourcemaps'];
 
 const HTTP = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'] as const;

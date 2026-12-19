@@ -20,7 +20,7 @@ export class LanguageSync {
     effect(() => {
       const user = this.auth.user();
       const lang = this.settings.value().lang;
-      if (!user || user.language === lang || (this.tried?.userId === user.id && this.tried.lang === lang)) return;
+      if (!user || this.auth.language() === lang || (this.tried?.userId === user.id && this.tried.lang === lang)) return;
       untracked(() => void this.push(user.id, lang));
     });
   }

@@ -7,7 +7,7 @@ import {
   type EntitlementFields, type Entitlements, type Limits,
 } from './catalog.js';
 
-export interface BillingSettingsView { defaultCurrency: string; free: Limits; premium: Limits; enterprise: Limits }
+export interface BillingSettingsView { defaultCurrency: string; free: Limits; premium: Limits; enterprise: Limits; taxEnabled: boolean }
 
 const SETTINGS_TTL_MS = 30_000;
 
@@ -52,6 +52,7 @@ export class EntitlementsService {
     const value = {
       defaultCurrency: row?.defaultCurrency ?? 'eur',
       free: pickLimits(row?.freeLimits), premium: pickLimits(row?.premiumLimits), enterprise: pickLimits(row?.enterpriseLimits),
+      taxEnabled: row?.taxEnabled ?? false,
     };
     this.cached = { at: Date.now(), value };
     return value;

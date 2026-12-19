@@ -11,6 +11,8 @@ export class Auth {
   private readonly router = inject(Router);
   /** undefined = not resolved yet, null = signed out. */
   readonly user = signal<User | null | undefined>(undefined);
+  /** Language of the e-mails the server sends this person, as the server holds it (`User.language`, then what LanguageSync saved). */
+  readonly language = signal<User['language']>(undefined);
   /** Organization the server session is bound to (tenant of every request). */
   readonly sessionOrg = signal<string | null>(null);
   readonly tenancy = signal<'single' | 'multi'>('single');
@@ -52,13 +54,16 @@ export class Auth {
   }
 
   setMe(m: Me | null): void {
-    this.user.set(m?.user ?? null); this.sessionOrg.set(m?.currentOrganizationId ?? null); if (m) this.tenancy.set(m.tenancyMode);
+    this.user.set(m?.user ?? null); this.language.set(m?.user.language); this.sessionOrg.set(m?.currentOrganizationId ?? null); if (m) this.tenancy.set(m.tenancyMode);
     this.isOperator.set(!!m?.isOperator);
     this.pending = Promise.resolve(m?.user ?? null);
   }
 
-  /** The language the server now holds for this person (after a successful PUT /me/language). */
-  setLanguage(language: 'fr' | 'en'): void { this.user.update((u) => (u ? { ...u, language } : u)); }
+  /**
+   * The language the server now holds for this person (after a successful PUT /me/language). Kept in its own signal: changing `user`
+   * would make everything that follows the account (the workspace lists) load again for a field they do not use.
+   */
+  setLanguage(language: 'fr' | 'en'): void { this.language.set(language); }
 
   async logout(): Promise<void> {
     await firstValueFrom(this.api.logout()).catch(() => undefined);

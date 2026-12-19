@@ -90,7 +90,7 @@ before(async () => {
   assert.equal((await operator.req('POST', '/api/v1/auth/signup', { email: OPERATOR_EMAIL, password: PASSWORD, organizationName: `ai-op-${run}` })).status, 201);
   await q('UPDATE users SET email_verified_at = now() WHERE email = $1', [OPERATOR_EMAIL]);
   p = (await A.client.req('POST', '/api/v1/projects', { name: `ai-${run}` })).json;
-  await dropConsent(h, p.id); // new projects start with a default consent banner, which would refuse replay
+  await dropConsent(h, p.id);
   fake = await new FakeAnthropic().start();
   fake.reply = { status: 200, body: okMessage(OUT) };
   const { ReplayAiService } = await import('../replay-ai/replay-ai.service.js');

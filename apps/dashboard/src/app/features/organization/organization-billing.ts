@@ -117,6 +117,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
             </article>
           }
         </div>
+        @if (catalog()?.taxEnabled) { <p class="muted small" data-test="tax-note">{{ t('org.billing.taxNote') }}</p> }
         @if (plannedNames(); as names) { <p class="muted small" data-test="planned-modules">{{ t('org.billing.plannedNote', { names }) }}</p> }
         @if (paid()) { <p class="muted small">{{ t('org.billing.freeNote') }}</p> }
 
