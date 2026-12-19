@@ -26,7 +26,7 @@ import { barRows } from '../funnels/funnels.logic';
         <ul class="list">@for (l of topFlows(); track $index) { <li><span>{{ l.s }} → {{ l.t }}</span><span class="num muted">{{ i18n.number(l.v) }}</span></li> }</ul>
       }
       @case ('correlation') {
-        <ul class="list">@for (c of corr(); track $index) { <li><span>{{ c.key }} = {{ c.value }}</span><span class="muted">{{ t('paths.corr.' + c.correlation) }}</span></li> }</ul>
+        <ul class="list">@for (c of corr(); track $index) { <li><span>{{ c.kind === 'property' ? c.key + ' = ' + c.value : c.key }}</span><span class="muted">{{ t('paths.corr.' + c.correlation) }}</span></li> }</ul>
       }
       @default {
         <st-series-chart [label]="title()" [labels]="labels()" [series]="series()" [kind]="kind()"[annotations]="notes()" [height]="180" [formatter]="fmt()" />

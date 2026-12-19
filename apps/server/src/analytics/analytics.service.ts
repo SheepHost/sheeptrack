@@ -3,7 +3,9 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { PrismaService } from '../core/prisma.service.js';
 import { isTimeZone } from '../core/timezone.js';
-import { TenantContext } from '../core/tenant-context.js';
+import { TenantContext, type TenantStore } from '../core/tenant-context.js';
+import { PERSONAL_DATA_DETAIL, cohortNamesPeople, personalDataHidden, personalDataRefusal } from '../auth/personal-data.js';
+import { personalDataUse } from './personal-data.js';
 import * as D from './dto.js';
 import { EventStore } from './event-store.js';
 import { QueryError, type Filters, type PropFilter, type Scope } from './sql/common.js';
@@ -52,9 +54,27 @@ export class AnalyticsService {
     return { orgId, projectId, tz: hit.tz };
   }
 
-  /** Runs one analysis by type (dashboard widgets and the typed endpoints share it). */
-  async run(projectId: string, type: QueryType, q: any, orgId?: string): Promise<unknown> {
+  /**
+   * Runs one analysis by type (dashboard widgets, the typed endpoints and the MCP tools share it). Under a custom role without
+   * view_personal_data, a breakdown or a property filter is refused (403 capability_required) and correlation leaves out its property
+   * items. `internal`: the caller added the property filter itself (MCP small-group suppression), the member chose none. `tenant`:
+   * the caller's resolved tenant when it has it at hand (MCP), else the request's.
+   */
+  /** A cohort filter is personal data when the cohort singles people out (cohortNamesPeople): refused to a role without view_personal_data. */
+  private async refuseNamingCohorts(projectId: string, orgId: string, filters: { cohortIds?: string[]; excludeCohortIds?: string[] } | undefined, tenant: TenantStore) {
+    const ids = [...(filters?.cohortIds ?? []), ...(filters?.excludeCohortIds ?? [])];
+    if (!ids.length) return;
+    const cohorts = await this.prisma.withOrg(orgId, (tx) => tx.cohort.findMany({ where: { projectId, id: { in: ids } }, select: { kind: true, definition: true } }));
+    if (cohorts.some((c) => cohortNamesPeople(c.kind, c.definition))) throw personalDataRefusal(PERSONAL_DATA_DETAIL.cohort, tenant);
+  }
+
+  async run(projectId: string, type: QueryType, q: any, orgId?: string, opts: { internal?: boolean; tenant?: TenantStore } = {}): Promise<unknown> {
+    const tenant = opts.tenant ?? TenantContext.get();
+    const hidden = personalDataHidden(tenant);
+    const use = hidden && !opts.internal ? personalDataUse(q) : null;
+    if (use) throw personalDataRefusal(use, tenant);
     const s = await this.scope(projectId, orgId);
+    if (hidden && !opts.internal) await this.refuseNamingCohorts(projectId, s.orgId, q.filters, tenant);
     const f = resolveFilters(q.filters);
     try {
       switch (type) {
@@ -64,7 +84,7 @@ export class AnalyticsService {
         case 'paths': return await this.store.paths(s, { ...q, filters: f });
         case 'lifecycle': return await this.store.lifecycle(s, { ...q, filters: f });
         case 'stickiness': return await this.store.stickiness(s, { ...q, filters: f });
-        case 'correlation': return await this.store.correlation(s, { ...q, filters: f });
+        case 'correlation': return await this.store.correlation(s, { ...q, filters: f, eventsOnly: hidden });
         case 'attribution': return await this.store.attribution(s, { ...q, filters: f });
         case 'web': return await this.store.web(s, { ...q, filters: f });
       }

@@ -9,11 +9,12 @@ import { Prisma } from '../generated/prisma/client.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
-import { MinRole, Resource, Tenant } from '../auth/decorators.js';
+import { MinRole, Resource, Tenant, Capability, NoCapability } from '../auth/decorators.js';
 import { IngestService } from '../ingest/ingest.service.js';
 import { CUSTOM_HOSTS, type CustomHosts } from '../modules/custom-hosts.js';
 import { PurgeService } from '../retention/purge.service.js';
 import { revokeAboveRole } from '../orgs/revocation.js';
+import { Restrictions, effectiveRole } from '../auth/restrictions.service.js';
 import { CreateApiKeyDto, CreateProjectDto, ProjectRoleDto, RotatePublicKeyDto, UpdateProjectDto } from './dto.js';
 
 const keySelect = { id: true, name: true, prefix: true, scopes: true, createdAt: true, lastUsedAt: true, revokedAt: true } as const;
@@ -26,6 +27,7 @@ export class ProjectsController {
 
   constructor(
     private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly purge: PurgeService, private readonly ingest: IngestService, private readonly entitlements: EntitlementsService,
+    private readonly restrictions: Restrictions,
     @Optional() @Inject(CUSTOM_HOSTS) private readonly customHosts?: CustomHosts,
   ) {}
 
@@ -36,19 +38,28 @@ export class ProjectsController {
     if (!row?.ok) throw new BadRequestException('timezone must be an IANA time zone such as Europe/Paris or UTC');
   }
 
+  @NoCapability()
   @Get()
   async list(@Tenant() t: TenantStore) {
     // API keys only ever see their own project.
     const rows = await this.prisma.project.findMany({ where: { organizationId: t.orgId, ...(t.projectId ? { id: t.projectId } : {}) }, orderBy: { createdAt: 'asc' } });
     // Effective role per project (project override, as the guard applies it), so the dashboard shows only allowed actions.
     const p = t.principal!;
-    const overrides = p.kind === 'user' && t.role !== 'owner'
-      ? await this.prisma.projectMember.findMany({ where: { userId: p.id, projectId: { in: rows.map((r) => r.id) } }, select: { projectId: true, role: true } })
+    if (p.kind !== 'user') return rows.map((r) => ({ ...r, role: t.role, restriction: Restrictions.view(t.role!, t.restriction ?? null) }));
+    // The guard lowered t.role to the organization's custom role: start again from the membership, as the guard does per project.
+    const m = await this.prisma.membership.findUnique({ where: { userId_organizationId: { userId: p.id, organizationId: t.orgId! } }, select: { role: true, customRoleId: true } });
+    const overrides = m && m.role !== 'owner'
+      ? await this.prisma.projectMember.findMany({ where: { userId: p.id, projectId: { in: rows.map((r) => r.id) } }, select: { projectId: true, role: true, customRoleId: true } })
       : [];
-    return rows.map((r) => ({ ...r, role: overrides.find((o) => o.projectId === r.id)?.role ?? t.role }));
+    return Promise.all(rows.map(async (r) => {
+      const a = overrides.find((o) => o.projectId === r.id) ?? m ?? { role: t.role!, customRoleId: null };
+      const restriction = a.role === 'owner' ? null : await this.restrictions.of(t.orgId!, a.customRoleId);
+      return { ...r, role: effectiveRole(a.role, restriction), restriction: Restrictions.view(a.role, restriction) };
+    }));
   }
 
   @MinRole('admin')
+  @Capability('manage_project')
   @Post()
   async create(@Tenant() t: TenantStore, @Body() dto: CreateProjectDto) {
     await this.assertTimeZone(dto.timezone);
@@ -69,12 +80,14 @@ export class ProjectsController {
     return project;
   }
 
+  @NoCapability()
   @Get(':projectId')
   get(@Param('projectId') id: string) {
     return this.prisma.project.findUniqueOrThrow({ where: { id } });
   }
 
   @MinRole('admin')
+  @Capability('manage_project')
   @Patch(':projectId')
   async update(@Tenant() t: TenantStore, @Param('projectId') id: string, @Body() dto: UpdateProjectDto) {
     await this.assertTimeZone(dto.timezone);
@@ -85,6 +98,7 @@ export class ProjectsController {
 
   /** Deletes the project and its rows (FK cascade + events, which have no FK), then its S3 prefix (the daily reconciliation catches a failure here). */
   @MinRole('admin')
+  @Capability('manage_project')
   @Delete(':projectId')
   @HttpCode(204)
   async remove(@Tenant() t: TenantStore, @Param('projectId') id: string) {
@@ -106,6 +120,7 @@ export class ProjectsController {
    * rotating again drops the previous overlap key immediately.
    */
   @MinRole('admin')
+  @Capability('manage_project')
   @Post(':projectId/rotate-public-key')
   @HttpCode(200)
   async rotatePublicKey(@Tenant() t: TenantStore, @Param('projectId') id: string, @Body() dto: RotatePublicKeyDto) {
@@ -123,6 +138,7 @@ export class ProjectsController {
 
   /** Ends the overlap of a rotated public key now: the previous pk_ key stops being accepted. */
   @MinRole('admin')
+  @Capability('manage_project')
   @Delete(':projectId/previous-public-key')
   @HttpCode(204)
   async dropPreviousPublicKey(@Tenant() t: TenantStore, @Param('projectId') id: string) {
@@ -133,6 +149,7 @@ export class ProjectsController {
     await this.audit.log(t.orgId!, t.principal, 'project.public_key.drop_previous', id);
   }
 
+  @NoCapability()
   @Get(':projectId/snippet')
   async snippet(@Param('projectId') id: string) {
     const { publicKey } = await this.prisma.project.findUniqueOrThrow({ where: { id }, select: { publicKey: true } });
@@ -149,6 +166,7 @@ export class ProjectsController {
 
   // ---- private API keys (FR-PRJ-08) ----
   @MinRole('admin')
+  @Capability('manage_project')
   @Get(':projectId/api-keys')
   apiKeys(@Param('projectId') projectId: string) {
     return this.prisma.apiKey.findMany({ where: { projectId }, select: keySelect, orderBy: { createdAt: 'desc' } });
@@ -156,6 +174,7 @@ export class ProjectsController {
 
   /** The secret is returned once; only its sha256 is stored. */
   @MinRole('admin')
+  @Capability('manage_project')
   @Post(':projectId/api-keys')
   async createKey(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Body() dto: CreateApiKeyDto) {
     const { key, secret } = await this.newKey(t, projectId, dto.name, dto.scopes);
@@ -165,6 +184,7 @@ export class ProjectsController {
 
   /** Rotation: a new secret with the same name/scopes, the old key is revoked at once. */
   @MinRole('admin')
+  @Capability('manage_project')
   @Post(':projectId/api-keys/:keyId/rotate')
   async rotateKey(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('keyId', UuidParamPipe) keyId: string) {
     const old = await this.prisma.apiKey.findFirst({ where: { id: keyId, projectId, revokedAt: null } });
@@ -176,6 +196,7 @@ export class ProjectsController {
   }
 
   @MinRole('admin')
+  @Capability('manage_project')
   @Delete(':projectId/api-keys/:keyId')
   @HttpCode(204)
   async revokeKey(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('keyId', UuidParamPipe) keyId: string) {
@@ -194,14 +215,16 @@ export class ProjectsController {
   }
 
   // ---- per-project role overrides (FR-PRJ-07) ----
+  @NoCapability()
   @MinRole('admin')
   @Get(':projectId/members')
   async members(@Param('projectId') projectId: string) {
     const rows = await this.prisma.projectMember.findMany({ where: { projectId }, include: { user: { select: { email: true, name: true } } } });
-    return rows.map((r) => ({ userId: r.userId, email: r.user.email, name: r.user.name, role: r.role }));
+    return rows.map((r) => ({ userId: r.userId, email: r.user.email, name: r.user.name, role: r.role, customRoleId: r.customRoleId }));
   }
 
   @MinRole('admin')
+  @Capability('manage_members')
   @Put(':projectId/members/:userId')
   async setMember(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('userId', UuidParamPipe) userId: string, @Body() dto: ProjectRoleDto) {
     const m = await this.prisma.membership.findFirst({ where: { organizationId: t.orgId, userId } });
@@ -210,7 +233,7 @@ export class ProjectsController {
     const { row, revoked } = await this.prisma.$transaction(async (tx) => {
       const row = await tx.projectMember.upsert({
         where: { projectId_userId: { projectId, userId } },
-        create: { projectId, userId, organizationId: t.orgId!, role: dto.role }, update: { role: dto.role },
+        create: { projectId, userId, organizationId: t.orgId!, role: dto.role }, update: { role: dto.role, customRoleId: null }, // a built-in role replaces a custom one
       });
       // A lower role in this project revokes the keys and links the person made that it no longer allows (see revokeAboveRole).
       return { row, revoked: await revokeAboveRole(tx, t.orgId!, userId) };
@@ -220,6 +243,7 @@ export class ProjectsController {
   }
 
   @MinRole('admin')
+  @Capability('manage_members')
   @Delete(':projectId/members/:userId')
   @HttpCode(204)
   async removeMember(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('userId', UuidParamPipe) userId: string) {

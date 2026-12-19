@@ -2,16 +2,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ForbiddenException } from '@nestjs/common';
 import { AuthGuard } from './auth.guard.js';
+import { Restrictions } from './restrictions.service.js';
 import { NO_TENANT, OPERATOR, SCOPE } from './decorators.js';
 
 const orgId = '00000000-0000-4000-8000-000000000001';
 const support = { kind: 'user', id: '00000000-0000-4000-8000-000000000002', orgId, support: { operatorId: 'op', expiresAt: Date.now() + 60_000 } };
 
 function run(method: string, meta: Record<string, unknown>) {
-  const reflector = { getAllAndOverride: (key: string) => meta[key] };
+  const reflector = { getAllAndOverride: (key: string) => meta[key], getAllAndMerge: () => [] };
   const auth = { authenticate: async () => support, csrfOk: () => true };
-  const prisma = { membership: { findUnique: async () => ({ role: 'owner' }) } };
-  const guard = new AuthGuard(reflector as never, auth as never, prisma as never);
+  const prisma = { membership: { findUnique: async () => ({ role: 'owner', customRoleId: null }) } };
+  const guard = new AuthGuard(reflector as never, auth as never, prisma as never, new Restrictions(prisma as never));
   const req = { method, params: {}, headers: {}, cookies: {} };
   const ctx = { getType: () => 'http', getHandler: () => null, getClass: () => null, switchToHttp: () => ({ getRequest: () => req }) };
   return guard.canActivate(ctx as never);
@@ -29,9 +30,9 @@ test('support session: read-only, except POST queries declared @Scope("read")', 
 
 function runOperator(principal: Record<string, unknown>, isOperator: boolean, method = 'GET') {
   const meta: Record<string, unknown> = { [OPERATOR]: true, [NO_TENANT]: true };
-  const reflector = { getAllAndOverride: (key: string) => meta[key] };
+  const reflector = { getAllAndOverride: (key: string) => meta[key], getAllAndMerge: () => [] };
   const auth = { authenticate: async () => principal, csrfOk: () => true, isOperator: async () => isOperator };
-  const guard = new AuthGuard(reflector as never, auth as never, {} as never);
+  const guard = new AuthGuard(reflector as never, auth as never, {} as never, new Restrictions({} as never));
   const req = { method, params: {}, headers: {}, cookies: {} };
   const ctx = { getType: () => 'http', getHandler: () => null, getClass: () => null, switchToHttp: () => ({ getRequest: () => req, getResponse: () => ({ setHeader: () => {} }) }) };
   return guard.canActivate(ctx as never);

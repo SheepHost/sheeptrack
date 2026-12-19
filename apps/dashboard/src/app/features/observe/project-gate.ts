@@ -1,13 +1,17 @@
-import { ChangeDetectionStrategy, Component, effect, inject, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { Auth } from '../../core/auth';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
+import { Capability } from '../../core/models';
 import { Workspace } from '../../core/workspace';
 import { Button, EmptyState } from '../../ui';
+import { deniedText } from './denied';
 import { LoadError } from './load-error';
 
-/** Shows the view. An organization without any project goes to the Welcome screen (create the first one); the empty state covers the moment before. */
+/**
+ * Shows the view. With `capability`, a custom role that took it away gets an explanation instead of a page that fails on every request.
+ * An organization without any project goes to the Welcome screen (create the first one); the empty state covers the moment before. */
 @Component({
   selector: 'st-project-gate',
   imports: [Button, EmptyState, LoadError, RouterLink],
@@ -16,6 +20,8 @@ import { LoadError } from './load-error';
     <!-- one <ng-content> only: with two, Angular projects the content into the last one and nothing shows in the other branch -->
     @if (!ws.project() && ws.loadError()) {
       <div class="page"><st-load-error (retry)="ws.refresh()" /></div>
+    } @else if (denied()) {
+      <div class="page" data-test="capability-gate"><st-empty-state [title]="t('capability.title')" [description]="reason()" /></div>
     } @else if (ws.project() || ws.loading() || !ws.orgs().length) {
       <ng-content />
     } @else {
@@ -30,6 +36,9 @@ export class ProjectGate {
   protected readonly ws = inject(Workspace);
   protected readonly filters = inject(GlobalFilters);
   protected readonly t = inject(I18n).t;
+  readonly capability = input<Capability | null>(null);
+  protected readonly denied = computed(() => { const c = this.capability(); return !!c && !!this.ws.project() && !this.ws.can(c); });
+  protected readonly reason = computed(() => deniedText(this.t, this.ws.restriction(), this.capability() ?? 'view_replays'));
 
   constructor() {
     const router = inject(Router), auth = inject(Auth);

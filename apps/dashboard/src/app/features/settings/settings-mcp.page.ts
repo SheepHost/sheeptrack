@@ -111,7 +111,8 @@ export class SettingsMcpPage {
   private readonly api = inject(SettingsApi);
   protected readonly toasts = inject(Toasts);
   protected readonly t = inject(I18n).t;
-  protected readonly canEdit = this.ws.isAdmin;
+  /** Admin whose custom role (if any) kept manage_project. */
+  protected readonly canEdit = computed(() => this.ws.isAdmin() && this.ws.can('manage_project'));
   protected readonly s = signal<McpSettings | null>(null);
   protected readonly error = signal(false);
   protected readonly busy = signal(false);

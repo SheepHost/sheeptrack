@@ -5,6 +5,7 @@ import { AuthApi, apiUrl, seg } from '../../core/api';
 import { EventRow } from '../../core/api-observe';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
+import { Workspace } from '../../core/workspace';
 import { Badge, Button, EmptyState, Input } from '../../ui';
 import { AnimationGate, mergeLive, parseLiveEvent, propsSummary } from './events.logic';
 import { ProjectGate } from '../observe/project-gate';
@@ -20,7 +21,7 @@ interface Row { id: string; e: EventRow; fresh: boolean }
   imports: [ProjectGate, Badge, Button, EmptyState, Input, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <st-project-gate><div class="page">
+    <st-project-gate capability="view_personal_data">@if (ws.can('view_personal_data')) {<div class="page">
       <div class="page-head">
         <div class="stack">
           <h1>{{ t('events.live') }}</h1>
@@ -52,7 +53,7 @@ interface Row { id: string; e: EventRow; fresh: boolean }
           }
         </ul>
       }
-    </div></st-project-gate>
+    </div>}</st-project-gate>
   `,
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
@@ -69,6 +70,7 @@ interface Row { id: string; e: EventRow; fresh: boolean }
   `,
 })
 export class EventsLivePage {
+  protected readonly ws = inject(Workspace);
   protected readonly t = inject(I18n).t;
   private readonly i18n = inject(I18n);
   protected readonly global = inject(GlobalFilters);
@@ -84,8 +86,8 @@ export class EventsLivePage {
 
   constructor() {
     effect(() => {
-      const g = this.global.value();
-      untracked(() => { this.rows.set([]); this.close(); if (g.project && !this.paused) this.open(g.project, g.env); });
+      const g = this.global.value(), allowed = this.ws.can('view_personal_data');
+      untracked(() => { this.rows.set([]); this.close(); if (g.project && allowed && !this.paused) this.open(g.project, g.env); });
     });
     inject(DestroyRef).onDestroy(() => this.close());
   }

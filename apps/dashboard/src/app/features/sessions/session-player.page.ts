@@ -24,12 +24,12 @@ import { SessionAiSummary } from './session-ai-summary';
   imports: [PremiumGate, ProjectGate, SessionAiSummary, BackLink, Button, ConfirmSheet, Icon, Input, Select, SessionComments, SessionReplay, Sheet, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <st-project-gate><div class="page">
+    <st-project-gate capability="view_replays">@if (ws.can('view_replays')) {<div class="page">
       <st-back-link link="/sessions" [query]="backParams()" [label]="t('nav.sessions')" />
       <st-session-replay #replay [source]="source()" [at]="at() ?? null" [comments]="comments()" [autoplay]="chained()" [aiTab]="true" (loaded)="onLoaded($event)" (ended)="onEnded()">
         <ng-container replay-actions>
           @if (hasNext()) { <button st-button type="button" (click)="playNext(false)">{{ t('sessions.nextSession') }} &rarr;</button> }
-          @if (ws.canWrite()) { <button st-button type="button" (click)="shareOpen.set(true)" [disabled]="!detail()">{{ t('sessions.share') }}</button> }
+          @if (ws.canWrite() && ws.can('view_personal_data')) { <button st-button type="button" (click)="shareOpen.set(true)" [disabled]="!detail()">{{ t('sessions.share') }}</button> }
           <button st-button size="icon" type="button" class="more-btn" popovertarget="st-replay-more" [attr.aria-label]="t('sessions.moreActions')" [title]="t('sessions.moreActions')">
             <st-icon [icon]="moreIcon" [size]="18" />
           </button>
@@ -46,7 +46,7 @@ import { SessionAiSummary } from './session-ai-summary';
           @if (aiOn()) { <st-session-ai-summary [project]="filters.value().project" [sessionId]="id()" [canGenerate]="ws.canWrite()" (seek)="replay.seekTo($event)" /> }
         </st-premium-gate>
       </st-session-replay>
-    </div></st-project-gate>
+    </div>}</st-project-gate>
 
     <st-sheet [(open)]="shareOpen" [title]="t('sessions.share')">
       <div class="stack">
@@ -211,7 +211,7 @@ export class SessionPlayerPage {
 
   // ---- comments ----
   protected readonly commentsRes = resource({
-    params: () => { const p = this.filters.value().project; return p ? { p, id: this.id() } : undefined; },
+    params: () => { const p = this.filters.value().project; return p && this.ws.can('view_replays') ? { p, id: this.id() } : undefined; },
     loader: ({ params }) => this.api.comments(params.p, params.id),
   });
   protected readonly comments = computed<SessionComment[]>(() => valueOf(this.commentsRes) ?? []);
@@ -239,7 +239,7 @@ export class SessionPlayerPage {
   // ---- collections ----
   protected readonly collectionsOpen = signal(false);
   protected readonly collections = resource({
-    params: () => { const p = this.filters.value().project; return p && this.collectionsOpen() ? { p, id: this.id() } : undefined; },
+    params: () => { const p = this.filters.value().project; return p && this.collectionsOpen() && this.ws.can('view_replays') ? { p, id: this.id() } : undefined; },
     loader: ({ params }) => this.api.playlists(params.p, params.id),
   });
   protected readonly collectionList = computed(() => (valueOf(this.collections) ?? []).filter((c) => c.kind === 'collection'));

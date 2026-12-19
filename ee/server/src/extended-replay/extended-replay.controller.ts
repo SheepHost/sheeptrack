@@ -5,7 +5,7 @@ import { AuditService } from '@sheeptrack/server/core/audit.service.js';
 import { PrismaService } from '@sheeptrack/server/core/prisma.service.js';
 import type { TenantStore } from '@sheeptrack/server/core/tenant-context.js';
 import { RequireModule } from '@sheeptrack/server/modules/require-module.js';
-import { MinRole, Tenant } from '@sheeptrack/server/auth/decorators.js';
+import { MinRole, Tenant, Capability } from '@sheeptrack/server/auth/decorators.js';
 import { EXTENDED_REPLAY_MAX_DAYS, EXTENDED_REPLAY_MIN_DAYS } from '@sheeptrack/server/retention/replay-retention.js';
 
 export class ExtendedReplayDto {
@@ -19,6 +19,7 @@ export class ExtendedReplayDto {
  * Removing the setting stays open to an organization that lost the module.
  */
 @ApiTags('projects')
+@Capability('manage_project')
 @Controller('api/v1/projects/:projectId/extended-replay')
 export class ExtendedReplayController {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}

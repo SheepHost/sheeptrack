@@ -18,7 +18,7 @@ async function setup() {
   const api = { cohort: vi.fn(() => of({ ...cohort })), members: () => of({ total: 0, members: [] }), recompute: vi.fn(() => of({ ...cohort })), membersCsvUrl: () => '' };
   TestBed.configureTestingModule({
     providers: [
-      { provide: Workspace, useValue: { project: signal({ id: 'p1' }), canWrite: () => true } },
+      { provide: Workspace, useValue: { project: signal({ id: 'p1' }), canWrite: () => true, can: () => true, restriction: () => null } },
       { provide: AnalyticsApi, useValue: api },
       { provide: GlobalFilters, useValue: { params: () => ({}) } },
       { provide: Router, useValue: { navigate: vi.fn() } },

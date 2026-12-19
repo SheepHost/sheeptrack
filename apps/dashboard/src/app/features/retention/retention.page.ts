@@ -6,6 +6,7 @@ import { Settings } from '../../core/settings';
 import { Workspace } from '../../core/workspace';
 import { Button, EmptyState, Select, SegmentedControl } from '../../ui';
 import { persisted, runAnalysis } from '../analytics-shared/analysis';
+import { personalDataGuard } from '../analytics-shared/personal-data';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
@@ -21,7 +22,7 @@ import { ProjectGate } from '../observe/project-gate';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page" style="--accent: var(--primary)">
-      <div class="page-head"><h1>{{ t('nav.retention') }}</h1><st-help-link view="retention" />@if (ws.canWrite()) { <button st-button variant="secondary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button> }</div>
+      <div class="page-head"><h1>{{ t('nav.retention') }}</h1><st-help-link view="retention" />@if (ws.can('edit_dashboards')) { <button st-button variant="secondary" type="button" [disabled]="!query()" (click)="saveOpen.set(true)">{{ t('dashboards.addWidget') }}</button> }</div>
       <section class="card editor">
         <div class="form-row">
           <st-event-input [label]="t('retention.start')" [placeholder]="t('funnels.eventPlaceholder')" [value]="draft().startEvent" (valueChange)="patch({ startEvent: $event })" />
@@ -30,7 +31,8 @@ import { ProjectGate } from '../observe/project-gate';
             <st-segmented [options]="periodOptions()" [value]="draft().period" [label]="t('retention.period')" (valueChange)="patch({ period: $any($event) })" /></div>
           <st-select [options]="countOptions" [value]="'' + draft().periods" [label]="t('retention.periods')" (valueChange)="patch({ periods: +$event })" />
         </div>
-        <details><summary>{{ t('retention.startFilters') }}</summary><st-prop-filters [value]="draft().startProperties" (valueChange)="patch({ startProperties: $event })" /></details>
+        @if (pd.allowed()) { <details><summary>{{ t('retention.startFilters') }}</summary><st-prop-filters [value]="draft().startProperties" (valueChange)="patch({ startProperties: $event })" /></details> }
+        @if (pdNotice(); as n) { <p class="muted small" role="status" data-test="personal-data-notice">{{ n }}</p> }
       </section>
 
       @if (!query()) {
@@ -95,8 +97,11 @@ export class RetentionPage {
   protected readonly periodOptions = computed(() => [{ value: 'day', label: this.t('ana.period.day') }, { value: 'week', label: this.t('ana.period.week') }]);
   protected readonly countOptions = [4, 8, 12, 26].map((n) => ({ value: '' + n, label: '' + n }));
 
-  protected readonly query = computed(() => buildQuery(this.draft(), toQueryFilters(this.filters.value())));
-  protected readonly a = runAnalysis<RetentionResult>('retention', (f) => buildQuery(this.draft(), f));
+  /** Filters on the starting event need view_personal_data (custom roles): hidden and left out of the query without it. */
+  protected readonly pd = personalDataGuard(this.ws, this.t);
+  protected readonly query = computed(() => this.pd.apply(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
+  protected readonly pdNotice = computed(() => this.pd.notice(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
+  protected readonly a = runAnalysis<RetentionResult>('retention', (f) => this.pd.apply(buildQuery(this.draft(), f)));
   protected readonly res = this.a.data;
   protected readonly labels = computed(() => Array.from({ length: (this.res()?.periods ?? 0) + 1 }, (_, k) => `${this.res()?.period === 'week' ? 'W' : 'D'}${k}`));
   protected readonly avg = computed(() => average(this.res()?.cohorts ?? [], this.labels().length));

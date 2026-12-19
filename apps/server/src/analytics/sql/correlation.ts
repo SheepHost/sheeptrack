@@ -5,6 +5,8 @@ export interface CorrelationSpec extends Omit<FunnelSpec, 'breakdown' | 'compare
   /** Items seen by fewer users than this are ignored (default 5). */
   minUsers?: number;
   limit?: number;
+  /** Event items only: the property items (key = value pairs of the first step) are personal data for a restricted member. */
+  eventsOnly?: boolean;
 }
 export interface CorrelationItem {
   kind: 'property' | 'event';
@@ -17,7 +19,11 @@ export interface CorrelationItem {
   /** success: associated with converting; failure: associated with dropping off. */
   correlation: 'success' | 'failure';
 }
-export interface CorrelationResult { successUsers: number; failureUsers: number; items: CorrelationItem[] }
+export interface CorrelationResult {
+  successUsers: number; failureUsers: number; items: CorrelationItem[];
+  /** Set when property items were left out (custom role without view_personal_data). */
+  propertiesWithheld?: true;
+}
 
 /** Odds ratio of a 2x2 table; Haldane-Anscombe (+0.5 on every cell) only when a cell is zero. */
 export function oddsRatio(a: number, b: number, c: number, d: number): number {
@@ -46,7 +52,7 @@ export async function correlation(run: Run, s: Scope, q: CorrelationSpec): Promi
     items AS (
       SELECT 'property'::text AS kind, kv.key AS k, kv.value AS v, (count(DISTINCT uid) FILTER (WHERE ok))::int AS sw, (count(DISTINCT uid) FILTER (WHERE NOT ok))::int AS fw
       FROM pop, LATERAL jsonb_each_text(pop.fp) kv
-      WHERE jsonb_typeof(pop.fp) = 'object' AND length(kv.value) <= 100 AND kv.key NOT IN ('url', 'referrer', 'title', 'path', 'selector')
+      WHERE ${!q.eventsOnly}::boolean AND jsonb_typeof(pop.fp) = 'object' AND length(kv.value) <= 100 AND kv.key NOT IN ('url', 'referrer', 'title', 'path', 'selector')
       GROUP BY kv.key, kv.value
       UNION ALL
       SELECT 'event'::text, e.name, NULL::text, (count(DISTINCT p.uid) FILTER (WHERE p.ok))::int, (count(DISTINCT p.uid) FILTER (WHERE NOT p.ok))::int
@@ -65,5 +71,5 @@ export async function correlation(run: Run, s: Scope, q: CorrelationSpec): Promi
     const or = oddsRatio(successWith, successWithout, failureWith, failureWithout);
     return { kind: r.kind!, key: r.k, ...(r.kind === 'property' ? { value: r.v ?? '' } : {}), successWith, successWithout, failureWith, failureWithout, oddsRatio: or, correlation: or >= 1 ? 'success' : 'failure' };
   });
-  return { successUsers, failureUsers, items };
+  return { successUsers, failureUsers, items, ...(q.eventsOnly ? { propertiesWithheld: true as const } : {}) };
 }

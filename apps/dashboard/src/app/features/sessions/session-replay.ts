@@ -49,7 +49,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
           <!-- not .page: the routed page around this component already sets the column, padding and width -->
           <div class="body">
           <st-detail-head>
-            <h1>{{ d.detail.session.distinctId || t('sessions.anonymous') }}</h1>
+            <h1>{{ d.detail.session.distinctId === null ? t('sessions.userHidden') : d.detail.session.distinctId || t('sessions.anonymous') }}</h1>
             <div dh-actions><ng-content select="[replay-actions]" /></div>
             <p dh-meta class="sub">{{ summary() }}</p>
           </st-detail-head>

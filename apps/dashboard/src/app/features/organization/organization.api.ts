@@ -2,9 +2,19 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { apiUrl, seg } from '../../core/api';
-import { Role } from '../../core/models';
+import { Capability, Role } from '../../core/models';
 
-export interface Member { userId: string; email: string; name: string | null; role: Role; createdAt: string }
+/** `customRoleId`: custom role of the member on the organization (module custom_roles); absent on older servers. */
+export interface Member { userId: string; email: string; name: string | null; role: Role; customRoleId?: string | null; createdAt: string }
+export type CustomRoleBase = Exclude<Role, 'owner'>;
+/** A custom role: a built-in base role minus some capabilities. `members` / `projects`: how many organization and project assignments use it. */
+export interface CustomRole { id: string; name: string; description: string; baseRole: CustomRoleBase; removed: Capability[]; members: number; projects: number; createdAt: string; updatedAt: string }
+export interface CapabilityInfo { key: Capability; minRole: Role; /** Removed from every custom role (member management). */ locked: boolean }
+/** GET /organizations/:id/custom-roles. `moduleActive` false: roles can still be read, deleted and taken away, not created, edited or given. */
+export interface CustomRolesInfo { moduleActive: boolean; capabilities: CapabilityInfo[]; roles: CustomRole[] }
+export interface CustomRoleInput { name: string; description: string; baseRole: CustomRoleBase; removed: Capability[] }
+/** 409 of a delete while the role is in use: how many assignments need a replacement. */
+export interface RoleInUse { error: 'role_in_use'; members: number; projects: number }
 export interface Invitation { id: string; email: string; role: Role; expiresAt: string; createdAt: string }
 export interface AuditEntry { id: string; actor: string; action: string; target: string | null; metadata: Record<string, unknown>; ts: string }
 export interface AuditFilters { actor?: string; action?: string; q?: string; from?: string; to?: string }
@@ -106,6 +116,13 @@ export class OrganizationApi {
   leave(id: string) { return this.http.post<void>(this.u(id, '/leave'), {}); }
   removeMember(id: string, userId: string) { return this.http.delete<void>(this.u(id, `/members/${seg(userId)}`)); }
   invitations(id: string) { return this.http.get<Invitation[]>(this.u(id, '/invitations')); }
+  customRoles(id: string) { return this.http.get<CustomRolesInfo>(this.u(id, '/custom-roles')); }
+  createCustomRole(id: string, body: CustomRoleInput) { return this.http.post<CustomRole>(this.u(id, '/custom-roles'), body); }
+  updateCustomRole(id: string, roleId: string, body: Partial<CustomRoleInput>) { return this.http.patch<CustomRole>(this.u(id, `/custom-roles/${seg(roleId)}`), body); }
+  /** `replaceWith`: a built-in role (viewer, member, admin) or the id of another custom role; required when the role is in use (409 otherwise). */
+  deleteCustomRole(id: string, roleId: string, replaceWith?: string) { return this.http.delete<void>(this.u(id, `/custom-roles/${seg(roleId)}`), { params: replaceWith ? { replaceWith } : {} }); }
+  /** null takes the custom role away: the member keeps its base as a built-in role. */
+  assignCustomRole(id: string, userId: string, customRoleId: string | null) { return this.http.put<unknown>(this.u(id, `/members/${seg(userId)}/custom-role`), { customRoleId }); }
   invite(id: string, email: string, role: Role) { return this.http.post<Invitation>(this.u(id, '/invitations'), { email, role }); }
   revokeInvitation(id: string, invId: string) { return this.http.delete<void>(this.u(id, `/invitations/${seg(invId)}`)); }
   resendInvitation(id: string, invId: string) { return this.http.post<void>(this.u(id, `/invitations/${seg(invId)}/resend`), {}); }

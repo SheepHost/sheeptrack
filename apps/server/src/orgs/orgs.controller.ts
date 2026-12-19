@@ -12,10 +12,11 @@ import { dailySeries } from '../core/usage-daily.js';
 import { UsageService, defaultPlanId, usagePeriod, type UsageMetric } from '../core/usage.service.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { AuthService, normalizeEmail } from '../auth/auth.service.js';
-import { MinRole, NoTenant, Public, Tenant } from '../auth/decorators.js';
+import { MinRole, NoTenant, Public, Tenant, Capability, NoCapability } from '../auth/decorators.js';
 import { dropMembership, keepAnOwner } from './membership.js';
 import { auditPage } from './audit-page.js';
 import { revokeAboveRole } from './revocation.js';
+import { Restrictions, effectiveRole } from '../auth/restrictions.service.js';
 import { AcceptInvitationDto, AuditQueryDto, CreateOrgDto, InviteDto, RoleDto, UpdateOrgDto } from './dto.js';
 
 const INVITATION_DAYS = 7;
@@ -39,6 +40,7 @@ export class OrgsController {
     private readonly mailer: MailerService,
     private readonly auth: AuthService,
     private readonly entitlements: EntitlementsService,
+    private readonly restrictions: Restrictions,
   ) {}
 
   @NoTenant()
@@ -47,7 +49,11 @@ export class OrgsController {
     const p = t.principal!;
     if (p.kind === 'api_key') return this.prisma.organization.findMany({ where: { id: p.orgId }, select: { id: true, name: true } });
     const ms = await this.prisma.membership.findMany({ where: { userId: p.id }, include: { organization: true }, orderBy: { createdAt: 'asc' } });
-    return ms.map((m) => ({ id: m.organizationId, name: m.organization.name, role: m.role }));
+    // Custom role on the organization (module custom_roles), so the dashboard hides what the member cannot do.
+    return Promise.all(ms.map(async (m) => {
+      const r = await this.restrictions.of(m.organizationId, m.customRoleId);
+      return { id: m.organizationId, name: m.organization.name, role: effectiveRole(m.role, r), restriction: Restrictions.view(m.role, r) };
+    }));
   }
 
   @NoTenant()
@@ -62,6 +68,7 @@ export class OrgsController {
     return org;
   }
 
+  @NoCapability()
   @Get('organizations/:orgId')
   get(@Param('orgId') orgId: string) {
     // Viewers and read API keys reach this: no Stripe ids, no settings.
@@ -72,6 +79,7 @@ export class OrgsController {
   }
 
   @MinRole('admin')
+  @Capability('manage_organization')
   @Patch('organizations/:orgId')
   async update(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: UpdateOrgDto) {
     const org = await this.prisma.organization.update({ where: { id: orgId }, data: { name: dto.name, settings: dto.settings as object | undefined }, omit: { aiApiKey: true } }); // the encrypted AI key never leaves the server
@@ -80,29 +88,34 @@ export class OrgsController {
   }
 
   // ---- members ----
+  @NoCapability()
   @MinRole('admin')
   @Get('organizations/:orgId/members')
   async members(@Param('orgId') orgId: string) {
     const ms = await this.prisma.membership.findMany({ where: { organizationId: orgId }, include: { user: true }, orderBy: { createdAt: 'asc' } });
-    return ms.map((m) => ({ userId: m.userId, email: m.user.email, name: m.user.name, role: m.role, createdAt: m.createdAt }));
+    // customRoleId (module custom_roles): the dashboard names it from the roles list; without the edition it shows the role as unavailable.
+    return ms.map((m) => ({ userId: m.userId, email: m.user.email, name: m.user.name, role: m.role, customRoleId: m.customRoleId, createdAt: m.createdAt }));
   }
 
   @MinRole('admin')
+  @Capability('manage_members')
   @Patch('organizations/:orgId/members/:userId')
   async setRole(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('userId', UuidParamPipe) userId: string, @Body() dto: RoleDto) {
     const m = await this.member(orgId, userId);
     if ((dto.role === 'owner' || m.role === 'owner') && t.role !== 'owner') throw new ForbiddenException('Only an owner can grant or revoke ownership');
     const { updated, revoked } = await this.prisma.$transaction(async (tx) => {
       if (m.role === 'owner' && dto.role !== 'owner') await keepAnOwner(tx, orgId);
-      const updated = await tx.membership.update({ where: { userId_organizationId: { userId, organizationId: orgId } }, data: { role: dto.role } });
+      // A built-in role replaces the custom role, if the member had one.
+      const updated = await tx.membership.update({ where: { userId_organizationId: { userId, organizationId: orgId } }, data: { role: dto.role, customRoleId: null } });
       // What the new role no longer allows them to create is revoked (see revokeAboveRole).
       return { updated, revoked: await revokeAboveRole(tx, orgId, userId) };
     });
-    await this.audit.log(orgId, t.principal, 'member.role', userId, { from: m.role, to: dto.role, revoked });
+    await this.audit.log(orgId, t.principal, 'member.role', userId, { from: m.role, to: dto.role, ...(m.customRoleId ? { fromCustomRole: m.customRoleId } : {}), revoked });
     return updated;
   }
 
   @MinRole('admin')
+  @Capability('manage_members')
   @Delete('organizations/:orgId/members/:userId')
   @HttpCode(204)
   async removeMember(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('userId', UuidParamPipe) userId: string) {
@@ -116,6 +129,7 @@ export class OrgsController {
   }
 
   /** The caller leaves the organization (any role). The last owner cannot: they hand over ownership or delete the organization first. */
+  @NoCapability()
   @MinRole('viewer')
   @Post('organizations/:orgId/leave')
   @HttpCode(204)
@@ -141,6 +155,7 @@ export class OrgsController {
 
   // ---- invitations (FR-ORG-08) ----
   @MinRole('admin')
+  @Capability('manage_members')
   @Get('organizations/:orgId/invitations')
   invitations(@Param('orgId') orgId: string) {
     return this.prisma.invitation.findMany({
@@ -150,6 +165,7 @@ export class OrgsController {
   }
 
   @MinRole('admin')
+  @Capability('manage_members')
   @Post('organizations/:orgId/invitations')
   async invite(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Body() dto: InviteDto) {
     if (dto.role === 'owner' && t.role !== 'owner') throw new ForbiddenException('Only an owner can invite an owner');
@@ -199,6 +215,7 @@ export class OrgsController {
 
   /** New token (the old link stops working) and a fresh expiry, even when the invitation has already expired. */
   @MinRole('admin')
+  @Capability('manage_members')
   @Post('organizations/:orgId/invitations/:invitationId/resend')
   @HttpCode(200)
   async resendInvitation(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('invitationId', UuidParamPipe) id: string) {
@@ -222,6 +239,7 @@ export class OrgsController {
   }
 
   @MinRole('admin')
+  @Capability('manage_members')
   @Delete('organizations/:orgId/invitations/:invitationId')
   @HttpCode(204)
   async revokeInvitation(@Tenant() t: TenantStore, @Param('orgId') orgId: string, @Param('invitationId', UuidParamPipe) id: string) {
@@ -274,6 +292,7 @@ export class OrgsController {
   }
 
   // ---- usage & audit ----
+  @NoCapability()
   @Get('organizations/:orgId/usage')
   async getUsage(@Param('orgId') orgId: string) {
     const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, include: { plan: true } });
@@ -284,6 +303,7 @@ export class OrgsController {
   }
 
   @MinRole('admin')
+  @Capability('manage_organization')
   @Get('organizations/:orgId/audit')
   @ApiOperation({ summary: 'Audit log, newest first. More pages are announced by the X-Next-Cursor header' })
   @ApiResponse({ status: 200, headers: { 'X-Next-Cursor': { description: 'Present when older entries follow: pass it as `cursor`. Absent on the last page.', schema: { type: 'string' } } } })

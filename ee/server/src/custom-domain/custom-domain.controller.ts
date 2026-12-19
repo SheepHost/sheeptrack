@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Header, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { ApiExcludeController, ApiProperty, ApiTags } from '@nestjs/swagger';
 import { IsString, Length } from 'class-validator';
-import { MinRole, NoTenant, Operator, Tenant } from '@sheeptrack/server/auth/decorators.js';
+import { Capability, MinRole, NoCapability, NoTenant, Operator, Tenant } from '@sheeptrack/server/auth/decorators.js';
 import type { TenantStore } from '@sheeptrack/server/core/tenant-context.js';
 import { RequireModule } from '@sheeptrack/server/modules/require-module.js';
 import { CustomDomainService } from './custom-domain.service.js';
@@ -16,10 +16,12 @@ export class AddCustomDomainDto {
  * removing stay open, so an organization that lost it can still see the grace period and clean up.
  */
 @ApiExcludeController() // dashboard only, like the GitHub settings: not part of the public API document
+@Capability('manage_project', 'write') // project settings; reading the list stays open
 @Controller('api/v1/projects/:projectId/custom-domains')
 export class CustomDomainController {
   constructor(private readonly svc: CustomDomainService) {}
 
+  @NoCapability()
   @MinRole('viewer')
   @Get()
   @Header('Cache-Control', 'no-store')
