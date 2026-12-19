@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
 import { ApiOperation, ApiPropertyOptional, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsOptional } from 'class-validator';
-import { Resource, Tenant } from '@sheeptrack/server/auth/decorators.js';
+import { Capability, NoCapability, Resource, Tenant } from '@sheeptrack/server/auth/decorators.js';
 import { RequireModule } from '@sheeptrack/server/modules/require-module.js';
 import type { TenantStore } from '@sheeptrack/server/core/tenant-context.js';
 import { ReplayAiService } from './replay-ai.service.js';
@@ -46,6 +46,7 @@ export class GenerateSummaryDto {
 /** AI summary of one session: GET reads the stored one, POST (members) generates or regenerates it. */
 @ApiTags('replay')
 @Resource('sessions')
+@Capability('view_replays') // the summary is built from the replay's events
 @RequireModule('ai_replay')
 @Controller('api/v1/projects/:projectId/sessions/:sessionId/ai-summary')
 export class ReplayAiController {
@@ -79,6 +80,7 @@ export class OrgAiUsageController {
   @ApiOperation({ summary: 'AI summaries used this month against the monthly allowance, and whether the instance has an Anthropic API key' })
   @ApiResponse({ status: 200, schema: { ...USAGE, required: [...USAGE.required, 'configured'], properties: { ...USAGE.properties, configured: { type: 'boolean' } } } })
   @Get()
+  @NoCapability() // usage figures, readable by every member like the other usage figures
   async usage(@Param('orgId') orgId: string) {
     return { ...(await this.ai.usage(orgId)), configured: this.ai.configured };
   }
