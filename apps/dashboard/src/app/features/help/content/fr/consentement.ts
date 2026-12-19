@@ -59,7 +59,7 @@ Ordre de priorité : réglages du dashboard, puis variables \`--pt-*\` du site, 
 - 1. **Enregistrer le brouillon** : l'état s'affiche « Brouillon v3 » par exemple. Rien n'est encore visible des visiteurs.
 - 2. **Publier** : la version est mise en ligne et le SDK la reçoit dans la minute qui suit. L'état devient « Publiée v3 ».
 
-Pas de configuration enregistrée : l'éditeur affiche « Valeurs par défaut, non enregistrées », et le SDK ne reçoit aucune bannière. Pour utiliser les valeurs par défaut, enregistrez puis publiez.
+Un projet neuf est créé avec la bannière par défaut déjà publiée (version 1) : les visiteurs sont sollicités dès la première page vue. Modifiez-la quand vous voulez : vos changements restent un brouillon jusqu'à la publication. Un projet créé avant cette règle n'a pas de bannière tant que vous n'en publiez pas une : l'éditeur affiche « Valeurs par défaut, non enregistrées », et le SDK ne reçoit aucune bannière. Pour utiliser les valeurs par défaut, enregistrez puis publiez.
 
 **Chaque publication crée une nouvelle version, et tous les visiteurs sont sollicités à nouveau** : un choix n'est valable que pour la version sur laquelle il a été fait. Publiez quand le sens de la bannière change vraiment (nouvelle catégorie, nouvelle finalité), pas pour une faute de frappe.
 

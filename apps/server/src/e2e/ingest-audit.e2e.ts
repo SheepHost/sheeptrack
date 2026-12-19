@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { ListObjectsV2Command } from '@aws-sdk/client-s3';
-import { Client, signup, start, uuid7, type Harness } from './harness.js';
+import { Client, dropConsent, signup, start, uuid7, type Harness } from './harness.js';
 
 let h: Harness;
 let A: Awaited<ReturnType<typeof signup>>;
@@ -24,6 +24,7 @@ before(async () => {
   const mk = async (name: string) => (await A.client.req('POST', '/api/v1/projects', { name, allowedOrigins: ['https://shop.example.com'] })).json;
   open = await mk('open');
   managed = await mk('managed');
+  await dropConsent(h, open.id, managed.id);
   await h.owner.query(`INSERT INTO consent_configs (project_id, organization_id, version, categories, settings, published_at)
     VALUES ($1, $2, 1, '[{"key":"replay","required":false}]', '{"validity_days":180}', now())`, [managed.id, A.orgId]);
 });
@@ -160,6 +161,7 @@ test('replay quotas: concurrent first chunks count a session once and never over
 
   // Eight chunks of one new session arrive together: the session counts once.
   const q = (await A.client.req('POST', '/api/v1/projects', { name: `quota-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'] })).json;
+  await dropConsent(h, q.id);
   const before = await usage.current(A.orgId, 'replay_sessions');
   const sid = uuid7();
   const rs = await Promise.all(Array.from({ length: 8 }, (_, seq) => up(q.publicKey, sid, seq)));
@@ -188,6 +190,7 @@ test('replay quotas: concurrent first chunks count a session once and never over
 
 test('a project with replay disabled in its settings refuses replay chunks (403), like the SDK config tells it', async () => {
   const p = (await A.client.req('POST', '/api/v1/projects', { name: `noreplay-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'], settings: { replay: { enabled: false } } })).json;
+  await dropConsent(h, p.id);
   const cfg = await sdk().req('GET', `/i/v1/config?key=${p.publicKey}`);
   assert.equal(cfg.json.replay.enabled, false);
   const chunk = gzipSync(Buffer.from(JSON.stringify({ distinct_id: 'anon_1', consent: { categories: { replay: true } }, first_ts: Date.now() - 1000, last_ts: Date.now(), events: [{ type: 4 }] })));
@@ -201,11 +204,13 @@ test('a project with replay disabled in its settings refuses replay chunks (403)
   assert.equal((await send(p.publicKey, [ev()])).json.accepted, 1);
   // Enabled (or unset) keeps working.
   const on = (await A.client.req('POST', '/api/v1/projects', { name: `replay-on-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'], settings: { replay: { enabled: true } } })).json;
+  await dropConsent(h, on.id);
   assert.equal((await sdk().req('POST', `/i/v1/replay/${uuid7()}/chunks?key=${on.publicKey}&seq=0`, chunk, { 'content-type': 'text/plain' })).status, 202);
 });
 
 test('flags: environment selection (definitions and server evaluation) and a client-supplied country is ignored', async () => {
   const p = (await A.client.req('POST', '/api/v1/projects', { name: `flags-env-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'], environmentDefault: 'dev' })).json;
+  await dropConsent(h, p.id);
   const flag = (key: string, env: string, filters: object[] = []) => h.owner.query(
     `INSERT INTO feature_flags (project_id, organization_id, key, environment, active, rollout_percent, filters) VALUES ($1, $2, $3, $4, true, 100, $5::jsonb)`,
     [p.id, A.orgId, key, env, JSON.stringify(filters)]);
@@ -235,6 +240,7 @@ test('GET /i/v1/config: defaults, project settings and the published consent blo
     name: `config-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'], eventSampleRate: 0.5, sessionSampleRate: 0.25, replaySampleRate: 0.1, environmentDefault: 'dev',
     settings: { replay: { triggers: { on_error: true }, mask: { all_inputs: false, ignore_url_params: ['token'] }, console: ['error', 'bogus'], canvas: true, iframe_parent_origins: ['https://a.example', 7] } },
   })).json;
+  await dropConsent(h, p.id); // the default banner every new project gets: this test starts from "none" and then publishes its own
   const cfg = (await sdk().req('GET', `/i/v1/config?key=${p.publicKey}`)).json;
   const defs = (await sdk().req('GET', `/i/v1/flags/definitions?key=${p.publicKey}`)).json;
   assert.equal(cfg.project_id, p.id);
@@ -259,6 +265,7 @@ test('GET /i/v1/config: defaults, project settings and the published consent blo
 
 test('a first-party proxy forwards no Origin on GETs: config and flag definitions are served on the Referer, the allowed list still applies', async () => {
   const p = (await A.client.req('POST', '/api/v1/projects', { name: `proxy-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'] })).json;
+  await dropConsent(h, p.id);
   const proxied = new Client(h.base);
   for (const path of ['/i/v1/config', '/i/v1/flags/definitions']) {
     const url = `${path}?key=${p.publicKey}`;
@@ -271,6 +278,7 @@ test('a first-party proxy forwards no Origin on GETs: config and flag definition
 
 test('rotating the public key with no overlap revokes the old key at once, the 30 s project cache included', async () => {
   const p = (await A.client.req('POST', '/api/v1/projects', { name: `rotate-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'] })).json;
+  await dropConsent(h, p.id);
   const probe = async (key: string) => (await sdk().req('GET', `/i/v1/config?key=${key}`)).status;
   const rotate = async (overlapDays: number) => {
     const r = await A.client.req('POST', `/api/v1/projects/${p.id}/rotate-public-key`, { overlapDays });
@@ -431,6 +439,7 @@ test('two $identify of one person merge their traits, in the same batch and acro
 
 test('deleting a project stops its public key at once, the 30 s project cache included', async () => {
   const p = (await A.client.req('POST', '/api/v1/projects', { name: 'to-delete', allowedOrigins: ['https://shop.example.com'] })).json;
+  await dropConsent(h, p.id);
   assert.equal((await send(p.publicKey, [ev()])).status, 202, 'the key works and is now cached');
   assert.equal((await A.client.req('DELETE', `/api/v1/projects/${p.id}`)).status, 204);
   assert.equal((await send(p.publicKey, [ev()])).status, 401, 'events');
