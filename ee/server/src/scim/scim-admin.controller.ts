@@ -1,7 +1,7 @@
 import { Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, Inject, NotFoundException, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsString, Length, ValidateIf } from 'class-validator';
-import { MinRole, Tenant } from '@sheeptrack/server/auth/decorators.js';
+import { Capability, MinRole, Tenant } from '@sheeptrack/server/auth/decorators.js';
 import { AuditService } from '@sheeptrack/server/core/audit.service.js';
 import { randomToken, sha256 } from '@sheeptrack/server/core/crypto.js';
 import { PrismaService, type Tx } from '@sheeptrack/server/core/prisma.service.js';
@@ -36,6 +36,7 @@ const ACTIVITY = 25;
  * open without it, like removing SSO, so an organization can always shut provisioning off.
  */
 @ApiTags('scim')
+@Capability('manage_organization')
 @Controller('api/v1/organizations/:orgId/scim')
 export class ScimAdminController {
   constructor(
