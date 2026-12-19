@@ -8,10 +8,11 @@ import { CustomRolesModule } from './custom-roles/custom-roles.module.js';
 import { ExtendedReplayModule } from './extended-replay/extended-replay.module.js';
 import { ReplayAiModule } from './replay-ai/replay-ai.module.js';
 import { S3ExportModule } from './s3-export/s3-export.module.js';
+import { ScheduledReportsModule } from './scheduled-reports/scheduled-reports.module.js';
 import { SsoModule } from './sso/sso.module.js';
 
 export const edition: Edition = {
   apiVersion: 1,
-  modules: [AlertsModule, AuditAdvancedModule, CustomDomainModule, CustomRolesModule, ExtendedReplayModule, ReplayAiModule, S3ExportModule, SsoModule],
-  provides: ['ai_replay', 'alerts', 'audit_log_advanced', 'custom_domain', 'custom_roles', 'extended_replay', 's3_export', 'sso'],
+  modules: [AlertsModule, AuditAdvancedModule, CustomDomainModule, CustomRolesModule, ExtendedReplayModule, ReplayAiModule, S3ExportModule, ScheduledReportsModule, SsoModule],
+  provides: ['ai_replay', 'alerts', 'audit_log_advanced', 'custom_domain', 'custom_roles', 'extended_replay', 's3_export', 'scheduled_reports', 'sso'],
 };
