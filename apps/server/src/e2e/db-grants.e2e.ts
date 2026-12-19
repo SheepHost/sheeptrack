@@ -100,7 +100,7 @@ test('tables: the app role reads and writes rows, never truncates, never reaches
 });
 
 /** The functions that run as their owner. Each one is a hole in the app role's limits, so a new one must be added here by someone who read it. */
-const SECURITY_DEFINER = ['custom_domain_index()', 'drop_old_event_partitions(timestamp with time zone)', 'due_flag_schedules()', 'ensure_event_partitions(integer,integer)', 'operator_usage(text)'];
+const SECURITY_DEFINER = ['custom_domain_index()', 'drop_old_event_partitions(timestamp with time zone)', 'due_flag_schedules()', 'due_report_schedules(integer,timestamp with time zone)', 'ensure_event_partitions(integer,integer)', 'operator_usage(text)'];
 const APP_EXECUTES = [...SECURITY_DEFINER, 'st_pageview_fact(events)', 'st_url_host(text)', 'st_url_path(text)', 'st_version_gt(text,text)'].sort();
 
 test('functions: none open to every role, owner-run ones listed and safe from the caller\'s temporary objects', async () => {
@@ -249,9 +249,11 @@ test('owner-run functions ignore the caller\'s temporary objects (even if TEMPOR
     await c.query(`CREATE TEMP VIEW events AS SELECT pg_temp.hijack() AS x`);
     await c.query(`CREATE TEMP VIEW pageview_facts AS SELECT pg_temp.hijack() AS ts`);
     await c.query(`CREATE TEMP VIEW org_usage AS SELECT pg_temp.hijack() AS organization_id, 'm'::text AS metric, 1::bigint AS value, 'p'::text AS period`);
+    await c.query(`CREATE TEMP VIEW report_schedules AS SELECT pg_temp.hijack() AS organization_id, pg_temp.hijack() AS id, true AS enabled, now() AS next_run_at`);
     await c.query(`CREATE TEMP VIEW custom_domains AS SELECT pg_temp.hijack() AS id`);
     await c.query(`CREATE TEMP VIEW projects AS SELECT pg_temp.hijack() AS id`);
     await c.query('SELECT * FROM due_flag_schedules()');
+    await c.query('SELECT * FROM due_report_schedules()');
     await c.query('SELECT ensure_event_partitions(0, 3)');
     await c.query('SELECT drop_old_event_partitions($1::timestamptz)', [new Date(Date.now() - 4000 * 86_400_000)]);
     await c.query(`SELECT * FROM operator_usage('2026-01')`);
@@ -273,7 +275,7 @@ test('backup role: reads every row of this database, writes nothing, runs nothin
     for (const sql of [
       `INSERT INTO operator_audit_log (actor, action) VALUES ('x', 'x')`, 'UPDATE organizations SET name = name WHERE false', 'DELETE FROM events WHERE false',
       'TRUNCATE audit_log', 'CREATE TABLE public.grants_x (id int)', 'CREATE TEMP TABLE grants_x (id int)',
-      'SELECT * FROM due_flag_schedules()', 'SELECT ensure_event_partitions(0, 3)', `SELECT * FROM operator_usage('2026-01')`, 'SELECT * FROM custom_domain_index()', 'SELECT st_url_path($$x$$)',
+      'SELECT * FROM due_flag_schedules()', 'SELECT * FROM due_report_schedules()', 'SELECT ensure_event_partitions(0, 3)', `SELECT * FROM operator_usage('2026-01')`, 'SELECT * FROM custom_domain_index()', 'SELECT st_url_path($$x$$)',
       'SET ROLE sheeptrack_app',
     ]) await refused(b, sql);
   } finally {

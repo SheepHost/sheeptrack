@@ -53,6 +53,15 @@ export type WidgetType = 'trends' | 'funnel' | 'retention' | 'paths' | 'lifecycl
 export interface Dashboard { id: string; name: string; widgets: Widget[]; updatedAt: string }
 /** `denied`: what the member's custom role refuses in this widget (a breakdown or property filters without view_personal_data); not run. */
 export interface WidgetResult { id: string; type: WidgetType; result?: unknown; error?: string; denied?: 'breakdown' | 'property_filter' | 'cohort' }
+/** A dashboard sent by e-mail (`scheduled_reports` module). Weekday 1 = Monday ... 7 = Sunday; monthly reports go out on the 1st. */
+export type ReportFrequency = 'weekly' | 'monthly';
+export interface ReportRecipient { userId: string; email: string; name: string | null; unsubscribed: boolean }
+export interface ReportSchedule {
+  id: string; dashboardId: string; frequency: ReportFrequency; weekday: number | null; hour: number; timeZone: string; enabled: boolean;
+  nextRunAt: string; lastAttemptAt: string | null; lastSentAt: string | null; lastError: string | null; createdAt: string; recipients: ReportRecipient[];
+}
+export interface ReportCandidate { userId: string; email: string; name: string | null }
+export interface ReportScheduleInput { frequency: ReportFrequency; weekday?: number; hour: number; timeZone: string; recipients: string[] }
 export interface Annotation { id: string; ts: string; text: string }
 export interface HeatmapPage { urlPattern: string; clicks: number; pageViewsWithScroll: number }
 /** Layout a heatmap is drawn for: mobile = viewport under 768 px or a native app. */
@@ -115,6 +124,14 @@ export class AnalyticsApi {
   updateDashboard(p: string, id: string, b: { name?: string; widgets?: Widget[] }) { return this.http.patch<Dashboard>(this.p(p, `/dashboards/${seg(id)}`), b); }
   deleteDashboard(p: string, id: string) { return this.http.delete<void>(this.p(p, `/dashboards/${seg(id)}`)); }
   dashboardResults(p: string, id: string) { return this.http.get<WidgetResult[]>(this.p(p, `/dashboards/${seg(id)}/results`)); }
+  private reports(p: string, id: string, rest = '') { return this.p(p, `/dashboards/${seg(id)}/report-schedules${rest}`); }
+  reportSchedules(p: string, id: string) { return this.http.get<ReportSchedule[]>(this.reports(p, id)); }
+  reportCandidates(p: string, id: string) { return this.http.get<ReportCandidate[]>(this.reports(p, id, '/candidates')); }
+  createReportSchedule(p: string, id: string, b: ReportScheduleInput) { return this.http.post<ReportSchedule>(this.reports(p, id), b); }
+  updateReportSchedule(p: string, id: string, sid: string, b: Partial<ReportScheduleInput> & { enabled?: boolean }) { return this.http.patch<ReportSchedule>(this.reports(p, id, `/${seg(sid)}`), b); }
+  deleteReportSchedule(p: string, id: string, sid: string) { return this.http.delete<void>(this.reports(p, id, `/${seg(sid)}`)); }
+  /** Sends the report to the signed-in person only, marked as a test. */
+  testReport(p: string, id: string, b: { frequency?: ReportFrequency; timeZone?: string }) { return this.http.post<{ sent: boolean }>(this.reports(p, id, '/test'), b); }
   annotations(p: string, dateFrom?: string, dateTo?: string) { return this.http.get<Annotation[]>(this.p(p, '/annotations'), { params: { ...(dateFrom ? { dateFrom } : {}), ...(dateTo ? { dateTo } : {}) } }); }
   addAnnotation(p: string, b: { ts: string; text: string }) { return this.http.post<Annotation>(this.p(p, '/annotations'), b); }
   deleteAnnotation(p: string, id: string) { return this.http.delete<void>(this.p(p, `/annotations/${seg(id)}`)); }

@@ -12,6 +12,7 @@ import { personalDataUse, roleNotice } from '../analytics-shared/personal-data';
 import { dayInZone, dayStartIso } from '../insights/insights.logic';
 import { AnalysisState } from '../analytics-shared/parts';
 import { moveItem, widgetQuery, widgetRoute, withToolbar } from './widget.logic';
+import { ReportSchedules } from './report-schedules';
 import { WidgetView } from './widget-view';
 import { patchAt, removeAt } from '../../core/list';
 
@@ -26,7 +27,7 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
 
 @Component({
   selector: 'st-dashboard-page',
-  imports: [AnalysisState, BackLink, Button, ConfirmSheet, DetailHead, IconButton, WidgetView, RouterLink],
+  imports: [AnalysisState, BackLink, Button, ConfirmSheet, DetailHead, IconButton, ReportSchedules, WidgetView, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -37,6 +38,7 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
         <div dh-actions>
           @if (ws.can('edit_dashboards')) { <a st-button variant="secondary" routerLink="/trends" [queryParams]="filters.params()">{{ t('dashboards.addWidget') }}</a> }
           <button st-button variant="secondary" type="button" [attr.aria-expanded]="notesOpen()" (click)="notesOpen.set(!notesOpen())">{{ t('dashboards.annotations') }} ({{ notes().length }})</button>
+          @if (ws.can('edit_dashboards')) { <button st-button variant="secondary" type="button" data-testid="reports-open" [attr.aria-expanded]="reportsOpen()" (click)="reportsOpen.set(!reportsOpen())">{{ t('reports.action') }}</button> }
           @if (ws.can('edit_dashboards')) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button> }
         </div>
       </st-detail-head>
@@ -51,6 +53,8 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
           <ul>@for (n of notes(); track n.id) { <li><span class="num muted">{{ noteDay(n) }}</span><span>{{ n.text }}</span><st-icon-button icon="delete" [label]="t('ana.delete')" (pressed)="removeNote(n)" /></li> }</ul>
         </section>
       }
+
+      @if (reportsOpen() && ws.canWrite() && ws.project(); as project) { <st-report-schedules [projectId]="project.id" [dashboardId]="id()" /> }
 
       <st-analysis-state [loading]="d.loading() || r.loading()" [error]="d.error() || r.error()" [hasData]="!!d.data()" [empty]="widgets().length === 0" [emptyTitle]="t('dashboards.empty')" [emptyText]="t('dashboards.emptyText')" (retry)="reloadAll()">
         <div class="grid">
@@ -125,6 +129,7 @@ export class DashboardPage {
   private nameOf = '';
   protected readonly del = signal(false);
   protected readonly notesOpen = signal(false);
+  protected readonly reportsOpen = signal(false);
   protected readonly notes = signal<Annotation[]>([]);
   protected readonly noteDate = signal(localDay(new Date())); // the user's day, not the UTC one (after 22:00 in Paris UTC is already tomorrow)
   protected readonly noteText = signal('');
