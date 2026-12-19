@@ -22,12 +22,16 @@ export const otherLanguage = (s: AiSummary | null, lang: 'fr' | 'en'): boolean =
 /** What a refused or failed generation says: an i18n key, and the usage when the server sent it (429 ai_summary_limit). */
 export interface GenerateError { key: string; usage?: AiUsage }
 
+function readUsage(b: Record<string, unknown>): AiUsage | undefined {
+  const { used, cap, resetsAt, period } = b;
+  if (typeof used !== 'number' || typeof cap !== 'number' || typeof resetsAt !== 'string') return undefined;
+  return { used, cap, period: typeof period === 'string' ? period : '', resetsAt };
+}
+
 export function generateError(status: number | undefined, body: unknown): GenerateError {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   if (status === 429 && b['error'] === 'ai_summary_limit') {
-    const usage = typeof b['used'] === 'number' && typeof b['cap'] === 'number' && typeof b['resetsAt'] === 'string'
-      ? { used: b['used'], cap: b['cap'], period: typeof b['period'] === 'string' ? b['period'] : '', resetsAt: b['resetsAt'] } : undefined;
-    return { key: 'sessions.ai.limitReached', usage };
+    return { key: 'sessions.ai.limitReached', usage: readUsage(b) };
   }
   if (status === 429) return { key: 'sessions.ai.tooFast' };
   if (status === 503) return { key: b['reason'] === 'key_rejected' ? 'sessions.ai.keyRejected' : 'sessions.ai.failed' };
