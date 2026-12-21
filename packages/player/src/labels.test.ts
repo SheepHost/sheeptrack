@@ -45,13 +45,13 @@ describe('click labels read in the recorded page', () => {
       el(13, 'textarea', { 'aria-label': 'Message' }, [text(14, 'my private message')]),
     ]);
     const out = labels([page, click(1100, 10), click(1200, 11), click(1300, 12), click(1400, 13)]);
-    expect(out.map((l) => l.text)).toEqual(['Promo code', 'Send', 'Message']);
+    expect(out.map((l) => l.text)).toEqual(['Promo code', '', 'Send', 'Message']); // the click on the unnamed field is reported, without a text
     expect(JSON.stringify(out)).not.toMatch(/SECRET|hunter2|private/);
   });
 
   it('masked text stays masked: a label made only of mask characters gives no label', () => {
     const page = full(1000, [el(10, 'button', {}, [text(11, '******')]), el(12, 'a', {}, [text(13, '•••• ••')])]);
-    expect(labels([page, click(1100, 10), click(1200, 12)])).toEqual([]);
+    expect(labels([page, click(1100, 10), click(1200, 12)])).toEqual([{ t: 100, text: '' }, { t: 200, text: '' }]);
   });
 
   it('masked values and texts (what the web SDK records) fall back to the title or alt', () => {
@@ -64,7 +64,7 @@ describe('click labels read in the recorded page', () => {
       el(16, 'input', { type: 'text', 'aria-label': '***', placeholder: 'Your e-mail', value: '****' }),
     ]);
     const out = labels([page, click(1100, 10), click(1200, 11), click(1300, 12), click(1400, 14), click(1500, 16)]);
-    expect(out.map((l) => l.text)).toEqual(['Send the form', 'Pay now', 'Help', 'Your e-mail']);
+    expect(out.map((l) => l.text)).toEqual(['Send the form', '', 'Pay now', 'Help', 'Your e-mail']);
   });
 
   it('a click on a container (a card, the page) gives no label, unless it has its own aria-label', () => {
@@ -76,7 +76,7 @@ describe('click labels read in the recorded page', () => {
   it('a click on a container without a label gives no label', () => {
     const long = 'Lorem ipsum dolor sit amet '.repeat(10);
     const page = full(1000, [el(10, 'div', { class: 'card' }, [el(11, 'p', {}, [text(12, long)])])]);
-    expect(labels([page, click(1100, 10), click(1200, 4)])).toEqual([]);
+    expect(labels([page, click(1100, 10), click(1200, 4)]).map((l) => l.text)).toEqual(['', '']);
   });
 
   it('follows mutations: added nodes, text changes, attribute changes, removed nodes', () => {
@@ -93,7 +93,7 @@ describe('click labels read in the recorded page', () => {
       click(1800, 20),
       click(1900, 21),
     ];
-    expect(labels(events)).toEqual([{ t: 200, text: 'Add to cart' }, { t: 400, text: 'Added' }, { t: 600, text: 'Remove from cart' }]);
+    expect(labels(events)).toEqual([{ t: 200, text: 'Add to cart' }, { t: 400, text: 'Added' }, { t: 600, text: 'Remove from cart' }, { t: 800, text: '' }, { t: 900, text: '' }]);
   });
 
   it('a new full snapshot replaces the page', () => {
@@ -103,7 +103,7 @@ describe('click labels read in the recorded page', () => {
 
   it('scripts and styles are not text; unknown nodes and junk events are ignored', () => {
     const page = full(1000, [el(10, 'button', {}, [el(11, 'style', {}, [text(12, '.x{color:red}')]), text(13, 'OK')])]);
-    expect(labels([null, 3, { type: 3 }, { type: 3, timestamp: 5, data: { source: 2, type: 2, id: 'x' } }, page, click(1100, 999), click(1200, 10)])).toEqual([{ t: 200, text: 'OK' }]);
+    expect(labels([null, 3, { type: 3 }, { type: 3, timestamp: 5, data: { source: 2, type: 2, id: 'x' } }, page, click(1100, 999), click(1200, 10)])).toEqual([{ t: 100, text: '' }, { t: 200, text: 'OK' }]);
   });
 
   it('take() returns only the labels found since the last call', () => {

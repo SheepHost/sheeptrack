@@ -73,9 +73,8 @@ export function parsePlayerMessage(data: unknown): PlayerMessage | null {
       if (!Array.isArray(data['items'])) return null;
       const items: ClickLabel[] = [];
       for (const x of data['items'].slice(0, LABELS_MAX)) {
-        if (!isObj(x) || !num(x['t']) || x['t'] < 0) continue;
-        const text = plainLabel(x['text']);
-        if (text) items.push({ t: x['t'], text });
+        if (!isObj(x) || !num(x['t']) || x['t'] < 0 || typeof x['text'] !== 'string') continue;
+        items.push({ t: x['t'], text: plainLabel(x['text']) });
       }
       return { type: 'labels', items };
     }

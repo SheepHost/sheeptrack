@@ -295,14 +295,17 @@ export function indexAt(items: readonly { t: number }[], now: number): number {
 
 /** Click labels read by the player in the recorded page, matched to clicks by time (the two clocks differ by a few ms). */
 export const LABEL_MATCH_MS = 300;
-/** The label closest in time to the first click that has one within LABEL_MATCH_MS (two clicks close together each get their own). */
+/**
+ * The label closest in time to the first click that has one within LABEL_MATCH_MS (two clicks close together each get their own).
+ * A closest label without text means a click on something without one: the neighbour's is not used for it.
+ */
 export function labelAt(labels: readonly { t: number; text: string }[], times: readonly number[]): string | null {
   for (const t of times) {
     let best: { t: number; text: string } | null = null;
     for (let k = indexAt(labels, t + LABEL_MATCH_MS); k >= 0 && labels[k].t >= t - LABEL_MATCH_MS; k--) {
-      if (labels[k].text && (!best || Math.abs(labels[k].t - t) < Math.abs(best.t - t))) best = labels[k];
+      if (!best || Math.abs(labels[k].t - t) < Math.abs(best.t - t)) best = labels[k];
     }
-    if (best) return best.text;
+    if (best?.text) return best.text;
   }
   return null;
 }

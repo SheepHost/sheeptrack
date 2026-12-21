@@ -17,7 +17,7 @@ describe('player messages (iframe -> dashboard)', () => {
       { t: 4, text: 'a'.repeat(200) }, { t: 5, text: '<img src=x onerror=alert(1)>' }, { t: 6, text: 'x\u202eevil\u0000' }, null,
     ] });
     expect(m).toEqual({ type: 'labels', items: [
-      { t: 1, text: 'Pay now' }, { t: 4, text: 'a'.repeat(79) + '…' }, { t: 5, text: '<img src=x onerror=alert(1)>' }, { t: 6, text: 'x evil' },
+      { t: 1, text: 'Pay now' }, { t: 2, text: '' }, { t: 4, text: 'a'.repeat(79) + '…' }, { t: 5, text: '<img src=x onerror=alert(1)>' }, { t: 6, text: 'x evil' },
     ] });
     // an emoji is never cut in half
     const e = parsePlayerMessage({ type: 'labels', items: [{ t: 1, text: '😀'.repeat(100) }] });

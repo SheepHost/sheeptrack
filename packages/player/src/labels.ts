@@ -54,8 +54,7 @@ export class LabelIndex {
       const d = e.data;
       if (d.source === 0) this.mutate(d);
       else if (d.source === 2 && d.type === 2 && typeof d.id === 'number') {
-        const text = this.labelOf(d.id);
-        if (text) this.out.push({ t: e.timestamp - origin, text });
+        this.out.push({ t: e.timestamp - origin, text: this.labelOf(d.id) }); // '' too: the click is known, it has no label
       }
     }
   }
