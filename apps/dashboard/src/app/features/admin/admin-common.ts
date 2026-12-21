@@ -103,7 +103,7 @@ export class AdminJournal {
     if (!last || this.busy()) return;
     this.busy.set(true); this.failed.set(false);
     try {
-      const page = await firstValueFrom(this.api.journal(last.ts));
+      const page = await firstValueFrom(this.api.journal(last.id));
       const seen = new Set(this.items().map((e) => e.id));
       if (!page.nextBefore) this.exhausted.set(true);
       this.older.emit(page.items.filter((e) => !seen.has(e.id)));
