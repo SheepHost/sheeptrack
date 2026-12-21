@@ -64,7 +64,10 @@ export function registerGuide(server: McpServer, ctx: ToolCtx, scopes: string[],
   // Same data as list_events: it follows the admin's allow-list as well as the key's scopes.
   if (hasScope(scopes, 'read', 'analytics') && tools.some((t) => t.name === 'list_events')) {
     server.registerResource('events', 'sheeptrack://events', { title: 'Event names', description: 'Event names received in the last 7 days with their counts.', mimeType: 'application/json' },
-      async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(await ctx.analytics.store.names(await ctx.analytics.scope(ctx.t.projectId, ctx.t.orgId), resolveFilters({ lastDays: 7 }), undefined, 200)) }] }));
+      async (uri) => {
+        const s = await ctx.analytics.scope(ctx.t.projectId, ctx.t.orgId);
+        return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(await ctx.analytics.store.names(s, resolveFilters({ lastDays: 7 }, s.tz), undefined, 200)) }] };
+      });
   }
 
   const have = new Set(tools.map((t) => t.name));

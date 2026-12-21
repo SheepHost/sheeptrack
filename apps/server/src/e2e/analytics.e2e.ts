@@ -19,8 +19,8 @@ const day = (days: number) => at(days).toISOString().slice(0, 10);
 interface Row { name: string; did: string; at: Date; session?: string; props?: Record<string, unknown> }
 const api = (p: string, pid: string) => `/api/v1/projects/${pid}${p}`;
 
-async function project(name: string): Promise<string> {
-  const r = await A.client.req('POST', '/api/v1/projects', { name: `${name}-${randomUUID()}`, timezone: 'UTC' });
+async function project(name: string, timezone = 'UTC'): Promise<string> {
+  const r = await A.client.req('POST', '/api/v1/projects', { name: `${name}-${randomUUID()}`, timezone });
   assert.equal(r.status, 201, r.text);
   return r.json.id;
 }
@@ -361,6 +361,14 @@ test('attribution: first and last touch (hand-computed)', async () => {
   assert.deepEqual([row('newsletter').firstTouch, row('newsletter').lastTouch], [0, 1]);
   assert.deepEqual([row('(direct)').firstTouch, row('(direct)').lastTouch], [1, 1]);
   assert.deepEqual([row('news.ycombinator.com').firstTouch, row('news.ycombinator.com').lastTouch], [1, 1]);
+});
+
+test('last 7 days: 7 whole-day buckets in the zone of the project, today included, compared with the 7 before', async () => {
+  const pid = await project('last7', 'Pacific/Auckland');
+  const r = await post(pid, 'trends', { filters: { lastDays: 7 }, interval: 'day', compare: true, series: [{ id: 'A', event: 'x' }] });
+  const dayAgo = (n: number) => `${new Date(Date.parse(`${new Intl.DateTimeFormat('sv-SE', { timeZone: 'Pacific/Auckland' }).format(new Date())}T00:00:00Z`) - n * DAY).toISOString().slice(0, 10)}T00:00:00`;
+  assert.deepEqual(r.buckets, [6, 5, 4, 3, 2, 1, 0].map(dayAgo));
+  assert.deepEqual(r.previous.buckets, [13, 12, 11, 10, 9, 8, 7].map(dayAgo));
 });
 
 test('trends: buckets, unique, numeric aggregates, formula, breakdown, comparison, events list, cohorts, isolation', async () => {

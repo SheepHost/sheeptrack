@@ -37,10 +37,13 @@ test('cohort CSV import: header, quotes, duplicates', () => {
 });
 
 test('heatmap day range: one day allowed, reversed or > 400 days refused', () => {
-  assert.deepEqual(dayRange('2026-11-01', '2026-11-01'), { from: '2026-11-01', to: '2026-11-01' });
-  assert.deepEqual(dayRange(undefined, '2026-11-01'), { from: '2026-10-02', to: '2026-11-01' });
-  assert.throws(() => dayRange('2026-11-02', '2026-11-01'), /before/);
-  assert.throws(() => dayRange('2024-01-01', '2026-11-01'), /400 days/);
+  assert.deepEqual(dayRange('UTC', '2026-11-01', '2026-11-01'), { from: '2026-11-01', to: '2026-11-01' });
+  assert.deepEqual(dayRange('UTC', undefined, '2026-11-01'), { from: '2026-10-02', to: '2026-11-01' });
+  assert.throws(() => dayRange('UTC', '2026-11-02', '2026-11-01'), /before/);
+  assert.throws(() => dayRange('UTC', '2024-01-01', '2026-11-01'), /400 days/);
+  // Instants (what the dashboard sends) name the days of the project's zone, `to` is exclusive.
+  assert.deepEqual(dayRange('Europe/Paris', '2026-12-13T23:00:00.000Z', '2026-12-14T23:00:00.000Z'), { from: '2026-12-14', to: '2026-12-14' });
+  assert.deepEqual(dayRange('America/New_York', '2026-12-14T05:00:00.000Z', '2026-12-16T05:00:00.000Z'), { from: '2026-12-14', to: '2026-12-15' });
 });
 
 test('GET /events filters: property operators and cohort ids validated like body filters', async () => {

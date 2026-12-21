@@ -114,7 +114,7 @@ const codeFields = <T>(v: T): T => scrubFields(v, CODE_FIELDS, redactName);
 // ---- input schemas (the DTOs stay authoritative: validateParams runs on every analysis) ----
 
 const filters = z.object({
-  lastDays: z.number().int().min(1).max(400).optional().describe('Period ending now, in days (default 30)'),
+  lastDays: z.number().int().min(1).max(400).optional().describe('Period ending now: calendar days of the project time zone, today included (default 30; 1 = the last 24 hours)'),
   dateFrom: z.iso.datetime().optional(),
   dateTo: z.iso.datetime().optional().describe('Exclusive upper bound (default now)'),
   environment: z.enum(['prod', 'dev']).optional(),
@@ -127,7 +127,7 @@ const event = z.string().min(1).max(200);
  * here must not be able to count what those tools refuse (events of one e-mail, values of a property).
  */
 const widgetFilters = z.strictObject({
-  lastDays: z.number().int().min(1).max(400).optional().describe('Period ending now, in days (default 30)'),
+  lastDays: z.number().int().min(1).max(400).optional().describe('Period ending now: calendar days of the project time zone, today included (default 30; 1 = the last 24 hours)'),
   environment: z.enum(['prod', 'dev']).optional(),
 }).optional();
 const widgetTitle = z.string().min(1).max(200);
@@ -172,7 +172,10 @@ export const TOOLS: Tool[] = [
     name: 'list_events', write: false, resource: 'analytics',
     description: 'Event names received in the period with their counts (default: last 7 days). Use these names in the other tools.',
     input: { lastDays: z.number().int().min(1).max(400).optional(), search: z.string().max(200).optional() },
-    run: async (ctx, a) => codeFields(await ctx.analytics.store.names(await ctx.analytics.scope(ctx.t.projectId, ctx.t.orgId), resolveFilters({ lastDays: a.lastDays ?? 7 }), a.search, 200)),
+    run: async (ctx, a) => {
+      const s = await ctx.analytics.scope(ctx.t.projectId, ctx.t.orgId);
+      return codeFields(await ctx.analytics.store.names(s, resolveFilters({ lastDays: a.lastDays ?? 7 }, s.tz), a.search, 200));
+    },
   },
   {
     name: 'query_trends', write: false, resource: 'analytics',

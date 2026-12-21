@@ -231,7 +231,7 @@ function strictRowsFor(s: Scope, q: FunnelSpec): Sql {
 export async function funnel(fork: <T>(fn: (run: Run) => Promise<T>) => Promise<T>, s: Scope, q: FunnelSpec): Promise<FunnelResult> {
   const [groups, previous] = await Promise.all([
     fork((run) => runFunnel(run, s, q)),
-    q.compare ? fork((run) => runFunnel(run, s, { ...q, filters: previousPeriod(q.filters) })) : undefined,
+    q.compare ? fork((run) => runFunnel(run, s, { ...q, filters: previousPeriod(q.filters, s.tz) })) : undefined,
   ]);
   return { order: q.order ?? 'strict', windowSeconds: q.windowSeconds ?? DEFAULT_WINDOW_S, groups, ...(previous ? { previous: { groups: previous } } : {}) };
 }

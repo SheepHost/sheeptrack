@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { PrismaService } from '../core/prisma.service.js';
-import { isTimeZone } from '../core/timezone.js';
+import { isTimeZone, shiftDays, startOfDay, zoneOffset } from '../core/timezone.js';
 import { TenantContext, type TenantStore } from '../core/tenant-context.js';
 import { PERSONAL_DATA_DETAIL, cohortNamesPeople, personalDataHidden, personalDataRefusal } from '../auth/personal-data.js';
 import { personalDataUse } from './personal-data.js';
@@ -18,13 +18,20 @@ export const QUERY_TYPES = {
 } as const;
 export type QueryType = keyof typeof QUERY_TYPES;
 
-/** Turns the request filters into absolute bounds. */
-export function resolveFilters(d: D.FiltersDto | undefined, now = new Date()): Filters {
+/**
+ * Turns the request filters into absolute bounds. `lastDays` counts calendar days of the project's zone, the current one included: it starts
+ * at midnight, so the first day of a chart is a whole one. `lastDays: 1` is the exception, the last 24 hours.
+ */
+export function resolveFilters(d: D.FiltersDto | undefined, tz: string, now = new Date()): Filters {
   const to = d?.dateTo ? new Date(d.dateTo) : now;
-  const span = d?.lastDays !== undefined ? d.lastDays * 86400_000 : d?.lastHours !== undefined ? d.lastHours * 3600_000 : 30 * 86400_000;
-  const from = d?.dateFrom ? new Date(d.dateFrom) : new Date(to.getTime() - span);
+  if (Number.isNaN(to.getTime())) throw new BadRequestException('dateTo is not a date');
+  const days = d?.lastDays ?? (d?.lastHours === undefined ? 30 : undefined);
+  const from = d?.dateFrom ? new Date(d.dateFrom)
+    : days === undefined || days === 1 ? new Date(to.getTime() - (days ? 24 : d!.lastHours!) * 3600_000)
+    : shiftDays(startOfDay(new Date(to.getTime() - 1), tz), 1 - days, tz);
   if (!(from < to)) throw new BadRequestException('dateFrom must be before dateTo');
-  if (to.getTime() - from.getTime() > 400 * 86400_000) throw new BadRequestException('Period is limited to 400 days');
+  // Measured on the clock of the project: 400 whole days last one hour more when the clocks go back in between.
+  if (to.getTime() + zoneOffset(to, tz) - from.getTime() - zoneOffset(from, tz) > 400 * 86400_000) throw new BadRequestException('Period is limited to 400 days');
   return { from, to, environment: d?.environment, appVersion: d?.appVersion, properties: d?.properties as PropFilter[] | undefined, cohortIds: d?.cohortIds, excludeCohortIds: d?.excludeCohortIds };
 }
 
@@ -75,7 +82,7 @@ export class AnalyticsService {
     if (use) throw personalDataRefusal(use, tenant);
     const s = await this.scope(projectId, orgId);
     if (hidden && !opts.internal) await this.refuseNamingCohorts(projectId, s.orgId, q.filters, tenant);
-    const f = resolveFilters(q.filters);
+    const f = resolveFilters(q.filters, s.tz);
     try {
       switch (type) {
         case 'trends': return await this.store.trends(s, { ...q, filters: f });

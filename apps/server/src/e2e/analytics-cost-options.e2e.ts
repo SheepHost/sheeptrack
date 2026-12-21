@@ -50,10 +50,10 @@ test('correlation: minUsers 1 to 1 000 000, beyond a 400', async () => {
 test('trends: one period returns at most 500 000 values (buckets x series x breakdown values)', async () => {
   const series = (n: number) => Array.from({ length: n }, (_, i) => ({ id: String.fromCharCode(65 + i), event: 'co_a' }));
   const trend = (body: object) => A.client.req('POST', api('/analytics/trends'), body);
-  // Hourly over 400 days: 9 602 buckets. 5 series and 10 breakdown values (the default) stay under the limit (checked per period).
+  // Hourly over 400 calendar days, today not finished: 9 577 to 9 600 buckets, an hour more or less with the clock changes. 5 series and 10 breakdown values (the default) stay under the limit (checked per period).
   const ok = await trend({ filters: { lastDays: 400 }, interval: 'hour', series: series(5), breakdown: { property: 'plan' } });
   assert.equal(ok.status, 201, ok.text);
-  assert.ok(ok.json.buckets.length >= 400 * 24, `${ok.json.buckets.length} hourly buckets`);
+  assert.ok(ok.json.buckets.length >= 399 * 24, `${ok.json.buckets.length} hourly buckets`);
   // 50 breakdown values: 2.4 million values, refused before any query with a reason the dashboard can show.
   const big = await trend({ filters: { lastDays: 400 }, interval: 'hour', series: series(5), breakdown: { property: 'plan', limit: 50 } });
   assert.equal(big.status, 400, big.text);
