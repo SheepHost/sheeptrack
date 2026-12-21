@@ -19,9 +19,9 @@ export interface Marker { t: number; kind: MarkerKind; label?: string }
 /** `t` = when the request completed; it started `durationMs` earlier. `size` = response size in bytes, when known. */
 export interface NetworkEntry { t: number; method: string; url: string; status: number; durationMs?: number; size?: number }
 export interface ConsoleEntry { t: number; level: (typeof LOG_LEVELS)[number]; text: string }
-/** A page of the visit on the progress bar, labelled with its path (plain text, shown with textContent). */
-export interface Segment { start: number; end: number; label: string }
-/** Text of a clicked element read in the recorded page at time `t`: plain text, at most LABEL_MAX characters, masked text stays masked. */
+/** A page of the visit on the progress bar, labelled with its path (plain text, shown with textContent). `url`: its address, shown above the replay while it plays (the recording only names the page it started on). */
+export interface Segment { start: number; end: number; label: string; url?: string }
+/** Text of a clicked element read in the recorded page at time `t`: plain text, at most LABEL_MAX characters, masked text stays masked. '' = a click on something without a text, so it does not take the label of a click next to it. */
 export interface ClickLabel { t: number; text: string }
 export const LABEL_MAX = 80;
 /** Most labels in one `labels` message (the dashboard keeps at most 5000 per message). */
@@ -110,7 +110,7 @@ export function parseParentMessage(data: unknown): ParentMessage | null {
     case 'lang': return data.value === 'fr' || data.value === 'en' ? { type: 'lang', value: data.value } : null;
     case 'view': return data.value === 'player' || data.value === 'page' ? { type: 'view', value: data.value } : null;
     case 'markers': return { type: 'markers', items: list(data.items, parseMarker) };
-    case 'segments': return { type: 'segments', items: list(Array.isArray(data.items) ? data.items.slice(0, SEGMENTS_MAX) : data.items, (s) => (num(s.start) && num(s.end) && s.end >= s.start ? { start: Math.max(0, s.start), end: s.end, label: str(s.label, LABEL_MAX) } : null)) };
+    case 'segments': return { type: 'segments', items: list(Array.isArray(data.items) ? data.items.slice(0, SEGMENTS_MAX) : data.items, (s) => (num(s.start) && num(s.end) && s.end >= s.start ? { start: Math.max(0, s.start), end: s.end, label: str(s.label, LABEL_MAX), ...(typeof s.url === 'string' && /^https?:\/\//i.test(s.url) ? { url: str(s.url) } : {}) } : null)) };
     case 'network': return { type: 'network', items: list(data.items, (n) => (num(n.t) ? { t: n.t, method: str(n.method, 16), url: str(n.url), status: num(n.status) ? n.status : 0, durationMs: num(n.durationMs) && n.durationMs >= 0 ? n.durationMs : undefined, size: num(n.size) && n.size >= 0 ? n.size : undefined } : null)) };
     case 'console': return { type: 'console', items: list(data.items, (c) => (num(c.t) ? { t: c.t, level: (LOG_LEVELS as readonly unknown[]).includes(c.level) ? (c.level as ConsoleEntry['level']) : 'log', text: str(c.text, 5000) } : null)) };
     default: return null;

@@ -333,11 +333,12 @@ let infoText = '';
 function refreshInfo(cur: number) {
   if (!engine) return;
   const c = contextAt(engine.context(), cur);
+  const url = segments.filter((s) => s.start <= cur && cur <= s.end).at(-1)?.url ?? c.url; // a single-page app changes page without a new recording
   const vp = c.w && c.h ? `${c.w} × ${c.h}` : '';
-  const key = `${c.url ?? ''}|${vp}`;
+  const key = `${url ?? ''}|${vp}`;
   if (key === infoText) return;
   infoText = key;
-  $('url').textContent = c.url ?? '';
+  $('url').textContent = url ?? '';
   $('vp').textContent = vp;
 }
 
@@ -492,8 +493,8 @@ window.addEventListener('message', (e) => { // NOSONAR S2819: the origin is opaq
     case 'skipInactive': setSkip(m.value); break; // the dashboard's saved preference
     case 'theme': root.dataset.theme = m.value; break;
     case 'reducedMotion': root.toggleAttribute('data-reduced-motion', m.value); break;
-    case 'view':
     case 'lang': T = TEXTS[m.value]; root.lang = m.value; labels(); break;
+    case 'view':
       pageView = m.value === 'page';
       root.toggleAttribute('data-page-view', pageView);
       engine?.setPageView?.(pageView, reportPage);

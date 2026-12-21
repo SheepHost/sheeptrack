@@ -370,6 +370,24 @@ describe('player: markers, page segments and the technical panel', () => {
     post({ type: 'load', mode: 'frames', meta: { totalChunks: N, chunks: index } });
     expect(document.querySelectorAll('#segments .seg')).toHaveLength(0);
   });
+  it('shows the address of the page being played, from the segments: the recording only names the page it started on', () => {
+    loadAll(busy(0, N - 1));
+    post({ type: 'segments', items: [{ start: 1000, end: 70_000, label: '/', url: 'https://shop.example/' }, { start: 70_000, end: 100_000, label: '/cart', url: 'https://shop.example/cart' }] });
+    const at = (ms: number) => { post({ type: 'seek', ms }); step(16, 20); return document.getElementById('url')!.textContent; };
+    expect(at(30_000)).toBe('https://shop.example/');
+    expect(at(80_000)).toBe('https://shop.example/cart');
+    post({ type: 'segments', items: [{ start: 1000, end: 100_000, label: '/cart', url: 'https://shop.example/new' }] }); // sent again: followed at once
+    step(16, 20);
+    expect(document.getElementById('url')!.textContent).toBe('https://shop.example/new');
+    expect(at(120_000)).toBe(''); // outside the segments: what the recording says (nothing here)
+  });
+  it('speaks the language the dashboard asks for, not only the browser one', () => {
+    const texts = () => [document.getElementById('play')!.title, document.getElementById('tab-net')!.textContent, document.documentElement.lang];
+    post({ type: 'lang', value: 'fr' });
+    expect(texts()).toEqual(['Lecture', 'Réseau', 'fr']);
+    post({ type: 'lang', value: 'en' });
+    expect(texts()).toEqual(['Play', 'Network', 'en']);
+  });
   it('the network and console panel button only shows once the dashboard sends that detail (never on a share link)', () => {
     post({ type: 'load', mode: 'frames', meta: { totalChunks: N, chunks: index } });
     expect(document.getElementById('panel-btn')!.hidden).toBe(true);

@@ -510,7 +510,7 @@ export class SessionReplay {
     return [...this.problemViews().map((p) => ({ t: p.row.t, kind: kind(p.row), label: p.text.slice(0, 200) })), ...commentMarkers(c)];
   }
   /** Pages of the visit on the progress bar. */
-  protected readonly segments = computed(() => this.visits().map((v) => ({ start: v.t, end: v.end, label: pageName(this.t, v).slice(0, 80) })));
+  protected readonly segments = computed(() => this.visits().map((v) => ({ start: v.t, end: v.end, label: pageName(this.t, v).slice(0, 80), ...(v.url ? { url: v.url } : {}) })));
 
   private reset(): void {
     this.watchdog.disarm(); this.playing = false; this.ready = false; this.pendingSeek = null; this.loader.reset(); this.chunkError.set(false); this.playerStalled.set(false);

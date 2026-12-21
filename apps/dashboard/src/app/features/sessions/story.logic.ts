@@ -16,6 +16,8 @@ export interface Visit {
   end: number;
   /** Path without host or query, with a `#/route` hash kept ('/' for the home page), or the screen name on mobile. */
   path: string;
+  /** Address of the page (http/https only: not a screen of an app). */
+  url?: string;
   /** How far down the page the visitor scrolled, 0-100, null when the SDK did not say. */
   scroll: number | null;
   /** Custom events fired on this page, in order, without duplicates. */
@@ -188,7 +190,7 @@ export function buildStory(events: TimelineEvent[], origin: number, endMs: numbe
     if (isPage(e.name)) {
       close(); lastError = null;
       const url = str(p['url'], 2000) || str(p['screen'], 500) || str(p['name'], 500);
-      visits.push({ i: visits.length, t, end: endMs, path: e.name === '$screen' ? url : pathOf(url), scroll: null, tags: [], problems: 0 });
+      visits.push({ i: visits.length, t, end: endMs, path: e.name === '$screen' ? url : pathOf(url), ...(e.name !== '$screen' && /^https?:\/\//i.test(url) ? { url } : {}), scroll: null, tags: [], problems: 0 });
       visitUrls.push(url);
       visit = visits.length - 1;
       rows.push({ type: 'page', id: e.id, t, visit, seq });

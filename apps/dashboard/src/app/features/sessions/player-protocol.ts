@@ -8,9 +8,9 @@ export interface NetworkEntry { t: number; method: string; url: string; status: 
 export interface ConsoleEntry { t: number; level: 'log' | 'info' | 'warn' | 'error' | 'debug'; text: string }
 /** chunks[].checkpoint: playback can start from that chunk (the player seeks from the last one before the target). */
 export interface LoadMeta { totalChunks: number; durationMs?: number; chunks?: { seq: number; first_ts: number; last_ts: number; checkpoint?: boolean }[]; base?: string }
-/** A page of the visit on the progress bar: [start, end] in player time, labelled with its path (plain text, max 80 chars). */
-export interface Segment { start: number; end: number; label: string }
-/** Text of a clicked element, read by the player in the recorded page at time `t` (plain text, max LABEL_MAX chars, masked text stays masked). */
+/** A page of the visit on the progress bar: [start, end] in player time, labelled with its path (plain text, max 80 chars). `url`: its address, shown above the replay. */
+export interface Segment { start: number; end: number; label: string; url?: string }
+/** Text of a clicked element, read by the player in the recorded page at time `t` (plain text, max LABEL_MAX chars, masked text stays masked); '' = a click on something without a text. */
 export interface ClickLabel { t: number; text: string }
 export const LABEL_MAX = 80;
 /** Most labels kept from one message: a busy session has a few thousand clicks at most (the SDK caps them). */

@@ -62,6 +62,8 @@ describe('parseParentMessage', () => {
     expect(m).toEqual({ type: 'segments', items: [{ start: 0, end: 10, label: '/' }, { start: 30, end: 40, label: 'x'.repeat(80) }, { start: 50, end: 60, label: '' }] });
     const many = parseParentMessage({ type: 'segments', items: Array.from({ length: 1500 }, (_, i) => ({ start: i, end: i + 1, label: String(i) })) });
     expect(many?.type === 'segments' && many.items.length).toBe(1000);
+    const urls = parseParentMessage({ type: 'segments', items: [{ start: 0, end: 1, label: '/', url: 'https://shop.example/' }, { start: 1, end: 2, label: '/x', url: 'javascript:alert(1)' }, { start: 2, end: 3, label: '/y', url: 4 }] });
+    expect(urls).toEqual({ type: 'segments', items: [{ start: 0, end: 1, label: '/', url: 'https://shop.example/' }, { start: 1, end: 2, label: '/x' }, { start: 2, end: 3, label: '/y' }] });
     expect(parseParentMessage({ type: 'segments', items: 'nope' })).toEqual({ type: 'segments', items: [] });
   });
 });

@@ -101,6 +101,8 @@ describe('SessionReplay: the visit told as a story', () => {
     (f.componentInstance as unknown as Inner).onReady();
     const seg = sentOf(post, 'segments')[0];
     expect(seg.items!.map((s) => s.label)).toEqual(['Home', '/produits', '/produits/plaid-basque', '/panier', '/contact']);
+    expect((seg.items as unknown as { url?: string }[]).every((s) => /^https?:\/\//.test(s.url ?? ''))).toBe(true); // the address bar follows a single-page app
+    expect(sentOf(post, 'lang')).toHaveLength(1);
     const markers = sentOf(post, 'markers').at(-1)!.items!;
     expect(markers.map((m) => m.kind).sort()).toEqual(['comment', 'errorclick', 'network', 'network']);
     expect(markers.some((m) => m.kind === 'click')).toBe(false);
