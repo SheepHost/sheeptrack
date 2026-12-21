@@ -60,12 +60,12 @@ The IP address is never stored: only the country is derived from it.`,
       title: 'Delete a project or an organization, and backups',
       body: `**Project.** [Settings, Project](/settings/project), danger zone: "Delete project". The project's events, related rows and replay files are deleted, irreversibly. If the object storage cleanup fails, the 03:00 reconciliation finishes it.
 
-**Organization.** Only an owner can request it, through the API: \`POST /api/v1/organizations/ORG_ID/deletion\`.
+**Organization.** There is no screen for this yet. Ask the operator of the instance for the deletion: they schedule it in Administration, Organizations.
 
 - A grace period applies: 14 days by default (variable \`ORG_DELETION_GRACE_DAYS\`), 0 to 90 days in the request.
-- During that period, \`DELETE /api/v1/organizations/ORG_ID/deletion\` cancels the deletion.
-- After it, the 02:30 task deletes the files, the events and everything else in the organization.
-- Before that, \`POST /api/v1/organizations/ORG_ID/export\` creates a full archive, downloadable with \`GET /api/v1/organizations/ORG_ID/exports/EXPORT_ID\`. Exports are deleted with the organization.
+- During that period, the operator can cancel the deletion in the same place.
+- After it, the 02:30 task deletes the files, the events and everything else in the organization, export archives included.
+- The API also has routes for the deletion and for a full export (\`/api/v1/organizations/ORG_ID/deletion\` and \`/export\`), but they only accept the session of a signed-in owner. An API key is refused (403).
 
 **Backups.** The database is backed up every day at 04:15 into object storage (\`backups/\`) and kept for 14 days. Erased or expired data therefore stays in backups for up to 14 days, and comes back if you restore a backup older than the erasure. Replay files are not in the database backup: they live in object storage. See the guide "Self-hosting".`,
     },

@@ -60,12 +60,12 @@ L'adresse IP n'est jamais enregistrée : seul le pays en est déduit.`,
       title: 'Supprimer un projet ou une organisation, et les sauvegardes',
       body: `**Projet.** [Paramètres, Projet](/settings/project), zone dangereuse : « Supprimer le projet ». Les événements, les lignes liées et les fichiers de replay du projet sont supprimés, de façon irréversible. Si le nettoyage du stockage objet échoue, la réconciliation de 03:00 le termine.
 
-**Organisation.** Seul un propriétaire peut la demander, par l'API : \`POST /api/v1/organizations/ORG_ID/deletion\`.
+**Organisation.** Il n'y a pas encore d'écran pour cela. Demandez la suppression à l'opérateur de l'instance : il la programme dans Administration, Organisations.
 
 - Un délai de grâce s'applique : 14 jours par défaut (variable \`ORG_DELETION_GRACE_DAYS\`), de 0 à 90 jours à la demande.
-- Pendant ce délai, \`DELETE /api/v1/organizations/ORG_ID/deletion\` annule la suppression.
-- Ensuite, la tâche de 02:30 supprime les fichiers, les événements et tout le reste de l'organisation.
-- Avant, \`POST /api/v1/organizations/ORG_ID/export\` crée une archive complète, téléchargeable par \`GET /api/v1/organizations/ORG_ID/exports/EXPORT_ID\`. Les exports sont supprimés avec l'organisation.
+- Pendant ce délai, l'opérateur peut annuler la suppression au même endroit.
+- Ensuite, la tâche de 02:30 supprime les fichiers, les événements et tout le reste de l'organisation, archives d'export comprises.
+- L'API a aussi des routes de suppression et d'export complet (\`/api/v1/organizations/ORG_ID/deletion\` et \`/export\`), mais elles n'acceptent que la session d'un propriétaire connecté. Une clé d'API est refusée (403).
 
 **Sauvegardes.** Une sauvegarde de la base est faite chaque jour à 04:15 dans le stockage objet (\`backups/\`) et conservée 14 jours. Une donnée effacée ou expirée reste donc dans les sauvegardes jusqu'à 14 jours, et revient si vous restaurez une sauvegarde antérieure à l'effacement. Les fichiers de replay ne sont pas dans la sauvegarde de la base : ils sont dans le stockage objet. Voir le guide « Auto-hébergement ».`,
     },

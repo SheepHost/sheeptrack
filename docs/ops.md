@@ -541,6 +541,7 @@ Restoring a single organization is not tooled in v1 (backups are global).
 
 ## Organization deletion / support access
 
+- These routes only accept the session of a signed-in owner (an API key gets a 403), and the dashboard has no screen for them yet: owners ask the operator, who schedules the deletion in Administration, Organizations.
 - Request: `POST /api/v1/organizations/:orgId/deletion` (owner); can be canceled (`DELETE`) until the grace period has elapsed. Do the export beforehand
   (`POST .../export`, download `GET .../exports/:id`): exports are deleted with the organization.
   An export leaves out rows already past their project's retention (events, sessions, replay chunks, heatmaps, consent receipts), as the daily job would delete them. It reads page by page and holds no long transaction, so a big organization takes as long as it needs; it is not one snapshot.
