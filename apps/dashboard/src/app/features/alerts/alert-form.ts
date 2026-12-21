@@ -1,6 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, model, output, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, model, output, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
+import { focusFirstError } from '../../core/forms';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Input, Option, Select, Sheet, Toasts, Toggle } from '../../ui';
 import { EventInput } from '../analytics-shared/parts';
@@ -148,11 +149,11 @@ type TestState = { busy: true } | { busy: false; ok: boolean; key?: string; para
     .form { display: grid; gap: var(--sp-4); }
     .group { display: grid; gap: var(--sp-3); border: 0; padding: 0; margin: 0; min-width: 0; }
     legend { font-weight: 650; font-size: var(--fs-15, 15px); margin-bottom: var(--sp-2); padding: 0; }
-    .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: var(--sp-3); }
-    .preview { display: grid; gap: var(--sp-1); padding: var(--sp-3) var(--sp-4); background: var(--surface-2); border-radius: var(--r-row); }
+    .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: var(--sp-3); align-items: start; }
+    .preview { display: grid; gap: var(--sp-1); padding: var(--sp-3) var(--sp-4); background: var(--surface-2); border-radius: var(--r-control); }
     .preview h3 { font-size: var(--fs-13); letter-spacing: var(--track-13); font-weight: 650; color: var(--text-2); }
     .preview p { margin: 0; } .value { display: flex; gap: var(--sp-2); align-items: baseline; flex-wrap: wrap; } .value strong { font-size: var(--fs-22); font-variant-numeric: tabular-nums; }
-    .chan { display: grid; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-row); }
+    .chan { display: grid; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-control); }
     .chan-head { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); }
     .people { display: grid; gap: var(--sp-1); max-height: 11rem; overflow: auto; }
     .person { display: flex; gap: var(--sp-2); align-items: center; min-height: var(--hit); cursor: pointer; }
@@ -299,13 +300,25 @@ export class AlertForm {
 
   // ---------- saving ----------
 
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  private readonly injector = inject(Injector);
+  /** The sheet is taller than the screen and its Save button is always in view: the first error is brought into view, or the click seems to do nothing. */
+  private showError(): void {
+    afterNextRender(() => {
+      const recipient = Object.keys(this.err()).join() === 'channels' ? this.host.querySelector<HTMLElement>('.people input') : null; // no channel: the message has no field of its own, the choice starts here
+      if (!recipient) return focusFirstError(this.host);
+      recipient.scrollIntoView?.({ block: 'center' });
+      recipient.focus({ preventScroll: true });
+    }, { injector: this.injector });
+  }
+
   protected async save(e?: Event): Promise<void> {
     e?.preventDefault();
     if (this.busy()) return;
     const draft = { ...this.d(), enabled: this.enabled() };
     const r = this.rule();
     const checked = bodyOf(draft, r);
-    if (checked.errors) { this.err.set(checked.errors); this.formError.set(''); return; }
+    if (checked.errors) { this.err.set(checked.errors); this.formError.set(''); this.showError(); return; }
     this.busy.set(true); this.formError.set(''); this.err.set({});
     const project = this.projectId();
     try {
@@ -316,6 +329,7 @@ export class AlertForm {
     } catch (error) {
       const s = saveError(error);
       if (s.field) this.err.set({ [s.field]: s.key }); else this.formError.set(this.t(s.key));
+      this.showError();
     } finally { this.busy.set(false); }
   }
 }

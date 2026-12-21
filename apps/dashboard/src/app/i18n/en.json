@@ -2565,6 +2565,7 @@
   "alerts.err.limit": "A project can hold at most 50 alerts.",
   "alerts.invalid.name": "Give the alert a name (up to 100 characters).",
   "alerts.invalid.threshold": "Enter a number.",
+  "alerts.invalid.negative": "Enter a number that is zero or more.",
   "alerts.invalid.drop": "A drop is between 0 and 100 %.",
   "alerts.invalid.rise": "Enter a rise above 0 %.",
   "alerts.invalid.rate": "A conversion rate is between 0 and 100 %.",
