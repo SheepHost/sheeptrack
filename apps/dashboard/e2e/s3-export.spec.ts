@@ -75,7 +75,7 @@ const field = (page: Page, name: string) => page.getByLabel(name, { exact: true 
 test('without the module, a not configured organization sees the premium card and no form', async ({ page }) => {
   const s = fresh(); s.hasModule = false;
   await open(page, s);
-  await expect(page.getByRole('region', { name: 'S3 export' })).toContainText('not part of your plan');
+  await expect(page.getByRole('region', { name: 'S3 export' })).toContainText('add a licence key');
   await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
 });
 
@@ -127,7 +127,7 @@ test('full journey: test, save, reload, export now, remove', async ({ page }) =>
   // Export now: the status shows "Running" while the server works, then the day reached.
   await page.getByRole('button', { name: 'Export now' }).click();
   await expect(page.getByTestId('s3-status')).toContainText('Running');
-  await expect(page.getByTestId('s3-status')).toContainText('Exported up to 2026-12-07', { timeout: 15_000 });
+  await expect(page.getByTestId('s3-status')).toContainText('Exported up to Dec 7, 2026', { timeout: 15_000 });
   expect(s.calls.run).toBe(1);
 
   await page.getByRole('button', { name: 'Remove the export' }).click();
@@ -141,7 +141,7 @@ test('a failed last export shows its reason; a refused field is shown under the 
   await open(page, s);
   await expect(page.getByTestId('s3-status')).toContainText('Last export failed');
   await expect(page.getByTestId('s3-status')).toContainText('access key or its secret is wrong');
-  await expect(page.getByTestId('s3-status')).toContainText('Exported up to 2026-12-05');
+  await expect(page.getByTestId('s3-status')).toContainText('Exported up to Dec 5, 2026');
 
   s.saveStatus = 400; s.saveError = { statusCode: 400, reason: 'invalid', field: 'endpoint', message: 'x' };
   await page.getByRole('button', { name: 'Save' }).click();
@@ -207,7 +207,7 @@ test('module lost but settings exist: shown with a warning, writes disabled, rem
 test('community edition (routes absent): the premium card, not an error', async ({ page }) => {
   const s = fresh(); s.hasModule = false; s.viewHidden = true;
   await open(page, s);
-  await expect(page.getByRole('region', { name: 'S3 export' })).toContainText('not part of your plan');
+  await expect(page.getByRole('region', { name: 'S3 export' })).toContainText('add a licence key');
   await expect(page.getByText('Could not load the export settings.')).toHaveCount(0);
 });
 

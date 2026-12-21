@@ -177,7 +177,7 @@ test('a custom role without the right to export: no export links, and the S3 tab
   await expect(page.getByRole('cell', { name: 'target-1' })).toBeVisible();
   await expect(page.locator('[data-test="export-csv"]')).toHaveCount(0);
   await expect(page.locator('[data-test="export-ndjson"]')).toHaveCount(0);
-  await page.goto('/organization?tab=s3');
+  await page.getByRole('radio', { name: 'S3 export' }).click();
   await expect(page.getByText(/Limited admin.*export data/)).toBeVisible();
   await expect(page.locator('st-organization-s3-export')).toHaveCount(0);
 });
