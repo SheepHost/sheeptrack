@@ -242,6 +242,7 @@ it('an uncaught error keeps its own message, without the "Uncaught TypeError:" s
   fire('Uncaught Error', new Error('')); // throw new Error()
   fire('Script error.'); // another origin: no error object
   dispatchEvent(new Event('error')); // a page's own event, without a message
+  await lazyLoad(); // the fingerprint code loads on the first error
   await tick(6000);
   const errs = be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$error').map((e: any) => e.props);
   expect(errs.map((e) => e.message)).toEqual(['x is null', 'x is null', 'plain text', 'Error', 'Script error.', '']);
