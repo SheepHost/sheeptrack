@@ -80,7 +80,7 @@ export class OrganizationAuditAdvanced {
   protected set(key: keyof AuditForm, v: string) { this.form.update((f) => ({ ...f, [key]: v })); }
 
   protected apply() {
-    const r = toFilters(this.form());
+    const r = toFilters(this.form(), this.members());
     if ('error' in r) { this.formError.set(this.t('org.audit.adv.dateOrder')); return; }
     this.applied.set(r.filters);
     void this.load(false);
