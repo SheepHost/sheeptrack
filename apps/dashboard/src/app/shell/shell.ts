@@ -5,7 +5,7 @@ import { filter, map } from 'rxjs';
 import { Activity, Bell, BookOpen, Bug, Building2, ChartLine, CircleUser, Contrast, Ellipsis, Flag, FlaskConical, Flame, Funnel, House, LayoutDashboard, ListFilter, LogOut, Play, Repeat, Route, Search, Settings as SettingsIcon, ShieldCheck, ShieldUser, SlidersHorizontal, TrendingUp, Users, X } from 'lucide-angular';
 import { Connectivity } from '../core/api';
 import { Auth } from '../core/auth';
-import { GlobalFilters, RangeKey } from '../core/filters';
+import { GlobalFilters, MAX_DAYS, RangeKey, limitRange } from '../core/filters';
 import { I18n } from '../core/i18n';
 import { LanguageSync } from '../core/language-sync';
 import { githubOf } from '../core/models';
@@ -64,6 +64,7 @@ const CONSENT = '/settings/consent';
             <span class="projbox">
             @if (projInitial(); as pi) { <span class="pj" aria-hidden="true">{{ pi }}</span> }
             <st-select #proj class="proj" [class.has-pj]="!!projInitial()" [chip]="true" [options]="projectOptions()" [value]="filters.value().project ?? ''" (valueChange)="pickProject($event, proj)" [label]="t('filters.project')" [hideLabel]="true" />
+            </span>
             @if (gh(); as g) {
               <button class="cap ghchip" type="button" popovertarget="st-github" [attr.aria-label]="t('github.chipLabel', { repo: g.repo })" [title]="g.repo">
                 <st-icon [icon]="icons.github" [size]="16" /> <span class="lbl">{{ g.repo }}</span>
@@ -113,6 +114,9 @@ const CONSENT = '/settings/consent';
             <span>{{ missText(m) }}</span>
             <button st-button variant="ghost" size="sm" type="button" (click)="ws.clearMiss()">{{ t('common.close') }}</button>
           </div>
+        }
+        @if (analysisView() === true && filters.value().range === 'custom' && (shortened() || filters.value().clamped)) {
+          <div class="row small miss" role="status" data-test="period-shortened"><span>{{ t('filters.tooLong', { n: maxDays }) }}</span></div>
         }
         <st-quota-banner />
         @if (tabs(); as tb) {
@@ -169,16 +173,16 @@ const CONSENT = '/settings/consent';
     .search { flex: 0 1 13rem; min-width: 44px; font-weight: 500; color: var(--glass-text-2); text-align: start; }
     .search .ph { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     kbd { flex: none; font: 600 11px/1 var(--font-ui); padding: 5px 7px; border-radius: 7px; background: var(--hover); color: var(--glass-text-2); }
+    /* A long name is cut in its capsule; the initial and the select never part. */
+    .projbox { display: flex; align-items: center; gap: var(--sp-2); max-width: min(18rem, 100%); }
+    .appbar ::ng-deep st-select.proj { flex: 0 1 auto; grid-template-columns: minmax(0, 1fr); }
+    .appbar ::ng-deep st-select.proj select { max-width: 100%; }
     /* Project initial: a small accent square drawn over the project capsule (the select itself stays the control). */
     .pj { position: relative; z-index: 1; flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-left: 10px; margin-right: calc(-1 * (24px + 10px + var(--sp-2)));
       border-radius: 8px; background: var(--primary); color: var(--on-primary); font-size: var(--fs-12); font-weight: 700; pointer-events: none; }
     .appbar ::ng-deep st-select.proj.has-pj.chip .wrap > select { padding-left: 43px; }
     @media (prefers-contrast: more) { .cap { box-shadow: inset 0 0 0 1px var(--border-strong); } }
 
-    /* A long name is cut in its capsule; the initial and the select never part. */
-    .projbox { display: flex; align-items: center; gap: var(--sp-2); max-width: min(18rem, 100%); }
-    .appbar ::ng-deep st-select.proj { flex: 0 1 auto; grid-template-columns: minmax(0, 1fr); }
-    .appbar ::ng-deep st-select.proj select { max-width: 100%; }
     /* Popovers (account menu, filters, GitHub links): glass sheets in the top layer, so the toolbar's sideways scroll cannot clip them. */
     .menu-pop, .pop { margin: 0; width: min(18rem, calc(100vw - 2 * var(--sp-3))); color: var(--text); border: 0; border-radius: var(--r-card);
       background: var(--sheet-bg); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
@@ -209,7 +213,7 @@ const CONSENT = '/settings/consent';
     .ver { display: grid; gap: var(--sp-2); } .ver span { font-size: var(--fs-13); font-weight: 560; }
     .ver input { width: 100%; min-width: 0; min-height: var(--hit); padding: 0 var(--sp-3); background: var(--control-bg); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
 
-    .miss { max-width: 1120px; margin: var(--sp-2) auto 0; padding: var(--sp-2) var(--sp-4); background: var(--surface-2); border-radius: var(--r-control); }
+    .miss { margin: var(--sp-2) max(var(--sp-5), calc((100% - 1120px) / 2 + var(--sp-5))) 0; padding: var(--sp-2) var(--sp-4); background: var(--surface-2); border-radius: var(--r-control); }
     .miss span { flex: 1 1 16rem; }
     .tabs { max-width: 1120px; margin-inline: auto; padding-inline: var(--sp-5); }
     .err { color: var(--danger-text); }
@@ -241,6 +245,7 @@ const CONSENT = '/settings/consent';
       .pop { left: auto; right: var(--sp-3); position-try-fallbacks: none; }
       .drawer-x { display: grid; }
       .tabs { padding-inline: var(--sp-4); }
+      .miss { margin-inline: var(--sp-4); }
       /* Bottom navigation: a floating glass capsule with the four places people go to most, plus "More" for the full drawer.
          68px tall with its bottom margin, the height of --bottom-bar. */
       .quick { display: flex; position: fixed; inset: auto var(--sp-3) calc(var(--sp-2) + env(safe-area-inset-bottom)) var(--sp-3); z-index: 35; justify-content: space-around;
@@ -353,6 +358,8 @@ export class Shell {
     { initialValue: this.flagged(this.router.routerState.snapshot.root) });
   protected readonly moreCount = computed(() => (this.filters.value().env ? 1 : 0) + (this.filters.value().version && this.analysisView() !== 'env' ? 1 : 0));
   protected readonly orgOptions = computed(() => this.ws.orgs().map((o) => ({ value: o.id, label: o.name })));
+  /** Creating a project needs the admin role (same rule as the Projects page). */
+  private readonly canCreate = computed(() => ['owner', 'admin'].includes(this.ws.org()?.role ?? ''));
   protected readonly projectOptions = computed(() => {
     const org = this.filters.value().org;
     const list: Option[] = this.ws.projects().filter((p) => !org || p.organizationId === org).map((p) => ({ value: p.id, label: p.name }));
@@ -360,8 +367,6 @@ export class Shell {
   });
   protected readonly envOptions = computed(() => [{ value: '', label: this.t('filters.envAll') }, { value: 'prod', label: 'prod' }, { value: 'dev', label: 'dev' }]);
   protected readonly range = computed<DateRange>(() => { const f = this.filters.value(); return { range: f.range, from: f.from, to: f.to }; });
-  /** Creating a project needs the admin role (same rule as the Projects page). */
-  private readonly canCreate = computed(() => ['owner', 'admin'].includes(this.ws.org()?.role ?? ''));
 
   constructor() {
     // A 403 capability_required: say which part of the role is missing, in the user's language (pages show their own generic error).
@@ -477,5 +482,12 @@ export class Shell {
     return out;
   }
 
-  protected setRange(r: DateRange): void { void this.filters.set({ range: r.range as RangeKey, from: r.from, to: r.to }); }
+  protected readonly maxDays = MAX_DAYS;
+  /** The last edit of the custom dates made the period too long, and its other bound was moved. */
+  protected readonly shortened = signal(false);
+  protected setRange(r: DateRange): void {
+    const cut = r.range === 'custom' ? limitRange(r, this.filters.value()) : null;
+    this.shortened.set(!!cut);
+    void this.filters.set({ range: r.range as RangeKey, from: r.from, to: r.to, ...cut });
+  }
 }

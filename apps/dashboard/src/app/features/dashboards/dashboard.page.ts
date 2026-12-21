@@ -146,7 +146,7 @@ export class DashboardPage {
   }
 
   private runWidgets(p: string, widgets: Pick<Widget, 'id' | 'type' | 'params'>[]): Observable<WidgetResult[]> {
-    const bar = toQueryFilters(this.filters.value());
+    const bar = toQueryFilters(this.filters.value(), this.ws.project()?.timezone);
     // A widget split or filtered by property values is not run for a custom role without view_personal_data (the server would refuse
     // it): its card says why instead. Stripping the breakdown would draw a different chart under the same title.
     const pd = this.ws.can('view_personal_data');

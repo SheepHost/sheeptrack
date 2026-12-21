@@ -148,6 +148,8 @@ export class EventsPage {
   protected readonly received = everReceived(() => !this.loading() && !this.error() && !this.rowsData().length && !this.hasFilters());
   protected readonly wide = WIDE_FILTERS;
   private gen = 0;
+  /** Time zone the days of the period are cut in. */
+  private readonly tz = computed(() => this.ws.project()?.timezone);
   /** Window of the first page: the next pages ask for the same one (a fresh "now" per page would slide the window under the cursor). */
   private bounds: Bounds | null = null;
   /** What the last failed call was, so that "Retry" repeats that call and does not throw away the pages already loaded. */
@@ -158,7 +160,7 @@ export class EventsPage {
     this.suggestNames = names; this.suggestValues = values;
     inject(DestroyRef).onDestroy(() => { names.cancel(); values.cancel(); });
     effect(() => {
-      const f = this.f(); this.global.value();
+      const f = this.f(); this.global.value(); this.tz();
       // Raw events are personal data: nothing is asked for while the role is unknown or its custom role took them away.
       if (!this.ws.can('view_personal_data')) return;
       untracked(() => { this.name.set(f.name ?? ''); this.user.set(f.user ?? ''); this.session.set(f.session ?? ''); this.props.set(f.props); void this.fetchNames(); void this.fetchKeys(); this.load(true); });
@@ -176,9 +178,9 @@ export class EventsPage {
     const g = this.global.value(); if (!g.project) return;
     const gen = reset ? ++this.gen : this.gen;
     this.loading.set(true); this.error.set(false);
-    if (reset) { this.rowsData.set([]); this.next.set(null); this.bounds = rangeBounds(g); }
+    if (reset) { this.rowsData.set([]); this.next.set(null); this.bounds = rangeBounds(g, new Date(), this.tz()); }
     try {
-      const r = await this.api.events(g.project, toEventsQuery(this.f(), g, this.bounds ??= rangeBounds(g), reset ? null : this.next()));
+      const r = await this.api.events(g.project, toEventsQuery(this.f(), g, this.bounds ??= rangeBounds(g, new Date(), this.tz()), reset ? null : this.next()));
       if (gen !== this.gen) return; // a newer query superseded this one
       this.rowsData.update((rows) => [...rows, ...r.events]); this.next.set(r.nextCursor);
     } catch { if (gen === this.gen) { this.error.set(true); this.failedReset = reset; } } finally { if (gen === this.gen) this.loading.set(false); }

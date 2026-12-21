@@ -48,6 +48,8 @@ An optional step never changes who reaches the required steps: they are matched 
 
 ### Size limits of an analysis
 
+`filters.lastDays: n` covers today and the `n - 1` days before, from midnight in the project's time zone up to now; `lastDays: 1` is the last 24 hours. `compare: true` answers with the same days shifted back, up to the same time of day while the period is still running. A period is at most 400 days.
+
 Options that set the size of a query or of its answer are bounded, and a value out of range is a 400 with the reason: `offset` of `funnel/dropped` is 0 to 100 000, `minUsers` of `correlation` is 1 to 1 000 000, and one period of a trend returns at most 500 000 values (buckets × series × breakdown values, a formula counting as one more series; hourly over 400 days with 5 series and 10 breakdown values fits, 50 breakdown values do not).
 
 ## Rate limit

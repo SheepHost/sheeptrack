@@ -112,8 +112,8 @@ export class InsightsPage {
 
   /** Breakdown and property filters need view_personal_data (custom roles): hidden and left out of the query without it. */
   protected readonly pd = personalDataGuard(this.ws, this.t);
-  protected readonly query = computed(() => this.pd.apply(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
-  protected readonly pdNotice = computed(() => this.pd.notice(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
+  protected readonly query = computed(() => this.pd.apply(buildQuery(this.draft(), toQueryFilters(this.filters.value(), this.ws.project()?.timezone))));
+  protected readonly pdNotice = computed(() => this.pd.notice(buildQuery(this.draft(), toQueryFilters(this.filters.value(), this.ws.project()?.timezone))));
   protected readonly a = runAnalysis<TrendsResult>('trends', (f) => this.pd.apply(buildQuery(this.draft(), f)));
   protected readonly error = computed(() => trendsError(this.t, this.a.error()));
   protected readonly res = this.a.data;

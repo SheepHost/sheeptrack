@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 /**
  * Refresh / Retry must start from the current time (a "last hour" range used to be re-sent with the bounds of the first load),
- * and a custom range must read the same local days everywhere: the inputs, the requests, the title of the period.
+ * and a custom range must read the same days, those of the project's time zone, everywhere: the inputs, the requests, the title of the period.
  */
 const me = {
   user: { id: 'user-1', email: 'test@sheeptrack.local', name: 'Test User' },
@@ -18,7 +18,7 @@ const project = {
 const web = { pageviews: 10, visitors: 5, sessions: 6, avgSessionSeconds: 30, bounceRate: 0.2, series: [], pages: [], entryPages: [], sources: [], campaigns: [], countries: [], browsers: [], systems: [], platforms: [] };
 interface Seen { filters: { dateFrom?: string; dateTo?: string; lastDays?: number }; interval: string }
 
-async function mockApi(page: Page, opts: { failFirst?: boolean } = {}): Promise<Seen[]> {
+async function mockApi(page: Page, opts: { failFirst?: boolean; timezone?: string } = {}): Promise<Seen[]> {
   const seen: Seen[] = [];
   let failures = opts.failFirst ? 2 : 0; // the page asks for the current and the previous period
   await page.route('**/api/v1/**', async (route) => {
@@ -26,7 +26,7 @@ async function mockApi(page: Page, opts: { failFirst?: boolean } = {}): Promise<
     let body: unknown = {};
     if (path === '/api/v1/me') body = me;
     else if (path === '/api/v1/organizations') body = me.organizations;
-    else if (path === '/api/v1/projects') body = [project];
+    else if (path === '/api/v1/projects') body = [{ ...project, timezone: opts.timezone ?? project.timezone }];
     else if (path === '/api/v1/organizations/org-1') body = { id: 'org-1', name: 'Test organization', plan: null };
     else if (/\/(funnels|retention|paths|events|sessions|flags|experiments|cohorts|dashboards|events\/names|events\/properties|properties)$/.test(path)) body = [];
     else if (path.endsWith('/analytics/web')) {
@@ -72,21 +72,52 @@ test('Retry after an error also starts from the current time', async ({ page }) 
   expect(new Date(current(seen, 0).filters.dateTo!).getTime()).toBeGreaterThanOrEqual(before + 1000);
 });
 
-test.describe('custom range, Europe/Paris', () => {
-  test.use({ timezoneId: 'Europe/Paris', locale: 'en-GB' });
+test.describe('a project in Paris read from Tokyo', () => {
+  test.use({ timezoneId: 'Asia/Tokyo', locale: 'en-GB' });
 
-  test('a range with only an end shows the 7 days that end there, and the requests ask for the same local days', async ({ page }) => {
-    const seen = await mockApi(page);
+  test('a range with only an end shows the 7 days that end there, and the requests ask for the same days of the project', async ({ page }) => {
+    const seen = await mockApi(page, { timezone: 'Europe/Paris' });
     await page.goto('/overview?range=custom&to=2026-10-25');
     await expect(page.locator('st-stat').first()).toBeVisible();
     const inputs = page.locator('st-date-range input[type=date]');
     await expect(inputs.nth(0)).toHaveValue('2026-10-19');
     await expect(inputs.nth(1)).toHaveValue('2026-10-25');
     const f = current(seen, 0).filters;
-    // local days of Paris: the end is the next local midnight (the autumn change makes the last day 25 h long)
+    // days of Paris: the end is the next midnight there (the autumn change makes the last day 25 h long)
     expect(f.dateFrom).toBe('2026-10-18T22:00:00.000Z');
     expect(f.dateTo).toBe('2026-10-25T23:00:00.000Z');
+    await expect(page.locator('.sub')).toContainText(/October 19 .*October 25/);
   });
+
+  test('the last 7 days start at midnight in Paris, 6 days back, and are compared with the 7 before up to the same time', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-12-20T23:30:00Z') }); // 00:30 on the 21st in Paris
+    const seen = await mockApi(page, { timezone: 'Europe/Paris' });
+    await page.goto('/overview');
+    await expect.poll(() => seen.length).toBeGreaterThanOrEqual(2);
+    expect(seen.slice(0, 2).map((b) => [b.filters.dateFrom, b.filters.dateTo!.slice(0, 15)])).toEqual([['2026-12-14T23:00:00.000Z', '2026-12-20T23:3'], ['2026-12-07T23:00:00.000Z', '2026-12-13T23:3']]);
+  });
+
+  test('a link with a period over 400 days shows the latest 400 and says so', async ({ page }) => {
+    const seen = await mockApi(page, { timezone: 'Europe/Paris' });
+    await page.goto('/overview?range=custom&from=2025-01-01&to=2026-12-21');
+    await expect(page.locator('[data-test=period-shortened]')).toContainText('400 days');
+    await expect(page.locator('st-date-range input[type=date]').nth(0)).toHaveValue('2025-11-17');
+    await expect.poll(() => seen.length).toBeGreaterThanOrEqual(2);
+    expect(current(seen, 0).filters).toMatchObject({ dateFrom: '2025-11-16T23:00:00.000Z', dateTo: '2026-12-21T23:00:00.000Z' });
+    // picking a preset takes the note away
+    await page.locator('st-date-range select').selectOption('30d');
+    await expect(page.locator('[data-test=period-shortened]')).toHaveCount(0);
+    // a date picked too far away moves the other one, and the note comes back
+    await page.locator('st-date-range select').selectOption('custom');
+    await page.locator('st-date-range input[type=date]').nth(0).fill('2024-01-01');
+    await page.locator('st-date-range input[type=date]').nth(0).blur();
+    await expect(page.locator('st-date-range input[type=date]').nth(1)).toHaveValue('2025-02-03');
+    await expect(page.locator('[data-test=period-shortened]')).toBeVisible();
+  });
+});
+
+test.describe('custom range, Europe/Paris', () => {
+  test.use({ timezoneId: 'Europe/Paris', locale: 'en-GB' });
 
   test('a custom range without any date falls back to the default period instead of saying "Custom" over 7 days', async ({ page }) => {
     await mockApi(page);
@@ -96,8 +127,8 @@ test.describe('custom range, Europe/Paris', () => {
     await expect(page.locator('st-date-range st-select')).toContainText(/7/);
   });
 
-  test('choosing "Custom" fills the last 7 days, and the data asks for exactly those local days', async ({ page }) => {
-    const seen = await mockApi(page);
+  test('choosing "Custom" fills the last 7 days, and the data asks for exactly those days', async ({ page }) => {
+    const seen = await mockApi(page, { timezone: 'Europe/Paris' });
     await page.goto('/overview');
     await expect(page.locator('st-stat').first()).toBeVisible();
     await page.locator('st-date-range select').selectOption('custom');

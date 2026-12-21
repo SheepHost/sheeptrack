@@ -3,6 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 import { Bounds, Issue, ObserveApi, rangeBounds } from '../../core/api-observe';
+import { Workspace } from '../../core/workspace';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, Input, Select, Table } from '../../ui';
@@ -27,8 +28,8 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
         <form class="search" (submit)="search($event)"><st-input type="search" [label]="t('errors.search')" [(value)]="draft" /></form>
       </div>
       @if (error()) { <st-load-error (retry)="retry()" /> }
-      <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.errors')" [stack]="true"
       @if (!error() || rows().length) {
+      <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.errors')" [stack]="true"
         [emptyTitle]="status() === 'active' && !q() ? t('errors.empty') : t('errors.noMatch')" [emptyHelp]="'erreurs-et-sourcemaps'" [emptyText]="status() === 'active' && !q() ? t('errors.emptyText') : ''" (rowClick)="open($event)">
         <ng-template #stCell let-row let-col="col">
           @switch (col.key) {
@@ -48,8 +49,8 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
           }
         </ng-template>
       </st-table>
-      @if (next()) { <div class="row"><button st-button type="button" (click)="load(false)" [loading]="loading()">{{ t('share.more') }}</button></div> }
       }
+      @if (next()) { <div class="row"><button st-button type="button" (click)="load(false)" [loading]="loading()">{{ t('share.more') }}</button></div> }
     </div></st-project-gate>
   `,
   styles: `
@@ -72,6 +73,7 @@ export class ErrorsPage {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly global = inject(GlobalFilters);
+  private readonly ws = inject(Workspace);
   protected readonly tone = statusTone;
 
   private readonly params = toSignal(this.route.queryParams.pipe(map(parseIssueParams)), { initialValue: parseIssueParams({}) });
@@ -87,22 +89,29 @@ export class ErrorsPage {
   protected readonly loading = signal(true);
   protected readonly error = signal(false);
   private gen = 0;
+  /** Time zone the days of the period are cut in. */
+  private readonly tz = computed(() => this.ws.project()?.timezone);
+  private readonly ready = computed(() => !!this.ws.project());
   /** Window of the first page, reused by the next ones (see EventsPage). */
   private bounds: Bounds | null = null;
   /** The last failed call: "Retry" repeats it, so the pages already loaded stay. */
   private failedReset = true;
 
   constructor() {
-    effect(() => { const p = this.params(); this.global.value(); untracked(() => { this.draft.set(p.q ?? ''); void this.load(true); }); });
+    effect(() => {
+      const p = this.params(); this.global.value(); this.tz();
+      if (!this.ready()) return; // the period needs the time zone of the project
+      untracked(() => { this.draft.set(p.q ?? ''); void this.load(true); });
+    });
   }
 
   protected async load(reset: boolean): Promise<void> {
     const g = this.global.value(); if (!g.project) return;
     const gen = reset ? ++this.gen : this.gen;
     this.loading.set(true); this.error.set(false);
-    if (reset) { this.data.set([]); this.next.set(null); this.bounds = rangeBounds(g); }
+    if (reset) { this.data.set([]); this.next.set(null); this.bounds = rangeBounds(g, new Date(), this.tz()); }
     try {
-      const r = await this.api.issues(g.project, toIssuesQuery(this.params(), g, this.bounds ??= rangeBounds(g), reset ? null : this.next()));
+      const r = await this.api.issues(g.project, toIssuesQuery(this.params(), g, this.bounds ??= rangeBounds(g, new Date(), this.tz()), reset ? null : this.next()));
       if (gen !== this.gen) return;
       // De-duplicated by id: the list is ordered by last occurrence, so an issue that fired between two pages can come back on the next one.
       this.data.update((d) => { const seen = new Set(d.map((x) => x.id)); return [...d, ...r.items.filter((x) => !seen.has(x.id))]; }); this.next.set(r.nextCursor);

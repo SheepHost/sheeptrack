@@ -845,6 +845,7 @@
   "filters.noProject": "No project",
   "filters.more": "Filters",
   "filters.moreLabel": "Filters, {n} active",
+  "filters.tooLong": "A period is limited to {n} days, so it was shortened.",
   "range.1h": "Last hour",
   "range.24h": "Last 24 hours",
   "range.7d": "Last 7 days",

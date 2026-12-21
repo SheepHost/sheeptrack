@@ -2,29 +2,43 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { defer, firstValueFrom } from 'rxjs';
 import { apiUrl, seg } from './api';
-import { Filters, dayEnd, dayStart, orderedDates } from './filters';
+import { Filters, dayEnd, dayStart, localDay, orderedDates, shiftDays } from './filters';
 
 // ---- period helpers (shared by overview, events, sessions, errors) ----
 export interface Bounds { from: Date; to: Date }
 const H = 3600_000, D = 24 * H;
 /** Up to 48 h (one extra hour: a two-day custom range spans 49 h when the clocks go back) the chart has one point per hour, beyond it one per day. */
 export const HOURLY_MAX = 2 * D + H;
-export const SPAN: Record<string, number> = { '1h': H, '24h': D, '7d': 7 * D, '30d': 30 * D, '90d': 90 * D };
+const SPAN: Record<string, number> = { '1h': H, '24h': D };
+const DAYS: Record<string, number> = { '7d': 7, '30d': 30, '90d': 90 };
 
 /**
- * Global range filter -> [from, to). Custom ranges are whole local days (`to` inclusive in the UI, so the end is the next local midnight:
- * not +24 h, a day lasts 23 or 25 h when the clocks change). Bounds given the wrong way round are swapped; a custom range with only
- * `from` runs up to now (same as the server query, see toQueryFilters); without a usable `from` it shows the default 7 days.
+ * Global range filter -> [from, to). `tz` is the project's time zone: the charts are cut into its days, so "last 7 days" and custom days
+ * start at midnight there (the browser's zone while the project is unknown). "Last 7 days" is today and the 6 days before, as `lastDays`
+ * on the server. Custom ranges are whole days (`to` inclusive in the UI, so the end is the next midnight). Bounds given the wrong way round
+ * are swapped; a custom range with only `from` runs up to now (same as the server query, see toQueryFilters); without a usable `from` it
+ * shows the default 7 days.
  */
-export function rangeBounds(f: Pick<Filters, 'range' | 'from' | 'to'>, now = new Date()): Bounds {
+export function rangeBounds(f: Pick<Filters, 'range' | 'from' | 'to'>, now = new Date(), tz?: string): Bounds {
   if (f.range === 'custom' && f.from) {
     const [a, b] = orderedDates(f.from, f.to);
-    const from = dayStart(a), end = b ? dayEnd(b) : null;
-    if (from && (end || !b)) return { from, to: end ?? new Date(Math.max(now.getTime(), dayEnd(a)!.getTime())) }; // open-ended: up to now, but never before the end of `from` (future date: that one day)
+    const from = dayStart(a, tz), end = b ? dayEnd(b, tz) : null;
+    if (from && (end || !b)) return { from, to: end ?? new Date(Math.max(now.getTime(), dayEnd(a, tz)!.getTime())) }; // open-ended: up to now, but never before the end of `from` (future date: that one day)
   }
-  return { from: new Date(now.getTime() - (SPAN[f.range] ?? 7 * D)), to: now };
+  if (SPAN[f.range]) return { from: new Date(now.getTime() - SPAN[f.range]), to: now };
+  return { from: shiftDays(dayStart(localDay(new Date(now.getTime() - 1), tz), tz)!, 1 - (DAYS[f.range] ?? 7), tz), to: now };
 }
-export const previousBounds = (b: Bounds): Bounds => ({ from: new Date(2 * b.from.getTime() - b.to.getTime()), to: b.from });
+/**
+ * The period to compare with. A period of days (a day or more, from midnight) moves back by the calendar days it touches, so both start at
+ * midnight, and one still running is compared up to the same time of day. Any other moves back by its own length. Same rule as
+ * `previousPeriod` on the server.
+ */
+export function previousBounds(b: Bounds, tz?: string): Bounds {
+  const len = b.to.getTime() - b.from.getTime(), first = localDay(b.from, tz);
+  if (len < 23 * H || dayStart(first, tz)!.getTime() !== b.from.getTime()) return { from: new Date(b.from.getTime() - len), to: b.from }; // 23 h: the day the clocks go forward
+  const days = (Date.parse(localDay(new Date(b.to.getTime() - 1), tz)) - Date.parse(first)) / D + 1;
+  return { from: shiftDays(b.from, -days, tz), to: shiftDays(b.to, -days, tz) };
+}
 export const bucketUnit = (b: Bounds): 'hour' | 'day' => (b.to.getTime() - b.from.getTime() <= HOURLY_MAX ? 'hour' : 'day');
 /** Relative change in %, null when there is nothing to compare with. */
 export const deltaPct = (cur: number, prev: number): number | null => (prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null);

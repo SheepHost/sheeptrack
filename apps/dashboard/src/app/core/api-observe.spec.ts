@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { inTimezone } from '../testing/tz';
-import { SPAN, bucketUnit, deltaPct, previousBounds, rangeBounds, toParams } from './api-observe';
+import { bucketUnit, deltaPct, previousBounds, rangeBounds, toParams } from './api-observe';
 
 const H = 3600_000;
 
@@ -35,13 +35,24 @@ describe('api-observe helpers', () => {
       expect([b.from.toISOString(), b.to.toISOString()]).toEqual(['2026-10-25T00:00:00.000Z', '2026-10-26T00:00:00.000Z']);
     });
   });
-  it('maps every preset to [now - span, now] and picks the bucket from the length', () => {
-    const expected = { '1h': 'hour', '24h': 'hour', '7d': 'day', '30d': 'day', '90d': 'day' } as const;
-    for (const [range, span] of Object.entries(SPAN)) {
-      const b = rangeBounds({ range: range as never, from: null, to: null }, now);
-      expect(b.to).toEqual(now);
-      expect(b.to.getTime() - b.from.getTime()).toBe(span);
-      expect(bucketUnit(b), range).toBe(expected[range as keyof typeof expected]);
+  it('maps every preset to a window that ends now: rolling hours, or whole days with today, and picks the bucket from the length', () => {
+    const expected = { '1h': ['2026-10-25T11:00:00.000Z', 'hour'], '24h': ['2026-10-24T12:00:00.000Z', 'hour'], '7d': ['2026-10-19T00:00:00.000Z', 'day'], '30d': ['2026-09-26T00:00:00.000Z', 'day'], '90d': ['2026-07-28T00:00:00.000Z', 'day'] } as const;
+    for (const [range, [from, unit]] of Object.entries(expected)) {
+      const b = rangeBounds({ range: range as never, from: null, to: null }, now, 'UTC');
+      expect([range, b.from.toISOString(), b.to.toISOString(), bucketUnit(b)]).toEqual([range, from, now.toISOString(), unit]);
+    }
+  });
+  it('days are those of the project, whatever the zone of the browser', () => {
+    for (const browser of ['Asia/Tokyo', 'America/New_York', 'UTC']) {
+      inTimezone(browser, () => {
+        const at = new Date('2026-12-20T23:30:00Z'); // the 21st in Paris, still the 20th in New York
+        const from = (range: string, tz: string, a: string | null = null, b: string | null = null) => { const r = rangeBounds({ range: range as never, from: a, to: b }, at, tz); return [r.from.toISOString(), r.to.toISOString()]; };
+        expect(from('7d', 'Europe/Paris')).toEqual(['2026-12-14T23:00:00.000Z', at.toISOString()]);
+        expect(from('7d', 'America/New_York')).toEqual(['2026-12-14T05:00:00.000Z', at.toISOString()]);
+        expect(from('custom', 'Europe/Paris', '2026-12-10', '2026-12-10')).toEqual(['2026-12-09T23:00:00.000Z', '2026-12-10T23:00:00.000Z']);
+        // summer time on the first day, winter time on the last
+        expect(rangeBounds({ range: '7d', from: null, to: null }, new Date('2026-10-28T12:00:00Z'), 'Europe/Paris').from.toISOString()).toBe('2026-10-21T22:00:00.000Z');
+      });
     }
   });
   it('switches from hourly to daily buckets just above 48 h (one hour of tolerance for the DST day)', () => {
@@ -76,13 +87,17 @@ describe('api-observe helpers', () => {
     for (const f of [{ from: null, to: '2026-10-01' }, { from: null, to: null }, { from: 'nope', to: null }, { from: '2026-10-01', to: 'nope' }]) {
       const b = rangeBounds({ range: 'custom', ...f }, now);
       expect(b.to).toEqual(now);
-      expect(b.to.getTime() - b.from.getTime()).toBe(7 * 86400_000);
+      expect(b).toEqual(rangeBounds({ range: '7d', from: null, to: null }, now));
     }
   });
-  it('previous period has the same length and ends where the current one starts', () => {
-    const b = rangeBounds({ range: '7d', from: null, to: null }, now), p = previousBounds(b);
-    expect(p.to).toEqual(b.from);
-    expect(p.to.getTime() - p.from.getTime()).toBe(b.to.getTime() - b.from.getTime());
+  it('previous period: the same days shifted back, up to the same time while the period runs (same cases as previousPeriod on the server)', () => {
+    const prev = (from: string, to: string) => { const p = previousBounds({ from: new Date(from), to: new Date(to) }, 'Europe/Paris'); return [p.from.toISOString(), p.to.toISOString()]; };
+    expect(prev('2026-12-14T23:00:00.000Z', '2026-12-21T12:00:00.000Z')).toEqual(['2026-12-07T23:00:00.000Z', '2026-12-14T12:00:00.000Z']);
+    expect(prev('2026-10-21T22:00:00.000Z', '2026-10-28T12:00:00.000Z')).toEqual(['2026-10-14T22:00:00.000Z', '2026-10-21T11:00:00.000Z']);
+    expect(prev('2026-10-24T22:00:00.000Z', '2026-10-25T23:00:00.000Z')).toEqual(['2026-10-23T22:00:00.000Z', '2026-10-24T22:00:00.000Z']);
+    expect(prev('2026-03-28T23:00:00.000Z', '2026-03-29T22:00:00.000Z')).toEqual(['2026-03-27T23:00:00.000Z', '2026-03-28T23:00:00.000Z']);
+    expect(prev('2026-12-20T12:00:00.000Z', '2026-12-21T12:00:00.000Z')).toEqual(['2026-12-19T12:00:00.000Z', '2026-12-20T12:00:00.000Z']);
+    expect(prev('2026-12-20T23:00:00.000Z', '2026-12-21T00:00:00.000Z')).toEqual(['2026-12-20T22:00:00.000Z', '2026-12-20T23:00:00.000Z']);
   });
   it('picks hourly buckets up to 2 days', () => {
     expect(bucketUnit(rangeBounds({ range: '24h', from: null, to: null }, now))).toBe('hour');

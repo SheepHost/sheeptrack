@@ -2,7 +2,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, resource, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Bounds, ObserveApi, Ranked, bucketUnit, deltaPct, previousBounds, rangeBounds } from '../../core/api-observe';
-import { GlobalFilters } from '../../core/filters';
+import { GlobalFilters, localDay } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Flame, Funnel, RefreshCw, TriangleAlert } from 'lucide-angular';
@@ -277,23 +277,24 @@ export class OverviewPage {
 
   private readonly scope = () => {
     const f = this.filters.value();
-    return f.project ? { project: f.project, range: f.range, from: f.from, to: f.to, env: f.env, version: f.version } : undefined;
+    const p = this.ws.project(); // awaited: the period is made of days of its time zone
+    return f.project && p ? { project: f.project, tz: p.timezone, range: f.range, from: f.from, to: f.to, env: f.env, version: f.version } : undefined;
   };
 
   protected readonly data = resource({
     // The bounds are not a param: they are taken from the clock when the loader runs, so Refresh / Retry start from the current time.
     params: this.scope,
-    loader: async ({ params: { project, range, from, to, env, version } }) => {
-      const bounds = rangeBounds({ range, from, to });
+    loader: async ({ params: { project, tz, range, from, to, env, version } }) => {
+      const bounds = rangeBounds({ range, from, to }, new Date(), tz);
       const unit = bucketUnit(bounds);
-      const cur = ObserveApi.filters(bounds, env, version), prev = ObserveApi.filters(previousBounds(bounds), env, version);
+      const cur = ObserveApi.filters(bounds, env, version), prev = ObserveApi.filters(previousBounds(bounds, tz), env, version);
       const [web, before, trends] = await Promise.all([
         this.api.web(project, cur, unit), this.api.web(project, prev, unit),
         this.api.trends(project, cur, unit, [
           { id: 'A', event: '$pageview', math: 'unique' }, { id: 'B', event: '$pageview', math: 'total' }, { id: 'C', event: '$error', math: 'total' },
         ]),
       ]);
-      return { web, before, trends, unit, bounds };
+      return { web, before, trends, unit, bounds, tz };
     },
   });
 
@@ -301,8 +302,8 @@ export class OverviewPage {
   protected readonly recent = resource({
     // Sessions are replays: a custom role without view_replays does not get the card, nor the request.
     params: () => (this.ws.can('view_replays') ? this.scope() : undefined),
-    loader: async ({ params: { project, range, from, to, env, version } }) => {
-      const b = rangeBounds({ range, from, to });
+    loader: async ({ params: { project, tz, range, from, to, env, version } }) => {
+      const b = rangeBounds({ range, from, to }, new Date(), tz);
       const page = await this.api.sessions(project, {
         from: b.from.toISOString(), to: b.to.toISOString(), environment: env ?? undefined, appVersion: version ?? undefined, sort: 'startedAt', order: 'desc', limit: RECENT,
       });
@@ -322,15 +323,15 @@ export class OverviewPage {
   /** "project · Thursday 10 – Wednesday 16 December": the period as loaded (hours shown for the hourly ranges). */
   protected readonly subtitle = computed(() => {
     const d = valueOf(this.data), name = this.ws.project()?.name ?? '';
-    return [name, d ? this.period(d.bounds, d.unit) : ''].filter(Boolean).join(' · ');
+    return [name, d ? this.period(d.bounds, d.unit, d.tz) : ''].filter(Boolean).join(' · ');
   });
-  private period(b: Bounds, unit: 'hour' | 'day'): string {
+  private period(b: Bounds, unit: 'hour' | 'day', timeZone?: string): string {
     const end = new Date(b.to.getTime() - 1); // `to` is exclusive (a custom range ends at the next midnight)
-    const thisYear = new Date().getFullYear(), years = b.from.getFullYear() !== thisYear || end.getFullYear() !== thisYear;
+    const year = (d: Date) => localDay(d, timeZone).slice(0, 4), thisYear = year(new Date()), years = year(b.from) !== thisYear || year(end) !== thisYear;
     const o: Intl.DateTimeFormatOptions = unit === 'hour'
       ? { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }
       : { weekday: 'long', day: 'numeric', month: 'long', ...(years ? { year: 'numeric' } : {}) };
-    try { return new Intl.DateTimeFormat(this.i18n.lang(), o).formatRange(b.from, end); } catch { return ''; }
+    try { return new Intl.DateTimeFormat(this.i18n.lang(), { ...o, timeZone }).formatRange(b.from, end); } catch { return ''; }
   }
 
   /**
