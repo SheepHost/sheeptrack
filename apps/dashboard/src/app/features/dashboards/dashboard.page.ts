@@ -10,6 +10,7 @@ import { analysis, dayLabel, failureText } from '../analytics-shared/analysis';
 import { personalDataUse, roleNotice } from '../analytics-shared/personal-data';
 
 import { dayInZone, dayStartIso } from '../insights/insights.logic';
+import { leaveOnProjectChange } from '../analytics-shared/leave';
 import { AnalysisState } from '../analytics-shared/parts';
 import { moveItem, widgetQuery, widgetRoute, withToolbar } from './widget.logic';
 import { ReportSchedules } from './report-schedules';
@@ -137,6 +138,7 @@ export class DashboardPage {
   private noteBusy = false;
 
   constructor() {
+    leaveOnProjectChange(this.ws, () => void this.router.navigate(['/dashboards'], { queryParams: this.filters.params() }));
     // The title follows the server's answers, except while the user is typing one: a save answer must not wipe it.
     effect(() => {
       const d = this.d.data(), id = this.id();

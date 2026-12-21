@@ -12,6 +12,7 @@ import { analysis, failureText } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
 import { CohortRules } from './cohort-rules';
 import { roleNotice } from '../analytics-shared/personal-data';
+import { leaveOnProjectChange } from '../analytics-shared/leave';
 import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } from './cohorts.logic';
 
 /** One cohort: rules (dynamic) or CSV replacement (static), recompute, paginated members, CSV export, delete. */
@@ -104,6 +105,7 @@ export class CohortDetailPage {
 
   constructor() {
     warnOnUnsaved(() => this.dirty());
+    leaveOnProjectChange(this.ws, () => void this.router.navigate(['/cohorts'], { queryParams: this.filters.params() }));
     // The draft follows what the server holds, but only when that changed (another cohort, a saved edit): a recompute reloads the cohort
     // with the same name and rules, and must not throw away rules being edited.
     effect(() => {
