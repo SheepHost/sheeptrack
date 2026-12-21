@@ -1,9 +1,10 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, afterNextRender, Injector, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
 import { Plus, Trash2 } from 'lucide-angular';
 import { firstValueFrom } from 'rxjs';
 import { CohortLite, FlagResult, FlagRow, FlagsApi } from '../../core/api-product';
+import { focusFirstError } from '../../core/forms';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { warnOnUnsaved } from '../../core/unsaved';
@@ -179,6 +180,8 @@ export class FlagEditorPage {
   protected readonly ws = inject(Workspace);
   private readonly api = inject(FlagsApi);
   private readonly router = inject(Router);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  private readonly injector = inject(Injector);
   private readonly toasts = inject(Toasts);
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
@@ -275,7 +278,7 @@ export class FlagEditorPage {
   protected save(): void {
     const { errors } = formToWrite(this.form());
     this.errors.set(errors);
-    if (Object.keys(errors).length) { this.toasts.show(this.t('flags.invalid'), 'error'); return; }
+    if (Object.keys(errors).length) { this.toasts.show(this.t('flags.invalid'), 'error'); this.showError(); return; }
     if (this.form().environment === 'prod') this.confirmSave.set(true); else void this.submit();
   }
 
@@ -300,6 +303,9 @@ export class FlagEditorPage {
     } catch (e) { if (gen === this.gen) this.failure(e); } finally { this.saving.set(false); }
   }
 
+  /** The form is several screens long: the first field in error (or the message at the top) is brought into view. */
+  private showError(): void { afterNextRender(() => focusFirstError(this.host), { injector: this.injector }); }
+
   private failure(e: unknown): void {
     if (e instanceof HttpErrorResponse && e.status === 400) {
       const raw = e.error?.message, msgs: string[] = Array.isArray(raw) ? raw : [String(raw ?? '')];
@@ -307,8 +313,8 @@ export class FlagEditorPage {
       for (const m of msgs) { const { path, text } = serverErrorField(m); out[path] = text; }
       // Whatever field the message maps to, the user must see that the save was refused (some paths have no input to show it).
       out[''] ||= msgs.join(' · ');
-      this.errors.set(out);
-    } else if (e instanceof HttpErrorResponse && e.status === 409) { this.errors.set({ '': this.t('flags.conflict') }); }
+      this.errors.set(out); this.showError();
+    } else if (e instanceof HttpErrorResponse && e.status === 409) { this.errors.set({ '': this.t('flags.conflict') }); this.showError(); }
     else this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'flags.forbidden' : 'flags.saveFailed'), 'error');
   }
 
