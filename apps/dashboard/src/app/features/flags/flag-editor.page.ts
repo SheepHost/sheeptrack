@@ -46,8 +46,11 @@ import { patchAt, removeAt } from '../../core/list';
           @if (errors()['']; as g) { <p class="err" role="alert">{{ g }}</p> }
           <form class="stack" (submit)="$event.preventDefault(); save()" novalidate>
             <section class="card stack"><h2>{{ t('flags.section.general') }}</h2>
+            <!-- read-only for this role: every field, not only Save -->
+            <fieldset class="stack bare" [disabled]="!canWrite()">
               <div class="grid-cards">
-                <st-input [label]="t('flags.key')" [value]="form().key" [error]="err('key')" (valueChange)="set({ key: $event })" [required]="true" autocomplete="off" />
+                <!-- the key is what the SDKs ask for: it cannot change once the flag exists -->
+                <fieldset class="bare" [disabled]="!isNew()"><st-input [label]="t('flags.key')" [value]="form().key" [error]="err('key')" (valueChange)="set({ key: $event })" [required]="true" autocomplete="off" /></fieldset>
                 <st-input [label]="t('flags.name')" [value]="form().name" (valueChange)="set({ name: $event })" />
                 @if (isNew()) { <st-select [label]="t('flags.env')" [options]="envOptions" [value]="form().environment" (valueChange)="set({ environment: $any($event) })" /> }
               </div>
@@ -106,6 +109,7 @@ import { patchAt, removeAt } from '../../core/list';
               @if (err('scheduleOff') || err('dependsOn'); as e) { <p class="err small" role="alert">{{ e }}</p> }
             </section>
 
+            </fieldset>
             <div class="actions row">
               <button st-button variant="primary" type="submit" [loading]="saving()" [disabled]="!canWrite() || (!dirty() && !isNew())">{{ t('flags.save') }}</button>
               @if (!isNew() && canWrite()) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('flags.delete') }}</button> }
@@ -152,6 +156,8 @@ import { patchAt, removeAt } from '../../core/list';
     .actions { justify-content: flex-start; }
     .body { gap: var(--sp-5); }
     /* key, weight and remove stay on one line, even on a phone (a weight is at most 3 digits) */
+    .bare { border: 0; padding: 0; margin: 0; min-width: 0; }
+    .bare:disabled { --control-bg: transparent; --border-strong: var(--border); } /* fields that cannot be edited lose their box, the text keeps its contrast */
     .vrow, .prow { display: grid; grid-template-columns: minmax(0, 24rem) 6.5rem auto; gap: var(--sp-2); align-items: end; justify-content: start; }
     .prow { grid-template-columns: minmax(0, 24rem) auto; }
     @media (max-width: 480px) {
