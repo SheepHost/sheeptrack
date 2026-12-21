@@ -13,7 +13,7 @@ import { SaveWidget } from '../analytics-shared/save-widget';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { HelpLink } from '../help/help-link';
 import { personalDataGuard } from '../analytics-shared/personal-data';
-import { DEFAULT_DRAFT, InsightDraft, normalizeDraft, LETTERS, NEEDS_PROPERTY, SeriesDraft, annotationIndex, buildQuery, emptySeries, toChartSeries } from './insights.logic';
+import { DEFAULT_DRAFT, InsightDraft, normalizeDraft, LETTERS, NEEDS_PROPERTY, seriesLabel, trendsError, SeriesDraft, annotationIndex, buildQuery, emptySeries, toChartSeries } from './insights.logic';
 import { ProjectGate } from '../observe/project-gate';
 import { patchAt, removeAt, toggleIn } from '../../core/list';
 
@@ -67,7 +67,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
       @if (!query()) {
         <p class="muted">{{ t('insights.needSeries') }}</p>
       } @else {
-        <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!res()" [empty]="chartSeries().length === 0" (retry)="a.reload()">
+        <st-analysis-state [loading]="a.loading()" [error]="error()" [hasData]="!!res()" [empty]="chartSeries().length === 0" (retry)="a.reload()">
           <section class="card">
             <st-series-chart [label]="t('insights.title')" [labels]="labels()" [series]="chartSeries()" [kind]="draft().chart" [loading]="a.loading()" [annotations]="notes()" />
           </section>
@@ -115,9 +115,10 @@ export class InsightsPage {
   protected readonly query = computed(() => this.pd.apply(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
   protected readonly pdNotice = computed(() => this.pd.notice(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
   protected readonly a = runAnalysis<TrendsResult>('trends', (f) => this.pd.apply(buildQuery(this.draft(), f)));
+  protected readonly error = computed(() => trendsError(this.t, this.a.error()));
   protected readonly res = this.a.data;
   protected readonly labels = computed(() => (this.res()?.buckets ?? []).map((b) => bucketLabel(b, this.res()!.interval, this.i18n.lang())));
-  protected readonly chartSeries = computed(() => (this.res() ? toChartSeries(this.res()!, this.t('ana.previous')) : []));
+  protected readonly chartSeries = computed(() => (this.res() ? toChartSeries(this.res()!, this.t('ana.previous'), { t: this.t, series: this.query()?.series }) : []));
   protected readonly notes = computed(() => {
     const b = this.res()?.buckets ?? [];
     return this.annotations().flatMap((n) => { const i = annotationIndex(b, n.ts, this.ws.project()?.timezone, this.res()?.interval); return i === null ? [] : [{ index: i, text: n.text }]; });
@@ -129,7 +130,7 @@ export class InsightsPage {
     const total = s.total === undefined ? sum : s.total;
     return { name: s.name, total: total === null ? '-' : this.i18n.number(Math.round(total * 100) / 100) };
   }));
-  protected readonly defaultTitle = computed(() => this.draft().series.map((s) => s.event).filter(Boolean).join(' / '));
+  protected readonly defaultTitle = computed(() => this.draft().series.filter((s) => s.event.trim()).map((s) => seriesLabel(this.t, { ...s, event: s.event.trim(), property: this.needsProp(s) ? s.property.trim() : undefined })).join(' / '));
 
   constructor() {
     effect(() => {
