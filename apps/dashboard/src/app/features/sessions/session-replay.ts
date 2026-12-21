@@ -432,7 +432,7 @@ export class SessionReplay {
     ...(this.shared() || !this.aiTab() ? [] : [{ value: 'ai', label: this.t('sessions.tab.ai') }]),
   ]);
 
-  /** "15 Dec 2026, 11:11 · 1 min 13 s over 5 pages. Came from the « hiver » campaign. macOS, version 2.4.1." */
+  /** "15 Dec 2026, 11:11 · 1 min 13 s over 5 pages. Came from the "hiver" campaign. macOS, version 2.4.1." */
   protected readonly summary = computed(() => {
     const d = valueOf(this.data);
     if (!d) return '';

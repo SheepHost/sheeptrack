@@ -48,7 +48,7 @@ describe('SessionReplay: the visit told as a story', () => {
     expect(el(f).querySelector('h1')?.textContent).toContain('cust_1042');
     const sub = el(f).querySelector('.sub')?.textContent ?? '';
     expect(sub).toContain('1 min 13 s over 5 pages.');
-    expect(sub).toContain('Came from the « hiver » campaign (newsletter).');
+    expect(sub).toContain('Came from the "hiver" campaign (newsletter).');
     expect(sub).toContain('macOS, version 2.4.1.');
   });
 
@@ -87,7 +87,7 @@ describe('SessionReplay: the visit told as a story', () => {
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'labels', items: [{ t, text: 'Payer maintenant' }] }, source: frame.contentWindow }));
     f.detectChanges();
     expect(before).not.toContain('Payer maintenant');
-    expect(text(f)).toContain('« Payer maintenant »');
+    expect(text(f)).toContain('"Payer maintenant"');
     // a message from any other window is ignored
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'labels', items: [{ t, text: 'Spoofed' }] }, source: window }));
     f.detectChanges();
