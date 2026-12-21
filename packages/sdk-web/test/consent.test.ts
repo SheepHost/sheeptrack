@@ -574,3 +574,19 @@ describe('consent proof failure', () => {
     expect(JSON.parse(localStorage.getItem('pt_consent')!).p).toBeUndefined(); // acknowledged
   });
 });
+
+it("clicks on SheepTrack's own banner and cookies button are not captured (they would be a hotspot in every heatmap)", async () => {
+  const be = mockFetch(baseCfg());
+  const sdk = await load();
+  sdk.init('pk', { ...opts, autocapture: true });
+  await tick(10);
+  document.body.innerHTML = '<div data-pt-consent></div><div data-pt-consent-manage></div><a data-pt-consent-open href="#">Cookies</a>';
+  for (const e of document.body.children) {
+    const c = new MouseEvent('click', { bubbles: true });
+    Object.defineProperty(c, 'isTrusted', { value: true });
+    e.dispatchEvent(c);
+  }
+  await tick(6000);
+  const clicks = be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$autocapture');
+  expect(clicks.map((e: any) => e.props.tag)).toEqual(['a']); // the site's own link still counts
+});
