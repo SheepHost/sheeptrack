@@ -36,8 +36,8 @@ const REFRESH_MS = 300_000;
     }
   `,
   styles: `
-    :host { display: block; padding-inline: var(--sp-4); }
-    .quota { display: flex; align-items: center; gap: var(--sp-3); max-width: 1120px; margin: var(--sp-2) auto 0; padding: 9px 9px 9px var(--sp-4); border-radius: 20px;
+    :host { display: block; padding-inline: var(--sp-5); } /* same edges as the content of .page (styles.scss) */
+    .quota { display: flex; align-items: center; gap: var(--sp-3); max-width: calc(1120px - 2 * var(--sp-5)); margin: var(--sp-2) auto 0; padding: 9px 9px 9px var(--sp-4); border-radius: 20px;
       background: var(--surface-2); animation: st-rise-in var(--dur-standard) var(--ease); }
     .quota .ic { flex: none; color: var(--warning); }
     .quota strong { font-weight: 650; color: var(--warning); }
@@ -51,7 +51,7 @@ const REFRESH_MS = 300_000;
     .x { flex: none; width: var(--hit); height: var(--hit); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--text-2); font-size: 1.1rem; cursor: pointer; }
     .x:hover { background: var(--hover); }
     @media (pointer: coarse) { .see, .x { min-height: 44px; min-width: 44px; } }
-    @media (max-width: 720px) { :host { padding-inline: var(--sp-3); } .quota { flex-wrap: wrap; } .msg { flex-basis: calc(100% - 3rem); } }
+    @media (max-width: 720px) { :host { padding-inline: var(--sp-4); } .quota { flex-wrap: wrap; } .msg { flex-basis: calc(100% - 3rem); } }
   `,
 })
 export class QuotaBanner {
