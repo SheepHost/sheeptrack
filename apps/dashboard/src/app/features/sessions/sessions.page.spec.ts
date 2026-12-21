@@ -22,7 +22,7 @@ describe('SessionsPage cursor', () => {
     TestBed.configureTestingModule({
       providers: [
         { provide: ObserveApi, useValue: { sessions } },
-        { provide: Router, useValue: { navigate: vi.fn(), url: '/sessions' } },
+        { provide: Router, useValue: { navigate: vi.fn(), url: '/sessions', currentNavigation: () => null, lastSuccessfulNavigation: () => null } },
         { provide: ActivatedRoute, useValue: { queryParams: new BehaviorSubject({}) } },
         { provide: GlobalFilters, useValue: { value: global, params: () => ({}) } },
         { provide: Workspace, useValue: { project: signal({ id: 'p1' }), canWrite: () => true, can: () => true, restriction: () => null } },
@@ -54,5 +54,53 @@ describe('SessionsPage cursor', () => {
     f.detectChanges(); await flush(); f.detectChanges();
     expect(calls.at(-1)).toEqual({ env: 'prod', cursor: undefined });
     expect(page.index()).toBe(0);
+  });
+
+  it('comes back from a session to the page it was opened from, and to page one from anywhere else', async () => {
+    const calls: (string | null | undefined)[] = [];
+    const sessions = vi.fn(async (_p: string, q: { cursor?: string | null }) => { calls.push(q.cursor); return { items: [{ id: 's1' }], nextCursor: `after-${q.cursor ?? 'start'}` }; });
+    let from = '/overview';
+    const nav = () => ({ previousNavigation: { finalUrl: from } });
+    const global = signal({ project: 'p1' } as Record<string, unknown>);
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ObserveApi, useValue: { sessions } },
+        { provide: Router, useValue: { navigate: vi.fn(), url: '/sessions', currentNavigation: nav, lastSuccessfulNavigation: nav } },
+        { provide: ActivatedRoute, useValue: { queryParams: new BehaviorSubject({}) } },
+        { provide: GlobalFilters, useValue: { value: global, params: () => ({}) } },
+        { provide: Workspace, useValue: { project: signal({ id: 'p1' }), canWrite: () => true, can: () => true, restriction: () => null } },
+        { provide: Toasts, useValue: { show: vi.fn() } },
+        { provide: ReplayQueue, useValue: { set: vi.fn() } },
+        { provide: FlagsApi, useValue: { list: () => new BehaviorSubject([]) } },
+      ],
+    });
+    TestBed.overrideComponent(SessionsPage, { set: { template: '', imports: [] } });
+    await TestBed.inject(I18n).ready;
+    const show = async () => {
+      const f = TestBed.createComponent(SessionsPage);
+      const settle = async () => { f.detectChanges(); await flush(); f.detectChanges(); };
+      await settle();
+      return { f, settle, page: f.componentInstance as unknown as { next(): void; prev(): void; index(): number; open(r: { id: string }): void } };
+    };
+    const a = await show();
+    a.page.next(); await a.settle(); a.page.next(); await a.settle();
+    expect(a.page.index()).toBe(2);
+    a.page.open({ id: 's1' });
+    a.f.destroy();
+
+    from = '/sessions/s1?project=p1';
+    calls.length = 0;
+    const b = await show();
+    expect(b.page.index()).toBe(2);
+    expect(calls).toEqual(['after-after-start']);
+    b.page.prev(); await b.settle();
+    expect(calls.at(-1)).toBe('after-start'); // the earlier pages are still there
+    b.f.destroy();
+
+    global.set({ project: 'p1', env: 'prod' }); // a filter changed on the session page: page one
+    expect((await show()).page.index()).toBe(0);
+    global.set({ project: 'p1' });
+    from = '/overview';
+    expect((await show()).page.index()).toBe(0);
   });
 });

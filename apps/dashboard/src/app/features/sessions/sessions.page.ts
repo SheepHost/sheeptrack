@@ -14,7 +14,7 @@ import { Autocomplete } from '../observe/autocomplete';
 import { countryName, fmtDuration, shortUrl, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { PLAYLIST_NAME_MAX, SORTS, SessionFilters, TEXT_KEYS, TRI_KEYS, TextKey, TriKey, activeCount, countryOptions, durationKey, durationPatch, flagFilterOptions, frustrationTone, nextTri, parseSessionFilters, savedFilterParams, serializeSessionFilters, toSessionQuery, withCurrent } from './sessions.logic';
-import { listReturn } from './list-return';
+import { ListPager, listPager, listReturn } from './list-return';
 import { QUEUE_NAV_STATE, ReplayQueue } from './replay-queue';
 import { SessionsTabs } from './sessions-tabs';
 import { ProjectGate } from '../observe/project-gate';
@@ -241,7 +241,7 @@ export class SessionsPage {
    * 400 "Invalid cursor"). The effect below only forgets the stack, so that coming back to earlier filters does not revive an old page.
    */
   private readonly scope = computed(() => JSON.stringify([this.f(), this.global.value()]));
-  private readonly pager = signal<{ scope: string; cursors: (string | null)[]; index: number }>({ scope: '', cursors: [null], index: 0 });
+  private readonly pager = signal<ListPager>(this.returning() ?? { scope: '', cursors: [null], index: 0 });
   private readonly page = computed(() => { const p = this.pager(), scope = this.scope(); return p.scope === scope ? p : { scope, cursors: [null], index: 0 }; });
   protected readonly index = computed(() => this.page().index);
   /** A string, compared by value: a pager that is reset to page one again does not restart the request. */
@@ -268,7 +268,7 @@ export class SessionsPage {
       mq.addEventListener('change', on);
       inject(DestroyRef).onDestroy(() => mq.removeEventListener('change', on));
     }
-    effect(() => { this.scope(); untracked(() => { if (this.pager().scope !== '') this.pager.set({ scope: '', cursors: [null], index: 0 }); }); });
+    effect(() => { const s = this.scope(); untracked(() => { if (!['', s].includes(this.pager().scope)) this.pager.set({ scope: '', cursors: [null], index: 0 }); }); });
   }
 
   protected readonly sortOptions = computed(() => SORTS.map((v) => ({ value: v, label: this.t('sessions.sort.' + v) })));
@@ -378,6 +378,12 @@ export class SessionsPage {
   protected patch(p: Partial<SessionFilters>): void { this.go(serializeSessionFilters(p)); }
   protected reset(): void { this.go(serializeSessionFilters(Object.fromEntries([...TEXT_KEYS, ...TRI_KEYS].map((k) => [k, null])))); }
 
+  /** The page a session was opened from, when coming straight back from it (any other way in starts at page one). */
+  private returning(): ListPager | null {
+    const nav = this.router.currentNavigation() ?? this.router.lastSuccessfulNavigation();
+    return /^\/sessions\/./.test(nav?.previousNavigation?.finalUrl?.toString() ?? '') ? listPager() : null;
+  }
+
   protected next(): void {
     const c = valueOf(this.list)?.nextCursor, p = this.page();
     if (c) this.pager.set({ scope: p.scope, cursors: [...p.cursors.slice(0, p.index + 1), c], index: p.index + 1 });
@@ -389,7 +395,7 @@ export class SessionsPage {
       // The player chains to the next session of this list (or collection) when autoplay is on.
       this.queue.set({ project: g.project, ids: page.items.map((i) => i.id), query: { ...page.query, cursor: undefined }, nextCursor: page.nextCursor, playlist: this.f().playlist });
     }
-    if (g.project) listReturn.set({ project: g.project, url: this.router.url });
+    if (g.project) { listReturn.set({ project: g.project, url: this.router.url }); listPager.set(this.page()); }
     void this.router.navigate(['/sessions', row.id], { queryParams: this.global.params(), state: QUEUE_NAV_STATE });
   }
 }
