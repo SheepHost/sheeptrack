@@ -6,7 +6,7 @@ import { GlobalFilters, localDay } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { BackLink, Button, ConfirmSheet, DetailHead, IconButton, Toasts } from '../../ui';
-import { analysis, errorMessage } from '../analytics-shared/analysis';
+import { analysis, dayLabel, failureText } from '../analytics-shared/analysis';
 import { personalDataUse, roleNotice } from '../analytics-shared/personal-data';
 
 import { dayInZone, dayStartIso } from '../insights/insights.logic';
@@ -22,7 +22,7 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
   const body = (e as { status?: number; error?: { error?: string; capability?: string; reason?: string } }).error;
   if ((e as { status?: number }).status === 403 && body?.error === 'capability_required' && body.capability === 'view_personal_data')
     return { denied: body.reason === 'breakdown' || body.reason === 'cohort' ? body.reason : 'property_filter' };
-  return { error: errorMessage(e) };
+  return { error: failureText(t, e) };
 }
 
 @Component({
@@ -104,7 +104,8 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
 })
 export class DashboardPage {
   readonly id = input.required<string>();
-  protected readonly t = inject(I18n).t;
+  private readonly i18n = inject(I18n);
+  protected readonly t = this.i18n.t;
   protected readonly filters = inject(GlobalFilters);
   protected readonly ws = inject(Workspace);
   private readonly api = inject(AnalyticsApi);
@@ -207,7 +208,7 @@ export class DashboardPage {
       const x = await firstValueFrom(this.api.updateDashboard(p, id, { widgets }));
       if (here()) this.d.data.set(x);
     } catch (e) {
-      this.toasts.show(errorMessage(e), 'error');
+      this.toasts.show(failureText(this.t, e), 'error');
       // The next queued edit must start from what the server holds, not from the list that just failed to save.
       try { const x = await firstValueFrom(this.api.dashboard(p, id)); if (here()) this.d.data.set(x); } catch { this.d.reload(); }
     }
@@ -232,7 +233,7 @@ export class DashboardPage {
         const x = await firstValueFrom(this.api.updateDashboard(p, id, { name: n }));
         if (this.ws.project()?.id === p && this.id() === id) this.d.data.set(x);
         settle(false);
-      } catch (e) { this.toasts.show(errorMessage(e), 'error'); settle(true); }
+      } catch (e) { this.toasts.show(failureText(this.t, e), 'error'); settle(true); }
     });
   }
   protected move(i: number, by: number) { this.editWidget(i, (cur, j) => moveItem(cur, j, by)); }
@@ -245,20 +246,20 @@ export class DashboardPage {
   protected async removeDashboard() {
     const p = this.ws.project()?.id;
     if (!p) return;
-    try { await firstValueFrom(this.api.deleteDashboard(p, this.id())); void this.router.navigate(['/dashboards'], { queryParams: this.filters.params() }); } catch (e) { this.toasts.show(errorMessage(e), 'error'); }
+    try { await firstValueFrom(this.api.deleteDashboard(p, this.id())); void this.router.navigate(['/dashboards'], { queryParams: this.filters.params() }); } catch (e) { this.toasts.show(failureText(this.t, e), 'error'); }
   }
   /** The day a note is drawn on: its instant read in the project's zone, like the chart buckets. */
-  protected noteDay(n: Annotation): string { return dayInZone(n.ts, this.ws.project()?.timezone ?? 'UTC'); }
+  protected noteDay(n: Annotation): string { return dayLabel(dayInZone(n.ts, this.ws.project()?.timezone ?? 'UTC'), this.i18n.lang()); }
   protected async addNote() {
     const p = this.ws.project()?.id, text = this.noteText().trim(), date = this.noteDate();
     const ts = date ? dayStartIso(date, this.ws.project()?.timezone ?? 'UTC') : null; // start of that day in the project's zone, not midnight UTC (which is the evening before west of Greenwich)
     if (!p || !text || !ts || this.noteBusy) return; // empty text or date, or a second click while the first is being saved
     this.noteBusy = true;
-    try { await firstValueFrom(this.api.addAnnotation(p, { ts, text })); if (this.ws.project()?.id === p) this.noteText.set(''); await this.loadNotes(p); } catch (e) { this.toasts.show(errorMessage(e), 'error'); } finally { this.noteBusy = false; }
+    try { await firstValueFrom(this.api.addAnnotation(p, { ts, text })); if (this.ws.project()?.id === p) this.noteText.set(''); await this.loadNotes(p); } catch (e) { this.toasts.show(failureText(this.t, e), 'error'); } finally { this.noteBusy = false; }
   }
   protected async removeNote(n: Annotation) {
     const p = this.ws.project()?.id;
     if (!p) return;
-    try { await firstValueFrom(this.api.deleteAnnotation(p, n.id)); await this.loadNotes(p); } catch (e) { this.toasts.show(errorMessage(e), 'error'); }
+    try { await firstValueFrom(this.api.deleteAnnotation(p, n.id)); await this.loadNotes(p); } catch (e) { this.toasts.show(failureText(this.t, e), 'error'); }
   }
 }

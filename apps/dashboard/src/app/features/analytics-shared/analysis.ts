@@ -3,6 +3,7 @@ import { DestroyRef, WritableSignal, effect, inject, signal, untracked } from '@
 import { ActivatedRoute, Router } from '@angular/router';
 import { Observable, Subscription } from 'rxjs';
 import { AnalyticsApi, PROP_OPS, PropFilter, QueryFilters, toQueryFilters } from '../../core/api-analytics';
+import { I18n } from '../../core/i18n';
 import { GlobalFilters } from '../../core/filters';
 import { Workspace } from '../../core/workspace';
 
@@ -21,6 +22,15 @@ export function errorMessage(e: unknown, fallback?: string): string {
   return fallback ?? (e instanceof HttpErrorResponse ? e.statusText || String(e.status) : String(e));
 }
 
+const STATUS_KEYS: Record<number, string> = { 0: 'ana.err.network', 403: 'ana.err.forbidden', 404: 'ana.err.missing', 413: 'ana.err.tooLarge', 429: 'ana.err.busy', 503: 'ana.err.busy' };
+/** Why a request failed, in the language of the page. Only a refused value (400) keeps the server's own words, which say what is wrong. */
+export function failureText(t: (key: string) => string, e: unknown): string {
+  if (!(e instanceof HttpErrorResponse)) return errorMessage(e);
+  if ((e.error as { error?: string } | null)?.error === 'dashboard_changed') return t('dashboards.conflict');
+  const key = STATUS_KEYS[e.status] ?? (e.status >= 500 ? 'ana.err.server' : null);
+  return key ? t(key) : errorMessage(e);
+}
+
 /**
  * Runs `call(request)` whenever the reactive `request` changes (debounced) and ignores stale answers. The previous result stays while a
  * new one computes (the chart can interpolate) and after a failure of the *same* request (so "Retry" does not flash empty); a failure of
@@ -29,6 +39,7 @@ export function errorMessage(e: unknown, fallback?: string): string {
  */
 export function analysis<R, T>(request: () => R | null, call: (r: R) => Observable<T>, debounceMs = 250): Analysis<T> {
   const data = signal<T | null>(null), loading = signal(false), error = signal<string | null>(null);
+  const t = inject(I18n).t;
   let sub: Subscription | undefined, timer: ReturnType<typeof setTimeout> | undefined, key: string | null = null;
   const fire = (r: R | null) => {
     sub?.unsubscribe();
@@ -36,10 +47,10 @@ export function analysis<R, T>(request: () => R | null, call: (r: R) => Observab
     const k = JSON.stringify(r);
     loading.set(true); error.set(null);
     let obs: Observable<T>;
-    try { obs = call(r); } catch (e) { if (k !== key) { key = null; data.set(null); } error.set(errorMessage(e)); loading.set(false); return; } // e.g. an id the API choke point refuses
+    try { obs = call(r); } catch (e) { if (k !== key) { key = null; data.set(null); } error.set(failureText(t, e)); loading.set(false); return; } // e.g. an id the API choke point refuses
     sub = obs.subscribe({
       next: (v) => { key = k; data.set(v); loading.set(false); },
-      error: (e) => { if (k !== key) { key = null; data.set(null); } error.set(errorMessage(e)); loading.set(false); },
+      error: (e) => { if (k !== key) { key = null; data.set(null); } error.set(failureText(t, e)); loading.set(false); },
     });
   };
   let first = true;

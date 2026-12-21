@@ -6,7 +6,7 @@ import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Button, Sheet } from '../../ui';
-import { analysis, errorMessage } from '../analytics-shared/analysis';
+import { analysis, failureText } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
 import { HelpLink } from '../help/help-link';
 
@@ -74,6 +74,6 @@ export class DashboardsPage {
       const d = await firstValueFrom(this.api.createDashboard(p, { name: this.name().trim() }));
       this.sheet.set(false);
       void this.router.navigate(['/dashboards', d.id], { queryParams: this.filters.params() });
-    } catch (e) { this.err.set(errorMessage(e)); } finally { this.busy.set(false); }
+    } catch (e) { this.err.set(failureText(this.t, e)); } finally { this.busy.set(false); }
   }
 }

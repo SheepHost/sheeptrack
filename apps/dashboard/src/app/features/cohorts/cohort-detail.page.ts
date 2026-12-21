@@ -8,7 +8,7 @@ import { warnOnUnsaved } from '../../core/unsaved';
 import { Workspace } from '../../core/workspace';
 import { deniedText } from '../observe/denied';
 import { BackLink, Badge, Button, ConfirmSheet, DetailHead, Table, Toasts } from '../../ui';
-import { analysis, errorMessage } from '../analytics-shared/analysis';
+import { analysis, failureText } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
 import { CohortRules } from './cohort-rules';
 import { roleNotice } from '../analytics-shared/personal-data';
@@ -122,7 +122,7 @@ export class CohortDetailPage {
     const p = this.ws.project()?.id;
     if (!p) return;
     this.busy.set(true); this.err.set('');
-    try { await job(p); this.toasts.show(ok, 'success'); this.c.reload(); this.members.reload(); } catch (e) { this.err.set(errorMessage(e)); } finally { this.busy.set(false); }
+    try { await job(p); this.toasts.show(ok, 'success'); this.c.reload(); this.members.reload(); } catch (e) { this.err.set(failureText(this.t, e)); } finally { this.busy.set(false); }
   }
 
   protected save() {
@@ -140,6 +140,6 @@ export class CohortDetailPage {
   protected async remove() {
     const p = this.ws.project()?.id;
     if (!p) return;
-    try { await firstValueFrom(this.api.deleteCohort(p, this.id())); void this.router.navigate(['/cohorts'], { queryParams: this.filters.params() }); } catch (e) { this.toasts.show(errorMessage(e), 'error'); }
+    try { await firstValueFrom(this.api.deleteCohort(p, this.id())); void this.router.navigate(['/cohorts'], { queryParams: this.filters.params() }); } catch (e) { this.toasts.show(failureText(this.t, e), 'error'); }
   }
 }

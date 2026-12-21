@@ -4,7 +4,7 @@ import { AnalyticsApi, Dashboard, WidgetType } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Button, Select, Sheet, Toasts } from '../../ui';
-import { errorMessage } from './analysis';
+import { failureText } from './analysis';
 
 
 const NEW = '__new__';
@@ -67,6 +67,6 @@ export class SaveWidget {
       else { const d = this.dashboards().find((x) => x.id === this.target())!; await firstValueFrom(this.api.updateDashboard(p, d.id, { widgets: [...d.widgets, widget] })); }
       this.toasts.show(this.t('dashboards.widgetAdded'), 'success');
       this.open.set(false);
-    } catch (e) { this.err.set(errorMessage(e)); } finally { this.busy.set(false); }
+    } catch (e) { this.err.set(failureText(this.t, e)); } finally { this.busy.set(false); }
   }
 }

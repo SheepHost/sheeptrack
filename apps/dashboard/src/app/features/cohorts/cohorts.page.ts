@@ -6,7 +6,7 @@ import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Badge, Button, SegmentedControl, Sheet, Table } from '../../ui';
-import { analysis, errorMessage } from '../analytics-shared/analysis';
+import { analysis, failureText } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
 import { CohortRules } from './cohort-rules';
 import { RulesDraft, emptyRules, parseCsvIds, toDefinition } from './cohorts.logic';
@@ -98,6 +98,6 @@ export class CohortsPage {
         : { name: this.name().trim(), kind: 'static', distinctIds: this.ids() }));
       this.sheet.set(false);
       this.go(c);
-    } catch (e) { this.err.set(errorMessage(e)); } finally { this.busy.set(false); }
+    } catch (e) { this.err.set(failureText(this.t, e)); } finally { this.busy.set(false); }
   }
 }
