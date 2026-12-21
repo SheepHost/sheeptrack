@@ -431,6 +431,7 @@ describe('withdraw at any time', () => {
     (await shown())[2].click(); // accept all
     await tick(1500);
     const m = manageBtn()!;
+    expect(getComputedStyle(m).pointerEvents).toBe('auto'); // its wrapper lets clicks through to the page: the button must not
     expect(m.getAttribute('aria-label')).toBe('Manage');
     m.click();
     await tick(10);
