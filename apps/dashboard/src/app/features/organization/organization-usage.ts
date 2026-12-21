@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, effect, computed, inject, input, si
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { EmptyState, SegmentedControl, Skeleton, Stat } from '../../ui';
+import { bucketLabel } from '../analytics-shared/analysis';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { Entitlements } from './entitlements';
 import { AiUsageInfo, Limits, OrganizationApi, Usage } from './organization.api';
@@ -17,10 +18,10 @@ const METRICS = [
 const DAILY = METRICS.filter((m) => m.key !== 'projects');
 type DailyKey = (typeof DAILY)[number]['key'];
 
-/** One value per day for a counter (missing counter = 0), in GB for the replay volume; empty when the server sent no `daily`. */
-export const dailySeries = (u: Usage, key: DailyKey): { labels: string[]; values: number[] } => {
+/** One value per day for a counter (labels in the language of the page) (missing counter = 0), in GB for the replay volume; empty when the server sent no `daily`. */
+export const dailySeries = (u: Usage, key: DailyKey, lang: string): { labels: string[]; values: number[] } => {
   const div = DAILY.find((m) => m.key === key)!.div, days = u.daily ?? [];
-  return { labels: days.map((d) => d.day.slice(5)), values: days.map((d) => Math.round(((d[key] ?? 0) / div) * 100) / 100) };
+  return { labels: days.map((d) => bucketLabel(d.day, 'day', lang)), values: days.map((d) => Math.round(((d[key] ?? 0) / div) * 100) / 100) };
 };
 
 export const usagePercents = (u: Usage): { key: string; pct: number }[] =>
@@ -84,7 +85,7 @@ export class OrganizationUsage {
   protected readonly failed = signal(false);
   protected readonly dailyKey = signal<string>('events');
   protected readonly dailyOptions = computed(() => DAILY.map((m) => ({ value: m.key, label: this.t('org.usage.' + m.key) })));
-  protected readonly daily = computed(() => (this.data() ? dailySeries(this.data()!, this.dailyKey() as DailyKey) : { labels: [], values: [] }));
+  protected readonly daily = computed(() => (this.data() ? dailySeries(this.data()!, this.dailyKey() as DailyKey, this.i18n.lang()) : { labels: [], values: [] }));
   protected readonly pct = (v: number) => `${v} %`;
   private readonly percents = computed(() => (this.data() ? usagePercents(this.data()!) : []));
   protected readonly chartLabels = computed(() => this.percents().map((p) => this.t('org.usage.' + p.key)));

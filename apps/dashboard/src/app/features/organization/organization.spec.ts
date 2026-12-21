@@ -28,11 +28,12 @@ describe('dailySeries', () => {
   const base = { period: '2026-10', usage: { events: 3, replay_sessions: 0, replay_bytes: 0, flag_evaluations: 0, projects: 1 }, limits: {} };
   it('plots one value per day, missing counters as 0, replay volume in GB', () => {
     const u = { ...base, daily: [{ day: '2026-10-01', events: 2, replay_bytes: 2 * 1024 ** 3 }, { day: '2026-10-02' }] } as Usage;
-    expect(dailySeries(u, 'events')).toEqual({ labels: ['10-01', '10-02'], values: [2, 0] });
-    expect(dailySeries(u, 'replay_bytes').values).toEqual([2, 0]);
+    expect(dailySeries(u, 'events', 'en')).toEqual({ labels: ['Oct 1', 'Oct 2'], values: [2, 0] });
+    expect(dailySeries(u, 'events', 'fr').labels).toEqual(['1 oct.', '2 oct.']);
+    expect(dailySeries(u, 'replay_bytes', 'en').values).toEqual([2, 0]);
   });
   it('tolerates a server that does not send `daily`', () => {
-    expect(dailySeries(base as Usage, 'events')).toEqual({ labels: [], values: [] });
+    expect(dailySeries(base as Usage, 'events', 'en')).toEqual({ labels: [], values: [] });
   });
 });
 
