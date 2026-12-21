@@ -92,3 +92,34 @@ test('results that cannot be computed: the experiment stays on screen and can be
   await expect(page.getByText('Undecided so far')).toBeVisible();
   await expect(page.getByText('Could not compute the results')).toHaveCount(0);
 });
+
+test('a stopped experiment can be deleted after a confirmation, a running one cannot; a broken split is said above the results', async ({ page }) => {
+  let status = 'running';
+  const deletes: string[] = [];
+  await page.route('**/api/v1/**', async (route) => {
+    const req = route.request(), path = new URL(req.url()).pathname;
+    let body: unknown = {};
+    if (path === '/api/v1/me') body = me;
+    else if (path === '/api/v1/organizations') body = me.organizations;
+    else if (path === '/api/v1/projects') body = [project];
+    else if (path === '/api/v1/organizations/org-1') body = { id: 'org-1', name: 'Test organization', plan: null };
+    else if (path === '/api/v1/projects/project-1/experiments') body = deletes.length ? [] : [{ ...exp('A', 'Experiment A'), status }];
+    else if (path.endsWith('/experiments/A/results')) body = { status, frozen: status === 'stopped', analysis: { ...analysis(['control', 'variant_b']), sampleRatio: { expected: { control: 0.7, variant_b: 0.3 }, mismatch: true } } };
+    else if (path.endsWith('/experiments/A') && req.method() === 'DELETE') { deletes.push(path); await route.fulfill({ status: 204 }); return; }
+    else if (/\/(cohorts|funnels|retention|paths|events|sessions|dashboards|flags)$/.test(path)) body = [];
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.goto('/experiments/A');
+  await expect(page.getByRole('alert')).toContainText('control 50 % (70 %), variant_b 50 % (30 %)');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  status = 'stopped';
+  await page.reload();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delete this experiment?' });
+  await expect(dialog).toContainText('Experiment A');
+  expect(deletes).toEqual([]);
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page).toHaveURL(/\/experiments\?/);
+  expect(deletes).toEqual(['/api/v1/projects/project-1/experiments/A']);
+});

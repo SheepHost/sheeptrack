@@ -9,7 +9,7 @@ const W = 300, LABEL = 88, RIGHT = 56, ROW = 34;
 const BAR_X = LABEL, BAR_W = W - LABEL - RIGHT;
 
 /**
- * Hand-rolled SVG charts: conversion rate, 95 % interval of the difference (forest plot), Bayesian P(best).
+ * Hand-rolled SVG charts: conversion rate, interval of the difference (forest plot), Bayesian P(best).
  * The control is the grey comparison (--series-prev), the tested variants take the accent then the palette, as in every chart.
  * Interval lines are --text-2; a significant difference is a filled accent dot, a non-significant one a hollow dot (shape, not colour alone).
  */
@@ -30,8 +30,8 @@ const BAR_X = LABEL, BAR_W = W - LABEL - RIGHT;
 
     @if (fo(); as f) {
       <figure>
-        <figcaption>{{ t('exp.chart.ci', { c: control() }) }}</figcaption>
-        <svg [attr.viewBox]="'0 0 ' + W + ' ' + (h(f.rows.length) + 16)" role="img" [attr.aria-label]="t('exp.chart.ci', { c: control() })">
+        <figcaption>{{ t('exp.chart.ci', { c: control(), n: level() }) }}</figcaption>
+        <svg [attr.viewBox]="'0 0 ' + W + ' ' + (h(f.rows.length) + 16)" role="img" [attr.aria-label]="t('exp.chart.ci', { c: control(), n: level() })">
           <line class="zero" [attr.x1]="BAR_X + f.zero * BAR_W" [attr.x2]="BAR_X + f.zero * BAR_W" y1="0" [attr.y2]="h(f.rows.length)" />
           @for (r of f.rows; track r.variant; let i = $index) {
             <text class="lbl" x="0" [attr.y]="i * ROW + 21">{{ clip(r.variant) }}<title>{{ r.variant }}</title></text>
@@ -73,6 +73,8 @@ const BAR_X = LABEL, BAR_W = W - LABEL - RIGHT;
 })
 export class ExpCharts {
   readonly a = input.required<ExperimentAnalysis>();
+  /** Confidence level of the intervals, as text. */
+  readonly level = input('95');
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly W = W; protected readonly ROW = ROW; protected readonly BAR_X = BAR_X; protected readonly BAR_W = BAR_W;

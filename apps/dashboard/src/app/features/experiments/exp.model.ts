@@ -50,6 +50,12 @@ export function rateBars(a: ExperimentAnalysis): { variant: string; rate: number
 export const sampleProgress = (a: ExperimentAnalysis): number | null =>
   a.minSampleSizePerVariant && a.variants.length ? Math.min(1, Math.min(...a.variants.map((v) => v.exposed)) / a.minSampleSizePerVariant) : null; // no variant yet: Math.min() of nothing is Infinity, which read as 100 %
 
+/** Number of variants that share the threshold because each is compared with the control; 0 when there is only one (nothing to explain). */
+export const sharedComparisons = (a: ExperimentAnalysis): number => (a.alphaPerComparison && a.alphaPerComparison < a.alpha ? Math.round(a.alpha / a.alphaPerComparison) : 0);
+
+/** Exposed variants with too few conversions for the test to be trusted. */
+export const thinVariants = (a: ExperimentAnalysis): string[] => a.variants.filter((v) => v.exposed > 0 && v.frequentist?.reliable === false).map((v) => v.variant);
+
 export const daysLeft = (startedAt: string | null, durationDays: number | undefined, now = Date.now()): number | null =>
   startedAt && durationDays ? Math.max(0, Math.ceil((new Date(startedAt).getTime() + durationDays * 864e5 - now) / 864e5)) : null;
 

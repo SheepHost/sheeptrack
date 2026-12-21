@@ -77,11 +77,13 @@ export interface Experiment {
   id: string; projectId: string; flagId: string | null; name: string; goal: ExperimentGoal; status: 'draft' | 'running' | 'stopped';
   startedAt: string | null; endedAt: string | null; createdAt: string; flag?: { id: string; key: string; environment: Env; variants?: FlagVariant[] | null } | null;
 }
-export interface Comparison { rateControl: number; rateTest: number; diff: number; relativeLift: number | null; z: number; pValue: number; ci: [number, number]; relativeCi: [number, number] | null; significant: boolean }
+export interface Comparison { rateControl: number; rateTest: number; diff: number; relativeLift: number | null; z: number; pValue: number; ci: [number, number]; relativeCi: [number, number] | null; /** False: too few conversions for the test, never significant. */ reliable?: boolean; significant: boolean }
 export interface VariantResult { variant: string; exposed: number; converted: number; rate: number; frequentist: Comparison | null; bayesian: { probBest: number } & Record<string, number> }
 export interface ExperimentAnalysis {
-  control: string; alpha: number; variants: VariantResult[]; chiSquare: { chi2: number; df: number; pValue: number };
+  control: string; alpha: number; /** Level of each comparison with the control (alpha divided by their number). */ alphaPerComparison?: number; variants: VariantResult[]; chiSquare: { chi2: number; df: number; pValue: number };
   minSampleSizePerVariant: number | null; mde: number; sampleSizeReached: boolean; significant: boolean; leader: string | null;
+  /** `mismatch`: the exposures do not follow the weights of the flag, the results cannot be trusted. */
+  sampleRatio?: { expected: Record<string, number>; mismatch: boolean } | null;
 }
 export interface ExperimentResults { status: string; frozen: boolean; analysis: ExperimentAnalysis | null; flagKey?: string; from?: string; to?: string; winner?: string | null; shipped?: boolean; note?: string }
 export interface NewExperiment { name: string; flagId: string; goal: { kind: 'event' | 'funnel'; event?: string; steps?: { event: string }[] }; hypothesis?: string; durationDays?: number; mde?: number; alpha?: number }
