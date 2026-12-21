@@ -1,8 +1,9 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { BannerText, ConsentApi, ConsentCategory, ConsentContent, ConsentSettings, ConsentState } from '../../core/api-product';
 import { I18n } from '../../core/i18n';
+import { focusFirstError, parseDecimal } from '../../core/forms';
 import { warnOnUnsaved } from '../../core/unsaved';
 import { NgTemplateOutlet } from '@angular/common';
 import { Badge, Button, ConfirmSheet, EmptyState, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
@@ -30,7 +31,7 @@ const FALLBACK = { primary: '#007c80', background: '#ffffff', text: '#000000' };
           <div class="stack form">
             <div class="card row bar">
               <st-badge [tone]="state()?.draft ? 'neutral' : 'success'">{{ status() }}</st-badge>
-              <span class="small muted">{{ t('consent.versions', { n: state()?.versions?.length ?? 0 }) }}</span>
+              <span class="small muted">{{ state()?.versions?.length === 1 ? t('consent.versions.one') : t('consent.versions', { n: state()?.versions?.length ?? 0 }) }}</span>
               <span class="grow"></span>
               <!-- one column (tablet, phone): the preview sits after a long form, so the sticky bar opens it in a sheet -->
               <button st-button class="peek" type="button" aria-haspopup="dialog" (click)="peek.set(true)">{{ t('consent.preview') }}</button>
@@ -47,7 +48,7 @@ const FALLBACK = { primary: '#007c80', background: '#ffffff', text: '#000000' };
               <p class="small muted">{{ t('consent.gpcHint') }}</p>
               <div class="row"><st-toggle [label]="t('consent.exempt')" [checked]="cc.settings.exempt_analytics" (checkedChange)="setSettings({ exempt_analytics: $event })" /> <span>{{ t('consent.exempt') }}</span></div>
               <p class="small muted">{{ t('consent.exemptHint') }}</p>
-              <st-input [label]="t('consent.validity')" inputmode="numeric" [value]="'' + cc.settings.validity_days" [error]="err('validity')" (valueChange)="setSettings({ validity_days: +$event || 0 })" />
+              <st-input [label]="t('consent.validity')" inputmode="numeric" [value]="validity()" [error]="err('validity')" (valueChange)="setValidity($event)" />
             </section>
 
             <section class="card stack"><h2>{{ t('consent.section.categories') }}</h2>
@@ -135,7 +136,8 @@ const FALLBACK = { primary: '#007c80', background: '#ffffff', text: '#000000' };
     }
     .bar { position: sticky; top: calc(var(--toolbar-h) + var(--sp-2)); z-index: 5; } .grow { flex: 1; }
     .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); } .warn { color: var(--warning-text); }
-    .color { display: flex; gap: var(--sp-2); align-items: end; } .color st-input { flex: 1; min-width: 0; }
+    /* the swatch lines up with the box of its field (label line + gap), an error under the field moves nothing */
+    .color { display: flex; gap: var(--sp-2); align-items: start; } .color input[type=color] { margin-top: calc(var(--fs-13) * var(--lh-13) + var(--sp-2)); } .color st-input { flex: 1; min-width: 0; }
     .color input[type=color] { width: var(--hit); height: var(--hit); padding: 2px; border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--control-bg); cursor: pointer; }
     .cat { padding: var(--sp-1) 0; border-bottom: 1px solid var(--border); }
   `,
@@ -143,6 +145,8 @@ const FALLBACK = { primary: '#007c80', background: '#ffffff', text: '#000000' };
 export class ConsentEditor {
   readonly projectId = input.required<string>();
   private readonly api = inject(ConsentApi);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  private readonly injector = inject(Injector);
   private readonly toasts = inject(Toasts);
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
@@ -161,7 +165,10 @@ export class ConsentEditor {
   protected readonly saving = signal(false);
   protected readonly serverError = signal('');
   protected readonly confirmPublish = signal(false);
-  protected readonly lang = signal('en');
+  /** Language of the texts being edited and previewed: starts on the one of the interface. */
+  protected readonly lang = signal<string>(this.i18n.lang());
+  /** The validity as typed: an emptied field stays empty instead of turning into 0. */
+  protected readonly validity = signal('');
   protected readonly theme = signal('light');
   protected readonly step = signal('first');
   /** The preview sheet, for the one-column layout. */
@@ -199,11 +206,12 @@ export class ConsentEditor {
   private adopt(s: ConsentState): void {
     this.state.set(s);
     const { version: _v, ...content } = s.working;
-    this.c.set(structuredClone(content)); this.baseline = normalized(content);
+    this.c.set(structuredClone(content)); this.baseline = normalized(content); this.validity.set(String(content.settings.validity_days));
   }
 
   private edit(fn: (c: ConsentContent) => ConsentContent): void { this.c.update((c) => (c ? fn(c) : c)); }
   protected setSettings(p: Partial<ConsentSettings>) { this.edit((c) => ({ ...c, settings: { ...c.settings, ...p } })); }
+  protected setValidity(v: string) { this.validity.set(v); this.setSettings({ validity_days: parseDecimal(v) }); }
   protected setStyle(p: Partial<ConsentSettings['style']>) { this.edit((c) => ({ ...c, settings: { ...c.settings, style: pruned({ ...c.settings.style, ...p }) } })); }
   protected setText(p: Partial<BannerText>) { this.edit((c) => ({ ...c, texts: { ...c.texts, [this.lang()]: { ...this.text(), ...p } } })); }
   protected setField(f: string, v: string) { this.setText({ [f]: v }); }
@@ -220,7 +228,7 @@ export class ConsentEditor {
   protected err(path: string): string { const e = this.errors()[path]; return e ? this.t('consent.err.' + e) : ''; }
 
   protected async saveDraft(): Promise<boolean> {
-    if (Object.keys(this.errors()).length) { this.toasts.show(this.t('consent.invalid'), 'error'); return false; }
+    if (Object.keys(this.errors()).length) { this.toasts.show(this.t('consent.invalid'), 'error'); this.showError(); return false; }
     this.saving.set(true); this.serverError.set('');
     try {
       await firstValueFrom(this.api.save(this.projectId(), this.c()!));
@@ -228,6 +236,13 @@ export class ConsentEditor {
       this.toasts.show(this.t('consent.draftSaved'), 'success');
       return true;
     } catch (e) { this.serverError.set(errorMessage(e, this.t('consent.saveFailed'))); return false; } finally { this.saving.set(false); }
+  }
+
+  /** The form is several screens long: goes to the first field in error, in the other language if only its texts are wrong. */
+  private showError(): void {
+    const langs = Object.keys(this.errors()).map((k) => /^texts\.(\w+)/.exec(k)?.[1]);
+    if (langs.every((l) => l && l !== this.lang())) this.lang.set(langs[0]!);
+    afterNextRender(() => focusFirstError(this.host), { injector: this.injector });
   }
 
   protected askPublish(): void {
