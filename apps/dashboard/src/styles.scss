@@ -54,6 +54,8 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
    (st-select, st-textarea, chips) set smaller sizes with higher specificity, and this rule must win on every field. */
 @media (pointer: coarse) { .f, input:not([type=checkbox], [type=radio], [type=range], [type=color]), select, textarea { font-size: 16px !important; } }
 textarea.f { padding-block: var(--sp-2); resize: vertical; }
+/* A form shown to a role that cannot save it: every control reads as locked, buttons included (same value as a disabled st-select). */
+fieldset:disabled :is(input, select, textarea, button) { opacity: 0.55; cursor: not-allowed; }
 .form-row { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-4); align-items: end; }
 .field { display: grid; gap: var(--sp-2); min-width: 0; } .field > span { font-size: var(--fs-13); font-weight: 560; }
 .chk { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); cursor: pointer; }

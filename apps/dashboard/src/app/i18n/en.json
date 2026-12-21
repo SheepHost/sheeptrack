@@ -942,7 +942,7 @@
   "invitation.haveAccount": "I already have an account: sign in",
   "invitation.signInFirst": "You already have an account with this address. Sign in to join the organization.",
   "invitation.expired": "This invitation has expired. Ask {org} for a new one.",
-  "invitation.accepted": "This invitation has already been used. Sign in to open {org}.",
+  "invitation.accepted": "This invitation has already been used. If it was by you, {org} is waiting in SheepTrack.",
   "invitation.open": "Open SheepTrack",
   "invitation.joined": "You joined {org}",
   "invitation.accept": "Join the organization",

@@ -55,7 +55,7 @@ export function invitationErrorKey(err: unknown): string {
               <p class="muted small">{{ t('invitation.hint') }}</p>
               <st-input [label]="t('auth.name')" autocomplete="name" [(value)]="name" [error]="nameError()" />
               <st-input [label]="t('auth.password')" type="password" autocomplete="new-password" [required]="true" [(value)]="password" [error]="error() ? t(error()) : ''" />
-              <p class="muted small">{{ t('auth.passwordHint') }}</p>
+              @if (error() !== 'auth.passwordHint') { <p class="muted small">{{ t('auth.passwordHint') }}</p> }
               <button st-button variant="primary" type="submit" [loading]="busy()">{{ t('invitation.accept') }}</button>
             </form>
             <a st-button variant="ghost" routerLink="/login" [queryParams]="back()">{{ t('invitation.haveAccount') }}</a>

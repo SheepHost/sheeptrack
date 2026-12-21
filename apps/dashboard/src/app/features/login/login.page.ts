@@ -59,11 +59,11 @@ export interface FieldErrors { name?: string; org?: string; email?: string; pass
         }
         <st-input [label]="t('auth.email')" type="email" autocomplete="username" [required]="true" [(value)]="email" [error]="errors().email ?? ''" />
         <st-input [label]="t('auth.password')" type="password" [autocomplete]="signup() ? 'new-password' : 'current-password'" [required]="true" [(value)]="password" [error]="errors().password ?? ''" />
-        @if (signup()) { <p class="muted small">{{ t('auth.passwordHint') }}</p> }
+        @if (signup()) { @if (errors().password !== t('auth.passwordHint')) { <p class="muted small">{{ t('auth.passwordHint') }}</p> } }
         @else { <a class="forgot small" routerLink="/login/forgot-password" [queryParams]="email() ? { email: email() } : {}">{{ t('auth.forgot') }}</a> }
-        <button st-button variant="primary" type="submit" [loading]="busy()">{{ signup() ? t('auth.signup.submit') : t('auth.login.submit') }}</button>
+        <button st-button [variant]="orgSso() ? 'secondary' : 'primary'" type="submit" [loading]="busy()">{{ signup() ? t('auth.signup.submit') : t('auth.login.submit') }}</button>
       </form>
-      @if (orgSso()) { <a st-button [variant]="'primary'" [href]="orgSsoUrl()" class="wide" data-testid="org-sso" (click)="checkEmail($event)">{{ t('auth.ssoContinue') }}</a> }
+      @if (orgSso()) { <a st-button variant="primary" [href]="orgSsoUrl()" class="wide" data-testid="org-sso" (click)="checkEmail($event)">{{ t('auth.ssoContinue') }}</a> }
       @else if (!signup() && oidcEnabled()) { <a st-button [href]="oidc()" class="wide">{{ t('auth.oidc') }}</a> }
       @if (signupAllowed()) {
         <button st-button variant="ghost" type="button" (click)="signup.set(!signup()); fail({})">{{ signup() ? t('auth.haveAccount') : t('auth.noAccount') }}</button>
