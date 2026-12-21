@@ -203,7 +203,7 @@ export class FunnelsPage {
   /** Folded options stay readable: "14 days · strict · by country · compared". */
   protected readonly optsSummary = computed(() => {
     const d = this.draft();
-    return [`${d.windowValue} ${this.t('funnels.unit.' + d.windowUnit)}`, this.t(d.order === 'strict' ? 'funnels.strict' : 'funnels.loose'),
+    return [`${this.i18n.number(d.windowValue)} ${this.t('funnels.unit.' + d.windowUnit + (d.windowValue === 1 ? '.one' : ''))}`, this.t(d.order === 'strict' ? 'funnels.strict' : 'funnels.loose'),
       ...(d.breakdown && this.pd.allowed() ? [this.t('funnels.by', { p: d.breakdown })] : []), ...(d.compare ? [this.t('funnels.compared')] : [])].join(' · ');
   });
   protected readonly eventLabel = eventLabel;

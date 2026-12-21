@@ -31,7 +31,7 @@ import { HelpLink } from '../help/help-link';
             <li>
               <a class="card" [routerLink]="['/dashboards', d.id]" [queryParams]="filters.params()">
                 <strong>{{ d.name }}</strong>
-                <span class="muted small">{{ t('dashboards.widgetCount', { n: d.widgets.length }) }} · {{ i18n.date(d.updatedAt) }}</span>
+                <span class="muted small">{{ d.widgets.length === 1 ? t('dashboards.widgetCount.one') : t('dashboards.widgetCount', { n: d.widgets.length }) }} · {{ i18n.date(d.updatedAt) }}</span>
               </a>
             </li>
           }
