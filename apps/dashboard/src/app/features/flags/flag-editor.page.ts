@@ -38,7 +38,7 @@ import { patchAt, removeAt } from '../../core/list';
         @if (failed()) {
           <st-empty-state [title]="t('flags.loadError')"><button st-button type="button" (click)="load()">{{ t('flags.retry') }}</button></st-empty-state>
         } @else if (tab() === 'history' && row()) {
-          <st-flag-history [projectId]="project()!" [flag]="row()!" [canWrite]="canWrite()" (rolledBack)="applyRow($event)" />
+          <st-flag-history [projectId]="project()!" [flag]="row()!" [cohorts]="cohorts()" [canWrite]="canWrite()" (rolledBack)="applyRow($event)" />
         } @else {
           <!-- st-skeleton is display:block, so the page gap does not reach these blocks: this wrapper spaces them -->
           <div class="stack body">

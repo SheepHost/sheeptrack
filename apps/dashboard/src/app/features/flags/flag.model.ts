@@ -155,8 +155,31 @@ const round = (n: number) => Math.round(n * 100) / 100;
 export interface DiffLine { field: string; before: string; after: string }
 const show = (v: unknown): string => (v === null || v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v));
 const FIELDS: (keyof FlagSnapshot)[] = ['name', 'description', 'active', 'rolloutPercent', 'filters', 'variants', 'payloads', 'scheduleOn', 'scheduleOff', 'dependsOn', 'serverOnly'];
-export function diffSnapshots(before: FlagSnapshot | null, after: FlagSnapshot | null): DiffLine[] {
-  return FIELDS.filter((k) => show(before?.[k]) !== show(after?.[k])).map((k) => ({ field: k, before: show(before?.[k]), after: show(after?.[k]) }));
+/** `text` writes a value for the reader. The creation (no `before`) lists only the fields that were given a value. */
+export function diffSnapshots(before: FlagSnapshot | null, after: FlagSnapshot | null, text: (field: string, v: unknown) => string = (_, v) => show(v)): DiffLine[] {
+  const line = (k: string, v: unknown) => (v === null || v === undefined || v === '' ? '' : text(k, v));
+  return FIELDS.filter((k) => show(before?.[k]) !== show(after?.[k])).map((k) => ({ field: k, before: line(k, before?.[k]), after: line(k, after?.[k]) }))
+    .filter((d) => before || d.after);
+}
+
+export interface Words { t: (key: string, p?: Record<string, string | number>) => string; date: (iso: string) => string; number: (n: number) => string }
+/** A field of a flag as the editor names it: "actif", "50 %", "Groupe 1 : country est parmi FR, ES". Anything of an unexpected shape stays JSON. */
+export function fieldText(field: string, v: unknown, w: Words, cohorts: { id: string; name: string }[] = []): string {
+  const pct = (n: number) => `${w.number(n)} %`;
+  if (field === 'active') return w.t(v ? 'flags.on' : 'flags.off');
+  if (typeof v === 'boolean') return w.t(v ? 'flags.yes' : 'flags.no');
+  if (field === 'rolloutPercent' && typeof v === 'number') return pct(v);
+  if ((field === 'scheduleOn' || field === 'scheduleOff') && typeof v === 'string') return w.date(v);
+  if (field === 'variants' && Array.isArray(v)) return (v as FlagVariant[]).map((x) => `${x.key} ${pct(x.weight)}`).join(', ');
+  if (field === 'filters' && Array.isArray(v)) return (v as RuleGroup[]).map((g, i) => {
+    const conds = (g.conditions ?? []).map((c) => {
+      const value = c.property === COHORT_PROP ? [c.value].flat().map((id) => cohorts.find((x) => x.id === id)?.name ?? String(id)).join(', ') : valueText(c);
+      return `${c.property === COHORT_PROP ? w.t('flags.cohort') : c.property} ${w.t('flags.op.' + c.operator)} ${value}`.trim();
+    });
+    const rest = [g.rollout_percent === undefined ? '' : `${w.t('flags.rollout')} ${pct(g.rollout_percent)}`, g.variant ? `${w.t('flags.forceVariant')} ${g.variant}` : ''];
+    return `${w.t('flags.group', { n: i + 1 })}${w.t('flags.colon')}${[conds.join(` ${w.t('flags.and')} `) || w.t('flags.everyone'), ...rest].filter(Boolean).join(' · ')}`;
+  }).join('\n');
+  return show(v);
 }
 
 /** FR-FLG-09: dev flags need member, production flags owner/admin. */

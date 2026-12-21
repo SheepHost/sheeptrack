@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffSnapshots, emptyForm, formToWrite, fromLocalInput, toLocalInput, parseValue, reachPreview, rowToForm, serverErrorField, inUseDetails } from './flag.model';
+import { diffSnapshots, fieldText, emptyForm, formToWrite, fromLocalInput, toLocalInput, parseValue, reachPreview, rowToForm, serverErrorField, inUseDetails } from './flag.model';
 import type { FlagRow } from '../../core/api-product';
 
 const row: FlagRow = {
@@ -66,7 +66,22 @@ describe('flag model', () => {
   it('diffs snapshots', () => {
     const a = { ...row }, b = { ...row, active: false, rolloutPercent: 10 };
     expect(diffSnapshots(a, b).map((d) => d.field)).toEqual(['active', 'rolloutPercent']);
-    expect(diffSnapshots(null, a).length).toBeGreaterThan(3);
+    // creation: what was given, not a line per empty field
+    expect(diffSnapshots(null, a).map((d) => [d.field, d.before]).slice(0, 3)).toEqual([['name', ''], ['active', ''], ['rolloutPercent', '']]);
+    expect(diffSnapshots(null, a).map((d) => d.field)).not.toContain('scheduleOn');
+  });
+  it('writes a history value for the reader, not as JSON', () => {
+    const w = { t: (k: string, p?: Record<string, string | number>) => (p ? `${k}(${p['n']})` : k), date: (s: string) => `<${s}>`, number: String };
+    const text = (f: string, v: unknown) => fieldText(f, v, w, [{ id: 'c1', name: 'Payants' }]);
+    expect(text('active', false)).toBe('flags.off');
+    expect(text('serverOnly', true)).toBe('flags.yes');
+    expect(text('rolloutPercent', 50)).toBe('50 %');
+    expect(text('scheduleOn', '2026-01-01T00:00:00Z')).toBe('<2026-01-01T00:00:00Z>');
+    expect(text('variants', row.variants)).toBe('a 70 %, b 30 %');
+    expect(text('filters', [...row.filters, { conditions: [{ property: '$cohort', operator: 'in', value: ['c1', 'gone'] }] }, { conditions: [] }])).toBe([
+      'flags.group(1)flags.coloncountry flags.op.in FR, ES flags.and age flags.op.gte 18 flags.and email flags.op.is_set · flags.rollout 20 % · flags.forceVariant b',
+      'flags.group(2)flags.colonflags.cohort flags.op.in Payants, gone', 'flags.group(3)flags.colonflags.everyone'].join('\n'));
+    expect(text('payloads', { b: 1 })).toBe('{"b":1}');
   });
 });
 
