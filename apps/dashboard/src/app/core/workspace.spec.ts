@@ -176,6 +176,17 @@ describe('Workspace loading', () => {
       expect(ws.project()?.id).toBe('x1');
     });
 
+    it('deleting the open project selects another one, or none, and never reports a broken link', async () => {
+      let left = [project('x1', 'X'), project('x2', 'X')];
+      list = [orgs[0]]; projectAnswer = () => of(left);
+      const ws = await start('X', '/overview?org=X&project=x1'), filters = TestBed.inject(GlobalFilters);
+      const seen: (string | null)[] = [];
+      left = [left[1]]; const p = ws.dropProject('x1'); seen.push(...ws.projects().map((x) => x.id)); await p; await settle();
+      expect({ seen, now: filters.value().project, miss: ws.linkMiss() }).toEqual({ seen: ['x2'], now: 'x2', miss: null });
+      left = []; await ws.dropProject('x2'); await settle();
+      expect({ now: filters.value().project, miss: ws.linkMiss() }).toEqual({ now: null, miss: null });
+    });
+
     it('leaving the last organization, or one of two, needs no reload and shows no "not found" notice', async () => {
       list = orgs.slice(0, 2); projectAnswer = () => of([]);
       const ws = await start('X', '/overview?org=X'), auth = TestBed.inject(Auth);

@@ -153,6 +153,15 @@ export class Workspace {
   /** The person chose an organization or a project themselves: a "link not found" notice no longer applies. */
   clearMiss(): void { this.linkMiss.set(null); }
 
+  /** The user just deleted this project: it leaves the list and the selection together, so it is not asked for again nor reported as a broken link. */
+  async dropProject(id: string): Promise<void> {
+    const rest = this.projects().filter((p) => p.id !== id);
+    const selected = this.filters.set({ project: rest.find((p) => p.organizationId === this.filters.value().org)?.id ?? null });
+    this.projects.set(rest);
+    await selected;
+    await this.refresh({ silent: true });
+  }
+
   /** The user just left this organization, and the server bound the session to `next` (null: none left). */
   async left(org: string, next: string | null): Promise<void> {
     this.orgs.update((l) => l.filter((o) => o.id !== org)); this.projects.set([]); this.projectsOrg.set(null);
