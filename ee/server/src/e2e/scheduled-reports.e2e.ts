@@ -220,7 +220,7 @@ test('a due schedule sends one mail per recipient, in their language, with the f
   assert.match(en[0].subject, /^.+: report for /);
   assert.match(fr[0].subject, /: rapport /);
   assert.ok(en[0].html!.includes('Signups') && en[0].html!.includes('Unavailable: this widget could not be computed'), 'the failing widget is marked, the other goes out');
-  assert.ok(fr[0].html!.includes('Indisponible') && fr[0].html!.includes('Ouvrir le dashboard'));
+  assert.ok(fr[0].html!.includes('Indisponible') && fr[0].html!.includes('Ouvrir le tableau de bord'));
   assert.ok(!/<script/i.test(en[0].html!));
   assert.match(en[0].text, /Signups\n\s+signup: 3/, 'the headline value is in the text part');
   assert.ok(en[0].html!.includes(`/dashboards/${did}?org=${A.orgId}&amp;project=${projectId}`));
@@ -568,14 +568,14 @@ function sees(mail: Mail) {
 }
 function assertFull(mail: Mail, who: string) {
   const s = sees(mail);
-  assert.match(s.byPlan, new RegExp(`${SECRET}: [1-9]`), `${who}: the breakdown lists the value`);
-  assert.match(s.filtered, /signup: [1-9]/, `${who}: the filtered widget has its figure`);
-  assert.match(s.cohort, /signup: [1-9]/, `${who}: the cohort widget has its figure`);
+  assert.match(s.byPlan, new RegExp(`${SECRET} ?: [1-9]`), `${who}: the breakdown lists the value`);
+  assert.match(s.filtered, /signup ?: [1-9]/, `${who}: the filtered widget has its figure`);
+  assert.match(s.cohort, /signup ?: [1-9]/, `${who}: the cohort widget has its figure`);
   assert.ok(!mail.text.includes('Not available for your role'), who);
 }
 function assertRestricted(mail: Mail, who: string, deniedText = DENIED_EN) {
   const s = sees(mail);
-  assert.match(s.all, /signup: \d+/, `${who}: a widget without personal data still has its figures`);
+  assert.match(s.all, /signup ?: \d+/, `${who}: a widget without personal data still has its figures`);
   for (const [name, block] of [['breakdown', s.byPlan], ['property filter', s.filtered], ['cohort', s.cohort]]) {
     assert.equal(block.split('\n').slice(1).join('\n').trim(), deniedText, `${who}: the ${name} widget is a single line`);
   }

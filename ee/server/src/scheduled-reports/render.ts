@@ -183,7 +183,7 @@ function textRow(m: Metric, lang: Lang, t: Translate): string {
   const ch = formatChange(m, lang, t);
   const delta = ch ? ` (${ch.text})` : '';
   const tag = m.tag ? ` - ${m.tag}` : '';
-  return `  ${m.label}: ${formatValue(m.value, m.fmt, lang)}${delta}${tag}`;
+  return `  ${t('line', { label: m.label, value: formatValue(m.value, m.fmt, lang) })}${delta}${tag}`;
 }
 
 function widgetText(w: WidgetSummary, lang: Lang, t: Translate): string[] {
@@ -202,7 +202,7 @@ function renderText(m: ReportModel, t: Translate, period: string, subject: strin
   out.push(subject, `${t(m.frequency)} - ${t('period', { period })}`, '');
   if (m.emptyDashboard) out.push(t('empty.dashboard'), '');
   for (const w of m.widgets) out.push(...widgetText(w, m.lang, t), '');
-  const unsub = m.unsubscribeUrl ? [`${t('unsubscribe')}: ${m.unsubscribeUrl}`] : [];
-  out.push(`${t('cta')}: ${m.openUrl}`, '', t('footer', { org: oneLine(m.orgName, 60) }), ...unsub);
+  const unsub = m.unsubscribeUrl ? [t('line', { label: t('unsubscribe'), value: m.unsubscribeUrl })] : [];
+  out.push(t('line', { label: t('cta'), value: m.openUrl }), '', t('footer', { org: oneLine(m.orgName, 60) }), ...unsub);
   return out.join('\n');
 }
