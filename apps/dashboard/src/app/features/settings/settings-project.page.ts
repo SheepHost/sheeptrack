@@ -87,7 +87,7 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
 
             <div class="row bar">
               @if (!canEdit()) { <p class="muted small">{{ t('settings.readOnly') }}</p> }
-              <button st-button type="button" [disabled]="!dirty() || busy()" (click)="reset()">{{ t('settings.reset') }}</button>
+              <button st-button type="button" [disabled]="!changed() || busy()" (click)="reset()">{{ t('settings.reset') }}</button>
               <button st-button variant="primary" type="submit" [loading]="busy()" [disabled]="!dirty() || !canEdit()">{{ t('settings.save') }}</button>
             </div>
           </form>
@@ -186,12 +186,18 @@ export class SettingsProjectPage {
   });
   protected readonly patch = computed(() => { const p = this.project(), n = this.next(); return p && n ? diffPatch(p, n) : null; });
   protected readonly dirty = computed(() => !!this.patch() && Object.keys(this.patch()!).length > 0);
+  /** The fields as typed, and as they were loaded: with an invalid field there is no patch to compare. */
+  private readonly typed = computed(() => JSON.stringify([this.name(), this.origins(), this.appIds(), this.timezone(), this.env(), this.eventRate(), this.sessionRate(), this.replayRate(),
+    this.replayOn(), this.maskInputs(), this.blockSelector(), this.replayCanvas(), this.replayIframes(), this.iframeParents(), this.consoleOn()]));
+  private readonly loaded = signal('');
+  /** Something to lose: a valid change, or an edit that is not valid yet. */
+  protected readonly changed = computed(() => !!this.project() && (this.patch() ? this.dirty() : this.typed() !== this.loaded()));
 
   constructor() {
-    warnOnUnsaved(() => this.dirty());
+    warnOnUnsaved(() => this.changed());
     // Both sections of the page refresh the project on save: keep the other section's unsaved edits.
     let shown = '';
-    effect(() => { const p = this.project(); if (p) untracked(() => { if (p.id !== shown || !this.dirty()) this.load(p); shown = p.id; }); });
+    effect(() => { const p = this.project(); if (p) untracked(() => { if (p.id !== shown || !this.changed()) this.load(p); shown = p.id; }); });
   }
 
   private load(p: Project): void {
@@ -204,6 +210,7 @@ export class SettingsProjectPage {
     this.iframeParents.set((p.settings.replay?.iframe_parent_origins ?? []).join(', '));
     const c = p.settings.replay?.console;
     this.consoleOn.set(c === false ? [] : c ?? DEFAULT_LEVELS);
+    this.loaded.set(this.typed());
   }
 
   protected setLevel(l: LogLevel, on: boolean): void {

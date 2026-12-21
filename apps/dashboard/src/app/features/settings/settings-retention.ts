@@ -112,10 +112,10 @@ export class SettingsRetention {
   protected readonly changed = computed(() => !!this.project() && (this.valid() ? this.dirty() : this.typed() !== this.loaded()));
 
   constructor() {
-    warnOnUnsaved(() => this.dirty());
+    warnOnUnsaved(() => this.changed());
     // Both sections of the page refresh the project on save: keep the other section's unsaved edits.
     let shown = '';
-    effect(() => { const p = this.project(); if (p) untracked(() => { if (p.id !== shown || !this.dirty()) this.load(p); shown = p.id; }); });
+    effect(() => { const p = this.project(); if (p) untracked(() => { if (p.id !== shown || !this.changed()) this.load(p); shown = p.id; }); });
     let orgShown: string | null = null;
     effect(() => {
       const id = this.ws.org()?.id ?? null;
@@ -135,6 +135,7 @@ export class SettingsRetention {
   private load(p: Project): void {
     this.events.set(String(p.retentionEventsDays)); this.replay.set(String(p.retentionReplayDays)); this.quota.set(p.replayQuotaMonth === null ? '' : String(p.replayQuotaMonth));
     this.ext.set(p.retentionReplayExtendedDays ? String(p.retentionReplayExtendedDays) : '');
+    this.loaded.set(this.typed());
   }
 
   /** Asks first when a duration goes down. */
