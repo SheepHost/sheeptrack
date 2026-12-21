@@ -9,14 +9,15 @@ import { Button, Sheet } from '../../ui';
 import { analysis, errorMessage } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
 import { HelpLink } from '../help/help-link';
+import { ProjectGate } from '../observe/project-gate';
 
 /** Saved dashboards (FR-ADV): list, create, open. Widgets are added from Insights / Funnels / Retention. */
 @Component({
   selector: 'st-dashboards-page',
-  imports: [HelpLink, AnalysisState, Button, Sheet, RouterLink],
+  imports: [ProjectGate, HelpLink, AnalysisState, Button, Sheet, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page">
+    <st-project-gate><div class="page">
       <div class="page-head">
         <h1>{{ t('nav.dashboards') }}</h1><st-help-link view="dashboards" />
         <div class="actions">
@@ -45,7 +46,7 @@ import { HelpLink } from '../help/help-link';
           <button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!name().trim()" (click)="create()">{{ t('ana.save') }}</button>
         </ng-container>
       </st-sheet>
-    </div>
+    </div></st-project-gate>
   `,
   styles: [`.cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-4); }
     a.card { display: grid; gap: var(--sp-2); text-decoration: none; color: inherit; min-height: 88px; align-content: start; transition: transform var(--dur-instant) var(--ease); } a.card:hover { background: var(--surface-2); } a.card:active { transform: scale(.985); }

@@ -10,15 +10,16 @@ import { deniedText } from '../observe/denied';
 import { Badge, Button, Column, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl, Select, Table, Toasts, Toggle } from '../../ui';
 import { canWriteFlag } from './flag.model';
 import { HelpLink } from '../help/help-link';
+import { ProjectGate } from '../observe/project-gate';
 
 const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30 * 864e5 };
 
 @Component({
   selector: 'st-flags-page',
-  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl, Select, Table, Toggle],
+  imports: [ProjectGate, HelpLink, Badge, Button, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl, Select, Table, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page">
+    <st-project-gate><div class="page">
       <div class="page-head">
         <h1>{{ t('flags.title') }}</h1><st-help-link view="flags" />
         @if ((loading() || allRows().length) && ws.can('manage_flags')) { <button st-button variant="primary" type="button" (click)="create()"><st-icon [icon]="plus" [size]="16" /> {{ t('flags.new') }}</button> }
@@ -66,7 +67,7 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
           <button empty-action st-button type="button" (click)="reset()">{{ t('flags.clear') }}</button>
         </st-table>
       }
-    </div>
+    </div></st-project-gate>
     <st-confirm-sheet [(open)]="confirm" [title]="t('flags.prodToggleTitle', { state: confirmNext() ? t('flags.on') : t('flags.off') })"
       [message]="t('flags.prodToggleMsg', { key: confirmRow()?.key ?? '' })" [confirmLabel]="confirmNext() ? t('flags.turnOn') : t('flags.turnOff')" (confirmed)="applyToggle()" />
   `,
