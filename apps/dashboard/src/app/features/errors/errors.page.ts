@@ -8,6 +8,7 @@ import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, Input, Select, Table } from '../../ui';
 import { LoadError } from '../observe/load-error';
 import { ISSUE_SORTS, STATUS_FILTERS, StatusFilter, parseIssueParams, toIssuesQuery } from './errors.logic';
+import { everReceived } from '../observe/ever-received';
 import { ProjectGate } from '../observe/project-gate';
 import { HelpLink } from '../help/help-link';
 
@@ -28,7 +29,8 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
       </div>
       @if (error()) { <st-load-error (retry)="retry()" /> }
       <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.errors')" [stack]="true"
-        [emptyTitle]="status() === 'active' && !q() ? t('errors.empty') : t('errors.noMatch')" [emptyHelp]="'erreurs-et-sourcemaps'" [emptyText]="status() === 'active' && !q() ? t('errors.emptyText') : ''" (rowClick)="open($event)">
+        [emptyTitle]="received() === false ? t('events.empty') : plain() ? t('errors.empty') : t('errors.noMatch')" [emptyHelp]="'erreurs-et-sourcemaps'" [emptyText]="received() === false ? t('events.emptyText') : plain() ? t('errors.emptyText') : ''" (rowClick)="open($event)">
+        @if (received() === false) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="global.params()">{{ t('overview.install') }}</a> }
         <ng-template #stCell let-row let-col="col">
           @switch (col.key) {
             @case ('title') { <strong class="title" [title]="row.title">{{ row.title }}</strong> }
@@ -69,7 +71,7 @@ export class ErrorsPage {
   private readonly api = inject(ObserveApi);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
-  private readonly global = inject(GlobalFilters);
+  protected readonly global = inject(GlobalFilters);
   protected readonly tone = statusTone;
 
   private readonly params = toSignal(this.route.queryParams.pipe(map(parseIssueParams)), { initialValue: parseIssueParams({}) });
@@ -89,6 +91,11 @@ export class ErrorsPage {
   private bounds: Bounds | null = null;
   /** The last failed call: "Retry" repeats it, so the pages already loaded stay. */
   private failedReset = true;
+
+  /** The default list: active errors, no search. */
+  protected readonly plain = computed(() => this.status() === 'active' && !this.q());
+  /** "No active error" is only good news once the project sends something. */
+  protected readonly received = everReceived(() => !this.loading() && !this.error() && !this.rows().length && this.plain());
 
   constructor() {
     effect(() => { const p = this.params(); this.global.value(); untracked(() => { this.draft.set(p.q ?? ''); void this.load(true); }); });
