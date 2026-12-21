@@ -293,7 +293,8 @@ export class Shell {
       // A custom role that took replays or personal data away hides those views (the server refuses them anyway).
       n('trends', TrendingUp, A), n('funnels', Funnel, A), n('retention', Repeat, A), n('paths', Route, A), ...(this.ws.can('view_personal_data') ? [n('events', Activity, A)] : []),
       ...(this.ws.can('view_replays') ? [n('sessions', Play, A)] : []), n('heatmaps', Flame, A), n('errors', Bug, A),
-      n('flags', Flag, P), n('experiments', FlaskConical, P), n('cohorts', Users, P), n('dashboards', LayoutDashboard, P), n('alerts', Bell, P),
+      n('flags', Flag, P), n('experiments', FlaskConical, P), n('cohorts', Users, P), n('dashboards', LayoutDashboard, P),
+      ...(this.ws.canWrite() ? [n('alerts', Bell, P)] : []), // members and above: the server refuses alerts to viewers
       // Settings > Consent has its own entry under "Piloter": Settings is not highlighted there.
       { ...n('settings', SettingsIcon, '', true), except: [CONSENT] }, n('organization', Building2, '', true),
       ...(this.auth.isOperator() ? [n('admin', ShieldUser, '', true)] : []), n('help', BookOpen, ''),
@@ -353,10 +354,12 @@ export class Shell {
   protected readonly projectOptions = computed(() => {
     const org = this.filters.value().org;
     const list: Option[] = this.ws.projects().filter((p) => !org || p.organizationId === org).map((p) => ({ value: p.id, label: p.name }));
-    return [...(list.length ? list : [{ value: '', label: this.t('filters.noProject') }]), { value: NEW, label: `+ ${this.t('projects.new')}` }, { value: MANAGE, label: this.t('projects.manage') }];
+    return [...(list.length ? list : [{ value: '', label: this.t('filters.noProject') }]), ...(this.canCreate() ? [{ value: NEW, label: `+ ${this.t('projects.new')}` }] : []), { value: MANAGE, label: this.t('projects.manage') }];
   });
   protected readonly envOptions = computed(() => [{ value: '', label: this.t('filters.envAll') }, { value: 'prod', label: 'prod' }, { value: 'dev', label: 'dev' }]);
   protected readonly range = computed<DateRange>(() => { const f = this.filters.value(); return { range: f.range, from: f.from, to: f.to }; });
+  /** Creating a project needs the admin role (same rule as the Projects page). */
+  private readonly canCreate = computed(() => ['owner', 'admin'].includes(this.ws.org()?.role ?? ''));
 
   constructor() {
     // A 403 capability_required: say which part of the role is missing, in the user's language (pages show their own generic error).

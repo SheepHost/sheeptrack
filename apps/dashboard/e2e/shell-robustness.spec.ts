@@ -115,3 +115,25 @@ test('malformed saved draft in localStorage is ignored and cleaned up', async ({
   expect(errors).toEqual([]);
   expect(await page.evaluate(() => localStorage.getItem('st.draft.insights.project-1'))).toBeNull();
 });
+
+for (const [role, alerts, create] of [['viewer', 0, 0], ['member', 1, 0], ['admin', 1, 1]] as const) {
+  test(`menus offer a ${role} only what the role may open`, async ({ page }) => {
+    const orgs = [{ ...me.organizations[0], role }];
+    await mockApi(page, async (path, reply) => {
+      if (path === '/api/v1/me') { await reply({ ...me, organizations: orgs }); return true; }
+      if (path === '/api/v1/organizations') { await reply(orgs); return true; }
+      return false;
+    });
+    await page.goto('/overview');
+    await expect(page.locator('st-sidebar').getByRole('link', { name: 'Dashboards' })).toBeVisible();
+    await expect(page.locator('st-sidebar').getByRole('link', { name: 'Alerts' })).toHaveCount(alerts);
+    await expect(page.locator('st-select.proj option', { hasText: 'New project' })).toHaveCount(create);
+    // an entry that is an action does not stay selected as if it were the project
+    await page.locator('st-select.proj select').selectOption('__manage');
+    await expect(page).toHaveURL(/\/projects/);
+    await expect(page.locator('st-select.proj select')).toHaveValue('project-1');
+    await page.keyboard.press('Control+k');
+    await expect(page.getByRole('option', { name: /^Dashboards/ })).toBeVisible();
+    await expect(page.getByRole('option', { name: /^Alerts/ })).toHaveCount(alerts);
+  });
+}
