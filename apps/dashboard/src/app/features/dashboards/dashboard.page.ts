@@ -19,7 +19,7 @@ import { patchAt, removeAt } from '../../core/list';
 
 /** One dashboard: grid of saved widgets (rename, resize, reorder, remove, reopen in its view) and chart annotations. */
 /** A widget's failure: a refusal of the member's custom role on personal data (role changed since the page loaded) reads like the local check. */
-function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
+function refusalOf(t: I18n['t'], e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
   const body = (e as { status?: number; error?: { error?: string; capability?: string; reason?: string } }).error;
   if ((e as { status?: number }).status === 403 && body?.error === 'capability_required' && body.capability === 'view_personal_data')
     return { denied: body.reason === 'breakdown' || body.reason === 'cohort' ? body.reason : 'property_filter' };
@@ -37,7 +37,7 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
         <!-- the name is the title and can be edited in place: it reads as the h1 until hovered or focused -->
         <input dh-title class="title" maxlength="100" [value]="name()" [attr.aria-label]="t('ana.name')" [readOnly]="!ws.can('edit_dashboards')" (input)="typeName($any($event.target).value)" (blur)="rename()" (keydown.enter)="$any($event.target).blur()" />
         <div dh-actions>
-          @if (ws.can('edit_dashboards')) { <a st-button variant="secondary" routerLink="/trends" [queryParams]="filters.params()">{{ t('dashboards.addWidget') }}</a> }
+          @if (ws.can('edit_dashboards')) { <a st-button variant="secondary" routerLink="/trends" [queryParams]="filters.params()">{{ t('dashboards.addHere') }}</a> }
           <button st-button variant="secondary" type="button" [attr.aria-expanded]="notesOpen()" (click)="notesOpen.set(!notesOpen())">{{ t('dashboards.annotations') }} ({{ notes().length }})</button>
           @if (ws.can('edit_dashboards')) { <button st-button variant="secondary" type="button" data-testid="reports-open" [attr.aria-expanded]="reportsOpen()" (click)="reportsOpen.set(!reportsOpen())">{{ t('reports.action') }}</button> }
           @if (ws.can('edit_dashboards')) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button> }
@@ -46,12 +46,13 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
 
       @if (notesOpen()) {
         <section class="card notes" [attr.aria-label]="t('dashboards.annotations')">
-          <form class="form-row" (submit)="$event.preventDefault(); addNote()">
+          @if (ws.can('edit_dashboards')) { <form class="form-row" (submit)="$event.preventDefault(); addNote()">
             <label class="field"><span>{{ t('dashboards.noteDate') }}</span><input class="f" type="date" [value]="noteDate()" (input)="noteDate.set($any($event.target).value)" /></label>
             <label class="field grow"><span>{{ t('dashboards.noteText') }}</span><input class="f" [value]="noteText()" maxlength="500" (input)="noteText.set($any($event.target).value)" /></label>
             <button st-button variant="primary" type="submit" [disabled]="!noteText().trim() || !noteDate()">{{ t('ana.save') }}</button>
-          </form>
-          <ul>@for (n of notes(); track n.id) { <li><span class="num muted">{{ noteDay(n) }}</span><span>{{ n.text }}</span><st-icon-button icon="delete" [label]="t('ana.delete')" (pressed)="removeNote(n)" /></li> }</ul>
+          </form> }
+          @if (!notes().length) { <p class="muted small none">{{ t('dashboards.noNotes') }}</p> }
+          <ul>@for (n of notes(); track n.id) { <li><span class="num muted">{{ noteDay(n) }}</span><span>{{ n.text }}</span>@if (ws.can('edit_dashboards')) { <st-icon-button icon="delete" [label]="t('ana.delete')" (pressed)="removeNote(n)" /> }</li> }</ul>
         </section>
       }
 
@@ -68,7 +69,7 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
                   <st-icon-button icon="down" [label]="t('ana.moveDown')" [disabled]="i === widgets().length - 1" (pressed)="move(i, 1)" />
                   <st-icon-button icon="wide" [label]="t('dashboards.wide')" [toggled]="w.layout?.w === 2" (pressed)="toggleWide(i)" />
                   <st-icon-button icon="edit" [label]="t('ana.edit')" (pressed)="retitle(i)" />
-                  <st-icon-button icon="delete" [label]="t('ana.delete')" (pressed)="remove(i)" />
+                  <st-icon-button icon="delete" [label]="t('ana.delete')" (pressed)="removing.set(w); removeOpen.set(true)" />
                 </div> }
               </header>
               @if (result(w); as res) {
@@ -82,6 +83,7 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
         </div>
       </st-analysis-state>
       <st-confirm-sheet [(open)]="del" [title]="t('dashboards.deleteTitle')" [message]="t('dashboards.deleteMsg', { name: name() })" [confirmLabel]="t('ana.delete')" [danger]="true" (confirmed)="removeDashboard()" />
+      <st-confirm-sheet [(open)]="removeOpen" [title]="t('dashboards.removeTitle')" [message]="t('dashboards.removeMsg', { name: removing()?.title ?? '' })" [confirmLabel]="t('ana.delete')" [danger]="true" (confirmed)="remove(indexOf(removing()))" />
     </div>
   `,
   styles: [`
@@ -101,7 +103,7 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
     @media (max-width: 800px) { .widget header st-icon-button[icon='wide'] { display: none; } }
     /* "Open →": a real touch target, as wide as its text only */
     .widget > a.small { justify-self: start; display: inline-flex; align-items: center; min-height: var(--hit); }
-    .err { color: var(--danger-text); margin: 0; } .denied { margin: 0; } .notes ul { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: grid; gap: var(--sp-1); } .notes li { display: flex; gap: var(--sp-3); align-items: center; } .notes li span:nth-child(2) { flex: 1; } .grow { flex: 1 1 200px; }`],
+    .err { color: var(--danger-text); margin: 0; } .none { margin: 0; } .denied { margin: 0; } .notes ul { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: grid; gap: var(--sp-1); } .notes li { display: flex; gap: var(--sp-3); align-items: center; } .notes li span:nth-child(2) { flex: 1; } .grow { flex: 1 1 200px; }`],
 })
 export class DashboardPage {
   readonly id = input.required<string>();
@@ -130,6 +132,9 @@ export class DashboardPage {
   private nameEdited = false;
   private nameOf = '';
   protected readonly del = signal(false);
+  /** The widget whose removal is being confirmed. */
+  protected readonly removing = signal<Widget | null>(null);
+  protected readonly removeOpen = signal(false);
   protected readonly notesOpen = signal(false);
   protected readonly reportsOpen = signal(false);
   protected readonly notes = signal<Annotation[]>([]);
@@ -159,7 +164,7 @@ export class DashboardPage {
         if (denied) return of({ i, r: { id: w.id ?? '', type: w.type, denied } as WidgetResult });
         return this.api.run<unknown>(p, w.type, withToolbar(w.params ?? {}, bar)).pipe(
           map((result) => ({ i, r: { id: w.id ?? '', type: w.type, result } as WidgetResult })),
-          catchError((e) => of({ i, r: { id: w.id ?? '', type: w.type, ...refusalOf(e) } as WidgetResult })),
+          catchError((e) => of({ i, r: { id: w.id ?? '', type: w.type, ...refusalOf(this.t, e) } as WidgetResult })),
         );
       }, 2),
       toArray(),
@@ -240,6 +245,7 @@ export class DashboardPage {
   }
   protected move(i: number, by: number) { this.editWidget(i, (cur, j) => moveItem(cur, j, by)); }
   protected toggleWide(i: number) { this.editWidget(i, (cur, j) => cur.map((w, k) => (k === j ? { ...w, layout: { ...w.layout, w: w.layout?.w === 2 ? 1 : 2 } } : w))); }
+  protected indexOf(w: Widget | null): number { return this.widgets().findIndex((x) => x === w || (!!w?.id && x.id === w.id)); }
   protected remove(i: number) { this.editWidget(i, (cur, j) => removeAt(cur, j)); }
   protected retitle(i: number) {
     const t = prompt(this.t('dashboards.widgetTitle'), this.widgets()[i]?.title)?.trim(); // native prompt: one-line rename, no extra sheet to maintain

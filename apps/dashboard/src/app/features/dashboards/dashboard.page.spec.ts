@@ -253,7 +253,7 @@ describe('DashboardPage title', () => {
 describe('DashboardPage read-only (real template)', () => {
   async function mount(canWrite: boolean) {
     const real = (id: string): Widget => ({ id, title: id, type: 'trends', params: { interval: 'day', series: [{ id: 'A', event: 'x', math: 'total' }], filters: {} } as never });
-    const api = { dashboard: () => of({ ...dash([]), widgets: [real('a'), real('b')] }), run: () => of({ interval: 'day', buckets: [], series: [] }), annotations: () => of([]), updateDashboard: vi.fn() };
+    const api = { dashboard: () => of({ ...dash([]), widgets: [real('a'), real('b')] }), run: () => of({ interval: 'day', buckets: [], series: [] }), annotations: () => of([]), updateDashboard: vi.fn<(...a: never[]) => unknown>() };
     TestBed.configureTestingModule({
       providers: [
         { provide: Workspace, useValue: { project: signal({ id: 'p1' }), canWrite: () => canWrite, can: () => canWrite } },
@@ -268,13 +268,38 @@ describe('DashboardPage read-only (real template)', () => {
     f.componentRef.setInput('id', 'd1');
     f.detectChanges();
     await vi.waitFor(() => { f.detectChanges(); expect((f.nativeElement as HTMLElement).querySelectorAll('section.widget')).toHaveLength(2); });
-    return { el: f.nativeElement as HTMLElement, i18n: TestBed.inject(I18n) };
+    return { f, api, el: f.nativeElement as HTMLElement, i18n: TestBed.inject(I18n) };
   }
+
+  it('the bin asks before it removes a widget', async () => {
+    const { f, api, el, i18n } = await mount(true);
+    api.updateDashboard.mockImplementation((_p: string, _id: string, b: { widgets: Widget[] }) => of({ ...dash([]), widgets: b.widgets }));
+    const label = i18n.t('ana.delete');
+    el.querySelectorAll('section.widget')[1].querySelector<HTMLElement>(`button[aria-label="${label}"]`)!.click();
+    f.detectChanges(); await flush();
+    expect(api.updateDashboard).not.toHaveBeenCalled();
+    const sheet = [...document.querySelectorAll('dialog')].find((d) => d.textContent!.includes(i18n.t('dashboards.removeMsg', { name: 'b' })))!;
+    [...sheet.querySelectorAll('button')].find((b) => b.textContent!.trim() === label)!.click();
+    await flush();
+    expect(api.updateDashboard.mock.calls.map((c) => ids((c as unknown as [string, string, { widgets: Widget[] }])[2].widgets))).toEqual([['a']]);
+  });
+
+  it('a viewer reads the notes without the form and the bins that would be refused', async () => {
+    for (const can of [false, true]) {
+      TestBed.resetTestingModule();
+      const { f, el, i18n } = await mount(can);
+      const p = f.componentInstance as unknown as { notes: { set(v: object[]): void }; notesOpen: { set(v: boolean): void } };
+      p.notes.set([{ id: 'n1', ts: '2026-11-01T00:00:00Z', text: 'Launch' }]); p.notesOpen.set(true); f.detectChanges();
+      const card = el.querySelector('section.notes')!;
+      expect(card.textContent).toContain('Launch');
+      expect([!!card.querySelector('form'), !!card.querySelector(`button[aria-label="${i18n.t('ana.delete')}"]`)]).toEqual([can, can]);
+    }
+  });
 
   it('a viewer sees the widgets but none of the edit controls, and the title is read-only', async () => {
     const { el, i18n } = await mount(false);
     const labels = [...el.querySelectorAll('button, a')].filter((x) => !x.closest('dialog')).map((x) => x.getAttribute('aria-label') ?? x.textContent?.trim());
-    for (const k of ['ana.moveUp', 'ana.moveDown', 'dashboards.wide', 'ana.edit', 'ana.delete', 'dashboards.addWidget']) expect(labels, k).not.toContain(i18n.t(k));
+    for (const k of ['ana.moveUp', 'ana.moveDown', 'dashboards.wide', 'ana.edit', 'ana.delete', 'dashboards.addHere']) expect(labels, k).not.toContain(i18n.t(k));
     expect(el.querySelector<HTMLInputElement>('input.title')!.readOnly).toBe(true);
     expect(labels).toContain(i18n.t('dashboards.annotations') + ' (0)'); // reading annotations stays available
   });
@@ -282,7 +307,7 @@ describe('DashboardPage read-only (real template)', () => {
   it('a member gets the controls', async () => {
     const { el, i18n } = await mount(true);
     const labels = [...el.querySelectorAll('button, a')].filter((x) => !x.closest('dialog')).map((x) => x.getAttribute('aria-label') ?? x.textContent?.trim());
-    for (const k of ['ana.moveUp', 'ana.moveDown', 'dashboards.wide', 'ana.edit', 'ana.delete', 'dashboards.addWidget']) expect(labels, k).toContain(i18n.t(k));
+    for (const k of ['ana.moveUp', 'ana.moveDown', 'dashboards.wide', 'ana.edit', 'ana.delete', 'dashboards.addHere']) expect(labels, k).toContain(i18n.t(k));
     expect(el.querySelector<HTMLInputElement>('input.title')!.readOnly).toBe(false);
   });
 });

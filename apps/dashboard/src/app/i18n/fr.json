@@ -146,6 +146,7 @@
   "reports.failed": "Ça n'a pas marché. Réessayez.",
   "dashboards.noteDate": "Date",
   "dashboards.noteText": "Note (affichée sur les graphiques)",
+  "dashboards.noNotes": "Aucune annotation dans ce projet.",
   "dashboards.empty": "Ce tableau de bord est vide",
   "dashboards.emptyText": "Construisez une analyse, puis utilisez « Ajouter à un tableau de bord ».",
   "dashboards.wide": "Pleine largeur",

@@ -146,6 +146,7 @@
   "reports.failed": "This did not work. Try again.",
   "dashboards.noteDate": "Date",
   "dashboards.noteText": "Note (shown on charts)",
+  "dashboards.noNotes": "No annotations in this project.",
   "dashboards.empty": "This dashboard is empty",
   "dashboards.emptyText": "Build an analysis, then use \"Add to dashboard\".",
   "dashboards.wide": "Toggle full width",
