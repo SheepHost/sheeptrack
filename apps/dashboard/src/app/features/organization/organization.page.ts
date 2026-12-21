@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, NavigationEnd, ParamMap, Router } from '@angular/router';
+import { NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { filter, firstValueFrom, Observable } from 'rxjs';
 import { AuthApi } from '../../core/api';
@@ -37,7 +38,7 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
 
 @Component({
   selector: 'st-organization-page',
-  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationRoles, OrganizationS3Export, OrganizationBilling, OrganizationScim, OrganizationSso, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
+  imports: [HelpLink, NgTemplateOutlet, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationRoles, OrganizationS3Export, OrganizationBilling, OrganizationScim, OrganizationSso, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -45,12 +46,18 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
         <h1>{{ t('nav.organization') }}</h1><st-help-link view="organization" />
         <div class="row">
           @if (ws.orgs().length > 1) { <st-select [label]="t('filters.org')" [hideLabel]="true" [options]="orgOptions()" [value]="ws.org()?.id ?? ''" (valueChange)="ws.selectOrg($event)" /> }
-          @if (auth.tenancy() === 'multi') { <button st-button type="button" (click)="openNewOrg()">{{ t('org.new') }}</button> }
+          @if (auth.tenancy() === 'multi' && !ws.noOrg()) { <button st-button type="button" (click)="openNewOrg()">{{ t('org.new') }}</button> }
         </div>
       </div>
 
       @if (!ws.org()) {
-        <st-empty-state [title]="t('org.none')" />
+        @if (ws.noOrg() && auth.tenancy() === 'multi') {
+          <section class="card stack first" aria-labelledby="first-org" data-test="first-org">
+            <h2 id="first-org">{{ t('org.none') }}</h2>
+            <p class="muted">{{ t('org.none.create') }}</p>
+            <ng-container [ngTemplateOutlet]="orgForm" />
+          </section>
+        } @else { <st-empty-state [title]="t('org.none')" [description]="ws.noOrg() ? t('org.none.ask') : ''" /> }
       } @else {
         <div class="scroll"><st-segmented [label]="t('nav.organization')" [options]="tabs()" [(value)]="tab" /></div>
 
@@ -170,12 +177,13 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
       </form>
     </st-sheet>
 
-    <st-sheet [(open)]="newOrg" [title]="t('org.new')">
+    <ng-template #orgForm>
       <form class="stack" (submit)="createOrg($event)" novalidate>
         <st-input [label]="t('projects.name')" [required]="true" [(value)]="orgName" [error]="nameError()" />
         <div class="row"><button st-button variant="primary" type="submit" [loading]="busy()">{{ t('org.create') }}</button></div>
       </form>
-    </st-sheet>
+    </ng-template>
+    <st-sheet [(open)]="newOrg" [title]="t('org.new')"><ng-container [ngTemplateOutlet]="orgForm" /></st-sheet>
 
     <st-confirm-sheet [open]="!!removing()" (openChange)="$event || removing.set(null)" [title]="t('org.remove')" [message]="t('org.removeConfirm', { email: removing()?.email ?? '' })"
       [danger]="true" [confirmLabel]="t('org.remove')" (confirmed)="remove()" />
@@ -185,6 +193,7 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
       [danger]="true" [confirmLabel]="t('org.revoke')" (confirmed)="revoke()" />
   `,
   styles: `
+    .first { max-width: 40rem; justify-self: center; width: 100%; }
     .scroll { overflow-x: auto; } .card { min-width: 0; }
     .err { color: var(--danger-text); } .tight { gap: var(--sp-1); flex-wrap: nowrap; }
     .sel { min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
@@ -475,7 +484,7 @@ export class OrganizationPage {
       this.toasts.show(this.t('org.leave.done'), 'success');
       // The server moved the session to another organization; reload the list and the session, then the selection effect follows.
       this.auth.setMe(await firstValueFrom(this.authApi.me()));
-      await this.ws.refresh();
+      await this.ws.left(o.id, this.auth.sessionOrg());
     } catch (err) {
       this.leaving.set(false);
       this.leaveError.set(this.t(err instanceof HttpErrorResponse && err.status === 409 ? 'org.leave.lastOwner' : 'org.leave.failed'));

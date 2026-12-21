@@ -121,6 +121,73 @@ describe('Workspace loading', () => {
     expect(ws.loading()).toBe(false);
   });
 
+  describe('organizations the session no longer matches', () => {
+    let list: typeof orgs, switched: string[], projectAnswer: () => unknown;
+    /** `session` is the organization the server session is bound to; `url` what the address names. */
+    async function start(session: string | null, url: string): Promise<Workspace> {
+      switched = [];
+      TestBed.configureTestingModule({
+        providers: [
+          provideRouter([{ path: 'overview', children: [] }]),
+          { provide: OrganizationsApi, useValue: { list: () => of(list) } },
+          { provide: ProjectsApi, useValue: { list: () => projectAnswer() } },
+          { provide: AuthApi, useValue: { switchOrg: (org: string) => { switched.push(org); return of(me(org)); } } },
+        ],
+      });
+      await TestBed.inject(Router).navigateByUrl(url);
+      TestBed.inject(Auth).setMe({ ...me('X'), currentOrganizationId: session });
+      const ws = TestBed.inject(Workspace);
+      await settle();
+      return ws;
+    }
+    const forbidden = () => throwError(() => new Error('403'));
+    beforeEach(() => localStorage.removeItem('st.workspace'));
+
+    it.each([['Z', '/overview?org=Z'], [null, '/overview']])('session on %s, missing from the list: binds the session to an organization that is in it', async (session, url) => {
+      list = orgs.slice(0, 2);
+      projectAnswer = () => (TestBed.inject(Auth).sessionOrg() === 'X' ? of([project('x1', 'X')]) : forbidden());
+      const ws = await start(session, url);
+      expect(switched).toEqual(['X']);
+      expect(ws.org()?.id).toBe('X');
+      expect(ws.project()?.id).toBe('x1');
+      expect(ws.loadError()).toBe(false);
+      expect(ws.noOrg()).toBe(false);
+    });
+
+    it('no organization at all is not an error: it says so once the list is known, and creating one recovers', async () => {
+      list = []; projectAnswer = () => (TestBed.inject(Auth).sessionOrg() === 'X' ? of([]) : forbidden());
+      const ws = await start(null, '/overview');
+      expect({ none: ws.noOrg(), error: ws.loadError(), loading: ws.loading() }).toEqual({ none: true, error: false, loading: false });
+      list = [orgs[0]];
+      await ws.refresh(); ws.selectOrg('X'); await settle();
+      expect(switched).toEqual(['X']);
+      expect({ org: ws.org()?.id, none: ws.noOrg(), error: ws.loadError() }).toEqual({ org: 'X', none: false, error: false });
+    });
+
+    it('projects failing alone keep the organizations and offer a retry', async () => {
+      list = orgs; projectAnswer = () => throwError(() => new Error('500'));
+      const ws = await start('X', '/overview?org=X');
+      expect(ws.loadError()).toBe(true);
+      expect(ws.org()?.id).toBe('X');
+      expect(switched).toEqual([]);
+      projectAnswer = () => of([project('x1', 'X')]);
+      await ws.refresh(); await settle();
+      expect(ws.loadError()).toBe(false);
+      expect(ws.project()?.id).toBe('x1');
+    });
+
+    it('leaving the last organization, or one of two, needs no reload and shows no "not found" notice', async () => {
+      list = orgs.slice(0, 2); projectAnswer = () => of([]);
+      const ws = await start('X', '/overview?org=X'), auth = TestBed.inject(Auth);
+      list = [orgs[1]]; auth.setMe(me('Y'));
+      await ws.left('X', 'Y'); await settle();
+      expect({ org: ws.org()?.id, miss: ws.linkMiss() }).toEqual({ org: 'Y', miss: null });
+      list = []; projectAnswer = forbidden; auth.setMe({ ...me('Y'), currentOrganizationId: null });
+      await ws.left('Y', null); await settle();
+      expect({ none: ws.noOrg(), miss: ws.linkMiss(), error: ws.loadError() }).toEqual({ none: true, miss: null, error: false });
+    });
+  });
+
   describe('silent refresh (after a write)', () => {
     let orgCalls: number, projectCalls: number, projects: ReturnType<typeof project>[], projectAnswer: () => unknown;
     beforeEach(async () => {

@@ -360,6 +360,10 @@ export class Shell {
       const hit = net.capabilityDenied();
       if (hit) untracked(() => toasts.show(this.ws.restriction()?.inactive ? this.t('capability.inactive') : this.t('capability.denied', { action: this.t('capability.' + hit.capability) }), 'error'));
     });
+    // No organization left: every other screen needs one, so lead to the page that creates it. The account and the help stay reachable.
+    effect(() => {
+      if (this.ws.noOrg() && !['/organization', '/account', '/help', '/admin'].some((p) => isUnder(this.url(), p))) untracked(() => void this.router.navigate(['/organization'], { replaceUrl: true }));
+    });
     inject(LanguageSync); // the language of the e-mails the server sends follows the one chosen here
     if (typeof matchMedia === 'function') {
       const mq = matchMedia('(max-width: 900px)');

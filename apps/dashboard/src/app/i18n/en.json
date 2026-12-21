@@ -1224,6 +1224,8 @@
   "org.createFailed": "Could not create the organization.",
   "org.created.stale": "Organization created, but the list could not be reloaded: reload the page.",
   "org.none": "No organization",
+  "org.none.create": "Create your organization to continue: it holds your projects and your team. To join an existing one, ask one of its admins for an invitation.",
+  "org.none.ask": "Ask an admin of this instance for an invitation.",
   "org.adminOnly": "Only owners and admins can see this.",
   "org.members": "Members",
   "org.members.empty": "No member",

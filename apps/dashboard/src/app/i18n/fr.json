@@ -1224,6 +1224,8 @@
   "org.createFailed": "Impossible de créer l'organisation.",
   "org.created.stale": "Organisation créée, mais la liste n'a pas pu être rechargée : rechargez la page.",
   "org.none": "Aucune organisation",
+  "org.none.create": "Créez votre organisation pour continuer : elle regroupe vos projets et votre équipe. Pour en rejoindre une existante, demandez une invitation à l'un de ses administrateurs.",
+  "org.none.ask": "Demandez une invitation à un administrateur de cette instance.",
   "org.adminOnly": "Seuls les propriétaires et administrateurs peuvent voir ceci.",
   "org.members": "Membres",
   "org.members.empty": "Aucun membre",
