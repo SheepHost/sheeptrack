@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, Input, Skeleton, Toasts, Toggle } from '../../ui';
@@ -47,11 +47,11 @@ const toText = (l: AdminLimits | undefined): Q => Object.fromEntries(QUOTAS.map(
       <section class="card stack" aria-labelledby="b-products">
         <h2 id="b-products">{{ t('admin.billing.catalog') }}</h2>
         <p class="muted small">{{ t('admin.billing.catalogHint') }}</p>
-        @for (p of catalog()!.products; track p.key) {
+        @for (p of products(); track p.key) {
           <div class="product" [attr.data-test]="'product-' + p.key">
             <div class="between">
               <div><strong>{{ p.name }}</strong>&ngsp;<span class="mono small muted">{{ p.key }}</span><p class="muted small">{{ p.description }}</p></div>
-              <st-toggle [label]="t('admin.billing.sold', { name: p.name })" [checked]="p.active" [disabled]="!!busy()" (checkedChange)="setActive(p, $event)" />
+              @if (p.kind === 'plan' || p.active) { <st-toggle [label]="t('admin.billing.sold', { name: p.name })" [checked]="p.active" [disabled]="!!busy()" (checkedChange)="setActive(p, $event)" /> }
             </div>
             @if (p.prices.length) {
               <ul class="prices" role="list">
@@ -69,10 +69,12 @@ const toText = (l: AdminLimits | undefined): Q => Object.fromEntries(QUOTAS.map(
                 }
               </ul>
             } @else { <p class="muted small">{{ t('admin.billing.noPrice') }}</p> }
-            <form class="add" (submit)="addPrice($event, p)" novalidate>
-              <st-input [label]="t('admin.billing.addPrice')" placeholder="price_…" [value]="draft()[p.key] ?? ''" (valueChange)="setDraft(p.key, $event)" [error]="draftError()[p.key] ?? ''" />
-              <button st-button type="submit" [loading]="busy() === 'add:' + p.key" [disabled]="!!busy()">{{ t('admin.billing.add') }}</button>
-            </form>
+            @if (p.kind === 'plan') {
+              <form class="add" (submit)="addPrice($event, p)" novalidate>
+                <st-input [label]="t('admin.billing.addPrice')" placeholder="price_…" [value]="draft()[p.key] ?? ''" (valueChange)="setDraft(p.key, $event)" [error]="draftError()[p.key] ?? ''" />
+                <button st-button type="submit" [loading]="busy() === 'add:' + p.key" [disabled]="!!busy()">{{ t('admin.billing.add') }}</button>
+              </form>
+            }
           </div>
         }
       </section>
@@ -135,6 +137,8 @@ export class AdminBillingPage {
 
   protected readonly status = signal<AdminBillingStatus | null>(null);
   protected readonly catalog = signal<AdminBilling | null>(null);
+  /** The plans, plus the older per-module products only while they still have prices to manage: nothing can be sold under those any more. */
+  protected readonly products = computed(() => (this.catalog()?.products ?? []).filter((p) => p.kind === 'plan' || p.prices.length > 0));
   protected readonly error = signal('');
   protected readonly busy = signal<string | null>(null);
   protected readonly removing = signal<AdminPrice | null>(null);
