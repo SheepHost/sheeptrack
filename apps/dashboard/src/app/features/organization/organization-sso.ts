@@ -168,6 +168,8 @@ export class OrganizationSso {
     try {
       const s = await firstValueFrom(this.api.sso(id));
       if (!this.current(id)) return;
+      // Nothing was ever set up: "SSO keeps working as configured" would be wrong, the plan simply does not include it.
+      if (s.moduleActive === false && !s.connection && !s.domains.length) { this.unavailable.set(true); return; }
       this.state.set(s);
       if (!keepForm) { this.issuer.set(s.connection?.issuer ?? ''); this.clientId.set(s.connection?.clientId ?? ''); this.enabled.set(s.connection?.enabled ?? true); }
     } catch (e) {
