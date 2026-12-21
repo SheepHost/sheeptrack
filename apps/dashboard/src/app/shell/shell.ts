@@ -61,6 +61,7 @@ const CONSENT = '/settings/consent';
               <span class="err small" role="alert">{{ t('workspace.switchFailed') }}</span>
               <button st-button variant="secondary" size="sm" type="button" (click)="ws.retry()">{{ t('ana.retry') }}</button>
             }
+            <span class="projbox">
             @if (projInitial(); as pi) { <span class="pj" aria-hidden="true">{{ pi }}</span> }
             <st-select #proj class="proj" [class.has-pj]="!!projInitial()" [chip]="true" [options]="projectOptions()" [value]="filters.value().project ?? ''" (valueChange)="pickProject($event, proj)" [label]="t('filters.project')" [hideLabel]="true" />
             @if (gh(); as g) {
@@ -167,11 +168,15 @@ const CONSENT = '/settings/consent';
     .search .ph { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     kbd { flex: none; font: 600 11px/1 var(--font-ui); padding: 5px 7px; border-radius: 7px; background: var(--hover); color: var(--glass-text-2); }
     /* Project initial: a small accent square drawn over the project capsule (the select itself stays the control). */
-    .pj { position: relative; z-index: 1; display: grid; place-items: center; width: 24px; height: 24px; margin-left: 10px; margin-right: calc(-1 * (24px + 10px + var(--sp-2)));
+    .pj { position: relative; z-index: 1; flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-left: 10px; margin-right: calc(-1 * (24px + 10px + var(--sp-2)));
       border-radius: 8px; background: var(--primary); color: var(--on-primary); font-size: var(--fs-12); font-weight: 700; pointer-events: none; }
     .appbar ::ng-deep st-select.proj.has-pj.chip .wrap > select { padding-left: 43px; }
     @media (prefers-contrast: more) { .cap { box-shadow: inset 0 0 0 1px var(--border-strong); } }
 
+    /* A long name is cut in its capsule; the initial and the select never part. */
+    .projbox { display: flex; align-items: center; gap: var(--sp-2); max-width: min(18rem, 100%); }
+    .appbar ::ng-deep st-select.proj { flex: 0 1 auto; grid-template-columns: minmax(0, 1fr); }
+    .appbar ::ng-deep st-select.proj select { max-width: 100%; }
     /* Popovers (account menu, filters, GitHub links): glass sheets in the top layer, so the toolbar's sideways scroll cannot clip them. */
     .menu-pop, .pop { margin: 0; width: min(18rem, calc(100vw - 2 * var(--sp-3))); color: var(--text); border: 0; border-radius: var(--r-card);
       background: var(--sheet-bg); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
