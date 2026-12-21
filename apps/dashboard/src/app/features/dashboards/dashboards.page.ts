@@ -38,7 +38,7 @@ import { HelpLink } from '../help/help-link';
         </ul>
       </st-analysis-state>
       <st-sheet [(open)]="sheet" [title]="t('dashboards.newDashboard')">
-        <label class="field"><span>{{ t('ana.name') }}</span><input class="f" [value]="name()" (input)="name.set($any($event.target).value)" (keydown.enter)="create()" /></label>
+        <label class="field"><span>{{ t('ana.name') }}</span><input class="f" maxlength="100" [value]="name()" (input)="name.set($any($event.target).value)" (keydown.enter)="create()" /></label>
         @if (err()) { <p class="err" role="alert">{{ err() }}</p> }
         <ng-container sheet-actions>
           <button st-button variant="ghost" type="button" (click)="sheet.set(false)">{{ t('ana.cancel') }}</button>

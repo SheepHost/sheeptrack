@@ -41,7 +41,7 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } fro
         @if (cohort(); as co) {
           <section class="card form">
             <div class="form-row">
-              <label class="field grow"><span>{{ t('ana.name') }}</span><input class="f" [value]="name()" (input)="name.set($any($event.target).value)" /></label>
+              <label class="field grow"><span>{{ t('ana.name') }}</span><input class="f" maxlength="100" [value]="name()" (input)="name.set($any($event.target).value)" /></label>
             </div>
             @if (co.kind === 'dynamic') { <st-cohort-rules [(value)]="rules" /> }
             @else if (!ws.can('view_personal_data')) { <p class="muted small" role="status" data-test="static-denied">{{ staticDenied() }}</p> }

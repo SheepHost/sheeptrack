@@ -38,7 +38,7 @@ import { ProjectGate } from '../observe/project-gate';
 
       <st-sheet [(open)]="sheet" [title]="t('cohorts.new')">
         <div class="form">
-          <label class="field"><span>{{ t('ana.name') }}</span><input class="f" [value]="name()" (input)="name.set($any($event.target).value)" /></label>
+          <label class="field"><span>{{ t('ana.name') }}</span><input class="f" maxlength="100" [value]="name()" (input)="name.set($any($event.target).value)" /></label>
           <st-segmented [options]="kinds()" [value]="kind()" [label]="t('cohorts.kind')" (valueChange)="kind.set($any($event))" />
           @if (kind() === 'dynamic') { <st-cohort-rules [(value)]="rules" /> }
           @else {

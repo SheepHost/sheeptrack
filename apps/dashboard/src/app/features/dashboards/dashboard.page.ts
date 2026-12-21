@@ -34,7 +34,7 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
       <st-back-link link="/dashboards" [query]="filters.params()" [label]="t('nav.dashboards')" />
       <st-detail-head>
         <!-- the name is the title and can be edited in place: it reads as the h1 until hovered or focused -->
-        <input dh-title class="title" [value]="name()" [attr.aria-label]="t('ana.name')" [readOnly]="!ws.can('edit_dashboards')" (input)="typeName($any($event.target).value)" (blur)="rename()" (keydown.enter)="$any($event.target).blur()" />
+        <input dh-title class="title" maxlength="100" [value]="name()" [attr.aria-label]="t('ana.name')" [readOnly]="!ws.can('edit_dashboards')" (input)="typeName($any($event.target).value)" (blur)="rename()" (keydown.enter)="$any($event.target).blur()" />
         <div dh-actions>
           @if (ws.can('edit_dashboards')) { <a st-button variant="secondary" routerLink="/trends" [queryParams]="filters.params()">{{ t('dashboards.addWidget') }}</a> }
           <button st-button variant="secondary" type="button" [attr.aria-expanded]="notesOpen()" (click)="notesOpen.set(!notesOpen())">{{ t('dashboards.annotations') }} ({{ notes().length }})</button>

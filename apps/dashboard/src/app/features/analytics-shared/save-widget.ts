@@ -17,9 +17,9 @@ const NEW = '__new__';
   template: `
     <st-sheet [(open)]="open" [title]="t('dashboards.addWidget')">
       <div class="form">
-        <label class="field"><span>{{ t('dashboards.widgetTitle') }}</span><input class="f" [value]="title()" (input)="title.set($any($event.target).value)" /></label>
+        <label class="field"><span>{{ t('dashboards.widgetTitle') }}</span><input class="f" maxlength="200" [value]="title()" (input)="title.set($any($event.target).value)" /></label>
         <st-select [options]="options()" [value]="target()" [label]="t('dashboards.target')" (valueChange)="target.set($event)" />
-        @if (target() === NEW) { <label class="field"><span>{{ t('dashboards.newName') }}</span><input class="f" [value]="newName()" (input)="newName.set($any($event.target).value)" /></label> }
+        @if (target() === NEW) { <label class="field"><span>{{ t('dashboards.newName') }}</span><input class="f" maxlength="100" [value]="newName()" (input)="newName.set($any($event.target).value)" /></label> }
         @if (err()) { <p class="err" role="alert">{{ err() }}</p> }
       </div>
       <ng-container sheet-actions>
@@ -52,7 +52,7 @@ export class SaveWidget {
     effect(() => {
       const p = this.ws.project()?.id;
       if (!this.open() || !p) return;
-      this.title.set(this.defaultTitle()); this.err.set('');
+      this.title.set(this.defaultTitle().slice(0, 200)); this.err.set('');
       void firstValueFrom(this.api.dashboards(p)).then((d) => { this.dashboards.set(d); this.target.set(d[0]?.id ?? NEW); }).catch(() => this.target.set(NEW));
     });
   }
