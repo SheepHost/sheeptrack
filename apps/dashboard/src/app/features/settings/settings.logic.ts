@@ -20,6 +20,24 @@ export function parseParentOrigins(text: string): { origins: string[]; invalid: 
   return { origins, invalid };
 }
 
+/** What is wrong with a name (project, key, organization), '' when it is fine. The server takes 1 to 100 characters. */
+export function nameProblem(t: (key: string) => string, name: string): string {
+  const n = name.trim();
+  return !n ? t('auth.required') : n.length > 100 ? t('common.nameTooLong') : '';
+}
+
+/** English sentences the server gives for the failures an admin can fix (explain() in apps/server/src/github/github.service.ts and its DTO). */
+const GITHUB_ERRORS: [RegExp, string][] = [
+  [/^GitHub refused the token/, 'github.err.token'], [/^The token lacks a permission/, 'github.err.permission'], [/^Repository not found/, 'github.err.notFound'],
+  [/^GitHub rate limit reached/, 'github.err.rateLimit'], [/^GitHub (could not be reached|did not answer)/, 'github.err.unreachable'],
+  [/^Enter the token again/, 'github.tokenAgain'], [/^token must/, 'github.err.tokenShape'], [/^sourceRoot must/, 'github.err.sourceRoot'], [/^tagPrefix must/, 'github.err.tagPrefix'],
+];
+/** The same in the user's language; a sentence we do not know stays as the server wrote it. */
+export function githubError(t: (key: string) => string, message: string): string {
+  const key = GITHUB_ERRORS.find(([re]) => re.test(message))?.[1];
+  return key ? t(key) : message;
+}
+
 /** A CSS selector list the browser can parse. One more selector is appended because CSS closes an open bracket at the end of the text by itself. */
 export function isSelectorList(text: string): boolean {
   try { document.createElement('i').matches(`${text},i`); return true; } catch { return false; }

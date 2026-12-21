@@ -5,12 +5,12 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Badge, Button, ConfirmSheet, Input, Skeleton, Toasts, Toggle } from '../../ui';
 import { GithubSettings, GithubSettingsInput, SettingsApi } from './settings.api';
-import { parseNumber, parseRepo } from './settings.logic';
+import { githubError, parseNumber, parseRepo } from './settings.logic';
 
 /** Readable reason the server gave (GitHub's refusal, a validation message), else a generic one. */
-function reason(e: unknown, fallback: string): string {
+function reason(t: (key: string) => string, e: unknown): string {
   const m = e instanceof HttpErrorResponse ? (e.error as { message?: unknown } | null)?.message : null;
-  return Array.isArray(m) ? m.join(', ') : typeof m === 'string' && m ? m : fallback;
+  return Array.isArray(m) ? m.map((x) => githubError(t, String(x))).join(' ') : typeof m === 'string' && m ? githubError(t, m) : t('settings.saveFailed');
 }
 
 /** "GitHub" section of Settings > Project (admins only: it shows the webhook secret). Saved on its own, like the retention section. */
@@ -37,7 +37,7 @@ function reason(e: unknown, fallback: string): string {
                   <span class="muted small">{{ t('github.tokenEnds', { hint: s.tokenHint ?? '' }) }}</span>
                 </p>
                 @if (!s.private) { <p class="warn small">{{ t('github.publicWarning') }}</p> }
-                @if (s.lastError) { <p class="err small" role="alert">{{ s.lastError }}</p> }
+                @if (s.lastError) { <p class="err small" role="alert">{{ ghError(t, s.lastError) }}</p> }
                 @if (paused(); as until) { <p class="muted small">{{ t('github.pausedUntil', { date: i18n.date(until) }) }}</p> }
               </div>
             }
@@ -110,6 +110,7 @@ export class SettingsGithub {
   protected readonly toasts = inject(Toasts);
   protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
+  protected readonly ghError = githubError;
   protected readonly s = signal<GithubSettings | null>(null);
   protected readonly loadError = signal(false);
   protected readonly busy = signal(false);
@@ -175,7 +176,7 @@ export class SettingsGithub {
       this.fill(await firstValueFrom(this.api.setGithub(p.id, b)));
       this.toasts.show(this.t(first ? 'github.connectedToast' : 'settings.saved'), 'success');
       await this.ws.refresh({ silent: true }).catch(() => undefined); // the chip and the error pages read the repo from the project
-    } catch (err) { this.formError.set(reason(err, this.t('settings.saveFailed'))); } finally { this.busy.set(false); }
+    } catch (err) { this.formError.set(reason(this.t, err)); } finally { this.busy.set(false); }
   }
 
   protected async disconnect(): Promise<void> {
@@ -187,6 +188,6 @@ export class SettingsGithub {
       this.toasts.show(this.t('github.disconnected'), 'success');
       await this.ws.refresh({ silent: true }).catch(() => undefined);
       await this.load();
-    } catch (err) { this.toasts.show(reason(err, this.t('settings.saveFailed')), 'error'); } finally { this.busy.set(false); }
+    } catch (err) { this.toasts.show(reason(this.t, err), 'error'); } finally { this.busy.set(false); }
   }
 }

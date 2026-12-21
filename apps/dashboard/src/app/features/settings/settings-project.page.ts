@@ -10,7 +10,7 @@ import { Workspace } from '../../core/workspace';
 import { Button, ConfirmSheet, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
 import { Select } from '../../ui/select';
 import { SettingsApi } from './settings.api';
-import { diffPatch, fromPercent, isSelectorList, parseLines, parseOrigins, parseParentOrigins, toPercent } from './settings.logic';
+import { diffPatch, fromPercent, isSelectorList, nameProblem, parseLines, parseOrigins, parseParentOrigins, toPercent } from './settings.logic';
 import { Textarea } from './textarea';
 import { SettingsNoProject } from './no-project';
 import { SettingsRetention } from './settings-retention';
@@ -150,7 +150,7 @@ export class SettingsProjectPage {
   protected readonly busy = signal(false);
   protected readonly deleting = signal(false);
 
-  protected readonly nameError = computed(() => (this.name().trim() ? '' : this.t('auth.required')));
+  protected readonly nameError = computed(() => nameProblem(this.t, this.name()));
   protected readonly originsError = computed(() => {
     const { invalid } = parseOrigins(this.origins());
     return invalid.length ? this.t('settings.originsInvalid', { list: invalid.join(', ') }) : '';

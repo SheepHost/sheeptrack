@@ -25,6 +25,7 @@ import { OrganizationScim } from './organization-scim';
 import { PremiumGate } from './premium-gate';
 import { HelpLink } from '../help/help-link';
 import { ProjectMember, SettingsApi } from '../settings/settings.api';
+import { nameProblem } from '../settings/settings.logic';
 
 const ROLES: Role[] = ['owner', 'admin', 'member', 'viewer'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -494,7 +495,7 @@ export class OrganizationPage {
   protected async createOrg(e: Event): Promise<void> {
     e.preventDefault();
     if (this.busy()) return;
-    if (!this.orgName().trim()) { this.nameError.set(this.t('auth.required')); return; }
+    if (nameProblem(this.t, this.orgName())) { this.nameError.set(nameProblem(this.t, this.orgName())); return; }
     this.busy.set(true);
     try {
       const org = await firstValueFrom(this.api.create(this.orgName().trim()));
