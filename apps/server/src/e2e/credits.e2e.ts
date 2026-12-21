@@ -156,6 +156,15 @@ test('switch: owner of a paid plan only; free plan refused with 402 paid_plan_re
 
 // ---------------------------------------------------------------------------------------------------------------- purchase
 
+test('packs show their price in the default currency until the organization is billed in one', async () => {
+  const o = await paidOrg('newcur', { plan: 'free' });
+  await h.owner.query('UPDATE organizations SET billing_currency = NULL WHERE id = $1', [o.orgId]);
+  const c = (await status(o)).credits;
+  assert.equal(c.available, false);
+  assert.equal(c.currency, 'eur');
+  assert.deepEqual(c.packs.map((p: { amount: number }) => p.amount), DEFAULT_PACKS.map((p) => p.prices.eur));
+});
+
 test('purchase: payment-mode Checkout at the operator price in the subscription currency; the client cannot pick a price; snapshot stored', async () => {
   const o = await paidOrg('buy');
   assert.equal((await buy(o, 'nope')).status, 400);

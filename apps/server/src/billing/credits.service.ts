@@ -86,7 +86,8 @@ export class CreditsService {
     // Three independent counters (read-only, each behind its own key in UsageService): read together, keys in QUOTA_METRICS order.
     const counts = await Promise.all(QUOTA_METRICS.map((m) => this.usage.current(orgId, CREDIT_METRIC[m])));
     const extra: Record<string, number> = Object.fromEntries(QUOTA_METRICS.map((m, i) => [m, counts[i]]));
-    const currency = org.billingCurrency;
+    // Never billed yet: the packs show their price in the default currency (the purchase itself still needs the currency of the subscription).
+    const currency = org.billingCurrency ?? s.defaultCurrency;
     return {
       enabled: org.creditsEnabled,
       balance: Number(org.creditBalance),
