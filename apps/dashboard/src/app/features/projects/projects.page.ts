@@ -62,7 +62,7 @@ export const createErrorKey = (err: unknown): string =>
           <h1>{{ t('nav.projects') }}</h1><st-help-link view="projects" />
           @if (canCreate()) { <button st-button variant="primary" type="button" (click)="creating.set(true)">{{ t('projects.new') }}</button> }
         </div>
-        <st-table [columns]="columns()" [rows]="rows()" [loading]="ws.loading()" [clickable]="true" [caption]="t('nav.projects')" [emptyTitle]="t('projects.empty')" (rowClick)="openRow($event)" />
+        <st-table [columns]="columns()" [rows]="rows()" [loading]="ws.loading()" [clickable]="true" [stack]="true" [caption]="t('nav.projects')" [emptyTitle]="t('projects.empty')" (rowClick)="openRow($event)" />
       }
     </div>
 
@@ -105,7 +105,7 @@ export class ProjectsPage {
   protected readonly columns = computed<Column<Project>[]>(() => [
     { key: 'name', label: this.t('projects.name') },
     { key: 'publicKey', label: this.t('projects.key') },
-    { key: 'allowedOrigins', label: this.t('projects.origins'), value: (p) => p.allowedOrigins.join(', ') },
+    { key: 'allowedOrigins', label: this.t('projects.origins'), value: (p) => p.allowedOrigins.join(', ') || '—' },
     { key: 'createdAt', label: this.t('projects.created'), value: (p) => (p.createdAt ? this.i18n.date(p.createdAt) : '') },
   ]);
 
