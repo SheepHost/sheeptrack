@@ -70,7 +70,7 @@ import { SessionAiSummary } from './session-ai-summary';
       <div class="stack">
         @if (collections.hasValue()) {
           @for (c of collectionList(); track c.id) {
-            <st-toggle [checked]="!!c.contains" (checkedChange)="toggleCollection(c, $event)" [label]="c.name" [busy]="pending().has(c.id)" [disabled]="pending().has(c.id)" />
+            <label class="row coll"><st-toggle [checked]="!!c.contains" (checkedChange)="toggleCollection(c, $event)" [label]="c.name" [busy]="pending().has(c.id)" [disabled]="pending().has(c.id)" /> <span>{{ c.name }}</span></label>
           } @empty {
             <p class="small muted">{{ t('playlists.noCollection') }}</p>
           }
@@ -87,6 +87,7 @@ import { SessionAiSummary } from './session-ai-summary';
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
     .new { align-items: end; } .new st-input { flex: 1; }
+    .coll { flex-wrap: nowrap; min-height: var(--hit); } .coll span { min-width: 0; overflow-wrap: anywhere; }
     .more-btn { anchor-name: --st-replay-more; }
     /* Top layer (native popover: Escape and a click outside close it), under the button where anchor positioning exists. */
     .menu-pop:not(:popover-open) { display: none; }
