@@ -51,14 +51,16 @@ import { SessionAiSummary } from './session-ai-summary';
     <st-sheet [(open)]="shareOpen" [title]="t('sessions.share')">
       <div class="stack">
         <p class="small muted">{{ t('sessions.shareHint') }}</p>
-        <st-select [options]="expiryOptions" [(value)]="expiry" [label]="t('sessions.shareExpiry')" />
         @if (link(); as l) {
           <st-input [label]="t('sessions.shareLink')" [value]="l.url" />
           <p class="small muted">{{ t('sessions.shareCreated') }}</p>
+        } @else {
+          <st-select [options]="expiryOptions" [(value)]="expiry" [label]="t('sessions.shareExpiry')" />
         }
       </div>
       <ng-container sheet-actions>
         @if (link(); as l) {
+          <button st-button type="button" (click)="link.set(null)">{{ t('sessions.shareAnother') }}</button>
           <button st-button variant="primary" type="button" (click)="toasts.copy(l.url, 'sessions.copied')">{{ t('sessions.copy') }}</button>
         } @else {
           <button st-button variant="primary" type="button" [loading]="busy()" (click)="createLink()">{{ t('sessions.shareCreate') }}</button>

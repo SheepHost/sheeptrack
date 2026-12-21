@@ -776,6 +776,7 @@
   "sessions.shareExpiry": "Expires after",
   "sessions.shareLink": "Link",
   "sessions.shareCreate": "Create link",
+  "sessions.shareAnother": "Create another link",
   "sessions.shareCreated": "Copy it now: it is shown only once.",
   "sessions.days": "{n} days",
   "sessions.copy": "Copy link",
