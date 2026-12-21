@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, inject, input, type OnInit, signal 
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ProductAuthApi } from '../../core/api-product';
+import { isEmail } from '../../core/email';
 import { I18n } from '../../core/i18n';
 import { AuthCard } from '../../shell/auth-card';
 import { Button } from '../../ui/button';
@@ -65,11 +66,12 @@ export class VerifyEmailPage implements OnInit {
 
   protected async resend(ev: Event): Promise<void> {
     ev.preventDefault();
-    if (!/^\S+@\S+\.\S+$/.test(this.email())) { this.mailError.set(this.t('auth.required')); return; }
+    const mail = this.email().trim();
+    if (!isEmail(mail)) { this.mailError.set(this.t(mail ? 'org.emailInvalid' : 'auth.required')); return; }
     this.mailError.set(''); this.busy.set(true);
     // Same answer whatever the account state (the server does not reveal which addresses exist).
-    try { await firstValueFrom(this.api.resendVerification(this.email())); this.sent.set(true); }
-    catch (e) { if (e instanceof HttpErrorResponse && e.status === 429) this.mailError.set(this.t('auth.tooMany')); else this.sent.set(true); }
+    try { await firstValueFrom(this.api.resendVerification(mail)); this.sent.set(true); }
+    catch (e) { this.mailError.set(this.t(e instanceof HttpErrorResponse && e.status === 429 ? 'auth.tooMany' : e instanceof HttpErrorResponse && e.status === 400 ? 'org.emailInvalid' : 'auth.network')); }
     finally { this.busy.set(false); }
   }
 }
