@@ -138,7 +138,7 @@ const CONSENT = '/settings/consent';
     .body { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); align-items: start; flex: 1; min-width: 0; padding-left: var(--sp-3); }
     st-sidebar { margin-block: var(--sp-3); }
     .main { min-width: 0; }
-    main { outline: none; }
+    main { outline: none; padding-bottom: var(--offline-bar); }
     .brand { display: flex; align-items: center; gap: var(--sp-2); text-decoration: none; color: var(--text); }
     .brand:hover { text-decoration: none; }
     .brand strong { font-size: var(--fs-17); font-weight: 650; letter-spacing: -0.02em; } /* wordmark, docs/brand/BRAND.md */
@@ -251,7 +251,7 @@ const CONSENT = '/settings/consent';
         font-size: var(--fs-12); line-height: var(--lh-12); font-weight: 600; text-decoration: none; cursor: pointer; }
       .quick .pi { display: grid; place-items: center; width: 56px; height: 30px; border-radius: var(--r-pill); transition: background-color var(--dur-instant) var(--ease); }
       .quick .on { color: var(--text); } .quick .on .pi { background: var(--primary-tint); color: var(--primary-text); }
-      main { padding-bottom: 80px; }
+      main { padding-bottom: calc(80px + var(--offline-bar)); }
     }
     @media (max-width: 400px) { .appbar > .brand strong { display: none; } }
   `,
