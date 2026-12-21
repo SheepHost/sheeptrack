@@ -24,9 +24,9 @@ The web SDK captures unhandled errors and rejected promises, at most 20 per page
       body: `[Errors](/errors) lists issues, 25 per page. By default you see those to handle (Open and regressed).
 
 - **Status**: Open (open + regressed), Resolved, Ignored, All.
-- **Sort by**: Last seen, First seen, Occurrences.
+- **Sort by**: Last seen, First seen, Occurrences (total).
 - **Search**: text contained in the title (\`Type: message\`).
-- The period at the top of the page filters on the last occurrence; the "App version" filter keeps only issues seen on that version.
+- The period at the top of the page keeps the issues alive during it: first seen before it ends, last seen after it starts. The number of occurrences stays the total since the first one; the "App version" filter keeps only issues seen on that version.
 
 Open an issue to see its latest occurrences (30 at most: date, user, version, message, stack, page) and the sessions involved. "Watch replay" opens the session at the time of the error, for recorded sessions.
 
