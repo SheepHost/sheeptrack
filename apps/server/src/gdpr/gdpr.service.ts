@@ -147,6 +147,8 @@ export class GdprService {
       const chunks = await tx.$executeRaw`DELETE FROM replay_chunks c USING sessions s WHERE c.project_id = s.project_id AND c.session_id = s.id
         AND c.project_id = ${projectId}::uuid AND s.distinct_id = ANY(${all}::text[])`;
       const events = await tx.$executeRaw`DELETE FROM events WHERE project_id = ${projectId}::uuid AND distinct_id = ANY(${all}::text[])`;
+      await tx.$executeRaw`UPDATE share_links SET revoked_at = now() WHERE project_id = ${projectId}::uuid AND target_kind = 'replay' AND revoked_at IS NULL
+        AND target_id IN (SELECT id FROM sessions WHERE project_id = ${projectId}::uuid AND distinct_id = ANY(${all}::text[]))`;
       const sessions = await tx.$executeRaw`DELETE FROM sessions WHERE project_id = ${projectId}::uuid AND distinct_id = ANY(${all}::text[])`;
       const persons = await tx.person.deleteMany({ where: { projectId, distinctId: { in: all } } });
       const links = await tx.identityLink.deleteMany({ where: { projectId, OR: [{ distinctId: { in: all } }, { anonymousId: { in: all } }] } });
