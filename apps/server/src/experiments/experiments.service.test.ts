@@ -14,16 +14,17 @@ const flagRow = (variants = ['control', 'a'], filters: unknown[] = [{ conditions
  * ExperimentsService over fakes. `stopsLeft`: how many conditional "running -> stopped" updates succeed (1 = this call is the first stop,
  * 0 = a concurrent stop already committed). `flagNow`: the flag as the transaction re-reads it.
  */
-function service(o: { stopsLeft?: number; flagNow?: ReturnType<typeof flagRow> | null; flag?: ReturnType<typeof flagRow> | null; status?: string; goal?: object } = {}) {
+function service(o: { stopsLeft?: number; flagNow?: ReturnType<typeof flagRow> | null; flag?: ReturnType<typeof flagRow> | null; status?: string; goal?: object; results?: object; failingResults?: boolean } = {}) {
   const calls: string[] = [];
   let stopsLeft = o.stopsLeft ?? 1;
-  const experiment = { id: EXP, projectId: PROJECT, name: 'xp', status: o.status ?? 'running', startedAt: new Date(0), endedAt: null, flagId: FLAG, flag: o.flag === undefined ? flagRow() : o.flag, goal: o.goal ?? { kind: 'event', event: 'purchase' }, results: null };
+  const experiment = { id: EXP, projectId: PROJECT, name: 'xp', status: o.status ?? 'running', startedAt: new Date(0), endedAt: null, flagId: FLAG, flag: o.flag === undefined ? flagRow() : o.flag, goal: o.goal ?? { kind: 'event', event: 'purchase' }, results: o.results ?? null };
   const tx = {
     experiment: {
       findFirst: async () => experiment,
       updateMany: async (a?: { data?: Record<string, unknown> }) => { calls.push('experiment.updateMany'); if (a?.data) goalWrites.push(a.data); return { count: stopsLeft-- > 0 ? 1 : 0 }; },
       delete: async () => { calls.push('experiment.delete'); },
-      findUniqueOrThrow: async () => ({ ...experiment, status: 'stopped' }),
+      findUniqueOrThrow: async () => ({ ...experiment, status: 'stopped', results: goalWrites.at(-1)?.results ?? null }),
+      update: async (a: { data: { results: Record<string, unknown> } }) => { frozen.push(a.data.results); return { ...experiment, status: 'stopped', results: a.data.results }; },
     },
     featureFlag: {
       findUnique: async () => (o.flagNow === undefined ? flagRow() : o.flagNow),
@@ -32,13 +33,14 @@ function service(o: { stopsLeft?: number; flagNow?: ReturnType<typeof flagRow> |
     featureFlagHistory: { create: async () => { calls.push('history.create'); } },
   };
   const written: unknown[] = [];
+  const frozen: Record<string, unknown>[] = [];
   const filtersWritten: unknown[] = [];
   const goalWrites: Record<string, unknown>[] = [];
   const prisma = { withOrg: async (_org: string, fn: (t: typeof tx) => unknown) => fn(tx) };
-  const analytics = { scope: async () => ({}), store: { exposureOutcomes: async () => [{ variant: 'control', exposed: 1000, converted: 100 }, { variant: 'a', exposed: 1000, converted: 150 }] } };
+  const analytics = { scope: async () => ({}), store: { exposureOutcomes: async () => { if (o.failingResults) throw new Error('timeout'); return [{ variant: 'control', exposed: 1000, converted: 100 }, { variant: 'a', exposed: 1000, converted: 150 }]; } } };
   const invalidated: string[] = [];
   const svc = new ExperimentsService(prisma as never, analytics as never, { log: async () => undefined } as never, { invalidate: (p: string) => invalidated.push(p) } as never);
-  return { svc, calls, written, invalidated, filtersWritten, goalWrites };
+  return { svc, calls, written, invalidated, filtersWritten, goalWrites, frozen };
 }
 
 test('stop with ship: the experiment is stopped first, then the flag is written, once', async () => {
@@ -99,7 +101,7 @@ test('a running experiment whose flag was deleted can be stopped and deleted', a
   const gone = service({ flag: null });
   const out = await gone.svc.stop(ORG, PROJECT, EXP, {});
   assert.equal(out.status, 'stopped');
-  const results = gone.goalWrites[0].results as { analysis: unknown; note: string };
+  const results = gone.frozen[0] as { analysis: unknown; note: string };
   assert.equal(results.analysis, null);
   assert.equal(results.note, 'Flag deleted');
   await assert.rejects(service({ flag: null }).svc.stop(ORG, PROJECT, EXP, { winner: 'a' }), /no variant to ship/);
@@ -107,6 +109,24 @@ test('a running experiment whose flag was deleted can be stopped and deleted', a
   await del.svc.remove(ORG, PROJECT, EXP);
   assert.ok(del.calls.includes('experiment.delete'));
   await assert.rejects(service().svc.remove(ORG, PROJECT, EXP), /Stop the experiment first/);
+});
+
+test('stop: results that cannot be computed do not keep the experiment running, the next read computes and freezes them on the variants of the stop', async () => {
+  const { svc, calls, written, frozen } = service({ failingResults: true });
+  const out = await svc.stop(ORG, PROJECT, EXP, { winner: 'a' });
+  assert.equal(out.status, 'stopped');
+  assert.deepEqual(calls, ['experiment.updateMany', 'featureFlag.updateMany', 'history.create'], 'stopped and shipped');
+  assert.equal(written.length, 1);
+  assert.deepEqual(frozen, []);
+  await assert.rejects(service({ status: 'stopped', results: out.results as object, failingResults: true }).svc.results(ORG, PROJECT, EXP), /timeout/);
+
+  const shipped = flagRow();
+  shipped.variants = [{ key: 'control', weight: 0 }, { key: 'a', weight: 100 }];
+  const later = service({ status: 'stopped', results: out.results as object, flag: shipped });
+  const r = await later.svc.results(ORG, PROJECT, EXP) as unknown as { frozen: boolean; winner: string; shipped: boolean; analysis: { sampleRatio: { mismatch: boolean } } };
+  assert.deepEqual([r.frozen, r.winner, r.shipped, r.analysis.sampleRatio.mismatch], [true, 'a', true, false], 'checked against 50/50, not the 0/100 of the shipped flag');
+  assert.equal(later.frozen.length, 1);
+  assert.ok(!('variants' in later.frozen[0]));
 });
 
 test('update: a new goal replaces the old one, the settings are kept', async () => {

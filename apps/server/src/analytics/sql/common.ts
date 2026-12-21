@@ -153,4 +153,11 @@ export const hostSql = (u: Sql): Sql => sql`st_url_host(${u})`;
  */
 export const preferHash = (run: Run) => run(sql`SELECT set_config('enable_sort', 'off', true), set_config('enable_mergejoin', 'off', true)`);
 
+/**
+ * For statements that join per-user CTEs (funnel stages, exposures and conversions). The planner guesses that such a CTE returns one row
+ * and picks a nested loop, which reads, or computes again, the other side for each user: the time grows with the square of the users.
+ * Every join of these statements has an equality to hash on.
+ */
+export const avoidNestedLoops = (run: Run) => run(sql`SELECT set_config('enable_nestloop', 'off', true)`);
+
 export const num = (v: unknown): number => (v === null || v === undefined ? 0 : Number(v));

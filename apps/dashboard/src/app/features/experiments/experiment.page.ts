@@ -107,7 +107,9 @@ import { statusTone } from './experiments.page';
             } @else {
               <st-empty-state [title]="t('exp.noResults')" [description]="e.flag && !e.startedAt ? t('exp.notStarted') : ''" />
             }
-          }
+          } @else if (resFailed()) {
+            <st-empty-state [title]="t('exp.resultsError')"><button st-button type="button" (click)="load(true)">{{ t('exp.retry') }}</button></st-empty-state>
+          } @else { <st-skeleton [loading]="true" [lines]="6" /> }
           </div>
         }
       </st-skeleton>
@@ -183,6 +185,8 @@ export class ExperimentPage {
   protected readonly res = signal<ExperimentResults | null>(null);
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
+  /** The results alone failed: the experiment stays on screen, and can be stopped. */
+  protected readonly resFailed = signal(false);
   protected readonly refreshing = signal(false);
   protected readonly acting = signal(false);
   protected readonly stopping = signal(false);
@@ -201,7 +205,7 @@ export class ExperimentPage {
     effect(() => {
       this.id();
       // Another experiment: nothing of the previous one (chosen winner, open stop dialog) may carry over to it, a winner would be shipped on the wrong one.
-      untracked(() => { this.winner.set(''); this.stopping.set(false); this.confirmStop.set(false); this.exp.set(null); this.res.set(null); });
+      untracked(() => { this.winner.set(''); this.stopping.set(false); this.confirmStop.set(false); this.exp.set(null); this.res.set(null); this.resFailed.set(false); });
       if (this.filters.value().project) untracked(() => void this.load());
     });
   }
@@ -220,18 +224,20 @@ export class ExperimentPage {
     try {
       const list = await firstValueFrom(this.api.list(p));
       if (gen !== this.gen) return;
-      const exp = list.find((e) => e.id === id) ?? null;
-      const res = await firstValueFrom(this.api.results(p, id));
-      if (gen !== this.gen) return;
-      this.exp.set(exp); this.res.set(res); this.failed.set(false);
+      this.exp.set(list.find((e) => e.id === id) ?? null); this.failed.set(false);
     } catch { if (gen === this.gen) { if (quiet) this.toasts.show(this.t('exp.loadError'), 'error'); else this.failed.set(true); } } finally { if (gen === this.gen) this.loading.set(false); }
+    if (gen !== this.gen || !this.exp()) return;
+    // On their own: results that take long, or fail, must hide neither the experiment nor its Stop button.
+    if (this.resFailed()) { this.res.set(null); this.resFailed.set(false); }
+    try { const res = await firstValueFrom(this.api.results(p, id)); if (gen === this.gen) this.res.set(res); }
+    catch { if (gen === this.gen) { this.res.set(null); this.resFailed.set(true); } }
   }
 
   protected async refresh(): Promise<void> {
     const p = this.filters.value().project, id = this.id(), gen = this.gen;
     if (!p) return;
     this.refreshing.set(true);
-    try { const r = await firstValueFrom(this.api.results(p, id)); if (gen === this.gen) this.res.set(r); } catch { this.toasts.show(this.t('exp.loadError'), 'error'); } finally { this.refreshing.set(false); }
+    try { const r = await firstValueFrom(this.api.results(p, id)); if (gen === this.gen) { this.res.set(r); this.resFailed.set(false); } } catch { this.toasts.show(this.t('exp.loadError'), 'error'); } finally { this.refreshing.set(false); }
   }
 
   protected async start(): Promise<void> { const p = this.filters.value().project!, id = this.id(); await this.act(() => this.api.start(p, id), 'exp.started'); }

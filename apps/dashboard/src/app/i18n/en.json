@@ -461,6 +461,7 @@
   "exp.title": "Experiments",
   "exp.new": "New experiment",
   "exp.loadError": "Could not load the experiments",
+  "exp.resultsError": "Could not compute the results",
   "exp.retry": "Retry",
   "exp.empty": "No experiments in this project",
   "exp.emptyHint": "An experiment compares the variants of a multivariate flag on a measured goal and tells you which one wins.",

@@ -1,4 +1,4 @@
-import { FROM_EVENTS, UID, join, num, preferHash, previousPeriod, propFilterSql, raw, sql, whereSql, QueryError, type Filters, type PropFilter, type Run, type Scope, type Sql } from './common.js';
+import { FROM_EVENTS, UID, avoidNestedLoops, join, num, preferHash, previousPeriod, propFilterSql, raw, sql, whereSql, QueryError, type Filters, type PropFilter, type Run, type Scope, type Sql } from './common.js';
 
 export interface StepSpec { event: string; properties?: PropFilter[]; optional?: boolean }
 export interface FunnelSpec {
@@ -214,6 +214,7 @@ function assemble(q: FunnelSpec, rows: Row[]): FunnelGroup[] {
 
 async function runFunnel(run: Run, s: Scope, q: FunnelSpec): Promise<FunnelGroup[]> {
   await preferHash(run);
+  await avoidNestedLoops(run);
   checkSteps(q.steps);
   const body = q.order === 'loose' ? sql`WITH ${seCte(s, q, false, false, true)}, ${looseCalc(q)}${topCte(q, sql`calc`, sql`count(f1)`)} ${looseRows(q)}` : strictRowsFor(s, q);
   return assemble(q, (await run<Row>(body)).map((r) => ({ ...r, k: num(r.k), n: num(r.n), did: num(r.did), med: r.med === null ? null : Number(r.med) })));
@@ -244,6 +245,7 @@ export async function funnelDropped(run: Run, s: Scope, q: FunnelSpec, step: num
   checkSteps(q.steps);
   if (!Number.isInteger(step) || step < 2 || step > q.steps.length) throw new QueryError('step must be between 2 and the number of steps');
   if (q.steps[step - 1].optional) throw new QueryError('Users cannot drop at an optional step');
+  await avoidNestedLoops(run);
   const pre = q.order === 'loose'
     ? sql`WITH ${seCte(s, q, false, true, true)}, ${looseCalc(q)}, dropped AS (SELECT uid FROM calc WHERE ${raw(`r${step - 1}`)} AND NOT ${raw(`r${step}`)}${inGroup(q, sql`bd`)})`
     : sql`WITH ${seCte(s, q, false, true, true)}, ${strictChain(q, false).ctes}, dropped AS (

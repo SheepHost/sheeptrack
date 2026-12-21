@@ -461,6 +461,7 @@
   "exp.title": "Expériences",
   "exp.new": "Nouvelle expérience",
   "exp.loadError": "Impossible de charger les expériences",
+  "exp.resultsError": "Impossible de calculer les résultats",
   "exp.retry": "Réessayer",
   "exp.empty": "Aucune expérience dans ce projet",
   "exp.emptyHint": "Une expérience compare les variantes d'un flag multivarié sur un objectif mesuré et indique laquelle l'emporte.",

@@ -1,4 +1,4 @@
-import { FROM_EVENTS, UID, join, propFilterSql, raw, sql, whereSql, type PropFilter, type Run, type Scope, type Sql } from './common.js';
+import { FROM_EVENTS, UID, avoidNestedLoops, join, propFilterSql, raw, sql, whereSql, type PropFilter, type Run, type Scope, type Sql } from './common.js';
 import { checkSteps, seCte, strictChain, type StepSpec } from './funnel.js';
 
 export type CohortRule =
@@ -74,6 +74,7 @@ export async function exposureOutcomes(run: Run, s: Scope, q: ExposureSpec): Pro
       SELECT x.variant, count(*)::int AS exposed, COALESCE(max(d.n), 0)::int AS converted
       FROM expo x LEFT JOIN done d ON d.bd = x.variant GROUP BY x.variant`;
   }
+  await avoidNestedLoops(run);
   const rows = await run<VariantOutcome>(body);
   return rows.map((r) => ({ variant: r.variant, exposed: Number(r.exposed), converted: Number(r.converted) })).sort((a, b) => a.variant.localeCompare(b.variant));
 }
