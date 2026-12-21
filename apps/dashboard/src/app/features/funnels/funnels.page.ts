@@ -64,6 +64,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
           @if (pd.allowed()) { <st-event-input class="bd" source="props" [label]="t('funnels.breakdown')" [placeholder]="t('funnels.breakdownHint')" [value]="draft().breakdown" (valueChange)="patch({ breakdown: $event })" /> }
           <label class="chk"><input type="checkbox" [checked]="draft().compare" (change)="patch({ compare: $any($event.target).checked })" />{{ t('funnels.compare') }}</label>
         </div>
+        <p class="muted small rule">{{ t('funnels.windowRule.' + draft().order) }}</p>
         </details>
         @if (pdNotice(); as n) { <p class="muted small" role="status" data-test="personal-data-notice">{{ n }}</p> }
       </section>
@@ -159,7 +160,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
     .win { display: flex; gap: var(--sp-2); } .win .f { width: 84px; text-align: center; } .bd { flex: 1 1 200px; }
     .srow .url { width: 100%; }
     .more summary { cursor: pointer; display: flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); font-weight: 560; }
-    .more .opts { padding-top: var(--sp-3); }
+    .more .opts { padding-top: var(--sp-3); } .rule { margin: var(--sp-3) 0 0; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-4); }
     .stats > * { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); align-content: start; }
     .med { display: grid; gap: var(--sp-1); } .med .v { font-size: var(--fs-28); line-height: var(--lh-28); font-weight: 650; letter-spacing: var(--track-28); }

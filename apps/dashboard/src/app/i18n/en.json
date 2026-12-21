@@ -150,6 +150,8 @@
   "funnels.optional": "Optional",
   "funnels.optionalHint": "Users may skip this step. In strict order it counts only when done after the previous step and before the next required step. Optional steps in a row must also happen in their own order.",
   "funnels.window": "Conversion window",
+  "funnels.windowRule.strict": "The window starts at each user's first step 1 event in the period: a later attempt does not restart it.",
+  "funnels.windowRule.loose": "The first time the user does each step is kept: all of them must fit in the window.",
   "funnels.unit.minute": "minutes",
   "funnels.unit.hour": "hours",
   "funnels.unit.day": "days",

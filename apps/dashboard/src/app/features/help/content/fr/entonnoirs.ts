@@ -27,11 +27,11 @@ L'écran est [Entonnoirs](/funnels).`,
 2. « Ajouter une étape » pour la 3e : \`first_event_sent\`. Un entonnoir compte de 2 à 10 étapes. Les flèches ↑ ↓ réordonnent, × supprime.
 3. « Filtres » sur une étape ne garde que les événements qui correspondent, par exemple \`plan\` est \`pro\`. Une étape **Page vue** (\`$pageview\`, l'étape 1 par défaut) a en plus un champ URL : \`/pricing\` ne garde que les pages dont l'adresse contient \`/pricing\`.
 4. Cochez **Optionnelle** sur une étape intermédiaire que certains utilisateurs peuvent sauter. La première et la dernière étape ne peuvent pas l'être. En ordre strict, une étape optionnelle ne compte que si l'utilisateur l'a faite dans l'ordre : après l'étape précédente et avant l'étape obligatoire suivante. Faite seulement après l'étape obligatoire suivante, elle est sautée, et l'utilisateur continue quand même. Plusieurs étapes optionnelles à la suite doivent aussi arriver dans leur ordre : avec les étapes a, b, c, d (b et c optionnelles) et les événements a, c, b, d, b compte et c est sautée.
-5. Dépliez **Options** (son résumé montre les réglages en cours) et réglez la **Fenêtre de conversion** (minutes, heures ou jours). Elle part du premier événement de l'utilisateur et vaut 14 jours par défaut, 90 jours au maximum.
+5. Dépliez **Options** (son résumé montre les réglages en cours) et réglez la **Fenêtre de conversion** (minutes, heures ou jours). Elle vaut 14 jours par défaut, 90 jours au maximum. En ordre strict, elle part du premier événement de l'étape 1 de l'utilisateur dans la période : s'il recommence plus tard, elle n'est pas relancée. Avec une fenêtre d'une heure, quelqu'un qui voit un produit lundi, puis revient et achète en dix minutes mardi n'est pas converti.
 6. Choisissez l'**Ordre des étapes** :
    - **Strict** : les étapes doivent arriver dans l'ordre donné. D'autres événements peuvent s'intercaler.
    - **Souple** : toutes les étapes doivent avoir lieu dans la fenêtre, dans n'importe quel ordre.
-7. Dans les mêmes options : « Répartition par propriété » (par exemple \`country\`, proposée parmi les propriétés vues dans le projet) compare les groupes, et « Comparer à la période précédente » ajoute un repère sur chaque barre.
+7. Dans les mêmes options : « Répartition par propriété » (par exemple \`country\`, proposée parmi les propriétés vues dans le projet) compare les groupes, et « Comparer à la période précédente » ajoute un repère sur chaque barre. Les deux périodes laissent le même temps pour convertir : si la période affichée s'est terminée il y a deux jours, la précédente s'arrête aussi deux jours après sa fin.
 
 Le résultat se met à jour à chaque changement. Chaque utilisateur est compté une fois, à partir de son premier événement de l'étape 1 dans la période.`,
     },
@@ -47,7 +47,7 @@ Le résultat se met à jour à chaque changement. Chaque utilisateur est compté
     {
       id: 'limits',
       title: 'Pièges et limites',
-      body: `- Tous les événements de toutes les étapes doivent tomber dans la **période** choisie en haut de page. Un utilisateur dont l'étape 1 date d'avant la période est compté à son premier événement dans la période.
+      body: `- L'étape 1 doit tomber dans la **période** choisie en haut de page. Les suivantes peuvent arriver après la fin de la période, tant qu'elles tiennent dans la fenêtre de conversion. Un utilisateur dont l'étape 1 date d'avant la période est compté à son premier événement dans la période.
 - L'identité est unifiée : un visiteur anonyme qui s'identifie ensuite est une seule personne.
 - La fenêtre de conversion est une durée depuis l'étape 1, pas une durée entre deux étapes.
 - On ne peut pas lister les utilisateurs perdus à une étape optionnelle.

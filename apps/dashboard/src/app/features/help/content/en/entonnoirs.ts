@@ -27,11 +27,11 @@ The screen is [Funnels](/funnels).`,
 2. "Add step" for the third: \`first_event_sent\`. A funnel has 2 to 10 steps. The ↑ ↓ arrows reorder, × removes.
 3. "Filters" on a step keeps only matching events, for example \`plan\` is \`pro\`. A **Page view** step (\`$pageview\`, step 1 by default) also has a URL field: \`/pricing\` keeps only pages whose address contains \`/pricing\`.
 4. Tick **Optional** on a middle step that some users may skip. The first and last steps cannot be optional. In strict order, an optional step counts only when the user did it in order: after the previous step and before the next required step. Done only after the next required step, it is skipped, and the user still goes on. Several optional steps in a row must also happen in their own order: with steps a, b, c, d (b and c optional) and events a, c, b, d, b counts and c is skipped.
-5. Unfold **Options** (its summary shows the current settings) and set the **Conversion window** (minutes, hours or days). It starts at the user's first event and is 14 days by default, 90 days at most.
+5. Unfold **Options** (its summary shows the current settings) and set the **Conversion window** (minutes, hours or days). It is 14 days by default, 90 days at most. In strict order it starts at the user's first step 1 event in the period: a later attempt does not restart it. With a one-hour window, someone who views a product on Monday, then comes back and buys within ten minutes on Tuesday is not converted.
 6. Pick the **Step order**:
    - **Strict**: steps must happen in the given order. Other events may happen in between.
    - **Any order**: all steps must happen within the window, in any order.
-7. In the same options: "Breakdown by property" (for example \`country\`, suggested from the properties seen in the project) compares groups, and "Compare with previous period" adds a marker on each bar.
+7. In the same options: "Breakdown by property" (for example \`country\`, suggested from the properties seen in the project) compares groups, and "Compare with previous period" adds a marker on each bar. Both periods get the same time to convert: if the period on screen ended two days ago, the previous one also stops two days after its end.
 
 The result updates on every change. Each user is counted once, from their first step 1 event in the period.`,
     },
@@ -47,7 +47,7 @@ The result updates on every change. Each user is counted once, from their first 
     {
       id: 'limits',
       title: 'Pitfalls and limits',
-      body: `- Every event of every step must fall inside the **period** chosen at the top of the page. A user whose step 1 happened before the period is counted at their first event inside the period.
+      body: `- Step 1 must fall inside the **period** chosen at the top of the page. The next steps may happen after the end of the period, as long as they fit in the conversion window. A user whose step 1 happened before the period is counted at their first event inside the period.
 - Identity is unified: an anonymous visitor who later identifies is a single person.
 - The conversion window is a duration from step 1, not a duration between two steps.
 - You cannot list users lost at an optional step.
