@@ -28,6 +28,7 @@ export interface ReplaySource {
 const offsetOf = (iso: string, origin: number): number => { const t = Date.parse(iso) - origin; return Number.isFinite(t) ? Math.max(0, t) : 0; };
 
 const LEAD_MS = 2000; // context shown before an event when jumping to it
+const PAGE_SHOWN_MS = 500; // a page view is recorded a few ms before the page is drawn
 interface RowView { row: StoryRow; i: number; text: string; detail: string; tone: '' | 'bad' | 'idle'; page: string }
 
 /**
@@ -76,7 +77,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
               <ol>
                 @for (v of visits(); track v.i) {
                   <li>
-                    <button type="button" class="step" [class.now]="v.i === visitNow()" [attr.aria-current]="v.i === visitNow() ? 'step' : null" (click)="go(v.t, false, true)">
+                    <button type="button" class="step" [class.now]="v.i === visitNow()" [attr.aria-current]="v.i === visitNow() ? 'step' : null" (click)="showPage(v)">
                       <span class="path" [title]="pageName(v)">{{ pageName(v) }}</span>
                       <span class="meta num">{{ t('sessions.journey.when', { t: clock(v.t), d: duration(v.end - v.t) }) }}</span>
                       @if (v.scroll !== null) {
@@ -569,6 +570,14 @@ export class SessionReplay {
     if (reveal) (hasReplay ? this.mainArea() : this.sideArea())?.nativeElement.scrollIntoView?.({ block: 'nearest', behavior: this.settings.reducedMotion() ? 'auto' : 'smooth' });
     if (!valueOf(this.data)?.chunks.length) { this.time.set(ms); return; }
     if (lead) this.seekTo(ms); else this.seek(ms);
+  }
+
+  /** A page of the journey: once it is drawn. The page view is sent first, and the recording still shows the previous page then. */
+  protected showPage(v: { t: number; end: number }): void { this.go(Math.min(v.t + PAGE_SHOWN_MS, Math.max(v.t, v.end)), false, true); }
+  /** The play arrow of a problem: plays from a little before it. */
+  protected play(ms: number): void {
+    this.go(ms, true, true);
+    if (this.ready) this.post({ type: 'play' }); else this.pendingPlay = true; // like the seek: once the player is ready
   }
 
   protected pageName(v: { path: string }): string { return pageName(this.t, v); }
