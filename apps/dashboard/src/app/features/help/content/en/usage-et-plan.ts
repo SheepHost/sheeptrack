@@ -52,7 +52,7 @@ Without online billing, plans are created and assigned by the **instance operato
 A plan can also switch features on or off. For example, without the SSO feature, organization SSO is refused (see the guide "Organization SSO").`,
     },
     {
-      id: 'subscription',
+      id: 'abonnement',
       title: 'Change plan (subscription)',
       body: `When the instance offers online billing, the **Plan** tab of [Organization](/organization) shows a **Subscription** card under the limits, with three plans:
 

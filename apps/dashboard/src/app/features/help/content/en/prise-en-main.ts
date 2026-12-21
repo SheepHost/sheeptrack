@@ -9,7 +9,7 @@ const guide: Guide = {
   summary: 'Create a project with your site address, install the SDK (or let an AI agent do it) and watch the first event arrive.',
   sections: [
     {
-      id: 'create-a-project',
+      id: 'creer-un-projet',
       title: '1. Create the project',
       body: `A project groups the data of one site or app. You need to be an owner or admin of the organization to create one.
 
@@ -22,7 +22,7 @@ On first sign-in, [Projects](/projects) shows the **Welcome to SheepTrack** form
 These addresses become the **allowed origins**: the server refuses events from any other site. Click **Create and install**: the project's install page opens.`,
     },
     {
-      id: 'install-the-sdk',
+      id: 'installer-le-sdk',
       title: '2. Install the SDK',
       body: `[Settings > Installation](/settings/install) shows three numbered steps. A finished step turns green.
 
@@ -39,7 +39,7 @@ The snippet already holds the public key (\`pk_…\`) and your instance address.
 Using a coding agent (Claude Code, Cursor…)? Click **Copy the prompt for your agent** and paste it: it detects your stack, installs the SDK and checks the installation. See [Install with an AI agent](/help/installer-avec-un-agent).`,
     },
     {
-      id: 'see-the-first-event',
+      id: 'voir-le-premier-evenement',
       title: '3. See the first event',
       body: `Deploy, then load a page of your site. In step 3, **Installation check** goes from "Waiting for the first event…" to **First events received**, without reloading. The SDK sends events in batches, every 5 seconds or from 20 events.
 
@@ -53,7 +53,7 @@ If nothing arrives, open **Nothing arriving?**:
 - the \`curl\` command shown runs a full diagnosis, with the fix for each point.`,
     },
     {
-      id: 'open-a-replay',
+      id: 'ouvrir-un-replay',
       title: '4. Open a replay',
       body: `A replay is only recorded with the **Session replay** consent. A new project starts with the default consent banner already published, so there is nothing to set up first (you can adjust it in [Settings, Consent](/settings/consent)).
 

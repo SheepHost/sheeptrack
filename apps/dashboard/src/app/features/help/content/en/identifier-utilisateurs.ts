@@ -9,7 +9,7 @@ const guide: Guide = {
   summary: 'Link anonymous events to an account with identify, separate two users with reset and enrich the person with properties.',
   sections: [
     {
-      id: 'how-it-works',
+      id: 'principe',
       title: 'From anonymous visitor to account',
       body: `On the first visit, the SDK creates an anonymous id (\`anon_…\`) and attaches it to every event. When the user logs in, you call \`identify\` with their account id. Later events carry that id, and the server links the anonymous id to the account: events from before the login count for the same person in funnels, retention and cohorts.
 
@@ -68,7 +68,7 @@ ${fence}
 Call it on logout, especially on a shared device: otherwise the next visitor would be counted as the previous one. \`reset\` deletes no data that was already sent.`,
     },
     {
-      id: 'person-properties',
+      id: 'proprietes-de-personne',
       title: 'Person properties',
       body: `Properties passed to \`identify\` are stored on the person. On each new call, the keys received replace the old values and the other keys are kept.
 

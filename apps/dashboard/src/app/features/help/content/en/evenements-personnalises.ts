@@ -9,7 +9,7 @@ const guide: Guide = {
   summary: 'Send your own events with track, name them consistently and know the SDK reserved events.',
   sections: [
     {
-      id: 'send',
+      id: 'envoyer',
       title: 'Send an event',
       body: `Call \`track\` with the event name and, if needed, a properties object.
 
@@ -35,7 +35,7 @@ ${fence}
 On the web, a \`track\` called before \`init\` is ignored. Events are sent in batches, then show up in [Live events](/events/live).`,
     },
     {
-      id: 'properties',
+      id: 'proprietes',
       title: 'Properties',
       body: `- Use **flat** properties: \`{ plan: 'pro' }\`. Dashboard filters and breakdowns read top-level keys; a nested object cannot be filtered.
 - Send amounts and counters as **numbers** (\`12\`, not \`"12"\`). The sum, average, minimum, maximum and percentile aggregates in [Trends](/trends) only read numbers.
@@ -45,7 +45,7 @@ On the web, a \`track\` called before \`init\` is ignored. Events are sent in ba
 The event name must be 1 to 200 characters long. The server refuses an event whose name is empty or longer, or whose properties are not an object.`,
     },
     {
-      id: 'naming',
+      id: 'nommage',
       title: 'Naming conventions',
       body: `These rules are recommendations, not product constraints. Their purpose is to keep names you will still understand in six months.
 
@@ -59,7 +59,7 @@ The event name must be 1 to 200 characters long. The server refuses an event who
 Keep the list of your events in a shared document, with their properties.`,
     },
     {
-      id: 'reserved',
+      id: 'reserves',
       title: 'Reserved events',
       body: `The SDK sends these events itself. Names starting with \`$\` are reserved: do not create your own.
 
