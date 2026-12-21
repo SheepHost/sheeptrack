@@ -24,6 +24,8 @@ export interface FlagHistoryRow { id: string; flagId: string; version: number; c
 export interface FlagWrite {
   name?: string; description?: string; active?: boolean; filters?: RuleGroup[]; rolloutPercent?: number; variants?: FlagVariant[] | null;
   payloads?: Record<string, unknown> | null; scheduleOn?: string | null; scheduleOff?: string | null; dependsOn?: string | null;
+  /** Update only: the version the change was made on; the server answers 409 when the flag has changed since. */
+  expectedVersion?: number;
 }
 /** Pages of 500 flags listAll reads before giving up (10 000 flags). */
 export const FLAG_PAGES = 20;

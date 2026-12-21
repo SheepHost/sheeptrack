@@ -287,7 +287,7 @@ export class FlagEditorPage {
         this.baseline = JSON.stringify(f);
         await this.router.navigate(['/flags', r.id], { queryParams: this.filters.params(), replaceUrl: true });
       } else {
-        const r = await firstValueFrom(this.api.update(p, id, write));
+        const r = await firstValueFrom(this.api.update(p, id, { ...write, expectedVersion: this.row()?.version }));
         this.toasts.show(this.t('flags.saved'), 'success');
         if (gen === this.gen) this.reset(rowToForm(r), r);
       }
