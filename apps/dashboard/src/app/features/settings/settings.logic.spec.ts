@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Project } from '../../core/models';
-import { agentPrompt, agentPrompts, siteOrigin, diffPatch, firstEvent, fromPercent, hasEvents, mcpSnippet, parseNumber, parseOrigins, parseRepo, parseParentOrigins, snippetFor, toPercent } from './settings.logic';
+import { agentPrompt, agentPrompts, siteOrigin, diffPatch, firstEvent, fromPercent, githubError, hasEvents, isSelectorList, mcpSnippet, nameProblem, parseNumber, parseOrigins, parseRepo, parseParentOrigins, snippetFor, toPercent } from './settings.logic';
 
 describe('parseOrigins', () => {
   it('accepts hosts, wildcards and ports, drops trailing slashes and duplicates', () => {
@@ -9,6 +9,35 @@ describe('parseOrigins', () => {
   });
   it('reports invalid entries', () => {
     expect(parseOrigins('example.com\nhttps://ok.io\nhttps://a.com/path').invalid).toEqual(['example.com', 'https://a.com/path']);
+  });
+});
+
+describe('nameProblem', () => {
+  it('asks for 1 to 100 characters, spaces around ignored, as the server does', () => {
+    const t = (k: string) => k;
+    expect(nameProblem(t, '  ')).toBe('auth.required');
+    expect(nameProblem(t, ` ${'x'.repeat(100)} `)).toBe('');
+    expect(nameProblem(t, 'x'.repeat(101))).toBe('common.nameTooLong');
+  });
+});
+
+describe('githubError', () => {
+  it('translates the known refusals and keeps an unknown sentence as it is', () => {
+    const t = (k: string) => k;
+    expect(githubError(t, 'GitHub refused the token: it is invalid, expired or revoked')).toBe('github.err.token');
+    expect(githubError(t, 'The token lacks a permission on this repository (needs Issues: read and write, Contents: read): x')).toBe('github.err.permission');
+    expect(githubError(t, 'Repository not found, or not visible to this token')).toBe('github.err.notFound');
+    expect(githubError(t, 'GitHub rate limit reached: retrying after a minute')).toBe('github.err.rateLimit');
+    expect(githubError(t, 'GitHub could not be reached: GitHub did not answer (timeout)')).toBe('github.err.unreachable');
+    expect(githubError(t, 'token must be longer than or equal to 8 characters')).toBe('github.err.tokenShape');
+    expect(githubError(t, 'GitHub answered 418: teapot')).toBe('GitHub answered 418: teapot');
+  });
+});
+
+describe('isSelectorList', () => {
+  it('accepts what a browser parses and refuses typos, an empty part and an open bracket', () => {
+    for (const s of ['.card', '#a > .b, [data-x="1,2"]', ':is(.a, .b)']) expect(isSelectorList(s), s).toBe(true);
+    for (const s of ['.a[', '.a, , .b', '.a,', '[foo', '.a{', '<div>']) expect(isSelectorList(s), s).toBe(false);
   });
 });
 
@@ -48,6 +77,10 @@ describe('install', () => {
   it('builds snippets with key and host', () => {
     expect(snippetFor('html', 'pk_1', 'https://h')).toContain('data-key="pk_1"');
     expect(snippetFor('android', 'pk_1', 'https://h')).toContain('Options(host = "https://h")');
+  });
+  it('every snippet that imports a package says how to install it', () => {
+    for (const fw of ['npm', 'astro', 'angular', 'react'] as const) expect(snippetFor(fw, 'pk_1', 'https://h'), fw).toMatch(/^npm install @sheeptrack\/web\n/);
+    expect(snippetFor('android', 'pk_1', 'https://h')).toMatch(/jitpack\.io[^]*implementation\("com\.github\.SheepHost\.sheeptrack:sheeptrack:/);
   });
   it('detects received events in the tolerated shapes', () => {
     expect(hasEvents([{ id: 1 }])).toBe(true);

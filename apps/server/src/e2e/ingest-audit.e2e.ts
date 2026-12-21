@@ -263,6 +263,18 @@ test('GET /i/v1/config: defaults, project settings and the published consent blo
   });
 });
 
+test('project settings apply to the ingestion at once: an origin just added is accepted, a removed one is refused', async () => {
+  const p = (await A.client.req('POST', '/api/v1/projects', { name: `origins-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'] })).json;
+  const status = async (origin: string) => (await new Client(h.base, { origin }).req('GET', `/i/v1/config?key=${p.publicKey}`)).status;
+  assert.equal(await status('https://new.example.com'), 403); // the project is in the cache from here on
+  assert.equal(await status('https://shop.example.com'), 200);
+  assert.equal((await A.client.req('PATCH', `/api/v1/projects/${p.id}`, { allowedOrigins: ['https://new.example.com'], replaySampleRate: 0.2 })).status, 200);
+  assert.equal(await status('https://new.example.com'), 200);
+  assert.equal(await status('https://shop.example.com'), 403);
+  const cfg = (await new Client(h.base, { origin: 'https://new.example.com' }).req('GET', `/i/v1/config?key=${p.publicKey}`)).json;
+  assert.equal(cfg.replay.sample_rate, 0.2);
+});
+
 test('a first-party proxy forwards no Origin on GETs: config and flag definitions are served on the Referer, the allowed list still applies', async () => {
   const p = (await A.client.req('POST', '/api/v1/projects', { name: `proxy-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'] })).json;
   await dropConsent(h, p.id);

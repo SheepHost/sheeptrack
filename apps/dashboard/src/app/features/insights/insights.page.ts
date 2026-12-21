@@ -14,13 +14,15 @@ import { SeriesChart } from '../analytics-shared/series-chart';
 import { HelpLink } from '../help/help-link';
 import { personalDataGuard } from '../analytics-shared/personal-data';
 import { DEFAULT_DRAFT, InsightDraft, normalizeDraft, LETTERS, NEEDS_PROPERTY, seriesLabel, trendsError, SeriesDraft, annotationIndex, buildQuery, emptySeries, toChartSeries } from './insights.logic';
+import { everReceived } from '../observe/ever-received';
+import { NotInstalled } from '../observe/not-installed';
 import { ProjectGate } from '../observe/project-gate';
 import { patchAt, removeAt, toggleIn } from '../../core/list';
 
 /** Trends / insights query builder: series, formula, aggregates, breakdown, interval, comparison; saved as a dashboard widget. */
 @Component({
   selector: 'st-insights-page',
-  imports: [ProjectGate, HelpLink, AnalysisState, EventInput, PropFilters, Button, Icon, IconButton, Select, SegmentedControl, SeriesChart, Table, SaveWidget, RouterLink],
+  imports: [NotInstalled, ProjectGate, HelpLink, AnalysisState, EventInput, PropFilters, Button, Icon, IconButton, Select, SegmentedControl, SeriesChart, Table, SaveWidget, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -64,7 +66,9 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
         @if (pdNotice(); as n) { <p class="muted small" role="status" data-test="personal-data-notice">{{ n }}</p> }
       </section>
 
-      @if (!query()) {
+      @if (received() === false) {
+        <st-not-installed />
+      } @else if (!query()) {
         <p class="muted">{{ t('insights.needSeries') }}</p>
       } @else {
         <st-analysis-state [loading]="a.loading()" [error]="error()" [hasData]="!!res()" [empty]="chartSeries().length === 0" (retry)="a.reload()">
@@ -117,6 +121,8 @@ export class InsightsPage {
   protected readonly a = runAnalysis<TrendsResult>('trends', (f) => this.pd.apply(buildQuery(this.draft(), f)));
   protected readonly error = computed(() => trendsError(this.t, this.a.error()));
   protected readonly res = this.a.data;
+  /** Asked only when the chart has nothing to show (a trend without data is a flat line at 0). */
+  protected readonly received = everReceived(() => !this.query() || (!!this.res() && this.chartSeries().every((s) => s.values.every((v) => !v))));
   protected readonly labels = computed(() => (this.res()?.buckets ?? []).map((b) => bucketLabel(b, this.res()!.interval, this.i18n.lang())));
   protected readonly chartSeries = computed(() => (this.res() ? toChartSeries(this.res()!, this.t('ana.previous'), { t: this.t, series: this.query()?.series }) : []));
   protected readonly notes = computed(() => {

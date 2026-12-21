@@ -13,12 +13,14 @@ import { SeriesChart } from '../analytics-shared/series-chart';
 import { DEFAULT_DRAFT, RetentionDraft, normalizeDraft, average, buildQuery, intensity } from './retention.logic';
 import { Rgb, mixSrgb, parseCssColor, pickText } from './cell-color';
 import { HelpLink } from '../help/help-link';
+import { everReceived } from '../observe/ever-received';
+import { NotInstalled } from '../observe/not-installed';
 import { ProjectGate } from '../observe/project-gate';
 
 /** Cohort retention matrix (FR-ADV retention): start/return events, day or week, heatmap cells. */
 @Component({
   selector: 'st-retention-page',
-  imports: [ProjectGate, HelpLink, SaveWidget, Button, EmptyState, AnalysisState, EventInput, PropFilters, Select, SegmentedControl, SeriesChart],
+  imports: [NotInstalled, ProjectGate, HelpLink, SaveWidget, Button, EmptyState, AnalysisState, EventInput, PropFilters, Select, SegmentedControl, SeriesChart],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page" style="--accent: var(--primary)">
@@ -35,7 +37,9 @@ import { ProjectGate } from '../observe/project-gate';
         @if (pdNotice(); as n) { <p class="muted small" role="status" data-test="personal-data-notice">{{ n }}</p> }
       </section>
 
-      @if (!query()) {
+      @if (received() === false) {
+        <st-not-installed />
+      } @else if (!query()) {
         <st-empty-state [title]="t('retention.needEvents')" [description]="t('retention.needEventsText')" [help]="'retention'" />
       } @else {
         <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!res()" [empty]="(res()?.cohorts?.length ?? 0) === 0" (retry)="a.reload()">
@@ -103,6 +107,7 @@ export class RetentionPage {
   protected readonly pdNotice = computed(() => this.pd.notice(buildQuery(this.draft(), toQueryFilters(this.filters.value(), this.ws.project()?.timezone))));
   protected readonly a = runAnalysis<RetentionResult>('retention', (f) => this.pd.apply(buildQuery(this.draft(), f)));
   protected readonly res = this.a.data;
+  protected readonly received = everReceived(() => !this.query() || this.res()?.cohorts?.length === 0);
   protected readonly labels = computed(() => Array.from({ length: (this.res()?.periods ?? 0) + 1 }, (_, k) => `${this.res()?.period === 'week' ? 'W' : 'D'}${k}`));
   protected readonly avg = computed(() => average(this.res()?.cohorts ?? [], this.labels().length));
   /** Columns no cohort has reached yet are unknown, not 0 %: the curve stops at the last known period instead of falling to zero. */

@@ -50,7 +50,7 @@ const PROMPTS: PromptDef[] = [
   {
     name: 'review_funnel', title: 'Review a funnel', needs: ['query_funnel', 'list_events'],
     description: 'Run a funnel over ordered events and point at the biggest drop.',
-    args: { steps: z.string().describe('Event names separated by commas, in order. Leave empty to be proposed some.'), lastDays: z.string().optional().describe('Period in days (default 30)') },
+    args: { steps: z.string().optional().describe('Event names separated by commas, in order. Leave empty to be proposed some.'), lastDays: z.string().optional().describe('Period in days (default 30)') },
     text: (a) => `Run query_funnel on the steps: ${a.steps?.trim() || '(none given: call list_events and propose the 3 to 5 most plausible steps first, then ask me to confirm)'}. Period: last ${a.lastDays?.trim() || '30'} days. `
       + 'Report conversion from the first step and between steps, name the biggest drop, and suggest two hypotheses to check with other tools. Do not invent numbers.',
   },

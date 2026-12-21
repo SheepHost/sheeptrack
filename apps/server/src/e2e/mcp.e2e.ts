@@ -150,6 +150,8 @@ test('prompts: offered only when the tools they use are allowed, arguments reach
   const f = (await rpc(readKey, 'prompts/get', { name: 'review_funnel', arguments: { steps: 'visit,signup', lastDays: '14' } })).json.result.messages[0].content.text as string;
   assert.match(f, /steps: visit,signup/);
   assert.match(f, /last 14 days/);
+  const noSteps = (await rpc(readKey, 'prompts/get', { name: 'review_funnel', arguments: {} })).json;
+  assert.match(noSteps.result?.messages[0].content.text ?? JSON.stringify(noSteps), /none given: call list_events/, 'the steps can be left empty, as their description says');
   const w = (await rpc(readKey, 'prompts/get', { name: 'weekly_digest' })).json.result.messages[0].content.text as string;
   assert.match(w, /weekly digest/);
   assert.equal((await settings({ mcpTools: ['list_events'] })).status, 200);

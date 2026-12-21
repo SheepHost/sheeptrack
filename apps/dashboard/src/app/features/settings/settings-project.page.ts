@@ -10,7 +10,7 @@ import { Workspace } from '../../core/workspace';
 import { Button, ConfirmSheet, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
 import { Select } from '../../ui/select';
 import { SettingsApi } from './settings.api';
-import { diffPatch, fromPercent, parseLines, parseOrigins, parseParentOrigins, toPercent } from './settings.logic';
+import { diffPatch, fromPercent, isSelectorList, nameProblem, parseLines, parseOrigins, parseParentOrigins, toPercent } from './settings.logic';
 import { Textarea } from './textarea';
 import { SettingsNoProject } from './no-project';
 import { SettingsRetention } from './settings-retention';
@@ -40,7 +40,8 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
         <st-settings-no-project />
       } @else {
         <st-skeleton [loading]="ws.loading() && !project()" [lines]="8">
-          <form class="stack" (submit)="save($event)" novalidate>
+          <div class="sections">
+          <form class="sections" (submit)="save($event)" novalidate>
             <section class="card stack">
               <h2>{{ t('settings.general') }}</h2>
               <st-input [label]="t('projects.name')" [required]="true" [(value)]="name" [error]="nameError()" />
@@ -67,7 +68,7 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
               <div class="stack" [class.off]="!replayOn()">
                 <st-input [label]="t('settings.replayRate')" inputmode="decimal" [(value)]="replayRate" [error]="rateError(replayRate())" />
                 <label class="row"><st-toggle [label]="t('settings.maskInputs')" [(checked)]="maskInputs" /> {{ t('settings.maskInputs') }}</label>
-                <st-input [label]="t('settings.blockSelector')" [(value)]="blockSelector" />
+                <st-input [label]="t('settings.blockSelector')" [(value)]="blockSelector" [error]="selectorError()" />
                 <p class="muted small">{{ t('settings.maskHint') }}</p>
                 <fieldset class="levels">
                   <legend class="lbl">{{ t('settings.consoleLevels') }}</legend>
@@ -86,7 +87,7 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
 
             <div class="row bar">
               @if (!canEdit()) { <p class="muted small">{{ t('settings.readOnly') }}</p> }
-              <button st-button type="button" [disabled]="!dirty() || busy()" (click)="reset()">{{ t('settings.reset') }}</button>
+              <button st-button type="button" [disabled]="!changed() || busy()" (click)="reset()">{{ t('settings.reset') }}</button>
               <button st-button variant="primary" type="submit" [loading]="busy()" [disabled]="!dirty() || !canEdit()">{{ t('settings.save') }}</button>
             </div>
           </form>
@@ -95,12 +96,13 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
 
           @if (canEdit()) {
             <st-settings-github />
-            <section class="card stack danger">
+            <section class="card stack">
               <h2>{{ t('settings.danger') }}</h2>
               <p class="muted small">{{ t('settings.deleteHint') }}</p>
               <div class="row"><button st-button variant="danger" type="button" (click)="deleting.set(true)">{{ t('settings.delete') }}</button></div>
             </section>
           }
+          </div>
         </st-skeleton>
       }
     </div>
@@ -112,8 +114,8 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
     .lbl { font-size: var(--fs-13); font-weight: 560; }
     .off { opacity: .5; pointer-events: none; transition: opacity var(--dur-fast) var(--ease); }
     .bar { justify-content: flex-end; }
-    .levels { border: 0; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
-    .danger { border-color: var(--danger); margin-top: var(--sp-5); } /* sibling of the form inside the skeleton, outside the page grid gap */
+    .levels { border: 0; margin: 0; padding: 0; display: grid; gap: var(--sp-2); } legend { padding: 0; }
+    .sections { display: grid; gap: var(--sp-5); grid-template-columns: minmax(0, 1fr); } /* the cards sit inside the skeleton, outside the page grid */
   `,
 })
 export class SettingsProjectPage {
@@ -150,7 +152,7 @@ export class SettingsProjectPage {
   protected readonly busy = signal(false);
   protected readonly deleting = signal(false);
 
-  protected readonly nameError = computed(() => (this.name().trim() ? '' : this.t('auth.required')));
+  protected readonly nameError = computed(() => nameProblem(this.t, this.name()));
   protected readonly originsError = computed(() => {
     const { invalid } = parseOrigins(this.origins());
     return invalid.length ? this.t('settings.originsInvalid', { list: invalid.join(', ') }) : '';
@@ -160,12 +162,13 @@ export class SettingsProjectPage {
     const { invalid } = parseParentOrigins(this.iframeParents());
     return this.replayIframes() && invalid.length ? this.t('settings.iframeParentsInvalid', { list: invalid.join(', ') }) : '';
   });
+  protected readonly selectorError = computed(() => { const s = this.blockSelector().trim(); return s && !isSelectorList(s) ? this.t('settings.blockSelectorInvalid') : ''; });
   protected rateError(v: string): string { return fromPercent(v) === null ? this.t('settings.percentInvalid') : ''; }
 
   /** The PATCH body the form currently describes, or null when a field is invalid. */
   private readonly next = computed<ProjectPatch | null>(() => {
     const p = this.project();
-    if (!p || this.nameError() || this.originsError() || this.parentsError()) return null;
+    if (!p || this.nameError() || this.originsError() || this.parentsError() || this.selectorError()) return null;
     const rates = [fromPercent(this.eventRate()), fromPercent(this.sessionRate()), fromPercent(this.replayRate())];
     if (rates.includes(null)) return null;
     const saved = p.settings.replay, parents = parseParentOrigins(this.iframeParents()).origins;
@@ -183,12 +186,18 @@ export class SettingsProjectPage {
   });
   protected readonly patch = computed(() => { const p = this.project(), n = this.next(); return p && n ? diffPatch(p, n) : null; });
   protected readonly dirty = computed(() => !!this.patch() && Object.keys(this.patch()!).length > 0);
+  /** The fields as typed, and as they were loaded: with an invalid field there is no patch to compare. */
+  private readonly typed = computed(() => JSON.stringify([this.name(), this.origins(), this.appIds(), this.timezone(), this.env(), this.eventRate(), this.sessionRate(), this.replayRate(),
+    this.replayOn(), this.maskInputs(), this.blockSelector(), this.replayCanvas(), this.replayIframes(), this.iframeParents(), this.consoleOn()]));
+  private readonly loaded = signal('');
+  /** Something to lose: a valid change, or an edit that is not valid yet. */
+  protected readonly changed = computed(() => !!this.project() && (this.patch() ? this.dirty() : this.typed() !== this.loaded()));
 
   constructor() {
-    warnOnUnsaved(() => this.dirty());
+    warnOnUnsaved(() => this.changed());
     // Both sections of the page refresh the project on save: keep the other section's unsaved edits.
     let shown = '';
-    effect(() => { const p = this.project(); if (p) untracked(() => { if (p.id !== shown || !this.dirty()) this.load(p); shown = p.id; }); });
+    effect(() => { const p = this.project(); if (p) untracked(() => { if (p.id !== shown || !this.changed()) this.load(p); shown = p.id; }); });
   }
 
   private load(p: Project): void {
@@ -201,6 +210,7 @@ export class SettingsProjectPage {
     this.iframeParents.set((p.settings.replay?.iframe_parent_origins ?? []).join(', '));
     const c = p.settings.replay?.console;
     this.consoleOn.set(c === false ? [] : c ?? DEFAULT_LEVELS);
+    this.loaded.set(this.typed());
   }
 
   protected setLevel(l: LogLevel, on: boolean): void {
@@ -229,8 +239,7 @@ export class SettingsProjectPage {
     } catch { this.toasts.show(this.t('settings.deleteFailed'), 'error'); return; }
     // The project is gone: a failure of the follow-up steps must not read as "could not delete".
     this.toasts.show(this.t('settings.deleted'), 'success');
-    await this.filters.set({ project: null }).catch(() => undefined);
-    await this.ws.refresh().catch(() => undefined);
+    await this.ws.dropProject(p.id).catch(() => undefined);
     await this.router.navigate(['/projects'], { queryParams: this.filters.params() }).catch(() => undefined);
   }
 }

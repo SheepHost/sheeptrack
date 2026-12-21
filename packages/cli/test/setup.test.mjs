@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -306,6 +306,21 @@ test('--json: one JSON object on stdout, nothing else, also for errors', async (
   assert.equal(bad.code, 2);
   assert.match(JSON.parse(bad.out).error, /private key/);
   assert.equal(bad.err, '');
+});
+
+test('--json with a real install: what the package manager prints goes to stderr, stdout stays one JSON object', { skip: process.platform === 'win32' }, async () => {
+  const d = await project(FIXTURES.next), tools = await project({ npm: '#!/bin/sh\necho "added 1 package"\n' });
+  await chmod(join(tools, 'npm'), 0o755);
+  const bin = fileURLToPath(new URL('../bin/sheeptrack.mjs', import.meta.url));
+  const r = spawnSync(process.execPath, [bin, 'setup', '--dir', d, '--key', KEY, '--host', HOST, '--json', '--yes'], { encoding: 'utf8', input: '', env: { ...process.env, PATH: tools + ':' + process.env.PATH } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).applied, true);
+  assert.match(r.stderr, /added 1 package/);
+});
+
+test('Vite and Next say that the variables must exist where the site is built; the others have none', async () => {
+  for (const [name, v] of [['vite', 'VITE_SHEEPTRACK_KEY'], ['next', 'NEXT_PUBLIC_SHEEPTRACK_KEY'], ['nextPages', 'NEXT_PUBLIC_SHEEPTRACK_KEY']]) assert.match((await plan(await project(FIXTURES[name]), T)).notes.join(), new RegExp('Set ' + v + ' and .*CI'), name);
+  for (const name of ['angular', 'astro', 'html']) assert.doesNotMatch((await plan(await project(FIXTURES[name]), T)).notes.join(), /CI/, name);
 });
 
 test('key and host can come from the environment', async () => {

@@ -17,7 +17,7 @@ import { Column, Table } from '../../ui/table';
 import { Toasts } from '../../ui/toast';
 import { NgTemplateOutlet } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { hasEvents, siteOrigin } from '../settings/settings.logic';
+import { hasEvents, nameProblem, siteOrigin } from '../settings/settings.logic';
 import { SettingsApi } from '../settings/settings.api';
 import { starterDashboard } from '../dashboards/widget.logic';
 import { HelpLink } from '../help/help-link';
@@ -62,7 +62,7 @@ export const createErrorKey = (err: unknown): string =>
           <h1>{{ t('nav.projects') }}</h1><st-help-link view="projects" />
           @if (canCreate()) { <button st-button variant="primary" type="button" (click)="creating.set(true)">{{ t('projects.new') }}</button> }
         </div>
-        <st-table [columns]="columns()" [rows]="rows()" [loading]="ws.loading()" [clickable]="true" [caption]="t('nav.projects')" [emptyTitle]="t('projects.empty')" (rowClick)="openRow($event)" />
+        <st-table [columns]="columns()" [rows]="rows()" [loading]="ws.loading()" [clickable]="true" [stack]="true" [caption]="t('nav.projects')" [emptyTitle]="t('projects.empty')" (rowClick)="openRow($event)" />
       }
     </div>
 
@@ -105,7 +105,7 @@ export class ProjectsPage {
   protected readonly columns = computed<Column<Project>[]>(() => [
     { key: 'name', label: this.t('projects.name') },
     { key: 'publicKey', label: this.t('projects.key') },
-    { key: 'allowedOrigins', label: this.t('projects.origins'), value: (p) => p.allowedOrigins.join(', ') },
+    { key: 'allowedOrigins', label: this.t('projects.origins'), value: (p) => p.allowedOrigins.join(', ') || '—' },
     { key: 'createdAt', label: this.t('projects.created'), value: (p) => (p.createdAt ? this.i18n.date(p.createdAt) : '') },
   ]);
 
@@ -136,7 +136,7 @@ export class ProjectsPage {
     if (!org || this.busy()) return;
     // The server creates the project in the session org: never in another org than the one shown.
     if (this.auth.sessionOrg() !== org.id) { this.error.set(this.t('projects.orgPending')); return; }
-    if (!this.name().trim()) { this.error.set(this.t('auth.required')); return; }
+    if (nameProblem(this.t, this.name())) { this.error.set(nameProblem(this.t, this.name())); return; }
     if (this.siteError() || this.devError()) return;
     const allowedOrigins = [...new Set([siteOrigin(this.site()), siteOrigin(this.devSite())].filter((o): o is string => !!o))];
     this.error.set(''); this.busy.set(true);

@@ -6,6 +6,7 @@ import { Badge, Button, Column, ConfirmSheet, Input, Sheet, Table, Toasts } from
 import { ApiKey, NewApiKey, READ_ONLY_AREAS, SCOPES, SCOPE_AREAS, Scope, SettingsApi } from './settings.api';
 import { HelpLink } from '../help/help-link';
 import { SettingsNoProject } from './no-project';
+import { nameProblem } from './settings.logic';
 import { SettingsPublicKey } from './settings-public-key';
 
 /** Private API keys (FR-PRJ-08): the secret is shown once, at creation or rotation. */
@@ -57,6 +58,7 @@ import { SettingsPublicKey } from './settings-public-key';
             <label class="scope"><input type="checkbox" [checked]="picked().includes(s)" (change)="toggle(s)" /> <strong>{{ s }}</strong> <span class="muted small">{{ t('keys.scope.' + s) }}</span></label>
           }
         </fieldset>
+        @if (scopeError()) { <p class="err small" role="alert">{{ scopeError() }}</p> }
         <details class="stack" [open]="hasAreaScope()">
           <summary class="small">{{ t('keys.areas') }}</summary>
           <p class="muted small">{{ t('keys.areasHint') }}</p>
@@ -116,6 +118,7 @@ export class SettingsKeysPage {
   protected readonly busy = signal(false);
   protected readonly name = signal('');
   protected readonly nameError = signal('');
+  protected readonly scopeError = signal('');
   protected readonly picked = signal<Scope[]>(['read']);
   protected readonly secret = signal<NewApiKey | null>(null);
   protected readonly rotating = signal<ApiKey | null>(null);
@@ -145,20 +148,20 @@ export class SettingsKeysPage {
     finally { if (!stale()) this.loading.set(false); }
   }
 
-  protected openCreate(): void { this.name.set(''); this.nameError.set(''); this.picked.set(['read']); this.creating.set(true); }
+  protected openCreate(): void { this.name.set(''); this.nameError.set(''); this.scopeError.set(''); this.picked.set(['read']); this.creating.set(true); }
   protected scopeOf(area: (typeof SCOPE_AREAS)[number], mode: 'read' | 'write'): Scope { return `${area}:${mode}` as Scope; }
   protected readOnly(area: (typeof SCOPE_AREAS)[number]): boolean { return READ_ONLY_AREAS.includes(area); }
   protected hasAreaScope(): boolean { return this.picked().some((s) => s.includes(':')); }
   /** `read` or `write` ticked next to an area scope: the wildcard still opens every area. Kept (it may be intended), but said. */
   protected areaOverridden(): boolean { const p = this.picked(); return this.hasAreaScope() && (p.includes('read') || p.includes('write')); }
-  protected toggle(s: Scope): void { this.picked.update((a) => (a.includes(s) ? a.filter((x) => x !== s) : [...a, s])); }
+  protected toggle(s: Scope): void { this.scopeError.set(''); this.picked.update((a) => (a.includes(s) ? a.filter((x) => x !== s) : [...a, s])); }
 
   protected async create(e: Event): Promise<void> {
     e.preventDefault();
     const p = this.ws.project();
     if (!p || this.busy()) return;
-    if (!this.name().trim()) { this.nameError.set(this.t('auth.required')); return; }
-    if (!this.picked().length) { this.nameError.set(this.t('keys.scopeRequired')); return; }
+    this.nameError.set(nameProblem(this.t, this.name())); this.scopeError.set(this.picked().length ? '' : this.t('keys.scopeRequired'));
+    if (this.nameError() || this.scopeError()) return;
     this.busy.set(true);
     try {
       this.secret.set(await firstValueFrom(this.api.createKey(p.id, this.name().trim(), this.picked())));

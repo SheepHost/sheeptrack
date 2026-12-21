@@ -34,6 +34,10 @@ export class Workspace {
   readonly loading = signal(false);
   /** The last load of organizations / projects failed: an empty list then means "unknown", never "no project". */
   readonly loadError = signal(false);
+  /** The organization list was loaded at least once for this account: only then does an empty one mean "none". */
+  private readonly orgsKnown = signal(false);
+  /** The account belongs to no organization (left or removed from the last one): the shell shows the screen that creates one. */
+  readonly noOrg = computed(() => this.orgsKnown() && !this.orgs().length);
   private seq = 0;
   private quietSeq = 0;
   /** Organization whose session switch failed (the header fell back to the session org); shown with a Retry. */
@@ -64,7 +68,7 @@ export class Workspace {
 
   constructor() {
     // Signed out: forget the previous account's organizations so nothing is requested (or shown) on its behalf.
-    effect(() => { if (this.auth.user()) untracked(() => void this.refresh()); else untracked(() => { this.seq++; this.orgs.set([]); this.projects.set([]); this.projectsOrg.set(null); this.linkMiss.set(null); this.tried = null; this.loading.set(false); this.loadError.set(false); }); });
+    effect(() => { if (this.auth.user()) untracked(() => void this.refresh()); else untracked(() => { this.seq++; this.orgsKnown.set(false); this.orgs.set([]); this.projects.set([]); this.projectsOrg.set(null); this.linkMiss.set(null); this.tried = null; this.loading.set(false); this.loadError.set(false); }); });
     // Persistent selection: when the URL carries no org/project, restore the last one (or the first available).
     effect(() => {
       const f = this.filters.value(); const orgs = this.orgs(); const projects = this.projects();
@@ -112,9 +116,14 @@ export class Workspace {
     this.loading.set(true); this.loadError.set(false);
     const asked = this.auth.sessionOrg();
     try {
-      const [orgs, projects] = await Promise.all([firstValueFrom(this.orgApi.list()), firstValueFrom(this.projectApi.list())]);
+      // The two lists fail separately: a session still bound to an organization the user left has no projects to list (403), and the
+      // organizations are what lets the selection effect bind it to another one.
+      const [orgs, projects] = await Promise.all([firstValueFrom(this.orgApi.list()), firstValueFrom(this.projectApi.list()).catch(() => null)]);
       if (n !== this.seq) return;
-      this.orgs.set(orgs); this.projects.set(projects); this.projectsOrg.set(asked);
+      this.orgs.set(orgs); this.orgsKnown.set(true);
+      if (projects) { this.projects.set(projects); this.projectsOrg.set(asked); }
+      else if (orgs.some((o) => o.id === asked)) this.loadError.set(true);
+      else { this.projects.set([]); this.projectsOrg.set(null); }
     } catch { if (n === this.seq) this.loadError.set(true); } finally { if (n === this.seq) this.loading.set(false); }
   }
 
@@ -143,6 +152,22 @@ export class Workspace {
 
   /** The person chose an organization or a project themselves: a "link not found" notice no longer applies. */
   clearMiss(): void { this.linkMiss.set(null); }
+
+  /** The user just deleted this project: it leaves the list and the selection together, so it is not asked for again nor reported as a broken link. */
+  async dropProject(id: string): Promise<void> {
+    const rest = this.projects().filter((p) => p.id !== id);
+    const selected = this.filters.set({ project: rest.find((p) => p.organizationId === this.filters.value().org)?.id ?? null });
+    this.projects.set(rest);
+    await selected;
+    await this.refresh({ silent: true });
+  }
+
+  /** The user just left this organization, and the server bound the session to `next` (null: none left). */
+  async left(org: string, next: string | null): Promise<void> {
+    this.orgs.update((l) => l.filter((o) => o.id !== org)); this.projects.set([]); this.projectsOrg.set(null);
+    await this.filters.set({ org: next, project: null });
+    await this.refresh();
+  }
 
   selectOrg(org: string): void {
     this.linkMiss.set(null);

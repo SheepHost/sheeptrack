@@ -92,6 +92,19 @@ export function holdTrailingMeta<E extends { type: number }>(events: E[]): [E[],
   return events.length > 1 && events[events.length - 1].type === 4 ? [events.slice(0, -1), events[events.length - 1]] : [events, undefined];
 }
 
+/**
+ * Our selectors plus the project's own. rrweb matches nothing at all with a list the browser cannot parse, which would drop `data-pt-block` too:
+ * then only the parts that parse are kept. A part may hold commas (`:is(.a, .b)`), so the longest run is tried first.
+ */
+export function selectors(own: string, custom?: string): string {
+  const parts = (custom || '').split(',');
+  for (let i = 0; i < parts.length; i++) for (let j = parts.length; j > i; j--) {
+    const list = `${own},${parts.slice(i, j).join(',')}`;
+    try { document.createElement('i').matches(list); own = list; i = j - 1; break; } catch { /* a shorter run, then the next part */ }
+  }
+  return own;
+}
+
 export function start(ctx: ReplayCtx): ReplayHandle {
   const { cfg } = ctx;
   const drop = ctx.dropParams;
@@ -178,8 +191,8 @@ export function start(ctx: ReplayCtx): ReplayHandle {
         },
         maskAllInputs: mask.all_inputs !== false,
         maskInputOptions: { password: true, email: true, tel: true, text: true, search: true, url: true, number: true, textarea: true, select: true },
-        maskTextSelector: ['[data-pt-mask]', 'option', '[contenteditable]:not([contenteditable=false])', mask.text_selector].filter(Boolean).join(','),
-        blockSelector: ['[data-pt-block]', mask.block_selector].filter(Boolean).join(','),
+        maskTextSelector: selectors('[data-pt-mask],option,[contenteditable]:not([contenteditable=false])', mask.text_selector),
+        blockSelector: selectors('[data-pt-block]', mask.block_selector),
         checkoutEveryNms: CHECKOUT_MS,
         // Canvas as WebP frames, opt-in per project (docs/replay-canvas.md). Blocked canvases ([data-pt-block]) are skipped.
         recordCanvas: canvas,

@@ -15,7 +15,7 @@ let uid = 0;
   styles: `
     :host { display: grid; gap: var(--sp-2); }
     label { font-size: var(--fs-13); font-weight: 560; }
-    textarea { width: 100%; padding: var(--sp-2) var(--sp-3); resize: vertical; background: var(--surface); color: var(--text); font-family: var(--font-mono); font-size: var(--fs-13);
+    textarea { width: 100%; padding: var(--sp-2) var(--sp-3); resize: vertical; background: var(--control-bg); color: var(--text); font-family: var(--font-mono); font-size: var(--fs-13);
       border: 1px solid var(--border-strong); border-radius: var(--r-control); }
     textarea[aria-invalid='true'] { border-color: var(--danger-text); }
     p { color: var(--text-2); min-height: 1em; } .err { color: var(--danger-text); }

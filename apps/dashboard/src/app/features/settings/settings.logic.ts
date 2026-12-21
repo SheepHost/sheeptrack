@@ -20,6 +20,29 @@ export function parseParentOrigins(text: string): { origins: string[]; invalid: 
   return { origins, invalid };
 }
 
+/** What is wrong with a name (project, key, organization), '' when it is fine. The server takes 1 to 100 characters. */
+export function nameProblem(t: (key: string) => string, name: string): string {
+  const n = name.trim();
+  return !n ? t('auth.required') : n.length > 100 ? t('common.nameTooLong') : '';
+}
+
+/** English sentences the server gives for the failures an admin can fix (explain() in apps/server/src/github/github.service.ts and its DTO). */
+const GITHUB_ERRORS: [RegExp, string][] = [
+  [/^GitHub refused the token/, 'github.err.token'], [/^The token lacks a permission/, 'github.err.permission'], [/^Repository not found/, 'github.err.notFound'],
+  [/^GitHub rate limit reached/, 'github.err.rateLimit'], [/^GitHub (could not be reached|did not answer)/, 'github.err.unreachable'],
+  [/^Enter the token again/, 'github.tokenAgain'], [/^token must/, 'github.err.tokenShape'], [/^sourceRoot must/, 'github.err.sourceRoot'], [/^tagPrefix must/, 'github.err.tagPrefix'],
+];
+/** The same in the user's language; a sentence we do not know stays as the server wrote it. */
+export function githubError(t: (key: string) => string, message: string): string {
+  const key = GITHUB_ERRORS.find(([re]) => re.test(message))?.[1];
+  return key ? t(key) : message;
+}
+
+/** A CSS selector list the browser can parse. One more selector is appended because CSS closes an open bracket at the end of the text by itself. */
+export function isSelectorList(text: string): boolean {
+  try { document.createElement('i').matches(`${text},i`); return true; } catch { return false; }
+}
+
 /**
  * What people type as "my site" -> the origin the server checks. Accepts a bare domain (https assumed), a full URL with
  * path/query, or a local dev address. Null when it cannot be a web origin.
@@ -65,14 +88,20 @@ export const FRAMEWORKS: Framework[] = ['html', 'npm', 'astro', 'angular', 'reac
 
 /** Integration snippets (FR-COL). `host` = the public URL of this instance, as returned by GET /projects/:id/snippet. */
 export function snippetFor(fw: Framework, key: string, host: string): string {
-  const init = `init('${key}', { host: '${host}' });`;
+  const init = `init('${key}', { host: '${host}' });`, install = 'npm install @sheeptrack/web\n\n';
   switch (fw) {
     case 'html': return `<script src="${host}/sdk/sheeptrack.js" data-key="${key}" data-host="${host}" defer></script>`;
-    case 'npm': return `npm install @sheeptrack/web\n\nimport { init } from '@sheeptrack/web';\n${init}`;
-    case 'astro': return `---\n// src/layouts/Base.astro\n---\n<script>\n  import { init } from '@sheeptrack/web';\n  ${init}\n</script>`;
-    case 'angular': return `// src/main.ts (before bootstrapApplication)\nimport { init } from '@sheeptrack/web';\n${init}`;
-    case 'react': return `// src/main.tsx (before createRoot)\nimport { init } from '@sheeptrack/web';\n${init}`;
-    case 'android': return `// Application.onCreate()\nSheepTrack.init(this, "${key}", Options(host = "${host}"))`;
+    case 'npm': return `${install}import { init } from '@sheeptrack/web';\n${init}`;
+    case 'astro': return `${install}---\n// src/layouts/Base.astro\n---\n<script>\n  import { init } from '@sheeptrack/web';\n  ${init}\n</script>`;
+    case 'angular': return `${install}// src/main.ts (before bootstrapApplication)\nimport { init } from '@sheeptrack/web';\n${init}`;
+    case 'react': return `${install}// src/main.tsx (before createRoot)\nimport { init } from '@sheeptrack/web';\n${init}`;
+    case 'android': return `// settings.gradle.kts, dependencyResolutionManagement > repositories
+maven("https://jitpack.io")
+
+// app/build.gradle.kts (<tag>: latest android-v… tag on github.com/SheepHost/sheeptrack)
+implementation("com.github.SheepHost.sheeptrack:sheeptrack:<tag>")
+
+// Application.onCreate()\nSheepTrack.init(this, "${key}", Options(host = "${host}"))`;
   }
 }
 
