@@ -55,6 +55,10 @@ services:
       TENANCY_MODE: ${TENANCY_MODE:-single}
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
       REQUIRE_EMAIL_VERIFICATION: "false"
+      SMTP_URL: ${SMTP_URL:-}
+      # "off" runs without the commercial modules (ee/); a licence key switches them on.
+      SHEEPTRACK_EE: ${SHEEPTRACK_EE:-}
+      SHEEPTRACK_LICENSE_KEY: ${SHEEPTRACK_LICENSE_KEY:-}
 
   # Creates the S3 bucket, then exits (in production the bucket is provided by the operator).
   bucket:
