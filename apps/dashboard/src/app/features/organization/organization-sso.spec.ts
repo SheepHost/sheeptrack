@@ -30,9 +30,9 @@ describe('ssoErrorKey', () => {
 });
 
 describe('OrganizationSso without the module', () => {
-  async function render(state: Partial<SsoState>) {
+  async function render(state: Partial<SsoState>, hosted = true) {
     const api = { sso: vi.fn(() => of({ moduleActive: false, connection: null, domains: [], ...state })) };
-    TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: OrganizationApi, useValue: api }, { provide: Entitlements, useValue: { locked: () => true, refresh: vi.fn() } }] });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: OrganizationApi, useValue: api }, { provide: Entitlements, useValue: { locked: () => true, state: () => 'ready', hosted: () => hosted, license: () => null } }] });
     const f = TestBed.createComponent(OrganizationSso);
     f.componentRef.setInput('orgId', 'o1'); f.componentRef.setInput('owner', true);
     for (let i = 0; i < 3; i++) { f.detectChanges(); await new Promise((r) => setTimeout(r, 0)); }
@@ -44,6 +44,15 @@ describe('OrganizationSso without the module', () => {
     const el = await render({});
     expect(el.querySelector('[data-test="sso-unavailable"]')).not.toBeNull();
     expect(el.querySelector('[data-test="sso-inactive"]')).toBeNull();
+  });
+
+  it('asks for a licence key, not a plan, on a self-hosted instance', async () => {
+    const el = await render({}, false);
+    expect(el.querySelector('[data-test="gate-licence"]')).not.toBeNull();
+    expect(el.querySelector('a')).toBeNull();
+    TestBed.resetTestingModule();
+    const old = await render({ connection: { issuer: 'https://id.example.com', clientId: 'c', enabled: true, hasSecret: true } as SsoState['connection'] }, false);
+    expect(old.querySelector('[data-test="sso-inactive"] a')).toBeNull();
   });
 
   it('keeps showing a configuration left from an earlier plan', async () => {

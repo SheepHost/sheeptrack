@@ -1,11 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
-import { Badge, Button, Column, EmptyState, Input, Table } from '../../ui';
+import { Button, Column, EmptyState, Input, Table } from '../../ui';
 import { LoadError } from '../observe/load-error';
 import { Select } from '../../ui/select';
 import { AuditEntry, Member, OrganizationApi } from './organization.api';
 import { OrganizationAuditAdvanced } from './organization-audit-advanced';
+import { PremiumGate } from './premium-gate';
 
 /** Filter by exact action and by free text over actor/target/metadata. */
 export function filterAudit(rows: AuditEntry[], action: string, q: string): AuditEntry[] {
@@ -17,7 +18,7 @@ const PAGE = 200;
 
 @Component({
   selector: 'st-organization-audit',
-  imports: [Badge, Button, EmptyState, Input, LoadError, OrganizationAuditAdvanced, Select, Table],
+  imports: [Button, EmptyState, Input, LoadError, OrganizationAuditAdvanced, PremiumGate, Select, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (forbidden()) {
@@ -27,11 +28,7 @@ const PAGE = 200;
     } @else if (advanced() === 'yes') {
       <st-organization-audit-advanced [orgId]="orgId()" [members]="members()" />
     } @else {
-      <section class="card stack" role="region" [attr.aria-label]="t('premium.module.audit_log_advanced')" data-test="audit-locked">
-        <div class="row"><st-badge tone="primary">{{ t('premium.badge') }}</st-badge><h2>{{ t('premium.module.audit_log_advanced') }}</h2></div>
-        <p class="muted">{{ t('org.audit.adv.teaser') }}</p>
-        <p class="muted">{{ t('premium.module.audit_log_advanced.hint') }}</p>
-      </section>
+      <st-premium-gate module="audit_log_advanced" [missing]="true" data-test="audit-locked" />
       <div class="filters">
         <st-select [label]="t('org.audit.action')" [options]="actionOptions()" [(value)]="action" />
         <st-input [label]="t('org.audit.search')" type="search" [(value)]="query" />

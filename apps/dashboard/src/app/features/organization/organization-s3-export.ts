@@ -1,10 +1,10 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, signal, untracked } from '@angular/core';
-import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, EmptyState, Input, Skeleton, Toasts, Toggle } from '../../ui';
 import { OrganizationApi, S3ExportInput, S3ExportView } from './organization.api';
+import { PremiumGate } from './premium-gate';
 
 const POLL_MS = 2000;
 /** A run started by hand is followed for at most this many polls (a day of events can take minutes). */
@@ -27,7 +27,7 @@ export const s3ReasonKey = (reason: string | null | undefined): string =>
 /** Organization > Export: send the daily event files to the organization's own S3-compatible bucket (admins only, `s3_export` module). */
 @Component({
   selector: 'st-organization-s3-export',
-  imports: [Badge, Button, ConfirmSheet, EmptyState, Input, RouterLink, Skeleton, Toggle],
+  imports: [Badge, Button, ConfirmSheet, EmptyState, Input, PremiumGate, Skeleton, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (failed()) {
@@ -36,11 +36,7 @@ export const s3ReasonKey = (reason: string | null | undefined): string =>
       <st-skeleton [loading]="!state()" [lines]="6">
         @if (state(); as s) {
           @if (!hasModule() && !s.configured) {
-            <section class="card gate stack" role="region" [attr.aria-label]="t('premium.module.s3_export')">
-              <div class="row"><st-badge tone="primary">{{ t('premium.badge') }}</st-badge><h2>{{ t('premium.module.s3_export') }}</h2></div>
-              <p class="muted">{{ t('premium.module.s3_export.hint') }}</p>
-              <p><a class="cta" [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a></p>
-            </section>
+            <st-premium-gate module="s3_export" [missing]="true" />
           } @else {
             <section class="stack card">
               <h2>{{ t('org.s3.title') }}</h2>

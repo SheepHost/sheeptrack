@@ -6,6 +6,7 @@ import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, EmptyState, Input, Skeleton, Toasts } from '../../ui';
 import { Entitlements } from './entitlements';
 import { OrganizationApi, SsoDomain, SsoState } from './organization.api';
+import { PremiumGate } from './premium-gate';
 
 export type SsoAction = 'save' | 'add' | 'verify' | 'enforce' | 'remove';
 
@@ -24,22 +25,18 @@ export const ssoErrorKey = (e: unknown, action: SsoAction): string => {
 /** Organization > SSO (FR-ORG-09): the OIDC connection and the DNS-verified domains. Admins read, owners change. */
 @Component({
   selector: 'st-organization-sso',
-  imports: [Badge, Button, ConfirmSheet, EmptyState, Input, RouterLink, Skeleton],
+  imports: [Badge, Button, ConfirmSheet, EmptyState, Input, PremiumGate, RouterLink, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (unavailable()) {
-      <section class="card stack" role="region" [attr.aria-label]="t('premium.module.sso')" data-test="sso-unavailable">
-        <div class="row"><st-badge tone="primary">{{ t('premium.badge') }}</st-badge><h2>{{ t('premium.module.sso') }}</h2></div>
-        <p class="muted">{{ t('premium.module.sso.hint') }}</p>
-        <p><a class="cta" [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a></p>
-      </section>
+      <st-premium-gate module="sso" [missing]="true" data-test="sso-unavailable" />
     } @else if (failed()) {
       <st-empty-state [title]="t('org.sso.loadFailed')" />
     } @else {
       <st-skeleton [loading]="!state()" [lines]="6">
         @if (state(); as s) {
           @if (locked()) {
-            <p class="card muted" role="status" data-test="sso-inactive">{{ t('org.sso.inactive') }} <a [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a></p>
+            <p class="card muted" role="status" data-test="sso-inactive">{{ t('org.sso.inactive') }} @if (ent.hosted()) { <a [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a> } @else { {{ t('premium.licence') }} }</p>
           }
           @if (!owner()) { <p class="muted small" role="status">{{ t('org.sso.ownerOnly') }}</p> }
 
@@ -123,7 +120,7 @@ export class OrganizationSso {
   /** Only owners change the configuration (the server says so too); admins can read it. */
   readonly owner = input(false);
   private readonly api = inject(OrganizationApi);
-  private readonly ent = inject(Entitlements);
+  protected readonly ent = inject(Entitlements);
   protected readonly toasts = inject(Toasts);
   protected readonly t = inject(I18n).t;
   protected readonly state = signal<SsoState | null>(null);
