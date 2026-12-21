@@ -1,13 +1,14 @@
-import { Controller, ForbiddenException, Get, Logger, NotFoundException, Query, Req, Res } from '@nestjs/common';
+import { Controller, Get, Logger, Query, Req, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { EntitlementsService, SeatsExhaustedException } from '@sheeptrack/server/billing/entitlements.service.js';
 import { AuditService } from '@sheeptrack/server/core/audit.service.js';
 import { PrismaService, type Tx } from '@sheeptrack/server/core/prisma.service.js';
+import { safePath } from '@sheeptrack/server/core/safe-path.js';
 import { ipBucket } from '@sheeptrack/server/ingest/guard.lib.js';
 import { Public } from '@sheeptrack/server/auth/decorators.js';
 import { AuthService, normalizeEmail } from '@sheeptrack/server/auth/auth.service.js';
 import { OidcService, implicitLinkAllowed, ssoRedirectUri } from '@sheeptrack/server/auth/oidc.service.js';
-import { finishOidc, finishOidcLogin, setOidcState, takeOidcState, type OidcRequest as Request, type OidcResponse as Response } from '@sheeptrack/server/auth/oidc-flow.js';
+import { OidcRefusal, finishOidc, finishOidcLogin, oidcStep, setOidcState, takeOidcState, type OidcRequest as Request, type OidcResponse as Response } from '@sheeptrack/server/auth/oidc-flow.js';
 import { SsoService } from './sso.service.js';
 
 /**
@@ -26,30 +27,39 @@ export class SsoAuthController {
 
   @Public()
   @Get('auth/sso/login')
-  async ssoLogin(@Query('email') email: string | undefined, @Req() req: Request, @Res() res: Response) {
-    this.auth.throttle(`sso:${ipBucket(req.ip)}`, 10 / 60, 10);
-    const conn = typeof email === 'string' && email.length <= 254 ? await this.sso.forEmail(email) : null;
-    if (!conn) throw new NotFoundException('No SSO for this address');
-    const { url, checks } = await this.oidc.start(conn.client, ssoRedirectUri());
-    await setOidcState(this.auth, res, checks, { sso: conn.orgId });
-    res.redirect(url);
+  async ssoLogin(@Query('email') email: string | undefined, @Query('redirect') redirect: string | undefined, @Req() req: Request, @Res() res: Response) {
+    await oidcStep(res, this.log, async (flow) => {
+      flow.redirect = safePath(redirect);
+      this.auth.throttle(`sso:${ipBucket(req.ip)}`, 10 / 60, 10);
+      const conn = typeof email === 'string' && email.length <= 254 ? await this.sso.forEmail(email) : null;
+      if (!conn) throw new OidcRefusal('no_org_sso', 'No SSO for this address');
+      const { url, checks } = await this.oidc.start(conn.client, ssoRedirectUri());
+      await setOidcState(this.auth, res, checks, { sso: conn.orgId, redirect });
+      res.redirect(url);
+    });
   }
 
   @Public()
   @Get('auth/sso/callback')
   async ssoCallback(@Req() req: Request, @Res() res: Response) {
-    const state = await takeOidcState(this.auth, req, res);
-    const conn = state.sso && !state.link ? await this.sso.forOrg(state.sso) : null;
-    if (!conn) throw new ForbiddenException('SSO flow expired');
-    const info = await finishOidc(this.oidc, this.log, req, state, conn.client);
+    await oidcStep(res, this.log, async (flow) => {
+      const state = await takeOidcState(this.auth, req, res);
+      const conn = state.sso && !state.link ? await this.sso.forOrg(state.sso) : null;
+      if (!conn) throw new OidcRefusal('expired', 'SSO flow expired');
+      flow.redirect = state.redirect;
+      await this.complete(res, conn, await finishOidc(this.oidc, this.log, req, state, conn.client), state.redirect);
+    });
+  }
+
+  private async complete(res: Response, conn: NonNullable<Awaited<ReturnType<SsoService['forOrg']>>>, info: Awaited<ReturnType<OidcService['finish']>>, redirect?: string) {
     if (!info.email || !info.emailVerified || !(await this.sso.domainVerified(conn.orgId, info.email))) {
-      throw new ForbiddenException('The identity provider did not vouch for an e-mail of a verified domain');
+      throw new OidcRefusal('unverified_domain', 'The identity provider did not vouch for an e-mail of a verified domain');
     }
     let user = await this.prisma.user.findUnique({ where: { oidcIssuer_oidcSubject: { oidcIssuer: info.issuer, oidcSubject: info.subject } } });
     if (!user) {
       const byEmail = await this.prisma.user.findUnique({ where: { email: normalizeEmail(info.email) } });
       if (byEmail && !implicitLinkAllowed(byEmail) && !(await this.sso.mayLinkExisting(conn.orgId, byEmail.id, info.email))) {
-        throw new ForbiddenException('An account already exists for this e-mail: log in with your password, then link your SSO identity in your profile');
+        throw new OidcRefusal('account_exists', 'An account already exists for this e-mail');
       }
       user = byEmail
         ? await this.prisma.user.update({ where: { id: byEmail.id }, data: { oidcIssuer: info.issuer, oidcSubject: info.subject, emailVerifiedAt: byEmail.emailVerifiedAt ?? new Date() } })
@@ -66,12 +76,10 @@ export class SsoAuthController {
         });
       });
     } catch (e) {
-      // This is a browser navigation coming back from the provider: a JSON error page would be the end of the road for the person.
-      // Send them to the login page, which says why (no session, no membership, nothing recorded).
-      if (e instanceof SeatsExhaustedException) return res.redirect('/login?sso=seats_exhausted');
+      if (e instanceof SeatsExhaustedException) throw new OidcRefusal('seats_exhausted', e.message); // no session, no membership, nothing recorded
       throw e;
     }
     await this.audit.log(conn.orgId, `user:${user.id}`, 'sso.login', user.id);
-    await finishOidcLogin(this.auth, this.prisma, res, user, conn.orgId);
+    await finishOidcLogin(this.auth, this.prisma, res, user, conn.orgId, redirect);
   }
 }
