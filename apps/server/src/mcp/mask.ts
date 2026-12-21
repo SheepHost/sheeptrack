@@ -180,6 +180,6 @@ export function suppressSmallGroups<T>(res: T, counts: unknown, valued: Readonly
 /** Free text under the given keys (event names, labels, variant keys...) redacted, wherever they sit in the answer; other values untouched. */
 export function scrubFields<T>(value: T, keys: ReadonlySet<string>, clean: (s: string) => string = scrub): T {
   if (Array.isArray(value)) return value.map((v) => scrubFields(v, keys, clean)) as T;
-  if (!rec(value)) return value;
+  if (!rec(value) || value instanceof Date) return value; // a Date has no entries: it would become {}
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, typeof v === 'string' && keys.has(k) ? clean(v) : scrubFields(v, keys, clean)])) as T;
 }
