@@ -88,7 +88,7 @@ export class AdminCreditsSettings {
     effect(() => {
       const s = this.settings();
       untracked(() => {
-        this.packs.set((s?.creditPacks ?? []).map((p) => ({ id: p.id, points: String(p.points), prices: Object.fromEntries(Object.entries(p.prices).map(([c, m]) => [c, toMajor(m)])) })));
+        this.packs.set((s?.creditPacks ?? []).map((p) => ({ id: p.id, points: String(p.points), prices: Object.fromEntries(Object.entries(p.prices).map(([c, m]) => [c, toMajor(m, c)])) })));
         const r = s?.creditRates;
         this.rates.set({ events_per_1000: r ? String(r.events_per_1000) : '', replay_session: r ? String(r.replay_session) : '', replay_100mb: r ? String(r.replay_100mb) : '' });
         this.taxBehavior.set(s?.creditTaxBehavior === 'inclusive' ? 'inclusive' : 'exclusive');

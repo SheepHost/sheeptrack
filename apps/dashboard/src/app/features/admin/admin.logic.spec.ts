@@ -68,9 +68,10 @@ describe('plan form fields', () => {
     for (const bad of ['-1', '1.5', '1e3', 'abc', '1 000', '9999999999999999']) expect(parseLimit(bad), bad).toBeUndefined();
   });
   it('price: decimals with . or , and two digits at most', () => {
-    expect(parsePrice('')).toBeNull(); expect(parsePrice('19.99')).toBe(1999); expect(parsePrice('19,99')).toBe(1999); expect(parsePrice('0')).toBe(0); expect(parsePrice('14.9')).toBe(1490); expect(parsePrice('0.29')).toBe(29);
-    for (const bad of ['-1', '1.999', 'abc', '1,000.00', '99999999']) expect(parsePrice(bad), bad).toBeUndefined();
-    expect(priceToText(1999)).toBe('19.99'); expect(priceToText(null)).toBe(''); expect(priceToText(0)).toBe('0.00');
+    expect(parsePrice('', 'eur')).toBeNull(); expect(parsePrice('19.99', 'eur')).toBe(1999); expect(parsePrice('19,99', 'eur')).toBe(1999); expect(parsePrice('0', 'eur')).toBe(0); expect(parsePrice('14.9', 'eur')).toBe(1490); expect(parsePrice('0.29', 'eur')).toBe(29);
+    for (const bad of ['-1', '1.999', 'abc', '1,000.00', '99999999']) expect(parsePrice(bad, 'eur'), bad).toBeUndefined();
+    expect(priceToText(1999, 'eur')).toBe('19.99'); expect(priceToText(null, 'eur')).toBe(''); expect(priceToText(0, 'eur')).toBe('0.00');
+    expect(parsePrice('4000', 'jpy')).toBe(4000); expect(parsePrice('40.5', 'jpy')).toBeUndefined(); expect(priceToText(4000, 'jpy')).toBe('4000');
   });
   it('Stripe price id', () => {
     expect(parsePriceId('')).toBeNull(); expect(parsePriceId(' price_1Abc ')).toBe('price_1Abc');

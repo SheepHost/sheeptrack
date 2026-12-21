@@ -1875,7 +1875,7 @@
   "admin.plans.nameInvalid": "Enter a name (1 to 80 characters).",
   "admin.plans.price": "Displayed price",
   "admin.plans.priceField": "Displayed price per month ({currency})",
-  "admin.plans.priceInvalid": "Enter a valid price, for example 19.99.",
+  "admin.plans.priceInvalid": "Enter a valid price, for example {example}.",
   "admin.plans.currencyNote": "The currency is the instance’s ({currency}): a plan has no currency of its own.",
   "admin.plans.limits": "Limits",
   "admin.plans.limitsHint": "Leave empty for no limit. 0 blocks the resource.",
@@ -2674,6 +2674,7 @@
   "admin.credits.idTwice": "Already used by another pack",
   "admin.credits.pointsPackInvalid": "A whole number from 1",
   "admin.credits.priceInvalid": "At least 0.50, two decimals at most",
+  "admin.credits.priceInvalidWhole": "At least 50, no decimals",
   "admin.credits.priceNeeded": "Give a price in at least one currency",
   "admin.credits.rateInvalid": "A whole number from 0"
 }

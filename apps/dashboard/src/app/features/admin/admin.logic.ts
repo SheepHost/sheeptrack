@@ -1,5 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import type { Params } from '@angular/router';
+import { moneyText, parseMoney } from '../organization/billing.logic';
 import type { AdminLimits, AdminUsage, OrgListQuery, OrgSort } from './admin.api';
 
 export const PAGE_SIZES = [10, 25, 50, 100] as const;
@@ -71,15 +72,10 @@ export function parseLimit(text: string): number | null | undefined {
   return Number.isSafeInteger(n) ? n : undefined;
 }
 
-/** Display price of a plan in major units ("19.99") to cents. Empty = no price (null); invalid = undefined. */
-export function parsePrice(text: string): number | null | undefined {
-  const s = text.trim().replace(',', '.');
-  if (s === '') return null;
-  if (!/^\d{1,7}(\.\d{1,2})?$/.test(s)) return undefined;
-  return Math.round(Number(s) * 100);
-}
+/** Display price of a plan in major units ("19.99") to the smallest unit of the currency. Empty = no price (null); invalid = undefined. */
+export const parsePrice = (text: string, currency: string): number | null | undefined => (text.trim() === '' ? null : parseMoney(text, currency) ?? undefined);
 
-export const priceToText = (cents: number | null | undefined): string => (cents == null ? '' : (cents / 100).toFixed(2));
+export const priceToText = (minor: number | null | undefined, currency: string): string => (minor == null ? '' : moneyText(minor, currency));
 
 /** Stripe price id as the server wants it (`price_…`); empty = none, invalid = undefined. */
 export function parsePriceId(text: string): string | null | undefined {

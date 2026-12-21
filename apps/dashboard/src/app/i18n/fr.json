@@ -1875,7 +1875,7 @@
   "admin.plans.nameInvalid": "Entrez un nom (1 à 80 caractères).",
   "admin.plans.price": "Prix affiché",
   "admin.plans.priceField": "Prix affiché par mois ({currency})",
-  "admin.plans.priceInvalid": "Entrez un prix valide, par exemple 19,99.",
+  "admin.plans.priceInvalid": "Entrez un prix valide, par exemple {example}.",
   "admin.plans.currencyNote": "La devise est celle de l’instance ({currency}) : un plan n’a pas de devise propre.",
   "admin.plans.limits": "Limites",
   "admin.plans.limitsHint": "Laissez vide pour ne pas limiter. 0 bloque la ressource.",
@@ -2674,6 +2674,7 @@
   "admin.credits.idTwice": "Déjà utilisé par un autre pack",
   "admin.credits.pointsPackInvalid": "Un nombre entier à partir de 1",
   "admin.credits.priceInvalid": "Au moins 0,50, deux décimales au plus",
+  "admin.credits.priceInvalidWhole": "Au moins 50, sans décimales",
   "admin.credits.priceNeeded": "Donnez un prix dans au moins une devise",
   "admin.credits.rateInvalid": "Un nombre entier à partir de 0"
 }

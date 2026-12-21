@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GB, MAX_SEATS, chargesNow, clampSeats, extraModules, upcomingModules, formatMoney, minorDigits, planAction, planTotal, seatFloor, usageRows } from './billing.logic';
+import { GB, MAX_SEATS, chargesNow, clampSeats, extraModules, upcomingModules, formatMoney, minorDigits, moneyText, parseMoney, planAction, planTotal, seatFloor, usageRows } from './billing.logic';
 import { BillingCatalog } from './organization.api';
 
 const catalog: BillingCatalog = {
@@ -17,6 +17,21 @@ describe('money', () => {
     expect(minorDigits('jpy')).toBe(0);
     expect(formatMoney('fr', 'eur', 1250)).toMatch(/12,50/);
     expect(formatMoney('en', 'jpy', 4000)).toMatch(/4,000/);
+  });
+  it('counts HUF, ISK and UGX in hundredths and MGA in units, as Stripe does (Intl says otherwise)', () => {
+    expect(['huf', 'ISK', 'ugx', 'mga', 'kwd'].map(minorDigits)).toEqual([2, 2, 2, 0, 3]);
+    expect(formatMoney('en', 'huf', 199_900)).toMatch(/1,999\.00/);
+  });
+  it('reads a typed amount in the smallest unit of the currency, and writes it back', () => {
+    expect(['10', '10.5', '10,50', '0.29', '19.99'].map((v) => parseMoney(v, 'eur'))).toEqual([1000, 1050, 1050, 29, 1999]);
+    expect(parseMoney(' 1500 ', 'JPY')).toBe(1500);
+    expect(parseMoney('1.234', 'kwd')).toBe(1234);
+    for (const v of ['15.5', '15,00', '15.']) expect(parseMoney(v, 'jpy'), v).toBeNull();
+    for (const v of ['', '-1', '1.005', 'abc', '1,000.00', '99999999']) expect(parseMoney(v, 'eur'), v).toBeNull();
+    for (const [n, c, text] of [[1999, 'eur', '19.99'], [1000, 'eur', '10.00'], [1500, 'jpy', '1500'], [0, 'eur', '0.00']] as const) {
+      expect(moneyText(n, c)).toBe(text);
+      expect(parseMoney(text, c)).toBe(n);
+    }
   });
   it('does not throw on a bad currency code', () => {
     expect(formatMoney('en', 'not-a-code', 1250)).toBe('12.50 not-a-code');

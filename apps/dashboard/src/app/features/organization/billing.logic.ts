@@ -5,10 +5,28 @@ export const DEFAULT_MIN_SEATS = 3;
 export const GB = 1024 ** 3;
 export const PLAN_ORDER: PlanKey[] = ['free', 'premium', 'enterprise'];
 
-/** Digits after the decimal point for a currency (2 for EUR, 0 for JPY). Unknown code: 2. */
+const NO_DECIMALS = new Set(['bif', 'clp', 'djf', 'gnf', 'jpy', 'kmf', 'krw', 'mga', 'pyg', 'rwf', 'vnd', 'vuv', 'xaf', 'xof', 'xpf']);
+const THREE_DECIMALS = new Set(['bhd', 'jod', 'kwd', 'omr', 'tnd']);
+
+/**
+ * Digits after the decimal point in the amounts Stripe reads and sends (2 for EUR, 0 for JPY); 2 when the code is unknown. Not taken from
+ * Intl: its digits are the display habit of a currency (0 for HUF, ISK or IDR), which Stripe still counts in hundredths.
+ */
 export function minorDigits(currency: string): number {
-  try { return new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2; } catch { return 2; }
+  const c = currency.toLowerCase();
+  return NO_DECIMALS.has(c) ? 0 : THREE_DECIMALS.has(c) ? 3 : 2;
 }
+
+/** An amount as typed ("10", "10.5", "10,50") in the smallest unit of the currency (1050); null when it is not one, or has more decimals than the currency. */
+export function parseMoney(text: string, currency: string): number | null {
+  const m = /^(\d{1,7})(?:[.,](\d+))?$/.exec(text.trim());
+  const digits = minorDigits(currency);
+  if (!m || (m[2]?.length ?? 0) > digits) return null;
+  return Number(m[1] + (m[2] ?? '').padEnd(digits, '0'));
+}
+
+/** An amount in the smallest unit as a form field shows it: "19.99" for EUR, "1999" for JPY. */
+export const moneyText = (minor: number, currency: string): string => { const d = minorDigits(currency); return (minor / 10 ** d).toFixed(d); };
 
 /** Formats an amount in the smallest unit; never hard-codes a currency. An invalid code falls back to "12.50 XYZ" instead of throwing. */
 export function formatMoney(lang: string, currency: string, minor: number): string {
