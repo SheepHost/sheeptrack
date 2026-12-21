@@ -56,7 +56,9 @@ Tant que l'enregistrement n'est pas visible, la réponse est « TXT record not f
     {
       id: 'comportement',
       title: 'Ce qui se passe à la connexion',
-      body: `Un utilisateur ouvre \`/api/v1/auth/sso/login?email=prenom@exemple.com\`. Si l'adresse appartient à un domaine vérifié d'une organisation qui a un SSO actif, il est envoyé chez le fournisseur. Aucun bouton du dashboard ne lance cette adresse pour le moment : communiquez-la à vos équipes.
+      body: `Quand le SSO est imposé sur le domaine, la page de connexion et la page d'invitation affichent **Continuer avec le SSO** dès que la connexion par mot de passe est refusée. Sinon, communiquez à vos équipes l'adresse directe : \`/api/v1/auth/sso/login?email=prenom@exemple.com\` (ajoutez \`&redirect=/chemin\` pour ouvrir une page précise ensuite).
+
+Si l'adresse appartient à un domaine vérifié d'une organisation qui a un SSO actif, il est envoyé chez le fournisseur. Si la connexion n'aboutit pas, il revient à la page de connexion, qui explique pourquoi.
 
 Au retour, le serveur exige que :
 - le fournisseur confirme l'e-mail (\`email_verified\`) ;
