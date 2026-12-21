@@ -1,4 +1,5 @@
 // Pure helpers for experiments: creation payload, chart scales, duration.
+import { parseDecimal } from '../../core/forms';
 import type { ExperimentAnalysis, FlagVariant, NewExperiment } from '../../core/api-product';
 
 export interface ExpForm { name: string; flagId: string; kind: 'event' | 'funnel'; event: string; steps: string; hypothesis: string; durationDays: string; mde: string }
@@ -20,7 +21,7 @@ export function buildExperiment(f: ExpForm): { body?: NewExperiment; errors: Rec
   }
   const days = f.durationDays.trim() === '' ? undefined : Number(f.durationDays);
   if (days !== undefined && !(Number.isInteger(days) && days >= 1 && days <= 365)) errors['durationDays'] = 'days';
-  const mde = f.mde.trim() === '' ? undefined : Number(f.mde) / 100;
+  const mde = f.mde.trim() === '' ? undefined : parseDecimal(f.mde) / 100;
   if (mde !== undefined && !(mde >= 0.001 && mde <= 10)) errors['mde'] = 'mde';
   if (Object.keys(errors).length) return { errors };
   return { errors, body: { name: f.name.trim(), flagId: f.flagId, goal, ...(f.hypothesis.trim() ? { hypothesis: f.hypothesis.trim() } : {}), ...(days ? { durationDays: days } : {}), ...(mde ? { mde } : {}) } };

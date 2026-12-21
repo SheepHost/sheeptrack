@@ -16,6 +16,7 @@ describe('experiments model', () => {
     expect(buildExperiment(emptyExpForm()).errors).toMatchObject({ name: 'required', flagId: 'required', event: 'required' });
     const ok = buildExperiment({ ...emptyExpForm(), name: ' X ', flagId: 'f', kind: 'funnel', steps: 'view\n\ncart\npay', mde: '5' });
     expect(ok.body).toEqual({ name: 'X', flagId: 'f', goal: { kind: 'funnel', steps: [{ event: 'view' }, { event: 'cart' }, { event: 'pay' }] }, durationDays: 14, mde: 0.05 });
+    expect(buildExperiment({ ...emptyExpForm(), name: 'x', flagId: 'f', event: 'buy', mde: '2,5' }).body?.mde).toBe(0.025); // decimal comma
     expect(buildExperiment({ ...emptyExpForm(), name: 'x', flagId: 'f', kind: 'funnel', steps: 'one' }).errors['steps']).toBe('steps');
   });
   it('scales the forest plot around zero', () => {

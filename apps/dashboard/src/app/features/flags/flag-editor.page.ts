@@ -46,9 +46,9 @@ import { patchAt, removeAt } from '../../core/list';
           @if (!canWrite()) { <p class="notice small" role="status">{{ readOnlyText() }}</p> }
           @if (errors()['']; as g) { <p class="err" role="alert">{{ g }}</p> }
           <form class="stack" (submit)="$event.preventDefault(); save()" novalidate>
-            <section class="card stack"><h2>{{ t('flags.section.general') }}</h2>
             <!-- read-only for this role: every field, not only Save -->
             <fieldset class="stack bare" [disabled]="!canWrite()">
+            <section class="card stack"><h2>{{ t('flags.section.general') }}</h2>
               <div class="grid-cards">
                 <!-- the key is what the SDKs ask for: it cannot change once the flag exists -->
                 <fieldset class="bare" [disabled]="!isNew()"><st-input [label]="t('flags.key')" [value]="form().key" [error]="err('key')" (valueChange)="set({ key: $event })" [required]="true" autocomplete="off" /></fieldset>
@@ -77,7 +77,7 @@ import { patchAt, removeAt } from '../../core/list';
               @for (v of form().variants; track $index; let i = $index) {
                 <div class="vrow">
                   <st-input [label]="t('flags.variantKey')" [value]="v.key" (valueChange)="setVariant(i, { key: $event })" />
-                  <st-input [label]="t('flags.weight')" inputmode="numeric" [value]="'' + v.weight" (valueChange)="setVariant(i, { weight: +$event || 0 })" />
+                  <st-input [label]="t('flags.weight')" inputmode="decimal" [value]="v.weight" (valueChange)="setVariant(i, { weight: $event })" />
                   <button st-button variant="ghost" size="sm" type="button" [attr.aria-label]="t('flags.removeVariant')" (click)="removeVariant(i)"><st-icon [icon]="trash" [size]="16" /></button>
                 </div>
               }
@@ -109,8 +109,8 @@ import { patchAt, removeAt } from '../../core/list';
               </div>
               @if (err('scheduleOff') || err('dependsOn'); as e) { <p class="err small" role="alert">{{ e }}</p> }
             </section>
-
             </fieldset>
+
             <div class="actions row">
               <button st-button variant="primary" type="submit" [loading]="saving()" [disabled]="!canWrite() || (!dirty() && !isNew())">{{ t('flags.save') }}</button>
               @if (!isNew() && canWrite()) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('flags.delete') }}</button> }
@@ -156,9 +156,9 @@ import { patchAt, removeAt } from '../../core/list';
     .range input { flex: 1; accent-color: var(--primary); min-height: var(--hit); } .range .row { flex-wrap: nowrap; } output { min-width: 5ch; text-align: right; }
     .actions { justify-content: flex-start; }
     .body { gap: var(--sp-5); }
-    /* key, weight and remove stay on one line, even on a phone (a weight is at most 3 digits) */
     .bare { border: 0; padding: 0; margin: 0; min-width: 0; }
     .bare:disabled { --control-bg: transparent; --border-strong: var(--border); } /* fields that cannot be edited lose their box, the text keeps its contrast */
+    /* key, weight and remove stay on one line, even on a phone (a weight is at most 3 digits) */
     .vrow, .prow { display: grid; grid-template-columns: minmax(0, 24rem) 6.5rem auto; gap: var(--sp-2); align-items: end; justify-content: start; }
     .prow { grid-template-columns: minmax(0, 24rem) auto; }
     @media (max-width: 480px) {
@@ -246,8 +246,8 @@ export class FlagEditorPage {
   protected applyRow(r: FlagRow): void { this.reset(rowToForm(r), r); this.tab.set('edit'); this.errors.set({}); }
 
   protected set(p: Partial<FlagForm>): void { this.form.update((f) => ({ ...f, ...p })); }
-  protected setVariant(i: number, p: Partial<{ key: string; weight: number }>) { this.form.update((f) => ({ ...f, variants: patchAt(f.variants, i, p) })); }
-  protected addVariant() { this.form.update((f) => ({ ...f, variants: [...f.variants, { key: f.variants.length ? '' : 'control', weight: 0 }] })); }
+  protected setVariant(i: number, p: Partial<{ key: string; weight: string }>) { this.form.update((f) => ({ ...f, variants: patchAt(f.variants, i, p) })); }
+  protected addVariant() { this.form.update((f) => ({ ...f, variants: [...f.variants, { key: f.variants.length ? '' : 'control', weight: '0' }] })); }
   protected removeVariant(i: number) {
     // Groups forced onto the removed variant (and its payload) would be refused by the server with an error the form cannot show: clean them here.
     this.form.update((f) => {
@@ -260,7 +260,7 @@ export class FlagEditorPage {
   protected equalize() {
     this.form.update((f) => {
       const n = f.variants.length, base = Math.floor((100 / n) * 100) / 100;
-      return { ...f, variants: f.variants.map((v, i) => ({ ...v, weight: i === n - 1 ? Math.round((100 - base * (n - 1)) * 100) / 100 : base })) };
+      return { ...f, variants: f.variants.map((v, i) => ({ ...v, weight: String(i === n - 1 ? Math.round((100 - base * (n - 1)) * 100) / 100 : base) })) };
     });
   }
   protected setPayload(i: number, p: Partial<{ key: string; json: string }>) { this.form.update((f) => ({ ...f, payloads: patchAt(f.payloads, i, p) })); }

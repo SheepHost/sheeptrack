@@ -1,5 +1,6 @@
 // Pure helpers behind the flag editor: rules <-> form, validation, reach preview, history diff.
 import type { Role } from '../../core/models';
+import { parseDecimal } from '../../core/forms';
 import type { FlagRow, FlagSnapshot, FlagVariant, FlagWrite, RuleCondition, RuleGroup } from '../../core/api-product';
 
 /** Operators of packages/protocol/src/flags.ts. */
@@ -15,7 +16,7 @@ export interface GroupForm { conditions: CondForm[]; rollout: string; variant: s
 export interface PayloadForm { key: string; json: string }
 export interface FlagForm {
   key: string; environment: 'prod' | 'dev'; name: string; description: string; active: boolean; rollout: number;
-  groups: GroupForm[]; variants: { key: string; weight: number }[]; payloads: PayloadForm[];
+  groups: GroupForm[]; /** Weights as typed. */ variants: { key: string; weight: string }[]; payloads: PayloadForm[];
   scheduleOn: string; scheduleOff: string; dependsOn: string;
 }
 /** Field errors keyed by path: `key`, `rollout`, `variants`, `groups.0.rollout`, `groups.0.conditions.1`, `payloads.2`, `scheduleOn`... */
@@ -65,7 +66,7 @@ export function rowToForm(r: FlagRow | FlagSnapshot & { key?: string; environmen
       conditions: g.conditions.map((c) => ({ property: c.property, operator: c.operator, value: valueText(c) })),
       rollout: g.rollout_percent === undefined ? '' : String(g.rollout_percent), variant: g.variant ?? '',
     })),
-    variants: (r.variants ?? []).map((v) => ({ ...v })),
+    variants: (r.variants ?? []).map((v) => ({ ...v, weight: String(v.weight) })),
     payloads: Object.entries(r.payloads ?? {}).map(([key, v]) => ({ key, json: JSON.stringify(v, null, 2) })),
     scheduleOn: toLocalInput(r.scheduleOn), scheduleOff: toLocalInput(r.scheduleOff), dependsOn: r.dependsOn ?? '',
   };
@@ -85,7 +86,7 @@ export function formToWrite(f: FlagForm): { write: FlagWrite; errors: FormErrors
       out.conditions.push({ property: c.property.trim(), operator: c.operator, ...(p.value !== undefined ? { value: p.value } : {}) });
     });
     if (g.rollout.trim() !== '') {
-      const n = Number(g.rollout);
+      const n = parseDecimal(g.rollout);
       if (!(n >= 0 && n <= 100)) errors[`groups.${gi}.rollout`] = 'range';
       else out.rollout_percent = n;
     }
@@ -93,7 +94,7 @@ export function formToWrite(f: FlagForm): { write: FlagWrite; errors: FormErrors
     return out;
   });
 
-  const variants: FlagVariant[] | null = f.variants.length ? f.variants.map((v) => ({ key: v.key.trim(), weight: Number(v.weight) })) : null;
+  const variants: FlagVariant[] | null = f.variants.length ? f.variants.map((v) => ({ key: v.key.trim(), weight: parseDecimal(v.weight) })) : null;
   if (variants) {
     if (variants.some((v) => !v.key) || new Set(variants.map((v) => v.key)).size !== variants.length) errors['variants'] = 'keys';
     // Each weight in 0..100 (NaN fails the test too): 150 and -50 sum to 100, which the server then refuses with a technical message.
@@ -141,11 +142,11 @@ export interface Reach { label: string; percent: number; variants: { key: string
 /** Share of users reached by each group in order: the first matching group decides, so a group only sees what earlier ones leave (unknowable) -> shown per group as upper bound. */
 export function reachPreview(f: Pick<FlagForm, 'rollout' | 'groups' | 'variants'>): Reach[] {
   const split = (pct: number, forced: string) => (f.variants.length
-    ? f.variants.map((v) => ({ key: v.key, percent: round(forced ? (forced === v.key ? pct : 0) : (pct * v.weight) / 100) }))
+    ? f.variants.map((v) => ({ key: v.key, percent: round(forced ? (forced === v.key ? pct : 0) : (pct * (parseDecimal(v.weight) || 0)) / 100) }))
     : []);
   const groups = f.groups.length ? f.groups : [{ conditions: [], rollout: '', variant: '' }];
   return groups.map((g, i) => {
-    const pct = g.rollout.trim() === '' ? f.rollout : Number(g.rollout);
+    const pct = g.rollout.trim() === '' ? f.rollout : parseDecimal(g.rollout) || 0;
     return { label: String(i), percent: round(pct), variants: split(pct, g.variant) };
   });
 }
