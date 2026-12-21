@@ -72,6 +72,12 @@ Lists that can grow are read with a cursor: `limit` and `cursor`; the response c
 
 An invalid cursor or an out-of-range `limit` returns 400. Session cursors are tied to the requested sort order. The flag list keeps its array body (for compatibility): it returns at most 500 flags per page (`limit` from 1 to 500), and when more remain, the next page's cursor is in the `X-Next-Cursor` header (absent on the last page; pass it back as `cursor`). The annotation list (1000 notes per page, oldest first) and the organization audit log (newest first, `limit` up to 1000) work the same way: array body, `X-Next-Cursor` header, `cursor` parameter; entries that share a timestamp stay in a fixed order across pages. `from`, `to`, `dateFrom`, `dateTo` and the other date filters answer 400 for a day that does not exist (2026-02-31). An id in the path that is not a UUID answers 404. A query that runs past the database time limit answers 503 (narrow the period or the filters). Cohort, experiment and dashboard lists are returned in full; a cohort's members are read with `limit` and `offset`. The dashboard consumes the same shapes, which do not change.
 
+## Member lists and dashboards
+
+- `POST …/cohorts` and `PUT …/cohorts/{id}/members` accept a body of up to 12 MB (at most 100,000 ids, or 10 million characters of CSV). Every other JSON route accepts 1 MB. Beyond the limit: 413.
+- `PATCH …/dashboards/{id}` with `widgets` replaces the whole list. Send the `updatedAt` you read with it, and a list made from an older version is refused with 409 `dashboard_changed` instead of removing what was added since. Without `updatedAt` the change always applies.
+- `chart` (`line`, `area` or `bar`) in the parameters of a trends widget is how the dashboard draws it (a line by default); it does not change the result.
+
 ## Session replay status
 
 `GET /projects/{id}/sessions/{sessionId}` (and the public share link routes) return `replay: { status, reason, possible }`, which says whether the session has a replay and, when it has none or an incomplete one, why:
