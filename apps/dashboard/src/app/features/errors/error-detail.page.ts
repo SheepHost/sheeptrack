@@ -26,7 +26,7 @@ const CLAIM_MS = 5 * 60_000;
     <st-project-gate><div class="page">
       <st-back-link link="/errors" [query]="global.params()" [label]="t('nav.errors')" />
       @if (detail.error()) {
-        <st-load-error (retry)="detail.reload()" />
+        <st-load-error [error]="detail.error()" (retry)="detail.reload()" />
       } @else {
         <st-skeleton [loading]="!issue()" [lines]="8">
           @if (issue(); as i) {

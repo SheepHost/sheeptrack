@@ -42,7 +42,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (data.error()) {
-      <st-load-error (retry)="data.reload()" />
+      <st-load-error [error]="data.error()" (retry)="data.reload()" />
     } @else {
       <st-skeleton [loading]="!data.hasValue()" [lines]="8">
         @if (valueOf(data); as d) {
