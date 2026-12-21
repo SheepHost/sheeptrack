@@ -11,7 +11,8 @@ import { Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, T
 import { analysis, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
-import { DEFAULT_DRAFT, FunnelDraft, normalizeDraft, StepDraft, WindowUnit, barRows, buildQuery, droppedBody, stepUrl, withStepUrl } from './funnels.logic';
+import { DEFAULT_DRAFT, FunnelDraft, normalizeDraft, StepDraft, WindowUnit, barRows, buildQuery, droppedBody, stepUrl, withStepUrl, clampWindow, maxWindow, moveOpen } from './funnels.logic';
+import { eventLabel } from '../analytics-shared/parts';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
 import { patchAt, removeAt, toggleIn } from '../../core/list';
@@ -56,8 +57,8 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
           <summary><span>{{ t('funnels.options') }}</span> <span class="muted small">{{ optsSummary() }}</span></summary>
         <div class="form-row opts">
           <div class="field"><span>{{ t('funnels.window') }}</span>
-            <div class="win"><input class="f num" type="number" min="1" [value]="draft().windowValue" [attr.aria-label]="t('funnels.window')" (input)="patch({ windowValue: +$any($event.target).value || 1 })" />
-              <st-select [options]="units()" [value]="draft().windowUnit" [label]="t('funnels.window')" [hideLabel]="true" (valueChange)="patch({ windowUnit: $any($event) })" /></div></div>
+            <div class="win"><input class="f num" type="number" min="1" [max]="maxWindow(draft().windowUnit)" [value]="draft().windowValue" [attr.aria-label]="t('funnels.window')" (input)="setWindow(+$any($event.target).value, draft().windowUnit)" (change)="$any($event.target).value = draft().windowValue" />
+              <st-select [options]="units()" [value]="draft().windowUnit" [label]="t('funnels.window')" [hideLabel]="true" (valueChange)="setWindow(draft().windowValue, $any($event))" /></div></div>
           <div class="field"><span>{{ t('funnels.order') }}</span>
             <st-segmented [options]="orders()" [value]="draft().order" [label]="t('funnels.order')" (valueChange)="patch({ order: $any($event) })" /></div>
           @if (pd.allowed()) { <st-event-input class="bd" source="props" [label]="t('funnels.breakdown')" [placeholder]="t('funnels.breakdownHint')" [value]="draft().breakdown" (valueChange)="patch({ breakdown: $event })" /> }
@@ -195,6 +196,7 @@ export class FunnelsPage {
   protected readonly selected = signal<number | null>(null);
   protected readonly dropLimit = signal(50);
   protected readonly pct = inject(I18n).pct;
+  protected readonly maxWindow = maxWindow;
   protected readonly stepUrl = stepUrl;
   protected readonly withStepUrl = withStepUrl;
   /** Folded options stay readable: "14 days · strict · by country · compared". */
@@ -240,10 +242,12 @@ export class FunnelsPage {
 
   protected patch(p: Partial<FunnelDraft>) { this.draft.update((d) => ({ ...d, ...p })); this.selected.set(null); if ('breakdown' in p) this.group.set(0); }
   protected patchStep(i: number, p: Partial<StepDraft>) { this.draft.update((d) => ({ ...d, steps: patchAt(d.steps, i, p) })); this.selected.set(null); }
+  protected setWindow(v: number, windowUnit: WindowUnit) { this.patch({ windowValue: clampWindow(v, windowUnit), windowUnit }); }
   protected addStep() { this.draft.update((d) => ({ ...d, steps: [...d.steps, { event: '' }] })); }
-  protected removeStep(i: number) { this.draft.update((d) => ({ ...d, steps: removeAt(d.steps, i) })); this.selected.set(null); }
+  protected removeStep(i: number) { this.draft.update((d) => ({ ...d, steps: removeAt(d.steps, i) })); this.open.update((o) => moveOpen(o, (j) => (j === i ? null : j > i ? j - 1 : j))); this.selected.set(null); }
   protected move(i: number, by: number) {
     this.draft.update((d) => { const s = [...d.steps]; [s[i], s[i + by]] = [s[i + by], s[i]]; return { ...d, steps: s }; });
+    this.open.update((o) => moveOpen(o, (j) => (j === i ? i + by : j === i + by ? i : j))); // an open filter panel follows its step
     this.selected.set(null);
   }
   protected toggleFilters(i: number) { this.open.update((o) => toggleIn(o, i)); }
