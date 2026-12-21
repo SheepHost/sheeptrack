@@ -40,7 +40,8 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
         <st-settings-no-project />
       } @else {
         <st-skeleton [loading]="ws.loading() && !project()" [lines]="8">
-          <form class="stack" (submit)="save($event)" novalidate>
+          <div class="sections">
+          <form class="sections" (submit)="save($event)" novalidate>
             <section class="card stack">
               <h2>{{ t('settings.general') }}</h2>
               <st-input [label]="t('projects.name')" [required]="true" [(value)]="name" [error]="nameError()" />
@@ -95,12 +96,13 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
 
           @if (canEdit()) {
             <st-settings-github />
-            <section class="card stack danger">
+            <section class="card stack">
               <h2>{{ t('settings.danger') }}</h2>
               <p class="muted small">{{ t('settings.deleteHint') }}</p>
               <div class="row"><button st-button variant="danger" type="button" (click)="deleting.set(true)">{{ t('settings.delete') }}</button></div>
             </section>
           }
+          </div>
         </st-skeleton>
       }
     </div>
@@ -112,8 +114,8 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
     .lbl { font-size: var(--fs-13); font-weight: 560; }
     .off { opacity: .5; pointer-events: none; transition: opacity var(--dur-fast) var(--ease); }
     .bar { justify-content: flex-end; }
-    .levels { border: 0; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
-    .danger { border-color: var(--danger); margin-top: var(--sp-5); } /* sibling of the form inside the skeleton, outside the page grid gap */
+    .levels { border: 0; margin: 0; padding: 0; display: grid; gap: var(--sp-2); } legend { padding: 0; }
+    .sections { display: grid; gap: var(--sp-5); grid-template-columns: minmax(0, 1fr); } /* the cards sit inside the skeleton, outside the page grid */
   `,
 })
 export class SettingsProjectPage {

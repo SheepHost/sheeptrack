@@ -30,6 +30,7 @@ import { MCP_CLIENTS, McpClient, mcpSnippet } from './settings.logic';
                 </st-empty-state>
               </section>
             } @else {
+              <div class="sections">
               <section class="card stack">
                 <header class="card-head">
                   <div><div class="row tight"><h2>{{ t('settings.mcp') }}</h2><st-help-link view="settings/mcp" /></div><p class="muted small">{{ t('mcp.hint') }}</p></div>
@@ -78,6 +79,7 @@ import { MCP_CLIENTS, McpClient, mcpSnippet } from './settings.logic';
                 <div class="row"><button st-button variant="primary" type="button" (click)="toasts.copy(snippet(), 'projects.copied')">{{ t('install.copy') }}</button></div>
                 @if (!secret()) { <p class="muted small">{{ t('mcp.placeholderHint') }}</p> }
               </section>
+              </div>
             }
           }
         </st-skeleton>
@@ -95,6 +97,7 @@ import { MCP_CLIENTS, McpClient, mcpSnippet } from './settings.logic';
   styles: `
     .tight { gap: var(--sp-2); flex-wrap: nowrap; } .err { color: var(--danger-text); } .warn { color: var(--warning); font-weight: 560; }
     .card { min-width: 0; grid-template-columns: minmax(0, 1fr); } .scroll { overflow-x: auto; }
+    .sections { display: grid; gap: var(--sp-5); grid-template-columns: minmax(0, 1fr); } /* the cards sit inside the skeleton, outside the page grid */
     fieldset { border: 0; padding: 0; margin: 0; } .tool { flex-wrap: wrap; gap: var(--sp-2); }
     .writes { border-top: 1px solid var(--border); padding-top: var(--sp-4); }
     .step { display: flex; align-items: center; gap: var(--sp-2); }
