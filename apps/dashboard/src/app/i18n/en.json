@@ -551,6 +551,7 @@
   "consent.regions": "Display regions",
   "consent.region.eu": "EU only",
   "consent.region.always": "Everywhere",
+  "consent.regionsNoReplay": "Visitors outside the EU see no banner, so they cannot accept: their visits are counted without a replay or an identified user. Choose \"Everywhere\" to record them too.",
   "consent.regionsHint": "Outside the selected regions visitors are not asked.",
   "consent.gpc": "Respect Global Privacy Control",
   "consent.gpcHint": "A GPC signal from the browser counts as a refusal of optional categories.",

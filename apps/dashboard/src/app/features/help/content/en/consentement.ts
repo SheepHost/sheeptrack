@@ -14,7 +14,7 @@ const guide: Guide = {
 **Behaviour**
 
 - **Show the banner**: if you turn it off and publish, the SDK asks nothing and measures without cookies or storage (see below).
-- **Display regions**: "EU only" (default) or "Everywhere". The SDK guesses the EU from the browser time zone (\`Europe/...\`). Outside the chosen regions, the visitor is not asked.
+- **Display regions**: "EU only" (default) or "Everywhere". The SDK guesses the EU from the browser time zone (\`Europe/...\`). Outside the chosen regions, the visitor is not asked, so these visits have no replay and no identified user.
 - **Respect Global Privacy Control** (on by default): a GPC signal from the browser, or Do Not Track turned on, counts as a refusal of optional categories. The banner is not shown.
 - **Audience measurement exempt from consent** (off by default): anonymous measurement with no cookie and no persistent id, which goes on before the visitor chooses and even after a refusal in the banner. A GPC signal (or Do Not Track) stops it, like the other measurements. Replay and identification still need consent. Check with your legal adviser that your use falls under the exemption.
 - **Choice validity (days)**: 1 to 395, 180 by default. After this period, the banner comes back.

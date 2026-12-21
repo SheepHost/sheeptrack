@@ -60,7 +60,7 @@ If nothing arrives, open **Nothing arriving?**:
 - Reload your site. The banner appears: click **Accept all**.
 - Browse for a few seconds, then open [Replays](/sessions) and click the session. The player shows the replay and the event timeline.
 
-By default the banner is shown to browsers in a European time zone (the **Display regions** setting is **EU only**). Outside Europe, pick **Everywhere**.
+By default the banner is shown to browsers in a European time zone (the **Display regions** setting is **EU only**). Elsewhere there is no banner, so no replay either: to record these visitors too, pick **Everywhere**.
 
 If the session has no replay, the player shows "No replay for this session": sampling, consent or quota may be the cause.`,
     },

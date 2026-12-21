@@ -551,6 +551,7 @@
   "consent.regions": "Régions d’affichage",
   "consent.region.eu": "UE uniquement",
   "consent.region.always": "Partout",
+  "consent.regionsNoReplay": "Hors de l’UE, les visiteurs ne voient pas la bannière et ne peuvent donc pas accepter : leurs visites sont comptées sans replay ni utilisateur identifié. Choisissez « Partout » pour les enregistrer aussi.",
   "consent.regionsHint": "Hors des régions choisies, les visiteurs ne sont pas sollicités.",
   "consent.gpc": "Respecter Global Privacy Control",
   "consent.gpcHint": "Un signal GPC du navigateur vaut refus des catégories facultatives.",
