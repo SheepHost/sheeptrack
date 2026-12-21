@@ -6,6 +6,7 @@ import { bucketLabel, oneOf, persisted, runAnalysis } from '../analytics-shared/
 import { AnalysisState, EventInput } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
 
+const KINDS = ['new', 'returning', 'resurrecting', 'dormant'] as const;
 type Draft = { interval: 'day' | 'week'; event: string };
 
 /**
@@ -32,6 +33,7 @@ type Draft = { interval: 'day' | 'week'; event: string };
       </section>
     </st-analysis-state>
   `,
+  styles: `:host { display: grid; gap: var(--sp-5); }`,
 })
 export class ActivityView {
   protected readonly kind = inject(new HostAttributeToken('kind')) as 'lifecycle' | 'stickiness';
@@ -47,13 +49,13 @@ export class ActivityView {
   protected readonly res = this.a.data;
   private readonly life = computed(() => (this.kind === 'lifecycle' ? (this.res() as LifecycleResult | null) : null));
   protected readonly sticky = computed(() => (this.kind === 'stickiness' ? (this.res() as StickinessResult | null) : null));
-  protected readonly empty = computed(() => (this.sticky() ? this.sticky()!.totalUsers === 0 : (this.life()?.buckets.length ?? 0) === 0));
+  protected readonly empty = computed(() => (this.sticky() ? this.sticky()!.totalUsers === 0 : !this.life() || KINDS.every((k) => this.life()![k].every((n) => !n)))); // the server gives every day of the period, at 0 when nobody came
   protected readonly labels = computed(() =>
     this.sticky() ? this.sticky()!.buckets.map((b) => '' + b.active) : (this.life()?.buckets ?? []).map((b) => bucketLabel(b, this.draft().interval, this.i18n.lang())));
   protected readonly series = computed(() => {
     const s = this.sticky(), l = this.life();
     if (s) return [{ name: this.t('ana.users'), values: s.buckets.map((b) => b.users) }];
-    return l ? (['new', 'returning', 'resurrecting', 'dormant'] as const).map((k) => ({ name: this.t('paths.lc.' + k), values: l[k] })) : [];
+    return l ? KINDS.map((k) => ({ name: this.t('paths.lc.' + k), values: l[k] })) : [];
   });
   protected patch(p: Partial<Draft>) { this.draft.update((d) => ({ ...d, ...p })); }
 }

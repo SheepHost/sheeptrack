@@ -25,6 +25,7 @@ import { AnalysisState, EventInput } from '../analytics-shared/parts';
       </st-table>
     </st-analysis-state>
   `,
+  styles: `:host { display: grid; gap: var(--sp-5); }`,
 })
 export class CorrelationView {
   protected readonly t = inject(I18n).t;
@@ -40,7 +41,8 @@ export class CorrelationView {
     { key: 'ok', label: this.t('paths.withSuccess'), num: true }, { key: 'ko', label: this.t('paths.withFailure'), num: true }, { key: 'correlation', label: this.t('paths.corrKind') },
   ]);
   protected readonly rows = computed(() => (this.res()?.items ?? []).map((i) => ({
-    prop: i.kind === 'property' ? `${i.key} = ${i.value}` : i.key, // event items have no value odds: i.oddsRatio == null ? '-' : this.i18n.number(i.oddsRatio, 2),
+    prop: i.kind === 'property' ? `${i.key} = ${i.value}` : i.key, // event items have no value
+    odds: i.oddsRatio == null ? '-' : this.i18n.number(i.oddsRatio, 2),
     ok: this.i18n.number(i.successWith), ko: this.i18n.number(i.failureWith), correlation: i.correlation,
   })));
   protected patch(p: Partial<{ start: string; success: string }>) { this.draft.update((d) => ({ ...d, ...p })); }
