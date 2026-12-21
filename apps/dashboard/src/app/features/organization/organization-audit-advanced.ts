@@ -32,12 +32,13 @@ import { AuditForm, EMPTY_AUDIT_FORM, toFilters } from './organization-audit.log
         </div>
       }
     </div>
-    <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [caption]="t('org.audit')" [emptyTitle]="t('org.audit.empty')" csvName="audit-log" [stack]="true" />
+    <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [caption]="t('org.audit')" [emptyTitle]="t('org.audit.empty')" [stack]="true" />
     @if (cursor()) { <div class="row"><button st-button type="button" [loading]="loading()" (click)="load(true)" data-test="audit-older">{{ t('org.audit.older') }}</button></div> }
   `,
   styles: `
     :host { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
     .filters { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); align-items: end; }
+    .filters .row { grid-column: 1 / -1; } /* both buttons on one line, not stacked in the last cell */
     .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; } .between { justify-content: space-between; }
     .err { color: var(--danger-text); }
   `,
