@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { WritableSignal, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
@@ -8,10 +9,20 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Toasts } from '../../ui';
 import { SettingsApi } from '../settings/settings.api';
-import { OrganizationPage } from './organization.page';
+import { OrganizationPage, inviteErrorKey } from './organization.page';
 import { AuditEntry, OrganizationApi, Usage } from './organization.api';
 import { filterAudit } from './organization-audit';
 import { dailySeries, usagePercents } from './organization-usage';
+
+describe('inviteErrorKey', () => {
+  const refused = (status: number, error?: string) => new HttpErrorResponse({ status, error: { error } });
+  it('names the reasons the server gives, and falls back otherwise', () => {
+    expect(inviteErrorKey(refused(409, 'already_member'))).toBe('org.alreadyMember');
+    expect(inviteErrorKey(refused(402, 'seats_exhausted'))).toBe('org.seatsExhausted');
+    expect(inviteErrorKey(refused(502))).toBe('org.inviteFailed');
+    expect(inviteErrorKey(new Error('offline'))).toBe('org.inviteFailed');
+  });
+});
 
 describe('dailySeries', () => {
   const base = { period: '2026-10', usage: { events: 3, replay_sessions: 0, replay_bytes: 0, flag_evaluations: 0, projects: 1 }, limits: {} };

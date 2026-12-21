@@ -166,6 +166,15 @@ test('login attempts are throttled per e-mail (429 + Retry-After)', async () => 
   assert.ok(Number(last!.headers.get('retry-after')) > 0);
 });
 
+test('inviting someone who is already a member is refused, whatever the case of the address', async () => {
+  const o = await signup(h.base, 'member-again');
+  const { email } = (await h.owner.query('SELECT u.email FROM users u JOIN memberships m ON m.user_id = u.id WHERE m.organization_id = $1', [o.orgId])).rows[0];
+  const r = await o.client.req('POST', `/api/v1/organizations/${o.orgId}/invitations`, { email: email.toUpperCase(), role: 'viewer' });
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.error, 'already_member');
+  assert.equal((await h.owner.query('SELECT 1 FROM invitations WHERE organization_id = $1', [o.orgId])).rowCount, 0);
+});
+
 test('invitation: single use, joins the organization with the invited role', async () => {
   const owner = await signup(h.base, 'inviter');
   const inv = await owner.client.req('POST', `/api/v1/organizations/${owner.orgId}/invitations`, { email: `guest-${Date.now()}@e2e.test`, role: 'viewer' });

@@ -1232,6 +1232,7 @@
   "org.inviteHint": "They receive a single-use link, valid for 7 days.",
   "org.invited": "Invitation sent",
   "org.inviteFailed": "Could not send the invitation.",
+  "org.alreadyMember": "This person is already a member of the organization.",
   "org.seatsExhausted": "All Enterprise seats are in use. Add seats in Organization, Plan.",
   "org.emailInvalid": "Enter a valid email address.",
   "org.role": "Role",

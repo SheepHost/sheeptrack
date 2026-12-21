@@ -10,6 +10,7 @@ import type { TenantStore } from '../core/tenant-context.js';
 import { UuidParamPipe } from '../core/uuid-param.js';
 import { dailySeries } from '../core/usage-daily.js';
 import { UsageService, defaultPlanId, usagePeriod, type UsageMetric } from '../core/usage.service.js';
+import { RefusedException } from '../core/refused.exception.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { AuthService, normalizeEmail } from '../auth/auth.service.js';
 import { MinRole, NoTenant, Public, Tenant, Capability, NoCapability } from '../auth/decorators.js';
@@ -174,6 +175,9 @@ export class OrgsController {
     const token = randomToken();
     const email = normalizeEmail(dto.email);
     const expiresAt = new Date(Date.now() + INVITATION_DAYS * 86_400_000);
+    if (await this.prisma.membership.findFirst({ where: { organizationId: orgId, user: { email } }, select: { userId: true } })) {
+      throw new RefusedException(HttpStatus.CONFLICT, 'already_member', 'This person is already a member of the organization');
+    }
     // Enterprise: a member or open invitation per paid seat. The check and the write share one lock, so the last seat is given once.
     // An address that already has an invitation gets that invitation refreshed (new link, new expiry, new role) instead of a second row.
     // An open one holds its seat already, so it is not checked again; an expired one needs a free seat like a new invitation.

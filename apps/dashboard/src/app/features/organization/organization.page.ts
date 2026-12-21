@@ -35,6 +35,12 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
   return tab === 'plan' || tab === 'sso' || tab === 'roles' || tab === 'usage' ? tab : 'members';
 }
 
+/** Message key of a refused invitation: the reasons the server names, or a generic one. */
+export const inviteErrorKey = (err: unknown): string => {
+  const code = err instanceof HttpErrorResponse ? err.error?.error : null;
+  return code === 'seats_exhausted' ? 'org.seatsExhausted' : code === 'already_member' ? 'org.alreadyMember' : 'org.inviteFailed';
+};
+
 @Component({
   selector: 'st-organization-page',
   imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationRoles, OrganizationS3Export, OrganizationBilling, OrganizationScim, OrganizationSso, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
@@ -390,9 +396,7 @@ export class OrganizationPage {
   }
 
   /** No seat left on the Enterprise plan (402 seats_exhausted): say so, the generic failure would hide why. */
-  private inviteError(err: unknown): string {
-    return err instanceof HttpErrorResponse && err.status === 402 && err.error?.error === 'seats_exhausted' ? this.t('org.seatsExhausted') : this.t('org.inviteFailed');
-  }
+  private inviteError(err: unknown): string { return this.t(inviteErrorKey(err)); }
 
   protected async revoke(): Promise<void> {
     const o = this.ws.org(), i = this.revoking();

@@ -1232,6 +1232,7 @@
   "org.inviteHint": "La personne reçoit un lien à usage unique, valable 7 jours.",
   "org.invited": "Invitation envoyée",
   "org.inviteFailed": "Impossible d'envoyer l'invitation.",
+  "org.alreadyMember": "Cette personne est déjà membre de l'organisation.",
   "org.seatsExhausted": "Tous les sièges du plan Entreprise sont utilisés. Ajoutez des sièges dans Organisation, Plan.",
   "org.emailInvalid": "Saisissez une adresse e-mail valide.",
   "org.role": "Rôle",
