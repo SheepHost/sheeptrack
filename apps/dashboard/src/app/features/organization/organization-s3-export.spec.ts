@@ -2,6 +2,8 @@ import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { vi } from 'vitest';
+import { Toasts } from '../../ui';
 import { S3ExportView } from './organization.api';
 import { OrganizationS3Export, s3ReasonKey, s3SaveErrorKey } from './organization-s3-export';
 
@@ -126,6 +128,32 @@ describe('OrganizationS3Export', () => {
       expect(c.canSubmit(cfg)).toBe(true);
     }
     expect(c.destinationChanged({ configured: false })).toBe(false);
+  });
+
+  it('says when a run started by hand had no finished day to export, and stays quiet when it exported one', async () => {
+    const { f, http, c, select } = setup();
+    const show = vi.spyOn(TestBed.inject(Toasts), 'show');
+    select('a');
+    http.expectOne('/api/v1/organizations/a/modules').flush(modules(true));
+    http.expectOne('/api/v1/organizations/a/s3-export').flush(view({ configured: true, enabled: true, lastRunAt: null }));
+    await settle(f);
+    const run = async (after: Partial<S3ExportView>) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const done = c.run();
+        http.expectOne('/api/v1/organizations/a/s3-export/run').flush({ started: true });
+        await vi.advanceTimersByTimeAsync(0);
+        http.expectOne('/api/v1/organizations/a/s3-export').flush(view({ configured: true, enabled: true, ...after }));
+        await done;
+        await vi.advanceTimersByTimeAsync(2000);
+        http.expectOne('/api/v1/organizations/a/s3-export').flush(view({ configured: true, enabled: true, ...after }));
+        await vi.advanceTimersByTimeAsync(0);
+      } finally { vi.useRealTimers(); }
+    };
+    await run({ lastRunAt: null });
+    expect(show).toHaveBeenCalledTimes(1);
+    await run({ lastRunAt: '2026-12-08T03:00:00Z', cursorDate: '2026-12-07' });
+    expect(show).toHaveBeenCalledTimes(1);
   });
 
   it('drops the key drafts on an organization switch', async () => {

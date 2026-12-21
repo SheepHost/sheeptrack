@@ -1603,6 +1603,7 @@
   "org.s3.save": "Enregistrer",
   "org.s3.test": "Tester la connexion",
   "org.s3.run": "Exporter maintenant",
+  "org.s3.nothing": "Rien à exporter pour le moment : un jour est exporté une fois terminé (heure UTC).",
   "org.s3.remove": "Supprimer l’export",
   "org.s3.removeConfirm": "Les réglages et les clés enregistrées sont supprimés. Les fichiers déjà écrits dans votre bucket y restent.",
   "org.s3.removed": "Export supprimé.",
