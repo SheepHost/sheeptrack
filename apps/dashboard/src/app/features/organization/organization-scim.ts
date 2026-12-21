@@ -34,7 +34,7 @@ export const activityKey = (action: string) => 'org.scim.act.' + action.replace(
       @for (k of tokens; track k.id) {
         <div class="token row" data-test="scim-token">
           <div class="grow">
-            <strong>{{ k.name }}</strong> <code class="muted">{{ k.prefix }}…</code>
+            <strong>{{ k.name }}</strong>&ngsp;<code class="muted">{{ k.prefix }}…</code>
             <p class="muted small">{{ t('org.scim.createdAt', { date: i18n.date(k.createdAt) }) }} ·
               {{ k.lastUsedAt ? t('org.scim.lastUsed', { date: i18n.recent(k.lastUsedAt) }) : t('org.scim.neverUsed') }}</p>
           </div>
@@ -69,7 +69,7 @@ export const activityKey = (action: string) => 'org.scim.act.' + action.replace(
             @if (!s.moduleActive) { <p class="notice small" role="status">{{ t('org.scim.inactive') }}</p> }
             @if (!owner()) { <p class="muted small" role="status">{{ t('org.scim.ownerOnly') }}</p> }
             <p class="small">{{ t('org.scim.baseUrl') }}
-              <code data-test="scim-base-url">{{ s.baseUrl }}</code>
+              <code data-test="scim-base-url">{{ s.baseUrl }}</code>&ngsp;
               <button st-button size="sm" type="button" (click)="toasts.copy(s.baseUrl, 'org.scim.copied')">{{ t('org.scim.copy') }}</button></p>
             <p class="muted small">{{ t('org.scim.counts', { active: s.users.active, inactive: s.users.inactive }) }}</p>
 
@@ -98,7 +98,7 @@ export const activityKey = (action: string) => 'org.scim.act.' + action.replace(
               [disabled]="!canEdit()" (valueChange)="setDefault($any($event))" />
             @for (g of s.groups; track g.id) {
               <div class="group row" data-test="scim-group" [attr.data-group]="g.displayName">
-                <div class="grow"><strong>{{ g.displayName }}</strong> <span class="muted small">{{ g.members === 1 ? t('org.scim.members.one') : t('org.scim.members.many', { n: g.members }) }}</span></div>
+                <div class="grow"><strong>{{ g.displayName }}</strong>&ngsp;<span class="muted small">{{ g.members === 1 ? t('org.scim.members.one') : t('org.scim.members.many', { n: g.members }) }}</span></div>
                 <st-select [label]="t('org.scim.groupRole', { group: g.displayName })" [hideLabel]="true" [options]="groupOptions()" [value]="shown(g.id, g.role ?? '')"
                   [disabled]="!canEdit()" (valueChange)="setGroup(g, $event)" />
               </div>

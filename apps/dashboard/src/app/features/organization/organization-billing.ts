@@ -71,7 +71,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
 
         <h3>{{ t('org.billing.plans') }}</h3>
         @if (paid()) {
-          <p data-test="currency-fixed"><span class="muted">{{ t('org.billing.currency') }}</span> <strong>{{ currency().toUpperCase() }}</strong></p>
+          <p data-test="currency-fixed"><span class="muted">{{ t('org.billing.currency') }}</span>&ngsp;<strong>{{ currency().toUpperCase() }}</strong></p>
           <p class="muted small">{{ t('org.billing.currencyLocked') }}</p>
         } @else {
           <st-select [label]="t('org.billing.currency')" [options]="currencyOptions()" [value]="currency()" (valueChange)="currency.set($event)" />

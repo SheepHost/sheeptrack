@@ -45,7 +45,7 @@ export const ssoErrorKey = (e: unknown, action: SsoAction): string => {
             <p class="muted small">{{ t('org.sso.hint') }}</p>
             @if (s.redirectUri) {
               <p class="small">{{ t('org.sso.redirect') }}
-                <code data-test="redirect-uri">{{ s.redirectUri }}</code>
+                <code data-test="redirect-uri">{{ s.redirectUri }}</code>&ngsp;
                 <button st-button size="sm" type="button" (click)="toasts.copy(s.redirectUri, 'org.sso.copied')">{{ t('org.sso.copy') }}</button></p>
             }
             <form class="stack" (submit)="save($event)" novalidate>
@@ -75,8 +75,8 @@ export const ssoErrorKey = (e: unknown, action: SsoAction): string => {
                   <p class="small">{{ t('org.sso.dnsHint') }}</p>
                   <dl class="dns small">
                     <dt>{{ t('org.sso.dnsType') }}</dt><dd><code>{{ r.type }}</code></dd>
-                    <dt>{{ t('org.sso.dnsName') }}</dt><dd><code>{{ r.name }}</code> <button st-button size="sm" type="button" (click)="toasts.copy(r.name, 'org.sso.copied')">{{ t('org.sso.copy') }}</button></dd>
-                    <dt>{{ t('org.sso.dnsValue') }}</dt><dd><code>{{ r.value }}</code> <button st-button size="sm" type="button" (click)="toasts.copy(r.value, 'org.sso.copied')">{{ t('org.sso.copy') }}</button></dd>
+                    <dt>{{ t('org.sso.dnsName') }}</dt><dd><code>{{ r.name }}</code>&ngsp;<button st-button size="sm" type="button" (click)="toasts.copy(r.name, 'org.sso.copied')">{{ t('org.sso.copy') }}</button></dd>
+                    <dt>{{ t('org.sso.dnsValue') }}</dt><dd><code>{{ r.value }}</code>&ngsp;<button st-button size="sm" type="button" (click)="toasts.copy(r.value, 'org.sso.copied')">{{ t('org.sso.copy') }}</button></dd>
                   </dl>
                 }
                 <div class="row">
