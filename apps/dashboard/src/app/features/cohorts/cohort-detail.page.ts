@@ -13,7 +13,7 @@ import { AnalysisState } from '../analytics-shared/parts';
 import { CohortRules } from './cohort-rules';
 import { roleNotice } from '../analytics-shared/personal-data';
 import { leaveOnProjectChange } from '../analytics-shared/leave';
-import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } from './cohorts.logic';
+import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, ruleWithoutValue, toDefinition } from './cohorts.logic';
 
 /** One cohort: rules (dynamic) or CSV replacement (static), recompute, paginated members, CSV export, delete. */
 @Component({
@@ -131,6 +131,8 @@ export class CohortDetailPage {
     const co = this.cohort() as Cohort;
     const def = co.kind === 'dynamic' ? toDefinition(this.rules()) : null;
     if (co.kind === 'dynamic' && !def) { this.err.set(this.t('cohorts.needRule')); return; }
+    const noValue = def ? ruleWithoutValue(this.rules()) : null;
+    if (noValue) { this.err.set(this.t('cohorts.needValue', { key: noValue })); return; }
     return this.run(async (p) => {
       // The rules are sent only when they changed: a role that may not write person-property rules can still rename such a cohort.
       const rulesChanged = !!def && JSON.stringify(def) !== JSON.stringify(toDefinition(fromDefinition(co.definition)));

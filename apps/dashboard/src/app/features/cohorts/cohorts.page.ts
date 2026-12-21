@@ -9,7 +9,7 @@ import { Badge, Button, SegmentedControl, Sheet, Table } from '../../ui';
 import { analysis, failureText } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
 import { CohortRules } from './cohort-rules';
-import { RulesDraft, emptyRules, parseCsvIds, toDefinition } from './cohorts.logic';
+import { RulesDraft, emptyRules, parseCsvIds, ruleWithoutValue, toDefinition } from './cohorts.logic';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
 
@@ -91,6 +91,8 @@ export class CohortsPage {
   protected async create(): Promise<void> {
     const p = this.ws.project()?.id;
     if (!p) return;
+    const noValue = this.kind() === 'dynamic' ? ruleWithoutValue(this.rules()) : null;
+    if (noValue) { this.err.set(this.t('cohorts.needValue', { key: noValue })); return; }
     this.busy.set(true); this.err.set('');
     try {
       const c = await firstValueFrom(this.api.createCohort(p, this.kind() === 'dynamic'

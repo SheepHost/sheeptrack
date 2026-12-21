@@ -77,6 +77,8 @@
   "cohorts.deleteTitle": "Supprimer cette cohorte ?",
   "cohorts.deleteMsg": "« {name} » sera supprimée. Les analyses filtrées dessus ne correspondront plus.",
   "cohorts.needRule": "Ajoutez au moins une règle complète.",
+  "cohorts.needValue": "Indiquez une valeur pour « {key} » (un nombre pour comparer).",
+  "cohorts.eventFilters": "Seulement les événements où : {filters}. Ces filtres, ajoutés par l'API, sont conservés mais ne se modifient pas ici.",
   "cohorts.saved": "Cohorte enregistrée",
   "cohorts.recomputed": "Cohorte recalculée",
   "dashboards.addWidget": "Ajouter à un tableau de bord",
