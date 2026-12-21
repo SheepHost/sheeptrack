@@ -656,6 +656,7 @@
   "observe.noProject": "Aucun projet pour l'instant",
   "observe.noProjectHint": "Créez un projet pour commencer à collecter des données.",
   "observe.error": "Impossible de charger ces données.",
+  "observe.saveFailed": "La modification n'a pas pu être enregistrée. Réessayez.",
   "observe.gone": "Cette page n'existe pas ou plus : l'élément a été supprimé, ou le lien est incorrect.",
   "observe.refresh": "Actualiser",
   "observe.noData": "Aucune donnée sur cette période",

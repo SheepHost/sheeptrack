@@ -45,6 +45,9 @@ export function serializeSessionFilters(f: Partial<SessionFilters>): Params {
 
 export const activeCount = (f: SessionFilters) => [...TEXT_KEYS, ...TRI_KEYS].filter((k) => f[k] !== null).length;
 
+/** Longest playlist name the API takes (CreatePlaylistDto). */
+export const PLAYLIST_NAME_MAX = 100;
+
 /** API query of the list: session filters + the global period / environment / version. */
 export function toSessionQuery(f: SessionFilters, g: Pick<Filters, 'env' | 'version'>, b: Bounds, cursor?: string | null, limit = 25) {
   const ms = (s: string | null) => (s === null ? undefined : Number(s) * 1000);

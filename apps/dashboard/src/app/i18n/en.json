@@ -656,6 +656,7 @@
   "observe.noProject": "No project yet",
   "observe.noProjectHint": "Create a project to start collecting data.",
   "observe.error": "Could not load this data.",
+  "observe.saveFailed": "The change could not be saved. Try again.",
   "observe.gone": "This page does not exist: the item was deleted, or the link is wrong.",
   "observe.refresh": "Refresh",
   "observe.noData": "No data for this period",

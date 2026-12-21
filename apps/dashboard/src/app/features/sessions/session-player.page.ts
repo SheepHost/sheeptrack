@@ -10,6 +10,7 @@ import { BackLink, Button, ConfirmSheet, Icon, Input, Select, Sheet, Toasts, Tog
 import { Ellipsis } from 'lucide-angular';
 import { valueOf } from '../observe/format';
 import { backQuery, listReturn } from './list-return';
+import { PLAYLIST_NAME_MAX } from './sessions.logic';
 import { QUEUE_NAV_STATE, ReplayQueue, isQueueNavigation } from './replay-queue';
 import { SessionComments } from './session-comments';
 import { ReplaySource, SessionReplay } from './session-replay';
@@ -78,7 +79,7 @@ import { SessionAiSummary } from './session-ai-summary';
           }
         }
         <form class="row new" (submit)="createCollection($event)">
-          <st-input [label]="t('playlists.newCollection')" [(value)]="newName" />
+          <st-input [label]="t('playlists.newCollection')" [(value)]="newName" [maxlength]="nameMax" />
           <button st-button type="submit" [disabled]="!newName().trim()" [loading]="busy()">{{ t('playlists.create') }}</button>
         </form>
       </div>
@@ -209,7 +210,7 @@ export class SessionPlayerPage {
       this.chainTarget.set({ project: p, id: next });
       const ok = await this.router.navigate(['/sessions', next], { queryParams: this.filters.params(), state: QUEUE_NAV_STATE }).catch(() => false);
       if (!ok && this.chainTarget()?.id === next) this.chainTarget.set(null);
-    } catch (e) { if (token === this.advance) this.fail(e); }
+    } catch (e) { if (token === this.advance) this.fail(e, 'observe.error'); }
   }
 
   // ---- comments ----
@@ -249,6 +250,7 @@ export class SessionPlayerPage {
   /** Collections whose membership change is still being saved. */
   protected readonly pending = signal<ReadonlySet<string>>(new Set());
   protected readonly newName = signal('');
+  protected readonly nameMax = PLAYLIST_NAME_MAX;
 
   protected openCollections(): void { this.collectionsOpen.set(true); this.collections.reload(); }
 
@@ -283,5 +285,5 @@ export class SessionPlayerPage {
     }
   }
 
-  private fail(e: unknown): void { this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.error'), 'error'); }
+  private fail(e: unknown, key = 'observe.saveFailed'): void { this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : key), 'error'); }
 }

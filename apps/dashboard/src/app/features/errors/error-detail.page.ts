@@ -230,7 +230,7 @@ export class ErrorDetailPage {
     this.issue.set(withStatus(prev, to)); this.busy.set(true);
     try { const next = await this.api.setIssueStatus(p, prev.id, to); if (this.issue()?.id === prev.id) this.issue.set(next); } catch (e) {
       if (this.issue()?.id === prev.id) this.issue.set(prev);
-      this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.error'), 'error');
+      this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.saveFailed'), 'error');
     } finally { this.busy.set(false); }
   }
 }

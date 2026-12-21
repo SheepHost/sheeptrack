@@ -13,7 +13,7 @@ import { Badge, Button, Column, Icon, Input, Option, Select, Sheet, Table, Toast
 import { Autocomplete } from '../observe/autocomplete';
 import { countryName, fmtDuration, shortUrl, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
-import { SORTS, SessionFilters, TEXT_KEYS, TRI_KEYS, TextKey, TriKey, activeCount, countryOptions, durationKey, durationPatch, flagFilterOptions, frustrationTone, nextTri, parseSessionFilters, savedFilterParams, serializeSessionFilters, toSessionQuery, withCurrent } from './sessions.logic';
+import { PLAYLIST_NAME_MAX, SORTS, SessionFilters, TEXT_KEYS, TRI_KEYS, TextKey, TriKey, activeCount, countryOptions, durationKey, durationPatch, flagFilterOptions, frustrationTone, nextTri, parseSessionFilters, savedFilterParams, serializeSessionFilters, toSessionQuery, withCurrent } from './sessions.logic';
 import { listReturn } from './list-return';
 import { QUEUE_NAV_STATE, ReplayQueue } from './replay-queue';
 import { SessionsTabs } from './sessions-tabs';
@@ -164,7 +164,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
     <st-sheet [(open)]="saveOpen" [title]="t('playlists.saveFilters')">
       <form class="stack" (submit)="saveFilters($event)">
         <p class="small muted">{{ t('playlists.saveHint') }}</p>
-        <st-input [label]="t('playlists.name')" [(value)]="saveName" [required]="true" />
+        <st-input [label]="t('playlists.name')" [(value)]="saveName" [required]="true" [maxlength]="nameMax" />
       </form>
       <ng-container sheet-actions>
         <button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!saveName().trim()" (click)="saveFilters()">{{ t('playlists.save') }}</button>
@@ -349,6 +349,7 @@ export class SessionsPage {
 
   protected readonly saveOpen = signal(false);
   protected readonly saveName = signal('');
+  protected readonly nameMax = PLAYLIST_NAME_MAX;
   protected readonly busy = signal(false);
 
   protected async saveFilters(e?: Event): Promise<void> {
@@ -369,7 +370,7 @@ export class SessionsPage {
     try { await this.api.removeFromPlaylist(p, pl, id); this.list.reload(); } catch (err) { this.fail(err); }
   }
 
-  private fail(e: unknown): void { this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.error'), 'error'); }
+  private fail(e: unknown): void { this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.saveFailed'), 'error'); }
 
   private go(q: Record<string, unknown>): void { void this.router.navigate([], { queryParams: q, queryParamsHandling: 'merge' }); }
   protected patch(p: Partial<SessionFilters>): void { this.go(serializeSessionFilters(p)); }
