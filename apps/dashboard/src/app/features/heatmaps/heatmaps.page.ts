@@ -60,7 +60,9 @@ const HEAT_TABS = ['clicks', 'scroll', 'frustration'] as const;
           <st-analysis-state [loading]="frus.loading()" [error]="frus.error()" [hasData]="!!frus.data()" [empty]="frus.data()?.length === 0" [emptyTitle]="t('heatmaps.noFrustration')" [emptyText]="t('heatmaps.noFrustrationText')" (retry)="frus.reload()">
             <section class="card">
               <header class="card-head"><h2>{{ t('heatmaps.frustration') }}</h2></header>
-              <st-table [columns]="frusCols()" [rows]="frusRows()" [caption]="t('heatmaps.frustration')" [clickable]="true" (rowClick)="pick($event.path)" csvName="frustration" />
+              <st-table [columns]="frusCols()" [rows]="frusRows()" [caption]="t('heatmaps.frustration')" [clickable]="true" [stack]="true" (rowClick)="pick($event.path)" csvName="frustration">
+                <ng-template #stCell let-row let-col="col">{{ col.num ? i18n.number(row[col.key]) : row[col.key] }}</ng-template>
+              </st-table>
             </section>
           </st-analysis-state>
         }
@@ -89,7 +91,9 @@ const HEAT_TABS = ['clicks', 'scroll', 'frustration'] as const;
         <st-analysis-state [loading]="pages.loading()" [error]="pages.error()" [hasData]="!!pages.data()" [empty]="pages.data()?.length === 0" [emptyTitle]="received() ? t('heatmaps.tomorrow') : t('heatmaps.noPages')" [emptyHelp]="'heatmaps'" [emptyText]="received() ? t('heatmaps.tomorrowText') : t('heatmaps.noPagesText')" (retry)="pages.reload()">
           @if (received()) { <a empty-action st-button routerLink="/settings/consent" [queryParams]="filters.params()">{{ t('nav.consent') }}</a> }
           @if (received() === false) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="filters.params()">{{ t('overview.install') }}</a> }
-          <st-table [columns]="pageCols()" [rows]="pageRows()" [caption]="t('heatmaps.pages')" [clickable]="true" (rowClick)="pick($event.urlPattern)" csvName="heatmap-pages" />
+          <st-table [columns]="pageCols()" [rows]="pageRows()" [caption]="t('heatmaps.pages')" [clickable]="true" (rowClick)="pick($event.urlPattern)" csvName="heatmap-pages">
+            <ng-template #stCell let-row let-col="col">{{ col.num ? i18n.number(row[col.key]) : row[col.key] }}</ng-template>
+          </st-table>
         </st-analysis-state>
       </section>
     </div></st-project-gate>
@@ -183,7 +187,7 @@ export class HeatmapsPage {
   protected readonly frusCols = computed(() => [
     { key: 'path', label: this.t('heatmaps.page'), wrap: 'anywhere' as const }, { key: 'rageClicks', label: this.t('heatmaps.rage'), num: true }, { key: 'deadClicks', label: this.t('heatmaps.dead'), num: true },
     { key: 'errorClicks', label: this.t('heatmaps.error'), num: true },
-    // phones: the three click counts fit without scrolling; sessions and the top elements stay in the CSV and on wider screens
+    // phones: one block per page with its three click counts; sessions and the top elements stay in the CSV and on wider screens
     { key: 'sessions', label: this.t('ana.sessions'), num: true, narrow: 'hide' as const }, { key: 'top', label: this.t('heatmaps.topElements'), narrow: 'hide' as const },
   ]);
   protected readonly frusRows = computed(() => (this.frus.data() ?? []).map((f) => ({ ...f, top: f.selectors.slice(0, 3).map((s) => `${s.selector} (${s.rageClicks + s.deadClicks + s.errorClicks})`).join(', ') })));
