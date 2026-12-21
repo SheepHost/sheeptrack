@@ -2,6 +2,7 @@
  * Keeps personal data and secrets out of the logs. Applied to every log line by the pino hook in app.module.ts,
  * and usable on its own where a value is logged on purpose (mask an address rather than print it).
  */
+import { IncomingMessage, ServerResponse } from 'node:http';
 
 const EMAIL_LOCAL = /[A-Za-z0-9._%+-]/;
 const EMAIL_DOMAIN = /[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/y;
@@ -62,11 +63,11 @@ export function maskEmail(email: string): string {
   return `${email[0]}***${email.slice(at)}`;
 }
 
-/** Path of a request URL as it may be logged: no query string, no fragment, and the share-link token masked. */
+/** Path of a request URL as it may be logged: no query string, no fragment, and the share-link and invitation tokens masked. */
 export function redactPath(url: string | undefined): string | undefined {
   if (url === undefined) return undefined;
   const path = url.split(/[?#]/)[0] ?? '';
-  return redactText(path.replace(/^(\/api\/v1\/share\/)[^/]+/, '$1[token]'));
+  return redactText(path.replace(/^((?:\/api\/v1\/share|\/api\/v1\/invitations|\/invitation)\/)[^/]+/, (m, prefix: string) => (m === '/api/v1/invitations/accept' ? m : `${prefix}[token]`)));
 }
 
 /** Message of anything thrown, redacted. */
@@ -74,10 +75,27 @@ export function errMessage(e: unknown): string {
   return redactText(e instanceof Error ? e.message : String(e));
 }
 
-/** Arguments of one logger call, redacted: the pino `hooks.logMethod` of the app. */
+/**
+ * Arguments of one logger call, redacted: the pino `hooks.logMethod` of the app. The `req` and `res` of the merged object stay as they are:
+ * the serializers of app.module.ts read them (a copy has no `headersSent`, so the status was logged as null) and keep only the method,
+ * the redacted path and the status, never a header.
+ */
 export function redactLogArgs<T extends unknown[]>(args: T): T {
-  return args.map((a) => redactLogValue(a)) as T;
+  return args.map((a) => {
+    const out = redactLogValue(a);
+    if (a === null || typeof a !== 'object' || a instanceof Error || Array.isArray(a)) return out;
+    const { req, res } = a as { req?: unknown; res?: unknown };
+    if (req instanceof IncomingMessage) (out as { req: unknown }).req = req;
+    if (res instanceof ServerResponse) (out as { res: unknown }).res = res;
+    return out;
+  }) as T;
 }
+
+/** pino serializers of the request log: no headers, query strings or client IPs (keys, cookies, SEC-04); the share-link token in the path is masked. */
+export const logSerializers = {
+  req: (r: IncomingMessage & { id?: unknown }) => ({ id: r.id, method: r.method, url: redactPath(r.url) }),
+  res: (r: { statusCode: number }) => ({ statusCode: r.statusCode }),
+};
 
 /** Redacts every string inside a log argument (objects and errors included). Bounded depth, cycle-safe, never throws. */
 export function redactLogValue(v: unknown, depth = 0, seen = new WeakSet<object>()): unknown {

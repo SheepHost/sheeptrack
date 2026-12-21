@@ -2,8 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Request, Response } from 'express';
 import { Writable } from 'node:stream';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import pino from 'pino';
-import { errMessage, redactLogArgs, maskEmail, redactLogValue, redactPath, redactText } from './redact.js';
+import { pinoHttp } from 'pino-http';
+import { errMessage, logSerializers, redactLogArgs, maskEmail, redactLogValue, redactPath, redactText } from './redact.js';
 import { BASE_CSP, HSTS, PERMISSIONS_POLICY, securityHeaders } from './security-headers.js';
 
 // A fake token ({"alg":"HS256"}.{"sub":"123"}.signature), joined at runtime so secret scanners do not flag the test.
@@ -73,6 +76,9 @@ test('redactPath: no query, no fragment, share token masked', () => {
   assert.equal(redactPath('/api/v1/projects?token=abc&x=1'), '/api/v1/projects');
   assert.equal(redactPath('/api/v1/share/' + TOKEN), '/api/v1/share/[token]');
   assert.equal(redactPath('/api/v1/share/abc/data?x=1'), '/api/v1/share/[token]/data');
+  assert.equal(redactPath('/api/v1/invitations/abc'), '/api/v1/invitations/[token]');
+  assert.equal(redactPath('/invitation/abc?x=1'), '/invitation/[token]');
+  assert.equal(redactPath('/api/v1/invitations/accept'), '/api/v1/invitations/accept');
   assert.equal(redactPath('/a#frag?x'), '/a');
   assert.equal(redactPath('/user/bob@x.fr/profile'), '/user/[email]/profile');
   assert.equal(redactPath(''), '');
@@ -113,6 +119,27 @@ test('pino hook: message, merged object and error of a real log line are redacte
   assert.equal(lines.length, 3);
   assert.match(all, /\[email\]/);
   assert.match(all, /token=\[redacted\]/);
+});
+
+test('request log: the real status is written, and no header, cookie, query string or token', async () => {
+  const lines: string[] = [];
+  const sink = new Writable({ write(c, _e, cb) { lines.push(String(c)); cb(); } });
+  const http = pinoHttp({ hooks: { logMethod(args, method) { method.apply(this, redactLogArgs(args)); } }, serializers: logSerializers }, sink);
+  const server = createServer((req, res) => {
+    http(req, res);
+    res.statusCode = req.url!.startsWith('/missing') ? 404 : 418;
+    res.setHeader('set-cookie', 'st_session=' + JWT);
+    res.end();
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const headers = { cookie: 'st_session=short-secret', authorization: 'Bearer sk_' + TOKEN, 'x-csrf-token': 'csrf-secret' };
+  await fetch(`${base}/api/v1/share/abc?token=qs-secret`, { headers });
+  await fetch(`${base}/missing?code=qs-secret`, { headers });
+  await new Promise((ok) => server.close(ok));
+  assert.deepEqual(lines.map((l) => JSON.parse(l).res), [{ statusCode: 418 }, { statusCode: 404 }]);
+  assert.equal(JSON.parse(lines[0]).req.url, '/api/v1/share/[token]');
+  for (const secret of ['short-secret', 'csrf-secret', 'qs-secret', TOKEN, JWT, 'cookie', 'authorization']) assert.ok(!lines.join('').includes(secret), secret);
 });
 
 function run(https: boolean) {
