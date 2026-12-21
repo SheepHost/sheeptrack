@@ -10,6 +10,7 @@ import { analysis, errorMessage } from '../analytics-shared/analysis';
 import { personalDataUse, roleNotice } from '../analytics-shared/personal-data';
 
 import { dayInZone, dayStartIso } from '../insights/insights.logic';
+import { Gone } from '../analytics-shared/gone';
 import { AnalysisState } from '../analytics-shared/parts';
 import { moveItem, widgetQuery, widgetRoute, withToolbar } from './widget.logic';
 import { ReportSchedules } from './report-schedules';
@@ -27,11 +28,12 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
 
 @Component({
   selector: 'st-dashboard-page',
-  imports: [AnalysisState, BackLink, Button, ConfirmSheet, DetailHead, IconButton, ReportSchedules, WidgetView, RouterLink],
+  imports: [AnalysisState, BackLink, Button, ConfirmSheet, DetailHead, Gone, IconButton, ReportSchedules, WidgetView, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       <st-back-link link="/dashboards" [query]="filters.params()" [label]="t('nav.dashboards')" />
+      @if (d.missing()) { <st-gone link="/dashboards" [query]="filters.params()" /> } @else {
       <st-detail-head>
         <!-- the name is the title and can be edited in place: it reads as the h1 until hovered or focused -->
         <input dh-title class="title" [value]="name()" [attr.aria-label]="t('ana.name')" [readOnly]="!ws.can('edit_dashboards')" (input)="typeName($any($event.target).value)" (blur)="rename()" (keydown.enter)="$any($event.target).blur()" />
@@ -80,6 +82,7 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
           }
         </div>
       </st-analysis-state>
+      }
       <st-confirm-sheet [(open)]="del" [title]="t('dashboards.deleteTitle')" [message]="t('dashboards.deleteMsg', { name: name() })" [confirmLabel]="t('ana.delete')" [danger]="true" (confirmed)="removeDashboard()" />
     </div>
   `,

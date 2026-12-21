@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { Experiment, ExperimentResults, ExperimentsApi } from '../../core/api-product';
@@ -5,19 +6,22 @@ import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { BackLink, Badge, Button, ConfirmSheet, DetailHead, EmptyState, Select, Sheet, Skeleton, Stat, Toasts } from '../../ui';
+import { Gone } from '../analytics-shared/gone';
 import { ExpCharts } from './exp-charts';
 import { daysLeft, sampleProgress } from './exp.model';
 import { statusTone } from './experiments.page';
 
 @Component({
   selector: 'st-experiment-page',
-  imports: [BackLink, Badge, Button, ConfirmSheet, DetailHead, EmptyState, ExpCharts, Select, Sheet, Skeleton, Stat],
+  imports: [BackLink, Badge, Button, ConfirmSheet, DetailHead, EmptyState, ExpCharts, Gone, Select, Sheet, Skeleton, Stat],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       <st-back-link link="/experiments" [query]="filters.params()" [label]="t('exp.title')" />
       <st-skeleton [loading]="loading()" [lines]="8">
-        @if (failed() || !exp()) {
+        @if (missing()) {
+          <st-gone link="/experiments" [query]="filters.params()" />
+        } @else if (failed() || !exp()) {
           <st-empty-state [title]="t('exp.loadError')"><button st-button type="button" (click)="load()">{{ t('exp.retry') }}</button></st-empty-state>
         } @else {
           @let e = exp()!;
@@ -183,6 +187,8 @@ export class ExperimentPage {
   protected readonly res = signal<ExperimentResults | null>(null);
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
+  /** The experiment does not exist (any more). */
+  protected readonly missing = signal(false);
   protected readonly refreshing = signal(false);
   protected readonly acting = signal(false);
   protected readonly stopping = signal(false);
@@ -216,7 +222,7 @@ export class ExperimentPage {
     const p = this.filters.value().project, id = this.id();
     if (!p) return;
     const gen = ++this.gen;
-    if (!quiet) { this.loading.set(true); this.failed.set(false); }
+    if (!quiet) { this.loading.set(true); this.failed.set(false); this.missing.set(false); }
     try {
       const list = await firstValueFrom(this.api.list(p));
       if (gen !== this.gen) return;
@@ -224,7 +230,7 @@ export class ExperimentPage {
       const res = await firstValueFrom(this.api.results(p, id));
       if (gen !== this.gen) return;
       this.exp.set(exp); this.res.set(res); this.failed.set(false);
-    } catch { if (gen === this.gen) { if (quiet) this.toasts.show(this.t('exp.loadError'), 'error'); else this.failed.set(true); } } finally { if (gen === this.gen) this.loading.set(false); }
+    } catch (e) { if (gen === this.gen) { if (quiet) this.toasts.show(this.t('exp.loadError'), 'error'); else (e instanceof HttpErrorResponse && e.status === 404 ? this.missing : this.failed).set(true); } } finally { if (gen === this.gen) this.loading.set(false); }
   }
 
   protected async refresh(): Promise<void> {
