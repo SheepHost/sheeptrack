@@ -29,7 +29,8 @@ test('invitation of a new address: the link creates the account', async ({ page,
   const guest = await guestPage(browser);
   await guest.goto(link);
   await expect(guest.getByRole('heading', { name: 'Accept invitation' })).toBeVisible();
-  // A short password is refused by the server and shown as a hint.
+  await expect(guest.getByText('Inviting Org')).toBeVisible();
+  // A short password is refused before anything is sent.
   await guest.getByLabel('Password', { exact: true }).fill('short');
   await guest.getByRole('button', { name: 'Join the organization' }).click();
   await expect(guest.getByText('At least 10 characters.')).toBeVisible();
@@ -43,9 +44,8 @@ test('invitation of a new address: the link creates the account', async ({ page,
   // The link is single use, and the owner now sees a member instead of a pending invitation.
   const reuse = await guestPage(browser);
   await reuse.goto(link);
-  await reuse.getByLabel('Password', { exact: true }).fill(PASSWORD);
-  await reuse.getByRole('button', { name: 'Join the organization' }).click();
-  await expect(reuse.getByText('This invitation is invalid or expired.')).toBeVisible();
+  await expect(reuse.getByText('This invitation has already been used.')).toBeVisible();
+  await expect(reuse.getByLabel('Password', { exact: true })).toHaveCount(0);
   await page.goto('/organization');
   await expect(page.getByText('No pending invitation')).toBeVisible();
   await expect(page.getByRole('cell', { name: guestEmail })).toBeVisible();
@@ -62,9 +62,9 @@ test('invitation of an existing account: sign in, then join', async ({ page, bro
   await expect(page).toHaveURL(/\/projects/);
   const link = await invite(page, guestEmail);
 
-  // Signed out, the link first asks for a sign-in and brings the user back to the invitation.
+  // Signed out, the link offers to sign in and brings the user back to the invitation.
   await guest.goto(link);
-  await guest.getByRole('button', { name: 'Join the organization' }).click();
+  await guest.getByRole('link', { name: 'I already have an account: sign in' }).click();
   await expect(guest).toHaveURL(/\/login/);
   await guest.getByLabel('Email', { exact: true }).fill(guestEmail);
   await guest.getByLabel('Password', { exact: true }).fill(PASSWORD);
@@ -78,7 +78,7 @@ test('invitation of an existing account: sign in, then join', async ({ page, bro
   await expect(page.getByText('No pending invitation')).toBeVisible();
 });
 
-test('an invitation for another address is refused to a signed-in user', async ({ page, browser }) => {
+test('an invitation for another address offers a signed-in user to sign out', async ({ page, browser }) => {
   await signUpThroughUi(page, uniqueEmail('owner3'), { org: 'Inviting Org 3' });
   await expect(page).toHaveURL(/\/projects/);
   const link = await invite(page, uniqueEmail('intended'));
@@ -87,6 +87,6 @@ test('an invitation for another address is refused to a signed-in user', async (
   await signUpThroughUi(other, uniqueEmail('someoneelse'));
   await expect(other).toHaveURL(/\/projects/);
   await other.goto(link);
-  await other.getByRole('button', { name: 'Join the organization' }).click();
-  await expect(other.getByText('This invitation is for another email address.')).toBeVisible();
+  await expect(other.getByText('Sign out to answer this invitation.')).toBeVisible();
+  await expect(other.getByRole('button', { name: 'Join the organization' })).toHaveCount(0);
 });

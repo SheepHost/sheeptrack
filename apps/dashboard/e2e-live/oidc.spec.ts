@@ -40,7 +40,7 @@ test('first SSO login creates the account, then TOTP is asked after SSO', async 
   await expect(page.getByText('Invalid code.')).toBeVisible();
   await page.getByLabel('Code', { exact: true }).fill(await nextTotp(secret));
   await page.getByRole('button', { name: 'Verify' }).click();
-  await expect(page).not.toHaveURL(/totp=required/);
+  await expect(page).not.toHaveURL(/\/login/);
   await page.getByRole('button', { name: 'Account' }).first().click();
   await expect(page.getByText(ALICE)).toBeVisible();
 });
@@ -53,7 +53,8 @@ test('an SSO login is never linked to a password account by address; linking is 
   // The identity provider vouches for bob@example.com, but the password account has not linked it: refused.
   await page.goto('/login');
   await ssoThroughDex(page, BOB);
-  await expect(page.locator('body')).toContainText('An account already exists for this e-mail');
+  await expect(page).toHaveURL(/\/login\?sso=account_exists/);
+  await expect(page.getByRole('alert')).toContainText('An account already exists for this email');
   await page.goto('/account');
   await expect(page).toHaveURL(/\/login/);
 
@@ -65,8 +66,8 @@ test('an SSO login is never linked to a password account by address; linking is 
   await page.locator('input[name=login]').fill(BOB);
   await page.locator('input[name=password]').fill('password');
   await page.locator('#submit-login').click();
-  await expect(page).toHaveURL(new RegExp(`^${OPEN_URL}/`));
-  await expect(page.getByRole('button', { name: 'Account' }).first()).toBeVisible();
+  await expect(page).toHaveURL(/\/account\?sso=linked/);
+  await expect(page.getByText('Your SSO identity is linked to this account.')).toBeVisible();
   await logOutThroughUi(page);
 
   // Now SSO signs bob in.
