@@ -133,6 +133,9 @@ function envChanges(ctx, names) {
   return out;
 }
 
+/** .env.local is not committed: a build made elsewhere would have neither variable, and the SDK would send nothing. */
+const envNote = (names) => 'Set ' + names.key + ' and ' + names.host + ' where the site is built for production too (hosting settings or CI): .env.local stays on this machine.';
+
 const PLANNERS = {
   angular(ctx) {
     const f = first(ctx, ['src/main.ts', 'main.ts']);
@@ -152,10 +155,12 @@ const PLANNERS = {
     if (!f) return { notes: ['No src/main.(ts|tsx|js|jsx) found: add init() by hand where the app starts (see /llms.txt on your server).'] };
     const src = ctx.read(f);
     if (/@sheeptrack\/web/.test(src)) return { done: true };
+    const envNames = { key: 'VITE_SHEEPTRACK_KEY', host: 'VITE_SHEEPTRACK_HOST' };
     const code = "init(import.meta.env.VITE_SHEEPTRACK_KEY, {\n  host: import.meta.env.VITE_SHEEPTRACK_HOST,\n  environment: import.meta.env.DEV ? 'dev' : 'prod',\n  debug: import.meta.env.DEV,\n});";
     return {
       needsPackage: true,
-      changes: [{ file: f, before: src, after: addAfterImports(src, "import { init } from '@sheeptrack/web';", code) }, ...envChanges(ctx, { key: 'VITE_SHEEPTRACK_KEY', host: 'VITE_SHEEPTRACK_HOST' })],
+      changes: [{ file: f, before: src, after: addAfterImports(src, "import { init } from '@sheeptrack/web';", code) }, ...envChanges(ctx, envNames)],
+      notes: [envNote(envNames)],
     };
   },
 
@@ -176,7 +181,7 @@ const PLANNERS = {
       let after = src.slice(0, at) + eol + indent + '  <SheepTrack />' + src.slice(at);
       after = addAfterImports(after, "import { SheepTrack } from './sheeptrack';", '');
       const changes = [{ file: layout, before: src, after }];
-      const notes = [];
+      const notes = [envNote(envNames)];
       if (ctx.has(comp)) notes.push(comp + ' already exists and was left as it is.');
       else changes.push({ file: comp, before: null, after: nextComponent(ts, ctx) });
       return { needsPackage: true, changes: [...changes, ...envChanges(ctx, envNames)], notes };
@@ -186,7 +191,7 @@ const PLANNERS = {
     const src = ctx.read(pageApp);
     if (/@sheeptrack\/web/.test(src)) return { done: true };
     // init() does nothing on the server, so a module-level call is safe in _app.
-    return { needsPackage: true, changes: [{ file: pageApp, before: src, after: addAfterImports(src, "import { init } from '@sheeptrack/web';", initCode) }, ...envChanges(ctx, envNames)] };
+    return { needsPackage: true, changes: [{ file: pageApp, before: src, after: addAfterImports(src, "import { init } from '@sheeptrack/web';", initCode) }, ...envChanges(ctx, envNames)], notes: [envNote(envNames)] };
   },
 
   astro(ctx) {
@@ -327,7 +332,10 @@ export async function apply(root, p, { exec = defaultExec } = {}) {
 // Windows needs a shell to run npm.cmd / pnpm.cmd. The command is always installCommand(pm): pm matched /^(pnpm|yarn|bun|npm)@/ and the
 // arguments are fixed strings, so nothing from the project reaches the shell.
 // nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true
-const defaultExec = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
+const runWith = (stdio) => (cmd, args, cwd) => spawnSync(cmd, args, { cwd, stdio, shell: process.platform === 'win32' });
+const defaultExec = runWith('inherit');
+/** With --json, stdout holds the one JSON object only: what the package manager prints goes to stderr. */
+const jsonExec = runWith(['ignore', 2, 2]);
 
 const render = (p) => [
   p.framework ? 'Framework: ' + p.framework + ' (package manager: ' + p.packageManager + ')' : 'Framework: not detected',
@@ -371,7 +379,7 @@ export async function setup(opts, env, io) {
     return 3;
   }
   try {
-    const written = await apply(opts.dir ?? '.', p, { exec: io.exec });
+    const written = await apply(opts.dir ?? '.', p, { exec: io.exec ?? (json ? jsonExec : undefined) });
     out({ ok: true, dryRun: false, applied: true, written, ...summary });
     if (!json) io.out('\nDone: ' + (written.length ? written.join(', ') : 'dependency installed') + '.\nCheck the install: ' + target.host + '/i/v1/doctor?key=' + target.key + '&origin=<your site origin>');
     return 0;
