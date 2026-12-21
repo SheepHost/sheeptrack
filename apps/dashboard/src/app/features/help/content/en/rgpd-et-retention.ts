@@ -31,7 +31,7 @@ A visitor who withdraws consent erases nothing on the server: the SDK deletes th
 
 - **Events retention (days)**: 395 by default.
 - **Replay retention (days)**: 30 by default.
-- Values from 1 to 3650 days. Older data is deleted automatically.
+- Values from 1 to 3650 days. Older data is deleted automatically. Shortening a duration asks for confirmation: what is older than the new one is lost.
 
 The setting is specific to each project. The consent journal has a separate period that applies to the whole instance: 395 days by default, set by the operator (variable \`CONSENT_LOG_RETENTION_DAYS\`).
 

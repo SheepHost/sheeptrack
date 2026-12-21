@@ -31,7 +31,7 @@ Un visiteur qui retire son consentement n'efface rien côté serveur : le SDK su
 
 - **Rétention des événements (jours)** : 395 par défaut.
 - **Rétention des replays (jours)** : 30 par défaut.
-- Valeurs de 1 à 3650 jours. Les données plus anciennes sont supprimées automatiquement.
+- Valeurs de 1 à 3650 jours. Les données plus anciennes sont supprimées automatiquement. Réduire une durée demande une confirmation : ce qui dépasse la nouvelle durée est perdu.
 
 Le réglage est propre à chaque projet. Le journal de consentement a une durée distincte, valable pour toute l'instance : 395 jours par défaut, réglée par l'exploitant (variable \`CONSENT_LOG_RETENTION_DAYS\`).
 
