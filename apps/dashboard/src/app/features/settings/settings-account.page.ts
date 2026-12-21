@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthApi } from '../../core/api';
@@ -7,7 +7,7 @@ import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Input, Toasts } from '../../ui';
 import { HelpLink } from '../help/help-link';
-import { authErrorKey } from '../login/login.page';
+import { SSO_NOTICES, authErrorKey } from '../login/login.page';
 import { cleanSecondFactor, isSecondFactor } from '../login/second-factor';
 
 /** An organization the user owns alone, as listed by the 409 `last_owner` answer of the account deletion. */
@@ -21,6 +21,8 @@ interface BlockingOrg { id: string; name: string; soleMember: boolean; subscript
   template: `
     <div class="page">
       <div class="page-head"><h1>{{ t('account.title') }}</h1><st-help-link view="account" /></div>
+      @if (sso() === 'linked') { <p class="notice small" role="status">{{ t('account.oidcDone') }}</p> }
+      @else if (linkError(); as key) { <p class="notice small" role="alert">{{ t(key) }}</p> }
       <section class="card stack">
         <h2>{{ t('account.profile') }}</h2>
         <!-- flex row: Angular drops the plain space between the two spans; the e-mail repeats only when a name is shown -->
@@ -112,18 +114,20 @@ interface BlockingOrg { id: string; name: string; soleMember: boolean; subscript
           </form>
         }
       </section>
-      @if (oidcEnabled()) {
+      @if (oidcEnabled() || linked()) {
         <section class="card stack">
-          <h2>{{ t('account.oidc') }}</h2>
-          <p class="muted small">{{ t('account.oidcHint') }}</p>
-          <div class="row"><button st-button type="button" [loading]="busy()" (click)="linkOidc()">{{ t('account.oidcLink') }}</button></div>
+          <div class="row"><h2>{{ t('account.oidc') }}</h2>@if (linked()) { <st-badge tone="success">{{ t('account.oidcLinked') }}</st-badge> }</div>
+          <p class="muted small">{{ t(linked() ? 'account.oidcLinkedHint' : 'account.oidcHint') }}</p>
+          @if (oidcEnabled()) { <div class="row"><button st-button type="button" [loading]="busy()" (click)="linkOidc()">{{ t(linked() ? 'account.oidcRelink' : 'account.oidcLink') }}</button></div> }
         </section>
       }
     </div>
   `,
-  styles: `.qr { background: #fff; padding: var(--sp-2); border-radius: var(--r-control); border: 1px solid var(--border); } .secret { word-break: break-all; user-select: all; } .err { color: var(--danger-text); } .chk { display: flex; gap: var(--sp-2); align-items: flex-start; } .codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: var(--sp-2); list-style: none; padding: 0; margin: 0; } .codes code { user-select: all; }`,
+  styles: `.notice { margin: 0; padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); } .qr { background: #fff; padding: var(--sp-2); border-radius: var(--r-control); border: 1px solid var(--border); } .secret { word-break: break-all; user-select: all; } .err { color: var(--danger-text); } .chk { display: flex; gap: var(--sp-2); align-items: flex-start; } .codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: var(--sp-2); list-style: none; padding: 0; margin: 0; } .codes code { user-select: all; }`,
 })
 export class SettingsAccountPage {
+  /** `?sso=`: how linking an SSO identity ended (`linked`, or the code of a refusal). */
+  readonly sso = input<string>();
   protected readonly auth = inject(Auth);
   private readonly api = inject(AuthApi);
   private readonly toasts = inject(Toasts);
@@ -136,6 +140,8 @@ export class SettingsAccountPage {
   protected readonly busy = signal(false);
   protected readonly disabling = signal(false);
   protected readonly oidcEnabled = signal(false);
+  protected readonly linked = computed(() => !!this.auth.user()?.oidcLinked);
+  protected readonly linkError = computed(() => SSO_NOTICES[this.sso() ?? ''] ?? '');
   /** Backup codes on screen: shown once, right after enabling or regenerating. */
   protected readonly backupCodes = signal<string[] | null>(null);
   protected readonly regenerating = signal(false);
@@ -177,7 +183,7 @@ export class SettingsAccountPage {
     e.preventDefault();
     if (this.busy()) return; // a second Enter would send the same one-time code again and answer "invalid"
     const code = this.code().replace(/\s/g, '');
-    if (!/^\d{6}$/.test(code)) { this.error.set(this.t('auth.2fa.format')); return; }
+    if (!/^\d{6}$/.test(code)) { this.error.set(this.t('auth.2fa.formatApp')); return; }
     this.busy.set(true); this.error.set('');
     try {
       const out = await firstValueFrom(this.api.totpVerify(code));
@@ -238,7 +244,7 @@ export class SettingsAccountPage {
     if (this.busy()) return;
     const code = this.deleteCode().replace(/\s/g, '');
     if (this.hasPassword() ? !this.password() : !this.confirmEmail().trim()) { this.deleteError.set(this.t('auth.required')); return; }
-    if (this.auth.user()?.totpEnabled && !/^\d{6}$/.test(code)) { this.deleteError.set(this.t('auth.2fa.format')); return; }
+    if (this.auth.user()?.totpEnabled && !/^\d{6}$/.test(code)) { this.deleteError.set(this.t('auth.2fa.formatApp')); return; }
     this.busy.set(true); this.deleteError.set(''); this.blocking.set([]);
     try {
       await firstValueFrom(this.api.deleteAccount({
@@ -256,7 +262,7 @@ export class SettingsAccountPage {
     } finally { this.busy.set(false); }
   }
 
-  /** The server returns the IdP URL; the callback links the identity to this session and redirects to `/`. */
+  /** The server returns the IdP URL; the callback links the identity to this session and redirects to `/account?sso=<result>`. */
   protected async linkOidc(): Promise<void> {
     this.busy.set(true);
     try { location.assign((await firstValueFrom(this.api.oidcLink())).url); }
