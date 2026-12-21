@@ -84,7 +84,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
             <div class="stats">
               <st-stat [label]="t('funnels.entered')" [value]="grp.steps[0].count" />
               <st-stat [label]="t('funnels.converted')" [value]="grp.steps[grp.steps.length - 1].count" />
-              <st-stat [label]="t('funnels.conversion')" [value]="round(grp.conversionRate * 100)" suffix="%" [delta]="delta()" />
+              <st-stat [label]="t('funnels.conversion')" [value]="round(grp.conversionRate * 100)" [suffix]="i18n.pctSign()" [delta]="delta()" />
               <div class="med"><span class="small muted">{{ t('funnels.median') }}</span><span class="v num">{{ dur(grp.medianConversionSeconds) }}</span></div>
             </div>
 

@@ -261,9 +261,9 @@ export class AlertForm {
 
   protected shown(v: number | null): string {
     if (v === null) return '-';
-    return this.d().metric === 'funnel_conversion' ? `${this.i18n.number(v, 1)}%` : this.i18n.number(v);
+    return this.d().metric === 'funnel_conversion' ? `${this.i18n.number(v, 1)}${this.i18n.pctSign()}` : this.i18n.number(v);
   }
-  protected changeText(p: number): string { return `${p > 0 ? '+' : ''}${this.i18n.number(p, 1)}%`; }
+  protected changeText(p: number): string { return `${p > 0 ? '+' : ''}${this.i18n.number(p, 1)}${this.i18n.pctSign()}`; }
 
   // ---------- tests ----------
 
