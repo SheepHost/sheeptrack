@@ -19,6 +19,8 @@ const CANVAS_FPS = 2, CANVAS_QUALITY = 0.4; // canvas frames: low rate, WebP ~0.
 const SENSITIVE_ATTR = /token|secret|password|passwd|email|auth|csrf|nonce|card/i;
 /** Pre-signed URL parameters (AWS S3 / GCS): the signature and the temporary credentials travel in the query string, whatever the project's own list says. */
 const SIGNED_URL_PARAM = /^x-(amz|goog)-/i;
+/** Buttons drawn by an <input>: their value is a label of the page, not something the visitor typed. */
+const BUTTON = /^(submit|button|reset)$/i;
 const URL_ATTR = new Set(['href', 'src', 'action', 'poster', 'srcset', 'data-src', 'data-srcset']); // data-* = lazy-loaded media, often pre-signed
 
 /** Strips what rrweb leaves in snapshots: sensitive attributes, credentials/params in URLs, input values. */
@@ -28,10 +30,12 @@ function scrub(n: any, drop: string[]) {
   if (a) {
     for (const k of Object.keys(a)) {
       const v = a[k];
+      // A style changed by the page arrives as { property: value } or { property: [value, priority] }.
+      if (k === 'style' && v && typeof v === 'object') for (const p of Object.keys(v)) { if (typeof v[p] === 'string') v[p] = redactCss(v[p]); else if (typeof v[p]?.[0] === 'string') v[p][0] = redactCss(v[p][0]); }
       if (typeof v !== 'string') continue;
-      // rrweb's inlined stylesheet: masking the whole value for an "x@2x.png" would drop the sheet (#79), so only addresses and JWTs are replaced.
-      if (k === '_cssText') { a[k] = redactCss(v); continue; }
-      if (SENSITIVE_ATTR.test(k) || ((n.tagName === 'input' || n.tagName === 'textarea') && k === 'value')) a[k] = '*'.repeat(Math.min(v.length, 8));
+      // CSS (rrweb's inlined stylesheet, an inline style): masking the whole value for an "x@2x.png" would drop every rule (#79), so only addresses and JWTs are replaced.
+      if (k === '_cssText' || k === 'style') { a[k] = redactCss(v); continue; }
+      if (SENSITIVE_ATTR.test(k) || ((n.tagName === 'textarea' || (n.tagName === 'input' && !BUTTON.test(a.type))) && k === 'value')) a[k] = '*'.repeat(Math.min(v.length, 8));
       else if (k === 'srcset' || k === 'data-srcset') a[k] = cleanSrcset(v, drop); // candidate list: each URL carries its own query
       else if (URL_ATTR.has(k) && !v.startsWith('data:')) a[k] = clean(v, drop);
       else if (sensitiveValue(v)) a[k] = '*'.repeat(Math.min(v.length, 8)); // an e-mail address or a JWT in a title, alt, aria-label, data-*...
@@ -42,11 +46,11 @@ function scrub(n: any, drop: string[]) {
 function clean(u: string, drop: string[]) {
   const m = /^\s*(mailto|tel|sms):/i.exec(u);
   if (m) return `${m[1].toLowerCase()}:*`; // the address or number is the content
+  if (/^#[\w:.-]*$/.test(u) && !sensitiveValue(u)) return u; // an id of the same document (<use href="#icon">): it holds no credential
   try {
     const x = new URL(u, location.href);
     x.username = x.password = '';
     for (const k of [...x.searchParams.keys()]) if (drop.includes(k.toLowerCase()) || SIGNED_URL_PARAM.test(k)) x.searchParams.delete(k);
-  if (/^#[\w:.-]*$/.test(u) && !sensitiveValue(u)) return u; // an id of the same document (<use href="#icon">): it holds no credential
     x.hash = '';
     return x.href; // absolute: the player replays on another origin, where a relative URL would not resolve
   } catch { return u; }
@@ -178,6 +182,7 @@ export function start(ctx: ReplayCtx): ReplayHandle {
           if (size >= RAW_BYTES || size * ratio >= WIRE_BYTES) flush(); else timer ||= setTimeout(flush, FLUSH_MS) as unknown as number;
         },
         maskAllInputs: mask.all_inputs !== false,
+        maskInputFn: (v, el) => (el && BUTTON.test((el as HTMLInputElement).type) ? v : '*'.repeat(v.length)),
         maskInputOptions: { password: true, email: true, tel: true, text: true, search: true, url: true, number: true, textarea: true, select: true },
         maskTextSelector: ['[data-pt-mask]', 'option', '[contenteditable]:not([contenteditable=false])', mask.text_selector].filter(Boolean).join(','),
         blockSelector: ['[data-pt-block]', mask.block_selector].filter(Boolean).join(','),

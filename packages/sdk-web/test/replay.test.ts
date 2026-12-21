@@ -257,6 +257,34 @@ it('#79: a stylesheet over 1000 characters is not scanned (bounded, like other a
   expect(ev.data.attributes[0].attributes._cssText).toBe(css);
 });
 
+it('an <input> button keeps its label (snapshot, mutation, change of value); typed values and an address in a label do not', async () => {
+  document.body.innerHTML = `<form><input type="submit" value="Pay now"><input type="BUTTON" value="Go back"><input type="reset" value="Start over">
+    <input type="submit" value="Continue as jane.doe@example.com"><input type="text" value="typed secret"><input value="no type"></form>`;
+  const chunks: string[] = [];
+  const h = start(ctxFor(chunks));
+  document.body.insertAdjacentHTML('beforeend', '<input type="submit" value="Added later"><input type="text" value="late secret">');
+  document.querySelector('input')!.setAttribute('value', 'Paying');
+  document.querySelector('[type=text]')!.setAttribute('value', 'changed secret');
+  await vi.advanceTimersByTimeAsync(5000);
+  h.pause();
+  await vi.advanceTimersByTimeAsync(10);
+  const all = chunks.join('');
+  for (const s of ['Pay now', 'Go back', 'Start over', 'Added later', 'Paying']) expect(all, s).toContain(s);
+  for (const s of ['jane.doe', 'typed secret', 'no type', 'late secret', 'changed secret']) expect(all, s).not.toContain(s);
+});
+
+it('an inline style keeps its rules and asset names; addresses and JWTs in it are replaced in place, in a snapshot and in changes', () => {
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP';
+  const css = `width:40px;background:url(/logo@2x.png);--u:"jane.doe@example.com";mask:url(/a?t=${jwt});cursor:url(/u/jane.doe@example.com.png)`;
+  const clean = 'width:40px;background:url(/logo@2x.png);--u:"[email]";mask:url(/a?t=[jwt]);cursor:url(/u/[email])';
+  const el = { tagName: 'div', attributes: { style: css }, childNodes: [] };
+  scrubEvent({ type: 2, data: { node: { childNodes: [el] } } }, []);
+  expect(el.attributes.style).toBe(clean);
+  const ev = { type: 3, data: { source: 0, adds: [], attributes: [{ id: 1, attributes: { style: css } }, { id: 2, attributes: { style: { color: 'red', gap: false, background: 'url(/u/jane.doe@example.com)', mask: [`url(/a?t=${jwt})`, 'important'] } } }] } };
+  scrubEvent(ev, []);
+  expect(ev.data.attributes.map((a) => a.attributes.style)).toEqual([clean, { color: 'red', gap: false, background: 'url(/u/[email])', mask: ['url(/a?t=[jwt])', 'important'] }]);
+});
+
 it('a very long attribute (base64, inline style) is not scanned: recording stays fast', async () => {
   document.body.innerHTML = `<div data-blob="${'a'.repeat(200_000)}">x</div>`;
   const chunks: string[] = [];
