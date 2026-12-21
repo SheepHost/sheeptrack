@@ -3,7 +3,7 @@ import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, EmptyState, Input, Sheet, Skeleton, Toasts, Toggle } from '../../ui';
 import { LoadError } from '../observe/load-error';
-import { formatMoney } from '../organization/billing.logic';
+import { formatMoney, minorDigits } from '../organization/billing.logic';
 import { AdminApi, AdminPlan, AdminPlanInput } from './admin.api';
 import { PLAN_LIMIT_KEYS, formatBytes, parseLimit, parsePrice, parsePriceId, priceToText } from './admin.logic';
 import { errorText } from './admin-common';
@@ -150,6 +150,8 @@ export class AdminPlansPage {
   }
 
   protected money(cents: number) { return formatMoney(this.i18n.lang(), this.currency(), cents); }
+  /** 9,99 in EUR, 999 in JPY: an amount the field accepts in this currency. */
+  private example() { const d = minorDigits(this.currency()); return this.i18n.number(999 / 10 ** d, d); }
   protected featureList(p: AdminPlan) { return Object.entries(p.features ?? {}).map(([key, on]) => ({ key, on: !!on })); }
   /** One line per limit: a list reads better than a single " · " run squeezed into a narrow column. */
   protected limitsList(p: AdminPlan): string[] {
@@ -169,7 +171,7 @@ export class AdminPlansPage {
   protected openEdit(p: AdminPlan) { this.openForm(p); }
   private openForm(p: AdminPlan | null) {
     this.editing.set(p); this.errors.set({}); this.formError.set(''); this.newFeature.set('');
-    this.name.set(p?.name ?? ''); this.price.set(priceToText(p?.monthlyPriceCents)); this.priceId.set(p?.stripePriceId ?? '');
+    this.name.set(p?.name ?? ''); this.price.set(priceToText(p?.monthlyPriceCents, this.currency())); this.priceId.set(p?.stripePriceId ?? '');
     const l = emptyLimits();
     for (const k of PLAN_LIMIT_KEYS) { const v = p?.limits?.[k]; l[k] = typeof v === 'number' ? String(v) : ''; }
     this.limits.set(l);
@@ -191,7 +193,7 @@ export class AdminPlansPage {
     const errors: Record<string, string> = {};
     const name = this.name().trim();
     if (!name || name.length > 60) errors['name'] = this.t('admin.plans.nameInvalid');
-    const price = parsePrice(this.price()); if (price === undefined) errors['price'] = this.t('admin.plans.priceInvalid');
+    const price = parsePrice(this.price(), this.currency()); if (price === undefined) errors['price'] = this.t('admin.plans.priceInvalid', { example: this.example() });
     const priceId = parsePriceId(this.priceId()); if (priceId === undefined) errors['priceId'] = this.t('admin.plans.stripeInvalid');
     const limits: Record<string, number | null> = {};
     for (const k of PLAN_LIMIT_KEYS) { const v = parseLimit(this.limits()[k]); if (v === undefined) errors[`limit.${k}`] = this.t('admin.plans.limitInvalid'); else if (v !== null) limits[k] = v; }

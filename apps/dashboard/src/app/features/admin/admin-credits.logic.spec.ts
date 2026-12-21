@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseGrant, parsePacks, parseRates, toMajor, toMinor } from './admin-credits.logic';
+import { parseGrant, parsePacks, parseRates, toMajor } from './admin-credits.logic';
 
 describe('credits operator forms', () => {
   it('grant: a non-zero whole number and a reason', () => {
@@ -11,15 +11,18 @@ describe('credits operator forms', () => {
     expect(parseGrant('10', '  ')).toMatchObject({ ok: false, errors: { reason: 'admin.credits.reasonInvalid' } });
   });
 
-  it('money: major to minor units and back, at most two decimals', () => {
-    expect(toMinor('10')).toBe(1000);
-    expect(toMinor('10,5')).toBe(1050);
-    expect(toMinor('0.50')).toBe(50);
-    expect(toMinor('1.005')).toBeNull();
-    expect(toMinor('-1')).toBeNull();
-    expect(toMinor('abc')).toBeNull();
-    expect(toMajor(1000)).toBe('10');
-    expect(toMajor(1050)).toBe('10.50');
+  it('money: a saved price comes back as it was typed, in EUR and in JPY', () => {
+    expect([toMajor(1000, 'eur'), toMajor(1050, 'eur'), toMajor(1500, 'jpy'), toMajor(1000, 'jpy')]).toEqual(['10', '10.50', '1500', '1000']);
+    const prices = { eur: 1050, jpy: 1500 };
+    const typed = Object.fromEntries(Object.entries(prices).map(([c, m]) => [c, toMajor(m, c)]));
+    expect(parsePacks([{ id: 's', points: '10', prices: typed }])).toEqual({ ok: true, packs: [{ id: 's', points: 10, prices }] });
+  });
+
+  it('packs: at least 50 in the smallest unit, and no decimals in a currency that has none', () => {
+    const errorsOf = (prices: Record<string, string>) => { const r = parsePacks([{ id: 's', points: '10', prices }]); return r.ok ? {} : r.errors; };
+    expect(errorsOf({ eur: '0.50', jpy: '50' })).toEqual({});
+    expect(errorsOf({ eur: '0.49', jpy: '49' })).toEqual({ '0.eur': 'admin.credits.priceInvalid', '0.jpy': 'admin.credits.priceInvalidWhole' });
+    expect(errorsOf({ jpy: '1500.5' })).toEqual({ '0.jpy': 'admin.credits.priceInvalidWhole' });
   });
 
   it('packs: checked like the server; an empty price cell is not sold in that currency', () => {

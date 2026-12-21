@@ -4,11 +4,15 @@ import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, Skeleton, Toasts } from '../../ui';
 import { Select } from '../../ui/select';
+import { formatBytes } from '../admin/admin.logic';
 import { LoadError } from '../observe/load-error';
-import { GB, MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, chargesNow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, seatFloor, upcomingModules, usageRows } from './billing.logic';
+import { MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, chargesNow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, refusalText, seatFloor, upcomingModules, usageRows } from './billing.logic';
 import { Entitlements } from './entitlements';
 import { OrganizationCredits } from './organization-credits';
 import { BillingCatalog, Billing, BillingOrder, CatalogPlan, Limits, OrganizationApi, PlanKey, SoldPlan } from './organization.api';
+
+/** Stripe's webhook usually follows the return from Checkout within seconds, sometimes later: look every 3 s, ten times. */
+export const WEBHOOK_WAIT_MS = 3000, WEBHOOK_TRIES = 10;
 
 /** Statuses during which the paid plan applies (mirrors the server). */
 export const PAID_STATUSES = ['active', 'trialing', 'past_due'];
@@ -67,7 +71,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
 
         <h3>{{ t('org.billing.plans') }}</h3>
         @if (paid()) {
-          <p data-test="currency-fixed"><span class="muted">{{ t('org.billing.currency') }}</span> <strong>{{ currency().toUpperCase() }}</strong></p>
+          <p data-test="currency-fixed"><span class="muted">{{ t('org.billing.currency') }}</span>&ngsp;<strong>{{ currency().toUpperCase() }}</strong></p>
           <p class="muted small">{{ t('org.billing.currencyLocked') }}</p>
         } @else {
           <st-select [label]="t('org.billing.currency')" [options]="currencyOptions()" [value]="currency()" (valueChange)="currency.set($event)" />
@@ -142,6 +146,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
   styles: `
     h3 { font-size: var(--fs-15); margin-top: var(--sp-2); } h4 { font-size: var(--fs-15); margin: 0; }
     .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; } .between { justify-content: space-between; }
+    .err { color: var(--danger-text); }
     .usage { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
     .bar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; margin-top: var(--sp-1); }
     .bar span { display: block; height: 100%; background: var(--primary); transition: width var(--dur-standard) var(--ease); }
@@ -181,6 +186,7 @@ export class OrganizationBilling {
   /** The owner has edited the seats: a reload (return from Stripe) must not wipe them. */
   private touched = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private gone = false;
 
   protected readonly ready = computed(() => !!this.data() && !!this.catalog());
   protected readonly on = computed(() => !!this.data()?.enabled && !!this.catalog()?.enabled);
@@ -203,14 +209,26 @@ export class OrganizationBilling {
 
   constructor() {
     effect(() => { const id = this.orgId(); untracked(() => { this.touched = false; void this.load(id); }); });
-    inject(DestroyRef).onDestroy(() => clearTimeout(this.timer));
-    // Back from Stripe Checkout: confirm, drop the query parameter, and look again in a few seconds (the webhook can be late).
+    inject(DestroyRef).onDestroy(() => { this.gone = true; clearTimeout(this.timer); });
+    // Back from Stripe Checkout: confirm, drop the query parameter, and look again until the subscription is there (the webhook can be late).
     const back = this.route.snapshot.queryParamMap.get('billing');
     if (back === 'success' || back === 'cancel') {
       this.toasts.show(this.t(back === 'success' ? 'org.billing.success' : 'org.billing.cancelled'), back === 'success' ? 'success' : 'info');
-      if (back === 'success') this.timer = setTimeout(() => { if (!this.paid()) void this.load(this.orgId()); }, 3000);
+      if (back === 'success') this.awaitWebhook(WEBHOOK_TRIES);
       void this.router.navigate([], { queryParams: { billing: null }, queryParamsHandling: 'merge', replaceUrl: true });
     }
+  }
+
+  /** Reads the status every few seconds until the plan is paid, for half a minute at most; the card on screen is only replaced then. */
+  private awaitWebhook(tries: number): void {
+    if (!tries || this.gone) return;
+    this.timer = setTimeout(async () => {
+      if (this.paid()) return;
+      const id = this.orgId();
+      const b = await firstValueFrom(this.api.billing(id)).catch(() => null);
+      if (id !== this.orgId() || !b || !PAID_STATUSES.includes(b.status)) { this.awaitWebhook(tries - 1); return; }
+      await this.load(id); void this.ent.refresh(id);
+    }, WEBHOOK_WAIT_MS);
   }
 
   protected reload() { void this.load(this.orgId()); }
@@ -266,13 +284,12 @@ export class OrganizationBilling {
   protected replayStorage(limits: Limits) {
     const v = limits.replay_bytes_per_month;
     if (v == null) return this.t('org.billing.feat.storageUnlimited');
-    const size = v >= GB ? this.t('org.billing.gb', { n: this.i18n.number(v / GB, 2) }) : this.t('org.billing.mb', { n: this.i18n.number(Math.round(v / 1024 ** 2)) });
-    return this.t('org.billing.feat.storage', { n: size });
+    return this.t('org.billing.feat.storage', { n: formatBytes(this.i18n.lang(), v) });
   }
   protected round(n: number) { return Math.round(n); }
-  /** Events and sessions as numbers, replay storage in GB. */
+  /** Events and sessions as numbers, replay storage in the unit that suits it. */
   protected used(r: UsageRow, value = r.used) {
-    return r.key === 'replay_bytes' ? this.t('org.billing.gb', { n: this.i18n.number(value / GB, 2) }) : this.i18n.number(value);
+    return r.key === 'replay_bytes' ? formatBytes(this.i18n.lang(), value) : this.i18n.number(value);
   }
 
   protected orderFor(plan: SoldPlan): BillingOrder {
@@ -355,10 +372,5 @@ export class OrganizationBilling {
     if (!left) this.busy.set(null);
   }
 
-  /** The server explains refusals it expects (seats under the members, no price, payment refused): show its words, not a generic error. */
-  private failMessage(e: unknown): string {
-    const err = e as { status?: number; error?: { message?: unknown } };
-    const msg = err?.error?.message;
-    return typeof msg === 'string' && err.status && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 403 ? msg : this.t('org.billing.failed');
-  }
+  private failMessage(e: unknown): string { return refusalText(this.t, e) ?? this.t('org.billing.failed'); }
 }

@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_QUERY, formatBytes, isStripeUrl, pageCount, paramsFromQuery, parseAiCap, parseLimit, parsePrice, parsePriceId, priceToText, problemOf, queryFromParams, rangeOf, usageLines, validDate } from './admin.logic';
+import { DEFAULT_QUERY, byteParts, formatBytes, isStripeUrl, pageCount, paramsFromQuery, parseAiCap, parseLimit, parsePrice, parsePriceId, priceToText, problemOf, queryFromParams, rangeOf, usageLines, validDate } from './admin.logic';
 
 describe('list state in the address', () => {
   it('empty address = defaults', () => expect(queryFromParams({})).toEqual(DEFAULT_QUERY));
@@ -68,9 +68,10 @@ describe('plan form fields', () => {
     for (const bad of ['-1', '1.5', '1e3', 'abc', '1 000', '9999999999999999']) expect(parseLimit(bad), bad).toBeUndefined();
   });
   it('price: decimals with . or , and two digits at most', () => {
-    expect(parsePrice('')).toBeNull(); expect(parsePrice('19.99')).toBe(1999); expect(parsePrice('19,99')).toBe(1999); expect(parsePrice('0')).toBe(0); expect(parsePrice('14.9')).toBe(1490); expect(parsePrice('0.29')).toBe(29);
-    for (const bad of ['-1', '1.999', 'abc', '1,000.00', '99999999']) expect(parsePrice(bad), bad).toBeUndefined();
-    expect(priceToText(1999)).toBe('19.99'); expect(priceToText(null)).toBe(''); expect(priceToText(0)).toBe('0.00');
+    expect(parsePrice('', 'eur')).toBeNull(); expect(parsePrice('19.99', 'eur')).toBe(1999); expect(parsePrice('19,99', 'eur')).toBe(1999); expect(parsePrice('0', 'eur')).toBe(0); expect(parsePrice('14.9', 'eur')).toBe(1490); expect(parsePrice('0.29', 'eur')).toBe(29);
+    for (const bad of ['-1', '1.999', 'abc', '1,000.00', '99999999']) expect(parsePrice(bad, 'eur'), bad).toBeUndefined();
+    expect(priceToText(1999, 'eur')).toBe('19.99'); expect(priceToText(null, 'eur')).toBe(''); expect(priceToText(0, 'eur')).toBe('0.00');
+    expect(parsePrice('4000', 'jpy')).toBe(4000); expect(parsePrice('40.5', 'jpy')).toBeUndefined(); expect(priceToText(4000, 'jpy')).toBe('4000');
   });
   it('Stripe price id', () => {
     expect(parsePriceId('')).toBeNull(); expect(parsePriceId(' price_1Abc ')).toBe('price_1Abc');
@@ -95,6 +96,10 @@ describe('formatBytes', () => {
     expect(formatBytes('en', 0)).toMatch(/^0\s?byte/); expect(formatBytes('en', 1023)).toMatch(/^1,?023\s?byte/); expect(formatBytes('en', 1024)).toMatch(/^1\s?kB/i);
     expect(formatBytes('en', 1024 ** 3 * 1.5)).toMatch(/^1\.5\s?GB/); expect(formatBytes('fr', 1024 ** 3 * 1.5)).toMatch(/^1,5\s?Go/);
     expect(formatBytes('en', 5 * 1024 ** 5)).toMatch(/5,?120\s?TB/);
+  });
+  it('gives the value and the unit apart, for a figure that styles them', () => {
+    expect(byteParts('fr', 512 * 1024 ** 2)).toEqual({ value: 512, unit: 'Mo' });
+    expect(byteParts('en', 1024 ** 3 * 1.26)).toEqual({ value: 1.3, unit: 'GB' });
   });
   it('broken numbers read as 0', () => { for (const v of [NaN, -5, Infinity]) expect(formatBytes('en', v), String(v)).toMatch(/^0\s?byte/); });
 });

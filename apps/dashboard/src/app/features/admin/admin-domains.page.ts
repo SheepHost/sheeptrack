@@ -29,7 +29,7 @@ export function todo(v: AdminCustomDomains): { add: AdminCustomDomain[]; drop: A
     @if (error()) {
       <st-empty-state [title]="error()"><button st-button type="button" (click)="load()">{{ t('admin.dom.retry') }}</button></st-empty-state>
     } @else {
-      <st-skeleton [loading]="!data()" [lines]="6">
+      <st-skeleton class="cards" [loading]="!data()" [lines]="6">
         @if (data(); as v) {
           <section class="card stack" aria-labelledby="dm-title">
             <h2 id="dm-title">{{ t('admin.dom.title') }}</h2>
@@ -110,7 +110,7 @@ export function todo(v: AdminCustomDomains): { add: AdminCustomDomain[]; drop: A
     <st-confirm-sheet [(open)]="confirmRedeploy" [title]="t('admin.dom.redeploy')" [message]="t('admin.dom.redeployConfirm')" [confirmLabel]="t('admin.dom.redeploy')" (confirmed)="redeploy()" />
   `,
   styles: `
-    :host { display: grid; gap: var(--sp-4); align-content: start; }
+    :host { display: block; } /* no gap: the closed confirmation sheets are children too */
     p { margin: 0; max-width: 72ch; } .note { padding: var(--sp-3) var(--sp-4); background: var(--surface-2); border-radius: var(--r-control); }
     .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; } .between { justify-content: space-between; }
     .stack.tight { gap: var(--sp-1); }

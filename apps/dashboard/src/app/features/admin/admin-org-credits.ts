@@ -15,7 +15,7 @@ import { parseGrant } from './admin-credits.logic';
     <section class="card stack" aria-labelledby="o-credits" data-test="admin-org-credits">
       <div class="between"><h3 id="o-credits">{{ t('admin.credits.title') }}</h3>
         <st-badge [tone]="enabled() ? 'success' : 'neutral'">{{ t(enabled() ? 'admin.credits.on' : 'admin.credits.off') }}</st-badge></div>
-      <p><span class="muted small">{{ t('admin.credits.balance') }}</span> <strong class="num" data-test="admin-credit-balance" [class.neg]="balance() <= 0">{{ t('credits.points', { n: i18n.number(balance()) }) }}</strong></p>
+      <p><span class="muted small">{{ t('admin.credits.balance') }}</span>&ngsp;<strong class="num" data-test="admin-credit-balance" [class.neg]="balance() <= 0">{{ t('credits.points', { n: i18n.number(balance()) }) }}</strong></p>
       <form class="grant" (submit)="grant($event)" novalidate>
         <st-input [label]="t('admin.credits.points')" inputmode="numeric" placeholder="500 / -100" [value]="points()" (valueChange)="points.set($event)" [error]="errors()['points'] ?? ''" />
         <st-input [label]="t('admin.credits.reason')" [value]="reason()" (valueChange)="reason.set($event)" [error]="errors()['reason'] ?? ''" />

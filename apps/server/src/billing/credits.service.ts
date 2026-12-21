@@ -7,6 +7,7 @@ import { MailerService } from '../core/mailer.service.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { UsageService, usagePeriod } from '../core/usage.service.js';
+import { RefusedException } from '../core/refused.exception.js';
 import {
   ALERT_RANK, CREDIT_METRIC, creditAlertState, creditsAvailable, creditsUsable, ledgerActor, pointsFor, unitsIn, unpaidSessionStatus, UNIT, type CreditPack,
 } from './credits.js';
@@ -86,7 +87,8 @@ export class CreditsService {
     // Three independent counters (read-only, each behind its own key in UsageService): read together, keys in QUOTA_METRICS order.
     const counts = await Promise.all(QUOTA_METRICS.map((m) => this.usage.current(orgId, CREDIT_METRIC[m])));
     const extra: Record<string, number> = Object.fromEntries(QUOTA_METRICS.map((m, i) => [m, counts[i]]));
-    const currency = org.billingCurrency;
+    // Never billed yet: the packs show their price in the default currency (the purchase itself still needs the currency of the subscription).
+    const currency = org.billingCurrency ?? s.defaultCurrency;
     return {
       enabled: org.creditsEnabled,
       balance: Number(org.creditBalance),
@@ -141,7 +143,7 @@ export class CreditsService {
   async checkout(orgId: string, packId: string, userId: string) {
     const cfg = this.cfg();
     const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: ORG_FIELDS });
-    if (org.deletionRequestedAt) throw new ConflictException('This organization is scheduled for deletion');
+    if (org.deletionRequestedAt) throw new RefusedException(409, 'deletion_scheduled', 'This organization is scheduled for deletion');
     if (!creditsAvailable(org)) throw new PaidPlanRequiredException();
     const s = await this.entitlements.settings();
     const pack: CreditPack | undefined = s.creditPacks.find((p) => p.id === packId);

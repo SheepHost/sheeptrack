@@ -25,17 +25,20 @@ import { AuditForm, EMPTY_AUDIT_FORM, toFilters } from './organization-audit.log
     @if (formError()) { <p class="err" role="alert" data-test="audit-error">{{ formError() }}</p> }
     <div class="row between">
       <p class="muted small" data-test="audit-retention">{{ retentionText() }}</p>
-      <div class="row">
-        <a st-button size="sm" variant="secondary" [href]="exportUrl('csv')" download data-test="export-csv">{{ t('org.audit.adv.exportCsv') }}</a>
-        <a st-button size="sm" variant="secondary" [href]="exportUrl('ndjson')" download data-test="export-ndjson">{{ t('org.audit.adv.exportNdjson') }}</a>
-      </div>
+      @if (canExport()) {
+        <div class="row">
+          <a st-button size="sm" variant="secondary" [href]="exportUrl('csv')" download data-test="export-csv">{{ t('org.audit.adv.exportCsv') }}</a>
+          <a st-button size="sm" variant="secondary" [href]="exportUrl('ndjson')" download data-test="export-ndjson">{{ t('org.audit.adv.exportNdjson') }}</a>
+        </div>
+      }
     </div>
-    <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [caption]="t('org.audit')" [emptyTitle]="t('org.audit.empty')" csvName="audit-log" [stack]="true" />
+    <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [caption]="t('org.audit')" [emptyTitle]="t('org.audit.empty')" [stack]="true" />
     @if (cursor()) { <div class="row"><button st-button type="button" [loading]="loading()" (click)="load(true)" data-test="audit-older">{{ t('org.audit.older') }}</button></div> }
   `,
   styles: `
     :host { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
     .filters { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); align-items: end; }
+    .filters .row { grid-column: 1 / -1; } /* both buttons on one line, not stacked in the last cell */
     .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; } .between { justify-content: space-between; }
     .err { color: var(--danger-text); }
   `,
@@ -43,6 +46,8 @@ import { AuditForm, EMPTY_AUDIT_FORM, toFilters } from './organization-audit.log
 export class OrganizationAuditAdvanced {
   readonly orgId = input.required<string>();
   readonly members = input<Member[]>([]);
+  /** The export routes need export_data, which a custom role can take away. */
+  readonly canExport = input(true);
   private readonly api = inject(OrganizationApi);
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
@@ -80,7 +85,7 @@ export class OrganizationAuditAdvanced {
   protected set(key: keyof AuditForm, v: string) { this.form.update((f) => ({ ...f, [key]: v })); }
 
   protected apply() {
-    const r = toFilters(this.form());
+    const r = toFilters(this.form(), this.members());
     if ('error' in r) { this.formError.set(this.t('org.audit.adv.dateOrder')); return; }
     this.applied.set(r.filters);
     void this.load(false);

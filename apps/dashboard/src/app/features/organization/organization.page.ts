@@ -13,6 +13,7 @@ import { Select } from '../../ui/select';
 import { CustomRolesInfo, Invitation, Limits, Member, OrgDetail, OrganizationApi } from './organization.api';
 import { OrganizationRoles } from './organization-roles';
 import { isBuiltIn, roleErrorKey } from './custom-roles.logic';
+import { formatBytes } from '../admin/admin.logic';
 import { deniedText } from '../observe/denied';
 import { OrganizationAudit } from './organization-audit';
 import { OrganizationUsage } from './organization-usage';
@@ -34,6 +35,12 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
   const tab = q.get('tab');
   return tab === 'plan' || tab === 'sso' || tab === 'roles' || tab === 'usage' ? tab : 'members';
 }
+
+/** Message key of a refused invitation: the reasons the server names, or a generic one. */
+export const inviteErrorKey = (err: unknown): string => {
+  const code = err instanceof HttpErrorResponse ? err.error?.error : null;
+  return code === 'seats_exhausted' ? 'org.seatsExhausted' : code === 'already_member' ? 'org.alreadyMember' : 'org.inviteFailed';
+};
 
 @Component({
   selector: 'st-organization-page',
@@ -135,8 +142,8 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
             @else { <st-organization-roles [orgId]="ws.org()!.id" [info]="rolesInfo()" [loading]="rolesLoading()" [failed]="rolesFailed()" [missing]="rolesMissing()" [canManage]="manageMembers()" (changed)="load()" (reload)="load()" /> }
           }
           @case ('usage') { <st-organization-usage [orgId]="ws.org()!.id" /> }
-          @case ('s3') { @if (manageOrg()) { <st-organization-s3-export [orgId]="ws.org()!.id" /> } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied('manage_organization') : ''" /> } }
-          @case ('audit') { @if (manageOrg()) { <st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /> } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied('manage_organization') : ''" /> } }
+          @case ('s3') { @if (manageOrg() && canExport()) { <st-organization-s3-export [orgId]="ws.org()!.id" /> } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied(manageOrg() ? 'export_data' : 'manage_organization') : ''" /> } }
+          @case ('audit') { @if (manageOrg()) { <st-organization-audit [orgId]="ws.org()!.id" [members]="members()" [canExport]="canExport()" /> } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied('manage_organization') : ''" /> } }
           @case ('sso') {
             @if (manageOrg()) {
               <st-organization-sso [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" />
@@ -245,6 +252,8 @@ export class OrganizationPage {
   /** Owner, or admin without a custom role (no custom role keeps member management). */
   protected readonly manageMembers = computed(() => this.isAdmin() && this.ws.orgCan('manage_members'));
   protected readonly manageOrg = computed(() => this.isAdmin() && this.ws.orgCan('manage_organization'));
+  /** Sending data out (the S3 export, the audit log files) needs its own capability, which a custom role can take away. */
+  protected readonly canExport = computed(() => this.ws.orgCan('export_data'));
   protected readonly blockedTitle = computed(() => this.t(this.isAdmin() ? 'capability.title' : 'org.adminOnly'));
   protected orgDenied(cap: Capability): string { return deniedText(this.t, this.ws.org()?.restriction ?? null, cap); }
   /** Custom roles of the organization (module custom_roles), for the role selects and the Roles tab. */
@@ -271,7 +280,7 @@ export class OrganizationPage {
   protected readonly limitRows = computed(() => {
     const l = this.effectiveLimits() ?? this.detail()?.plan?.limits ?? {};
     const keys = ['projects', 'events_per_month', 'replay_sessions_per_month', 'replay_bytes_per_month', 'ingest_rps'] as const;
-    return keys.map((key) => ({ key, value: l[key] === undefined ? this.t('org.usage.noLimit') : this.i18n.number(l[key]!) }));
+    return keys.map((key) => ({ key, value: l[key] === undefined ? this.t('org.usage.noLimit') : key === 'replay_bytes_per_month' ? formatBytes(this.i18n.lang(), l[key]!) : this.i18n.number(l[key]!) }));
   });
 
   constructor() {
@@ -390,9 +399,7 @@ export class OrganizationPage {
   }
 
   /** No seat left on the Enterprise plan (402 seats_exhausted): say so, the generic failure would hide why. */
-  private inviteError(err: unknown): string {
-    return err instanceof HttpErrorResponse && err.status === 402 && err.error?.error === 'seats_exhausted' ? this.t('org.seatsExhausted') : this.t('org.inviteFailed');
-  }
+  private inviteError(err: unknown): string { return this.t(inviteErrorKey(err)); }
 
   protected async revoke(): Promise<void> {
     const o = this.ws.org(), i = this.revoking();

@@ -6,6 +6,7 @@ import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, EmptyState, Input, Skeleton, Toasts } from '../../ui';
 import { Entitlements } from './entitlements';
 import { OrganizationApi, SsoDomain, SsoState } from './organization.api';
+import { PremiumGate } from './premium-gate';
 
 export type SsoAction = 'save' | 'add' | 'verify' | 'enforce' | 'remove';
 
@@ -24,22 +25,18 @@ export const ssoErrorKey = (e: unknown, action: SsoAction): string => {
 /** Organization > SSO (FR-ORG-09): the OIDC connection and the DNS-verified domains. Admins read, owners change. */
 @Component({
   selector: 'st-organization-sso',
-  imports: [Badge, Button, ConfirmSheet, EmptyState, Input, RouterLink, Skeleton],
+  imports: [Badge, Button, ConfirmSheet, EmptyState, Input, PremiumGate, RouterLink, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (unavailable()) {
-      <section class="card stack" role="region" [attr.aria-label]="t('premium.module.sso')" data-test="sso-unavailable">
-        <div class="row"><st-badge tone="primary">{{ t('premium.badge') }}</st-badge><h2>{{ t('premium.module.sso') }}</h2></div>
-        <p class="muted">{{ t('premium.module.sso.hint') }}</p>
-        <p><a class="cta" [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a></p>
-      </section>
+      <st-premium-gate module="sso" [missing]="true" data-test="sso-unavailable" />
     } @else if (failed()) {
       <st-empty-state [title]="t('org.sso.loadFailed')" />
     } @else {
-      <st-skeleton [loading]="!state()" [lines]="6">
+      <st-skeleton class="cards" [loading]="!state()" [lines]="6">
         @if (state(); as s) {
           @if (locked()) {
-            <p class="card muted" role="status" data-test="sso-inactive">{{ t('org.sso.inactive') }} <a [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a></p>
+            <p class="card muted" role="status" data-test="sso-inactive">{{ t('org.sso.inactive') }} @if (ent.hosted()) { <a [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a> } @else { {{ t('premium.licence') }} }</p>
           }
           @if (!owner()) { <p class="muted small" role="status">{{ t('org.sso.ownerOnly') }}</p> }
 
@@ -48,7 +45,7 @@ export const ssoErrorKey = (e: unknown, action: SsoAction): string => {
             <p class="muted small">{{ t('org.sso.hint') }}</p>
             @if (s.redirectUri) {
               <p class="small">{{ t('org.sso.redirect') }}
-                <code data-test="redirect-uri">{{ s.redirectUri }}</code>
+                <code data-test="redirect-uri">{{ s.redirectUri }}</code>&ngsp;
                 <button st-button size="sm" type="button" (click)="toasts.copy(s.redirectUri, 'org.sso.copied')">{{ t('org.sso.copy') }}</button></p>
             }
             <form class="stack" (submit)="save($event)" novalidate>
@@ -78,8 +75,8 @@ export const ssoErrorKey = (e: unknown, action: SsoAction): string => {
                   <p class="small">{{ t('org.sso.dnsHint') }}</p>
                   <dl class="dns small">
                     <dt>{{ t('org.sso.dnsType') }}</dt><dd><code>{{ r.type }}</code></dd>
-                    <dt>{{ t('org.sso.dnsName') }}</dt><dd><code>{{ r.name }}</code> <button st-button size="sm" type="button" (click)="toasts.copy(r.name, 'org.sso.copied')">{{ t('org.sso.copy') }}</button></dd>
-                    <dt>{{ t('org.sso.dnsValue') }}</dt><dd><code>{{ r.value }}</code> <button st-button size="sm" type="button" (click)="toasts.copy(r.value, 'org.sso.copied')">{{ t('org.sso.copy') }}</button></dd>
+                    <dt>{{ t('org.sso.dnsName') }}</dt><dd><code>{{ r.name }}</code>&ngsp;<button st-button size="sm" type="button" (click)="toasts.copy(r.name, 'org.sso.copied')">{{ t('org.sso.copy') }}</button></dd>
+                    <dt>{{ t('org.sso.dnsValue') }}</dt><dd><code>{{ r.value }}</code>&ngsp;<button st-button size="sm" type="button" (click)="toasts.copy(r.value, 'org.sso.copied')">{{ t('org.sso.copy') }}</button></dd>
                   </dl>
                 }
                 <div class="row">
@@ -111,7 +108,7 @@ export const ssoErrorKey = (e: unknown, action: SsoAction): string => {
       [confirmLabel]="t('org.sso.enforce')" [danger]="true" (confirmed)="enforce(enforcing()!, true)" />
   `,
   styles: `
-    :host { display: grid; gap: var(--sp-4); }
+    :host { display: block; } /* no gap: the closed confirmation sheets are children too */
     .card { max-width: 48rem; } .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; } .err { color: var(--danger-text); }
     .domain { padding-top: var(--sp-3); border-top: 1px solid var(--border); } code { overflow-wrap: anywhere; }
     .dns { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-4); margin: 0; } dd { margin: 0; min-width: 0; } dt { color: var(--text-2); }
@@ -123,7 +120,7 @@ export class OrganizationSso {
   /** Only owners change the configuration (the server says so too); admins can read it. */
   readonly owner = input(false);
   private readonly api = inject(OrganizationApi);
-  private readonly ent = inject(Entitlements);
+  protected readonly ent = inject(Entitlements);
   protected readonly toasts = inject(Toasts);
   protected readonly t = inject(I18n).t;
   protected readonly state = signal<SsoState | null>(null);
@@ -168,6 +165,8 @@ export class OrganizationSso {
     try {
       const s = await firstValueFrom(this.api.sso(id));
       if (!this.current(id)) return;
+      // Nothing was ever set up: "SSO keeps working as configured" would be wrong, the plan simply does not include it.
+      if (s.moduleActive === false && !s.connection && !s.domains.length) { this.unavailable.set(true); return; }
       this.state.set(s);
       if (!keepForm) { this.issuer.set(s.connection?.issuer ?? ''); this.clientId.set(s.connection?.clientId ?? ''); this.enabled.set(s.connection?.enabled ?? true); }
     } catch (e) {

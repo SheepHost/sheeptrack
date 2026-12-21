@@ -4,7 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, Toasts, Toggle } from '../../ui';
 import { LoadError } from '../observe/load-error';
-import { formatMoney } from './billing.logic';
+import { formatMoney, refusalText } from './billing.logic';
 import { creditState, ledgerDetail } from './credits.logic';
 import { CreditsView, LedgerEntry, OrganizationApi } from './organization.api';
 
@@ -113,7 +113,7 @@ import { CreditsView, LedgerEntry, OrganizationApi } from './organization.api';
     .toggle-row { align-items: start; flex-wrap: nowrap; } .toggle-row > div { min-width: 0; }
     .balance { display: grid; gap: var(--sp-1); }
     .big { font-size: 1.75rem; font-weight: 650; letter-spacing: -0.01em; } .big.neg { color: var(--danger-text); }
-    .warn { color: var(--warning); }
+    .warn { color: var(--warning); } .err { color: var(--danger-text); }
     .plain { margin: 0; padding-left: 1.1rem; display: grid; gap: var(--sp-1); }
     .packs { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
     .pack { display: grid; gap: var(--sp-2); align-content: start; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); }
@@ -146,21 +146,34 @@ export class OrganizationCredits implements OnInit {
   protected readonly buying = signal<CreditsView['packs'][number] | null>(null);
   protected readonly state = computed(() => creditState(this.c()));
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private gone = false;
 
   constructor() {
     effect(() => { const v = this.credits() ?? null; untracked(() => this.c.set(v)); });
     effect(() => { const id = this.orgId(); untracked(() => void this.loadLedger(id)); });
-    inject(DestroyRef).onDestroy(() => clearTimeout(this.timer));
+    inject(DestroyRef).onDestroy(() => { this.gone = true; clearTimeout(this.timer); });
   }
 
   ngOnInit() {
-    // Back from Stripe Checkout: the points come with the webhook, usually within seconds.
+    // Back from Stripe Checkout: the points come with the webhook, usually within seconds, sometimes later.
     const back = this.route.snapshot.queryParamMap.get('credits');
     if (back === 'success' || back === 'cancel') {
       this.toasts.show(this.t(back === 'success' ? 'credits.success' : 'credits.cancelled'), back === 'success' ? 'success' : 'info');
-      if (back === 'success') this.timer = setTimeout(() => { this.changed.emit(); void this.loadLedger(this.orgId()); }, 4000);
+      if (back === 'success') this.awaitPoints(10);
       void this.router.navigate([], { queryParams: { credits: null }, queryParamsHandling: 'merge', replaceUrl: true });
     }
+  }
+
+  /** Reads the history every 3 s, for half a minute at most, until its last line no longer matches the balance on screen: the points are in. */
+  private awaitPoints(tries: number): void {
+    if (!tries || this.gone) return;
+    this.timer = setTimeout(async () => {
+      const id = this.orgId();
+      const l = await firstValueFrom(this.api.creditLedger(id)).catch(() => null);
+      if (id !== this.orgId() || !l?.items.length || l.items[0].balanceAfter === this.c()?.balance) { this.awaitPoints(tries - 1); return; }
+      this.ledger.set(l.items); this.next.set(l.nextCursor); this.ledgerFailed.set(false);
+      this.changed.emit();
+    }, 3000);
   }
 
   protected async loadLedger(id: string) {
@@ -215,11 +228,8 @@ export class OrganizationCredits implements OnInit {
   /** Sends the browser to Stripe (replaced in tests). */
   protected go(url: string) { window.location.assign(url); }
 
-  /** The server's words for the refusals it expects (no paid plan, no price in this currency); a generic message otherwise. */
   private failMessage(e: unknown): string {
-    const err = e as { status?: number; error?: { message?: unknown; error?: unknown } };
-    if (err?.error?.error === 'paid_plan_required') return this.t('credits.unavailable');
-    const msg = err?.error?.message;
-    return typeof msg === 'string' && err.status && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 403 ? msg : this.t('credits.failed');
+    if ((e as { error?: { error?: unknown } } | null)?.error?.error === 'paid_plan_required') return this.t('credits.unavailable');
+    return refusalText(this.t, e) ?? this.t('credits.failed');
   }
 }

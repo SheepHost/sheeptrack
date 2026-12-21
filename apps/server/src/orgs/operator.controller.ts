@@ -6,6 +6,7 @@ import { NoTenant, Operator, Tenant } from '../auth/decorators.js';
 import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
+import { RefusedException } from '../core/refused.exception.js';
 import { BillingPriceDto, BillingProductDto, BillingSettingsDto, CreditGrantDto } from '../billing/billing-admin.dto.js';
 import { CreditSettingsError, parseCreditPacks, parseCreditRates } from '../billing/credits.js';
 import { CreditsService } from '../billing/credits.service.js';
@@ -158,13 +159,13 @@ export class OperatorController {
     const p = this.operator(t);
     if (!isSoldPlan(dto.productKey) || !(await this.prisma.billingProduct.findUnique({ where: { key: dto.productKey } }))) throw new HttpException(`unknown product "${dto.productKey}" (premium or enterprise)`, HttpStatus.BAD_REQUEST);
     const existing = await this.prisma.billingPrice.findUnique({ where: { stripePriceId: dto.stripePriceId } });
-    if (existing && (!existing.removedAt || existing.productKey !== dto.productKey)) throw new HttpException('Stripe price already registered', HttpStatus.CONFLICT);
+    if (existing && (!existing.removedAt || existing.productKey !== dto.productKey)) throw new RefusedException(HttpStatus.CONFLICT, 'price_registered', 'Stripe price already registered');
     if (existing) {
       const n = await this.prisma.billingPrice.updateMany({ where: { stripePriceId: dto.stripePriceId, removedAt: { not: null } }, data: { removedAt: null, refreshedAt: null } });
-      if (!n.count) throw new HttpException('Stripe price already registered', HttpStatus.CONFLICT); // put back by a concurrent request
+      if (!n.count) throw new RefusedException(HttpStatus.CONFLICT, 'price_registered', 'Stripe price already registered'); // put back by a concurrent request
     } else {
       await this.prisma.billingPrice.create({ data: { stripePriceId: dto.stripePriceId, productKey: dto.productKey } })
-        .catch(() => { throw new HttpException('Stripe price already registered', HttpStatus.CONFLICT); });
+        .catch(() => { throw new RefusedException(HttpStatus.CONFLICT, 'price_registered', 'Stripe price already registered'); });
     }
     await this.billing.refreshPrices(true);
     await this.admin.log(p.id, existing ? 'operator.billing.price.restore' : 'operator.billing.price.add', dto.stripePriceId, { productKey: dto.productKey });

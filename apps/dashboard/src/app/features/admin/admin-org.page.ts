@@ -143,7 +143,7 @@ type Action = 'plan' | 'suspend' | 'reactivate' | 'delete' | 'undelete' | 'imper
           <table>
             <caption class="sr-only">{{ t('admin.org.ownJournal') }}</caption>
             <thead><tr><th scope="col">{{ t('admin.journal.when') }}</th><th scope="col">{{ t('admin.journal.who') }}</th><th scope="col">{{ t('admin.journal.what') }}</th></tr></thead>
-            <tbody>@for (a of o.audit; track a.id) { <tr><td class="num nowrap">{{ date(a.ts) }}</td><td class="mono small">{{ a.actor }}</td><td>{{ action(a.action) }}</td></tr> }</tbody>
+            <tbody>@for (a of o.audit; track a.id) { <tr><td class="num nowrap">{{ date(a.ts) }}</td><td class="wrap">{{ who(a.actor) }}</td><td>{{ action(a.action) }}</td></tr> }</tbody>
           </table>
         }
       </section>
@@ -170,7 +170,7 @@ type Action = 'plan' | 'suspend' | 'reactivate' | 'delete' | 'undelete' | 'imper
     .act { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-4); align-items: end; padding-top: var(--sp-3); border-top: 1px solid var(--border); } .act:first-of-type { border-top: 0; padding-top: 0; }
     .act .grow { flex: 1 1 18rem; align-self: center; }
     table { width: 100%; border-collapse: collapse; font-size: var(--fs-15); } th { text-align: left; font-size: var(--fs-13); font-weight: 500; color: var(--text-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border); }
-    td { padding: var(--sp-2) var(--sp-3) var(--sp-2) 0; border-bottom: 1px solid var(--border); vertical-align: top; } tr:last-child td { border-bottom: 0; } .nowrap { white-space: nowrap; }
+    .wrap { overflow-wrap: anywhere; } td { padding: var(--sp-2) var(--sp-3) var(--sp-2) 0; border-bottom: 1px solid var(--border); vertical-align: top; } tr:last-child td { border-bottom: 0; } .nowrap { white-space: nowrap; }
   `,
 })
 export class AdminOrgPage {
@@ -211,6 +211,8 @@ export class AdminOrgPage {
     effect(() => { const id = this.id(); if (id) untracked(() => { this.d.set(null); void this.load(); }); });
   }
 
+  /** A member by e-mail, like the journal above; an API key or a member who left as stored. */
+  protected who(actor: string) { return this.d()?.members.find((m) => actor === `user:${m.userId}`)?.email ?? actor; }
   protected date(d: string | null | undefined) { return validDate(d) ? this.i18n.date(d!) : '-'; }
   protected hasDate(d: string | null | undefined) { return validDate(d); }
   protected action(a: string) { return actionLabel(this.t, a); }
