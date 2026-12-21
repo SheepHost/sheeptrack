@@ -1548,6 +1548,8 @@
   "playlists.saved": "Filters saved",
   "playlists.collection": "Collection",
   "playlists.leave": "Show all sessions",
+  "playlists.scopeHint": "All its sessions, whatever period, environment and version are chosen.",
+  "playlists.emptyCollection": "This collection is empty",
   "playlists.remove": "Remove",
   "playlists.addTo": "Add to a collection",
   "playlists.noCollection": "No collection yet: create one below.",

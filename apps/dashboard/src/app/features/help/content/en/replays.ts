@@ -82,7 +82,7 @@ Replay is recorded only if the visitor accepted the "Session replay" category of
 - **Incomplete replay**: part of the visit is missing when a recording stopped on the way (quota reached during the visit, recording paused, a chunk refused or lost).
 - **Retention**: 30 days by default for replays, 395 for events; adjustable in [Settings, Project](/settings/project), Data retention section. With these values, the replay disappears long before the session's events.
 - **The replay stays blank** (self-hosting): the player needs a second domain, see "PLAYER_ORIGIN" in the self-hosting guide.
-- The period filters on the session start.
+- The period filters on the session start. A collection lists all its sessions, whatever the period, environment and version.
 - Content filters (URL, event, error...) search the session's events, ±10 minutes around it.
 - A shared link gives access to the recorded content. Check masking before distributing it.`,
     },

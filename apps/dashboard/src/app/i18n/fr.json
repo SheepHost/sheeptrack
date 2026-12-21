@@ -1548,6 +1548,8 @@
   "playlists.saved": "Filtres enregistrés",
   "playlists.collection": "Collection",
   "playlists.leave": "Voir toutes les sessions",
+  "playlists.scopeHint": "Toutes ses sessions, quels que soient la période, l'environnement et la version choisis.",
+  "playlists.emptyCollection": "Cette collection est vide",
   "playlists.remove": "Retirer",
   "playlists.addTo": "Ajouter à une collection",
   "playlists.noCollection": "Aucune collection pour l'instant : créez-en une ci-dessous.",

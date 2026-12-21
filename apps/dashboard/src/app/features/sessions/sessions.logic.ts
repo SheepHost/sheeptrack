@@ -48,11 +48,15 @@ export const activeCount = (f: SessionFilters) => [...TEXT_KEYS, ...TRI_KEYS].fi
 /** Longest playlist name the API takes (CreatePlaylistDto). */
 export const PLAYLIST_NAME_MAX = 100;
 
-/** API query of the list: session filters + the global period / environment / version. */
+/**
+ * API query of the list: session filters + the global period / environment / version. A collection is a choice made by hand: it is listed
+ * whole, whatever the global filters (a session older than the period would vanish from it without a word).
+ */
 export function toSessionQuery(f: SessionFilters, g: Pick<Filters, 'env' | 'version'>, b: Bounds, cursor?: string | null, limit = 25) {
   const ms = (s: string | null) => (s === null ? undefined : Number(s) * 1000);
+  const global = f.playlist ? {} : { from: b.from.toISOString(), to: b.to.toISOString(), environment: g.env ?? undefined, appVersion: g.version ?? undefined };
   return {
-    from: b.from.toISOString(), to: b.to.toISOString(), environment: g.env ?? undefined, appVersion: g.version ?? undefined,
+    ...global,
     durationMin: ms(f.durMin), durationMax: ms(f.durMax), country: f.country?.replaceAll(' ', ''), platform: f.platform ?? undefined, os: f.os ?? undefined,
     device: f.device ?? undefined, browser: f.browser ?? undefined, url: f.url ?? undefined, event: f.event ?? undefined, hasError: f.hasError ?? undefined,
     errorText: f.errorText ?? undefined, distinctId: f.distinctId ?? undefined, flag: f.flag ?? undefined, clickedSelector: f.clickedSelector ?? undefined,

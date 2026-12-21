@@ -32,6 +32,10 @@ describe('session filters in the URL', () => {
     const f = parseSessionFilters({ frustrated: 'true', viewed: 'false', sort: 'frustrationScore', playlist: '0b0e5f0a-1c2d-4e5f-8a9b-0c1d2e3f4a5b' });
     expect(f).toMatchObject({ frustrated: 'true', viewed: 'false', sort: 'frustrationScore', playlist: '0b0e5f0a-1c2d-4e5f-8a9b-0c1d2e3f4a5b' });
     expect(toSessionQuery(f, { env: null, version: null }, b)).toMatchObject({ frustrated: 'true', viewed: 'false', sort: 'frustrationScore', playlist: f.playlist });
+    // a collection is listed whole: the period, environment and version do not cut it, the list's own filters still do
+    const whole = toSessionQuery({ ...f, url: '/cart' }, { env: 'prod', version: '1.5.0' }, b, 'cur');
+    expect(whole).toMatchObject({ playlist: f.playlist, url: '/cart', cursor: 'cur' });
+    for (const k of ['from', 'to', 'environment', 'appVersion']) expect(k in whole, k).toBe(false);
     expect(parseSessionFilters({ playlist: 'not-a-uuid' }).playlist).toBeNull();
     expect(parseSessionFilters({ playlist: '0b0e5f0a-1c2d-4e5f-0a9b-0c1d2e3f4a5b' }).playlist).toBeNull(); // invalid variant: the API refuses it
     expect(activeCount(f)).toBe(2);

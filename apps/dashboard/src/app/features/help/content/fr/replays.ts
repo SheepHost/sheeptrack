@@ -82,7 +82,7 @@ Le replay n'est enregistré que si le visiteur a accepté la catégorie « Relec
 - **Replay incomplet** : une partie de la visite manque quand l'enregistrement s'est arrêté en route (quota atteint pendant la visite, pause, morceau refusé ou perdu).
 - **Conservation** : 30 jours par défaut pour les replays, 395 pour les événements ; réglable dans [Paramètres, Projet](/settings/project), section Conservation des données. Avec ces valeurs, le replay disparaît bien avant les événements de la session.
 - **Le replay reste blanc** (auto-hébergement) : le lecteur exige un second domaine, voir « PLAYER_ORIGIN » dans le guide d'auto-hébergement.
-- La période filtre sur le début de la session.
+- La période filtre sur le début de la session. Une collection liste toutes ses sessions, quels que soient la période, l'environnement et la version.
 - Les filtres sur le contenu (URL, événement, erreur...) cherchent dans les événements de la session, ±10 minutes autour d'elle.
 - Un lien partagé donne accès au contenu enregistré. Vérifiez le masquage avant de le diffuser.`,
     },

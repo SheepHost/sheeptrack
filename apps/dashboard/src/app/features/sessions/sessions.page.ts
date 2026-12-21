@@ -56,7 +56,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
 
       @if (f().playlist) {
         <div class="card scope row">
-          <span>{{ t('playlists.collection') }} : <strong>{{ playlistName() }}</strong></span>
+          <span class="scope-name"><span class="muted">{{ t('playlists.collection') }}</span>&ngsp;<strong>{{ playlistName() }}</strong><span class="small muted">{{ t('playlists.scopeHint') }}</span></span>
           <button st-button size="sm" variant="ghost" type="button" (click)="patch({ playlist: null })">{{ t('playlists.leave') }}</button>
         </div>
       }
@@ -94,8 +94,8 @@ const PHONE_QUERY = '(max-width: 1100px)';
       } @else {
         @if (!(phone() && rows().length)) {
         <st-table [columns]="columns()" [rows]="rows()" [loading]="!list.hasValue()" [clickable]="true" [caption]="t('nav.sessions')"
-          [emptyTitle]="count() ? t('sessions.noMatch') : received() ? t('sessions.empty') : t('events.empty')" [emptyHelp]="'replays'"
-          [emptyText]="count() ? '' : received() ? t('sessions.emptyCause') : t('events.emptyText')" (rowClick)="open($event)">
+          [emptyTitle]="count() ? t('sessions.noMatch') : f().playlist ? t('playlists.emptyCollection') : received() ? t('sessions.empty') : t('events.empty')" [emptyHelp]="'replays'"
+          [emptyText]="count() ? '' : f().playlist ? t('playlists.collectionHint') : received() ? t('sessions.emptyCause') : t('events.emptyText')" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
               @case ('user') {
@@ -201,6 +201,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
     .page-cell { display: inline-block; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
     .nw { white-space: nowrap; }
     .pager { justify-content: flex-end; }
+    .scope-name { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; } .scope-name .small { display: block; }
     .scope { justify-content: space-between; padding: var(--sp-2) var(--sp-4); }
     .unseen { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); margin-right: var(--sp-2); vertical-align: middle; }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -257,7 +258,8 @@ export class SessionsPage {
     // The query is kept with its page: the replay queue pages on with the same bounds as the cursor it got.
     loader: async ({ params }) => ({ ...(await this.api.sessions(params.project, params.q)), query: params.q }),
   });
-  protected readonly received = everReceived(() => !this.count() && valueOf(this.list)?.items.length === 0);
+  /** Asked for an empty list without filters; not for an empty collection, which says nothing about the project. */
+  protected readonly received = everReceived(() => !this.count() && !this.f().playlist && valueOf(this.list)?.items.length === 0);
   protected readonly wide = WIDE_FILTERS;
 
   constructor() {
