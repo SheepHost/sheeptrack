@@ -212,8 +212,8 @@ export class FunnelsPage {
 
   /** Breakdown, step URL and property filters need view_personal_data (custom roles): hidden and left out of the query without it. */
   protected readonly pd = personalDataGuard(this.ws, this.t);
-  protected readonly query = computed(() => this.pd.apply(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
-  protected readonly pdNotice = computed(() => this.pd.notice(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
+  protected readonly query = computed(() => this.pd.apply(buildQuery(this.draft(), toQueryFilters(this.filters.value(), this.ws.project()?.timezone))));
+  protected readonly pdNotice = computed(() => this.pd.notice(buildQuery(this.draft(), toQueryFilters(this.filters.value(), this.ws.project()?.timezone))));
   protected readonly a = runAnalysis<FunnelResult>('funnel', (f) => this.pd.apply(buildQuery(this.draft(), f)));
   protected readonly res = this.a.data;
   protected readonly g = computed(() => this.res()?.groups[this.group()] ?? this.res()?.groups[0] ?? null);
@@ -229,7 +229,7 @@ export class FunnelsPage {
 
   // Not a computed: read again on reload, so a "last hour" range starts from the current time.
   private readonly dreq = () => {
-    const p = this.ws.project()?.id, q = buildQuery(this.draft(), toQueryFilters(this.filters.value())), s = this.selected();
+    const p = this.ws.project()?.id, q = buildQuery(this.draft(), toQueryFilters(this.filters.value(), this.ws.project()?.timezone)), s = this.selected();
     const body = q && s ? droppedBody(q, s, this.dropLimit(), this.g()) : null;
     return p && body && this.ws.can('view_personal_data') ? { p, body } : null;
   };

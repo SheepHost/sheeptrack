@@ -45,6 +45,15 @@ describe('live feed', () => {
     expect(again).toHaveLength(1);
     expect(mergeLive([row], { ...row, id: 'e2' }, 1).map((r) => r.id)).toEqual(['e2']);
   });
+  it('an event that arrives late takes its place in time, not the top', () => {
+    const at = (id: string, ts: string) => ({ id, ts });
+    let rows = [at('c', '2026-12-21T10:00:03Z'), at('a', '2026-12-21T10:00:01Z')];
+    rows = mergeLive(rows, at('b', '2026-12-21T11:00:02+01:00'));
+    rows = mergeLive(rows, at('old', '2026-12-20T10:00:00Z'));
+    rows = mergeLive(rows, at('d', '2026-12-21T10:00:04.500Z'));
+    expect(rows.map((r) => r.id)).toEqual(['d', 'c', 'b', 'a', 'old']);
+    expect(mergeLive(rows, at('older', '2026-12-19T10:00:00Z'), 5).map((r) => r.id)).toEqual(['d', 'c', 'b', 'a', 'old']); // full: the oldest goes
+  });
 });
 
 describe('property filters without a value', () => {

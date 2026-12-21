@@ -246,8 +246,10 @@ export class SessionsPage {
   /** A string, compared by value: a pager that is reset to page one again does not restart the request. */
   private readonly cursor = computed(() => this.page().cursors[this.page().index]);
 
+  /** Time zone the days of the period are cut in. */
+  private readonly tz = computed(() => this.ws.project()?.timezone);
   /** Window of the first page, kept for the next ones: it is taken from the clock only when the filters change, not on each page (the cursor would slide under it). */
-  private readonly bounds = computed(() => { this.scope(); return rangeBounds(this.global.value()); });
+  private readonly bounds = computed(() => { this.scope(); return rangeBounds(this.global.value(), new Date(), this.tz()); });
 
   protected readonly list = resource({
     params: () => {
@@ -277,7 +279,7 @@ export class SessionsPage {
   private readonly facets = resource({
     params: () => {
       const g = this.global.value();
-      return this.panelOpen() && g.project && this.ws.can('view_replays') ? { project: g.project, bounds: rangeBounds(g), env: g.env, version: g.version } : undefined;
+      return this.panelOpen() && g.project && this.ws.can('view_replays') ? { project: g.project, bounds: rangeBounds(g, new Date(), this.tz()), env: g.env, version: g.version } : undefined;
     },
     loader: async ({ params: { project, bounds, env, version } }) => {
       // Property values are personal data: without view_personal_data (custom role) the filters offer no suggestions.

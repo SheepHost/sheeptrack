@@ -60,7 +60,7 @@ export function analysis<R, T>(request: () => R | null, call: (r: R) => Observab
  */
 export function runAnalysis<T>(kind: string, query: (filters: QueryFilters) => object | null): Analysis<T> {
   const ws = inject(Workspace), filters = inject(GlobalFilters), api = inject(AnalyticsApi);
-  const req = () => { const p = ws.project()?.id, q = query(toQueryFilters(filters.value())); return p && q ? { p, q } : null; };
+  const req = () => { const p = ws.project()?.id, q = query(toQueryFilters(filters.value(), ws.project()?.timezone)); return p && q ? { p, q } : null; };
   return analysis(req, (r) => api.run<T>(r.p, kind, r.q));
 }
 

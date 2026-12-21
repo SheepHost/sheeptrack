@@ -5,7 +5,7 @@ import { authGuard, operatorGuard } from './core/auth';
 /**
  * Root router - frozen. Each feature owns `features/<name>/<name>.routes.ts` (default export: Routes) and may add child
  * routes there freely. Public screens sit outside the shell; everything else renders inside it behind `authGuard`.
- * `data.filters` marks analysis views: the toolbar shows period, environment and version only there.
+ * `data.filters` marks analysis views: the toolbar shows period, environment and version only there ('env': the environment only).
  */
 const F = { filters: true };
 export const routes: Routes = [

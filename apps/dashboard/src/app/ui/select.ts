@@ -14,7 +14,7 @@ let uid = 0;
   template: `
     @if (label()) { <label [for]="id" [class.sr-only]="hideLabel()">{{ label() }}</label> }
     <span class="wrap">
-      <select [id]="id" [value]="value()" [disabled]="disabled()" (change)="value.set($any($event.target).value)">
+      <select [id]="id" [value]="value()" [disabled]="disabled()" (change)="pick($any($event.target))">
         @for (o of options(); track o.value) { <option [value]="o.value" [selected]="o.value === value()">{{ o.label }}</option> }
       </select>
       <st-icon class="chev" [icon]="chevron" [size]="16" />
@@ -49,6 +49,8 @@ export class Select {
   readonly disabled = input(false);
   /** Tonal pill look for filter bars; form fields keep the outlined default. */
   readonly chip = input(false);
+  /** The parent may refuse the choice (a menu entry that is an action): the control then goes back to the value it kept. */
+  protected pick(el: HTMLSelectElement): void { this.value.set(el.value); el.value = this.value(); }
   protected readonly chevron = ChevronDown;
   protected readonly id = `st-sel-${uid++}`;
 }

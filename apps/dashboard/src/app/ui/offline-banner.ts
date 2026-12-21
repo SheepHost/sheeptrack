@@ -5,7 +5,7 @@ import { WifiOff } from 'lucide-angular';
 import { Button } from './button';
 import { Icon } from './icon';
 
-/** Discreet top banner (fixed: never shifts the layout) shown when the network or API is unreachable. */
+/** Discreet banner at the bottom of the window, above the phone's bottom bar, shown when the network or API is unreachable. */
 @Component({
   selector: 'st-offline-banner',
   imports: [Button, Icon],
@@ -20,13 +20,13 @@ import { Icon } from './icon';
   `,
   styles: `
     /* Glass capsule (--sheet-bg, opaque under reduced transparency, more contrast or no backdrop-filter), bright top edge */
-    .bar { position: fixed; z-index: 900; top: var(--sp-2); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: var(--sp-3);
+    .bar { position: fixed; z-index: 900; bottom: calc(var(--sp-4) + var(--bottom-bar) + env(safe-area-inset-bottom)); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: var(--sp-3);
       padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-4); background: var(--sheet-bg); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
       border: 1px solid var(--border); border-top-color: var(--glass-edge); font-weight: 500;
       border-radius: var(--r-card); /* a full pill at one line (about 40px tall); a rounded rectangle if the message wraps on a phone */
-      box-shadow: var(--elev-2); max-width: calc(100vw - 2 * var(--sp-4)); animation: bar-in var(--dur-standard) var(--ease); }
+      box-shadow: var(--elev-2); width: max-content; max-width: calc(100vw - 2 * var(--sp-4)); animation: bar-in var(--dur-standard) var(--ease); }
     .bar st-icon { color: var(--text-2); }
-    @keyframes bar-in { from { opacity: 0; transform: translateY(calc(var(--shift-md) * -1)); } }
+    @keyframes bar-in { from { opacity: 0; transform: translateY(var(--shift-md)); } }
   `,
 })
 export class OfflineBanner {

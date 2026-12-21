@@ -1,4 +1,5 @@
 import { hasUnstorableText } from '../../core/text.js';
+import { localDay, shiftDays, startOfDay } from '../../core/timezone.js';
 import { Prisma } from '../../generated/prisma/client.js';
 
 export const { sql, join, empty, raw } = Prisma;
@@ -128,9 +129,17 @@ export function whereSql(s: Scope, f: Filters, extra: Sql[] = [], facts = false)
   return and([...c, ...extra]);
 }
 
-/** Same period shifted back by its own length (comparison with the previous period). */
-export function previousPeriod(f: Filters): Filters {
+/**
+ * The period to compare with. A period of days (a day or more, from a midnight of the project's zone) moves back by the calendar days it
+ * touches, so both start at midnight, and one still running is compared up to the same time of day. Any other moves back by its own length.
+ * Same rule as `previousBounds` in the dashboard.
+ */
+export function previousPeriod(f: Filters, tz: string): Filters {
   const len = f.to.getTime() - f.from.getTime();
+  if (len >= 23 * 3600_000 && startOfDay(f.from, tz).getTime() === f.from.getTime()) { // 23 h: the day the clocks go forward
+    const days = (Date.parse(localDay(new Date(f.to.getTime() - 1), tz)) - Date.parse(localDay(f.from, tz))) / 86400_000 + 1;
+    return { ...f, from: shiftDays(f.from, -days, tz), to: shiftDays(f.to, -days, tz) };
+  }
   return { ...f, from: new Date(f.from.getTime() - len), to: new Date(f.from.getTime()) };
 }
 

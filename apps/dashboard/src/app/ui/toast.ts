@@ -58,7 +58,7 @@ export class Toasts {
     </div>
   `,
   styles: `
-    .region { position: fixed; z-index: 1000; right: var(--sp-4); bottom: calc(var(--sp-4) + var(--bottom-bar)); display: grid; gap: var(--sp-2); justify-items: end; pointer-events: none; }
+    .region { position: fixed; z-index: 1000; right: var(--sp-4); bottom: calc(var(--sp-4) + var(--bottom-bar) + var(--offline-bar)); display: grid; gap: var(--sp-2); justify-items: end; pointer-events: none; }
     /* Glass card (--sheet-bg: dense enough for text; opaque under reduced transparency, more contrast or no backdrop-filter) with a bright top edge */
     .toast { pointer-events: auto; display: flex; align-items: center; gap: var(--sp-2); max-width: min(420px, calc(100vw - 2 * var(--sp-4))); padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-4);
       min-height: 48px; font-weight: 500; background: var(--sheet-bg); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);

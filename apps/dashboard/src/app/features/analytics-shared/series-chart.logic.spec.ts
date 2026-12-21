@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { areaPath, barPath, domainTicks, lerp, linePath, lonePoints, monotone, niceDomain, plotted, pointX, resample, runs, smoothPath } from './series-chart.logic';
+import { edgeLabel, areaPath, barPath, domainTicks, lerp, linePath, lonePoints, monotone, niceDomain, plotted, pointX, resample, runs, smoothPath } from './series-chart.logic';
 
 describe('niceDomain', () => {
   it('keeps the old axis for positive values and gives an empty series a 0..1 axis', () => {
@@ -81,5 +81,14 @@ describe('barPath', () => {
     expect(barPath(10, 150, 20, 100)).toBe('M10 100V146Q10 150 14 150H26Q30 150 30 146V100Z');
     expect(barPath(10, 100, 20, 100)).toBe('');
     expect(barPath(10, Number.NaN, 20, 100)).toBe('');
+  });
+});
+
+describe('axis labels at the edges', () => {
+  it('stay inside the chart: anchored to the edge when half of the text would stick out, centred otherwise', () => {
+    expect(edgeLabel(588, '21 déc., 23:00', 600)).toEqual({ x: 600, anchor: 'end' });
+    expect(edgeLabel(44, '21 déc., 23:00', 600)).toEqual({ x: 0, anchor: 'start' });
+    expect(edgeLabel(44, '15 déc.', 600)).toEqual({ x: 44, anchor: 'middle' });
+    expect(edgeLabel(300, '21 déc., 23:00', 600)).toEqual({ x: 300, anchor: 'middle' });
   });
 });

@@ -99,8 +99,8 @@ export class RetentionPage {
 
   /** Filters on the starting event need view_personal_data (custom roles): hidden and left out of the query without it. */
   protected readonly pd = personalDataGuard(this.ws, this.t);
-  protected readonly query = computed(() => this.pd.apply(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
-  protected readonly pdNotice = computed(() => this.pd.notice(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
+  protected readonly query = computed(() => this.pd.apply(buildQuery(this.draft(), toQueryFilters(this.filters.value(), this.ws.project()?.timezone))));
+  protected readonly pdNotice = computed(() => this.pd.notice(buildQuery(this.draft(), toQueryFilters(this.filters.value(), this.ws.project()?.timezone))));
   protected readonly a = runAnalysis<RetentionResult>('retention', (f) => this.pd.apply(buildQuery(this.draft(), f)));
   protected readonly res = this.a.data;
   protected readonly labels = computed(() => Array.from({ length: (this.res()?.periods ?? 0) + 1 }, (_, k) => `${this.res()?.period === 'week' ? 'W' : 'D'}${k}`));

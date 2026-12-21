@@ -33,9 +33,31 @@ export function buildQuery(d: InsightDraft, filters: QueryFilters): TrendsQuery 
   };
 }
 
-/** Chart series of a trends result: formula series after the plain ones, previous period dashed. */
-export function toChartSeries(r: TrendsResult, prevLabel: string): Serie[] {
-  const name = (s: { label: string; breakdown?: string }) => (s.breakdown !== undefined ? `${s.label} · ${s.breakdown}` : s.label);
+type T = (key: string, params?: Record<string, string | number>) => string;
+/** Events of the SDK that have a plain name; any other event is shown under the name the project gave it. */
+const EVENT_KEYS: Record<string, string> = { $pageview: 'overview.pageviews', $error: 'overview.errors' };
+/** "Page views (Unique users)", "order (Average, amount)": the name of a series in the language of the page (the server answers "$pageview (unique)"). */
+export function seriesLabel(t: T, d: Pick<SeriesDef, 'event' | 'math' | 'property'>): string {
+  const event = EVENT_KEYS[d.event] ? t(EVENT_KEYS[d.event]) : d.event, math = d.math ?? 'total';
+  return math === 'total' ? event : `${event} (${t('insights.math.' + math)}${d.property ? `, ${d.property}` : ''})`;
+}
+/** The label the server gives a series (sql/trends.ts): tells that a result still on screen belongs to an earlier query. */
+const serverLabel = (d: SeriesDef): string => `${d.event}${(d.math ?? 'total') === 'total' ? '' : ` (${d.math}${d.property ? ` ${d.property}` : ''})`}`;
+/** The server's reasons to refuse a trend that a person can act on, in the language of the page; anything else as it is. */
+export function trendsError(t: T, message: string | null): string | null {
+  if (!message) return message;
+  if (/^(Invalid formula|Unknown series)/.test(message)) return t('insights.badFormula');
+  return message.startsWith('Too many values') ? t('insights.tooMany') : message;
+}
+
+/**
+ * Chart series of a trends result: formula series after the plain ones, previous period dashed.
+ * `local`: the series as asked, to name them in the language of the page instead of with the server's labels (kept when the series was given a label of its own).
+ */
+export function toChartSeries(r: TrendsResult, prevLabel: string, local?: { t: T; series?: SeriesDef[] }): Serie[] {
+  const label = (s: { id: string; label: string }) => { const d = local?.series?.find((x) => x.id === s.id && serverLabel(x) === s.label); return d ? seriesLabel(local!.t, d) : s.label; };
+  const value = (b: string) => (local && b === '(none)' ? local.t('insights.none') : b);
+  const name = (s: { id: string; label: string; breakdown?: string }) => (s.breakdown !== undefined ? `${label(s)} · ${value(s.breakdown)}` : label(s));
   const cur = [...r.series, ...(r.formula ? [r.formula] : [])];
   const prev = r.previous ? [...r.previous.series, ...(r.previous.formula ? [r.previous.formula] : [])] : [];
   return [...cur.map((s) => ({ name: name(s), values: s.data, total: s.total })), ...prev.map((s) => ({ name: `${name(s)} (${prevLabel})`, values: s.data, total: s.total, dashed: true }))];

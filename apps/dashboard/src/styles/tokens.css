@@ -119,9 +119,11 @@
   --sidebar-w: 256px;
   --appbar-h: 64px;
   --bottom-bar: 0px;                 /* space taken by the phone bottom bar (set below), for anything pinned to the bottom edge */
+  --offline-bar: 0px;                /* height of the "connection lost" banner while it shows: toasts stack above it and the page can scroll clear of it */
   --toolbar-h: var(--appbar-h); /* sticky offsets (guides, consent preview) clear the app bar */
 }
 @media (max-width: 900px) { :root:has(st-shell) { --bottom-bar: 68px; } }
+:root:has(st-offline-banner .bar) { --offline-bar: 60px; }
 @media (pointer: coarse) { :root { --hit: 44px; } }   /* touch target minimum */
 
 :root[data-theme='light'] { color-scheme: light; }

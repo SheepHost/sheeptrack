@@ -23,7 +23,7 @@ export class PropFilterDto {
 
 /** Global filters, identical for every analysis. Period: dateFrom/dateTo, else the last `lastDays` days (default 30). */
 export class FiltersDto {
-  @ApiPropertyOptional({ description: 'Relative period ending now (days, 1..400)', default: 30 }) @IsOptional() @IsInt() @Min(1) @Max(400) lastDays?: number;
+  @ApiPropertyOptional({ description: 'Relative period ending now (1..400): calendar days of the project time zone, today included, from midnight. 1 = the last 24 hours', default: 30 }) @IsOptional() @IsInt() @Min(1) @Max(400) lastDays?: number;
   @ApiPropertyOptional({ description: 'Relative period ending now, in hours (1..48), for ranges shorter than a day; ignored when lastDays or dateFrom is given' }) @IsOptional() @IsInt() @Min(1) @Max(48) lastHours?: number;
   @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString({ strict: true }) dateFrom?: string;
   @ApiPropertyOptional({ format: 'date-time', description: 'Exclusive upper bound (default: now)' }) @IsOptional() @IsDateString({ strict: true }) dateTo?: string;

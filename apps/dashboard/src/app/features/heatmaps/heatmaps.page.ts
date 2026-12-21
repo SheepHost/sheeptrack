@@ -144,7 +144,7 @@ export class HeatmapsPage {
     return (['desktop', 'mobile'] as const).map((v) => ({ value: v, label: n && this.tab() === 'clicks' ? `${this.t('heatmaps.device.' + v)} (${this.i18n.number(n[v])})` : this.t('heatmaps.device.' + v) }));
   });
 
-  private readonly range = computed(() => rangeDates(this.filters.value()));
+  private readonly range = computed(() => rangeDates(this.filters.value(), new Date(), this.ws.project()?.timezone));
   private readonly base = computed(() => { const p = this.project(); return p ? { p, r: this.range() } : null; });
   private readonly withPattern = computed(() => { const b = this.base(), u = this.pattern().trim(); return b && u ? { ...b, u, d: this.dev() } : null; });
 

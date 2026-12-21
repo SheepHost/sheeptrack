@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
-import { AttributionResult, CorrelationResult, FunnelResult, LifecycleResult, PathsResult, RetentionResult, StickinessResult, TrendsResult, WidgetType } from '../../core/api-analytics';
+import { SeriesDef, AttributionResult, CorrelationResult, FunnelResult, LifecycleResult, PathsResult, RetentionResult, StickinessResult, TrendsResult, WidgetType } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { bucketLabel } from '../analytics-shared/analysis';
@@ -44,6 +44,8 @@ import { barRows } from '../funnels/funnels.logic';
 export class WidgetView {
   readonly type = input.required<WidgetType>();
   readonly result = input.required<unknown>();
+  /** The query of the widget: names its series in the language of the page. */
+  readonly params = input<unknown>(null);
   readonly title = input('');
   readonly annotations = input<{ ts: string; text: string }[]>([]);
   protected readonly i18n = inject(I18n);
@@ -77,7 +79,7 @@ export class WidgetView {
   protected readonly series = computed(() => {
     const r = this.result();
     switch (this.type()) {
-      case 'trends': { const t = this.trends(); return t ? toChartSeries(t, this.t('ana.previous')) : []; }
+      case 'trends': { const t = this.trends(); return t ? toChartSeries(t, this.t('ana.previous'), { t: this.t, series: (this.params() as { series?: SeriesDef[] } | null)?.series }) : []; }
       case 'retention': { const x = r as RetentionResult; return [{ name: this.t('retention.average'), values: average(x.cohorts, x.periods + 1).map((v) => (v ?? 0) * 100) }]; }
       case 'lifecycle': return (['new', 'returning', 'resurrecting', 'dormant'] as const).map((k) => ({ name: this.t('paths.lc.' + k), values: (r as LifecycleResult)[k] }));
       case 'stickiness': return [{ name: this.t('ana.users'), values: (r as StickinessResult).buckets.map((b) => b.users) }];

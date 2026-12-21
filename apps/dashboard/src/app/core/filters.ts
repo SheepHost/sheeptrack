@@ -16,10 +16,13 @@ export interface Filters {
   to: string | null;
   env: string | null;  // null = all environments
   version: string | null;
+  /** The custom range of the link was longer than MAX_DAYS: `from` is not the one asked for (the shell says so). */
+  clamped?: true;
 }
 
 const KEYS = ['org', 'project', 'range', 'from', 'to', 'env', 'version'] as const;
 const one = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+const DAY_MS = 86400_000;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** A real calendar day (2026-02-31 has the right shape but is not one: `new Date()` would roll it over or give Invalid Date). */
 const date = (v: unknown): string | null => {
@@ -30,30 +33,57 @@ const date = (v: unknown): string | null => {
 /** Custom bounds given the wrong way round (hand-edited link) are put back in order rather than ignored. */
 export const orderedDates = (from: string | null, to: string | null): [string | null, string | null] => (from && to && ISO_DAY.test(from) && ISO_DAY.test(to) && from > to ? [to, from] : [from, to]);
 
-/** Local calendar day -> `YYYY-MM-DD`. */
-export const localDay = (d: Date): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// ---- days of a time zone: the project's (the one the server cuts its days in), else the browser's ----
+const clocks = new Map<string, Intl.DateTimeFormat>();
+function clock(tz = ''): Intl.DateTimeFormat {
+  let f = clocks.get(tz);
+  if (!f) {
+    const o: Intl.DateTimeFormatOptions = { hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' };
+    try { f = new Intl.DateTimeFormat('en-US', { ...o, timeZone: tz }); } catch { f = new Intl.DateTimeFormat('en-US', { ...o, timeZone: 'UTC' }); } // unknown zone: UTC, like the server
+    clocks.set(tz, f);
+  }
+  return f;
+}
+/** What the clock of the zone shows at an instant, as the UTC time that has the same digits. */
+function wallClock(at: Date, tz?: string): number {
+  if (!tz) return Date.UTC(at.getFullYear(), at.getMonth(), at.getDate(), at.getHours(), at.getMinutes(), at.getSeconds(), at.getMilliseconds());
+  const p = Object.fromEntries(clock(tz).formatToParts(at).map((x) => [x.type, Number(x.value)]));
+  return Date.UTC(p['year'], p['month'] - 1, p['day'], p['hour'], p['minute'], p['second']) + at.getUTCMilliseconds();
+}
+/** The instant at which the clock of the zone shows `wall`: the first of the two when it happens twice, just after the gap when it is skipped. */
+function fromWall(wall: number, tz?: string): Date {
+  const offset = (t: number) => wallClock(new Date(t), tz) - t;
+  const before = wall - offset(wall - DAY_MS), after = wall - offset(wall + DAY_MS);
+  return new Date([before, after].sort((a, b) => a - b).find((t) => wallClock(new Date(t), tz) === wall) ?? before);
+}
+/** `at` moved by `n` calendar days, at the same time of day (a day lasts 23 or 25 h when the clocks change). */
+export const shiftDays = (at: Date, n: number, tz?: string): Date => fromWall(wallClock(at, tz) + n * DAY_MS, tz);
+/** Calendar day of an instant -> `YYYY-MM-DD`. */
+export const localDay = (d: Date, tz?: string): string => new Date(wallClock(d, tz)).toISOString().slice(0, 10);
 /** `day` shifted by `n` calendar days (UTC arithmetic on the string: no clock, no DST). */
 const shiftDay = (day: string, n: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
 
 /** Length of the default custom range, in days (the picker pre-fills it; a range with only `to` is completed with it). */
 export const CUSTOM_DAYS = 7;
-/** The default custom range: the last 7 local days, today included. */
-export const defaultCustom = (now = new Date()): { from: string; to: string } => { const to = localDay(now); return { from: shiftDay(to, 1 - CUSTOM_DAYS), to }; };
+/** The default custom range: the last 7 days, today included. */
+export const defaultCustom = (now = new Date(), tz?: string): { from: string; to: string } => { const to = localDay(now, tz); return { from: shiftDay(to, 1 - CUSTOM_DAYS), to }; };
 
-/** Midnight (local time) that starts the calendar day `YYYY-MM-DD`; null when it is not a real day. */
-export function dayStart(day: string | null): Date | null {
-  if (!day || !ISO_DAY.test(day)) return null;
-  const [y, m, d] = day.split('-').map(Number);
-  const out = new Date(y, m - 1, d);
-  return out.getFullYear() === y && out.getMonth() === m - 1 && out.getDate() === d ? out : null;
+/** Longest period the server answers for, in days. */
+export const MAX_DAYS = 400;
+/**
+ * A custom range edited in the picker, kept within MAX_DAYS: the bound that was just changed stays, the other one follows.
+ * null when it already fits.
+ */
+export function limitRange(r: { from: string | null; to: string | null }, before: { from: string | null }): { from: string; to: string } | null {
+  if (!date(r.from) || !date(r.to) || Math.abs(Date.parse(r.to!) - Date.parse(r.from!)) < MAX_DAYS * DAY_MS) return null;
+  const forward = r.from! < r.to!, span = forward ? MAX_DAYS - 1 : 1 - MAX_DAYS;
+  return r.from !== before.from ? { from: r.from!, to: shiftDay(r.from!, span) } : { from: shiftDay(r.to!, -span), to: r.to! };
 }
-/** Local midnight that ends the day (exclusive bound). Calendar arithmetic, not +24 h: a day lasts 23 or 25 h when the clocks change. */
-export function dayEnd(day: string | null): Date | null {
-  const s = dayStart(day);
-  if (!s) return null;
-  s.setDate(s.getDate() + 1);
-  return s;
-}
+
+/** Midnight that starts the calendar day `YYYY-MM-DD` in the zone; null when it is not a real day. */
+export const dayStart = (day: string | null, tz?: string): Date | null => (date(day) ? fromWall(Date.parse(`${day}T00:00:00Z`), tz) : null);
+/** Midnight that ends the day (exclusive bound). */
+export const dayEnd = (day: string | null, tz?: string): Date | null => (date(day) ? dayStart(shiftDay(day!, 1), tz) : null);
 
 export function parseFilters(q: Params): Filters {
   let range = RANGES.includes(q['range']) ? (q['range'] as RangeKey) : DEFAULT_RANGE;
@@ -62,7 +92,11 @@ export function parseFilters(q: Params): Filters {
   if (range === 'custom' && !from && !to) range = DEFAULT_RANGE;
   // With only an end, the range is the 7 days that end there (what the data shows, so the inputs show it too).
   else if (range === 'custom' && !from && to) from = shiftDay(to, 1 - CUSTOM_DAYS);
-  return { org: one(q['org']), project: one(q['project']), range, from, to, env: one(q['env']), version: one(q['version']) };
+  // Longer than the server accepts (a hand-edited or old link): the latest part of it. With no end it runs up to today; one day less, the project may be a day ahead.
+  const oldest = from && (to ? shiftDay(to, 1 - MAX_DAYS) : shiftDay(localDay(new Date()), 2 - MAX_DAYS));
+  const clamped = !!oldest && from! < oldest;
+  if (clamped) from = oldest;
+  return { org: one(q['org']), project: one(q['project']), range, from, to, env: one(q['env']), version: one(q['version']), ...(clamped ? { clamped } : {}) };
 }
 
 /** Defaults are omitted so URLs stay short; null removes the key when merged into the current query. */

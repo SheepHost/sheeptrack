@@ -73,7 +73,7 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
               @if (result(w); as res) {
                 @if (res.denied) { <p class="muted denied" role="status" data-test="widget-denied">{{ deniedWidget(res.denied) }}</p> }
                 @else if (res.error) { <p class="err" role="alert">{{ res.error }}</p> }
-                @else { <st-widget-view [type]="w.type" [result]="res.result" [title]="w.title" [annotations]="notes()" /> }
+                @else { <st-widget-view [type]="w.type" [params]="w.params" [result]="res.result" [title]="w.title" [annotations]="notes()" /> }
               } @else { <p class="muted small">…</p> }
               <a class="small" [routerLink]="route(w)" [queryParams]="query(w)" queryParamsHandling="merge">{{ t('ana.open') }} →</a>
             </section>
@@ -146,7 +146,7 @@ export class DashboardPage {
   }
 
   private runWidgets(p: string, widgets: Pick<Widget, 'id' | 'type' | 'params'>[]): Observable<WidgetResult[]> {
-    const bar = toQueryFilters(this.filters.value());
+    const bar = toQueryFilters(this.filters.value(), this.ws.project()?.timezone);
     // A widget split or filtered by property values is not run for a custom role without view_personal_data (the server would refuse
     // it): its card says why instead. Stripping the breakdown would draw a different chart under the same title.
     const pd = this.ws.can('view_personal_data');

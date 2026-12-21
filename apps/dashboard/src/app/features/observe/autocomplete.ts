@@ -14,8 +14,8 @@ let uid = 0;
   `,
   styles: `
     :host { display: grid; gap: var(--sp-2); }
-    label { font-size: var(--fs-13); font-weight: 560; letter-spacing: var(--track-13); }
-    input { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); width: 100%; }
+    label { font-size: var(--fs-13); font-weight: 500; letter-spacing: var(--track-13); }
+    input { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--control-bg); border: 1px solid var(--border-strong); border-radius: var(--r-control); width: 100%; }
     input::placeholder { color: var(--text-2); }
   `,
 })
