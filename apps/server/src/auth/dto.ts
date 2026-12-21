@@ -1,11 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, IsUUID, Length, MaxLength } from 'class-validator';
 
+export const LANGUAGES = ['fr', 'en'] as const;
+
 export class SignupDto {
   @ApiProperty() @IsEmail() @MaxLength(254) email: string;
   @ApiProperty({ minLength: 10 }) @IsString() @Length(10, 256) password: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) name?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @Length(1, 100) organizationName?: string;
+  @ApiPropertyOptional({ enum: LANGUAGES, description: 'Language of the page: the confirmation e-mail is written in it' }) @IsOptional() @IsIn(LANGUAGES) language?: 'fr' | 'en';
 }
 
 export class LoginDto {
@@ -29,7 +32,6 @@ export class SwitchOrgDto {
   @ApiProperty() @IsUUID() organizationId: string;
 }
 
-export const LANGUAGES = ['fr', 'en'] as const;
 export class LanguageDto {
   @ApiProperty({ enum: LANGUAGES, description: 'Language of the e-mails this person receives from the product (alerts, ...)' }) @IsIn(LANGUAGES) language: 'fr' | 'en';
 }

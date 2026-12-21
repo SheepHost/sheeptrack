@@ -17,6 +17,8 @@ import { RateLimiter } from '../core/rate-limiter.js';
 import type { Principal } from '../core/tenant-context.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { SSO_ENFORCEMENT, type SsoEnforcement } from './sso-enforcement.js';
+import { mailLocale } from '../billing/mail-text.js';
+import { existingAccountMail, passwordResetMail, verificationMail, type Mail } from './account-mail.js';
 import { renewing } from '../billing/billing.service.js';
 import { dropMembership, lockOwners } from '../orgs/membership.js';
 
@@ -50,6 +52,9 @@ const DRAIN_TIMEOUT_MS = 8000;
 export type TokenType = 'session' | 'oidc-state' | 'oidc-totp';
 
 export const normalizeEmail = (e: string) => e.trim().toLowerCase();
+
+/** Name of the first organization when none was typed: the person's name, else the part of the address before the @. No sentence, so no language. */
+export const defaultOrgName = (name: string | undefined, email: string) => (name?.trim() || email.slice(0, email.lastIndexOf('@'))).slice(0, 100);
 
 /** Backup codes: 10 characters from an alphabet without look-alikes, shown as `xxxxx-xxxxx`. */
 const BACKUP_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -98,8 +103,17 @@ export class AuthService implements BeforeApplicationShutdown {
     if (isDisposable(email)) throw new HttpException('Disposable e-mail addresses are not accepted', HttpStatus.BAD_REQUEST);
   }
 
+  /** Without a mail transport the dashboard hands links over itself, or says that nothing can be sent. */
+  get mailConfigured(): boolean {
+    return this.mailer.configured;
+  }
+
+  private sendMail(to: string, mail: Mail) {
+    return this.mailer.send(to, mail.subject, mail.text);
+  }
+
   /** null when the address already has an account: its owner gets an e-mail, the caller answers as for a fresh sign-up (no account oracle). */
-  async signup(input: { email: string; password?: string; name?: string; organizationName?: string; oidc?: { issuer: string; subject: string } }) {
+  async signup(input: { email: string; password?: string; name?: string; organizationName?: string; language?: 'fr' | 'en'; oidc?: { issuer: string; subject: string } }) {
     const email = normalizeEmail(input.email);
     if (!input.oidc) await this.assertNoSsoEnforced(email); // a password account under an enforced-SSO domain would sidestep the organization's IdP (the OIDC paths check it earlier)
     const passwordHash = input.password ? await this.hashPassword(input.password) : null;
@@ -111,32 +125,31 @@ export class AuthService implements BeforeApplicationShutdown {
       if (await tx.user.findUnique({ where: { email } })) return null;
       // Verified at once for OIDC (IdP vouches) and single mode (closed instance); open sign-up proves the address by e-mail.
       const emailVerifiedAt = input.oidc || config.tenancyMode === 'single' ? new Date() : null;
-      const user = await tx.user.create({ data: { email, name: input.name, passwordHash, emailVerifiedAt, oidcIssuer: input.oidc?.issuer, oidcSubject: input.oidc?.subject } });
-      const org = await tx.organization.create({ data: { name: input.organizationName ?? `${input.name ?? email}'s organization`, planId: await defaultPlanId(tx) } });
+      const user = await tx.user.create({ data: { email, name: input.name, language: input.language, passwordHash, emailVerifiedAt, oidcIssuer: input.oidc?.issuer, oidcSubject: input.oidc?.subject } });
+      const org = await tx.organization.create({ data: { name: input.organizationName ?? defaultOrgName(input.name, email), planId: await defaultPlanId(tx) } });
       await tx.membership.create({ data: { userId: user.id, organizationId: org.id, role: 'owner' } });
       return { user, org };
     });
     if (!created) {
       if (this.signups.take(`dup:${email}`, 3 / 3600, 3)) return null; // no mail bombing of an address, silently
-      await this.mailer.send(email, 'You already have a SheepTrack account',
-        `Someone tried to create a SheepTrack account with this address, which already has one. Log in instead: ${config.publicUrl}/login\nIf it was not you, you can ignore this e-mail.\n`);
+      const owner = await this.prisma.user.findUnique({ where: { email }, select: { language: true } }); // their language, not that of the page someone else may have typed the address on
+      await this.sendMail(email, existingAccountMail(mailLocale(owner?.language), `${config.publicUrl}/login`));
       return null;
     }
     const { user, org } = created;
     await this.audit.log(org.id, `user:${user.id}`, 'organization.create', org.id, { via: 'signup' });
-    if (!user.emailVerifiedAt && config.requireEmailVerification) await this.sendVerification(user.id, email);
+    if (!user.emailVerifiedAt && config.requireEmailVerification) await this.sendVerification(user);
     return { user, orgId: org.id };
   }
 
   /** Single-use token, stored hashed; older pending tokens of the user are invalidated. */
-  async sendVerification(userId: string, email: string) {
+  async sendVerification({ id: userId, email, language }: { id: string; email: string; language: string | null }) {
     const token = randomToken();
     await this.prisma.$transaction([
       this.prisma.emailVerification.deleteMany({ where: { userId, usedAt: null } }),
       this.prisma.emailVerification.create({ data: { userId, tokenHash: sha256(token), expiresAt: new Date(Date.now() + VERIFY_HOURS * 3_600_000) } }),
     ]);
-    await this.mailer.send(email, 'Confirm your SheepTrack e-mail address',
-      `Confirm your address within ${VERIFY_HOURS} hours: ${config.publicUrl}/verify-email?token=${token}\n`);
+    await this.sendMail(email, verificationMail(mailLocale(language), `${config.publicUrl}/verify-email?token=${token}`, VERIFY_HOURS));
   }
 
   /**
@@ -177,7 +190,7 @@ export class AuthService implements BeforeApplicationShutdown {
       const user = await this.prisma.user.findUnique({ where: { email } });
       if (!user) { this.mailCapReached('resend', email); return; }
       if (!this.isKnownDevice(user, cookies?.[this.deviceCookieName(user.id)]) && this.mailCapReached('resend', email)) return; // a known browser of the owner is not held by the ceiling
-      if (!user.emailVerifiedAt) await this.sendVerification(user.id, user.email);
+      if (!user.emailVerifiedAt) await this.sendVerification(user);
     });
   }
 
@@ -228,14 +241,12 @@ export class AuthService implements BeforeApplicationShutdown {
   }
 
   /** The work behind {@link requestPasswordReset}, run after the answer. */
-  private async sendPasswordReset(email: string, user: { id: string }) {
+  private async sendPasswordReset(email: string, user: { id: string; language: string | null }) {
     if (await this.ssoEnforcedFor(email)) return;
     const token = randomToken();
     const row = await this.prisma.passwordReset.create({ data: { userId: user.id, tokenHash: sha256(token), expiresAt: new Date(Date.now() + RESET_MINUTES * 60_000) } });
     try {
-      await this.mailer.send(email, 'Reset your SheepTrack password',
-        `Someone asked to reset the password of your SheepTrack account. Choose a new one within ${RESET_MINUTES} minutes: ${config.publicUrl}/login/reset-password?token=${token}\n`
-        + `If it was not you, ignore this e-mail: your password stays the same.\n`);
+      await this.sendMail(email, passwordResetMail(mailLocale(user.language), `${config.publicUrl}/login/reset-password?token=${token}`, RESET_MINUTES));
     } catch (e) {
       // An older link stays valid (the answer was already sent: a mail outage must not show up as a difference between accounts).
       await this.prisma.passwordReset.delete({ where: { id: row.id } }).catch(() => undefined);

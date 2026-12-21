@@ -21,7 +21,7 @@ export class AuthController {
   @Public()
   @Get('auth/config')
   async authConfig() {
-    return { signupAllowed: await this.auth.signupAllowed(), oidcEnabled: !!config.oidc, tenancyMode: config.tenancyMode, emailVerificationRequired: config.requireEmailVerification, playerOrigin: config.playerOrigin ?? null };
+    return { signupAllowed: await this.auth.signupAllowed(), oidcEnabled: !!config.oidc, tenancyMode: config.tenancyMode, emailVerificationRequired: config.requireEmailVerification, mailConfigured: this.auth.mailConfigured, playerOrigin: config.playerOrigin ?? null };
   }
 
   /** Multi mode with verification: no session at sign-up. The e-mail link only confirms the address; the user signs in afterwards (201 status kept for the SPA). */
