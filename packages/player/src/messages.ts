@@ -53,6 +53,8 @@ export type ParentMessage =
   | { type: 'skipInactive'; value: boolean }
   | { type: 'theme'; value: 'light' | 'dark' }
   | { type: 'reducedMotion'; value: boolean }
+  /** Language of the player's own texts. Without it: the browser's. */
+  | { type: 'lang'; value: 'fr' | 'en' }
   /** Replaces the markers the dashboard sent before (a deleted or edited comment must not keep its old marker). */
   | { type: 'markers'; items: Marker[] }
   /** Replaces the page segments drawn on the progress bar. */
@@ -105,6 +107,7 @@ export function parseParentMessage(data: unknown): ParentMessage | null {
     case 'speed': return (SPEEDS as readonly unknown[]).includes(data.value) ? { type: 'speed', value: data.value as Speed } : null;
     case 'skipInactive': case 'reducedMotion': return typeof data.value === 'boolean' ? { type: data.type, value: data.value } : null;
     case 'theme': return data.value === 'light' || data.value === 'dark' ? { type: 'theme', value: data.value } : null;
+    case 'lang': return data.value === 'fr' || data.value === 'en' ? { type: 'lang', value: data.value } : null;
     case 'view': return data.value === 'player' || data.value === 'page' ? { type: 'view', value: data.value } : null;
     case 'markers': return { type: 'markers', items: list(data.items, parseMarker) };
     case 'segments': return { type: 'segments', items: list(Array.isArray(data.items) ? data.items.slice(0, SEGMENTS_MAX) : data.items, (s) => (num(s.start) && num(s.end) && s.end >= s.start ? { start: Math.max(0, s.start), end: s.end, label: str(s.label, LABEL_MAX) } : null)) };

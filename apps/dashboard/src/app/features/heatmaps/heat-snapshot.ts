@@ -58,6 +58,7 @@ export class HeatSnapshot {
     // Another page / period picked: the same iframe is kept, the player is reloaded with the new snapshot.
     effect(() => { this.project(); this.sessionId(); this.showSeq(); this.showAt(); this.href(); untracked(() => { if (this.ready) void this.feed(); }); });
     effect(() => { const th = this.theme(); untracked(() => this.post({ type: 'theme', value: th })); });
+    effect(() => { const lang = this.i18n.lang(); untracked(() => this.post({ type: 'lang', value: lang })); });
   }
 
   protected onFrameLoad(): void { if (!this.ready) this.watchdog.arm(); }
@@ -83,6 +84,7 @@ export class HeatSnapshot {
       if (run !== this.run) return;
       if (!seqs.includes(showSeq)) throw new Error('snapshot chunk missing');
       this.post({ type: 'theme', value: this.theme() });
+      this.post({ type: 'lang', value: this.i18n.lang() });
       this.post({ type: 'view', value: 'page' });
       this.loaded = key;
       this.post({ type: 'load', mode: 'dom', meta });

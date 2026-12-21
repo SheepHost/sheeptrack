@@ -35,6 +35,7 @@ Parent to player:
 | `skipInactive` | `value: boolean` | |
 | `theme` | `value: 'light'\|'dark'` | default follows `prefers-color-scheme` |
 | `reducedMotion` | `value: boolean` | `prefers-reduced-motion` is honoured too |
+| `lang` | `value: 'fr'\|'en'` | language of the player's own texts; default: the browser's |
 | `markers` | `items: {t, kind, label?}[]` | `kind`: `click, error, network, custom, rage, dead, errorclick`. Added to the markers derived from chunks (clicks, `$rageclick`/`$deadclick`/`$errorclick`/`$error`/failed `$network` custom events, touches, errors) |
 | `network` | `items: {t, method, url, status, durationMs?}[]` | network panel; status >= 400 or 0 also adds a marker |
 | `console` | `items: {t, level, text}[]` | console panel, text only |
@@ -57,4 +58,4 @@ Frames mode (Android/Flutter): `touch` events need `data.x`, `data.y` in the fra
 
 ## UI
 
-Play/pause, scrubber (pointer capture, 1:1 tracking, buffered bar, markers fading in over 150 ms), speed 0.5x to 8x, skip inactivity, network/console panel, fullscreen (needs `allow="fullscreen"` on the iframe). Keyboard: `Space` play/pause, left/right arrows +-5 s, `[` `]` speed, `f` fullscreen. Determinate progress ring (chunks loaded / total), never a full-screen spinner. UI text in fr/en from `navigator.language`.
+Play/pause, scrubber (pointer capture, 1:1 tracking, buffered bar, markers fading in over 150 ms), speed 0.5x to 8x, skip inactivity, network/console panel, fullscreen (needs `allow="fullscreen"` on the iframe). Keyboard: `Space` play/pause, left/right arrows +-5 s, `[` `]` speed, `f` fullscreen. Determinate progress ring (chunks loaded / total), never a full-screen spinner. UI text in fr/en, from the `lang` message or `navigator.language`.

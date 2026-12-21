@@ -481,6 +481,7 @@ export class SessionReplay {
     // Problem sentences change with the labels the player finds (and the language): the bar's tooltips follow.
     effect(() => { this.problemViews(); untracked(() => { if (valueOf(this.data)) this.post({ type: 'markers', items: this.markers() }); }); });
     effect(() => { this.segments(); untracked(() => { if (valueOf(this.data)) this.post({ type: 'segments', items: this.segments() }); }); });
+    effect(() => { const lang = this.i18n.lang(); untracked(() => this.post({ type: 'lang', value: lang })); });
     effect(() => { const th = this.theme(); const rm = this.settings.reducedMotion(); untracked(() => { this.post({ type: 'theme', value: th }); this.post({ type: 'reducedMotion', value: rm }); }); });
     // A shared view never shows the notes: fall back to the story.
     effect(() => { if ((this.shared() && (this.tab() === 'notes' || this.tab() === 'ai')) || (!this.aiTab() && this.tab() === 'ai')) untracked(() => this.tab.set('story')); });
@@ -526,6 +527,7 @@ export class SessionReplay {
     const d = valueOf(this.data);
     if (!d || !d.chunks.length) return;
     this.ready = true;
+    this.post({ type: 'lang', value: this.i18n.lang() });
     this.post({ type: 'theme', value: this.theme() });
     this.post({ type: 'reducedMotion', value: this.settings.reducedMotion() });
     this.post({ type: 'skipInactive', value: skipInactivePref((k) => store.get(k)) });

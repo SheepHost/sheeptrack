@@ -26,6 +26,7 @@ export type ParentMessage =
   | { type: 'skipInactive'; value: boolean }
   | { type: 'theme'; value: 'light' | 'dark' }
   | { type: 'reducedMotion'; value: boolean }
+  | { type: 'lang'; value: 'fr' | 'en' } // the player's own texts (an older player ignores it and uses the browser's language)
   | { type: 'markers'; items: Marker[] } // replaces the markers sent before (a deleted comment loses its marker)
   | { type: 'segments'; items: Segment[] } // replaces the page segments drawn on the progress bar
   | { type: 'network'; items: NetworkEntry[] }

@@ -9,12 +9,14 @@ import { parseParentMessage, LOG_LEVELS, PROTOCOL_VERSION, SPEEDS, type ConsoleE
 import { addRange, contextAt, loadedInactiveRanges, skipTarget, type Range } from './activity.js';
 import { filterConsole, filterNetwork, fmtMs, fmtSize, isFailed, reqStart, waterfall, type Level } from './panels.js';
 
-const fr = navigator.language.startsWith('fr');
-const T = fr
-  ? { play: 'Lecture', pause: 'Pause', speed: 'Vitesse de lecture', skip: 'Sauter les inactivités (S)', panel: 'Réseau et console', fs: 'Plein écran', net: 'Réseau', con: 'Console', seek: 'Position de lecture', loading: 'Chargement',
-      skipped: 'Inactivité ignorée', filter: 'Filtrer', errors: 'Erreurs', empty: 'Aucune entrée', url: 'Page courante', viewport: 'Taille du viewport', inactive: 'inactif' }
-  : { play: 'Play', pause: 'Pause', speed: 'Playback speed', skip: 'Skip inactivity (S)', panel: 'Network and console', fs: 'Fullscreen', net: 'Network', con: 'Console', seek: 'Playback position', loading: 'Loading',
-      skipped: 'Inactivity skipped', filter: 'Filter', errors: 'Errors', empty: 'No entries', url: 'Current page', viewport: 'Viewport size', inactive: 'inactive' };
+const TEXTS = {
+  fr: { play: 'Lecture', pause: 'Pause', speed: 'Vitesse de lecture', skip: 'Sauter les inactivités (S)', panel: 'Réseau et console', fs: 'Plein écran', net: 'Réseau', con: 'Console', seek: 'Position de lecture', loading: 'Chargement',
+      skipped: 'Inactivité ignorée', filter: 'Filtrer', errors: 'Erreurs', empty: 'Aucune entrée', url: 'Page courante', viewport: 'Taille de la fenêtre', inactive: 'inactif' },
+  en: { play: 'Play', pause: 'Pause', speed: 'Playback speed', skip: 'Skip inactivity (S)', panel: 'Network and console', fs: 'Fullscreen', net: 'Network', con: 'Console', seek: 'Playback position', loading: 'Loading',
+      skipped: 'Inactivity skipped', filter: 'Filter', errors: 'Errors', empty: 'No entries', url: 'Current page', viewport: 'Viewport size', inactive: 'inactive' },
+};
+/** The dashboard's language (`lang` message), the browser's until it is known. */
+let T = TEXTS[navigator.language.startsWith('fr') ? 'fr' : 'en'];
 
 const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const stage = $('stage'), track = $('track'), thumb = $('thumb'), fill = $('fill'), buffered = $('buffered');
@@ -491,6 +493,7 @@ window.addEventListener('message', (e) => { // NOSONAR S2819: the origin is opaq
     case 'theme': root.dataset.theme = m.value; break;
     case 'reducedMotion': root.toggleAttribute('data-reduced-motion', m.value); break;
     case 'view':
+    case 'lang': T = TEXTS[m.value]; root.lang = m.value; labels(); break;
       pageView = m.value === 'page';
       root.toggleAttribute('data-page-view', pageView);
       engine?.setPageView?.(pageView, reportPage);
