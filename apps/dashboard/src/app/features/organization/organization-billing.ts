@@ -10,6 +10,9 @@ import { Entitlements } from './entitlements';
 import { OrganizationCredits } from './organization-credits';
 import { BillingCatalog, Billing, BillingOrder, CatalogPlan, Limits, OrganizationApi, PlanKey, SoldPlan } from './organization.api';
 
+/** Stripe's webhook usually follows the return from Checkout within seconds, sometimes later: look every 3 s, ten times. */
+export const WEBHOOK_WAIT_MS = 3000, WEBHOOK_TRIES = 10;
+
 /** Statuses during which the paid plan applies (mirrors the server). */
 export const PAID_STATUSES = ['active', 'trialing', 'past_due'];
 export const billingTone = (status: string) => (status === 'active' || status === 'trialing' ? 'success' : status === 'past_due' || status === 'unpaid' ? 'danger' : 'neutral');
@@ -182,6 +185,7 @@ export class OrganizationBilling {
   /** The owner has edited the seats: a reload (return from Stripe) must not wipe them. */
   private touched = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private gone = false;
 
   protected readonly ready = computed(() => !!this.data() && !!this.catalog());
   protected readonly on = computed(() => !!this.data()?.enabled && !!this.catalog()?.enabled);
@@ -204,14 +208,26 @@ export class OrganizationBilling {
 
   constructor() {
     effect(() => { const id = this.orgId(); untracked(() => { this.touched = false; void this.load(id); }); });
-    inject(DestroyRef).onDestroy(() => clearTimeout(this.timer));
-    // Back from Stripe Checkout: confirm, drop the query parameter, and look again in a few seconds (the webhook can be late).
+    inject(DestroyRef).onDestroy(() => { this.gone = true; clearTimeout(this.timer); });
+    // Back from Stripe Checkout: confirm, drop the query parameter, and look again until the subscription is there (the webhook can be late).
     const back = this.route.snapshot.queryParamMap.get('billing');
     if (back === 'success' || back === 'cancel') {
       this.toasts.show(this.t(back === 'success' ? 'org.billing.success' : 'org.billing.cancelled'), back === 'success' ? 'success' : 'info');
-      if (back === 'success') this.timer = setTimeout(() => { if (!this.paid()) void this.load(this.orgId()); }, 3000);
+      if (back === 'success') this.awaitWebhook(WEBHOOK_TRIES);
       void this.router.navigate([], { queryParams: { billing: null }, queryParamsHandling: 'merge', replaceUrl: true });
     }
+  }
+
+  /** Reads the status every few seconds until the plan is paid, for half a minute at most; the card on screen is only replaced then. */
+  private awaitWebhook(tries: number): void {
+    if (!tries || this.gone) return;
+    this.timer = setTimeout(async () => {
+      if (this.paid()) return;
+      const id = this.orgId();
+      const b = await firstValueFrom(this.api.billing(id)).catch(() => null);
+      if (id !== this.orgId() || !b || !PAID_STATUSES.includes(b.status)) { this.awaitWebhook(tries - 1); return; }
+      await this.load(id); void this.ent.refresh(id);
+    }, WEBHOOK_WAIT_MS);
   }
 
   protected reload() { void this.load(this.orgId()); }

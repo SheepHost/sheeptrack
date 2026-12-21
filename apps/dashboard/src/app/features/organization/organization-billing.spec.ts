@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Toasts } from '../../ui';
 import { Entitlements } from './entitlements';
 import { Billing, BillingCatalog, OrganizationApi } from './organization.api';
-import { OrganizationBilling, billingTone } from './organization-billing';
+import { OrganizationBilling, WEBHOOK_TRIES, WEBHOOK_WAIT_MS, billingTone } from './organization-billing';
 
 const catalog: BillingCatalog = {
   enabled: true, defaultCurrency: 'eur', currencies: ['eur', 'usd'],
@@ -299,6 +299,40 @@ describe('OrganizationBilling', () => {
     await click(f, el.querySelector<HTMLButtonElement>('[role="alert"] button')!);
     expect(stub.billing).toHaveBeenCalledTimes(2);
     expect(el.querySelector('section')).not.toBeNull();
+  });
+
+  it('back from Checkout: keeps looking until the webhook has made the plan paid, then stops', async () => {
+    const { f, el, stub } = await render();
+    const c = f.componentInstance as unknown as { awaitWebhook(n: number): void };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      stub.billing.mockClear();
+      c.awaitWebhook(WEBHOOK_TRIES);
+      await vi.advanceTimersByTimeAsync(4 * WEBHOOK_WAIT_MS);
+      expect(stub.billing).toHaveBeenCalledTimes(4); // a single look used to miss a late webhook
+      stub.billing.mockImplementation(() => of({ ...base, status: 'active', billingPlan: 'premium' }));
+      await vi.advanceTimersByTimeAsync(WEBHOOK_WAIT_MS);
+      stub.billing.mockClear();
+      await vi.advanceTimersByTimeAsync(20 * WEBHOOK_WAIT_MS);
+      expect(stub.billing).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+    await settle(f);
+    expect(card(el, 'premium').textContent).toMatch(/Current plan|Plan actuel/);
+  });
+
+  it('back from Checkout: gives up after half a minute, and when the page is left', async () => {
+    const { f, stub } = await render();
+    const c = f.componentInstance as unknown as { awaitWebhook(n: number): void };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      stub.billing.mockClear();
+      c.awaitWebhook(WEBHOOK_TRIES);
+      await vi.advanceTimersByTimeAsync(30 * WEBHOOK_WAIT_MS);
+      expect(stub.billing).toHaveBeenCalledTimes(WEBHOOK_TRIES);
+      c.awaitWebhook(WEBHOOK_TRIES); f.destroy();
+      await vi.advanceTimersByTimeAsync(5 * WEBHOOK_WAIT_MS);
+      expect(stub.billing).toHaveBeenCalledTimes(WEBHOOK_TRIES);
+    } finally { vi.useRealTimers(); }
   });
 
   it('colours the status', () => {

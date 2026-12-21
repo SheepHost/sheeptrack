@@ -146,21 +146,34 @@ export class OrganizationCredits implements OnInit {
   protected readonly buying = signal<CreditsView['packs'][number] | null>(null);
   protected readonly state = computed(() => creditState(this.c()));
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private gone = false;
 
   constructor() {
     effect(() => { const v = this.credits() ?? null; untracked(() => this.c.set(v)); });
     effect(() => { const id = this.orgId(); untracked(() => void this.loadLedger(id)); });
-    inject(DestroyRef).onDestroy(() => clearTimeout(this.timer));
+    inject(DestroyRef).onDestroy(() => { this.gone = true; clearTimeout(this.timer); });
   }
 
   ngOnInit() {
-    // Back from Stripe Checkout: the points come with the webhook, usually within seconds.
+    // Back from Stripe Checkout: the points come with the webhook, usually within seconds, sometimes later.
     const back = this.route.snapshot.queryParamMap.get('credits');
     if (back === 'success' || back === 'cancel') {
       this.toasts.show(this.t(back === 'success' ? 'credits.success' : 'credits.cancelled'), back === 'success' ? 'success' : 'info');
-      if (back === 'success') this.timer = setTimeout(() => { this.changed.emit(); void this.loadLedger(this.orgId()); }, 4000);
+      if (back === 'success') this.awaitPoints(10);
       void this.router.navigate([], { queryParams: { credits: null }, queryParamsHandling: 'merge', replaceUrl: true });
     }
+  }
+
+  /** Reads the history every 3 s, for half a minute at most, until its last line no longer matches the balance on screen: the points are in. */
+  private awaitPoints(tries: number): void {
+    if (!tries || this.gone) return;
+    this.timer = setTimeout(async () => {
+      const id = this.orgId();
+      const l = await firstValueFrom(this.api.creditLedger(id)).catch(() => null);
+      if (id !== this.orgId() || !l?.items.length || l.items[0].balanceAfter === this.c()?.balance) { this.awaitPoints(tries - 1); return; }
+      this.ledger.set(l.items); this.next.set(l.nextCursor); this.ledgerFailed.set(false);
+      this.changed.emit();
+    }, 3000);
   }
 
   protected async loadLedger(id: string) {
