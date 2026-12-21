@@ -82,7 +82,7 @@ An invalid cursor or an out-of-range `limit` returns 400. Session cursors are ti
 | `expired` | Removed by the replay retention. |
 | `unknown` | No chunk and no recorded reason: a session from before this was recorded, or an older SDK. |
 
-`reason` is the known cause or `null`: `disabled`, `no_consent`, `no_banner`, `not_sampled`, `trigger_not_met`, `paused`, `script_blocked`, `wifi_only` (reported by the SDK), `quota`, `too_large`, `storage_missing` (recorded by the server) or `expired`. When `status` is `unknown`, `possible` lists the causes the project's current settings make likely, most likely first (replay off, no consent banner, quota full in the session's month, triggers, sample rate below 100%, refused consent, blocked script); it is empty otherwise. These come from the current settings and plan, not those of the day of the session.
+`reason` is the known cause or `null`: `disabled`, `no_consent`, `no_banner`, `out_of_region` (a banner is published, for another region), `not_sampled`, `trigger_not_met`, `paused`, `script_blocked`, `wifi_only` (reported by the SDK), `quota`, `too_large`, `storage_missing` (recorded by the server) or `expired`. When `status` is `unknown`, `possible` lists the causes the project's current settings make likely, most likely first (replay off, no consent banner, quota full in the session's month, triggers, sample rate below 100%, refused consent, blocked script); it is empty otherwise. These come from the current settings and plan, not those of the day of the session.
 
 ## Errors
 

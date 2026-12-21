@@ -185,7 +185,7 @@ describe('SessionReplay: no video recording', () => {
   });
 
   it('a reason the project can fix: a link to the right settings page', async () => {
-    const cases: [string, string][] = [['disabled', '/settings/project'], ['no_banner', '/settings/consent'], ['quota', '/organization'], ['script_blocked', '/settings/install'], ['not_sampled', '/settings/project']];
+    const cases: [string, string][] = [['disabled', '/settings/project'], ['no_banner', '/settings/consent'], ['out_of_region', '/settings/consent'], ['quota', '/organization'], ['script_blocked', '/settings/install'], ['not_sampled', '/settings/project']];
     for (const [reason, href] of cases) {
       TestBed.resetTestingModule();
       const f = await noReplay({ status: 'not_recorded', reason, possible: [] });

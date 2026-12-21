@@ -1,17 +1,18 @@
 // Why a session has no (or an incomplete) replay: the optional `replay` field of the session detail (newer servers),
 // turned into one sentence, an action when the project can do something about it, and the other possible causes.
 
-export type ReplayReason = 'disabled' | 'no_consent' | 'no_banner' | 'not_sampled' | 'trigger_not_met' | 'paused' | 'script_blocked' | 'quota' | 'too_large' | 'expired' | 'storage_missing' | 'wifi_only';
+export type ReplayReason = 'disabled' | 'no_consent' | 'no_banner' | 'out_of_region' | 'not_sampled' | 'trigger_not_met' | 'paused' | 'script_blocked' | 'quota' | 'too_large' | 'expired' | 'storage_missing' | 'wifi_only';
 export type ReplayStatus = 'available' | 'partial' | 'not_recorded' | 'expired' | 'unknown';
 export interface ReplayInfo { status: ReplayStatus; reason: ReplayReason | null; possible: ReplayReason[] }
 
-export const REPLAY_REASONS: readonly ReplayReason[] = ['disabled', 'no_consent', 'no_banner', 'not_sampled', 'trigger_not_met', 'paused', 'script_blocked', 'quota', 'too_large', 'expired', 'storage_missing', 'wifi_only'];
+export const REPLAY_REASONS: readonly ReplayReason[] = ['disabled', 'no_consent', 'no_banner', 'out_of_region', 'not_sampled', 'trigger_not_met', 'paused', 'script_blocked', 'quota', 'too_large', 'expired', 'storage_missing', 'wifi_only'];
 const STATUSES: readonly ReplayStatus[] = ['available', 'partial', 'not_recorded', 'expired', 'unknown'];
 
 /** What the project can do about a cause: a page of the dashboard. Causes nobody can act on (the visitor's choice) have none. */
 const ACTIONS: Partial<Record<ReplayReason, string>> = {
   disabled: '/settings/project',
   no_banner: '/settings/consent',
+  out_of_region: '/settings/consent',
   not_sampled: '/settings/project',
   trigger_not_met: '/settings/project',
   paused: '/organization',
