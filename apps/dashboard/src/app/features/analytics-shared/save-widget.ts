@@ -64,7 +64,11 @@ export class SaveWidget {
     const widget = { title: this.title().trim(), type: this.type(), params: params as Record<string, unknown> };
     try {
       if (this.target() === NEW) await firstValueFrom(this.api.createDashboard(p, { name: this.newName().trim(), widgets: [widget] }));
-      else { const d = this.dashboards().find((x) => x.id === this.target())!; await firstValueFrom(this.api.updateDashboard(p, d.id, { widgets: [...d.widgets, widget] })); }
+      else {
+        // Read again just before adding: the list loaded with the sheet may miss a widget added since (another tab, a colleague), and would remove it.
+        const d = await firstValueFrom(this.api.dashboard(p, this.target()));
+        await firstValueFrom(this.api.updateDashboard(p, d.id, { widgets: [...d.widgets, widget], updatedAt: d.updatedAt }));
+      }
       this.toasts.show(this.t('dashboards.widgetAdded'), 'success');
       this.open.set(false);
     } catch (e) { this.err.set(failureText(this.t, e)); } finally { this.busy.set(false); }

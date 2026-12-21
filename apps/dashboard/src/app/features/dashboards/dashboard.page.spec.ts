@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
@@ -190,6 +191,31 @@ describe('DashboardPage saves', () => {
     gate.next(dash(['b', 'c'])); gate.complete(); await flush();
     expect(api.updateDashboard).toHaveBeenCalledTimes(1);
     expect(toasts.show).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('DashboardPage and other editors', () => {
+  it('sends the version each list was made from, so the server can refuse a stale one', async () => {
+    let n = 1;
+    const { page, api, toasts, i18n, state } = await setup((b) => {
+      if (n === 2) { n++; state.server = dash(['b', 'c', 'd'], 'Main', '9'); return throwError(() => new HttpErrorResponse({ status: 409, error: { error: 'dashboard_changed' } })); }
+      return of({ ...dash([], 'Main', `v${++n}`), widgets: b.widgets! });
+    });
+    page.remove(0); page.remove(1); await flush(); // the second one is refused
+    page.move(0, 1); await flush();
+    expect(api.updateDashboard.mock.calls.map((c) => (c[2] as { updatedAt?: string }).updatedAt)).toEqual(['1', 'v2', '9']);
+    expect(toasts.show).toHaveBeenCalledWith(i18n.t('dashboards.conflict'), 'error');
+    expect(ids(api.updateDashboard.mock.calls[2][2].widgets)).toEqual(['c', 'b', 'd']); // the widget added elsewhere is still there
+  });
+
+  it('goes back to the list when another project is chosen, not on the first load', async () => {
+    const { project, f } = await setup(() => of(dash([])));
+    const nav = TestBed.inject(Router).navigate as unknown as ReturnType<typeof vi.fn>;
+    expect(nav).not.toHaveBeenCalled();
+    project.set({ id: 'p1' }); f.detectChanges(); // the same project, refreshed
+    expect(nav).not.toHaveBeenCalled();
+    project.set({ id: 'p2' }); f.detectChanges();
+    expect(nav).toHaveBeenCalledWith(['/dashboards'], { queryParams: {} });
   });
 });
 

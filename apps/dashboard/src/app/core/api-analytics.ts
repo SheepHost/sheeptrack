@@ -122,7 +122,8 @@ export class AnalyticsApi {
   dashboards(p: string) { return this.http.get<Dashboard[]>(this.p(p, '/dashboards')); }
   dashboard(p: string, id: string) { return this.http.get<Dashboard>(this.p(p, `/dashboards/${seg(id)}`)); }
   createDashboard(p: string, b: { name: string; widgets?: Widget[] }) { return this.http.post<Dashboard>(this.p(p, '/dashboards'), b); }
-  updateDashboard(p: string, id: string, b: { name?: string; widgets?: Widget[] }) { return this.http.patch<Dashboard>(this.p(p, `/dashboards/${seg(id)}`), b); }
+  /** `updatedAt`: the version the list was edited from; the server answers 409 when the dashboard changed since. */
+  updateDashboard(p: string, id: string, b: { name?: string; widgets?: Widget[]; updatedAt?: string }) { return this.http.patch<Dashboard>(this.p(p, `/dashboards/${seg(id)}`), b); }
   deleteDashboard(p: string, id: string) { return this.http.delete<void>(this.p(p, `/dashboards/${seg(id)}`)); }
   dashboardResults(p: string, id: string) { return this.http.get<WidgetResult[]>(this.p(p, `/dashboards/${seg(id)}/results`)); }
   private reports(p: string, id: string, rest = '') { return this.p(p, `/dashboards/${seg(id)}/report-schedules${rest}`); }

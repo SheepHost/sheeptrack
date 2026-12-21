@@ -207,7 +207,7 @@ export class DashboardPage {
     try {
       const widgets = edit(this.widgets());
       if (!widgets) return; // the target widget is already gone, or nothing would change
-      const x = await firstValueFrom(this.api.updateDashboard(p, id, { widgets }));
+      const x = await firstValueFrom(this.api.updateDashboard(p, id, { widgets, updatedAt: this.d.data()?.updatedAt }));
       if (here()) this.d.data.set(x);
     } catch (e) {
       this.toasts.show(failureText(this.t, e), 'error');
