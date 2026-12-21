@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ConsentContent, ConsentLogRow } from '../../core/api-product';
 import { acceptanceStats, contrast, onPrimary, validateContent, withCategory } from './consent.model';
 
@@ -22,12 +22,32 @@ describe('consent model', () => {
     expect(contrast('red', '#fff')).toBeNull();
     expect(onPrimary('#ffff00')).toBe('#000');
     expect(onPrimary('#007c80')).toBe('#fff');
+    expect(onPrimary('#ff8800')).toBe('#000'); // luminance 0.40: black, as the SDK
+    expect(onPrimary('')).toBe('#fff');
   });
   it('counts the latest decision per visitor', () => {
     const s = acceptanceStats([log('a', true, true), log('a', false), log('b', true, true), log('c', false)]);
     expect(s.decisions).toBe(3);
-    expect([s.acceptAll, s.refuseAll]).toEqual([0, 1]); // absent categories count as refused
+    expect([s.acceptAll, s.refuseAll]).toEqual([2, 1]);
     expect(s.categories.find((c) => c.key === 'analytics')).toMatchObject({ accepted: 2, refused: 1 });
+  });
+  it('counts only the categories the banner version offered', () => {
+    const versions = [{ version: 1, publishedAt: '', categories: ['necessary', 'analytics'] }, { version: 2, publishedAt: '', categories: ['necessary', 'analytics', 'replay', 'marketing'] }];
+    const v2 = (id: string, choices: Record<string, boolean>): ConsentLogRow => ({ ...log(id, true), policyVersion: 2, choices });
+    // Android sends every category, offered or not; optIn(['analytics']) sends only the accepted one.
+    const s = acceptanceStats([log('a', true), v2('b', { analytics: true, replay: true, marketing: true, personalization: false }), v2('c', { analytics: true })], versions);
+    expect([s.decisions, s.acceptAll, s.refuseAll]).toEqual([3, 2, 0]);
+    expect(s.categories).toEqual([
+      { key: 'analytics', accepted: 3, refused: 0, rate: 1 }, { key: 'replay', accepted: 1, refused: 1, rate: 0.5 }, { key: 'marketing', accepted: 1, refused: 1, rate: 0.5 },
+    ]);
+  });
+  it('refuses a colour the browser does not know, and a logo over http', () => {
+    const at = (style: object) => { const c = base(); c.settings.style = style; return Object.keys(validateContent(c)); };
+    expect(at({ primary: '#abc', background: '#aabbccdd', text: 'teal', logo_url: 'https://a.example/l.png' })).toEqual([]);
+    expect(at({ primary: '#12345' })).toEqual(['style.primary']);
+    expect(at({ logo_url: 'http://a.example/l.png' })).toEqual(['style.logo']);
+    vi.stubGlobal('CSS', { supports: (_p: string, v: string) => v !== 'tealish' });
+    try { expect(at({ primary: 'tealish' })).toEqual(['style.primary']); expect(at({ primary: 'teal' })).toEqual([]); } finally { vi.unstubAllGlobals(); }
   });
   it('adds and removes optional categories but never necessary', () => {
     const c = withCategory(base(), 'replay', true);

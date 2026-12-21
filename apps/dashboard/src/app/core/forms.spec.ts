@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { focusFirstError, parseDecimal } from './forms';
+import { dayBound, focusFirstError, parseDecimal } from './forms';
 
 describe('parseDecimal', () => {
   it('accepts a comma or a point, and nothing that is not a number', () => {
@@ -19,5 +19,14 @@ describe('focusFirstError', () => {
   it('does nothing without an error, and does not fail on a message with no field before it', () => {
     expect(page('<input id="a">')).toBe('');
     expect(page('<p role="alert">x</p><input id="a">')).toBe('');
+  });
+});
+
+describe('dayBound', () => {
+  it('is the local day, not the UTC one', () => {
+    expect(dayBound('2026-03-29', '00:00:00.000')).toBe(new Date(2026, 2, 29).toISOString());
+    expect(dayBound('2026-03-29', '23:59:59.999')).toBe(new Date(2026, 2, 29, 23, 59, 59, 999).toISOString());
+    expect(dayBound('', '00:00:00.000')).toBeUndefined();
+    expect(dayBound('nope', '00:00:00.000')).toBeUndefined();
   });
 });

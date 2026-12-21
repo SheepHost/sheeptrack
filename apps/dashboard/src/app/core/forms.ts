@@ -11,3 +11,6 @@ export function focusFirstError(root: ParentNode): void {
   (field ?? first).scrollIntoView?.({ block: 'center' });
   field?.focus({ preventScroll: true });
 }
+
+/** ISO instant of a time on the day of an `<input type="date">`, in the time zone of the person who typed it (the dates on screen are local too). */
+export const dayBound = (day: string, time: string): string | undefined => { const d = day ? new Date(`${day}T${time}`) : null; return d && !Number.isNaN(d.getTime()) ? d.toISOString() : undefined; };

@@ -113,7 +113,7 @@ export interface ConsentSettings {
 export interface ConsentContent { categories: { key: ConsentCategory; required: boolean }[]; texts: Record<string, BannerText>; settings: ConsentSettings }
 export interface ConsentState {
   draft: { version: number } | null; published: { version: number; publishedAt: string } | null;
-  working: ConsentContent & { version: number }; versions: { version: number; publishedAt: string }[];
+  working: ConsentContent & { version: number }; /** Published ones, with the categories their banner offered. */ versions: { version: number; publishedAt: string; categories?: string[] }[];
 }
 export interface ConsentLogRow { id: string; consentId: string; ts: string; policyVersion: number; choices: Record<string, boolean>; country: string | null; source: string }
 export interface ConsentLogQuery { from?: string; to?: string; consentId?: string; source?: string; country?: string; policyVersion?: number; limit?: number; cursor?: string }

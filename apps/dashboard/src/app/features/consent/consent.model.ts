@@ -1,5 +1,5 @@
 // Pure helpers for the consent screens: validation (mirrors apps/server/src/consent/consent.lib.ts), colours, acceptance stats.
-import type { ConsentCategory, ConsentContent, ConsentLogRow } from '../../core/api-product';
+import type { ConsentCategory, ConsentContent, ConsentLogRow, ConsentState } from '../../core/api-product';
 
 export const CATEGORY_KEYS: ConsentCategory[] = ['necessary', 'analytics', 'replay', 'personalization', 'marketing'];
 export const TEXT_FIELDS = ['title', 'body', 'accept_all', 'reject_all', 'customize', 'save', 'manage'] as const;
@@ -55,21 +55,27 @@ export function validateContent(c: ConsentContent): Record<string, string> {
 export interface CategoryStat { key: string; accepted: number; refused: number; rate: number }
 export interface ConsentStats { decisions: number; acceptAll: number; refuseAll: number; categories: CategoryStat[] }
 
-/** Counts the latest decision of each visitor (`rows` newest first, as the API returns them); withdraw rows count as refusals. */
-export function acceptanceStats(rows: ConsentLogRow[]): ConsentStats {
+/** Categories a visitor could choose: those of the banner version they answered. Unknown version: those the entry itself speaks of. */
+export const offered = (r: ConsentLogRow, versions: ConsentState['versions']): string[] => {
+  const v = versions.find((x) => x.version === r.policyVersion)?.categories;
+  return CATEGORY_KEYS.filter((k) => k !== 'necessary' && (v ? v.includes(k) : k in r.choices));
+};
+
+/** Counts the latest decision of each visitor (`rows` newest first, as the API returns them); withdraw rows count as refusals. A category their banner did not offer counts neither way. */
+export function acceptanceStats(rows: ConsentLogRow[], versions: ConsentState['versions'] = []): ConsentStats {
   const latest = new Map<string, ConsentLogRow>();
   for (const r of rows) if (!latest.has(r.consentId)) latest.set(r.consentId, r);
-  const optional = CATEGORY_KEYS.filter((k) => k !== 'necessary');
-  const cats = optional.map((key) => ({ key, accepted: 0, refused: 0, rate: 0 }));
+  const cats = CATEGORY_KEYS.filter((k) => k !== 'necessary').map((key) => ({ key, accepted: 0, refused: 0, rate: 0 }));
   let acceptAll = 0, refuseAll = 0;
   for (const r of latest.values()) {
-    const ok = optional.map((k) => !!r.choices[k]);
-    ok.forEach((v, i) => (v ? cats[i].accepted++ : cats[i].refused++));
+    const keys = offered(r, versions), ok = keys.map((k) => !!r.choices[k]);
+    for (const c of cats) if (keys.includes(c.key)) { if (r.choices[c.key]) c.accepted++; else c.refused++; }
+    if (!keys.length) continue;
     if (ok.every(Boolean)) acceptAll++;
     if (!ok.some(Boolean)) refuseAll++;
   }
   for (const c of cats) c.rate = c.accepted + c.refused ? c.accepted / (c.accepted + c.refused) : 0;
-  return { decisions: latest.size, acceptAll, refuseAll, categories: cats };
+  return { decisions: latest.size, acceptAll, refuseAll, categories: cats.filter((c) => c.accepted + c.refused) };
 }
 
 export const withCategory = (c: ConsentContent, key: ConsentCategory, on: boolean): ConsentContent => ({
