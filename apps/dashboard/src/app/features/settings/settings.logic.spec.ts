@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Project } from '../../core/models';
-import { agentPrompt, agentPrompts, siteOrigin, diffPatch, firstEvent, fromPercent, hasEvents, mcpSnippet, parseNumber, parseOrigins, parseRepo, parseParentOrigins, snippetFor, toPercent } from './settings.logic';
+import { agentPrompt, agentPrompts, siteOrigin, diffPatch, firstEvent, fromPercent, hasEvents, isSelectorList, mcpSnippet, parseNumber, parseOrigins, parseRepo, parseParentOrigins, snippetFor, toPercent } from './settings.logic';
 
 describe('parseOrigins', () => {
   it('accepts hosts, wildcards and ports, drops trailing slashes and duplicates', () => {
@@ -9,6 +9,13 @@ describe('parseOrigins', () => {
   });
   it('reports invalid entries', () => {
     expect(parseOrigins('example.com\nhttps://ok.io\nhttps://a.com/path').invalid).toEqual(['example.com', 'https://a.com/path']);
+  });
+});
+
+describe('isSelectorList', () => {
+  it('accepts what a browser parses and refuses typos, an empty part and an open bracket', () => {
+    for (const s of ['.card', '#a > .b, [data-x="1,2"]', ':is(.a, .b)']) expect(isSelectorList(s), s).toBe(true);
+    for (const s of ['.a[', '.a, , .b', '.a,', '[foo', '.a{', '<div>']) expect(isSelectorList(s), s).toBe(false);
   });
 });
 

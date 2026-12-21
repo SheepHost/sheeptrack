@@ -10,7 +10,7 @@ import { Workspace } from '../../core/workspace';
 import { Button, ConfirmSheet, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
 import { Select } from '../../ui/select';
 import { SettingsApi } from './settings.api';
-import { diffPatch, fromPercent, parseLines, parseOrigins, parseParentOrigins, toPercent } from './settings.logic';
+import { diffPatch, fromPercent, isSelectorList, parseLines, parseOrigins, parseParentOrigins, toPercent } from './settings.logic';
 import { Textarea } from './textarea';
 import { SettingsNoProject } from './no-project';
 import { SettingsRetention } from './settings-retention';
@@ -67,7 +67,7 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
               <div class="stack" [class.off]="!replayOn()">
                 <st-input [label]="t('settings.replayRate')" inputmode="decimal" [(value)]="replayRate" [error]="rateError(replayRate())" />
                 <label class="row"><st-toggle [label]="t('settings.maskInputs')" [(checked)]="maskInputs" /> {{ t('settings.maskInputs') }}</label>
-                <st-input [label]="t('settings.blockSelector')" [(value)]="blockSelector" />
+                <st-input [label]="t('settings.blockSelector')" [(value)]="blockSelector" [error]="selectorError()" />
                 <p class="muted small">{{ t('settings.maskHint') }}</p>
                 <fieldset class="levels">
                   <legend class="lbl">{{ t('settings.consoleLevels') }}</legend>
@@ -160,12 +160,13 @@ export class SettingsProjectPage {
     const { invalid } = parseParentOrigins(this.iframeParents());
     return this.replayIframes() && invalid.length ? this.t('settings.iframeParentsInvalid', { list: invalid.join(', ') }) : '';
   });
+  protected readonly selectorError = computed(() => { const s = this.blockSelector().trim(); return s && !isSelectorList(s) ? this.t('settings.blockSelectorInvalid') : ''; });
   protected rateError(v: string): string { return fromPercent(v) === null ? this.t('settings.percentInvalid') : ''; }
 
   /** The PATCH body the form currently describes, or null when a field is invalid. */
   private readonly next = computed<ProjectPatch | null>(() => {
     const p = this.project();
-    if (!p || this.nameError() || this.originsError() || this.parentsError()) return null;
+    if (!p || this.nameError() || this.originsError() || this.parentsError() || this.selectorError()) return null;
     const rates = [fromPercent(this.eventRate()), fromPercent(this.sessionRate()), fromPercent(this.replayRate())];
     if (rates.includes(null)) return null;
     const saved = p.settings.replay, parents = parseParentOrigins(this.iframeParents()).origins;

@@ -992,6 +992,7 @@
   "settings.replayRate": "Sessions recorded (%)",
   "settings.maskInputs": "Mask all form inputs",
   "settings.blockSelector": "Blocked elements (CSS selector)",
+  "settings.blockSelectorInvalid": "Invalid CSS selector, it would be ignored. Example: .card, [data-private]",
   "settings.maskHint": "Blocked elements are never recorded. Add data-pt-block to any element, or set your own selector.",
   "settings.consoleLevels": "Console levels captured",
   "settings.consoleHint": "Applies to the web SDK when the site does not set the console option itself. console.log often carries personal data.",

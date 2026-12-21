@@ -75,3 +75,11 @@ test('RotatePublicKeyDto, CreateApiKeyDto and ProjectRoleDto', async () => {
   assert.deepEqual(await bad(ProjectRoleDto, { role: 'owner' }), ['role'], 'owner cannot be a project override');
   assert.deepEqual(await bad(ProjectRoleDto, {}), ['role']);
 });
+
+test('settings: the replay mask selectors must be valid lists (hiding is a privacy setting: a typo must not pass silently)', async () => {
+  const mask = (m: unknown) => ({ settings: { replay: { mask: m } } });
+  for (const s of ['.card', '#a > .b, [data-x="1,2"]', ':is(.a, .b):not(.c)', '.sm\\:hidden', "[title='it)s']", '.a::before', '', '  ']) for (const k of ['block_selector', 'text_selector']) await ok(UpdateProjectDto, mask({ [k]: s }), `${k} ${s}`);
+  for (const s of ['.a[', '.a, , .b', '.a,', ',', '.a)', '.a:is(.b', '[x="1]', '.a{display:none}', 5, ['.a']]) for (const k of ['block_selector', 'text_selector']) assert.deepEqual(await bad(UpdateProjectDto, mask({ [k]: s })), ['settings'], `${k} ${s}`);
+  for (const settings of [{}, { replay: null }, { replay: { enabled: false } }, { replay: { mask: { all_inputs: false, block_selector: null } } }]) await ok(UpdateProjectDto, { settings });
+  assert.match((await validationErrors(UpdateProjectDto, mask({ block_selector: '.a[' })))[0], /settings\.replay\.mask\.block_selector must be a valid CSS selector/);
+});

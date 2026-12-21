@@ -20,6 +20,11 @@ export function parseParentOrigins(text: string): { origins: string[]; invalid: 
   return { origins, invalid };
 }
 
+/** A CSS selector list the browser can parse. One more selector is appended because CSS closes an open bracket at the end of the text by itself. */
+export function isSelectorList(text: string): boolean {
+  try { document.createElement('i').matches(`${text},i`); return true; } catch { return false; }
+}
+
 /**
  * What people type as "my site" -> the origin the server checks. Accepts a bare domain (https assumed), a full URL with
  * path/query, or a local dev address. Null when it cannot be a web origin.
