@@ -37,6 +37,8 @@ export function hasUnstorableText(v: unknown): boolean {
   return false;
 }
 
+export const UNSTORABLE_TEXT = 'Text contains a NUL character or an unpaired surrogate, which cannot be stored';
+
 /**
  * Global guard of the JSON API (dashboard, REST, MCP): a body or query string carrying a NUL or a lone surrogate would fail in
  * the database as a 500 on whatever route stores or compares it (property filters, names, settings...), so it is a 400 here.
@@ -48,7 +50,7 @@ export class UnstorableTextInterceptor implements NestInterceptor {
     if (ctx.getType() === 'http') {
       const req = ctx.switchToHttp().getRequest<Request>();
       if (hasUnstorableText(req.query) || (!Buffer.isBuffer(req.body) && hasUnstorableText(req.body))) {
-        throw new BadRequestException('Text contains a NUL character or an unpaired surrogate, which cannot be stored');
+        throw new BadRequestException(UNSTORABLE_TEXT);
       }
     }
     return next.handle();

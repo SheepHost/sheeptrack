@@ -1,8 +1,9 @@
-import { Body, Controller, Delete, Get, HttpCode, Header, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Header, Param, Patch, Post, Put, Query, UseInterceptors } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { AlsoScope, Resource, Tenant, Capability, NoCapability } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { PERSONAL_DATA_DETAIL, cohortNamesPeople, refusePersonalData } from '../auth/personal-data.js';
+import { MemberListBody } from './member-list-body.js';
 import { CohortsService } from './cohorts.service.js';
 import { CreateCohortDto, MembersQueryDto, SetMembersDto, UpdateCohortDto, type CohortDefinitionDto } from './dto.js';
 
@@ -27,6 +28,7 @@ export class CohortsController {
 
   @NoCapability()
   @Get() list(@Tenant() t: TenantStore, @Param('projectId') pid: string) { return this.svc.list(t.orgId!, pid); }
+  @UseInterceptors(MemberListBody)
   @Post() create(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Body() d: CreateCohortDto) { refuseValueRules(t, d.definition); refuseMemberList(t, d); return this.svc.create(t.orgId!, pid, d, t.principal); }
   @NoCapability()
   @Get(':id') get(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string) { return this.svc.get(t.orgId!, pid, id); }
@@ -49,6 +51,7 @@ export class CohortsController {
   csv(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string) { return this.svc.csv(t.orgId!, pid, id); }
 
   /** Static cohorts: replaces the member list (JSON ids and/or CSV text). */
+  @UseInterceptors(MemberListBody)
   @Put(':id/members')
   setMembers(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string, @Body() d: SetMembersDto) { refuseMemberList(t, d); return this.svc.setStaticMembers(t.orgId!, pid, id, d, t.principal); }
 }
