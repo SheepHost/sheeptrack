@@ -267,7 +267,7 @@ When the category is granted (and the fresh configuration is loaded), the script
 | Attribute | On | Effect |
 |---|---|---|
 | `data-pt-event="name"` | A clickable element (or an ancestor of it) | Each click sends an event named `name` (cut to 100 characters) with the `selector`, besides the `$autocapture`. The element counts as clickable for dead-click detection. |
-| `data-pt-mask` | Any element | Its text is masked in the replay. |
+| `data-pt-mask` | Any element | Its text is masked in the replay, with the labels of the `<input>` buttons in it. |
 | `data-pt-block` | Any element | Not recorded in the replay, and clicks inside it are not captured at all. |
 | `data-pt-category="analytics"` | `<script type="text/plain">` | The script runs only once that consent category is granted. |
 | `data-pt-consent-open` | A link or button | A click reopens the banner and replaces the floating "Manage my cookies" button. |

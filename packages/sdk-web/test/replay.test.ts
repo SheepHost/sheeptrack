@@ -273,6 +273,42 @@ it('an <input> button keeps its label (snapshot, mutation, change of value); typ
   for (const s of ['jane.doe', 'typed secret', 'no type', 'late secret', 'changed secret']) expect(all, s).not.toContain(s);
 });
 
+it('the label of an <input> button is masked where the page masks its text: data-pt-mask, the project\'s selector, a shadow root in it, changes and added nodes', async () => {
+  document.body.innerHTML = `<form><input type="submit" value="PLAIN one"></form>
+    <div data-pt-mask><input type="submit" id="m" value="HIDE snapshot"><div id="host"></div></div>
+    <div class="private"><p><input type="button" id="s" value="HIDE selector"></p></div><input type="reset" data-pt-mask value="HIDE itself"><p class="rr-mask"><input type="submit" value="HIDE rr"></p>
+    <input type="submit" id="p" value="PLAIN two">`;
+  document.getElementById('host')!.attachShadow({ mode: 'open' }).innerHTML = '<input type="submit" value="HIDE shadow">';
+  const chunks: string[] = [];
+  const base = ctxFor(chunks);
+  const h = start({ ...base, cfg: { ...base.cfg, mask: { ...base.cfg.mask, text_selector: '.private' } } });
+  document.querySelector('[data-pt-mask]')!.insertAdjacentHTML('beforeend', '<input type="submit" value="HIDE added">');
+  document.querySelector('.private')!.insertAdjacentHTML('beforeend', '<b><input type="reset" value="HIDE nested"></b>');
+  document.body.insertAdjacentHTML('beforeend', '<input type="submit" value="PLAIN added">');
+  document.getElementById('m')!.setAttribute('value', 'HIDE attribute');
+  document.getElementById('s')!.setAttribute('value', 'HIDE attribute too');
+  document.getElementById('p')!.setAttribute('value', 'PLAIN attribute');
+  await vi.advanceTimersByTimeAsync(10);
+  (document.getElementById('m') as HTMLInputElement).value = 'HIDE property';
+  (document.getElementById('p') as HTMLInputElement).value = 'PLAIN property';
+  await vi.advanceTimersByTimeAsync(5000);
+  h.pause();
+  await vi.advanceTimersByTimeAsync(10);
+  const all = chunks.join('');
+  for (const s of ['PLAIN one', 'PLAIN two', 'PLAIN added', 'PLAIN attribute', 'PLAIN property']) expect(all, s).toContain(s);
+  expect(all).not.toContain('HIDE');
+});
+
+it('a button whose node is not known is masked', () => {
+  const button = () => ({ tagName: 'input', id: 987654, attributes: { type: 'submit', value: 'Pay now' }, childNodes: [] });
+  const ev = { type: 3, data: { source: 0, adds: [{ node: button() }], attributes: [{ id: 987654, attributes: { value: 'Pay now' } }] } };
+  scrubEvent(ev, []);
+  expect(JSON.stringify(ev)).not.toContain('Pay now');
+  const input = (id: number) => scrubEvent({ type: 3, data: { source: 5, id, text: 'some text' } }, []).data.text;
+  expect(input(-1)).toBe('********');
+  expect(input(987654)).toBe('some text'); // from a cross-origin iframe, which has scrubbed it already
+});
+
 it('an inline style keeps its rules and asset names; addresses and JWTs in it are replaced in place, in a snapshot and in changes', () => {
   const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP';
   const css = `width:40px;background:url(/logo@2x.png);--u:"jane.doe@example.com";mask:url(/a?t=${jwt});cursor:url(/u/jane.doe@example.com.png)`;
