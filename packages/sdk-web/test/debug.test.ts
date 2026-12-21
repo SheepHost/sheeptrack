@@ -125,10 +125,10 @@ it('strips sensitive params from error filename/message/stack and applies remote
   sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, console: false });
   await tick(10);
   dispatchEvent(new ErrorEvent('error', {
-    filename: 'https://x.test/a.js?token=S1', message: 'fail at https://u:PW9@x.test/p?email=a@b.c&k=1:3:4',
-    error: Object.assign(new Error('e'), { stack: 'Error: e\n at f (https://x.test/a.js?token=S2:10:5)' }),
+    filename: 'https://x.test/a.js?token=S1', message: 'Uncaught Error: fail at https://u:PW9@x.test/p?email=a@b.c&k=1:3:4',
+    error: Object.assign(new Error('fail at https://u:PW9@x.test/p?email=a@b.c&k=1:3:4'), { stack: 'Error: e\n at f (https://x.test/a.js?token=S2:10:5)' }),
   }));
-  dispatchEvent(new ErrorEvent('error', { message: 'rel (/cb?Token=ZZ9&x=1) and /y;sid=QQ7 abs https://x.test/z?token=AT1&p=1;sid=SM2 enc https://x.test/e?a=1%3Bsid%3DEN3 pct /r?token=ab%2BPC4%2Fx:9 (/s?sid=x:1:2:3PL5)', error: new Error('r') }));
+  dispatchEvent(new ErrorEvent('error', { message: 'Uncaught Error: rel (/cb?Token=ZZ9&x=1) and /y;sid=QQ7 abs https://x.test/z?token=AT1&p=1;sid=SM2 enc https://x.test/e?a=1%3Bsid%3DEN3 pct /r?token=ab%2BPC4%2Fx:9 (/s?sid=x:1:2:3PL5)', error: new Error('rel (/cb?Token=ZZ9&x=1) and /y;sid=QQ7 abs https://x.test/z?token=AT1&p=1;sid=SM2 enc https://x.test/e?a=1%3Bsid%3DEN3 pct /r?token=ab%2BPC4%2Fx:9 (/s?sid=x:1:2:3PL5)') }));
   await fetch('https://app.test/api?foo=1&p=1');
   await tick(6000);
   const evs = be.events().flatMap((c) => c.body.batch);
@@ -218,7 +218,7 @@ it('relative and scheme-less signed URLs (X-Amz-*, X-Goog-*) are masked in $cons
   sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, console: ['error'] });
   await tick(10);
   console.error('put /upload?X-Amz-Signature=SIG2&X-Amz-Security-Token=TOK2&part=3 and //bucket/o?X-Goog-Signature=SIG3&v=7 and (/g?x-goog-credential=CRED4&k=1)');
-  dispatchEvent(new ErrorEvent('error', { message: 'fail /up?x-amz-algorithm=ALG5&ok=1', error: Object.assign(new Error('e'), { stack: 'Error: e\n at f (//cdn.test/o?X-Goog-Expires=EXP6:10:5)' }) }));
+  dispatchEvent(new ErrorEvent('error', { message: 'Uncaught Error: fail /up?x-amz-algorithm=ALG5&ok=1', error: Object.assign(new Error('fail /up?x-amz-algorithm=ALG5&ok=1'), { stack: 'Error: e\n at f (//cdn.test/o?X-Goog-Expires=EXP6:10:5)' }) }));
   await tick(1100);
   await tick(5000);
   const evs = be.events().flatMap((c) => c.body.batch);
@@ -227,4 +227,23 @@ it('relative and scheme-less signed URLs (X-Amz-*, X-Goog-*) are masked in $cons
   expect(evs.find((e: any) => e.event === '$console').props.message).toContain('/upload?X-Amz-Signature=[redacted]&X-Amz-Security-Token=[redacted]&part=3');
   expect(all).toContain('v=7');
   expect(evs.find((e: any) => e.event === '$error').props.message).toContain('/up?x-amz-algorithm=[redacted]&ok=1');
+});
+
+it('an uncaught error keeps its own message, without the "Uncaught TypeError:" some browsers add: one bug, one fingerprint in every browser', async () => {
+  const be = mockFetch(baseCfg());
+  const sdk = await load();
+  sdk.init('pk', { host: 'https://st.test', pageviews: false, vitals: false, console: false });
+  await tick(10);
+  const stack = 'TypeError: x is null\n at pay (https://x.test/a.js:1:2)';
+  const fire = (message: string, error?: unknown) => dispatchEvent(new ErrorEvent('error', { message, error }));
+  fire('Uncaught TypeError: x is null', Object.assign(new TypeError('x is null'), { stack })); // Chrome
+  fire('TypeError: x is null', Object.assign(new TypeError('x is null'), { stack })); // Safari, Firefox
+  fire('Uncaught plain text', 'plain text'); // throw 'plain text'
+  fire('Uncaught Error', new Error('')); // throw new Error()
+  fire('Script error.'); // another origin: no error object
+  dispatchEvent(new Event('error')); // a page's own event, without a message
+  await tick(6000);
+  const errs = be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$error').map((e: any) => e.props);
+  expect(errs.map((e) => e.message)).toEqual(['x is null', 'x is null', 'plain text', 'Error', 'Script error.', '']);
+  expect(errs[0].fingerprint).toBe(errs[1].fingerprint);
 });

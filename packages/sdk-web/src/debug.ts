@@ -42,7 +42,8 @@ export function installDebug(capture: Capture, o: DebugOpts, onNav: (cb: () => v
       o.onError?.({ fingerprint, type });
       capture('$error', { message: trunc(urls(msg), 500), stack: trunc(urls(stk), 4000), type, fingerprint, release: o.release, filename: filename && cleanUrl(filename, o.drop()) });
     } catch { /* the SDK's own failure must not become an error of the page */ } };
-    addEventListener('error', (e) => err(e.error?.name || 'Error', e.message, e.error?.stack, e.filename));
+    // The error's own message: Chrome prefixes the event's with "Uncaught TypeError: ", which repeated the type and split one bug by browser.
+    addEventListener('error', (e) => err(e.error?.name || 'Error', e.error?.message || String(e.message ?? '').replace(/^Uncaught /, ''), e.error?.stack, e.filename));
     addEventListener('unhandledrejection', (e) => {
       const r = e.reason;
       err(r?.name || 'UnhandledRejection', r?.message ?? safe(r), r?.stack); // String(r) throws on a null-prototype object
