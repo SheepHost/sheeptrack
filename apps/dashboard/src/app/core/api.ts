@@ -57,7 +57,7 @@ export const apiInterceptor: HttpInterceptorFn = (req, next) => {
   return next(r).pipe(
     tap({ next: (e) => e.type === HttpEventType.Response && net.offline.set(false) }),
     catchError((e: HttpErrorResponse) => {
-      if (e.status === 0) net.offline.set(true);
+      net.offline.set(e.status === 0); // any answer, even an error, means the connection is back
       // Under /auth a 401 is an answer (wrong password, TOTP needed, and also "Invalid TOTP code" on the authenticated verify/disable calls): it must not sign the user out.
       if (e.status === 401 && !req.url.includes('/auth/')) net.unauthorized.update((n) => n + 1);
       if (e.status === 402 && e.error?.error === 'module_required' && typeof e.error.module === 'string') net.moduleRequired.update((p) => ({ module: e.error.module, n: (p?.n ?? 0) + 1 }));

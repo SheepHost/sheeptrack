@@ -54,6 +54,15 @@ describe('apiInterceptor', () => {
     expect(net.unauthorized()).toBe(before + 1);
   });
 
+  it('any answer means the connection is back, an error one too', () => {
+    http.get('/api/v1/me').subscribe({ error: () => undefined });
+    ctl.expectOne('/api/v1/me').error(new ProgressEvent('error'));
+    expect(net.offline()).toBe(true);
+    http.get('/api/v1/me').subscribe({ error: () => undefined });
+    ctl.expectOne('/api/v1/me').flush('x', { status: 401, statusText: 'Unauthorized' });
+    expect(net.offline()).toBe(false);
+  });
+
   it('other errors do not sign out; status 0 marks the app offline and the next answer brings it back', () => {
     const before = net.unauthorized();
     http.get('/api/v1/me').subscribe({ error: () => undefined });
