@@ -76,7 +76,7 @@ const CONSENT = '/settings/consent';
               </div>
             }
             @if (analysisView()) {
-              <st-date-range [chip]="true" [value]="range()" (valueChange)="setRange($event)" />
+              @if (analysisView() !== 'env') { <st-date-range [chip]="true" [zone]="ws.project()?.timezone" [value]="range()" (valueChange)="setRange($event)" /> }
               <!-- the visible word hides on narrow screens; the sr-only copy keeps the button's name there -->
               <button class="cap more" type="button" popovertarget="st-filters" [attr.aria-label]="moreCount() ? t('filters.moreLabel', { n: moreCount() }) : null">
                 <st-icon [icon]="icons.filter" [size]="16" /> <span class="lbl" aria-hidden="true">{{ t('filters.more') }}</span><span class="sr-only">{{ t('filters.more') }}</span>
@@ -84,9 +84,11 @@ const CONSENT = '/settings/consent';
               </button>
               <div id="st-filters" class="pop stack" popover role="group" [attr.aria-label]="t('filters.more')">
                 <st-select [options]="envOptions()" [value]="filters.value().env ?? ''" (valueChange)="filters.set({ env: $event || null })" [label]="t('filters.env')" />
-                <label class="ver"><span>{{ t('filters.version') }}</span>
-                  <input type="text" placeholder="1.4.0" [value]="filters.value().version ?? ''" (change)="filters.set({ version: $any($event.target).value.trim() || null })" />
-                </label>
+                @if (analysisView() !== 'env') {
+                  <label class="ver"><span>{{ t('filters.version') }}</span>
+                    <input type="text" placeholder="1.4.0" [value]="filters.value().version ?? ''" (change)="filters.set({ version: $any($event.target).value.trim() || null })" />
+                  </label>
+                }
               </div>
             }
           </ng-container>
@@ -346,10 +348,10 @@ export class Shell {
   protected toggleTheme(): void { this.settings.set({ theme: this.shownDark() ? 'light' : 'dark' }); }
   protected closeGithub(): void { (document.getElementById('st-github') as HTMLElement & { hidePopover?: () => void } | null)?.hidePopover?.(); }
   protected closeMenu(): void { (document.getElementById('st-account') as HTMLElement & { hidePopover?: () => void } | null)?.hidePopover?.(); }
-  /** Period, environment and version only mean something on views flagged `data.filters` (app.routes.ts). */
+  /** Period, environment and version only mean something on views flagged `data.filters` (app.routes.ts); 'env': the environment only (live feed). */
   protected readonly analysisView = toSignal(this.router.events.pipe(filter((e) => e instanceof NavigationEnd), map(() => this.flagged(this.router.routerState.snapshot.root))),
     { initialValue: this.flagged(this.router.routerState.snapshot.root) });
-  protected readonly moreCount = computed(() => (this.filters.value().env ? 1 : 0) + (this.filters.value().version ? 1 : 0));
+  protected readonly moreCount = computed(() => (this.filters.value().env ? 1 : 0) + (this.filters.value().version && this.analysisView() !== 'env' ? 1 : 0));
   protected readonly orgOptions = computed(() => this.ws.orgs().map((o) => ({ value: o.id, label: o.name })));
   protected readonly projectOptions = computed(() => {
     const org = this.filters.value().org;
@@ -468,9 +470,11 @@ export class Shell {
     ];
   }
 
-  private flagged(r: ActivatedRouteSnapshot): boolean {
-    for (let x: ActivatedRouteSnapshot | null = r; x; x = x.firstChild) if (x.data['filters']) return true;
-    return false;
+  /** The deepest route that says something wins: a child may show fewer filters than its section. */
+  private flagged(r: ActivatedRouteSnapshot): boolean | 'env' {
+    let out: boolean | 'env' = false;
+    for (let x: ActivatedRouteSnapshot | null = r; x; x = x.firstChild) out = x.data['filters'] ?? out;
+    return out;
   }
 
   protected setRange(r: DateRange): void { void this.filters.set({ range: r.range as RangeKey, from: r.from, to: r.to }); }
