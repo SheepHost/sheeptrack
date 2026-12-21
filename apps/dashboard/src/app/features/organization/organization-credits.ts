@@ -113,7 +113,7 @@ import { CreditsView, LedgerEntry, OrganizationApi } from './organization.api';
     .toggle-row { align-items: start; flex-wrap: nowrap; } .toggle-row > div { min-width: 0; }
     .balance { display: grid; gap: var(--sp-1); }
     .big { font-size: 1.75rem; font-weight: 650; letter-spacing: -0.01em; } .big.neg { color: var(--danger-text); }
-    .warn { color: var(--warning); }
+    .warn { color: var(--warning); } .err { color: var(--danger-text); }
     .plain { margin: 0; padding-left: 1.1rem; display: grid; gap: var(--sp-1); }
     .packs { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
     .pack { display: grid; gap: var(--sp-2); align-content: start; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); }

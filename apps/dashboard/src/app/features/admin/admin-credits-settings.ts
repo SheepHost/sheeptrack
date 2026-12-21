@@ -56,7 +56,7 @@ const MAX_PACKS = 6;
   styles: `
     h2 { margin: 0; } p { margin: 0; } fieldset { border: 0; padding: 0; margin: 0; min-width: 0; } legend { font-weight: 600; padding: 0; margin-bottom: var(--sp-2); }
     .pack { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); align-items: end; padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border); }
-    .pack .err { grid-column: 1 / -1; }
+    .pack .err { grid-column: 1 / -1; color: var(--danger-text); }
     .row { display: flex; gap: var(--sp-3); align-items: end; flex-wrap: wrap; } .cur { width: 8rem; }
     .three { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: var(--sp-3); }
   `,

@@ -142,6 +142,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
   styles: `
     h3 { font-size: var(--fs-15); margin-top: var(--sp-2); } h4 { font-size: var(--fs-15); margin: 0; }
     .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; } .between { justify-content: space-between; }
+    .err { color: var(--danger-text); }
     .usage { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
     .bar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; margin-top: var(--sp-1); }
     .bar span { display: block; height: 100%; background: var(--primary); transition: width var(--dur-standard) var(--ease); }
