@@ -1919,6 +1919,8 @@
   "admin.billing.add": "Add",
   "admin.billing.priceRequired": "Enter the price ID.",
   "admin.billing.priceAdded": "Price added.",
+  "admin.billing.priceAddedUnread": "Price added, but not on sale: Stripe could not read it. Check the id and the secret key.",
+  "admin.billing.priceAddedUnsellable": "Price added, but not on sale: it must be an active, monthly, flat-rate Stripe price.",
   "admin.billing.removePrice": "Remove",
   "admin.billing.removeConfirm": "Remove the price {id} from sale? Organizations already billed at this price keep their plan and their price. Add the same ID again to sell it again.",
   "admin.billing.priceRemoved": "Price removed.",

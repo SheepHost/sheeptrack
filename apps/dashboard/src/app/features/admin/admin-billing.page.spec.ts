@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { AdminApi, AdminPrice, AdminProduct } from './admin.api';
-import { AdminBillingPage } from './admin-billing.page';
+import { AdminBillingPage, addedKey } from './admin-billing.page';
 
 const price = (productKey: string, over: Partial<AdminPrice> = {}): AdminPrice => ({ stripePriceId: 'price_' + productKey, productKey, currency: 'eur', unitAmount: 1999, active: true, refreshedAt: null, createdAt: '2026-12-01T00:00:00Z', ...over });
 const product = (key: string, kind: AdminProduct['kind'], prices: AdminPrice[] = [], active = kind === 'plan'): AdminProduct => ({ key, kind, name: key, description: '', active, sortOrder: 1, prices });
@@ -28,5 +28,14 @@ describe('AdminBillingPage products', () => {
     expect(row(el, 'project')).toBeNull(); // nothing to manage
     expect(row(el, 'sso')!.querySelector('form')).toBeNull(); // an old price can still be removed
     expect(row(el, 'sso')!.querySelector('.prices button')).not.toBeNull();
+  });
+});
+
+describe('addedKey', () => {
+  it('says when the price that was added cannot be sold, and why', () => {
+    expect(addedKey(price('premium'))).toBe('admin.billing.priceAdded');
+    expect(addedKey(price('premium', { active: false }))).toBe('admin.billing.priceAddedUnsellable'); // yearly or archived
+    expect(addedKey(price('premium', { active: false, unitAmount: null }))).toBe('admin.billing.priceAddedUnsellable'); // tiered
+    expect(addedKey(price('premium', { active: false, unitAmount: null, currency: null }))).toBe('admin.billing.priceAddedUnread');
   });
 });

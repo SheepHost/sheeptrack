@@ -1919,6 +1919,8 @@
   "admin.billing.add": "Ajouter",
   "admin.billing.priceRequired": "Entrez l’identifiant du prix.",
   "admin.billing.priceAdded": "Prix ajouté.",
+  "admin.billing.priceAddedUnread": "Prix ajouté, mais pas en vente : Stripe n’a pas pu le lire. Vérifiez l’identifiant et la clé secrète.",
+  "admin.billing.priceAddedUnsellable": "Prix ajouté, mais pas en vente : il faut un prix Stripe actif, mensuel et à montant fixe.",
   "admin.billing.removePrice": "Retirer",
   "admin.billing.removeConfirm": "Retirer le prix {id} de la vente ? Les organisations déjà facturées à ce prix gardent leur offre et leur prix. Ajoutez de nouveau le même identifiant pour le remettre en vente.",
   "admin.billing.priceRemoved": "Prix retiré.",
