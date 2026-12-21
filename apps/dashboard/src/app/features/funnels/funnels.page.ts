@@ -92,8 +92,8 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
                 @for (r of rows(); track r.index) {
                   <li>
                     <button type="button" class="bar" [class.sel]="selected() === r.index" [disabled]="!r.selectable" (click)="select(r.index)" [attr.aria-pressed]="selected() === r.index"
-                      [attr.aria-label]="r.event + ': ' + fmt(r.count) + ', ' + pct(r.fromFirst)">
-                      <span class="lbl"><span class="num idx">{{ r.index }}</span>{{ r.event }}@if (r.optional) { <em class="muted small"> {{ t('funnels.optional') }}</em> }</span>
+                      [attr.aria-label]="eventLabel(t, r.event) + ': ' + fmt(r.count) + ', ' + pct(r.fromFirst)">
+                      <span class="lbl"><span class="num idx">{{ r.index }}</span>{{ eventLabel(t, r.event) }}@if (r.optional) { <em class="muted small"> {{ t('funnels.optional') }}</em> }</span>
                       <span class="track">
                         @if (r.index > 1) { <span class="lost" [style.width.%]="r.prevWidth * 100"></span> }
                         <span class="fill" [style.transform]="'scaleX(' + r.width + ')'"></span>
@@ -205,6 +205,7 @@ export class FunnelsPage {
     return [`${d.windowValue} ${this.t('funnels.unit.' + d.windowUnit)}`, this.t(d.order === 'strict' ? 'funnels.strict' : 'funnels.loose'),
       ...(d.breakdown && this.pd.allowed() ? [this.t('funnels.by', { p: d.breakdown })] : []), ...(d.compare ? [this.t('funnels.compared')] : [])].join(' · ');
   });
+  protected readonly eventLabel = eventLabel;
   protected readonly dur = inject(I18n).duration;
   protected readonly round = (n: number) => Math.round(n * 10) / 10;
   protected fmt = (n: number) => this.i18n.number(n);

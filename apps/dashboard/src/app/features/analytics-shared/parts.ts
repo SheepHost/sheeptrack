@@ -62,6 +62,9 @@ export class AnalysisState {
   protected readonly sk = skeletonGate(() => this.loading() && !this.hasData());
 }
 
+/** An event under the name the editor gives it ("$pageview" reads as "Page view"); any other keeps the project's own name. */
+export const eventLabel = (t: (key: string) => string, name: string): string => (name === '$pageview' ? t('ana.pageview') : name);
+
 /**
  * Event-name field with project autocompletion (native datalist: keyboard and mobile friendly). `$pageview` reads as
  * "Page view". With `source="props"` it completes the property keys seen in the project instead (breakdowns).
@@ -84,7 +87,7 @@ export class EventInput {
   private readonly ws = inject(Workspace);
   private readonly t = inject(I18n).t;
   private readonly names = signal<string[]>([]);
-  protected readonly shown = (v: string) => (v === '$pageview' && this.source() === 'events' ? this.t('ana.pageview') : v);
+  protected readonly shown = (v: string) => (this.source() === 'events' ? eventLabel(this.t, v) : v);
   protected readonly options = computed(() => this.names().map(this.shown));
   protected readonly raw = (v: string) => (v === this.t('ana.pageview') && this.source() === 'events' ? '$pageview' : v);
   constructor() {
