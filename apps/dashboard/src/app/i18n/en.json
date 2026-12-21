@@ -293,6 +293,8 @@
   "retention.average": "Average",
   "retention.cohort": "Cohort",
   "retention.size": "Users",
+  "retention.day": "D{n}",
+  "retention.week": "W{n}",
   "common.close": "Close",
   "common.cancel": "Cancel",
   "common.confirm": "Confirm",

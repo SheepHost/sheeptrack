@@ -27,5 +27,14 @@ export function average(cohorts: RetentionCohort[], columns: number): (number | 
   });
 }
 
+/** Columns no cohort has reached yet are unknown, not 0 %: the curve stops at the last known one instead of falling to zero. */
+export function knownColumns(avg: (number | null)[]): number {
+  let n = avg.length;
+  while (n > 0 && avg[n - 1] === null) n--;
+  return n;
+}
+/** "D3" / "W3" ("J3" / "S3" in French): the heading of a retention column. */
+export const columnLabel = (t: (key: string, p?: Record<string, string | number>) => string, period: 'day' | 'week', n: number): string => t(period === 'week' ? 'retention.week' : 'retention.day', { n });
+
 /** 0-100 colour intensity of a cell, scaled to the strongest rate in the matrix so small rates stay readable. */
 export const intensity = (rate: number | null, max: number): number => (rate == null || max <= 0 ? 0 : Math.round(10 + 80 * Math.min(1, rate / max)));

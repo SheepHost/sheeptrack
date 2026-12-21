@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { average, buildQuery, DEFAULT_DRAFT, intensity } from './retention.logic';
+import { average, buildQuery, columnLabel, DEFAULT_DRAFT, intensity, knownColumns } from './retention.logic';
 
 describe('retention.logic', () => {
   it('weights the average by cohort size and skips unknown cells', () => {
@@ -30,5 +30,18 @@ describe('retention periods edge cases', () => {
     expect(periods(53)).toBe(52);
     expect(periods('12' as never)).toBe(12);
     expect(periods('abc' as never)).toBe(8);
+  });
+});
+
+describe('retention columns', () => {
+  it('stop at the last one a cohort has reached; a real 0 % and a gap before it are kept', () => {
+    expect(knownColumns([1, 0.4, null, null])).toBe(2);
+    expect(knownColumns([1, null, 0, null])).toBe(3);
+    expect(knownColumns([1, 0.5])).toBe(2);
+    expect(knownColumns([null])).toBe(0);
+  });
+  it('are named in the language of the page', () => {
+    const t = (k: string, p?: Record<string, string | number>) => `${k}:${p!['n']}`;
+    expect([columnLabel(t, 'day', 3), columnLabel(t, 'week', 0)]).toEqual(['retention.day:3', 'retention.week:0']);
   });
 });

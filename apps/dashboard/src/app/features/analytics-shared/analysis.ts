@@ -139,6 +139,9 @@ export function bucketLabel(b: string, interval: string, lang: string): string {
   return interval === 'hour' ? d.toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(lang, { day: 'numeric', month: 'short' });
 }
 
+/** A calendar day "2026-10-22" as a date of the active language, with its year (it is a day of the project, not an instant to convert). */
+export const dayLabel = (day: string, lang: string): string => new Date(`${day.slice(0, 10)}T00:00:00`).toLocaleDateString(lang, { day: 'numeric', month: 'short', year: 'numeric' });
+
 /**
  * Drop incomplete filters before sending: an empty key, a comparison (gt, gte, lt, lte) with no finite number yet, or an `in` with no item.
  * The server answers 400 for those, and the form sends them on every keystroke while the user is still typing.

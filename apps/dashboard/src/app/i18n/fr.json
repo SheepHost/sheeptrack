@@ -293,6 +293,8 @@
   "retention.average": "Moyenne",
   "retention.cohort": "Cohorte",
   "retention.size": "Utilisateurs",
+  "retention.day": "J{n}",
+  "retention.week": "S{n}",
   "common.close": "Fermer",
   "common.cancel": "Annuler",
   "common.confirm": "Confirmer",

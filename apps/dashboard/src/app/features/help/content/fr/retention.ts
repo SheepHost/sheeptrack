@@ -29,7 +29,7 @@ L'écran est [Rétention](/retention).`,
       id: 'read',
       title: 'Lire la matrice',
       body: `- Chaque ligne est une cohorte : les personnes dont le **premier** événement de départ dans la période tombe ce jour (ou cette semaine). La colonne « Utilisateurs » donne sa taille.
-- Les colonnes \`D0, D1, D2...\` (ou \`W0, W1...\`) comptent les périodes écoulées depuis le départ. \`D0\` est le jour même, \`D1\` le lendemain.
+- Les colonnes \`J0, J1, J2...\` (ou \`S0, S1...\`) comptent les périodes écoulées depuis le départ. \`J0\` est le jour même, \`J1\` le lendemain.
 - Une cellule affiche le pourcentage de la cohorte qui a fait l'événement de retour à cette période. Passez dessus pour voir le nombre de personnes. Plus la teinte est foncée, plus le taux est élevé, relativement au meilleur taux de la matrice.
 - La première ligne, « Moyenne », et la courbe au-dessus donnent la rétention moyenne par colonne, pondérée par la taille des cohortes.
 - Une cellule vide correspond à une période qui n'a pas encore eu lieu : ce n'est pas un zéro.`,
@@ -39,7 +39,7 @@ L'écran est [Rétention](/retention).`,
       title: 'Pièges et limites',
       body: `- Les cohortes se forment dans la **période** choisie en haut de page. Prenez-la assez longue pour avoir plusieurs cohortes : 7 jours donne 7 lignes en mode Jour, 1 ou 2 en mode Semaine.
 - Une personne n'appartient qu'à une cohorte, celle de son premier événement de départ dans la période.
-- Le retour est compté dès la période de départ. Si l'événement de retour diffère de l'événement de départ, \`D0\` n'est donc pas forcément à 100 % : il mesure ceux qui ont aussi fait l'événement de retour ce jour-là.
+- Le retour est compté dès la période de départ. Si l'événement de retour diffère de l'événement de départ, \`J0\` n'est donc pas forcément à 100 % : il mesure ceux qui ont aussi fait l'événement de retour ce jour-là.
 - Les jours et semaines suivent le fuseau horaire du projet ; les semaines commencent le lundi.
 - Avec peu de personnes par cohorte, les pourcentages varient beaucoup : regardez les effectifs avant de conclure.`,
     },
