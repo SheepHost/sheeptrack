@@ -74,19 +74,19 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
       } @else {
         <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!res()" [empty]="!!g() && g()!.steps[0].count === 0" [emptyTitle]="t('funnels.noData')" [emptyText]="t('funnels.noDataText')" (retry)="a.reload()">
           @if (g(); as grp) {
-            <div class="stats">
-              <st-stat [label]="t('funnels.entered')" [value]="grp.steps[0].count" />
-              <st-stat [label]="t('funnels.converted')" [value]="grp.steps[grp.steps.length - 1].count" />
-              <st-stat [label]="t('funnels.conversion')" [value]="round(grp.conversionRate * 100)" suffix="%" [delta]="delta()" />
-              <div class="med"><span class="small muted">{{ t('funnels.median') }}</span><span class="v num">{{ dur(grp.medianConversionSeconds) }}</span></div>
-            </div>
-
+            <!-- above the figures: with a breakdown, they are those of the group chosen here -->
             @if ((res()?.groups?.length ?? 0) > 1) {
               <div class="card groups">
                 <h2>{{ t('funnels.breakdown') }}</h2>
                 <st-segmented [options]="groupOptions()" [value]="'' + group()" [label]="t('funnels.breakdown')" (valueChange)="group.set(+$event)" />
               </div>
             }
+            <div class="stats">
+              <st-stat [label]="t('funnels.entered')" [value]="grp.steps[0].count" />
+              <st-stat [label]="t('funnels.converted')" [value]="grp.steps[grp.steps.length - 1].count" />
+              <st-stat [label]="t('funnels.conversion')" [value]="round(grp.conversionRate * 100)" suffix="%" [delta]="delta()" />
+              <div class="med"><span class="small muted">{{ t('funnels.median') }}</span><span class="v num">{{ dur(grp.medianConversionSeconds) }}</span></div>
+            </div>
 
             <section class="card" [attr.aria-label]="t('nav.funnels')">
               <ul class="bars">
@@ -177,7 +177,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
     .fill { background: var(--accent); }
     .lost { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 35%, transparent) 0 3px, transparent 3px 7px); border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-left: 0; }
     .pmark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: .7; }
-    .val { text-align: right; display: flex; justify-content: flex-end; gap: var(--sp-2); } .drop { margin: 0; padding-left: calc(min(200px, 24%) + var(--sp-5)); }
+    .val { text-align: right; display: flex; justify-content: flex-end; gap: var(--sp-2); } .drop { margin: 0; padding-left: calc(200px + var(--sp-2) + var(--sp-3)); }
     @media (max-width: 640px) { .bar { grid-template-columns: 1fr auto; } .track { grid-column: 1 / -1; grid-row: 2; } .drop { padding-left: var(--sp-2); } }
    
   `],
