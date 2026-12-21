@@ -39,6 +39,8 @@ const T = {
   },
 } as const;
 
+/** "Label: value", with the space French puts before the colon. */
+const line = (lang: Lang, label: string, value: string): string => `${label}${lang === 'fr' ? ' ' : ''}: ${value}`;
 const fill = (s: string, p: Record<string, string>) => s.replace(/\{(\w+)\}/g, (_, k: string) => p[k] ?? `{${k}}`);
 
 /** 1234.5 -> "1,234.5" / "1 234,5"; a funnel rate carries its percent sign. */
@@ -89,18 +91,18 @@ function lines(lang: Lang, c: NoticeCtx): string[] {
     leadOf(lang, c),
     '',
     `${describeMetric(lang, c.rule)} ${t.window[c.rule.window]}`,
-    `${t.current}: ${formatValue(lang, c.rule.metric, c.value)}`,
+    line(lang, t.current, formatValue(lang, c.rule.metric, c.value)),
   ];
-  if (pct) out.push(`${t.previous}: ${formatValue(lang, c.rule.metric, c.previous)}${changeSuffix(lang, c.changePct)}`);
-  out.push(`${t.condition}: ${describeCondition(lang, c.rule)}`);
+  if (pct) out.push(line(lang, t.previous, `${formatValue(lang, c.rule.metric, c.previous)}${changeSuffix(lang, c.changePct)}`));
+  out.push(line(lang, t.condition, describeCondition(lang, c.rule)));
   if (c.rule.metric === 'funnel_conversion') out.push('', t.pctNote);
   return out;
 }
 
-export const subjectOf = (lang: Lang, c: NoticeCtx): string => `[SheepTrack] ${T[lang][c.kind]}: ${c.rule.name} (${c.project})`;
+export const subjectOf = (lang: Lang, c: NoticeCtx): string => `[SheepTrack] ${line(lang, T[lang][c.kind], c.rule.name)} (${c.project})`;
 
 export function renderEmail(lang: Lang, c: NoticeCtx): { subject: string; text: string } {
-  return { subject: subjectOf(lang, c), text: [...lines(lang, c), '', `${T[lang].open}: ${c.link}`, ''].join('\n') };
+  return { subject: subjectOf(lang, c), text: [...lines(lang, c), '', line(lang, T[lang].open, c.link), ''].join('\n') };
 }
 
 /** Slack escapes: a name typed by a member must not become a mention (<!channel>) or a link. */
@@ -114,5 +116,5 @@ export function renderSlack(lang: Lang, c: NoticeCtx): string {
     rule: { ...c.rule, name: slackEscape(c.rule.name), eventName: c.rule.eventName ? slackEscape(c.rule.eventName) : c.rule.eventName, urlContains: c.rule.urlContains ? slackEscape(c.rule.urlContains) : c.rule.urlContains },
   };
   const [first, ...rest] = lines(lang, safe);
-  return [`*${T[lang][c.kind]}: ${safe.rule.name}*`, first, ...rest, '', `<${c.link}|${T[lang].open}>`].join('\n');
+  return [`*${line(lang, T[lang][c.kind], safe.rule.name)}*`, first, ...rest, '', `<${c.link}|${T[lang].open}>`].join('\n');
 }
