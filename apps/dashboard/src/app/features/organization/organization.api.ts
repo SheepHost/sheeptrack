@@ -15,6 +15,8 @@ export interface CustomRolesInfo { moduleActive: boolean; capabilities: Capabili
 export interface CustomRoleInput { name: string; description: string; baseRole: CustomRoleBase; removed: Capability[] }
 /** 409 of a delete while the role is in use: how many assignments need a replacement. */
 export interface RoleInUse { error: 'role_in_use'; members: number; projects: number }
+/** Only on an instance without a mail server: nothing was sent, whoever invites passes the link on. */
+export interface InvitationLink { link?: string }
 export interface Invitation { id: string; email: string; role: Role; expiresAt: string; createdAt: string }
 export interface AuditEntry { id: string; actor: string; action: string; target: string | null; metadata: Record<string, unknown>; ts: string }
 export interface AuditFilters { actor?: string; action?: string; q?: string; from?: string; to?: string }
@@ -150,9 +152,9 @@ export class OrganizationApi {
   deleteCustomRole(id: string, roleId: string, replaceWith?: string) { return this.http.delete<void>(this.u(id, `/custom-roles/${seg(roleId)}`), { params: replaceWith ? { replaceWith } : {} }); }
   /** null takes the custom role away: the member keeps its base as a built-in role. */
   assignCustomRole(id: string, userId: string, customRoleId: string | null) { return this.http.put<unknown>(this.u(id, `/members/${seg(userId)}/custom-role`), { customRoleId }); }
-  invite(id: string, email: string, role: Role) { return this.http.post<Invitation>(this.u(id, '/invitations'), { email, role }); }
+  invite(id: string, email: string, role: Role) { return this.http.post<Invitation & InvitationLink>(this.u(id, '/invitations'), { email, role }); }
   revokeInvitation(id: string, invId: string) { return this.http.delete<void>(this.u(id, `/invitations/${seg(invId)}`)); }
-  resendInvitation(id: string, invId: string) { return this.http.post<void>(this.u(id, `/invitations/${seg(invId)}/resend`), {}); }
+  resendInvitation(id: string, invId: string) { return this.http.post<InvitationLink>(this.u(id, `/invitations/${seg(invId)}/resend`), {}); }
   usage(id: string) { return this.http.get<Usage>(this.u(id, '/usage')); }
   /** Which premium modules this organization has (the same answer the server's guards use), and the licence state. */
   modules(id: string) { return this.http.get<ModulesInfo>(this.u(id, '/modules')); }

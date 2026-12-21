@@ -170,6 +170,14 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
       </form>
     </st-sheet>
 
+    <st-sheet [open]="!!link()" (openChange)="$event || link.set(null)" [title]="t('org.link.title')">
+      @if (link(); as l) {
+        <p class="small">{{ t('org.link.hint', { email: l.email }) }}</p>
+        <pre class="code" tabindex="0" data-testid="invitation-link">{{ l.url }}</pre>
+      }
+      <ng-container sheet-actions><button st-button variant="primary" type="button" (click)="toasts.copy(link()?.url ?? '', 'org.link.copied')">{{ t('org.link.copy') }}</button></ng-container>
+    </st-sheet>
+
     <st-sheet [(open)]="newOrg" [title]="t('org.new')">
       <form class="stack" (submit)="createOrg($event)" novalidate>
         <st-input [label]="t('projects.name')" [required]="true" [(value)]="orgName" [error]="nameError()" />
@@ -185,6 +193,7 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
       [danger]="true" [confirmLabel]="t('org.revoke')" (confirmed)="revoke()" />
   `,
   styles: `
+    .code { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
     .scroll { overflow-x: auto; } .card { min-width: 0; }
     .err { color: var(--danger-text); } .tight { gap: var(--sp-1); flex-wrap: nowrap; }
     .sel { min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
@@ -201,7 +210,7 @@ export class OrganizationPage {
   protected readonly ent = inject(Entitlements);
   private readonly authApi = inject(AuthApi);
   private readonly settingsApi = inject(SettingsApi);
-  private readonly toasts = inject(Toasts);
+  protected readonly toasts = inject(Toasts);
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly roles = ROLES;
@@ -228,6 +237,8 @@ export class OrganizationPage {
   protected readonly error = signal('');
   protected readonly busy = signal(false);
   protected readonly inviting = signal(false);
+  /** Invitation link to pass on by hand (instance without a mail server). */
+  protected readonly link = signal<{ email: string; url: string } | null>(null);
   protected readonly newOrg = signal(false);
   protected readonly removing = signal<Member | null>(null);
   protected readonly leaving = signal(false);
@@ -368,16 +379,20 @@ export class OrganizationPage {
     if (!EMAIL.test(this.email().trim())) { this.emailError.set(this.t('org.emailInvalid')); return; }
     this.busy.set(true);
     try {
-      await firstValueFrom(this.api.invite(o.id, this.email().trim(), this.inviteRole() as Role));
-      this.inviting.set(false); this.toasts.show(this.t('org.invited'), 'success'); await this.load();
+      const out = await firstValueFrom(this.api.invite(o.id, this.email().trim(), this.inviteRole() as Role));
+      this.inviting.set(false); this.sent(this.email().trim(), out.link, 'org.invited'); await this.load();
     } catch (err) { this.emailError.set(this.inviteError(err)); } finally { this.busy.set(false); }
   }
 
   protected async resend(i: Invitation): Promise<void> {
     const o = this.ws.org();
     if (!o) return;
-    try { await firstValueFrom(this.api.resendInvitation(o.id, i.id)); this.toasts.show(this.t('org.resent'), 'success'); await this.load(); }
+    try { const out = await firstValueFrom(this.api.resendInvitation(o.id, i.id)); this.sent(i.email, out?.link, 'org.resent'); await this.load(); }
     catch (err) { this.toasts.show(this.inviteError(err), 'error'); }
+  }
+
+  private sent(email: string, url: string | undefined, okKey: string): void {
+    if (url) this.link.set({ email, url }); else this.toasts.show(this.t(okKey), 'success');
   }
 
   /** Why a member change was refused: the last owner cannot leave (409), only an owner touches ownership (403), anything else is generic. */

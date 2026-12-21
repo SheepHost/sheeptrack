@@ -232,3 +232,42 @@ describe('organization page: first tab from the address', () => {
     expect(tab({})).toBe('members');
   });
 });
+
+describe('OrganizationPage invitations', () => {
+  async function setup(link?: string) {
+    const toasts = { show: vi.fn() };
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: Workspace, useValue: { org: signal({ id: 'o1', role: 'owner' }), project: signal(null), orgs: signal([]), can: () => true, orgCan: () => true } },
+        { provide: Auth, useValue: { tenancy: () => 'single' } },
+        { provide: OrganizationApi, useValue: { get: () => of({}), members: () => of([]), invitations: () => of([]), invite: () => of({ id: 'i1', link }), resendInvitation: () => of({ link }) } },
+        { provide: SettingsApi, useValue: {} },
+        { provide: Toasts, useValue: toasts },
+        { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap({}) } } },
+      ],
+    });
+    TestBed.overrideComponent(OrganizationPage, { set: { template: '', imports: [] } });
+    await TestBed.inject(I18n).ready;
+    const page = TestBed.createComponent(OrganizationPage).componentInstance as any;
+    page.email.set('kim@x.io');
+    return { page, toasts };
+  }
+
+  it('without a mail server the link is shown, nothing claims to have been sent', async () => {
+    const { page, toasts } = await setup('http://localhost/invitation/t');
+    await page.invite(new Event('submit'));
+    expect(page.link()).toEqual({ email: 'kim@x.io', url: 'http://localhost/invitation/t' });
+    page.link.set(null);
+    await page.resend({ id: 'i1', email: 'kim@x.io' });
+    expect(page.link()).toEqual({ email: 'kim@x.io', url: 'http://localhost/invitation/t' });
+    expect(toasts.show).not.toHaveBeenCalled();
+  });
+
+  it('with one, the usual confirmation and no link', async () => {
+    const { page, toasts } = await setup();
+    await page.invite(new Event('submit'));
+    await page.resend({ id: 'i1', email: 'kim@x.io' });
+    expect(page.link()).toBeNull();
+    expect(toasts.show).toHaveBeenCalledTimes(2);
+  });
+});
