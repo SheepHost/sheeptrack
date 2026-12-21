@@ -56,6 +56,10 @@ describe('install', () => {
     expect(snippetFor('html', 'pk_1', 'https://h')).toContain('data-key="pk_1"');
     expect(snippetFor('android', 'pk_1', 'https://h')).toContain('Options(host = "https://h")');
   });
+  it('every snippet that imports a package says how to install it', () => {
+    for (const fw of ['npm', 'astro', 'angular', 'react'] as const) expect(snippetFor(fw, 'pk_1', 'https://h'), fw).toMatch(/^npm install @sheeptrack\/web\n/);
+    expect(snippetFor('android', 'pk_1', 'https://h')).toMatch(/jitpack\.io[^]*implementation\("com\.github\.SheepHost\.sheeptrack:sheeptrack:/);
+  });
   it('detects received events in the tolerated shapes', () => {
     expect(hasEvents([{ id: 1 }])).toBe(true);
     expect(hasEvents({ rows: [{}] })).toBe(true);

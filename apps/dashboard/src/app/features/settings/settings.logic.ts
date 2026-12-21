@@ -70,14 +70,20 @@ export const FRAMEWORKS: Framework[] = ['html', 'npm', 'astro', 'angular', 'reac
 
 /** Integration snippets (FR-COL). `host` = the public URL of this instance, as returned by GET /projects/:id/snippet. */
 export function snippetFor(fw: Framework, key: string, host: string): string {
-  const init = `init('${key}', { host: '${host}' });`;
+  const init = `init('${key}', { host: '${host}' });`, install = 'npm install @sheeptrack/web\n\n';
   switch (fw) {
     case 'html': return `<script src="${host}/sdk/sheeptrack.js" data-key="${key}" data-host="${host}" defer></script>`;
-    case 'npm': return `npm install @sheeptrack/web\n\nimport { init } from '@sheeptrack/web';\n${init}`;
-    case 'astro': return `---\n// src/layouts/Base.astro\n---\n<script>\n  import { init } from '@sheeptrack/web';\n  ${init}\n</script>`;
-    case 'angular': return `// src/main.ts (before bootstrapApplication)\nimport { init } from '@sheeptrack/web';\n${init}`;
-    case 'react': return `// src/main.tsx (before createRoot)\nimport { init } from '@sheeptrack/web';\n${init}`;
-    case 'android': return `// Application.onCreate()\nSheepTrack.init(this, "${key}", Options(host = "${host}"))`;
+    case 'npm': return `${install}import { init } from '@sheeptrack/web';\n${init}`;
+    case 'astro': return `${install}---\n// src/layouts/Base.astro\n---\n<script>\n  import { init } from '@sheeptrack/web';\n  ${init}\n</script>`;
+    case 'angular': return `${install}// src/main.ts (before bootstrapApplication)\nimport { init } from '@sheeptrack/web';\n${init}`;
+    case 'react': return `${install}// src/main.tsx (before createRoot)\nimport { init } from '@sheeptrack/web';\n${init}`;
+    case 'android': return `// settings.gradle.kts, dependencyResolutionManagement > repositories
+maven("https://jitpack.io")
+
+// app/build.gradle.kts (<tag>: latest android-v… tag on github.com/SheepHost/sheeptrack)
+implementation("com.github.SheepHost.sheeptrack:sheeptrack:<tag>")
+
+// Application.onCreate()\nSheepTrack.init(this, "${key}", Options(host = "${host}"))`;
   }
 }
 
