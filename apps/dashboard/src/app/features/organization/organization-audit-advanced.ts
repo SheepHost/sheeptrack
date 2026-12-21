@@ -25,10 +25,12 @@ import { AuditForm, EMPTY_AUDIT_FORM, toFilters } from './organization-audit.log
     @if (formError()) { <p class="err" role="alert" data-test="audit-error">{{ formError() }}</p> }
     <div class="row between">
       <p class="muted small" data-test="audit-retention">{{ retentionText() }}</p>
-      <div class="row">
-        <a st-button size="sm" variant="secondary" [href]="exportUrl('csv')" download data-test="export-csv">{{ t('org.audit.adv.exportCsv') }}</a>
-        <a st-button size="sm" variant="secondary" [href]="exportUrl('ndjson')" download data-test="export-ndjson">{{ t('org.audit.adv.exportNdjson') }}</a>
-      </div>
+      @if (canExport()) {
+        <div class="row">
+          <a st-button size="sm" variant="secondary" [href]="exportUrl('csv')" download data-test="export-csv">{{ t('org.audit.adv.exportCsv') }}</a>
+          <a st-button size="sm" variant="secondary" [href]="exportUrl('ndjson')" download data-test="export-ndjson">{{ t('org.audit.adv.exportNdjson') }}</a>
+        </div>
+      }
     </div>
     <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [caption]="t('org.audit')" [emptyTitle]="t('org.audit.empty')" csvName="audit-log" [stack]="true" />
     @if (cursor()) { <div class="row"><button st-button type="button" [loading]="loading()" (click)="load(true)" data-test="audit-older">{{ t('org.audit.older') }}</button></div> }
@@ -43,6 +45,8 @@ import { AuditForm, EMPTY_AUDIT_FORM, toFilters } from './organization-audit.log
 export class OrganizationAuditAdvanced {
   readonly orgId = input.required<string>();
   readonly members = input<Member[]>([]);
+  /** The export routes need export_data, which a custom role can take away. */
+  readonly canExport = input(true);
   private readonly api = inject(OrganizationApi);
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;

@@ -26,7 +26,7 @@ const PAGE = 200;
     } @else if (advanced() === 'loading') {
       <st-table [columns]="columns()" [rows]="[]" [loading]="true" [caption]="t('org.audit')" />
     } @else if (advanced() === 'yes') {
-      <st-organization-audit-advanced [orgId]="orgId()" [members]="members()" />
+      <st-organization-audit-advanced [orgId]="orgId()" [members]="members()" [canExport]="canExport()" />
     } @else {
       <st-premium-gate module="audit_log_advanced" [missing]="true" data-test="audit-locked" />
       <div class="filters">
@@ -43,6 +43,7 @@ const PAGE = 200;
 export class OrganizationAudit {
   readonly orgId = input.required<string>();
   readonly members = input<Member[]>([]);
+  readonly canExport = input(true);
   private readonly api = inject(OrganizationApi);
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
