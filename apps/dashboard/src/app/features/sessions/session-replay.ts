@@ -244,6 +244,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
     .layout { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr) 360px; align-items: start; }
     .main { display: grid; gap: var(--sp-3); }
     .player { width: 100%; height: min(70vh, 640px); min-height: 320px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); display: block; }
+    .player:fullscreen { border: 0; border-radius: 0; }
     .missing { background: var(--surface); border-radius: var(--r-card); padding: var(--sp-5); display: grid; gap: var(--sp-3); align-content: start; min-height: 300px; }
     .missing p { margin: 0; }
     /* shared link: three lines, no list of reasons: no tall empty block under them */

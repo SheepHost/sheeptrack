@@ -203,7 +203,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
     .pager { justify-content: flex-end; }
     .scope-name { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; } .scope-name .small { display: block; }
     .scope { justify-content: space-between; padding: var(--sp-2) var(--sp-4); }
-    .unseen { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); margin-right: var(--sp-2); vertical-align: middle; }
+    .unseen { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); margin-right: var(--sp-2); vertical-align: middle; }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   `,
 })
