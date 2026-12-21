@@ -64,6 +64,8 @@ export class AnalysisState {
 
 /** An event under the name the editor gives it ("$pageview" reads as "Page view"); any other keeps the project's own name. */
 export const eventLabel = (t: (key: string) => string, name: string): string => (name === '$pageview' ? t('ana.pageview') : name);
+/** The value of a breakdown group; the server writes "(none)" for the events that do not carry the property. */
+export const groupLabel = (t: (key: string) => string, value: string | undefined): string => (value === '(none)' ? t('insights.none') : value ?? '-');
 
 /**
  * Event-name field with project autocompletion (native datalist: keyboard and mobile friendly). `$pageview` reads as

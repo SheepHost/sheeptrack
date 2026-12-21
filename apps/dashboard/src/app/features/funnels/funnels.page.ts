@@ -12,7 +12,7 @@ import { analysis, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { DEFAULT_DRAFT, FunnelDraft, normalizeDraft, StepDraft, WindowUnit, barRows, buildQuery, droppedBody, stepUrl, withStepUrl, clampWindow, maxWindow, moveOpen } from './funnels.logic';
-import { eventLabel } from '../analytics-shared/parts';
+import { eventLabel, groupLabel } from '../analytics-shared/parts';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
 import { patchAt, removeAt, toggleIn } from '../../core/list';
@@ -224,12 +224,12 @@ export class FunnelsPage {
   private readonly prev = computed(() => { const r = this.res(), g = this.g(); return r?.previous?.groups.find((x) => x.breakdown === g?.breakdown) ?? (g?.breakdown === undefined ? r?.previous?.groups[0] : undefined); });
   protected readonly rows = computed(() => { const g = this.g(); return g ? barRows(g, this.prev()) : []; });
   protected readonly delta = computed(() => { const g = this.g(), p = this.prev(); return g && p && p.conversionRate > 0 ? Math.round(((g.conversionRate - p.conversionRate) / p.conversionRate) * 100) : null; });
-  protected readonly groupOptions = computed(() => (this.res()?.groups ?? []).map((x, i) => ({ value: '' + i, label: x.breakdown ?? '-' })));
+  protected readonly groupOptions = computed(() => (this.res()?.groups ?? []).map((x, i) => ({ value: '' + i, label: groupLabel(this.t, x.breakdown) })));
   protected readonly groupCols = computed(() => [
     { key: 'name', label: (this.pd.allowed() && this.draft().breakdown) || this.t('funnels.breakdown'), wrap: 'anywhere' as const }, { key: 'entered', label: this.t('funnels.entered'), num: true },
     { key: 'converted', label: this.t('funnels.converted'), num: true }, { key: 'rate', label: this.t('funnels.conversion'), num: true }, { key: 'median', label: this.t('funnels.median'), num: true },
   ]);
-  protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: x.breakdown ?? '-', entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: this.pct(x.conversionRate), median: this.dur(x.medianConversionSeconds) })));
+  protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: groupLabel(this.t, x.breakdown), entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: this.pct(x.conversionRate), median: this.dur(x.medianConversionSeconds) })));
 
   // Not a computed: read again on reload, so a "last hour" range starts from the current time.
   private readonly dreq = () => {
