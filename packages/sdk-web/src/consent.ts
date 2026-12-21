@@ -77,7 +77,9 @@ const texts = (cfg: ConsentCfg) => cfg.texts[(navigator.language || 'en').slice(
 
 /** Themed wrapper inside a fresh Shadow DOM host. */
 function themed(cfg: ConsentCfg, attr: string, cls: string) {
-  const st = cfg.style, host = document.createElement('div');
+  // A colour the browser does not know would leave the banner transparent: it counts as not set.
+  const color = (c?: string) => (c && window.CSS?.supports?.('color', c) !== false ? c : undefined);
+  const st = { ...cfg.style, primary: color(cfg.style.primary), background: color(cfg.style.background), text: color(cfg.style.text) }, host = document.createElement('div');
   host.setAttribute(attr, '');
   const root = host.attachShadow({ mode: 'open' });
   const wrap = el('div', cls);

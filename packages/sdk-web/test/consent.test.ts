@@ -31,6 +31,17 @@ describe('consent', () => {
     expect(document.querySelector('[data-pt-consent]')!.shadowRoot!.querySelector('[role=dialog]')).not.toBeNull();
   });
 
+  it('a colour the browser does not know is ignored (it would leave the banner transparent), valid ones are kept', async () => {
+    vi.stubGlobal('CSS', { supports: (_p: string, v: string) => v !== '#12345' });
+    mockFetch(baseCfg({ consent: consentCfg({ style: { primary: '#12345', background: '#12345', text: '#112233' } }) }));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    await shown();
+    const st = document.querySelector('[data-pt-consent]')!.shadowRoot!.querySelector<HTMLElement>('.w')!.style;
+    expect(['--p', '--pf', '--bg', '--fg'].map((k) => st.getPropertyValue(k))).toEqual(['', '', '', '#112233']);
+  });
+
   it('accept all: proof first, then events, persistence on, pending identify applied', async () => {
     const be = mockFetch(baseCfg({ consent: consentCfg() }));
     const sdk = await load();

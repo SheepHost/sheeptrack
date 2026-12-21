@@ -69,7 +69,22 @@ const str = (v: unknown, max: number, where: string): string => {
   return v;
 };
 const TEXT_FIELDS = ['title', 'body', 'accept_all', 'reject_all', 'customize', 'save', 'manage'] as const;
-const COLOR = /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|[a-z]{3,20})$/i; // injected in CSS by the SDK: no url(), ;, } …
+const COLOR = /^(#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|rgba?\([\d\s.,%]+\))$/i; // injected in CSS by the SDK: no url(), ;, } …
+/** CSS named colours (CSS Color 4): any other word would be ignored by the browser. */
+const COLOR_NAMES = new Set((
+  'aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse ' +
+  'chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta ' +
+  'darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet ' +
+  'deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green ' +
+  'greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan ' +
+  'lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey ' +
+  'lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen ' +
+  'mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive ' +
+  'olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple ' +
+  'rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey ' +
+  'snow springgreen steelblue tan teal thistle tomato transparent turquoise violet wheat white whitesmoke yellow yellowgreen'
+).split(' '));
+const isColor = (c: string) => COLOR.test(c) || COLOR_NAMES.has(c.toLowerCase());
 const FONT = /^[\w ,'"-]{1,100}$/;
 
 /**
@@ -86,8 +101,12 @@ export function mergeSettings(current: unknown, patch: unknown): unknown {
   return { ...(isObj(current) ? current : {}), ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== null)) };
 }
 
-/** Validates a full banner configuration and returns the sanitized copy (unknown keys dropped). Throws 400. */
-export function normalizeContent(input: { categories?: unknown; texts?: unknown; settings?: unknown }): ConsentContent {
+/**
+ * Validates a full banner configuration and returns the sanitized copy (unknown keys dropped). Throws 400.
+ * `stored`: the style already saved. A colour or logo that is unchanged stays accepted, so a banner saved under looser rules can
+ * still be edited, switched off and published.
+ */
+export function normalizeContent(input: { categories?: unknown; texts?: unknown; settings?: unknown }, stored: ConsentSettings['style'] = {}): ConsentContent {
   const { categories, texts, settings } = input;
   if (!Array.isArray(categories) || categories.length > CATEGORY_KEYS.length) throw bad('categories must be an array of { key, required }');
   const cats = categories.map((c, i) => {
@@ -127,14 +146,14 @@ export function normalizeContent(input: { categories?: unknown; texts?: unknown;
   if (regions !== 'eu' && regions !== 'always') throw bad('settings.regions must be "eu" or "always"');
   const st = isObj(s.style) ? s.style : {};
   const style: ConsentSettings['style'] = {};
-  for (const k of ['primary', 'background', 'text'] as const) if (st[k] !== undefined) style[k] = (COLOR.test(String(st[k])) ? String(st[k]) : (() => { throw bad(`settings.style.${k} must be a CSS color`); })());
+  for (const k of ['primary', 'background', 'text'] as const) if (st[k] !== undefined) style[k] = (isColor(String(st[k])) || st[k] === stored[k] ? String(st[k]) : (() => { throw bad(`settings.style.${k} must be a CSS color (#rgb, #rrggbb, rgb() or a colour name)`); })());
   if (st.font !== undefined) style.font = FONT.test(String(st.font)) ? String(st.font) : (() => { throw bad('settings.style.font contains forbidden characters'); })();
   if (st.position !== undefined) {
     if (!['bottom', 'bottom-left', 'center'].includes(st.position as string)) throw bad('settings.style.position must be bottom, bottom-left or center');
     style.position = st.position as 'bottom';
   }
   if (st.logo_url !== undefined) {
-    if (typeof st.logo_url !== 'string' || st.logo_url.length > 500 || !/^https?:\/\/[^\s"'<>()]+$/i.test(st.logo_url)) throw bad('settings.style.logo_url must be an http(s) URL');
+    if (typeof st.logo_url !== 'string' || st.logo_url.length > 500 || (!/^https:\/\/[^\s"'<>()]+$/i.test(st.logo_url) && st.logo_url !== stored.logo_url)) throw bad('settings.style.logo_url must be an https URL');
     style.logo_url = st.logo_url;
   }
   return {
