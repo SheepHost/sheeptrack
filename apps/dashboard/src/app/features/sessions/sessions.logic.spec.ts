@@ -111,6 +111,9 @@ describe('filter panel helpers', () => {
     expect(fr.length).toBeGreaterThan(200);
     expect(fr.every((c) => /^[A-Z]{2}$/.test(c.value) && c.label !== c.value)).toBe(true);
     expect(fr.map((c) => c.label)).toEqual([...fr.map((c) => c.label)].sort((a, b) => a.localeCompare(b, 'fr')));
+    // one entry per country: DD (East Germany) reads "Germany" too, and no visit carries it
+    for (const lang of ['fr', 'en']) { const labels = countryOptions(lang).map((c) => c.label); expect(labels.filter((l, i) => labels.indexOf(l) !== i), lang).toEqual([]); }
+    for (const code of ['DE', 'FR', 'GB', 'RU', 'RS', 'XK', 'CW']) expect(fr.some((c) => c.value === code), code).toBe(true);
     expect(countryOptions('not-a-lang-$$')).toEqual([]);
   });
 

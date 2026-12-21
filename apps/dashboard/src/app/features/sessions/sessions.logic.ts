@@ -128,13 +128,20 @@ export function nextTri(key: TriKey, current: 'true' | 'false' | null): 'true' |
   return current === null ? a : current === a ? b : null;
 }
 
-/** Every region name the browser knows, sorted by name: a closed list for the country filter (codes are what the API takes). */
+/**
+ * Codes the browser names although no visit carries them: retired ones, shown under the name of the country that replaced them (DD =
+ * Germany, FX = France, SU = Russia...), and groupings or test regions. Each would be a second entry of the list that finds nothing.
+ */
+const NOT_COUNTRIES = new Set('AN BU CS DD DY EU EZ FX HV NH QO RH SU TP UK UN VD XA XB YD YU ZR ZZ'.split(' '));
+
+/** Every country name the browser knows, sorted by name: a closed list for the country filter (codes are what the API takes). */
 export function countryOptions(lang: string): Opt[] {
   let names: Intl.DisplayNames;
   try { names = new Intl.DisplayNames([lang], { type: 'region' }); } catch { return []; }
   const out: Opt[] = [];
   for (let i = 65; i <= 90; i++) for (let j = 65; j <= 90; j++) {
     const code = String.fromCharCode(i, j);
+    if (NOT_COUNTRIES.has(code)) continue;
     let name: string | undefined;
     try { name = names.of(code); } catch { name = undefined; }
     if (name && name !== code) out.push({ value: code, label: name });
