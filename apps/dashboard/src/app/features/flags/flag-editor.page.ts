@@ -347,13 +347,14 @@ export class FlagEditorPage {
     try { properties = JSON.parse(this.props().trim() || '{}'); } catch { properties = null; }
     // The server wants an object: a number, a list or null would come back as a 400 about something the user did not type.
     if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) { this.result.set(null); this.evalError.set(this.t('flags.err.json')); return; }
+    if (!this.distinctId() || this.distinctId().length > 200) { this.result.set(null); this.evalError.set(this.t('flags.err.distinctId')); return; }
     this.evalError.set(''); this.result.set(null); this.evaluating.set(true);
     try { this.result.set(await firstValueFrom(this.api.evaluate(p, this.id(), this.distinctId(), properties as Record<string, unknown>))); }
     catch (e) {
-      // A refused request says why (a 400, or a 429: the preview is throttled per user id, the message says when to retry); any other failure
+      // The preview is throttled per user id: say when to retry (the server's own text is in English). Any other failure
       // must not look like a result ("excluded"): nothing is shown but the error.
-      const msg = e instanceof HttpErrorResponse && (e.status === 400 || e.status === 429) ? [e.error?.message].flat().filter((m): m is string => typeof m === 'string').join(' ') : '';
-      this.evalError.set(msg || this.t('flags.evalFailed'));
+      const wait = e instanceof HttpErrorResponse && e.status === 429 ? Number(e.error?.retryAfter) : 0;
+      this.evalError.set(wait > 0 ? this.t('flags.evalThrottled', { n: Math.ceil(wait) }) : this.t('flags.evalFailed'));
     } finally { this.evaluating.set(false); }
   }
 }
