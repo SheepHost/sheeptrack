@@ -13,6 +13,7 @@ import { Select } from '../../ui/select';
 import { CustomRolesInfo, Invitation, Limits, Member, OrgDetail, OrganizationApi } from './organization.api';
 import { OrganizationRoles } from './organization-roles';
 import { isBuiltIn, roleErrorKey } from './custom-roles.logic';
+import { formatBytes } from '../admin/admin.logic';
 import { deniedText } from '../observe/denied';
 import { OrganizationAudit } from './organization-audit';
 import { OrganizationUsage } from './organization-usage';
@@ -279,7 +280,7 @@ export class OrganizationPage {
   protected readonly limitRows = computed(() => {
     const l = this.effectiveLimits() ?? this.detail()?.plan?.limits ?? {};
     const keys = ['projects', 'events_per_month', 'replay_sessions_per_month', 'replay_bytes_per_month', 'ingest_rps'] as const;
-    return keys.map((key) => ({ key, value: l[key] === undefined ? this.t('org.usage.noLimit') : this.i18n.number(l[key]!) }));
+    return keys.map((key) => ({ key, value: l[key] === undefined ? this.t('org.usage.noLimit') : key === 'replay_bytes_per_month' ? formatBytes(this.i18n.lang(), l[key]!) : this.i18n.number(l[key]!) }));
   });
 
   constructor() {

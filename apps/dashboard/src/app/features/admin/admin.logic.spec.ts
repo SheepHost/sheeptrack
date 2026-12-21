@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_QUERY, formatBytes, isStripeUrl, pageCount, paramsFromQuery, parseAiCap, parseLimit, parsePrice, parsePriceId, priceToText, problemOf, queryFromParams, rangeOf, usageLines, validDate } from './admin.logic';
+import { DEFAULT_QUERY, byteParts, formatBytes, isStripeUrl, pageCount, paramsFromQuery, parseAiCap, parseLimit, parsePrice, parsePriceId, priceToText, problemOf, queryFromParams, rangeOf, usageLines, validDate } from './admin.logic';
 
 describe('list state in the address', () => {
   it('empty address = defaults', () => expect(queryFromParams({})).toEqual(DEFAULT_QUERY));
@@ -96,6 +96,10 @@ describe('formatBytes', () => {
     expect(formatBytes('en', 0)).toMatch(/^0\s?byte/); expect(formatBytes('en', 1023)).toMatch(/^1,?023\s?byte/); expect(formatBytes('en', 1024)).toMatch(/^1\s?kB/i);
     expect(formatBytes('en', 1024 ** 3 * 1.5)).toMatch(/^1\.5\s?GB/); expect(formatBytes('fr', 1024 ** 3 * 1.5)).toMatch(/^1,5\s?Go/);
     expect(formatBytes('en', 5 * 1024 ** 5)).toMatch(/5,?120\s?TB/);
+  });
+  it('gives the value and the unit apart, for a figure that styles them', () => {
+    expect(byteParts('fr', 512 * 1024 ** 2)).toEqual({ value: 512, unit: 'Mo' });
+    expect(byteParts('en', 1024 ** 3 * 1.26)).toEqual({ value: 1.3, unit: 'GB' });
   });
   it('broken numbers read as 0', () => { for (const v of [NaN, -5, Infinity]) expect(formatBytes('en', v), String(v)).toMatch(/^0\s?byte/); });
 });

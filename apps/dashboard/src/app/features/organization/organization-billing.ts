@@ -4,8 +4,9 @@ import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, Skeleton, Toasts } from '../../ui';
 import { Select } from '../../ui/select';
+import { formatBytes } from '../admin/admin.logic';
 import { LoadError } from '../observe/load-error';
-import { GB, MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, chargesNow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, refusalText, seatFloor, upcomingModules, usageRows } from './billing.logic';
+import { MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, chargesNow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, refusalText, seatFloor, upcomingModules, usageRows } from './billing.logic';
 import { Entitlements } from './entitlements';
 import { OrganizationCredits } from './organization-credits';
 import { BillingCatalog, Billing, BillingOrder, CatalogPlan, Limits, OrganizationApi, PlanKey, SoldPlan } from './organization.api';
@@ -283,13 +284,12 @@ export class OrganizationBilling {
   protected replayStorage(limits: Limits) {
     const v = limits.replay_bytes_per_month;
     if (v == null) return this.t('org.billing.feat.storageUnlimited');
-    const size = v >= GB ? this.t('org.billing.gb', { n: this.i18n.number(v / GB, 2) }) : this.t('org.billing.mb', { n: this.i18n.number(Math.round(v / 1024 ** 2)) });
-    return this.t('org.billing.feat.storage', { n: size });
+    return this.t('org.billing.feat.storage', { n: formatBytes(this.i18n.lang(), v) });
   }
   protected round(n: number) { return Math.round(n); }
-  /** Events and sessions as numbers, replay storage in GB. */
+  /** Events and sessions as numbers, replay storage in the unit that suits it. */
   protected used(r: UsageRow, value = r.used) {
-    return r.key === 'replay_bytes' ? this.t('org.billing.gb', { n: this.i18n.number(value / GB, 2) }) : this.i18n.number(value);
+    return r.key === 'replay_bytes' ? formatBytes(this.i18n.lang(), value) : this.i18n.number(value);
   }
 
   protected orderFor(plan: SoldPlan): BillingOrder {

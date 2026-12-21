@@ -4,6 +4,7 @@ import { I18n } from '../../core/i18n';
 import { EmptyState, SegmentedControl, Skeleton, Stat } from '../../ui';
 import { bucketLabel } from '../analytics-shared/analysis';
 import { SeriesChart } from '../analytics-shared/series-chart';
+import { byteParts, formatBytes } from '../admin/admin.logic';
 import { Entitlements } from './entitlements';
 import { AiUsageInfo, Limits, OrganizationApi, Usage } from './organization.api';
 
@@ -18,7 +19,7 @@ const METRICS = [
 const DAILY = METRICS.filter((m) => m.key !== 'projects');
 type DailyKey = (typeof DAILY)[number]['key'];
 
-/** One value per day for a counter (labels in the language of the page) (missing counter = 0), in GB for the replay volume; empty when the server sent no `daily`. */
+/** One value per day for a counter (missing counter = 0, labels in the language of the page), in GB for the replay volume; empty when the server sent no `daily`. */
 export const dailySeries = (u: Usage, key: DailyKey, lang: string): { labels: string[]; values: number[] } => {
   const div = DAILY.find((m) => m.key === key)!.div, days = u.daily ?? [];
   return { labels: days.map((d) => bucketLabel(d.day, 'day', lang)), values: days.map((d) => Math.round(((d[key] ?? 0) / div) * 100) / 100) };
@@ -43,7 +44,8 @@ export const usagePercents = (u: Usage): { key: string; pct: number }[] =>
           <div class="grid-cards">
             @for (m of metrics; track m.key) {
               <div class="card">
-                <st-stat [label]="t('org.usage.' + m.key)" [value]="d.usage[m.key] / m.div" [suffix]="m.div > 1 ? ' GB' : ''" />
+                @let f = figure(m.key, d.usage[m.key]);
+                <st-stat [label]="t('org.usage.' + m.key)" [value]="f.value" [suffix]="f.suffix" />
                 <p class="muted small num">{{ limitText(d, m) }}</p>
               </div>
             }
@@ -110,8 +112,15 @@ export class OrganizationUsage {
     });
   }
 
+  /** The replay volume in the unit that suits it ("512 Mo", "1,5 Go"); the other counters as they are. */
+  protected figure(key: string, n: number): { value: number; suffix: string } {
+    if (key !== 'replay_bytes') return { value: n, suffix: '' };
+    const { value, unit } = byteParts(this.i18n.lang(), n);
+    return { value, suffix: '\u00a0' + unit };
+  }
+
   protected limitText(d: Usage, m: (typeof METRICS)[number]): string {
     const max = m.limit ? d.limits[m.limit] : undefined;
-    return max === undefined ? this.t('org.usage.noLimit') : this.t('org.usage.limit', { n: this.i18n.number(max / m.div) + (m.div > 1 ? ' GB' : '') }); // same unit as the figure above it
+    return max === undefined ? this.t('org.usage.noLimit') : this.t('org.usage.limit', { n: m.key === 'replay_bytes' ? formatBytes(this.i18n.lang(), max) : this.i18n.number(max) });
   }
 }

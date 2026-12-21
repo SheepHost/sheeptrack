@@ -105,11 +105,18 @@ export const isStripeUrl = (u: string | null | undefined): u is string => {
 };
 
 const BYTE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte'] as const;
-/** 1024-based, localized unit ("1,5 Go" / "1.5 GB"); a negative or broken number reads as 0. */
-export function formatBytes(lang: string, bytes: number): string {
+/** The value in the largest 1024-based unit that fits, and that unit as the language writes it ("Go" / "GB"); a negative or broken number reads as 0. */
+export function byteParts(lang: string, bytes: number): { value: number; unit: string } {
   let v = Number.isFinite(bytes) && bytes > 0 ? bytes : 0, i = 0;
   while (v >= 1024 && i < BYTE_UNITS.length - 1) { v /= 1024; i++; }
-  return new Intl.NumberFormat(lang, { style: 'unit', unit: BYTE_UNITS[i], unitDisplay: 'short', maximumFractionDigits: i === 0 ? 0 : 1 }).format(v);
+  const value = i === 0 ? Math.round(v) : Math.round(v * 10) / 10;
+  const unit = new Intl.NumberFormat(lang, { style: 'unit', unit: BYTE_UNITS[i], unitDisplay: 'short' }).formatToParts(value).find((p) => p.type === 'unit')?.value ?? '';
+  return { value, unit };
+}
+/** "1,5 Go" / "1.5 GB". */
+export function formatBytes(lang: string, bytes: number): string {
+  const { value, unit } = byteParts(lang, bytes);
+  return `${new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(value)}\u00a0${unit}`;
 }
 
 export const PLAN_LIMIT_KEYS = ['ingest_rps', 'events_per_month', 'replay_sessions_per_month', 'replay_bytes_per_month', 'projects'] as const;

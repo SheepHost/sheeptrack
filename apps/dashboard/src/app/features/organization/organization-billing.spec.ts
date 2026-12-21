@@ -95,7 +95,7 @@ describe('OrganizationBilling', () => {
     expect(text(card(el, 'premium'))).toMatch(/Unlimited projects|Projets illimités/);
     expect(text(card(el, 'free'))).toMatch(/1 project|1 projet/);
     expect(text(card(el, 'premium'))).toMatch(/1[,\s\u202f\u00a0]?000[,\s\u202f\u00a0]?000/);
-    expect(text(card(el, 'premium'))).toMatch(/20[.,]00 (GB|Go)/);
+    expect(text(card(el, 'premium'))).toMatch(/[^0-9]20 (GB|Go)/);
     expect(text(card(el, 'free'))).toMatch(/500 (MB|Mo)/);
     expect(card(el, 'premium').querySelector('[data-test="upcoming-alerts"]')?.textContent).toMatch(/(Alerts|Alertes).*(coming soon|bientôt)/);
     expect(card(el, 'enterprise').querySelector('[data-test="upcoming-alerts"]')).toBeNull(); // already listed by Premium
