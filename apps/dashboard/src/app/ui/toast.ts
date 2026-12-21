@@ -12,9 +12,11 @@ export class Toasts {
   private readonly t = inject(I18n).t;
   private timers = new Map<number, { t?: ReturnType<typeof setTimeout>; left: number; at: number }>();
 
+  /** The same message again replaces the one on screen (announced again, for another 4s) instead of piling up. */
   show(message: string, tone: ToastItem['tone'] = 'info'): number {
-    const id = ++this.seq;
-    this.items.update((l) => [...l, { id, message, tone, leaving: false }]);
+    const id = ++this.seq, same = (i: ToastItem) => i.message === message && i.tone === tone;
+    for (const i of this.items().filter(same)) { clearTimeout(this.timers.get(i.id)?.t); this.timers.delete(i.id); }
+    this.items.update((l) => [...l.filter((i) => !same(i)), { id, message, tone, leaving: false }]);
     this.timers.set(id, { left: LIFETIME, at: 0 });
     this.resume(id);
     return id;
