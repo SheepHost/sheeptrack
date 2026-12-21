@@ -44,6 +44,8 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
 .card-head > div:first-child { flex: 1 1 20ch; min-width: 0; }
 .stack { display: grid; gap: var(--sp-3); align-content: start; grid-template-columns: minmax(0, 1fr); }
 .card.stack { gap: var(--sp-4); }
+/* several cards behind one skeleton: st-skeleton does not pass the gap of its parent on to what it wraps */
+st-skeleton.cards > .content { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr); }
 /* card titles are one level whatever the heading rank: 17px, not the page-section 22px */
 .card h2, .card h3 { font-size: var(--fs-17); line-height: var(--lh-17); letter-spacing: var(--track-17); font-weight: 650; }
 /* Form controls: one look for raw inputs, selects and textareas (.f), labelled fields, checkboxes and form rows.

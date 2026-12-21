@@ -33,7 +33,7 @@ export const ssoErrorKey = (e: unknown, action: SsoAction): string => {
     } @else if (failed()) {
       <st-empty-state [title]="t('org.sso.loadFailed')" />
     } @else {
-      <st-skeleton [loading]="!state()" [lines]="6">
+      <st-skeleton class="cards" [loading]="!state()" [lines]="6">
         @if (state(); as s) {
           @if (locked()) {
             <p class="card muted" role="status" data-test="sso-inactive">{{ t('org.sso.inactive') }} @if (ent.hosted()) { <a [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a> } @else { {{ t('premium.licence') }} }</p>
@@ -108,7 +108,7 @@ export const ssoErrorKey = (e: unknown, action: SsoAction): string => {
       [confirmLabel]="t('org.sso.enforce')" [danger]="true" (confirmed)="enforce(enforcing()!, true)" />
   `,
   styles: `
-    :host { display: grid; gap: var(--sp-4); }
+    :host { display: block; } /* no gap: the closed confirmation sheets are children too */
     .card { max-width: 48rem; } .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; } .err { color: var(--danger-text); }
     .domain { padding-top: var(--sp-3); border-top: 1px solid var(--border); } code { overflow-wrap: anywhere; }
     .dns { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-4); margin: 0; } dd { margin: 0; min-width: 0; } dt { color: var(--text-2); }

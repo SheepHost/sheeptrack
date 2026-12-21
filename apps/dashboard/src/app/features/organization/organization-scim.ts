@@ -61,7 +61,7 @@ export const activityKey = (action: string) => 'org.scim.act.' + action.replace(
     } @else if (failed()) {
       <st-empty-state [title]="t('org.scim.loadFailed')" />
     } @else {
-      <st-skeleton [loading]="!state()" [lines]="6">
+      <st-skeleton class="cards" [loading]="!state()" [lines]="6">
         @if (state(); as s) {
           <section class="stack card" data-test="scim">
             <h2>{{ t('org.scim.title') }}</h2>
@@ -126,7 +126,7 @@ export const activityKey = (action: string) => 'org.scim.act.' + action.replace(
       [message]="t('org.scim.revokeConfirm', { name: revoking()?.name ?? '' })" [confirmLabel]="t('org.scim.revoke')" [danger]="true" (confirmed)="revoke()" />
   `,
   styles: `
-    :host { display: grid; gap: var(--sp-4); }
+    :host { display: block; } /* no gap: the closed confirmation sheets are children too */
     .card { max-width: 48rem; } .row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; } .grow { flex: 1 1 14rem; min-width: 0; }
     code { overflow-wrap: anywhere; } h3 { margin: var(--sp-2) 0 0; font-size: var(--fs-15, 15px); }
     .token, .group { padding-top: var(--sp-3); border-top: 1px solid var(--border); } .token p { margin: 0; }
