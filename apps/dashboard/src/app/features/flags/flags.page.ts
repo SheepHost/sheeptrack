@@ -33,7 +33,7 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
       }
       @if (truncated()) { <p class="notice small" role="status">{{ t('flags.truncated', { n: allRows().length }) }}</p> }
       @if (restricted()) { <p class="notice small" role="status" data-test="capability-notice"><st-icon [icon]="lock" [size]="14" /> {{ denied() }}</p> }
-      @else if (lockedRows()) { <p class="notice small" role="status"><st-icon [icon]="lock" [size]="14" /> {{ t('flags.prodLocked') }}</p> }
+      @else if (lockedRows()) { <p class="notice small" role="status"><st-icon [icon]="lock" [size]="14" /> {{ t(viewer() ? 'flags.viewerLocked' : 'flags.prodLocked') }}</p> }
 
       @if (failed()) {
         <st-empty-state [title]="t('flags.loadError')" [description]="t('flags.loadErrorHint')"><button st-button type="button" (click)="load()">{{ t('flags.retry') }}</button></st-empty-state>
@@ -52,9 +52,9 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
                 @case ('active') {
                   <span class="stop" (click)="$event.stopPropagation()">
                     <st-toggle [label]="t('flags.toggleLabel', { key: row.key })" [checked]="row.active" [intercept]="true" [busy]="pending().has(row.id)"
-                      [disabled]="!canWrite(row)" [title]="canWrite(row) ? '' : restricted() ? denied() : t('flags.prodLockedRow')" (requested)="request(row, $event)" />
+                      [disabled]="!canWrite(row)" [title]="canWrite(row) ? '' : lockedText()" (requested)="request(row, $event)" />
                   </span>
-                  @if (!canWrite(row)) { <st-icon [icon]="lock" [size]="14" [label]="restricted() ? denied() : t('flags.prodLockedRow')" /> }
+                  @if (!canWrite(row)) { <st-icon [icon]="lock" [size]="14" [label]="lockedText()" /> }
                   @if (row.active && !row.effectiveActive) { <st-badge tone="warning">{{ t('flags.blocked') }}</st-badge> }
                   @if (row.scheduleOn || row.scheduleOff) { <st-badge>{{ t('flags.scheduled') }}</st-badge> }
                 }
@@ -126,6 +126,9 @@ export class FlagsPage {
       (!q || r.key.toLowerCase().includes(q) || r.name.toLowerCase().includes(q)) && (s === 'all' || r.active === (s === 'on')) &&
       (!env || r.environment === env) && (!since || Date.now() - new Date(r.updatedAt).getTime() < since));
   });
+  /** A role that cannot change any flag, whatever its environment. */
+  protected readonly viewer = computed(() => !canWriteFlag(this.ws.role(), 'dev'));
+  protected readonly lockedText = computed(() => (this.restricted() ? this.denied() : this.t(this.viewer() ? 'flags.viewerLocked' : 'flags.prodLockedRow')));
   /** The built-in role could change flags, but the custom role took manage_flags away. */
   protected readonly restricted = computed(() => canWriteFlag(this.ws.role(), 'dev') && !this.ws.can('manage_flags'));
   protected readonly denied = computed(() => deniedText(this.t, this.ws.restriction(), 'manage_flags'));

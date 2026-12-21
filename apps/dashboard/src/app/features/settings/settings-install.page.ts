@@ -187,7 +187,7 @@ export class SettingsInstallPage {
       const p = this.project();
       this.attempt();
       if (!p) return;
-      const id = ++run, started = Date.now();
+      const id = ++run, started = Date.now(), personal = this.ws.can('view_personal_data');
       untracked(() => {
         this.probe.set('waiting'); this.host.set(''); this.docsHost.set(''); this.first.set(null);
         this.loadSnippet(p.id, () => id === run);
@@ -195,8 +195,8 @@ export class SettingsInstallPage {
           if (id !== run) return;
           if (!document.hidden) {
             try {
-              const body = await firstValueFrom(this.api.events(p.id));
-              if (hasEvents(body)) { if (id === run) { this.first.set(firstEvent(body)); this.probe.set('received'); } return; }
+              const body = await firstValueFrom(personal ? this.api.events(p.id) : this.api.eventNames(p.id));
+              if (hasEvents(body)) { if (id === run) { this.first.set(personal ? firstEvent(body) : null); this.probe.set('received'); } return; }
             } catch (e) { if ((e as { status?: number }).status === 404) { if (id === run) this.probe.set('unavailable'); return; } }
           }
           if (Date.now() - started < GIVE_UP_MS) timer = setTimeout(tick, POLL_MS);

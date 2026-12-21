@@ -41,6 +41,8 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
       } @else {
         <st-skeleton [loading]="ws.loading() && !project()" [lines]="8">
           <form class="stack" (submit)="save($event)" novalidate>
+            @if (!canEdit()) { <p class="muted" role="status">{{ t('settings.readOnly') }}</p> }
+            <fieldset class="stack all" [disabled]="!canEdit()">
             <section class="card stack">
               <h2>{{ t('settings.general') }}</h2>
               <st-input [label]="t('projects.name')" [required]="true" [(value)]="name" [error]="nameError()" />
@@ -84,11 +86,11 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
               </div>
             </section>
 
-            <div class="row bar">
-              @if (!canEdit()) { <p class="muted small">{{ t('settings.readOnly') }}</p> }
+            </fieldset>
+            @if (canEdit()) { <div class="row bar">
               <button st-button type="button" [disabled]="!dirty() || busy()" (click)="reset()">{{ t('settings.reset') }}</button>
-              <button st-button variant="primary" type="submit" [loading]="busy()" [disabled]="!dirty() || !canEdit()">{{ t('settings.save') }}</button>
-            </div>
+              <button st-button variant="primary" type="submit" [loading]="busy()" [disabled]="!dirty()">{{ t('settings.save') }}</button>
+            </div> }
           </form>
 
           <st-settings-retention />
@@ -112,6 +114,7 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
     .lbl { font-size: var(--fs-13); font-weight: 560; }
     .off { opacity: .5; pointer-events: none; transition: opacity var(--dur-fast) var(--ease); }
     .bar { justify-content: flex-end; }
+    .all { border: 0; margin: 0; padding: 0; min-width: 0; }
     .levels { border: 0; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
     .danger { border-color: var(--danger); margin-top: var(--sp-5); } /* sibling of the form inside the skeleton, outside the page grid gap */
   `,

@@ -53,6 +53,8 @@ export class SettingsApi {
   addCustomDomain(id: string, hostname: string) { return this.http.post<CustomDomain>(this.p(id, '/custom-domains'), { hostname }); }
   checkCustomDomain(id: string, domainId: string) { return this.http.post<CustomDomain>(this.p(id, `/custom-domains/${seg(domainId)}/check`), {}); }
   removeCustomDomain(id: string, domainId: string) { return this.http.delete<{ removed: boolean }>(this.p(id, `/custom-domains/${seg(domainId)}`)); }
+  /** Did anything arrive in the last 30 days (the default period of `events`)? Readable without view_personal_data, unlike the events themselves. */
+  eventNames(id: string) { return this.http.get<unknown>(this.p(id, '/events/names'), { params: { dateFrom: new Date(Date.now() - 30 * 86_400_000).toISOString() } }); }
   events(id: string) { return this.http.get<unknown>(this.p(id, '/events'), { params: { limit: 1 } }); }
   keys(id: string) { return this.http.get<ApiKey[]>(this.p(id, '/api-keys')); }
   createKey(id: string, name: string, scopes: Scope[]) { return this.http.post<NewApiKey>(this.p(id, '/api-keys'), { name, scopes }); }
