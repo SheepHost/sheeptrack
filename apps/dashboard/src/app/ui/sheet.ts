@@ -48,6 +48,12 @@ let uid = 0;
     footer { display: flex; justify-content: flex-end; gap: var(--sp-2); flex-wrap: wrap; position: sticky; bottom: calc(-1 * var(--sp-5)); z-index: 1;
       margin: calc(-1 * var(--sp-2)) calc(-1 * var(--sp-5)) calc(-1 * var(--sp-5)); padding: var(--sp-2) var(--sp-5) var(--sp-5);
       background: var(--sheet-bg); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); border-radius: 0 0 var(--r-sheet) var(--r-sheet); }
+    /* That material over the panel's own is a second, lighter band in the light theme: it is there only while there is something to scroll
+       under the footer (a sheet that does not scroll, or is scrolled to its end, has none). Browsers without scroll timelines keep it always. */
+    @supports (animation-timeline: scroll()) {
+      footer { background: none; backdrop-filter: none; -webkit-backdrop-filter: none; animation: sheet-footer linear both; animation-timeline: scroll(nearest); }
+    }
+    @keyframes sheet-footer { 0%, 95% { background: var(--sheet-bg); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); } 100% { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; } }
     /* after the rule above (same specificity): an empty footer must not sit, invisible, over the last field and catch its clicks */
     footer:not(:has(*)) { display: none; }
     @keyframes sheet-in { from { opacity: 0; transform: translateY(var(--shift-sheet)); } }
