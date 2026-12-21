@@ -135,6 +135,16 @@ describe('SessionReplay: the visit told as a story', () => {
     expect(order()).toEqual([{ type: 'seek', ms: Math.min(visit.t + 500, visit.end) }]);
   });
 
+  it('without a second domain for the player, says why a recorded page stays blank; not for Android images', async () => {
+    expect(text(await mount())).toContain('PLAYER_ORIGIN');
+    TestBed.resetTestingModule();
+    expect(text(await mount({ chunks: [{ ...chunk, kind: 'frames' }] }))).not.toContain('PLAYER_ORIGIN');
+    TestBed.resetTestingModule();
+    const shared = await mount({ shared: true });
+    expect(text(shared)).toContain('PLAYER_ORIGIN');
+    expect(el(shared).querySelector('.notice a')).toBeNull(); // the guide is behind the login
+  });
+
   it('the Problems and Notes tabs carry their counts; Notes shows the projected comments', async () => {
     const f = await mount({ comments: [{ id: 'c1', offsetMs: 0, text: 'x' }] });
     const tabs = [...el(f).querySelectorAll('st-segmented button')].map((b) => b.textContent?.trim());

@@ -22,12 +22,14 @@ const playerStub = (width: number, height: number) => `<!doctype html><script>
 /** Requests the page made, to check which device it asked for. */
 const asked: { path: string; device: string | null }[] = [];
 
-async function open(page: Page, recorded: { width: number; height: number }, snapshotFor: string[] = ['desktop', 'mobile'], url = '/heatmaps?project=project-1&p=/', ready = '.sheet.on-page'): Promise<void> {
+async function open(page: Page, recorded: { width: number; height: number }, snapshotFor: string[] = ['desktop', 'mobile'], url = '/heatmaps?project=project-1&p=/', ready = '.sheet.on-page', playerOrigin: string | null = 'http://player.test'): Promise<void> {
   asked.length = 0;
   await page.route('**/player/index.html', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: playerStub(recorded.width, recorded.height) }));
   await page.route('**/api/v1/**', async (route) => {
     const u = new URL(route.request().url()), path = u.pathname, device = u.searchParams.get('device');
     if (path.includes('/heatmaps/')) asked.push({ path: path.split('/heatmaps/')[1], device });
+    // a page can only be drawn by a player on another origin (its page is stubbed above)
+    if (path === '/api/v1/auth/config') return route.fulfill(json({ signupAllowed: false, oidcEnabled: false, tenancyMode: 'single', playerOrigin }));
     if (path === '/api/v1/me') return route.fulfill(json(me));
     if (path === '/api/v1/organizations') return route.fulfill(json(me.organizations));
     if (path === '/api/v1/projects') return route.fulfill(json([project]));
@@ -88,4 +90,12 @@ test('a mobile heatmap without a replay of a phone is drawn on a phone-wide blan
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, { width: 1440, height: 3000 }, ['desktop'], '/heatmaps?project=project-1&p=/&device=mobile', '.stage.blank .sheet');
   expect((await geometry(page)).sheetW).toBeCloseTo(390, 0);
+});
+
+test('without a second domain for the player, the clicks are on a blank page and the reason is given', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, { width: 1440, height: 3000 }, ['desktop'], '/heatmaps?project=project-1&p=/', '.stage.blank .sheet', null);
+  await expect(page.getByText('PLAYER_ORIGIN')).toBeVisible();
+  await expect(page.locator('st-heat-snapshot')).toHaveCount(0);
+  expect(asked.some((a) => a.path === 'snapshot')).toBe(false);
 });

@@ -108,6 +108,9 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
                     @else { <iframe #frame class="player" src="/player/index.html" sandbox="allow-scripts" allow="fullscreen" [title]="t('sessions.playerTitle')" (load)="onFrameLoad()"></iframe> }
                   }
                 }
+                @if (noDomain()) {
+                  <p class="notice small" role="note">{{ t('sessions.playerDomain') }}@if (!shared()) { {{ ' ' }}<a routerLink="/help/auto-hebergement">{{ t('sessions.playerDomainHelp') }}</a> }</p>
+                }
                 @if (playerConfigFailed()) {
                   <st-load-error (retry)="retryPlayerConfig()" />
                 }
@@ -315,6 +318,8 @@ export class SessionReplay {
   protected readonly tab = signal<string>('story');
   protected readonly techOpen = signal(false);
   protected readonly chunkError = signal(false);
+  /** Without PLAYER_ORIGIN the player runs on an opaque origin, where a recorded page cannot be drawn (Android images can): say so instead of a blank frame. */
+  protected readonly noDomain = computed(() => this.embed()?.external === false && valueOf(this.data)?.chunks[0]?.kind === 'dom');
   /** The player iframe never said `ready` (unreachable PLAYER_ORIGIN, missing /player/index.html): error + retry instead of a blank frame. */
   protected readonly playerStalled = signal(false);
   private readonly frameKey = signal(0);

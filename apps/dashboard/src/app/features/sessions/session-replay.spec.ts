@@ -1,5 +1,6 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18n } from '../../core/i18n';
 import { Settings } from '../../core/settings';
@@ -17,6 +18,7 @@ async function mount() {
   };
   TestBed.configureTestingModule({
     providers: [
+      provideRouter([]),
       { provide: PlayerFrame, useValue: { embed: signal({ external: false, url: '', target: '*' }), failed: signal(false), retry: () => undefined } },
       { provide: Settings, useValue: { value: signal({ theme: 'light', lang: 'en' }), reducedMotion: () => false } },
     ],
