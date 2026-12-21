@@ -2174,7 +2174,7 @@
   "gdpr.exportFailed": "Export impossible. Réessayez.",
   "gdpr.eraseConfirm": "Les événements, sessions, replays, profil et liens de \"{id}\" et de ses identités liées seront supprimés définitivement. Action irréversible.",
   "gdpr.eraseWord": "EFFACER",
-  "gdpr.erased": "Effacé : {events} événements, {sessions} sessions, {blobs} fichiers de replay",
+  "gdpr.erased": "Effacé. Événements : {events}, sessions : {sessions}, fichiers de replay : {blobs}",
   "gdpr.eraseFailed": "Effacement impossible. Réessayez : la demande peut être répétée sans risque.",
   "pk.title": "Clé publique",
   "pk.hint": "La clé intégrée à votre site ou application (pk_...). Elle est publique par nature, mais renouvelez-la en cas d'abus.",

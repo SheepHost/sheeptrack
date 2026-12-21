@@ -2174,7 +2174,7 @@
   "gdpr.exportFailed": "Could not export. Try again.",
   "gdpr.eraseConfirm": "Events, sessions, replays, profile and links of \"{id}\" and of its linked identities will be deleted for good. This cannot be undone.",
   "gdpr.eraseWord": "ERASE",
-  "gdpr.erased": "Erased: {events} events, {sessions} sessions, {blobs} replay files",
+  "gdpr.erased": "Erased. Events: {events}, sessions: {sessions}, replay files: {blobs}",
   "gdpr.eraseFailed": "Could not erase. Try again: the request can be repeated safely.",
   "pk.title": "Public key",
   "pk.hint": "The key embedded in your site or app (pk_...). It is public by design, but rotate it if it is abused.",
