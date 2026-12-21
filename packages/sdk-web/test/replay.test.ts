@@ -56,6 +56,16 @@ it('cleans the page href of Meta events', async () => {
   expect(chunks.join('')).toContain('/p?a=1');
 });
 
+it('an SVG <use> keeps the id it points to; any other fragment is dropped, whatever holds it', () => {
+  const node = (tagName: string, href: string) => ({ tagName, attributes: { href } as Record<string, string>, childNodes: [] });
+  const use = node('use', '#icon-cart'), route = node('a', '#/reset?token=SECRET'), callback = node('a', '#access_token=SECRET'), jwt = node('a', '#eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP'), page = node('a', '/p#frag');
+  scrubEvent({ type: 2, data: { node: { childNodes: [use, route, callback, jwt, page] } } }, []);
+  expect(use.attributes.href).toBe('#icon-cart');
+  const href = (u: string) => new URL(u, location.href).href;
+  for (const n of [route, callback, jwt]) expect(n.attributes.href).toBe(href('').replace(/#.*$/, ''));
+  expect(page.attributes.href).toBe(href('/p'));
+});
+
 it('stop() (consent withdrawn) sends nothing, pause() flushes', async () => {
   document.body.innerHTML = '<p>hi</p>';
   const chunks: string[] = [], beacons: string[] = [];

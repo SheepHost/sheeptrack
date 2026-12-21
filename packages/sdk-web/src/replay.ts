@@ -46,6 +46,7 @@ function clean(u: string, drop: string[]) {
     const x = new URL(u, location.href);
     x.username = x.password = '';
     for (const k of [...x.searchParams.keys()]) if (drop.includes(k.toLowerCase()) || SIGNED_URL_PARAM.test(k)) x.searchParams.delete(k);
+  if (/^#[\w:.-]*$/.test(u) && !sensitiveValue(u)) return u; // an id of the same document (<use href="#icon">): it holds no credential
     x.hash = '';
     return x.href; // absolute: the player replays on another origin, where a relative URL would not resolve
   } catch { return u; }

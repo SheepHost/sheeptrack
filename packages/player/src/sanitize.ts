@@ -28,6 +28,7 @@ export function absolutize(attrs: Record<string, unknown> | undefined, base: str
   for (const [k, v] of Object.entries(attrs)) {
     if (typeof v !== 'string') continue;
     const name = k.toLowerCase();
+    if (v.startsWith('#')) continue; // an id of the recorded document itself (<use href="#icon">): resolved, it would point at another page
     if (RESOLVED.has(name)) attrs[k] = resolve(v, base);
     else if (name === 'srcset') attrs[k] = decode(v).split(/,\s+/).map((c) => { const [u, ...d] = c.trim().split(/\s+/); return [resolve(u, base), ...d].join(' '); }).join(', ');
   }
