@@ -102,6 +102,7 @@ init(publicKey: string, options: {
   autocapture?: boolean; pageviews?: boolean; errors?: boolean; network?: boolean; vitals?: boolean; frustration?: boolean; // default true
   console?: ('log' | 'info' | 'warn' | 'error' | 'debug')[] | false; // default ['warn', 'error']
   sensitiveParams?: string[];         // extra query params stripped from recorded URLs
+  debug?: boolean;                    // default false: explains in the browser console why events do not arrive (development only)
 }): void
 track(event: string, properties?: Record<string, unknown>): void
 identify(userId: string, traits?: Record<string, unknown>): void // after login; needs the "personalization" consent
