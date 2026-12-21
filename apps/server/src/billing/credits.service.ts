@@ -7,6 +7,7 @@ import { MailerService } from '../core/mailer.service.js';
 import { PrismaService, type Tx } from '../core/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { UsageService, usagePeriod } from '../core/usage.service.js';
+import { RefusedException } from '../core/refused.exception.js';
 import {
   ALERT_RANK, CREDIT_METRIC, creditAlertState, creditsAvailable, creditsUsable, ledgerActor, pointsFor, unitsIn, unpaidSessionStatus, UNIT, type CreditPack,
 } from './credits.js';
@@ -142,7 +143,7 @@ export class CreditsService {
   async checkout(orgId: string, packId: string, userId: string) {
     const cfg = this.cfg();
     const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: ORG_FIELDS });
-    if (org.deletionRequestedAt) throw new ConflictException('This organization is scheduled for deletion');
+    if (org.deletionRequestedAt) throw new RefusedException(409, 'deletion_scheduled', 'This organization is scheduled for deletion');
     if (!creditsAvailable(org)) throw new PaidPlanRequiredException();
     const s = await this.entitlements.settings();
     const pack: CreditPack | undefined = s.creditPacks.find((p) => p.id === packId);

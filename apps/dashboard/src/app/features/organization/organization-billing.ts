@@ -5,7 +5,7 @@ import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, Skeleton, Toasts } from '../../ui';
 import { Select } from '../../ui/select';
 import { LoadError } from '../observe/load-error';
-import { GB, MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, chargesNow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, seatFloor, upcomingModules, usageRows } from './billing.logic';
+import { GB, MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, chargesNow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, refusalText, seatFloor, upcomingModules, usageRows } from './billing.logic';
 import { Entitlements } from './entitlements';
 import { OrganizationCredits } from './organization-credits';
 import { BillingCatalog, Billing, BillingOrder, CatalogPlan, Limits, OrganizationApi, PlanKey, SoldPlan } from './organization.api';
@@ -356,10 +356,5 @@ export class OrganizationBilling {
     if (!left) this.busy.set(null);
   }
 
-  /** The server explains refusals it expects (seats under the members, no price, payment refused): show its words, not a generic error. */
-  private failMessage(e: unknown): string {
-    const err = e as { status?: number; error?: { message?: unknown } };
-    const msg = err?.error?.message;
-    return typeof msg === 'string' && err.status && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 403 ? msg : this.t('org.billing.failed');
-  }
+  private failMessage(e: unknown): string { return refusalText(this.t, e) ?? this.t('org.billing.failed'); }
 }

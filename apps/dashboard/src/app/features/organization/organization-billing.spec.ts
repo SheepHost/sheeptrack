@@ -169,7 +169,15 @@ describe('OrganizationBilling', () => {
     expect(choose(el, 'premium').disabled).toBe(false);
   });
 
-  it('a refusal the server explains (seats under the members) is shown as the server says it', async () => {
+  it('a refusal the server names is shown in the language of the page, not in the words of the API', async () => {
+    const err = { status: 409, error: { error: 'seats_below_members', members: 4, message: 'API words' } };
+    const { f, el } = await render({ status: 'active', billingPlan: 'premium', hasCustomer: true }, true, { updateSubscription: vi.fn(() => throwError(() => err)) });
+    const toast = vi.spyOn(TestBed.inject(Toasts), 'show');
+    await click(f, choose(el, 'enterprise')); await confirmCharge(f, el);
+    expect(toast.mock.calls[0][0]).toMatch(/4 (members|membres)/);
+  });
+
+  it('a refusal without a known code is shown as the server says it', async () => {
     const err = { status: 409, error: { message: 'This organization has 4 members: it needs at least 4 seats' } };
     const { f, el } = await render({ status: 'active', billingPlan: 'premium', hasCustomer: true }, true, { updateSubscription: vi.fn(() => throwError(() => err)) });
     const toast = vi.spyOn(TestBed.inject(Toasts), 'show');

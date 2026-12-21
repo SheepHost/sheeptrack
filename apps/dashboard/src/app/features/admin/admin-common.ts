@@ -17,6 +17,7 @@ export function errorText(t: T, e: unknown, fallback = 'admin.err.generic'): str
   if (p.kind === 'missing') return t('admin.err.missing');
   if (p.kind === 'conflict' && typeof n === 'number') return t('admin.err.planInUse', { n });
   if (p.kind === 'conflict' && p.body['subscriptionActive']) return t('admin.err.subscriptionActive');
+  if (p.kind === 'conflict' && p.body['error'] === 'price_registered') return t('admin.err.priceRegistered');
   if ((p.kind === 'conflict' || p.kind === 'invalid') && p.message) return p.message;
   return t(fallback);
 }

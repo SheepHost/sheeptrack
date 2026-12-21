@@ -55,6 +55,19 @@ export function planTotal(plan: CatalogPlan | undefined, currency: string, seats
 
 export const planOf = (catalog: BillingCatalog | null | undefined, key: PlanKey) => catalog?.plans.find((p) => p.key === key);
 
+/** Refusals the server names with a stable code (`error`): each has its own sentence, `org.billing.refused.<code>`. */
+const REFUSALS = new Set(['seats_below_members', 'deletion_scheduled', 'subscription_active', 'payment_pending', 'subscription_changed', 'payment_failed', 'payment_failed_seats', 'payment_confirmation']);
+
+/**
+ * What to say after a refused payment, plan change or credit purchase: a known refusal in the reader's language, else the server's own
+ * words when it explains itself (4xx), else null (the caller has a generic message).
+ */
+export function refusalText(t: (key: string, params?: Record<string, string | number>) => string, e: unknown): string | null {
+  const { status, error } = (e ?? {}) as { status?: number; error?: { error?: unknown; message?: unknown; members?: number; seats?: number } | null };
+  if (typeof error?.error === 'string' && REFUSALS.has(error.error)) return t('org.billing.refused.' + error.error, { members: error.members ?? '', seats: error.seats ?? '' });
+  return typeof error?.message === 'string' && status && status >= 400 && status < 500 && status !== 401 && status !== 403 ? error.message : null;
+}
+
 type ModuleField = 'modules' | 'upcoming';
 
 /** Modules a plan adds to the cheaper one (Enterprise over Premium): shown as "everything in Premium, plus …". `upcoming` = sold but not shipped yet. */

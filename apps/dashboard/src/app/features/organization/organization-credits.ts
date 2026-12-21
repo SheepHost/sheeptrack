@@ -4,7 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, Toasts, Toggle } from '../../ui';
 import { LoadError } from '../observe/load-error';
-import { formatMoney } from './billing.logic';
+import { formatMoney, refusalText } from './billing.logic';
 import { creditState, ledgerDetail } from './credits.logic';
 import { CreditsView, LedgerEntry, OrganizationApi } from './organization.api';
 
@@ -215,11 +215,8 @@ export class OrganizationCredits implements OnInit {
   /** Sends the browser to Stripe (replaced in tests). */
   protected go(url: string) { window.location.assign(url); }
 
-  /** The server's words for the refusals it expects (no paid plan, no price in this currency); a generic message otherwise. */
   private failMessage(e: unknown): string {
-    const err = e as { status?: number; error?: { message?: unknown; error?: unknown } };
-    if (err?.error?.error === 'paid_plan_required') return this.t('credits.unavailable');
-    const msg = err?.error?.message;
-    return typeof msg === 'string' && err.status && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 403 ? msg : this.t('credits.failed');
+    if ((e as { error?: { error?: unknown } } | null)?.error?.error === 'paid_plan_required') return this.t('credits.unavailable');
+    return refusalText(this.t, e) ?? this.t('credits.failed');
   }
 }
