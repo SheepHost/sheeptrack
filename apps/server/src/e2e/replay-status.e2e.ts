@@ -70,6 +70,9 @@ test('SDK state: the newest $replay wins, a late retry of an older batch does no
   const sid2 = uuid7();
   await send(t, [pv(sid2, t0 + 5000, { $replay: 'no_banner' }), pv(sid2, t0, { $replay: 'on' })]);
   assert.deepEqual(await replayOf(t, sid2), { status: 'not_recorded', reason: 'no_banner', possible: [] });
+  const sid3 = uuid7();
+  await send(t, [pv(sid3, t0, { $replay: 'out_of_region' })]); // the banner is not shown where the visitor is
+  assert.deepEqual(await replayOf(t, sid3), { status: 'not_recorded', reason: 'out_of_region', possible: [] });
 });
 
 test("an old session (nothing recorded) is unknown, with the causes the project's current settings make likely", async () => {
