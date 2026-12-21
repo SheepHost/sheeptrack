@@ -117,6 +117,24 @@ describe('SessionReplay: the visit told as a story', () => {
     expect(after).toHaveLength(3);
   });
 
+  it('the play arrow of a problem plays from 2 s before it; a page of the journey shows that page, not the one before', async () => {
+    const f = await mount();
+    const post = spyPost(f);
+    el(f).querySelector<HTMLButtonElement>('.issue')!.click(); // the player is not ready yet: both wait for it
+    (f.componentInstance as unknown as Inner).onReady();
+    const order = () => post.mock.calls.map(([m]) => m as unknown as { type: string; ms?: number }).filter((m) => m.type === 'seek' || m.type === 'play');
+    expect(order().map((m) => m.type)).toEqual(['seek', 'play']);
+    const problem = (f.componentInstance as unknown as { problems(): { t: number }[] }).problems()[0];
+    expect(order()[0].ms).toBe(Math.max(0, problem.t - 2000));
+    post.mockClear();
+    el(f).querySelector<HTMLButtonElement>('.issue')!.click();
+    expect(order().map((m) => m.type)).toEqual(['seek', 'play']);
+    post.mockClear();
+    const visit = (f.componentInstance as unknown as { visits(): { t: number; end: number }[] }).visits()[1];
+    el(f).querySelectorAll<HTMLButtonElement>('.journey .step')[1].click();
+    expect(order()).toEqual([{ type: 'seek', ms: Math.min(visit.t + 500, visit.end) }]);
+  });
+
   it('the Problems and Notes tabs carry their counts; Notes shows the projected comments', async () => {
     const f = await mount({ comments: [{ id: 'c1', offsetMs: 0, text: 'x' }] });
     const tabs = [...el(f).querySelectorAll('st-segmented button')].map((b) => b.textContent?.trim());

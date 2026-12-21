@@ -61,7 +61,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
               <ol>
                 @for (p of problemViews(); track p.row.id) {
                   <li>
-                    <button type="button" class="issue" (click)="go(p.row.t, true, true)" [attr.aria-label]="p.text + ', ' + clock(p.row.t)">
+                    <button type="button" class="issue" (click)="play(p.row.t)" [attr.aria-label]="p.text + ', ' + clock(p.row.t)">
                       <span class="dot" [class.warn]="p.tone === 'warning'" aria-hidden="true"></span>
                       <span class="what"><b>{{ p.text }}</b>@if (p.detail) { <span class="why">{{ p.detail }}</span> }</span>
                       <span class="t num">{{ clock(p.row.t) }}@if (d.chunks.length) { <span aria-hidden="true"> &#9654;</span> }</span>
@@ -328,6 +328,7 @@ export class SessionReplay {
   private ready = false;
   /** Seek asked before the player was ready, sent once it is. */
   private pendingSeek: number | null = null;
+  private pendingPlay = false;
   private alive = true;
   /** Chunks by position (the player counts 0..N-1; stored seqs can have gaps), downloaded in parallel as the player asks for them. */
   private readonly loader = new ChunkLoader(
@@ -515,7 +516,7 @@ export class SessionReplay {
   protected readonly segments = computed(() => this.visits().map((v) => ({ start: v.t, end: v.end, label: pageName(this.t, v).slice(0, 80), ...(v.url ? { url: v.url } : {}) })));
 
   private reset(): void {
-    this.watchdog.disarm(); this.playing = false; this.ready = false; this.pendingSeek = null; this.loader.reset(); this.chunkError.set(false); this.playerStalled.set(false);
+    this.watchdog.disarm(); this.playing = false; this.ready = false; this.pendingSeek = null; this.pendingPlay = false; this.loader.reset(); this.chunkError.set(false); this.playerStalled.set(false);
     this.time.set(0); this.labels.set([]); this.techOpen.set(false);
   }
 
@@ -543,7 +544,8 @@ export class SessionReplay {
     const to = jumpTarget(this.at(), d.origin);
     if (to !== null) this.post({ type: 'seek', ms: Math.max(0, to - LEAD_MS) });
     if (this.pendingSeek !== null) { this.post({ type: 'seek', ms: this.pendingSeek }); this.pendingSeek = null; }
-    if (this.autoplay()) this.post({ type: 'play' });
+    if (this.autoplay() || this.pendingPlay) this.post({ type: 'play' });
+    this.pendingPlay = false;
   }
 
   /** The frame finished loading: the player's countdown starts (again) from here. */
@@ -561,7 +563,7 @@ export class SessionReplay {
   seekTo(ms: number): void { this.seek(Math.max(0, ms - LEAD_MS)); }
   protected jump(i: { t: number }): void { this.seekTo(i.t); } // waits for the player when it is not ready yet (it was dropped silently)
   /**
-   * A row, a problem or a page was chosen: play from there (a little before, except for a page), or just highlight it without a replay.
+   * A row, a problem or a page was chosen: move the replay there (a little before, except for a page), or just highlight it without a replay.
    * `reveal` (problems card, journey: above the player): scrolls the player into view, it can be below the fold. Without a replay,
    * the story list instead, where the chosen row is highlighted (on a narrow screen it sits below the "no recording" panel).
    */
