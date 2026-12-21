@@ -40,7 +40,7 @@ Areas: `analytics` (events, analyses, heatmaps, real time), `flags`, `experiment
 
 ## Funnel period
 
-`POST /analytics/funnel` (and `funnel/dropped`, `correlation`) read the first step inside the selected period only. The later steps of a conversion may happen after the end of the period, as long as they fall inside the conversion window (`windowSeconds`, 14 days by default), like retention. They are never read past now. So a user who starts on the last day of a closed period still converts if they finish within the window. With `compare`, the previous period follows the same rule, so its last conversions may complete during the current period. In loose order, users need a first-step event inside the period, and a breakdown takes the property of that event.
+`POST /analytics/funnel` (and `funnel/dropped`, `correlation`) read the first step inside the selected period only. The later steps of a conversion may happen after the end of the period, as long as they fall inside the conversion window (`windowSeconds`, 14 days by default), like retention. They are never read past now. So a user who starts on the last day of a closed period still converts if they finish within the window. With `compare`, both periods get the same time to convert: if the current period ended two days ago, conversions of the previous period are read up to two days after its own end (never more than the window), so a recent period does not look like a drop only because its users have had less time. Scheduled e-mail reports compare funnels the same way. In loose order, users need a first-step event inside the period, and a breakdown takes the property of that event.
 
 ### Optional steps in strict order
 

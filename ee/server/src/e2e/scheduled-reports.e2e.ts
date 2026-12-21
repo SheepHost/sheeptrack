@@ -723,3 +723,19 @@ test('tenant isolation in the database: the app role sees only the rows of the o
   assert.equal((await prisma.reportSchedule.count({ where: { id: made.id } })), 0, 'no organization set: nothing');
   await assert.rejects(prisma.withOrg(B.orgId, (tx) => tx.reportSchedule.create({ data: { organizationId: A.orgId, projectId, dashboardId: did, frequency: 'weekly', weekday: 1, hour: 1, timeZone: 'UTC', nextRunAt: new Date() } })), 'cannot write into another organization');
 });
+
+test('a funnel is compared with a week whose people had the same time to finish, not the days more they have had since', async () => {
+  const pid = (await A.client.req('POST', '/api/v1/projects', { name: 'rep-funnel', timezone: 'UTC' })).json.id as string;
+  const H = 3_600_000, end = Math.floor(Date.now() / 86_400_000) * 86_400_000, week = 7 * 24 * H; // the period ends at midnight, less than a day ago
+  const add = (name: string, did: string, at: number) => q(
+    `INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id, environment, props) VALUES ($1, $2, gen_random_uuid(), $3, $4, $5, 'prod', '{}'::jsonb)`, [pid, A.orgId, new Date(at).toISOString(), name, did]);
+  for (const [who, last] of [['c', end], ['p', end - week]] as const) {
+    await add('see', `${who}1`, last - 3 * H); await add('buy', `${who}1`, last - 2 * H); await add('see', `${who}2`, last - 3 * H);
+  }
+  await add('buy', 'p2', end - week + 72 * H); // three days after the end of the earlier week: nobody of this week has had that long
+  const did = await dashboard(A.client, pid, [{ title: 'Checkout', type: 'funnel', params: { steps: [{ event: 'see' }, { event: 'buy' }], filters: { lastDays: 7 } } }]);
+  const from = mails.length;
+  assert.equal((await A.client.req('POST', `${base(pid, did)}/test`, { frequency: 'weekly', timeZone: 'UTC' })).status, 200);
+  const text = mailsTo(A.email, from)[0].text;
+  assert.ok(text.includes('Conversion: 50.0% (0 pts)'), text);
+});

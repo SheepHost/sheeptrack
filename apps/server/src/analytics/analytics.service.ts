@@ -9,6 +9,7 @@ import { personalDataUse } from './personal-data.js';
 import * as D from './dto.js';
 import { EventStore } from './event-store.js';
 import { QueryError, type Filters, type PropFilter, type Scope } from './sql/common.js';
+import { lagSince } from './sql/funnel.js';
 
 /** Analysis types a dashboard widget can reference, with the DTO validating their parameters. */
 export const QUERY_TYPES = {
@@ -65,7 +66,8 @@ export class AnalyticsService {
    * Runs one analysis by type (dashboard widgets, the typed endpoints and the MCP tools share it). Under a custom role without
    * view_personal_data, a breakdown or a property filter is refused (403 capability_required) and correlation leaves out its property
    * items. `internal`: the caller added the property filter itself (MCP small-group suppression), the member chose none. `tenant`:
-   * the caller's resolved tenant when it has it at hand (MCP), else the request's.
+   * the caller's resolved tenant when it has it at hand (MCP), else the request's. `comparedTo`: this run is the previous period of one that
+   * ended then, a funnel gives its users the same time to convert (`compare` does it by itself).
    */
   /** A cohort filter is personal data when the cohort singles people out (cohortNamesPeople): refused to a role without view_personal_data. */
   private async refuseNamingCohorts(projectId: string, orgId: string, filters: { cohortIds?: string[]; excludeCohortIds?: string[] } | undefined, tenant: TenantStore) {
@@ -75,7 +77,7 @@ export class AnalyticsService {
     if (cohorts.some((c) => cohortNamesPeople(c.kind, c.definition))) throw personalDataRefusal(PERSONAL_DATA_DETAIL.cohort, tenant);
   }
 
-  async run(projectId: string, type: QueryType, q: any, orgId?: string, opts: { internal?: boolean; tenant?: TenantStore } = {}): Promise<unknown> {
+  async run(projectId: string, type: QueryType, q: any, orgId?: string, opts: { internal?: boolean; tenant?: TenantStore; comparedTo?: Date } = {}): Promise<unknown> {
     const tenant = opts.tenant ?? TenantContext.get();
     const hidden = personalDataHidden(tenant);
     const use = hidden && !opts.internal ? personalDataUse(q) : null;
@@ -86,7 +88,7 @@ export class AnalyticsService {
     try {
       switch (type) {
         case 'trends': return await this.store.trends(s, { ...q, filters: f });
-        case 'funnel': return await this.store.funnel(s, { ...q, filters: f });
+        case 'funnel': return await this.store.funnel(s, { ...q, filters: f, ...(opts.comparedTo ? { maxLagMs: lagSince(opts.comparedTo) } : {}) });
         case 'retention': return await this.store.retention(s, { ...q, filters: f, periods: q.periods ?? 8 });
         case 'paths': return await this.store.paths(s, { ...q, filters: f });
         case 'lifecycle': return await this.store.lifecycle(s, { ...q, filters: f });

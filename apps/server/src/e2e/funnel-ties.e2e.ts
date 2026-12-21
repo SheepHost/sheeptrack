@@ -141,3 +141,22 @@ test('funnel: a conversion that starts inside the period completes inside the wi
   assert.deepEqual(counts(cmp), [1, 1]);
   assert.deepEqual(counts(cmp.previous), [3, 2]);
 });
+
+test('compare: both periods get the same time to convert', async () => {
+  const pid = await setup();
+  const H = 3600_000, now = Date.now() - T.getTime(); // ms from T to now
+  await insert(pid, [
+    // the current period (24 h) ended 2 h ago: c1 converts within the hour, c2 has not yet
+    { n: 1, name: 'cc_a', did: 'c1', ms: now - 5 * H }, { n: 2, name: 'cc_b', did: 'c1', ms: now - 4 * H }, { n: 3, name: 'cc_a', did: 'c2', ms: now - 3 * H },
+    // the period before it: p1 converts 1 h after its end, p2 only 10 h after (inside the 14-day window, but nobody of the current period had that long)
+    { n: 4, name: 'cc_a', did: 'p1', ms: now - 27 * H }, { n: 5, name: 'cc_b', did: 'p1', ms: now - 25 * H }, { n: 6, name: 'cc_a', did: 'p2', ms: now - 27 * H }, { n: 7, name: 'cc_b', did: 'p2', ms: now - 16 * H },
+  ]);
+  const at = (h: number) => new Date(T.getTime() + now - h * H).toISOString();
+  const steps = [{ event: 'cc_a' }, { event: 'cc_b' }];
+  for (const order of ['strict', 'loose']) {
+    const r = await post(pid, 'funnel', { filters: { dateFrom: at(26), dateTo: at(2) }, steps, order, compare: true });
+    assert.deepEqual([counts(r), counts(r.previous)], [[2, 1], [2, 1]], order);
+    // asked for on its own, the same earlier period still counts everyone who finished inside the window
+    assert.deepEqual(counts(await post(pid, 'funnel', { filters: { dateFrom: at(50), dateTo: at(26) }, steps, order })), [2, 2], order);
+  }
+});

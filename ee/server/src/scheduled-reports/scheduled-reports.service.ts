@@ -254,14 +254,14 @@ export class ScheduledReportsService implements OnModuleInit, OnModuleDestroy {
   private async collect(loaded: Loaded, orgId: string, projectId: string, dashboardId: string, period: Period, restriction: Restriction | null): Promise<Collected> {
     const tenant = reportTenant(orgId, projectId, restriction);
     const slot = limiter(2);
-    const run = (type: string, params: unknown, from: Date, to: Date) => withTimeout(this.analytics.run(projectId, type as QueryType, paramsFor(params, from, to), orgId, { tenant }), WIDGET_TIMEOUT_MS);
+    const run = (type: string, params: unknown, from: Date, to: Date, comparedTo?: Date) => withTimeout(this.analytics.run(projectId, type as QueryType, paramsFor(params, from, to), orgId, { tenant, comparedTo }), WIDGET_TIMEOUT_MS);
     const widgets = await Promise.all(loaded.widgets.map((w, i) => slot(async (): Promise<RawWidget> => {
       const head = { id: w.id ?? String(i), title: String(w.title ?? ''), type: String(w.type ?? '') };
       try {
         const result = await run(head.type, w.params, period.from, period.to);
         let previous: unknown;
         // The comparison is a bonus: when it fails the widget still goes out with its figures.
-        if (COMPARED.has(head.type)) previous = await run(head.type, w.params, period.previousFrom, period.previousTo).catch(() => undefined);
+        if (COMPARED.has(head.type)) previous = await run(head.type, w.params, period.previousFrom, period.previousTo, period.to).catch(() => undefined);
         return { ...head, result, previous, failed: false };
       } catch (e) {
         if (e instanceof CapabilityRequiredException) return { ...head, failed: false, denied: true };

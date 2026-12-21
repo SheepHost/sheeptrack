@@ -12,6 +12,8 @@ export interface FunnelSpec {
   compare?: boolean;
   /** Dropped-users list only: keep the users of this breakdown group (the value of their first-step event), as the group on screen. */
   breakdownValue?: string;
+  /** Comparison only: how long after the end of the period the later steps may still happen, when shorter than the window (see `lagSince`). */
+  maxLagMs?: number;
 }
 export interface FunnelStep {
   index: number; event: string; optional: boolean;
@@ -56,9 +58,15 @@ export function seCte(s: Scope, q: FunnelSpec, withProps: boolean, withSession =
 /** End of the scan of the steps after the first: the end of the period plus the conversion window, capped at now (plus a day of clock skew). */
 export function funnelScanEnd(q: FunnelSpec): Date {
   const to = q.filters.to.getTime();
-  const end = Math.min(to + (q.windowSeconds ?? DEFAULT_WINDOW_S) * 1000, Date.now() + 86400_000);
+  const end = Math.min(to + Math.min((q.windowSeconds ?? DEFAULT_WINDOW_S) * 1000, q.maxLagMs ?? Infinity), Date.now() + 86400_000);
   return new Date(Math.max(to, end));
 }
+
+/**
+ * How long ago the period on screen ended: the time its last users have had to convert. The period it is compared with gets no more
+ * (`maxLagMs`), or its users, who had days more to finish, would make every recent period look like a drop.
+ */
+export const lagSince = (to: Date, now = Date.now()): number => Math.max(0, now - to.getTime());
 
 const bdAgg = (q: FunnelSpec): Sql => (q.breakdown ? sql`(array_agg(bd ORDER BY ts, eid))[1]` : sql`''::text`);
 
@@ -231,7 +239,7 @@ function strictRowsFor(s: Scope, q: FunnelSpec): Sql {
 export async function funnel(fork: <T>(fn: (run: Run) => Promise<T>) => Promise<T>, s: Scope, q: FunnelSpec): Promise<FunnelResult> {
   const [groups, previous] = await Promise.all([
     fork((run) => runFunnel(run, s, q)),
-    q.compare ? fork((run) => runFunnel(run, s, { ...q, filters: previousPeriod(q.filters, s.tz) })) : undefined,
+    q.compare ? fork((run) => runFunnel(run, s, { ...q, filters: previousPeriod(q.filters, s.tz), maxLagMs: lagSince(q.filters.to) })) : undefined,
   ]);
   return { order: q.order ?? 'strict', windowSeconds: q.windowSeconds ?? DEFAULT_WINDOW_S, groups, ...(previous ? { previous: { groups: previous } } : {}) };
 }
