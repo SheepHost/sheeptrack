@@ -13,7 +13,7 @@ import { SaveWidget } from '../analytics-shared/save-widget';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { HelpLink } from '../help/help-link';
 import { personalDataGuard } from '../analytics-shared/personal-data';
-import { DEFAULT_DRAFT, InsightDraft, normalizeDraft, LETTERS, NEEDS_PROPERTY, seriesLabel, trendsError, SeriesDraft, annotationIndex, buildQuery, emptySeries, toChartSeries } from './insights.logic';
+import { DEFAULT_DRAFT, InsightDraft, normalizeDraft, LETTERS, NEEDS_PROPERTY, seriesLabel, trendsError, widgetParams, SeriesDraft, annotationIndex, buildQuery, emptySeries, toChartSeries } from './insights.logic';
 import { ProjectGate } from '../observe/project-gate';
 import { patchAt, removeAt, toggleIn } from '../../core/list';
 
@@ -74,7 +74,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
           <st-table [columns]="cols()" [rows]="totals()" [caption]="t('ana.table')" csvName="insights" />
         </st-analysis-state>
       }
-      <st-save-widget [(open)]="saveOpen" type="trends" [params]="query()" [defaultTitle]="defaultTitle()" />
+      <st-save-widget [(open)]="saveOpen" type="trends" [params]="toSave()" [defaultTitle]="defaultTitle()" />
     </div></st-project-gate>
   `,
   styles: [`
@@ -113,6 +113,7 @@ export class InsightsPage {
   /** Breakdown and property filters need view_personal_data (custom roles): hidden and left out of the query without it. */
   protected readonly pd = personalDataGuard(this.ws, this.t);
   protected readonly query = computed(() => this.pd.apply(buildQuery(this.draft(), toQueryFilters(this.filters.value(), this.ws.project()?.timezone))));
+  protected readonly toSave = computed(() => widgetParams(this.query(), this.draft().chart));
   protected readonly pdNotice = computed(() => this.pd.notice(buildQuery(this.draft(), toQueryFilters(this.filters.value(), this.ws.project()?.timezone))));
   protected readonly a = runAnalysis<TrendsResult>('trends', (f) => this.pd.apply(buildQuery(this.draft(), f)));
   protected readonly error = computed(() => trendsError(this.t, this.a.error()));

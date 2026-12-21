@@ -1,6 +1,7 @@
 import { FunnelQuery, QueryFilters, RetentionQuery, TrendsQuery, Widget } from '../../core/api-analytics';
 import { UNIT_SECONDS, FunnelDraft, WindowUnit } from '../funnels/funnels.logic';
-import { InsightDraft, emptySeries } from '../insights/insights.logic';
+import { oneOf } from '../analytics-shared/analysis';
+import { CHARTS, InsightDraft, emptySeries } from '../insights/insights.logic';
 import { RetentionDraft } from '../retention/retention.logic';
 
 export const WIDGET_ROUTE: Record<Widget['type'], { path: string; tab?: string }> = {
@@ -16,7 +17,7 @@ export const widgetRoute = (w: Pick<Widget, 'type'>): { path: string; tab?: stri
 export function trendsToDraft(q: TrendsQuery): InsightDraft {
   return {
     series: (q.series ?? []).map((s) => ({ ...emptySeries(), event: s.event, math: s.math ?? 'total', property: s.property ?? '', properties: s.properties ?? [] })),
-    formula: q.formula ?? '', interval: q.interval ?? 'day', breakdown: q.breakdown?.property ?? '', compare: !!q.compare, chart: 'line',
+    formula: q.formula ?? '', interval: q.interval ?? 'day', breakdown: q.breakdown?.property ?? '', compare: !!q.compare, chart: oneOf(q.chart, CHARTS, 'line'),
   };
 }
 

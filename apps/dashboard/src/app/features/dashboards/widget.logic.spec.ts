@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Widget } from '../../core/api-analytics';
+import { widgetParams } from '../insights/insights.logic';
 import { funnelToDraft, moveItem, retentionToDraft, starterDashboard, trendsToDraft, widgetQuery, widgetRoute, withToolbar } from './widget.logic';
 
 describe('widget.logic', () => {
@@ -81,5 +82,17 @@ describe('withToolbar', () => {
     const copy = JSON.stringify(saved);
     withToolbar(saved, { lastDays: 90 });
     expect(JSON.stringify(saved)).toBe(copy);
+  });
+});
+
+describe('chart type of a trends widget', () => {
+  const q = { interval: 'day' as const, series: [{ id: 'A', event: 'x' }] };
+  it('is saved with the widget and read back; an older widget, or a type this version does not know, is a line', () => {
+    expect(widgetParams(q, 'bar')).toEqual({ ...q, chart: 'bar' });
+    expect(widgetParams(q, 'line')).toBe(q); // nothing to say: same params as before
+    expect(widgetParams(null, 'bar')).toBeNull();
+    expect(trendsToDraft({ ...q, chart: 'area' }).chart).toBe('area');
+    expect(trendsToDraft(q).chart).toBe('line');
+    expect(trendsToDraft({ ...q, chart: 'pie' as never }).chart).toBe('line');
   });
 });

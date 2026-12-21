@@ -22,7 +22,7 @@ export const MATHS = ['total', 'unique', 'sum', 'avg', 'min', 'max', 'p50', 'p90
 export type Math_ = (typeof MATHS)[number];
 export interface SeriesDef { id: string; event: string; math?: Math_; property?: string; properties?: PropFilter[]; label?: string }
 export type Interval = 'hour' | 'day' | 'week';
-export interface TrendsQuery { interval: Interval; series: SeriesDef[]; breakdown?: Breakdown; compare?: boolean; formula?: string; filters?: QueryFilters }
+export interface TrendsQuery { interval: Interval; series: SeriesDef[]; breakdown?: Breakdown; compare?: boolean; formula?: string; /** how a dashboard draws the widget (line when absent) */ chart?: 'line' | 'area' | 'bar'; filters?: QueryFilters }
 export interface RetentionQuery { startEvent: string; returnEvent: string; startProperties?: PropFilter[]; period: 'day' | 'week'; periods?: number; filters?: QueryFilters }
 export interface PathsQuery { startPath?: string; endPath?: string; steps?: number; limit?: number; groupPatterns?: string[]; events?: string[]; filters?: QueryFilters }
 
