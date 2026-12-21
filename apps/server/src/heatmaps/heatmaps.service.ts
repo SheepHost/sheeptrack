@@ -18,14 +18,23 @@ export const SNAPSHOT_TTL_MS = 60_000;
 
 export interface HeatmapSnapshot { sessionId: string; seq: number; showSeq: number; showAt: string; url: string; href: string; pageViewAt: string }
 
-const localDay = (tz: string, daysAgo: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(new Date(Date.now() - daysAgo * 86400_000));
-/** Inclusive day range, same rules as resolveFilters (default last 30 days, at most 400) except that from = to is one day. */
-export function dayRange(from?: string, to?: string, now = new Date()) {
+const dayAt = (tz: string, at: Date) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(at);
+const localDay = (tz: string, daysAgo: number) => dayAt(tz, new Date(Date.now() - daysAgo * 86400_000));
+const DAY_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+/**
+ * Inclusive range of the aggregated days, which are days of the project's time zone `tz`; same rules as resolveFilters otherwise (default
+ * last 30 days, at most 400). `YYYY-MM-DD` is that day, `to` included. An instant is the day it falls on in `tz`, and `to` is exclusive:
+ * midnight ends the day before.
+ */
+export function dayRange(from?: string, to?: string, tz = 'UTC', now = new Date()) {
   const t = to ? new Date(to) : now;
   const f = from ? new Date(from) : new Date(t.getTime() - 30 * 86400_000);
   if (!(f <= t)) throw new BadRequestException('dateFrom must be before dateTo');
   if (t.getTime() - f.getTime() > 400 * 86400_000) throw new BadRequestException('Period is limited to 400 days');
-  return { from: f.toISOString().slice(0, 10), to: t.toISOString().slice(0, 10) };
+  const wholeDay = !!to && DAY_ONLY.test(to);
+  const first = from && DAY_ONLY.test(from) ? from : dayAt(!from && wholeDay ? 'UTC' : tz, f);
+  const last = wholeDay ? to : dayAt(tz, to ? new Date(t.getTime() - 1) : t);
+  return { from: first, to: last < first ? first : last };
 }
 
 @Injectable()
@@ -79,7 +88,7 @@ export class HeatmapsService {
    * the data is.
    */
   async clicks(orgId: string, projectId: string, pattern: string, q: { dateFrom?: string; dateTo?: string; device?: HeatmapDevice }) {
-    const d = dayRange(q.dateFrom, q.dateTo);
+    const d = dayRange(q.dateFrom, q.dateTo, (await this.analytics.scope(projectId, orgId)).tz);
     const re = heatPathRegex(pattern);
     const dev = q.device ? sql`AND device = ${q.device}::text` : empty;
     const [points, perDevice] = await this.prisma.withOrg(orgId, async (tx) => [
@@ -99,7 +108,7 @@ export class HeatmapsService {
 
   /** Share of page views that scrolled at least pct % of the page. */
   async scroll(orgId: string, projectId: string, pattern: string, q: { dateFrom?: string; dateTo?: string; device?: HeatmapDevice }) {
-    const d = dayRange(q.dateFrom, q.dateTo);
+    const d = dayRange(q.dateFrom, q.dateTo, (await this.analytics.scope(projectId, orgId)).tz);
     const dev = q.device ? sql`AND device = ${q.device}::text` : empty;
     const rows = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<{ y: number; n: number }[]>(sql`
       SELECT y, sum(count)::int AS n FROM heatmap_aggregates
@@ -115,7 +124,7 @@ export class HeatmapsService {
   }
 
   async pages(orgId: string, projectId: string, q: { dateFrom?: string; dateTo?: string }) {
-    const d = dayRange(q.dateFrom, q.dateTo);
+    const d = dayRange(q.dateFrom, q.dateTo, (await this.analytics.scope(projectId, orgId)).tz);
     const rows = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<{ url_pattern: string; clicks: number; views: number }[]>(sql`
       SELECT url_pattern, (sum(count) FILTER (WHERE kind = 'click'))::int AS clicks, (sum(count) FILTER (WHERE kind = 'scroll'))::int AS views
       FROM heatmap_aggregates WHERE project_id = ${projectId}::uuid AND day BETWEEN ${d.from}::date AND ${d.to}::date

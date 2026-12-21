@@ -39,6 +39,12 @@ test('cohort CSV import: header, quotes, duplicates', () => {
 test('heatmap day range: one day allowed, reversed or > 400 days refused', () => {
   assert.deepEqual(dayRange('2026-11-01', '2026-11-01'), { from: '2026-11-01', to: '2026-11-01' });
   assert.deepEqual(dayRange(undefined, '2026-11-01'), { from: '2026-10-02', to: '2026-11-01' });
+  // instants (what the dashboard sends) are read in the project's time zone, and the end is exclusive
+  assert.deepEqual(dayRange('2026-11-30T23:00:00.000Z', '2026-12-02T23:00:00.000Z', 'Europe/Paris'), { from: '2026-12-01', to: '2026-12-02' });
+  assert.deepEqual(dayRange('2026-12-01T05:00:00.000Z', '2026-12-02T05:00:00.000Z', 'America/New_York'), { from: '2026-12-01', to: '2026-12-01' });
+  assert.deepEqual(dayRange('2026-12-01', '2026-12-02', 'America/New_York'), { from: '2026-12-01', to: '2026-12-02' }, 'days stay the days given');
+  assert.deepEqual(dayRange('2026-12-01', undefined, 'Pacific/Auckland', new Date('2026-12-02T12:00:00Z')), { from: '2026-12-01', to: '2026-12-03' }, 'up to today there');
+  assert.deepEqual(dayRange('2026-12-01T12:00:00Z', '2026-12-01T12:00:00Z', 'UTC'), { from: '2026-12-01', to: '2026-12-01' });
   assert.throws(() => dayRange('2026-11-02', '2026-11-01'), /before/);
   assert.throws(() => dayRange('2024-01-01', '2026-11-01'), /400 days/);
 });
