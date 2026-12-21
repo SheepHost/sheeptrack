@@ -95,7 +95,7 @@ const CONSENT = '/settings/consent';
           </st-toolbar>
           <div class="acts">
             <button class="cap search" type="button" (click)="cmds.open.set(true)" [attr.aria-label]="t('palette.open')">
-              <st-icon [icon]="icons.search" [size]="16" /> <span class="ph">{{ t('palette.placeholder') }}</span> <kbd>Ctrl K</kbd>
+              <st-icon [icon]="icons.search" [size]="16" /> <span class="ph">{{ t('palette.open') }}</span> <kbd>Ctrl K</kbd>
             </button>
             <a class="cap icon help" routerLink="/help" [queryParams]="filters.params()" [attr.aria-label]="t('nav.help')" [title]="t('nav.help')"><st-icon [icon]="icons.help" [size]="18" /></a>
             <button class="cap icon theme" type="button" (click)="toggleTheme()" [attr.aria-label]="themeLabel()" [title]="themeLabel()"><st-icon [icon]="icons.theme" [size]="18" /></button>
