@@ -28,6 +28,7 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
       </div>
       @if (error()) { <st-load-error (retry)="retry()" /> }
       <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.errors')" [stack]="true"
+      @if (!error() || rows().length) {
         [emptyTitle]="status() === 'active' && !q() ? t('errors.empty') : t('errors.noMatch')" [emptyHelp]="'erreurs-et-sourcemaps'" [emptyText]="status() === 'active' && !q() ? t('errors.emptyText') : ''" (rowClick)="open($event)">
         <ng-template #stCell let-row let-col="col">
           @switch (col.key) {
@@ -48,6 +49,7 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
         </ng-template>
       </st-table>
       @if (next()) { <div class="row"><button st-button type="button" (click)="load(false)" [loading]="loading()">{{ t('share.more') }}</button></div> }
+      }
     </div></st-project-gate>
   `,
   styles: `

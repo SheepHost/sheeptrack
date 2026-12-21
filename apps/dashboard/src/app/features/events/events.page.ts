@@ -62,6 +62,7 @@ import { removeAt } from '../../core/list';
       </form>
 
       @if (error()) { <st-load-error (retry)="retry()" /> }
+      @if (!error() || rows().length) {
       <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.events')" [csvName]="'events'"
         [emptyTitle]="hasFilters() ? t('events.noMatch') : received() ? t('observe.filtered') : t('events.empty')" [emptyHelp]="'evenements-personnalises'"
         [emptyText]="hasFilters() ? '' : received() ? t('observe.filteredHint') : t('events.emptyText')" (rowClick)="selected.set($event.raw)">
@@ -82,6 +83,7 @@ import { removeAt } from '../../core/list';
           }
         </ng-template>
       </st-table>
+      }
       @if (next()) { <div class="row"><button st-button type="button" (click)="load(false)" [loading]="loading()">{{ t('share.more') }}</button></div> }
     </div>}</st-project-gate>
 
