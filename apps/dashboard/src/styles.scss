@@ -74,6 +74,9 @@ textarea.f { padding-block: var(--sp-2); resize: vertical; }
 :where(main > :not(router-outlet)) { display: block; min-width: 0; }
 .page > * { min-width: 0; }
 @media (max-width: 720px) { .page { padding-inline: var(--sp-4); } }
+/* Support session: its banner (one control high, padding included) takes the top of the window, so the sticky sidebar gives that height back
+   and its last links stay on screen. Below 901px the sidebar is a fixed drawer. */
+@media (min-width: 901px) { st-shell:has(st-support-banner .banner) st-sidebar { height: calc(100dvh - 2 * var(--sp-3) - var(--hit) - 2 * var(--sp-2)); } }
 /* The phone/tablet drawer is modal: the page behind it does not scroll while it is open. */
 @media (max-width: 900px) { html:has(st-sidebar.open) { overflow: hidden; } }
 @supports (corner-shape: squircle) { .card { corner-shape: squircle; border-radius: calc(var(--r-card) * 1.4); } }
