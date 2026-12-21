@@ -207,7 +207,7 @@ const CONSENT = '/settings/consent';
     @supports (anchor-name: --a) { .pop { right: auto; } }
     .ghpop { position-anchor: --st-github; }
     .ver { display: grid; gap: var(--sp-2); } .ver span { font-size: var(--fs-13); font-weight: 560; }
-    .ver input { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--control-bg); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
+    .ver input { width: 100%; min-width: 0; min-height: var(--hit); padding: 0 var(--sp-3); background: var(--control-bg); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
 
     .miss { max-width: 1120px; margin: var(--sp-2) auto 0; padding: var(--sp-2) var(--sp-4); background: var(--surface-2); border-radius: var(--r-control); }
     .miss span { flex: 1 1 16rem; }
