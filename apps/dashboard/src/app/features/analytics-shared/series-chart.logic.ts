@@ -100,3 +100,10 @@ export function pointX(i: number, n: number, left: number, width: number, band: 
   if (band) return left + ((i + 0.5) / n) * width;
   return left + (n < 2 ? width / 2 : (i / (n - 1)) * width);
 }
+
+/** Where an axis label goes: centred under its point, or held at the edge of the chart when half of it would stick out (about 6.5px a character at 12px). */
+export function edgeLabel(x: number, text: string, width: number): { x: number; anchor: 'start' | 'middle' | 'end' } {
+  const half = text.length * 3.25;
+  if (x + half > width) return { x: width, anchor: 'end' };
+  return x - half < 0 ? { x: 0, anchor: 'start' } : { x, anchor: 'middle' };
+}
