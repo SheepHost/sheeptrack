@@ -11,7 +11,7 @@ const guide: Guide = {
     {
       id: 'le-prompt',
       title: 'Copier le prompt',
-      body: `Sur [Paramètres > Installation](/settings/install), étape 2, cliquez sur **Copier le prompt pour votre agent**, puis collez-le dans votre agent de code ouvert sur le dépôt du site.
+      body: `Sur [Paramètres > Installation](/settings/install), section **Prompts pour agents IA**, cliquez sur **Copier** dans la carte **Installer SheepTrack**, puis collez-le dans votre agent de code ouvert sur le dépôt du site.
 
 Le prompt contient déjà la clé publique et l'adresse de votre instance. Il demande à l'agent de :
 

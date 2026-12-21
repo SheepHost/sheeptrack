@@ -36,7 +36,7 @@ ${fence}
 
 The snippet already holds the public key (\`pk_…\`) and your instance address. That key can only send data, so it may sit in the site code. Private keys (\`sk_…\`) never go in a browser.
 
-Using a coding agent (Claude Code, Cursor…)? Click **Copy the prompt for your agent** and paste it: it detects your stack, installs the SDK and checks the installation. See [Install with an AI agent](/help/installer-avec-un-agent).`,
+Using a coding agent (Claude Code, Cursor…)? Further down the same page, under **Prompts for AI agents**, click **Copy** on the **Install SheepTrack** card and paste the prompt: it detects your stack, installs the SDK and checks the installation. See [Install with an AI agent](/help/installer-avec-un-agent).`,
     },
     {
       id: 'voir-le-premier-evenement',

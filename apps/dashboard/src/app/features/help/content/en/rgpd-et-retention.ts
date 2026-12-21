@@ -9,14 +9,14 @@ const guide: Guide = {
     {
       id: 'personne',
       title: 'Export or erase a person\'s data',
-      body: `These two actions exist in the API, not on a dashboard screen. They need the **admin** or **owner** role and a dashboard **session**: a private API key cannot call them.
+      body: `Open [Settings, Personal data](/settings/persons) (**admin** or **owner** role). Search for the person by part of their id or email. The id is their \`distinct_id\`, the one you pass to \`identify\`. A person known only from their events is not in the list: enter their exact id, then **Use exact ID**.
 
-The identifier to use is the person's \`distinct_id\`, the one you pass to \`identify\`. Replace \`PROJECT_ID\` with the project id.
+- **Export** (right of access) downloads, as JSON, the person's record, identity links, sessions, the index of their replay chunks, their cohorts and their events (100,000 at most; \`eventsTruncated\` is \`true\` when the export is cut).
+- **Erase** (right to erasure) asks you to type ERASE, then permanently deletes their events, sessions, replay chunks (object storage files included), record, identity links and cohort memberships.
 
-- **Right of access**: \`GET /api/v1/projects/PROJECT_ID/persons/ID/export\` returns, as JSON, the person's record, identity links, sessions, the index of their replay chunks, their cohorts and their events (100,000 at most; \`eventsTruncated\` is \`true\` when the export is cut).
-- **Right to erasure**: \`DELETE /api/v1/projects/PROJECT_ID/persons/ID\` deletes their events, sessions, replay chunks (object storage files included), record, identity links and cohort memberships.
+The same actions exist in the API, with a dashboard **session** (a private API key cannot call them): \`GET /api/v1/projects/PROJECT_ID/persons/ID/export\` and \`DELETE /api/v1/projects/PROJECT_ID/persons/ID\`.
 
-Both actions also cover the identifiers linked to that person: the anonymous id merged during an \`identify\`, and those merged with it. The erasure response gives the number of rows deleted by type. The audit log of the [organization](/organization) records that an erasure happened, without writing the identifier.
+Both actions also cover the identifiers linked to that person: the anonymous id merged during an \`identify\`, and those merged with it. After an erasure, a message gives the number of events, sessions and replay files deleted. The audit log of the [organization](/organization) records that an erasure happened, without writing the identifier.
 
 What erasure does not touch: the **consent journal**. It is attached to an anonymous consent id, not to the \`distinct_id\`, and it serves as proof. It is deleted when its own retention period ends (see below).
 

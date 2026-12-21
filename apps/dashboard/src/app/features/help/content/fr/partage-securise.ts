@@ -18,7 +18,7 @@ Le lien n'est affiché **qu'une fois**. SheepTrack ne conserve qu'une empreinte 
 
 Les rôles membre, administrateur et propriétaire peuvent créer un lien. Un lecteur peut voir la liste des liens du projet, sans les jetons.
 
-Le lien a la forme \`https://votre-instance/share/JETON\`. La personne qui l'ouvre n'a pas besoin de compte : elle voit une page « Lecture seule » avec la mention « Lien valable jusqu'au ... ».`,
+Le lien a la forme \`https://votre-instance/share/JETON\`. La personne qui l'ouvre n'a pas besoin de compte : elle voit une page « Lecture seule » avec la mention « Expire le ... ».`,
     },
     {
       id: 'portee',
@@ -45,14 +45,16 @@ Les accès publics sont limités par adresse IP, avec un quota plus strict pour 
       title: 'Révoquer un lien',
       body: `Un lien révoqué cesse de fonctionner tout de suite.
 
-À ce jour, la révocation se fait par l'API, avec une session de dashboard (rôle membre ou plus) :
+Ouvrez [Paramètres, Liens de partage](/settings/share) : la liste montre chaque lien, sa date d'expiration et son statut (**Actif**, **Expiré** ou **Révoqué**). Cliquez sur **Révoquer** et confirmez. Un membre peut révoquer les liens qu'il a créés, un administrateur ou un propriétaire tous les liens.
+
+Par l'API, avec une session de dashboard :
 
 \`\`\`
 GET    /api/v1/projects/PROJECT_ID/share-links            # liste : id, portée, dates, statut
 DELETE /api/v1/projects/PROJECT_ID/share-links/LINK_ID    # révoque
 \`\`\`
 
-Le statut d'un lien est \`active\`, \`expired\` ou \`revoked\`. La création et la révocation sont inscrites au journal d'audit de l'[organisation](/organization), avec l'identifiant du lien et sa date d'expiration.
+La création et la révocation sont inscrites au journal d'audit de l'[organisation](/organization), avec l'identifiant du lien et sa date d'expiration.
 
 Bonnes pratiques :
 

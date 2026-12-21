@@ -23,7 +23,7 @@ A **project** matches one website or app. Events, sessions, replays, flags and c
     {
       id: 'environnements',
       title: 'Environments',
-      body: `Each event carries an environment, \`prod\` or \`dev\`. The web SDK sends \`prod\` unless you pass \`environment: 'dev'\` to \`init\` (or \`data-env="dev"\` on the script). The Android SDK picks \`dev\` for a debuggable build and \`prod\` otherwise.
+      body: `Each event carries an environment, \`prod\` or \`dev\`. With the web SDK, pass \`environment: 'dev'\` to \`init\` (or \`data-env="dev"\` on the script); with neither, it is the project's **Default environment**, \`prod\` unless you changed it. The Android SDK picks \`dev\` for a debuggable build and \`prod\` otherwise.
 
 The **Environment** selector in the header filters pages on \`prod\`, \`dev\` or **All environments**. Feature flags are defined separately for each environment.`,
     },

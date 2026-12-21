@@ -36,8 +36,8 @@ The default texts put "Reject all" at the same level as "Accept all". They state
 
 **Appearance**
 
-- Button, background and text colours: a CSS colour, for example \`#007c80\`. A warning shows when the text contrast is below 4.5:1.
-- **Font**, **Logo URL** (the SDK only shows logos served over https or with a relative path) and **Position**: Bottom, Bottom left, Centre.
+- Button, background and text colours: a CSS colour, for example \`#007c80\` or \`teal\`. An unknown colour is refused. A warning shows when the text contrast is below 4.5:1.
+- **Font**, **Logo URL** (an https address) and **Position**: Bottom, Bottom left, Centre.
 
 **With no setting, the banner takes the site's look**: its font, the page text and background colours, and the colour and corner radius of its first button. What you choose here wins. The site can also set the style in its own CSS with variables, without touching the dashboard:
 
@@ -116,9 +116,9 @@ Floating button, \`data-pt-consent-open\`, \`--pt-*\` variables, \`consent.get\`
       title: 'Journal of choices and CSV export',
       body: `The **Journal** tab keeps the proof of every choice: one line per decision, appended and never modified. Columns: Date, Visitor (anonymous consent id), Version, Source, Country, Choices.
 
-Possible sources: \`banner\` (click in the banner), \`api\` (an \`optIn\` call), \`sheet\` (the Android SDK consent sheet), \`withdraw\` (withdrawal of an earlier choice). The country is deduced from the IP address, which is not kept.
+Possible sources: **Banner** (\`banner\` in the export, click in the banner), **Site code (API)** (\`api\`, an \`optIn\` call), **Android sheet** (\`sheet\`, the Android SDK consent sheet), **Withdrawal** (\`withdraw\`, withdrawal of an earlier choice). The country is deduced from the IP address, which is not kept.
 
-**Filters**: From, To, Source, Country (ISO), Policy version, Visitor id. The **Acceptance and refusal** block counts, among the loaded entries, each visitor's latest decision: "Accepted everything" and "Refused everything".
+**Filters**: From, To, Source, Country (two-letter ISO code), Policy version, Visitor id (in full, as shown in the table). Dates are those of your time zone. The **Acceptance and refusal** block counts, among the loaded entries, each visitor's latest decision: "Accepted everything" and "Refused everything". A category that visitor's banner did not offer counts neither way.
 
 **Export CSV** downloads \`consent-log.csv\` with the same filters, 100,000 lines at most, with the columns \`id\`, \`ts\`, \`consent_id\`, \`policy_version\`, \`source\`, \`country\`, then one column per category. The export is recorded in the organization's audit log.
 

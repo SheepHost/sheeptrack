@@ -23,7 +23,7 @@ Les **clés privées**, préfixées \`sk_\`, se créent dans [Paramètres > Clé
     {
       id: 'environnements',
       title: 'Environnements',
-      body: `Chaque événement porte un environnement, \`prod\` ou \`dev\`. Le SDK web envoie \`prod\` sauf si vous passez \`environment: 'dev'\` à \`init\` (ou \`data-env="dev"\` sur le script). Le SDK Android choisit \`dev\` pour un build débogable et \`prod\` sinon.
+      body: `Chaque événement porte un environnement, \`prod\` ou \`dev\`. Avec le SDK web, passez \`environment: 'dev'\` à \`init\` (ou \`data-env="dev"\` sur le script) ; sans rien, c'est l'**Environnement par défaut** du projet, \`prod\` sauf si vous l'avez changé. Le SDK Android choisit \`dev\` pour un build débogable et \`prod\` sinon.
 
 Le sélecteur **Environnement** de l'en-tête filtre les pages sur \`prod\`, \`dev\` ou **Tous les environnements**. Les feature flags sont définis séparément pour chaque environnement.`,
     },

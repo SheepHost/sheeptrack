@@ -11,7 +11,7 @@ const guide: Guide = {
     {
       id: 'le-prompt',
       title: 'Copy the prompt',
-      body: `On [Settings > Installation](/settings/install), step 2, click **Copy the prompt for your agent**, then paste it into your coding agent opened on the site repository.
+      body: `On [Settings > Installation](/settings/install), section **Prompts for AI agents**, click **Copy** on the **Install SheepTrack** card, then paste it into your coding agent opened on the site repository.
 
 The prompt already holds the public key and your instance address. It asks the agent to:
 

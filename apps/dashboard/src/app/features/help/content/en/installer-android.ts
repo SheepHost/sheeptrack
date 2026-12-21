@@ -64,7 +64,11 @@ Launch the app, then check that events arrive in [Live events](/events/live).`,
 
 Events are batched, compressed and kept on disk (50 MB at most) when the network is missing. They are sent every 10 seconds or every 20 events, when the app goes to the background and when the network comes back.
 
-De-obfuscating Android stack traces (the R8 or ProGuard \`mapping.txt\` file) is not available yet: stack traces of a minified build stay obfuscated.`,
+To read the stack traces of a minified build, upload its \`mapping.txt\` file (R8 or ProGuard) under the same release as the errors (\`versionName+versionCode\`, for example \`1.0+1\`) and a private key with the \`sourcemaps\` scope (see the guide [Errors and source maps](/help/erreurs-et-sourcemaps)):
+
+\`\`\`
+npx @sheeptrack/cli sourcemaps upload --release 1.0+1 --file app/build/outputs/mapping/release/mapping.txt
+\`\`\``,
     },
     {
       id: 'consentement-et-masquage',

@@ -12,12 +12,12 @@ const guide: Guide = {
       body: `Un projet correspond à un site ou une application. Il a ses événements, ses replays, ses flags, sa bannière de consentement et sa rétention.
 
 - 1. Dans le menu des projets en haut de page, choisissez **+ Nouveau projet** (ou **Gérer les projets…** pour ouvrir la [liste](/projects)).
-- 2. Saisissez le **Nom** et, si vous le connaissez, les **Origines autorisées**.
-- 3. Copiez le snippet avec **Copier le snippet** et collez-le dans le \`<head>\` de votre site.
+- 2. Saisissez le **Nom** et l'**Adresse du site (production)** ; elle devient une origine autorisée. L'adresse de développement est facultative. Cliquez sur **Créer et installer**.
+- 3. Sur la page d'installation, copiez le snippet avec **Copier le snippet** et collez-le dans le \`<head>\` de votre site.
 
 Créer un projet demande le rôle administrateur ou propriétaire. Le plan de l'organisation peut limiter le nombre de projets (voir le guide « Consommation, quotas et plan »).
 
-Les réglages vivent dans [Paramètres](/settings/project) : Projet, Installation, Clés, Équipe, Rétention, Compte. Le bloc **Projet** contient le nom, les origines, les identifiants d'application mobile, le fuseau horaire, l'environnement par défaut, l'échantillonnage, le replay et la zone dangereuse (suppression du projet).`,
+Les réglages vivent dans [Paramètres](/settings/project) : Projet, Installation, Clés, Liens de partage, Consentement, Données personnelles, Agents IA. L'onglet **Projet** contient le nom, les origines, les identifiants d'application mobile, le fuseau horaire, l'environnement par défaut, l'échantillonnage, le replay, la conservation des données et la zone dangereuse (suppression du projet).`,
     },
     {
       id: 'publique',
@@ -72,14 +72,14 @@ Une clé est liée à **un projet** et ne voit que lui. Avec \`write\`, elle agi
     {
       id: 'rotation',
       title: 'Renouveler la clé publique',
-      body: `Le dashboard ne propose pas ce renouvellement : il passe par l'API, avec une session administrateur.
+      body: `Dans [Paramètres, Clés](/settings/keys), section **Clé publique** (administrateur ou propriétaire), cliquez sur **Renouveler la clé** et choisissez combien de temps garder la clé précédente valable. Par l'API, avec une session administrateur :
 
 \`\`\`
 POST /api/v1/projects/PROJECT_ID/rotate-public-key
 { "overlapDays": 7 }
 \`\`\`
 
-La réponse contient la nouvelle clé. L'ancienne continue de fonctionner \`overlapDays\` jours (0 à 30, 7 par défaut ; 0 la coupe immédiatement), le temps de redéployer vos sites et vos applications. Un second renouvellement pendant ce délai supprime tout de suite la clé précédente.
+L'ancienne clé continue de fonctionner pendant ce délai (0 à 30 jours, 7 par défaut ; 0 la coupe immédiatement), le temps de redéployer vos sites et vos applications. Un second renouvellement pendant ce délai supprime tout de suite la clé précédente.
 
 À faire ensuite : mettre la nouvelle clé dans le snippet de chaque site ou application, déployer, puis vérifier que les événements arrivent. L'opération est inscrite au journal d'audit.`,
     },
@@ -88,7 +88,7 @@ La réponse contient la nouvelle clé. L'ancienne continue de fonctionner \`over
       title: 'Prod et dev',
       body: `Chaque projet sépare deux environnements, \`prod\` et \`dev\`.
 
-- Le SDK étiquette ses événements avec son environnement : option \`environment\`, ou \`data-env="dev"\` sur la balise script. Sans option, le SDK web utilise \`prod\`. L'**Environnement par défaut** du projet ne s'applique qu'aux envois qui n'indiquent aucun environnement.
+- Le SDK étiquette ses événements avec son environnement : option \`environment\`, ou \`data-env="dev"\` sur la balise script. Sans option, le SDK web n'indique rien et le serveur applique l'**Environnement par défaut** du projet (\`prod\`, sauf si vous l'avez changé). Le SDK Android choisit \`dev\` pour un build débogable et \`prod\` sinon.
 - Les flags existent séparément dans chaque environnement. Un flag \`dev\` ne change rien en \`prod\`.
 - Dans les analyses, le filtre **Environnement** permet de voir \`prod\`, \`dev\` ou **Tous les environnements** (valeur par défaut).
 

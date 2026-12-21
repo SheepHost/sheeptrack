@@ -18,7 +18,7 @@ The link is shown **only once**. SheepTrack only keeps a fingerprint of the toke
 
 The member, admin and owner roles can create a link. A viewer can see the list of the project's links, without the tokens.
 
-The link looks like \`https://your-instance/share/TOKEN\`. Whoever opens it needs no account: they see a "Read-only" page with "Link valid until ...".`,
+The link looks like \`https://your-instance/share/TOKEN\`. Whoever opens it needs no account: they see a "Read-only" page with "Expires ...".`,
     },
     {
       id: 'portee',
@@ -45,14 +45,16 @@ Public access is rate limited per IP address, with a stricter quota for invalid 
       title: 'Revoke a link',
       body: `A revoked link stops working immediately.
 
-For now, revocation goes through the API, with a dashboard session (member role or higher):
+Open [Settings, Share links](/settings/share): the list shows each link, its expiry date and its status (**Active**, **Expired** or **Revoked**). Click **Revoke** and confirm. A member can revoke the links they created, an admin or owner any link.
+
+Through the API, with a dashboard session:
 
 \`\`\`
 GET    /api/v1/projects/PROJECT_ID/share-links            # list: id, scope, dates, status
 DELETE /api/v1/projects/PROJECT_ID/share-links/LINK_ID    # revoke
 \`\`\`
 
-A link's status is \`active\`, \`expired\` or \`revoked\`. Creation and revocation are recorded in the audit log of the [organization](/organization), with the link id and its expiry date.
+Creation and revocation are recorded in the audit log of the [organization](/organization), with the link id and its expiry date.
 
 Good practice:
 

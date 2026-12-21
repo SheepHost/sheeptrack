@@ -15,7 +15,7 @@ const guide: Guide = {
 - **Environment**: \`prod\` or \`dev\`. The same key can exist in both, with separate settings.
 - A new flag is **off** with a rollout of 100%. While it is off, it evaluates to false for everyone.
 
-The SDK reads the environment it was initialised with: the \`environment\` option, or \`data-env="dev"\` on the script tag. With neither, it is \`prod\`.
+The SDK reads the environment it was initialised with: the \`environment\` option, or \`data-env="dev"\` on the script tag. With neither, it is the project's **Default environment** ([Settings, Project](/settings/project)), \`prod\` unless you changed it.
 
 In code (script tag):
 
