@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
 import { isStorableText } from '../core/text.js';
 import {
-  MAX_FRAME_LINE, MAX_SEQ, MAX_STACK_LINES, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, boundedProps, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls,
+  MAX_FRAME_LINE, MAX_SEQ, MAX_STACK_LINES, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, boundedProps, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls, narrowStrict,
   MAX_UA_CHARS, clockOffset, isId, parseIsoTs, normalizeErrorMessage, normalizeStackFrame, originAllowed, refererOrigin, parseBatch, parseConsentReceipt, parseSeq, parseUA, resolveCohorts, splitStackFrame, stackFrames, withdrawChoices,
 } from './ingest.lib.js';
 
@@ -620,4 +620,43 @@ test('withdrawChoices: edges (empty, only necessary, previous without the catego
   assert.deepEqual(withdrawChoices({ analytics: true }, {}), { analytics: false });
   assert.deepEqual(withdrawChoices({ analytics: false }, { analytics: true }), { analytics: false });
   assert.deepEqual(withdrawChoices({ analytics: true }, { analytics: true }), { analytics: true });
+});
+
+test('narrowStrict: only strict event types, major versions, no campaign anywhere, referrer cut to its site, mark set', () => {
+  const e = { event: '$pageview', props: {
+    url: 'https://shop.example/p?id=3&utm_source=news&gclid=abc#/cart?fbclid=1', referrer: 'https://news.example/article?id=9&utm_medium=mail',
+    utm_campaign: 'xmas', fbclid: 'z', browser: 'Chrome', browser_version: '126.0.6478.61', os: 'macOS', os_version: '14.5.1',
+    href: 'https://shop.example/next?msclkid=1&q=ok', title: 'Shoes', $strict: false,
+  } as Record<string, unknown> };
+  assert.equal(narrowStrict(e), true);
+  assert.deepEqual(e.props, {
+    url: 'https://shop.example/p?id=3', referrer: 'https://news.example/', browser: 'Chrome', browser_version: '126', os: 'macOS', os_version: '14',
+    href: 'https://shop.example/next?q=ok', title: 'Shoes', $strict: true,
+  });
+  // encoded forms: a double-encoded name, a campaign hidden in an encoded path
+  const enc = { event: '$autocapture', props: { url: 'https://a.example/x?utm%255Fsource=1&k=v', referrer: 'not a url', browser_version: 'beta' } as Record<string, unknown> };
+  assert.equal(narrowStrict(enc), true);
+  assert.deepEqual(enc.props, { url: 'https://a.example/x?k=v', $strict: true });
+  const path = { event: '$scroll_depth', props: { url: 'https://a.example/x%3Futm_source%3Dnews' } as Record<string, unknown> };
+  narrowStrict(path);
+  assert.equal(path.props.url, 'https://a.example/x');
+  // no props at all, and every other event type is refused
+  const bare: { event: string; props?: Record<string, unknown> } = { event: '$screen' };
+  assert.equal(narrowStrict(bare), true);
+  assert.deepEqual(bare.props, { $strict: true });
+  for (const event of ['signup', '$error', '$identify', '$web_vitals', '$console', '$feature_flag_called', '$exposure']) assert.equal(narrowStrict({ event, props: {} }), false, event);
+  assert.equal(narrowStrict({ event: '$pageview', identified: true, props: {} }), false, 'anonymous only');
+  // a URL over 8 KB is not a page address: dropped, not parsed
+  const long = { event: '$pageview', props: { url: `https://a.example/?q=${'x'.repeat(8200)}` } as Record<string, unknown> };
+  narrowStrict(long);
+  assert.equal(long.props.url, undefined);
+});
+
+test('narrowStrict stays linear on hostile URLs: thousands of campaign parameters', () => {
+  const many = (n: number) => `https://a.example/?${Array.from({ length: n }, (_, i) => `utm_${i}=1&k${i}=2`).join('&')}`.slice(0, 8192);
+  const time = (u: string) => { const t = performance.now(); for (let i = 0; i < 20; i++) narrowStrict({ event: '$pageview', props: { url: u, a: u, b: u } }); return performance.now() - t; };
+  const e = { event: '$pageview', props: { url: many(2000) } as Record<string, unknown> };
+  narrowStrict(e);
+  assert.ok(!String(e.props.url).includes('utm_'));
+  assert.ok(time(many(2000)) < 1000, 'well under a second for 60 URLs of 8 KB');
 });
