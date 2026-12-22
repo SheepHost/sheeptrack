@@ -62,7 +62,7 @@ test('experiment stop: the sheet stays open after a failure, with the winner kep
 });
 
 test('results that cannot be computed: the experiment stays on screen and can be stopped, the results can be asked for again', async ({ page }) => {
-  let stopped = false, resultsOk = false;
+  let stopped = false, resultsOk = false, failedOnceStopped = 0;
   await page.route('**/api/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     let body: unknown = {}, status = 200;
@@ -73,7 +73,7 @@ test('results that cannot be computed: the experiment stays on screen and can be
     else if (path === '/api/v1/projects/project-1/experiments') body = [{ ...exp('A', 'Experiment A'), status: stopped ? 'stopped' : 'running' }];
     else if (path.endsWith('/experiments/A/results')) {
       if (resultsOk) body = { status: 'stopped', frozen: true, winner: null, shipped: false, analysis: analysis(['control', 'variant_b']) };
-      else { status = 503; body = { message: 'The query took too long' }; }
+      else { if (stopped) failedOnceStopped++; status = 503; body = { message: 'The query took too long' }; }
     }
     else if (path.endsWith('/experiments/A/stop')) { stopped = true; body = { ...exp('A', 'Experiment A'), status: 'stopped' }; }
     else if (/\/(cohorts|funnels|retention|paths|events|sessions|dashboards)$/.test(path)) body = [];
@@ -87,6 +87,7 @@ test('results that cannot be computed: the experiment stays on screen and can be
   await page.getByRole('dialog', { name: 'Stop for good?' }).getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(page.getByText('Experiment stopped', { exact: true })).toBeVisible();
   await expect(page.getByText('Could not compute the results')).toBeVisible();
+  await expect.poll(() => failedOnceStopped).toBe(1); // the page asks again after the stop: that answer must fail too, or no Retry is left to click
   resultsOk = true;
   await page.getByRole('button', { name: 'Retry' }).click();
   await expect(page.getByText('Undecided so far')).toBeVisible();
