@@ -75,6 +75,8 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
     /* One row from tablet up; on phones search and state span, the two selects share a row */
     .filters { display: grid; grid-template-columns: minmax(160px, 1fr) auto auto auto; gap: var(--sp-3); align-items: end; }
     .filters > * { min-width: 0; }
+    /* Beside the menu there is no room for four controls on one line: the search takes its own, so no label wraps or gets cut. */
+    @media (max-width: 1180px) { .filters { grid-template-columns: auto auto auto; justify-content: start; } .filters > st-input { grid-column: 1 / -1; } }
     @media (max-width: 600px) {
       .filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
       .filters > st-input, .filters > st-segmented { grid-column: 1 / -1; }

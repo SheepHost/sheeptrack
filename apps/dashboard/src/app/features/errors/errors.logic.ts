@@ -1,4 +1,4 @@
-import { Bounds, Issue, IssueSeen, IssueStatus } from '../../core/api-observe';
+import { Bounds, Issue, IssueSeen, IssueStatus, Occurrence } from '../../core/api-observe';
 import { Filters } from '../../core/filters';
 
 /** Status filter of the list: the default view hides what is done with. */
@@ -97,4 +97,19 @@ export const canTransition = (from: IssueStatus, to: 'open' | 'resolved' | 'igno
 export function seenSentence(s: IssueSeen): { key: string; params?: Record<string, string | number> } {
   if (s.kind === 'request') return { key: s.afterClick ? 'errors.seen.requestAfterClick' : 'errors.seen.request', params: { status: s.status, path: s.path } };
   return { key: `errors.seen.${s.kind}${s.button ? 'Button' : ''}` };
+}
+
+/** Occurrences that failed the same way: one stack to read, then the times it happened. */
+export interface OccurrenceGroup { first: Occurrence; shown: Occurrence[]; more: Occurrence[] }
+const SHOWN = 3;
+
+/** Groups the occurrences (newest first) by message and stack, so that the same failure 12 times is not 12 identical cards. */
+export function groupOccurrences(list: readonly Occurrence[]): OccurrenceGroup[] {
+  const groups = new Map<string, Occurrence[]>();
+  for (const o of list) {
+    const key = JSON.stringify([o.message, o.stackResolved ?? o.stack]), g = groups.get(key);
+    if (g) g.push(o); else groups.set(key, [o]);
+  }
+  // One row more than the limit is shown as it is: a button to open a single row costs as much room as the row.
+  return [...groups.values()].map((g) => { const n = g.length <= SHOWN + 1 ? g.length : SHOWN; return { first: g[0], shown: g.slice(0, n), more: g.slice(n) }; });
 }

@@ -1,4 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, resource, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Issue, IssueSeen, ObserveApi, Occurrence, rangeBounds } from '../../core/api-observe';
@@ -11,7 +12,7 @@ import { BackLink, Badge, Button, DetailHead, Icon, Skeleton, Toasts } from '../
 import { fmtDuration, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { statusTone } from './errors.page';
-import { StackSegment, canTransition, githubFrameLinks, seenSentence, withStatus } from './errors.logic';
+import { StackSegment, canTransition, githubFrameLinks, groupOccurrences, seenSentence, withStatus } from './errors.logic';
 import { ProjectGate } from '../observe/project-gate';
 
 /** Age past which a pending GitHub claim is stale and the server accepts a new attempt (STALE_CLAIM on the server). */
@@ -20,7 +21,7 @@ const CLAIM_MS = 5 * 60_000;
 /** Issue detail: de-obfuscated stack, occurrences, linked sessions (jump to the replay), resolve / ignore / reopen. */
 @Component({
   selector: 'st-error-detail-page',
-  imports: [ProjectGate, BackLink, Badge, Button, DetailHead, Icon, LoadError, RouterLink, Skeleton],
+  imports: [NgTemplateOutlet, ProjectGate, BackLink, Badge, Button, DetailHead, Icon, LoadError, RouterLink, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -105,16 +106,10 @@ const CLAIM_MS = 5 * 60_000;
 
             <section class="stack">
               <h2>{{ t('errors.recent') }}</h2>
-              @for (o of (valueOf(detail)?.occurrences ?? []); track o.id) {
+              @for (g of groups(); track g.first.id) {
                 <article class="card stack">
-                  <header class="row between">
-                    <span class="small muted">{{ i18n.date(o.ts) }} @if (o.release) { <st-badge>{{ o.release }}</st-badge> }</span>
-                    @if (replayable(o.sessionId)) {
-                      <a st-button size="sm" routerLink="/sessions/{{ o.sessionId }}" [queryParams]="replayParams(o.ts)">{{ t('errors.watch') }}</a>
-                    }
-                  </header>
-                  @if (o.url) { <code class="url small">{{ o.url }}</code> }
-                  @if (o.message) { <strong>{{ o.message }}</strong> }
+                  @let o = g.first;
+                  @if (o.message && !i.title.endsWith(o.message)) { <strong>{{ o.message }}</strong> }
                   @if (o.stack) {
                     <pre class="stack-trace" tabindex="0">@for (s of segments(o); track $index) {@if (s.href) {<a [href]="s.href" target="_blank" rel="noopener noreferrer">{{ s.text }}</a>} @else {<span>{{ s.text }}</span>}}</pre>
                     @if (o.stackResolved) {
@@ -123,8 +118,24 @@ const CLAIM_MS = 5 * 60_000;
                       <p class="small muted">{{ t('errors.noSourcemap') }}</p>
                     }
                   }
+                  <ul class="times">@for (x of g.shown; track x.id) { <ng-container [ngTemplateOutlet]="time" [ngTemplateOutletContext]="{ $implicit: x }" /> }</ul>
+                  @if (g.more.length) {
+                    <details>
+                      <summary>{{ t('errors.moreTimes', { n: num(g.more.length) }) }}</summary>
+                      <ul class="times">@for (x of g.more; track x.id) { <ng-container [ngTemplateOutlet]="time" [ngTemplateOutletContext]="{ $implicit: x }" /> }</ul>
+                    </details>
+                  }
                 </article>
               }
+              <ng-template #time let-x>
+                <li>
+                  <span class="when small">{{ i18n.date(x.ts) }} @if (x.release) { <st-badge>{{ x.release }}</st-badge> }</span>
+                  @if (x.url) { <code class="url small">{{ x.url }}</code> }
+                  @if (replayable(x.sessionId)) {
+                    <a st-button size="sm" routerLink="/sessions/{{ x.sessionId }}" [queryParams]="replayParams(x.ts)">{{ t('errors.watch') }}</a>
+                  }
+                </li>
+              </ng-template>
             </section>
 
             <!-- sessions open replays: hidden when a custom role took view_replays away -->
@@ -161,8 +172,11 @@ const CLAIM_MS = 5 * 60_000;
     .actions { transition: opacity var(--dur-fast) var(--ease); } .actions.pending { opacity: 0.7; }
     .stack-trace { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow: auto; white-space: pre; max-height: 24rem; }
     .suspect-msg { margin: 0; font-weight: 600; overflow-wrap: anywhere; } .suspect-meta { display: flex; gap: var(--sp-3); flex-wrap: wrap; margin: 0; }
-    /* the page URL on its own line: it breaks only when it is really longer than the card */
-    .url { display: block; overflow-wrap: anywhere; color: var(--text-2); }
+    /* one row per occurrence: when, on which page, its replay; the page goes under the time on a phone */
+    .times { list-style: none; margin: 0; padding: 0; } details summary { cursor: pointer; min-height: var(--hit); display: flex; align-items: center; font-weight: 600; font-size: var(--fs-13); color: var(--primary-text); }
+    .times li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--sp-4); align-items: center; min-height: var(--hit); padding: var(--sp-1) 0; border-top: 1px solid var(--border); }
+    .times a { grid-column: 2; grid-row: 1 / span 2; } .url { grid-column: 1; overflow-wrap: anywhere; color: var(--text-2); }
+    @media (min-width: 721px) { .times li { grid-template-columns: 13rem minmax(0, 1fr) auto; } .times .url { grid-column: 2; grid-row: 1; } .times a { grid-column: 3; grid-row: 1; } }
     .vers { display: inline-flex; gap: var(--sp-1); flex-wrap: wrap; } /* the version badges wrap together, never one alone */
     .sess { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-4); align-items: center; text-decoration: none; color: inherit; } .sess:hover { background: var(--surface-2); }
     .sess .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sess .rb { grid-column: 2; grid-row: 1; }
@@ -211,6 +225,8 @@ export class ErrorDetailPage {
     const d = this.suspect.hasValue() ? this.suspect.value() : null, i = this.issue();
     return d && i && d.id === i.id && (d.r.commit || d.r.reason === 'paused') ? d.r : null;
   });
+  /** The same failure is written once, with the times it happened. */
+  protected readonly groups = computed(() => groupOccurrences(valueOf(this.detail)?.occurrences ?? []));
   /** Stack of each occurrence as text and links to the code (R11), recomputed only when the stack shown, the repo or the data change. */
   private readonly stacks = computed(() => {
     const gh = this.gh(), raw = this.showRaw(), m = new Map<string, StackSegment[]>();

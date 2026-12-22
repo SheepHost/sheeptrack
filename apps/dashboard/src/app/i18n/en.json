@@ -927,6 +927,7 @@
   "errors.occurrences": "{n} occurrences",
   "errors.occurrences.one": "1 occurrence",
   "errors.recent": "Latest occurrences",
+  "errors.moreTimes": "Show the {n} other times",
   "errors.watch": "Watch replay",
   "errors.showRaw": "Show raw stack",
   "errors.showResolved": "Show resolved stack",
