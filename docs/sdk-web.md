@@ -141,7 +141,7 @@ Withdraws consent and refuses the exempt measurement too: removes the persistent
 consent.open(): Promise<void> | undefined
 ```
 
-Shows the consent banner with the current choices, once the configuration has loaded. Nothing happens when the project has no published banner or no text for the visitor's language. Any element with `data-pt-consent-open` does the same on click, with no code.
+Shows the consent banner with the current choices, once the configuration has loaded. The texts are those of `navigator.language`: the exact variant (`pt-BR`), else the language (`pt`), else another variant of it, else English. Nothing happens when the project has no published banner. Any element with `data-pt-consent-open` does the same on click, with no code.
 
 ### `consent.get()`
 

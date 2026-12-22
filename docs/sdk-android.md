@@ -188,7 +188,7 @@ Resumes capturing, if replay is allowed. It also lifts the stop caused by a serv
 fun show(activity: Activity)
 ```
 
-Shows the native consent bottom sheet (title, body and buttons from the project's consent texts, in the device language, else English). It always shows: use `isValid` to show it only when needed. It cannot be dismissed without choosing (not even with the back button); it closes by itself if its activity is destroyed. The choice is recorded with source `sheet`. A second call for the same activity does nothing.
+Shows the native consent bottom sheet (title, body and buttons from the project's consent texts, in the device language: exact variant such as `pt-BR`, else `pt`, else another variant of it, else English). It always shows: use `isValid` to show it only when needed. It cannot be dismissed without choosing (not even with the back button); it closes by itself if its activity is destroyed. The choice is recorded with source `sheet`. A second call for the same activity does nothing.
 
 ```kotlin
 if (!SheepTrack.consent.isValid) SheepTrack.consent.show(this)

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_TEXTS, EXEMPT_NOTE, csvCell, defaultContent, mergeSettings, normalizeContent, servedTexts } from './consent.lib.js';
+import { readFileSync } from 'node:fs';
+import { DEFAULT_TEXTS, EXEMPT_NOTE, csvCell, defaultContent, mergeSettings, normalizeContent, readyTexts, servedTexts } from './consent.lib.js';
 
 test('default content is valid and CNIL-balanced (reject as visible as accept)', () => {
   const d = defaultContent();
@@ -76,9 +77,9 @@ test('servedTexts: {days} replaced by the validity, exempt note and refusal labe
   assert.match(on.fr.body, /conservé 180 jours/);
   assert.equal(on.fr.refuse_measurement, 'Refuser aussi la mesure d’audience');
   // a banner saved before the field existed gets a default label; another language gets the English note and label
-  const old = servedTexts({ de: { title: 'T', body: 'Gespeichert 6 Monate.' }, fr: { title: 'T', body: 'Texte.', refuse_measurement: '  ' } }, { exempt_analytics: true }) as typeof plain;
-  assert.equal(old.de.body, `Gespeichert 6 Monate. ${EXEMPT_NOTE.en}`);
-  assert.equal(old.de.refuse_measurement, DEFAULT_TEXTS.en.refuse_measurement);
+  const old = servedTexts({ sv: { title: 'T', body: 'Sparas i 6 månader.' }, fr: { title: 'T', body: 'Texte.', refuse_measurement: '  ' } }, { exempt_analytics: true }) as typeof plain;
+  assert.equal(old.sv.body, `Sparas i 6 månader. ${EXEMPT_NOTE.en}`);
+  assert.equal(old.sv.refuse_measurement, DEFAULT_TEXTS.en.refuse_measurement);
   assert.equal(old.fr.refuse_measurement, DEFAULT_TEXTS.fr.refuse_measurement);
   // the note is never added twice (a site owner may have pasted it already); malformed input passes through
   const twice = servedTexts({ en: { body: `Hi. ${EXEMPT_NOTE.en}` } }, { exempt_analytics: true }) as typeof plain;
@@ -102,4 +103,37 @@ test('normalizeContent keeps an optional refuse_measurement label and checks its
   assert.equal(normalizeContent(t).texts.fr.refuse_measurement, undefined);
   t.texts.fr.refuse_measurement = 'x'.repeat(201);
   assert.throws(() => normalizeContent(t));
+});
+
+test('ready-made languages: valid, same shape as French, with a note and a maskable sentence each', () => {
+  const texts = readyTexts();
+  assert.deepEqual(Object.keys(texts).sort(), ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt']);
+  normalizeContent({ ...defaultContent(), texts });
+  for (const [lang, t] of Object.entries(texts)) {
+    assert.ok(t.body.includes('{days}') && t.body.includes(t.manage), lang);
+    assert.deepEqual(Object.keys(t.categories), Object.keys(texts.fr.categories), lang);
+    assert.ok(EXEMPT_NOTE[lang], lang);
+    const served = servedTexts(texts, { exempt_analytics: true }, false)[lang] as { body: string; categories: { replay: { description: string } } };
+    assert.ok(served.body.endsWith(EXEMPT_NOTE[lang]), lang);
+    assert.ok(served.categories.replay.description.length < t.categories.replay!.description.length, `${lang}: masking sentence not removed`);
+  }
+});
+
+test('ready-made languages: the dashboard preview mirrors the sentences the server adds and removes', () => {
+  const dashboard = readFileSync(new URL('../../../dashboard/src/app/features/consent/consent.model.ts', import.meta.url), 'utf8');
+  for (const s of Object.values(EXEMPT_NOTE)) assert.ok(dashboard.includes(s), s);
+  for (const [lang, t] of Object.entries(readyTexts())) assert.ok(dashboard.includes(t.refuse_measurement!), lang);
+});
+
+test('normalizeContent: regional codes, the 20-language limit, based_on kept and never served', () => {
+  const c = defaultContent();
+  c.texts['pt-BR'] = { ...structuredClone(c.texts.en), based_on: 'abc123' };
+  c.texts.sv = { ...structuredClone(c.texts.en), based_on: 'not a fingerprint!' };
+  const out = normalizeContent(c);
+  assert.equal(out.texts['pt-BR'].based_on, 'abc123');
+  assert.equal(out.texts.sv.based_on, undefined);
+  assert.ok(!('based_on' in (servedTexts(out.texts, {})['pt-BR'] as object)));
+  const many = (n: number) => ({ ...defaultContent(), texts: Object.fromEntries(['fr', 'en', ...'abcdefghijklmnopqrstuvwxy'].slice(0, n).map((l) => [l.length === 1 ? `a${l}` : l, c.texts.en])) });
+  assert.equal(Object.keys(normalizeContent(many(20)).texts).length, 20);
+  assert.throws(() => normalizeContent(many(21)), /at most 20 languages/);
 });
