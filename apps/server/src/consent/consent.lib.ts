@@ -88,7 +88,10 @@ export const EXEMPT_NOTE: Record<string, string> = {
  * The texts as the SDK shows them: {days} replaced by the validity, and with exempt measurement on, the note above and a label for
  * the banner's own refusal control. Stored texts that are not the expected shape are passed through as they are.
  */
-export function servedTexts(texts: unknown, s: { exempt_analytics?: boolean; validity_days?: number }): Record<string, unknown> {
+/** Sentences of the default replay description that stop being true when the project records form fields as typed. */
+const MASK_SENTENCES = [' Les champs de saisie sont masqués.', ' Form fields are masked.'];
+
+export function servedTexts(texts: unknown, s: { exempt_analytics?: boolean; validity_days?: number }, maskInputs = true): Record<string, unknown> {
   if (!isObj(texts)) return {};
   const out: Record<string, unknown> = {};
   for (const [lang, raw] of Object.entries(texts)) {
@@ -97,6 +100,11 @@ export function servedTexts(texts: unknown, s: { exempt_analytics?: boolean; val
     if (typeof t.body === 'string') {
       const body = t.body.replaceAll(DAYS_TOKEN, String(s.validity_days ?? DEFAULT_SETTINGS.validity_days)), note = EXEMPT_NOTE[base] ?? EXEMPT_NOTE.en;
       t.body = s.exempt_analytics && !body.includes(note) ? `${body} ${note}` : body;
+    }
+    const replay = isObj(t.categories) && isObj(t.categories.replay) ? t.categories.replay : null;
+    if (!maskInputs && replay && typeof replay.description === 'string') {
+      const description = MASK_SENTENCES.reduce((d, m) => d.replace(m, ''), replay.description);
+      t.categories = { ...(t.categories as object), replay: { ...replay, description } };
     }
     if (s.exempt_analytics && !(typeof t.refuse_measurement === 'string' && t.refuse_measurement.trim())) t.refuse_measurement = (DEFAULT_TEXTS[base] ?? DEFAULT_TEXTS.en).refuse_measurement;
     out[lang] = t;

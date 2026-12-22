@@ -87,6 +87,14 @@ test('servedTexts: {days} replaced by the validity, exempt note and refusal labe
   assert.deepEqual(servedTexts({ en: 'x' }, { exempt_analytics: true }), { en: 'x' });
 });
 
+test('servedTexts: the "form fields are masked" sentence goes when the project records form fields', () => {
+  const desc = (masked: boolean, lang: string) => ((servedTexts(DEFAULT_TEXTS, {}, masked) as Record<string, { categories: { replay: { description: string } } }>)[lang]).categories.replay.description;
+  assert.match(desc(true, 'fr'), /Les champs de saisie sont masqués\.$/);
+  assert.ok(!desc(false, 'fr').includes('masqués') && desc(false, 'fr').endsWith('améliorer le site.'));
+  assert.ok(!desc(false, 'en').includes('masked') && desc(false, 'en').endsWith('improve the site.'));
+  assert.equal(DEFAULT_TEXTS.fr.categories.replay?.description.includes('masqués'), true, 'the stored texts are not changed');
+});
+
 test('normalizeContent keeps an optional refuse_measurement label and checks its length', () => {
   const d = defaultContent();
   assert.equal(normalizeContent(d).texts.fr.refuse_measurement, DEFAULT_TEXTS.fr.refuse_measurement);

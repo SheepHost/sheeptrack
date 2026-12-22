@@ -817,7 +817,7 @@ export class IngestService {
         ...measurement,
         regions: st.regions ?? 'eu',
         categories: cfg.categories as NonNullable<RemoteConfig['consent']>['categories'],
-        texts: servedTexts(cfg.texts, measurement) as NonNullable<RemoteConfig['consent']>['texts'],
+        texts: servedTexts(cfg.texts, measurement, replay.mask?.all_inputs !== false) as NonNullable<RemoteConfig['consent']>['texts'],
         style: st.style ?? {},
       },
       // A project without a banner (none published, or switched off): its own settings, for the measurement without a banner.
