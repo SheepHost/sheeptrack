@@ -20,8 +20,9 @@ export function errorWhere(projectId: string, q: ImpactPeriod, fingerprints?: st
 /** Counted by the id the event was sent with first (hashed, in parallel), then mapped to the unified id: far fewer rows to join. */
 const unified = (projectId: string): Sql => sql`LEFT JOIN identity_links il ON il.project_id = ${projectId}::uuid AND il.anonymous_id = r.did`;
 
-/** The planner cannot estimate the number of unified ids and would sort every occurrence: hash instead, and never loop over identity_links. */
-const plan = (tx: Tx) => tx.$executeRaw`SELECT set_config('enable_sort', 'off', true), set_config('enable_mergejoin', 'off', true), set_config('enable_nestloop', 'off', true)`;
+/** The planner cannot estimate the number of unified ids and would sort every occurrence: hash instead, and never loop over identity_links.
+ * A plan that still needs a sort then carries a huge penalty cost, which would set off JIT: over a second of compilation for a query of a few milliseconds. */
+const plan = (tx: Tx) => tx.$executeRaw`SELECT set_config('jit', 'off', true), set_config('enable_sort', 'off', true), set_config('enable_mergejoin', 'off', true), set_config('enable_nestloop', 'off', true)`;
 
 /** People and occurrences per fingerprint. Without `fingerprints`, every error of the period (needed to sort the list by people). */
 export async function countPeople(tx: Tx, projectId: string, q: ImpactPeriod, fingerprints?: string[]): Promise<Map<string, { people: number; occurrences: number }>> {

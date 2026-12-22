@@ -64,14 +64,15 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
     .filters { align-items: end; } .search { flex: 1 1 240px; min-width: min(100%, 240px); }
-    .title { display: inline-block; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-    .what { display: grid; gap: 2px; justify-items: start; white-space: normal; max-width: 46ch; }
+    .title { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* the block sets the width of the column, the title is cut to it: a title sized on its own ran over the status next to it */
+    .what { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; white-space: normal; min-width: 34ch; max-width: 46ch; }
     .seen { line-height: var(--lh-12); }
     .where { overflow-wrap: anywhere; }
     /* without the first sighting and the versions (see columns), the title takes what the other columns leave */
-    @container st-table (max-width: 1000px) { .title { max-width: max(34ch, 100cqw - 540px); } }
+    @container st-table (max-width: 1000px) { .what { min-width: 24ch; max-width: max(34ch, 100cqw - 540px); } }
     /* stacked rows (phones): the title may take the whole line */
-    @container st-table (max-width: 560px) { .title { display: block; max-width: 100%; } }
+    @container st-table (max-width: 560px) { .what { min-width: 0; max-width: 100%; } }
     .play { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--surface-2); color: var(--text); vertical-align: middle; transition: transform var(--dur-fast) var(--ease); }
     .play:hover { transform: scale(1.06); text-decoration: none; }
     @media (pointer: coarse) { .play { width: var(--hit); height: var(--hit); } }
@@ -142,7 +143,8 @@ export class ErrorsPage {
     { key: 'people', label: this.t('errors.col.people'), num: true }, { key: 'count', label: this.t('errors.col.count'), num: true },
     // next to the sidebar (1000px of table or less) the first sighting and the versions give way, so last seen and the replay stay in view
     { key: 'firstSeen', label: this.t('errors.col.first'), narrow: 'hide-md' }, { key: 'lastSeen', label: this.t('errors.col.last') },
-    { key: 'versions', label: this.t('errors.col.versions'), value: (r) => r.versionList.join(' '), narrow: 'hide-md' },
+    // no version sent (most websites): no empty column
+    ...(this.rows().some((r) => r.versionList.length) ? [{ key: 'versions', label: this.t('errors.col.versions'), value: (r: { versionList: string[] }) => r.versionList.join(' '), narrow: 'hide-md' as const }] : []),
     { key: 'replay', label: this.t('errors.col.replay') },
   ]);
   protected readonly rows = computed(() => this.data().map((i) => ({
