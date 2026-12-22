@@ -1,13 +1,13 @@
 name: release
 
-# Automatic releases of the published npm packages (@sheeptrack/web, @sheeptrack/cli).
+# Automatic releases of the published npm packages (@sheeptrack/web, @sheeptrack/cli) and of the Android SDK.
 # release-please reads the Conventional Commit messages on main (feat:, fix:, feat!: ...),
 # keeps a "release" pull request up to date with the version bump and the changelog, and,
 # when that pull request is merged, creates the tag and the GitHub release. The publish job
 # then pushes the package to npm. A release of the web SDK also records its published size
 # (release-sdk.yml): tags created with the default token do not start other workflows, so
 # that workflow is called from here instead of relying on the sdk-web-v* tag.
-
+# The Android SDK only needs its android-v* tag: JitPack builds it from there (jitpack.yml).
 #
 # Manual run ("Run workflow" on main): publishes the version currently in the package's
 # package.json, for a release that was tagged but never reached npm. It refuses a version
@@ -42,12 +42,24 @@ jobs:
       pull-requests: write
     outputs:
       paths_released: ${{ steps.rp.outputs.paths_released }}
+      npm_paths: ${{ steps.npm.outputs.paths }}
     steps:
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: rp
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      # Only the npm packages go to the publish job: the Android SDK is released by its tag alone.
+      - name: released npm packages
+        id: npm
+        env:
+          RELEASED: ${{ steps.rp.outputs.paths_released }}
+        run: |
+          paths=''
+          for p in packages/sdk-web packages/cli; do
+            case "$RELEASED" in *"\"$p\""*) paths="$paths,\"$p\"" ;; esac
+          done
+          echo "paths=[${paths#,}]" >> "$GITHUB_OUTPUT"
 
   publish:
     name: publish to npm
@@ -56,7 +68,7 @@ jobs:
     if: >-
       !cancelled() && (
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-        (needs.release-please.result == 'success' && needs.release-please.outputs.paths_released != '' && needs.release-please.outputs.paths_released != '[]')
+        (needs.release-please.result == 'success' && needs.release-please.outputs.npm_paths != '[]')
       )
     # Stays on GitHub-hosted runners: npm provenance (OIDC) is not supported on self-hosted runners.
     runs-on: ubuntu-latest
@@ -65,7 +77,7 @@ jobs:
       id-token: write # npm provenance
     strategy:
       matrix:
-        path: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.path) || needs.release-please.outputs.paths_released) }}
+        path: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.path) || needs.release-please.outputs.npm_paths) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
