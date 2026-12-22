@@ -107,7 +107,7 @@ test('malformed saved draft in localStorage is ignored and cleaned up', async ({
   await page.goto('/funnels?org=org-1&project=project-1');
   await expect(page.locator('main h1')).toBeVisible();
   await page.waitForTimeout(600);
-  await expect(page.getByText('Step 1')).toBeVisible();
+  await expect(page.getByText('Step 1', { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
   await page.goto('/trends?org=org-1&project=project-1');
   await expect(page.locator('main h1')).toBeVisible();

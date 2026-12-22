@@ -146,6 +146,6 @@ test.describe('annotations', () => {
     await page.getByRole('button', { name: 'Save' }).click();
     await expect.poll(() => posted.length).toBe(1);
     expect(posted[0]['ts']).toBe('2026-11-24T05:00:00.000Z'); // midnight in New York, not 19:00 the evening before
-    await expect(page.locator('.notes li').first()).toContainText('2026-11-24');
+    await expect(page.locator('.notes li').first()).toContainText('Nov 24, 2026');
   });
 });
