@@ -9,6 +9,8 @@ export interface FlagsCtx {
   save(v: string): void;
   capture(name: string, p: Record<string, unknown>): void;
   key: string; env?: string; pollMs: number; canPost(): boolean;
+  /** No flag at all for now (config unknown, strict exempt measurement): defaults only, nothing evaluated, fetched or sent. */
+  off(): boolean;
 }
 
 /** The server evaluation is redone once every this many polls of the definitions. */
@@ -23,9 +25,10 @@ export function createFlags(c: FlagsCtx) {
   let ticks = 0;
   let seq = 0; // reloads overlap (poll, reset, reload()): only the answer of the latest one is applied, a slow older one must not overwrite it
   async function reload(withServer = true) {
-    const me = ++seq;
+    const me = ++seq; // first: a reload still waiting for an answer is dropped too
+    if (c.off()) return; // the poll goes on doing nothing: an onChange() page gets its flags at the first reset() once they are allowed
     const d = await c.json(`/i/v1/flags/definitions?key=${encodeURIComponent(c.key)}${c.env ? `&env=${c.env}` : ''}`);
-    if (me !== seq) return;
+    if (me !== seq || c.off()) return; // turned off (consent withdrawn) while the definitions were on their way: nothing is posted
     if (Array.isArray(d?.flags)) { defs = list(d.flags); c.save(JSON.stringify(defs)); }
     // server_only flags are never shipped to the browser (SEC-16): ask the evaluation endpoint.
     if (withServer && c.canPost()) {
@@ -43,7 +46,8 @@ export function createFlags(c: FlagsCtx) {
     timer = setInterval(() => document.visibilityState !== 'hidden' && reload(++ticks % SERVER_EVERY === 0).catch(() => {}), c.pollMs) as unknown as number;
   }
   function get(key: string): FlagResult {
-    start();
+    start(); // also while off: the poll then does nothing, and the first reset() once flags are allowed loads them
+    if (c.off()) return { enabled: false };
     const d = defs.find((f) => f.key === key);
     const r = d ? evaluateFlag(d, c.id(), c.props()) : ownValue(server, key); // not `server.constructor`
     if (!r) return { enabled: false };
