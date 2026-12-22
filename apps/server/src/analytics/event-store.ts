@@ -1,5 +1,5 @@
 import type { AttributionResult, AttributionSpec } from './sql/acquisition.js';
-import type { CohortDefinition, ExposureSpec, VariantOutcome } from './sql/cohort.js';
+import type { CohortDefinition, ExposureSpec, GoalReach, ReachSpec, VariantOutcome } from './sql/cohort.js';
 import type { Filters, Scope } from './sql/common.js';
 import type { CorrelationResult, CorrelationSpec } from './sql/correlation.js';
 import type { EventRow, FrustrationRow, HeatmapDevice, HeatmapRow, ListSpec, PageSession, LiveCursor } from './sql/events.js';
@@ -38,6 +38,8 @@ export abstract class EventStore {
   abstract cohortUids(s: Scope, d: CohortDefinition, limit: number): Promise<string[]>;
   /** Per variant: exposed users ($feature_flag_called) and how many reached the goal afterwards. */
   abstract exposureOutcomes(s: Scope, q: ExposureSpec): Promise<VariantOutcome[]>;
+  /** Traffic and goal rate of a period, to size an experiment before it starts. */
+  abstract goalReach(s: Scope, q: ReachSpec): Promise<GoalReach>;
 
   abstract frustration(s: Scope, f: Filters, limit: number): Promise<FrustrationRow[]>;
   /** One local day (YYYY-MM-DD) of click / scroll heatmap bins. */

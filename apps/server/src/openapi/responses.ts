@@ -131,6 +131,12 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
   ExperimentListItem: obj({ ...experimentProps, flag: nul(obj({ id: str, key: str, environment: str })) }),
   ExperimentDetail: obj({ ...experimentProps, flag: nref('FeatureFlagRow') }),
   VariantResult: obj({ variant: str, exposed: int, converted: int, rate: num, frequentist: nul(comparison), bayesian: bayes }),
+  ExperimentEstimate: obj({
+    measured: { ...nul(num), description: 'Share of the people seen over the last 30 days who did the goal; null when nobody did' }, baseline: nul(num), people: int,
+    days: { ...int, description: 'Days of history measured, 30 at most' }, share: { ...num, description: 'Share of visitors the flag lets in' }, targeted: bool,
+    perVariant: nul(int), daysNeeded: nul(int), perDay: num,
+    problem: nul({ ...str, enum: ['no_split', 'zero_rollout', 'no_history', 'too_high', 'no_traffic'] }),
+  }),
   ExperimentAnalysis: obj({
     control: str, alpha: num, alphaPerComparison: num, variants: arr(ref('VariantResult')),
     chiSquare: obj({ chi2: nul(num), df: int, pValue: nul(num) }),
@@ -146,7 +152,12 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
   }, ['flagKey', 'from', 'to', 'computedAt', 'analysis', 'note', 'winner', 'shipped']),
 
   Issue: obj(issueProps),
-  IssueListItem: obj({ ...issueProps, replay: nul(obj({ sessionId: str, ts: dt })) }),
+  IssuePlace: obj({ path: { ...str, description: 'Path of the page (no query string) or name of the app screen' }, people: int, occurrences: int }),
+  IssueSeen: obj({
+    kind: { ...str, enum: ['blocked', 'request', 'repeated', 'click'] }, button: { ...bool, description: 'The element clicked is a button' },
+    status: { ...int, description: 'kind=request: HTTP status of the failed request' }, path: str, afterClick: bool,
+  }, ['button', 'status', 'path', 'afterClick']),
+  IssueListItem: obj({ ...issueProps, replay: nul(obj({ sessionId: str, ts: dt })), people: { ...int, description: 'People affected over the period' }, pages: arr(ref('IssuePlace')), pageCount: int, seen: nref('IssueSeen') }),
   IssuePage: page('IssueListItem'),
   IssueOccurrence: obj({ id: str, ts: dt, distinctId: nul(str), sessionId: nul(str), release: nul(str), message: nul(str), stack: nul(str), stackResolved: nul(str), url: nul(str) }),
   IssueSession: obj({
@@ -159,7 +170,7 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
     reason: nul(en('not_linked', 'no_release', 'no_frame', 'not_found', 'paused', 'unavailable')),
     frame: nul(obj({ path: str, line: int, ref: str })),
   }),
-  IssueDetail: obj({ issue: ref('Issue'), occurrences: arr(ref('IssueOccurrence')), sessions: arr(ref('IssueSession')) }),
+  IssueDetail: obj({ issue: ref('Issue'), occurrences: arr(ref('IssueOccurrence')), sessions: arr(ref('IssueSession')), impact: obj({ people: int, occurrences: int, pages: arr(ref('IssuePlace')), pageCount: int }), seen: nref('IssueSeen') }),
 
   Session: obj(sessionProps, ['viewed']),
   SessionPage: page('Session'),
@@ -291,6 +302,7 @@ export const RESPONSES: Record<string, ResponseDoc> = {
   experimentsGet: json(ref('ExperimentDetail')),
   experimentsCreate: json(ref('Experiment')),
   experimentsUpdate: json(ref('Experiment')),
+  experimentsEstimate: json(ref('ExperimentEstimate')),
   experimentsStart: json(ref('Experiment')),
   experimentsResults: json(ref('ExperimentResults')),
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Issue } from '../../core/api-observe';
-import { canTransition, githubFrameLinks, GithubSource, isStatusFilter, parseIssueParams, repoPath, toIssuesQuery, withStatus } from './errors.logic';
+import { canTransition, githubFrameLinks, GithubSource, isStatusFilter, parseIssueParams, repoPath, seenSentence, toIssuesQuery, withStatus } from './errors.logic';
+import fr from '../../i18n/fr.json';
 
 const b = { from: new Date('2026-10-01T00:00:00Z'), to: new Date('2026-10-02T00:00:00Z') };
 const issue = { id: 'i', status: 'open', lastVersion: '1.5.0', resolvedVersion: null } as Issue;
@@ -95,5 +96,20 @@ describe('stack frames linked to GitHub (R11)', () => {
     expect(repoPath('webpack://app/./src/a.ts')).toBe('src/a.ts');
     expect(repoPath('src//a.ts')).toBeNull();
     expect(repoPath('data:text/js,1')).toBeNull();
+  });
+});
+
+describe('what the visitor saw', () => {
+  it('accepts the sort by people from the URL', () => {
+    expect(parseIssueParams({ sort: 'people' }).sort).toBe('people');
+  });
+  it('has a sentence for every case the server can send', () => {
+    const cases = [
+      ...(['blocked', 'repeated', 'click'] as const).flatMap((kind) => [{ kind, button: true }, { kind, button: false }]),
+      { kind: 'request' as const, status: 500, path: '/pay', afterClick: false },
+      { kind: 'request' as const, status: 404, path: '/pay', afterClick: true },
+    ];
+    for (const c of cases) expect((fr as Record<string, string>)[seenSentence(c).key], JSON.stringify(c)).toBeTruthy();
+    expect(seenSentence(cases[6])).toEqual({ key: 'errors.seen.request', params: { status: 500, path: '/pay' } });
   });
 });

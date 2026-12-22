@@ -70,9 +70,10 @@ export const flagView = (f: { id: string; key: string; name: string; environment
 });
 
 /** Issue groups carry counts and versions; occurrences (distinct ids, sessions, stacks) are left out. */
-export const issueView = (i: { id: string; title: string; status: string; count: bigint | number; firstSeen: Date; lastSeen: Date; lastVersion: string | null }) => ({
+export const issueView = (i: { id: string; title: string; status: string; count: bigint | number; firstSeen: Date; lastSeen: Date; lastVersion: string | null; people?: number }) => ({
   // The title is built from the client's error message ('Invalid token for jane@example.com'): redacted like every other free text.
   id: i.id, title: text(i.title), status: i.status, count: Number(i.count), firstSeen: i.firstSeen, lastSeen: i.lastSeen, lastVersion: i.lastVersion === null ? null : code(i.lastVersion),
+  ...(i.people === undefined ? {} : { peopleAffected: i.people }),
 });
 
 /** Cohort rules hold person-property values (an e-mail, an id list) and members are people: name, kind and size only. */
@@ -238,8 +239,8 @@ export const TOOLS: Tool[] = [
     description: 'JavaScript / app errors grouped by fingerprint, with occurrence counts and versions (no user identifiers). Returns { items, truncated, nextCursor }: when truncated is true (more groups than limit, default 25, max 100), call again with cursor = nextCursor to get the next ones, or narrow with status.',
     input: {
       status: z.enum(['open', 'resolved', 'ignored', 'regressed']).optional(),
-      sort: z.enum(['lastSeen', 'firstSeen', 'count']).optional(), limit: z.number().int().min(1).max(100).optional(),
-      cursor: z.uuid().optional().describe('nextCursor of the previous answer (same status and sort)'),
+      sort: z.enum(['lastSeen', 'firstSeen', 'count', 'people']).optional().describe('people: most people affected first'), limit: z.number().int().min(1).max(100).optional(),
+      cursor: z.string().max(200).regex(/^[A-Za-z0-9_-]+$/).optional().describe('nextCursor of the previous answer (same status and sort)'),
     },
     run: async (ctx, a) => {
       const page = await ctx.issues.list(ctx.t.projectId, { status: a.status, sort: a.sort, limit: a.limit ?? 25, cursor: a.cursor });

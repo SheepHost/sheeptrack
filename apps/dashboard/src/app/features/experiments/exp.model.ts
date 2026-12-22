@@ -1,29 +1,68 @@
 // Pure helpers for experiments: creation payload, chart scales, duration.
 import { parseDecimal } from '../../core/forms';
-import type { ExperimentAnalysis, FlagVariant, NewExperiment } from '../../core/api-product';
+import type { ExperimentAnalysis, ExperimentEstimateRequest, FlagRow, FlagVariant, FlagWrite, NewExperiment } from '../../core/api-product';
 
-export interface ExpForm { name: string; flagId: string; kind: 'event' | 'funnel'; event: string; steps: string; hypothesis: string; durationDays: string; mde: string }
-export const emptyExpForm = (): ExpForm => ({ name: '', flagId: '', kind: 'event', event: '', steps: '', hypothesis: '', durationDays: '14', mde: '10' });
+export interface ExpForm { name: string; flagId: string; kind: 'event' | 'funnel'; event: string; steps: string; hypothesis: string; durationDays: string; mde: string; /** Current rate typed by hand (%), only when the goal has no history; not saved. */ baseline: string }
+export const emptyExpForm = (): ExpForm => ({ name: '', flagId: '', kind: 'event', event: '', steps: '', hypothesis: '', durationDays: '14', mde: '10', baseline: '' });
 
 export const parseSteps = (text: string): string[] => text.split('\n').map((s) => s.trim()).filter(Boolean);
+
+/** The goal as the server takes it; null while it is incomplete. */
+export function buildGoal(f: ExpForm): NewExperiment['goal'] | null {
+  if (f.kind === 'event') return f.event.trim() ? { kind: f.kind, event: f.event.trim() } : null;
+  const steps = parseSteps(f.steps);
+  return steps.length >= 2 && steps.length <= 10 ? { kind: f.kind, steps: steps.map((event) => ({ event })) } : null;
+}
+
+/** The hand-typed current rate as a share; undefined when empty, null when it is not a rate. */
+export function parseBaseline(text: string): number | null | undefined {
+  if (!text.trim()) return undefined;
+  const x = parseDecimal(text) / 100;
+  return x >= 0.00001 && x <= 0.99999 ? x : null;
+}
+
+/** What to ask the server before creating: only conversion goals have a sample size. Null while the flag or the goal is missing. */
+export function estimateRequest(f: ExpForm): ExperimentEstimateRequest | null {
+  const goal = buildGoal(f);
+  if (!f.flagId || !goal) return null;
+  const mde = f.mde.trim() === '' ? undefined : parseDecimal(f.mde) / 100;
+  if (mde !== undefined && !(mde >= 0.001 && mde <= 10)) return null;
+  const baseline = parseBaseline(f.baseline);
+  return { flagId: f.flagId, goal, ...(mde ? { mde } : {}), ...(baseline ? { baseline } : {}) };
+}
+
+export interface Remaining {
+  /** People still to expose, all variants together. */
+  missing: number;
+  /** Days at the traffic seen so far; null before a full day of it. */
+  days: number | null;
+}
+/** What "sample not reached yet" means: how many people are missing and about how long that takes. Null without a sample size. */
+export function remaining(a: ExperimentAnalysis, from: string | null | undefined, to: string | null | undefined): Remaining | null {
+  const n = a.minSampleSizePerVariant;
+  if (!n) return null;
+  const share = (variant: string) => a.sampleRatio?.expected[variant] ?? 1 / a.variants.length;
+  // A variant with no weight gets nobody: there is nothing to wait for.
+  const short = a.variants.filter((v) => share(v.variant) > 0 && v.exposed < n);
+  const missing = short.reduce((sum, v) => sum + n - v.exposed, 0);
+  const elapsed = from && to ? (new Date(to).getTime() - new Date(from).getTime()) / 864e5 : 0;
+  const total = a.variants.reduce((sum, v) => sum + v.exposed, 0);
+  const days = missing && total && elapsed >= 1 ? Math.max(...short.map((v) => Math.ceil((n - v.exposed) / ((total / elapsed) * share(v.variant))))) : null;
+  return { missing, days };
+}
 
 /** Validates the creation form; `mde` is typed as a percentage (10 -> 0.1). */
 export function buildExperiment(f: ExpForm): { body?: NewExperiment; errors: Record<string, string> } {
   const errors: Record<string, string> = {};
   if (!f.name.trim()) errors['name'] = 'required';
   if (!f.flagId) errors['flagId'] = 'required';
-  const goal: NewExperiment['goal'] = { kind: f.kind };
-  if (f.kind === 'event') {
-    if (!f.event.trim()) errors['event'] = 'required'; else goal.event = f.event.trim();
-  } else {
-    const steps = parseSteps(f.steps);
-    if (steps.length < 2 || steps.length > 10) errors['steps'] = 'steps'; else goal.steps = steps.map((event) => ({ event }));
-  }
+  const goal = buildGoal(f);
+  if (!goal) errors[f.kind === 'event' ? 'event' : 'steps'] = f.kind === 'event' ? 'required' : 'steps';
   const days = f.durationDays.trim() === '' ? undefined : Number(f.durationDays);
   if (days !== undefined && !(Number.isInteger(days) && days >= 1 && days <= 365)) errors['durationDays'] = 'days';
   const mde = f.mde.trim() === '' ? undefined : parseDecimal(f.mde) / 100;
   if (mde !== undefined && !(mde >= 0.001 && mde <= 10)) errors['mde'] = 'mde';
-  if (Object.keys(errors).length) return { errors };
+  if (!goal || Object.keys(errors).length) return { errors };
   return { errors, body: { name: f.name.trim(), flagId: f.flagId, goal, ...(f.hypothesis.trim() ? { hypothesis: f.hypothesis.trim() } : {}), ...(days ? { durationDays: days } : {}), ...(mde ? { mde } : {}) } };
 }
 
@@ -65,4 +104,35 @@ export const isMultivariate = (v: FlagVariant[] | null | undefined): boolean => 
 export function clipLabel(s: string, max = 12): string {
   const chars = Array.from(s);
   return chars.length <= max ? s : `${chars.slice(0, Math.max(1, max - 1)).join('')}…`;
+}
+
+/** Key of the two-version copy of a flag, within the 100 characters a key may have. */
+export const copyKey = (key: string, n = 1): string => {
+  const suffix = `-ab${n > 1 ? n : ''}`;
+  return key.slice(0, 100 - suffix.length) + suffix;
+};
+
+/**
+ * A two-version copy of an on/off (or single-version) flag, to run an experiment on it. An on/off flag cannot be compared as it is:
+ * "off" is recorded the same way whether the draw, the targeting or a switched-off flag said no, so it is no control group. In the copy
+ * everyone targeted gets a version, and the old rollout percentage becomes the share of the new one.
+ */
+export function experimentCopy(f: FlagRow, taken: string[]): FlagWrite & { key: string; environment: FlagRow['environment'] } {
+  let n = 1;
+  while (taken.includes(copyKey(f.key, n))) n++;
+  const only = f.variants?.[0]?.key;
+  const variant = only && only !== 'control' ? only : 'variant';
+  const share = f.rolloutPercent > 0 && f.rolloutPercent < 100 ? f.rolloutPercent : 50;
+  const reaches = f.filters.some((g) => (g.rollout_percent ?? 0) > 0);
+  // People a group left out stay out; its other percentages and forced version would skew the draw.
+  const filters = f.filters.map((g) => {
+    const out = (g.rollout_percent ?? f.rolloutPercent) === 0 && (g.rollout_percent === 0 || reaches);
+    return { conditions: g.conditions, ...(out ? { rollout_percent: 0 } : {}) };
+  });
+  const payload = f.payloads?.[only ?? 'true'];
+  return {
+    key: copyKey(f.key, n), environment: f.environment, name: `${f.name || f.key} (A/B)`.slice(0, 200), active: true, rolloutPercent: 100,
+    variants: [{ key: 'control', weight: Math.round((100 - share) * 100) / 100 }, { key: variant, weight: share }],
+    filters, ...(payload !== undefined ? { payloads: { [variant]: payload } } : {}), ...(f.dependsOn ? { dependsOn: f.dependsOn } : {}),
+  };
 }

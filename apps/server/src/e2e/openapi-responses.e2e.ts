@@ -191,6 +191,7 @@ test('experiments: draft, running and stopped (frozen) results', async () => {
   const e1 = await call('experimentsCreate', { body: { name: 'exp', flagId, goal, hypothesis: 'more' } });
   assert.equal(e1.status, 201, e1.text);
   await call('experimentsList');
+  await call('experimentsEstimate', { body: { flagId, goal } });
   await call('experimentsGet', { params: { id: e1.json.id } });
   await call('experimentsUpdate', { params: { id: e1.json.id }, body: { name: 'exp2' } });
   await call('experimentsResults', { params: { id: e1.json.id } }); // draft: not started

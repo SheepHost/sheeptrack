@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 
-export type IssueSort = 'lastSeen' | 'firstSeen' | 'count';
+export type IssueSort = 'lastSeen' | 'firstSeen' | 'count' | 'people';
 
 /**
  * Keyset cursor of the issue list: the sort value and the id of the last row of a page, so the next page is "strictly after
@@ -17,7 +17,9 @@ export type IssueSort = 'lastSeen' | 'firstSeen' | 'count';
  */
 export interface IssueCursor { value: Date | bigint; id: string }
 
-type Row = { id: string; lastSeen: Date; firstSeen: Date; count: bigint | number };
+type Row = { id: string; lastSeen: Date; firstSeen: Date; count: bigint | number; people?: number };
+/** Sorts whose value is a number, not a date. */
+const numeric = (sort: IssueSort): sort is 'count' | 'people' => sort === 'count' || sort === 'people';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_MS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -27,7 +29,7 @@ const MAX_CURSOR_CHARS = 200;
 const invalid = () => new BadRequestException('Invalid cursor');
 
 export function encodeCursor(sort: IssueSort, row: Row): string {
-  const value = sort === 'count' ? String(row.count) : row[sort].toISOString();
+  const value = numeric(sort) ? String(row[sort] ?? 0) : row[sort].toISOString();
   return Buffer.from(JSON.stringify([sort, value, row.id])).toString('base64url');
 }
 
@@ -41,7 +43,7 @@ export function decodeCursor(raw: string, sort: IssueSort): IssueCursor {
   if (!Array.isArray(parsed) || parsed.length !== 3) throw invalid();
   const [s, v, id] = parsed as unknown[];
   if (s !== sort || typeof v !== 'string' || typeof id !== 'string' || !UUID.test(id)) throw invalid();
-  if (sort === 'count') {
+  if (numeric(sort)) {
     if (!DIGITS.test(v)) throw invalid();
     return { value: BigInt(v), id };
   }

@@ -140,7 +140,8 @@ test('list_errors and list_flags: a full page says so and gives the cursor, the 
   assert.deepEqual(calls[0], { status: undefined, sort: undefined, limit: 25, cursor: FLAG_ID }, 'default limit and the cursor reach the service');
   const last = await tool('list_errors').run(fakeCtx({ issues }), { limit: 100 }) as { truncated: boolean; nextCursor: string | null };
   assert.deepEqual([last.truncated, last.nextCursor], [false, null]);
-  assert.equal(z.object(tool('list_errors').input).safeParse({ cursor: 'not-a-uuid' }).success, false, 'a garbage cursor is refused before the database');
+  assert.equal(z.object(tool('list_errors').input).safeParse({ cursor: 'not a cursor!' }).success, false, 'a garbage cursor is refused before the database');
+  assert.equal(z.object(tool('list_errors').input).safeParse({ cursor: Buffer.from(JSON.stringify(['lastSeen', new Date(0).toISOString(), FLAG_ID])).toString('base64url') }).success, true, 'the cursor the list gives back is accepted');
 
   const flag = { id: FLAG_ID, key: 'k', name: 'n', environment: 'dev', active: true, rolloutPercent: 5, variants: null, updatedAt: new Date(0) };
   const flags = { list: async (_p: string, q: { cursor?: string }) => ({ items: [flag], nextCursor: q.cursor ? null : FLAG_ID }) };

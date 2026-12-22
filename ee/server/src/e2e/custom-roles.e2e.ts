@@ -404,6 +404,25 @@ test('personal data: without view_personal_data, breakdowns and property filters
     assert.equal((await an(A.client, type, body)).status, 201, 'the owner');
     assert.equal((await an(Z.client, type, body)).status, 201, 'an admin without a custom role');
   }
+  // The goal of an experiment (its estimate, then the experiment itself) is an analysis too.
+  const flag = (await A.client.req('POST', `/api/v1/projects/${P.id}/flags`, { key: `pd-${randomUUID().slice(0, 8)}`, variants: [{ key: 'control', weight: 50 }, { key: 'b', weight: 50 }] })).json;
+  const filteredGoals = [
+    { kind: 'event', event: 'signup', properties: [{ key: 'email', op: 'eq', value: who }] },
+    { kind: 'funnel', steps: [{ event: '$pageview', properties: [{ key: 'email', op: 'eq', value: who }] }, { event: 'purchase' }] },
+  ];
+  const exp = (c: Client, path: string, goal: object) => c.req('POST', `/api/v1/projects/${P.id}/experiments${path}`, { flagId: flag.id, goal, ...(path ? {} : { name: 'pd' }) });
+  for (const goal of filteredGoals) {
+    for (const path of ['/estimate', '']) {
+      const r = await exp(X.client, path, goal);
+      assert.deepEqual([r.status, r.json.reason], [403, 'property_filter'], `${path} ${r.text}`);
+    }
+    assert.equal((await exp(Y.client, '/estimate', goal)).status, 200, 'a role keeping view_personal_data');
+  }
+  assert.equal((await exp(X.client, '/estimate', { kind: 'event', event: 'signup' })).status, 200);
+  const made = await exp(X.client, '', { kind: 'event', event: 'signup' });
+  assert.equal(made.status, 201, made.text);
+  const edited = await X.client.req('PATCH', `/api/v1/projects/${P.id}/experiments/${made.json.id}`, { goal: filteredGoals[0] });
+  assert.deepEqual([edited.status, edited.json.reason], [403, 'property_filter'], edited.text);
   // An empty property list is no filter.
   assert.equal((await an(X.client, 'trends', { ...trends, filters: { lastDays: 2, properties: [] } })).status, 201);
   for (const [type, body] of [['trends', trends], ['funnel', { steps }], ['retention', { startEvent: 'signup', returnEvent: 'purchase', period: 'day' }], ['web', {}], ['lifecycle', { interval: 'day' }]] as const) {

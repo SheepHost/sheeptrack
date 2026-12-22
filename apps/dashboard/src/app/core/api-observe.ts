@@ -82,9 +82,16 @@ export interface Issue {
   lastVersion: string | null; versions: string[]; resolvedVersion: string | null;
   /** Latest occurrence inside a session with a replay (list only): open the replay at `ts`. */
   replay?: { sessionId: string; ts: string } | null;
+  /** Over the period (list only): people affected, the page that reaches most of them, how many pages there are, and what the last visitor saw. */
+  people?: number; pages?: IssuePlace[]; pageCount?: number; seen?: IssueSeen | null;
   /** Linked GitHub issue. pending = being created; gone = deleted on GitHub (it can be created again). Absent on older servers. */
   githubIssueNumber?: number | null; githubIssueUrl?: string | null; githubState?: 'pending' | 'open' | 'closed' | 'gone' | null; githubClaimedAt?: string | null;
 }
+export interface IssuePlace { path: string; people: number; occurrences: number }
+/** Facts recorded around the latest occurrence; never a cause. */
+export type IssueSeen =
+  | { kind: 'blocked' | 'repeated' | 'click'; button: boolean }
+  | { kind: 'request'; status: number; path: string; afterClick: boolean };
 export interface Occurrence { id: string; ts: string; distinctId: string | null; sessionId: string | null; release: string | null; message: string | null; stack: string | null; stackResolved: string | null; url: string | null }
 export interface IssueSession {
   id: string; distinctId: string | null; startedAt: string; durationMs: number; errorCount: number; hasReplay: boolean; platform: string | null; appVersion: string | null; country: string | null;
@@ -98,7 +105,11 @@ export interface SuspectCommit {
   frame: { path: string; line: number; ref: string } | null;
   pausedUntil?: string | null;
 }
-export interface IssueDetail { issue: Issue; occurrences: Occurrence[]; sessions: IssueSession[] }
+export interface IssueDetail {
+  issue: Issue; occurrences: Occurrence[]; sessions: IssueSession[];
+  /** Absent on older servers. */
+  impact?: { people: number; occurrences: number; pages: IssuePlace[]; pageCount: number }; seen?: IssueSeen | null;
+}
 export type SegmentTone = 'good' | 'bad' | 'neutral';
 export interface AiSummary {
   sessionId: string; summary: string; intent: string; outcome: 'success' | 'failure' | 'unclear';
@@ -174,7 +185,7 @@ export class ObserveApi {
   createShare(project: string, sessionId: string, expiresInDays: number) { return this.post<ShareLink>(`${this.p(project)}/share-links`, { targetKind: 'replay', targetId: sessionId, expiresInDays }); }
 
   issues(project: string, q: Q) { return this.get<Page<Issue>>(`${this.p(project)}/issues`, q); }
-  issue(project: string, id: string) { return this.get<IssueDetail>(`${this.p(project)}/issues/${seg(id)}`, { limit: 30 }); }
+  issue(project: string, id: string, period: { from?: string; to?: string; version?: string } = {}) { return this.get<IssueDetail>(`${this.p(project)}/issues/${seg(id)}`, { limit: 30, ...period }); }
   setIssueStatus(project: string, id: string, status: 'open' | 'resolved' | 'ignored') {
     return this.patch<Issue>(`${this.p(project)}/issues/${seg(id)}`, { status });
   }

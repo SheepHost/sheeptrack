@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Length, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDefined, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Length, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
 import { PropFilterDto, StepDto } from '../analytics/dto.js';
 
 export class GoalDto {
@@ -18,10 +18,18 @@ export class ExperimentFieldsDto {
   @ApiPropertyOptional({ description: 'Planned duration in days' }) @IsOptional() @IsInt() @Min(1) @Max(365) durationDays?: number;
 }
 
+export class EstimateExperimentDto {
+  @ApiProperty({ description: 'Multivariate feature flag the experiment would use' }) @IsUUID() flagId: string;
+  @ApiProperty({ type: GoalDto, description: 'Conversion goal: an event or a funnel' }) @IsDefined() @ValidateNested() @Type(() => GoalDto) goal: GoalDto;
+  @ApiPropertyOptional({ default: 0.1 }) @IsOptional() @IsNumber() @Min(0.001) @Max(10) mde?: number;
+  @ApiPropertyOptional({ default: 0.05 }) @IsOptional() @IsNumber() @Min(0.001) @Max(0.2) alpha?: number;
+  @ApiPropertyOptional({ description: 'Current conversion rate (0..1) typed by hand, used instead of the measured one' }) @IsOptional() @IsNumber() @Min(0.00001) @Max(0.99999) baseline?: number;
+}
+
 export class CreateExperimentDto extends ExperimentFieldsDto {
   @ApiProperty() @IsString() @Length(1, 100) name: string;
   @ApiProperty({ description: 'Multivariate feature flag (>= 2 variants)' }) @IsUUID() flagId: string;
-  @ApiProperty({ type: GoalDto }) @ValidateNested() @Type(() => GoalDto) goal: GoalDto;
+  @ApiProperty({ type: GoalDto }) @IsDefined() @ValidateNested() @Type(() => GoalDto) goal: GoalDto;
 }
 
 export class UpdateExperimentDto extends ExperimentFieldsDto {

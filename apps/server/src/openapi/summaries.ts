@@ -34,6 +34,7 @@ export const SUMMARIES: Record<string, string> = {
   experimentsGet: 'Get an experiment',
   experimentsUpdate: 'Update a draft experiment',
   experimentsRemove: 'Delete an experiment',
+  experimentsEstimate: 'Before creating an experiment: sample needed per variant and days at the current traffic',
   experimentsStart: 'Start an experiment',
   experimentsResults: 'Per-variant exposures, conversions, significance and probability of being best',
 

@@ -30,6 +30,27 @@ export async function cohortUids(run: Run, s: Scope, d: CohortDefinition, limit:
 
 // ---------- experiments ----------
 
+/** People seen in the period, how many did the goal event (0 without one), and the first event of the period. */
+export interface GoalReach { people: number; converted: number; firstAt: Date | null }
+export interface ReachSpec { from: Date; to: Date; environment?: string; event?: string; properties?: PropFilter[] }
+
+export async function goalReach(run: Run, s: Scope, q: ReachSpec): Promise<GoalReach> {
+  const f = { from: q.from, to: q.to, environment: q.environment };
+  const goal = q.event
+    ? sql`SELECT DISTINCT e.distinct_id AS did FROM events e WHERE ${whereSql(s, f, [sql`e.name = ${q.event}::text`, ...(q.properties ?? []).map(propFilterSql)])}`
+    : sql`SELECT NULL::text AS did WHERE false`;
+  await avoidNestedLoops(run);
+  // Raw ids first (index-only scan), then the unified id, as for the people affected by an error.
+  const [r] = await run<{ people: number; converted: number; first_at: Date | null }>(sql`
+    WITH seen AS (SELECT e.distinct_id AS did, min(e.ts) AS t FROM events e WHERE ${whereSql(s, f)} GROUP BY 1),
+    goal AS (${goal}),
+    u AS (SELECT COALESCE(il.distinct_id, seen.did) AS uid, min(seen.t) AS t, bool_or(goal.did IS NOT NULL) AS hit
+      FROM seen LEFT JOIN goal ON goal.did = seen.did LEFT JOIN identity_links il ON il.project_id = ${s.projectId}::uuid AND il.anonymous_id = seen.did
+      GROUP BY 1)
+    SELECT count(*)::int AS people, count(*) FILTER (WHERE hit)::int AS converted, min(t) AS first_at FROM u`);
+  return { people: Number(r.people), converted: Number(r.converted), firstAt: r.first_at };
+}
+
 export type ExperimentGoal =
   | { kind: 'event'; event: string; properties?: PropFilter[] }
   | { kind: 'funnel'; steps: StepSpec[] };

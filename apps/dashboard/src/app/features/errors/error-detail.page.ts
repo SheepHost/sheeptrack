@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, resource, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { Issue, ObserveApi, Occurrence } from '../../core/api-observe';
+import { Issue, IssueSeen, ObserveApi, Occurrence, rangeBounds } from '../../core/api-observe';
 import { githubOf } from '../../core/models';
 import { GlobalFilters } from '../../core/filters';
 import { Workspace } from '../../core/workspace';
@@ -11,7 +11,7 @@ import { BackLink, Badge, Button, DetailHead, Icon, Skeleton, Toasts } from '../
 import { fmtDuration, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { statusTone } from './errors.page';
-import { StackSegment, canTransition, githubFrameLinks, withStatus } from './errors.logic';
+import { StackSegment, canTransition, githubFrameLinks, seenSentence, withStatus } from './errors.logic';
 import { ProjectGate } from '../observe/project-gate';
 
 /** Age past which a pending GitHub claim is stale and the server accepts a new attempt (STALE_CLAIM on the server). */
@@ -57,6 +57,32 @@ const CLAIM_MS = 5 * 60_000;
                 }
               </div>
             </st-detail-head>
+
+            @if (valueOf(detail); as d) {
+              @if (d.impact; as m) {
+                <section class="card stack impact" aria-labelledby="impact-title">
+                  <h2 id="impact-title">{{ t('errors.impact.title') }}</h2>
+                  <p class="reach"><strong class="num">{{ num(m.people) }}</strong> {{ t(m.people === 1 ? 'errors.impact.people.one' : 'errors.impact.people') }}</p>
+                  @if (d.seen) {
+                    <div class="stack seen">
+                      <p>{{ sentence(d.seen) }}</p>
+                      <button st-button size="sm" type="button" (click)="copy(i, d.seen)">{{ t('errors.impact.copy') }}</button>
+                    </div>
+                  }
+                  @if (m.pages.length) {
+                    <div>
+                      <h3 class="pages-title">{{ t('errors.impact.pages') }}</h3>
+                      <ul class="pages">
+                        @for (pg of m.pages; track pg.path) {
+                          <li><code>{{ pg.path }}</code><span class="small muted num">{{ pg.people === 1 ? t('errors.people.one') : t('errors.people', { n: num(pg.people) }) }}, {{ pg.occurrences === 1 ? t('errors.occurrences.one') : t('errors.occurrences', { n: num(pg.occurrences) }) }}</span></li>
+                        }
+                      </ul>
+                      @if (m.pageCount > m.pages.length) { <p class="small muted">{{ t(m.pageCount - m.pages.length === 1 ? 'errors.impact.morePages.one' : 'errors.impact.morePages', { n: num(m.pageCount - m.pages.length) }) }}</p> }
+                    </div>
+                  }
+                </section>
+              }
+            }
 
             @if (suspectState(); as s) {
               <section class="stack" aria-labelledby="suspect-title">
@@ -127,6 +153,11 @@ const CLAIM_MS = 5 * 60_000;
     .page { grid-template-columns: minmax(0, 1fr); }
     .body { display: grid; gap: var(--sp-5); }
     .between { justify-content: space-between; }
+    .pages-title { margin: 0; font-size: var(--fs-13); line-height: var(--lh-13); letter-spacing: 0; font-weight: 600; color: var(--text-2); }
+    .impact p { margin: 0; } .reach strong { font-size: 1.625rem; line-height: 1.1; letter-spacing: -0.025em; font-weight: 650; }
+    .seen { gap: var(--sp-2); justify-items: start; }
+    .pages { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: grid; gap: var(--sp-2); }
+    .pages li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--sp-3); } .pages code { min-width: 0; overflow-wrap: anywhere; }
     .actions { transition: opacity var(--dur-fast) var(--ease); } .actions.pending { opacity: 0.7; }
     .stack-trace { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow: auto; white-space: pre; max-height: 24rem; }
     .suspect-msg { margin: 0; font-weight: 600; overflow-wrap: anywhere; } .suspect-meta { display: flex; gap: var(--sp-3); flex-wrap: wrap; margin: 0; }
@@ -151,8 +182,14 @@ export class ErrorDetailPage {
   readonly id = input.required<string>();
 
   protected readonly detail = resource({
-    params: () => { const p = this.global.value().project; return p ? { p, id: this.id() } : undefined; },
-    loader: ({ params }) => this.api.issue(params.p, params.id),
+    // The people and pages are counted over the period of the top bar, so the project (and its time zone) must be known first.
+    params: () => {
+      const g = this.global.value(), tz = this.ws.project()?.timezone;
+      if (!g.project || !this.ws.project()) return undefined;
+      const b = rangeBounds(g, new Date(), tz);
+      return { p: g.project, id: this.id(), from: b.from.toISOString(), to: b.to.toISOString(), version: g.version ?? undefined };
+    },
+    loader: ({ params: { p, id, ...period } }) => this.api.issue(p, id, period),
   });
   /** Local copy so a status change shows at once (optimistic) and rolls back on failure. */
   protected readonly issue = signal<Issue | null>(null);
@@ -201,6 +238,12 @@ export class ErrorDetailPage {
     });
   }
 
+  protected sentence(s: IssueSeen): string { const x = seenSentence(s); return this.t(x.key, x.params); }
+  /** A message someone who is not a developer can paste into a mail or a chat: the fact, the page, the error and the link. */
+  protected copy(i: Issue, s: IssueSeen): void {
+    const page = valueOf(this.detail)?.impact?.pages[0]?.path;
+    void this.toasts.copy([this.sentence(s), page ? this.t('errors.impact.copyPage', { path: page }) : '', i.title, location.href].filter(Boolean).join('\n'), 'errors.impact.copied');
+  }
   protected can = (to: 'open' | 'resolved' | 'ignored') => { const i = this.issue(); return !!i && this.ws.can('manage_issues') && canTransition(i.status, to); };
   protected replayable = (id: string | null) => !!id && this.replay().has(id) && this.ws.can('view_replays');
   protected replayParams = (ts: string) => ({ ...this.global.params(), at: ts });

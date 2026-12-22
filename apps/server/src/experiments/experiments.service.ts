@@ -3,17 +3,28 @@ import { AnalyticsService } from '../analytics/analytics.service.js';
 import type { ExperimentGoal } from '../analytics/sql/cohort.js';
 import { QueryError, type PropFilter } from '../analytics/sql/common.js';
 import { AuditService } from '../core/audit.service.js';
+import { personalDataUse } from '../analytics/personal-data.js';
+import { PERSONAL_DATA_DETAIL, refusePersonalData } from '../auth/personal-data.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { snapshot, type FlagSnapshot } from '../flags/flags.service.js';
 import { IngestService } from '../ingest/ingest.service.js';
 import type { Principal } from '../core/tenant-context.js';
-import type { CreateExperimentDto, GoalDto, StopExperimentDto, UpdateExperimentDto } from './dto.js';
+import type { CreateExperimentDto, EstimateExperimentDto, GoalDto, StopExperimentDto, UpdateExperimentDto } from './dto.js';
+import { estimateSize, flagShare } from './estimate.js';
 import { analyze, type Arm, type ExperimentAnalysis } from './stats.js';
 
 interface StoredGoal extends GoalDto { alpha?: number; mde?: number; hypothesis?: string; durationDays?: number }
 /** `results` of an experiment just stopped, until they are computed: what computing them later needs. Frozen results have an `analysis`. */
 interface PendingResults { winner: string | null; shipped: boolean; variants: unknown }
-type FlagLite = { id: string; key: string; environment: string; variants: unknown };
+type FlagLite = { id: string; key: string; environment: string; variants: unknown; rolloutPercent: number; filters: unknown };
+
+/** History the estimate reads: recent enough to be today's traffic, long enough to hold several weeks. */
+const ESTIMATE_DAYS = 30;
+
+/** A property filter on a goal probes property values one guess at a time, as in an analysis: refused without view_personal_data. */
+const refuseGoalFilters = (goal: GoalDto | undefined): void => {
+  if (goal?.properties?.length || personalDataUse(goal)) refusePersonalData(PERSONAL_DATA_DETAIL.property_filter);
+};
 
 const variantKeys = (flag: { variants: unknown }): string[] =>
   Array.isArray(flag.variants) ? (flag.variants as { key: string }[]).map((v) => v.key) : [];
@@ -56,7 +67,31 @@ export class ExperimentsService {
 
   get(orgId: string, projectId: string, id: string) { return this.load(orgId, projectId, id); }
 
+  /**
+   * Is there enough traffic? The rate of the goal among the people seen over the last 30 days (in the flag's environment) stands for the
+   * control's, and they stand for the traffic. A project younger than that is measured over the days it has.
+   */
+  async estimate(orgId: string, projectId: string, d: EstimateExperimentDto) {
+    refuseGoalFilters(d.goal);
+    const flag = await this.checkFlag(orgId, projectId, d.flagId);
+    const scope = await this.analytics.scope(projectId, orgId);
+    const to = new Date(), from = new Date(to.getTime() - ESTIMATE_DAYS * 86_400_000);
+    const g = d.goal;
+    const bad = (err: unknown): never => { throw err instanceof QueryError ? new BadRequestException(err.message) : err; };
+    const [reach, funnel] = await Promise.all([
+      this.analytics.store.goalReach(scope, { from, to, environment: flag.environment, ...(g.kind === 'event' ? { event: g.event!, properties: g.properties as PropFilter[] | undefined } : {}) }).catch(bad),
+      g.kind === 'funnel' ? this.analytics.store.funnel(scope, { filters: { from, to, environment: flag.environment }, steps: g.steps!, windowSeconds: g.windowSeconds ?? ESTIMATE_DAYS * 86_400 }).catch(bad) : null,
+    ]);
+    const converted = funnel ? funnel.groups[0]?.steps.at(-1)?.count ?? 0 : reach.converted;
+    const measured = reach.people && converted ? Math.min(1, converted / reach.people) : null;
+    const days = reach.firstAt ? Math.min(ESTIMATE_DAYS, Math.max(1, Math.ceil((to.getTime() - reach.firstAt.getTime()) / 86_400_000))) : 0;
+    const { share, targeted } = flagShare(flag);
+    const size = estimateSize({ baseline: d.baseline ?? measured, mde: d.mde ?? 0.1, alpha: d.alpha ?? 0.05, variants: flag.variants as { key: string; weight: number }[], share, people: reach.people, days });
+    return { measured, baseline: d.baseline ?? measured, people: reach.people, days, share, targeted, ...size };
+  }
+
   async create(orgId: string, projectId: string, d: CreateExperimentDto, actor?: Principal) {
+    refuseGoalFilters(d.goal);
     await this.checkFlag(orgId, projectId, d.flagId);
     const created = await this.prisma.withOrg(orgId, (tx) => tx.experiment.create({
       data: { projectId, organizationId: orgId, flagId: d.flagId, name: d.name, goal: storedGoal(d.goal, d) as object },
@@ -66,6 +101,7 @@ export class ExperimentsService {
   }
 
   async update(orgId: string, projectId: string, id: string, d: UpdateExperimentDto, actor?: Principal) {
+    refuseGoalFilters(d.goal);
     const e = await this.load(orgId, projectId, id);
     if (e.status !== 'draft') throw new ConflictException('Only a draft experiment can be edited');
     // Conditional on the status: a start that lands between the read above and this write must not have its goal edited under it.

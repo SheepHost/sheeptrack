@@ -70,3 +70,18 @@ Only web analytics remains at the limit (≈ 2 to 2.5 s, 3.4 s of cumulative tim
 - Web analytics opens up to 4 transactions: size the connection pool accordingly (see ops). Paths uses one.
 - Paths: the window pass is single-threaded (see above). If it becomes the bottleneck, the options are a per-session facts table or ClickHouse.
 - Filters on a free-form property (or breakdown) read the heap's `props`: these queries do not benefit from the covering indexes.
+
+## Errors list: people affected
+
+The errors list counts people (unified id) per error over the selected period, names the main page and says what the last visitor saw. Measured on
+420,000 events in one project, 120,000 of them `$error` over 800 errors (a few holding most occurrences), 30,000 people, load average 8 to 13:
+
+| Request (25 errors per page, 30 days) | p50 / p95 |
+|---|---|
+| sorted by last seen | 1.1 / 1.4 s |
+| sorted by people affected | 1.4 / 1.5 s |
+| one noisy error (detail) | 0.9 / 1.0 s |
+
+Most of that is one scan of the `$error` events of the period through `events_error_fingerprint_idx` (heap reads for the id and the address). Events are
+counted by the id they were sent with before being mapped to the unified id, and paths are worked out once per distinct address. No rollup table: if a
+project's errors grow well past this, the next step is a per-day (error, person) projection filled at ingestion, as `pageview_facts` is for page views.

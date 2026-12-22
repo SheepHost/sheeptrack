@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { Plus } from 'lucide-angular';
 import { firstValueFrom } from 'rxjs';
 import { Experiment, ExperimentsApi, FlagRow, FlagsApi } from '../../core/api-product';
@@ -7,6 +7,8 @@ import { GlobalFilters } from '../../core/filters';
 import { Workspace } from '../../core/workspace';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table, Toasts } from '../../ui';
+import { ExpEstimate } from './exp-estimate';
+import { CopiedFlag, ExpFlagCopy } from './exp-flag-copy';
 import { ExpForm, buildExperiment, emptyExpForm, isMultivariate } from './exp.model';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
@@ -17,7 +19,7 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
 
 @Component({
   selector: 'st-experiments-page',
-  imports: [ProjectGate, HelpLink, Badge, Button, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table],
+  imports: [ProjectGate, ExpEstimate, ExpFlagCopy, RouterLink, HelpLink, Badge, Button, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -51,7 +53,20 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
         @if (err('flagId'); as e) { <p class="err small" role="alert">{{ e }}</p> }
         @if (selected(); as f) {
           <p class="small muted">{{ t('exp.split') }} @for (v of f.variants; track v.key) { <span class="mono">{{ v.key }} {{ v.weight }}{{ i18n.pctSign() }}</span>&nbsp; }</p>
-        } @else if (!multi().length) { <p class="small muted">{{ t('exp.noMultivariate') }}</p> }
+          @if (!f.active) { <p class="small warn">{{ t('exp.flagOff') }}</p> }
+        }
+        @if (copied(); as c) {
+          @if (c.flag.id === form().flagId) { <p class="small notice" role="status">{{ t('exp.copy.done', { from: c.from, key: c.flag.key, variant: c.flag.variants![1].key }) }}</p> }
+        }
+        @if (flagsFailed()) {
+          <p class="err small" role="alert">{{ t('exp.flagsError') }}</p>
+          <div><button st-button type="button" (click)="load()">{{ t('exp.retry') }}</button></div>
+        } @else if (!loading() && !flags().length) {
+          <p class="small muted">{{ t('exp.noFlag') }} <a routerLink="/flags" [queryParams]="filters.params()">{{ t('exp.noFlagLink') }}</a></p>
+        } @else if (flags().length) {
+          @if (!multi().length) { <p class="small muted">{{ t('exp.noMultivariate') }}</p> }
+          @if (creating()) { <st-exp-flag-copy [project]="project()" [flags]="flags()" (created)="useCopy($event)" /> }
+        }
         <st-segmented [label]="t('exp.goal')" [options]="goals()" [value]="form().kind" (valueChange)="set({ kind: $any($event) })" />
         @if (form().kind === 'event') {
           <st-input [label]="t('exp.goal.event')" [value]="form().event" [error]="err('event')" (valueChange)="set({ event: $event })" placeholder="purchase" />
@@ -64,6 +79,7 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
           <st-input [label]="t('exp.duration')" inputmode="numeric" [value]="form().durationDays" [error]="err('durationDays')" (valueChange)="set({ durationDays: $event })" />
           <st-input [label]="t('exp.mde')" inputmode="decimal" [value]="form().mde" [error]="err('mde')" (valueChange)="set({ mde: $event })" />
         </div>
+        @if (creating()) { <st-exp-estimate [project]="project()" [form]="form()" (baselineChange)="set({ baseline: $event })" /> }
         <st-input [label]="t('exp.hypothesis')" [value]="form().hypothesis" (valueChange)="set({ hypothesis: $event })" />
         @if (serverError(); as e) { <p class="err small" role="alert">{{ e }}</p> }
       </form>
@@ -75,6 +91,8 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
   `,
   styles: `
     .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); }
+    .warn { color: var(--warning-text); }
+    .notice { padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); overflow-wrap: anywhere; }
     .row > * { flex: 1 1 120px; }
     /* the two fields line up by their first line: an error message under one of them does not move the other */
     .pair { align-items: start; }
@@ -83,7 +101,7 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
   `,
 })
 export class ExperimentsPage {
-  private readonly filters = inject(GlobalFilters);
+  protected readonly filters = inject(GlobalFilters);
   protected readonly ws = inject(Workspace);
   private readonly api = inject(ExperimentsApi);
   private readonly flagsApi = inject(FlagsApi);
@@ -96,6 +114,10 @@ export class ExperimentsPage {
   protected readonly rows = signal<Experiment[]>([]);
   protected readonly flags = signal<FlagRow[]>([]);
   protected readonly loading = signal(true);
+  /** The flags alone failed: the list of experiments stays, the dialog says why it offers no flag. */
+  protected readonly flagsFailed = signal(false);
+  /** The two-version copy made in this dialog, to tell what changes in the code. */
+  protected readonly copied = signal<CopiedFlag | null>(null);
   protected readonly failed = signal(false);
   protected readonly creating = signal(false);
   protected readonly saving = signal(false);
@@ -115,18 +137,28 @@ export class ExperimentsPage {
   protected async load(): Promise<void> {
     const p = this.filters.value().project;
     if (!p) return;
-    this.loading.set(true); this.failed.set(false);
+    this.loading.set(true); this.failed.set(false); this.flagsFailed.set(false);
     const stale = () => this.filters.value().project !== p;
     try {
-      const [rows, flags] = await Promise.all([firstValueFrom(this.api.list(p)), firstValueFrom(this.flagsApi.list(p, {})).catch(() => [] as FlagRow[])]);
+      const [rows, flags] = await Promise.all([firstValueFrom(this.api.list(p)), this.flagsApi.listAll(p, {}).then((r) => r.rows).catch(() => { if (!stale()) this.flagsFailed.set(true); return [] as FlagRow[]; })]);
       if (stale()) return;
       this.rows.set(rows); this.flags.set(flags);
     } catch { if (!stale()) this.failed.set(true); } finally { if (!stale()) this.loading.set(false); }
   }
 
   protected open(e: Experiment): void { void this.router.navigate(['/experiments', e.id], { queryParams: this.filters.params() }); }
-  protected openNew(): void { this.form.set(emptyExpForm()); this.errors.set({}); this.serverError.set(''); this.creating.set(true); }
-  protected set(p: Partial<ExpForm>): void { this.form.update((f) => ({ ...f, ...p })); }
+  protected openNew(): void { this.form.set(emptyExpForm()); this.errors.set({}); this.serverError.set(''); this.copied.set(null); this.creating.set(true); }
+  /** A rate typed for one goal says nothing about another: changing what is measured forgets it. */
+  protected set(p: Partial<ExpForm>): void {
+    const moved = 'flagId' in p || 'kind' in p || 'event' in p || 'steps' in p;
+    this.form.update((f) => ({ ...f, ...(moved ? { baseline: '' } : {}), ...p }));
+  }
+  protected readonly project = computed(() => this.filters.value().project ?? '');
+  protected useCopy(c: CopiedFlag): void {
+    this.flags.update((all) => (all.some((f) => f.id === c.flag.id) ? all : [...all, c.flag]));
+    this.copied.set(c);
+    this.set({ flagId: c.flag.id });
+  }
   protected err(k: string): string { const e = this.errors()[k]; return e ? this.t('exp.err.' + e) : ''; }
 
   protected async create(): Promise<void> {
