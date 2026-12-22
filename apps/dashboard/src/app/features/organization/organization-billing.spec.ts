@@ -5,7 +5,7 @@ import { of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { Toasts } from '../../ui';
 import { Entitlements } from './entitlements';
-import { Billing, BillingCatalog, OrganizationApi } from './organization.api';
+import { Billing, BillingCatalog, CatalogPlan, OrganizationApi } from './organization.api';
 import { OrganizationBilling, WEBHOOK_TRIES, WEBHOOK_WAIT_MS, billingTone } from './organization-billing';
 
 const catalog: BillingCatalog = {
@@ -333,6 +333,61 @@ describe('OrganizationBilling', () => {
       await vi.advanceTimersByTimeAsync(5 * WEBHOOK_WAIT_MS);
       expect(stub.billing).toHaveBeenCalledTimes(WEBHOOK_TRIES);
     } finally { vi.useRealTimers(); }
+  });
+
+  describe('with Starter on sale', () => {
+    const starter = (prices: CatalogPlan['prices'] = { eur: { unitAmount: 899, interval: 'month' } }): CatalogPlan =>
+      ({ key: 'starter', name: 'Starter', prices, limits: { events_per_month: 250_000, replay_sessions_per_month: 500, replay_bytes_per_month: 5 * 1024 ** 3 }, modules: [], projects: 5 });
+    const four = { billingCatalog: vi.fn(() => of({ ...catalog, plans: [catalog.plans[0], starter(), ...catalog.plans.slice(1)] })) };
+    const usage = (projects: number) => ({ ...base.usage, projects });
+
+    it('shows four plans in order; Starter has its price, 5 projects and no module', async () => {
+      const { f, el, stub } = await render({}, true, four);
+      expect([...el.querySelectorAll('article')].map((a) => a.getAttribute('data-test'))).toEqual(['plan-free', 'plan-starter', 'plan-premium', 'plan-enterprise']);
+      expect(text(card(el, 'starter'))).toMatch(/8[.,]99/);
+      expect(text(card(el, 'starter'))).toMatch(/5 (projects|projets)/);
+      expect(text(card(el, 'starter'))).toMatch(/No premium module|Aucun module premium/);
+      expect(text(card(el, 'free'))).toMatch(/1 (project|projet)(?!s)/);
+      expect(text(card(el, 'premium'))).toMatch(/Extended replay|Replays longue durée/);
+      await click(f, choose(el, 'starter'));
+      expect(stub.checkout).toHaveBeenCalledWith('o1', { plan: 'starter', currency: 'eur' });
+    });
+
+    it('Starter to Premium asks before charging; Premium to Starter waits for the period end and says what happens to the projects', async () => {
+      const up = await render({ status: 'active', billingPlan: 'starter', hasCustomer: true, projectLimit: 5, usage: usage(5) }, true, four);
+      expect(up.el.querySelector('[data-test="projects-over"]')).toBeNull(); // 5 of 5 is fine
+      await click(up.f, choose(up.el, 'premium'));
+      expect(up.stub.updateSubscription).not.toHaveBeenCalled();
+      await confirmCharge(up.f, up.el);
+      expect(up.stub.updateSubscription).toHaveBeenCalledWith('o1', { plan: 'premium', currency: 'eur' });
+      const down = await render({ status: 'active', billingPlan: 'premium', hasCustomer: true, projectLimit: null, usage: usage(6) }, true, four);
+      expect(text(down.el.querySelector('[data-test="projects-note-starter"]')!)).toMatch(/6 (projects|projets).*5/);
+      expect(down.el.querySelector('[data-test="projects-note-enterprise"]')).toBeNull();
+      await click(down.f, choose(down.el, 'starter'));
+      expect(down.stub.updateSubscription).toHaveBeenCalledWith('o1', { plan: 'starter', currency: 'eur' });
+    });
+
+    it('a planned move to Starter: its card says so and Premium can be kept', async () => {
+      const { f, el, stub } = await render({ status: 'active', billingPlan: 'premium', hasCustomer: true, pendingChange: { plan: 'starter', seats: null, effectiveAt: '2027-01-01T00:00:00Z' } }, true, four);
+      expect(text(choose(el, 'starter'))).toMatch(/Planned|Prévu/);
+      expect(choose(el, 'starter').disabled).toBe(true);
+      expect(text(el.querySelector('[data-test="pending"]')!)).toMatch(/Starter/);
+      await click(f, choose(el, 'premium'));
+      expect(stub.updateSubscription).toHaveBeenCalledWith('o1', { plan: 'premium', currency: 'eur' });
+    });
+
+    it('more projects than the plan includes: says they all keep working', async () => {
+      const { el } = await render({ status: 'active', billingPlan: 'starter', hasCustomer: true, projectLimit: 5, usage: usage(6) }, true, four);
+      expect(text(el.querySelector('[data-test="projects-over"]')!)).toMatch(/6.*5.*(keep working|continuent)/);
+    });
+
+    it('a subscriber whose plan was taken off sale still sees its card, without a new-price warning', async () => {
+      const { el } = await render({ status: 'active', billingPlan: 'starter', hasCustomer: true, projectLimit: 5, usage: usage(2), unlistedPlans: [starter({})] });
+      expect(card(el, 'starter')).not.toBeNull();
+      expect(text(card(el, 'starter'))).toMatch(/Your current price|Votre prix actuel/);
+      expect(card(el, 'starter').querySelector('[role="alert"]')).toBeNull();
+      expect(choose(el, 'starter').disabled).toBe(true);
+    });
   });
 
   it('colours the status', () => {

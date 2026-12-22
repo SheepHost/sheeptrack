@@ -64,6 +64,8 @@ test('usable: on, paid plan and a positive balance; a lapsed subscription keeps 
   assert.equal(creditsUsable({ ...paid, creditsEnabled: false, creditBalance: 100n }), false, 'switched off');
   assert.equal(creditsUsable({ ...paid, billingStatus: 'canceled', creditsEnabled: true, creditBalance: 100n }), false, 'lapsed');
   assert.equal(creditsUsable({ ...paid, billingPlan: 'free', creditsEnabled: true, creditBalance: 100n }), false, 'free');
+  assert.equal(creditsUsable({ ...paid, billingPlan: 'starter', creditsEnabled: true, creditBalance: 100n }), false, 'starter: the points wait for Premium or Enterprise');
+  assert.equal(creditsAvailable({ ...paid, billingPlan: 'enterprise', billingSeats: 3 }), true);
 });
 
 test('balance e-mail state: zero at or below 0, low under 20 % of the last pack, none without a pack bought', () => {

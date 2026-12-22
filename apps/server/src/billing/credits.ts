@@ -1,4 +1,4 @@
-import { entitlementsOf, type EntitlementFields } from './catalog.js';
+import { CREDIT_PLANS, entitlementsOf, type EntitlementFields } from './catalog.js';
 import type { QuotaMetric } from './mail-text.js';
 
 /** A pack of credit points, priced per currency (smallest unit: cents for EUR). Set by the operator. */
@@ -75,8 +75,8 @@ export const unitsIn = (metric: QuotaMetric, amount: number) => Math.floor(Math.
 
 export interface CreditFields extends EntitlementFields { creditsEnabled: boolean; creditBalance: bigint | number }
 
-/** The plan allows credits: a paid Premium or Enterprise subscription (a lapsed one keeps its points but cannot use them). */
-export const creditsAvailable = (o: EntitlementFields) => entitlementsOf(o).plan !== 'free';
+/** The plan allows credits: a paid Premium or Enterprise subscription (after a lapse, or a move to Starter, the points stay but cannot be used). */
+export const creditsAvailable = (o: EntitlementFields) => CREDIT_PLANS.has(entitlementsOf(o).plan);
 /** Ingestion may go beyond the quotas: credits switched on, available, and a positive balance. */
 export const creditsUsable = (o: CreditFields) => o.creditsEnabled && creditsAvailable(o) && Number(o.creditBalance) > 0;
 

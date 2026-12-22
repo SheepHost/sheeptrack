@@ -17,7 +17,7 @@ import { ProjectsPage, createErrorKey } from './projects.page';
 describe('createErrorKey', () => {
   const err = (status: number, message: string) => new HttpErrorResponse({ status, error: { message } });
   it('the plan project limit (429 Project limit…) is named', () => {
-    expect(createErrorKey(err(429, 'Project limit reached (1): upgrade to Premium from the billing page'))).toBe('projects.limitReached');
+    expect(createErrorKey(err(429, 'Project limit reached (5): choose a larger plan from the billing page'))).toBe('projects.limitReached');
     expect(createErrorKey(err(429, 'Project limit of the plan reached'))).toBe('projects.limitReached');
   });
   it('another 429 (rate limit), another status, or a non-HTTP error stay generic', () => {

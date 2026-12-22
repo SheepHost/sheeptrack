@@ -95,7 +95,7 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
     }
     if (op === '/billing/status') return reply(200, { multiTenant: true, hosted: true, secretKey: true, webhookSecret: false, mode: 'test', apiBase: null, prices: { total: 3, active: 2, unread: 1, lastRefresh: '2026-12-05T10:00:00Z' }, defaultCurrency: 'eur' });
     if (op === '/billing/settings' && req.method() === 'PATCH') { s.taxEnabled = (req.postDataJSON() as { taxEnabled: boolean }).taxEnabled; return reply(200, {}); }
-    if (op === '/billing') return reply(200, { settings: { taxEnabled: !!s.taxEnabled, defaultCurrency: 'eur', freeLimits: { events_per_month: 1000 }, premiumLimits: { events_per_month: 1_000_000 }, enterpriseLimits: { events_per_month: 5_000_000 } },
+    if (op === '/billing') return reply(200, { settings: { taxEnabled: !!s.taxEnabled, defaultCurrency: 'eur', freeLimits: { events_per_month: 1000 }, starterLimits: { events_per_month: 250_000 }, premiumLimits: { events_per_month: 1_000_000 }, enterpriseLimits: { events_per_month: 5_000_000 } },
       products: [{ key: 'premium', kind: 'plan', name: 'Premium', description: '', active: true, sortOrder: 1, prices: s.prices }] });
     const pr = /^\/billing\/prices(?:\/([^/]+))?$/.exec(op);
     if (pr && req.method() === 'DELETE') { // the row stays, marked removed (subscribers keep it)

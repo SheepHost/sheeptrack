@@ -68,10 +68,11 @@ export class ProjectsController {
       // Serializes concurrent creations so the plan limit is not overshot (count then insert).
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.projects:${t.orgId}`}))`;
       const org = await tx.organization.findUniqueOrThrow({ where: { id: t.orgId }, include: { plan: true } });
-      // Hosted offer: 1 free project + the paid ones of the subscription; self-hosted: no cap (EntitlementsService decides).
+      // Hosted offer: the cap of the plan (PLAN_PROJECTS); self-hosted: no cap (EntitlementsService decides). Projects already above the
+      // cap (after a move to a smaller plan) are never touched: only a new one is refused.
       const max = (await this.entitlements.limitsFor(org)).projects;
       if (max != null && (await tx.project.count({ where: { organizationId: t.orgId } })) >= max) {
-        throw new TooManyRequestsException(3600, this.entitlements.hosted ? `Project limit reached (${max}): upgrade to Premium from the billing page` : 'Project limit of the plan reached'); // FR-ORG-06
+        throw new TooManyRequestsException(3600, this.entitlements.hosted ? `Project limit reached (${max}): choose a larger plan from the billing page` : 'Project limit of the plan reached'); // FR-ORG-06
       }
       const created = await tx.project.create({
         data: { ...dto, settings: dto.settings as object | undefined, organizationId: t.orgId!, publicKey: `pk_${randomToken(18)}` },

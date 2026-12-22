@@ -4,7 +4,7 @@ import { estimateMrr, MAX_PAGE_SIZE, parseOrgListQuery, stripeDashboard, type Mr
 
 const org = (o: Partial<MrrOrg> = {}): MrrOrg => ({ billingStatus: 'active', billingCurrency: 'eur', stripeSubscriptionId: 'sub_1', billingPlan: 'premium', billingSeats: 0, plan: null, ...o });
 const price = (productKey: string, currency: string, unitAmount: number | null, active = true): MrrPrice => ({ productKey, currency, unitAmount, active });
-const PRICES = [price('premium', 'eur', 1999), price('premium', 'usd', 2199), price('enterprise', 'eur', 1499)];
+const PRICES = [price('premium', 'eur', 1999), price('premium', 'usd', 2199), price('enterprise', 'eur', 1499), price('starter', 'eur', 899)];
 
 test('estimateMrr: no organization, no revenue', () => {
   assert.deepEqual(estimateMrr([], PRICES, 'eur'), { byCurrency: [], unpriced: 0 });
@@ -14,6 +14,11 @@ test('estimateMrr: Premium = its price, Enterprise = its price x the paid seats,
   const r = estimateMrr([org({ billingPlan: 'enterprise', billingSeats: 5 }), org(), org({ billingCurrency: 'usd' })], PRICES, 'eur');
   assert.deepEqual(r.byCurrency, [{ currency: 'eur', amountCents: 5 * 1499 + 1999, subscriptions: 2 }, { currency: 'usd', amountCents: 2199, subscriptions: 1 }]);
   assert.equal(r.unpriced, 0);
+});
+
+test('estimateMrr: Starter = its own price, once; without a price in the currency it is unpriced', () => {
+  const r = estimateMrr([org({ billingPlan: 'starter', billingSeats: 4 }), org({ billingPlan: 'starter', billingCurrency: 'usd' })], PRICES, 'eur');
+  assert.deepEqual(r, { byCurrency: [{ currency: 'eur', amountCents: 899, subscriptions: 1 }], unpriced: 1 });
 });
 
 test('estimateMrr: only subscriptions in status active count, and only with a subscription id', () => {
@@ -40,7 +45,7 @@ test('estimateMrr: unknown currency falls back to the default one, inactive or u
   assert.deepEqual(r.byCurrency, [{ currency: 'eur', amountCents: 700, subscriptions: 1 }]);
 });
 
-test('estimateMrr: a free paid subscription (no Premium or Enterprise plan, no operator plan) is unpriced, not counted as 0', () => {
+test('estimateMrr: a free paid subscription (no sold plan, no operator plan) is unpriced, not counted as 0', () => {
   assert.deepEqual(estimateMrr([org({ billingPlan: 'free' })], PRICES, 'eur'), { byCurrency: [], unpriced: 1 });
 });
 

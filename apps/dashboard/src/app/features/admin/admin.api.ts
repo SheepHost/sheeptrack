@@ -65,7 +65,7 @@ export interface AdminPrice { stripePriceId: string; productKey: string; currenc
 export interface AdminProduct { key: string; kind: 'plan' | 'project' | 'module'; name: string; description: string; active: boolean; sortOrder: number; prices: AdminPrice[] }
 export interface AdminCreditPack { id: string; points: number; prices: Record<string, number> }
 export interface AdminBillingSettings {
-  defaultCurrency: string; freeLimits: AdminLimits; premiumLimits: AdminLimits; enterpriseLimits: AdminLimits; /** Stripe Tax on Checkout; absent on older servers. */ taxEnabled?: boolean;
+  defaultCurrency: string; freeLimits: AdminLimits; /** Absent on older servers. */ starterLimits?: AdminLimits; premiumLimits: AdminLimits; enterpriseLimits: AdminLimits; /** Stripe Tax on Checkout; absent on older servers. */ taxEnabled?: boolean;
   /** Credit packs and the points per unit of extra usage; absent on older servers. */
   creditPacks?: AdminCreditPack[]; creditRates?: { events_per_1000: number; replay_session: number; replay_100mb: number } | Record<string, never>; creditTaxBehavior?: 'exclusive' | 'inclusive';
 }

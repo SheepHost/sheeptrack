@@ -6,14 +6,28 @@ export const BILLING_MODULE_KEYS = MODULE_KEYS;
 export type BillingModuleKey = (typeof BILLING_MODULE_KEYS)[number];
 export const isModuleKey = (k: unknown): k is BillingModuleKey => typeof k === 'string' && (BILLING_MODULE_KEYS as readonly string[]).includes(k);
 
-/** The hosted plans. Premium and Enterprise are sold (one Stripe product each); free is what an organization has without a subscription. */
-export const PLAN_KEYS = ['free', 'premium', 'enterprise'] as const;
+/** The hosted plans, cheapest first. All but free are sold (one Stripe product each); free is what an organization has without a subscription. */
+export const PLAN_KEYS = ['free', 'starter', 'premium', 'enterprise'] as const;
 export type PlanKey = (typeof PLAN_KEYS)[number];
-export const SOLD_PLANS = ['premium', 'enterprise'] as const;
+export const SOLD_PLANS = ['starter', 'premium', 'enterprise'] as const;
 export type SoldPlan = (typeof SOLD_PLANS)[number];
 export const isSoldPlan = (k: unknown): k is SoldPlan => typeof k === 'string' && (SOLD_PLANS as readonly string[]).includes(k);
-const RANK: Record<PlanKey, number> = { free: 0, premium: 1, enterprise: 2 };
+/** For the error messages: "starter, premium or enterprise". */
+export const SOLD_PLANS_TEXT = `${SOLD_PLANS.slice(0, -1).join(', ')} or ${SOLD_PLANS[SOLD_PLANS.length - 1]}`;
+const RANK: Record<PlanKey, number> = { free: 0, starter: 1, premium: 2, enterprise: 3 };
 export const planRank = (p: PlanKey) => RANK[p];
+
+/**
+ * How many projects each plan allows (null = unlimited). Only the creation of a project is refused above the cap: after a move to a
+ * smaller plan, the projects above it stay and keep working.
+ */
+export const PLAN_PROJECTS: Record<PlanKey, number | null> = { free: 1, starter: 5, premium: null, enterprise: null };
+
+/** Plans left out of the public catalog as long as they have no price on sale, so that nobody is shown a plan they cannot buy. */
+export const HIDDEN_WITHOUT_PRICE: ReadonlySet<PlanKey> = new Set(['starter']);
+
+/** Plans that can use credit points beyond the quotas. */
+export const CREDIT_PLANS: ReadonlySet<PlanKey> = new Set(['premium', 'enterprise']);
 
 const PREMIUM_OFFER: readonly BillingModuleKey[] = [
   'extended_replay',
@@ -33,6 +47,7 @@ const ENTERPRISE_EXTRA: readonly BillingModuleKey[] = [
 /** What each plan is sold with, implemented or not. Enterprise = Premium + its own modules. */
 export const PLAN_OFFER: Record<PlanKey, readonly BillingModuleKey[]> = {
   free: [],
+  starter: [],
   premium: PREMIUM_OFFER,
   enterprise: [...PREMIUM_OFFER, ...ENTERPRISE_EXTRA],
 };
@@ -44,6 +59,7 @@ export const PLAN_OFFER: Record<PlanKey, readonly BillingModuleKey[]> = {
  */
 export const PLAN_MODULES: Record<PlanKey, readonly BillingModuleKey[]> = {
   free: PLAN_OFFER.free.filter(isImplemented),
+  starter: PLAN_OFFER.starter.filter(isImplemented),
   premium: PLAN_OFFER.premium.filter(isImplemented),
   enterprise: PLAN_OFFER.enterprise.filter(isImplemented),
 };
@@ -51,6 +67,7 @@ export const PLAN_MODULES: Record<PlanKey, readonly BillingModuleKey[]> = {
 /** Modules a plan will include once they ship: shown as "coming soon" by the catalog, never granted. */
 export const PLAN_UPCOMING: Record<PlanKey, readonly BillingModuleKey[]> = {
   free: PLAN_OFFER.free.filter((k) => !isImplemented(k)),
+  starter: PLAN_OFFER.starter.filter((k) => !isImplemented(k)),
   premium: PLAN_OFFER.premium.filter((k) => !isImplemented(k)),
   enterprise: PLAN_OFFER.enterprise.filter((k) => !isImplemented(k)),
 };
@@ -95,7 +112,7 @@ export interface EntitlementFields {
 }
 export interface Entitlements {
   plan: PlanKey;
-  /** Paid seats; null = no cap (free, Premium, or an old subscription kept as it was). */
+  /** Paid seats; null = no cap (free, Starter, Premium, or an old subscription kept as it was). */
   seats: number | null;
   modules: readonly BillingModuleKey[];
 }
