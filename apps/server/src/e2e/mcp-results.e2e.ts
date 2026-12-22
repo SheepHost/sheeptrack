@@ -21,7 +21,8 @@ before(async () => {
   await ev('signup_completed', { browser: 'Chrome', email: 'a@b.test' }, 'p2');
   await ev('signup_completed', { browser: MAIL, email: MAIL }, 'p3');
   await ev('signup_completed', { browser: 'Safari', email: 'c@d.test' }, 'p4');
-  const day = new Date().toISOString().slice(0, 10);
+  // Three days back: reading heatmaps rebuilds today and yesterday from the events, which would replace these rows.
+  const day = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
   const agg = (url: string, kind: string, device: string, x: number, y: number, count: number) => h.owner.query(
     `INSERT INTO heatmap_aggregates (project_id, organization_id, url_pattern, day, kind, device, x, y, count) VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9)`, [project.id, A.orgId, url, day, kind, device, x, y, count]);
   await agg('/pricing', 'click', 'desktop', 10, 20, 7);
