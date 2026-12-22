@@ -80,7 +80,7 @@ Only the organization **owner** subscribes or manages the subscription; other me
       title: 'When a limit is reached',
       body: `Monthly quotas reset when the UTC month changes.
 
-**Warnings**: when a quota (events, replay sessions, replay storage) reaches 80 %, then 100 %, the owners and admins of the organization get an e-mail, once per month and per quota, in the language they chose in the dashboard. A banner at the top of every page shows the same state to all members until the quota changes; it can be hidden.
+**Warnings**: when a quota (events, replay sessions, replay storage) reaches 80%, then 100%, the owners and admins of the organization get an e-mail, once per month and per quota, in the language they chose in the dashboard. A banner at the top of every page shows the same state to all members until the quota changes; it can be hidden.
 
 - **Events**: once the limit is reached, event submissions get a 429 error (retry in one hour). Those events are not stored.
 - **Replay sessions and storage**: the check happens at the first chunk of each session. A session already started continues; new ones are refused until next month.
