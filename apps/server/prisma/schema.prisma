@@ -605,6 +605,50 @@ model CreditLedger {
   @@map("credit_ledger")
 }
 
+/// Contracts of the hosted offer (one row): is the data processing agreement offered, and the date announced to accept it (nothing is blocked after it).
+model LegalSettings {
+  id          String    @id @default("default")
+  dpaEnabled  Boolean   @default(false) @map("dpa_enabled")
+  dpaDeadline DateTime? @map("dpa_deadline") @db.Date
+  updatedAt   DateTime  @default(now()) @map("updated_at") @db.Timestamptz
+
+  @@map("legal_settings")
+}
+
+/// Proof that an organization accepted the data processing agreement. Append-only and without any foreign key: it outlives the
+/// organization and the account (names copied as text), and is removed 5 years after the organization's deletion.
+model DpaAcceptance {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId        String    @map("organization_id") @db.Uuid
+  organizationName      String    @map("organization_name")
+  userId                String    @map("user_id") @db.Uuid
+  userEmail             String    @map("user_email")
+  userName              String?   @map("user_name")
+  userRole              String    @map("user_role")
+  version               String
+  /// YYYY-MM-DD, as written in the document
+  documentDate          String    @map("document_date")
+  /// fr | en
+  language              String
+  /// Exact content of the accepted file, and its SHA-256
+  text                  String
+  textSha256            String    @map("text_sha256")
+  legalName             String    @map("legal_name")
+  address               String
+  registrationNumber    String?   @map("registration_number")
+  /// ISO 3166-1 alpha-2
+  country               String
+  signatoryName         String    @map("signatory_name")
+  signatoryTitle        String    @map("signatory_title")
+  acceptedAt            DateTime  @default(dbgenerated("clock_timestamp()")) @map("accepted_at") @db.Timestamptz
+  /// Set by a trigger when the organization is deleted: starts the 5 years
+  organizationDeletedAt DateTime? @map("organization_deleted_at") @db.Timestamptz
+
+  @@index([organizationId, acceptedAt(sort: Desc)])
+  @@index([organizationDeletedAt])
+  @@map("dpa_acceptances")
+}
+
 /// Extra usage already converted into points, per month and quota (in rate units: thousands of events, sessions, 100 MB blocks).
 model CreditCharge {
   organizationId String       @map("organization_id") @db.Uuid

@@ -4,7 +4,7 @@
 
 | Time (server) | Task | Role |
 |---|---|---|
-| 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of persons (with their identity links and cohort memberships), orphaned identity links, issues not seen within the event retention and replay AI summaries older than the replay retention (all per project, in batches), purge of `consent_logs`, purge of `audit_log` (`AUDIT_LOG_RETENTION_DAYS`, longer with the `audit_log_advanced` module; an organization whose module check fails is skipped until the next run), deletion of organizations whose grace period has elapsed |
+| 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of persons (with their identity links and cohort memberships), orphaned identity links, issues not seen within the event retention and replay AI summaries older than the replay retention (all per project, in batches), purge of `consent_logs`, purge of `audit_log` (`AUDIT_LOG_RETENTION_DAYS`, longer with the `audit_log_advanced` module; an organization whose module check fails is skipped until the next run), deletion of organizations whose grace period has elapsed, purge of contract acceptances 5 years after the deletion of their organization |
 
 | every minute | `alerts` | module `alerts` (see Alerts): evaluates the alert rules whose turn has come, under the `alerts.tick` lock |
 | 03:00 | `reconcile` | S3 blobs without a row / rows without a blob (objects younger than 24 h are ignored) |
@@ -590,8 +590,49 @@ Restoring a single organization is not tooled in v1 (backups are global).
   `POST .../export` answers once the archive is written. A proxy that cuts long requests does not stop the export: the archive then shows up in the list.
   An export leaves out rows already past their project's retention (events, sessions, replay chunks, heatmaps, consent receipts), as the daily job would delete them. It reads page by page and holds no long transaction, so a big organization takes as long as it needs; it is not one snapshot.
   An archive is a copy: erasing a person or letting retention run later does not change an archive already made.
-- Support access (no dashboard screen for the owner yet): the owner grants it (`POST .../support-access`, 1 to 168 h), the operator uses `POST /api/v1/operator/support/impersonate`.
-  `GET /api/v1/me` returns `support: { expiresAt }` during a support session (banner to be displayed by the dashboard).
+- Support access: an owner grants it in Organization, Contracts and privacy (`POST .../support-access`, 1 to 168 h), sees when it ends and can withdraw it there. The operator uses `POST /api/v1/operator/support/impersonate`.
+  `GET /api/v1/me` returns `support: { expiresAt }` during a support session (the dashboard shows a banner). Withdrawing the access ends the session.
+
+## Data processing agreement (hosted offer)
+
+For an operator who hosts customers (`TENANCY_MODE=multi`). A self-hosted single-tenant instance has no publisher contract: nothing is shown.
+
+**Files.** `dpa.fr.md`, `dpa.en.md` and `subprocessors.json`, read from `apps/server/legal/` (shipped in the image) or from `LEGAL_DIR`. They are read
+on every request, so replacing a file is enough, no restart. Each Markdown file starts with a front matter:
+
+```
+---
+version: "2027-01"
+date: 2027-01-15
+---
+```
+
+A version whose name contains `draft` or `brouillon` can be read, never accepted, and asks nothing of anyone. The two languages must hold the same
+version. The files in the repository are drafts and name the publisher of the official hosted service: another operator must replace them with their
+own contract.
+
+**Publish.** Put the final files in place, check them in *Administration > Contracts* (versions, state), then turn on "Offer the agreement to
+organizations" (off by default). From then on:
+
+- an organization without any project must accept the agreement before its first one: `POST /api/v1/projects` answers 409 `dpa_required`;
+- an organization that already has a project is never blocked: its owners see a banner. The optional deadline of *Administration > Contracts* is only shown there;
+- the texts are public, without login: `/legal/dpa?lang=fr` and `/legal/subprocessors?lang=fr` (pages), `GET /api/v1/legal/dpa?lang=fr` and `GET /api/v1/legal/subprocessors` (JSON).
+
+**New version.** Change the text, `version` and `date` in both languages. An organization stays bound by the version it accepted until an owner accepts the
+new one. Changing the text without changing the version also asks for a new acceptance, since the SHA-256 differs: always change the version.
+Changing `subprocessors.json` asks for nothing: tell the customers yourself, as the agreement says.
+
+**What is recorded** (`dpa_acceptances`, one row per acceptance, never edited): the exact text and its SHA-256, version, language, time, account, organization
+name, legal name, address, registration number, country, signatory. The audit log gets a `dpa.accept` entry without the text. Only an owner signed in to the
+dashboard can accept: API keys and support sessions are refused. The accepting account receives the text by e-mail; a mail failure is logged and does not
+cancel the acceptance. Owners and admins print the signed copy or download the exact text from the same tab, for every version. The rows are part of the organization export.
+
+**After the organization is deleted**, its rows stay 5 years, then the 02:30 task purges them. No screen shows them. To find one, with the owner role of the database:
+
+```sql
+SELECT id, organization_name, legal_name, signatory_name, user_email, version, language, text_sha256, accepted_at, organization_deleted_at
+FROM dpa_acceptances WHERE organization_name ILIKE '%acme%' ORDER BY accepted_at;
+```
 
 ## PostgreSQL settings for analytics (NFR-05, details in docs/perf.md)
 

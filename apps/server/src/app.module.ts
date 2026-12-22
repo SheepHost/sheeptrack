@@ -32,6 +32,7 @@ import { LiveModule } from './live/live.module.js';
 import { McpModule } from './mcp/mcp.module.js';
 import { ModulesModule } from './modules/modules.module.js';
 import { GithubModule } from './github/github.module.js';
+import { LegalModule } from './legal/legal.module.js';
 
 // Feature modules own their controllers/providers: this file should not need edits when they are filled in.
 @Module({
@@ -71,6 +72,7 @@ import { GithubModule } from './github/github.module.js';
     McpModule,
     ModulesModule,
     GithubModule,
+    LegalModule,
   ],
   providers: [
     { provide: APP_PIPE, useValue: new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }) },

@@ -20,6 +20,10 @@ describe('createErrorKey', () => {
     expect(createErrorKey(err(429, 'Project limit reached (5): choose a larger plan from the billing page'))).toBe('projects.limitReached');
     expect(createErrorKey(err(429, 'Project limit of the plan reached'))).toBe('projects.limitReached');
   });
+  it('the contract to accept first is named', () => {
+    expect(createErrorKey(new HttpErrorResponse({ status: 409, error: { error: 'dpa_required' } }))).toBe('projects.contractFirst');
+    expect(createErrorKey(err(409, 'x'))).toBe('projects.failed');
+  });
   it('another 429 (rate limit), another status, or a non-HTTP error stay generic', () => {
     expect(createErrorKey(err(429, 'Too many requests'))).toBe('projects.failed');
     expect(createErrorKey(err(500, 'Project limit'))).toBe('projects.failed');
@@ -38,7 +42,7 @@ async function setup(listedAfterRefresh: boolean) {
   TestBed.configureTestingModule({
     providers: [
       { provide: Workspace, useValue: ws },
-      { provide: Auth, useValue: { sessionOrg: () => 'o1' } },
+      { provide: Auth, useValue: { sessionOrg: () => 'o1', tenancy: () => 'single' } },
       { provide: ProjectsApi, useValue: { create: vi.fn(() => of({ id: 'new', organizationId: 'o1', name: 'Site', allowedOrigins: [] })) } },
       { provide: AnalyticsApi, useValue: { createDashboard: vi.fn(() => of({})) } },
       { provide: SettingsApi, useValue: { events: () => of([]) } },

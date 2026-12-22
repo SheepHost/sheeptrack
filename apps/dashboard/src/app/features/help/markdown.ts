@@ -1,5 +1,5 @@
 /**
- * Minimal markdown for help guides: paragraphs, `- ` and `1. ` lists, **bold**, `code`, fenced blocks, [text](/route | https://...).
+ * Minimal markdown for help guides and the contract texts: `#` headings, paragraphs, `- ` and `1. ` lists, `|` tables, **bold**, `code`, fenced blocks, [text](/route | https://...).
  * It produces a typed tree that the view renders with Angular templates: no HTML string is ever built, so there is nothing to escape
  * and `<script>` or `onerror=` in a guide is just text. Links other than internal routes and https URLs degrade to plain text.
  */
@@ -11,7 +11,9 @@ export type Inline =
 
 export type Block =
   | { k: 'p'; c: Inline[] }
+  | { k: 'h'; level: 1 | 2 | 3; c: Inline[] }
   | { k: 'ul' | 'ol'; items: Inline[][]; start?: number }
+  | { k: 'table'; head: Inline[][]; rows: Inline[][][] }
   | { k: 'pre'; lang: string; v: string };
 
 const CONTROL = /[\u0000- \u007f-\u009f\\]/;
@@ -46,6 +48,10 @@ export function parseInline(src: string): Inline[] {
 const FENCE = /^\s*```\s*([\w+-]*)\s*$/;
 const UL = /^\s*[-*] +(.*)$/;
 const OL = /^\s*(\d+)[.)] +(.*)$/;
+const HEADING = /^(#{1,3}) +(.+?)\s*$/;
+const ROW = /^\s*\|(.*)\|\s*$/;
+const TABLE_RULE = /^\s*\|(\s*:?-+:?\s*\|)+\s*$/;
+const cells = (line: string): Inline[][] => ROW.exec(line)![1].split('|').map((c) => parseInline(c.trim()));
 
 export function parseMarkdown(src: string): Block[] {
   const lines = src.replace(/\r\n?/g, '\n').split('\n');
@@ -69,6 +75,17 @@ export function parseMarkdown(src: string): Block[] {
       continue;
     }
     if (!line.trim()) { flush(); continue; }
+    const heading = HEADING.exec(line);
+    if (heading) { flush(); out.push({ k: 'h', level: heading[1].length as 1 | 2 | 3, c: parseInline(heading[2]) }); continue; }
+    // a table is a row followed by its |---| rule; anything else with a bar stays text
+    if (ROW.test(line) && TABLE_RULE.test(lines[i + 1] ?? '')) {
+      flush();
+      const head = cells(line), rows: Inline[][][] = [];
+      for (i += 2; i < lines.length && ROW.test(lines[i]); i++) { const r = cells(lines[i]); rows.push(head.map((_, c) => r[c] ?? [])); }
+      i--;
+      out.push({ k: 'table', head, rows });
+      continue;
+    }
     // "- 1. step" is a numbered step written as a bullet: an ordered item, not a bullet followed by a typed number
     const bullet = UL.exec(line), ol = bullet ? OL.exec(bullet[1]) : OL.exec(line);
     if (ol || bullet) {

@@ -65,13 +65,30 @@ The IP address is never stored: only the country is derived from it.`,
 - A grace period applies: 14 days by default (variable \`ORG_DELETION_GRACE_DAYS\`). Until it ends, every member sees the deletion date at the top of the Organization page, and an owner can cancel it in the same tab.
 - A subscription that is still active blocks the deletion: cancel it first from the **Plan** tab.
 - The operator of the instance can also schedule or cancel a deletion in Administration, Organizations. On a single-organization instance, the tab does not offer the deletion.
-- After it, the 02:30 task deletes the files, the events and everything else in the organization, export archives included.
+- After it, the 02:30 task deletes the files, the events and everything else in the organization, export archives included. Only the proof that a data processing agreement was accepted stays, for five years.
 
 **Export the whole organization.** In the same tab, **Create an export** prepares a compressed JSON archive: members, projects, sessions, events (1 million at most) and the rest of the data. Replay files are not in it, the archive lists them. A large organization takes several minutes; the archive then appears in the list, ready to download. Do it before deleting the organization. An archive is a copy: erasing a person later does not change it.
 
 The API routes (\`/api/v1/organizations/ORG_ID/deletion\` and \`/export\`) only accept the session of a signed-in owner. An API key is refused (403).
 
 **Backups.** The database is backed up every day at 04:15 into object storage (\`backups/\`) and kept for 14 days. Erased or expired data therefore stays in backups for up to 14 days, and comes back if you restore a backup older than the erasure. Replay files are not in the database backup: they live in object storage. See the guide "Self-hosting".`,
+    },
+    {
+      id: 'contrat',
+      title: 'Sign the data processing agreement',
+      body: `When SheepTrack hosts your data, a data processing agreement (GDPR article 28) covers it. If you host SheepTrack yourself, you have nothing to sign and this tab is not there.
+
+Open [Organization](/organization?tab=privacy), **Contracts and privacy** tab. Admins can read the agreement, and only an **owner** can accept it.
+
+- 1. Choose the language and read the text. The sub-processors are listed below it.
+- 2. Fill in the legal name, the address and the country of your company, then the name and position of the person who signs. The registration number is optional.
+- 3. Tick the box, then **Accept the agreement**. A copy of the text goes to your e-mail address.
+
+**Signed copy** opens a page to print or save as a PDF. **Exact text** downloads the file you accepted, even after a newer version is published.
+
+A new organization accepts the agreement before it creates its first project. An older one sees a banner, and nothing stops working. When a new version comes out, you stay bound by the one you accepted until an owner accepts the new one.
+
+If the text is marked as a draft, you can read it but nobody can accept it yet.`,
     },
     {
       id: 'modeles',

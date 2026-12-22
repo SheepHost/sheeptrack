@@ -76,6 +76,11 @@ export interface AdminAiStatus {
   configured: boolean; model: string | null; summariesPerMonth: number; updatedAt: string | null;
   period: string; usedThisMonth: number; organizationsThisMonth: number;
 }
+/** Administration > Contracts. `problem`: why nothing can be accepted (null: a final version is published); a null file is missing or unreadable. */
+export interface AdminContracts {
+  multiTenant: boolean; dpaEnabled: boolean; deadline: string | null; problem: 'draft' | 'missing' | 'mismatch' | null;
+  fr: { version: string; date: string; sha256: string } | null; en: { version: string; date: string; sha256: string } | null; subprocessors: number | null;
+}
 /** GET /operator/custom-domains: every customer tracking domain of the instance (paid module custom_domain). */
 export interface AdminCustomDomain {
   id: string; hostname: string; displayName: string; status: 'pending_dns' | 'waiting_operator' | 'cert_pending' | 'active' | 'error' | 'removed';
@@ -119,6 +124,8 @@ export class AdminApi {
   addPrice(productKey: string, stripePriceId: string) { return this.http.post<AdminPrice>(this.op('/billing/prices'), { productKey, stripePriceId }); }
   aiSummaries() { return this.http.get<AdminAiStatus>(this.op('/ai-summaries')); }
   updateAiSummaries(summariesPerMonth: number) { return this.http.patch<AdminAiStatus>(this.op('/ai-summaries'), { summariesPerMonth }); }
+  contracts() { return this.http.get<AdminContracts>(this.op('/legal')); }
+  updateContracts(b: { dpaEnabled?: boolean; deadline?: string | null }) { return this.http.patch<AdminContracts>(this.op('/legal'), b); }
   removePrice(id: string) { return this.http.delete<void>(this.op(`/billing/prices/${seg(id)}`)); }
   grantCredits(id: string, points: number, reason: string) { return this.http.post<{ balance: number }>(this.op(`/organizations/${seg(id)}/credits`), { points, reason }); }
 }

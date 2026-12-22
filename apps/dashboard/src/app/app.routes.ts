@@ -18,6 +18,8 @@ export const routes: Routes = [
   // Link written by the server in invitation e-mails (`/invitations/accept?token=`), public whether or not a session exists.
   { path: 'invitations/accept', redirectTo: ({ queryParams }) => `/invitation/${encodeURIComponent(queryParams['token'] ?? '')}` },
   { path: 'share/:token', title: 'title.share', loadChildren: () => import('./features/share/share.routes') },
+  // Contract of the hosted offer: two public texts, and the signed copies (which ask for a session themselves).
+  { path: 'legal', loadChildren: () => import('./features/legal/legal.routes') },
   // Component gallery: only served by the dev server. In a production build the path falls through to the not-found page.
   ...(isDevMode() ? [{ path: 'dev/kit', title: 'title.devKit', canActivate: [authGuard], loadChildren: () => import('./features/dev-kit/dev-kit.routes') }] : []),
   {

@@ -25,6 +25,7 @@ import { Toolbar } from '../ui/toolbar';
 import { ViewTab, ViewTabs } from '../ui/view-tabs';
 import { guideForUrl } from '../features/help/help.links';
 import { PATHS_TABS } from '../features/paths/paths.logic';
+import { ContractBanner } from '../features/contract-banner/contract-banner';
 import { QuotaBanner } from '../features/quota-banner/quota-banner';
 import { SupportBanner } from '../features/support-banner/support-banner';
 import { PreferencesSheet } from './preferences-sheet';
@@ -35,7 +36,7 @@ const CONSENT = '/settings/consent';
 /** Fixed chrome: floating glass sidebar + a row of glass capsules around the routed view. Only the view (st-view) animates on navigation. */
 @Component({
   selector: 'st-shell',
-  imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, ViewTabs, Select, DateRangePicker, Badge, Button, Icon, Logo, CommandPalette, PreferencesSheet, SupportBanner, QuotaBanner],
+  imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, ViewTabs, Select, DateRangePicker, Badge, Button, Icon, Logo, CommandPalette, PreferencesSheet, SupportBanner, QuotaBanner, ContractBanner],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'helpKey($event)', '(document:keydown.escape)': 'closeDrawer()', '(document:keydown.tab)': 'trapTab($event)', '(document:keydown.shift.tab)': 'trapTab($event)' },
   template: `
@@ -119,6 +120,7 @@ const CONSENT = '/settings/consent';
           <div class="row small miss" role="status" data-test="period-shortened"><span>{{ t('filters.tooLong', { n: maxDays }) }}</span></div>
         }
         <st-quota-banner />
+        <st-contract-banner />
         @if (tabs(); as tb) {
           <div class="tabs"><st-view-tabs [tabs]="tb" [queryParams]="filters.params()" [label]="t('shell.tabs')" /></div>
         }
